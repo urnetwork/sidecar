@@ -818,3 +818,39 @@ func TestRouterCatalogJoinsRemote(t *testing.T) {
 		testInferErrorOf(t, err, InferErrorModelRefused)
 	}
 }
+
+// One prompt from the stream for a remote balance refusal. A quota
+// error from a local model, a budget or an open hold has no purchase fix.
+func TestComputeNeededOnRemoteInference(t *testing.T) {
+	for _, test := range []struct {
+		model   string
+		reason  string
+		prompts int
+	}{
+		{model: "local-gemma-4-e4b-off", reason: InferQuotaReasonBalance},
+		{model: "engy-glm-5.2-off", reason: InferQuotaReasonBudget},
+		{model: "chutes-qwen3.8-27b-tee-high", reason: InferQuotaReasonHeld},
+		{model: "engy-glm-5.2-off", reason: InferQuotaReasonBalance, prompts: 1},
+		{model: "chutes-qwen3.8-27b-tee-high", reason: InferQuotaReasonBalance, prompts: 1},
+	} {
+		world := newTestInferRouterWorld(t, nil)
+		var actions []string
+		world.router.computeNeeded = func(action string) { actions = append(actions, action) }
+		fail := func(ctx context.Context, call *InferCall, emit InferEmit) error {
+			return &InferError{Code: InferErrorInsufficientQuota, Reason: test.reason}
+		}
+		world.engine.script = fail
+		world.tee.script = fail
+		world.direct.script = fail
+		events, err := world.router.Infer(context.Background(), testInferRequest(test.model, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := testInferDrain(t, events)
+		last := all[len(all)-1]
+		if last.Kind != InferEventError || last.Error == nil || last.Error.Reason != test.reason || len(actions) != test.prompts ||
+			len(actions) != 0 && actions[0] != ComputeActionModel {
+			t.Fatalf("%s, %s ended %v, prompts %v", test.model, test.reason, last, actions)
+		}
+	}
+}

@@ -1,6 +1,12 @@
 // The network's enclave interval hold (DESIGN-COMPUTE §9.7 and §9.9, BAL-M14-01). A requested incarnation needs the
 // full interval before a provider can be asked. A running incarnation can reserve the remaining room above its
 // floor. Both share the ledger's network slot and ignore budget counters.
+//
+// An enclave with a month (DESIGN-SECOND-PASS.md §48.13; tier-month-reserve-shapes) is held from what its month has
+// left for the interval first, its caller reading that from PostgreSQL, and from the balance and the floor only for the
+// rest: the projection's settled leaves the month out, so model calls and searches never reach it. At suspension a
+// running interval is held from its month alone, and the network's indexer enclave's also from its grace past the
+// floor, 72 hours of its price; any other enclave with no month left is refused, which stops it (§9.9).
 
 package model
 
@@ -27,7 +33,8 @@ const (
 // on every replay. An unconfirmed reservation reclaimed by the sweep can be taken again by the same slot.
 //
 // KEYS: the projection and the unconfirmed set.
-// ARGV: op, kind, amount, mode, unconfirmed max age ms, memo ttl ms, held retry ms, rebuild retry ms.
+// ARGV: op, kind, amount, mode, unconfirmed max age ms, memo ttl ms, held retry ms, rebuild retry ms, the month's room,
+// the grace past the floor at suspension.
 // Reply: {outcome, retry ms, time ms, held amount}.
 var computeHoldIntervalScript = &operator.RedisScript{
 	Name: "compute-hold-interval",
@@ -54,18 +61,40 @@ if first then
 		return first
 	end
 end
+local month = cmp_int(ARGV[9], 'the month room')
+local grace = cmp_int(ARGV[10], 'the grace')
 local state = cmp_get(1, 'state')
-if state ~= 1 and state ~= 2 and (not running or state ~= 3) then
+local open = state == 1 or state == 2 or (running and state == 3)
+local suspended = running and state == 4
+local covered = math.min(amount, math.max(0, month))
+if not open and not (suspended and (covered > 0 or grace > 0)) then
 	return {'balance', '0', cmp_str(now), '0'}
 end
-local free = cmp_get(1, 'settled') - cmp_get(1, 'unsettled') + cmp_get(1, 'floor')
-if free <= 0 or (not running and free < amount) then
-	return {'balance', '0', cmp_str(now), '0'}
+local wanted = covered
+local rest = amount - covered
+if rest > 0 and (open or grace > 0) then
+	local free = cmp_get(1, 'settled') - cmp_get(1, 'unsettled') + cmp_get(1, 'floor')
+	if suspended then
+		free = free + math.max(0, grace)
+	end
+	if free <= 0 or (not running and free < rest) then
+		if covered == 0 or not running then
+			return {'balance', '0', cmp_str(now), '0'}
+		end
+	else
+		local part = math.min(rest, free)
+		local room = free - cmp_get(1, 'holds')
+		if room < part then
+			if covered == 0 or not running then
+				return {'held', ARGV[7], cmp_str(now), '0'}
+			end
+			part = math.max(0, room)
+		end
+		wanted = covered + part
+	end
 end
-local wanted = math.min(amount, free)
-local room = free - cmp_get(1, 'holds')
-if room < wanted then
-	return {'held', ARGV[7], cmp_str(now), '0'}
+if wanted <= 0 then
+	return {'balance', '0', cmp_str(now), '0'}
 end
 if first then
 	redis.call('HDEL', KEYS[1], 'x:' .. op)
@@ -86,6 +115,7 @@ local amount = cmp_int(ARGV[3], 'the interval amount')
 local running = ARGV[4] == 'running'
 local restore = ARGV[5] == '1'
 local pending_start = cmp_int(ARGV[8], 'the pending interval start')
+local month = math.max(0, cmp_int(ARGV[9], 'the month room'))
 local now = cmp_now()
 if not cmp_admits() then
 	if pending_start == 0 then
@@ -139,7 +169,7 @@ redis.call('ZREM', KEYS[2], op)
 if memo then
 	redis.call('HDEL', KEYS[1], 'x:' .. op)
 end
-if not running and (room < amount or (state ~= 1 and state ~= 2)) then
+if not running and (room + month < amount or (state ~= 1 and state ~= 2)) then
 	return {'held'}
 end
 return {'confirmed'}
@@ -148,7 +178,13 @@ return {'confirmed'}
 
 // Confirms an interval reservation. A durable open row can restore its hold under the SQL fence.
 func ComputeProjectionConfirmInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId, opKey operator.Id, mode ComputeIntervalHoldMode, amount int64, restore bool) (ComputeScriptOutcome, error) {
-	return computeProjectionConfirmInterval(env, ctx, settings, networkId, opKey, mode, amount, restore, 0)
+	return computeProjectionConfirmInterval(env, ctx, settings, networkId, opKey, mode, amount, restore, 0, 0)
+}
+
+// Confirms an interval reservation of an enclave whose month has monthNanoUsd left for it, which a requested
+// interval's room counts beside the balance (see the file header).
+func ComputeProjectionConfirmIntervalReserved(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId, opKey operator.Id, mode ComputeIntervalHoldMode, amount int64, restore bool, monthNanoUsd int64) (ComputeScriptOutcome, error) {
+	return computeProjectionConfirmInterval(env, ctx, settings, networkId, opKey, mode, amount, restore, 0, monthNanoUsd)
 }
 
 // Confirms a running interval whose SQL commit could not be verified, preserving its grid start across a rebuild.
@@ -157,7 +193,7 @@ func ComputeProjectionConfirmPendingInterval(env operator.Env, ctx context.Conte
 	if err != nil {
 		return "", err
 	}
-	return computeProjectionConfirmInterval(env, ctx, settings, networkId, opKey, ComputeIntervalHoldRunning, amount, false, millis)
+	return computeProjectionConfirmInterval(env, ctx, settings, networkId, opKey, ComputeIntervalHoldRunning, amount, false, millis, 0)
 }
 
 func computeProjectionIntervalStart(settings *ComputeLedgerSettings, start time.Time) (int64, error) {
@@ -169,11 +205,11 @@ func computeProjectionIntervalStart(settings *ComputeLedgerSettings, start time.
 	return millis, nil
 }
 
-func computeProjectionConfirmInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId, opKey operator.Id, mode ComputeIntervalHoldMode, amount int64, restore bool, pendingMillis int64) (ComputeScriptOutcome, error) {
+func computeProjectionConfirmInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId, opKey operator.Id, mode ComputeIntervalHoldMode, amount int64, restore bool, pendingMillis int64, monthNanoUsd int64) (ComputeScriptOutcome, error) {
 	if mode != ComputeIntervalHoldRequested && mode != ComputeIntervalHoldRunning {
 		return "", ErrComputeHoldPathUnbuilt
 	}
-	if amount <= 0 || computeLuaMaxExactInteger < amount {
+	if amount <= 0 || computeLuaMaxExactInteger < amount || monthNanoUsd < 0 || computeLuaMaxExactInteger < monthNanoUsd {
 		return "", fmt.Errorf("%w: the interval amount is out of range", ErrComputeProjectionArgs)
 	}
 	redis, err := computeProjectionRedis(env)
@@ -194,6 +230,7 @@ func computeProjectionConfirmInterval(env operator.Env, ctx context.Context, set
 			computeMillis(settings.UnconfirmedHoldMaxAge),
 			computeMillis(settings.ProjectionMemoTtl),
 			strconv.FormatInt(pendingMillis, 10),
+			strconv.FormatInt(monthNanoUsd, 10),
 		})
 	if err != nil {
 		return "", err
@@ -216,6 +253,10 @@ func computeProjectionHoldInterval(env operator.Env, ctx context.Context, settin
 	if err := computeProjectionAmount("the interval hold", request.HoldNanoUsd); err != nil {
 		return nil, err
 	}
+	if request.IntervalReserveNanoUsd < 0 || computeLuaMaxExactInteger < request.IntervalReserveNanoUsd ||
+		request.IntervalGraceNanoUsd < 0 || computeLuaMaxExactInteger < request.IntervalGraceNanoUsd {
+		return nil, fmt.Errorf("%w: an interval's month or grace is out of range", ErrComputeProjectionArgs)
+	}
 	redis, err := computeProjectionRedis(env)
 	if err != nil {
 		return nil, err
@@ -230,6 +271,8 @@ func computeProjectionHoldInterval(env operator.Env, ctx context.Context, settin
 		computeMillis(settings.ProjectionMemoTtl),
 		computeMillis(settings.HeldRetry),
 		computeMillis(settings.ProjectionRebuildRetry),
+		strconv.FormatInt(request.IntervalReserveNanoUsd, 10),
+		strconv.FormatInt(request.IntervalGraceNanoUsd, 10),
 	}
 	reply, err := redis.RunScript(ctx, computeHoldIntervalScript, keys, args)
 	if err != nil {

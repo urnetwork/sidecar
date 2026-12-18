@@ -88,6 +88,11 @@ func agentStubText(text string, settings *SkillSettings) string {
 // The stub of read's agent: its card's fields held to their grammars, the host from the config, the status's state
 // and run. writer labels it.
 func (self *AgentsClient) stub(read *AgentRead, writer string) *AgentStub {
+	return agentStubOf(read, writer, self.settings, self.inferSettings())
+}
+
+// Hold roster and agent-list identifiers to the same grammars.
+func agentStubOf(read *AgentRead, writer string, settings *SkillSettings, infer *InferSettings) *AgentStub {
 	card := read.Card.Card
 	stub := &AgentStub{
 		Name:   AgentStubWithheld,
@@ -96,18 +101,18 @@ func (self *AgentsClient) stub(read *AgentRead, writer string) *AgentStub {
 		State:  AgentStubWithheld,
 		Run:    AgentStubWithheld,
 		Parent: "none",
-		Writer: agentStubText(writer, self.settings),
+		Writer: agentStubText(writer, settings),
 	}
-	if name, err := ParseAgentName(string(card.Name), self.settings); err == nil {
+	if name, err := ParseAgentName(string(card.Name), settings); err == nil {
 		stub.Name = string(name)
 	}
-	stub.Host = agentStubText(read.Card.Host, self.settings)
-	if _, err := InferParseModelName(card.Model, self.inferSettings()); err == nil {
+	stub.Host = agentStubText(read.Card.Host, settings)
+	if _, err := InferParseModelName(card.Model, infer); err == nil {
 		stub.Model = card.Model
 	}
 	if card.Parent != "" {
 		stub.Parent = AgentStubWithheld
-		if parent, err := ParseAgentName(string(card.Parent), self.settings); err == nil {
+		if parent, err := ParseAgentName(string(card.Parent), settings); err == nil {
 			stub.Parent = string(parent)
 		}
 	}

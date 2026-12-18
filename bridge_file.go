@@ -2324,6 +2324,9 @@ type BridgeEgressRequest struct {
 	// daemon's flag: the action is version 5's, its card saying so. Never with the requirement, which version 5 never
 	// sets.
 	TookTainted bool
+	// The enclave sponsor's current review, where one was required. Called
+	// only for a new signature, never when reconciling an existing filing.
+	recheck func(context.Context) error
 }
 
 // The statement and the body an egress spec files: the mode in the clear, and under exits only a sealed body, nil
@@ -2510,6 +2513,11 @@ func (self *bridgeEgressEffect) Run(ctx context.Context, effectKey []byte) ([]by
 		sealedBody = body
 	}
 	testHookBarrier("bridge_file.egress.before", markerName)
+	if self.request.recheck != nil {
+		if err := self.request.recheck(ctx); err != nil {
+			return notDone(fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err))
+		}
+	}
 	act, err := filer.statementAct(ctx, self.origin, bridge.SignedType_SIGNED_BRIDGE_EGRESS, statement, sealedBody)
 	if err != nil {
 		return notDone(err)

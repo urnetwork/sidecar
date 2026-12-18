@@ -7,8 +7,10 @@
 //
 //	GET  /compute/balance       a sidecar or the network's credential
 //	POST /compute/checkout      MayBuy
-//	GET  /compute/auto-renew    MayBuy
-//	POST /compute/auto-renew    MayBuy
+//	GET  /compute/tiers         plans, with account information for member devices
+//	POST /compute/request       an untagged member device
+//	GET  /compute/paygo         member read, signed-in web payer setup
+//	POST /compute/paygo         member read, signed-in web payer setup
 //	GET  /compute/charges       SeesNetwork, or a Member's own (SeesMember); ?cursor=&limit=, as the device pages
 //	GET  /compute/statement     as charges
 //	GET  /compute/spend         as charges, and only from the person's consented device, on Community the network's
@@ -17,6 +19,10 @@
 //	POST /compute/promo/redeem  MayBuy
 //	GET  /compute/terms         a member device or the network's credential
 //	POST /compute/terms         an Owner or an Admin, from an untagged sidecar or the network's credential
+//	GET  /compute/reserve       a member device or the network's credential; ?enclave_id= (DESIGN-SECOND-PASS.md
+//	                            §48.17)
+//	POST /compute/reserve       an untagged member device, never an agent's, an enclave's or the network's credential;
+//	                            its handler checks the enclave's sponsor, or an Owner or Admin for the indexer
 //
 // A handler takes the process's global Env (operator.GlobalEnv, owner decision 594), the caller, and the request: a
 // GET's query, which the frame holds to the route's own keys, or a POST's JSON body, which the frame holds to its size
@@ -177,6 +183,31 @@ var (
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
 	}
+	computeApiUntaggedMemberDevice = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil && caller.MemberId != nil &&
+			!caller.Tagged && !caller.Enclave && !caller.DelegationAdmitted {
+			return nil
+		}
+		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+	}
+	computeApiTiersMember = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Credential == ComputeApiCredentialNetwork && !caller.CommunityOwnerSignedIn && !caller.WebSignedIn {
+			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+		}
+		return computeApiPaygoRead(caller)
+	}
+	computeApiPaygoRead = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.personSurface() || caller.Community && caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil && !caller.Tagged && !caller.Enclave && !caller.DelegationAdmitted {
+			return nil
+		}
+		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+	}
+	computeApiPaygoSetup = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Credential != ComputeApiCredentialNetwork || !caller.WebSignedIn || caller.MemberId == nil {
+			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+		}
+		return computeApiMayRefund(caller)
+	}
 	computeApiMayAcceptTerms = func(caller *ComputeApiCaller) *ComputeApiRefusal {
 		if !caller.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_ADMIN) {
 			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalRoleRequired)
@@ -193,8 +224,11 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 	return []*ComputeApiRoute{
 		route(http.MethodGet, "/compute/balance", computeApiSidecarOrNetwork),
 		route(http.MethodPost, "/compute/checkout", computeApiMayBuy),
-		route(http.MethodGet, "/compute/auto-renew", computeApiMayBuy),
-		route(http.MethodPost, "/compute/auto-renew", computeApiMayBuy),
+		route(http.MethodPost, "/compute/credits/crypto", computeApiInvoiceDevice),
+		route(http.MethodGet, "/compute/tiers", computeApiTiersMember),
+		route(http.MethodPost, "/compute/request", computeApiUntaggedMemberDevice),
+		route(http.MethodGet, "/compute/paygo", computeApiPaygoRead),
+		route(http.MethodPost, "/compute/paygo", computeApiPaygoSetup),
 		route(http.MethodGet, "/compute/charges", computeApiMaySee, "cursor", "limit"),
 		route(http.MethodGet, "/compute/statement", computeApiMaySee, "month"),
 		route(http.MethodGet, "/compute/spend", computeApiMaySeeFromConsentedDevice, "by", "days"),
@@ -202,6 +236,8 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		route(http.MethodPost, "/compute/promo/redeem", computeApiMayBuy),
 		route(http.MethodGet, "/compute/terms", computeApiMemberDeviceOrNetwork),
 		route(http.MethodPost, "/compute/terms", computeApiMayAcceptTerms),
+		route(http.MethodGet, "/compute/reserve", computeApiMemberDeviceOrNetwork, "enclave_id"),
+		route(http.MethodPost, "/compute/reserve", computeApiUntaggedMemberDevice),
 	}
 }
 

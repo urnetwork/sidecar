@@ -156,7 +156,7 @@ var approvalComputeSectionFields = map[string]string{
 }
 
 // The fields that hold nano-USD, by message and field name.
-var approvalComputeUsdFields = []string{"EnclaveFields.price_per_hour", "BudgetFields.amount", "BudgetFields.current"}
+var approvalComputeUsdFields = []string{"EnclaveFields.price_per_hour", "EnclaveFields.reserve_nano_usd", "BudgetFields.amount", "BudgetFields.current"}
 
 // The fields that hold unix seconds, by message and field name.
 var approvalComputeSecondsFields = []string{"BundleManifest.first", "BundleManifest.last"}
@@ -164,6 +164,7 @@ var approvalComputeSecondsFields = []string{"BundleManifest.first", "BundleManif
 // The names of the numbered values version 5's uint32 fields carry, by message and field name (§16.3, §23.9, §25.10,
 // §27.9, §28.8; QD-1391's direct).
 var approvalComputeValueNames = map[string]map[uint64]string{
+	"EnclaveFields.reserve_month":   {uint64(enclaveReserveOn): "on", uint64(enclaveReserveOff): "off"},
 	"CanonicalAction.egress_mode":   {1: "auto", 2: "exits", 3: "none", uint64(approvalComputeEgressModeDirect): "direct"},
 	"BudgetFields.period":           {1: "day", 2: "month", 3: "run"},
 	"SendFields.mode":               {1: "prompt", 2: "steer", 3: "follow_up"},
@@ -392,16 +393,20 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 			renderer.message(strings.TrimSuffix(approvalRenderSealedPrefix, "."), args.Detail.ProtoReflect())
 		}
 	}
-	renderer.kindChecks(args.Disclosures)
+	renderer.kindChecks(request, args.Disclosures)
 	render.Compute.Auto = SafetyAskCardOf(request, args.AutoReason, args.RunningDevice)
 	render.Meaning = renderer.meaning(args.Detail)
 	render.Unshown = 0 < len(render.Compute.Withheld)
 	return render
 }
 
+// The specific exposure the network's mail setup and the approving
+// device must both show for the dedicated host (§11.10, Q-CATH-9).
+const enclaveIndexerCathedralMailWarning = "Cathedral and anyone with URnetwork's account key can read this mail, including password reset messages."
+
 // What each kind's card needs beyond its fields: kind 19's disclosure line, kind 23's host held to its URL, and the
 // kinds whose card this render does not build.
-func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDisclosureLines) {
+func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, disclosures ApprovalComputeDisclosureLines) {
 	action := self.action
 	switch SidecarActionKind(action.GetKind()) {
 	case SidecarActionEnclaveCreate:
@@ -434,7 +439,7 @@ func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDiscl
 		send := action.GetSend()
 		if 0 < len(send.GetRefs()) && send.GetText() == "" && send.GetStdin() == "" {
 			// a release: its versions' writer, taint and whole text are what the card shows (§16.3)
-			self.withhold("a release's versions are shown with their writer, taint and whole text only where this device reads them")
+			self.release(request, disclosures)
 		}
 	case SidecarActionCalendarWrite:
 		// the calendar's card (approval_compute_calendar.go) replaces this where the approver's device builds it
@@ -483,8 +488,20 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			self.named("enclave.provider", "no provider"), self.named("enclave.label", "none"),
 			self.named("enclave.shape", "none"), approvalComputeUsd(enclave.GetPricePerHour()),
 			self.named("egress_mode", "unset"))
+		switch enclave.GetReserveMonth() {
+		case enclaveReserveOn:
+			meaning += ", and reserves " + approvalComputeUsd(enclave.GetReserveNanoUsd()) + " for 30 days"
+		case enclaveReserveOff:
+			meaning += ", with no month reserved"
+		}
+		if enclave.GetProvider() == EnclaveProviderCathedral && enclave.GetLabel() == "" {
+			meaning += ". " + EnclaveCathedralBadge
+		}
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
 			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"
+			if self.compute.DisclosureId == "enclave:cathedral" && enclave.GetLabel() == "" {
+				meaning += ". " + enclaveIndexerCathedralMailWarning
+			}
 		}
 		return meaning
 	case SidecarActionEnclaveEgressDirect:
