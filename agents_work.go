@@ -672,17 +672,20 @@ func (self *agentWorkItemList) summaryWithLock(previewCount int) *agentWorkItemS
 
 // A private view of the reported plan. Text in these fields is plain text for the person's views.
 type agentWorkSnapshot struct {
-	Graph        *AgentWorkGraph     `json:"graph,omitempty"`
-	Goal         string              `json:"goal"`
-	GoalRevision uint64              `json:"goal_revision"`
-	Revision     uint64              `json:"revision"`
-	OpenEnded    bool                `json:"open_ended,omitempty"`
-	Source       string              `json:"source"`
-	UpdatedAt    time.Time           `json:"updated"`
-	ClosedAt     time.Time           `json:"closed_at,omitzero"`
-	Counts       agentWorkCounts     `json:"counts"`
-	Done24h      *int                `json:"done_24h,omitempty"`
-	Progress     *AgentWorkProgress  `json:"progress,omitempty"`
+	Graph        *AgentWorkGraph    `json:"graph,omitempty"`
+	Goal         string             `json:"goal"`
+	GoalRevision uint64             `json:"goal_revision"`
+	Revision     uint64             `json:"revision"`
+	OpenEnded    bool               `json:"open_ended,omitempty"`
+	Source       string             `json:"source"`
+	UpdatedAt    time.Time          `json:"updated"`
+	ClosedAt     time.Time          `json:"closed_at,omitzero"`
+	Counts       agentWorkCounts    `json:"counts"`
+	Done24h      *int               `json:"done_24h,omitempty"`
+	Progress     *AgentWorkProgress `json:"progress,omitempty"`
+	// Only the sealed status projection includes these display hints.
+	NeedsYou     uint16              `json:"needs_you,omitempty"`
+	Oldest       *AgentStatusWait    `json:"oldest,omitempty"`
 	Added        int                 `json:"added,omitempty"`
 	Steps        []agentWorkStepView `json:"steps"`
 	Truncated    bool                `json:"truncated,omitempty"`

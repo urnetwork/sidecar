@@ -385,6 +385,7 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 	text := stdout.String()
 	for _, want := range []string{
 		"Status: ● Working  [########--] 1 of 2 steps finished  needs you (1)  running go test\n",
+		"needs you (1) · oldest approval since 2026-12-15 12:00Z",
 		"Reported by the program · Migrate the repos\n  [Done] Scan\n",
 		"  [Doing] Migrate · 2 of 3 items finished · 1 failed\n      [Failed] search-ui · tests time out\n",
 	} {

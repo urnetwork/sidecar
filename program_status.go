@@ -12,8 +12,8 @@
 //	            reachable (ProjectAgentWorkRun). This device's agents are its Harness's own measure; another device's
 //	            are its status, where offline, or working, waiting or blocked and older than StatusStaleAfter, reads as
 //	            unreachable. A retired agent is settled, so idle
-//	needs_you   the run's waits on the person this device's Harness measures, and a paused schedule's; another
-//	            device's status carries no waits yet, so its agents add none
+//	needs_you   this run's measured waits, each remote agent's latest sealed summary, and a paused schedule.
+//	            Losing reachability changes busy independently of a person's unanswered requests.
 //	progress    the run's entry agent's plan: this device's Harness's live projection, else the entry's status's work,
 //	            checked as a status reader checks it; kind none, its running agents as open, where neither holds one
 //	text        the goal, step titles and item names are the program's plain text, and activity is cleaned and cut as
@@ -287,13 +287,9 @@ func (self *ProgramList) statusMember(agent *programLiveAgent, scope Id, now tim
 }
 
 // The run's projection: its agents' measures, its entry's plan, and a paused schedule's wait on the person.
-func (self *ProgramList) runProjection(read *programListRead, program Id, run *programStatusRun) AgentWorkRunProjection {
-	attention := []AgentWorkAttention{}
-	if schedule := read.schedules[program]; schedule != nil && schedule.Paused {
-		attention = append(attention, AgentWorkAttention{Kind: AgentWorkAttentionPausedSchedule, Id: "schedule:" + program.String()})
-	}
+func (self *ProgramList) runProjection(read *programListRead, program Id, run *programStatusRun, selected bool) AgentWorkRunProjection {
 	if run == nil {
-		return ProjectAgentWorkRun(Id{}, Id{}, nil, attention)
+		run = &programStatusRun{}
 	}
 	members := []AgentWorkMember{}
 	for _, agent := range run.agents {
@@ -303,7 +299,15 @@ func (self *ProgramList) runProjection(read *programListRead, program Id, run *p
 	if run.entry != nil {
 		entryId = run.entry.agentId
 	}
-	return ProjectAgentWorkRun(run.runId, entryId, members, attention)
+	projection := ProjectAgentWorkRun(run.runId, entryId, members, nil)
+	// A pause belongs to the program once, including without a run. It has no measured
+	// start time, so count it without displacing the oldest timed observation.
+	if schedule := read.schedules[program]; selected && schedule != nil && schedule.Paused {
+		projection.NeedsYou++
+		projection.Progress.TimeLeftS = nil
+	}
+	run.addRemoteWaits(&projection)
+	return projection
 }
 
 // The program's status over one read's agents.
@@ -316,7 +320,7 @@ func (self *ProgramList) statusOf(read *programListRead, program Id, agents []*p
 	}
 	runs := programStatusRuns(mine)
 	selected := programStatusSelected(runs)
-	projection := self.runProjection(read, program, selected)
+	projection := self.runProjection(read, program, selected, true)
 	status := &ProgramStatus{
 		V: ProgramStatusVersion, Program: program, Busy: projection.Busy, Activity: projection.Activity,
 		NeedsYou: projection.NeedsYou, DevicesOffline: projection.DevicesOffline,
@@ -422,15 +426,17 @@ func (self *ProgramList) pageStatus(read *programListRead, page *ProgramPage, pr
 		}
 	}
 	runs := programStatusRuns(mine)
-	page.Work = programStatusPlan(programStatusSelected(runs))
+	selected := programStatusSelected(runs)
+	page.Work = programStatusPlan(selected)
 	for _, pageRun := range page.Runs {
 		index := slices.IndexFunc(runs, func(run *programStatusRun) bool { return run.runId == pageRun.RunId })
 		if pageRun.RunId == (Id{}) || index < 0 {
 			continue
 		}
-		projection := self.runProjection(read, program, runs[index])
+		projection := self.runProjection(read, program, runs[index], selected == runs[index])
 		progress := programStatusProgressOf(projection.Progress)
 		pageRun.Busy, pageRun.NeedsYou, pageRun.Progress = projection.Busy, projection.NeedsYou, &progress
+		pageRun.Oldest = programStatusOldest(&projection)
 		if pageRun.Busy == AgentStateBlocked {
 			pageRun.Busy = AgentStateWaiting
 		}

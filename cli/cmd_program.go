@@ -332,6 +332,28 @@ func urProgramProgressText(progress *sidecar.ProgramStatusProgress, needsYou int
 	return strings.Join(parts, " · ")
 }
 
+// Show only a bounded description and UTC minute from the status. No arbitrary value from
+// a daemon, even an older or unknown kind, is a terminal label or an approval target.
+func urProgramWaitText(hint *sidecar.AgentStatusWait) string {
+	if hint == nil || hint.At.IsZero() {
+		return ""
+	}
+	var kind string
+	switch hint.Kind {
+	case sidecar.AgentWorkAttentionApproval:
+		kind = "approval"
+	case sidecar.AgentWorkAttentionQuestion:
+		kind = "question"
+	case sidecar.AgentWorkAttentionHarnessPrompt:
+		kind = "harness prompt"
+	case sidecar.AgentWorkAttentionPlanLimit:
+		kind = "plan limit"
+	default:
+		return ""
+	}
+	return " · oldest " + kind + " since " + hint.At.UTC().Format("2006-01-02 15:04Z")
+}
+
 // A status in one line: its dot, its bar and words, how many runs run, and Needs you with its count.
 func urProgramStatusText(status *sidecar.ProgramStatus) string {
 	parts := []string{urProgramBusyText(status.Busy), urProgramProgressText(&status.Progress, status.NeedsYou)}
@@ -513,7 +535,7 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			line += "  " + urProgramBusyText(run.Busy) + "  " + urProgramProgressText(run.Progress, run.NeedsYou)
 		}
 		if 0 < run.NeedsYou {
-			line += fmt.Sprintf("  needs you (%d)", run.NeedsYou)
+			line += fmt.Sprintf("  needs you (%d)", run.NeedsYou) + urProgramWaitText(run.Oldest)
 		}
 		cli.printf("  %s\n", sidecar.HarnessSanitizeLine(line))
 	}
