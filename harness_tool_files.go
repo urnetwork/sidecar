@@ -346,7 +346,7 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	if _, err := workspace.WriteFile(write.Path, []byte(write.Content)); err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: "Successfully wrote to " + write.Path, Trust: HarnessToolTrusted}, nil
+	return &HarnessToolResult{Text: "Successfully wrote to " + write.Path, Trust: HarnessToolTrusted, writtenPath: write.Path}, nil
 }
 
 // One replacement.
@@ -594,9 +594,10 @@ func (self *harnessEditArgs) execute(ctx context.Context) (*HarnessToolResult, e
 		return nil, err
 	}
 	return &HarnessToolResult{
-		Text:    fmt.Sprintf("Successfully replaced %d block(s) in %s.", len(edit.Edits), edit.Path),
-		Details: details,
-		Trust:   HarnessToolTrusted,
+		writtenPath: edit.Path,
+		Text:        fmt.Sprintf("Successfully replaced %d block(s) in %s.", len(edit.Edits), edit.Path),
+		Details:     details,
+		Trust:       HarnessToolTrusted,
 	}, nil
 }
 

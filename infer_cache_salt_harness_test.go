@@ -36,10 +36,29 @@ func testHarnessSaltPrompt(t *testing.T, agent HarnessAgent, text string) {
 	}
 }
 
+// A summary fork and the foreground turn can reach the provider in either
+// order. Require exactly one summary for the run and check its own salt.
+func testHarnessSaltSummary(t *testing.T, requests []*InferRequest) *InferRequest {
+	t.Helper()
+	var summary *InferRequest
+	for _, request := range requests {
+		if len(request.Messages) > 0 && strings.HasPrefix(request.Messages[len(request.Messages)-1].Text(), harnessCompactionInstruction) {
+			if summary != nil {
+				t.Fatal("a single compaction made multiple summary calls")
+			}
+			summary = request
+		}
+	}
+	if summary == nil {
+		t.Fatalf("no summary among %d requests", len(requests))
+	}
+	return summary
+}
+
 // Two runs of one member record different salts. Each records its own as the first line of its system message, and
 // every call of the run, a compaction's among them, sends that line.
 func TestHarnessRunRecordsItsOwnSalt(t *testing.T) {
-	// a 32k window, which the first prompt's 25,000 tokens pass, so the second prompt compacts first
+	// a 32k window, which the first prompt's 25,000 tokens pass, so the second prompt starts a summary
 	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
 	entry.ContextWindow = 32768
 	router := newHarnessScriptedRouter(t, entry)
@@ -48,13 +67,15 @@ func TestHarnessRunRecordsItsOwnSalt(t *testing.T) {
 	first := world.agent(t, &HarnessAgentSpec{Name: "first", Instructions: "Be brief."})
 	testHarnessSaltPrompt(t, first, strings.Repeat("a", 100000))
 	testHarnessSaltPrompt(t, first, "a short question")
+	first.(*harnessAgent).summaries.Wait()
 	second := world.agent(t, &HarnessAgentSpec{Name: "second", Instructions: "Be brief."})
 	testHarnessSaltPrompt(t, second, "a short question")
 
 	requests := router.made()
-	if len(requests) != 4 || !strings.HasPrefix(requests[1].Messages[len(requests[1].Messages)-1].Text(), "Summarize the conversation") {
-		t.Fatalf("%d requests, or the second is no compaction's", len(requests))
+	if len(requests) != 4 {
+		t.Fatalf("got %d requests, want two turns and a summary, then another run", len(requests))
 	}
+	testHarnessSaltSummary(t, requests[:3])
 	lines := testHarnessSaltLines(t, requests)
 	if lines[0] != lines[1] || lines[0] != lines[2] {
 		t.Errorf("one run's calls salt %q", lines[:3])
@@ -193,15 +214,18 @@ func TestHarnessReopenCompactsAnOlderRunWithItsRecordedSalt(t *testing.T) {
 	priorQuestion := strings.Repeat("a", 3600)
 	legacy := newTestLegacyHarnessRun(t, router, priorQuestion)
 	router.script(harnessTextCall("Old question summarized."), harnessTextCall("Answer after upgrade."))
-	testHarnessSaltPrompt(t, legacy.reopen(t), "After the upgrade.")
+	agent := legacy.reopen(t)
+	testHarnessSaltPrompt(t, agent, "After the upgrade.")
+	agent.summaries.Wait()
 	requests := router.made()
-	if len(requests) != 2 || !strings.HasPrefix(requests[0].Messages[len(requests[0].Messages)-1].Text(), harnessCompactionInstruction) {
-		t.Fatalf("expected a summary call followed by a turn, got %d calls", len(requests))
+	if len(requests) != 2 {
+		t.Fatalf("expected a summary and a turn, got %d calls", len(requests))
 	}
+	summary := testHarnessSaltSummary(t, requests)
 	if lines := testHarnessSaltLines(t, requests); lines[0] != lines[1] {
 		t.Fatal("the compaction and the turn should use the run's recorded salt")
 	}
-	if requests[0].Messages[1].Text() != priorQuestion {
+	if summary.Messages[1].Text() != priorQuestion {
 		t.Fatal("the summary's request lost the original context")
 	}
 }

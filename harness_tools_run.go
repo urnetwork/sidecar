@@ -35,6 +35,7 @@ import (
 type harnessCallResult struct {
 	readResult  bool
 	resumeError error
+	writtenPath string
 	// A command's actual built-in for retention, redaction and billing.
 	commandTool string
 	readback    harnessReadback
@@ -123,11 +124,6 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	resolvedCall := *toolCall
 	resolvedCall.Name, resolvedCall.Arguments = spec.Name, args
 	call := self.newLoopCall(run, &resolvedCall)
-	// The native plan report writes only to the staged copy of this run.
-	// Keep ordinary writes and item changes blocked until Go.
-	if work, ok := tool.(*harnessWorkTool); ok && spec.BuiltIn && work.name == AgentToolWorkPlan && run != self.run {
-		call.planFirst = false
-	}
 	if self.laterCall(tool, args) {
 		if job != nil {
 			job.later = true
@@ -141,6 +137,11 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 			result.isError, result.text = true, "Later work stopped at the deadline."
 			return result
 		}
+	}
+	// The native plan report writes only to the staged copy of this run.
+	// Keep ordinary writes and item changes blocked until Go.
+	if work, ok := tool.(*harnessWorkTool); ok && spec.BuiltIn && work.name == AgentToolWorkPlan && run != self.run {
+		call.planFirst = false
 	}
 	defer self.harness.parked.release(call)
 	call.job = job
@@ -186,6 +187,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		return result
 	}
 	result.readback = call.readback
+	result.writtenPath = ran.result.writtenPath
 	result.text = ran.result.Text
 	result.details = ran.result.Details
 	result.keep = ran.keep
@@ -527,7 +529,6 @@ func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCall
 
 // Writes the ordinary result entry before work state or result messages become visible.
 func (self *harnessAgent) journalToolResult(ctx context.Context, result *harnessCallResult, settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
-	self.amplifier.readback.add(result.readback)
 	self.progress.observe(result, self.harness.settings.ProgressHistoryCount)
 	var meter *HarnessTurnMeter
 	if settleMeter != nil {
@@ -555,6 +556,16 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	entry, err := self.journalMessageOf(ctx, journaled, result.untrusted, "tool "+result.toolCall.Name, tool)
 	if err != nil {
 		return nil, err
+	}
+	// An immediate job receipt carries no completed mutation. Only a
+	// successful native result can name a file for end-of-run verification.
+	self.amplifier.readback.add(result.readback)
+	if !result.isError && result.writtenPath != "" {
+		if self.amplifier.files == nil {
+			self.amplifier.files = map[string]bool{}
+		}
+		self.amplifier.files[result.writtenPath] = true
+		self.memory.repair.changed(result.writtenPath)
 	}
 	self.observeItemArrivals(tool.Name, result, time.UnixMilli(timestampMs))
 	self.noteContextEditAuthority(entry.Id(), result.authority)
