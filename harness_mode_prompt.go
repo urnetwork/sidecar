@@ -133,7 +133,7 @@ func harnessModeSections(mode HarnessMode, saltLine string, skillText string, to
 func harnessPiToolsOf(set *harnessToolSet) []*HarnessPiTool {
 	tools := []*HarnessPiTool{}
 	for _, tool := range set.tools {
-		tools = append(tools, &HarnessPiTool{Name: tool.Name(), Description: tool.Description(), Parameters: tool.Schema()})
+		tools = append(tools, &HarnessPiTool{Name: tool.Name(), Description: tool.Description(), Parameters: harnessJobSchema(tool)})
 	}
 	return tools
 }
