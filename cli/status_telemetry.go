@@ -71,6 +71,9 @@ func printUrStatusTelemetry(ctx context.Context, cli *urCli) {
 	if err := cli.callDaemon(ctx, urMethodStatusTelemetry, struct{}{}, false, status); err != nil {
 		return
 	}
+	if !status.Serving && status.Reason != "" {
+		cli.statusNeedsDoctor = true
+	}
 	printUrTelemetryStatus(cli, status)
 }
 

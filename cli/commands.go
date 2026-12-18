@@ -149,6 +149,8 @@ type urSettings struct {
 	CloudBoot *cloudBootSettings
 	// ur update's caps, times and paths (cmd_update.go).
 	Update *urUpdateSettings
+	// The independent check deadlines and the administrator's update policy.
+	Doctor *urDoctorSettings
 }
 
 // The defaults, a fresh value each call.
@@ -179,6 +181,7 @@ func defaultUrSettings() *urSettings {
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
 		CloudBoot:         defaultCloudBootSettings(),
 		Update:            defaultUrUpdateSettings(),
+		Doctor:            defaultUrDoctorSettings(),
 	}
 }
 
@@ -188,11 +191,14 @@ type urLoginFunction func(ctx context.Context, cli *urCli, invite string) (authK
 
 // One ur process: its instance, its streams and the seams a test replaces. Every field is set by newUrCli.
 type urCli struct {
-	settings *urSettings
-	instance string
-	stdin    io.Reader
-	stdout   io.Writer
-	stderr   io.Writer
+	// Only an explicit --instance restricts the local doctor report to one instance.
+	instanceSelected  bool
+	statusNeedsDoctor bool
+	settings          *urSettings
+	instance          string
+	stdin             io.Reader
+	stdout            io.Writer
+	stderr            io.Writer
 	// whether stdin is a terminal, which decides what bare ur does
 	stdinIsTerminal func() bool
 	// whether stdout is a terminal, which decides whether ur search shows untrusted text and drops control characters
@@ -238,7 +244,9 @@ type urCli struct {
 	cwd func() (string, error)
 	pid int
 	// what ur update reads of the computer and runs on it (cmd_update.go); nil is the system's
-	updateHost *urUpdateHost
+	updateHost         *urUpdateHost
+	installSettings    *urInstallSettings
+	installDisclosures *[]string
 }
 
 // This process's ur.
@@ -269,6 +277,7 @@ func newUrCli() *urCli {
 		cwd:              os.Getwd,
 		pid:              os.Getpid(),
 		updateHost:       newUrUpdateHost(),
+		installSettings:  defaultUrInstallSettings(),
 	}
 	cli.openSocketSession = cli.socketSession
 	cli.stdoutIsTerminal = func() bool { return isTerminal(os.Stdout) }
@@ -302,6 +311,7 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 		fmt.Fprintf(self.stderr, "ur: %s\n", err)
 		return urExitUsage
 	}
+	self.instanceSelected = instanceFlag != ""
 	instance := instanceFlag
 	if instance == "" {
 		instance = self.getenv("UR_INSTANCE")
@@ -381,7 +391,11 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 func (self *urCli) commandExit(name string, err error) int {
 	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
-		fmt.Fprintf(self.stderr, "ur %s: %s\n", name, sidecar.RedactAuthKey(err.Error()))
+		reason := sidecar.RedactAuthKey(err.Error())
+		if (name == "install" || name == "setup" || name == "uninstall") && !strings.Contains(reason, "ur doctor") {
+			reason += ", or run ur doctor"
+		}
+		fmt.Fprintf(self.stderr, "ur %s: %s\n", name, reason)
 		// a command whose exit code is part of its contract names it (ur record verify's 2)
 		var exit *urExitError
 		if errors.As(err, &exit) {
