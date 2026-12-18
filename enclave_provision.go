@@ -119,6 +119,9 @@ type enclaveAttempt struct {
 // Revalidate the sponsor and freshness ticket on every sensitive step.
 // An older acknowledged disclosure under grace never admits a new room.
 func (self *enclaveAttempt) current(ctx context.Context) error {
+	if !enclaveHousekeepCurrent(ctx) {
+		return ErrSidecarGateDenied
+	}
 	p := self.host
 	review := self.review
 	if review.Provider != EnclaveProviderCathedral || review.Label != "" || review.NeedsDisclosure || review.DisclosureVersion < 2 {
@@ -703,6 +706,9 @@ func (self *EnclaveProvisioner) restart(ctx context.Context, target EnclaveLifec
 	if err != nil {
 		return none, err
 	}
+	if !enclaveHousekeepCurrent(ctx) {
+		return none, ErrSidecarGateDenied
+	}
 	if err = source.AuthorizeEnclaveStart(ctx, target, *review, mode, key); err != nil {
 		return none, err
 	}
@@ -710,7 +716,7 @@ func (self *EnclaveProvisioner) restart(ctx context.Context, target EnclaveLifec
 		return none, err
 	}
 	fresh, err := self.lifecycle.Keeper.Card(ctx, target.EnclaveId)
-	if err != nil || fresh == nil || fresh.Target != target || !fresh.CanStart || mode == EnclaveStartKeeper && !fresh.Restart {
+	if err != nil || fresh == nil || !enclaveHousekeepCurrent(ctx) || fresh.Target != target || !fresh.CanStart || mode == EnclaveStartKeeper && !fresh.Restart {
 		return none, ErrSidecarGateDenied
 	}
 	attempt.state.EffectKey = enclaveWireKey(key[:])

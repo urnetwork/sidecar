@@ -30,6 +30,13 @@ type DaemonNetwork struct {
 	Sidecar   *Sidecar
 }
 
+// Keep cancellation under the registry lock. Component detachment
+// follows outside it, since it may call back into the running device.
+type daemonEnclaveRegistration interface {
+	Close()
+	detach()
+}
+
 // Hosts sidecar as networkId's, refusing a second Sidecar for a network and a nil one.
 func (self *Daemon) AddSidecar(networkId Id, sidecar *Sidecar) error {
 	if sidecar == nil || networkId == (Id{}) {
@@ -43,6 +50,9 @@ func (self *Daemon) AddSidecar(networkId Id, sidecar *Sidecar) error {
 	if _, ok := self.networkIdSidecars[networkId]; ok {
 		return ErrDaemonNetworkHosted
 	}
+	if err := self.addEnclaveKeeperLocked(networkId, sidecar); err != nil {
+		return err
+	}
 	self.networkIdSidecars[networkId] = sidecar
 	return nil
 }
@@ -50,10 +60,33 @@ func (self *Daemon) AddSidecar(networkId Id, sidecar *Sidecar) error {
 // Stops hosting networkId, answering the Sidecar it hosted, which the caller closes. A network not hosted answers nil.
 func (self *Daemon) RemoveSidecar(networkId Id) *Sidecar {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	sidecar := self.networkIdSidecars[networkId]
 	delete(self.networkIdSidecars, networkId)
+	keeper := self.enclaveKeepers[networkId]
+	delete(self.enclaveKeepers, networkId)
+	if keeper != nil {
+		keeper.Close()
+	}
+	self.stateLock.Unlock()
+	if keeper != nil {
+		keeper.detach()
+	}
 	return sidecar
+}
+
+// Shutdown also ends registrations for devices that outlive their
+// daemon. Their callers still own the devices and their removal.
+func (self *Daemon) stopEnclaveKeepers() {
+	self.stateLock.Lock()
+	keepers := self.enclaveKeepers
+	self.enclaveKeepers = nil
+	for _, keeper := range keepers {
+		keeper.Close()
+	}
+	self.stateLock.Unlock()
+	for _, keeper := range keepers {
+		keeper.detach()
+	}
 }
 
 // Every hosted network, in network id order.

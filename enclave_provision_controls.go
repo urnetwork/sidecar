@@ -51,7 +51,7 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 		if err != nil {
 			return err
 		}
-		if card.Target != target || card.MakeBeforeBreak != makeBeforeBreak || ctx.Err() != nil {
+		if card.Target != target || card.MakeBeforeBreak != makeBeforeBreak || !enclaveHousekeepCurrent(ctx) {
 			return ErrEnclaveSettingsConflict
 		}
 		plan, replacing := ctx.Value(enclaveReplacementKey{}).(EnclaveProfileReplacement)

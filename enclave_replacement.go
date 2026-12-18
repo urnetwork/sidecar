@@ -41,8 +41,11 @@ type enclaveReplacementKey struct{}
 func (self *EnclaveKeeper) replaceProfile(ctx context.Context, plan EnclaveProfileReplacement) error {
 	if self.AuthorizeReplacement == nil || self.StartNext == nil || plan.Keeper == (Id{}) || plan.Member == (Id{}) ||
 		plan.Vault == (Id{}) || plan.Target.SidecarId == (Id{}) || plan.Target.Incarnation == ^uint64(0) ||
-		plan.ExpiresMs <= self.Clock.Now().UnixMilli() || ctx.Err() != nil {
+		plan.ExpiresMs <= self.Clock.Now().UnixMilli() || !enclaveHousekeepCurrent(ctx) {
 		return ErrSidecarGateDenied
+	}
+	if !enclaveHousekeepClaim(ctx, plan.Target, false) {
+		return ErrEnclaveLaunchPending
 	}
 	if err := self.AuthorizeReplacement(ctx, plan); err != nil {
 		return err
@@ -51,7 +54,7 @@ func (self *EnclaveKeeper) replaceProfile(ctx context.Context, plan EnclaveProfi
 	if err != nil {
 		return err
 	}
-	if !current.Replace || current.replacement != plan || ctx.Err() != nil {
+	if !current.Replace || current.replacement != plan || !enclaveHousekeepCurrent(ctx) {
 		return ErrEnclaveSettingsConflict
 	}
 	return self.StartNext(context.WithValue(ctx, enclaveReplacementKey{}, plan), plan.Target, plan.MakeBeforeBreak)

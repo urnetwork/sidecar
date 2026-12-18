@@ -203,9 +203,15 @@ func (self *EnclaveKeeper) Housekeep(ctx context.Context, enclaveId Id) (*Enclav
 	if err != nil {
 		return nil, err
 	}
+	if !enclaveHousekeepCurrent(ctx) {
+		return card, ErrSidecarGateDenied
+	}
 	if card.RevokeLost {
 		if self.RevokeLost == nil {
 			return card, ErrEnclaveSettingsUnavailable
+		}
+		if !enclaveHousekeepClaim(ctx, card.Target, true) {
+			return card, ErrEnclaveLaunchPending
 		}
 		if err := self.RevokeLost(ctx, card.Target); err != nil {
 			return card, err
@@ -215,7 +221,7 @@ func (self *EnclaveKeeper) Housekeep(ctx context.Context, enclaveId Id) (*Enclav
 		if err != nil {
 			return nil, err
 		}
-		if card.Target != original {
+		if card.Target != original || !enclaveHousekeepCurrent(ctx) {
 			return nil, ErrEnclaveSettingsConflict
 		}
 	}
@@ -228,6 +234,9 @@ func (self *EnclaveKeeper) Housekeep(ctx context.Context, enclaveId Id) (*Enclav
 		}
 		if err := ctx.Err(); err != nil {
 			return card, err
+		}
+		if !enclaveHousekeepClaim(ctx, card.Target, false) {
+			return card, ErrEnclaveLaunchPending
 		}
 		return card, self.StartNext(ctx, card.Target, card.MakeBeforeBreak)
 	}
