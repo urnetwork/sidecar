@@ -384,7 +384,7 @@ func TestProgramPreviousReaderSkipsValidDeclaredWorkVersion(t *testing.T) {
 	prior := protodesc.ToFileDescriptorProto(protocol.File_protocol_program_proto)
 	for _, message := range prior.GetMessageType() {
 		if message.GetName() == "ProgramBody" {
-			if len(message.GetField()) != 15 || message.GetField()[14].GetNumber() != 15 {
+			if len(message.GetField()) < 15 || message.GetField()[14].GetNumber() != 15 {
 				t.Fatal("unexpected ProgramBody field layout")
 			}
 			message.Field = message.Field[:14]
@@ -421,6 +421,81 @@ func TestProgramPreviousReaderSkipsValidDeclaredWorkVersion(t *testing.T) {
 		}, DefaultProgramSettings())
 		if err != nil || version == nil || version.Program.Id != program.Id || (version.Program.DeclaredWork != nil) != hasWork {
 			t.Fatalf("capable reader did not accept work=%t: %+v, %v", hasWork, version, err)
+		}
+	}
+}
+
+func TestProgramStartingPromptBindsExactDefinition(t *testing.T) {
+	settings := DefaultProgramSettings()
+	program := testProgramDefinition()
+	program.Inputs = nil
+	absent, err := ProgramManifestSha256(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program.startingPrompt = "  Review\n\tweekly notes.  "
+	before, err := ProgramManifestSha256(program)
+	if err != nil || before == absent {
+		t.Fatal("starting prompt missing from the approval digest")
+	}
+	body, err := programBodyOf(program, nil, settings)
+	if err != nil || body.GetStartingPrompt() != program.startingPrompt {
+		t.Fatal("version lost the exact starting text")
+	}
+	program.startingPrompt += " "
+	after, err := ProgramManifestSha256(program)
+	if err != nil || before == after {
+		t.Fatal("even an edit to whitespace must change the standing approval")
+	}
+	read := func(wire []byte) (*ProgramVersion, error) {
+		return programVersionOf(&RecordReadEntry{Body: wire,
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Source: uint32(RecordSourceObserved)}}}, settings)
+	}
+	wire, err := proto.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := read(wire)
+	if err != nil || version.Program.startingPrompt != body.GetStartingPrompt() {
+		t.Fatal("verified prompt did not round trip")
+	}
+	view, err := json.Marshal(version)
+	if err != nil || bytes.Contains(view, []byte("weekly notes")) {
+		t.Fatal("execution text reached an ordinary program projection")
+	}
+	body.StartingPrompt = ""
+	stripped, err := proto.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := func(wire []byte, value string) []byte {
+		return protowire.AppendString(protowire.AppendTag(bytes.Clone(wire), 18, protowire.BytesType), value)
+	}
+	for label, bad := range map[string][]byte{
+		"missing": stripped, "edited": field(stripped, program.startingPrompt),
+		"duplicate": field(wire, program.startingPrompt), "empty": field(stripped, ""),
+		"space": field(stripped, " \n"), "control": field(stripped, "x\x00y"),
+		"invalid utf8": field(stripped, "\xff"), "oversize": field(stripped, strings.Repeat("x", settings.RunInputMaxByteCount+1)),
+		"wrong type": protowire.AppendVarint(protowire.AppendTag(bytes.Clone(stripped), 18, protowire.VarintType), 1),
+	} {
+		if got, err := read(bad); got != nil || !errors.Is(err, ErrProgramInvalid) {
+			t.Errorf("read %s", label)
+		}
+	}
+	for _, text := range []string{" \n", "x\x00y", "\xff", strings.Repeat("x", settings.RunInputMaxByteCount+1)} {
+		program.startingPrompt = text
+		if _, err := ProgramManifestSha256(program); !errors.Is(err, ErrProgramInvalid) {
+			t.Error("signed an unusable prompt")
+		}
+	}
+	program.startingPrompt = "One task"
+	for _, kind := range []ProgramKind{ProgramKindImported, ProgramKindDerived, ProgramKindPrompt} {
+		program.Kind = kind
+		if kind == ProgramKindPrompt {
+			program.Inputs = testProgramDefinition().Inputs
+		}
+		if _, err := ProgramManifestSha256(program); !errors.Is(err, ErrProgramInvalid) {
+			t.Errorf("starting prompt admitted on %s with incompatible definition", kind)
 		}
 	}
 }
