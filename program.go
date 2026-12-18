@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -42,6 +43,10 @@ type Program struct {
 	Edges        []ProgramEdge
 	Inputs       []ProgramInput
 	DeclaredWork *AgentWorkPlan `json:"-"`
+	// From the actual start, after any signed schedule window.
+	Deadline time.Duration `json:"-"`
+	// An open-ended program's bound from each individual arrival.
+	ItemDeadline time.Duration `json:"-"`
 	Trusted      bool
 	Favorite     bool
 }
@@ -84,6 +89,9 @@ func (self *Program) validateDefinition(settings *ProgramSettings) error {
 	}
 	if self == nil || self.Id == (Id{}) || programKindNumber(self.Kind) == 0 {
 		return fmt.Errorf("%w: missing program, id or kind", ErrProgramInvalid)
+	}
+	if err := self.checkDeadlines(); err != nil {
+		return err
 	}
 	if self.Kind == ProgramKindDerived && self.Parent == nil ||
 		self.Parent != nil && (*self.Parent == (Id{}) || *self.Parent == self.Id) {

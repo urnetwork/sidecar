@@ -96,6 +96,12 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(ctx, newMessages, self.aborted())
 		return
 	}
+	if !input.wake {
+		if err := self.freezeCheckout(ctx); err != nil {
+			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
+	}
 	plan := (!input.wake && self.spec.PlanFirst) || self.planning.required
 	if body, ok := strings.CutPrefix(input.text, "/plan "); !input.wake && ok {
 		plan = true
@@ -735,7 +741,9 @@ func (self *harnessStream) take(event *InferEvent) {
 	case InferEventReasoning:
 		self.delta(HarnessPiBlockThinking, event.Text)
 	case InferEventToolCallStart:
-		if _, seen := self.toolIndexes[event.ToolCall.Id]; seen {
+		// The id pairs deltas with the open block. Once that block ends,
+		// a new start may reuse its id and needs a separate execution.
+		if index, seen := self.toolIndexes[event.ToolCall.Id]; seen && !self.blocks[index].closed {
 			return
 		}
 		self.closeOpen()

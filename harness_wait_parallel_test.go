@@ -747,9 +747,17 @@ func TestHarnessDeadlineWithdrawsOnlyReplacement(t *testing.T) {
 	if err := restored.restoreDeadline(nodes); err != nil {
 		t.Fatal(err)
 	}
-	call := &HarnessCall{agent: restored, toolCallId: after.CallId}
+	call := &HarnessCall{agent: restored, toolCallId: after.CallId, parkedInvocation: after.Id}
 	if call.mayReserve(after.ApprovalId) || call.mayReserve(NewId()) {
 		t.Fatal("replay revived a withdrawn invocation")
+	}
+	call.toolCallId = "renamed"
+	if call.mayReserve(NewId()) {
+		t.Fatal("renaming the model id revived the withdrawn call")
+	}
+	call.toolCallId, call.parkedInvocation = after.CallId, NewId()
+	if !call.mayReserve(NewId()) || !call.mayReserve(Id{}) {
+		t.Fatal("an independent call inherited the previous id's retirement")
 	}
 	call.toolCallId = "unrelated"
 	if call.mayReserve(after.ApprovalId) || !call.mayReserve(NewId()) {

@@ -23,24 +23,26 @@ const (
 
 // DESIGN-COMPUTE.md §29.13 (QD-1516): class action, sealed in the member's vault.
 type ProgramBody struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	ProgramId      []byte                 `protobuf:"bytes,1,opt,name=program_id,json=programId,proto3" json:"program_id,omitempty"`
-	Replaces       []byte                 `protobuf:"bytes,2,opt,name=replaces,proto3" json:"replaces,omitempty"` // the prior entry id, empty on the first version
-	Kind           uint32                 `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`        // 1 prompt, 2 imported, 3 derived
-	Name           string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	Description    string                 `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
-	Parent         []byte                 `protobuf:"bytes,6,opt,name=parent,proto3" json:"parent,omitempty"` // the source program id of a derived program
-	Source         string                 `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
-	Entry          string                 `protobuf:"bytes,8,opt,name=entry,proto3" json:"entry,omitempty"`
-	Agents         []*ProgramAgentBody    `protobuf:"bytes,9,rep,name=agents,proto3" json:"agents,omitempty"`
-	Edges          []*ProgramEdgeBody     `protobuf:"bytes,10,rep,name=edges,proto3" json:"edges,omitempty"`
-	Inputs         []*ProgramInputBody    `protobuf:"bytes,11,rep,name=inputs,proto3" json:"inputs,omitempty"`
-	Trusted        bool                   `protobuf:"varint,12,opt,name=trusted,proto3" json:"trusted,omitempty"`
-	Favorite       bool                   `protobuf:"varint,13,opt,name=favorite,proto3" json:"favorite,omitempty"`
-	ManifestSha256 []byte                 `protobuf:"bytes,14,opt,name=manifest_sha256,json=manifestSha256,proto3" json:"manifest_sha256,omitempty"`
-	WorkJson       []byte                 `protobuf:"bytes,15,opt,name=work_json,json=workJson,proto3" json:"work_json,omitempty"` // canonical RFC 8785 declaration of the entry plan, absent when undeclared
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	ProgramId           []byte                 `protobuf:"bytes,1,opt,name=program_id,json=programId,proto3" json:"program_id,omitempty"`
+	Replaces            []byte                 `protobuf:"bytes,2,opt,name=replaces,proto3" json:"replaces,omitempty"` // the prior entry id, empty on the first version
+	Kind                uint32                 `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`        // 1 prompt, 2 imported, 3 derived
+	Name                string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	Description         string                 `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	Parent              []byte                 `protobuf:"bytes,6,opt,name=parent,proto3" json:"parent,omitempty"` // the source program id of a derived program
+	Source              string                 `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
+	Entry               string                 `protobuf:"bytes,8,opt,name=entry,proto3" json:"entry,omitempty"`
+	Agents              []*ProgramAgentBody    `protobuf:"bytes,9,rep,name=agents,proto3" json:"agents,omitempty"`
+	Edges               []*ProgramEdgeBody     `protobuf:"bytes,10,rep,name=edges,proto3" json:"edges,omitempty"`
+	Inputs              []*ProgramInputBody    `protobuf:"bytes,11,rep,name=inputs,proto3" json:"inputs,omitempty"`
+	Trusted             bool                   `protobuf:"varint,12,opt,name=trusted,proto3" json:"trusted,omitempty"`
+	Favorite            bool                   `protobuf:"varint,13,opt,name=favorite,proto3" json:"favorite,omitempty"`
+	ManifestSha256      []byte                 `protobuf:"bytes,14,opt,name=manifest_sha256,json=manifestSha256,proto3" json:"manifest_sha256,omitempty"`
+	WorkJson            []byte                 `protobuf:"bytes,15,opt,name=work_json,json=workJson,proto3" json:"work_json,omitempty"`                                     // canonical RFC 8785 declaration of the entry plan, absent when undeclared
+	DeadlineSeconds     uint64                 `protobuf:"varint,19,opt,name=deadline_seconds,json=deadlineSeconds,proto3" json:"deadline_seconds,omitempty"`               // QD-2046, from a program run's start
+	ItemDeadlineSeconds uint64                 `protobuf:"varint,20,opt,name=item_deadline_seconds,json=itemDeadlineSeconds,proto3" json:"item_deadline_seconds,omitempty"` // QD-2046, per item of an open-ended program
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ProgramBody) Reset() {
@@ -176,6 +178,20 @@ func (x *ProgramBody) GetWorkJson() []byte {
 		return x.WorkJson
 	}
 	return nil
+}
+
+func (x *ProgramBody) GetDeadlineSeconds() uint64 {
+	if x != nil {
+		return x.DeadlineSeconds
+	}
+	return 0
+}
+
+func (x *ProgramBody) GetItemDeadlineSeconds() uint64 {
+	if x != nil {
+		return x.ItemDeadlineSeconds
+	}
+	return 0
 }
 
 type ProgramAgentBody struct {
@@ -746,7 +762,7 @@ var File_protocol_program_proto protoreflect.FileDescriptor
 
 const file_protocol_program_proto_rawDesc = "" +
 	"\n" +
-	"\x16protocol/program.proto\x12\x11urnetwork.sidecar\"\x88\x04\n" +
+	"\x16protocol/program.proto\x12\x11urnetwork.sidecar\"\xe7\x04\n" +
 	"\vProgramBody\x12\x1d\n" +
 	"\n" +
 	"program_id\x18\x01 \x01(\fR\tprogramId\x12\x1a\n" +
@@ -764,7 +780,9 @@ const file_protocol_program_proto_rawDesc = "" +
 	"\atrusted\x18\f \x01(\bR\atrusted\x12\x1a\n" +
 	"\bfavorite\x18\r \x01(\bR\bfavorite\x12'\n" +
 	"\x0fmanifest_sha256\x18\x0e \x01(\fR\x0emanifestSha256\x12\x1b\n" +
-	"\twork_json\x18\x0f \x01(\fR\bworkJson\"C\n" +
+	"\twork_json\x18\x0f \x01(\fR\bworkJson\x12)\n" +
+	"\x10deadline_seconds\x18\x13 \x01(\x04R\x0fdeadlineSeconds\x122\n" +
+	"\x15item_deadline_seconds\x18\x14 \x01(\x04R\x13itemDeadlineSeconds\"C\n" +
 	"\x10ProgramAgentBody\x12\x1b\n" +
 	"\tspec_json\x18\x01 \x01(\fR\bspecJson\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\"I\n" +

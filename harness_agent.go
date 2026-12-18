@@ -40,6 +40,12 @@ import (
 type HarnessAgentSpec struct {
 	// Inherited from a later step by the native launch path only.
 	laterStep bool
+	// Signed duration from the program manifest. Only the entry agent
+	// receives these settings, children inherit their own bounded clocks.
+	programWindow     time.Duration
+	programItemWindow time.Duration
+	continuousProgram bool
+	programStart      bool
 	// A default absolute bound below the person's and the program's deadline.
 	Deadline time.Time
 	// Restricts a prompt to reads until the person accepts the plan.
@@ -187,7 +193,8 @@ type harnessAgent struct {
 	// the strength the context was built for (harness_strength_dispatch.go)
 	strength HarnessStrength
 	// Immutable for the lifetime of this run.
-	controls HarnessModelSettings
+	controls         HarnessModelSettings
+	deadlineDefaults HarnessDeadlineDefaults
 	// the run's cache salt line, which a change in strength's skill section starts with
 	saltLine string
 	// the sections the run's strength changes gave, which a branch from before the newest carries
@@ -398,6 +405,13 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
+	var deadlineDefaults HarnessDeadlineDefaults
+	if snapshot.Deadline != nil {
+		if !snapshot.Deadline.valid() {
+			return nil, errHarnessDeadlineDefaults
+		}
+		deadlineDefaults = *snapshot.Deadline
+	}
 	resolution, err := self.turnModelEntry(ctx, spec.Model)
 	if err != nil {
 		return nil, err
@@ -469,16 +483,17 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		profile:      profile,
 		run:          run,
 		workspace:    workspaceRef.workspace, workspaceRef: workspaceRef,
-		toolSet:     toolSet,
-		subscribers: newHarnessSubscribers(self.settings, self.log),
-		maxTurns:    maxTurns,
-		lifeCtx:     lifeCtx,
-		lifeCancel:  lifeCancel,
-		model:       resolution.Name,
-		strength:    strength,
-		controls:    controls,
-		idle:        make(chan struct{}),
-		parent:      start.parent, step: start.step, paths: slices.Clone(start.paths),
+		toolSet:          toolSet,
+		subscribers:      newHarnessSubscribers(self.settings, self.log),
+		maxTurns:         maxTurns,
+		lifeCtx:          lifeCtx,
+		lifeCancel:       lifeCancel,
+		model:            resolution.Name,
+		strength:         strength,
+		controls:         controls,
+		deadlineDefaults: deadlineDefaults,
+		idle:             make(chan struct{}),
+		parent:           start.parent, step: start.step, paths: slices.Clone(start.paths),
 		restrictedProgram: start.restrictedProgram,
 		depth:             max(start.depth, 1),
 	}

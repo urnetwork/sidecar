@@ -38,6 +38,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // The local control methods.
@@ -104,8 +105,9 @@ type DaemonProgramRefineParams struct {
 
 // program.run's params.
 type DaemonProgramRunParams struct {
-	Network string `json:"network,omitempty"`
-	Program string `json:"program"`
+	Deadline time.Time `json:"deadline,omitzero"`
+	Network  string    `json:"network,omitempty"`
+	Program  string    `json:"program"`
 	// Each input by name: a file input's text as its caller read it, a date as YYYY-MM-DD.
 	Inputs map[string]string `json:"inputs,omitempty"`
 	// An enclave to run in, by name; "" runs on this device. Refused not_built until PROG-M14-01.
@@ -319,7 +321,7 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 			if source.run == nil {
 				return nil, fmt.Errorf("%w: program runs", ErrComputeComponentUnavailable)
 			}
-			return source.run(ctx, call, params.Network, &ProgramRunArgs{Program: id, Inputs: params.Inputs,
+			return source.run(ctx, call, params.Network, &ProgramRunArgs{Program: id, Inputs: params.Inputs, Deadline: params.Deadline,
 				Enclave: params.Enclave, Confirmed: true})
 		}},
 		{Name: DaemonMethodProgramRefine, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {

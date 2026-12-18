@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 )
 
 // What one call came to.
@@ -123,6 +124,9 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	resolvedCall.Name, resolvedCall.Arguments = spec.Name, args
 	call := self.newLoopCall(run, &resolvedCall)
 	if self.laterCall(tool, args) {
+		if job != nil {
+			job.later = true
+		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()
@@ -547,6 +551,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if err != nil {
 		return nil, err
 	}
+	self.observeItemArrivals(tool.Name, result, time.UnixMilli(timestampMs))
 	self.noteContextEditAuthority(entry.Id(), result.authority)
 	shown := journaled
 	if !result.keep {

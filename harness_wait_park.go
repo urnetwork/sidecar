@@ -339,7 +339,7 @@ func harnessParkedWaitingOn(harness *Harness, approvalId Id, toolName string) st
 
 // Watches entry's approval until it is decided or expires, remaking the call once it is approved, and tells the agent.
 func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
-	ctx := entry.agent.workContext(entry.pending)
+	ctx := context.WithValue(entry.agent.workContext(entry.pending), harnessParkedDeadlineKey{}, true)
 	defer entry.cancel()
 	defer entry.timer.close()
 	defer self.forget(entry)
@@ -473,6 +473,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		}
 	}()
 	call := entry.agent.newLoopCall(entry.agent.run, entry.toolCall)
+	call.parkedInvocation = entry.view.Id
 	call.timer = entry.timer
 	call.parkable = func() bool { return true }
 	call.resumingTier = entry.tier
@@ -488,6 +489,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		call.job = job
 		var update func(*HarnessToolUpdate)
 		if job != nil {
+			job.later = entry.timer != nil
 			update = func(partial *HarnessToolUpdate) { job.update(partial.Text) }
 		}
 		ran, err := harnessRunToolCall(ctx, call, entry.spec, entry.tool, entry.toolCall.Arguments, update)

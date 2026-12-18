@@ -34,6 +34,7 @@ type HarnessPassResult struct {
 // Owned by the turn. A later candidate is published through the deadline lock
 // for parallel native calls. Its mutable output never overwrites the base.
 type harnessDelivery struct {
+	checkout    *harnessDeadlineCheckout
 	passed      map[string]bool
 	outputs     map[string][sha256.Size]byte
 	protected   map[string][sha256.Size]byte
@@ -48,6 +49,7 @@ type harnessDelivery struct {
 // Private session branches contain output bytes. Unrelated files, authority
 // records, test commands and the host's directory layout never go on the card.
 type harnessCheckedFiles struct {
+	Commit string            `json:"commit,omitempty"`
 	Branch string            `json:"branch"`
 	Files  map[string][]byte `json:"files"`
 }
@@ -159,6 +161,12 @@ func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 // Confirm that prior outputs and the original tests still stand. The
 // configured command is tied to the trusted spec or the repository.
 func (self *harnessAgent) deliveryChecks(ctx context.Context, report string) harnessOutcome {
+	if self.delivery.checkout != nil {
+		return self.checkCheckout(ctx, report)
+	}
+	if self.profile == HarnessProfileEnclave && self.enclaveDir == harnessAttemptSource {
+		return harnessOutcome{status: "failed", detail: "No original checkout was pinned for this run."}
+	}
 	w := self.checkingWorkspace()
 	for name, digest := range self.delivery.protected {
 		data, _, err := w.ReadFile(name, w.CapByteCount())
@@ -196,7 +204,15 @@ func (self *harnessAgent) outputFiles() (map[string][]byte, error) {
 // Record a private native checkpoint in the same durable session that stores
 // the run on EVS. The separate leaf never becomes part of a model request.
 func (self *harnessAgent) checkpointOutputs(ctx context.Context, branch string, files map[string][]byte) (string, error) {
-	data, err := json.Marshal(harnessCheckedFiles{Branch: branch, Files: files})
+	var commit string
+	if self.delivery.checkout != nil {
+		var err error
+		commit, err = self.commitCheckout(ctx, branch)
+		if err != nil {
+			return "", err
+		}
+	}
+	data, err := json.Marshal(harnessCheckedFiles{Branch: branch, Commit: commit, Files: files})
 	if err != nil {
 		return "", err
 	}
@@ -217,7 +233,7 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	state.lock.Lock()
 	reading, scope := state.current, state.scope
 	state.lock.Unlock()
-	if reading.Revision == 0 || scope == nil || !reading.FirstReady.IsZero() || self.planning.required {
+	if reading.Revision == 0 || scope == nil || !reading.FirstReady.IsZero() || self.planning.required || self.spec.continuousProgram {
 		return nil
 	}
 	plan, _ := self.run.work.deadlinePlan()
@@ -233,6 +249,9 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 		return err
 	}
 	branch := fmt.Sprintf("ur/%s/first", self.run.Id())
+	if d.notified {
+		branch += fmt.Sprintf("-%d", reading.Revision)
+	}
 	checkpoint, err := self.checkpointOutputs(ctx, branch, files)
 	if err != nil {
 		return err
@@ -253,6 +272,9 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 		return err
 	}
 	d.checkpoint = checkpoint
+	if d.checkout != nil {
+		d.checkout.parent = d.checkout.candidate
+	}
 	for name, data := range files {
 		d.outputs[name] = sha256.Sum256(data)
 	}
@@ -265,7 +287,7 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 			result.Review = advice
 		}
 	}
-	result.Notice = !d.notified && self.harness.settings.Deadline.NotifyFirstPass
+	result.Notice = !d.notified && self.deadlineSettings().NotifyFirstPass
 	d.notified = true
 	d.results = append(d.results, result)
 	event := newHarnessEventOf(HarnessEventFirstPass, "first_pass", result)
@@ -320,6 +342,9 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 // A later item is a clean local candidate. No grant, external action or
 // existing effect is copied. An interrupted copy leaves the base unchanged.
 func (self *harnessAgent) openLaterWorkspace(ctx context.Context) error {
+	if self.delivery.checkout != nil {
+		return self.openCheckout(ctx)
+	}
 	w, err := newHarnessWorkspace(&harnessWorkspaceArgs{Parent: self.harness.workspaceParent, CapByteCount: self.workspace.CapByteCount()})
 	if err != nil {
 		return err
@@ -370,47 +395,82 @@ func (self *harnessAgent) closeLaterWorkspace() {
 	self.delivery.laterActive = 0
 }
 
-// Keep a low-risk verified change. A change to existing work needs a single
-// file, exercised by an independent parser or check. A conflicting base stays.
+// Lock the complete observed slice in a stable order. New files may
+// travel together if each has a check. Replacing a prior output stays a
+// single-file change, and every checked input must still match its base.
 func (self *harnessAgent) keepLater(files map[string][]byte) error {
 	d, state := &self.delivery, &self.deadline
 	state.lock.Lock()
 	base := state.base
 	state.lock.Unlock()
+	names := slices.Sorted(maps.Keys(files))
+	before := map[string][]byte{}
 	changed := []string{}
-	for name, data := range files {
-		if before, ok := base[name]; ok && before == sha256.Sum256(data) {
-			continue
+	replacing := false
+	for _, name := range names {
+		held, err := harnessWorkspacePath(name)
+		if err != nil || held != name || name == "." {
+			return ErrHarnessWorkspacePath
 		}
-		changed = append(changed, name)
-	}
-	slices.Sort(changed)
-	if len(changed) != 1 {
-		return errors.New("Offer this change separately. It needs a single verified slice.")
-	}
-	name := changed[0]
-	checked, err := harnessParseFile(name, files[name])
-	if !checked || err != nil {
-		return errors.New("Offer this change separately. No file check passed.")
-	}
-	return self.workspace.withMutation(name, func() error {
+		lock := self.workspace.pathLock(name)
+		lock.Lock()
+		defer lock.Unlock()
 		original, _, err := self.workspace.ReadFile(name, self.workspace.CapByteCount())
 		if digest, ok := base[name]; ok {
 			if err != nil || sha256.Sum256(original) != digest {
 				return errors.New("The base has changed.")
 			}
+			if digest == sha256.Sum256(files[name]) {
+				continue
+			}
+			before[name] = original
+			replacing = true
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return errors.New("The destination has changed.")
 		}
+		if len(d.laterStep.Makes) > 0 && !slices.Contains(d.laterStep.Makes, name) {
+			return errors.New("Offer this change separately. It changes work outside the agreed slice.")
+		}
+		checked, err := harnessParseFile(name, files[name])
+		if !checked || err != nil {
+			return errors.New("Offer this change separately. No file check passed.")
+		}
+		changed = append(changed, name)
+	}
+	if len(changed) == 0 || replacing && len(changed) > 1 {
+		return errors.New("Offer this change separately. It needs a single verified slice.")
+	}
+	rollback := func(written []string, cause error) error {
+		failures := []error{cause}
+		for i := len(written) - 1; i >= 0; i-- {
+			name := written[i]
+			var err error
+			if original, ok := before[name]; ok {
+				err = self.workspace.writeWithMutation(name, original)
+			} else {
+				err = self.workspace.undoCreatedFile(name)
+			}
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				failures = append(failures, err)
+			}
+		}
+		return errors.Join(failures...)
+	}
+	for i, name := range changed {
 		if self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop" {
-			return errors.New("The deadline has passed.")
+			return rollback(changed[:i], errors.New("The deadline has passed."))
 		}
 		if err := self.workspace.writeWithMutation(name, files[name]); err != nil {
-			return err
+			return rollback(changed[:i+1], err)
 		}
+	}
+	if self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop" {
+		return rollback(changed, errors.New("The deadline has passed."))
+	}
+	for _, name := range changed {
 		d.outputs[name] = sha256.Sum256(files[name])
-		return nil
-	})
+	}
+	return nil
 }
 
 // Failed or expired later candidates are kept as evidence on their own
@@ -421,6 +481,7 @@ func (self *harnessAgent) finishLater(ctx context.Context, report string, interr
 		return nil
 	}
 	defer self.closeLaterWorkspace()
+	defer self.closeCheckout(ctx)
 	checks := harnessOutcome{status: "failed", detail: "The item stopped before the checks could finish."}
 	if !interrupted {
 		checks = self.deliveryChecks(ctx, report)
@@ -430,14 +491,36 @@ func (self *harnessAgent) finishLater(ctx context.Context, report string, interr
 		checks.status, checks.detail = "failed", err.Error()
 	}
 	result := HarnessPassResult{At: self.harness.clock.Now(), Stage: "tried, not kept", Index: d.laterActive, Checks: checks.status, Detail: checks.detail}
-	branch := fmt.Sprintf("ur/%s/tried/%d", self.run.Id(), d.laterActive)
+	ordinal := d.laterActive
+	if d.checkout != nil {
+		// A run can carry more than one personal request. Keep private
+		// object references unique without overwriting an earlier branch.
+		ordinal = int(self.deadlineSnapshot(self.harness.clock.Now()).Revision) + d.laterActive
+	}
+	branch := fmt.Sprintf("ur/%s/tried/%d", self.run.Id(), ordinal)
+	if d.checkout != nil && checks.status == "passed" {
+		if !self.checkoutSlice(ctx) || self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop" {
+			checks.status = "failed"
+			result.Detail = "Offer this change separately. It needs a single verified slice before the limit."
+		} else {
+			branch = fmt.Sprintf("ur/%s/later/%d", self.run.Id(), ordinal)
+		}
+	}
 	checkpoint, err := self.checkpointOutputs(ctx, branch, files)
 	if err != nil {
 		return err
 	}
 	result.Branch, result.Checkpoint = branch, checkpoint
 	if checks.status == "passed" {
-		if err := self.keepLater(files); err == nil {
+		var keepErr error
+		if d.checkout == nil {
+			keepErr = self.keepLater(files)
+		} else if self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop" {
+			keepErr = errors.New("The deadline has passed.")
+		} else {
+			d.checkout.parent = d.checkout.candidate
+		}
+		if keepErr == nil {
 			result.Stage = "kept"
 			d.checkpoint = checkpoint
 			state := &self.deadline
@@ -450,7 +533,7 @@ func (self *harnessAgent) finishLater(ctx context.Context, report string, interr
 				return err
 			}
 		} else {
-			result.Detail = err.Error()
+			result.Detail = keepErr.Error()
 		}
 	}
 	d.results = append(d.results, result)

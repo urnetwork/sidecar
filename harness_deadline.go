@@ -37,6 +37,8 @@ type HarnessDeadlineSettings struct {
 	MinimumBufferPercent int
 	HistoryCount         int
 	NotifyFirstPass      bool
+	// The fraction of each run cap left for final checks, in percent.
+	CheckReservePercent int
 }
 
 // Only these sources appear in a recorded change. A parent's bound always applies.
@@ -111,6 +113,7 @@ type HarnessDeadlineChange struct {
 // Writes can arrive while a response streams. Serialize deadline entries
 // on a side branch so a change never replaces the active model history.
 type harnessDeadlineState struct {
+	arrivals     map[string]time.Time
 	driftWarned  bool
 	started      map[string]harnessDurationSample
 	cuts         []HarnessPlanCut
@@ -134,7 +137,7 @@ type harnessDeadlineState struct {
 	drift        int
 	actions      map[*harnessTimedAction]bool
 	retired      map[Id]bool
-	retiredCalls map[string]bool
+	retiredCalls map[Id]bool
 	limit        time.Time
 }
 
@@ -190,29 +193,41 @@ func harnessRequestDeadline(text string, now time.Time, zone *time.Location) tim
 
 // Use the person's signed proposal policy only when the accepted estimate is known.
 func (self *harnessAgent) startDeadline(input *harnessInput) {
-	settings := self.harness.settings.Deadline
+	settings := self.deadlineSettings()
 	requested := input.requested
 	if requested.IsZero() {
 		requested = self.harness.clock.Now()
 	}
 	reading := HarnessDeadline{Requested: requested, Due: requested.Add(settings.Default), Source: HarnessDeadlineDefault}
+	if self.spec.programWindow > 0 {
+		reading.Due, reading.Source = requested.Add(self.spec.programWindow), HarnessDeadlineProgram
+	}
 	if !self.spec.Deadline.IsZero() {
 		reading.Due, reading.Source = self.spec.Deadline, HarnessDeadlineSpec
+		if self.spec.programStart {
+			reading.Source = HarnessDeadlinePerson
+		}
 	}
 	if scheduled, ok := any(self.run).(interface{ ScheduledDeadline() time.Time }); ok {
 		if due := scheduled.ScheduledDeadline(); !due.IsZero() {
 			reading.Due, reading.Source = due, HarnessDeadlineProgram
 		}
 	}
-	if input.origin != nil && input.origin.Kind == HarnessOriginPerson {
+	if self.spec.continuousProgram {
+		reading.Due, reading.Source = time.Time{}, HarnessDeadlineNone
+	}
+	if !self.spec.programStart && reading.Source != HarnessDeadlineProgram && input.origin != nil && input.origin.Kind == HarnessOriginPerson {
 		if due := harnessRequestDeadline(input.text, requested, settings.Zone); !due.IsZero() {
 			reading.Due, reading.Source = due, HarnessDeadlinePerson
 		}
 	}
 	var limit time.Time
 	if self.parent != nil {
-		limit = self.parent.deadlineSnapshot(requested).WrapAt
-		if !limit.IsZero() && (self.spec.Deadline.IsZero() || !self.spec.Deadline.Before(limit)) {
+		self.parent.deadline.lock.Lock()
+		defer self.parent.deadline.lock.Unlock()
+		parent := self.parent.deadline.current
+		limit, reading.Stopped = parent.WrapAt, parent.Stopped
+		if !limit.IsZero() && (self.spec.Deadline.IsZero() || !reading.Due.Before(limit)) {
 			reading.Due, reading.Source = limit, HarnessDeadlineParent
 		}
 	}
@@ -336,11 +351,17 @@ func (self *Harness) ChangeDeadline(ctx context.Context, agentId, runId Id, chan
 	if err != nil {
 		return nil, err
 	}
+	children := agent.boundDescendants(now)
 	if change.Stop {
 		agent.Abort()
 	}
 	if err := agent.journalDeadlines(ctx); err != nil {
 		return nil, err
+	}
+	for _, child := range children {
+		if err := child.journalDeadlines(ctx); err != nil && !child.isClosed() {
+			return nil, err
+		}
 	}
 	return reading, nil
 }
@@ -360,6 +381,9 @@ func (self *harnessAgent) changeDeadline(now time.Time, change HarnessDeadlineCh
 	}
 	if change.Revision != 0 && change.Revision != reading.Revision {
 		return nil, errors.New("the deadline changed, reload the card")
+	}
+	if self.spec != nil && self.spec.continuousProgram && !change.Stop {
+		return nil, errors.New("this program keeps a separate deadline for each item")
 	}
 	if reading.Revision == 0 || count != 1 || change.Extend < 0 || change.Extend > 0 && reading.Due.IsZero() {
 		return nil, errors.New("choose one deadline change")

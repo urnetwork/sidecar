@@ -184,7 +184,13 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	}
 	pathEstimate := self.correctedPath(remaining)
 	minutes := harnessDueMinutes(pathEstimate)
-	settings := self.harness.settings.Deadline
+	settings := self.deadlineSettings()
+	recheckChildren := false
+	defer func() {
+		if recheckChildren {
+			self.boundDescendants(now)
+		}
+	}()
 	state := &self.deadline
 	state.lock.Lock()
 	defer state.lock.Unlock()
@@ -224,6 +230,7 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 			}
 			reading.Due = reading.Requested.Add(window)
 			reading.Source = HarnessDeadlineProposal
+			recheckChildren = true
 		}
 	}
 	if reading != state.current {
@@ -254,6 +261,9 @@ func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool 
 	}
 	if tier == HarnessToolTierRead {
 		return nil
+	}
+	if item := self.activeItemClock(now); item.Phase == "stop" && !harnessWorkToolName(spec.Name) {
+		return errors.New("the item deadline has passed, report its status and move to the next item")
 	}
 	if !reading.FirstReady.IsZero() {
 		if native, ok := tool.(*harnessWorkTool); ok && native.name == AgentToolWorkPlan {

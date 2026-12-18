@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"time"
 )
 
 const programManifestFormat = 1
@@ -45,7 +46,8 @@ func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
 	default:
 		return programAgentSpec{}, fmt.Errorf("%w: invalid hedge choice", ErrProgramInvalid)
 	}
-	if spec.Parent != nil || spec.MaxTurnCount != 0 || spec.Program != nil {
+	if spec.Parent != nil || spec.MaxTurnCount != 0 || spec.Program != nil || !spec.Deadline.IsZero() ||
+		spec.programWindow != 0 || spec.programItemWindow != 0 || spec.continuousProgram || spec.programStart {
 		return programAgentSpec{}, fmt.Errorf("%w: a program agent carries per-run settings", ErrProgramInvalid)
 	}
 	return programAgentSpec{
@@ -57,13 +59,15 @@ func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
 
 // The canonical JSON definition covered by a standing approval.
 type programManifest struct {
-	Format int                    `json:"format"`
-	Kind   ProgramKind            `json:"kind"`
-	Entry  string                 `json:"entry"`
-	Inputs []ProgramInput         `json:"inputs"`
-	Agents []programManifestAgent `json:"agents"`
-	Edges  []ProgramEdge          `json:"edges"`
-	Work   json.RawMessage        `json:"work,omitempty"`
+	Deadline     uint64                 `json:"deadline,omitempty"`
+	ItemDeadline uint64                 `json:"item_deadline,omitempty"`
+	Format       int                    `json:"format"`
+	Kind         ProgramKind            `json:"kind"`
+	Entry        string                 `json:"entry"`
+	Inputs       []ProgramInput         `json:"inputs"`
+	Agents       []programManifestAgent `json:"agents"`
+	Edges        []ProgramEdge          `json:"edges"`
+	Work         json.RawMessage        `json:"work,omitempty"`
 }
 
 // Freezes the declared work as the bytes shared by the body, the archive and the execution manifest. Nil settings
@@ -93,13 +97,18 @@ func programManifestSha256WithWork(program *Program, work []byte) ([sha256.Size]
 	if program == nil {
 		return [sha256.Size]byte{}, fmt.Errorf("%w: no manifest", ErrProgramInvalid)
 	}
+	if err := program.checkDeadlines(); err != nil {
+		return [sha256.Size]byte{}, err
+	}
 	manifest := programManifest{
-		Format: programManifestFormat,
-		Kind:   program.Kind,
-		Entry:  program.Entry,
-		Inputs: append([]ProgramInput{}, program.Inputs...),
-		Agents: make([]programManifestAgent, 0, len(program.Agents)),
-		Edges:  append([]ProgramEdge{}, program.Edges...),
+		Deadline:     uint64(program.Deadline / time.Second),
+		ItemDeadline: uint64(program.ItemDeadline / time.Second),
+		Format:       programManifestFormat,
+		Kind:         program.Kind,
+		Entry:        program.Entry,
+		Inputs:       append([]ProgramInput{}, program.Inputs...),
+		Agents:       make([]programManifestAgent, 0, len(program.Agents)),
+		Edges:        append([]ProgramEdge{}, program.Edges...),
 	}
 	if len(work) != 0 {
 		manifest.Work = work

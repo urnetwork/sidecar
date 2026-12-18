@@ -141,6 +141,19 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 	if err != nil || ledger == nil {
 		return nil, refuse(fmt.Sprintf("the device's budget ledger does not read, so the run's budget admits nothing: %v", err))
 	}
+	// Use the same ledger keys with lower limits, so siblings cannot both
+	// claim the reserved room in the interval before Hold (§35.20).
+	if self.spec != nil && self.spec.laterStep || !self.deadlineSnapshot(self.harness.clock.Now()).FirstReady.IsZero() {
+		percent := uint64(min(100, max(0, self.harness.settings.Deadline.CheckReservePercent)))
+		for _, budget := range chain {
+			cap := budget.CapNanoUsd
+			reserve := cap/100*percent + (cap%100*percent+99)/100
+			budget.CapNanoUsd -= reserve
+			if budget.CapNanoUsd == 0 && worstCase > 0 {
+				return nil, refuse("the run's budget is reserved for final checks")
+			}
+		}
+	}
 	own := chain[0]
 	if own.SubjectId != self.run.Id() {
 		own = nil

@@ -33,6 +33,7 @@ type harnessJob struct {
 	call       *HarnessPiToolCall
 	cancel     context.CancelFunc
 	background bool
+	later      bool
 	ready      chan struct{}
 	foreground chan *harnessCallResult
 	done       chan struct{}
@@ -72,6 +73,29 @@ func (self *harnessJobs) changedWithLock() {
 	}
 }
 
+// First-pass invocations retain their arrival order ahead of later work.
+// Only stoppable later background jobs can release a busy slot early.
+func (self *harnessJobs) enqueueWithLock(job *harnessJob, limit int) context.CancelFunc {
+	if job.later {
+		self.queued = append(self.queued, job)
+		return nil
+	}
+	index := slices.IndexFunc(self.queued, func(queued *harnessJob) bool { return queued.later })
+	if index < 0 {
+		index = len(self.queued)
+	}
+	self.queued = slices.Insert(self.queued, index, job)
+	if self.active >= limit {
+		for _, current := range self.idJobs {
+			if current.later && current.background && current.slot && current.result == nil && !current.stopped {
+				current.stopped = true
+				return current.cancel
+			}
+		}
+	}
+	return nil
+}
+
 // Admit queued invocations in order while slots remain.
 func (self *harnessJobs) fillWithLock(limit int) {
 	for self.active < limit && len(self.queued) > 0 {
@@ -93,7 +117,7 @@ func (self *harnessJob) begin(ctx context.Context) error {
 	settings := self.agent.harness.settings
 	jobs.stateLock.Lock()
 	self.queuedAt = self.agent.harness.clock.Now()
-	jobs.queued = append(jobs.queued, self)
+	preempt := jobs.enqueueWithLock(self, settings.JobConcurrentCount)
 	jobs.fillWithLock(settings.JobConcurrentCount)
 	if !self.slot || self.background {
 		self.why = "background"
@@ -104,6 +128,9 @@ func (self *harnessJob) begin(ctx context.Context) error {
 	}
 	event := self.eventWithLock()
 	jobs.stateLock.Unlock()
+	if preempt != nil {
+		preempt()
+	}
 	self.emitUpdate(event)
 	if err := self.agent.harness.Wait(ctx, &HarnessWait{Row: "K-23", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: "an active job slot", AgentId: self.agent.id, RunId: self.agent.run.Id(), CallId: self.call.Id}, self.ready, nil); err != nil {
 		return err

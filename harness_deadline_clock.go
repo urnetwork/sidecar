@@ -56,6 +56,11 @@ func harnessDueMinutes(span time.Duration) int {
 // elapsed-only meter.
 func (self *harnessAgent) deadlineMeter(at time.Time) *HarnessDeadlineMeter {
 	reading := self.deadlineSnapshot(at)
+	if item := self.activeItemClock(at); !item.Due.IsZero() {
+		reading.Requested, reading.Due, reading.GraceEnd = item.Arrived, item.Due, item.GraceEnd
+		reading.phaseAt(at, self.harness.settings.Deadline)
+		reading.FirstChecked, reading.FirstCount = 0, 1
+	}
 	if reading.Revision == 0 || reading.Due.IsZero() {
 		return nil
 	}
@@ -131,6 +136,9 @@ func (self *harnessAgent) deadlineGrace(reading HarnessDeadline) time.Time {
 // when the last response requests tools. Only a newly qualified grace
 // allows the next first-pass step.
 func (self *harnessAgent) deadlineBoundary(ctx context.Context) *harnessRunEnd {
+	if err := self.pauseLaterWork(ctx); err != nil {
+		return self.slotEnd(ctx, err)
+	}
 	now := self.harness.clock.Now()
 	reading := self.deadlineSnapshot(now)
 	if reading.Revision == 0 {
