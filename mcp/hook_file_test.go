@@ -63,7 +63,7 @@ func TestFileEditorHookPrompt(t *testing.T) {
 	}
 	entries := env.writer.of(sidecar.RecordKindToolCall)
 	if len(entries) != 1 || len(entries[0].Body.(*protocol.ToolCallBody).Links) != 1 || len(reply.Saves) != 0 {
-		t.Fatal("the sealed read did not establish exactly one link")
+		t.Fatalf("the sealed read did not establish exactly one link, entries %d, notices %d", len(entries), len(reply.Saves))
 	}
 	prompt := harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "next"})
 	if err := harness.Hook(prompt); err != nil || reply.Lines() != "" {

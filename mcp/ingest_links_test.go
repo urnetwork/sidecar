@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // Only verified files in this run's own directory can resolve a link.
@@ -26,7 +28,16 @@ func TestFileLinkIngestSnapshot(t *testing.T) {
 	if !slices.Equal(got, []string{"keep.md", "new.md"}) {
 		t.Fatalf("verified links %q", got)
 	}
+	watched := map[string]sidecar.Id{"clean.md": sidecar.NewId(), "gone.md": sidecar.NewId(), "../outside": sidecar.NewId(), ".git/secret": sidecar.NewId(), "unknown.md": {}}
+	got = point.linkPathsWithWatch(watched)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"clean.md", "keep.md", "new.md"}) {
+		t.Fatalf("clean or removed watched file %q", got)
+	}
 	point.cwd = filepath.Dir(root)
+	if len(point.linkPathsWithWatch(watched)) != 0 {
+		t.Fatal("watched path escaped the restore root")
+	}
 	if got := point.linkPaths(); len(got) != 0 {
 		t.Fatalf("crossed root %q", got)
 	}

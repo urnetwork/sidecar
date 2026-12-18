@@ -7,6 +7,7 @@ package mcp
 
 import (
 	"crypto/rand"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -19,7 +20,21 @@ import (
 // Current files only, beneath the run's own working directory. A hook's
 // edit claim alone never establishes a file.
 func (self *RestorePoint) linkPaths() []string {
+	return self.linkPathsWithWatch(nil)
+}
+
+// The opening restore manifest covers only dirty paths. Clean tracked
+// files come from the host's own verified snapshot. A later scan still
+// takes precedence over either source, including a removal or a symlink.
+func (self *RestorePoint) linkPathsWithWatch(watched map[string]sidecar.Id) []string {
 	relative, err := filepath.Rel(self.root, self.cwd)
+	if len(watched) > 0 && (err != nil || !filepath.IsLocal(relative)) {
+		canonical, resolveErr := filepath.EvalSymlinks(self.cwd)
+		if resolveErr != nil {
+			return nil
+		}
+		relative, err = filepath.Rel(self.root, canonical)
+	}
 	if err != nil || !filepath.IsLocal(relative) || self.root == "" {
 		return nil
 	}
@@ -33,6 +48,12 @@ func (self *RestorePoint) linkPaths() []string {
 		return nil
 	}
 	current := map[string]*RestoreFileState{}
+	verified := &RestoreFileState{Kind: RestoreKindFile}
+	for name, id := range watched {
+		if id != (sidecar.Id{}) && name != "." && fs.ValidPath(name) && !strings.Contains(name, "\\") {
+			current[prefix+name] = verified
+		}
+	}
 	for name, base := range self.manifest.Files {
 		current[name] = base.State
 	}
@@ -87,7 +108,7 @@ func (self *Ingest) linkEntryWithLock(run *ingestRun, body proto.Message) {
 	}
 	current := map[string]sidecar.Id{}
 	index := &sidecar.FileLinkIndex{}
-	for _, name := range point.linkPaths() {
+	for _, name := range point.linkPathsWithWatch(watched) {
 		if _, matches := redactor.Redact([]byte(name)); len(matches) != 0 {
 			continue
 		}
