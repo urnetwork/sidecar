@@ -480,10 +480,20 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		if detail != nil {
 			name = "enclave " + self.named("sealed_detail.name", "")
 		}
-		meaning := fmt.Sprintf("Create %s on %s (label %s), shape %s, at %s an hour, its default egress %s", name,
+		price := "at " + approvalComputeUsd(enclave.GetPricePerHour()) + " an hour"
+		if enclave.GetRegion() != "" {
+			if enclave.GetPricePerHour() == 0 {
+				price = "price unavailable"
+			}
+			price += ", billed by your cloud"
+		}
+		meaning := fmt.Sprintf("Create %s on %s (label %s), shape %s, %s, its default egress %s", name,
 			self.named("enclave.provider", "no provider"), self.named("enclave.label", "none"),
-			self.named("enclave.shape", "none"), approvalComputeUsd(enclave.GetPricePerHour()),
+			self.named("enclave.shape", "none"), price,
 			self.named("egress_mode", "unset"))
+		if enclave.GetRegion() != "" {
+			meaning += ", in region " + self.named("enclave.region", "")
+		}
 		switch enclave.GetReserveMonth() {
 		case enclaveReserveOn:
 			meaning += ", and reserves " + approvalComputeUsd(enclave.GetReserveNanoUsd()) + " for 30 days"

@@ -1477,6 +1477,7 @@ type EnclaveFields struct {
 	Incarnation    uint64                 `protobuf:"varint,7,opt,name=incarnation,proto3" json:"incarnation,omitempty"`
 	ReserveMonth   uint32                 `protobuf:"varint,8,opt,name=reserve_month,json=reserveMonth,proto3" json:"reserve_month,omitempty"`         // kind 19 only: 0 legacy, 1 on, 2 off
 	ReserveNanoUsd uint64                 `protobuf:"varint,9,opt,name=reserve_nano_usd,json=reserveNanoUsd,proto3" json:"reserve_nano_usd,omitempty"` // on: 720 times price_per_hour, otherwise zero
+	Region         string                 `protobuf:"bytes,10,opt,name=region,proto3" json:"region,omitempty"`                                         // own-cloud kind 19 only, signed and shown on the approval card
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1572,6 +1573,13 @@ func (x *EnclaveFields) GetReserveNanoUsd() uint64 {
 		return x.ReserveNanoUsd
 	}
 	return 0
+}
+
+func (x *EnclaveFields) GetRegion() string {
+	if x != nil {
+		return x.Region
+	}
+	return ""
 }
 
 // What field 43 holds, and a launch's budget in field 46: an amount over a period.
@@ -9121,7 +9129,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"openRoutes\x12!\n" +
 	"\fvisitor_pays\x18y \x01(\rR\vvisitorPays\x120\n" +
 	"\x14predecessor_grant_id\x18z \x01(\fR\x12predecessorGrantId\x12-\n" +
-	"\x12publish_generation\x18{ \x01(\fR\x11publishGenerationJ\x04\b\x17\x10\x18J\x04\b\x18\x10\x19J\x04\b\x19\x10\x1aJ\x04\b\"\x10#J\x04\b9\x10<J\x04\b=\x10FJ\x04\bG\x10PJ\x04\bQ\x10ZJ\x04\b[\x10x\"\xa1\x02\n" +
+	"\x12publish_generation\x18{ \x01(\fR\x11publishGenerationJ\x04\b\x17\x10\x18J\x04\b\x18\x10\x19J\x04\b\x19\x10\x1aJ\x04\b\"\x10#J\x04\b9\x10<J\x04\b=\x10FJ\x04\bG\x10PJ\x04\bQ\x10ZJ\x04\b[\x10x\"\xb9\x02\n" +
 	"\rEnclaveFields\x12\x1d\n" +
 	"\n" +
 	"enclave_id\x18\x01 \x01(\fR\tenclaveId\x12\x12\n" +
@@ -9132,7 +9140,9 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x0eprice_per_hour\x18\x06 \x01(\x04R\fpricePerHour\x12 \n" +
 	"\vincarnation\x18\a \x01(\x04R\vincarnation\x12#\n" +
 	"\rreserve_month\x18\b \x01(\rR\freserveMonth\x12(\n" +
-	"\x10reserve_nano_usd\x18\t \x01(\x04R\x0ereserveNanoUsd\"s\n" +
+	"\x10reserve_nano_usd\x18\t \x01(\x04R\x0ereserveNanoUsd\x12\x16\n" +
+	"\x06region\x18\n" +
+	" \x01(\tR\x06region\"s\n" +
 	"\fBudgetFields\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\fR\aagentId\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\rR\x06period\x12\x16\n" +
