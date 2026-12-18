@@ -166,6 +166,7 @@ func (self *gkmGroupManager) askWelcomesInFlow(ctx context.Context, state GkmAut
 			changed = true
 		case err == nil:
 			watch.unwelcomed = true
+			vaultSupport{log: client.args.SupportLog}.welcomeLate()
 			kept = append(kept, watch)
 			changed = true
 		case refused && !gkmError.RefusesNothing():

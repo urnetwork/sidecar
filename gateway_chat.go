@@ -195,7 +195,7 @@ func gatewayTranslateChat(body []byte) (*InferRequest, *gatewayRequestOptions, *
 			builder.add(&InferMessage{Role: InferRoleUser, Parts: parts})
 		}
 	}
-	inferRequest := &InferRequest{Model: request.Model, Messages: builder.messages, Reasoning: request.ReasoningEffort}
+	inferRequest := &InferRequest{Model: request.Model, Messages: builder.messages, gatewayForm: InferApiChatCompletions, Reasoning: request.ReasoningEffort}
 	tools := gatewayInferTools(request.Tools)
 	for _, function := range request.Functions {
 		if function != nil && function.Name != "" {

@@ -1,0 +1,272 @@
+// The daemon's restart after an update (DESIGN-COMPUTE §45.8, D-UPD-9; UPD-1's daemon): a daemon watches ur's stable
+// path and restarts on the release there at its next idle minute, within 24 hours whatever is open, or at once after
+// `ur update --restart now`; through its unit, by ending, or not at all when run by hand. The steps run on a test clock
+// the test moves; one test runs the job beside a real daemon, which it closes.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// What a daemon's job did to it.
+type testUpdateRestarts struct {
+	stateLock sync.Mutex
+	quiet     bool
+	commands  [][]string
+	stops     []error
+	runErr    error
+}
+
+func (self *testUpdateRestarts) setQuiet(quiet bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.quiet = quiet
+}
+
+// The job's arguments over these records, as unit, auto-spawned or run by hand.
+func (self *testUpdateRestarts) args(unit bool, autoSpawned bool) *urDaemonUpdateArgs {
+	return &urDaemonUpdateArgs{
+		Unit:        unit,
+		AutoSpawned: autoSpawned,
+		Quiet: func(quiet time.Duration) bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.quiet
+		},
+		Stop: func(err error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.stops = append(self.stops, err)
+		},
+		Run: func(ctx context.Context, argv []string) ([]byte, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.commands = append(self.commands, slices.Clone(argv))
+			return nil, self.runErr
+		},
+		Log: sidecar.NewNoopLogger(),
+	}
+}
+
+func (self *testUpdateRestarts) counts() (int, int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.commands), len(self.stops)
+}
+
+// A daemon's job in world, of instance default, on clock, which the world's ur reads too.
+func newTestUpdateJob(t *testing.T, world *testUpdateWorld, clock *sidecartest.FakeClock, args *urDaemonUpdateArgs) *urDaemonUpdate {
+	t.Helper()
+	world.host.now = clock.Now
+	args.Clock = clock
+	cli, _, _ := newTestUrCli("")
+	cli.instance = "default"
+	cli.settings.Update = world.settings
+	cli.updateHost = world.host
+	job := newUrDaemonUpdate(cli, args)
+	if job == nil {
+		t.Fatal("a Linux release's daemon has no update job")
+	}
+	return job
+}
+
+// D-UPD-9: once the link names another release, a unit-run daemon waits for its idle minute and then asks its unit to
+// restart it, once; a daemon that started on the new release watches it and does nothing.
+func TestUpdateDaemonRestartsAtItsIdleMinute(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	restarts := &testUpdateRestarts{}
+	clock := sidecartest.NewFakeClock(world.clock)
+	job := newTestUpdateJob(t, world, clock, restarts.args(true, false))
+	if job.stablePath != filepath.Join(world.settings.ScriptBinDirectory, "ur") {
+		t.Fatalf("the job watches %q", job.stablePath)
+	}
+	ctx := context.Background()
+	job.step(ctx)
+	if commands, stops := restarts.counts(); commands != 0 || stops != 0 {
+		t.Fatal("a daemon restarted on its own release")
+	}
+
+	// ur update moves the link; the daemon has a session open
+	if code, _, stderr := world.update(&testTty{lines: []string{"y"}}); code != urExitOk {
+		t.Fatalf("the update: %d %q", code, stderr)
+	}
+	clock.Advance(time.Hour)
+	job.step(ctx)
+	if commands, _ := restarts.counts(); commands != 0 {
+		t.Fatal("a daemon restarted with a session open")
+	}
+	restarts.setQuiet(true)
+	clock.Advance(time.Minute)
+	job.step(ctx)
+	job.step(ctx)
+	restarts.stateLock.Lock()
+	commands := slices.Clone(restarts.commands)
+	stops := len(restarts.stops)
+	restarts.stateLock.Unlock()
+	want := []string{"systemctl", "--user", "--no-block", "restart", "ur@default.service"}
+	if len(commands) != 1 || !slices.Equal(commands[0], want) || stops != 0 {
+		t.Fatalf("the restart ran %v and stopped the daemon %d times", commands, stops)
+	}
+
+	// the daemon its unit starts again runs the new release, and the link names it
+	world.host.version = testUpdateNew
+	restarted := &testUpdateRestarts{quiet: true}
+	again := newTestUpdateJob(t, world, clock, restarted.args(true, false))
+	again.step(ctx)
+	if commands, stops := restarted.counts(); commands != 0 || stops != 0 {
+		t.Fatal("the restarted daemon restarted again")
+	}
+}
+
+// Past 24 hours a daemon restarts whatever is open; a link put back before then is no change; a unit whose restart
+// cannot run ends the daemon with an error for its Restart=on-failure.
+func TestUpdateDaemonRestartsWithin24Hours(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	restarts := &testUpdateRestarts{runErr: errors.New("no user bus")}
+	clock := sidecartest.NewFakeClock(world.clock)
+	job := newTestUpdateJob(t, world, clock, restarts.args(true, false))
+	ctx := context.Background()
+
+	// a release put in place and taken back again before the idle minute changes nothing
+	world.installScript(testUpdateNew)
+	job.step(ctx)
+	world.installScript(testUpdateOld)
+	job.step(ctx)
+	if !job.changedAt.IsZero() {
+		t.Fatal("a link put back still counts as another release")
+	}
+	world.installScript(testUpdateNew)
+	job.step(ctx)
+	clock.Advance(23*time.Hour + 59*time.Minute)
+	job.step(ctx)
+	if commands, stops := restarts.counts(); commands != 0 || stops != 0 {
+		t.Fatal("a busy daemon restarted before 24 hours")
+	}
+	clock.Advance(time.Minute)
+	job.step(ctx)
+	restarts.stateLock.Lock()
+	defer restarts.stateLock.Unlock()
+	if len(restarts.commands) != 1 || len(restarts.stops) != 1 || restarts.stops[0] == nil || !strings.Contains(restarts.stops[0].Error(), "has been at") {
+		t.Fatalf("the restart past 24 hours: %v %v", restarts.commands, restarts.stops)
+	}
+}
+
+// `ur update --restart now` restarts each of the person's daemons that started before it at once, whatever is open:
+// an auto-spawned one ends, and one run by hand keeps its release, saying so; a daemon started after it does nothing.
+func TestUpdateRestartNowRestartsAtOnce(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.promote(testUpdateOld, 1, testUpdateStart.Add(-time.Hour), false)
+	clock := sidecartest.NewFakeClock(world.clock)
+	spawned := &testUpdateRestarts{}
+	spawnedJob := newTestUpdateJob(t, world, clock, spawned.args(false, true))
+	byHand := &testUpdateRestarts{}
+	byHandJob := newTestUpdateJob(t, world, clock, byHand.args(false, false))
+	ctx := context.Background()
+	clock.Advance(time.Minute)
+
+	world.harness = true
+	if code, _, _ := world.update(nil, "--restart", "now"); code != urExitFailed {
+		t.Fatalf("an agent's --restart now exits %d", code)
+	}
+	world.harness = false
+	if code, _, stderr := world.update(nil, "--restart", "later"); code != urExitFailed || !strings.Contains(stderr, "--restart takes now") {
+		t.Fatalf("--restart later: %d %q", code, stderr)
+	}
+	code, stdout, stderr := world.update(nil, "--restart", "now")
+	if code != urExitOk || !strings.Contains(stdout, "ur "+testUpdateOld+" is the newest") || !strings.Contains(stdout, "Each of your daemons restarts within a minute") {
+		t.Fatalf("--restart now: %d %q %q", code, stdout, stderr)
+	}
+	spawnedJob.step(ctx)
+	byHandJob.step(ctx)
+	spawnedJob.step(ctx)
+	if commands, stops := spawned.counts(); commands != 0 || stops != 1 {
+		t.Fatalf("the auto-spawned daemon ran %d commands and stopped %d times", commands, stops)
+	}
+	if commands, stops := byHand.counts(); commands != 0 || stops != 0 || !byHandJob.restarted {
+		t.Fatalf("the daemon run by hand ran %d commands and stopped %d times", commands, stops)
+	}
+	clock.Advance(time.Minute)
+	later := &testUpdateRestarts{}
+	laterJob := newTestUpdateJob(t, world, clock, later.args(false, true))
+	laterJob.step(ctx)
+	if _, stops := later.counts(); stops != 0 {
+		t.Fatal("a daemon started after --restart now restarted")
+	}
+}
+
+// No job runs where nothing updates in place: another system, or a build from source.
+func TestUpdateDaemonJobOnlyOnALinuxRelease(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	cli, _, _ := newTestUrCli("")
+	cli.settings.Update = world.settings
+	cli.updateHost = world.host
+	args := (&testUpdateRestarts{}).args(true, false)
+	world.host.goos = "darwin"
+	if newUrDaemonUpdate(cli, args) != nil {
+		t.Fatal("a macOS daemon has an update job")
+	}
+	world.host.goos = "linux"
+	world.host.version = ""
+	if newUrDaemonUpdate(cli, args) != nil {
+		t.Fatal("a source build's daemon has an update job")
+	}
+	if argv := unitRestartCommand("darwin", "default"); argv != nil {
+		t.Fatalf("a LaunchAgent's restart: %v", argv)
+	}
+}
+
+// The job beside a real auto-spawned daemon: once the link names another release and no session is open, the job ends
+// the daemon, which exits with no error, for the next ur to spawn the new release.
+func TestUpdateDaemonJobEndsAnAutoSpawnedDaemon(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.host.now = time.Now
+	world.settings.WatchInterval = 10 * time.Millisecond
+	world.settings.RestartIdleTimeout = 0
+	directory := shortTestDirectory(t)
+	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
+		Instance:       "test",
+		StateDirectory: directory,
+		SocketPath:     filepath.Join(directory, "s"),
+		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Version:        testUpdateOld,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := make(chan error, 1)
+	go func() {
+		ran <- daemon.Run()
+	}()
+	cli, _, _ := newTestUrCli("")
+	cli.settings.Update = world.settings
+	cli.updateHost = world.host
+	update := startUrDaemonUpdate(context.Background(), cli, daemon, nil, false, true, false, sidecar.NewNoopLogger())
+	defer update.stop()
+	world.installScript(testUpdateNew)
+	select {
+	case err := <-ran:
+		if err != nil || update.exitErr() != nil {
+			t.Fatalf("the daemon ended with %v, its job with %v", err, update.exitErr())
+		}
+	case <-time.After(10 * time.Second):
+		daemon.Close()
+		<-ran
+		t.Fatal("the job did not end the daemon")
+	}
+}
