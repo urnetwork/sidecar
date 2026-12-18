@@ -2895,7 +2895,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 
 | Event | From | Fields that matter | App component |
 |---|---|---|---|
-| `agent_start`, `agent_end`, `agent_settled` | Pi | stop reason; `will_retry`; on `agent_end`, what the run left open, each with its kind, title and next step (§36.10) | the run's status line; "Left open" after its result (DESIGN-UI.md T29) |
+| `agent_start`, `agent_end`, `agent_settled` | Pi | stop reason; `will_retry`; on `agent_end`, `asks` and `leftOpen`, the latter a list of the thread views below, absent when the run leaves nothing (§36.10) | the run's status line; "Left open" after its result (DESIGN-UI.md T29) |
 | `turn_start`, `turn_end` | Pi | turn number | — |
 | `message_start`, `message_update`, `message_end` | Pi | role; `assistantMessageEvent` deltas (text, thinking, tool call); `message_end` is authoritative | message bubble (markdown, streaming); a collapsible thinking block |
 | `tool_execution_start`, `tool_execution_update`, `tool_execution_end` | Pi | tool, call id, args, partial and final result, `details` | tool card; `details` picks the view: a diff for `edit`, `write` and `git diff`, a terminal for `bash` and `ssh_exec`, a file list for `ls` and `find`, a results list with links for `web_search` (§21.6), a reader view for `web_fetch` (§22.3), a message list for `mail_list` and an agenda for `calendar_list` (§23.11), and the Listeners section's rows for `listeners_list` (§26.9) |
@@ -2905,6 +2905,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 | `attestation` | sidecar | `AttestationResult` (§5.8), or for a model without a TEE its label alone | a badge on each message: provider and label (AP: "provider trusted"; `none`: "not in a TEE: the provider can read this"), with the TEE's profile, who holds the machine, "anonymous holder" or the custodian with its place, and the seller's region claim, "says it's in Finland" (§4.3.1); and the provider's disclosure line, which opens its text (§2.8) |
 | `usage` | sidecar | tokens and the charge for the call; the run's total, its time waiting by cause, its share of time inside tools, its parallelism and its hedges (§34.12); the time used of its deadline, its phase and the first pass's progress, and the CPU in use across its hosts (§35.8, §35.21) | the cost meter |
 | `agent_spawned`, `agent_exited` | sidecar | child agent, name, model, where (local or `enclave:<name>`) | an agent tree |
+| `thread` | sidecar | `thread`, a view with `id, kind, what, title, why, next, repository, branch, paths, worktree, message, default, state, waitsOn, openedMs, activityMs, closed, atRisk, found, unverified, untrusted` | Left open (§36.11) |
 | `thread_message` | sidecar | §20.7's message, its sender and trust | the threads view, with a reply box |
 | `mail_summary` | sidecar | after a turn whose tools read mail: the messages read and the assistant message that closes the turn (§23.11) | the mail-summary card, each message linked, with "Mark these read" |
 | `calendar_event` | sidecar | one event read, proposed, waiting, written or declined, with its state and source message (§23.11) | an event card, with Undo or, for a proposal, the phone's add sheet |
@@ -13623,7 +13624,9 @@ prose     a question to the person left in the run's last message, which the per
           put to the person that ends with a question mark, such as "Should I…", "Shall I…", "Want me to…",
           "Do you want…" or "Would you like…", from a list the bench keeps (§33.12), tuned for precision; a
           false one is dropped in one step (Q-THR-9)
-asks      the intent note gains `asks` (§33.6): each question or request in the person's prompt, in their
+asks      the intent note gains `asks` (§33.6), each {text, answered}, answered absent until it names
+          where the answer is. A partial plan preserves earlier asks. agent_wait includes left_open for
+          a child. Keep each question or request in the person's prompt, in their
           words, up to 10 of 200 characters each; the agent's last plan marks each answered, saying where, its
           last message, a file or a commit, or files it with `thread_file` and why; in a strong harness, where the
           person's prompt holds a question, the end check holds the run to it, filing each ask left unmarked;
@@ -13657,7 +13660,8 @@ pushed    a commit counts as pushed when any ref of the remote holds it, not onl
           branch with no upstream whose commits no remote ref holds is unpushed; this is decided against the
           remote's fresh state, its branch heads read through the person's connection to the host at the scan
           (36.8), and for an EVS repository its heads read at once (§13.4); without a connection, against the
-          remote-tracking refs, the thread saying how old they are
+          remote-tracking refs, the thread saying how old they are. With no remote at all, the default
+          branch keeps the work. Check other branches for unmerged changes, with no unpushed finding.
 whose     the person's own work only: local branches, and branches on a remote that their runs or sessions
           pushed; never another person's branch on a shared remote
 merged    a branch is merged on the first of these that holds: (a) its commits are reachable from the default
@@ -13679,6 +13683,8 @@ workspace a local workspace is removed at its run's end (§7.5) only after its r
           changes and unpushed commits are pushed to EVS on a branch of the run's own, `ur/<run>/open`, which
           is filed, so nothing in a workspace is lost unseen; later work reverted as "tried, not kept" is
           pushed first to `ur/<run>/tried/<n>`, which the later list's thread names (§35.7, §35.9)
+refs      here and in 34.8 and 35.7, write each run, parent and child id as all 16 bytes in 32 lowercase
+          hex digits. EVS reserves a hyphenated sidecar UUID after ur/ for the device's owned refs.
 ```
 
 ### 36.8 Attached sessions and added folders
@@ -13693,7 +13699,10 @@ adding    only the person's own act adds a folder: Settings › Agents › Folde
           read from /dev/tty with no harness process among its ancestors (DESIGN §5.8); its repositories are
           found 4 levels down at most, past hidden folders and dependency folders such as `node_modules` and
           `vendor`; `ur threads remove <dir>` stops it
-sessions  an attached session's hooks report its working folder at SessionStart (§7.12); its repository is
+sessions  bind only a sealed SessionStart, or the first sealed event where SessionStart is absent
+          (§7.12). Take the working folder's containing repository. Only an added folder authorizes
+          scanning children. Read replies and final questions only in a redacted, sealed hook event or
+          transcript. The repository is
           scanned at each run's end in it, at the session's end, and once it has been idle an hour; its last
           message is checked for a question to the person (36.6) from what the record keeps of its transcript,
           for the harnesses whose transcripts it keeps, Claude Code and Codex (§24.8)
@@ -13721,6 +13730,8 @@ evidence  a thread closes by itself only on evidence, which its close records: f
           answer, the agent's withdrawal while its run goes on, or the person's next message in that session;
           for work, 36.7's merged or pushed, as the case needs, or the Harness's leftover settled, a parked
           call decided, a job's result read, a later list's items done in a later run
+cleared   record evidence 12 when work is committed, a stash cleared, a worktree cleaned or removed or
+          a repository readable again (QD-1929). The close stays under Recently closed.
 one       each close is the thread's own: a merge closes the threads whose work it holds, never the run's
           other threads, so a later list, a planned follow-up or another branch of the same run stays open
 never     nothing else closes a thread: not an agent's word that it is done, not the end of a run or a
@@ -23128,8 +23139,8 @@ For a design-records track to fold, each with the section of this document that 
 | §16.5 MCP catalog (listeners) | — | `listeners_list` (R) | §15.2, §26.9 |
 | §16.5 MCP catalog (connections) | — | `connections_list` (R) and `service_call` (§15.2's tiers), never `connection_request` | §15.2, §25.9 |
 | §16.5 MCP catalog (support) | — | `support_send` (O, kind 27, an MCP session's run counting as tainted for it), `support_list` (R) and `support_read` (R, an untrusted result), and the subscribable resource `ur://support/{product}` | §15.2, §28.4 |
-| §16.5 MCP catalog (open threads) | — | `threads_list` (R) and `thread_file` (W) | §15.2, §36.5 |
-| §16.7 harness hooks | the record's hooks | also, for §36: the session's working folder at SessionStart, with the folder's open threads and the repository's open pull requests as added context where the harness takes it; a scan at each run's end and at the session's end; and, in a Finish all run, a PreToolUse answer that allows exactly the previewed `git` commands, in that repository, for that run | §7.12, §36.8, §36.12 |
+| §16.5 MCP catalog (open threads) | — | `threads_list` (R) and `thread_file` (W) | §15.2, §36.5 (applied) |
+| §16.7 harness hooks | the record's hooks | also, for §36: the session's working folder at SessionStart, with the folder's open threads and the repository's open pull requests as added context where the harness takes it; a scan at each run's end and at the session's end; and, in a Finish all run, a PreToolUse answer that allows exactly the previewed `git` commands, in that repository, for that run | §7.12, §36.8, §36.12 (applied) |
 | §16.5 `mail_list`, `mail_read` over MCP | the snippet and the first text part, whatever the message | a message the mail component classes as sign-in mail (a one-time code, a password-reset or sign-in link) returned withheld, its sender, subject and time kept, unless the person's `sign_in_mail` is `allow` | §23.4 |
 | §16.5 MCP results under `limited_use` | — | a `limited_use` service's results, and anything carrying its mark, served only to a session whose harness process holds a gateway run handle, so the router checks each of its calls; any other gets `service_model` | §25.10, §8.9 |
 | §16.5 MCP results under `tee_only` and the floor | — | while the person's `tee_only` is on, or the network's floor is above `none`, every R tool's result and `ur://` resource read served only to a session whose harness process holds a gateway run handle; any other gets `model_refused` (CO-112) | §47.6 |
@@ -23143,9 +23154,9 @@ For a design-records track to fold, each with the section of this document that 
 | §16.6 approvals and confirmations | a person approves on an approval-capable device or with a presence key, and confirms on /dev/tty or in an app | also acknowledges a disclosure there, the Harness's `ui_request` of kind `disclosure` (§7.6) answered only by that act, never by a harness prompt, an agent, a run, MCP, an RPC `ui_response` or a server | §2.8, §7.6 |
 | §16.8 and RECORD.md section 12 | evidence 4 reserved | evidence 4 for a verified TEE platform; `ModelCallBody` fields 11-14; enclave entries | §6.8, §11.12 |
 | §16.7 capture limits and ingest | 1 MiB a hook payload or tool body; files over 8 MiB by hash and size; transcripts kept as the harness wrote them | for Harness and gateway runs, every item a model read or wrote, parts whole up to 64 MiB in 8 MiB blobs, under the same 256 MiB a run-hour; the gateway's session entries beside hooks, telemetry and transcripts; web search results the MCP tool served stubbed in the gateway's entries and in ingested transcripts | §24.5, §24.8, §24.9 |
-| §16.7 Redact before seal, `record.redact.pii` ([owner decision 452](DESIGN.md#od-452)) | under `hash`, the default, email addresses and phone numbers hashed in every entry before seal | not in kinds 54 and 55, which keep them as written, the secret rules applying still; `ur harness export` and `ur record export --bodies` hash them in what they write; disclosure packets carry them as sealed, their confirmations counting them (Q-CTXH-15) | §24.9 |
-| §16.7 Redact before seal, the secret rules | every match becomes a marker at seal, with no ask; shared writes refuse on a match | URnetwork's formats and PEM private keys always, with no ask; any other match once the member chooses to redact it, a new one sealed as written and asked about once, the decision kept by its keyed hash; a value redacted later rewritten everywhere; the marker's HMAC under the member's redaction key; shared writes refuse a match the member hasn't kept; a tagged sidecar, which holds no key, redacts every match; certificates and public keys no candidates (CO-74, CO-75) | §37.5 to §37.9 |
-| RECORD.md section 5's file hashes | `before_sha256`, `after_sha256` and `BlobBody.sha256` of the bytes as captured, before redaction, kept in the team record | of the bytes as sealed, after redaction, so no reader can test a guess at a redacted value against them; taken again by a redaction; the restore point keeps the bytes' own (CO-74) | §37.6, §37.9 |
+| §16.7 Redact before seal, `record.redact.pii` ([owner decision 452](DESIGN.md#od-452)) | under `hash`, the default, email addresses and phone numbers hashed in every entry before seal | not in kinds 54 and 55, which keep them as written, the secret rules applying still; `ur harness export` and `ur record export --bodies` hash them in what they write; disclosure packets carry them as sealed, their confirmations counting them (Q-CTXH-15) | §24.9 (applied) |
+| §16.7 Redact before seal, the secret rules | every match becomes a marker at seal, with no ask; shared writes refuse on a match | URnetwork's formats and PEM private keys always, with no ask; any other match once the member chooses to redact it, a new one sealed as written and asked about once, the decision kept by its keyed hash; a value redacted later rewritten everywhere; the marker's HMAC under the member's redaction key; shared writes refuse a match the member hasn't kept; a tagged sidecar, which holds no key, redacts every match; certificates and public keys no candidates (CO-74, CO-75) | §37.5 to §37.9 (applied) |
+| RECORD.md section 5's file hashes | `before_sha256`, `after_sha256` and `BlobBody.sha256` of the bytes as captured, before redaction, kept in the team record | of the bytes as sealed, after redaction, so no reader can test a guess at a redacted value against them; taken again by a redaction; the restore point keeps the bytes' own (CO-74) | §37.6, §37.9 (applied) |
 | §16.8 and RECORD.md sections 5.6, 6.3, 6.4, 8 | raw kinds 48-53; retention classes 1-7; Coverage's sources and gaps | kinds 54 `session_entry` (source observed, hook for items the gateway records from a harness's request) and 55 `session_blob`, in V only, raw and never indexed, their bodies returned by `record_query` only when named, a node a tagged sidecar other than the member's own enclave wrote as an untrusted stub; `ModelCallBody` field 15, `CallContext`, its `request_sha256` covering parts by hash; class 8 `bulk` (`session_blob`), a reader raising no removed-early alarm for an unknown kind whose erasure gives reason 2; sources `harness` and `gateway`, gap `context_partial`; `ur record erase --run <id> [--context \| --blobs-only]`, every entry of the run unless narrowed | §24.5, §24.10 |
 | RECORD.md's kinds; `approval_decision`'s writer and source | kinds 1-55; kind 20 written by the approver's device, the daemon for channel harness, source approver or hook | kind 56 `auto_verdict`, class action, V and routed as `approval_decision`, one per verdict in auto mode, holding hashes and scores, never text, each input by its session entry, part, size and the form the record holds it in, so a decision stands as a recorded verdict whatever later becomes of an input; kind 20 for channel `auto` written by the classifying daemon or sdk, source observed, never approver | §27.9 |
 | RECORD.md's kinds (support) | kinds 1-56 | kind 30 `support_message`, in section 6.1's actions block, class action, V and T, T's projection holding no text: one entry per message the member's devices or a tagged sender sent, or event they received, in the support conversation; source approver for the person's own and observed otherwise; readers showing one per entry and seq | §28.12 |
@@ -23188,9 +23199,9 @@ For a design-records track to fold, each with the section of this document that 
 | §9.4's host grammar, §13.9's `ValidateListen` | `mta-sts` reserved for its system publish | also every `programs-` label, a member's program share host, registered only by the member's own devices and agents' enclave | §29.11 |
 | §13.9 system publish | MTA-STS alone | also a member's program share host, `tls/443/programs-<h>`: AppMode `http`, the sidecar's fixed program page, `accounts` on its signed-in routes, or `members` under a Team's `team`; no `tls_endpoints` unit or time box on any plan; `network_verified` required; the kill switch and §21.6's published-names check applying; registered while the member holds an active share (owner decision 811's routes) | §29.11 |
 | §20.7 counters | `tls_endpoints` counts active publish grants | the program share host counts as none | §29.11 |
-| §16.7's record kinds (RECORD.md section 6.3) | 57 `enclave` the last | also 58 `program`, 59 `program_schedule` and 60 `program_share` | §29.13 |
-| §16.7's record kinds (RECORD.md section 6.3) | 60 `program_share` the last | also 61 `thread`: an open thread, each change a version naming the one before, written only by the daemon or the sdk, never by `record_append` | §36.5 |
-| §16.7's record kinds (RECORD.md section 6.3) | 61 `thread` the last | also 62 `redaction`, an entry of the redaction list, each change a version naming the one before, written only by the daemon or the sdk and outside every `audit` block; and 63 `redacted`, an entry's body with its markers in place of a value, naming the entry it replaces by `ContentRef`; and `ErasureBody`'s reason 5, `redaction` | §37.6, §37.9 |
+| §16.7's record kinds (RECORD.md section 6.3) | 57 `enclave` the last | also 58 `program`, 59 `program_schedule` and 60 `program_share` | §29.13 (applied) |
+| §16.7's record kinds (RECORD.md section 6.3) | 60 `program_share` the last | also 61 `thread`: an open thread, each change a version naming the one before, written only by the daemon or the sdk, never by `record_append` | §36.5 (applied) |
+| §16.7's record kinds (RECORD.md section 6.3) | 61 `thread` the last | also 62 `redaction`, an entry of the redaction list, each change a version naming the one before, written only by the daemon or the sdk and outside every `audit` block; and 63 `redacted`, an entry's body with its markers in place of a value, naming the entry it replaces by `ContentRef`; and `ErasureBody`'s reason 5, `redaction` | §37.6, §37.9 (applied) |
 | §8.5 team policy | — | `programs.share`: `anyone`, `team` or `off`, set by an Owner or Admin | §29.12 |
 | §16.7 `ur install <claude\|codex\|grok>` ([owner decision 818](DESIGN.md#od-818)) | writes each harness's MCP entry, O-tool ask rule and hooks, for the record | the MCP entry names its harness, `ur mcp --harness <binary> --agent <n>`; the hooks also carry runs: SessionStart reports the session's id, the end-of-turn hook (Stop; Gemini CLI's AfterAgent; Copilot CLI's `agentStop`; the Agents Window's `stop`) starts a queued run, the prompt-time hook adds its notice, and the permission hooks relay a run's prompts; `agy`, `gemini` and `copilot` join the list with their files (Antigravity's `~/.gemini/config/mcp_config.json` and `hooks.json`, and its App's sidecar entry; Gemini CLI's `~/.gemini/settings.json`; Copilot CLI's `~/.copilot/mcp-config.json` and `~/.copilot/hooks/`); `ur install claude` offers sidecar's Claude Code plugin, with its channel and mod | §7.12 |
 | §16.7 `ur install` with no name | — | finds the harnesses the computer has, running none, and offers them as a checklist; one preview and one approval for all those picked, each sealed on its own; `--all`, `--yes` and `--dry-run`, `--yes` refused to a caller with a harness process among its ancestors; `ur setup`, `ur login` then this (CO-77, CO-79) | §38.6 to §38.12 |

@@ -1,0 +1,228 @@
+//go:build !js && !ios_extension && !sidecar_http
+
+// QD-2021 candidate bodies and their refusal boundaries. No writer is
+// enabled by these tests. The signatures and commitments are real, over
+// freshly made local fixtures.
+package sidecar
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// One synthetic writer and the independently checked owner of its log.
+type testScrubRecordAuth struct {
+	*fuzzRecordAuth
+	memberId Id
+	consent  bool
+}
+
+// Preserve the member and vault predicates at the one fixture pin.
+func (self *testScrubRecordAuth) At(pin *bridge.AuthPin) (RecordAuthView, error) {
+	if _, err := self.fuzzRecordAuth.At(pin); err != nil {
+		return nil, err
+	}
+	return self, nil
+}
+
+// Reject a tagged or unrelated writer.
+func (self *testScrubRecordAuth) Member(id Id) (Id, bool) {
+	return self.memberId, id == self.writerId
+}
+
+// Resolve only this member's own vault.
+func (self *testScrubRecordAuth) Vault(id Id) (Id, bool) {
+	return self.logId, id == self.memberId
+}
+
+// Consent can be withdrawn even while the fixture still grants a write.
+func (self *testScrubRecordAuth) Consented(repoId Id, sidecarId Id) bool {
+	return self.consent && self.fuzzRecordAuth.Consented(repoId, sidecarId)
+}
+
+// The exact bytes the wire uses, including a synthetic record's body.
+func testScrubEncode(t *testing.T, message proto.Message) []byte {
+	t.Helper()
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+// A separately opened, verified predecessor and its private reference.
+func testScrubPrior(t *testing.T, vault Id, kind RecordKind, message proto.Message) (*RecordReadEntry, *protocol.ContentRef) {
+	t.Helper()
+	salt := bytes.Repeat([]byte{13}, RecordSaltByteCount)
+	wire := testScrubEncode(t, message)
+	commitment, err := RecordBodyCommitment(salt, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryId := NewId()
+	header := &protocol.RecordHeader{EntryId: entryId.Bytes(), LogId: vault.Bytes(), Kind: uint32(kind), BodyCommitment: commitment[:]}
+	entry := &RecordReadEntry{
+		LogId: vault, EntryId: entryId, State: RecordEntryLive, Version: 1,
+		Header: &StoredRecordHeader{Header: header}, Salt: salt, Body: wire,
+	}
+	return entry, &protocol.ContentRef{RepoId: vault.Bytes(), ObjectId: entryId.Bytes(), Commitment: bytes.Clone(commitment[:])}
+}
+
+// A decision verifies against the pinned writer and the complete opening.
+// Neither a replay nor loss of the grant can pass a second check.
+func TestScrubRecordSignedDecision(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x53}, bridge.SigningSeedByteCount))
+	auth := &testScrubRecordAuth{
+		fuzzRecordAuth: &fuzzRecordAuth{
+			pin:       &bridge.AuthPin{Version: 9, Chain: bytes.Repeat([]byte{9}, sha256.Size)},
+			publicKey: testIdentityPublicKey(key), writerId: NewId(), logId: NewId(),
+		}, memberId: NewId(), consent: true,
+	}
+	row := &protocol.RedactionBody{
+		Rule: "github-pat", Class: "vendor", Epoch: 1, ValueHmac: bytes.Repeat([]byte{0x31}, sha256.Size),
+		FirstSeenMs: 25, FirstSeenRunId: NewId().Bytes(), FirstSeenPlace: "prompt", State: scrubRecordAsked,
+	}
+	entry, ref := testScrubPrior(t, auth.logId, recordReservedRedaction, row)
+	check := &scrubRecordCheck{authority: auth, vault: auth.logId, arrival: &RecordEntryArrival{PushPin: auth.pin, StreamSidecarId: auth.writerId}}
+	header := entry.Header.Header
+	header.Seq, header.PrevSha256, header.WriterSidecarId = 1, make([]byte, sha256.Size), auth.writerId.Bytes()
+	header.TimeMillis, header.Source, header.PolicyVersion = 30, uint32(RecordSourceObserved), 9
+	sign := func() []byte {
+		wire := testScrubEncode(t, header)
+		return testScrubEncode(t, &bridge.Signed{
+			Type: uint32(bridge.SignedType_SIGNED_RECORD_HEADER), SignerId: auth.writerId.Bytes(), Body: wire,
+			Signature: testRecordSigningKey(key).Sign(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, wire),
+		})
+	}
+	signed := sign()
+	if err := check.validate(1, signed, entry.Salt, entry.Body); err != nil {
+		t.Fatal(err)
+	}
+	if check.validate(2, signed, entry.Salt, entry.Body) == nil || check.validate(1, signed, entry.Salt, append(bytes.Clone(entry.Body), 0)) == nil {
+		t.Fatal("accepted a different version or opening")
+	}
+	auth.consent = false
+	if check.validate(1, signed, entry.Salt, entry.Body) == nil {
+		t.Fatal("accepted an unconsented writer")
+	}
+	auth.consent = true
+	check.arrival.UnretainedAtHead = true
+	if check.validate(1, signed, entry.Salt, entry.Body) == nil {
+		t.Fatal("accepted a missing push authority")
+	}
+	check.arrival.UnretainedAtHead = false
+	header.Source = uint32(RecordSourceAgent)
+	if check.validate(1, sign(), entry.Salt, entry.Body) == nil {
+		t.Fatal("accepted an agent as the decider")
+	}
+	header.Source = uint32(RecordSourceObserved)
+	check.sequence = 1
+	check.leaf = RecordLeafHash(testScrubEncode(t, header))
+	if check.validate(1, signed, entry.Salt, entry.Body) == nil {
+		t.Fatal("accepted the same sequence twice")
+	}
+	check.previous = entry
+	decision := proto.Clone(row).(*protocol.RedactionBody)
+	decision.State, decision.DecidedHow, decision.DecidedBy, decision.DecidedMs = scrubRecordRedact, RedactionDecidedCard, RedactionDeciderYou, 28
+	decision.Replaces = ref
+	next := &protocol.RecordHeader{Source: uint32(RecordSourceApprover), TimeMillis: 30}
+	if !check.validDecision(decision, next) {
+		t.Fatal("refused a bound decision")
+	}
+	for _, change := range []func(*protocol.RedactionBody){
+		func(r *protocol.RedactionBody) { r.ValueHmac[sha256.Size-1]++ },
+		func(r *protocol.RedactionBody) { r.Epoch++ },
+		func(r *protocol.RedactionBody) { r.Replaces.Commitment[0]++ },
+		func(r *protocol.RedactionBody) { r.Replaces.RepoId = NewId().Bytes() },
+		func(r *protocol.RedactionBody) { r.FirstSeenPlace = "private context" },
+		func(r *protocol.RedactionBody) { r.DecidedBy = RedactionDeciderRule },
+		func(r *protocol.RedactionBody) { r.Rule = "custom free text" },
+		func(r *protocol.RedactionBody) { r.Fingerprint = []byte("fragment") },
+		func(r *protocol.RedactionBody) { r.ProtoReflect().SetUnknown([]byte{0x78, 0x01}) },
+	} {
+		candidate := proto.Clone(decision).(*protocol.RedactionBody)
+		change(candidate)
+		if check.validDecision(candidate, next) {
+			t.Fatal("accepted a changed identity, private field or invalid decision")
+		}
+	}
+	check.retired = true
+	if check.validDecision(decision, next) {
+		t.Fatal("revived a retired epoch")
+	}
+}
+
+// A replacement is only the verified prior capture with the local masks
+// applied. It is not an independent way to insert arbitrary new content.
+func TestScrubRecordReplacement(t *testing.T) {
+	vault := NewId()
+	list := newTestRedactionList(t, nil, 45)
+	if _, err := list.Redact([]byte("violet")); err != nil {
+		t.Fatal(err)
+	}
+	original := &protocol.TranscriptBody{FirstLine: 1, LineCount: 1, Lines: []byte("only violet and blue")}
+	prior, ref := testScrubPrior(t, vault, RecordKindTranscript, original)
+	check := &scrubRecordCheck{vault: vault, previous: prior, history: scrubHistory{RedactionList: list}, replacementSource: RecordSourceApprover, posted: map[Id]*RecordReadEntry{prior.EntryId: prior}}
+	next := &protocol.RecordHeader{Source: uint32(RecordSourceApprover), EntryId: NewId().Bytes()}
+	projected := proto.Clone(original).(*protocol.TranscriptBody)
+	if count, err := check.history.projectHistoryMessage(projected.ProtoReflect()); err != nil || count != 1 || bytes.Contains(projected.Lines, []byte("violet")) {
+		t.Fatal("projection failed")
+	}
+	row := &protocol.RedactedBody{Original: ref, OriginalKind: uint32(RecordKindTranscript), Body: testScrubEncode(t, projected), ErasureId: NewId().Bytes()}
+	if !check.validReplacement(row, next) {
+		t.Fatal("valid replacement refused")
+	}
+	posting := &protocol.RedactionPosting{EntryId: prior.EntryId.Bytes(), Field: "lines"}
+	if !check.validPosting(posting) {
+		t.Fatal("valid schema posting refused")
+	}
+	posting.Field = "private text"
+	if check.validPosting(posting) {
+		t.Fatal("free text accepted as a field")
+	}
+	for _, change := range []func(*protocol.RedactedBody){
+		func(r *protocol.RedactedBody) { r.OriginalKind = uint32(RecordKindApproval) },
+		func(r *protocol.RedactedBody) { r.OriginalKind = uint32(recordReservedRedacted) },
+		func(r *protocol.RedactedBody) { r.Body = bytes.Clone(prior.Body) },
+		func(r *protocol.RedactedBody) { r.Original.Commitment[0]++ },
+		func(r *protocol.RedactedBody) { r.ErasureId = nil },
+	} {
+		candidate := proto.Clone(row).(*protocol.RedactedBody)
+		change(candidate)
+		if check.validReplacement(candidate, next) {
+			t.Fatal("accepted a substituted replacement")
+		}
+	}
+	if _, err := list.Redact([]byte("blue")); err != nil {
+		t.Fatal(err)
+	}
+	check.previous, ref = testScrubPrior(t, vault, recordReservedRedacted, row)
+	if _, err := check.history.projectHistoryMessage(projected.ProtoReflect()); err != nil {
+		t.Fatal(err)
+	}
+	second := &protocol.RedactedBody{Original: ref, OriginalKind: uint32(RecordKindTranscript), Body: testScrubEncode(t, projected), ErasureId: NewId().Bytes()}
+	if !check.validReplacement(second, next) {
+		t.Fatal("refused a single layer over the prior replacement")
+	}
+}
+
+// Schema reservation alone never permits publication, generic body
+// disclosure or a reason-5 erasure.
+func TestScrubRecordPublicationHeld(t *testing.T) {
+	for _, kind := range []RecordKind{recordReservedRedaction, recordReservedRedacted} {
+		entry, _ := testScrubPrior(t, NewId(), kind, &protocol.RedactionBody{Epoch: 1})
+		if kind.Writable() || (&RecordExportArgs{}).takes(entry) || RecordBodyValidateStored(kind, entry.Body) == nil {
+			t.Fatal("reserved record routed or disclosed")
+		}
+	}
+	if RecordBodyValidate(RecordKindErasure, &protocol.ErasureBody{ErasureId: NewId().Bytes(), EntryIds: [][]byte{NewId().Bytes()}, Reason: 5}) == nil {
+		t.Fatal("early erasure admitted")
+	}
+}

@@ -108,6 +108,19 @@ const (
 	RecordKindRepo   RecordKind = 66
 )
 
+// QD-2021 reserves these kinds before writer adoption. They are never
+// ordinary unknown bodies, writable kinds, or authority for another act.
+const (
+	recordReservedRedaction RecordKind = 62
+	recordReservedRedacted  RecordKind = 63
+)
+
+// Neither the private decisions nor the embedded replacement bytes may
+// appear in a generic read, search or export.
+func (self RecordKind) reservedRedaction() bool {
+	return self == recordReservedRedaction || self == recordReservedRedacted
+}
+
 // Section 6.1's blocks.
 const (
 	recordKindDerivedFirst = 64
