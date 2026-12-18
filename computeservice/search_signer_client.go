@@ -44,10 +44,11 @@ import (
 
 // The signer's routes, from its base url: identifiers of the format.
 const (
-	SearchSignerSignPath    = "/v1/sign"
-	SearchSignerReportsPath = "/v1/reports"
-	SearchSignerAnswersPath = "/v1/reports/answers"
-	SearchSignerDayPath     = "/v1/day"
+	SearchSignerSignPath         = "/v1/sign"
+	SearchSignerReportsPath      = "/v1/reports"
+	SearchSignerAnswersPath      = "/v1/reports/answers"
+	SearchSignerDayPath          = "/v1/day"
+	SearchSignerOperatorStopPath = "/v1/operator-stop"
 )
 
 // The block's vault file the client reads (server/computehost's HostSearchSignerClientFileName), and the kind its
@@ -223,4 +224,21 @@ func (self *httpSearchSignerClient) Day(ctx context.Context, request *protocol.S
 		return nil, err
 	}
 	return day, nil
+}
+
+// The broker's control channel over the same authenticated transport, separate from search reports.
+type SearchSignerOperatorClient interface {
+	OperatorStop(ctx context.Context, revision int64) (*protocol.SearchSignerOperatorAnswer, error)
+}
+
+// Synchronize one primary revision. A missing or stale reply cannot satisfy it.
+func (self *httpSearchSignerClient) OperatorStop(ctx context.Context, revision int64) (*protocol.SearchSignerOperatorAnswer, error) {
+	answer := &protocol.SearchSignerOperatorAnswer{}
+	if err := self.call(ctx, SearchSignerOperatorStopPath, &protocol.SearchSignerOperatorStop{Revision: &revision}, answer); err != nil {
+		return nil, err
+	}
+	if answer.Revision == nil || answer.GetRevision() != revision {
+		return nil, ErrSearchSignerCall
+	}
+	return answer, nil
 }

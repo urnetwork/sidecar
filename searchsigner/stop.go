@@ -21,6 +21,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Why the signer stopped, as search_signer_cursor.reason holds it. Identifiers.
@@ -115,7 +117,8 @@ func (self *SearchSigner) raiseStop(ctx context.Context, reason searchSignerStop
 // Whether signing and refills are stopped by a stop compute_search_watch or compute_search_settle raised: refills
 // (SRCH-M13-06) read it.
 func (self *SearchSigner) Stopped() bool {
-	return self.halt.stopReason() != searchSignerStopNone
+	stopped, err := self.paymentStopped(self.ctx)
+	return stopped || err != nil
 }
 
 // Whether a disagreement between Base's sources pauses signing and settlement.
@@ -135,4 +138,46 @@ func (self *SearchSigner) Restart(ctx context.Context) error {
 		self.log.Infof("[searchsigner] restarted at %s", self.clock.Now().UTC().Format(time.RFC3339))
 	}
 	return nil
+}
+
+// Synchronize the operator decision across hosts from the isolated primary. An earlier response arriving late
+// cannot replace a newer one in the process. Every new payment still reads the database.
+func (self *SearchSigner) readOperatorRevision(ctx context.Context, revision *int64) (int64, error) {
+	current, err := self.store.operatorRevision(ctx, revision)
+	if err != nil {
+		return 0, err
+	}
+	for {
+		observed := self.operatorRevision.Load()
+		if current < observed {
+			return 0, ErrSearchSignerRequest
+		}
+		if self.operatorRevision.CompareAndSwap(observed, current) {
+			return current, nil
+		}
+	}
+}
+
+// Both stops govern payments. An operator clear leaves the watcher's stop in full force.
+func (self *SearchSigner) paymentStopped(ctx context.Context) (bool, error) {
+	revision, err := self.readOperatorRevision(ctx, nil)
+	return err != nil || revision%2 != 0 || self.halt.stopReason() != searchSignerStopNone, err
+}
+
+// The authenticated broker supplies one platform revision. The signer returns what its own primary committed.
+// A lost reply is safe to repeat. An independent stop asks the broker to stop the whole platform.
+func (self *SearchSigner) OperatorStop(ctx context.Context, revision int64) (*protocol.SearchSignerOperatorAnswer, error) {
+	if revision < 0 {
+		return nil, ErrSearchSignerRequest
+	}
+	current, err := self.readOperatorRevision(ctx, &revision)
+	if err != nil {
+		return nil, err
+	}
+	watcher, err := self.store.position(ctx, searchSignerCursorStop)
+	if err != nil {
+		return nil, err
+	}
+	automatic := watcher != nil || self.halt.stopReason() != searchSignerStopNone
+	return &protocol.SearchSignerOperatorAnswer{Revision: &current, AutomaticStop: automatic}, nil
 }

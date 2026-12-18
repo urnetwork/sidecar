@@ -286,6 +286,21 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "compute_payout, compute_usdc_account and compute_direct_usd_account (MG-C2)",
 	},
 	{
+		question: "gamma-m12-16-signer-operator-revision", // QD-2004
+		block:    "search_signer_facilitator and search_signer_screen (MG-S1, in its own database)",
+		list:     "search_signer_facilitator, search_signer_screen and search_signer_operator_stop (MG-S1, in its own database)",
+	},
+	{
+		question: "gamma-m12-16-signer-operator-revision", // QD-2004
+		block:    "attributed and unattributed counts and values, all without a network; a sanctions record",
+		list:     "attributed and unattributed counts and values, all without a network; the current operator stop revision and its reason operator while stopped, independent of the signer's own safety stops; a sanctions record",
+	},
+	{
+		question: "gamma-m12-16-signer-operator-revision", // QD-2004
+		block:    "the signer's day totals 7 years; sanctions records",
+		list:     "the signer's day totals 7 years; the operator stop only at its current revision for the life of the control; sanctions records",
+	},
+	{
 		question: "plans30-stop-flag-home", // QD-1738
 		block:    "compute_usdc_account and compute_direct_usd_account (MG-C2)",
 		list:     "compute_usdc_account, compute_direct_usd_account and compute_chain_stop (MG-C2)",

@@ -97,6 +97,11 @@ func (self *SearchSigner) Sign(ctx context.Context, request *protocol.SearchSign
 	if !self.settings.Enabled || self.halt.halted() || !self.cursorReady.Load() {
 		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED), nil
 	}
+	if stopped, err := self.paymentStopped(ctx); err != nil {
+		return nil, err
+	} else if stopped {
+		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED), nil
+	}
 	line := self.policyLine()
 	if line == nil {
 		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED), nil
@@ -196,6 +201,12 @@ func (self *SearchSigner) Sign(ctx context.Context, request *protocol.SearchSign
 		ValidAfterS:  validAfterS,
 		ValidBeforeS: validBeforeS,
 		Nonce:        bytes.Clone(nonce),
+	}
+	// The screen, nonce store and rate limits may all have waited. Check once more at the signing boundary.
+	if stopped, err := self.paymentStopped(ctx); err != nil {
+		return nil, err
+	} else if stopped || self.halt.halted() {
+		return self.refuse(protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED), nil
 	}
 	signature, err := self.signAuthorization(line, authorization)
 	if err != nil {

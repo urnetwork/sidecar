@@ -179,6 +179,13 @@ func newComputeSearchAdmission(engine *ComputeEngine) *ComputeSearchAdmission {
 	}
 	self.checkPersistence(engine.ctx)
 	self.reports = newComputeSearchReportLoop(self)
+	if client, ok := self.signer.(SearchSignerOperatorClient); ok && engine.GroupLinked(ComputeMigrationGroupC2) {
+		interval := settings.ReportPollInterval
+		if interval <= 0 {
+			interval = DefaultComputeSearchSettings().ReportPollInterval
+		}
+		go engine.syncSignerStops(engine.ctx, client, interval)
+	}
 	return self
 }
 
