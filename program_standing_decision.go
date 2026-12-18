@@ -84,6 +84,46 @@ func programStandingActionCovered(scope *ProgramStandingApproval, tool string, a
 	return false
 }
 
+// A sync can leave session bodies deferred. Open just the observed entries of the
+// selected local runs, never blobs or another writer's journal. Loading an entry
+// can change the revision. Read the catalog anew before testing its signed history.
+func (self *programScheduleView) openScheduledRuns(ctx context.Context, runs map[Id]Id) (*programScheduleView, error) {
+	if err := self.store.checkReadVault(ctx, self.vaultId); err != nil {
+		return nil, err
+	}
+	runner := self.record.writer.sidecarId
+	count, err := self.record.Reader().FetchBodies(ctx, self.vaultId, func(entry *RecordReadEntry) bool {
+		if entry == nil || entry.Header == nil || entry.Header.Header == nil || entry.Kind() != RecordKindSessionEntry {
+			return false
+		}
+		header := entry.Header.Header
+		if len(header.GetRunId()) != len(Id{}) || !bytes.Equal(header.GetWriterSidecarId(), runner[:]) ||
+			RecordSource(header.GetSource()) != RecordSourceObserved {
+			return false
+		}
+		run := recordIdOf(header.GetRunId())
+		agent, ok := runs[run]
+		return ok && run != (Id{}) && agent != (Id{}) && bytes.Equal(header.GetAgentId(), agent[:])
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := self.store.checkReadVault(ctx, self.vaultId); err != nil {
+		return nil, err
+	}
+	if count == 0 {
+		return self, nil
+	}
+	next, err := readProgramScheduleView(ctx, self.record, self.store)
+	if err != nil {
+		return nil, err
+	}
+	if next.vaultId != self.vaultId {
+		return nil, ErrProgramScheduleRefused
+	}
+	return next, nil
+}
+
 // The local run and agent have exactly one signed, observed session root
 // naming this program and schedule. A missing or unreadable root is not
 // evidence, even if a current program with the same name is visible.
@@ -189,6 +229,16 @@ func (self *Sidecar) programStandingReview(ctx context.Context, call *HarnessCal
 	}
 	runner := record.writer.sidecarId
 	head := view.history.heads[origin.schedule]
+	if !view.history.running(head, runner, origin.root) {
+		return nil, ErrProgramScheduleRefused
+	}
+	runs := map[Id]Id{call.run.Id(): call.run.AgentId()}
+
+	view, err = view.openScheduledRuns(ctx, runs)
+	if err != nil {
+		return nil, err
+	}
+	head = view.history.heads[origin.schedule]
 	if !view.history.running(head, runner, origin.root) {
 		return nil, ErrProgramScheduleRefused
 	}
