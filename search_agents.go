@@ -191,3 +191,9 @@ func searchCollect(ctx context.Context, stream *searchEngineStream, clock Clock,
 	}
 	return hits, progress, done, nil
 }
+
+// A hit is mail by its kind or its exact message path. Neither a missing kind nor a misleading path can opt it in.
+func searchHitIsMail(hit SearchHit) bool {
+	_, _, message := ParseMailMessagePath(hit.Path)
+	return hit.DocKind == int(IndexDocMail) || message
+}

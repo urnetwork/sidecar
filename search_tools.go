@@ -1069,9 +1069,3 @@ func (self *SearchTools) OpenHit(session Id, hitId string) (*SearchHitRef, error
 func (self *SearchTools) EndSession(session Id) {
 	self.engine.EndSession(session)
 }
-
-// A hit is mail by its kind or its exact message path. Neither a missing kind nor a misleading path can opt it in.
-func searchHitIsMail(hit SearchHit) bool {
-	_, _, message := ParseMailMessagePath(hit.Path)
-	return hit.DocKind == int(IndexDocMail) || message
-}
