@@ -344,6 +344,9 @@ type harnessInstallAdapter interface {
 	// The settings files of a session's working directory, whose competing entries the check counts at
 	// SessionStart (QD-103).
 	projectSettingsFiles(cwd string) []*harnessFile
+	// DESIGN-COMPUTE §2.8's <harness>, <vendor> and <readers> for its binary, which the install's who-reads line names
+	// (§47.7, D-FL-4; harness_install_words.go).
+	words() harnessWords
 }
 
 // The installs, by harness, each registered from its harness's own file (registerMcpHarness).
@@ -490,7 +493,10 @@ type HarnessInstallPlan struct {
 	Files   []*HarnessFilePlan
 	Seal    *HarnessSeal
 	// Stale skills kept because a person edited them or another install needs them.
-	KeptSkills  []string
+	KeptSkills []string
+	// The line `ur install <binary>` prints after the diff and above its question: who reads what the harness reads
+	// through ur's tools (DESIGN-COMPUTE §47.7, D-FL-4, D-FL-7), without a line ending.
+	WhoReads    string
 	skillRecord *harnessSkillRecordPlan
 	// What a first --default replaces, written before any file; nil where none is new (harness_install_gateway.go).
 	replaced *harnessGatewayReplaced
@@ -533,11 +539,16 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 	if args.ProjectDirectory != "" && !filepath.IsAbs(args.ProjectDirectory) {
 		return nil, errors.New("the project's directory is not absolute")
 	}
+	// no install goes ahead without naming who reads what the harness reads through ur (D-FL-4)
+	words := adapter.words()
+	if !words.complete() {
+		return nil, fmt.Errorf("the install of %s names no company that reads what it reads through ur", args.Harness)
+	}
 	// A caller may reuse its argument object after preview. Never let a
 	// later change retarget Changed or Write.
 	snapshot := *args
 	args = &snapshot
-	plan := &HarnessInstallPlan{args: args, scope: scope}
+	plan := &HarnessInstallPlan{args: args, scope: scope, WhoReads: words.whoReadsLine()}
 	readFile := harnessReadFile
 	if scope != nil {
 		if args.ProjectDirectory != "" || args.Gateway != nil || args.Telemetry != nil || args.selectedSkills != nil || args.Skills != nil {

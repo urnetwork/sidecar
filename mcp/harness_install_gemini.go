@@ -72,6 +72,11 @@ func (self *geminiInstallAdapter) projectSettingsFiles(cwd string) []*harnessFil
 	}
 }
 
+// DESIGN-COMPUTE §2.8's fills for gemini, which the install's who-reads line names (§47.7, D-FL-4).
+func (self *geminiInstallAdapter) words() harnessWords {
+	return harnessWords{harness: "Gemini CLI", vendor: "Google", readers: "Google"}
+}
+
 // --project is refused until §16.7 names Gemini CLI's project files (QD-1594).
 func (self *geminiInstallAdapter) projectRefusal() error {
 	return fmt.Errorf("%w: Gemini CLI takes a user install only, `ur install gemini` without --project: §16.7 names no "+
