@@ -193,19 +193,22 @@ func TestScrubStreamEncodedAndMandatory(t *testing.T) {
 	key := testScrubToken("urn_", testScrubUpper, 52, 57)
 	pem := "-----BEGIN PRIVATE KEY-----\n" + testScrubToken("", testScrubB64, 78, 58) + "\n-----END PRIVATE KEY-----"
 	for name, spelling := range map[string]string{
-		"hex":       hex.EncodeToString([]byte(value)),
-		"percent":   percent,
-		"escapes":   escaped,
-		"entities":  entities,
-		"utf16":     wide,
-		"base64":    base64.StdEncoding.EncodeToString([]byte(value)),
-		"nested":    base64.StdEncoding.EncodeToString([]byte(percent)),
-		"mandatory": key,
-		"pem":       pem,
+		"hex":              hex.EncodeToString([]byte(value)),
+		"percent":          percent,
+		"escapes":          escaped,
+		"entities":         entities,
+		"utf16":            wide,
+		"base64":           base64.StdEncoding.EncodeToString([]byte(value)),
+		"nested":           base64.StdEncoding.EncodeToString([]byte(percent)),
+		"mandatory":        key,
+		"mandatory-oauth":  testScrubToken("ur_sk_", testScrubAlnum, 32, 63),
+		"mandatory-key":    testScrubToken("ur-authkey-", testScrubAlnum, 78, 64),
+		"mandatory-base64": base64.StdEncoding.EncodeToString([]byte("x=" + key)),
+		"pem":              pem,
 	} {
 		t.Run(name, func(t *testing.T) {
 			active := list
-			if name == "mandatory" || name == "pem" {
+			if strings.HasPrefix(name, "mandatory") || name == "pem" {
 				active = nil
 			}
 			check, err := NewScrubLiveCheck(func() *RedactionList { return active }, nil, rand.Reader)
