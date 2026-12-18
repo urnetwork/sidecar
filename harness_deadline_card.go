@@ -76,14 +76,15 @@ type HarnessCardStep struct {
 // Host data and result evidence are visible only to the person. Refreshing
 // a view does not signal review, change an estimate or launch later work.
 type HarnessRunCard struct {
-	At       time.Time           `json:"at"`
-	Agent    Id                  `json:"agent"`
-	Clock    HarnessDeadline     `json:"clock"`
-	Fit      HarnessDeadlineFit  `json:"fit"`
-	Results  []HarnessPassResult `json:"results,omitempty"`
-	Steps    []HarnessCardStep   `json:"steps,omitempty"`
-	Hosts    []HarnessHostSample `json:"hosts,omitempty"`
-	Reviewed bool                `json:"reviewed,omitempty"`
+	WorkRevision uint64              `json:"work_revision,omitempty"`
+	At           time.Time           `json:"at"`
+	Agent        Id                  `json:"agent"`
+	Clock        HarnessDeadline     `json:"clock"`
+	Fit          HarnessDeadlineFit  `json:"fit"`
+	Results      []HarnessPassResult `json:"results,omitempty"`
+	Steps        []HarnessCardStep   `json:"steps,omitempty"`
+	Hosts        []HarnessHostSample `json:"hosts,omitempty"`
+	Reviewed     bool                `json:"reviewed,omitempty"`
 }
 
 // A signed journal item is still bound to one prompt. Treat all strings
@@ -191,11 +192,7 @@ func (self *Harness) RunCard(ctx context.Context, agentId, runId Id) (*HarnessRu
 	}
 	card.Clock.phaseAt(card.At, self.settings.Deadline)
 	card.Fit = agent.deadlineFit(card.At)
-	if plan, _ := agent.run.work.deadlinePlan(); plan != nil {
-		for _, step := range plan.Steps {
-			card.Steps = append(card.Steps, HarnessCardStep{Id: step.Id, Title: step.Title, State: step.State, Estimate: step.Estimate, Later: step.Pass == AgentWorkLater, Skeleton: step.Skeleton})
-		}
-	}
+	card.WorkRevision, card.Steps = agent.run.work.cardSteps()
 	card.Hosts = self.hosts.cardHosts(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -203,7 +200,10 @@ func (self *Harness) RunCard(ctx context.Context, agentId, runId Id) (*HarnessRu
 	state.lock.Lock()
 	current := state.current.Revision
 	state.lock.Unlock()
-	if current != card.Clock.Revision {
+	agent.run.work.stateLock.Lock()
+	workRevision := agent.run.work.revision
+	agent.run.work.stateLock.Unlock()
+	if current != card.Clock.Revision || card.WorkRevision != workRevision {
 		return nil, errors.New("the run changed while the card was loading")
 	}
 	return card, nil
@@ -214,6 +214,18 @@ func (self *Harness) RunCard(ctx context.Context, agentId, runId Id) (*HarnessRu
 func (self *Harness) RunCardAction(ctx context.Context, agent HarnessAgent, params *HarnessDeadlineParams) (*HarnessRunCard, error) {
 	if params.Change != nil || !params.Card || params.Run != (Id{}) && params.Run != agent.Run().Id() {
 		return nil, errors.New("the run card no longer matches")
+	}
+	if params.Move != nil {
+		if params.Run == (Id{}) || params.ReviewRevision != 0 {
+			return nil, errHarnessPlanMove
+		}
+		active, err := self.workAgent(agent.Id(), params.Run)
+		if err != nil {
+			return nil, err
+		}
+		if err := active.movePlan(ctx, *params.Move); err != nil {
+			return nil, err
+		}
 	}
 	if params.ReviewRevision != 0 {
 		if params.Run == (Id{}) {

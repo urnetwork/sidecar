@@ -240,6 +240,18 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	if plan == nil || len(plan.Steps) == 0 || !self.checkStepOutputs(plan.Steps) {
 		return nil
 	}
+	state.lock.Lock()
+	if state.moving || state.current.Revision != reading.Revision {
+		state.lock.Unlock()
+		return nil
+	}
+	state.checking = true
+	state.lock.Unlock()
+	defer func() {
+		state.lock.Lock()
+		state.checking = false
+		state.lock.Unlock()
+	}()
 	checks := self.deliveryChecks(ctx, report)
 	if checks.status != "passed" || ctx.Err() != nil {
 		return ctx.Err()

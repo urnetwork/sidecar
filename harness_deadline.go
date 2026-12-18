@@ -84,6 +84,7 @@ type HarnessDeadline struct {
 
 // A card binds each action to the clock the person actually saw.
 type HarnessDeadlineParams struct {
+	Move           *HarnessPlanMove       `json:"move,omitempty"`
 	Card           bool                   `json:"card,omitempty"`
 	ReviewRevision uint64                 `json:"review_revision,omitempty"`
 	Network        string                 `json:"network,omitempty"`
@@ -94,7 +95,7 @@ type HarnessDeadlineParams struct {
 
 // A reused name or an old revision must never apply a change to a newer run.
 func (self *Harness) DeadlineAction(ctx context.Context, agent HarnessAgent, params *HarnessDeadlineParams) (*HarnessDeadline, error) {
-	if params.Card || params.ReviewRevision != 0 {
+	if params.Card || params.ReviewRevision != 0 || params.Move != nil {
 		return nil, errors.New("choose one deadline action")
 	}
 	if params.Change == nil {
@@ -118,6 +119,8 @@ type HarnessDeadlineChange struct {
 // Writes can arrive while a response streams. Serialize deadline entries
 // on a side branch so a change never replaces the active model history.
 type harnessDeadlineState struct {
+	moving       bool
+	checking     bool
 	arrivals     map[string]time.Time
 	driftWarned  bool
 	started      map[string]harnessDurationSample
@@ -519,6 +522,15 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 		self.deadline.current = reading
 		if !reading.FirstReady.IsZero() {
 			self.delivery.notified = true
+		}
+	}
+	// Retain cut provenance on replay. Do not infer any new authority
+	// from the model's most recent optional list.
+	if self.run != nil && self.run.work.current != nil {
+		for _, row := range self.run.work.current.steps {
+			if row.cut != nil {
+				self.deadline.cuts = append(self.deadline.cuts, *row.cut)
+			}
 		}
 	}
 	return nil

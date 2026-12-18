@@ -1,0 +1,105 @@
+//go:build !ios_extension && !sidecar_http && !js && !android && !ios && !sdk_mobile_bind
+
+// T25 drags and restores use the same live goal and journal as work_plan.
+package sidecar
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+// A person can change the order without granting an offer, replaying an
+// old plan revision, or editing the active clock.
+func TestHarnessDeadlineMoveLater(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	ctx := t.Context()
+	const plan = `{"goal":"Prepare the report","done":"The report parses","first_pass":["report"],"estimate":8,"deadline":"20 minutes","later":[{"text":"Index","kind":"do","why":"navigation"},{"text":"Archive","kind":"offer","why":"backup"}],"steps":[{"id":"report","title":"Report","state":"doing","makes":["report.json"],"estimate":8},{"id":"index","title":"Index","state":"todo","pass":"later","estimate":1,"makes":["index.json"]},{"id":"archive","title":"Archive","state":"todo","pass":"later","estimate":1,"makes":["archive.json"]}]}`
+	harnessWorkPrompt(t, world, value, [3]string{"report-plan", AgentToolWorkPlan, plan})
+	card, err := world.harness.RunCard(ctx, agent.id, agent.run.Id())
+	if err != nil || len(card.Steps) != 3 {
+		t.Fatalf("plan %+v, %v", card, err)
+	}
+	move := &HarnessPlanMove{Revision: card.Clock.Revision, WorkRevision: card.WorkRevision, Step: "archive", Before: "index"}
+	params := &HarnessDeadlineParams{Agent: agent.id.String(), Run: card.Clock.Run, Card: true, Move: move}
+	for _, invalid := range []*HarnessPlanMove{
+		{Revision: move.Revision, WorkRevision: move.WorkRevision, Step: "archive", MoveBack: true},
+		{Revision: move.Revision, WorkRevision: move.WorkRevision, Step: "report", Before: "index"},
+		{Revision: move.Revision, WorkRevision: move.WorkRevision, Step: "index", Before: "report"},
+		{Revision: move.Revision + 1, WorkRevision: move.WorkRevision, Step: "archive", Before: "index"},
+	} {
+		params.Move = invalid
+		if _, err := world.harness.RunCardAction(ctx, value, params); !errors.Is(err, errHarnessPlanMove) {
+			t.Fatalf("invalid move %+v: %v", invalid, err)
+		}
+	}
+	params.Move = move
+	world.journal.stateLock.Lock()
+	world.journal.gate = func(*HarnessJournalNode) error { return errors.New("no journal") }
+	world.journal.stateLock.Unlock()
+	if _, err := world.harness.RunCardAction(ctx, value, params); err == nil {
+		t.Fatal("move survived journal refusal")
+	}
+	world.journal.stateLock.Lock()
+	world.journal.gate = nil
+	world.journal.stateLock.Unlock()
+	changed, err := world.harness.RunCardAction(ctx, value, params)
+	if err != nil || changed.WorkRevision != card.WorkRevision+1 || changed.Steps[1].Id != "archive" || !changed.Clock.Due.Equal(card.Clock.Due) {
+		t.Fatalf("move %+v, %v", changed, err)
+	}
+	if _, err := world.harness.RunCardAction(ctx, value, params); err == nil {
+		t.Fatal("accepted stale card")
+	}
+	reader := &harnessTestRunReader{journal: world.journal}
+	nodes, err := reader.Nodes(ctx, agent.run.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed := &HarnessRun{runId: agent.run.Id(), agentId: agent.id}
+	if _, err := replayed.replayWork(ctx, nodes, 1, world.harness.workSettings()); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []*HarnessRun{agent.run, replayed} {
+		work, intent := run.work.deadlinePlan()
+		if work.Steps[1].Id != "archive" || intent.Later[0].Text != "Archive" || intent.Later[0].Kind != agentWorkIntentOffer {
+			t.Fatalf("drag changed a grant: %+v, %+v", work, intent)
+		}
+	}
+}
+
+// A dependent cut cannot jump ahead of a prerequisite left in Later.
+// A valid restore never changes the checks or lengthens the deadline.
+func TestHarnessDeadlineMoveBack(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	now := world.clock.Now()
+	agent.startDeadline(&harnessInput{requested: now, text: "in 20 minutes", origin: HarnessPersonOrigin()})
+	intent := &agentWorkIntent{FirstPass: []string{"core"}, Done: "tests pass", Deadline: "20 minutes", Later: []agentWorkLaterItem{
+		{Text: "Index", Why: "navigation", Kind: agentWorkIntentDo},
+	}}
+	core := agentWorkStepState{step: AgentWorkStep{Id: "core", Title: "Core", State: AgentWorkDoing, Estimate: 4}}
+	cut := agentWorkStepState{step: AgentWorkStep{Id: "index", Title: "Index", State: AgentWorkTodo, Pass: AgentWorkLater, Estimate: 5, After: []string{"core"}}}
+	cut.cut = harnessStepCut(agentWorkStepState{step: AgentWorkStep{Id: "index", Pass: AgentWorkFirstPass}}, cut.step, now)
+	work := &agent.run.work
+	work.stateLock.Lock()
+	work.revision = 3
+	work.current = &agentWorkGoal{goal: "Report", revision: 1, intent: intent, steps: []agentWorkStepState{core, cut}}
+	work.stateLock.Unlock()
+	state := &agent.deadline
+	state.lock.Lock()
+	state.scope = intent.clone()
+	state.cuts = []HarnessPlanCut{*cut.cut}
+	reading := state.current
+	state.lock.Unlock()
+	move := &HarnessPlanMove{Revision: reading.Revision, WorkRevision: 3, Step: "index", MoveBack: true}
+	params := &HarnessDeadlineParams{Agent: agent.id.String(), Run: agent.run.Id(), Card: true, Move: move}
+	changed, err := world.harness.RunCardAction(t.Context(), value, params)
+	if err != nil || len(changed.Fit.Cuts) != 0 || changed.Steps[1].Later || changed.Clock.FirstCount != 2 || changed.Clock.Due.Sub(now) != 20*time.Minute {
+		t.Fatalf("restore %+v, %v", changed, err)
+	}
+	_, updated := work.deadlinePlan()
+	if len(updated.FirstPass) != 2 || updated.FirstPass[1] != "index" || len(updated.Later) != 0 || updated.Done != intent.Done {
+		t.Fatalf("scope %+v", updated)
+	}
+}

@@ -434,6 +434,13 @@ func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalN
 			continue
 		}
 		entry := node.Entry
+		if entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessPlanMoveEntry {
+			var move HarnessPlanMove
+			if node.AgentId == (Id{}) || self.agentId != (Id{}) && node.AgentId != self.agentId || node.Untrusted || node.untrustedAccounting || !entry.object.decode("data", &move) || self.work.applyPlanMove(move, entry.Timestamp(), nil) != nil {
+				return time.Time{}, ErrHarnessWorkHistory
+			}
+			continue
+		}
 		if entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessStepEntry {
 			receipt := &harnessStepReceipt{}
 			if !entry.object.decode("data", receipt) || self.work.applyStep(receipt, entry.Timestamp()) != nil {
