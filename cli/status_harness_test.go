@@ -139,9 +139,12 @@ func TestUrStatusListsInstalledHarnessSkills(t *testing.T) {
 		t.Fatalf("status exited %d: %s", code, stderr.String())
 	}
 	out := stdout.String()
+	// the project's install wrote only the core, as an install that takes no set does; the release's set lacks the rest
+	lacking := testUrSkillNames(sidecar.SkillSet(urHarnessSkillSettings()))[1:]
 	for _, line := range []string{
 		"skills:     shared skills in your own files, 2 installed (sidecar, sidecar-support)\n",
-		"skills:     codex in project \"example\", 0 installed, differs from this release (sidecar), lacks this release's (sidecar-git)\n",
+		"skills:     codex in project \"example\", 0 installed, differs from this release (sidecar), lacks this release's (" +
+			strings.Join(lacking, ", ") + ")\n",
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("status missing %q: %s", line, out)
