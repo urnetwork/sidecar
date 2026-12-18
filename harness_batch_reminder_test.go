@@ -54,9 +54,10 @@ func TestHarnessBatchReminderNative(t *testing.T) {
 			agent.controls.BatchReminders = HarnessSwitchOff
 		}
 		log := harnessCollect(t, agent)
-		world.router.script(harnessToolsCall([3]string{"1", "inspect", "{}"}),
-			harnessToolsCall([3]string{"2", "inspect", "{}"}),
-			harnessToolsCall([3]string{"3", "inspect", "{}"}), harnessTextCall("done"))
+		// Read separate files. Repeating one call belongs to the loop guard.
+		world.router.script(harnessToolsCall([3]string{"1", "inspect", `{"file":"alpha.txt"}`}),
+			harnessToolsCall([3]string{"2", "inspect", `{"file":"beta.txt"}`}),
+			harnessToolsCall([3]string{"3", "inspect", `{"file":"gamma.txt"}`}), harnessTextCall("done"))
 		if err := agent.Prompt(t.Context(), "Read three files", nil); err != nil {
 			t.Fatal(err)
 		}
