@@ -147,6 +147,7 @@ func ComputeAccountMoveInTx(env operator.Env, ctx context.Context, tx operator.D
 			state_time = CASE WHEN $4::smallint IS NULL OR state = $4::smallint THEN state_time ELSE $3 END,
 			storage_warned_lead_days = CASE WHEN $4::smallint IS NULL OR state = $4::smallint THEN storage_warned_lead_days END,
 			storage_warned_time = CASE WHEN $4::smallint IS NULL OR state = $4::smallint THEN storage_warned_time END,
+			storage_deleted_time = CASE WHEN $4::smallint IS NULL OR state = $4::smallint THEN storage_deleted_time END,
 			state = coalesce($4::smallint, state)
 		WHERE network_id = $1
 		RETURNING `+computeAccountColumns,

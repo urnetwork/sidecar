@@ -67,12 +67,13 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 			t.Errorf("the step %s does not follow %s", id, order[i-1])
 		}
 	}
-	// The storage warnings follow credit expiry. Existing migration ids keep their order.
+	// Warnings and the deletion receipt follow credit expiry.
 	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] ||
 		index["compute_account_credit_expire"]+1 != index["compute_account_storage_warned_lead_days"] ||
 		index["compute_account_storage_warned_lead_days"]+1 != index["compute_account_storage_warned_time"] ||
-		index["compute_account_storage_warned_time"] != len(steps)-1 {
-		t.Errorf("expected the paygo, credit expiry and storage warning steps at the end of the ledger")
+		index["compute_account_storage_warned_time"]+1 != index["compute_account_storage_deleted_time"] ||
+		index["compute_account_storage_deleted_time"] != len(steps)-1 {
+		t.Errorf("expected paygo, credit expiry, storage warnings and deletion at the end of the ledger")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)
 	for table, printed := range testComputePrintedTables {

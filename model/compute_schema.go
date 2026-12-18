@@ -682,6 +682,8 @@ func computeCreditExpiryMigrations() []*operator.Migration {
 // state_time dates. Both NULL until the first warning, and set NULL again whenever the account's state changes, so a
 // top-up forgets them and a later suspension warns afresh. A reading: §48.17 names no column for them, and compute-3's
 // row names the account and its state (§9.9), of which these are the notices owed.
+// The final time records content deletion for this suspension (QD-1898).
+// A new state clears all three fields.
 func computeStorageSuspendMigrations() []*operator.Migration {
 	return []*operator.Migration{
 		{
@@ -694,6 +696,12 @@ func computeStorageSuspendMigrations() []*operator.Migration {
 			Id: "compute_account_storage_warned_time",
 			Sql: `
 				ALTER TABLE compute_account ADD COLUMN storage_warned_time timestamptz
+			`,
+		},
+		{
+			Id: "compute_account_storage_deleted_time",
+			Sql: `
+				ALTER TABLE compute_account ADD COLUMN storage_deleted_time timestamptz
 			`,
 		},
 	}

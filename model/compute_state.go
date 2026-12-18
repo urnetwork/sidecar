@@ -137,6 +137,7 @@ func ComputeAccountStateSetInTx(env operator.Env, ctx context.Context, tx operat
 			state_time = CASE WHEN state = $2 THEN state_time ELSE $4 END,
 			storage_warned_lead_days = CASE WHEN state = $2 THEN storage_warned_lead_days END,
 			storage_warned_time = CASE WHEN state = $2 THEN storage_warned_time END,
+			storage_deleted_time = CASE WHEN state = $2 THEN storage_deleted_time END,
 			state = $2,
 			negative_floor_nano_usd = $3,
 			version = version + 1,
