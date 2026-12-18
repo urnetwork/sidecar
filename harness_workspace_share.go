@@ -14,6 +14,7 @@ type harnessWorkspaceRef struct {
 	stateLock sync.Mutex
 	workspace *harnessWorkspace
 	owners    int
+	finish    func() error
 }
 
 // Retain only a live workspace.
@@ -34,6 +35,9 @@ func (self *harnessWorkspaceRef) release() error {
 	last := self.owners == 0
 	self.stateLock.Unlock()
 	if last {
+		if self.finish != nil {
+			return self.finish()
+		}
 		return self.workspace.Remove()
 	}
 	return nil

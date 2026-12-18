@@ -31,6 +31,7 @@ var harnessWaitExceptions = map[string]string{
 	"harness_turn_route.go:race:<-pending":                                     "Join the alternate admission while relaying K-5 first tokens.",
 	"harness_turn_route.go:race:<-first.events":                                "Relay first-provider stream events into the K-5 decision.",
 	"harness_turn_route.go:race:<-competing":                                   "Relay second-provider stream events into the K-5 decision.",
+	"harness_thread.go:close:<-monitor.done":                                   "Join the folder monitor after cancellation during teardown.",
 	"agents_work_activity.go:relayInferenceWork:range events":                  "Relay the provider or summary stream until its terminal receipt.",
 	"agents_work_activity.go:relayInferenceWork:relay.Wait()":                  "Join the provider or summary stream before reading the terminal receipt.",
 	"harness_turn.go:call:stream.waitingCalls.Wait()":                          "Join K-20 event publications after receiving the response.",

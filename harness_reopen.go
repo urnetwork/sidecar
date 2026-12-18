@@ -549,6 +549,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		strengthPatchSections: strengthSections,
 		toolsLoad:             toolsLoad,
 	}
+	agent.workspaceRef.finish = agent.closeThreadWorkspace
 	// the head's tools past the set, which a change in strength never declares again
 	for _, name := range allDeclared.names {
 		if _, _, held := toolSet.tool(name); !held {

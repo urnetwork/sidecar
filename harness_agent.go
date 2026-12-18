@@ -142,7 +142,7 @@ type harnessAgent struct {
 	workspaceRef  *harnessWorkspaceRef
 	branches      []harnessChildBranch
 	lastBranches  []harnessChildReport
-	// End check for this prompt.
+	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
 	threadCheck harnessThreadCheck
 	toolSet     *harnessToolSet
 	subscribers *harnessSubscribers
@@ -442,6 +442,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		workspaceRef.release()
 		lifeCancel()
 		return nil, err
+	}
+	if start.parent == nil || workspaceRef != start.parent.workspaceRef {
+		workspaceRef.finish = agent.closeThreadWorkspace
 	}
 	func() {
 		self.stateLock.Lock()
@@ -1054,6 +1057,7 @@ func (self *harnessAgent) Close() {
 	self.summaries.Wait()
 	self.jobs.workers.Wait()
 	self.retainUnreadJobs()
+	self.fileParallelThreads()
 	self.freezeWorkProgress("", true)
 	self.stateLock.Lock()
 	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)
