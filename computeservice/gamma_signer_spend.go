@@ -4,6 +4,7 @@
 package computeservice
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,8 @@ type GammaPaymentStop interface {
 type GammaPreparedStep struct {
 	Triple GammaProviderTriple
 	Kind   model.ComputeGammaOpKind
+	// The public destination of a prepared withdrawal or the account performing this mint.
+	MintColdkey GammaAccountId
 	// The simulation before buying or minting, measured at the same finalized block as the feed.
 	Quote *GammaMintQuote
 	Spend *GammaSpend
@@ -105,6 +108,10 @@ func GammaOperatorTopup(ctx context.Context, stop GammaPaymentStop, config *Gamm
 	if err != nil {
 		return err
 	}
+	mintColdkey, ok := config.MintColdkey()
+	if !ok || mintColdkey == (GammaAccountId{}) {
+		return errors.New("a gamma top-up requires a configured mint coldkey")
+	}
 	var minted int64
 	for _, kind := range []model.ComputeGammaOpKind{model.ComputeGammaOpBuy, model.ComputeGammaOpWithdrawal, model.ComputeGammaOpMint, model.ComputeGammaOpSpend} {
 		if err := GammaCheckPayment(ctx, stop); err != nil {
@@ -114,12 +121,21 @@ func GammaOperatorTopup(ctx context.Context, stop GammaPaymentStop, config *Gamm
 		if err != nil {
 			return fmt.Errorf("%s could not be prepared", kind)
 		}
+		usesColdkey := kind == model.ComputeGammaOpWithdrawal || kind == model.ComputeGammaOpMint
+		if usesColdkey && (step == nil || step.MintColdkey != mintColdkey) {
+			return fmt.Errorf("%s requires the configured mint coldkey", kind)
+		}
 		op, err := step.sign(ctx, stop, *triple, kind, minted, settings)
 		if err != nil {
 			return fmt.Errorf("%s: %w", kind, err)
 		}
+		// A completed operation remains auditable even if its receipt differs from the prepared step.
+		wrongAccount := usesColdkey && !bytes.Equal(op.Coldkey, mintColdkey[:])
 		if err := record(op); err != nil {
 			return fmt.Errorf("%s completed, check its record before another sitting: %w", kind, err)
+		}
+		if wrongAccount {
+			return fmt.Errorf("%s receipt names a different account, reconcile before another sitting", kind)
 		}
 		if kind == model.ComputeGammaOpMint && op.GammaUnits != nil {
 			minted = *op.GammaUnits
