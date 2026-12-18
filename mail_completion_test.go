@@ -584,3 +584,72 @@ func TestMailCompletionClaim(t *testing.T) {
 		t.Fatal("missing claimed address or probe", err)
 	}
 }
+
+// Construct the native gate over a signed local projection and an enrolled in-memory store. Only a gate
+// built from the live identity, log and matching installed rows can file or spend. A later enrollment of
+// the same device in the same network cannot revive a gate that began before sign-out.
+func TestMailCompletionNativeState(t *testing.T) {
+	net := newTestConfigNet(t)
+	instance, _, _ := enrolledInstance(t)
+	enrollTestNetwork(t, instance, net.networkId)
+	device := net.owner.sidecarId
+	owner := &Sidecar{instance: instance, networkId: &net.networkId, settings: validSidecarSettings(), log: NewNoopLogger()}
+	owner.identity = &SidecarIdentity{SidecarId: device, NetworkId: net.networkId, ClientId: NewId(), Generation: 1, IdentityPublicKey: net.owner.publicKey()}
+	config := &ConfigClient{}
+	config.configLog.Store(net.log)
+	engine := NewAclEngine(device, nil, nil, nil)
+	follower := &SidecarConfigFollower{sidecar: owner, state: NewMonitorValue(SidecarConfigFollowerStanding), client: config, aclEngine: engine}
+	owner.configFollower.Store(follower)
+	client := &MailClient{networkId: net.networkId, sidecarId: device, sidecar: owner}
+	if _, err := client.localCompletionGate(t.Context(), owner, engine); !errors.Is(err, ErrApprovalNoState) {
+		t.Fatal("accepted a projection before ACL installation", err)
+	}
+	rows, err := config.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Install(rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	active, err := client.localCompletionGate(t.Context(), owner, engine)
+	if err != nil || active == nil || !active.current(engine) || !owner.mailGateAbsent() {
+		t.Fatal("could not build a private gate", err)
+	}
+	ledger, err := owner.ApprovalLedger()
+	if err != nil || active.gate.args.Ledger != ledger {
+		t.Fatal("wrong local ledger", err)
+	}
+	if again, err := client.localCompletionGate(t.Context(), owner, engine); err != nil || again != active {
+		t.Fatal("did not reuse the same inbox", err)
+	}
+	reject := func(what string) {
+		t.Helper()
+		if _, err := active.gate.args.states(); !errors.Is(err, ErrApprovalNoState) || active.current(engine) || !owner.mailGateAbsent() {
+			t.Fatal(what, err)
+		}
+	}
+	config.startFork.Store(&ConfigForkError{N: net.n})
+	reject("forked client")
+	config.startFork.Store(nil)
+	owner.identity.Generation++
+	reject("replaced client")
+	owner.identity.Generation--
+	key := owner.identity.IdentityPublicKey
+	owner.identity.IdentityPublicKey = make([]byte, len(key))
+	reject("wrong identity key")
+	if _, err := client.localCompletionGate(t.Context(), owner, engine); !errors.Is(err, ErrApprovalNoState) {
+		t.Fatal("built a gate for a key the config did not admit", err)
+	}
+	owner.identity.IdentityPublicKey = key
+	network := net.networkId
+	owner.networkId = &network
+	reject("re-enrollment")
+	next, err := client.localCompletionGate(t.Context(), owner, engine)
+	if err != nil || next == active || !next.current(engine) {
+		t.Fatal("shared an inbox across enrollments", err)
+	}
+	follower.moveTo(SidecarConfigFollowerClosed, "")
+	if next.current(engine) || !owner.mailGateAbsent() {
+		t.Fatal("closed follower supplied approval state")
+	}
+}
