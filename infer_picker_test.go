@@ -204,6 +204,40 @@ func TestInferPickerAgentModelList(t *testing.T) {
 	t.Fatal("the router's worker was not listed")
 }
 
+// A matching name alone cannot make a host offer a benchmarked model or a mentor.
+func TestInferPickerWholeTaskAndAttachedNames(t *testing.T) {
+	const worker = "chutes-qwen3.8-27b-tee-high"
+	const offer = "google-gemini-high"
+	table := testPickerTable(t, worker, offer)
+	for _, candidate := range []*InferModelsEntry{
+		{Name: offer, Provider: "google", Kind: "plan", Signed: true},
+		{Name: offer, Provider: "attached", Kind: "harness", Signed: true},
+		{Name: offer, Provider: "unverified", Kind: InferCatalogKindDirect},
+	} {
+		listing := &InferModelsListing{Entries: []*InferModelsEntry{
+			{Name: worker, Provider: "chutes", Kind: InferCatalogKindTee, Signed: true},
+			candidate,
+		}}
+		view, err := BuildInferPicker(listing, table, picker.Files, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := view.Entry(offer)
+		if len(view.Rows) != 2 || row == nil || row.Tag.Display != "" || row.Tag.Recommended || row.SuggestedMentor != nil {
+			t.Fatalf("unexpected offers for %s: %+v", candidate.Provider, row)
+		}
+		if candidate.Provider == "google" {
+			if !row.WholeTask || row.Disabled == "" || row.Group != "Your plans" || row.Price != "On your Google AI plan" {
+				t.Fatalf("missing managed-plan explanation %+v", row)
+			}
+			listing.Picker = view
+			if _, err := inferTaskSpec(&HarnessAgentSpec{Task: "files"}, &InferModelsSettings{Picks: map[string]string{"files": offer}}, listing); !errors.Is(err, ErrInferPickRequired) {
+				t.Fatalf("accepted a managed session for ordinary inference: %v", err)
+			}
+		}
+	}
+}
+
 // A paired choice belongs to the least private route. The same gesture
 // configures exactly its mentor or fallback. Losing the plan disables it.
 func TestInferPickerPlanPair(t *testing.T) {
@@ -301,7 +335,7 @@ func TestInferPickerPricesAndRanks(t *testing.T) {
 // A measured recommendation may describe both arms. A projection,
 // fallback or stale observation cannot be called a test result.
 func TestInferPickerMentorSuggestion(t *testing.T) {
-	worker := &InferPickerRow{Id: "worker", Worker: &InferModelsEntry{}, Tag: picker.Tag{Source: "bench", Measured: "2026-12-17", Worker: picker.Metrics{Success: 0.83, NanoUsdPerPass: 100}}}
+	worker := &InferPickerRow{Id: "worker", Worker: &InferModelsEntry{Signed: true, Kind: InferCatalogKindLocal}, Tag: picker.Tag{Source: "bench", Measured: "2026-12-17", Worker: picker.Metrics{Success: 0.83, NanoUsdPerPass: 100}}}
 	mentor := &InferPickerRow{Id: "worker+review:expert", Mentor: &InferModelsEntry{}, Tag: picker.Tag{Source: "bench", Projected: true, Display: "19× · projected", Worker: picker.Metrics{Success: 0.85, NanoUsdPerPass: 110}}}
 	fallback := &InferPickerRow{Id: "worker+fallback:expert", Mentor: mentor.Mentor}
 	view := &InferPicker{Task: picker.Files, Rows: []*InferPickerRow{worker, mentor, fallback}}

@@ -39,6 +39,7 @@ type InferPickerRow struct {
 	Role            string                 `json:"role,omitempty"`
 	Local           bool                   `json:"local"`
 	Free            bool                   `json:"free"`
+	WholeTask       bool                   `json:"whole_task,omitempty"`
 	Own             bool                   `json:"own,omitempty"`
 	Privacy         string                 `json:"privacy"`
 	Price           string                 `json:"price"`
@@ -70,6 +71,25 @@ func (self *InferPicker) Entry(id string) *InferPickerRow {
 	return nil
 }
 
+// A managed Google plan takes a whole task on the selected host (§46.15).
+// Its model names do not grant direct inference or mentor rights.
+func (self *InferModelsEntry) wholeTaskPlan() bool {
+	return self.Kind == "plan" && self.Provider == "google"
+}
+
+// An attached session or an unsigned alias cannot inherit a measured model's score.
+func (self *InferModelsEntry) pickerBenchMember() bool {
+	if !self.Signed || self.wholeTaskPlan() {
+		return false
+	}
+	switch self.Kind {
+	case InferCatalogKindLocal, InferCatalogKindTee, InferCatalogKindDirect, "plan":
+		return true
+	default:
+		return false
+	}
+}
+
 // Names and prices for one member. A plan is visible only when its own catalog adapter lists it.
 func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, price string) {
 	tokenPrice := "per token"
@@ -87,6 +107,8 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 		switch entry.Provider {
 		case "chatgpt":
 			name, company = "ChatGPT", "OpenAI"
+		case "google":
+			name, company = "Google AI", "Google"
 		case "grok":
 			name, company = "Grok", "xAI"
 		}
@@ -158,6 +180,10 @@ func inferPickerRow(pair picker.Combination, worker *InferModelsEntry, mentor *I
 	local := worker.Kind == InferCatalogKindLocal
 	row := &InferPickerRow{Id: pair.Id(), Name: pair.Worker, Group: group, Privacy: privacy, Price: price, Worker: worker, Mentor: mentor, Role: pair.Role,
 		Local: local, Free: local && mentor == nil, Own: local && mentor == nil && pair.Worker == own, Disabled: worker.Unavailable, Tag: tag}
+	if worker.wholeTaskPlan() {
+		row.WholeTask = true
+		row.Disabled = cmp.Or(row.Disabled, "Run a whole task with Antigravity on a connected machine.")
+	}
 	if worker.Label == ComputeLabelNone && worker.DisclosureId != "" {
 		row.Acknowledge = true
 	}
@@ -203,7 +229,7 @@ func (self *InferPicker) suggestMentors(ranked []*InferPickerRow) {
 		}
 	}
 	for _, worker := range self.Rows {
-		if worker.Mentor != nil || worker.Disabled != "" || worker.Worker == nil {
+		if worker.Mentor != nil || worker.Disabled != "" || worker.Worker == nil || !worker.Worker.pickerBenchMember() {
 			continue
 		}
 		suggestion := &InferMentorSuggestion{Reason: "No eligible mentor has a tag for this task."}
@@ -263,7 +289,11 @@ func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task pic
 			continue
 		}
 		tag := picker.Tag{Task: task, Combination: id, Status: "No tag yet"}
-		if table != nil {
+		eligible := worker.pickerBenchMember() && (mentor == nil || mentor.pickerBenchMember())
+		if mentor != nil && !eligible {
+			continue
+		}
+		if table != nil && eligible {
 			tag = table.Lookup(task, id)
 			view.Baseline = "Tags compare with " + tag.Baseline + " working alone"
 		}
@@ -272,7 +302,7 @@ func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task pic
 			continue
 		}
 		view.Rows = append(view.Rows, row)
-		if row.Disabled == "" && tag.Recommended && worker.Signed && (mentor == nil || mentor.Signed) {
+		if row.Disabled == "" && tag.Recommended {
 			ranked = append(ranked, row)
 		}
 	}

@@ -193,7 +193,8 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		}
 		// a model the checks pass is the manifest's or the signed policy's: a remote one the policy does not cover is
 		// refused before any other check
-		name, ok := self.nameText(entry.Name(effort), entry.Kind == InferCatalogKindLocal || entry.remote())
+		signed := entry.Kind == InferCatalogKindLocal || entry.remote()
+		name, ok := self.nameText(entry.Name(effort), signed)
 		if !ok {
 			continue
 		}
@@ -203,7 +204,7 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		listed.Tags = make(map[picker.Task]inferModelsListTag)
 		for _, task := range picker.Tasks() {
 			tag := picker.Tag{Status: "No tag yet"}
-			if table != nil {
+			if table != nil && signed {
 				tag = table.Lookup(task, entry.Name(effort))
 			}
 			listed.Tags[task] = inferModelsListTag{Display: tag.Display, Status: tag.Status, Projected: tag.Projected, Measured: tag.Measured}
