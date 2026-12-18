@@ -4,8 +4,9 @@
 // imports no go-redis (§4.5), so what a key holds is the store's to encode.
 //
 // A group is one name of one network, (network_id, name key), and holds that name's listeners, each a
-// lease that a page renews. Its keys share one hash tag, so a Find is one script on one slot, and a page
-// crosses slots only between groups, the client's set and the network's listing.
+// lease that a page renews. Its keys share one hash tag. Each Find's pick runs as one script on one slot.
+// QD-2052 permits one prior read on that slot for all eligible failed tickets together. A page crosses
+// slots only between groups, the client's set and the network's listing.
 //
 // Time is the store's own clock, injected, and randomness arrives on Pick's request, so a fake and a Lua
 // script given the same clock and draws agree pick for pick. A store keeps a listener's lease by that
@@ -222,6 +223,9 @@ type SocketStoreReport struct {
 	ListenerClientId connect.Id
 	// The listen the ticket named. A report for an earlier listen of the same client is ignored.
 	ListenId connect.Id
+	// The live key that verified this report. Even the same listen_id gets a fresh key if the lease
+	// was lost and restored between LeaseTicketKeys and Pick. Pick checks both again (QD-2052).
+	TicketKey []byte
 }
 
 // One Find's call (§9.6's step 4).
@@ -253,8 +257,8 @@ type SocketStorePickRequest struct {
 	// What a group above SampleCount listeners draws its sample with, where the store samples in
 	// process. A Redis store samples with ZRANDMEMBER inside the script and ignores this.
 	SampleSeed uint32
-	// Failed tickets this dialer's last Find returned, applied before the pick so that a Find stays one
-	// call (§9.6).
+	// Reports verified against this dialer's failed tickets. The pick applies them atomically with
+	// its choice of listeners (§9.6, QD-2052).
 	Reports []*SocketStoreReport
 }
 

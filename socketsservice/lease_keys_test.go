@@ -267,3 +267,63 @@ func TestSocketFindJudgesFailedTicketsByTheLeaseKey(t *testing.T) {
 		t.Fatalf("the reported listener is still the primary: %+v", answer)
 	}
 }
+
+// A read may return just before Redis loses a lease and a heartbeat restores
+// the same listen_id under a fresh key. The replacement cannot be excluded by
+// the previous lease's report, even though the read verified it (QD-2052).
+func TestSocketFindRechecksTheReportedLeaseAtPick(t *testing.T) {
+	scene := newTestSocketFindScene(t, 2)
+	world := scene.world
+	stored := scene.leases(t)
+	find := func(failed ...*sidecar.SocketFailedTicket) *sidecar.SocketFindResult {
+		t.Helper()
+		args := scene.findArgs()
+		args.FailedTickets = failed
+		picks := world.fakeStore.OpCount("Pick")
+		reads := world.fakeStore.OpCount("LeaseTicketKeys")
+		code, result := scene.process.find(scene.dialer.token, args)
+		if code != http.StatusOK || result.Error != nil || result.Primary == nil {
+			t.Fatalf("Find answered %d, %+v", code, result.Error)
+		}
+		if count := world.fakeStore.OpCount("Pick") - picks; count != 1 {
+			t.Fatalf("Find made %d picks", count)
+		}
+		if count := world.fakeStore.OpCount("LeaseTicketKeys") - reads; count != min(1, len(failed)) {
+			t.Fatalf("Find made %d lease reads for %d failed tickets", count, len(failed))
+		}
+		return result
+	}
+	report := func(answer *sidecar.SocketFindResult) *sidecar.SocketFailedTicket {
+		return &sidecar.SocketFailedTicket{Ticket: answer.Primary.Ticket, Reason: sidecar.SocketFailedReasonTimeout}
+	}
+
+	original := find()
+	if original.Backup == nil {
+		t.Fatal("expected two listeners")
+	}
+	world.store.afterLeaseRead = func() error {
+		return errors.New("lost the lease read")
+	}
+	if answer := find(report(original)); answer.Backup == nil {
+		t.Fatal("a failed read excluded a listener")
+	}
+
+	replaced := false
+	world.store.afterLeaseRead = func() error {
+		world.fakeStore.Wipe()
+		for _, lease := range stored {
+			listener := scene.listenerOf(t, lease.Candidate.ListenerClientId.Bytes())
+			scene.process.registerOk(listener, 2, lease.Registration)
+		}
+		replaced = true
+		return nil
+	}
+	answer := find(report(original))
+	if !replaced || answer.Backup == nil || scene.process.host.Metrics.Value("urnetwork_sockets_exclusions_total") != 0 {
+		t.Fatal("the replacement inherited a report against the previous lease")
+	}
+	world.store.afterLeaseRead = nil
+	if next := find(report(answer)); next.Backup != nil || scene.process.host.Metrics.Value("urnetwork_sockets_exclusions_total") != 1 {
+		t.Fatal("the current lease's report did not exclude its listener")
+	}
+}

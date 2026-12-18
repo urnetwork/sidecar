@@ -26,8 +26,11 @@ type PlanSettings struct {
 	// Read by the device-code sign-in (PLAN-M12-06), which is not built yet.
 	DeviceCodeWaitMax time.Duration
 	// How long a plan's call waits for the exit the person chose before it fails egress_unavailable: §30.8's 20 s.
-	// Read by the plan's exit (PLAN-M12-12), which is not built yet.
+	// Zero permits a single attempt without waiting for the route to return.
 	EgressWaitMax time.Duration
+	// Interval between attempts to reach the same missing exit, once per second.
+	// Non-positive values disable retries.
+	EgressRetryInterval time.Duration
 	// The most calls of one plan the gateway runs at once for one harness: §30.10's two. Read by the gateway's plan
 	// switch (PLAN-M12-17), which is not built yet.
 	GatewayCallMaxCount int
@@ -54,6 +57,7 @@ func DefaultPlanSettings() *PlanSettings {
 		DefinitionMaxStringByteCount: 1024,
 		HostMaxByteCount:             253,
 		DeviceCodeWaitMax:            15 * time.Minute,
+		EgressRetryInterval:          time.Second,
 		EgressWaitMax:                20 * time.Second,
 		GatewayCallMaxCount:          2,
 		ModelListInterval:            24 * time.Hour,

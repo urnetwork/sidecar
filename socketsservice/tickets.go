@@ -250,7 +250,11 @@ func (self *SocketsService) failedTicketReports(
 			continue
 		}
 		self.metrics.failureReportCount.Add(1, string(candidate.failed.Reason))
-		reports = append(reports, &SocketStoreReport{ListenerClientId: candidate.listenerClientId, ListenId: candidate.listenId})
+		reports = append(reports, &SocketStoreReport{
+			ListenerClientId: candidate.listenerClientId,
+			ListenId:         candidate.listenId,
+			TicketKey:        leaseKey.TicketKey,
+		})
 	}
 	return reports
 }

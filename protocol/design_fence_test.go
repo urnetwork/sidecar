@@ -904,7 +904,7 @@ func testWireReport(
 	fences *testFences, files *protoregistry.Files,
 ) (differences []string, computeDifferences []string, unbuilt []string) {
 	fences, differences = testOwner821WireFences(fences)
-	fences, secondPassFindings := testSecondPassWireFences(fences)
+	fences, secondPassFindings := testSecondPassWireFences(fences, testSecondPassFields, testSecondPassMessages)
 	differences = append(differences, secondPassFindings...)
 	computeDifferences = []string{}
 	unbuilt = []string{}
@@ -1356,19 +1356,18 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 			},
 		},
 		{
-			name: "declaring a folded second-pass field with its line still in testSecondPassFields",
-			want: "TranscriptBody.links is declared and not written",
+			name: "a transcript without its file links",
+			want: "TranscriptBody.links is written and not declared",
 			mutate: func(fileProtos testFileProtos) {
-				message := testPlantedMessage(t, fileProtos, "protocol/record.proto", "TranscriptBody")
-				message.Field = append(message.Field, testNewField("links", 5, bytesKind))
+				dropField(testPlantedMessage(t, fileProtos, "protocol/record.proto", "TranscriptBody"), "links")
 			},
 		},
 		{
-			name: "declaring the pending second-pass message",
-			want: "urnetwork.sidecar.FileLink is declared while its second-pass entry 9 is pending",
+			name: "a renumbered file id on the declared link",
+			want: "FileLink.file_id is 15, and its fence writes 10",
 			mutate: func(fileProtos testFileProtos) {
-				file := fileProtos["protocol/record.proto"]
-				file.MessageType = append(file.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("FileLink")})
+				message := testPlantedMessage(t, fileProtos, "protocol/record.proto", "FileLink")
+				testPlantedField(t, message, "file_id").Number = proto.Int32(15)
 			},
 		},
 		{
@@ -1453,6 +1452,25 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 	control := testPlantedFiles(t, func(testFileProtos) {})
 	if differences := testWireDifferences(fences, control); len(differences) != 0 {
 		t.Fatalf("the unplanted copy differs: %v", differences)
+	}
+	// Both declarations shipped together. Put their old exceptions back on a private copy of the fences,
+	// leaving the descriptors well formed and the real exception lists untouched.
+	pending, findings := testSecondPassWireFences(fences, []testSecondPassField{
+		{message: "TranscriptBody", future: testFenceField{name: "links", number: 5, typeName: "FileLink", repeated: true}, entry: "entry 9"},
+	}, []testSecondPassMessage{
+		{name: "FileLink", path: "protocol/record.proto", entry: "entry 9"},
+	})
+	if len(findings) != 0 {
+		t.Fatalf("planting entry 9 exceptions: %v", findings)
+	}
+	differences := testWireDifferences(pending, control)
+	for _, want := range []string{
+		"TranscriptBody.links is declared and not written",
+		"urnetwork.sidecar.FileLink is declared while its second-pass entry 9 is pending",
+	} {
+		if !testHasDifference(differences, want) {
+			t.Errorf("entry 9 exceptions: wanted %q, found %v", want, differences)
+		}
 	}
 	owner821 := testOwner821Fields
 	defer func() { testOwner821Fields = owner821 }()

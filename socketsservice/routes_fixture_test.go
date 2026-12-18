@@ -36,6 +36,7 @@ type testSocketHookStore struct {
 	socketsservice.SocketStore
 	beforeApplyPage func(page *socketsservice.SocketStorePage)
 	afterPick       func(result *socketsservice.SocketStorePickResult)
+	afterLeaseRead  func() error
 }
 
 // See socketsservice.SocketStore.
@@ -53,6 +54,17 @@ func (self *testSocketHookStore) Pick(ctx context.Context, request *socketsservi
 		hook(result)
 	}
 	return result, err
+}
+
+// After reading the keys a test may lose the leases, or the read's answer.
+func (self *testSocketHookStore) LeaseTicketKeys(ctx context.Context, networkId connect.Id, nameKey []byte, listenerClientIds []connect.Id) ([]*socketsservice.SocketStoreLeaseKey, error) {
+	keys, err := self.SocketStore.LeaseTicketKeys(ctx, networkId, nameKey, listenerClientIds)
+	if hook := self.afterLeaseRead; hook != nil && err == nil {
+		if err := hook(); err != nil {
+			return nil, err
+		}
+	}
+	return keys, err
 }
 
 // What every process of one test shares: the clock, the store, the tokens' issuer and the ticket key.

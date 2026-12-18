@@ -730,7 +730,8 @@ func (self *FakeSocketStore) Pick(ctx context.Context, request *socketsservice.S
 		reporterWindowMillis := scheduler.ReporterWindow.Milliseconds()
 		for _, report := range request.Reports {
 			listener := group.listeners[report.ListenerClientId]
-			if listener == nil || fakeSocketListenId(listener.registration) != report.ListenId {
+			if listener == nil || fakeSocketListenId(listener.registration) != report.ListenId ||
+				len(report.TicketKey) != sidecar.SocketTicketKeyByteCount || !bytes.Equal(listener.ticketKey, report.TicketKey) {
 				continue
 			}
 			share := listener.dialerShares[request.DialerClientId]
