@@ -13,6 +13,7 @@
 //	        bytes and target of its last hourly recompute, and whether the balance funded it, which `ur compute
 //	        status`, T7, ST3 and the estimate before a write that adds more than 1 credit read, and the date the free
 //	        balance expires once the rule is in force (DESIGN-SECOND-PASS.md §48.7, D-TIER-39), absent before
+//	        While suspended, the route also gives the earliest deletion date for hosted storage (§48.11).
 //
 // The figures are ids and typed numbers only (I-13): no card, customer or subscription id, the payer an opaque member
 // id. Times are Unix milliseconds.
@@ -48,6 +49,8 @@ type ComputeBalanceAnswer struct {
 	IndexerDaysLeft  *int64                     `json:"indexer_days_left,omitempty"`
 	UpdateTimeMs     int64                      `json:"update_time_ms"`
 	StorageReserve   *ComputeStorageReserveBody `json:"storage_reserve"`
+	// Unix milliseconds; absent outside a suspension.
+	StorageDeleteTimeMs *int64 `json:"storage_delete_time_ms,omitempty"`
 	// When the free balance expires, Unix milliseconds (§48.7): T7's and `ur compute status`'s "Credits expire Dec 16,
 	// 2027"; absent while the rule is off.
 	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms,omitempty"`
@@ -78,6 +81,10 @@ func ComputeBalanceAnswerOf(balance *controller.ComputeBalanceState, autoRenew *
 	}
 	if !balance.UpdateTime.IsZero() {
 		answer.UpdateTimeMs = balance.UpdateTime.UnixMilli()
+	}
+	if balance.StorageDeleteTime != nil {
+		deleteTimeMs := balance.StorageDeleteTime.UnixMilli()
+		answer.StorageDeleteTimeMs = &deleteTimeMs
 	}
 	if reserve := balance.StorageReserve; reserve != nil {
 		answer.StorageReserve = &ComputeStorageReserveBody{
