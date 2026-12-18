@@ -793,3 +793,27 @@ func (self *Sidecar) RunScheduled(runId Id) bool {
 	run, err := runs.Get(runId)
 	return err != nil || run == nil || run.Scheduled
 }
+
+// Enumerate only sealed local runs that can be read. An unreadable run cannot prove a held write.
+func (self *RunStore) readableRuns(ctx context.Context) ([]*RunFile, error) {
+	entries, err := self.store.List("")
+	if err != nil {
+		return nil, err
+	}
+	runs := []*RunFile{}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		runId, err := ParseId(entry.Name)
+		if err != nil || runFileName(runId) != entry.Name {
+			continue
+		}
+		run, err := self.Get(runId)
+		if err != nil {
+			continue
+		}
+		runs = append(runs, run)
+	}
+	return runs, nil
+}

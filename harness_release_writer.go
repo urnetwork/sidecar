@@ -122,7 +122,7 @@ func (self *Sidecar) harnessReleaseWrites(ctx context.Context, place *enclaveSet
 	if err != nil || runs == nil {
 		return nil, nil, ErrHarnessHoldUnavailable
 	}
-	files, err := runs.List(ctx)
+	files, err := runs.readableRuns(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
