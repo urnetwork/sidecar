@@ -174,12 +174,31 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 				return startUrEnclaveSsh(ctx, running, address, signer, settings)
 			},
 			StartHarness: func(ctx context.Context, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error)) (*sidecar.EnclaveDaemonService, error) {
-				return startUrEnclaveHarness(ctx, boot, runtime, address, readSettings, func() {
+				service, err := startUrEnclaveHarness(ctx, boot, runtime, address, readSettings, func() {
 					firewall, err := boot.Firewall.Installed()
 					if err != nil || firewall.Mode == sidecar.EnclaveEgressNone {
 						daemon.MarkTaintedInput(sidecar.EnclaveEgressNone)
 					}
 				})
+				if err != nil {
+					return nil, err
+				}
+				// The daemon, outside the container, owns both components.
+				remove, err := running.HostEnclavePrograms(ctx, enclaveId)
+				if err != nil {
+					// A missing sponsor grant disarms only these private
+					// services. The attached Harness keeps its usual checks.
+					if boot.Settings.Log != nil {
+						boot.Settings.Log.Info("[enclave] program services unavailable")
+					}
+					return service, nil
+				}
+				closeHarness := service.Close
+				service.Close = func() {
+					remove()
+					closeHarness()
+				}
+				return service, nil
 			},
 			TakeOverCards: func(ctx context.Context) error {
 				agents, err := running.AgentsClient()

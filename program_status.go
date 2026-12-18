@@ -527,11 +527,19 @@ func (self *Sidecar) WatchProgramStatus(changed func()) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	// A skipped occurrence or refused start can change the schedule
+	// without opening a local Harness run. Re-read the verified view.
+	stopNotices := func() {}
+	if standing, err := self.ProgramStanding(); err == nil && standing != nil {
+		id := standing.notices.Add(changed)
+		stopNotices = func() { standing.notices.Remove(id) }
+	}
 	stopHarness := func() {}
 	if component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName); err == nil && component.harness != nil {
 		stopHarness = component.harness.Subscribe(func(event *HarnessEvent) { changed() })
 	}
 	return func() {
+		stopNotices()
 		stopHarness()
 		stopStore()
 	}, nil

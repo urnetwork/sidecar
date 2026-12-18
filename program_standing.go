@@ -248,6 +248,7 @@ type ProgramStandingArgs struct {
 // The standing approvals of this device's schedules, as the file header says.
 type ProgramStanding struct {
 	changes   programScheduleChanges
+	notices   CallbackList[func()]
 	schedules *ProgramSchedules
 	record    func() (*SidecarRecord, error)
 	authorize func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error

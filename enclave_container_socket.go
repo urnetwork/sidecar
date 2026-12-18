@@ -223,6 +223,10 @@ func registerEnclaveContainerSocketMethod(mode string, method string) {
 
 // Whether method is let through in mode.
 func enclaveContainerSocketMethodAllowed(mode string, method string) bool {
+	// Program control belongs only to the daemon outside the container.
+	if strings.HasPrefix(method, "program.") {
+		return false
+	}
 	enclaveContainerSocketMethods.stateLock.Lock()
 	defer enclaveContainerSocketMethods.stateLock.Unlock()
 	return slices.Contains(enclaveContainerSocketMethods.modeNames[mode], method)

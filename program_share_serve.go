@@ -852,13 +852,25 @@ func (self *programShareHandler) serveAgentx(w http.ResponseWriter, r *http.Requ
 
 // What a ProgramShareServer over this Sidecar reads.
 type programShareSidecarSource struct {
-	sidecar  *Sidecar
-	settings *ProgramSettings
+	// Set only by the admitted agents' daemon. Its ordinary ProgramStore
+	// remains unable to pose as a member or modify a share.
+	incarnation *programEnclaveBinding
+	sidecar     *Sidecar
+	settings    *ProgramSettings
+}
+
+// Resolve the same sponsor on each lookup, including every request for
+// frozen bytes. A broken binding has no fallback to another vault.
+func (self *programShareSidecarSource) store() (*ProgramStore, error) {
+	if self.incarnation != nil {
+		return self.incarnation.store()
+	}
+	return self.sidecar.ProgramStore()
 }
 
 // See programShareSource.
 func (self *programShareSidecarSource) Shares(ctx context.Context) (*ProgramCommunityShares, error) {
-	store, err := self.sidecar.ProgramStore()
+	store, err := self.store()
 	if err != nil {
 		return nil, err
 	}
@@ -881,7 +893,7 @@ func (self *programShareSidecarSource) Shares(ctx context.Context) (*ProgramComm
 
 // See programShareSource.
 func (self *programShareSidecarSource) Frozen(ctx context.Context, share *protocol.ProgramShareBody) (*ProgramShareFrozen, error) {
-	store, err := self.sidecar.ProgramStore()
+	store, err := self.store()
 	if err != nil {
 		return nil, err
 	}
@@ -928,8 +940,14 @@ func (self *programShareSidecarPublisher) NetworkName(ctx context.Context) strin
 // what `ur daemon` composes on its desktop and server legs (cli's daemon_program_shares.go), never a phone or ur.io's
 // page, which serve no share (§29.10, §29.11).
 func (self *Sidecar) ServeProgramShares(ctx context.Context) (*ProgramShareServer, error) {
+	return self.serveProgramShares(ctx, nil)
+}
+
+// The daemon determines the role. There is no member or runner selector
+// in a share request.
+func (self *Sidecar) serveProgramShares(ctx context.Context, incarnation *programEnclaveBinding) (*ProgramShareServer, error) {
 	server, err := newProgramShareServer(ctx, &programShareServerArgs{
-		Source:    &programShareSidecarSource{sidecar: self, settings: self.settings.Program},
+		Source:    &programShareSidecarSource{sidecar: self, settings: self.settings.Program, incarnation: incarnation},
 		Publisher: &programShareSidecarPublisher{sidecar: self},
 		Settings:  self.settings.Program,
 		Clock:     self.clock,

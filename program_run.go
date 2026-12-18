@@ -387,13 +387,11 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	refuse := func(code string, message string, err error) *ProgramRunRefusedError {
 		return &ProgramRunRefusedError{Agent: spec.Name, Code: code, Message: message, Err: err}
 	}
-	profile := spec.Profile
-	if profile == "" {
-		profile = HarnessProfileLocal
-	}
-	if profile != HarnessProfileLocal {
-		// the enclave profile runs only in an enclave's Harness (HARN-M14-05), which runs no program yet (PROG-M14-01)
-		return refuse(ProgramRunRefusedProfile, fmt.Sprintf("profile %s runs only in an enclave's Harness", profile), nil)
+	// The same profile check governs the entry and each prospective child.
+	// An empty profile takes the receiving Harness's own environment.
+	profile, err := self.agentProfile(spec.Profile)
+	if err != nil {
+		return refuse(ProgramRunRefusedProfile, fmt.Sprintf("profile %s is unavailable in this Harness", spec.Profile), err)
 	}
 	if self.skill == nil {
 		return ErrHarnessSkillUnavailable
@@ -403,7 +401,7 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 		return ErrProgramScheduleRefused
 	}
 	ctx = scheduled.modelContext(ctx, spec.Model)
-	err := self.router.Check(ctx, &InferRequest{Model: spec.Model})
+	err = self.router.Check(ctx, &InferRequest{Model: spec.Model})
 	inferError := &InferError{}
 	if err != nil && errors.As(err, &inferError) {
 		switch inferError.Code {
