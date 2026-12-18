@@ -121,7 +121,7 @@ func TestComputeCreditExpireColumnIsBalsLastStep(t *testing.T) {
 	if !strings.HasSuffix(strings.TrimSpace(computeAccountColumns), "credit_expire_time") {
 		t.Errorf("the account's columns do not end with its date: %q", computeAccountColumns)
 	}
-	if !strings.Contains(computeCreditReservedSql, "r.end_time IS NULL") || !strings.Contains(computeCreditReservedSql, "indexer_reserve_nano_usd") {
-		t.Error("the reserves kept are not every open reserve and the indexer's")
+	if !strings.Contains(computeCreditReservedSql, "r.end_time IS NULL") || !strings.Contains(computeCreditReservedSql, "OR r.kind = 1") {
+		t.Error("expiry must protect open reserves and months still owed a draw")
 	}
 }

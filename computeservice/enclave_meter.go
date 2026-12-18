@@ -9,6 +9,7 @@ import (
 
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // EnclaveFirstIntervalAttribution supplies the verified BAL attribution pinned at admission.
@@ -50,7 +51,8 @@ func (self *EnclaveFirstIntervalAccounting) Hold(ctx context.Context, record *En
 	}
 	answer, err := controller.ComputeHoldInterval(self.store.env, ctx, self.settings, &controller.ComputeIntervalHoldRequest{
 		Source: source, At: window.CreatedTime, PricePerHourNanoUsd: window.PricePerHourNanoUsd,
-		Mode: model.ComputeIntervalHoldRequested,
+		Mode:    model.ComputeIntervalHoldRequested,
+		Indexer: record.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER,
 	})
 	if err != nil {
 		return err

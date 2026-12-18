@@ -447,6 +447,8 @@ func (self *testEnclaveFirstIntervalDb) Query(_ context.Context, sql string, arg
 			values = row
 		}
 	case strings.Contains(sql, "FROM compute_charge WHERE"):
+	case strings.Contains(sql, "FROM compute_reserve"):
+		// the enclave has no month (tier-month-reserve-shapes): its first interval is held from the balance alone
 	default:
 		self.t.Fatalf("unexpected ledger query: %s", sql)
 	}
