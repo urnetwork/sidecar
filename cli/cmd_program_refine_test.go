@@ -15,9 +15,10 @@ import (
 func TestUrProgramRefineRequiresTtyAndReviewedCost(t *testing.T) {
 	id := sidecar.NewId()
 	var updates atomic.Int32
+	var harness, withhold atomic.Bool
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		methods := sidecar.NewDaemonProgramMethods(&sidecar.DaemonProgramArgs{
-			HarnessAncestor: func(context.Context, *sidecar.DaemonCall) bool { return false },
+			HarnessAncestor: func(context.Context, *sidecar.DaemonCall) bool { return harness.Load() },
 			List: func(context.Context, *sidecar.DaemonCall, string) (*sidecar.ProgramList, error) {
 				return nil, errors.New("unexpected program list")
 			},
@@ -30,9 +31,17 @@ func TestUrProgramRefineRequiresTtyAndReviewedCost(t *testing.T) {
 						return nil, sidecar.ErrProgramRefineChanged
 					}
 					updates.Add(1)
-					return &sidecar.ProgramRefineView{Program: id, Enabled: args.On}, nil
+					applied := &sidecar.ProgramRefineView{Program: id, Enabled: args.On}
+					if args.On {
+						applied.Model, applied.Label = "synthetic", sidecar.ComputeLabelA1
+					}
+					return applied, nil
 				}
-				return &sidecar.ProgramRefineView{Program: id, Review: "reviewed", Model: "synthetic", Label: sidecar.ComputeLabelA1, Disclosure: "Synthetic disclosure.", Cost: "About 6 to 8 times the tokens.", Approval: "Ask before every outward action."}, nil
+				disclosure := "Synthetic disclosure."
+				if withhold.Load() {
+					disclosure = ""
+				}
+				return &sidecar.ProgramRefineView{Program: id, Review: "reviewed", Model: "synthetic", Label: sidecar.ComputeLabelA1, Disclosure: disclosure, Cost: "About 6 to 8 times the tokens.", Approval: "Ask before every outward action."}, nil
 			},
 		})
 		for _, method := range methods {
@@ -49,6 +58,16 @@ func TestUrProgramRefineRequiresTtyAndReviewedCost(t *testing.T) {
 	}
 	tty := &testTty{lines: []string{"n", "yes", "yes"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
+	harness.Store(true)
+	if code := cli.main(t.Context(), args); code == urExitOk || updates.Load() != 0 || tty.written.Len() != 0 {
+		t.Fatal("a harness caller reached owner confirmation")
+	}
+	harness.Store(false)
+	withhold.Store(true)
+	if code := cli.main(t.Context(), args); code == urExitOk || updates.Load() != 0 || tty.written.Len() != 0 {
+		t.Fatal("a remote choice without its disclosure reached owner confirmation")
+	}
+	withhold.Store(false)
 	if code := cli.main(t.Context(), args); code != urExitOk || updates.Load() != 0 {
 		t.Fatalf("decline: %d %s", code, stderr.String())
 	}

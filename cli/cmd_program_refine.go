@@ -38,7 +38,8 @@ func runUrProgramRefine(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	question := fmt.Sprintf("Turn off refined runs for %s?", id)
 	if on {
-		if view.Model == "" || view.Cost == "" || view.Approval == "" {
+		if strings.TrimSpace(view.Model) == "" || view.Label == "" || strings.TrimSpace(view.Cost) == "" || strings.TrimSpace(view.Approval) == "" ||
+			(view.Label != sidecar.ComputeLabelLocal && strings.TrimSpace(view.Disclosure) == "") {
 			return sidecar.ErrProgramRefineChanged
 		}
 		lines := []string{fmt.Sprintf("Refining model %s (%s)", view.Model, view.Label), view.Disclosure, view.Cost, view.Approval}
@@ -60,7 +61,7 @@ func runUrProgramRefine(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramRefine, params, true, result); err != nil {
 		return err
 	}
-	if result.Program != id || result.Enabled != on {
+	if result.Program != id || result.Enabled != on || on && (result.Model != view.Model || result.Label != view.Label) {
 		return sidecar.ErrProgramRefineChanged
 	}
 	if urOptionBool(options, "--json") {
