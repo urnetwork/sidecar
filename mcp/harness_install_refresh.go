@@ -203,7 +203,7 @@ func readHarnessSkillStatusRecord(stateDirectory string, seal *HarnessSeal, maxB
 	return record
 }
 
-// Only canonical names can supply scope metadata for skill status. The old warning reader accepts other names.
+// Only canonical names can supply scope metadata for skill status or fail-closed warnings.
 func readHarnessSkillStatusSeals(ctx context.Context, stateDirectory string, maxByteCount int64) []*HarnessSeal {
 	if ctx.Err() != nil || !filepath.IsAbs(stateDirectory) {
 		return nil
