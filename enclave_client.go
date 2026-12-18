@@ -49,6 +49,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -190,6 +191,9 @@ type EnclaveClient struct {
 	formats  *EnclaveFormatSettings
 	settings *EnclaveClientSettings
 	release  atomic.Pointer[HarnessRelease]
+
+	launchLock sync.Mutex
+	launch     *EnclaveLauncher
 }
 
 // A client over args.

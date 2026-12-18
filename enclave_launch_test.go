@@ -1,0 +1,281 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Kind 19 on a synthetic device. No broker, service token, remote host or real
+// provisioning is used. The signed config, sealed action and gate dispatch are real.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The local quote, synthetic approval and one observable provisioning call.
+type testEnclaveLaunch struct {
+	launch   *EnclaveLauncher
+	net      *testEnclaveNet
+	vault    *testEnclaveDirectory
+	quote    EnclaveLaunchQuote
+	verdict  ComputeDisclosureVerdict
+	request  []byte
+	deciding func()
+	done     *EnclaveLaunchReview
+}
+
+// Replies only from the mutable local offer.
+func (self *testEnclaveLaunch) Quote(ctx context.Context, review EnclaveLaunchReview) (EnclaveLaunchQuote, error) {
+	return self.quote, nil
+}
+
+// Retain exactly what the approving device was asked to sign. A change
+// while waiting for a person can be injected here.
+func (self *testEnclaveLaunch) Decide(ctx context.Context, canonical []byte) (*bridge.Signed, error) {
+	self.request = bytes.Clone(canonical)
+	if self.deciding != nil {
+		self.deciding()
+	}
+	return &bridge.Signed{}, nil
+}
+
+// The synthetic host accepts one effect for the reviewed bytes.
+func (self *testEnclaveLaunch) Run(ctx context.Context, review EnclaveLaunchReview, canonical []byte, effectKey []byte) ([]byte, error) {
+	if self.done != nil || !bytes.Equal(self.request, canonical) || len(effectKey) != sha256.Size {
+		return nil, ErrSidecarEffectNotDone
+	}
+	self.done = &review
+	return review.EnclaveId.Bytes(), nil
+}
+
+// Reconciliation uses the same approved action.
+func (self *testEnclaveLaunch) Lookup(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
+	if self.done == nil || !bytes.Equal(self.request, canonical) {
+		return nil, ErrSidecarEffectNotDone
+	}
+	return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: self.done.EnclaveId.Bytes()}, nil
+}
+
+// Gate dispatch must have the signed decision, the correct risk and all bytes.
+func (self *testEnclaveLaunch) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	if action.Kind != SidecarActionEnclaveCreate || decision == nil || action.Risk != SidecarRiskHigh ||
+		!bytes.Equal(self.request, action.Canonical) || action.Effect == nil {
+		return ErrSidecarGateDenied
+	}
+	key := sha256.Sum256(action.Canonical)
+	spend := &ApprovalSpend{ApprovalId: testConfigId("launch decision"), Action: action.Canonical, Decisions: [][]byte{[]byte("approved")}}
+	ref, err := action.Effect.Run(withApprovalSpend(ctx, spend), key[:])
+	if err == nil {
+		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: ref}
+	}
+	return err
+}
+
+// A real test config and the existing in-memory member settings world.
+func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
+	t.Helper()
+	net := newTestEnclaveNet(t)
+	deviceId := net.sponsorDevice.sidecarId
+	if owner {
+		deviceId = net.owner.sidecarId
+	}
+	memberId, ok := configRowMember(net.log.State().SidecarRow(deviceId))
+	if !ok {
+		t.Fatal("test member missing")
+	}
+	world := newTestEnclaveStoreWorld()
+	world.authority.members[deviceId] = memberId
+	world.authority.consented[deviceId] = true
+	world.authority.vaults[memberId] = world.vaultId
+	store, directory := testEnclaveDirectoryStore(t, world, deviceId)
+	device := newSidecarBase(nil, cheapKeychainSettings())
+	clock := newMailReceiverTestClock()
+	clock.now = time.UnixMilli(net.timeMs)
+	device.clock = clock
+	test := &testEnclaveLaunch{
+		net: net, vault: directory,
+		quote: EnclaveLaunchQuote{Provider: EnclaveProviderCathedral, HourNanoUsd: 6_000_000},
+		verdict: ComputeDisclosureVerdict{Id: EnclaveCathedralDisclosureId, Asks: true, Scope: ComputeDisclosureScopePerson,
+			Version: 2, Acknowledged: 2, Covered: true},
+	}
+	test.launch = &EnclaveLauncher{
+		device: device, store: store, host: test,
+		state: func() (*ConfigState, error) { return net.log.State(), nil },
+		check: func(context.Context, string) (*ComputeDisclosureVerdict, error) { return &test.verdict, nil },
+		seal: func(ctx context.Context, clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error) {
+			return NewSealedCanonicalAction5(clear, detail, testConfigSealKey(testActionDetailGeneration), net.log.State().NetworkId(), testActionDetailRandom())
+		},
+	}
+	t.Cleanup(device.InstallGate(test))
+	t.Cleanup(device.RegisterEffectLookup(SidecarActionEnclaveCreate, test.Lookup))
+	return test
+}
+
+// The sealed name and role, clear price and exact reservation are the ones
+// shown before the person confirmed. No Cathedral trust label is invented.
+func TestEnclaveLaunchBindsPriceReserveAndRole(t *testing.T) {
+	test := newTestEnclaveLaunch(t, true)
+	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1", Role: "indexer"}
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil || review.ReserveNanoUsd != 4_320_000_000 || !review.ReserveMonth || review.Incarnation != 1 {
+		t.Fatal("review", review, err)
+	}
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if test.done == nil || *test.done != *review || bytes.Contains(test.request, []byte("studio")) {
+		t.Fatal("wrong effect or cleartext name")
+	}
+	stored, err := ParseStoredCanonicalAction(test.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := stored.Action.GetEnclave()
+	if !bytes.Equal(fields.GetEnclaveId(), review.EnclaveId.Bytes()) || fields.GetIncarnation() != 1 ||
+		fields.GetProvider() != EnclaveProviderCathedral || fields.GetLabel() != "" ||
+		fields.GetReserveNanoUsd() != review.ReserveNanoUsd || fields.GetPricePerHour() != uint64(review.HourNanoUsd) {
+		t.Fatal("wrong signed terms")
+	}
+	detail, err := OpenCanonicalActionDetail5(stored, review.NetworkId, func(generation uint64) *EvsRepoKey {
+		return testConfigSealKey(generation)
+	})
+	if err != nil || detail.GetName() != spec.Name || detail.GetRole() != approvalComputeDetailRoleIndexer {
+		t.Fatal("sealed name and role", err)
+	}
+}
+
+// Only a current acknowledgment of the as-offered version qualifies. A previous
+// version's grace and an offer claiming a TEE both fail before any decision.
+func TestEnclaveCathedralAsOfferedNeedsItsDisclosure(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1"}
+	test.verdict.Version, test.verdict.Acknowledged = 1, 1
+	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrDisclosureRequired) {
+		t.Fatal("old policy", err)
+	}
+	test.verdict.Version = 2
+	test.verdict.InGrace = true
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil || !review.NeedsDisclosure || review.ReserveMonth {
+		t.Fatal("expected personal acknowledgment", review, err)
+	}
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrDisclosureRequired) {
+		t.Fatal("accepted previous disclosure", err)
+	}
+	test.verdict.InGrace, test.verdict.Acknowledged = false, 2
+	test.quote.Label = "AP"
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrEnclaveShapeUnoffered) || test.request != nil {
+		t.Fatal("accepted Cathedral with a trust label", err)
+	}
+	test.quote.Label = ""
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil || test.done == nil {
+		t.Fatal("personal acknowledgment was lost", err)
+	}
+}
+
+// A member may not set up an indexer. Neither an unconfirmed request nor a
+// changed price can reach a provider. Recheck even after the approval returned.
+func TestEnclaveLaunchRechecksActorAndPrice(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1", Role: "indexer"}
+	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveIndexerAdmin) {
+		t.Fatal("ordinary member chose indexer", err)
+	}
+	spec.Role = "agents"
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActUnconfirmed); !errors.Is(err, ErrSidecarGateDenied) {
+		t.Fatal("unconfirmed request", err)
+	}
+	test.quote.HourNanoUsd++
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrEnclaveLaunchChanged) || test.request != nil {
+		t.Fatal("new price before approval", err)
+	}
+	test.quote.HourNanoUsd--
+	test.deciding = func() { test.quote.HourNanoUsd++ }
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrEnclaveLaunchChanged) ||
+		!errors.Is(err, ErrSidecarEffectNotDone) || test.request == nil || test.done != nil {
+		t.Fatal("new price during approval", err)
+	}
+}
+
+// A keeper defaults to reserving a month, but an explicit opt-out remains
+// off on the signed action. Only the exact stopped incarnation may start.
+func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	file.Provider, file.Label = EnclaveProviderCathedral, ""
+	data, err := MarshalEnclaveSettingsFile(file, DefaultEnclaveSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.vault.save(t, test.net.sponsorDevice.sidecarId, file.EnclaveId, file.Name)
+	test.vault.put(EnclaveSettingsPath(file.EnclaveId), test.net.sponsorDevice.sidecarId, data)
+	test.quote.StoppedIncarnation = file.Incarnations[0].Incarnation
+	spec := EnclaveLaunchSpec{Name: file.Name, StartId: file.EnclaveId}
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil || !review.ReserveMonth || !review.Keeper || review.Incarnation != test.quote.StoppedIncarnation+1 {
+		t.Fatal("keeper start", review, err)
+	}
+	off := false
+	spec.ReserveMonth = &off
+	review, err = test.launch.Plan(t.Context(), spec)
+	if err != nil || review.ReserveMonth || review.ReserveNanoUsd != 0 {
+		t.Fatal("explicit opt-out", review, err)
+	}
+	test.quote.StoppedIncarnation++
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrEnclaveLaunchChanged) || test.request != nil {
+		t.Fatal("raced start", err)
+	}
+	test.quote.StoppedIncarnation--
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := ParseStoredCanonicalAction(test.request)
+	if err != nil || stored.Action.GetEnclave().GetReserveMonth() != 2 || stored.Action.GetEnclave().GetReserveNanoUsd() != 0 {
+		t.Fatal("opt-out did not reach kind 19", err)
+	}
+}
+
+// Publishing a config head is a broader permission than administering
+// network mail. An IT admin still cannot request the indexer role.
+func TestEnclaveLaunchRefusesItAdminIndexer(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	net := test.net
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, ItAdmins: [][]byte{net.member.Bytes()},
+	})
+	if !net.log.State().IsConfigWriter(net.sponsorDevice.sidecarId) {
+		t.Fatal("expected an IT admin config writer")
+	}
+	spec := EnclaveLaunchSpec{Name: "indexer", Shape: "cpu-1", Role: "indexer"}
+	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveIndexerAdmin) || test.request != nil {
+		t.Fatal("an IT admin reached indexer approval", err)
+	}
+}
+
+// Seller selection is part of the quote request and cannot be silently
+// replaced at review or while the person decides.
+func TestEnclaveLaunchSelectedProvider(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1", Provider: "another"}
+	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveLaunchChanged) {
+		t.Fatal("price from a different seller", err)
+	}
+	spec.Provider = EnclaveProviderCathedral
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil || review.Provider != spec.Provider {
+		t.Fatal("selected seller", review, err)
+	}
+	test.quote.Provider = "replacement"
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrEnclaveLaunchChanged) || test.request != nil {
+		t.Fatal("a seller change reached approval", err)
+	}
+}
