@@ -11,8 +11,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -169,5 +171,88 @@ func TestScrubStreamBoundaries(t *testing.T) {
 		if !strings.HasPrefix(out.String(), "echo [REDACTED:redact:") || strings.Contains(out.String(), value) {
 			t.Fatalf("split %d leaked", split)
 		}
+	}
+}
+
+// A raw length alone cannot cover an encoded spelling or a mandatory
+// credential the model supplied for the first time. Check every boundary
+// against the same one-piece projection in text and reasoning.
+func TestScrubStreamEncodedAndMandatory(t *testing.T) {
+	value := "session phrase"
+	list := newTestRedactionList(t, nil, 56)
+	if _, err := list.Redact([]byte(value)); err != nil {
+		t.Fatal(err)
+	}
+	percent, escaped, entities, wide := "", "", "", ""
+	for _, b := range []byte(value) {
+		percent += fmt.Sprintf("%%%02X", b)
+		escaped += fmt.Sprintf("\\u%04x", b)
+		entities += fmt.Sprintf("&#%d;", b)
+		wide += string(b) + "\x00"
+	}
+	key := testScrubToken("urn_", testScrubUpper, 52, 57)
+	pem := "-----BEGIN PRIVATE KEY-----\n" + testScrubToken("", testScrubB64, 78, 58) + "\n-----END PRIVATE KEY-----"
+	for name, spelling := range map[string]string{
+		"hex":       hex.EncodeToString([]byte(value)),
+		"percent":   percent,
+		"escapes":   escaped,
+		"entities":  entities,
+		"utf16":     wide,
+		"base64":    base64.StdEncoding.EncodeToString([]byte(value)),
+		"nested":    base64.StdEncoding.EncodeToString([]byte(percent)),
+		"mandatory": key,
+		"pem":       pem,
+	} {
+		t.Run(name, func(t *testing.T) {
+			active := list
+			if name == "mandatory" || name == "pem" {
+				active = nil
+			}
+			check, err := NewScrubLiveCheck(func() *RedactionList { return active }, nil, rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := "echo " + spelling + " done"
+			want := check.RedactText(text, nil, nil, nil)
+			if !strings.Contains(want, "[REDACTED:") {
+				t.Fatal("test spelling has no match")
+			}
+			for _, kind := range []InferEventKind{InferEventText, InferEventReasoning} {
+				for split := 1; split < len(text); split++ {
+					var out strings.Builder
+					stream := &harnessScrubStream{check: check, receive: func(event *InferEvent) {
+						if event.Kind == InferEventEnd && out.String() != want {
+							t.Fatalf("unsafe stream at split %d of %d", split, len(text))
+						}
+						if event.Kind != kind && event.Kind != InferEventEnd {
+							t.Fatal("wrong event kind")
+						}
+						out.WriteString(event.Text)
+					}}
+					stream.accept(&InferEvent{Kind: kind, Text: text[:split]})
+					stream.accept(&InferEvent{Kind: kind, Text: text[split:]})
+					stream.accept(&InferEvent{Kind: InferEventEnd})
+				}
+			}
+		})
+	}
+}
+
+// The checked open owns its exact typed request. A clean scan preserves that
+// identity. A changed scan has its own bytes and leaves the original alone.
+func TestScrubCheckedRequestIdentity(t *testing.T) {
+	world := newTestHarnessResponseWorld(t)
+	prepared := world.prepare(t)
+	request := prepared.request
+	if world.agent.liveCheckRequest(request, prepared.selection) != request {
+		t.Fatal("the live check replaced the untouched request")
+	}
+	last := request.Messages[len(request.Messages)-1]
+	original := last.Parts[0].Text
+	key := testScrubToken("ur_sk_", testScrubAlnum, 32, 59)
+	last.Parts[0].Text = original + " " + key
+	copy := world.agent.liveCheckRequest(request, prepared.selection)
+	if copy == request || !strings.Contains(last.Text(), key) || strings.Contains(copy.Messages[len(copy.Messages)-1].Text(), key) {
+		t.Fatal("a changed request lost separation")
 	}
 }
