@@ -162,3 +162,30 @@ func TestProgramTemplateEvalAdmission(t *testing.T) {
 		t.Fatal("changed CLI ignored")
 	}
 }
+
+// The stated power estimate accounts for correlated tasks even before the
+// trial starts. A missing or stale pilot cannot silently reuse the prior.
+func TestProgramTemplateEvalPower(t *testing.T) {
+	plan := testTemplateEvalPlan(t, 36, false, "stale")
+	if !plan.preview.Conservative || plan.preview.MinimumPoints != 47 {
+		t.Fatal("wrong conservative estimate")
+	}
+	var examples []templateEvalExample
+	for i, task := range plan.tasks {
+		switch {
+		case i < 18:
+			task.Module = "core"
+		case i < 27:
+			task.Module = "sdk"
+		default:
+			task.Module = "cli"
+		}
+		examples = append(examples, templateEvalExample{task: task, manual: true})
+	}
+	plan.tasks = nil
+	cell := templateEvalCell{Family: "checks", Model: "model", CliVersion: "1.0", Settings: ProgramSha256{1}, Runs: 3}
+	pilot := &templateEvalPilot{cell: cell, verified: true, taskDeviation: .19}
+	if err := plan.prepare(cell, examples, pilot, .02, 20); err != nil || plan.preview.MinimumPoints != 33 || plan.preview.Conservative {
+		t.Fatalf("clustered estimation %+v %v", plan.preview, err)
+	}
+}

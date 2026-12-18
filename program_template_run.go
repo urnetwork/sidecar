@@ -18,6 +18,7 @@ import (
 // The runner, outside the agents' container, verifies these bytes before
 // allowing any tool invocation. The isolated checker sees a scratch tree only.
 type templateRunWorkspace interface {
+	FinishEvidence(ctx context.Context, base, candidate map[string]string) (templateFinishEvidence, error)
 	Tool(ctx context.Context, tool, version string) (io.ReadCloser, ProgramSha256, error)
 	CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error)
 	Fix(ctx context.Context, request templateFixRequest) (map[string]string, error)
@@ -281,6 +282,15 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 		if fixed := len(findings) - left; fixed <= 0 || fixed > 20 {
 			failures = append(failures, "fix between one and twenty findings")
+		}
+		if len(failures) == 0 {
+			evidence, err := self.work.FinishEvidence(ctx, maps.Clone(self.guard.base), maps.Clone(tree))
+			if err != nil {
+				return result, err
+			}
+			if err := evidence.check(self.template.Id, tree, len(findings)-left); err != nil {
+				failures = append(failures, err.Error())
+			}
 		}
 		if len(failures) != 0 {
 			request.Failure = strings.Join(failures, "\n")

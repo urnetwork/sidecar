@@ -275,7 +275,7 @@ func (self *ProgramTemplateEvalReport) cluster(tasks []ProgramEvalTask) {
 	half := 1.96 * math.Sqrt(variance*float64(len(clusters))/float64(len(clusters)-1)) / float64(len(tasks))
 	self.Low = self.Gain - half
 	self.High = self.Gain + half
-	if len(tasks) <= 8 {
+	if len(tasks) <= 8 || self.Preview.Minimum > 1 {
 		return
 	}
 	switch {

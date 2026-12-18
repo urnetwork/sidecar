@@ -178,3 +178,8 @@ func TestProgramTemplateEditLimit(t *testing.T) {
 		t.Fatal("edit distance")
 	}
 }
+
+// The Guardrails fixture has no extra completion evidence.
+func (self *templateTestRunWork) FinishEvidence(ctx context.Context, base, candidate map[string]string) (templateFinishEvidence, error) {
+	return templateFinishEvidence{}, nil
+}
