@@ -17,7 +17,7 @@ func harnessLegWorkspaceByteCount(settings *HarnessSettings) int64 {
 
 // A fresh workspace in memory, under args' cap; the parent directory is unread, since the browser has none.
 func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) {
-	return newHarnessMemoryWorkspace(args.CapByteCount), nil
+	return newHarnessMemoryWorkspace(args), nil
 }
 
 // The browser has no on-disk worktrees.

@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Exercise the browser workspace on native and page targets.
 package sidecar
 
 import (
@@ -19,7 +20,7 @@ func TestPageWorkspaceCapsAt64MiB(t *testing.T) {
 	if settings.WorkspaceBrowserByteCount != 64*1024*1024 {
 		t.Fatalf("the browser's cap is %d bytes, not 64 MiB", settings.WorkspaceBrowserByteCount)
 	}
-	workspace := newHarnessMemoryWorkspace(settings.WorkspaceBrowserByteCount)
+	workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: settings.WorkspaceBrowserByteCount})
 	first := "notes/a.bin"
 	// notes/ and notes/a.bin's paths count beside its bytes
 	firstByteCount := settings.WorkspaceBrowserByteCount/2 - int64(len("notes")) - int64(len(first))
@@ -63,7 +64,7 @@ func TestPageWorkspaceCapsAt64MiB(t *testing.T) {
 // The browser's workspace refuses what the desktop's refuses, by the same rules (harness_workspace_path.go): `..`,
 // absolute and Windows paths, a colon and every .git spelling, for reads, writes, listings and stats alike.
 func TestPageWorkspaceRefusesAsOtherLegs(t *testing.T) {
-	workspace := newHarnessMemoryWorkspace(1024 * 1024)
+	workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: 1024 * 1024})
 	for _, name := range []string{"..", "../outside.txt", "a/../../outside.txt", "/etc/passwd", `C:\x`, `\\server\share`, "~/x",
 		"a:b", ".git/config", ".GIT/hooks/pre-commit", "repo/.git/config", "git~1/config", ".git./x", ".g\u200cit/config",
 		"\uff0e\uff47\uff49\uff54/config", "x\x00y"} {
@@ -99,7 +100,7 @@ func TestPageWorkspaceRefusesAsOtherLegs(t *testing.T) {
 // version it opened, listings sorted with directories marked, and the workspace walked as an fs.FS, as grep and find
 // walk it.
 func TestPageWorkspaceReadsWritesAndWalks(t *testing.T) {
-	workspace := newHarnessMemoryWorkspace(1024 * 1024)
+	workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: 1024 * 1024})
 	for name, content := range map[string]string{"b.txt": "bee", "a/one.txt": "one", "a/deep/two.txt": "two"} {
 		if _, err := workspace.WriteFile(name, []byte(content)); err != nil {
 			t.Fatal(err)
@@ -166,7 +167,7 @@ func TestPageWorkspaceReadsWritesAndWalks(t *testing.T) {
 
 // A removed workspace holds nothing and refuses every use, as the desktop's does once its run ends.
 func TestPageWorkspaceRemovedAtRunEnd(t *testing.T) {
-	workspace := newHarnessMemoryWorkspace(1024 * 1024)
+	workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: 1024 * 1024})
 	if _, err := workspace.WriteFile("kept.txt", []byte("x")); err != nil {
 		t.Fatal(err)
 	}
