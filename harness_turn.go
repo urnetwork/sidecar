@@ -803,7 +803,7 @@ func (self *harnessAgent) journalAside(message *HarnessPiMessage) {
 	if err != nil {
 		marks = harnessMarkAll
 	}
-	node := &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry, Tainted: self.run.Tainted(), Marks: marks}
+	node := &HarnessJournalNode{names: self.workspaceNames(), RunId: self.run.Id(), AgentId: self.id, Entry: entry, Tainted: self.run.Tainted(), Marks: marks}
 	if err := self.harness.journal.Journal(context.Background(), node); err != nil {
 		self.harness.log.Warningf("[harness]a failed call's output did not journal: %v", err)
 	}

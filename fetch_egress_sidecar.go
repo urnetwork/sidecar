@@ -339,7 +339,7 @@ type sidecarServiceEgressDialer struct {
 var _ ServiceEgressDialer = (*sidecarServiceEgressDialer)(nil)
 
 // See ServiceEgressDialer. A pinned exit that does not answer is a timeout CONN's own bound reads as unanswered; the
-// device's country is no preference this egress takes yet, so the best available exit is chosen. direct never reaches
+// device's own country remains a preference. A required model country is enforced. Direct never reaches
 // the egress, nor auto or exits the direct route.
 func (self *sidecarServiceEgressDialer) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	if args == nil {
@@ -357,6 +357,7 @@ func (self *sidecarServiceEgressDialer) Session(ctx context.Context, args *Servi
 	}
 	session, err := egress.Session(ctx, &SidecarEgressSessionArgs{
 		Egress:   args.Egress,
+		Country:  args.RequiredCountry,
 		Exit:     args.Exit,
 		ClientId: args.ClientId,
 		Exclude:  args.Exclude,

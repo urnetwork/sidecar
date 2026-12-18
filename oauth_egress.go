@@ -305,6 +305,8 @@ func (self *ServiceEgressHost) check() error {
 // What a session of the egress's dialer is asked for: FETCH-M13-01's SidecarEgress.Session arguments, as a route's
 // calls need them.
 type ServiceEgressDialArgs struct {
+	// A model call requires its named country. A service has only a country preference.
+	RequiredCountry string
 	// auto, exits or direct.
 	Egress AclComputeEgress
 	// Under exits: the policy's exit, a tag: or sidecar: selector.

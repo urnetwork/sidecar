@@ -1,0 +1,79 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
+// Exercise the daemon's registered name search through a real MCP session.
+package mcp
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A names partition with both a trusted and a foreign writer. The synthetic
+// reserved path must never be listed, even with an explicit inclusion.
+type testFindMcpRepo struct{ *fakeMcpEvsRepo }
+
+// The caller has only an offline names snapshot, no readable file body.
+func (self *testFindMcpRepo) FileNames(context.Context, []byte, bool) (*sidecar.FileNames, error) {
+	return &sidecar.FileNames{Coverage: "offline", Files: []*sidecar.FileName{
+		{Path: "notes.md", Kind: "file"},
+		{Path: "other.md", Kind: "file", Tainted: true},
+		{Path: ".ur-index/secret.md", Kind: "file"},
+	}}, nil
+}
+
+// Offer the partition only through the same network that granted access.
+type testFindMcpNetwork struct{ *fakeMcpEvsNetwork }
+
+// A request for a nonexistent repository yields no reader.
+func (self *testFindMcpNetwork) EvsRepo(id sidecar.Id) McpEvsRepo {
+	if repo := self.repos[id]; repo != nil {
+		return &testFindMcpRepo{fakeMcpEvsRepo: repo}
+	}
+	return nil
+}
+
+// The registered read returns only trusted names by default. Inclusion
+// persists the run's taint, and revocation prevents any further listing.
+func TestEvsFindCatalogTrust(t *testing.T) {
+	env := newTestEvsRepoEnv(t)
+	target := (&sidecar.GitRemoteUrl{Network: "example", RepoId: env.general}).String()
+	env.evs.remotes = func(kinds map[sidecar.Id]protocol.RepoKind) map[sidecar.Id]sidecar.EvsRepoRemote {
+		return map[sidecar.Id]sidecar.EvsRepoRemote{env.general: {Url: target}}
+	}
+	env.daemon.hostNetwork(env.networkId, &testFindMcpNetwork{fakeMcpEvsNetwork: env.evs})
+	catalog := NewDaemonMcpCatalog(env.server, nil)
+	if err := checkMcpCatalog(catalog); err != nil {
+		t.Fatal(err)
+	}
+	catalog.Install(env.server)
+	const version = "2025-11-25"
+	conn := env.conn(version)
+	args := map[string]any{"pattern": "*.md", "path": target}
+	call := func() *testMcpResponse { return env.callTool(conn, version, "evs_find", args) }
+	trusted := &sidecar.FileFindResult{}
+	first := testViewData(t, call(), trusted)
+	if first.Trust != McpTrustMember || len(trusted.Files) != 1 || trusted.Files[0].Path != target+"/notes.md" || trusted.Withheld != 1 || len(trusted.Coverage) != 1 || env.taintedOnDisk(env.runId) {
+		t.Fatalf("trusted listing %s", first.Data)
+	}
+	args["untrusted"] = "include"
+	included := &sidecar.FileFindResult{}
+	second := testViewData(t, call(), included)
+	if second.Trust != McpTrustUntrusted || len(included.Files) != 2 || !env.taintedOnDisk(env.runId) {
+		t.Fatalf("tainted listing %s", second.Data)
+	}
+	for _, row := range included.Files {
+		if !strings.HasPrefix(row.Path, McpUntrustedBegin) || !strings.HasSuffix(row.Path, McpUntrustedEnd) || strings.Contains(row.Path, "secret.md") {
+			t.Fatalf("unexpected path %q", row.Path)
+		}
+	}
+	env.tools.stateLock.Lock()
+	env.tools.allowed = nil
+	env.tools.stateLock.Unlock()
+	if response := call(); response.Error == nil {
+		t.Fatalf("revoked read returned %s", response.Result)
+	}
+}
