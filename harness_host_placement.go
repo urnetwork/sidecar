@@ -104,7 +104,7 @@ func (self *harnessHostLease) interrupted() bool {
 
 // Pressure interrupts the youngest restartable item. Tail work gets out
 // of the way at serious heat. An ordinary busy CPU never interrupts a call.
-func (self *harnessHost) brakeWithLock() []context.CancelFunc {
+func (self *harnessHost) brakeWithLock(pressure bool) []context.CancelFunc {
 	var youngest *harnessHostLease
 	var stop []context.CancelFunc
 	for lease := range self.active {
@@ -115,7 +115,7 @@ func (self *harnessHost) brakeWithLock() []context.CancelFunc {
 		if self.sample.Thermal == "critical" && !work.waiting || self.sample.Thermal == "serious" && work.rank == harnessHostHelp {
 			lease.stopped = true
 			stop = append(stop, lease.cancel)
-		} else if self.sample.Pressure && (youngest == nil || lease.request.ordinal > youngest.request.ordinal) {
+		} else if pressure && (youngest == nil || lease.request.ordinal > youngest.request.ordinal) {
 			youngest = lease
 		}
 	}
@@ -131,9 +131,12 @@ func (self *HarnessHostPool) pressure(id Id, active bool) {
 	self.stateLock.Lock()
 	host := self.hosts[id]
 	var stop []context.CancelFunc
+	if host != nil && host.source.Local {
+		self.pressureVersion++
+	}
 	if host != nil && host.sample.Pressure != active {
 		host.sample.Pressure = active
-		stop = host.brakeWithLock()
+		stop = host.brakeWithLock(active)
 		self.changedWithLock()
 	}
 	self.stateLock.Unlock()

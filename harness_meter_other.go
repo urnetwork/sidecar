@@ -8,3 +8,6 @@ import "errors"
 func (self *harnessNativeMeter) read(sample *HarnessHostSample, parent string) error {
 	return errors.New("no platform host counters")
 }
+
+// Other platforms only report pressure alongside their periodic sample.
+func openHarnessPressure(notify func()) *harnessPressureWatch { return nil }

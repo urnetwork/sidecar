@@ -111,7 +111,7 @@ func (self *Sidecar) nativeHarnessHosts(harness *Harness) *HarnessHostPool {
 	}
 	id := identity.SidecarId
 	sampler := &harnessNativeMeter{}
-	source := HarnessHostSource{SidecarId: id, Local: true, Enclave: harness.profile() == HarnessProfileEnclave, Phone: runtime.GOOS == "android" || runtime.GOOS == "ios", Save: self.saveHarnessHost}
+	source := HarnessHostSource{SidecarId: id, Local: true, openPressure: openHarnessPressure, Enclave: harness.profile() == HarnessProfileEnclave, Phone: runtime.GOOS == "android" || runtime.GOOS == "ios", Save: self.saveHarnessHost}
 	source.Allowed = func(ctx context.Context) bool {
 		current := self.Identity()
 		return ctx.Err() == nil && current != nil && current.SidecarId == id && current.NetworkId == identity.NetworkId
