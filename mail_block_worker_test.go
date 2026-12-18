@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Exercise retry ownership, consent and delivery outcomes across mail blocking devices.
 package sidecar
 
 import (
@@ -11,6 +12,7 @@ import (
 	"time"
 )
 
+// Check when a retry remains eligible and which exit it uses.
 func TestMailBlockRetryWindowAndExit(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	job := mailBlockDecision{Card: MailBlockCard{Unsubscribe: "post"}, Finished: now.Add(-7 * 24 * time.Hour).UnixMilli(), State: "approval"}
@@ -65,13 +67,16 @@ func TestMailBlockRetryWindowAndExit(t *testing.T) {
 	}
 }
 
+// Give the synthetic unsubscribe session a selectable exit identity.
 type testBlockExit struct {
 	testMailUnsubscribeSession
 	id Id
 }
 
+// Report the fixture's selected exit with a fixed country.
 func (self *testBlockExit) Exit() (Id, string) { return self.id, "US" }
 
+// Only the device holding a claim may let it lapse.
 func TestMailBlockClaimLapsesOnlyAtHolder(t *testing.T) {
 	ctx := t.Context()
 	store := newMailVaultTestStore()
@@ -121,6 +126,7 @@ func TestMailBlockClaimLapsesOnlyAtHolder(t *testing.T) {
 	}
 }
 
+// Handle a message that arrived during a block change and suppress subsequent delivery.
 func TestMailBlockSlippedDeliveryAndSuppression(t *testing.T) {
 	ctx := t.Context()
 	device := newMailVaultTestDevice(t, newMailVaultTestStore(), testMailVaultDeviceId, nil)
@@ -160,6 +166,7 @@ func TestMailBlockSlippedDeliveryAndSuppression(t *testing.T) {
 	}
 }
 
+// Retry an approved unsubscribe once without creating a second user action.
 func TestMailUnsubscribeRetriesApprovedActionOnce(t *testing.T) {
 	world, list, ref := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
 	now := world.client.clock.Now()
@@ -189,6 +196,7 @@ func TestMailUnsubscribeRetriesApprovedActionOnce(t *testing.T) {
 	}
 }
 
+// Use the signed mail link for a message unsubscribe without also blocking the sender.
 func TestMailBlockMessageUnsubscribeUsesSignedMailtoWithoutBlocking(t *testing.T) {
 	shape := testMailUnsubscribeDefault()
 	shape.noPost = true
@@ -212,6 +220,7 @@ func TestMailBlockMessageUnsubscribeUsesSignedMailtoWithoutBlocking(t *testing.T
 	}
 }
 
+// Keep the monthly counts local to the device that recorded them.
 func TestMailBlockMonthlyCountsStayOnDevice(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	world := newMailClientTestWorld(t)
@@ -235,6 +244,7 @@ func TestMailBlockMonthlyCountsStayOnDevice(t *testing.T) {
 	}
 }
 
+// Defer history changes until the reviewed batch is complete.
 func TestMailBlockHistoryChangeWaitsForDone(t *testing.T) {
 	device := newMailVaultTestDevice(t, newMailVaultTestStore(), testMailVaultDeviceId, nil)
 	ctx, now := t.Context(), device.clock.Now()
@@ -271,6 +281,7 @@ func TestMailBlockHistoryChangeWaitsForDone(t *testing.T) {
 	}
 }
 
+// Distinguish a final refusal from a deferral and require a signed resubscription link.
 func TestMailBlockLateBounceAndSignedLink(t *testing.T) {
 	if mailBlockBounced([]*SmtpDomainOutcome{{Outcome: SmtpOutcomeDeferred}, {Outcome: SmtpOutcomeSent}}) {
 		t.Fatal("delivery or deferral became a failure")
@@ -287,6 +298,7 @@ func TestMailBlockLateBounceAndSignedLink(t *testing.T) {
 	}
 }
 
+// A pending unsubscribe approval must leave the block in effect.
 func TestMailBlockApprovalWaitsWithoutDelayingTheBlock(t *testing.T) {
 	world, list, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
 	ctx, client := t.Context(), world.client
@@ -345,6 +357,7 @@ func TestMailBlockApprovalWaitsWithoutDelayingTheBlock(t *testing.T) {
 	}
 }
 
+// Deliver the reply using a single approved envelope.
 func TestMailBlockReplyUsesOneApprovedEnvelope(t *testing.T) {
 	world, _, _ := newMailSendTestWorld(t)
 	ctx, client := t.Context(), world.client
@@ -389,6 +402,7 @@ func TestMailBlockReplyUsesOneApprovedEnvelope(t *testing.T) {
 	}
 }
 
+// Keep a denied job blocked without retrying its rejected action.
 func TestMailBlockDeniedApprovalIsFinal(t *testing.T) {
 	world, list, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
 	ctx, client := t.Context(), world.client
@@ -418,6 +432,7 @@ func TestMailBlockDeniedApprovalIsFinal(t *testing.T) {
 	}
 }
 
+// An older receiver may file the message only in trash.
 func TestMailBlockOldReceiverFilesOnlyInTrash(t *testing.T) {
 	shape := testMailUnsubscribeDefault()
 	world, list, _ := newTestMailUnsubscribeWorld(t, shape)

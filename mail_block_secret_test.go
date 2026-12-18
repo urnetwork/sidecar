@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Check receiver access to block secrets and limit the fields released in a reply.
 package sidecar
 
 import (
@@ -10,6 +11,7 @@ import (
 	"testing"
 )
 
+// Only a receiving device may open the block secret.
 func TestMailBlockSecretOnlyReceiversOpen(t *testing.T) {
 	ctx := context.Background()
 	world := newTestDeviceSealWorld(t)
@@ -73,6 +75,7 @@ func TestMailBlockSecretOnlyReceiversOpen(t *testing.T) {
 	}
 }
 
+// Constrain the reply to one recipient and the two permitted fields.
 func TestMailBlockReplyOneRecipientAndOnlyTwoFields(t *testing.T) {
 	raw := "mailto:drop+123@example.org?body=stop+mail%0D%0Aplease&Subject=leave%20list&to=other@example.net&bcc=nobody@example.net&From=other@example.org"
 	args, err := mailBlockReply(raw)

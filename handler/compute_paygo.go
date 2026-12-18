@@ -15,6 +15,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
+// Register the authenticated metered billing endpoints with the compute API.
 func init() {
 	RegisterComputeApiHandler(http.MethodGet, "/compute/paygo", computePaygoHandler)
 	RegisterComputeApiHandler(http.MethodPost, "/compute/paygo", computePaygoSetupHandler)

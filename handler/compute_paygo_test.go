@@ -1,3 +1,4 @@
+// Check the web caller requirement, account privacy and allowed fields for payment setup.
 package handler
 
 import (

@@ -1,3 +1,4 @@
+// Check that managed DMARC reports retain masked source prefixes.
 package smtpedgeservice
 
 import "testing"

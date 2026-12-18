@@ -10,14 +10,17 @@ import (
 
 const urMethodMailBlock = "mail.block"
 
+// The inbox selected for the confirmed owner must support local blocking requests.
 type urMailBlockClient interface {
 	BlockRequest(context.Context, *sidecar.MailBlockRequest) (*sidecar.MailBlockResult, error)
 }
 
+// Register the block operation with the daemon's mail extensions.
 func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMailBlockMethods)
 }
 
+// Require confirmation and a caller process before resolving the owner's inbox.
 func urMailBlockMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	owner, ok := target.(urMailFlagsTarget)
 	if !ok {

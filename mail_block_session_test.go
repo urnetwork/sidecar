@@ -1,5 +1,6 @@
 //go:build !sidecar_http && !js && !ios_extension
 
+// Apply recipient block rules at the SMTP boundary without affecting unrelated deliveries.
 package sidecar
 
 import (
@@ -9,6 +10,7 @@ import (
 	"testing"
 )
 
+// Assemble the local SMTP session and the receiving device's block state.
 func testMailBlockWorld(t *testing.T) *mailSessionTestWorld {
 	t.Helper()
 	cache := &mailBlockCache{}
@@ -28,6 +30,7 @@ func testMailBlockWorld(t *testing.T) *mailSessionTestWorld {
 	return world
 }
 
+// Keep recipient decisions independent and handle a null reverse path.
 func TestMailBlockRcptIsolationAndNullReversePath(t *testing.T) {
 	world := testMailBlockWorld(t)
 	sender := world.open(testMailSessionIngress(t))
@@ -52,6 +55,7 @@ func TestMailBlockRcptIsolationAndNullReversePath(t *testing.T) {
 	}
 }
 
+// Refuse blocked mail before the final byte can commit a delivery.
 func TestMailBlockRefusesBeforeTheLastByteCommits(t *testing.T) {
 	for _, tc := range []struct {
 		name, header string

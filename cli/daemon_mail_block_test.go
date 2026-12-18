@@ -1,3 +1,4 @@
+// Check the daemon's caller and confirmation requirements for inbox blocking.
 package main
 
 import (
@@ -10,6 +11,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// Provide the local blocking operation on the synthetic mail client.
 func (self *testUrMailUnsubscribeClient) BlockRequest(ctx context.Context, request *sidecar.MailBlockRequest) (*sidecar.MailBlockResult, error) {
 	if request.Action != "history" {
 		return nil, sidecar.ErrMailBlockChoice
@@ -17,6 +19,7 @@ func (self *testUrMailUnsubscribeClient) BlockRequest(ctx context.Context, reque
 	return &sidecar.MailBlockResult{History: &sidecar.MailBlockHistory{Count: 1}}, nil
 }
 
+// A request must come from a confirmed owner before the inbox receives it.
 func TestUrMailBlockOnlyConfirmedOwner(t *testing.T) {
 	target := &testUrMailUnsubscribeTarget{client: &testUrMailUnsubscribeClient{}}
 	methods := urMailBlockMethods(target)

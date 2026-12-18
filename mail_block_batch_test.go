@@ -1,5 +1,6 @@
 //go:build !ios_extension
 
+// Exercise the suggestions, review boundary and consent needed to block mail in batches.
 package sidecar
 
 import (
@@ -12,6 +13,7 @@ import (
 	"time"
 )
 
+// Build a dated message history with the requested number of mailing lists.
 func testBlockMessages(now time.Time, lists int) []*mailBlockMessage {
 	var messages []*mailBlockMessage
 	for i := 0; i < lists; i++ {
@@ -26,6 +28,7 @@ func testBlockMessages(now time.Time, lists int) []*mailBlockMessage {
 	return messages
 }
 
+// Omit sensitive senders even when their history would otherwise qualify.
 func TestMailBlockCandidatesProtectSensitiveSenders(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	messages := testBlockMessages(now, 5)
@@ -44,6 +47,7 @@ func TestMailBlockCandidatesProtectSensitiveSenders(t *testing.T) {
 	}
 }
 
+// Require three distinct authenticated addresses before offering a whole domain.
 func TestMailBlockDomainNeedsThreeAuthenticatedAddresses(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	messages := testBlockMessages(now, 1)
@@ -79,6 +83,7 @@ func TestMailBlockDomainNeedsThreeAuthenticatedAddresses(t *testing.T) {
 	}
 }
 
+// Check review through completion and the effect of undoing an individual choice.
 func TestMailBlockBatchUntilDoneAndUnblock(t *testing.T) {
 	ctx := context.Background()
 	store := newMailVaultTestStore()
@@ -136,6 +141,7 @@ func TestMailBlockBatchUntilDoneAndUnblock(t *testing.T) {
 	}
 }
 
+// Require consent before key creation and avoid rotating the key twice.
 func TestMailBlockKeyRequiresConsentAndRotatesOnce(t *testing.T) {
 	ctx := context.Background()
 	store := newMailVaultTestStore()

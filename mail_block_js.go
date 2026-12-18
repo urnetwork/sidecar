@@ -1,5 +1,6 @@
 //go:build js && !ios_extension && !sidecar_http
 
+// Browser clients defer mail blocking work to the receiving devices.
 package sidecar
 
 import "time"

@@ -1,3 +1,4 @@
+// Exercise recovery holds at the handoff between polling, billing and acknowledgement.
 package computeservice
 
 import (
@@ -16,6 +17,7 @@ type recoverySearchSigner struct {
 	held  bool
 }
 
+// Insert a hold during the first poll and keep counting subsequent attempts.
 func (self *recoverySearchSigner) Reports(ctx context.Context) (*protocol.SearchSignerReports, error) {
 	self.polls += 1
 	if self.polls == 1 {

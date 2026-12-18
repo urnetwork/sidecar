@@ -1,5 +1,6 @@
 //go:build !ios_extension
 
+// Check what the receiver learns from the block set and how it handles rotation and capacity.
 package sidecar
 
 import (
@@ -11,6 +12,7 @@ import (
 	"testing"
 )
 
+// Keep raw sender information private when the blocking key changes.
 func TestMailBlockSetPrivacyAndRotation(t *testing.T) {
 	mailbox := NewId()
 	senders := []mailBlockSender{{Kind: "list", Value: "list.example"}, {Kind: "address", Value: "member+list@example.org"}, {Kind: "domain", Value: "spam.example"}}
@@ -51,6 +53,7 @@ func TestMailBlockSetPrivacyAndRotation(t *testing.T) {
 	}
 }
 
+// Exercise the boundary on the number of entries the receiver accepts.
 func TestMailBlockSetCapacity(t *testing.T) {
 	senders := make([]mailBlockSender, DefaultMailBlockSettings().SenderMaxCount+1)
 	for i := range senders {

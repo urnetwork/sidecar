@@ -114,6 +114,7 @@ type testMailUnsubscribeSession struct {
 	list *testMailUnsubscribeList
 }
 
+// Use a fresh exit identity with a fixed country in the synthetic session.
 func (self *testMailUnsubscribeSession) Exit() (Id, string) { return NewId(), "US" }
 
 func (self *testMailUnsubscribeSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
