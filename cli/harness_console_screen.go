@@ -14,17 +14,19 @@ import (
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	settings   urHarnessConsoleSettings
-	view       *urHarnessView
-	input      urHarnessConsoleInputView
-	transcript *urHarnessConsoleTranscript
-	scrollback urHarnessConsoleScrollback
-	direction  int
-	pending    string
-	nextAgent  string
-	title      string
-	shortGuide bool
-	answer     urHarnessConsoleFrame
+	settings       urHarnessConsoleSettings
+	view           *urHarnessView
+	input          urHarnessConsoleInputView
+	transcript     *urHarnessConsoleTranscript
+	scrollback     urHarnessConsoleScrollback
+	direction      int
+	pending        string
+	nextAgent      string
+	title          string
+	shortGuide     bool
+	answer         urHarnessConsoleFrame
+	templates      *urTemplateConsole
+	templateClosed bool
 }
 
 // A row must match the live request or agent as well as the action. Its displayed text is never a command.
@@ -64,6 +66,10 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 	if pending != self.pending {
 		self.pending = pending
 		if pending != "" {
+			if self.templates != nil {
+				self.templates = nil
+				self.templateClosed = true
+			}
 			self.open(ctx, urHarnessConsoleChoiceId{subject: pending, choice: "Needs you"})
 		}
 	}
@@ -80,6 +86,17 @@ func (self *urHarnessLiveScreen) answering() bool {
 func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessConsoleInputEvent) {
 	input := &self.input
 	if event == nil || input.lifetime == nil || input.lifetime != event.lifetime || input.lifetime.delivery != event || input.lifetime.closed {
+		return
+	}
+	if self.templateClosed && event.key != urHarnessKeyDetach {
+		return
+	}
+	if self.templates != nil {
+		if !self.templates.receive(ctx, self.view, event) {
+			self.templates = nil
+			self.templateClosed = true
+			input.prompt()
+		}
 		return
 	}
 	if self.answering() {
@@ -150,11 +167,18 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 	switch {
 	case line == "":
 		return nil
+	case line == "/templates" || strings.HasPrefix(line, "/templates "):
+		gallery, err := openUrTemplateConsole(view, strings.TrimSpace(strings.TrimPrefix(line, "/templates")))
+		if err != nil {
+			return err
+		}
+		self.templates = gallery
+		return nil
 	case line == "/guide":
 		_, err := self.transcript.WriteString("\n" + urHarnessConsoleFullGuide)
 		return err
 	case line == "/help":
-		view.notice("/guide · /model <name> · /follow <text> · /read · ↓ pills · Ctrl-D leave")
+		view.notice("/guide · /templates · /model <name> · /follow <text> · /read · ↓ pills · Ctrl-D leave")
 		return nil
 	case line == "/read":
 		return view.markRead(ctx)
@@ -209,7 +233,7 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 	var candidates []string
 	switch {
 	case token == before && strings.HasPrefix(token, "/") && !strings.Contains(token[1:], "/"):
-		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/read"}
+		candidates = []string{"/guide", "/help", "/templates", "/model ", "/follow ", "/read"}
 	case strings.HasPrefix(token, "@"):
 		var list sidecar.AgentList
 		if self.view.call(ctx, sidecar.DaemonMethodAgentsList, &sidecar.DaemonAgentsListParams{Network: self.view.network}, &list) != nil {
@@ -249,6 +273,10 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 
 // Paint a bounded transcript or just the selected slice of an open takeover.
 func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessConsoleLayout {
+	self.templateClosed = false
+	if self.templates != nil {
+		return self.templates.layout(size)
+	}
 	input := &self.input
 	frame := input.frame
 	direction := self.direction
