@@ -6,6 +6,7 @@ package sidecar
 import (
 	"crypto/sha256"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -79,5 +80,36 @@ func TestFileEditorDisplaced(t *testing.T) {
 	core.FileObservedWrite(start.Path, digest[:], []byte("attached"))
 	if editor.observed != nil {
 		t.Fatal("observation survived the editor interval")
+	}
+}
+
+// Only a currently watched file of this enrollment can be offered. The
+// relative path is escaped into one token and no bytes enter the result.
+func TestFileEditorPromptSave(t *testing.T) {
+	core, workspace, _ := testFileEditorHost(t)
+	folder := filepath.ToSlash(workspace.HostPath())
+	index := &fileFolder{root: folder, deviceId: core.Identity().SidecarId, names: &workspace.names, ready: true}
+	core.folderSet().folders[folder] = index
+	row := workspace.names.snapshot().paths["notes.md"]
+	id := row.file.FileId
+	key := fileIdentity{id: id, scope: fileScope{where: 3, deviceId: index.deviceId}}
+	seen := map[Id]uint64{id: core.FilePromptSequence()}
+	core.noteFilePromptSave(key, "notes.md", 0, []byte("one"), []byte("two"))
+	core.noteFilePromptSave(key, "notes.md", 0, []byte("two"), []byte("three"))
+	saves := core.FilePromptSaves(folder, seen)
+	if len(saves) != 1 || saves[0].Sequence != core.FilePromptSequence() || saves[0].Added != 1 || saves[0].Removed != 1 {
+		t.Fatalf("summary %v", saves)
+	}
+	seen[id] = saves[0].Sequence
+	if len(core.FilePromptSaves(folder, seen)) != 0 {
+		t.Fatal("repeated summary")
+	}
+	index.status(false, "rescan")
+	if len(core.FilePromptSaves(folder, map[Id]uint64{id: 0})) != 0 {
+		t.Fatal("stale folder")
+	}
+	saves[0].Path = "notes/look \"now\".md"
+	if !strings.Contains(saves[0].Line(), "notes/look%20%22now%22.md") {
+		t.Fatal("unsafe path")
 	}
 }

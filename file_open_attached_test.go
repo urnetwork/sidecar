@@ -127,6 +127,15 @@ func TestFileEditorAttachedWorkspace(t *testing.T) {
 	if data, _, err := workspace.ReadFile(name, 1024); err != nil || string(data) != "after" {
 		t.Fatalf("saved bytes %q, %v", data, err)
 	}
+	second, err := target.save(ctx, saved, []byte("final"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	coalesced := harness.agents[agentId].fileNotices[key]
+	if coalesced == nil || coalesced.token != second.token || !strings.Contains(coalesced.text, "-before") || !strings.Contains(coalesced.text, "+final") || strings.Contains(coalesced.text, "-after") {
+		t.Fatal("a second save discarded the reader's original basis")
+	}
+	saved = second
 	if _, err := workspace.WriteFile(name, []byte("parallel")); err != nil {
 		t.Fatal(err)
 	}

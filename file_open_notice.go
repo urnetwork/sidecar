@@ -24,6 +24,10 @@ type fileAgentNotice struct {
 	token string
 	link  *protocol.FileLink
 	text  string
+	// Redacted basis of the first undelivered change, shared between
+	// readers of that exact version until they each receive a notice.
+	basis  *protocol.FileLink
+	before []byte
 }
 
 // The agent's latest successful access, never a plain mention.
@@ -43,10 +47,15 @@ func (self *workspaceNames) lastFileActivity(identity fileIdentity) *protocol.Fi
 	return nil
 }
 
+// An EVS version or a verified disk digest proves the read basis.
+func fileNoticeBasisMatches(link, base *protocol.FileLink) bool {
+	return link != nil && base != nil && link.Version == base.Version && (link.Version != 0 || len(link.Sha256) != 0 && bytes.Equal(link.Sha256, base.Sha256))
+}
+
 // Include a diff only when the recorded access proves the same basis.
 // Missing or intervening versions always request a fresh read instead.
 func fileNoticeDiff(link *protocol.FileLink, base *fileEditorVersion, before, after []byte, limit int) (string, string) {
-	if base.link == nil || link.Version != base.link.Version || link.Version == 0 && (len(link.Sha256) == 0 || !bytes.Equal(link.Sha256, base.link.Sha256)) {
+	if !fileNoticeBasisMatches(link, base.link) {
 		return "changed", "read it again"
 	}
 	changes, old, current := gitMyers(before, after, DefaultGitDiffSettings())
@@ -78,6 +87,9 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 	if !ok {
 		return
 	}
+	if identity.scope.where == 3 {
+		self.noteFilePromptSave(identity, link.Path, link.Version, before, after)
+	}
 	harness, err := self.Harness()
 	if err != nil || harness == nil {
 		return
@@ -100,9 +112,19 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 		if activity == nil {
 			continue
 		}
-		summary, diff := fileNoticeDiff(activity, base, before, after, DefaultFileEditorSettings().NoticeByteCount)
+		agent.stateLock.Lock()
+		previous := agent.fileNotices[identity]
+		agent.stateLock.Unlock()
+		basis, bytesBefore := base, before
+		if previous != nil && previous.token == base.token && fileNoticeBasisMatches(activity, previous.basis) {
+			basis, bytesBefore = &fileEditorVersion{link: previous.basis}, previous.before
+		}
+		summary, diff := fileNoticeDiff(activity, basis, bytesBefore, after, DefaultFileEditorSettings().NoticeByteCount)
 		text := fmt.Sprintf("[sidecar] The person saved %s at %s (version %d): %s. Don't undo it unless they ask.\n%s", link.Path, self.clock.Now().Format("15:04"), link.Version, summary, diff)
 		notice := &fileAgentNotice{owner: self, path: saved.path, token: saved.token, link: proto.CloneOf(link), text: text}
+		if fileNoticeBasisMatches(activity, basis.link) {
+			notice.basis, notice.before = proto.CloneOf(basis.link), bytesBefore
+		}
 		agent.stateLock.Lock()
 		if agent.fileNotices == nil {
 			agent.fileNotices = map[fileIdentity]*fileAgentNotice{}
