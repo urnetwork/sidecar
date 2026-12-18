@@ -319,6 +319,20 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9)",
 	},
 	{
+		// tls-signin-br5-atomic-refile-action (QD-1867): api-7's sees gains what a version-7 tls_publish activation shows, the
+		// predecessor grant it retires in the same fold and the publication's 16-byte nonce (CanonicalAction's
+		// predecessor_grant_id and publish_generation, 122 and 123)
+		question: "tls-signin-br5-atomic-refile-action",
+		block:    "the fields §16.8's server row lists, a requested dial",
+		list:     "the fields §16.8's server row lists, a TLS re-file's also naming the predecessor grant's id and a 16-byte random nonce for the one live local publication (QD-1867), a requested dial",
+	},
+	{
+		// api-10's sees: a server gate's ApprovalDecision for a TLS re-file shows the same two values api-7 shows (QD-1867)
+		question: "tls-signin-br5-atomic-refile-action",
+		block:    "and a dns action's name, type, value and ttl), a requested dial",
+		list:     "and a dns action's name, type, value and ttl, and for a TLS re-file its already-known predecessor grant id and opaque publication nonce as api-7 shows them, QD-1867), a requested dial",
+	},
+	{
 		// QD-1561 allows a rows-only reader to distinguish an unpairing from a permanent revocation.
 		question: "storage-plan-paired-row-reason",
 		block:    "admission, revocation and park positions,",
