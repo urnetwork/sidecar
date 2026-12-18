@@ -82,8 +82,8 @@ func TestComputeRowsTakeNoUsesAndStayListed(t *testing.T) {
 			t.Errorf("%s should be listed unbuilt: %t", design.name, wantUnbuilt)
 		}
 	}
-	// §15.2's twenty-five tools and §28.4's three support tools it lists beside them
-	if computeCount != 28 {
+	// §15.2's twenty-five tools, §28.4's three support tools it lists beside them, and §20.10's skill_read
+	if computeCount != 29 {
 		t.Errorf("%d compute rows", computeCount)
 	}
 	for _, name := range []string{"evs_write", "mail_send", "search", "directory_request", "run_restore"} {

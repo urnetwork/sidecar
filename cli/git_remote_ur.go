@@ -126,6 +126,10 @@ func urConfigureRemoteLfs(ctx context.Context, cli *urCli, url string) error {
 	if err != nil {
 		return err
 	}
+	urPath, err = urStableCommandPath(urPath)
+	if err != nil {
+		return err
+	}
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		return err
