@@ -265,6 +265,13 @@ func TestUrFetchExitLinkRefusesWhatItCannotOpen(t *testing.T) {
 		return err
 	}
 	held := map[string][]*bridge.BridgeRuleLink{selector: {exitLink}}
+	other := "sidecar:" + sidecar.NewId().String()
+	if err := open(map[string][]*bridge.BridgeRuleLink{other: {exitLink}}, enforcing, true, other); !errors.Is(err, errUrFetchExitUnresolved) {
+		t.Errorf("wrong target: %v", err)
+	}
+	if err := open(map[string][]*bridge.BridgeRuleLink{selector: {exitLink, exitLink}}, enforcing, true, selector); !errors.Is(err, errUrFetchExitUnresolved) {
+		t.Errorf("ambiguous exit: %v", err)
+	}
 	if err := open(held, enforcing, true, "tag:elsewhere"); !errors.Is(err, errUrFetchExitUnresolved) {
 		t.Errorf("a selector the rules resolve to nothing: %v", err)
 	}

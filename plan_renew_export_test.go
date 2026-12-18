@@ -116,3 +116,8 @@ func (self *ConnectWorldForTest) WatchCount(repoId Id) int {
 	defer self.stateLock.Unlock()
 	return len(self.watchers[repoId])
 }
+
+// A steady selection on this device, installed before it asks for a token.
+func (self *PlanDeviceForTest) SetModelChoiceForTest(choice ModelEgress) {
+	self.Renewal.choice = func(context.Context, string) (ModelEgress, error) { return choice, nil }
+}

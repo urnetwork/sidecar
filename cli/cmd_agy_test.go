@@ -197,6 +197,33 @@ func readTestAgyTree(t *testing.T, root string) map[string]string {
 	return tree
 }
 
+// Check both directories in file name order and keep release order for the status lines.
+func testAgyInstalledSkillNames(t *testing.T, home string) []string {
+	t.Helper()
+	names := testUrSkillNames(sidecar.SkillSet(urHarnessSkillSettings()))
+	if len(names) == 0 || names[0] != sidecar.SkillName {
+		t.Fatalf("expected the core skill first in the release set, got %v", names)
+	}
+	sortedNames := slices.Sorted(slices.Values(names))
+	for _, directory := range []string{filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".gemini", "config", "skills")} {
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		installedNames := []string{}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				t.Fatalf("%s is not a skill directory", filepath.Join(directory, entry.Name()))
+			}
+			installedNames = append(installedNames, entry.Name())
+		}
+		if !slices.Equal(installedNames, sortedNames) {
+			t.Fatalf("%s holds %v, want %v", directory, installedNames, sortedNames)
+		}
+	}
+	return names
+}
+
 // The normal entry on a list that holds agy, as a live conformance run's build has it: a confirmed `ur install agy`
 // shows the diff before its one question, then writes exactly its planned files, ur's entries in mcp_config.json and
 // hooks.json and the same skills under ~/.agents/skills and ~/.gemini/config/skills, with a seal of the two config
@@ -231,22 +258,8 @@ func TestAgyInstallWritesExactlyItsFiles(t *testing.T) {
 			changed = append(changed, path)
 		}
 	}
-	skills := map[string][]string{}
-	for _, directory := range []string{filepath.Join(home, ".agents", "skills"), filepath.Join(config, "skills")} {
-		entries, err := os.ReadDir(directory)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, entry := range entries {
-			skills[directory] = append(skills[directory], entry.Name())
-		}
-	}
-	names := skills[filepath.Join(home, ".agents", "skills")]
-	if !slices.Contains(names, sidecar.SkillName) || !slices.Equal(names, skills[filepath.Join(config, "skills")]) {
-		t.Errorf("the skills directories hold %v", skills)
-	}
 	want := []string{mcpConfig, hooksPath}
-	for _, name := range names {
+	for _, name := range testAgyInstalledSkillNames(t, home) {
 		for _, directory := range []string{filepath.Join(home, ".agents", "skills"), filepath.Join(config, "skills")} {
 			want = append(want, filepath.Join(directory, name, "SKILL.md"))
 			if after[filepath.Join(directory, name, "SKILL.md")] != after[filepath.Join(home, ".agents", "skills", name, "SKILL.md")] {
@@ -291,17 +304,7 @@ func TestAgyStatusNamesEachSkillCopy(t *testing.T) {
 	if exit := install.main(t.Context(), []string{"ur", "--instance", "test", "install", "agy"}); exit != urExitOk {
 		t.Fatalf("install returned %d: %s", exit, install.stderr)
 	}
-	entries, err := os.ReadDir(filepath.Join(home, ".agents", "skills"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := []string{}
-	for _, entry := range entries {
-		names = append(names, entry.Name())
-	}
-	if len(names) == 0 || names[0] != sidecar.SkillName {
-		t.Fatalf("the install wrote the skills %v", names)
-	}
+	names := testAgyInstalledSkillNames(t, home)
 
 	daemon := startTestControlDaemon(t, &testUrDaemonTarget{}, nil)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)

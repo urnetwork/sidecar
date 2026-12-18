@@ -7,37 +7,78 @@ package sidecar
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// One successful tool call, consumed by the recorder under its own id.
-func (self *workspaceNames) activity(callId string, link *protocol.FileLink) {
-	if callId == "" || link == nil {
-		return
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.calls == nil {
-		self.calls = map[string]*protocol.FileLink{}
-	}
-	self.calls[callId] = link
+// Model-supplied call ids are local to one agent's run. Other agents can
+// share this workspace, and a later run can reuse an earlier call id.
+type fileActivityKey struct {
+	agentId Id
+	runId   Id
+	callId  string
 }
 
-// Never attribute one call's file to another by arrival time.
-func (self *workspaceNames) takeActivity(callId string) *protocol.FileLink {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	link := self.calls[callId]
-	delete(self.calls, callId)
-	return link
+// Calls without a verified run cannot contribute activity to its journal.
+func (self *HarnessCall) fileActivityKey() fileActivityKey {
+	if self.Run() == nil {
+		return fileActivityKey{}
+	}
+	return fileActivityKey{agentId: self.AgentId(), runId: self.Run().Id(), callId: self.ToolCallId()}
+}
+
+// One execution owns one set of links. A tool result carries it to its
+// own journal node, so two calls may have even the same model-supplied id.
+type fileCallActivity struct {
+	key      fileActivityKey
+	names    *workspaceNames
+	links    []*protocol.FileLink
+	consumed atomic.Bool
+}
+
+// Attach activity to the actual call, never to a shared workspace slot.
+func (self *HarnessCall) noteFileActivity(names *workspaceNames, links ...*protocol.FileLink) {
+	key := self.fileActivityKey()
+	if key.callId == "" || key.runId == (Id{}) || key.agentId == (Id{}) || len(links) == 0 || self.workspace == nil || &self.workspace.names != names {
+		return
+	}
+	self.files.Store(&fileCallActivity{key: key, names: names, links: links})
+}
+
+// A replay or a different agent, run, device or workspace is ineligible.
+func (self *fileCallActivity) take(names *workspaceNames, key fileActivityKey) []*protocol.FileLink {
+	if self == nil || names == nil || self.names != names || self.key != key || !self.consumed.CompareAndSwap(false, true) {
+		return nil
+	}
+	links := self.links
+	self.links = nil
+	names.stateLock.Lock()
+	deviceId := names.deviceId
+	names.stateLock.Unlock()
+	var held []*protocol.FileLink
+	for _, link := range links {
+		if link == nil || link.Where == 2 && (len(link.SidecarId) != len(Id{}) || deviceId == (Id{}) || Id(link.SidecarId) != deviceId) {
+			continue
+		}
+		held = append(held, link)
+	}
+	return held
+}
+
+// The journal may refuse a node or have no recorder. Drop the unused
+// payload without mutating the tool descriptor a journal may retain.
+func (self *fileCallActivity) discard() {
+	if self != nil && self.consumed.CompareAndSwap(false, true) {
+		self.links = nil
+	}
 }
 
 // Direct workspace activity names a path, even without an extension.
 func (self *workspaceNames) localActivity(ctx context.Context, callId, held string, kind uint32) {
 	call, ok := HarnessCallFromContext(ctx)
-	if !ok || callId == "" {
+	if !ok || callId == "" || callId != call.ToolCallId() {
 		return
 	}
 	snapshot := self.snapshot()
@@ -46,7 +87,7 @@ func (self *workspaceNames) localActivity(ctx context.Context, callId, held stri
 		return
 	}
 	link := &protocol.FileLink{Kind: kind, Who: 2, AgentId: call.AgentId().Bytes(), Where: 2, SidecarId: snapshot.deviceId.Bytes(), FileId: row.file.FileId.Bytes(), Written: held, Path: held, Sha256: row.digest}
-	self.activity(callId, link)
+	call.noteFileActivity(self, link)
 }
 
 // Cache only paths whose read guard succeeded. A later query resolves
@@ -104,23 +145,38 @@ func harnessEvsActivity(ctx context.Context, call *HarnessCall, network harnessD
 		display.Path = remote.Url + "/" + name
 		row := &fileCandidate{scope: fileScope{where: 1, repoId: repoId, refId: snapshot.RefId}, file: &display, folded: fileFoldName(name)}
 		call.workspace.names.rememberRepos([]*fileCandidate{row})
-		call.workspace.names.activity(call.ToolCallId(), &protocol.FileLink{Kind: kind, Who: 2, AgentId: call.AgentId().Bytes(), Where: 1, RepoId: repoId.Bytes(), RefId: snapshot.RefId.Bytes(), FileId: file.FileId.Bytes(), Written: name, Path: name, Version: version})
+		call.noteFileActivity(&call.workspace.names, &protocol.FileLink{Kind: kind, Who: 2, AgentId: call.AgentId().Bytes(), Where: 1, RepoId: repoId.Bytes(), RefId: snapshot.RefId.Bytes(), FileId: file.FileId.Bytes(), Written: name, Path: name, Version: version})
 		return
 	}
 }
 
 // Local turns can use the new activity immediately, even before a
 // companion push. A failed redaction drops the activity entirely.
-func (self *harnessRecorder) fileActivity(node *HarnessJournalNode, callId string, now time.Time) *protocol.FileLink {
-	if node.names == nil {
-		return nil
+func (self *harnessRecorder) fileActivity(node *HarnessJournalNode, agentId Id, callId string, now time.Time) ([]*protocol.FileLink, []string) {
+	if node.names == nil || node.Tool == nil {
+		return nil, nil
 	}
-	link := node.names.takeActivity(callId)
-	if link == nil || self.redact(link.Path) != link.Path || self.redact(link.Written) != link.Written || !recordFileLinkValid(link, DefaultRecordBodySettings()) {
-		return nil
+	var links []*protocol.FileLink
+	var paths []string
+	settings := DefaultRecordBodySettings()
+	key := fileActivityKey{agentId: agentId, runId: node.RunId, callId: callId}
+	for _, link := range node.Tool.files.take(node.names, key) {
+		if !recordFileLinkValid(link, settings) || link.Who != 2 || agentId == (Id{}) || Id(link.AgentId) != agentId {
+			continue
+		}
+		if self.redact(link.Path) != link.Path || self.redact(link.Written) != link.Written {
+			continue
+		}
+		links = append(links, link)
+		paths = append(paths, link.Path)
+		if len(links) == min(settings.ToolPathCount, settings.FileLinkCount) {
+			break
+		}
 	}
-	node.names.remember([]fileWords{{paths: []string{link.Path}}}, []*protocol.FileLink{link}, now, node.Tainted, node.Marks != 0)
-	return link
+	if len(links) != 0 {
+		node.names.remember([]fileWords{{paths: paths}}, links, now, node.Tainted, node.Marks != 0)
+	}
+	return links, paths
 }
 
 // A canonical uri is a distinct exact spelling. The basename participates

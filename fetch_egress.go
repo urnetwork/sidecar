@@ -51,6 +51,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -78,6 +79,9 @@ type SidecarEgressLink interface {
 
 // What an auto link is opened for.
 type SidecarEgressLinkArgs struct {
+	// Required country under auto. The live opener resolves it to a location before creating a window.
+	Country    string
+	LocationId *Id
 	// The exit to pin by its provider client id; nil lets the link choose.
 	ClientId *Id
 	// Choosing: exits not to choose.
@@ -226,6 +230,8 @@ func (self *SidecarEgress) Close() {
 
 // What a session is opened with.
 type SidecarEgressSessionArgs struct {
+	// A required country under auto. Empty allows any country.
+	Country string
 	// auto, the default, or exits. direct is refused: a device takes no direct egress through this egress (IC-7), and
 	// nothing falls back to one.
 	Egress AclComputeEgress
@@ -247,6 +253,9 @@ func (self *SidecarEgress) Session(ctx context.Context, args *SidecarEgressSessi
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "a session without its arguments")
 	}
 	mode := args.Egress
+	if args.Country != "" && ((mode != "" && mode != AclComputeEgressAuto) || !ModelEgress("auto:"+args.Country).valid()) {
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "an invalid country route")
+	}
 	switch mode {
 	case AclComputeEgressAuto, "":
 		mode = AclComputeEgressAuto
@@ -376,7 +385,7 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 		}
 	}
 	openAuto := func(exclude []Id) (*sidecarEgressWindow, error) {
-		linkArgs := &SidecarEgressLinkArgs{Exclude: exclude}
+		linkArgs := &SidecarEgressLinkArgs{Exclude: exclude, Country: args.Country}
 		if args.ClientId != nil {
 			clientId := *args.ClientId
 			linkArgs.ClientId = &clientId
@@ -393,6 +402,10 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 	}
 	if err != nil {
 		return nil, err
+	}
+	if (args.Country != "" && !strings.EqualFold(args.Country, window.country)) || (args.ClientId != nil && *args.ClientId != window.clientId) {
+		window.close()
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the selected exit did not open")
 	}
 	if args.ClientId == nil {
 		self.chose(window.clientId)
@@ -430,7 +443,11 @@ func (self *SidecarEgress) openWindow(ctx context.Context, openLink func(windowC
 			held.Receive(source, provideMode, ipPath, packet)
 		}
 	}
+	// A country lookup is part of opening the link. Bound it by the caller's
+	// wait without shortening the lifetime of a window already handed off.
+	stop := context.AfterFunc(ctx, cancel)
 	link, err := openLink(windowCtx, receive)
+	stop()
 	if err != nil {
 		cancel()
 		if refusal := (*SidecarEgressError)(nil); errors.As(err, &refusal) {

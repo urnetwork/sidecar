@@ -1,5 +1,6 @@
 //go:build !darwin && !linux && !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
+// Use in-memory identity only on hosts without a stable disk identifier.
 package sidecar
 
 import "io/fs"
