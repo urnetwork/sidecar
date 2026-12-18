@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -16,16 +17,17 @@ import (
 // A live editor holds the frozen, scanned parent and its checked revision. Its candidate and citations
 // are retained only until the review expires. A claimed slot still counts against the memory limit.
 type programEditorHeld struct {
-	parent     *programExportReview
-	version    Id
-	goalDigest [sha256.Size]byte
-	projected  [sha256.Size]byte
-	shown      ProgramEditorReview
-	proposal   *Program
-	citations  []ProgramEditorCitation
-	untrusted  bool
-	accepted   Id
-	busy       bool
+	parent      *programExportReview
+	version     Id
+	goalDigest  [sha256.Size]byte
+	projected   [sha256.Size]byte
+	goalRemoved map[string]int
+	shown       ProgramEditorReview
+	proposal    *Program
+	citations   []ProgramEditorCitation
+	untrusted   bool
+	accepted    Id
+	busy        bool
 }
 
 // Every choice applies to the same enrollment, signed source version and default model. A prior
@@ -42,7 +44,8 @@ func (self *ProgramExport) editorCurrent(ctx context.Context, held *programEdito
 	if requireModel {
 		live, err := self.model(ctx)
 		shown := held.shown
-		if err != nil || live == nil || live.AcknowledgmentRequired || live.Model != shown.Model ||
+		if err != nil || live == nil || live.AcknowledgmentRequired || live.Model != shown.Model || (shown.selection == nil) != (live.selection == nil) ||
+			shown.selection != nil && (live.selection.Entry == nil || !inferModelSelectionMatches(shown.selection, live.selection)) ||
 			live.DisclosureId != shown.DisclosureId || live.DisclosureVersion != shown.DisclosureVersion || live.Statement != shown.Statement {
 			return false
 		}
@@ -122,7 +125,8 @@ func (self *ProgramExport) ReviewEditor(ctx context.Context, args *ProgramEditor
 	if !self.editorWords(ctx, frozen, frozen.definition, true) {
 		return nil, errProgramEditor
 	}
-	goal, err := self.editorText(ctx, frozen, args.Goal)
+	removed := map[string]int{}
+	goal, err := self.editorTextScan(ctx, frozen, args.Goal, removed)
 	if err != nil || strings.TrimSpace(goal) == "" {
 		return nil, errProgramEditor
 	}
@@ -136,10 +140,11 @@ func (self *ProgramExport) ReviewEditor(ctx context.Context, args *ProgramEditor
 	shown := *model
 	shown.Goal, shown.AllowHistory, shown.ProgramId = goal, args.AllowHistory, args.ProgramId
 	shown.ReviewId, shown.Expires = rand.Text(), frozen.expires
-	held := &programEditorHeld{parent: frozen, version: source.version, shown: shown, goalDigest: sha256.Sum256([]byte(args.Goal))}
+	held := &programEditorHeld{parent: frozen, version: source.version, shown: shown, goalRemoved: removed, goalDigest: sha256.Sum256([]byte(args.Goal))}
 	if err := self.retainEditor(held); err != nil {
 		return nil, err
 	}
+	shown.selection = nil
 	return &shown, nil
 }
 
@@ -221,13 +226,13 @@ func (self *programEditorHeld) preview(token string) *ProgramEditorPreview {
 	candidate := self.proposal
 	view := &ProgramEditorPreview{Proposal: token, ProgramId: candidate.Id, ParentId: self.shown.ProgramId,
 		Model: self.shown.Model, Goal: self.shown.Goal, Name: candidate.Name, Description: candidate.Description, Entry: candidate.Entry,
-		Edges: slices.Clone(candidate.Edges), Citations: slices.Clone(self.citations), Untrusted: self.untrusted,
+		Edges: append([]ProgramEdge{}, candidate.Edges...), Citations: append([]ProgramEditorCitation{}, self.citations...), Untrusted: self.untrusted,
 		Accepted: self.accepted != (Id{}), Expires: self.shown.Expires}
 	after := map[string]string{}
 	for _, agent := range candidate.Agents {
 		spec := agent.Spec
 		after[spec.Name] = spec.Instructions
-		view.Agents = append(view.Agents, ProgramEditorAgent{Name: spec.Name, Model: spec.Model, Profile: string(spec.Profile), Role: agent.Role, Instructions: spec.Instructions})
+		view.Agents = append(view.Agents, ProgramEditorAgent{Name: spec.Name, Model: spec.Model, PlanModel: programEditorNeedsPlan(&agent), Profile: string(spec.Profile), Role: agent.Role, Instructions: spec.Instructions})
 	}
 	for _, agent := range self.parent.definition.Agents {
 		view.Diff = append(view.Diff, ProgramDiff{Agent: agent.Spec.Name, Before: agent.Spec.Instructions, After: after[agent.Spec.Name]})
@@ -241,7 +246,7 @@ func (self *ProgramExport) Decide(ctx context.Context, args *ProgramEditorDecisi
 	if !confirmed {
 		return nil, ErrProgramConfirmationRequired
 	}
-	if args == nil || args.Proposal == "" || (args.Decision == "edit") != (len(args.Instructions) != 0) {
+	if args == nil || args.Proposal == "" || args.Decision != "accept" && len(args.PlanModels) != 0 || (args.Decision == "edit") != (len(args.Instructions) != 0) {
 		return nil, errProgramEditor
 	}
 	token := args.Proposal
@@ -276,7 +281,11 @@ func (self *ProgramExport) Decide(ctx context.Context, args *ProgramEditorDecisi
 		if _, removed, err := held.parent.scan(ctx, held.proposal); err != nil || len(removed) != 0 || !self.editorWords(ctx, held.parent, held.proposal, false) || !held.parent.current(ctx) {
 			return nil, errProgramEditor
 		}
-		version, err := self.saveEditor(ctx, held.proposal)
+		selected := maps.Clone(args.PlanModels)
+		if !programEditorChoicesMatch(held.proposal, selected) {
+			return nil, errProgramEditor
+		}
+		version, err := self.saveEditor(ctx, held.proposal, selected)
 		if err != nil {
 			return nil, err
 		}
@@ -296,7 +305,7 @@ func (self *ProgramExport) Decide(ctx context.Context, args *ProgramEditorDecisi
 }
 
 // Persist a derived definition only through the person's ordinary verified program store.
-func (self *Sidecar) saveProgramEditor(ctx context.Context, program *Program) (Id, error) {
+func (self *Sidecar) saveProgramEditor(ctx context.Context, program *Program, selected map[string]string) (Id, error) {
 	if program == nil || program.Kind != ProgramKindDerived || program.Parent == nil || program.Trusted || listenersSidecarTagged(self) {
 		return Id{}, errProgramEditor
 	}
@@ -304,23 +313,42 @@ func (self *Sidecar) saveProgramEditor(ctx context.Context, program *Program) (I
 	if err != nil {
 		return Id{}, err
 	}
-	ref, err := store.Put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+	args := &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true}
+	if len(selected) != 0 {
+		receiver, ok := any(args).(interface{ programEditorSelections(map[string]string) })
+		if !ok {
+			return Id{}, errProgramEditor
+		}
+		receiver.programEditorSelections(selected)
+	}
+	ref, err := store.Put(ctx, args)
 	if err != nil {
 		return Id{}, err
 	}
+	if ref == nil || ref.Spooled || ref.EntryId == (Id{}) {
+		return Id{}, errProgramEditor
+	}
+	// The signed definition is already in this writer's journal. Make it available to the
+	// separate verified review immediately where possible. That review still reads the vault.
+	_ = store.record.Land(ctx, []*RecordEntryRef{ref})
 	return ref.EntryId, nil
 }
 
 // Apply the owner's current list and the export secret scan before displaying the editor goal or
 // passing any of its reviewed free text to the model. A missing personal projection refuses the call.
 func (self *ProgramExport) editorText(ctx context.Context, review *programExportReview, text string) (string, error) {
+	return self.editorTextScan(ctx, review, text, map[string]int{})
+}
+
+// Keep the rule counts from the person's original goal, separately from the masked disclosure.
+func (self *ProgramExport) editorTextScan(ctx context.Context, review *programExportReview, text string, removed map[string]int) (string, error) {
 	matcher, err := review.matcher()
 	if err != nil {
 		return "", err
 	}
 	defer clearProgramExportMatcher(matcher)
 	scan := &programHistoryScan{matcher: matcher, project: self.project, remaining: self.limits.matchMaxCount, bytes: self.limits.definitionMaxByteCount}
-	return scan.text(ctx, text, map[string]int{})
+	return scan.text(ctx, text, removed)
 }
 
 // Mask the displayed diff and the manifest together. Structural names cannot be changed by a
@@ -357,4 +385,30 @@ func (self *ProgramExport) editorWords(ctx context.Context, review *programExpor
 		}
 	}
 	return program.Validate(&review.settings) == nil
+}
+
+// A derivation never inherits its parent's personal plan authorization (QD-2035). A host lacking
+// the personal plan store recognizes the reserved names for review but refuses their save.
+func programEditorNeedsPlan(agent *ProgramAgent) bool {
+	if supports, ok := any(agent).(interface{ programEditorPlan() bool }); ok {
+		return supports.programEditorPlan()
+	}
+	provider, model, ok := strings.Cut(agent.Spec.Model, "-")
+	return ok && model != "" && (provider == "chatgpt" || provider == "google" || provider == "grok")
+}
+
+// Require one affirmative choice for each reviewed personal model. A general acceptance, a changed
+// model, a choice from a discarded edit or an extra grant cannot satisfy this check.
+func programEditorChoicesMatch(program *Program, selected map[string]string) bool {
+	matched := 0
+	for _, agent := range program.Agents {
+		if programEditorNeedsPlan(&agent) {
+			model, ok := selected[agent.Spec.Name]
+			if !ok || model != agent.Spec.Model {
+				return false
+			}
+			matched++
+		}
+	}
+	return matched == len(selected)
 }

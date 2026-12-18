@@ -50,6 +50,9 @@ func (self *ProgramExport) binaryChoice(review *programExportReview, proposal, i
 	mac.Write(review.scope.owner.identity.SidecarId.Bytes())
 	mac.Write(review.scope.NetworkId().Bytes())
 	mac.Write(review.definition.Id.Bytes())
+	mac.Write(review.version.Bytes())
+	mac.Write(review.scope.identityHash[:])
+	fmt.Fprintf(mac, "%d:%d:", review.scope.generation.generation, review.scope.authorityEpoch)
 	mac.Write([]byte(proposal))
 	mac.Write([]byte(id))
 	return hex.EncodeToString(mac.Sum(nil))
@@ -72,10 +75,11 @@ func (self *ProgramExport) archive(ctx context.Context, review *programExportRev
 		}
 		binary[id] = true
 	}
-	out := &programHistoryArchive{counts: map[string]int{"private runs": history.private, "omitted": history.omitted}, removed: map[string]int{}, ids: map[Id][]Id{}, disclose: history.disclose}
+	out := &programHistoryArchive{counts: map[string]int{"private runs": history.private, "omitted": history.omitted, "outside mail": 0, "calendar events": 0, "connected services": 0, "fetched pages": 0, "untrusted": 0}, removed: map[string]int{}, ids: map[Id][]Id{}, disclose: history.disclose}
 	files := map[[sha256.Size]byte]bool{}
 	lines := map[string]*bytes.Buffer{}
 	retained := map[string]string{}
+	recorded := map[Id]bool{}
 	digest := sha256.New()
 	bytesLeft := review.settings.ExpandedMaxByteCount
 	for _, node := range history.nodes {
@@ -124,7 +128,10 @@ func (self *ProgramExport) archive(ctx context.Context, review *programExportRev
 		stamp := time.UnixMilli(node.millis)
 		buffer := lines[agent]
 		if buffer == nil {
-			header, err := NewHarnessPiSessionHeader(id, stamp, "", "").Json()
+			sessionDigest := sha256.Sum256([]byte(review.definition.Id.String() + "/" + agent))
+			var session Id
+			copy(session[:], sessionDigest[:])
+			header, err := NewHarnessPiSessionHeader(session.String(), stamp, "", "").Json()
 			if err != nil {
 				return nil, err
 			}
@@ -148,7 +155,12 @@ func (self *ProgramExport) archive(ctx context.Context, review *programExportRev
 		if _, ok := out.ids[node.runId]; !ok {
 			out.runs = append(out.runs, node.runId)
 		}
-		out.ids[node.runId] = append(out.ids[node.runId], node.entryIds...)
+		for _, entry := range node.entryIds {
+			if !recorded[entry] {
+				out.ids[node.runId] = append(out.ids[node.runId], entry)
+				recorded[entry] = true
+			}
+		}
 		if node.category != "" {
 			out.counts[node.category]++
 		}

@@ -51,6 +51,7 @@ type programEditorTools struct {
 	settings     *ProgramSettings
 	current      func(context.Context) bool
 	run          *HarnessRun
+	stop         func()
 	stateLock    sync.Mutex
 	readManifest bool
 	readHistory  bool
@@ -111,7 +112,7 @@ func (self *programEditorTool) Tier() string {
 
 // An exact manifest projection that carries no private metadata or side effects.
 func programEditorManifest(program *Program) *programEditorDraft {
-	draft := &programEditorDraft{Name: program.Name, Description: program.Description, Entry: program.Entry, Edges: slices.Clone(program.Edges)}
+	draft := &programEditorDraft{Name: program.Name, Description: program.Description, Entry: program.Entry, Edges: append([]ProgramEdge{}, program.Edges...), Inputs: []string{}, Citations: []string{}}
 	for _, agent := range program.Agents {
 		draft.Agents = append(draft.Agents, programEditorChoice{Name: agent.Spec.Name, Instructions: agent.Spec.Instructions})
 	}
@@ -158,6 +159,11 @@ func (self *programEditorTool) Execute(ctx context.Context, callId string, args 
 		}
 	case "program_propose":
 		edit.attempts++
+		defer func() {
+			if edit.stop != nil && (edit.proposal != nil || edit.attempts >= edit.settings.EditorProposalMaxCount) {
+				edit.stop()
+			}
+		}()
 		draft := &programEditorDraft{}
 		if !edit.readManifest || jsonv2.Unmarshal(args, draft, jsonv2.RejectUnknownMembers(true)) != nil || !edit.propose(draft) {
 			return nil, errProgramEditor
@@ -189,7 +195,7 @@ func (self *programEditorTools) propose(draft *programEditorDraft) bool {
 		if i < 0 || names[choice.Name] {
 			return false
 		}
-		agent := source.Agents[i]
+		agent := ProgramAgent{Spec: source.Agents[i].Spec, Role: source.Agents[i].Role}
 		agent.Spec.Instructions = choice.Instructions
 		agent.Spec.Tools = slices.Clone(agent.Spec.Tools)
 		if agent.Spec.Budget != nil {

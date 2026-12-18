@@ -607,6 +607,9 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 	}
 	if source.archive != nil {
 		sheet.Binary = slices.Clone(source.archive.binary)
+		if source.archive.expires.Before(sheet.Expires) {
+			sheet.Expires = source.archive.expires
+		}
 	}
 	if approval.Audience == ProgramShareAudienceTeam {
 		sheet.Audience = "team"

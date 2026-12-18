@@ -114,6 +114,9 @@ func (self *Sidecar) programHistory(ctx context.Context, review *programExportRe
 	if !ok || review == nil || !review.current(ctx) || review.scope.host != self || listenersSidecarTagged(self) {
 		return nil, errProgramExportUnavailable
 	}
+	if _, _, err := redactor.programHistoryText([]byte("[]")); err != nil {
+		return nil, errProgramExportUnavailable
+	}
 	store, err := self.ProgramStore()
 	if err != nil {
 		return nil, err
@@ -130,6 +133,24 @@ func (self *Sidecar) programHistory(ctx context.Context, review *programExportRe
 	if err != nil {
 		return nil, err
 	}
+	return store.projectHistory(ctx, review, vault, runs, cards, redactor.programHistoryText)
+}
+
+// Recover live-only safety marks too. A run can be marked in memory even when a local durable
+// update is still pending, or failed. Reading only the previously sealed file would lose that mark.
+func programHistoryRunFile(runs *RunStore, id Id) (*RunFile, error) {
+	run, err := runs.Get(id)
+	if err != nil || !run.NativeHarness {
+		return nil, errProgramExportUnavailable
+	}
+	runs.applyMemoryTaint(run)
+	runs.applyMemoryMarks(run)
+	return run, nil
+}
+
+// Separate the local enrollment from verification of the personal vault, cards and source runs.
+func (self *ProgramStore) projectHistory(ctx context.Context, review *programExportReview, vault programVaultScope, runs *RunStore, cards []*ProgramListAgent, project func([]byte) ([]byte, int, error)) (*programHistorySet, error) {
+	store := self
 	agents := map[Id]string{}
 	for _, card := range cards {
 		if card.Program != review.definition.Id || card.SidecarId != store.record.writer.sidecarId {
@@ -151,7 +172,7 @@ func (self *Sidecar) programHistory(ctx context.Context, review *programExportRe
 	}
 	defer clearProgramExportMatcher(matching)
 	out := &programHistorySet{}
-	scan := &programHistoryScan{matcher: matching, project: redactor.programHistoryText, remaining: review.limits.matchMaxCount,
+	scan := &programHistoryScan{matcher: matching, project: project, remaining: review.limits.matchMaxCount,
 		bytes: min(review.settings.ExpandedMaxByteCount, review.limits.definitionMaxByteCount), nodes: review.settings.EntryMaxCount}
 	for _, candidate := range candidates {
 		if !review.current(ctx) {
@@ -161,7 +182,7 @@ func (self *Sidecar) programHistory(ctx context.Context, review *programExportRe
 		if err != nil || binding == nil || binding.programId != review.definition.Id || binding.agentId != candidate.agentId {
 			return nil, errProgramExportUnavailable
 		}
-		run, err := runs.Get(candidate.runId)
+		run, err := programHistoryRunFile(runs, candidate.runId)
 		if err != nil || !run.NativeHarness {
 			return nil, errProgramExportUnavailable
 		}
@@ -181,7 +202,7 @@ func (self *Sidecar) programHistory(ctx context.Context, review *programExportRe
 		if err := scan.addRun(ctx, out, candidate, run, view, store.record.writer.sidecarId, binding.rootEntry); err != nil {
 			return nil, err
 		}
-		current, err := runs.Get(candidate.runId)
+		current, err := programHistoryRunFile(runs, candidate.runId)
 		if err != nil || len(current.Marks) != 0 || current.Tainted != run.Tainted {
 			return nil, errProgramExportUnavailable
 		}
@@ -194,7 +215,7 @@ func (self *Sidecar) programHistory(ctx context.Context, review *programExportRe
 		if !review.current(ctx) || len(ids) == 0 {
 			return errProgramExportUnavailable
 		}
-		current, err := runs.Get(runId)
+		current, err := programHistoryRunFile(runs, runId)
 		if err != nil || len(current.Marks) != 0 {
 			return errProgramExportUnavailable
 		}

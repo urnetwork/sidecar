@@ -32,10 +32,7 @@ func (self *Sidecar) programEditorModel(ctx context.Context) (*ProgramEditorRevi
 	if err != nil || choice == nil || choice.Entry == nil || !choice.Entry.Tools || choice.Name == "" {
 		return nil, errProgramEditor
 	}
-	review := &ProgramEditorReview{Model: choice.Name}
-	if choice.Entry.Label != ComputeLabelNone {
-		return review, nil
-	}
+	review := &ProgramEditorReview{Model: choice.Name, selection: choice}
 	check, err := self.ComputeDisclosureCheck()
 	if err != nil {
 		return nil, err
@@ -50,7 +47,7 @@ func (self *Sidecar) programEditorModel(ctx context.Context) (*ProgramEditorRevi
 		return nil, err
 	}
 	disclosure, err := registry.Disclosure(id)
-	if err != nil || disclosure == nil || verdict == nil || disclosure.Version() != verdict.Version || !verdict.Asks {
+	if err != nil || disclosure == nil || verdict == nil || disclosure.Version() != verdict.Version || verdict.Asks && verdict.Scope != ComputeDisclosureScopePerson {
 		return nil, errProgramEditor
 	}
 	wording := disclosure.Text("en")
@@ -63,7 +60,7 @@ func (self *Sidecar) programEditorModel(ctx context.Context) (*ProgramEditorRevi
 	review.DisclosureId = id
 	review.DisclosureVersion = verdict.Version
 	review.Statement = strings.Join(lines, "\n")
-	review.AcknowledgmentRequired = !verdict.Covered || verdict.Acknowledged != verdict.Version || verdict.InGrace
+	review.AcknowledgmentRequired = verdict.Asks && (!verdict.Covered || verdict.Acknowledged != verdict.Version || verdict.InGrace)
 	return review, nil
 }
 
@@ -83,9 +80,10 @@ func (self programEditorSkill) Text(profile HarnessProfile) (string, error) {
 // model disclosure and exact tool set on every dispatch, including a retry.
 type programEditorRouter struct {
 	InferRouter
-	model   string
-	names   []string
-	current func(context.Context) bool
+	selection *InferCatalogResolution
+	model     string
+	names     []string
+	current   func(context.Context) bool
 }
 
 // Resolve the default through the same provider-specific catalog as the host.
@@ -104,7 +102,7 @@ func (self *programEditorRouter) Infer(ctx context.Context, request *InferReques
 // Only the selected host can admit a model call and account for it.
 func (self *programEditorRouter) inferObserved(ctx context.Context, req *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
 	host, ok := self.InferRouter.(harnessSelectionRouter)
-	if !ok || req == nil || req.Model != self.model || expected == nil || expected.Name != self.model || len(req.Tools) != len(self.names) {
+	if !ok || req == nil || req.Model != self.model || expected == nil || expected.Entry == nil || expected.Name != self.model || self.selection != nil && !inferModelSelectionMatches(self.selection, expected) || len(req.Tools) != len(self.names) {
 		return nil, errProgramEditor
 	}
 	seen := map[string]bool{}
@@ -148,10 +146,10 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 	}
 	settings := *self.settings
 	settings.SmallToolNames = slices.Clone(names)
-	current := func(ctx context.Context) bool {
-		return ctx.Err() == nil && tools.current(ctx) && redactions(&HarnessArgs{})
+	current := func(call context.Context) bool {
+		return ctx.Err() == nil && call.Err() == nil && tools.current(call) && redactions(&HarnessArgs{})
 	}
-	router := &programEditorRouter{InferRouter: self.router, model: review.Model, names: names, current: func(ctx context.Context) bool {
+	router := &programEditorRouter{InferRouter: self.router, selection: review.selection, model: review.Model, names: names, current: func(ctx context.Context) bool {
 		tools.stateLock.Lock()
 		exhausted := tools.proposal != nil || tools.attempts >= tools.settings.EditorProposalMaxCount
 		tools.stateLock.Unlock()
@@ -162,7 +160,7 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 		Skill: programEditorSkill{HarnessSkill: self.skill}, Router: router, Journal: self.journal,
 		Runs: self.runs, RunBudgets: self.runBudgets, Foreground: self.foreground,
 		WorkspaceParent: self.workspaceParent, WorkspaceByteCount: self.workspaceCap,
-		Acks: self.ui.acks, Tools: tools.registrations(),
+		Acks: self.ui.acks, Tools: tools.registrations(), TurnHooks: map[string]HarnessTurnHook{},
 		Observer: func(id Id, event *HarnessEvent) {
 			// A new disclosure or a change of model during this call needs another review.
 			if event.Type == HarnessEventUiRequest {
@@ -186,6 +184,7 @@ func (self *Harness) runProgramEditor(ctx context.Context, review *ProgramEditor
 		return err
 	}
 	tools.run = agent.Run()
+	tools.stop = agent.Abort
 	detach := private.ui.AttachPerson(tools.run.Id())
 	defer detach()
 	if !current(ctx) {

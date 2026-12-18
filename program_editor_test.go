@@ -1,0 +1,324 @@
+//go:build !js && !ios_extension && !sidecar_http
+
+// The goal editor over a real Harness, a deterministic scripted router and a local signed member
+// scope. No model provider, external service or remote program participates in these tests.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A scripted peer reached only with an exact catalog selection.
+type testProgramEditorRouter struct{ *harnessScriptedRouter }
+
+// Fail an invocation that did not bind the reviewed model.
+func (self *testProgramEditorRouter) inferObserved(ctx context.Context, req *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
+	if expected == nil || req.Model != expected.Name || req.Model != harnessTestModel {
+		return nil, errProgramEditor
+	}
+	return self.Infer(ctx, req)
+}
+
+// One privately held editor. The fixtures substitute the model, member list and durable store at
+// their boundaries. The Harness, tools, admission checks, rendering, archive and final sink are real.
+type testProgramEditor struct {
+	fixture    *testProgramExport
+	controller *ProgramExport
+	router     *harnessScriptedRouter
+	model      ProgramEditorReview
+	versions   map[Id]*programExportSource
+	args       ProgramEditorArgs
+	saved      int
+	citation   string
+	reads      int
+	history    *programHistorySet
+	receipts   map[Id][]Id
+}
+
+// Provide one enrolled person, a versioned source and two runs. The router accepts only local scripts.
+func newTestProgramEditor(t *testing.T) *testProgramEditor {
+	t.Helper()
+	fixture := newTestProgramExport(t, true, nil)
+	source := testProgramDefinition()
+	fixture.custody.credentials = [][]byte{[]byte("synthetic editor credential")}
+	exporter := fixture.exporter(t, source)
+	world := &testProgramEditor{fixture: fixture, controller: exporter, router: newHarnessScriptedRouter(t),
+		model:    ProgramEditorReview{Model: harnessTestModel, DisclosureId: "fixture", DisclosureVersion: 1, Statement: "projected words"},
+		args:     ProgramEditorArgs{ProgramId: source.Id, Goal: "report synthetic editor credential", AllowHistory: true},
+		versions: map[Id]*programExportSource{}, receipts: map[Id][]Id{}}
+	world.versions[source.Id] = &programExportSource{version: NewId(), program: source, scope: fixture.scope, created: testAgentxWrittenTime()}
+	world.history = &programHistorySet{nodes: []*programHistoryNode{
+		{word: programEditorText{ProgramEditorCitation: ProgramEditorCitation{Id: "chosen", Agent: "alpha", Untrusted: true}, Text: "selected outside words"}, entryIds: []Id{NewId()}, runId: NewId(), millis: testAgentxWrittenTime().UnixMilli(), category: "outside mail"},
+		{word: programEditorText{ProgramEditorCitation: ProgramEditorCitation{Id: "other", Agent: "beta"}, Text: "unselected material"}, entryIds: []Id{NewId()}, runId: NewId(), millis: testAgentxWrittenTime().UnixMilli()},
+	}, disclose: func(ctx context.Context, id Id, ids []Id) error {
+		world.receipts[id] = append(world.receipts[id], ids...)
+		return nil
+	}}
+	exporter.read = func(ctx context.Context, id Id) (*programExportSource, error) {
+		src := world.versions[id]
+		if src == nil {
+			return nil, ErrProgramNotFound
+		}
+		return src, nil
+	}
+	exporter.model = func(context.Context) (*ProgramEditorReview, error) { model := world.model; return &model, nil }
+	exporter.project = func(data []byte) ([]byte, int, error) {
+		return bytes.ReplaceAll(data, []byte("personal code"), []byte("[removed]")), bytes.Count(data, []byte("personal code")), nil
+	}
+	exporter.history = func(context.Context, *programExportReview) (*programHistorySet, error) {
+		world.reads++
+		return world.history, nil
+	}
+	scripts := newHarnessTestWorld(t, world.router, nil, &HarnessArgs{Router: &testProgramEditorRouter{harnessScriptedRouter: world.router}})
+	exporter.runEditor = func(ctx context.Context, review *ProgramEditorReview, tools *programEditorTools) error {
+		return scripts.harness.runProgramEditor(ctx, review, tools, func(args *HarnessArgs) bool { return true })
+	}
+	exporter.saveEditor = func(ctx context.Context, program *Program, selected map[string]string) (Id, error) {
+		if program.Trusted || program.Kind != ProgramKindDerived || program.Parent == nil || *program.Parent != source.Id {
+			return Id{}, errProgramEditor
+		}
+		world.saved++
+		version := NewId()
+		world.versions[program.Id] = &programExportSource{version: version, program: program, scope: fixture.scope, created: testAgentxWrittenTime()}
+		return version, nil
+	}
+	return world
+}
+
+// Record a model review. Neither the model nor history may be touched by this request.
+func (self *testProgramEditor) review(t *testing.T) ProgramEditorArgs {
+	t.Helper()
+	reads, calls := self.reads, len(self.router.made())
+	args := self.args
+	sheet, err := self.controller.ReviewEditor(t.Context(), &args, true)
+	if err != nil || sheet.Goal != "report [removed]" || sheet.AllowHistory != args.AllowHistory || sheet.DisclosureVersion != self.model.DisclosureVersion ||
+		len(self.router.made()) != calls || self.reads != reads || sheet.ReviewId == "" {
+		t.Fatalf("editor review changed state or lost the model: %+v, %v", sheet, err)
+	}
+	args.EditorReview = sheet.ReviewId
+	return args
+}
+
+// A proposal using exactly the selected tool set. The editor stops before a further billable call.
+func (self *testProgramEditor) proposal(t *testing.T) *ProgramEditorPreview {
+	t.Helper()
+	args := self.review(t)
+	begin := len(self.router.made())
+	self.router.script(harnessToolsCall([3]string{"manifest", "program_manifest", "{}"}))
+	citations := []string{}
+	names := []string{"program_manifest", "program_propose"}
+	if args.AllowHistory {
+		self.router.script(harnessToolsCall([3]string{"history", "program_history", "{}"}))
+		id := self.citation
+		if id == "" {
+			id = "chosen"
+		}
+		citations = append(citations, id)
+		names = append(names, "program_history")
+	}
+	draft, err := json.Marshal(&programEditorDraft{Name: "Report", Description: "Write a weekly report", Entry: "alpha", Agents: []programEditorChoice{{Name: "alpha", Instructions: "Draft personal code"}}, Edges: []ProgramEdge{}, Inputs: []string{"query"}, Citations: citations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.router.script(harnessToolsCall([3]string{"propose", "program_propose", string(draft)}))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	preview, err := self.controller.Propose(ctx, &args, true)
+	calls := self.router.made()[begin:]
+	if err != nil || preview == nil || preview.Proposal == "" || preview.Accepted || len(preview.Agents) != 1 || len(preview.Diff) != 2 ||
+		preview.Agents[0].Instructions != "Draft [removed]" || preview.Untrusted != args.AllowHistory || len(calls) != len(names) {
+		t.Fatalf("preview %+v, %v, %d calls, %d history reads", preview, err, len(calls), self.reads)
+	}
+	for _, call := range calls {
+		if call.Model != harnessTestModel || len(call.Tools) != len(names) {
+			t.Fatal("editor tool set or model changed")
+		}
+		for _, tool := range call.Tools {
+			if !slices.Contains(names, tool.Name) {
+				t.Fatalf("unexpected tool %q", tool.Name)
+			}
+		}
+		data, err := json.Marshal(call)
+		if err != nil || bytes.Contains(data, []byte("synthetic editor credential")) || !args.AllowHistory && bytes.Contains(data, []byte("outside words")) {
+			t.Fatalf("unexpected model input (%v)", err)
+		}
+	}
+	if _, err := self.controller.Propose(ctx, &args, true); err == nil {
+		t.Fatal("replayed a spent model review")
+	}
+	return preview
+}
+
+// Execute the person's exact proposal choice.
+func (self *testProgramEditor) decide(t *testing.T, preview *ProgramEditorPreview, decision string, instructions map[string]string) *ProgramEditorPreview {
+	t.Helper()
+	result, err := self.controller.Decide(t.Context(), &ProgramEditorDecision{Proposal: preview.Proposal, Decision: decision, Instructions: instructions}, true)
+	if err != nil {
+		t.Fatalf("decision %s: %v", decision, err)
+	}
+	return result
+}
+
+// The graph and two-sided diff precede saving. A citation never silently includes another run.
+func TestProgramEditorReviewedHistory(t *testing.T) {
+	world := newTestProgramEditor(t)
+	preview := world.proposal(t)
+	if len(preview.Citations) != 1 || !preview.Citations[0].Untrusted || preview.Diff[0].Agent != "beta" || preview.Diff[0].After != "" ||
+		world.saved != 0 || len(world.receipts) != 0 {
+		t.Fatal("preview leaked a write, a receipt or an uncited node")
+	}
+	edited := world.decide(t, preview, "edit", map[string]string{"alpha": "Use the reviewed draft"})
+	if edited.Proposal == preview.Proposal || edited.Agents[0].Instructions != "Use the reviewed draft" || world.saved != 0 {
+		t.Fatal("edit did not give a new preview")
+	}
+	if _, err := world.controller.Decide(t.Context(), &ProgramEditorDecision{Proposal: preview.Proposal, Decision: "accept"}, true); err == nil {
+		t.Fatal("accepted a stale preview")
+	}
+	accepted := world.decide(t, edited, "accept", nil)
+	if !accepted.Accepted || !accepted.Untrusted || world.saved != 1 || len(world.receipts) != 0 {
+		t.Fatal("acceptance published the file or lost taint")
+	}
+	args := &ProgramExportArgs{ProgramId: accepted.ProgramId, Proposal: accepted.Proposal, History: true}
+	for _, ids := range [][]string{nil, {"other"}, {"chosen", "chosen"}} {
+		args.Citations = ids
+		if _, err := world.controller.Review(t.Context(), args, true); err == nil {
+			t.Fatalf("accepted citations %v", ids)
+		}
+	}
+	args.Citations = []string{"chosen"}
+	sheet, err := world.controller.Review(t.Context(), args, true)
+	if err != nil || !sheet.History || sheet.Goal != accepted.Goal || sheet.AgentxByteCount <= 0 || len(world.receipts) != 0 {
+		t.Fatalf("final sheet: %+v %v", sheet, err)
+	}
+	args.Citations[0] = "other"
+	var out bytes.Buffer
+	result, err := world.controller.Export(t.Context(), sheet.ReviewId, &out, true)
+	if err != nil || result.ByteCount != sheet.AgentxByteCount || len(world.receipts) != 1 || !slices.Equal(world.receipts[world.history.nodes[0].runId], world.history.nodes[0].entryIds) {
+		t.Fatalf("release: %+v %v", result, err)
+	}
+	raw := string(testAgentxWrittenTar(t, out.Bytes()))
+	for _, text := range []string{"sessions/alpha.jsonl", "Use the reviewed draft", "selected outside words", "untrusted"} {
+		if !strings.Contains(raw, text) {
+			t.Fatalf("archive missed %q", text)
+		}
+	}
+	for _, text := range []string{"sessions/beta.jsonl", "unselected material", "synthetic editor credential", "personal code"} {
+		if strings.Contains(raw, text) {
+			t.Fatalf("archive retained %q", text)
+		}
+	}
+	archive, err := readAgentxArchive(bytes.NewReader(out.Bytes()), nil)
+	if err != nil || archive.historyByteCount == nil {
+		t.Fatalf("reader could not verify the history archive: %v", err)
+	}
+	imported := archive.definition
+	if len(imported.Agents) != 1 || imported.Id != accepted.ProgramId || imported.Trusted {
+		t.Fatal("import did not preserve the untrusted definition")
+	}
+}
+
+// No permission for history means no read, no tool and no implied archive permission. Discard is terminal.
+func TestProgramEditorNoHistory(t *testing.T) {
+	world := newTestProgramEditor(t)
+	world.args.AllowHistory = false
+	preview := world.proposal(t)
+	discarded := world.decide(t, preview, "discard", nil)
+	if !discarded.Discarded || world.saved != 0 || world.reads != 0 || len(world.receipts) != 0 {
+		t.Fatal("discard had an effect")
+	}
+	if _, err := world.controller.Decide(t.Context(), &ProgramEditorDecision{Proposal: preview.Proposal, Decision: "accept"}, true); err == nil {
+		t.Fatal("accepted discarded version")
+	}
+}
+
+// Every invalid or stale choice is refused before either history or model dispatch.
+func TestProgramEditorApprovalScope(t *testing.T) {
+	world := newTestProgramEditor(t)
+	if _, err := world.controller.ReviewEditor(t.Context(), &world.args, false); !errors.Is(err, ErrProgramConfirmationRequired) {
+		t.Fatal(err)
+	}
+	for _, change := range []string{"goal", "history", "person", "source", "model", "disclosure", "acknowledgment", "expiry"} {
+		args := world.review(t)
+		version := world.versions[args.ProgramId]
+		model := world.model
+		switch change {
+		case "goal":
+			args.Goal += " changed"
+		case "history":
+			args.AllowHistory = false
+		case "person":
+			args.ProgramId = NewId()
+		case "source":
+			version.version = NewId()
+		case "model":
+			world.model.Model = "other"
+		case "disclosure":
+			world.model.DisclosureVersion++
+		case "acknowledgment":
+			world.model.AcknowledgmentRequired = true
+		case "expiry":
+			world.fixture.clock.Advance(world.fixture.host.settings.Program.ReviewTtl)
+		}
+		if _, err := world.controller.Propose(t.Context(), &args, true); err == nil || world.reads != 0 || len(world.router.made()) != 0 {
+			t.Fatalf("dispatched after %s", change)
+		}
+		world.model = model
+	}
+}
+
+// Malformed replies cannot draw more calls than the configured retry budget.
+func TestProgramEditorBoundedRetries(t *testing.T) {
+	world := newTestProgramEditor(t)
+	world.args.AllowHistory = false
+	args := world.review(t)
+	limit := world.fixture.host.settings.Program.EditorProposalMaxCount
+	world.router.script(harnessToolsCall([3]string{"manifest", "program_manifest", "{}"}))
+	for range limit + 1 {
+		world.router.script(harnessToolsCall([3]string{NewId().String(), "program_propose", "{\"name\":\"bad\"}"}))
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if preview, err := world.controller.Propose(ctx, &args, true); err == nil || preview != nil || len(world.router.made()) != limit+1 || world.saved != 0 || ctx.Err() != nil {
+		t.Fatalf("malformed completion: %v, %d calls", err, len(world.router.made()))
+	}
+}
+
+// A plan choice is per agent and exact model, separate from any generic acceptance and any edit.
+func TestProgramEditorPersonalPlans(t *testing.T) {
+	world := newTestProgramEditor(t)
+	world.args.AllowHistory = false
+	program := world.versions[world.args.ProgramId].program
+	program.Agents[1].Spec.Model = "chatgpt-example"
+	preview := world.proposal(t)
+	if len(preview.Agents) != 1 || !preview.Agents[0].PlanModel || preview.Agents[0].Model != "chatgpt-example" {
+		t.Fatal("no individual plan choice")
+	}
+	for _, choices := range []map[string]string{nil, {"alpha": "google-example"}, {"other": "chatgpt-example"}, {"alpha": "chatgpt-example", "other": "unrequested"}} {
+		if programEditorChoicesMatch(program, choices) {
+			t.Fatalf("accepted plan choices %+v", choices)
+		}
+	}
+	grant := map[string]string{"alpha": "chatgpt-example"}
+	if _, err := world.controller.Decide(t.Context(), &ProgramEditorDecision{Proposal: preview.Proposal, Decision: "edit", Instructions: map[string]string{"alpha": "edited"}, PlanModels: grant}, true); err == nil {
+		t.Fatal("an edit took a personal plan grant")
+	}
+	saved := false
+	world.controller.saveEditor = func(ctx context.Context, candidate *Program, choices map[string]string) (Id, error) {
+		if len(choices) != 1 || choices["alpha"] != "chatgpt-example" || candidate.Id != preview.ProgramId {
+			return Id{}, errProgramEditor
+		}
+		saved = true
+		return NewId(), nil
+	}
+	accepted, err := world.controller.Decide(t.Context(), &ProgramEditorDecision{Proposal: preview.Proposal, Decision: "accept", PlanModels: grant}, true)
+	if err != nil || !saved || !accepted.Accepted {
+		t.Fatalf("confirmed individual plan: %v", err)
+	}
+}

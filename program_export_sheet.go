@@ -139,7 +139,7 @@ type ProgramExport struct {
 	editors    map[string]*programEditorHeld
 	model      func(context.Context) (*ProgramEditorReview, error)
 	runEditor  func(context.Context, *ProgramEditorReview, *programEditorTools) error
-	saveEditor func(context.Context, *Program) (Id, error)
+	saveEditor func(context.Context, *Program, map[string]string) (Id, error)
 	history    func(context.Context, *programExportReview) (*programHistorySet, error)
 }
 

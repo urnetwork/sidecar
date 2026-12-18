@@ -59,6 +59,7 @@ type DaemonProgramDecisionParams struct {
 	Proposal     string            `json:"proposal"`
 	Decision     string            `json:"decision"`
 	Instructions map[string]string `json:"instructions,omitempty"`
+	PlanModels   map[string]string `json:"plan_models,omitempty"`
 }
 
 // program.export's params.
@@ -149,7 +150,7 @@ func programExportDaemonMethods(export func(ctx context.Context, call *DaemonCal
 			if err != nil {
 				return nil, err
 			}
-			return exporter.Decide(ctx, &ProgramEditorDecision{Proposal: params.Proposal, Decision: params.Decision, Instructions: params.Instructions}, true)
+			return exporter.Decide(ctx, &ProgramEditorDecision{Proposal: params.Proposal, Decision: params.Decision, Instructions: params.Instructions, PlanModels: params.PlanModels}, true)
 		}},
 		{Name: DaemonMethodProgramExportReview, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramExportReviewParams

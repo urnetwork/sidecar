@@ -10,10 +10,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"slices"
+	"time"
 )
 
 // Display-only fields and a private check over the signed versions. No history plaintext is cached.
 type programArchiveReview struct {
+	expires time.Time
 	history bool
 	counts  []*ProgramShareCount
 	binary  []ProgramExportBinary
@@ -55,6 +57,9 @@ func (self *ProgramExport) acceptedEditor(ctx context.Context, args *ProgramExpo
 // Review history only after validating both the requested kind and the exact accepted source.
 // A goal typed directly on a legacy share cannot invoke an editor.
 func (self *ProgramExport) reviewArchive(ctx context.Context, args *ProgramExportArgs, source *programExportSource, review *programExportReview, sheet *programExportSheet) error {
+	if review.definition.Kind == ProgramKindDerived && args.History && args.Proposal == "" {
+		return errProgramEditor
+	}
 	if !args.History && len(args.Binary)+len(args.Citations) != 0 {
 		return errProgramExportUnavailable
 	}
@@ -83,7 +88,9 @@ func (self *ProgramExport) reviewArchive(ctx context.Context, args *ProgramExpor
 			review.expires = parent.expires
 		}
 	}
+	extra.expires = review.expires
 	version := source.version
+	review.version = version
 	read := func(ctx context.Context) (*programHistoryArchive, error) {
 		if !review.current(ctx) || listenersSidecarTagged(self.host) {
 			return nil, errProgramExportUnavailable
@@ -124,6 +131,18 @@ func (self *ProgramExport) reviewArchive(ctx context.Context, args *ProgramExpor
 	extra.counts = programArchiveCounts(review.definition, archive.counts)
 	for rule, count := range archive.removed {
 		sheet.removedByRule[rule] += count
+	}
+	if held != nil {
+		for rule, count := range held.goalRemoved {
+			sheet.removedByRule[rule] += count
+		}
+	}
+	remaining := review.limits.matchMaxCount
+	for _, count := range sheet.removedByRule {
+		if count < 0 || count > remaining {
+			return errProgramExportUnavailable
+		}
+		remaining -= count
 	}
 	digest := archive.digest
 	extra.read = func(ctx context.Context) (*programHistoryArchive, error) {

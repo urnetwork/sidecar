@@ -19,6 +19,7 @@ type ProgramEditorArgs struct {
 // The model and disclosure before the person requests a proposal. Approval of the editor does not
 // acknowledge a provider disclosure. Only the member's normal acknowledgment store can do so.
 type ProgramEditorReview struct {
+	selection              *InferCatalogResolution
 	ReviewId               string    `json:"review_id"`
 	ProgramId              Id        `json:"program_id"`
 	Goal                   string    `json:"goal"`
@@ -35,6 +36,7 @@ type ProgramEditorReview struct {
 type ProgramEditorAgent struct {
 	Name         string `json:"name"`
 	Model        string `json:"model"`
+	PlanModel    bool   `json:"plan_model,omitempty"`
 	Profile      string `json:"profile"`
 	Role         string `json:"role"`
 	Instructions string `json:"instructions"`
@@ -80,6 +82,7 @@ type ProgramEditorDecision struct {
 	Proposal     string            `json:"proposal"`
 	Decision     string            `json:"decision"`
 	Instructions map[string]string `json:"instructions,omitempty"`
+	PlanModels   map[string]string `json:"plan_models,omitempty"`
 }
 
 // A binary part that text scans cannot cover. It remains omitted until individually selected for a fresh review.

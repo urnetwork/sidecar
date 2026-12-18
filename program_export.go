@@ -60,6 +60,7 @@ type programExportReview struct {
 	limits     programExportSettings
 	used       atomic.Bool
 	archive    *programArchiveReview
+	version    Id
 }
 
 // Require this device's signed member admission and the member's own readable vault.
