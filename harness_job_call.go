@@ -93,7 +93,7 @@ func (self *harnessAgent) runClaimedCall(ctx context.Context, run *HarnessRun, c
 		}
 		return self.invokeCall(ctx, run, call, args, job)
 	}
-	if !harnessJobEligible(call.Name) || self.harness.settings.JobForegroundLimit <= 0 || self.harness.settings.JobConcurrentCount <= 0 {
+	if !harnessJobEligible(call.Name) || !self.jobsEnabled() {
 		return invoke(ctx, nil)
 	}
 	return self.runJobCall(ctx, call, background, invoke)

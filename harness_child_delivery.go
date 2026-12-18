@@ -77,7 +77,7 @@ func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessIn
 // child's marks. A refused answer never falls back to its raw text.
 func (self *harnessAgent) tellParent() error {
 	parent := self.parent
-	if parent == nil || !self.harness.settings.PushChildAnswers && self.step == nil {
+	if parent == nil || (!self.harness.settings.PushChildAnswers || !parent.controls.PushChildAnswers.enabled(true)) && self.step == nil {
 		return nil
 	}
 	ctx := parent.lifeCtx

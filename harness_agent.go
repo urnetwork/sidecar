@@ -353,7 +353,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
 	strength := self.selectionStrength(resolution)
 	controls := self.selectedSettings(resolution)
-	toolSet, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
+	toolSet, err := newHarnessStrengthToolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err

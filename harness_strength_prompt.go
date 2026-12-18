@@ -29,10 +29,13 @@ import (
 // The same delegation guidance for both profiles and the launch tool (§42.14).
 const harnessDelegation = "Give a part of the work to a child only when it needs its own context, or when running it beside the rest finishes sooner."
 
+// Instructions for delayed results are also visible in tool descriptions at either strength.
+const harnessParallelGuidance = "Give the child what it needs. While something waits on the person or a job, go on with what doesn't need it. Its result comes as a message. Never poll. A job's end and a child's answer come by themselves."
+
 // The strong prompt's limits paragraph (§42.11) and the delegation guidance.
 const harnessStrongLimits = `The line after your tool results shows every limit that can end this run: its turns of the cap, its
 budget, its deadline, and its turns without progress once they count. The budget and time shown are
-the run's to use. If the task or the environment is broken, say so with report_problem.` + "\n\n" + harnessDelegation
+the run's to use. If the task or the environment is broken, say so with report_problem.` + "\n\n" + harnessBatchReminder + " " + harnessDelegation + " " + harnessParallelGuidance
 
 // The weak prompt, verbatim from DESIGN-COMPUTE §42.8, which the sidecar skill's core follows.
 const harnessWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
@@ -101,8 +104,11 @@ func newHarnessWeakToolSet(settings *HarnessSettings, registry *HarnessToolRegis
 		}
 		names = slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(ceiling, name) })
 	}
-	set := &harnessToolSet{}
+	set := &harnessToolSet{noJobs: !settings.jobsEnabled()}
 	for _, name := range names {
+		if set.noJobs && harnessJobControl(name) {
+			continue
+		}
 		tool, spec, ok := registry.Tool(name, profile)
 		if !ok {
 			continue
@@ -165,7 +171,7 @@ func harnessStrengthSections(strength HarnessStrength, saltLine string, skillTex
 func harnessPiToolsOf(set *harnessToolSet) []*HarnessPiTool {
 	tools := []*HarnessPiTool{}
 	for _, tool := range set.tools {
-		tools = append(tools, &HarnessPiTool{Name: tool.Name(), Description: tool.Description(), Parameters: tool.Schema()})
+		tools = append(tools, &HarnessPiTool{Name: tool.Name(), Description: tool.Description(), Parameters: set.schema(tool)})
 	}
 	return tools
 }

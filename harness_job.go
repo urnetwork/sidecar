@@ -117,7 +117,7 @@ func (self *harnessJob) begin(ctx context.Context) error {
 	jobs.stateLock.Unlock()
 	self.emitUpdate(event)
 	if timed {
-		deadline := self.started.Add(settings.JobForegroundLimit)
+		deadline := self.started.Add(settings.parallelFor(self.agent.controls).JobForegroundLimit)
 		jobs.workers.Go(func() {
 			_ = self.agent.harness.Wait(ctx, &HarnessWait{Row: "K-21", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: self.call.Name, AgentId: self.agent.id, RunId: self.agent.run.Id(), CallId: self.call.Id, Deadline: deadline}, self.done, func() error {
 				jobs.stateLock.Lock()

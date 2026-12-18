@@ -194,7 +194,7 @@ func (self *harnessAgent) toolsLoadBase(ctx context.Context, toolSet *harnessToo
 	if err != nil {
 		return nil, err
 	}
-	settings := self.harness.settings
+	settings := self.harness.settings.parallelFor(self.controls)
 	return toolSet.prepareLoad(ctx, settings, self.harness.tools, self.profile, slices.Clone(self.spec.Tools), nil, coreSkill,
 		harnessToolBudget(settings, selection.Entry))
 }
@@ -223,7 +223,7 @@ func (self *harnessAgent) acceptToolsLoad(ctx context.Context, requested []strin
 	if err != nil {
 		return nil, nil, err
 	}
-	patch, err := base.prepareLoadPatch(ctx, self.harness.settings, self.harness.tools, self.profile, slices.Clone(self.spec.Tools),
+	patch, err := base.prepareLoadPatch(ctx, self.harness.settings.parallelFor(self.controls), self.harness.tools, self.profile, slices.Clone(self.spec.Tools),
 		slices.Concat(pending, requested), selection, self.contextStrength())
 	if err != nil {
 		return nil, nil, err
@@ -280,7 +280,7 @@ func (self *harnessAgent) admitToolsLoad(ctx context.Context, selection *InferCa
 	if len(state.declared) == 0 && len(state.pending) == 0 {
 		return nil
 	}
-	settings := self.harness.settings
+	settings := self.harness.settings.parallelFor(self.controls)
 	ceiling := slices.Clone(self.spec.Tools)
 	next := toolSet
 	tools := []*HarnessPiTool{}
