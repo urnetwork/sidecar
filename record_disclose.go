@@ -329,7 +329,12 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 	}
 	entries := record.reader.Entries(args.LogId)
 	choices := []*recordDisclosureChoice{}
+	unsafeBody := false
 	take := func(entry *RecordReadEntry, opened bool) {
+		if opened && !recordFileBodyAllowed(auth, entry) {
+			unsafeBody = true
+			return
+		}
 		choices = append(choices, &recordDisclosureChoice{entry: entry, opened: opened && entry.Body != nil && entry.State != RecordEntryErased})
 	}
 	approvalEntries := func(approvalIds map[Id]bool, request bool, uses bool) {
@@ -396,6 +401,9 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 		}
 		approvalEntries(approvalIds, true, true)
 	}
+	if unsafeBody {
+		return "", nil, fmt.Errorf("%w: private or unreadable record body", ErrRecordDisclosureArgs)
+	}
 	if len(choices) == 0 {
 		return "", nil, fmt.Errorf("%w: nothing matches", ErrRecordDisclosureNotFound)
 	}
@@ -406,7 +414,7 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 }
 
 // The author's openings a request carries, each verified to open its own header: by the entry id they open.
-func recordDisclosureContent(files [][]byte) (map[Id]*protocol.Opening, []*protocol.DisclosedKey, error) {
+func recordDisclosureContent(auth RecordAuthView, files [][]byte) (map[Id]*protocol.Opening, []*protocol.DisclosedKey, error) {
 	openings := map[Id]*protocol.Opening{}
 	keys := []*protocol.DisclosedKey{}
 	for _, file := range files {
@@ -418,6 +426,9 @@ func recordDisclosureContent(files [][]byte) (map[Id]*protocol.Opening, []*proto
 			opened, err := VerifyRecordOpening(entry.GetOpening())
 			if err != nil {
 				return nil, nil, fmt.Errorf("%w: a content file's opening: %v", ErrRecordDisclosureArgs, err)
+			}
+			if len(entry.GetOpening().ProtoReflect().GetUnknown()) != 0 || !recordFileOpeningAllowed(auth, opened, nil) {
+				return nil, nil, fmt.Errorf("%w: private or unreadable content opening", ErrRecordDisclosureArgs)
 			}
 			openings[recordIdOf(opened.Header.Header.GetEntryId())] = entry.GetOpening()
 		}
@@ -454,7 +465,7 @@ func (self *RecordDisclosure) Plan(ctx context.Context, args *RecordDiscloseArgs
 	if err != nil {
 		return nil, err
 	}
-	content, _, err := recordDisclosureContent(args.Content)
+	content, _, err := recordDisclosureContent(self.record.writer.auth(), args.Content)
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +548,7 @@ func (self *RecordDisclosure) Disclose(ctx context.Context, args *RecordDisclose
 			return nil, ErrRecordDisclosureChanged
 		}
 	}
-	content, contentKeys, err := recordDisclosureContent(args.Content)
+	content, contentKeys, err := recordDisclosureContent(self.record.writer.auth(), args.Content)
 	if err != nil {
 		return nil, err
 	}
@@ -705,6 +716,9 @@ func (self *RecordDisclosure) Open(ctx context.Context, args *RecordOpenArgs) (*
 		entry, ok := record.reader.Entry(vault.logId, entryId)
 		if !ok {
 			return nil, fmt.Errorf("%w: entry %s", ErrRecordDisclosureNotFound, entryId)
+		}
+		if !recordFileBodyAllowed(auth, entry) {
+			return nil, fmt.Errorf("%w: private or unreadable record body", ErrRecordDisclosureArgs)
 		}
 		opening := &protocol.Opening{Header: bytes.Clone(entry.SignedBytes)}
 		item := &RecordDisclosureItem{EntryId: entry.EntryId, Kind: entry.Kind(), TimeMillis: entry.Header.Header.GetTimeMillis(), Erased: entry.State.KeyGone()}
