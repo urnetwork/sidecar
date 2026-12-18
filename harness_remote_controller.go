@@ -137,14 +137,14 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 		if caller != target.CallerId || authorize == nil {
 			return ErrHarnessRpcRefused
 		}
-		if ctx.Err() != nil || !current() {
+		if ctx.Err() != nil || !current() || sshJoinedRun(link) != (Id{}) && !sshJoinTargetMatches(link, target) {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, caller)
 	}
 	joinOnly, joining := ctx.Value(sshJoinTarget{}).(Id)
 	if joining || sshJoinedRun(args.Link) != (Id{}) {
-		if !joining || joinOnly != sessionId || !sshJoinLink(args.Link, sessionId) || target.writer == (Id{}) || args.Link.(*sshDeviceLink).grant.target != target.writer {
+		if !joining || joinOnly != sessionId || !sshJoinLink(args.Link, sessionId) || !sshJoinTargetMatches(args.Link, target) {
 			args.Link.Close()
 			return nil, ErrHarnessRpcRefused
 		}

@@ -20,7 +20,7 @@ func testJoinLease(t *testing.T, devices *testSshDevices) *harnessSessionLease {
 	t.Helper()
 	runId := devices.agent.run.Id()
 	writer, first, _ := testSessionClaimPair(t, runId)
-	device := devices.desktop.sidecarId
+	device := devices.server.local.device
 	writer.world.signer.sidecarId = device
 	writer.world.config.identityKeys[device] = writer.world.signer.publicKey()
 	writer.world.config.writers[0] = device
@@ -218,5 +218,59 @@ func TestHarnessJoinSessionPrompt(t *testing.T) {
 	response, err := view.session.Call(ctx, cmd)
 	if err != nil || response == nil || !response.Success {
 		t.Fatalf("single session prompt %v, reply %v, lease %v, current %v", err, response != nil, lease.live(), view.joinedCurrent(ctx))
+	}
+}
+
+// Only the attested instance, its exact lease and this already enrolled
+// member's SSH session can identify the interactive run behind a tag.
+func TestHarnessJoinEnclave(t *testing.T) {
+	devices, world, host := testSshIncarnation(t)
+	testHarnessManagementHost(t, devices, false)
+	testJoinLease(t, devices)
+	agent := devices.agent
+	run := agent.run.Id()
+	ctx, conn, done := devices.connect(t)
+	ctx = context.WithValue(ctx, sshJoinTarget{}, run)
+	args, err := devices.local.openAttachChannel(ctx, conn, host.device, run, devices.sign, HarnessPersonOrigin(), false, host, world.verifier)
+	if err != nil || args == nil || args.enclaveEntry || args.fileGuest != (Id{}) || !sshJoinLink(args.Link, run) || sshAgentManagement(args.Link) {
+		t.Fatal("admitted enclave failed or acquired unrelated rights", err)
+	}
+	args.sessionId = run
+	args.targetName = "device:" + host.device.String()
+	target := RemoteHarnessTarget{NetworkId: host.network, CallerId: devices.local.device, EnclaveId: host.id, Incarnation: host.incarnation, writer: host.device}
+	if !sshJoinTargetMatches(args.Link, target) {
+		t.Fatal("wrong enclave target")
+	}
+	for _, kind := range []string{"incarnation", "writer", "network", "caller", "device", "host"} {
+		invalid := target
+		switch kind {
+		case "incarnation":
+			invalid.Incarnation++
+		case "writer":
+			invalid.writer = NewId()
+		case "network":
+			invalid.NetworkId = NewId()
+		case "caller":
+			invalid.CallerId = NewId()
+		case "device":
+			invalid.DeviceId = host.device
+		case "host":
+			invalid.EnclaveId = NewId()
+		}
+		if sshJoinTargetMatches(args.Link, invalid) {
+			t.Fatal("changed", kind)
+		}
+	}
+	session, err := newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := session.SessionAgent(ctx)
+	session.Close()
+	if err != nil || row == nil || row.Id != agent.id || row.Run != run {
+		t.Fatal("unverified session", err)
+	}
+	if err := <-done; err != nil || len(devices.receipts) != 2 {
+		t.Fatal("missing paired receipts", err)
 	}
 }

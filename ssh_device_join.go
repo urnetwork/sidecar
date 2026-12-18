@@ -169,3 +169,22 @@ func sshJoinHolder(link HarnessAttachLink, agent *harnessAgent, runId Id) bool {
 	grant := link.(*sshDeviceLink).grant
 	return grant.target != (Id{}) && grant.local.device == grant.target && agent.lease.claim.Holder == grant.target && agent.lease.live() && agent.lease.vault.current(true)
 }
+
+// The native connection must prove the selected writer, principal and
+// role together. A new enclave incarnation requires another selection.
+func sshJoinTargetMatches(link HarnessAttachLink, target RemoteHarnessTarget) bool {
+	native, ok := link.(*sshDeviceLink)
+	if !ok || native == nil || !sshJoinLink(link, native.joinOnly) || target.writer == (Id{}) {
+		return false
+	}
+	grant := native.grant
+	if grant.target != target.writer || grant.source.Id != target.CallerId || grant.local.network != target.NetworkId || grant.local.device != target.CallerId {
+		return false
+	}
+	if grant.enclave == nil {
+		return target.DeviceId == grant.target && target.EnclaveId == (Id{}) && target.Incarnation == 0
+	}
+	host := grant.enclave
+	return target.DeviceId == (Id{}) && target.EnclaveId != (Id{}) && target.Incarnation != 0 &&
+		host.network == target.NetworkId && host.id == target.EnclaveId && host.device == target.writer && host.incarnation == target.Incarnation
+}
