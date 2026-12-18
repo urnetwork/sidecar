@@ -665,7 +665,7 @@ api-7:
 api-8:
   service: api
   store: network_admin_event, network_audit_webhook
-  sees: admin events (per-network seq, actor, action, target, result, request id, hash chain; no client IP), DNS user and key writes included; the custom-certificate events of DESIGN-DETAILS 17.2.14, naming a host, a device and a time; SIEM webhook endpoints and deliveries; each webhook's signing key, HMAC-SHA256 of the vault resource network_audit_webhook_key over a fixed domain string and the webhook's id, answered once when the webhook is added and never stored
+  sees: admin events (per-network seq, actor, action, target, result, request id, hash chain; no client IP), DNS user and key writes included, mail-record repairs and managed-policy transitions with bounded actions and a domain-separated 16-byte target over network, domain, record owner and type; the custom-certificate events of DESIGN-DETAILS 17.2.14, naming a host, a device and a time; SIEM webhook endpoints and deliveries; each webhook's signing key, HMAC-SHA256 of the vault resource network_audit_webhook_key over a fixed domain string and the webhook's id, answered once when the webhook is added and never stored
   why: audit (§7.11)
   ttl: 400 d; deliveries retried 24 h; webhook settings until removed; signing keys never stored, derived again from vault and the webhook's id to sign
   owner: §7.11
