@@ -9605,7 +9605,7 @@ T36.
 *P1 · second pass, on M13a · stack (ScriptedModel, recorded harnesses, a fake git host) · from CO-72, CO-67*
 
 Finish all is one plan: repositories at once, one thread at a time within each, checked again after each; its preview
-shows each repository's commits, merges and pushes with a conflict check, and one approval, kind 30, covers the batch,
+shows each repository's commits, merges and pushes with a conflict check, and one approval, kind 32, covers the batch,
 an attached session's hook allowing exactly the previewed git commands.
 
 **Who:** dana (laptop with a recorded Claude Code session, phone), a fake git host, and three repositories with open
@@ -9614,7 +9614,7 @@ approval.
 
 1. Dana taps Finish all: the preview lists each repository's commits, merges and pushes, its conflict check finds
    `app`'s second branch conflicting with the current `main`, and `web` shows "Finish without asking".
-2. Dana approves once, kind 30, on her phone: `app` and `api` run at once; within `app` the first branch is finished
+2. Dana approves once, kind 32, on her phone: `app` and `api` run at once; within `app` the first branch is finished
    and its checks run again, then the second is brought up to date, its conflict resolved by the session, and checked
    again before it merges.
 3. In the Claude Code session the hook allows exactly the previewed `git` commands for that run, so their prompts
@@ -22384,7 +22384,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 - THR-8: `TestE2eUserThr8` in `user_thr_test.go`, to write. Console pills exist in sidecar/cli/harness_console_*.go; the indicator and its amber age rule don't. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; the indicator pill and the Left open review (console, bot tab, ur.io, desktop menu).
 - THR-9: `TestE2eUserThr9` in `user_thr_test.go`, to write. Drive keys through the pty, as BOT-13's console tests do. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; the Left open takeover and the /threads console command.
 - THR-10: `TestE2eUserThr10` in `user_thr_test.go`, to write. Finish sends a run into a recorded attached session; the recorded harness must accept an injected run. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Threads.Preview/Finish, HarnessRuns.Start and bot tool harness_run.
-- THR-11: `TestE2eUserThr11` in `user_thr_test.go`, to write. Milestone M13a; build after THR-10. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Finish all, batch approval kind 30 and hook allow-list of previewed git commands.
+- THR-11: `TestE2eUserThr11` in `user_thr_test.go`, to write. Milestone M13a; build after THR-10. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Finish all, batch approval kind 32 and hook allow-list of previewed git commands.
 - THR-12: `TestE2eUserThr12` in `user_thr_test.go`, to write. Needs the world's clock to pass 10 and 30 days; the 'Drop waits for sam-laptop' case needs device sleep and wake. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Drop's archive bundle in the vault and Restore (D-THR-9).
 - THR-13: `TestE2eUserThr13` in `user_thr_test.go`, to write. Script the agent's no-tool reply so the single follow-up is observable in the scripted model's request log. Missing: bot tools thread_file and threads_list; MCP threads_list and thread_file; the daemon's unmerged-work scanner and the end check that files threads (D-THR-3, D-THR-4, D-THR-10).
 - THR-14: `TestE2eUserThr14` in `user_thr_test.go`, to write. Pull request as read-only context needs the connection to a git host; use the fake git host once built. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; bot tools thread_file and threads_list; MCP threads_list and thread_file; the hint line and `ur threads add`.

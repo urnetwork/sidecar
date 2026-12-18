@@ -4429,8 +4429,9 @@ type SidecarAction struct { // every outward action (I-8)
 	                            // decision 436), new kinds appending: DESIGN-COMPUTE.md's 19 enclave_create,
 	                            // 20 enclave_egress_direct, 21 compute_budget_raise, 22 enclave_delete,
 	                            // 23 fetch_unlisted_url, 24 tainted_send, 25 calendar_write, 26 service_write
-	                            // (owner decisions 737, 749, 756, 768, 772), and 27 support_send (owner
-	                            // decision 783), each at CanonicalAction version 5 alone (§16.8); publish and
+	                            // (owner decisions 737, 749, 756, 768, 772), 27 support_send (owner
+	                            // decision 783), 28 program_share, 29 program_schedule and 30 mail_unsubscribe
+	                            // (QD-1861), each at CanonicalAction version 5 alone (§16.8); publish and
 	                            // listen cover tls/ and smtp/ alike, since host and socket_name say which
 	Canonical []byte            // built by the daemon; payload_sha256 = SHA-256(Canonical)
 	Risk      SidecarRisk       // 1 normal, 2 high, the wire's values (§16.8); every action is normal: no policy
@@ -19744,7 +19745,8 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // 10, 11, 14, 26, 29 and 38; 4 for a dial or route grant, in fields 8,
                                             // 10, 11, 28, 29 and 38, a share's also 40 (owner decisions 220,
                                             // 457); 5 for DESIGN-COMPUTE.md's kinds 19 to 27, in fields 3, 5,
-                                            // 29, 38, 39 and 42 to 80, and for kind 5 with field 49 (owner
+                                            // 29, 38, 39 and 42 to 80, for 28 and 29 with field 90, for 30 with
+                                            // fields 3, 5 and 44, and for kind 5 with field 49 (owner
                                             // decisions 737, 749); approvers that do not know a version refuse it
   bool scope = 13;                          // a multi-use template (16.6), which an agent asks for only through
                                             // mail_send's uses (owner decision 613)
@@ -19791,11 +19793,11 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // only uses that leave it unset (16.6; owner decision 614)
   // Version 5's fields (DESIGN-COMPUTE.md §16.3; Compute's record primitives, below), each set only at version 5.
   // There field 3 is SHA-256 of exactly what the effect sends, field 46 as stored, the node list a continuation
-  // or crossing names, or kind 26's request body; field 5 the composed URL's host (23) or the API host (26), in
+  // or crossing names, kind 26's request body or kind 30's stored message binding. Field 5 holds the URL's host (23, 30) or API host (26) in
   // punycode; field 29 the enclave's running incarnation or the receiving sidecar (20, 22, 24)
   EnclaveFields enclave = 42;               // 19, 20, 22, 24; on 19 its name rides in field 38
   BudgetFields budget = 43;                 // 21
-  string url = 44;                          // 23: the whole URL as the agent composed it
+  string url = 44;                          // 23: the composed URL. 30: the exact HTTPS URL for the one-click POST
   string tool = 45;                         // 24: the tool or ur command that sends
   SendFields send = 46;                     // 24: the whole of what is sent, rendered as untrusted text
   ContextFields context = 47;               // 24: harness_continue's, or a run's crossing
@@ -20020,6 +20022,9 @@ enum SidecarActionKind {                    // §5.4's order, new kinds appendin
   SIDECAR_ACTION_KIND_FETCH_UNLISTED_URL = 23; SIDECAR_ACTION_KIND_TAINTED_SEND = 24;
   SIDECAR_ACTION_KIND_CALENDAR_WRITE = 25; SIDECAR_ACTION_KIND_SERVICE_WRITE = 26;
   SIDECAR_ACTION_KIND_SUPPORT_SEND = 27;    // DESIGN-COMPUTE.md §28.8's message to URnetwork's support
+  SIDECAR_ACTION_KIND_PROGRAM_SHARE = 28;
+  SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE = 29;
+  SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE = 30;   // §15.9's confirmed one-click unsubscribe (QD-1753, QD-1861)
 }
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
 enum ApprovalVerdict { APPROVAL_VERDICT_UNSPECIFIED = 0; APPROVAL_VERDICT_APPROVE = 1; APPROVAL_VERDICT_DENY = 2; }
@@ -20038,9 +20043,11 @@ bytes      the leaf hash covers Signed.body, the header's bytes exactly as store
 kinds      RECORD.md's v1 registry; an unknown kind is kept, verified and shown generically, never refused
 values     CanonicalAction.kind, ApprovalRequest.risk and ApprovalDecision.decision and channel stay uint32, and
            record.proto declares their four enums, each 0 UNSPECIFIED, written by no one: SidecarActionKind 1
-           to 27 in §5.4's order, new kinds appending, 18 being §14.4's TL4 allowance (owner decision
-           436) and 19 to 27 DESIGN-COMPUTE.md's, at CanonicalAction version 5 alone (Compute's record
-           primitives, below), 27, support_send, the support skill's (owner decision 783);
+           to 30 in §5.4's order, new kinds appending, 18 being §14.4's TL4 allowance (owner decision
+           436) and 19 to 30 at CanonicalAction version 5 alone (Compute's record primitives, below).
+           Kind 27 is support_send (owner decision 783), 28 and 29 are program_share and program_schedule.
+           Kind 30, mail_unsubscribe, binds the stored message (3), list host in punycode (5) and whole HTTPS
+           URL (44). A changed message or destination requires fresh approval. No classifier decides this act.
            SidecarRisk 1 normal, 2 high; ApprovalVerdict
            (decision) 1 approve, 2 deny; ApprovalChannel (channel, and AclRequestRule.evidence) 1 device,
            2 presence, 3 harness, 4 auto, DESIGN-COMPUTE.md's, at ApprovalDecision version 3 alone, as

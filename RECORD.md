@@ -551,7 +551,7 @@ CanonicalAction.kind        1 publish, 2 listen, 3 forward, 4 expose, 5 egress_c
                             18 mail_tls_unauthenticated, 19 enclave_create, 20 enclave_egress_direct,
                             21 compute_budget_raise, 22 enclave_delete, 23 fetch_unlisted_url, 24 tainted_send,
                             25 calendar_write, 26 service_write, 27 support_send, 28 program_share,
-                            29 program_schedule (SidecarActionKind, in §5.4's order;
+                            29 program_schedule, 30 mail_unsubscribe (SidecarActionKind, in §5.4's order;
                             new kinds append)
 ApprovalRequest.risk        1 normal, 2 high (SidecarRisk; numeric order is the max §5.4 takes)
 ApprovalDecision.decision   1 approve, 2 deny (ApprovalVerdict)
