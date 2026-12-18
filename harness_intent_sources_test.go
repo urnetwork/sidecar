@@ -23,7 +23,7 @@ func TestHarnessPlanFirstReview(t *testing.T) {
 			detach = world.harness.UiBroker().AttachPerson(agent.Run().Id())
 		}
 		world.router.script(
-			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Write a sample","open_ended":true}`}, [3]string{"early", "write", `{"path":"early.txt","content":"blocked"}`}),
+			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Write a sample","open_ended":true,"asks":[{"text":"Save the notes"},{"text":"Add the date","answered":"header"}]}`}, [3]string{"early", "write", `{"path":"early.txt","content":"blocked"}`}),
 			harnessToolsCall([3]string{"later", "write", `{"path":"later.txt","content":"accepted"}`}),
 			harnessTextCall("Finished."))
 		log := harnessCollect(t, agent)
@@ -33,7 +33,8 @@ func TestHarnessPlanFirstReview(t *testing.T) {
 		if choice != "" {
 			events := log.until(t, HarnessEventUiRequest)
 			request := events[len(events)-1].UiRequest()
-			if request == nil || !slices.Equal(request.Options, []string{"Go", "Steer", "Stop"}) || !strings.Contains(request.Title, "Write a sample") {
+			if request == nil || !slices.Equal(request.Options, []string{"Go", "Steer", "Stop"}) || !strings.Contains(request.Title, "Write a sample") ||
+				!strings.Contains(request.Title, "Open request · Save the notes") || !strings.Contains(request.Title, "Claimed answer · Add the date · header") {
 				t.Fatalf("review %+v", request)
 			}
 			response := choice

@@ -211,9 +211,15 @@ func TestHarnessAmplifierReaderOrigins(t *testing.T) {
 		if err := child.WaitForIdle(t.Context()); err != nil {
 			t.Fatal(err)
 		}
+		func() {
+			reader := child.(*harnessAgent)
+			reader.stateLock.Lock()
+			defer reader.stateLock.Unlock()
+			reader.lastLeftOpen = []*HarnessThreadView{{Title: "unreviewed reader text", Untrusted: true}}
+		}()
 		answer, err := harnessAgentToolCall(t, world, parent, HarnessToolAgentWait, `{"agent":"reader"}`)
 		if text == `{"amount":12,"day":"2028-02-29"}` {
-			if err != nil || answer.Trust != HarnessToolTrusted || harnessAgentTestOut(t, answer).Message != text {
+			if err != nil || answer.Trust != HarnessToolTrusted || harnessAgentTestOut(t, answer).Message != text || len(harnessAgentTestOut(t, answer).LeftOpen) > 0 || harnessAgentTestOut(t, answer).Name != "" {
 				t.Fatalf("answer %v: %v", answer, err)
 			}
 		} else if err == nil {
@@ -270,8 +276,10 @@ func TestHarnessAmplifierPatchAndSignature(t *testing.T) {
 	model := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
 	model.HarnessStrength = HarnessStrengthStrong
 	model.Amplifiers = InferAmplifiers{EditFormat: "apply_patch", WorkingBudget: 4096}
+	model.BenchCache = []InferBenchCache{{TaskType: "files", Strength: "strong", InputTokens: 100, CachedTokens: 70}}
 	model.policyModel = &inferCatalogPolicyModel{
-		provider: model.Provider, model: model.Model, kind: model.Kind, label: model.Label,
+		benchCache: slices.Clone(model.BenchCache),
+		provider:   model.Provider, model: model.Model, kind: model.Kind, label: model.Label,
 		defaultEffort: model.DefaultEffort, providerEffort: model.DefaultEffort, providerModelId: model.Remote.ProviderModelId, harnessStrength: model.HarnessStrength, amplifiers: model.Amplifiers,
 	}
 	router := newHarnessScriptedRouter(t, model)
@@ -287,10 +295,18 @@ func TestHarnessAmplifierPatchAndSignature(t *testing.T) {
 	if err != nil || string(data) != "[]" || slices.Contains(held.toolSet.names, "edit") {
 		t.Fatalf("tools %v, data %q: %v", held.toolSet.names, data, err)
 	}
+	// A signed row binds the edit format and measured hit rate together.
+	// Changing either must invalidate both parts of the copied row.
+	model.BenchCache[0].CachedTokens++
+	changed := newHarnessScriptedRouter(t, model).catalog.entries[0]
+	if changed.Amplifiers != (InferAmplifiers{}) || len(changed.BenchCache) != 0 {
+		t.Fatal("signed capabilities survived an unsigned cache change")
+	}
+	model.BenchCache[0].CachedTokens--
 	model.Amplifiers.EditFormat = "write"
-	copied := newHarnessScriptedRouter(t, model)
-	if copied.catalog.entries[0].Amplifiers != (InferAmplifiers{}) {
-		t.Fatal("unsigned change to edit format survived")
+	copied := newHarnessScriptedRouter(t, model).catalog.entries[0]
+	if copied.Amplifiers != (InferAmplifiers{}) || len(copied.BenchCache) != 0 {
+		t.Fatal("signed capabilities survived an unsigned edit format change")
 	}
 	for _, invalid := range []InferAmplifiers{{EditFormat: "shell"}, {WorkingBudget: model.ContextWindow + 1}, {ParallelAttempts: 1}, {Compaction: "?"}} {
 		model.Amplifiers = invalid
