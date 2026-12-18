@@ -108,7 +108,7 @@ func (self *gitFileActivity) Remove(name string) error {
 
 // The completed rescan must confirm the same device, disappearance of the
 // old name and, for a move, the same identity at the destination.
-func (self *gitFileActivity) publish(callId string) {
+func (self *gitFileActivity) publish(key fileActivityKey) {
 	if len(self.links) == 0 {
 		return
 	}
@@ -126,5 +126,5 @@ func (self *gitFileActivity) publish(callId string) {
 		}
 		links = append(links, link)
 	}
-	self.workspace.names.activity(callId, links...)
+	self.workspace.names.activity(key, links...)
 }

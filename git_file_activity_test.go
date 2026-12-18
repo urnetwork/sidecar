@@ -141,12 +141,12 @@ func TestFileLinkGitDirectory(t *testing.T) {
 		}
 	}
 	activity := &gitFileActivity{workspace: world.workspace, links: body.Links}
-	activity.publish("pending")
+	activity.publish(world.fileKey("pending"))
 	world.workspace.names.setDevice(NewId())
 	if len(world.recordFiles("pending", nil).Links) != 0 {
 		t.Fatal("switched device inherited pending activity")
 	}
-	activity.publish("another")
+	activity.publish(world.fileKey("another"))
 	if len(world.recordFiles("another", nil).Links) != 0 {
 		t.Fatal("switched device inherited activity")
 	}
@@ -177,7 +177,7 @@ func TestFileLinkLocalMutation(t *testing.T) {
 	var file Id
 	var latest string
 	for _, text := range []string{"first", "second"} {
-		links := world.workspace.names.takeActivity(text)
+		links := world.workspace.names.takeActivity(world.fileKey(text))
 		sum := sha256.Sum256([]byte(text))
 		if len(links) != 1 || !bytes.Equal(links[0].Sha256, sum[:]) {
 			t.Fatalf("incorrect writer digest for %s", text)
@@ -202,10 +202,63 @@ func TestFileLinkLocalMutation(t *testing.T) {
 	call(t, "edit", "edit", `{"path":"same.md","edits":[{"oldText":"`+latest+`","newText":"edited"}]}`)
 	call(t, "overwrite", "write", `{"path":"same.md","content":"next"}`)
 	for id, content := range map[string]string{"read": latest, "edit": "edited", "overwrite": "next"} {
-		links := world.workspace.names.takeActivity(id)
+		links := world.workspace.names.takeActivity(world.fileKey(id))
 		sum := sha256.Sum256([]byte(content))
 		if len(links) != 1 || !bytes.Equal(links[0].Sha256, sum[:]) || Id(links[0].FileId) != file {
 			t.Fatalf("%s inherited another call's version", id)
 		}
+	}
+}
+
+// The journal and tool must agree on the complete identity of a call.
+func (self *gitTestToolWorld) fileKey(id string) fileActivityKey {
+	return fileActivityKey{agentId: self.run.AgentId(), runId: self.run.Id(), callId: id}
+}
+
+// Two agents in a shared workspace can both use the model's call id c.
+// A refusal or journal delivery must consume only its own result.
+func TestFileLinkSharedWorkspaceCalls(t *testing.T) {
+	first := newGitTestToolWorld(t, nil)
+	second := newGitTestToolWorld(t, nil)
+	second.workspace = first.workspace
+	first.workspace.names.setDevice(NewId())
+	first.git("-C", "repo", "init")
+	first.write("repo/one.md", "first")
+	first.write("repo/two.md", "second")
+	first.git("add", "-A")
+	first.git("commit", "-m", "files")
+	move := func(world *gitTestToolWorld, from, to string) {
+		t.Helper()
+		if _, got := world.git("mv", from, to); got.ExitCode != 0 {
+			t.Fatalf("move %s to %s failed", from, to)
+		}
+	}
+	expect := func(world *gitTestToolWorld, path string) {
+		t.Helper()
+		body := world.recordFiles("c", nil)
+		if len(body.Links) != 1 || body.Links[0].Path != path || Id(body.Links[0].AgentId) != world.run.AgentId() {
+			t.Fatalf("wrong activity at %s", path)
+		}
+	}
+	move(first, "one.md", "first.md")
+	move(second, "two.md", "second.md")
+	later := first.fileKey("c")
+	later.runId = NewId()
+	if len(first.workspace.names.takeActivity(later)) != 0 {
+		t.Fatal("another run consumed an earlier call")
+	}
+	expect(first, "repo/first.md")
+	expect(second, "repo/second.md")
+	move(first, "first.md", "one.md")
+	move(second, "second.md", "two.md")
+	if _, got := second.git("mv", "missing.md", "other.md"); got.ExitCode == 0 {
+		t.Fatal("expected refusal")
+	}
+	if len(second.recordFiles("c", nil).Links) != 0 {
+		t.Fatal("failed retry retained stale activity")
+	}
+	expect(first, "repo/one.md")
+	if len(first.workspace.names.calls) != 0 {
+		t.Fatal("consumed calls retained")
 	}
 }
