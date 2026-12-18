@@ -60,6 +60,10 @@ func TestHarnessMemoryVaultVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
+		project: func(text []byte) ([]byte, int, error) {
+			clean, matches := redactor.Redact(text)
+			return clean, len(matches), nil
+		},
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
 			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
 		},
@@ -78,7 +82,7 @@ func TestHarnessMemoryVaultVersions(t *testing.T) {
 		if strings.Contains(string(raw.Bytes()), text[start:end]) {
 			t.Fatal("secret reached the vault")
 		}
-		memory, err := harnessReadMemory(raw)
+		memory, err := store.read(raw)
 		if err != nil {
 			t.Fatal(err)
 		}
