@@ -1,0 +1,379 @@
+//go:build !ios_extension
+
+// The ref's unbucketed names partition (§39.5, QD-1943). A writer folds its delta
+// into the sealed shards in the same statement, including the manifest's version
+// check even when the number of shards stays unchanged.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"io/fs"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A path at the ref head. The identity survives revisions of the same file.
+type FileName struct {
+	Path           string
+	FileId         Id
+	Kind           string
+	Size           uint64
+	Version        uint64
+	ChangedSeconds int64
+	WriterId       Id
+	Hidden         bool
+	Ignored        bool
+	Binary         bool
+	Tainted        bool
+	Outside        bool
+}
+
+// A file's identity has no clock bits.
+func newFileIdentity() Id {
+	var id Id
+	rand.Read(id[:])
+	return id
+}
+
+// Use a separate label and no chunk number, including for an empty file.
+func indexNameKey(refKey []byte, refId Id, name string) [indexIdByteCount]byte {
+	mac := hmac.New(sha256.New, refKey)
+	mac.Write([]byte("UR evs 1.0 name"))
+	mac.Write(refId[:])
+	mac.Write(binary.BigEndian.AppendUint16(nil, uint16(len(name))))
+	mac.Write([]byte(name))
+	return [indexIdByteCount]byte(mac.Sum(nil)[:indexIdByteCount])
+}
+
+// A locator must be usable as written. Never use the cut prefix of another path.
+func indexNameAllowed(name string) bool {
+	if !utf8.ValidString(name) || len(name) > indexLocatorMaxByteCount || name == "." || !fs.ValidPath(name) || strings.ContainsAny(name, "\x00\r\n") {
+		return false
+	}
+	for component := range strings.SplitSeq(name, "/") {
+		if strings.EqualFold(component, ".git") || strings.EqualFold(component, ".ur-index") {
+			return false
+		}
+	}
+	return true
+}
+
+// The order of the flags is part of the sealed encoding.
+func (self *FileName) flags() string {
+	flags := []string{}
+	if self.Hidden {
+		flags = append(flags, "hidden")
+	}
+	if self.Ignored {
+		flags = append(flags, "ignored")
+	}
+	if self.Binary {
+		flags = append(flags, "binary")
+	}
+	return strings.Join(flags, " ")
+}
+
+// The document key covers only the path under the ref. Its postings must never
+// include the ids or other display metadata.
+func (self *FileName) document(normalizer *indexNormalizer, refKey []byte, refId Id, companion bool) (*indexShardDocument, error) {
+	if !indexNameAllowed(self.Path) {
+		return nil, indexMalformed("invalid name path")
+	}
+	keys, err := normalizer.documentKeys([]indexTextField{{number: indexFieldTitle, text: strings.NewReader(self.Path)}})
+	if err != nil {
+		return nil, err
+	}
+	row := &indexRow{docKind: indexDocName, locator: self.Path, trigramCount: uint64(len(keys)), byteCount: self.Size}
+	if self.Outside {
+		row.flags |= indexRowOutside
+	}
+	if self.Tainted {
+		row.flags |= indexRowTainted
+	}
+	if companion {
+		row.refId = refId.Bytes()
+	}
+	row.fields[6] = hex.EncodeToString(self.FileId[:])
+	row.fields[7] = self.Kind
+	row.fields[8] = self.flags()
+	row.fields[9] = hex.EncodeToString(self.WriterId[:])
+	if err := indexCheckNameRow(indexPathNamesShard, row); err != nil {
+		return nil, err
+	}
+	return &indexShardDocument{key: indexNameKey(refKey, refId, self.Path), row: row, keys: keys, version: self.Version, timeSeconds: uint64(self.ChangedSeconds)}, nil
+}
+
+// Decode ids as bytes, never as timestamps, and reject ambiguous metadata.
+func indexFileName(row *indexRow) (*FileName, error) {
+	file := &FileName{Path: row.locator, Kind: row.fields[7], Size: row.byteCount, Tainted: row.flags&indexRowTainted != 0, Outside: row.flags&indexRowOutside != 0}
+	if !indexNameAllowed(file.Path) || row.chunk != 0 || row.flags & ^(indexRowTainted|indexRowOutside) != 0 ||
+		(file.Kind != "file" && file.Kind != "folder" && file.Kind != "link") {
+		return nil, indexMalformed("invalid name metadata")
+	}
+	for field, value := range row.fields {
+		switch field {
+		case 6, 9:
+			id, err := hex.DecodeString(value)
+			if err != nil || len(id) != indexIdByteCount || value != strings.ToLower(value) || bytes.Equal(id, make([]byte, indexIdByteCount)) {
+				return nil, indexMalformed("invalid name identity")
+			}
+			if field == 6 {
+				file.FileId = Id(id)
+			} else {
+				file.WriterId = Id(id)
+			}
+		case 7:
+		case 8:
+			flags := strings.Fields(value)
+			file.Hidden = slices.Contains(flags, "hidden")
+			file.Ignored = slices.Contains(flags, "ignored")
+			file.Binary = slices.Contains(flags, "binary")
+			if file.flags() != value {
+				return nil, indexMalformed("invalid name flags")
+			}
+		default:
+			if value != "" {
+				return nil, indexMalformed("unexpected name field")
+			}
+		}
+	}
+	return file, nil
+}
+
+// Kind 5 lives only in the names partition.
+func indexCheckNameRow(kind indexPathKind, row *indexRow) error {
+	if (kind == indexPathNamesShard) != (row.docKind == indexDocName) {
+		return indexMalformed("mixed name and content rows")
+	}
+	if kind == indexPathNamesShard {
+		_, err := indexFileName(row)
+		return err
+	}
+	return nil
+}
+
+// Verify a snapshot before using it as the basis of either a read or a write.
+// A missing shard is a coverage gap, never a reason to replace a partial index.
+func (self *indexView) readNames(ctx context.Context, refKey []byte) ([]*indexLayoutShard, map[[indexIdByteCount]byte]*FileName, error) {
+	root := self.writeRoot()
+	files := map[[indexIdByteCount]byte]*FileName{}
+	if root.namesManifestFile == nil {
+		if len(root.namesShardFiles) != 0 {
+			return nil, nil, indexMalformed("names without manifest")
+		}
+		return nil, files, nil
+	}
+	validated, err := self.readValidated(ctx, root.namesManifestFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	if validated == nil {
+		return nil, nil, indexMalformed("unreadable names manifest")
+	}
+	manifest := validated.message.(*protocol.IndexManifest)
+	shards := self.manifestShards(manifest, root.namesManifestFile, root.namesShardFiles, root.paths.namesShard)
+	if len(shards) != len(manifest.Shards) || len(shards) != len(root.namesShardFiles) {
+		return nil, nil, indexMalformed("incomplete names manifest")
+	}
+	layout := []*indexLayoutShard{}
+	for _, held := range shards {
+		shard, err := self.shard(ctx, held)
+		if err != nil {
+			return nil, nil, err
+		}
+		if shard == nil {
+			return nil, nil, indexMalformed("unreadable names shard")
+		}
+		layout = append(layout, indexLayoutShardOf(held.path.shardNumber, held.file, shard))
+		for _, doc := range shard.documents {
+			if self.erased(doc.key, doc.version) {
+				continue
+			}
+			file, err := indexFileName(doc.row)
+			if err != nil {
+				return nil, nil, err
+			}
+			refId := self.refId
+			if self.companion {
+				refId = Id(doc.row.refId)
+			}
+			if indexNameKey(refKey, refId, file.Path) != doc.key || files[doc.key] != nil {
+				return nil, nil, indexMalformed("wrong or repeated name key")
+			}
+			file.Version = doc.version
+			file.ChangedSeconds = int64(doc.timeSeconds)
+			files[doc.key] = file
+		}
+	}
+	return layout, files, nil
+}
+
+// Fold removals before appending replacements. Copies that merely have identical
+// content are distinct files and never inherit one another's links.
+func (self *indexView) writeNames(ctx context.Context, plan *EvsWritePlan, changes []*indexWriterChange, refKey []byte, writerId Id, signedTimeMs int64, normalizer *indexNormalizer, padKey *indexPadKey) ([]*indexPushFile, []*indexPushRemoval, error) {
+	layout, files, err := self.readNames(ctx, refKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	byPath := map[string]*indexWriterChange{}
+	for _, change := range changes {
+		byPath[change.planned.Path] = change
+	}
+	changed := map[[indexIdByteCount]byte]bool{}
+	appended := []*indexLayoutEntry{}
+	for _, planned := range plan.Paths {
+		if !indexNameAllowed(planned.Path) {
+			continue
+		}
+		change := byPath[planned.Path]
+		if change == nil && planned.Kind != protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY {
+			continue
+		}
+		key := indexNameKey(refKey, plan.RefId, planned.Path)
+		if planned.Remove {
+			if files[key] != nil {
+				changed[key] = true
+			}
+			continue
+		}
+		if planned.Version == 0 || self.erased(key, planned.Version) {
+			continue
+		}
+		file := &FileName{Path: planned.Path, Kind: "folder", WriterId: writerId, ChangedSeconds: int64(indexEntrySeconds(signedTimeMs)), Version: planned.Version, Tainted: plan.Tainted, Hidden: strings.Contains("/"+planned.Path, "/.")}
+		if old := files[key]; old != nil && planned.BaseEntryVersion != 0 {
+			file.FileId = old.FileId
+		} else {
+			file.FileId = newFileIdentity()
+		}
+		if change != nil {
+			file.Kind = "file"
+			if planned.Fields.GetMode() == 0o120000 {
+				file.Kind = "link"
+			}
+			file.Binary = change.binary
+			file.Size = uint64(change.write.Content.Size())
+			file.Outside = change.write.Outside
+		}
+		document, err := file.document(normalizer, refKey, plan.RefId, self.companion)
+		if err != nil {
+			return nil, nil, err
+		}
+		changed[key] = true
+		appended = append(appended, &indexLayoutEntry{document: document})
+	}
+	return self.layoutNames(layout, changed, appended, padKey)
+}
+
+// The file writer and git companion use identical padded layout and
+// manifest replacement rules. The root comparison guards every edit.
+func (self *indexView) layoutNames(layout []*indexLayoutShard, changed map[[indexIdByteCount]byte]bool, appended []*indexLayoutEntry, padKey *indexPadKey) ([]*indexPushFile, []*indexPushRemoval, error) {
+	if len(changed) == 0 {
+		return nil, nil, nil
+	}
+	slices.SortFunc(appended, indexCompareLayoutEntries)
+	root := self.writeRoot()
+	result, err := indexLayout(&indexLayoutArgs{root: root, names: true, fileType: indexFileAllShard, shards: layout,
+		keepDocument:  func(doc *indexShardDocument) bool { return !changed[doc.key] && !self.erased(doc.key, doc.version) },
+		keepTombstone: func(_ *indexShardTombstone) bool { return false },
+		appended:      appended, padKey: padKey, tables: indexLinkedTables(), companion: self.companion, settings: self.settings})
+	if err != nil {
+		return nil, nil, err
+	}
+	manifest, err := indexEncodeManifest(&protocol.IndexManifest{Shards: result.manifestShards}, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	commit := &indexPushFile{path: root.paths.namesManifest(), plaintext: manifest}
+	if root.namesManifestFile != nil {
+		commit.replaces = root.namesManifestFile.version
+	}
+	writes := []*indexPushFile{commit}
+	for _, shard := range result.files {
+		writes = append(writes, &indexPushFile{path: shard.path.String(), plaintext: shard.file, replaces: shard.replaces})
+	}
+	return writes, result.removals, nil
+}
+
+// The companion has already checked the path against the effective head.
+// Only sources removed in this same commit can be rename candidates.
+type indexNameChange struct {
+	ref   *indexCompanionRef
+	unit  *indexJournalUnit
+	name  string
+	state *indexContentState
+}
+
+// The bundled git supplies its rename detector on hosts that run git.
+var indexGitNameMoves func(context.Context, []*indexNameChange) (map[string]string, error)
+
+// Apply a commit at a time so a matching removal in another ref, or
+// another version on this ref, never transfers a link to a copy.
+func (self *indexView) companionNames(ctx context.Context, args *indexCompanionArgs, changes []*indexNameChange, deleted map[Id]*indexJournalDocument, normalizer *indexNormalizer, padKey *indexPadKey) ([]*indexPushFile, []*indexPushRemoval, error) {
+	layout, old, err := self.readNames(ctx, args.refKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	changed := map[[indexIdByteCount]byte]bool{}
+	for id := range deleted {
+		for key, file := range old {
+			if indexNameKey(args.refKey, id, file.Path) == key {
+				changed[key] = true
+			}
+		}
+	}
+	commits := map[*indexJournalUnit][]*indexNameChange{}
+	for _, change := range changes {
+		commits[change.unit] = append(commits[change.unit], change)
+	}
+	appended := []*indexLayoutEntry{}
+	for unit, paths := range commits {
+		var moved map[string]string
+		if indexGitNameMoves != nil {
+			moved, err = indexGitNameMoves(ctx, paths)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		for _, change := range paths {
+			state := change.state
+			key := indexNameKey(args.refKey, unit.refId, change.name)
+			changed[key] = true
+			if state.removed || state.unopenable || state.content == nil || self.erased(key, state.version) {
+				continue
+			}
+			file := &FileName{Path: change.name, Kind: "file", Version: state.version, WriterId: args.writer, Size: state.byteCount, ChangedSeconds: int64(indexEntrySeconds(unit.signedTimeMs)), Hidden: strings.Contains("/"+change.name, "/."), Tainted: state.tainted, Outside: state.outside}
+			previous := old[key]
+			if from := moved[file.Path]; from != "" {
+				previous = old[indexNameKey(args.refKey, unit.refId, from)]
+			}
+			if previous != nil {
+				file.FileId = previous.FileId
+			} else {
+				file.FileId = newFileIdentity()
+			}
+			prefix := make([]byte, min(uint64(self.settings.SniffByteCount), state.byteCount))
+			if len(prefix) > 0 {
+				if _, err := state.content.ReadAt(prefix, 0); err != nil {
+					return nil, nil, err
+				}
+			}
+			_, text := indexSniff(prefix, self.settings)
+			file.Binary = !text
+			document, err := file.document(normalizer, args.refKey, unit.refId, true)
+			if err != nil {
+				return nil, nil, err
+			}
+			appended = append(appended, &indexLayoutEntry{document: document})
+		}
+	}
+	return self.layoutNames(layout, changed, appended, padKey)
+}

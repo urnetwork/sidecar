@@ -696,6 +696,8 @@ message TranscriptBody {                    // transcript: a chunk of §16.7's t
   uint64 first_line = 1; uint32 line_count = 2;
   bytes lines = 3;                          // the harness's JSONL lines after redaction, <= 1 MiB
   bool truncated = 4;
+  repeated FileLink links = 5;              // <= 1,024: the files the lines mention or their calls touched,
+                                            // made at ingest (DESIGN-COMPUTE.md 39.8)
 }
 message ToolCallBody {                      // tool_call: §16.7's PostToolUse family and the daemon's MCP calls
   string tool_name = 1; string tool_use_id = 2; uint32 tool_class = 3;  // tool_class as PermissionBody
@@ -703,6 +705,22 @@ message ToolCallBody {                      // tool_call: §16.7's PostToolUse f
   int64 started_millis = 6; int64 ended_millis = 7; int32 exit_code = 8;
   repeated string paths = 9;                // <= 256: the paths the call names
   bool truncated = 10;
+  repeated FileLink links = 11;             // <= 256: each path resolved to its file (DESIGN-COMPUTE.md 39.8)
+}
+message FileLink {                          // a link from text, or from a call, to a file (DESIGN-COMPUTE.md 39.8)
+  uint32 kind = 1;                          // 1 mention, 2 read, 3 wrote, 4 created, 5 moved, 6 deleted,
+                                            // 7 opened, 8 exported
+  uint32 who = 2;                           // 1 the person, 2 an agent, 3 a harness
+  bytes agent_id = 3;                       // who 2
+  uint64 start = 4; uint32 length = 5;      // the span's bytes in its item's or line's text; 0, 0 for a call
+  uint32 where = 6;                         // 1 a repo's ref, 2 a workspace, 3 a folder on a device, 4 an enclave
+  bytes repo_id = 7; bytes ref_id = 8;      // where 1
+  bytes sidecar_id = 9;                     // where 2 to 4: the device or enclave that holds the file
+  bytes file_id = 10;                       // 16 B: the names index's (DESIGN-COMPUTE.md 39.5)
+  string written = 11;                      // the path as the text wrote it, <= 512 B
+  string path = 12;                         // the path it resolved to then, <= 512 B
+  bytes sha256 = 13;                        // the content's SHA-256 then, where this device held it
+  uint64 version = 14;                      // its entry version then, in EVS
 }
 message HookEventBody {                     // hook_event: the payload ur hook passed, after redaction, <= 1 MiB
   string event = 1;                         // the harness's event name
@@ -846,6 +864,8 @@ message SessionEntryBody {                  // session_entry: one message of a r
                                             // mark; bit 1 private, §7.8's (CO-43)
   bytes program_id = 13;                    // 16 bytes, only on the root of a program's run (§29.13)
   bytes schedule_id = 14;                   // 16 bytes, alongside program_id on a scheduled run
+  repeated FileLink links = 15;             // <= 256: the files this node's text mentions and its tool calls
+                                            // touched (§39.8; RECORD.md section 6.4's FileLink)
 }
 message SessionPart {
   string pointer = 1;                       // RFC 6901 pointer to the part within the item

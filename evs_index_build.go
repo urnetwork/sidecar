@@ -156,6 +156,8 @@ const (
 
 // What one content ref gave a build.
 type indexBuildRef struct {
+	// File and git names travel beside the content entries, outside all buckets.
+	names []*indexLayoutEntry
 	refId Id
 	// The pin p_R, and the horizon the build raises the ref to: the pin, or one below a record log's first blocked
 	// card.
@@ -293,6 +295,7 @@ func (self *IndexBuilder) attempt(ctx context.Context, outcome *indexBuildOutcom
 
 	// 3 and 4: each content ref's pin, read after the index, and its documents there
 	outcome.refs = nil
+	names := []*indexLayoutEntry{}
 	entries := []*indexEntry{}
 	rows := []*protocol.IndexCoverage{}
 	for _, content := range self.args.contents {
@@ -305,6 +308,7 @@ func (self *IndexBuilder) attempt(ctx context.Context, outcome *indexBuildOutcom
 		}
 		outcome.refs = append(outcome.refs, ref)
 		entries = append(entries, refEntries...)
+		names = append(names, ref.names...)
 		if 0 < ref.horizon {
 			rows = append(rows, &protocol.IndexCoverage{RefId: ref.refId.Bytes(), Version: ref.horizon, Horizon: true})
 		}
@@ -327,6 +331,7 @@ func (self *IndexBuilder) attempt(ctx context.Context, outcome *indexBuildOutcom
 		root:         root,
 		listing:      listing,
 		entries:      entries,
+		names:        names,
 		rows:         rows,
 		builder:      self.args.builder,
 		signedTimeMs: signedTime.UnixMilli(),
@@ -389,9 +394,18 @@ func (self *IndexBuilder) collect(ctx context.Context, view *indexView, normaliz
 	if err != nil {
 		return nil, nil, err
 	}
+	var oldNames map[[indexIdByteCount]byte]*FileName
+	if view.repoKind == protocol.RepoKind_REPO_KIND_GENERAL && !self.args.groupInbox {
+		_, oldNames, err = view.readNames(ctx, self.args.refKey)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	versionWriter := map[uint64]Id{}
 	versionTimeMs := map[uint64]int64{}
 	for _, push := range pushes {
 		versionTimeMs[push.version] = push.signedTimeMs
+		versionWriter[push.version] = push.signer
 	}
 	paths := []string{}
 	err = content.Paths(ctx, ref.pin, func(path string, byteCount uint64) error {
@@ -426,6 +440,32 @@ func (self *IndexBuilder) collect(ctx context.Context, view *indexView, normaliz
 		if !ok {
 			// a version whose push the reader did not give takes the build's own time, which places it no older
 			timeMs = signedTime.UnixMilli()
+		}
+		if signer := versionWriter[state.commitVersion]; oldNames != nil && signer != (Id{}) && indexNameAllowed(path) && state.content != nil {
+			key := indexNameKey(self.args.refKey, refId, path)
+			if !view.erased(key, state.version) {
+				file := &FileName{Path: path, Kind: "file", WriterId: signer, Version: state.version, ChangedSeconds: int64(indexEntrySeconds(timeMs)), Size: state.byteCount, Tainted: state.tainted, Outside: state.outside, Hidden: strings.Contains("/"+path, "/.")}
+				if old := oldNames[key]; old != nil {
+					file.FileId = old.FileId
+					file.Kind = old.Kind
+					file.Ignored = old.Ignored
+				} else {
+					file.FileId = newFileIdentity()
+				}
+				prefix := make([]byte, min(uint64(view.settings.SniffByteCount), state.byteCount))
+				if len(prefix) > 0 {
+					if _, err := state.content.ReadAt(prefix, 0); err != nil {
+						return nil, nil, err
+					}
+				}
+				_, text := indexSniff(prefix, view.settings)
+				file.Binary = !text
+				document, err := file.document(normalizer, self.args.refKey, refId, view.companion)
+				if err != nil {
+					return nil, nil, err
+				}
+				ref.names = append(ref.names, &indexLayoutEntry{document: document})
+			}
 		}
 		if err := extractor.extract(path, state, timeMs); err != nil {
 			return nil, nil, err
@@ -564,7 +604,9 @@ func (self *indexBuildExtractor) registered(document *IndexDocument, timeMs int6
 
 // What one build writes, all of it at the build's base.
 type indexBuildPlanArgs struct {
-	view *indexView
+	// Unbucketed names for the general refs in this build.
+	names []*indexLayoutEntry
+	view  *indexView
 	// The root the build writes, as the base holds it.
 	root *indexViewRoot
 	// Every file the ref lists at the base, which the build replaces or removes under its root.
@@ -708,6 +750,27 @@ func indexPlanBuild(ctx context.Context, args *indexBuildPlanArgs) (*indexBuildP
 		return nil, err
 	}
 	files = append(files, &indexPushFile{path: fresh.paths.allManifest(), plaintext: allManifest})
+
+	if len(args.names) > 0 || root.namesManifestFile != nil {
+		slices.SortFunc(args.names, indexCompareLayoutEntries)
+		names, err := indexLayout(&indexLayoutArgs{
+			root: fresh, names: true, fileType: indexFileAllShard, appended: args.names,
+			keepDocument:  func(_ *indexShardDocument) bool { return true },
+			keepTombstone: func(_ *indexShardTombstone) bool { return false },
+			padKey:        args.padKey, tables: args.tables, companion: view.companion, settings: settings,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range names.files {
+			files = append(files, &indexPushFile{path: file.path.String(), plaintext: file.file})
+		}
+		manifest, err := indexEncodeManifest(&protocol.IndexManifest{Shards: names.manifestShards}, true)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, &indexPushFile{path: fresh.paths.namesManifest(), plaintext: manifest})
+	}
 
 	// the builder's head in the bucket of t, carrying the horizon rows
 	head, err := indexPlanHead(ctx, &indexHeadPlanArgs{
