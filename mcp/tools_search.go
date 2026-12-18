@@ -153,7 +153,12 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 	}
 	// read once a call: while the switch is off, or cannot be read, no hit of mail is shown
 	mailOff := mcpMailSwitchCheck(ctx, call) != nil
+	var visible func(context.Context, *sidecar.SearchHitRef) bool
+	if host, ok := network.(*mcpSidecarNetwork); ok && host.Sidecar != nil {
+		visible = host.Sidecar.AgentSearchVisible
+	}
 	return &sidecar.SearchToolEnv{
+		Visible: visible,
 		Session: call.Session.SearchSessionId(),
 		Taint:   result.Untrusted,
 		Fence:   result.Fence,

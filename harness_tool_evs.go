@@ -301,6 +301,8 @@ func harnessEvsError(err error) error {
 	}
 	var conflict *EvsPathConflictError
 	switch {
+	case errors.Is(err, ErrHarnessVersionHeld):
+		return ErrHarnessVersionHeld
 	case errors.As(err, &conflict), errors.Is(err, ErrEvsPathMoved):
 		return errHarnessEvsConflict
 	case errors.Is(err, ErrEvsGitRef):
@@ -388,6 +390,7 @@ type harnessEvsListIn struct {
 
 // One child a listing names, MCP's.
 type harnessEvsEntryOut struct {
+	Held       bool   `json:"held,omitempty"`
 	Name       string `json:"name"`
 	Kind       string `json:"kind"`
 	Versioning string `json:"versioning,omitempty"`
@@ -423,6 +426,7 @@ type harnessEvsVersionOut struct {
 
 // evs_history's data, MCP's.
 type harnessEvsHistoryOut struct {
+	Held        bool                    `json:"held,omitempty"`
 	Path        string                  `json:"path"`
 	HeadVersion uint64                  `json:"head_version"`
 	Versions    []*harnessEvsVersionOut `json:"versions"`
@@ -438,6 +442,7 @@ type harnessEvsReadIn struct {
 
 // evs_read's data, MCP's.
 type harnessEvsReadOut struct {
+	Held            bool   `json:"held,omitempty"`
 	Path            string `json:"path"`
 	Version         uint64 `json:"version"`
 	CommitVersion   uint64 `json:"commit_version"`
@@ -569,7 +574,7 @@ func harnessEvsList(ctx context.Context, tool *harnessDesignTool, call *HarnessC
 		if !in.IncludeIndex && (full == harnessEvsIndexName || strings.HasPrefix(full, harnessEvsIndexName+"/")) {
 			continue
 		}
-		shown := &harnessEvsEntryOut{Name: string(entry.Name), Kind: harnessEvsEntryKindName(entry.Kind)}
+		shown := &harnessEvsEntryOut{Held: entry.Held, Name: string(entry.Name), Kind: harnessEvsEntryKindName(entry.Kind)}
 		if entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY {
 			shown.Versioning = harnessEvsVersioningName(entry.Versioning)
 		}
@@ -614,7 +619,7 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 	if err != nil {
 		return nil, harnessEvsError(err)
 	}
-	out := &harnessEvsHistoryOut{Path: path, HeadVersion: history.HeadVersion, Versions: []*harnessEvsVersionOut{}}
+	out := &harnessEvsHistoryOut{Held: history.Held, Path: path, HeadVersion: history.HeadVersion, Versions: []*harnessEvsVersionOut{}}
 	for _, version := range history.Versions {
 		state := version.State
 		if state == "" {
@@ -671,6 +676,8 @@ func harnessEvsReadOf(network harnessDesignNetwork, call *HarnessCall, in *harne
 func harnessEvsTrust(info *EvsFileInfo, ownSidecarId Id) string {
 	provenance := info.Provenance
 	switch {
+	case info.ContainerRead:
+		return harnessDesignTrustUntrusted
 	case provenance == nil || provenance.Tainted || provenance.Imported || provenance.Refused:
 		return harnessDesignTrustUntrusted
 	case info.SignerSidecarId == ownSidecarId:
@@ -776,7 +783,7 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 		}
 	}
 	result.Meter(int64(content.buffer.Len()))
-	out := &harnessEvsReadOut{
+	out := &harnessEvsReadOut{Held: info.Held,
 		Path:          ref.Path,
 		Version:       info.Version,
 		CommitVersion: info.CommitVersion,

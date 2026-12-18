@@ -232,7 +232,12 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 // The environment one call searches in: the run's session, its taint through the result, MCP's markers, the network's
 // credentials as the matcher, the guard on every hit, and the person's sign_in_mail switch as the network reads it.
 func harnessSearchEnv(ctx context.Context, call *HarnessCall, network harnessDesignNetwork, result *harnessDesignResult, matches func(text []byte) bool) *SearchToolEnv {
+	var visible func(context.Context, *SearchHitRef) bool
+	if host, ok := network.(*harnessSidecarNetwork); ok && host.sidecar != nil {
+		visible = host.sidecar.AgentSearchVisible
+	}
 	return &SearchToolEnv{
+		Visible: visible,
 		Session: harnessSearchSession(call),
 		Taint:   result.Untrusted,
 		Fence:   result.Fence,
