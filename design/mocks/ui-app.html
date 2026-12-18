@@ -3166,7 +3166,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
 .examples .ex-choices a:focus-visible{outline-offset:-3px}
 .examples .ex-sheet{margin:0 0 32px;scroll-margin-top:24px;display:grid;gap:25px;align-items:start;grid-template-columns:minmax(0,405px) minmax(0,1fr)}
 .examples .ex-sheet[hidden]{display:none}
-.examples .ex-sheet.ex-wide{display:block}
+.examples .ex-sheet.ex-wide:not([hidden]){display:block}
 .examples .ex-sheet figcaption{color:var(--ink-2);font:400 15px/1.6 var(--f-text);max-width:540px;overflow-wrap:anywhere}
 .examples .ex-wide figcaption{margin-top:22px;max-width:760px}
 .examples .ex-sheet figcaption strong{display:block;font:700 20px/1.35 var(--f-title);color:var(--ink);margin:6px 0 11px}
@@ -3262,8 +3262,9 @@ document.addEventListener("DOMContentLoaded",()=>{
       event.preventDefault();
       show(group,link);
       history.replaceState(null,"",link.hash);
+      link.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
       if (matchMedia("(max-width:700px)").matches)
-        menu.scrollIntoView({block:"start"});
+        menu.scrollIntoView({block:"start",behavior:"instant"});
     });
   }
   addEventListener("hashchange",findExample);
