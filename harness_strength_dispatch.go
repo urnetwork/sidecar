@@ -129,7 +129,7 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	tokens := tools.tokens(settings, harnessStrengthSkillText(strength, skill))
+	tokens := tools.tokens(settings, harnessStrengthSkillText(strength, self.harness.withThreadGuidance(strength, self.controls, skill), self.spec.Tools...))
 	if budget := harnessToolBudget(settings, selection.Entry); !(strength == HarnessStrengthStrong && tools.small) && tokens > budget {
 		return harnessSelectionRefusal(selection, "the run's tools and skill take %d tokens, past the model's tool budget of %d", tokens, budget)
 	}

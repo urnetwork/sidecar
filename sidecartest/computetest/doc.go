@@ -54,6 +54,10 @@
 //     from the senders it trusts (FakeBtauthSigner, the broker's K_P) and refusing what it cannot check, serving the
 //     model the script names, streaming, signing engy-like receipts over the request's hash under its own key,
 //     answering usage lookups by nonce or body hash in three states, and refusing a call its account cannot cover.
+//   - seller_bill.go, FakeSellerBill: a TEE seller's monthly bill (entry 25 §50.11, D-CACHE-25; CACHE-20), the export
+//     computeservice's cached-price check reads, each model's cached tokens billed for a month at the price a million a
+//     test chooses; a month not yet closed, a failing export and a seller that sends no such bill; every read recorded,
+//     so a test holds that the check read the closed month's bill and asked the seller nothing else.
 //   - enclave.go, FakeScriptedEnclaveProvider: the reference adapter's VM side with independent scripts for each
 //     incarnation, opaque evidence documents, a fixture clock, and a call trace.
 //   - web.go and web_resolver.go, FakeWeb: the web a fetch reaches (§22.4), named sites over HTTP and HTTPS under a test

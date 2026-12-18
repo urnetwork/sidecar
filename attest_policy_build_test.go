@@ -1194,3 +1194,48 @@ func TestComputePolicySupportLineFromTheStore(t *testing.T) {
 		t.Fatalf("past its not_after: %+v, %v", line, err)
 	}
 }
+
+// Cache and strength are independent measurements on one provider pin. Replacing the pin
+// must drop both, even when only the model's provider id was supplied.
+func TestPolicyBuilderStrengthAndCacheFollowTheSignedPin(t *testing.T) {
+	builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
+	changes := testAttestFirstChanges()
+	model := changes.Providers[0].Models[0]
+	model.HarnessStrength, model.Measured = HarnessStrengthWeak, true
+	model.MeasuredOn = "2026-12-14"
+	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := &ComputePolicyModelChange{
+		Provider: "teetest", Model: model.Model, ProviderModelId: model.ProviderModelId,
+		BenchCache: []InferBenchCache{{TaskType: "code", Strength: "weak", InputTokens: 10, CachedTokens: 8}},
+	}
+	rebuild := func(previous *ComputePolicyBuild) *ComputePolicyBuild {
+		t.Helper()
+		built, err := builder.Build(&ComputePolicyBuildArgs{Previous: previous.Policy, Changes: &ComputePolicyChangeSet{
+			Models: []*ComputePolicyModelChange{update},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return built
+	}
+	cached := rebuild(first)
+	held := cached.Policy.Provider("teetest").Models[0]
+	if held.HarnessStrength != HarnessStrengthWeak || !held.Measured || held.MeasuredOn != model.MeasuredOn || len(held.BenchCache) != 1 {
+		t.Fatalf("cache update lost the signed strength: %+v", held)
+	}
+	update.BenchCache = nil
+	update.HarnessStrength, update.Measured = HarnessStrengthStrong, true
+	next := rebuild(cached)
+	held = next.Policy.Provider("teetest").Models[0]
+	if held.HarnessStrength != HarnessStrengthStrong || !held.Measured || len(held.BenchCache) != 1 {
+		t.Fatalf("strength update lost the signed cache counts: %+v", held)
+	}
+	update.ProviderModelId, update.HarnessStrength, update.Measured = "chute-test-0002", "", false
+	held = rebuild(next).Policy.Provider("teetest").Models[0]
+	if held.HarnessStrength != "" || held.Measured || held.MeasuredOn != "" || held.LegacyHarness != "" || len(held.BenchCache) != 0 {
+		t.Fatalf("new provider pin inherited measurements: %+v", held)
+	}
+}

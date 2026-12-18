@@ -152,10 +152,12 @@ type harnessAgent struct {
 	profile           HarnessProfile
 	run               *HarnessRun
 	workspace         *harnessWorkspace
-	toolSet           *harnessToolSet
-	subscribers       *harnessSubscribers
-	workEvents        harnessWorkEvents
-	maxTurns          int
+	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
+	threadCheck harnessThreadCheck
+	toolSet     *harnessToolSet
+	subscribers *harnessSubscribers
+	workEvents  harnessWorkEvents
+	maxTurns    int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -237,6 +239,7 @@ type harnessAgent struct {
 	workSlotHeld bool
 	// the last run's final assistant message and its stop reason, which agent_wait answers
 	lastMessage    *HarnessPiMessage
+	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
 	// The completed prompt's independent check. Never read another agent's live amplifier.
 	lastCheckPassed bool
@@ -366,6 +369,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
 	strength := self.selectionStrength(resolution)
 	controls := self.selectedSettings(resolution)
+	skillText = self.withThreadGuidance(strength, controls, skillText)
 	toolSet, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
@@ -485,7 +489,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
 	// continuation's system message patches the original, so its person's section is always written: an empty one
 	// clears the instructions the continued run started with.
-	sections := harnessStrengthSections(self.strength, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
+	sections := harnessStrengthSections(self.strength, saltLine, skillText, head.skills, standingInstructions, continuation != nil, self.spec.Tools...)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiToolRuns(harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
@@ -553,7 +557,13 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
 		return err
 	}
-	return self.journalOpening(ctx, continuation != nil)
+	if err := self.journalOpening(ctx, continuation != nil); err != nil {
+		return err
+	}
+	if continuation == nil {
+		return self.journalProgramProblems(ctx)
+	}
+	return nil
 }
 
 // Checks every system message against the journal's item format before any is written, so a declaration that cannot
@@ -1066,7 +1076,7 @@ func (self *harnessAgent) Close() {
 	self.workEvents.wait()
 	close(done)
 	self.releaseWorkStatus()
-	if err := self.workspace.Remove(); err != nil {
+	if err := self.closeThreadWorkspace(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}
 	self.subscribers.close()
