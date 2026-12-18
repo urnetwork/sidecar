@@ -1110,7 +1110,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
   <h1>ur.io: the new<br>sections</h1>
   <p>The site's header becomes Products, Install, CLI, Burner and Bot, and Agents moves to the footer (UI-1 in DESIGN-UI.md). Below: the three new pages, each in a laptop-width window with the new header; the footer; the web app's Burner and Bot sections, where the pages' buttons lead on a computer; and on a phone, the Burner page, the menu and the web app, which refers people to the apps (UI-7). Products shows the new plans (Q-UI-19) and links to Services, which now leads with deployments for teams, sold by contract (UI-18; mmm/outbound/PLAN.md Q-SVC-8); Install keeps its page (Q-UI-20).</p>
   <p class="meta">Sample data. Companion: ui-app.html (the apps' five tabs and the questions). Each page must also be checked at a phone, a 13-inch laptop and a 24-inch monitor (mmm/DESIGNSTYLE.md "Supported form factors"); these frames show the laptop width.</p>
-  <nav class="toc" aria-label="Sections"><a href="#w-products">Products page</a><a href="#w-services">Services page</a><a href="#w-cli">CLI page</a><a href="#w-burner">Burner page</a><a href="#w-bot">Bot page</a><a href="#w-footer">Footer</a><a href="#w-app-burner">Web app: Burner</a><a href="#w-app-bot">Web app: Bot</a><a href="#w-names">Network names</a><a href="#w-mobile">On a phone</a></nav>
+  <nav class="toc" aria-label="Sections"><a href="#w-products">Products page</a><a href="#w-services">Services page</a><a href="#w-cli">CLI page</a><a href="#w-install">Install guide</a><a href="#w-burner">Burner page</a><a href="#w-bot">Bot page</a><a href="#w-footer">Footer</a><a href="#w-app-burner">Web app: Burner</a><a href="#w-app-bot">Web app: Bot</a><a href="#w-names">Network names</a><a href="#w-mobile">On a phone</a></nav>
 </div>
 <!-- ============================== PRODUCTS PAGE ============================== -->
 <section class="gal" id="w-products">
@@ -1274,7 +1274,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
 <pre>curl -fsSL https://ur.io/app/install.sh | sh
 ur setup</pre>
         </div>
-        <p class="under">install.sh checks each release against URnetwork's offline signing key before it installs anything. Prefer a package? The .pkg, .deb, .rpm and .zip are in the <a>install guide</a>.</p>
+        <p class="under">install.sh checks both release signatures before it installs anything. Prefer a package? Find the .pkg, .deb, .rpm and .zip in the <a href="#w-install">install guide</a>.</p>
       </div>
     </div>
     <div class="s-sec">
@@ -1367,6 +1367,68 @@ ur setup</pre>
   <div class="s-foot"></div>
 </div></div>
 <p class="note"><b>Notes.</b> UI-2 adds the TLS edge, email and teams, and moves the commands to the docs: the feature cards carry no commands, each linking to its docs page instead, and the bottom section leads into the docs. The install box keeps its two lines, since installing is the page's job. Facts: the TLS edge routes by SNI and never holds a key (DESIGN §13); the daemon serves IMAP and SMTP submission to mail apps (§15.10); teams use OIDC sign-in, verified domains, invitations, SCIM, seven roles, device admission signed by an admin's device, and auth keys and OAuth clients for servers and CI (§7.5-7.8). The docs pages linked here do not exist yet (see DESIGN-UI.md, "What this changes in other documents"). The features' lead says how storage is shared in the owner's words, "no server of your own needed; add one, or a cloud machine in your own account, to share storage across devices" (DESIGN-UI.md Q-UI-83; DESIGN.md owner decision 816's answer 26): on Community each device keeps its own storage until a store indexer, a computer the person runs or a cloud machine in their own account, keeps one for them all.</p>
+</section>
+
+<!-- ============================== INSTALL GUIDE ============================== -->
+<style>
+#w-install .s-links a .new{right:0}
+#w-install .install-doc{max-width:980px;margin:auto;padding:clamp(22px,6vw,74px);line-height:1.55;overflow-wrap:anywhere}
+#w-install h1{font:900 clamp(38px,6vw,86px)/.96 var(--f-num);margin:14px 0 28px;text-transform:uppercase}
+#w-install h2{font:700 28px/1.16 var(--f-title);margin:30px 0 12px}
+#w-install .install-links{display:flex;flex-wrap:wrap;gap:24px;border-bottom:1px solid #494949;padding-bottom:12px}
+#w-install .install-links a{display:inline-flex;align-items:center;min-height:44px;color:#ed8fff}
+#w-install pre{font:15px/1.75 var(--f-mono);background:#191b20;border:1px solid #393c42;border-radius:18px;padding:20px;white-space:pre-wrap;overflow-wrap:anywhere}
+#w-install code{color:#ed8fff;font:14px/1.5 var(--f-mono)}
+#w-install dt{font-weight:700;color:white}
+#w-install dd{margin:6px 0 18px;color:#d7d8dc}
+#w-install .install-doc a:focus-visible{outline:2px solid white;outline-offset:4px}
+@media(max-width:1190px){
+  #w-install .s-nav .s-links,#w-install .s-nav .s-lang{display:none}
+  #w-install .s-nav{gap:10px;justify-content:space-between}
+}
+@media(max-width:820px){
+  #w-install{padding-inline:12px}
+  #w-install .s-wrap{padding-inline:16px;overflow-wrap:anywhere}
+  #w-install .s-get{padding:0 10px;font-size:13px}
+  #w-install .sf .g{grid-template-columns:1fr 1fr;gap:24px}
+  #w-install .sf .brand{grid-column:1/-1}
+  #w-install .sf .bot{display:flex;flex-wrap:wrap;gap:8px}
+  #w-install .install-links{gap:8px 16px}
+}
+@media(max-width:410px){
+  #w-install .s-logo{font-size:23px}
+  #w-install .s-nav .s-ip{display:none}
+  #w-install .s-nav{flex-wrap:wrap}
+  #w-install .install-doc{padding-inline:16px}
+}
+</style>
+<section class="gal" id="w-install">
+<header><h2>Install guide · ur.io/docs/install</h2><p>CLI documentation reached from the install box. Sample version 0.4.3.</p></header>
+<div class="browser"><div class="bar"><i></i><i></i><i></i><span class="url"><svg class="i"><use href="#i-lock"/></svg>ur.io/docs/install</span></div>
+<div class="site"><div class="s-head" data-on="cli"></div>
+<div class="install-doc">
+<span class="s-kick blue">CLI &nbsp; / &nbsp; Guide</span>
+<h1>Install ur</h1>
+<nav class="install-links" aria-label="Install guide"><a href="#install-linux">Linux</a><a href="#install-packages">Packages</a><a href="#install-update">Update</a><a href="#w-cli">Back to CLI</a></nav>
+<h2 id="install-linux">Linux</h2>
+<p>Run the installer as yourself. It checks both release signatures against the pinned RSA-4096 and ML-DSA-87 keys, then installs the command and the engine together.</p>
+<pre>curl -fsSL https://ur.io/app/install.sh | sh
+ur setup</pre>
+<h2 id="install-packages">Packages</h2>
+<p>Choose the package for your platform. Debian uses .deb and Fedora uses .rpm. On macOS use Homebrew or the signed .pkg. On Windows use the .zip, or winget once it ships. Keep using the same installer for updates.</p>
+<h2 id="install-update">Update</h2>
+<p>Run <code>ur update --check</code> to check now. On Linux, leave the console with Ctrl-D and review the steps in your terminal.</p>
+<pre>ur update --dry-run
+ur update</pre>
+<p>The preview identifies your installation, checks both release signatures and lists each step that needs sudo. Only the second command asks whether to update. Press Enter to decline. Run ur as yourself.</p>
+<dl>
+  <dt>Installed by script</dt><dd>The new folder is verified before the link moves. A failed self-test restores the link immediately. Use <code>ur update --rollback</code> to return to the previous release later.</dd>
+  <dt>Installed by package</dt><dd>The manager installs the checked local file. To return to 0.4.2, use the previous package from <a href="https://github.com/urnetwork/build/releases/tag/v0.4.2">its release page</a> with the same manager.</dd>
+  <dt>Installed another way</dt><dd>Homebrew users run <code>brew upgrade ur</code>. A cloud VM moves to a new image through the wizard. Snap, macOS and Windows keep their own update channels.</dd>
+</dl>
+<p>Your daemons restart at the next idle minute, within 24 hours. Check <code>ur status</code> to see which version is running. To restart immediately, add <code>--restart now</code> to the update.</p>
+<p>The daily check can show one hint per release per day. It never installs a release. Turn the check off with <code>ur update --daily off</code>. To restart it, use <code>ur update --daily on</code> where the computer’s policy permits it.</p>
+</div><div class="s-foot"></div></div></div>
 </section>
 
 <!-- ============================== BURNER PAGE ============================== -->
