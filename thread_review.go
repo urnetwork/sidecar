@@ -96,6 +96,10 @@ func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *
 		}
 		row.ClosedMillis = t.Close.AtMillis
 		closed := time.UnixMilli(row.ClosedMillis)
+		if now.Before(closed) {
+			return nil
+		}
+		row.AgeMillis = 0
 		if t.State == ThreadStateDropped {
 			cutoff := closed.Add(settings.DroppedKept)
 			if !now.Before(cutoff) {
@@ -129,12 +133,18 @@ func threadReviewGroups(records []*ThreadVersion, questions []*HarnessQuestionRe
 			live[fmt.Sprintf("%s/%d", request.Id, i)] = true
 		}
 		id := threadReviewId(request.Id)
+		age := time.Duration(0)
+		if !request.AskedAt.IsZero() {
+			age = max(now.Sub(request.AskedAt), 0)
+		}
 		waiting.Rows = append(waiting.Rows, &ThreadReviewRow{
 			HarnessThreadView: HarnessThreadView{Id: id, Kind: "question", What: "waiting", Title: request.Questions[0].Question,
 				State: "open", WaitsOn: "person", OpenedMs: request.AskedAt.UnixMilli(), ActivityMs: request.AskedAt.UnixMilli(), Untrusted: request.Tainted},
 			Revision: id, Source: "Run " + threadReviewId(request.RunId), Question: request,
+			AgeMillis: age.Milliseconds(), Amber: age > settings.AmberAfter,
 		})
 		review.Questions++
+		review.Amber = review.Amber || waiting.Rows[len(waiting.Rows)-1].Amber
 	}
 	for _, v := range records {
 		if v == nil || v.Thread == nil || seen[v.Thread.Id] {

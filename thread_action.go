@@ -30,6 +30,7 @@ const (
 // A person chooses one row, or all eligible work in one repository or the entire review. Never accept a
 // caller's preview, source, tip, repository path to delete, command list or target as an execution plan.
 type ThreadChoice struct {
+	ClosePull   bool                    `json:"closePull,omitempty"`
 	Backlog     string                  `json:"backlog,omitempty"`
 	Verb        string                  `json:"verb"`
 	Id          string                  `json:"id,omitempty"`
@@ -44,22 +45,25 @@ type ThreadChoice struct {
 
 // A new preview is required whenever the choice, answer, thread version or work being shown changes.
 type ThreadPreview struct {
-	Members   []ThreadPreview         `json:"members,omitempty"`
-	Digest    string                  `json:"digest,omitempty"`
-	Title     string                  `json:"title"`
-	Lines     []string                `json:"lines"`
-	Revision  string                  `json:"revision,omitempty"`
-	Question  *HarnessQuestionRequest `json:"question,omitempty"`
-	Answers   []HarnessQuestionAnswer `json:"answers,omitempty"`
-	Plan      *ThreadFinishPlan       `json:"plan,omitempty"`
-	Loss      *ThreadDropPreview      `json:"loss,omitempty"`
-	Need      string                  `json:"need,omitempty"`
-	Blocked   string                  `json:"blocked,omitempty"`
-	Untrusted bool                    `json:"untrusted,omitempty"`
+	ClosePullAvailable bool                    `json:"closePullAvailable,omitempty"`
+	PullProof          string                  `json:"pullProof,omitempty"`
+	Members            []ThreadPreview         `json:"members,omitempty"`
+	Digest             string                  `json:"digest,omitempty"`
+	Title              string                  `json:"title"`
+	Lines              []string                `json:"lines"`
+	Revision           string                  `json:"revision,omitempty"`
+	Question           *HarnessQuestionRequest `json:"question,omitempty"`
+	Answers            []HarnessQuestionAnswer `json:"answers,omitempty"`
+	Plan               *ThreadFinishPlan       `json:"plan,omitempty"`
+	Loss               *ThreadDropPreview      `json:"loss,omitempty"`
+	Need               string                  `json:"need,omitempty"`
+	Blocked            string                  `json:"blocked,omitempty"`
+	Untrusted          bool                    `json:"untrusted,omitempty"`
 }
 
 // Private state never crosses a daemon boundary. The preview is its complete displayable projection.
 type threadDecision struct {
+	pull    *threadPullEffect
 	batch   []*threadDecision
 	preview ThreadPreview
 	store   *ThreadStore
@@ -132,10 +136,17 @@ func (self *threadDecision) liveQuestion(request *HarnessQuestionRequest, choice
 // after selection. Only words the person typed on this call are a new trusted prompt.
 func (self *threadDecision) stoppedQuestion(h *Harness, choice *ThreadChoice) error {
 	t := self.version.Thread
-	if len(choice.Answers) != 0 || choice.Practice != "" || choice.Always {
+	if t.What != ThreadWhatAsked && len(choice.Answers) != 0 || choice.Practice != "" || choice.Always {
 		return ErrThreadInvalid
 	}
 	switch {
+	case t.What == ThreadWhatAsked:
+		if err := self.stoppedCard(h, choice); err != nil {
+			return err
+		}
+		if self.preview.Need != "" {
+			return nil
+		}
 	case t.What == ThreadWhatAsk:
 		if choice.Recommended || choice.Answer != "" || t.Where.Message == "" {
 			return ErrThreadInvalid
@@ -176,7 +187,7 @@ func (self *threadDecision) stoppedQuestion(h *Harness, choice *ThreadChoice) er
 
 // Pick the current row by id. Never resolve by a displayed label. An editor or redaction has its own actor.
 func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (*threadDecision, error) {
-	if choice == nil {
+	if choice == nil || choice.ClosePull && (choice.Verb != ThreadDrop || choice.Id == "" || choice.Backlog != "" || choice.All) {
 		return nil, ErrThreadInvalid
 	}
 	if choice.Backlog != "" {
@@ -245,8 +256,29 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		return nil, ErrThreadReviewChanged
 	}
 	decision.preview = ThreadPreview{Title: t.Title, Revision: threadReviewId(v.EntryId), Untrusted: v.Flagged, Lines: []string{threadReviewSource(t.Source)}}
+	if choice.ClosePull && (t.Kind != ThreadKindWork || t.Where.PullRequest == "") {
+		return nil, ErrThreadInvalid
+	}
 	if t.Kind != ThreadKindQuestion && hasAnswer {
 		return nil, ErrThreadInvalid
+	}
+	if t.Kind == ThreadKindWork && t.What == ThreadWhatPullRequest {
+		if choice.Verb == ThreadFinish || t.Unverified || v.Pending || t.Where.PullRequest == "" {
+			return nil, ErrThreadNeedsOwner
+		}
+		if choice.Verb == ThreadRestore {
+			decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread without changing the pull request on its host.")
+			return decision, nil
+		}
+		decision.preview.Lines = append(decision.preview.Lines, "Drop only this thread. Keep all branches and files. Restore the thread within 30 days.")
+		host := &self.threads.work
+		var place threadArchivePlace
+		if host.drops != nil {
+			if current, _, err := host.drops.resolve(); err == nil {
+				place = current
+			}
+		}
+		return decision, host.previewPullClose(ctx, decision, choice, place)
 	}
 	if t.Kind == ThreadKindWork {
 		return decision, self.threadPreviewWork(ctx, choice, decision, []*ThreadVersion{v})
@@ -321,7 +353,7 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 	if decision.preview.Blocked != "" || digest != expected {
 		return ErrThreadReviewChanged
 	}
-	if q := decision.preview.Question; q != nil {
+	if q := decision.preview.Question; q != nil && decision.version == nil {
 		return self.AnswerQuestion(q.AgentId, q.RunId, &HarnessQuestionResponse{Id: q.Id, Answers: decision.preview.Answers})
 	}
 	if len(decision.batch) != 0 {
@@ -348,7 +380,11 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 	case ThreadRestore:
 		_, err = decision.mark(ctx, ThreadStateOpen, 0, "")
 	case ThreadDrop:
-		_, err = decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, "Dropped")
+		var dropped *ThreadVersion
+		dropped, err = decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, "Dropped")
+		if err == nil && decision.pull != nil {
+			return decision.pull.request(ctx, dropped.EntryId)
+		}
 	case ThreadFinish:
 		if decision.version == nil || decision.version.Thread.Kind != ThreadKindProblem {
 			return ErrThreadInvalid
@@ -370,7 +406,9 @@ func (self *threadDecision) mark(ctx context.Context, state ThreadState, evidenc
 		}
 		t.State, t.Close = state, nil
 		t.ActivityMillis = max(t.ActivityMillis, now.UnixMilli())
-		t.WaitsOn = ThreadWaitsOnPerson
+		if t.What != ThreadWhatPullRequest {
+			t.WaitsOn = ThreadWaitsOnPerson
+		}
 		if evidence != 0 {
 			t.Close = &ThreadClose{By: ThreadCloserPerson, AtMillis: now.UnixMilli(), Evidence: evidence, Text: text}
 		}

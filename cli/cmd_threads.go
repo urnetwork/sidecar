@@ -203,7 +203,21 @@ func urThreadConfirm(ctx context.Context, cli *urCli, args *sidecar.ThreadDaemon
 			return nil
 		}
 	}
-	if preview.Need != "" {
+	if preview.ClosePullAvailable {
+		for _, line := range preview.Lines {
+			fmt.Fprintln(tty, "  "+urThreadText(line))
+		}
+		fmt.Fprint(tty, "Ask separately to close the pull request too? [y/N] ")
+		raw, err := tty.readLine()
+		if err != nil {
+			return err
+		}
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "y", "yes":
+			args.Choice.ClosePull = true
+		}
+	}
+	if preview.Need != "" || args.Choice.ClosePull {
 		preview = &sidecar.ThreadPreview{}
 		if err := cli.callDaemon(ctx, sidecar.ThreadDaemonPreview, args, false, preview); err != nil {
 			return err

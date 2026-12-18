@@ -65,7 +65,13 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 	host := &self.threads.work
 	d.work = &threadWorkDecision{versions: map[string]*ThreadVersion{}, runners: map[string]ThreadFinishRunner{}, standing: map[string]bool{}}
 	if choice.Verb != ThreadFinish {
-		return host.previewDrop(ctx, d, choice)
+		if err := host.previewDrop(ctx, d, choice); err != nil {
+			return err
+		}
+		if choice.Verb == ThreadDrop && d.work.drop != nil && d.version.Thread.Where.PullRequest != "" {
+			return host.previewPullClose(ctx, d, choice, d.work.drop.journal.Receipt.Label.Place)
+		}
+		return nil
 	}
 	if choice.Practice != "" && choice.Practice != ThreadFinishMerge && choice.Practice != ThreadFinishPull {
 		return ErrThreadInvalid
@@ -165,7 +171,13 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *ThreadChoice) error {
 	host := &h.threads.work
 	if choice.Verb != ThreadFinish {
-		return host.applyDrop(ctx, self, choice)
+		if err := host.applyDrop(ctx, self, choice); err != nil {
+			return err
+		}
+		if self.pull != nil {
+			return self.pull.request(ctx, self.work.drop.journal.DroppedRevision)
+		}
+		return nil
 	}
 	plan := self.preview.Plan
 	approval := &ThreadFinishPlan{Always: plan.Always}

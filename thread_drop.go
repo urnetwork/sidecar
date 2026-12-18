@@ -204,6 +204,9 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 	}
 	holderName := threadReviewId(holder)
 	if holder != place.Holder {
+		if choice.ClosePull {
+			return ErrThreadNoSession
+		}
 		if choice.Verb != ThreadDrop {
 			return ErrThreadNoSession
 		}
@@ -286,8 +289,9 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 		d.preview.Lines = append(d.preview.Lines, fmt.Sprintf("%s  %s  %d bytes", file.State, file.Name, file.Size))
 	}
 	d.preview.Lines = append(d.preview.Lines, fmt.Sprintf("Archive uses %d bytes before encryption and padding", len(op.raw)))
-	if t.Where.PullRequest != "" {
+	if choice.Backlog != "" && t.Where.PullRequest != "" {
 		d.preview.Lines = append(d.preview.Lines, "The pull request will stay open. Close it on its host.")
+		return nil
 	}
 	return nil
 }
