@@ -12,6 +12,7 @@ import (
 	"time"
 )
 
+// Limits and intervals shared by a device’s attached sessions.
 type AttachedHarnessSettings struct {
 	// Positive duration between vault rewrites while at least one session is open.
 	OfferRefresh time.Duration
@@ -33,6 +34,7 @@ type AttachedHarnessSettings struct {
 	WatchTimeout time.Duration
 }
 
+// The offer, queue and prompt defaults of §7.12.
 func DefaultAttachedHarnessSettings() *AttachedHarnessSettings {
 	return &AttachedHarnessSettings{
 		OfferRefresh: 30 * time.Minute, OfferStale: 75 * time.Minute, OfferExpiry: 24 * time.Hour,
@@ -58,6 +60,7 @@ func (self *agentsPlace) attachedWriter(id Id, allowAgentEnclave bool) bool {
 	return self.authority.UntaggedConsented(id, self.memberId)
 }
 
+// Check the sealed sender before accepting a request or an answer.
 func (self *agentsPlace) attachedSender(read *AgentMessageRead, personOnly bool) bool {
 	if read == nil || !read.attachedOrigin || read.Message == nil || read.Trust == nil {
 		return false
@@ -123,6 +126,7 @@ type attachedHookSession struct {
 	ended     bool
 }
 
+// Bind the current relay, registered card and session reported by its own hooks.
 func (self *attachedRelay) binds(place *agentsPlace, hook *attachedHookSession) bool {
 	return self.live && !hook.ended && !hook.grant && !hook.runHandle &&
 		self.sidecarId == place.sidecarId && place.attachedWriter(self.sidecarId, false) &&
@@ -132,6 +136,7 @@ func (self *attachedRelay) binds(place *agentsPlace, hook *attachedHookSession) 
 		AttachedHarnessClient(self.binary, self.clientName)
 }
 
+// The app label for a known binary. An unknown binary offers nothing.
 func attachedDisplayName(binary string) string {
 	switch binary {
 	case "claude":

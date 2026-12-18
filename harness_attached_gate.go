@@ -20,7 +20,7 @@ func (self *ComputeModelGate) allowsAttached(binary string) error {
 		return &ComputeModelRefusedError{Rule: ComputeModelRuleTeeOnly, Reason: "tee_only requires a TEE"}
 	case !slices.Contains(self.providers, computeEveryProvider) && !slices.Contains(self.providers, selector):
 		return &ComputeModelRefusedError{Rule: ComputeModelRuleProvider, Reason: "the network does not allow this harness"}
-	case self.unreadable || self.allow != nil && !slices.Contains(self.allow, "*") && !slices.Contains(self.allow, selector):
+	case self.unreadable || self.allow != nil && !slices.Contains(self.allow, "*") && !slices.Contains(self.allow, "harness:*") && !slices.Contains(self.allow, selector):
 		return &ComputeModelRefusedError{Rule: ComputeModelRuleAllow, Reason: "the person's allow list does not cover this harness"}
 	}
 	return nil

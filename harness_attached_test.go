@@ -8,6 +8,7 @@ import (
 	"testing"
 )
 
+// Only the correct registered relay and an admitted device can host a session.
 func TestAttachedRelayAndOrigin(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	place := &agentsPlace{authority: &testAgentsAuthority{world: world}, memberId: world.member, sidecarId: world.laptop}
@@ -62,6 +63,7 @@ func TestAttachedRelayAndOrigin(t *testing.T) {
 	}
 }
 
+// A harness selector is independent of the gateway. Its actions always wait for a person.
 func TestAttachedModelGateAndRule(t *testing.T) {
 	key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{Allow: []string{"harness:codex"}}}
 	network := DefaultComputeNetworkModels()
@@ -72,6 +74,13 @@ func TestAttachedModelGateAndRule(t *testing.T) {
 	gate := NewComputeModelGate(network, key, nil)
 	if gate.allowsAttached("codex") != nil || gate.allowsAttached("claude") == nil || gate.Allows("harness/codex/gpt", ComputeLabelNone) == nil {
 		t.Fatal("attached selector became an inference endpoint or widened policy")
+	}
+	limits := &harnessModelsLimits{settings: DefaultModelsKeySettings(), infer: DefaultInferSettings()}
+	wild := *gate
+	wild.allow = []string{"harness:*"}
+	if limits.checkGlob("harness:*") != nil || limits.checkGlob("harness:co*") == nil || aclComputeProviderSelector("harness:*") ||
+		wild.allowsAttached("codex") != nil || wild.allowsAttached("claude") == nil {
+		t.Fatal("personal wildcard broadened the network providers")
 	}
 	for _, change := range []func(*ComputeModelGate){
 		func(g *ComputeModelGate) { g.unreadable = true },

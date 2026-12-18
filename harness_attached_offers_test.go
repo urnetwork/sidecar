@@ -18,6 +18,7 @@ type testAttachedVaultRepo struct {
 	t *testing.T
 }
 
+// Inspect the actual write options before giving the test repo the change.
 func (self *testAttachedVaultRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
 	self.t.Helper()
 	if len(args.Writes) != 1 || args.AgentId != nil || args.Tainted || args.LimitedUse {
@@ -30,6 +31,7 @@ func (self *testAttachedVaultRepo) WritePaths(ctx context.Context, args *EvsWrit
 	return self.AgentsRepoAccess.WritePaths(ctx, args)
 }
 
+// Preserve what the test repo reports about each push while adding its file setting.
 func (self *testAttachedVaultRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	self.t.Helper()
 	if !args.Provenance || args.MaxByteCount <= 0 {
@@ -42,24 +44,41 @@ func (self *testAttachedVaultRepo) ReadHead(ctx context.Context, args *EvsReadAr
 	return info, err
 }
 
+// Give a reader and a writer access to the same test member’s vault.
 func testAttachedVault(t *testing.T, client *AgentsClient) *attachedVault {
 	t.Helper()
 	place, err := client.placeWithRepo()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &attachedVault{agents: client, place: place, repo: &testAttachedVaultRepo{AgentsRepoAccess: client.args.Repo(testConfigId("vault")), t: t}}
+	paths, err := parseAttachedPaths(attachedRelease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range paths.Paths {
+		if row.Path == "hook" {
+			row.State = "pass"
+		}
+	}
+	return &attachedVault{agents: client, place: place, paths: paths, repo: &testAttachedVaultRepo{AgentsRepoAccess: client.args.Repo(testConfigId("vault")), t: t}}
 }
 
+// An open fixture session with two effort choices.
 func testAttachedSession() *attachedSession {
 	return &attachedSession{Agent: "fix", Harness: "claude", Version: "2.1.334", Session: "session", Label: "project", Idle: true, Permissions: "ask",
 		Path: "hook", Models: []*attachedModel{{Id: "claude-opus-5-5", Name: "Opus 5.5", Efforts: []string{"low", "max"}, By: "subagent"}}}
 }
 
+// Exercise exact expiry boundaries, cross-device replacement and the last relay closing.
 func TestAttachedDeviceOffers(t *testing.T) {
 	env := newTestAgentThreadEnv(t)
 	ctx := t.Context()
 	writer, reader := testAttachedVault(t, env.laptop), testAttachedVault(t, env.phone)
+	dark := testAttachedVault(t, env.laptop)
+	dark.paths, _ = parseAttachedPaths(attachedRelease)
+	if err := dark.publish(ctx, "laptop", []*attachedSession{testAttachedSession()}); err == nil {
+		t.Fatal("open ledger row published an offer")
+	}
 	now := env.world.clock.Now()
 	session := testAttachedSession()
 	publish := func(sessions ...*attachedSession) {
