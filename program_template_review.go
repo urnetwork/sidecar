@@ -166,7 +166,7 @@ func (self *templateReview) change(ctx context.Context, request *ProgramTemplate
 	if err != nil {
 		return err
 	}
-	if err := snapshot.health.checkReplacement(version.Program.Template, next, raw, self.limit); err != nil {
+	if err := snapshot.health.checkPersonalReplay(version, raw, self.limit); err != nil {
 		return err
 	}
 	if _, err := self.current(ctx, request.ProgramId, request.EntryId); err != nil {
