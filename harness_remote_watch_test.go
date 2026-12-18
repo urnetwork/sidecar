@@ -199,7 +199,8 @@ func TestHarnessRemoteSharedManagement(t *testing.T) {
 	opens := 0
 	var finished <-chan error
 	name := "device:" + world.desktop.sidecarId.String()
-	host := &harnessManagementHost{name: name, core: world.local.core, owners: map[*HarnessManagement]bool{}}
+	core := &Sidecar{settings: &SidecarSettings{Ssh: world.local.settings}}
+	host := &harnessManagementHost{name: name, core: core, owners: map[*HarnessManagement]bool{}}
 	host.open = func(ctx context.Context, target string) (*HarnessRemoteSession, error) {
 		opens++
 		if target != name || opens > 1 {
@@ -245,7 +246,8 @@ func TestHarnessRemoteDialogAnswer(t *testing.T) {
 	selectRequest := &HarnessUiRequest{Method: HarnessUiSelect, Id: "failure", Options: []string{HarnessFailureRetry, "pay"}}
 	selected, other := HarnessFailureRetry, "pay"
 	positive := &HarnessUiResponse{Id: selectRequest.Id, Value: &selected}
-	if !harnessRemoteAnswer(selectRequest, positive) {
+	if !harnessRemoteAnswer(selectRequest, positive) ||
+		!harnessRemoteAnswer(selectRequest, &HarnessUiResponse{Id: selectRequest.Id, Cancelled: true}) {
 		t.Fatal("refused a recognized choice")
 	}
 	for _, answer := range []*HarnessUiResponse{
@@ -260,7 +262,9 @@ func TestHarnessRemoteDialogAnswer(t *testing.T) {
 	}
 	for _, method := range []HarnessUiKind{HarnessUiDisclosure, HarnessUiConnect, HarnessUiInput} {
 		request := &HarnessUiRequest{Method: method, Id: "secret", DisclosureId: "policy", DisclosureVersion: 2}
-		if harnessRemoteAnswer(request, &HarnessUiResponse{Id: request.Id, Cancelled: true}) {
+		if harnessRemoteAnswer(request, &HarnessUiResponse{Id: request.Id, Cancelled: true}) ||
+			harnessRemoteAnswer(request, &HarnessUiResponse{Id: request.Id, Acknowledged: true}) ||
+			harnessRemoteAnswer(request, &HarnessUiResponse{Id: request.Id, Value: &selected}) {
 			t.Fatalf("answered %s", method)
 		}
 	}
