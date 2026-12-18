@@ -3,6 +3,12 @@
 // decision 594) and passes it to sidecar/controller's ComputeAutoRenewRun, which charges each network with threshold on
 // whose balance, holds left out, is below its T, by an indexed cursor a batch at a time. A run that examined a full
 // batch answers its cursor as the args of the run that continues it at once; a pass that reached its end answers none.
+//
+// Each pass begins with the enclaves' months (DESIGN-SECOND-PASS.md §48.13; tier-month-reserve-shapes): those whose
+// period ended are ended and renewed from the balance where it covers them, and those that end within the warning and
+// that available can't cover owe their notice once (controller.ComputeEnclaveReserveRenewRun). Renewing a month from
+// the balance is auto-renew's kind of work, so it rides this job's minute rather than a job of its own; a failure there
+// is logged and leaves the months to the next pass, never holding back a top-up.
 
 package work
 
@@ -29,6 +35,15 @@ func init() {
 // One run of compute_auto_renew from cursor, nil beginning a pass, on the process's Env: the cursor its continuation
 // starts from, nil once the pass reached its end.
 func ComputeAutoRenewTask(ctx context.Context, settings *model.ComputeLedgerSettings, cursor *operator.Id) (*operator.Id, error) {
+	if cursor == nil {
+		months, err := controller.ComputeEnclaveReserveRenewRun(operator.GlobalEnv(), ctx, settings)
+		if months != nil && (0 < months.EndedCount || 0 < months.WarnedCount) {
+			computeJobLog().Infof("[compute_auto_renew] months: %d ended, %d renewed, %d unfunded, %d warned, %d nano-USD returned", months.EndedCount, months.RenewedCount, months.UnfundedCount, months.WarnedCount, months.ReturnedNanoUsd)
+		}
+		if err != nil {
+			computeJobLog().Infof("[compute_auto_renew] months: %v", err)
+		}
+	}
 	result, err := controller.ComputeAutoRenewRun(operator.GlobalEnv(), ctx, settings, cursor)
 	if result == nil {
 		return nil, err

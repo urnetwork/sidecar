@@ -23,7 +23,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 	},
 	// nano-USD
 	"amount": {
-		"settled_nano_usd", "negative_floor_nano_usd", "indexer_reserve_nano_usd", "amount_nano_usd",
+		"settled_nano_usd", "negative_floor_nano_usd", "amount_nano_usd",
 		"remaining_nano_usd", "lapsed_nano_usd", "refunded_nano_usd", "cost_nano_usd", "absorbed_nano_usd",
 		"hold_nano_usd", "reserve_nano_usd", "below_nano_usd", "month_limit_nano_usd", "top_up_month_nano_usd",
 		"costliest_nano_usd", "overrun_nano_usd", "target_nano_usd", "drawn_nano_usd", "returned_nano_usd",
