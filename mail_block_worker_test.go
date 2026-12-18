@@ -600,3 +600,29 @@ func TestMailBlockSettingsIsolation(t *testing.T) {
 		t.Fatal("accepted no backoff")
 	}
 }
+
+// Merely visiting the tools is not consent to start a wizard or send a request.
+func TestMailBlockPreviewAndSpamSelection(t *testing.T) {
+	world, list, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	client, ctx := world.client, t.Context()
+	answer, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "count"})
+	if err != nil || answer.Count == nil || *answer.Count != 1 || answer.Batch != nil || answer.History != nil {
+		t.Fatal("count exposed or missed a card", err)
+	}
+	book, err := client.blockBook(ctx)
+	if err != nil || len(book.open()) != 0 || list.dialCount() != 0 {
+		t.Fatal("count created a batch or request")
+	}
+	spam, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "spam"})
+	if err != nil || spam.Batch == nil || len(spam.Batch.Cards) != 0 {
+		t.Fatal("Spam offered a non-spam list", err)
+	}
+	batch, err := client.GetBlockBatch(ctx)
+	if err != nil || len(batch.Cards) != 1 || batch.Resumed {
+		t.Fatal("normal batch did not open", err)
+	}
+	resumed, err := client.GetSpamBlockBatch(ctx)
+	if err != nil || !resumed.Resumed || len(resumed.Cards) != 1 || resumed.Cards[0].Key != batch.Cards[0].Key || list.dialCount() != 0 {
+		t.Fatal("Spam displaced an unfinished batch", err)
+	}
+}

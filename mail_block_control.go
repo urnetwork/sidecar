@@ -17,6 +17,7 @@ type MailBlockRequest struct {
 
 // The optional answer to an operation, with neither keys nor request destinations.
 type MailBlockResult struct {
+	Count   *int32            `json:"count,omitempty"`
 	Batch   *MailBlockBatch   `json:"batch,omitempty"`
 	History *MailBlockHistory `json:"history,omitempty"`
 }
@@ -29,6 +30,14 @@ func (self *MailClient) BlockRequest(ctx context.Context, request *MailBlockRequ
 	result := &MailBlockResult{}
 	var err error
 	switch request.Action {
+	case "count":
+		var count int32
+		count, err = self.BlockPreviewCount(ctx)
+		if err == nil {
+			result.Count = &count
+		}
+	case "spam":
+		result.Batch, err = self.GetSpamBlockBatch(ctx)
 	case "batch":
 		result.Batch, err = self.GetBlockBatch(ctx)
 	case "decide":

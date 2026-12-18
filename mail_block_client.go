@@ -164,7 +164,7 @@ func (self *MailClient) scanBlockMessages(ctx context.Context, only Id) ([]*mail
 }
 
 // Resumes unfinished work before scanning the inbox for eligible senders.
-func (self *MailClient) beginBlockBatch(ctx context.Context, only Id) (*MailBlockBatch, error) {
+func (self *MailClient) beginBlockBatch(ctx context.Context, only Id, spamOnly, preview bool) (*MailBlockBatch, error) {
 	book, err := self.blockBook(ctx)
 	if err != nil {
 		return nil, err
@@ -208,12 +208,36 @@ func (self *MailClient) beginBlockBatch(ctx context.Context, only Id) (*MailBloc
 			return nil, ErrMailBlockChoice
 		}
 	}
+	if spamOnly {
+		candidates = slices.DeleteFunc(candidates, func(candidate *mailBlockCandidate) bool { return candidate.card.Kind != "spam" })
+	}
+	if preview {
+		answer := &MailBlockBatch{}
+		for _, candidate := range candidates[:min(len(candidates), self.settings.Vault.blockSettings().BatchSize)] {
+			answer.Cards = append(answer.Cards, &candidate.card)
+		}
+		return answer, nil
+	}
 	return book.start(ctx, candidates)
+}
+
+// Count only the cards B18 would show now. A preview writes no choices and opens no batch.
+func (self *MailClient) BlockPreviewCount(ctx context.Context) (int32, error) {
+	batch, err := self.beginBlockBatch(ctx, Id{}, false, true)
+	if err != nil {
+		return 0, err
+	}
+	return int32(len(batch.Cards)), nil
+}
+
+// B20 resumes a prior batch, or offers only senders with Spam-folder messages.
+func (self *MailClient) GetSpamBlockBatch(ctx context.Context) (*MailBlockBatch, error) {
+	return self.beginBlockBatch(ctx, Id{}, true, false)
 }
 
 // The open batch on any owner device, or a newly selected batch.
 func (self *MailClient) GetBlockBatch(ctx context.Context) (*MailBlockBatch, error) {
-	return self.beginBlockBatch(ctx, Id{})
+	return self.beginBlockBatch(ctx, Id{}, false, false)
 }
 
 // A single card for the message's sender, including a personal address.
@@ -221,7 +245,7 @@ func (self *MailClient) BlockSender(ctx context.Context, messageId Id) (*MailBlo
 	if messageId == (Id{}) {
 		return nil, ErrMailBlockChoice
 	}
-	return self.beginBlockBatch(ctx, messageId)
+	return self.beginBlockBatch(ctx, messageId, false, false)
 }
 
 // Stages one choice in the mailbox so another owner device can resume it.
