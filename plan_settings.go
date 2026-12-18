@@ -49,9 +49,16 @@ type PlanSettings struct {
 	// The most calls of one plan the gateway runs at once for one harness: §30.10's two. Read by the gateway's plan
 	// switch (PLAN-M12-17), which is not built yet.
 	GatewayCallMaxCount int
-	// How often a signed-in device reads the plan's model list from the company: §30.7's daily. Read by the plan's
-	// models (PLAN-M12-08), which are not built yet.
+	// How often a signed-in device reads the plan's model list from the company: §30.7's daily.
 	ModelListInterval time.Duration
+	// Largest models answer to read, in bytes. A non-positive value refuses all lists.
+	ModelListMaxByteCount int
+	// Largest full response stream and each frame, in bytes. Non-positive values refuse all calls.
+	ResponseMaxByteCount int
+	// Largest individual SSE frame in bytes, contained in the response limit.
+	ResponseFrameMaxByteCount int
+	// Time allowed for one list refresh or provider request. Non-positive disables calls.
+	CallTimeout time.Duration
 
 	// A device's host id (§30.5's step 2, ext_agent_host_id): 16 random bytes it makes once and keeps, a format size
 	// the registration sends as hex (plan_store.go).
@@ -81,6 +88,10 @@ func DefaultPlanSettings() *PlanSettings {
 		EgressWaitMax:                20 * time.Second,
 		GatewayCallMaxCount:          2,
 		ModelListInterval:            24 * time.Hour,
+		ModelListMaxByteCount:        512 * 1024,
+		ResponseMaxByteCount:         16 * 1024 * 1024,
+		ResponseFrameMaxByteCount:    4 * 1024 * 1024,
+		CallTimeout:                  2 * time.Minute,
 		HostIdByteCount:              16,
 		RenewalReadMaxCount:          8,
 	}

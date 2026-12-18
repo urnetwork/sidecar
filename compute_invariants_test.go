@@ -158,7 +158,8 @@ const (
 	computeInvariantRepoSdk    = "sdk"
 )
 
-// DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §37's SCRUB and HUMAN, which
+// DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §30's PLAN,
+// §37's SCRUB and HUMAN, which
 // IC-26 and IC-27 name, §38's INST, which IC-28 names, §39's FILE and OPEN, which IC-29 names, §40's PICK, which
 // IC-30 names, §41's TMPL, which IC-31 to IC-34 name, §42's HSTR, which IC-35 and IC-36 name, §43's IMP, which
 // IC-37 to IC-39 name, §44's OVR, which IC-40 names, §45's UPD, which IC-41 names, §46's GPLAN, which IC-42 names,
@@ -166,7 +167,7 @@ const (
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR", "UPD", "GPLAN", "FL", "TEE", "HIMP",
+	"SUP", "PLAN", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR", "UPD", "GPLAN", "FL", "TEE", "HIMP",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
@@ -260,8 +261,12 @@ var computeInvariantMatrix = []*computeInvariant{
 	{
 		id:      "IC-2",
 		summary: "prompts, outputs, tool calls and files leave a device only sealed to verified evidence, as EVS ciphertext or over Required mode; a direct call, a search, a calendar or service call, a fetch and a support message each only to its own hosts over TLS; servers see §14.6's rows",
-		areas:   []string{"INFER", "SRCH", "FETCH", "MAILCAL", "CONN", "ENC", "SSH", "CSRV", "SUP"},
+		areas:   []string{"PLAN", "INFER", "SRCH", "FETCH", "MAILCAL", "CONN", "ENC", "SSH", "CSRV", "SUP"},
 		rows: []*computeInvariantRow{
+			{
+				area: "PLAN", point: "only the signed plan host receives the request, without identity fields", pkg: ".",
+				tests: []string{"TestPlanRequestNamesNoOne", "TestPlanRedirectNotFollowed", "TestPlanCallNeverReachesBroker"}, milestone: computeMilestoneM12a, task: "PLAN-M12-09",
+			},
 			{
 				area:      "INFER",
 				point:     "a call without a TEE only to its provider over TLS through auto egress, no byte sent before the checks",
@@ -972,8 +977,12 @@ var computeInvariantMatrix = []*computeInvariant{
 	{
 		id:      "IC-18",
 		summary: "a calendar link's credential is read only by its member's consented devices' calendar tools and enters no context, result, record, approval, error or log; a tainted write, or one with attendees, is kind 25, bound to its link and checked again when sent",
-		areas:   []string{"MAILCAL", "CACL", "CTRUST"},
+		areas:   []string{"PLAN", "MAILCAL", "CACL", "CTRUST"},
 		rows: []*computeInvariantRow{
+			{
+				area: "PLAN", point: "a marked run cannot send its service content to a plan", pkg: ".",
+				tests: []string{"TestPlanLimitedUseRefused", "TestPlanCallChecksInOrder"}, milestone: computeMilestoneM12a, task: "PLAN-M12-09",
+			},
 			{
 				area:      "MAILCAL",
 				point:     "a link's secret in its own secret repo, opened by no audit reader, never logged, and held in the store's custody source while open",
@@ -1058,8 +1067,12 @@ var computeInvariantMatrix = []*computeInvariant{
 	{
 		id:      "IC-20",
 		summary: "a connection's OAuth credentials live only in its own secret repo, written before use, read only by its member's consented devices' connection clients, in no context, result, record, approval, error or log; a tainted run's write is kind 26",
-		areas:   []string{"CONN", "CACL", "CTRUST"},
+		areas:   []string{"PLAN", "CONN", "CACL", "CTRUST"},
 		rows: []*computeInvariantRow{
+			{
+				area: "PLAN", point: "a plan login is personal and a rejected token can renew once", pkg: ".",
+				tests: []string{"TestPlanModelsOnOwnDevicesOnly", "TestPlan401RenewsOnce", "TestPlanReasoningRoundTrips"}, milestone: computeMilestoneM12a, task: "PLAN-M12-09",
+			},
 			{
 				area:      "CONN",
 				point:     "tokens written to the connection's secret repo before first use, access tokens never persisted, and the store's custody count goes from two to zero when the reopened strict connection is cleared",
