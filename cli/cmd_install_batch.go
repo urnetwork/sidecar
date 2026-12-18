@@ -217,6 +217,11 @@ func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepar
 			cli.printf("leaving an edited or shared skill in place at %s\n", path)
 		}
 		cli.printf("%s", plan.Preview(urOptionBool(options, "--diff")))
+		cli.printf("%s\n", plan.WhoReads)
+	}
+	if changed > 0 {
+		// The one switch covers every selected harness, even on a dry run.
+		cli.printf("%s\n", urInstallHarnessMailSwitchLine)
 	}
 	if dryRun {
 		return errors.Join(failures...)
