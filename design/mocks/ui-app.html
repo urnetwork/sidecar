@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -3153,6 +3153,629 @@ FAIL  3 of 20 runs</pre></div>
 .qc.done .qa b{color:var(--pink)}
 footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted);font-size:12.5px}
 </style>
+<!-- State comparisons, shared by the app and console drawings. -->
+<style>
+.examples{container-type:inline-size}
+.examples .ex-shell{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:minmax(210px,280px) minmax(0,1fr);gap:32px;align-items:start}
+.examples .ex-choices{display:grid;gap:6px;max-height:min(660px,78vh);overflow:auto;padding:4px;border-radius:12px;overscroll-behavior:contain}
+.examples .ex-choices a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;min-height:48px;color:var(--ink-2);font:500 14px/1.4 var(--f-text)}
+.examples .ex-choices a:hover{background:var(--card)}
+.examples .ex-choices a[aria-current]{background:var(--pink-soft);color:var(--ink)}
+.examples .ex-choices b{font:600 12px var(--f-mono);width:46px;flex-shrink:0;color:var(--pink)}
+.examples :focus-visible{outline:3px solid var(--pink);outline-offset:1px}
+.examples .ex-choices a:focus-visible{outline-offset:-3px}
+.examples .ex-sheet{margin:0 0 32px;scroll-margin-top:24px;display:grid;gap:25px;align-items:start;grid-template-columns:minmax(0,405px) minmax(0,1fr)}
+.examples .ex-sheet[hidden]{display:none}
+.examples .ex-sheet.ex-wide{display:block}
+.examples .ex-sheet figcaption{color:var(--ink-2);font:400 15px/1.6 var(--f-text);max-width:540px;overflow-wrap:anywhere}
+.examples .ex-wide figcaption{margin-top:22px;max-width:760px}
+.examples .ex-sheet figcaption strong{display:block;font:700 20px/1.35 var(--f-title);color:var(--ink);margin:6px 0 11px}
+.examples .ex-sheet figcaption small{display:block;font:600 12px/1.4 var(--f-mono);color:var(--pink)}
+.examples .ex-sheet figcaption a{display:inline-block;margin-top:14px;padding:8px 0;color:var(--pink);text-decoration:underline}
+.examples .ex-art{min-width:0;max-width:405px;background:var(--bg);border-radius:38px;border:7px solid #020202;box-shadow:0 0 0 1px #3e3d41,0 24px 46px #0006;overflow:hidden;overflow-wrap:anywhere}
+.examples .ex-wide .ex-art{max-width:none;border-radius:20px;border:1px solid #44454c}
+.examples .ex-bar,.examples .ex-rail{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:45px;font:600 14px var(--f-text);padding:10px 22px}
+.examples .ex-rail{min-height:50px;color:#d6dbde;border-bottom:1px solid var(--rule)}
+.examples .ex-rail span:first-child{color:var(--pink)}
+.examples .ex-bar i{display:block;background:#f0f2f4;border:1px solid white;box-shadow:inset 0 0 0 2px var(--bg);border-radius:4px;width:23px;height:12px}
+.examples .ex-view{padding:20px;min-height:560px;line-height:1.45;font-size:15px}
+.examples .ex-home{height:4px;width:108px;background:#ccc;margin:14px auto;border-radius:8px}
+.examples .ex-wide .ex-view{min-height:280px;padding:28px}
+.examples .ex-view h3{font:800 28px/1.15 var(--f-title);letter-spacing:-.02em;margin:0 0 16px}
+.examples .ex-view h4{font:700 17px/1.35 var(--f-text);margin:2px 0 10px}
+.examples .ex-view p{margin:8px 0;color:#d7dce2;line-height:1.5}
+.examples .ex-view small{display:block;color:#b5bac1;font-size:13px;line-height:1.45}
+.examples .ex-view code,.examples .ex-view pre{display:block;border:1px solid var(--rule-2);background:#111;border-radius:9px;color:#e3e5ee;font:400 13px/1.5 var(--f-mono);padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;margin:10px 0}
+.examples .ex-view .ex-chunk{border:1px solid var(--rule);background:var(--card);border-radius:18px;padding:14px;margin:14px 0}
+.examples .ex-view .ex-tag{display:inline-block;padding:5px 10px;font-size:13px;line-height:1.3;background:var(--card-2);color:var(--ink-2);border-radius:16px;margin:4px 6px 4px 0}
+.examples .ex-view .ex-warn{background:#2a2211;border-color:#5b471d;color:var(--amber)}
+.examples .ex-view .ex-issue{background:#2b1918;border-color:#663832;color:#ff9384}
+.examples .ex-view .ex-ok{background:#1c2819;border-color:#30492a;color:var(--green)}
+.examples .ex-view .ex-selected{background:#291c2a;border-color:#67466a;color:var(--pink)}
+.examples .ex-view .ex-dim{color:#bbb;opacity:.8}
+.examples .ex-view .ex-row{display:flex;align-items:center;gap:10px;justify-content:space-between;min-height:50px;padding:11px 0;line-height:1.45}
+.examples .ex-view .ex-row+.ex-row{border-top:1px solid var(--rule-2)}
+.examples .ex-row>span:first-child{min-width:0;flex:1}
+.examples .ex-row>b{max-width:45%;text-align:right;font-size:13px;font-weight:600}
+.examples .ex-row small{margin-top:4px}
+.examples .ex-view .ex-ops{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 6px}
+.examples .ex-ops span,.examples .ex-ops a{display:flex;align-items:center;justify-content:center;min-height:44px;background:var(--card-3);border-radius:24px;padding:10px 16px;font-weight:600;font-size:14px;color:var(--ink)}
+.examples .ex-ops .ex-main{background:var(--pink);color:#140d17;flex:1 1 auto}
+.examples .ex-ops .ex-link{color:var(--pink);background:none}
+.examples .ex-ops .ex-delete{background:#3c1b17;color:#ffa197}
+.examples .ex-ops .ex-off{background:#282828;color:#a8a8a8}
+.examples .ex-ops a:hover{outline:1px solid var(--pink)}
+.examples .ex-view .ex-term{background:#0e1011;font-size:14px;border:0;padding:0;line-height:1.65}
+.examples .ex-view .ex-split{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:24px}
+.examples .ex-view .ex-track{display:flex;gap:3px;min-height:9px;margin:10px 0;border-radius:6px;overflow:hidden}
+.examples .ex-view .ex-track i{flex:1;background:var(--card-3)}
+.examples .ex-track i.done{background:var(--green)}
+.examples .ex-track i.active{background:var(--pink)}
+.examples .ex-track i.held{background:var(--amber)}
+.examples .ex-track i.failed{background:var(--coral)}
+@container (max-width:1010px){
+  .examples .ex-shell{grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:22px}
+  .examples .ex-sheet{display:block}
+  .examples .ex-sheet figcaption{margin-top:20px}
+}
+@container (max-width:650px){
+  .examples .ex-shell{display:block}
+  .examples .ex-choices{display:flex;align-items:stretch;margin-bottom:18px}
+  .examples .ex-choices a{flex:none;max-width:220px;padding:12px;gap:7px;border:1px solid var(--rule-2)}
+  .examples .ex-choices b{width:auto}
+  .examples .ex-sheet{max-width:405px;margin-inline:auto}
+  .examples .ex-sheet.ex-wide{max-width:none}
+  .examples .ex-view,.examples .ex-wide .ex-view{padding:14px}
+  .examples .ex-view h3{font-size:24px}
+  .examples .ex-view .ex-chunk{padding:12px}
+}
+@media(max-width:480px){section.examples{padding-inline:13px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+<script>
+document.addEventListener("DOMContentLoaded",()=>{
+  const groups=document.querySelectorAll(".examples");
+  function show(group, link) {
+    const id=link.hash.slice(1);
+    group.querySelectorAll(".ex-sheet").forEach(figure=>figure.hidden=figure.id!==id);
+    group.querySelectorAll(".ex-choices a").forEach(item=>{
+      if(item===link) item.setAttribute("aria-current","true");
+      else item.removeAttribute("aria-current");
+    });
+  }
+  function findExample() {
+    const target=document.getElementById(location.hash.slice(1));
+    const group=target?.closest(".examples");
+    if(!group || !target.matches(".ex-sheet")) return;
+    const link=group.querySelector('.ex-choices a[href="#'+target.id+'"]');
+    if(!link) return;
+    show(group,link);
+    link.scrollIntoView({block:"nearest",inline:"nearest"});
+    target.scrollIntoView({block:"nearest"});
+  }
+  for (const group of groups) {
+    const menu=group.querySelector(".ex-choices");
+    show(group,menu.querySelector("a"));
+    menu.addEventListener("click",event=>{
+      const link=event.target.closest("a");
+      if(!link || event.button!==0 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      event.preventDefault();
+      show(group,link);
+      history.replaceState(null,"",link.hash);
+      if (matchMedia("(max-width:700px)").matches)
+        menu.scrollIntoView({block:"start"});
+    });
+  }
+  addEventListener("hashchange",findExample);
+  findExample();
+});
+</script>
+
+<section class="tab examples" id="mail-records">
+<header>
+<h2>Mail records</h2>
+<p>Choose a view of Burner or a Team’s mail setup. Follow Fix, the DNS host’s consent or a manual change. These are examples on reserved domains. Nothing writes to DNS.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Mail records">
+<a href="#mail-records-home"><b>B1</b>A record needs attention</a>
+<a href="#mail-records-fix"><b>B21</b>Fix on this device</a>
+<a href="#mail-records-away"><b>B21</b>Another device holds the key</a>
+<a href="#mail-records-member"><b>B21</b>A member’s view</a>
+<a href="#mail-records-checking"><b>B21</b>A check is running</a>
+<a href="#mail-records-operator"><b>B21</b>A service issue</a>
+<a href="#mail-records-unknown"><b>B21</b>Status unavailable</a>
+<a href="#mail-records-off"><b>B21</b>Mail off</a>
+<a href="#mail-records-ready"><b>B21</b>Every record is set</a>
+<a href="#mail-records-post"><b>B22</b>Post the missing key</a>
+<a href="#mail-records-replace"><b>B22</b>Replace a different key</a>
+<a href="#mail-records-unavailable"><b>TM9</b>Verified, mail unavailable</a>
+<a href="#mail-records-connect"><b>TM10</b>Domain Connect</a>
+<a href="#mail-records-manual"><b>TM10</b>Manual setup</a>
+<a href="#mail-records-consent"><b>TM10</b>At the DNS host</a>
+<a href="#mail-records-copy"><b>TM11</b>Checking the records</a>
+<a href="#mail-records-own"><b>TM10</b>Records the Team keeps</a>
+<a href="#mail-records-policy"><b>TM10</b>Choose a DMARC policy</a>
+<a href="#mail-records-review"><b>TM10</b>Approve strict alignment</a>
+<a href="#mail-records-manage"><b>TM11</b>Delegate DMARC</a>
+<a href="#mail-records-history"><b>TM10</b>Managed status and history</a>
+<a href="#mail-records-stop"><b>TM11</b>Stop managing</a>
+<a href="#mail-records-departed"><b>TM10</b>After a domain leaves</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="mail-records-home" aria-labelledby="mail-records-home-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Work</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner</h3>
+<span class="ex-tag ex-ok">Indexer online</span><span class="ex-tag ex-warn">1 mail record needs a fix</span>
+<div class="ex-ops"><a class="ex-link" href="#mail-records-fix">Review records</a></div>
+<div class="ex-chunk">
+<div class="ex-row"><span>Search mail</span><b>⌕</b></div>
+<div class="ex-row"><span>All inboxes</span><b>14</b></div>
+<div class="ex-row"><span>main@work.ur.example</span><b>12</b></div>
+<div class="ex-row"><span>admin@work.ur.example</span><b>2</b></div>
+</div>
+<h4>Categories</h4>
+<div class="ex-row"><span>Travel<small>Train tickets · 2 sites</small></span><b>3</b></div>
+<div class="ex-row"><span>Receipts<small>Shopping · 5 sites</small></span><b>9</b></div>
+<small>Up to date</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B1 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-home-title">A record needs attention</strong>The prompt sits beside indexer status. Only the person who can fix the record sees it here. A waiting outbox gets its own line when present.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-fix" aria-labelledby="mail-records-fix-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk ex-warn">
+<h4>1 mail record needs a fix</h4>
+<p>This device can post its signing key again.</p>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-post">Fix</a></div>
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-fix-title">Fix on this device</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-away" aria-labelledby="mail-records-away-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk ex-warn">
+<h4>Open sidecar on sam-laptop</h4>
+<p>Its signing key is missing, and only sam-laptop holds it. Your mail still arrives.</p>
+
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-away-title">Another device holds the key</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-member" aria-labelledby="mail-records-member-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk">
+<h4>Ana or Ben can fix this</h4>
+<p>Your mail still arrives.</p>
+
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-member-title">A member’s view</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-checking" aria-labelledby="mail-records-checking-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk">
+<h4>Checking your mail records…</h4>
+<p>The latest result will appear here.</p>
+
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-checking-title">A check is running</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-operator" aria-labelledby="mail-records-operator-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk">
+<h4>We’re fixing a problem on our side.</h4>
+<p>Nothing for you to do.</p>
+
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-operator-title">A service issue</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-unknown" aria-labelledby="mail-records-unknown-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>On</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk ex-warn">
+<h4>Couldn’t check mail records</h4>
+<p>Your mail setting hasn’t changed.</p>
+<div class="ex-ops"><span class="ex-link">Retry</span></div>
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-unknown-title">Status unavailable</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-off" aria-labelledby="mail-records-off-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner settings</h3>
+<div class="ex-row"><span>Mail<small>work.ur.example</small></span><b>Off</b></div>
+<div class="ex-row"><span>Receiving<small>sam-laptop · indexer</small></span><b>›</b></div>
+<div class="ex-chunk">
+<h4>Mail is off</h4>
+<p>This domain doesn’t receive mail.</p>
+
+</div>
+<h4>Mail domains</h4>
+<div class="ex-row"><span>work.ur.example</span><b>Details</b></div>
+<div class="ex-row"><span>team.work.ur.example<small>Team scope</small></span><b>Details</b></div>
+<div class="ex-row"><span>acme.example<small>Custom domain</small></span><b>Details</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-off-title">Mail off</strong>Keep each domain’s last known setting separate from the check. Offer only an action this person can take.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-ready" aria-labelledby="mail-records-ready-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Mail records</h3>
+<small>work.ur.example · Mail on</small>
+<div class="ex-chunk ex-ok">
+<h4>Your mail records are set</h4>
+<p>Checked 2 hours ago</p>
+<div class="ex-ops"><a class="ex-link" href="#mail-records-checking">Check now</a></div>
+</div>
+<div class="ex-row"><span>Delivery<small>MX · 10 mx.work.ur.example.</small></span><b>Set</b></div>
+<div class="ex-row"><span>Encrypted delivery<small>TLSA · receiver keys</small></span><b>Set</b></div>
+<div class="ex-row"><span>Sender checks<small>SPF · forged mail fails</small></span><b>Set</b></div>
+<div class="ex-row"><span>Signing<small>sam-laptop’s key</small></span><b>Set</b></div>
+<div class="ex-row"><span>Policy<small>Mail that fakes your addresses is rejected</small></span><b>Set</b></div>
+<div class="ex-row"><span>Secure delivery<small>MTA-STS · for verified networks</small></span><b>Set</b></div>
+<div class="ex-row"><span>TLS reports<small>Failures come to the network</small></span><b>Set</b></div>
+<h4>History · 30 days</h4>
+<p>Fixed by URnetwork today · TLS reports record</p>
+<p>sam-laptop posted its key again</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B21 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-ready-title">Every record is set</strong>Open a record for its actual name, value and purpose. A network awaiting verification can open Verify from Secure delivery.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-post" aria-labelledby="mail-records-post-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Fix 1 mail record</h3>
+<small>work.ur.example · sam-laptop</small>
+<div class="ex-chunk">
+<h4>Post your signing key again</h4>
+<p>This lets other mail services verify mail from sam-laptop.</p>
+</div>
+<small>selector7._domainkey · TXT</small>
+<div class="ex-row"><span>Before<small>No record</small></span></div>
+<div class="ex-row"><span>After<small>sam-laptop’s public key · 77AA…C019</small></span></div>
+<p>Only this signing record changes. Approve on sam-laptop.</p>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-checking">Fix</a><a href="#mail-records-fix">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B22 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-post-title">Post the missing key</strong>Review each conflicting key separately. The fingerprints stand in for public records in this example. The app can expand the full before and after values.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-replace" aria-labelledby="mail-records-replace-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Fix 1 mail record</h3>
+<small>work.ur.example · sam-laptop</small>
+<div class="ex-chunk ex-warn">
+<h4>Replace signing key</h4>
+<p>A key that isn’t sam-laptop’s is in your network’s DNS. Fixing puts sam-laptop’s back.</p>
+</div>
+<small>selector7._domainkey · TXT</small>
+<div class="ex-row"><span>Before<small>Different key · 9415…3817</small></span></div>
+<div class="ex-row"><span>After<small>sam-laptop’s public key · 77AA…C019</small></span></div>
+<p>Only this signing record changes. Approve on sam-laptop.</p>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-checking">Fix</a><a href="#mail-records-fix">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B22 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-replace-title">Replace a different key</strong>Review each conflicting key separately. The fingerprints stand in for public records in this example. The app can expand the full before and after values.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-unavailable" aria-labelledby="mail-records-unavailable-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Custom domain</h3>
+<h4>acme.example</h4>
+<span class="ex-tag ex-ok">Verified</span>
+<div class="ex-row"><span>Ownership<small>TXT · verified</small></span></div>
+<div class="ex-row"><span>Certificate challenge</span><b>Unknown</b></div>
+<div class="ex-row"><span>Signing keys</span><b>Unknown</b></div>
+<p>Couldn’t check mail setup. You can still use the domain.</p>
+<div class="ex-ops"><span class="ex-link">Retry</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM9 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-unavailable-title">Verified, mail unavailable</strong>Domain ownership and mail readiness are separate reads. Missing observations stay unknown.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-connect" aria-labelledby="mail-records-connect-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Set up mail for acme.example</h3>
+<span class="ex-tag">Owner</span>
+<p>One step at your DNS host, Example DNS. After that we keep your DKIM, MTA-STS and TLS reports right. Your MX and DMARC stay yours.</p>
+<div class="ex-chunk">
+<div class="ex-row"><span>Your DNS host<small>Example DNS</small></span><b>Confirmed</b></div>
+<p>Review the changes at your host before applying them.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-consent">Set up with Example DNS</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-connect-title">Domain Connect</strong>Only a verified, signed Domain Connect response opens host consent.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-manual" aria-labelledby="mail-records-manual-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Set up mail for acme.example</h3>
+<span class="ex-tag">Owner</span>
+<p>One step at your DNS host, Example DNS. After that we keep your DKIM, MTA-STS and TLS reports right. Your MX and DMARC stay yours.</p>
+<div class="ex-chunk">
+<div class="ex-row"><span>Your DNS host<small>Example DNS</small></span><b>Confirmed</b></div>
+<p>Copy each record to your host, then check it here.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-copy">Copy records</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-manual-title">Manual setup</strong>Use hosted DNS instructions only when the name servers identify the host. Otherwise direct the admin to their own DNS provider.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="mail-records-consent" aria-labelledby="mail-records-consent-title">
+<div class="ex-art">
+<div class="ex-rail"><span>System browser</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review access</h3>
+<span class="ex-tag">Example DNS · browser</span>
+<p>Allow URnetwork to manage these records for acme.example?</p>
+<div class="ex-row"><span>ur._domainkey · NS</span><b>Copy</b></div><code>ns1.ur.example.
+ns2.ur.example.</code>
+<div class="ex-row"><span>_mta-sts · CNAME</span><b>Copy</b></div><code>_mta-sts.work.ur.example.</code>
+<div class="ex-row"><span>mta-sts · CNAME</span><b>Copy</b></div><code>mta-sts.work.ur.example.</code>
+<div class="ex-row"><span>_acme-challenge.mta-sts · CNAME</span><b>Copy</b></div><code>team7.acme.ur.example.</code>
+<div class="ex-row"><span>_smtp._tls · CNAME</span><b>Copy</b></div><code>_smtp._tls.work.ur.example.</code>
+<p>Your MX and DMARC records stay as they are.</p>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-copy">Allow</a><a href="#mail-records-connect">Cancel</a></div>
+</div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-consent-title">At the DNS host</strong>The admin reviews the actual record set in a one-time consent screen. No DNS credential is saved. Return to the app to verify the change.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="mail-records-copy" aria-labelledby="mail-records-copy-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Custom domain mail</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Records to copy</h3>
+<span class="ex-tag">Checking · 2 of 5</span>
+<p>Your DNS is at Example DNS.</p>
+<p>Checking every 30 seconds for up to 10 minutes. A record can take up to an hour to show everywhere.</p>
+<h4>Found at your DNS host</h4>
+<div class="ex-row"><span>ur._domainkey · NS</span><b>Copy</b></div><code>ns1.ur.example.
+ns2.ur.example.</code>
+<div class="ex-row"><span>_mta-sts · CNAME</span><b>Copy</b></div><code>_mta-sts.work.ur.example.</code>
+<h4>Still waiting</h4>
+<div class="ex-row"><span>mta-sts · CNAME</span><b>Copy</b></div><code>mta-sts.work.ur.example.</code>
+<div class="ex-row"><span>_acme-challenge.mta-sts · CNAME</span><b>Copy</b></div><code>team7.acme.ur.example.</code>
+<div class="ex-row"><span>_smtp._tls · CNAME</span><b>Copy</b></div><code>_smtp._tls.work.ur.example.</code>
+<div class="ex-ops"><span class="ex-off">Check now · running</span></div>
+</div>
+</div>
+<figcaption><small>TM11 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-copy-title">Checking the records</strong>Check the authoritative servers. Mark each arrival separately, then show the result. Keep Copy available while checking.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-own" aria-labelledby="mail-records-own-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>acme.example</h3>
+<span class="ex-tag">Strict mode</span>
+<div class="ex-row"><span>MX · acme.example</span><b>Copy</b></div><code>10 mx.acme.example.</code>
+<small>Where other services deliver your mail.</small>
+<div class="ex-row"><span>mx · A</span><b>Copy</b></div><code>192.0.2.8</code>
+<div class="ex-row"><span>mx · AAAA</span><b>Copy</b></div><code>2001:db8::8</code>
+<small>These addresses lead to your signed receiver.</small>
+<div class="ex-row"><span>Encrypted delivery<small>One TLSA record per receiver key</small></span><b>View</b></div>
+<div class="ex-row"><span>Return address<small>b.acme.example · MX and SPF</small></span><b>View</b></div>
+<div class="ex-row"><span>Policy<small>DMARC · quarantine</small></span><b>Review</b></div>
+<div class="ex-ops"><a class="ex-link" href="#mail-records-policy">Review policy</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-own-title">Records the Team keeps</strong>Show each record the Team keeps, including strict-mode hosts. Keep the Team’s choices separate from URnetwork’s delegated records.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-policy" aria-labelledby="mail-records-policy-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Protect acme.example from spoofing</h3>
+<div class="ex-chunk ex-selected">
+<h4>◉  Step up with my approval</h4>
+<p>We only add adkim=s. Your policy stays as it is.</p>
+</div>
+<div class="ex-chunk">
+<h4>○  Manage for me</h4>
+<p>We point your DMARC at URnetwork once, then step it up as your reports show only signed mail. It never goes below where it is now, and you can stop any time.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-review">Continue</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-policy-title">Choose a DMARC policy</strong>Approval starts selected. Without an existing record, first show the exact record to add. A later increase requires its own approval.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-review" aria-labelledby="mail-records-review-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review DMARC</h3>
+<h4>acme.example</h4>
+<small>Before</small>
+<code>v=DMARC1; p=quarantine</code>
+<small>After</small>
+<code>v=DMARC1; p=quarantine; adkim=s</code>
+<p>Keep your current policy. Only matching sending domains count for DKIM.</p>
+<div class="ex-ops"><span class="ex-main">Continue</span><a href="#mail-records-policy">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-review-title">Approve strict alignment</strong>Retain all existing tags, including the Team’s report destinations.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-manage" aria-labelledby="mail-records-manage-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Manage for me</h3>
+<small>acme.example · Example DNS</small>
+<p>Your current policy is ready at its new address. Replace the TXT record at _dmarc with this CNAME.</p>
+<div class="ex-row"><span>_dmarc · CNAME</span><b>Copy</b></div><code>team7._dmarc.work.ur.example.</code>
+<div class="ex-ops"><a class="ex-main" href="#mail-records-history">Check now</a></div>
+<p>A record can take up to an hour to show everywhere.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM11 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-manage-title">Delegate DMARC</strong>Write and verify the managed policy before asking for delegation. Check the alias at the authoritative server.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-history" aria-labelledby="mail-records-history-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>acme.example</h3>
+<span class="ex-tag">Owner</span>
+<div class="ex-chunk ex-selected">
+<h4>DMARC · managed by URnetwork</h4>
+<p>At quarantine since Jan 7</p>
+<div class="ex-ops"><a class="ex-link" href="#mail-records-stop">Stop managing</a></div>
+</div>
+<h4>Policy history</h4>
+<div class="ex-row"><span>Holding at quarantine<small>210 unsigned messages last month from 203.0.113.0/24</small></span><b>Feb 7</b></div>
+<div class="ex-row"><span>Stepped up to quarantine<small>30 days of reports, all signed</small></span><b>Jan 7</b></div>
+<div class="ex-row"><span>Waiting for enough reports<small>The current policy stays in place.</small></span><b>Dec 10</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-history-title">Managed status and history</strong>Keep the strictest policy already reached. Only Owners and Admins see policy history and controls. Members see the state and who can change it.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-stop" aria-labelledby="mail-records-stop-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Keep your current policy</h3>
+<p>Your DNS is at Example DNS. Replace the CNAME at _dmarc with this record.</p>
+<div class="ex-row"><span>_dmarc · TXT</span><b>Copy</b></div><code>v=DMARC1; p=quarantine; adkim=s</code>
+<p>We keep answering at quarantine while you make the change.</p>
+<div class="ex-ops"><span class="ex-main">Check now</span></div>
+<p>A record can take up to an hour to show everywhere.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM11 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-stop-title">Stop managing</strong>The Team’s record keeps its tags and the step reached. After the new TXT record appears, the prior answer remains for one more day for caches.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-records-departed" aria-labelledby="mail-records-departed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Remove these records from Example DNS</h3>
+<small>acme.example · left 6 days ago</small>
+<p>These remaining entries still point to your former mail setup.</p>
+<div class="ex-row"><span>ur._domainkey<small>NS · ns1.ur.example. and ns2.ur.example.</small></span></div>
+<div class="ex-row"><span>_smtp._tls<small>CNAME · _smtp._tls.work.ur.example.</small></span></div>
+<div class="ex-row"><span>_dmarc<small>CNAME · team7._dmarc.work.ur.example.</small></span></div>
+<p>Keep your last policy in a TXT record at _dmarc. The managed answer lasts 90 days after departure.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM10 · UI-49 · CO-86 to CO-88</small><strong id="mail-records-departed-title">After a domain leaves</strong>Show cleanup only, until these records are gone or 90 days pass. No setup, repair or management action is available.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
 <section class="qs" id="questions">
 <header>
   <h2>Questions these mockups raised, all decided</h2>
