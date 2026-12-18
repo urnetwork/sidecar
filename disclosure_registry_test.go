@@ -7,7 +7,8 @@
 // testdata/disclosure/disclosures.json is the fixture disclosures line. Its English texts are DESIGN-COMPUTE.md's
 // version 2 for Chutes and version 1 otherwise, each fence's wrapped lines joined with a space, the enclave form filled with each provider's <inside> line,
 // the cloud form with each customer cloud's <label>, <account> and <inside> lines (owner decision 817), the harness
-// form with each binary's <harness>, <vendor> and <readers> lines (CO-52) and its <training> line (CO-112, §47.8), and
+// form with each binary's <harness>, <vendor> and <readers> lines (CO-52) and its <training> line (CO-112, §47.8),
+// holding back the TEE-only promise until D-FL-1 and D-FL-2 both hold (D-FL-7), and
 // the connect form with each service's <revocation> line, connect:custom's <service> worded generically (QD-1440);
 // its one translation is a test translation. With
 // SIDECAR_REGENERATE_DISCLOSURE_FIXTURE=1, TestComputeDisclosureTextsVersion1 writes the English texts again from the
@@ -33,6 +34,9 @@ var testDisclosureFixturePath = filepath.Join("testdata", "disclosure", "disclos
 
 // What the fixture fills support:urnetwork's <retention> with: a test value, not any agreement's words (§28.13).
 const testDisclosureRetention = "30 days"
+
+// Enable the last Private line when both attached runs and MCP results obey the floor (D-FL-7).
+const testDisclosureHarnessTeeOnlyReady = false
 
 // The fixture's disclosures line.
 func testDisclosureFixture(t testing.TB) []*ComputePolicyDisclosure {
@@ -258,7 +262,7 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 		}
 		version1[id] = texts[id]
 	}
-	maps.Copy(version1, testDisclosureHarnessForms(t, texts, fills))
+	maps.Copy(version1, testDisclosureHarnessForms(t, texts, fills, testDisclosureHarnessTeeOnlyReady))
 	enclave := texts["enclave:<provider>"]
 	cloud := texts["enclave:<cloud>"]
 	if enclave == nil || cloud == nil || len(fills["<inside>"]) != 5 {
@@ -447,7 +451,17 @@ func TestComputeDisclosureHarnessFormsAreDrafts(t *testing.T) {
 		t.Fatalf("§2.8 holds %d text fences, want 1", len(fences))
 	}
 	texts, fills := testDisclosureDesignParse(t, fences[0])
-	for id, text := range testDisclosureHarnessForms(t, texts, fills) {
+	eligible := testDisclosureHarnessForms(t, texts, fills, true)
+	for id, text := range testDisclosureHarnessForms(t, texts, fills, false) {
+		binary := strings.TrimPrefix(id, "harness:")
+		full := eligible[id]
+		want := "With TEE only on, ur sends " + fills["<harness>"][binary] +
+			" no task, and gives it none of your files, mail or history unless its model calls go through ur."
+		if strings.Contains(strings.Join(text.private, " "), "TEE only") ||
+			!slices.Equal(full.private, append(slices.Clone(text.private), want)) ||
+			!slices.Equal(full.exposed, text.exposed) || full.header != text.header || full.summary != text.summary {
+			t.Fatalf("%s: only the floor's promise should depend on D-FL-1 and D-FL-2", id)
+		}
 		if text.summary == "" || len(text.exposed) == 0 || len(text.private) == 0 {
 			t.Errorf("%s: %+v", id, text)
 		}
@@ -465,7 +479,7 @@ func TestComputeDisclosureHarnessFormsAreDrafts(t *testing.T) {
 }
 
 // Version 1 of each attached harness's text, filled from §2.8's lists.
-func testDisclosureHarnessForms(t *testing.T, texts map[string]*testDisclosureDesignText, fills map[string]map[string]string) map[string]*testDisclosureDesignText {
+func testDisclosureHarnessForms(t *testing.T, texts map[string]*testDisclosureDesignText, fills map[string]map[string]string, teeOnlyReady bool) map[string]*testDisclosureDesignText {
 	t.Helper()
 	form := texts["harness:<binary>"]
 	if form == nil || !strings.Contains(form.header, " · version 1 · ") {
@@ -479,10 +493,18 @@ func testDisclosureHarnessForms(t *testing.T, texts map[string]*testDisclosureDe
 	}
 	filled := map[string]*testDisclosureDesignText{}
 	for _, binary := range binaries {
-		filled["harness:"+binary] = testDisclosureFilled(form, map[string]string{
+		text := testDisclosureFilled(form, map[string]string{
 			"<binary>": binary, "<harness>": fills["<harness>"][binary], "<vendor>": fills["<vendor>"][binary],
 			"<readers>": fills["<readers>"][binary], "<training>": fills["<training>"][binary],
 		})
+		if !teeOnlyReady {
+			last := len(text.private) - 1
+			if last < 0 || !strings.HasPrefix(text.private[last], "With TEE only on, ur sends ") {
+				t.Fatalf("%s: the last Private line in §2.8 changed", binary)
+			}
+			text.private = text.private[:last]
+		}
+		filled["harness:"+binary] = text
 	}
 	return filled
 }
@@ -788,6 +810,7 @@ func TestComputeDisclosureRefusesMissingSummary(t *testing.T) {
 		"an unfilled harness": func(entry *ComputePolicyDisclosure) { entry.Locales[0].Summary = "Runs on your <harness> session." },
 		"an unfilled vendor":  func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "Your plan with <vendor> applies." },
 		"an unfilled readers": func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "Your task goes to <readers>." },
+		"missing training":    func(entry *ComputePolicyDisclosure) { entry.Locales[0].Exposed[0] = "Your setting applies. <training>" },
 	}
 	for name, change := range cases {
 		policy := testDisclosurePolicy(t)
