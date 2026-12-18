@@ -81,7 +81,10 @@ func TestHarnessAttemptsPickPassingCopy(t *testing.T) {
 			continue
 		}
 		if len(attempts) != 2 || attempts[0].Status != "passed" || attempts[1].Status != "selected" || attempts[0].Run == attempts[1].Run || attempts[0].NanoUsd != 1000 || attempts[1].NanoUsd != 1000 {
-			t.Fatalf("attempt receipts %+v", attempts)
+			worker := agent.(*harnessAgent)
+			count, _ := worker.attemptBudget(t.Context())
+			t.Fatalf("attempt receipts %+v, eligible %d, profile %s, test %q, directory %q, copies %v, calls %d, stop %s", attempts,
+				count, worker.profile, worker.repositoryTest, worker.enclaveDir, container.clones, len(router.made()), worker.lastStopReason)
 		}
 		if len(container.roots) != 2 || len(container.clones) != 2 || !strings.Contains(container.applied, container.clones[1]) || len(router.made()) != 4 {
 			t.Fatalf("roots %v, copies %v, publish %q", container.roots, container.clones, container.applied)
@@ -98,7 +101,8 @@ func TestHarnessAttemptsRejectLaterVerdict(t *testing.T) {
 	launch := func(file string) *harnessAttempt {
 		t.Helper()
 		body := fmt.Sprintf("{\"path\":%q,\"content\":\"{}\"}", file)
-		router.script(harnessToolsCall([3]string{file, "write", body}), harnessTextCall("Done"))
+		router.script(harnessToolsCall([3]string{file, "write", body}), harnessTextCall("Done"),
+			harnessTextCall(`[{"criterion":"valid object","met":true,"evidence":"{}"}]`))
 		idle, err := agent.promptWithIdle(t.Context(), HarnessPersonOrigin(), "Write "+file, nil)
 		if err != nil {
 			t.Fatal(err)
