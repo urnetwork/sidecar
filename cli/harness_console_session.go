@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/picker"
 )
 
 const urHarnessConsoleSessionMethod = "harness.console_session"
@@ -40,12 +39,12 @@ func defaultUrHarnessConsoleSettings() urHarnessConsoleSettings {
 
 // Only a saved live run can restore a draft. History is read separately, on demand.
 type urHarnessConsoleSession struct {
-	Task       picker.Task `json:"task,omitempty"`
-	Agent      string      `json:"agent,omitempty"`
-	Run        string      `json:"run,omitempty"`
-	Draft      string      `json:"draft,omitempty"`
-	Prompts    []string    `json:"prompts,omitempty"`
-	ShortGuide bool        `json:"short_guide,omitempty"`
+	Task       sidecar.PickerTask `json:"task,omitempty"`
+	Agent      string             `json:"agent,omitempty"`
+	Run        string             `json:"run,omitempty"`
+	Draft      string             `json:"draft,omitempty"`
+	Prompts    []string           `json:"prompts,omitempty"`
+	ShortGuide bool               `json:"short_guide,omitempty"`
 }
 
 // A private, network-scoped resume, save or history request.
@@ -133,7 +132,7 @@ func urHarnessConsoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 // Only the last For row survives a closed run, sealed on this device and network.
 // An absent, unreadable or unknown value leaves the ordinary Chat default in place.
-func urHarnessConsoleTask(running *sidecar.Sidecar) picker.Task {
+func urHarnessConsoleTask(running *sidecar.Sidecar) sidecar.PickerTask {
 	store, err := running.LocalStore().Directory("console", "console")
 	if err != nil {
 		return ""
@@ -144,11 +143,11 @@ func urHarnessConsoleTask(running *sidecar.Sidecar) picker.Task {
 	}
 	defer reader.Close()
 	longest := 0
-	for _, task := range picker.Tasks() {
+	for _, task := range sidecar.PickerTasks() {
 		longest = max(longest, len(task))
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, int64(longest)+1))
-	task := picker.Task(data)
+	task := sidecar.PickerTask(data)
 	if err != nil || len(data) > longest || task.Label() == "" {
 		return ""
 	}
@@ -156,7 +155,7 @@ func urHarnessConsoleTask(running *sidecar.Sidecar) picker.Task {
 }
 
 // A validated live session can remember a type, never a draft, prompt, pick or agent id.
-func saveUrHarnessConsoleTask(running *sidecar.Sidecar, task picker.Task) error {
+func saveUrHarnessConsoleTask(running *sidecar.Sidecar, task sidecar.PickerTask) error {
 	if task == "" {
 		return nil
 	}

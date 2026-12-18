@@ -11,8 +11,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-
-	"github.com/urnetwork/sidecar/picker"
 )
 
 const programManifestFormat = 1
@@ -43,7 +41,7 @@ type programManifestAgent struct {
 
 // Takes the declared fields and rejects runtime state outside the standing approval.
 func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
-	if spec.Task != "" && picker.Task(spec.Task).Label() == "" {
+	if spec.Task != "" && PickerTask(spec.Task).Label() == "" {
 		return programAgentSpec{}, fmt.Errorf("%w: invalid task", ErrProgramInvalid)
 	}
 	switch spec.Hedge {

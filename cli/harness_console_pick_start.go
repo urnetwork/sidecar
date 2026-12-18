@@ -1,3 +1,4 @@
+// Suspend the first prompt until the user has a valid choice for this task.
 package main
 
 import (
@@ -7,7 +8,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // Only a missing task default can redirect a new session to the picker.
@@ -27,7 +27,7 @@ func urHarnessConsoleNeedsPick(params *sidecar.HarnessAgentParams, err error) bo
 // A session cannot open until the host has a choice. This decoder has neither a
 // draft nor a prompt destination. Remaining input in the same read is discarded
 // on save, so the next session needs a fresh gesture to submit work.
-func (self *urCli) pickBeforeRun(ctx context.Context, terminal *urHarnessConsoleTerminal, size *urHarnessConsoleSize, chunks <-chan []byte, network string, task picker.Task, escapeTimeout time.Duration) (picker.Task, error) {
+func (self *urCli) pickBeforeRun(ctx context.Context, terminal *urHarnessConsoleTerminal, size *urHarnessConsoleSize, chunks <-chan []byte, network string, task sidecar.PickerTask, escapeTimeout time.Duration) (sidecar.PickerTask, error) {
 	decoder := newUrHarnessConsoleDecoder(0)
 	defer decoder.close()
 	pill := urHarnessConsoleChoiceId{subject: "startup", choice: "Model"}
@@ -37,7 +37,7 @@ func (self *urCli) pickBeforeRun(ctx context.Context, terminal *urHarnessConsole
 	if err := input.pickerIntent(ctx, self, network, task, open); err != nil {
 		return "", err
 	}
-	var saved picker.Task
+	var saved sidecar.PickerTask
 	var failure error
 	receive := func(event *urHarnessConsoleInputEvent) {
 		switch event.key {

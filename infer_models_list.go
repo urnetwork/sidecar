@@ -24,8 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // What the model reads of the tool.
@@ -68,7 +66,7 @@ func newInferModelsListTool(harness *Harness) (HarnessTool, error) {
 
 // models_list over a router.
 type inferModelsListTool struct {
-	table    func() (*picker.Table, error)
+	table    func() (*PickerTable, error)
 	router   InferRouter
 	settings *InferSettings
 }
@@ -142,7 +140,7 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 	if err != nil {
 		return nil, err
 	}
-	var table *picker.Table
+	var table *PickerTable
 	if self.table != nil {
 		// Missing or rejected projections never change the router's admission.
 		if checked, err := self.table(); err == nil {
@@ -201,9 +199,9 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		listed.Name = name
 		listed.Local = entry.Kind == InferCatalogKindLocal
 		listed.Free = listed.Local
-		listed.Tags = make(map[picker.Task]inferModelsListTag)
-		for _, task := range picker.Tasks() {
-			tag := picker.Tag{Status: "No tag yet"}
+		listed.Tags = make(map[PickerTask]inferModelsListTag)
+		for _, task := range PickerTasks() {
+			tag := PickerTag{Status: "No tag yet"}
 			if table != nil && signed {
 				tag = table.Lookup(task, entry.Name(effort))
 			}

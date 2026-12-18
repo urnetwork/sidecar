@@ -13,8 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // A session must wait for the person's choice before starting a run.
@@ -45,7 +43,7 @@ type InferPickerRow struct {
 	Price           string                 `json:"price"`
 	Disabled        string                 `json:"disabled,omitempty"`
 	Acknowledge     bool                   `json:"acknowledge,omitempty"`
-	Tag             picker.Tag             `json:"tag"`
+	Tag             PickerTag              `json:"tag"`
 	Rank            int                    `json:"rank,omitempty"`
 	Why             string                 `json:"why,omitempty"`
 	SuggestedMentor *InferMentorSuggestion `json:"suggested_mentor,omitempty"`
@@ -53,7 +51,7 @@ type InferPickerRow struct {
 
 // The visible list and the recommended ids, in their display order.
 type InferPicker struct {
-	Task            picker.Task       `json:"task"`
+	Task            PickerTask        `json:"task"`
 	Title           string            `json:"title"`
 	Baseline        string            `json:"baseline,omitempty"`
 	Pick            string            `json:"pick,omitempty"`
@@ -175,7 +173,7 @@ func inferPickerRank(position int) string {
 }
 
 // Construct a row using only identities in the catalog and approved candidate set.
-func inferPickerRow(pair picker.Combination, worker *InferModelsEntry, mentor *InferModelsEntry, own string, tag picker.Tag) *InferPickerRow {
+func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *InferModelsEntry, own string, tag PickerTag) *InferPickerRow {
 	group, privacy, price := inferPickerMember(worker)
 	local := worker.Kind == InferCatalogKindLocal
 	row := &InferPickerRow{Id: pair.Id(), Name: pair.Worker, Group: group, Privacy: privacy, Price: price, Worker: worker, Mentor: mentor, Role: pair.Role,
@@ -218,12 +216,12 @@ func inferPickerRow(pair picker.Combination, worker *InferModelsEntry, mentor *I
 // Rank only eligible review pairs. Test language requires measurements
 // of both configurations on the same current benchmark.
 func (self *InferPicker) suggestMentors(ranked []*InferPickerRow) {
-	if self.Task == picker.Chat {
+	if self.Task == PickerChat {
 		return
 	}
 	best := map[string]*InferPickerRow{}
 	for _, paired := range ranked {
-		pair, ok := picker.ParseCombination(paired.Id)
+		pair, ok := ParsePickerCombination(paired.Id)
 		if ok && pair.Role == "review" && best[pair.Worker] == nil {
 			best[pair.Worker] = paired
 		}
@@ -257,16 +255,16 @@ func (self *InferPicker) suggestMentors(ranked []*InferPickerRow) {
 
 // Share this view between native clients and offline fixtures. Unavailable rows never
 // enter recommendations. The host's own model remains listed even when a floor refuses it.
-func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task picker.Task, all bool, selected string) (*InferPicker, error) {
+func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task PickerTask, all bool, selected string) (*InferPicker, error) {
 	if task == "" {
-		task = picker.Chat
+		task = PickerChat
 	}
 	if task.Label() == "" || listing == nil {
 		return nil, ErrModelsKeyInvalid
 	}
 	view := &InferPicker{Task: task, Title: "Recommended for " + task.Label(), Pick: selected, Rows: []*InferPickerRow{}, Recommendations: []string{}}
 	entries := map[string]*InferModelsEntry{}
-	pairs := map[string]picker.Combination{}
+	pairs := map[string]PickerCombination{}
 	for _, entry := range listing.Entries {
 		if entry == nil || entry.Name == "" || entry.Kind == InferCatalogKindSearch {
 			continue
@@ -275,10 +273,10 @@ func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task pic
 		for _, alias := range entry.Names {
 			entries[alias] = entry
 		}
-		pairs[entry.Name] = picker.Combination{Worker: entry.Name}
+		pairs[entry.Name] = PickerCombination{Worker: entry.Name}
 	}
 	if table != nil {
-		for _, pair := range table.Combinations(task) {
+		for _, pair := range table.combinations(task) {
 			pairs[pair.Id()] = pair
 		}
 	}
@@ -288,7 +286,7 @@ func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task pic
 		if worker == nil || (pair.Mentor != "" && mentor == nil) {
 			continue
 		}
-		tag := picker.Tag{Task: task, Combination: id, Status: "No tag yet"}
+		tag := PickerTag{Task: task, Combination: id, Status: "No tag yet"}
 		eligible := worker.pickerBenchMember() && (mentor == nil || mentor.pickerBenchMember())
 		if mentor != nil && !eligible {
 			continue
@@ -309,7 +307,7 @@ func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task pic
 	if selected != "" && view.Entry(selected) == nil {
 		view.Rows = append(view.Rows, &InferPickerRow{
 			Id: selected, Name: selected, Group: "Unavailable", Disabled: "Saved pick unavailable. Choose another model.",
-			Tag: picker.Tag{Task: task, Combination: selected},
+			Tag: PickerTag{Task: task, Combination: selected},
 		})
 	}
 	slices.SortFunc(ranked, inferPickerCompare)
@@ -364,7 +362,7 @@ func BuildInferPicker(listing *InferModelsListing, table *picker.Table, task pic
 }
 
 // Use the release's table, even when no policy is currently available.
-func (self *Sidecar) pickerTable() (*picker.Table, error) {
+func (self *Sidecar) pickerTable() (*PickerTable, error) {
 	if gate, err := self.ComputePolicyGate(); err == nil && gate != nil {
 		return gate.store.PickerTable()
 	}
@@ -379,15 +377,15 @@ func (self *Sidecar) pickerTable() (*picker.Table, error) {
 // request a plain list, which cannot establish the availability of a pick.
 func (self *InferModelsChange) checkPicks() error {
 	for name, id := range self.Picks {
-		task := picker.Task(name)
+		task := PickerTask(name)
 		if task.Label() == "" {
 			return ErrModelsKeyInvalid
 		}
 		if id == "" {
 			continue
 		}
-		pair, ok := picker.ParseCombination(id)
-		if !ok || task == picker.Chat && pair.Mentor != "" {
+		pair, ok := ParsePickerCombination(id)
+		if !ok || task == PickerChat && pair.Mentor != "" {
 			return ErrModelsKeyInvalid
 		}
 	}
@@ -424,9 +422,9 @@ func (self *Harness) resolveTask(ctx context.Context, spec *HarnessAgentSpec) (*
 	if spec == nil {
 		return nil, ErrHarnessSpecInvalid
 	}
-	task := picker.Task(spec.Task)
+	task := PickerTask(spec.Task)
 	if task == "" {
-		task = picker.Chat
+		task = PickerChat
 	}
 	if task.Label() == "" {
 		return nil, fmt.Errorf("%w: unknown task type", ErrHarnessSpecInvalid)
@@ -462,13 +460,13 @@ func (self *InferPickerRow) pickWarning() string {
 
 // Keep the explicit combination intact, including a saved choice of worker alone.
 func inferTaskSpec(spec *HarnessAgentSpec, settings *InferModelsSettings, listing *InferModelsListing) (*HarnessAgentSpec, error) {
-	task := cmp.Or(spec.Task, string(picker.Chat))
+	task := cmp.Or(spec.Task, string(PickerChat))
 	choice := settings.Picks[task]
 	out := *spec
 	out.Task = task
 	if choice != "" {
 		row := listing.Picker.Entry(choice)
-		pair, ok := picker.ParseCombination(choice)
+		pair, ok := ParsePickerCombination(choice)
 		if !ok || row == nil || row.Disabled != "" {
 			return nil, fmt.Errorf("%w: %s is unavailable", ErrInferPickRequired, choice)
 		}

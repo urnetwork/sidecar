@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Exercise model selection and disclosure against synthetic local and remote catalogs.
 package sidecar
 
 import (
@@ -7,8 +8,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // The versions of member config this device reads and writes preserve the choice
@@ -65,11 +64,11 @@ func TestInferPickerHostAvailability(t *testing.T) {
 	remote := &InferModelsEntry{Name: "chutes-qwen3.8-27b-tee-high", Kind: InferCatalogKindTee, Label: ComputeLabelAp, Signed: true}
 	blocked := &InferModelsEntry{Name: "engy-glm-5.2-high", Kind: InferCatalogKindDirect, Label: ComputeLabelNone, Signed: true, Unavailable: "not connected"}
 	listing := &InferModelsListing{Recommended: local.Name, Entries: []*InferModelsEntry{remote, local, blocked}}
-	view, err := BuildInferPicker(listing, nil, picker.Files, false, "")
+	view, err := BuildInferPicker(listing, nil, PickerFiles, false, "")
 	if err != nil || len(view.Rows) != 2 || !view.Rows[0].Own || view.Rows[0].Disabled == "" || !view.Rows[0].Free || view.Rows[0].Tag.Status != "No tag yet" || len(view.Recommendations) > 0 {
 		t.Fatalf("availability %+v %v", view, err)
 	}
-	listing.Picker, err = BuildInferPicker(listing, nil, picker.Files, true, blocked.Name)
+	listing.Picker, err = BuildInferPicker(listing, nil, PickerFiles, true, blocked.Name)
 	if err != nil || len(listing.Picker.Rows) != 3 {
 		t.Fatalf("all %+v %v", listing.Picker, err)
 	}
@@ -102,8 +101,8 @@ func TestInferPickerHostAvailability(t *testing.T) {
 
 // Equal displayed tags use the private route before cost, independently of unrounded rank.
 func TestInferPickerTies(t *testing.T) {
-	direct := &InferPickerRow{Group: "Providers that see your work", Tag: picker.Tag{Display: "4.0× · projected", Ratio: 4.08}}
-	local := &InferPickerRow{Group: "On this device", Tag: picker.Tag{Display: "4.0×", Ratio: 4.01}}
+	direct := &InferPickerRow{Group: "Providers that see your work", Tag: PickerTag{Display: "4.0× · projected", Ratio: 4.08}}
+	local := &InferPickerRow{Group: "On this device", Tag: PickerTag{Display: "4.0×", Ratio: 4.01}}
 	if inferPickerCompare(local, direct) >= 0 {
 		t.Fatal("unrounded comparison displaced the private row")
 	}
@@ -126,7 +125,7 @@ func TestInferPickerLostDefault(t *testing.T) {
 		{Name: own, Kind: InferCatalogKindLocal, Unavailable: local.Unavailable},
 		{Name: "engy-other-high", Kind: InferCatalogKindDirect, Signed: true},
 	}}
-	view, err := BuildInferPicker(listing, nil, picker.Chat, false, missing)
+	view, err := BuildInferPicker(listing, nil, PickerChat, false, missing)
 	if err != nil || len(view.Rows) != 3 || !view.Rows[0].Own || view.Rows[0].Disabled != "policy" || view.Entry(missing) == nil || view.Entry(missing).Disabled == "" {
 		t.Fatalf("lost picks %+v %v", view, err)
 	}
@@ -137,30 +136,30 @@ func TestInferPickerLostDefault(t *testing.T) {
 }
 
 // A public test release with a stronger plan mentor and two eligible pairs.
-func testPickerTable(t *testing.T, worker string, mentor string) *picker.Table {
+func testPickerTable(t *testing.T, worker string, mentor string) *PickerTable {
 	t.Helper()
 	const baseline = "baseline"
-	price := picker.Price{NanoUsd: picker.Classes{Fresh: 10, Output: 100}}
-	release := picker.Release{
+	price := PickerPrice{NanoUsd: PickerClasses{Fresh: 10, Output: 100}}
+	release := PickerRelease{
 		Version: "fixture", Analysis: "v3.1", Baseline: baseline, BaselineName: "Opus 5.5",
-		BaselineSetup: picker.Setup{Provider: "test", Serving: "one", Quantization: "test", Effort: "high", Strength: "weak"},
-		PriceDate:     "2026-12-01", PriceSource: "fixture", Rates: picker.ReferenceRates(price.NanoUsd, 100_000_000),
-		Models: []picker.Model{
+		BaselineSetup: PickerSetup{Provider: "test", Serving: "one", Quantization: "test", Effort: "high", Strength: "weak"},
+		PriceDate:     "2026-12-01", PriceSource: "fixture", Rates: PickerReferenceRates(price.NanoUsd, 100_000_000),
+		Models: []PickerModel{
 			{Id: baseline, Route: "direct", Provider: "test", Serving: "one", Price: price},
 			{Id: worker, Route: "tee", Provider: "chutes", Open: true, Serving: "one", Price: price},
 			{Id: mentor, Route: "plan", Provider: "chatgpt", Family: "openai", Serving: "one", Price: price},
 		},
 	}
 	project := func(id string, success int64, paired bool) {
-		calls := picker.Counts{
-			Worker: picker.Usage{Tokens: picker.Classes{Fresh: 1000}, ActiveMs: 700}, ElapsedMs: 1000, Passed: true,
-			Useful: picker.Useful{Tokens: picker.Classes{Fresh: 1000}, Calls: 1, ActiveMs: 700},
+		calls := PickerCounts{
+			Worker: PickerUsage{Tokens: PickerClasses{Fresh: 1000}, ActiveMs: 700}, ElapsedMs: 1000, Passed: true,
+			Useful: PickerUseful{Tokens: PickerClasses{Fresh: 1000}, Calls: 1, ActiveMs: 700},
 		}
 		if paired {
-			calls.Mentor = picker.Usage{Tokens: picker.Classes{Output: 100}}
+			calls.Mentor = PickerUsage{Tokens: PickerClasses{Output: 100}}
 		}
-		estimate := picker.Estimate{SuccessPpm: success, Counts: calls}
-		release.Projections = append(release.Projections, picker.Projection{Task: picker.Files, Combination: id, Source: "fixture", Low: estimate, Central: estimate, High: estimate})
+		estimate := PickerEstimate{SuccessPpm: success, Counts: calls}
+		release.Projections = append(release.Projections, PickerProjection{Task: PickerFiles, Combination: id, Source: "fixture", Low: estimate, Central: estimate, High: estimate})
 	}
 	project(baseline, 900000, false)
 	project(worker, 700000, false)
@@ -168,7 +167,7 @@ func testPickerTable(t *testing.T, worker string, mentor string) *picker.Table {
 	for _, role := range []string{"review", "fallback"} {
 		project(worker+"+"+role+":"+mentor, 920000, true)
 	}
-	table, err := picker.NewTable(release, nil)
+	table, err := NewPickerTable(release, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,19 +181,19 @@ func TestInferPickerAgentModelList(t *testing.T) {
 	table := testPickerTable(t, worker, "chatgpt-gpt-6.2-sol-high")
 	world := newTestInferCheckWorld(t, nil)
 	tool, ctx := testInferModelsListTool(world, NewId())
-	tool.table = func() (*picker.Table, error) { return table, nil }
+	tool.table = func() (*PickerTable, error) { return table, nil }
 	answer, result := testInferModelsList(t, tool, ctx, "")
 	if len(answer.Models) == 0 || !answer.Models[0].Free || !answer.Models[0].Local || strings.Contains(result.Text, "picks") || strings.Contains(result.Text, "+review:") {
 		t.Fatalf("wrong view %s", result.Text)
 	}
 	for _, model := range answer.Models {
-		if len(model.Tags) != len(picker.Tasks()) || model.Tags[picker.Chat].Status != "No tag yet" || model.Free != (model.Label == ComputeLabelLocal) {
+		if len(model.Tags) != len(PickerTasks()) || model.Tags[PickerChat].Status != "No tag yet" || model.Free != (model.Label == ComputeLabelLocal) {
 			t.Fatalf("missing tasks or pricing %+v", model)
 		}
 	}
 	for _, model := range answer.Models {
 		if model.Name == worker {
-			tag := model.Tags[picker.Files]
+			tag := model.Tags[PickerFiles]
 			if !tag.Projected || !strings.Contains(tag.Display, "projected") || tag.Measured != "" {
 				t.Fatalf("missing projection %+v", tag)
 			}
@@ -218,7 +217,7 @@ func TestInferPickerWholeTaskAndAttachedNames(t *testing.T) {
 			{Name: worker, Provider: "chutes", Kind: InferCatalogKindTee, Signed: true},
 			candidate,
 		}}
-		view, err := BuildInferPicker(listing, table, picker.Files, true, "")
+		view, err := BuildInferPicker(listing, table, PickerFiles, true, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,7 +249,7 @@ func TestInferPickerPlanPair(t *testing.T) {
 		{Name: worker, Provider: "chutes", Kind: InferCatalogKindTee, Label: ComputeLabelAp, Signed: true},
 		plan,
 	}}
-	listing.Picker, err = BuildInferPicker(listing, table, picker.Files, false, "")
+	listing.Picker, err = BuildInferPicker(listing, table, PickerFiles, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +266,7 @@ func TestInferPickerPlanPair(t *testing.T) {
 		}
 	}
 	plan.Unavailable = "Sign in to ChatGPT to use it"
-	hidden, err := BuildInferPicker(listing, table, picker.Files, false, "")
+	hidden, err := BuildInferPicker(listing, table, PickerFiles, false, "")
 	if err != nil || len(hidden.Rows) != 1 || hidden.Rows[0].Id != worker {
 		t.Fatalf("disconnected plan visible %+v %v", hidden, err)
 	}
@@ -277,7 +276,7 @@ func TestInferPickerPlanPair(t *testing.T) {
 // attaches to its first start, without entering any prompt seen by the model.
 func TestInferPickerWarningOnce(t *testing.T) {
 	const warning = "Not recommended for hard bugs"
-	row := &InferPickerRow{Id: harnessTestModel, Tag: picker.Tag{Task: picker.HardBug, Status: warning, Worker: picker.Metrics{Success: 0.2}, Reference: picker.Metrics{Success: 0.9}}}
+	row := &InferPickerRow{Id: harnessTestModel, Tag: PickerTag{Task: PickerHardBug, Status: warning, Worker: PickerMetrics{Success: 0.2}, Reference: PickerMetrics{Success: 0.9}}}
 	listing := &InferModelsListing{Picker: &InferPicker{Rows: []*InferPickerRow{row}}}
 	spec, err := inferTaskSpec(&HarnessAgentSpec{Task: "hard_bug", Name: "fixture"}, &InferModelsSettings{Picks: map[string]string{"hard_bug": row.Id}}, listing)
 	if err != nil || spec.pickWarning != warning {
@@ -325,7 +324,7 @@ func TestInferPickerPricesAndRanks(t *testing.T) {
 	if strings.Contains(price, "$") {
 		t.Fatalf("untrusted price %q", price)
 	}
-	first := &InferPickerRow{Id: "a", Tag: picker.Tag{Worker: picker.Metrics{NanoUsdPerPass: 100}}}
+	first := &InferPickerRow{Id: "a", Tag: PickerTag{Worker: PickerMetrics{NanoUsdPerPass: 100}}}
 	last := &InferPickerRow{Id: "b"}
 	if inferPickerCompare(first, last) >= 0 {
 		t.Fatal("untagged names reordered by cost")
@@ -335,10 +334,10 @@ func TestInferPickerPricesAndRanks(t *testing.T) {
 // A measured recommendation may describe both arms. A projection,
 // fallback or stale observation cannot be called a test result.
 func TestInferPickerMentorSuggestion(t *testing.T) {
-	worker := &InferPickerRow{Id: "worker", Worker: &InferModelsEntry{Signed: true, Kind: InferCatalogKindLocal}, Tag: picker.Tag{Source: "bench", Measured: "2026-12-17", Worker: picker.Metrics{Success: 0.83, NanoUsdPerPass: 100}}}
-	mentor := &InferPickerRow{Id: "worker+review:expert", Mentor: &InferModelsEntry{}, Tag: picker.Tag{Source: "bench", Projected: true, Display: "19× · projected", Worker: picker.Metrics{Success: 0.85, NanoUsdPerPass: 110}}}
+	worker := &InferPickerRow{Id: "worker", Worker: &InferModelsEntry{Signed: true, Kind: InferCatalogKindLocal}, Tag: PickerTag{Source: "bench", Measured: "2026-12-17", Worker: PickerMetrics{Success: 0.83, NanoUsdPerPass: 100}}}
+	mentor := &InferPickerRow{Id: "worker+review:expert", Mentor: &InferModelsEntry{}, Tag: PickerTag{Source: "bench", Projected: true, Display: "19× · projected", Worker: PickerMetrics{Success: 0.85, NanoUsdPerPass: 110}}}
 	fallback := &InferPickerRow{Id: "worker+fallback:expert", Mentor: mentor.Mentor}
-	view := &InferPicker{Task: picker.Files, Rows: []*InferPickerRow{worker, mentor, fallback}}
+	view := &InferPicker{Task: PickerFiles, Rows: []*InferPickerRow{worker, mentor, fallback}}
 	ranked := []*InferPickerRow{fallback, mentor}
 	view.suggestMentors(ranked)
 	if worker.SuggestedMentor == nil || worker.SuggestedMentor.Combination != mentor.Id || worker.SuggestedMentor.Tests != "" || view.Pick != "" {

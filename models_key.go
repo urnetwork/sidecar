@@ -36,8 +36,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // The key's name in the harness config's object.
@@ -294,9 +292,9 @@ func (self *harnessModelsLimits) checkName(name string, field string) error {
 // A pick is scoped to a known task and names only recognized canonical model names.
 func (self *harnessModelsLimits) checkPicks(picks map[string]string) error {
 	for name, id := range picks {
-		task := picker.Task(name)
-		pair, ok := picker.ParseCombination(id)
-		if !ok || task.Label() == "" || (task == picker.Chat && pair.Mentor != "") {
+		task := PickerTask(name)
+		pair, ok := ParsePickerCombination(id)
+		if !ok || task.Label() == "" || (task == PickerChat && pair.Mentor != "") {
 			return fmt.Errorf("%w: invalid task or combination", ErrModelsKeyInvalid)
 		}
 		if err := self.checkName(pair.Worker, "picks"); err != nil {

@@ -4,8 +4,6 @@
 // The handlers stay native-only. A browser cannot run a command without its registered handler.
 package sidecar
 
-import "github.com/urnetwork/sidecar/picker"
-
 // The tool's name.
 const HarnessToolGit = "git"
 
@@ -30,11 +28,11 @@ type inferModelsListTag struct {
 
 // One model as models_list gives it.
 type inferModelsListEntry struct {
-	Local           bool                               `json:"local"`
-	Free            bool                               `json:"free"`
-	Tags            map[picker.Task]inferModelsListTag `json:"tags"`
-	HarnessSettings *HarnessModelSettings              `json:"harness_settings,omitempty"`
-	MeasuredOn      string                             `json:"measured_on,omitempty"`
+	Local           bool                              `json:"local"`
+	Free            bool                              `json:"free"`
+	Tags            map[PickerTask]inferModelsListTag `json:"tags"`
+	HarnessSettings *HarnessModelSettings             `json:"harness_settings,omitempty"`
+	MeasuredOn      string                            `json:"measured_on,omitempty"`
 	// The canonical name at its default effort, or the first effort the agent may call it at, plain or between the
 	// markers.
 	Name     string       `json:"name"`

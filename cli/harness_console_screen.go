@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // One attended view, its active run and the terminal's current input focus.
@@ -25,7 +24,7 @@ type urHarnessLiveScreen struct {
 	nextAgent    string
 	title        string
 	shortGuide   bool
-	modelTask    picker.Task
+	modelTask    sidecar.PickerTask
 	pickerClosed bool
 	answer       urHarnessConsoleFrame
 }

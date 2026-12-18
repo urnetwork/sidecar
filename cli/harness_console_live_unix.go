@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/picker"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -72,7 +72,7 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 		view := &urHarnessView{planFirst: args.planFirst, cli: self, network: args.network, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}}
 		client, err := view.openEventSession(ctx, params, view.agent)
 		if err != nil && urHarnessConsoleNeedsPick(params, err) {
-			task, err := self.pickBeforeRun(ctx, terminal, &size, input, args.network, picker.Task(params.Task), defaultUrHarnessConsoleSettings().escapeTimeout)
+			task, err := self.pickBeforeRun(ctx, terminal, &size, input, args.network, sidecar.PickerTask(params.Task), defaultUrHarnessConsoleSettings().escapeTimeout)
 			if task == "" || err != nil {
 				return err
 			}
@@ -91,7 +91,7 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 			texts, view.acker = urHarnessDisclosureEntry(self, args.network)
 		}
 		view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: settings, Out: transcript, Disclosures: texts})
-		screen := &urHarnessLiveScreen{modelTask: picker.Task(view.agent.Task), view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
+		screen := &urHarnessLiveScreen{modelTask: sidecar.PickerTask(view.agent.Task), view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
 		frame := &screen.input.frame
 		frame.sessionName = view.agent.Name
 		frame.contextShare = view.agent.Model

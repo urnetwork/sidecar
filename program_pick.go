@@ -1,13 +1,12 @@
 //go:build !ios_extension && !sidecar_http
 
+// Resolve a program’s explicit task and model without inspecting the person’s prompt.
 package sidecar
 
 import (
 	"context"
 	"fmt"
 	"slices"
-
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // The entry agent's combination on the version displayed in program settings.
@@ -25,7 +24,7 @@ func programPickOf(version *ProgramVersion) *ProgramPick {
 		if spec.Name != version.Program.Entry {
 			continue
 		}
-		pair := picker.Combination{Worker: spec.Model}
+		pair := PickerCombination{Worker: spec.Model}
 		if spec.Mentor != "" {
 			pair.Role, pair.Mentor = "review", spec.Mentor
 		} else if spec.Fallback != "" {
@@ -49,11 +48,11 @@ func (self *ProgramList) SetPick(ctx context.Context, programId Id, pick *Progra
 	if self.sources.Put == nil || self.sources.ValidatePick == nil {
 		return ErrProgramVaultUnavailable
 	}
-	if pick == nil || pick.Version == (Id{}) || picker.Task(pick.Task).Label() == "" {
+	if pick == nil || pick.Version == (Id{}) || PickerTask(pick.Task).Label() == "" {
 		return ErrProgramInvalid
 	}
-	pair, ok := picker.ParseCombination(pick.Id)
-	if !ok || pair.Mentor != "" && pick.Task == string(picker.Chat) {
+	pair, ok := ParsePickerCombination(pick.Id)
+	if !ok || pair.Mentor != "" && pick.Task == string(PickerChat) {
 		return ErrProgramInvalid
 	}
 	versions, err := self.sources.Definitions(ctx)

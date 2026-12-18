@@ -1,3 +1,4 @@
+// Render per-task recommendations and require consent before changing a saved choice.
 package main
 
 import (
@@ -7,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // Every displayed id, route and disclosure is terminal-safe, including remote names.
@@ -75,12 +75,12 @@ func urPickerDetail(row *sidecar.InferPickerRow) []string {
 		lines = append(lines, sidecar.HarnessSanitizeLine(tag.Detail))
 	}
 	if tag.Measured != "" {
-		lines = append(lines, fmt.Sprintf("Measured %s · %d tasks, %d rounds each", sidecar.HarnessSanitizeLine(tag.Measured), picker.TaskCount, picker.RoundCount))
+		lines = append(lines, fmt.Sprintf("Measured %s · %d tasks, %d rounds each", sidecar.HarnessSanitizeLine(tag.Measured), sidecar.DefaultPickerSettings().TaskCount, sidecar.DefaultPickerSettings().RoundCount))
 		if tag.Stale {
 			lines = append(lines, "Measured before a serving or task change. Measuring again.")
 		}
 	} else if tag.Projected {
-		lines = append(lines, fmt.Sprintf("Projected · %s to %s", picker.Multiple(tag.Low), picker.Multiple(tag.High)))
+		lines = append(lines, fmt.Sprintf("Projected · %s to %s", sidecar.PickerMultiple(tag.Low), sidecar.PickerMultiple(tag.High)))
 	}
 	if tag.Source != "" {
 		lines = append(lines, "Source "+sidecar.HarnessSanitizeLine(tag.Source)+" · prices "+sidecar.HarnessSanitizeLine(tag.PriceDate),
@@ -127,21 +127,21 @@ func printUrPicker(cli *urCli, view *sidecar.InferPicker, id string, asJson bool
 // A single terminal-confirmed worker and companion for a newly opened run.
 // The ordinary model flag is still a plain model unless it names both.
 type urHarnessCombination struct {
-	pair         picker.Combination
+	pair         sidecar.PickerCombination
 	acknowledged bool
 }
 
 // Check the live host row before any console takes over the terminal. The
 // choice applies to one new run, without writing the member's task defaults.
 func (self *urCli) harnessCombination(ctx context.Context, network string, task string, model string) (*urHarnessCombination, error) {
-	if task != "" && picker.Task(task).Label() == "" {
+	if task != "" && sidecar.PickerTask(task).Label() == "" {
 		return nil, sidecar.ErrModelsKeyInvalid
 	}
 	if !strings.Contains(model, "+") {
 		return nil, nil
 	}
-	pair, ok := picker.ParseCombination(model)
-	if !ok || task == "" || task == string(picker.Chat) || pair.Mentor == "" {
+	pair, ok := sidecar.ParsePickerCombination(model)
+	if !ok || task == "" || task == string(sidecar.PickerChat) || pair.Mentor == "" {
 		return nil, sidecar.ErrInferPickRequired
 	}
 	request := &sidecar.DaemonModelsListParams{Network: network, InferModelsFilter: sidecar.InferModelsFilter{Task: task}}

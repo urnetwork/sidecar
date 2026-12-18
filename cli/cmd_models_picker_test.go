@@ -1,3 +1,4 @@
+// Exercise the command’s disclosure and confirmation paths against a synthetic catalog.
 package main
 
 import (
@@ -7,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // Show and set select the identical host row. Only a confirmed terminal
@@ -16,7 +16,7 @@ func TestUrModelsPickerShowAndSet(t *testing.T) {
 	const id = "local-gemma-4-e4b-off"
 	listing := testUrModelsListing()
 	var err error
-	listing.Picker, err = sidecar.BuildInferPicker(listing, nil, picker.Files, true, "")
+	listing.Picker, err = sidecar.BuildInferPicker(listing, nil, sidecar.PickerFiles, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestUrModelsPickerShowAndSet(t *testing.T) {
 		t.Fatalf("show %d, %v", code, output.stderr)
 	}
 	var row sidecar.InferPickerRow
-	if json.Unmarshal([]byte(output.stdout.String()), &row) != nil || row.Id != id || !row.Own || !row.Free || row.Tag.Task != picker.Files {
+	if json.Unmarshal([]byte(output.stdout.String()), &row) != nil || row.Id != id || !row.Own || !row.Free || row.Tag.Task != sidecar.PickerFiles {
 		t.Fatalf("CLI lost host picker fields %v", output.stdout)
 	}
 	args := []string{"ur", "models", "set", "--task=files", "--pick=" + id}
@@ -59,7 +59,7 @@ func TestUrModelsPickerShowAndSet(t *testing.T) {
 func TestUrHarnessPickerCombination(t *testing.T) {
 	listing := testUrModelsListing()
 	worker, mentor := listing.Entries[0], listing.Entries[1]
-	listing.Picker = &sidecar.InferPicker{Task: picker.Files}
+	listing.Picker = &sidecar.InferPicker{Task: sidecar.PickerFiles}
 	for _, role := range []string{"review", "fallback"} {
 		id := worker.Name + "+" + role + ":" + mentor.Name
 		listing.Picker.Rows = append(listing.Picker.Rows, &sidecar.InferPickerRow{
@@ -99,7 +99,7 @@ func TestUrHarnessPickerCombination(t *testing.T) {
 func TestUrModelsPickerStartsOnChat(t *testing.T) {
 	listing := testUrModelsListing()
 	var err error
-	listing.Picker, err = sidecar.BuildInferPicker(listing, nil, picker.Chat, false, "")
+	listing.Picker, err = sidecar.BuildInferPicker(listing, nil, sidecar.PickerChat, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestUrModelsPickerStartsOnChat(t *testing.T) {
 		t.Fatalf("catalog %d %s", code, output.stderr)
 	}
 	var catalog sidecar.InferModelsListing
-	if json.Unmarshal([]byte(output.stdout.String()), &catalog) != nil || len(catalog.Entries) != len(listing.Entries) || catalog.Picker == nil || catalog.Picker.Task != picker.Chat || len(catalog.Picker.Rows) == 0 || !catalog.Picker.Rows[0].Free {
+	if json.Unmarshal([]byte(output.stdout.String()), &catalog) != nil || len(catalog.Entries) != len(listing.Entries) || catalog.Picker == nil || catalog.Picker.Task != sidecar.PickerChat || len(catalog.Picker.Rows) == 0 || !catalog.Picker.Rows[0].Free {
 		t.Fatalf("missing catalog entries or ranked chat rows %s", output.stdout)
 	}
 }

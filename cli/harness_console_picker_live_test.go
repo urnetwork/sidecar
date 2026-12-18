@@ -1,5 +1,6 @@
 //go:build darwin || linux
 
+// Drive the foreground model chooser over the normal console connection.
 package main
 
 import (
@@ -10,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/picker"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -19,7 +19,7 @@ import (
 func TestUrHarnessConsolePickerDispatch(t *testing.T) {
 	fake := newTestUrHarnessDaemon()
 	const local = "local-fixture-off"
-	listing := func(task picker.Task) *sidecar.InferModelsListing {
+	listing := func(task sidecar.PickerTask) *sidecar.InferModelsListing {
 		source := &sidecar.InferModelsListing{Recommended: local, Entries: []*sidecar.InferModelsEntry{
 			{Name: local, Provider: "local", Kind: sidecar.InferCatalogKindLocal, Signed: true, HarnessStrength: sidecar.HarnessStrengthStrong},
 		}}
@@ -31,7 +31,7 @@ func TestUrHarnessConsolePickerDispatch(t *testing.T) {
 		return source
 	}
 	stand := &testUrModelsStand{replies: map[string][]any{
-		sidecar.DaemonMethodModelsList: {listing(picker.Chat), listing(picker.QuickFix), listing(picker.QuickFix)},
+		sidecar.DaemonMethodModelsList: {listing(sidecar.PickerChat), listing(sidecar.PickerQuickFix), listing(sidecar.PickerQuickFix)},
 	}}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		fake.register(daemon)
@@ -60,7 +60,7 @@ func TestUrHarnessConsolePickerDispatch(t *testing.T) {
 		t.Fatalf("missing picker %q", display)
 	}
 	decoder.feed([]byte("\x1b[200~ignored\x1b[201~\r\r"), receive)
-	if screen.input.focus != urHarnessFocusPrompt || screen.input.frame.draft != "unsent" || screen.modelTask != picker.QuickFix {
+	if screen.input.focus != urHarnessFocusPrompt || screen.input.frame.draft != "unsent" || screen.modelTask != sidecar.PickerQuickFix {
 		t.Fatal("saving a pick changed the draft or lost the type")
 	}
 	screen.layout(urHarnessConsoleSize{columns: 132, rows: 24})
@@ -72,7 +72,7 @@ func TestUrHarnessConsolePickerDispatch(t *testing.T) {
 	}
 	var saved sidecar.DaemonModelsSetParams
 	var last sidecar.DaemonModelsListParams
-	if json.Unmarshal(params[2], &saved) != nil || saved.Picks[string(picker.QuickFix)] != local || json.Unmarshal(params[3], &last) != nil || last.Task != string(picker.QuickFix) {
+	if json.Unmarshal(params[2], &saved) != nil || saved.Picks[string(sidecar.PickerQuickFix)] != local || json.Unmarshal(params[3], &last) != nil || last.Task != string(sidecar.PickerQuickFix) {
 		t.Fatal("lost the selected type or worker")
 	}
 	if screen.input.focus != urHarnessFocusPrompt || screen.input.frame.draft != "unsent" || screen.input.frame.picker != nil ||
@@ -88,7 +88,7 @@ func TestUrHarnessConsolePickerRunner(t *testing.T) {
 	fake.agent.Running = true
 	catalog := testUrModelsListing()
 	var err error
-	catalog.Picker, err = sidecar.BuildInferPicker(catalog, nil, picker.Files, false, "")
+	catalog.Picker, err = sidecar.BuildInferPicker(catalog, nil, sidecar.PickerFiles, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestUrHarnessConsolePickerRunner(t *testing.T) {
 					return nil, err
 				}
 				if params.Save == nil {
-					return &urHarnessConsoleSession{Agent: fake.agent.Agent, Run: fake.agent.Run, Task: picker.Files, Draft: "pending work"}, nil
+					return &urHarnessConsoleSession{Agent: fake.agent.Agent, Run: fake.agent.Run, Task: sidecar.PickerFiles, Draft: "pending work"}, nil
 				}
 				saved <- *params.Save
 				return nil, nil
@@ -138,12 +138,12 @@ func TestUrHarnessConsolePickerRunner(t *testing.T) {
 		t.Fatalf("lost picker or confirmed write: %v %v %q", calls, confirmed, display.String())
 	}
 	var received sidecar.DaemonModelsSetParams
-	if json.Unmarshal(params[1], &received) != nil || received.Picks[string(picker.Files)] != catalog.Recommended || len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 || len(fake.callsOf(sidecar.HarnessDaemonMethodModelSwitch)) != 0 {
+	if json.Unmarshal(params[1], &received) != nil || received.Picks[string(sidecar.PickerFiles)] != catalog.Recommended || len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 || len(fake.callsOf(sidecar.HarnessDaemonMethodModelSwitch)) != 0 {
 		t.Fatal("the entered row did not preserve the active run")
 	}
 	select {
 	case session := <-saved:
-		if session.Draft != "pending work" || session.Task != picker.Files || session.Agent != fake.agent.Agent || session.Run != fake.agent.Run {
+		if session.Draft != "pending work" || session.Task != sidecar.PickerFiles || session.Agent != fake.agent.Agent || session.Run != fake.agent.Run {
 			t.Fatalf("wrong session after detach: %+v", session)
 		}
 	default:
@@ -155,18 +155,18 @@ func TestUrHarnessConsolePickerRunner(t *testing.T) {
 // displays the pick before creating a session, and resumes only on a new gesture.
 func TestUrHarnessConsolePickerMissingDefault(t *testing.T) {
 	t.Run("remembered", func(t *testing.T) {
-		testUrHarnessPickerMissingDefault(t, picker.Files, "")
+		testUrHarnessPickerMissingDefault(t, sidecar.PickerFiles, "")
 	})
 	t.Run("explicit", func(t *testing.T) {
-		testUrHarnessPickerMissingDefault(t, picker.Ops, picker.Files)
+		testUrHarnessPickerMissingDefault(t, sidecar.PickerOps, sidecar.PickerFiles)
 	})
 }
 
-func testUrHarnessPickerMissingDefault(t *testing.T, remembered, explicit picker.Task) {
+func testUrHarnessPickerMissingDefault(t *testing.T, remembered, explicit sidecar.PickerTask) {
 	t.Helper()
 	catalog := testUrModelsListing()
 	var err error
-	catalog.Picker, err = sidecar.BuildInferPicker(catalog, nil, picker.Files, false, "")
+	catalog.Picker, err = sidecar.BuildInferPicker(catalog, nil, sidecar.PickerFiles, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,8 +232,8 @@ func testUrHarnessPickerMissingDefault(t *testing.T, remembered, explicit picker
 	}
 	opened := fake.callsOf(sidecar.HarnessDaemonMethodAgent)
 	var initial, retry sidecar.HarnessAgentParams
-	if len(opened) != 2 || json.Unmarshal(opened[0].params, &initial) != nil || initial.Task != string(picker.Files) ||
-		json.Unmarshal(opened[1].params, &retry) != nil || retry.Task != string(picker.Files) || retry.Model != "" || retry.Agent != "" || !retry.Watch || len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 {
+	if len(opened) != 2 || json.Unmarshal(opened[0].params, &initial) != nil || initial.Task != string(sidecar.PickerFiles) ||
+		json.Unmarshal(opened[1].params, &retry) != nil || retry.Task != string(sidecar.PickerFiles) || retry.Model != "" || retry.Agent != "" || !retry.Watch || len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 {
 		t.Fatal("the initial pick did not open a fresh, idle task session")
 	}
 }
@@ -255,13 +255,13 @@ func TestUrHarnessConsolePickerDeviceTask(t *testing.T) {
 	if urHarnessConsoleTask(first) != "" {
 		t.Fatal("new device has a saved task")
 	}
-	if err := saveUrHarnessConsoleTask(first, picker.Research); err != nil {
+	if err := saveUrHarnessConsoleTask(first, sidecar.PickerResearch); err != nil {
 		t.Fatal(err)
 	}
 	if err := saveUrHarnessConsoleTask(first, "prompt"); err == nil {
 		t.Fatal("accepted a value outside the task list")
 	}
-	if urHarnessConsoleTask(first) != picker.Research || urHarnessConsoleTask(second) != "" {
+	if urHarnessConsoleTask(first) != sidecar.PickerResearch || urHarnessConsoleTask(second) != "" {
 		t.Fatal("the choice did not stay on the device")
 	}
 	store, err := first.LocalStore().Directory("console", "console")

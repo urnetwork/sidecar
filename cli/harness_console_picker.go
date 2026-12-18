@@ -1,3 +1,4 @@
+// Draw and navigate the session’s model choices without admitting prompt text.
 package main
 
 import (
@@ -7,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // The immutable CN18 view sent to the frame renderer. Input replaces the
@@ -58,7 +58,7 @@ func (self *urHarnessConsoleInputView) pickerTask(direction int) urHarnessConsol
 	if len(self.activeTakeoverRows()) == 0 {
 		return urHarnessConsoleIntent{}
 	}
-	tasks := picker.Tasks()
+	tasks := sidecar.PickerTasks()
 	index := slices.Index(tasks, self.frame.picker.view.Task)
 	if index < 0 {
 		return urHarnessConsoleIntent{}
@@ -70,7 +70,7 @@ func (self *urHarnessConsoleInputView) pickerTask(direction int) urHarnessConsol
 
 // Handle Model-pill intents on the session owner's daemon connection. Enter can
 // only save a choice. Sending a prompt remains a separate gesture in prompt focus.
-func (self *urHarnessConsoleInputView) pickerIntent(ctx context.Context, cli *urCli, network string, task picker.Task, intent urHarnessConsoleIntent) error {
+func (self *urHarnessConsoleInputView) pickerIntent(ctx context.Context, cli *urCli, network string, task sidecar.PickerTask, intent urHarnessConsoleIntent) error {
 	if self.lifetime == nil || self.lifetime.closed || self.lifetime != intent.lifetime || self.focus != urHarnessFocusTakeover {
 		return nil
 	}
@@ -80,7 +80,7 @@ func (self *urHarnessConsoleInputView) pickerIntent(ctx context.Context, cli *ur
 			return nil
 		}
 		if task == "" {
-			task = picker.Chat
+			task = sidecar.PickerChat
 		}
 	} else {
 		current := self.frame.picker
@@ -91,7 +91,7 @@ func (self *urHarnessConsoleInputView) pickerIntent(ctx context.Context, cli *ur
 		all = current.all
 		switch {
 		case intent.target.subject == "model-task":
-			task = picker.Task(intent.target.choice)
+			task = sidecar.PickerTask(intent.target.choice)
 		case intent.target != self.selection:
 			return nil
 		case intent.target.subject == "filter" && intent.target.choice == "show_all":

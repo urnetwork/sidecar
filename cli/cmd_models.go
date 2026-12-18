@@ -50,7 +50,6 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // ur models's forms.
@@ -273,9 +272,9 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	// picker field adds Chat rankings without replacing entries or search.
 	rawCatalog := jsonOut && params.Task == "" && !params.All
 	if params.Task == "" && (params.All || (!params.Local && !params.Tee && params.Provider == "")) {
-		params.Task = string(picker.Chat)
+		params.Task = string(sidecar.PickerChat)
 	}
-	if params.Task != "" && picker.Task(params.Task).Label() == "" {
+	if params.Task != "" && sidecar.PickerTask(params.Task).Label() == "" {
 		return errors.New("unknown model task type")
 	}
 	listing := &sidecar.InferModelsListing{}
@@ -518,7 +517,7 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 		defaultModel = "none"
 	}
 	lines = append(lines, "default: "+sidecar.HarnessSanitizeLine(defaultModel))
-	for _, task := range picker.Tasks() {
+	for _, task := range sidecar.PickerTasks() {
 		if id := settings.Picks[string(task)]; id != "" {
 			lines = append(lines, task.Label()+" · "+sidecar.HarnessSanitizeLine(id))
 		}
@@ -629,8 +628,8 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 	task, _ := options.String("--task")
 	id, _ := options.String("--pick")
 	if task != "" || id != "" {
-		pair, ok := picker.ParseCombination(id)
-		if !ok || picker.Task(task).Label() == "" || (task == string(picker.Chat) && pair.Mentor != "") {
+		pair, ok := sidecar.ParsePickerCombination(id)
+		if !ok || sidecar.PickerTask(task).Label() == "" || (task == string(sidecar.PickerChat) && pair.Mentor != "") {
 			return nil, errors.New("choose a valid model combination for the task")
 		}
 		params.Picks = map[string]string{task: id}
@@ -718,7 +717,7 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 		return "off"
 	}
 	for task, id := range params.Picks {
-		change(picker.Task(task).Label(), now.Picks[task], id)
+		change(sidecar.PickerTask(task).Label(), now.Picks[task], id)
 	}
 	if params.Default != nil {
 		change("default", now.Default, *params.Default)

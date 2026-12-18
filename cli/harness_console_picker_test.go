@@ -1,3 +1,4 @@
+// Keep both member disclosures and the projection label visible in narrow terminals.
 package main
 
 import (
@@ -5,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // Navigation never submits the waiting draft. A disabled row cannot issue a
@@ -19,7 +19,7 @@ func TestUrHarnessConsolePicker(t *testing.T) {
 		{Name: "local-fixture-off", Provider: "local", Kind: sidecar.InferCatalogKindLocal, Signed: true, HarnessStrength: sidecar.HarnessStrengthStrong},
 		{Name: "engy-fixture-high", Provider: "engy", Kind: sidecar.InferCatalogKindDirect, Signed: true, Unavailable: "policy"},
 	}}
-	view, err := sidecar.BuildInferPicker(listing, nil, picker.Chat, true, "")
+	view, err := sidecar.BuildInferPicker(listing, nil, sidecar.PickerChat, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestUrHarnessConsolePickerDisclosure(t *testing.T) {
 	row := &sidecar.InferPickerRow{Id: "worker+review:expert", Name: "worker, reviewed by expert", Acknowledge: true,
 		Worker: &sidecar.InferModelsEntry{Name: "worker", Signed: true, DisclosureLine: "Worker privacy"},
 		Mentor: &sidecar.InferModelsEntry{Name: "expert", Signed: true, DisclosureLine: "Mentor privacy"}}
-	view := &sidecar.InferPicker{Task: picker.Files, Rows: []*sidecar.InferPickerRow{row}}
+	view := &sidecar.InferPicker{Task: sidecar.PickerFiles, Rows: []*sidecar.InferPickerRow{row}}
 	input := &urHarnessConsoleInputView{}
 	input.frame.draft = "do not send"
 	input.installPicker(view, false)
@@ -90,7 +90,7 @@ func TestUrHarnessConsolePickBeforeRun(t *testing.T) {
 	}
 	view := testUrModelsListing()
 	var err error
-	view.Picker, err = sidecar.BuildInferPicker(view, nil, picker.Chat, false, "")
+	view.Picker, err = sidecar.BuildInferPicker(view, nil, sidecar.PickerChat, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestUrHarnessConsolePickBeforeRun(t *testing.T) {
 	}
 	input <- []byte("\runtrusted follow-on\r")
 	task, err = cli.pickBeforeRun(t.Context(), terminal, size, input, "", "", 0)
-	if err != nil || task != picker.Chat {
+	if err != nil || task != sidecar.PickerChat {
 		t.Fatalf("picked %q: %v", task, err)
 	}
 	calls, confirmed, _ := stand.recorded()
@@ -120,7 +120,7 @@ func TestUrHarnessConsolePickBeforeRun(t *testing.T) {
 // Recommended entries retain their original catalog identity and price. Moving
 // down to the same model in its group does not leave two indistinguishable choices.
 func TestUrHarnessConsolePickerRecommendation(t *testing.T) {
-	view := &sidecar.InferPicker{Task: picker.Chat, Recommendations: []string{"best"}, Rows: []*sidecar.InferPickerRow{
+	view := &sidecar.InferPicker{Task: sidecar.PickerChat, Recommendations: []string{"best"}, Rows: []*sidecar.InferPickerRow{
 		{Id: "device", Name: "device", Group: "On this device", Local: true},
 		{Id: "best", Name: "best", Group: "In verified hardware", Price: "per token", Why: "Most work for your money and time"},
 	}}
@@ -142,9 +142,9 @@ func TestUrHarnessConsolePickerNarrow(t *testing.T) {
 	row := &sidecar.InferPickerRow{
 		Id: "device", Name: "device", Group: "On this device", Price: "Local · free", Privacy: "on this device",
 		Local: true, Free: true, Worker: &sidecar.InferModelsEntry{Name: "device", Signed: true},
-		Tag: picker.Tag{Display: "14× · projected", Projected: true},
+		Tag: sidecar.PickerTag{Display: "14× · projected", Projected: true},
 	}
-	view := &urHarnessConsolePicker{view: &sidecar.InferPicker{Task: picker.Files, Rows: []*sidecar.InferPickerRow{row}}}
+	view := &urHarnessConsolePicker{view: &sidecar.InferPicker{Task: sidecar.PickerFiles, Rows: []*sidecar.InferPickerRow{row}}}
 	for columns := 8; columns <= 100; columns++ {
 		line := view.layout(urHarnessConsoleSize{columns: columns, rows: 8}).rows[2]
 		if strings.Contains(line, "14×") != strings.Contains(line, "14× · projected") ||

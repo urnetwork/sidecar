@@ -22,8 +22,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/urnetwork/sidecar/picker"
 )
 
 // What a list of models shows: `ur models`' --local, --tee and --provider, and the picker's TEE switch (§6.3, §15.1).
@@ -319,7 +317,7 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 			return nil, err
 		}
 		listing.deviceModel, _ = catalog.localDefault(true)
-		listing.Picker, err = BuildInferPicker(listing, table, picker.Task(filter.Task), filter.All, settings.Picks[filter.Task])
+		listing.Picker, err = BuildInferPicker(listing, table, PickerTask(filter.Task), filter.All, settings.Picks[filter.Task])
 		if err != nil {
 			return nil, err
 		}
