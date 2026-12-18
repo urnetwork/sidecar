@@ -21,3 +21,4 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `local-guided` a11d0320c0631be8f01f161ad5c43dee5cd59af427bcdf30078a6e5c0a2e1887: Expose file search by name and session history in the find tool. Each run on this head rewrites its cache once.
 - `local-guided` c61cf8d70e20101a867a27742f3b9f71dd937f9373ecb842de27828e1cce059e: Include the private input examples alongside the file search tool. Each run on this head rewrites its cache once.
 - `local-lean` 5ffca14bc785a14f9b26bde41f1edde23cad970b2fe59281713112eeec613848: Include the private input examples alongside the file search tool. Each run on this head rewrites its cache once.
+- `local-lean` 0d0f521d977ca9ba42c26b5bda21473441f805afd3f34f88e500ee73cdb73bc5: Expose signed EVS regex search alongside file finding and private inputs. Each run on this head rewrites its cache once.
