@@ -146,3 +146,80 @@ func TestComputeOverrunStopPreviewRefusesPartialRows(t *testing.T) {
 		t.Fatal("duplicate effort")
 	}
 }
+
+// A catalog can be refreshed between showing the choices and signing an edit.
+type testComputeOverrunCatalog struct {
+	*testInferRemoteCatalog
+	version uint64
+}
+
+// The device reads the joined catalog's version before and after each preview.
+func (self *testComputeOverrunCatalog) Version(context.Context) (uint64, error) {
+	return self.version, nil
+}
+
+// The provider editor projects a paused provider and separate verified hardware
+// from the device's own inference component. Recheck the displayed observation
+// against the actual signed config writer before creating even a pending push.
+func TestComputeOverrunStopPreviewAtWriter(t *testing.T) {
+	ctx := t.Context()
+	world := newTestNetworkDisclosureReview(t, false)
+	core := world.core
+	_, state, tip, err := core.aclSaveContext(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(core.Identity().SidecarId, nil, nil, nil)
+	if err := engine.Install(acl, &AclLocalPolicy{}); err != nil {
+		t.Fatal(err)
+	}
+	core.ConfigFollower().aclEngine = engine
+	inference := newTestInferCheckWorld(t, nil)
+	inference.block.network.DirectPaused = []string{"engy"}
+	policy, err := inference.policy.PolicyCurrent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.signature = []byte("fixture")
+	policy.Providers[0].Profiles = []*ComputePolicyProfile{{Id: "chutes-current", ExpiresMs: policy.NotAfterMs}}
+	catalog := &testComputeOverrunCatalog{testInferRemoteCatalog: &testInferRemoteCatalog{}, version: 32}
+	for _, entry := range inference.remote {
+		joined := inferJoinCatalogEntry(&InferCatalogAnswerEntry{Entry: entry}, policy, inference.policy.Now())
+		if joined != nil {
+			catalog.entries = append(catalog.entries, joined)
+		}
+	}
+	inference.router.remoteCatalog = catalog
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(computeInferComponentName, func(*Sidecar) (*sidecarInfer, error) {
+			return &sidecarInfer{router: inference.router}, nil
+		}, nil),
+	}))
+	provider := &ComputeProviderStatus{Provider: "engy", State: "paused", Open: true}
+	view := &ComputeOverrunsView{Providers: []*ComputeProviderStatus{provider}, CanAnswer: true}
+	core.computeProviderPreviews(ctx, view, state, tip)
+	if !provider.StopPreview.Complete("engy") || len(provider.StopPreview.Moves) != 3 || !slices.Equal(view.VerifiedHardware, []string{"chutes"}) {
+		t.Fatalf("provider preview %+v, hardware %v", provider.StopPreview, view.VerifiedHardware)
+	}
+	decision := ComputeProviderDecision{Provider: "engy", Answer: "stop", PolicyRevision: provider.StopPreview.PolicyRevision}
+	catalog.version++
+	if err := core.setDirectStopped(ctx, decision); err != ErrComputeProviderChoice || world.ref.prepared != 0 {
+		t.Fatalf("stale confirmation prepared %d pushes, error %v", world.ref.prepared, err)
+	}
+	core.computeProviderPreviews(ctx, view, state, tip)
+	if !provider.StopPreview.Complete("engy") {
+		t.Fatal("the current catalog was not displayed")
+	}
+	decision.PolicyRevision = provider.StopPreview.PolicyRevision
+	if err := core.setDirectStopped(ctx, decision); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := world.ref.client.State().Acl()
+	if err != nil || world.ref.committed == nil || !slices.Equal(updated.Rows().GetComputeRows().GetDirectStopped(), []string{"engy"}) {
+		t.Fatalf("missing signed stop, error %v", err)
+	}
+}
