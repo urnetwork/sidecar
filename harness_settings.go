@@ -22,6 +22,15 @@ import (
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// §7.10, QD-1759. The local term and renewal interval, longest peer
+	// term understood, direct request timeout, and bounds on one sealed
+	// claim and the number of observed held sessions retained for expiry.
+	SessionClaimDuration         time.Duration
+	SessionClaimRenewAfter       time.Duration
+	SessionClaimMaxDuration      time.Duration
+	SessionClaimTimeout          time.Duration
+	SessionClaimByteCount        int
+	SessionClaimObservationCount int
 	// §7.4's loop. The most turns one prompt runs before the run ends with stop reason max_turns: 100 (Pi has no cap),
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
 	// sets no cap, as Pi has none.
@@ -256,6 +265,13 @@ type HarnessSettings struct {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
+		SessionClaimDuration:         90 * time.Second,
+		SessionClaimRenewAfter:       30 * time.Second,
+		SessionClaimMaxDuration:      5 * time.Minute,
+		SessionClaimTimeout:          10 * time.Second,
+		SessionClaimByteCount:        1024,
+		SessionClaimObservationCount: 256,
+
 		MaxTurnCount:     100,
 		LeanMaxTurnCount: 1000,
 		RetryCount:       3,

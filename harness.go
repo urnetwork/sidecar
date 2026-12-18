@@ -437,6 +437,8 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
+	// Shared claims are installed on every Sidecar before activation.
+	sessionClaims   *harnessSessionClaims
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
 	log             Logger
