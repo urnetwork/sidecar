@@ -243,6 +243,9 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 	}
 
 	// 4: the Reserve, fsynced before the mutex is released
+	if action.mayReserve != nil && !action.mayReserve(approvalId) {
+		return nil, ErrApprovalRefused
+	}
 	payloadSha256 := stored.PayloadSha256()
 	reserve, created, err := hold.ReserveUse(stored.Bytes, actionId[:], payloadSha256[:], effectKey[:], budget.Uses)
 	if err != nil {

@@ -107,18 +107,20 @@ type HarnessDeadlineChange struct {
 // Writes can arrive while a response streams. Serialize deadline entries
 // on a side branch so a change never replaces the active model history.
 type harnessDeadlineState struct {
-	scope      *agentWorkIntent
-	writeLock  sync.Mutex
-	publishing bool
-	events     []HarnessDeadline
-	lock       sync.Mutex
-	current    HarnessDeadline
-	pending    []HarnessDeadline
-	lastPhase  string
-	reminded   bool
-	drift      int
-	stop       func() bool
-	limit      time.Time
+	scope        *agentWorkIntent
+	writeLock    sync.Mutex
+	publishing   bool
+	events       []HarnessDeadline
+	lock         sync.Mutex
+	current      HarnessDeadline
+	pending      []HarnessDeadline
+	lastPhase    string
+	reminded     bool
+	drift        int
+	actions      map[*harnessTimedAction]bool
+	retired      map[Id]bool
+	retiredCalls map[string]bool
+	limit        time.Time
 }
 
 // A relative interval or a clock time in the person's zone. The model's
@@ -205,6 +207,8 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	if input.wake && state.current.Revision != 0 {
 		return
 	}
+	// Older actions keep their timers when a new prompt starts.
+	state.actions = nil
 	state.scope = nil
 	state.limit, state.lastPhase, state.reminded, state.drift = limit, "", false, 0
 	self.setDeadlineWithLock(reading, requested)
@@ -232,6 +236,9 @@ func (self *harnessAgent) setDeadlineWithLock(reading HarnessDeadline, at time.T
 	}
 	reading.phaseAt(at, settings)
 	state.current = reading
+	for action := range state.actions {
+		action.armWithLock(reading)
+	}
 	state.pending = append(state.pending, reading)
 }
 
@@ -417,13 +424,25 @@ func (self *harnessAgent) journalDeadlines(ctx context.Context) error {
 // Recover only native state records, never text in the model context.
 func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 	for _, node := range nodes {
+		if node == nil || node.Entry == nil || node.AgentId != self.id || node.RunId != self.run.Id() {
+			continue
+		}
 		entry := node.Entry
 		var kind string
-		if entry.Type() != HarnessPiEntryCustom || json.Unmarshal(entry.Field("customType"), &kind) != nil || kind != harnessDeadlineEntry {
+		if entry.Type() != HarnessPiEntryCustom || json.Unmarshal(entry.Field("customType"), &kind) != nil {
+			continue
+		}
+		if kind == harnessTimedParkEntry {
+			if err := self.restoreTimedPark(node); err != nil {
+				return err
+			}
+			continue
+		}
+		if kind != harnessDeadlineEntry {
 			continue
 		}
 		var reading HarnessDeadline
-		if node.Untrusted || json.Unmarshal(entry.Field("data"), &reading) != nil || reading.Revision <= self.deadline.current.Revision ||
+		if node.Untrusted || node.untrustedAccounting || json.Unmarshal(entry.Field("data"), &reading) != nil || reading.Revision <= self.deadline.current.Revision ||
 			reading.Requested.IsZero() || reading.Due.IsZero() && reading.Source != HarnessDeadlineNone {
 			return fmt.Errorf("%w: invalid recorded deadline", ErrHarnessReopenUnread)
 		}

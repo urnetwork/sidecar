@@ -38,6 +38,8 @@ import (
 
 // §7.4's spec of an agent.
 type HarnessAgentSpec struct {
+	// Inherited from a later step by the native launch path only.
+	laterStep bool
 	// A default absolute bound below the person's and the program's deadline.
 	Deadline time.Time
 	// Restricts a prompt to reads until the person accepts the plan.

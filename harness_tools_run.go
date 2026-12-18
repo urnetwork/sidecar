@@ -122,6 +122,17 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	resolvedCall := *toolCall
 	resolvedCall.Name, resolvedCall.Arguments = spec.Name, args
 	call := self.newLoopCall(run, &resolvedCall)
+	if self.laterCall(tool, args) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		call.timer = self.watchLater(cancel)
+		defer call.timer.close()
+		if !call.timer.available() {
+			result.isError, result.text = true, "Later work stopped at the deadline."
+			return result
+		}
+	}
 	defer self.harness.parked.release(call)
 	call.job = job
 	call.approvalWait = func(waiting bool) {

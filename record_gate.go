@@ -190,6 +190,9 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 
 	// 2: a standing grant, in an untainted run alone, for an action that is no template
 	if !tainted && !isTemplate && self.standingCovers(action, stored, now) {
+		if action.mayReserve != nil && !action.mayReserve(Id{}) {
+			return ErrApprovalRefused
+		}
 		effectRef, runErr := action.Effect.Run(ctx, nil)
 		action.Outcome = approvalOutcomeOfRun(effectRef, runErr, false)
 		return nil
