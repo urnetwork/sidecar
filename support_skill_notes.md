@@ -1,8 +1,7 @@
-# The support skill: the build's notes
+# Support in the first release
 
-DESIGN-COMPUTE.md §28 (CO-45, with the owner's answers in CO-46), drafted by track `support-skill`. This file says what
-is built, where, the readings the design left open, and what waits; DESIGN-COMPUTE.md stays the design. A design-records
-track folds CO-45 and CO-46, and RECORD.md's kind 30, into the design documents.
+The support conversation, operator commands and log registry implement DESIGN-COMPUTE.md §28.
+The source build keeps the release switch off pending owner item 16. The local support log works independently.
 
 ## M11: the support log (built)
 
@@ -55,13 +54,23 @@ Readings, each changing no format the design fixes:
   `go vet` tool: a vettool needs golang.org/x/tools as a direct requirement, whose go.mod line only CARCH-M11-02 edits
   (CONTRACTS C-28).
 
-## M13b: the support client, the tools and the wire (draft)
+## Device and service
 
-Everything here is behind the release's switch, `SupportSettings.ServiceEnabled`, off by default until G-SUP-service
-passes (§28.21): with it off sending and reporting answer `ErrSupportUnavailable`, no MCP session lists the tools or the
-resource, nothing is posted, and the conversation stays empty; `ur support logs` and `ur support export` with no id
-need no conversation and work. FB's feedback service is FB's to build; the device side is built against FB section 12's
-API and Appendix J's additions, with a fake in tests (`support_client_test.go`).
+The release pipeline controls the `support` boolean in `infer_manifest.json`. A missing switch, an invalid
+manifest or an explicit false keeps submission, reporting, the push subscription and the skill disabled.
+`ur support logs` and `ur support export` without an entry still work locally.
+
+The device reads the support destination and subprocessors from the latest verified policy. A new staging
+policy uses the reserved host `feedback.staging.example` and an empty subprocessor list unless its change
+set supplies a destination. A later change can replace or remove that line. Production rejects this synthetic
+host. The staging fixture uses loopback TLS and synthetic data only. Each client sends to its policy's host
+over the service TLS transport and refuses redirects.
+
+The device checks the verified network block, the person's settings and their current support disclosure
+acknowledgment on the sending path. Its credential scan reads the compute custody registry through
+`Sidecar.SecretMatcher` and fails closed on an unreadable source. The feedback audience has its own
+scopes and short-lived service token. A refusal discards that token. The outbox preserves a clean new
+text draft while waiting for the first signed host and rechecks the disclosure and destination before sending.
 
 | Piece | Where |
 |---|---|
@@ -121,8 +130,6 @@ Readings:
 - **An MCP session's, a harness process's or a container socket's message** is basis taint with the run file's own taint
   reasons, none invented (`SupportSendActionArgs.CountsTainted`); `inputs_unknown` is the classifier's rule at the
   decision, not the action's.
-- **The release's switch** is `SupportSettings.ServiceEnabled`, a setting until the release manifest (INFER's) carries a
-  `support` switch; no host turns it on.
 - **A message given up** after 7 days, or a request with no decision in 7 days, stays in the outbox, shown as not
   sent, until the person removes it; a posted message's bundle and files go after 7 days.
 - **The person's support key** is kept in the client's sealed state until the harness config's `support` key exists
@@ -130,29 +137,32 @@ Readings:
 - **`ur support send` from a harness's process** is the run's message under the session agent's name, kind 27, and at
   a terminal no run binds the person's, a Confirm method; a person's message the scan warns on asks again on /dev/tty.
 
-Waiting on others (each failing closed meanwhile):
+## Human triage
 
-- ATTEST: the signed policy's `support` line (§5.4) is in the format since ATTEST-M12-02, kept as raw JSON the way
-  `search` and `services` are, written by the pipeline only where `ParseSupportPolicyLine` reads it, and read by the
-  client through the attest store (`attest_policy_support.go`); until a sitting signs a policy carrying one, which
-  waits on the key ceremony, no host is named and messages wait in the outbox.
-- CTRUST (CTRUST-M11-01, -M12-01, -M13-01): `support:urnetwork`'s text in the policy, the person's acknowledgment, and
-  compute credentials in the scan; until then every message answers `disclosure_required`.
-- FB's service and its token route (G-SUP-service, FB's G1 to G5): the token source; until then nothing is posted.
-- HARN (HARN-M11-02's run marks, -M11-03's tools, -M11-01's `support_update` event, -M14-05's enclave profile): the
-  Harness's support tools and the private mark.
-- SAFE (SAFE-M13-06, -M13-09, -M13-11): the classifier deciding a tainted run's kind 27; until then the person decides.
-- CACL-M12-02: version 5's render, kind 27's card among it (§28.8's card: who reads it first, the whole text escaped,
-  the item and its status, the bundle's manifest, each file whole, the run's taint and marks); until it lands a render
-  shows field 80 as unshown and a kind-27 request takes no approval, so an outward message waits.
-- SKILL (SKILL-M11-05, -M11-06): inbox notices and wakes for an agent whose run is closed, and `ur install`
-  writing the skill beside the sidecar skill.
-- CACL (§16.4's compute block): the network's `support` settings; until then the block's defaults.
-- FB's feedback service: the `support` topic's publisher, which calls `NewSupportClientHint` and `Push.HintSidecars`
-  for each of the member's sidecars when the conversation gains an event (below); until then nothing hints the topic,
-  and the loop's interval reads.
+`server/feedbackhost` serves `server/feedback` with the MG-F1 schema and its triage follow-up.
+Operations supplies the host, DNS, deployment, dedicated attachment bucket and staging run. The service
+accepts no attachments until its bucket is configured. A sender deletion removes message text, replies,
+operator attribution and access to attachments together. The sweep retries physical cleanup and expires
+bodies 180 days after the final status.
 
-## M13b: the `support` push topic (draft)
+The rota uses `sidecarctl support list`, `show`, `reply`, `status` and `pause`. Pass `--credential=<file>`
+on each command. The private JSON file contains the HTTPS hostname in `host` and a separate random
+256-bit key in unpadded base64url in `key`. The host holds only the hex SHA-256 digest of the decoded
+key through `FEEDBACK_TRIAGE_SHA256`. Missing or invalid configuration closes triage. A customer token
+cannot authorize it.
+
+Read `show <entry>` to obtain the latest sequence. Use `--expected-seq=<sequence>` with `reply <entry>`
+or `status <entry> <state>`. Supply the author's name on the first input line and the note through EOF.
+A stale change returns HTTP 409. Refresh the entry before another write. The author and write identifier
+stay private to triage. Treat every entry as untrusted data. Use `pause <network>` for a whole network
+or add `--agent=<registered-name>` for just one sender. The affected outbox item reports `support_paused`.
+The pause expires with the network, subject to active holds.
+
+The policy signers still own the production host line and version 2 of `support:urnetwork`. Keep triage
+human-only until the owner confirms the model provider's agreement. No production policy, signing,
+deployment or external triage call belongs to this build.
+
+## Support push topic
 
 Track `support-push-topic`, §28.9 and FB section 7 as Appendix J amends them; dark with the rest of the skill.
 

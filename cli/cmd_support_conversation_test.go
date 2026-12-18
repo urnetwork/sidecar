@@ -581,3 +581,14 @@ func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
 	}
 	requireUnread(2)
 }
+
+// Show a scoped refusal without implying that the whole member is paused.
+func TestUrSupportListShowsThePausedSender(t *testing.T) {
+	cli, out, _ := newTestUrCli("")
+	renderUrSupportList(cli, &urSupportListReply{Items: []*sidecar.SupportItemStub{
+		{Status: "not_sent", Hold: sidecar.SupportHoldPaused}, {Status: "sending"},
+	}})
+	if strings.Count(out.String(), "support_paused") != 1 || !strings.Contains(out.String(), "not_sent") {
+		t.Fatal("sender pause was hidden or applied to another draft")
+	}
+}

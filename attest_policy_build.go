@@ -374,6 +374,11 @@ type ComputePolicyBuild struct {
 	Changes []string
 }
 
+// Reserved for synthetic staging until the operators supply a signed host.
+// The human rota has no subprocessors. A later staging change set can replace
+// this line or remove it, and a reissue preserves that choice.
+const stagingSupportHost = "feedback.staging.example"
+
 // The policy args describe, in its canonical bytes, once every rule of the file header holds and the devices' parse
 // takes it; else an error wrapping ErrComputePolicyBuildRefused and its reason's own.
 func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputePolicyBuild, error) {
@@ -429,6 +434,13 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 		}
 		notes = append(notes, applied...)
 	}
+	if self.staging && args.Previous == nil && len(policy.Support) == 0 {
+		policy.Support = json.RawMessage(`{"host":"` + stagingSupportHost + `","subprocessors":[]}`)
+		notes = append(notes, "staging support host added for human triage")
+	}
+	if err := self.checkSupportDestination(policy); err != nil {
+		return nil, err
+	}
 	document, err := computePolicyCanonical(policy)
 	if err != nil {
 		return nil, computePolicyBuildError(errComputePolicyBuildFormat, "it does not encode: %s", err)
@@ -447,6 +459,19 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 		return nil, err
 	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
+}
+
+// Keep the synthetic staging endpoint out of production even if a caller
+// reuses an old policy or submits a document built outside this pipeline.
+func (self *ComputePolicyBuilder) checkSupportDestination(policy *ComputePolicy) error {
+	if self.staging || len(policy.Support) == 0 {
+		return nil
+	}
+	line, err := ParseSupportPolicyLine(policy.Support)
+	if err != nil || line.Host == stagingSupportHost {
+		return computePolicyBuildError(errComputePolicyBuildFormat, "the production support host must be valid and outside staging")
+	}
+	return nil
 }
 
 // Refuses policy while TeeTransportSignable is off if any provider line carries a transport descriptor, naming the

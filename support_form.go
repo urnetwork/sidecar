@@ -235,10 +235,9 @@ var supportFileTypeNames = map[uint32]string{
 	supportFileTypeJpeg: "jpeg",
 }
 
-// What the scan matches beyond Sidecar.SecretMatcher's: the credentials a host holds for compute (DESIGN §16.6's secrets
-// row: gateway and service tokens, connections' tokens and calendar links' secrets). Their owners register them as they
-// land (CONTRACTS C-41); until then a host gives none, and the matcher's own patterns still hold. Sign-in mail's codes
-// and links are not among them: no model reads one unless the person allows it (QD-1630).
+// Additional secrets a host supplies to the scan. Sidecar.SecretMatcher reads
+// compute custody itself, including service tokens and connection credentials.
+// The normal client needs no second copy of those credentials.
 type SupportSecretSource interface {
 	// Each value to refuse, raw; a caller zeroes nothing it is given.
 	SupportSecrets() [][]byte
