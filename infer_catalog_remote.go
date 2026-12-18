@@ -194,6 +194,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	var strength HarnessStrength
 	var measured, frontier bool
 	var measuredOn string
+	var measuredCache []InferBenchCache
 	switch entry.Kind {
 	case InferCatalogKindTee:
 		provider := policy.Provider(entry.Provider)
@@ -219,6 +220,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Remote.ServingCodeUnmeasured = provider.Label == ComputeLabelAp
 		frontier, measuredOn = policyModel.Frontier, policyModel.MeasuredOn
 		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier, policyModel.LegacyHarness)
+		measuredCache = policyModel.BenchCache
 	case InferCatalogKindDirect:
 		direct := policy.DirectProvider(entry.Provider)
 		if direct == nil || policy.Provider(entry.Provider) != nil {
@@ -247,6 +249,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
 		frontier, measuredOn = policyModel.Frontier, policyModel.MeasuredOn
 		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier, policyModel.LegacyHarness)
+		measuredCache = policyModel.BenchCache
 		entry.Remote.Profiles = nil
 		entry.Remote.ServingCodeUnmeasured = false
 	}
@@ -254,6 +257,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	if entry.remote() && 0 < len(policy.signature) {
 		entry.HarnessStrength = strength
 		entry.Frontier, entry.Measured, entry.MeasuredOn = frontier, measured, measuredOn
+		entry.BenchCache = slices.Clone(measuredCache)
 		entry.policyModel = &inferCatalogPolicyModel{
 			policy:          policy,
 			provider:        entry.Provider,
@@ -262,6 +266,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 			label:           entry.Label,
 			providerModelId: entry.Remote.ProviderModelId,
 			harnessStrength: entry.HarnessStrength, frontier: frontier, measured: measured, measuredOn: measuredOn,
+			benchCache: slices.Clone(measuredCache),
 		}
 	}
 	return entry

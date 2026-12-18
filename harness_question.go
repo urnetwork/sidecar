@@ -556,6 +556,8 @@ func (self *harnessQuestions) stopQuestion(ctx context.Context, wait *harnessQue
 	for {
 		saved, cancelErr := cancel()
 		if saved != nil && saved.Source == HarnessQuestionCanceled {
+			// a question the run's stop left unanswered opens a thread at its end check (§36.6's asked)
+			self.harness.threads.questionStopped(&wait.request)
 			return saved, nil
 		}
 		now := self.harness.clock.Now().UTC()
@@ -564,6 +566,7 @@ func (self *harnessQuestions) stopQuestion(ctx context.Context, wait *harnessQue
 			if saved != nil {
 				return saved, nil
 			}
+			self.harness.threads.questionStopped(&wait.request)
 			return wait.request.resolution(now, HarnessQuestionCanceled), nil
 		}
 		if !logged {
