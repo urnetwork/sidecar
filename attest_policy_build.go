@@ -207,6 +207,8 @@ type ComputePolicyProfileChange struct {
 
 // One catalog model's provider id put under a TEE provider (Chutes: a chute_id).
 type ComputePolicyModelChange struct {
+	// The policy's identity for the exact weights and quantization (§6.6.1).
+	Weights         string `json:"weights,omitempty"`
 	Provider        string `json:"provider"`
 	Model           string `json:"model"`
 	ProviderModelId string `json:"provider_model_id"`
@@ -701,11 +703,14 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		if provider == nil {
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
-		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId, BenchCache: slices.Clone(change.BenchCache)}
+		entry := &ComputePolicyModel{Weights: change.Weights, Model: change.Model, ProviderModelId: change.ProviderModelId, BenchCache: slices.Clone(change.BenchCache)}
 		if index := slices.IndexFunc(provider.Models, func(held *ComputePolicyModel) bool { return held.Model == change.Model }); 0 <= index {
 			note("model %s of %s: its provider id %s, was %s", change.Model, provider.Id, change.ProviderModelId, provider.Models[index].ProviderModelId)
 			if provider.Models[index].ProviderModelId == change.ProviderModelId {
 				entry.HarnessMode = provider.Models[index].HarnessMode
+				if change.Weights == "" {
+					entry.Weights = provider.Models[index].Weights
+				}
 				if change.BenchCache == nil {
 					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)
 				}

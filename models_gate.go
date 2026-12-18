@@ -63,6 +63,13 @@ func (self *ComputeModelRefusedError) Unwrap() error {
 
 // The network's part of the gate: its assurance_floor and providers, as its compute block gives them.
 type ComputeNetworkModels struct {
+	Residency        ComputeResidency
+	AnonymousPrivate bool
+	BilledEuOrUk     bool
+	AnonymousEu      bool
+	// True only when the signed projection is enforced by a current
+	// compatible broker, or no broker projection applies to the path.
+	ResidencyEnforced bool
 	// The Team's routing restriction. Empty means any.
 	Egress AclComputeModelEgress
 	// none, AP, A1 or A2.
@@ -78,9 +85,11 @@ func DefaultComputeNetworkModels() *ComputeNetworkModels {
 
 // D-CACL-4's four limits for one device and one person.
 type ComputeModelGate struct {
-	floor     ComputeLabel
-	providers []string
-	teeOnly   bool
+	residency            bool
+	unsupportedResidency bool
+	floor                ComputeLabel
+	providers            []string
+	teeOnly              bool
 	// nil allows every model
 	allow []string
 	// the key did not read, and nothing is allowed
@@ -98,10 +107,13 @@ func NewComputeModelGate(network *ComputeNetworkModels, key *HarnessModelsKeyRea
 		infer = DefaultInferSettings()
 	}
 	gate := &ComputeModelGate{floor: network.Floor, providers: slices.Clone(network.Providers), infer: infer}
+	gate.residency = network.Residency != ""
+	gate.unsupportedResidency = gate.residency && !network.ResidencyEnforced
 	if key != nil {
 		gate.unreadable = key.Unreadable
 		if key.Key != nil {
 			gate.teeOnly = key.Key.TeeOnly
+			gate.residency = gate.residency || key.Key.Residency != ""
 			if key.Key.Allow != nil {
 				gate.allow = slices.Clone(key.Key.Allow)
 			}
@@ -136,6 +148,10 @@ func (self *ComputeModelGate) Allows(name string, label ComputeLabel) error {
 	}
 	if !local {
 		switch {
+		case self.unsupportedResidency:
+			return refuse(ComputeModelRuleFloor, "residency requires a current supported projection")
+		case self.residency && label == ComputeLabelNone:
+			return refuse(ComputeModelRuleFloor, "residency requires a verified holder")
 		case !label.Meets(self.floor):
 			return refuse(ComputeModelRuleFloor, fmt.Sprintf("below the network's assurance floor %s", self.floor))
 		case !slices.Contains(self.providers, computeEveryProvider) && !slices.Contains(self.providers, parsed.Provider):

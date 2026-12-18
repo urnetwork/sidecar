@@ -199,6 +199,10 @@ var aclComputeDisclosureFamilies = []string{"search", "inference", "enclave", "c
 // One parsed compute block. A key the block leaves out reads as its zero here, nil or 0, and §16.5's default holds
 // for it (ComputePolicyView). Immutable once parsed: lists in the order written.
 type AclComputeBlock struct {
+	// The signed network restriction and its two device-only exceptions.
+	Residency        ComputeResidency
+	AnonymousPrivate *bool
+	AnonymousEu      *bool
 	// 0 where the block leaves it out.
 	AssuranceFloor protocol.ComputeAssurance
 	// Nil where left out; [`*`] for every provider.
@@ -337,6 +341,12 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 	block := &AclComputeBlock{}
 	err := self.readFields(func(key string) func() error {
 		switch key {
+		case "residency":
+			return func() (err error) { block.Residency, err = self.readComputeResidency(); return err }
+		case "anonymous_private":
+			return func() (err error) { block.AnonymousPrivate, err = self.readBool(); return err }
+		case "anonymous_eu":
+			return func() (err error) { block.AnonymousEu, err = self.readBool(); return err }
 		case "assurance_floor":
 			return func() (err error) {
 				block.AssuranceFloor, err = self.readComputeAssurance(false)

@@ -554,6 +554,10 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 			Message: fmt.Sprintf("the device's budgets do not read: %s", err),
 		}
 	}
+	if call.Entry.Kind == InferCatalogKindTee {
+		call.placement = inferTeePlacementOf(facts.network, facts.key)
+		call.placementSource = self
+	}
 	if err := self.checkMarks(ctx, call, facts.policy); err != nil {
 		return err
 	}

@@ -154,6 +154,8 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 		return models
 	}
 	models.Egress = self.block.ModelEgress
+	models.Residency = self.block.Residency
+	models.AnonymousPrivate = self.block.AnonymousPrivate != nil && *self.block.AnonymousPrivate
 	models.Floor = computePolicyLabel(self.block.AssuranceFloor, models.Floor)
 	if self.block.Providers != nil {
 		models.Providers = slices.Clone(self.block.Providers)

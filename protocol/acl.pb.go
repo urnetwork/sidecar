@@ -1042,6 +1042,8 @@ type AclComputeRows struct {
 	// The block's programs.share (DESIGN-COMPUTE §29.12; QD-1521), which devices, the sockets service and DNS read
 	// alike: 0 where the block leaves it out, reading anyone; a value a reader does not name reads off
 	ProgramsShare ProgramsShareMode `protobuf:"varint,8,opt,name=programs_share,json=programsShare,proto3,enum=urnetwork.sidecar.ProgramsShareMode" json:"programs_share,omitempty"`
+	// Field 9 is direct_stopped (QD-1974). QD-2126 reserves field 10.
+	Residency     string `protobuf:"bytes,10,opt,name=residency,proto3" json:"residency,omitempty"` // canonical JSON, absent for anywhere
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1130,6 +1132,13 @@ func (x *AclComputeRows) GetProgramsShare() ProgramsShareMode {
 		return x.ProgramsShare
 	}
 	return ProgramsShareMode_PROGRAMS_SHARE_MODE_UNSPECIFIED
+}
+
+func (x *AclComputeRows) GetResidency() string {
+	if x != nil {
+		return x.Residency
+	}
+	return ""
 }
 
 // One subject's budget: per 1 subject, 2 agent, 3 member, 4 network; each amount a cap on what its subjects are
@@ -3512,7 +3521,7 @@ const file_protocol_acl_proto_rawDesc = "" +
 	"\x10evidence_default\x18\n" +
 	" \x03(\rR\x0fevidenceDefault\x12D\n" +
 	"\fcompute_rows\x18\v \x01(\v2!.urnetwork.sidecar.AclComputeRowsR\vcomputeRows\x12;\n" +
-	"\x1aimplicit_admission_tag_ids\x18\f \x03(\fR\x17implicitAdmissionTagIds\"\xdc\x03\n" +
+	"\x1aimplicit_admission_tag_ids\x18\f \x03(\fR\x17implicitAdmissionTagIds\"\xfa\x03\n" +
 	"\x0eAclComputeRows\x12L\n" +
 	"\x0fassurance_floor\x18\x01 \x01(\x0e2#.urnetwork.sidecar.ComputeAssuranceR\x0eassuranceFloor\x12[\n" +
 	"\x17enclave_assurance_floor\x18\x02 \x01(\x0e2#.urnetwork.sidecar.ComputeAssuranceR\x15enclaveAssuranceFloor\x12\x1c\n" +
@@ -3521,7 +3530,9 @@ const file_protocol_acl_proto_rawDesc = "" +
 	"\x0esearch_enabled\x18\x05 \x01(\bR\rsearchEnabled\x12$\n" +
 	"\x0esearch_day_max\x18\x06 \x01(\rR\fsearchDayMax\x12@\n" +
 	"\abudgets\x18\a \x03(\v2&.urnetwork.sidecar.AclComputeBudgetRowR\abudgets\x12K\n" +
-	"\x0eprograms_share\x18\b \x01(\x0e2$.urnetwork.sidecar.ProgramsShareModeR\rprogramsShare\"\x89\x01\n" +
+	"\x0eprograms_share\x18\b \x01(\x0e2$.urnetwork.sidecar.ProgramsShareModeR\rprogramsShare\x12\x1c\n" +
+	"\tresidency\x18\n" +
+	" \x01(\tR\tresidency\"\x89\x01\n" +
 	"\x13AclComputeBudgetRow\x12\x18\n" +
 	"\asubject\x18\x01 \x01(\fR\asubject\x12\x10\n" +
 	"\x03per\x18\x02 \x01(\rR\x03per\x12 \n" +

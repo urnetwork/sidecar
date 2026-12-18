@@ -8709,7 +8709,7 @@ message AclRows {
                                           // once the network's compute_policy feature is on (§7.9); unset, the
                                           // broker applies DESIGN-COMPUTE.md §16.5's defaults (owner decision 750)
 }
-// What the broker reads of the compute block, ids and amounts only, each list sorted so one block compiles to
+// What the broker reads of the compute block, each list sorted so one block compiles to
 // one encoding; the rest of the block (fetch, calendar, connect, approvals, history, disclosures) stays out
 message AclComputeRows {
   ComputeAssurance assurance_floor = 1;   // 0 reads as the default, none for inference
@@ -8719,6 +8719,10 @@ message AclComputeRows {
   bool search_enabled = 5;
   uint32 search_day_max = 6;              // a network's searches a UTC day
   repeated AclComputeBudgetRow budgets = 7;
+  // The network's restriction alone (DESIGN-COMPUTE.md §16.4, QD-2126). Omit for anywhere. Otherwise canonical
+  // JSON for "custodian" or one allow or deny list. Require a broker that enforces it and independent evidence
+  // of the allowed place. The person's narrowing, private marks and anonymous exceptions stay on devices.
+  string residency = 10;
 }
 message AclComputeBudgetRow {             // a cap on what its subjects are charged, in nano-USD, 0 none
   bytes subject = 1;                      // an atom, as AclRule.src_atoms holds one

@@ -265,6 +265,8 @@ type ComputePolicyProviderRoot struct {
 
 // One catalog model of a TEE provider.
 type ComputePolicyModel struct {
+	// The policy's identity for the exact weights and quantization (§6.6.1).
+	Weights string `json:"weights,omitempty"`
 	// The model part of its canonical names, <provider>-<model>-<effort> (§6.3).
 	Model string `json:"model"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
@@ -998,6 +1000,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
 				return computePolicyFormatError("providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Id)
+			}
+			if model.Weights != "" && !self.word(model.Weights, settings) {
+				return computePolicyFormatError("invalid weights identity")
 			}
 			models = append(models, model.Model)
 		}

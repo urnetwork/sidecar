@@ -29,6 +29,8 @@ import (
 // One verified pass (§5.3's "what a pass is"): the result the record carries, and what a caller reads beside it that
 // §5.8's result leaves out. Read-only once returned.
 type AttestPass struct {
+	// Independent evidence, never copied from a model or broker claim.
+	custody *inferTeeCustody
 	// What the record's model_call and enclave entries carry (§5.8).
 	Result *protocol.AttestationResult
 	// The binding scheme the evidence was checked under.

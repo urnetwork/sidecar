@@ -2520,6 +2520,33 @@ The run keeps its seller as it keeps its instance, and every message's badge and
 
 **The catalog and the record (D-TEE-12).** A remote entry gains: `weights`; `tiers`, `interactive` and, where its seller sells one, `batch` with its window, each with its three prices; its holder and, for a custodian, its name and the place its evidence gives; and `region`, its seller's claim. A model call's record gains its tier, and its `AttestationResult` the holder, the custodian and the region claim (§5.8, §6.8), so a run's spend and its placement can be explained after it.
 
+**Catalog fields (QD-2125).** In `sidecar/protocol/infer.proto`, keep fields 1–23 and the ordinary interactive prices for existing readers. Each additional tier gives its name (`interactive` or `batch`), the completion window in seconds for batch and the three prices in nano-USD per million tokens. Absent or empty holder, custodian and region claims prove nothing. Treat an unknown holder as anonymous. Check weights including quantization against the signed policy, custody and place against independent evidence bound to the verified chip, and the steering price against the seller. A claim alone establishes neither custody nor residence. Missing evidence or tier data permits no automatic seller change or batch. Keep the verified result in §5.8's existing fields 16–19 and the tier in §6.8's field 16.
+
+```proto
+message InferCatalogModel {
+  string provider = 1; string model = 2; InferCatalogModelKind kind = 3; string label = 4; repeated string efforts = 5;
+  string default_effort = 6; int64 context_window = 7; int64 max_output = 8; bool tools = 9;
+  bool structured_output = 10; repeated string modalities = 11; string license = 12; string provider_model_id = 13;
+  int64 input_nano_usd_per_million = 14; int64 output_nano_usd_per_million = 15;
+  int64 cached_input_nano_usd_per_million = 16; bool price_varies = 17; bool serving_code_unmeasured = 18;
+  string host = 19; string receiver_hotkey = 20; repeated InferCatalogTarget targets = 21; InferCatalogCache cache = 22;
+  InferCatalogCachedPriceCheck cached_price_check = 23;
+  string weights = 24;
+  repeated InferCatalogTier tiers = 25;
+  string holder = 26;
+  string custodian = 27;
+  string region = 28;
+}
+
+message InferCatalogTier {
+  string name = 1;
+  int64 window_seconds = 2;
+  int64 input_nano_usd_per_million = 3;
+  int64 output_nano_usd_per_million = 4;
+  int64 cached_input_nano_usd_per_million = 5;
+}
+```
+
 **What URnetwork asks sellers, after launch (Q-TEE-5).** The owner kept these until after launch (CO-116: "After launch"), beside the asks already made of Partner P (entry 10's questionnaire) and Chutes: a batch tier, answered within a stated window at a discount; cached-input prices on the encrypted path, and an instance kept for a run; a region claim per instance; custody evidence where the seller can give it, a POE, a VLEK or a registry entry; the written commitment of §4.3.1 on hosts' places; and the stream shaped inside the TEE, with token ids taken from the client.
 
 **What it saves, plainly.**

@@ -46,6 +46,7 @@ const (
 	harnessModelsFieldDefault    = "default"
 	harnessModelsFieldAllow      = "allow"
 	harnessModelsFieldTeeOnly    = "tee_only"
+	harnessModelsFieldResidency  = "residency"
 	harnessModelsFieldSignInMail = "sign_in_mail"
 	harnessModelsFieldMcpMail    = "mcp_mail"
 	harnessModelsFieldHarness    = "harness"
@@ -99,6 +100,8 @@ type HarnessModelsKey struct {
 	Allow []string
 	// The person's floor of AP: no remote model below it.
 	TeeOnly bool
+	// This member's additional restriction on where work may run.
+	Residency ComputeResidency
 	// withhold or allow; empty reads as withhold.
 	SignInMail HarnessSignInMail
 	// Whether MCP sessions may read mail and calendars (QD-1658); nil reads as true, the default.
@@ -197,6 +200,10 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 		case harnessModelsFieldAllow:
 			if key.Allow, err = limits.allow(value(member)); err != nil {
 				return nil, nil, err
+			}
+		case harnessModelsFieldResidency:
+			if key.Residency, err = readComputeResidency(value(member)); err != nil {
+				return nil, nil, fmt.Errorf("%w: invalid residency", ErrModelsKeyInvalid)
 			}
 		case harnessModelsFieldTeeOnly:
 			if err := harnessModelsDecode(value(member), &key.TeeOnly, "tee_only"); err != nil {
@@ -483,6 +490,9 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 		add(harnessModelsFieldAllow, harnessModelsJson(key.Allow))
 	}
 	add(harnessModelsFieldTeeOnly, harnessModelsJson(key.TeeOnly))
+	if key.Residency != "" {
+		add(harnessModelsFieldResidency, []byte(key.Residency))
+	}
 	if key.SignInMail != "" {
 		add(harnessModelsFieldSignInMail, harnessModelsJson(string(key.SignInMail)))
 	}
@@ -529,6 +539,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 			set(nil, harnessModelsFieldAllow)
 		} else {
 			set(harnessModelsJson(now.Allow), harnessModelsFieldAllow)
+		}
+	}
+	if was.Residency != now.Residency {
+		if now.Residency == "" {
+			set(nil, harnessModelsFieldResidency)
+		} else {
+			set([]byte(now.Residency), harnessModelsFieldResidency)
 		}
 	}
 	if was.TeeOnly != now.TeeOnly {

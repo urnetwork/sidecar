@@ -375,11 +375,23 @@ func TestComputeDifferencesAreReportedAndTheRestFail(t *testing.T) {
 			mutate: renumberValue(record, "ApprovalChannel", "APPROVAL_CHANNEL_AUTO", 9),
 		},
 		{
-			name: "a compute file's unfenced message, renumbered", compute: true,
+			name: "a catalog field in the original interactive model, renumbered", compute: true,
 			want: "InferCatalogModel.provider is 31, and its fence writes 1", mutate: renumber(infer, "InferCatalogModel", "provider", 31),
 		},
 		{
-			name: "a field added to it", compute: true,
+			name: "a catalog tier moved on the model", compute: true,
+			want: "InferCatalogModel.tiers is 31, and its fence writes 25", mutate: renumber(infer, "InferCatalogModel", "tiers", 31),
+		},
+		{
+			name: "a catalog completion window renumbered", compute: true,
+			want: "InferCatalogTier.window_seconds is 7, and its fence writes 2", mutate: renumber(infer, "InferCatalogTier", "window_seconds", 7),
+		},
+		{
+			name: "the network residency field renumbered",
+			want: "AclComputeRows.residency is 11, and its fence writes 10", mutate: renumber("protocol/acl.proto", "AclComputeRows", "residency", 11),
+		},
+		{
+			name: "a field added to the catalog model", compute: true,
 			want: "InferCatalogModel.stray is declared and not written", mutate: addField(infer, "InferCatalogModel", 99),
 		},
 		{

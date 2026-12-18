@@ -264,6 +264,8 @@ type AttestVerifierArgs struct {
 
 // See the file header.
 type AttestVerifier struct {
+	// The M15 custody verifier. Nil gives anonymous holders for every chip.
+	custody    func(*AttestPass, *ComputePolicy) *inferTeeCustody
 	policy     func() (*ComputePolicy, error)
 	collateral attestCollateralGetter
 	gpus       attestGpuVerifier
@@ -521,6 +523,7 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	}
 	pass.Expires = now.Add(lifetime)
 	pass.Result = &protocol.AttestationResult{
+		Holder:          inferTeeAnonymous,
 		Provider:        provider.Id,
 		Label:           string(provider.Label),
 		Scheme:          string(scheme),
@@ -536,6 +539,14 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 		VerifiedMillis:  now.UnixMilli(),
 		Verifier:        verifierName,
 		ProviderModelId: binding.providerModelId,
+	}
+	if self.custody != nil {
+		if proof := self.custody(pass, policy); proof.valid(pass, policy, now) {
+			pass.custody = proof
+			pass.Result.Holder = inferTeeCustodian
+			pass.Result.Custodian = proof.name + ", " + proof.place
+			pass.Expires = attestEarlier(pass.Expires, proof.expires)
+		}
 	}
 	self.passes.Put(pass)
 	return pass, nil

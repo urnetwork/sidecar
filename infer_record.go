@@ -105,6 +105,7 @@ func InferModelCall(args *InferModelCallArgs) (*protocol.ModelCallBody, error) {
 	}
 	if route != RecordModelCallRouteLocal {
 		body.CatalogVersion = args.CatalogVersion
+		body.Tier = inferTierInteractive
 	}
 	switch {
 	case route == RecordModelCallRouteTee && args.Attestation == nil:

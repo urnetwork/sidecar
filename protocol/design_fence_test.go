@@ -69,6 +69,9 @@ var testComputeFencePlacements = map[string]testComputeFencePlacement{
 	"AttestationResult": {path: "protocol/attest.proto"},
 	// §6.6's header, INFER's (C-36)
 	"ComputeInferHeader": {path: "protocol/infer.proto"},
+	// §6.6.1, the catalog and its published tiers (QD-2125).
+	"InferCatalogModel": {path: "protocol/infer.proto"},
+	"InferCatalogTier":  {path: "protocol/infer.proto"},
 	// §6.8's fields 11-15 on RECORD.md section 12's body: INFER-M11-07's 11-14, CTXH-M11-01's 15 (C-26)
 	"ModelCallBody": {path: "protocol/record.proto", extends: true},
 	// §21.5's payment, SRCH-M13-01's (C-36)

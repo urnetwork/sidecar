@@ -159,6 +159,10 @@ func InferCatalogAnswerEntries(answer *protocol.InferCatalogAnswer, settings *In
 			continue
 		}
 		entry := inferCatalogModelEntry(model)
+		if err := entry.readPlacementClaims(model, settings); err != nil {
+			faults = append(faults, err.Error())
+			continue
+		}
 		if fault := entry.fault(settings); fault != "" {
 			faults = append(faults, fault)
 			continue
@@ -217,6 +221,14 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		// A2 is an instance's label, which the TEE path holds each instance to (§4.3).
 		entry.Label = provider.Label
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
+		// Never promote an unpinned, conflicting or stale broker claim into
+		// eligibility for another seller or a paid batch.
+		entry.Remote.Weights = ""
+		if policyModel.Weights != "" && model.GetWeights() == policyModel.Weights && model.GetProviderModelId() == policyModel.ProviderModelId {
+			entry.Remote.Weights = policyModel.Weights
+		} else {
+			entry.Remote.Tiers = nil
+		}
 		entry.Remote.ServingCodeUnmeasured = provider.Label == ComputeLabelAp
 		measuredMode = policyModel.HarnessMode
 		measuredCache = policyModel.BenchCache
@@ -262,6 +274,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 			kind:            entry.Kind,
 			label:           entry.Label,
 			providerModelId: entry.Remote.ProviderModelId,
+			weights:         entry.Remote.Weights,
 			harnessMode:     entry.HarnessMode,
 			benchCache:      slices.Clone(measuredCache),
 		}
