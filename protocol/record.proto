@@ -320,6 +320,8 @@ message SupportFields {
   BundleManifest bundle = 5;                // the support log's bundle's, where the message carries one
   repeated FileFields files = 6;            // at most 3, each shown whole on the card
   bytes client_ref = 7;                     // 16 bytes (§28.6)
+  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage
+  bytes reader_scope = 9;                   // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
 }
 // A support log bundle's manifest (§28.7): what an agent and a card learn of it, never an event's fields.
 message BundleManifest {
@@ -490,7 +492,8 @@ enum AutoRule {
   AUTO_RULE_OWN_DEFINITION = 4; AUTO_RULE_INTERACTIVE = 5; AUTO_RULE_CONTINUE_RUN = 6;
   AUTO_RULE_PRIVATE_CONTAINER = 7; AUTO_RULE_AMOUNT = 8; AUTO_RULE_SECRET = 9; AUTO_RULE_HIDDEN_TEXT = 10;
   AUTO_RULE_NEW_DESTINATION = 11; AUTO_RULE_AUDIENCE = 12; AUTO_RULE_FLAGGED_URL = 13; AUTO_RULE_INPUTS_UNKNOWN = 14;
-  AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16;
+  AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16; AUTO_RULE_HARNESS_RUN = 17;
+  AUTO_RULE_FLOOR = 18;
 }
 // ApprovalDecision.channel and AclRequestRule.evidence, as RECORD.md section 6.2 numbers them.
 enum ApprovalChannel {

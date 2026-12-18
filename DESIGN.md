@@ -19904,6 +19904,8 @@ message SupportFields {
   BundleManifest bundle = 5;                // the support log's bundle's, where the message carries one
   repeated FileFields files = 6;            // at most 3, each shown whole on the card
   bytes client_ref = 7;                     // 16 bytes, the one the message was built with (16.6's support lookup)
+  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage
+  bytes reader_scope = 9;                   // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
 }
 // A support log bundle's manifest: what an agent and a card learn of it, never an event's fields
 message BundleManifest {

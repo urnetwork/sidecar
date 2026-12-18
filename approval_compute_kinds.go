@@ -352,6 +352,9 @@ func approvalComputeActionCheck(action *protocol.CanonicalAction, setFields []pr
 // what its effect sends, and stores field 46 once, so no reader takes two sends for one. A continuation's or a
 // crossing's field 3 hashes the node list it names (§16.3), which no action holds and its builder checks.
 func approvalComputeStoredCheck(action *protocol.CanonicalAction, stored []byte) error {
+	if action.GetSupport() != nil {
+		return approvalSupportStoredCheck(action, stored)
+	}
 	if action.GetDeviceAction() != nil {
 		return approvalDeviceActionStoredCheck(stored)
 	}

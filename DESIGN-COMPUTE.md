@@ -5952,8 +5952,9 @@ field              carries                                                      
 80 support         SupportFields{product 1, entry 2, kind 3, text 4, bundle 5                   27
                    (BundleManifest{events 1, first 2, last 3, bytes 4, sha256 5, codes 6
                    (repeated {component, code, count})}), files 6 (repeated FileFields{name 1,
-                   type 2, size 3, sha256 4}), client_ref 7}: the whole message, rendered as
-                   untrusted text (§28.8); 81-89 reserved
+                   type 2, size 3, sha256 4}), client_ref 7, readers 8 and reader_scope 9
+                   only on rule 18}: the whole message, rendered as untrusted text (§28.8)
+                   81-89 reserved
 ```
 
 Kind 19's card for `role: indexer` says the enclave "will read every member's incoming mail and the mailboxes members grant it" (§11.10). Each kind registers its effect lookup, without which DESIGN §5.4 refuses a kind before its Reserve:
@@ -10204,7 +10205,7 @@ What that takes is new code, which today's redactor cannot replace: `diagnostics
 
 **No approval** (CO-45): a Harness run's message, when the run has read nothing untrusted (I-9), carries no `private` mark (§7.8), names no file, and goes while neither the person's TEE only nor a network floor above `none` holds (§47.6); tier `agent`, recorded and limited (28.12, 28.14), as CO-40 lets a clean run call a connected service.
 
-**Outward kind 27, `support_send`** (§16.3), in every other case:
+**Outward kind 27, `support_send`** (§16.3), in every other case. Rule 18 (`floor`, QD-2129) requires basis `always` and both signed fields in `SupportFields`. Set `readers` to 1 for a person or 2 for a person and authorized AI triage. Set `reader_scope` to the 32-byte SHA-256 digest of the mode, verified support destination and readers, and the complete signed disclosure entry including its version. Other messages omit both fields. Check the approved pair, current policy and acknowledgment before asking, on spend and again before sending. Refuse any mismatch, including a message queued without this decision before the floor took effect.
 
 | Case | Who decides |
 |---|---|

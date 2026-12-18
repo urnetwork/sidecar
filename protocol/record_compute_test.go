@@ -189,7 +189,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "AutoFields", 1, protowire.MaxValidNumber, []string{"1 basis uint32", "2 rules repeated uint32"})
 	testComputeMessageFields(t, testRecordProtoPath, "SupportFields", 1, protowire.MaxValidNumber, []string{
 		"1 product string", "2 entry string", "3 kind uint32", "4 text string", "5 bundle BundleManifest",
-		"6 files repeated FileFields", "7 client_ref bytes",
+		"6 files repeated FileFields", "7 client_ref bytes", "8 readers uint32", "9 reader_scope bytes",
 	})
 	testComputeMessageFields(t, testRecordProtoPath, "BundleManifest", 1, protowire.MaxValidNumber, []string{
 		"1 events uint32", "2 first int64", "3 last int64", "4 bytes uint64", "5 sha256 bytes", "6 codes repeated BundleCodeCount",
@@ -260,6 +260,9 @@ func TestApprovalDecisionVersions2Through4Descriptor(t *testing.T) {
 
 // §27.9's AutoVerdict, field for field as its fence writes it.
 func TestAutoVerdictDescriptor(t *testing.T) {
+	if AutoRule_AUTO_RULE_HARNESS_RUN != 17 || AutoRule_AUTO_RULE_FLOOR != 18 {
+		t.Error("the attached harness and support floor rules must remain distinct")
+	}
 	testComputeMessageFields(t, testRecordProtoPath, "AutoVerdict", 1, protowire.MaxValidNumber, []string{
 		"1 verdict uint32", "2 reason uint32", "3 score uint32", "4 threshold uint32", "5 model string",
 		"6 model_sha256 bytes", "7 inputs_sha256 bytes", "8 windows uint32", "9 run_count uint32", "10 day_count uint32",
