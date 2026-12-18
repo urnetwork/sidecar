@@ -205,8 +205,8 @@ func (self *enclaveSocketTestGateway) MintContainerToken(ctx context.Context, ca
 }
 
 // The pids of the fake tree: the daemon and the runtime outside; the container's first process, a harness, its MCP
-// relay, a hook's shell and its ur hook inside; the Harness's own pig outside; and an Exec's nsenter outside, with a
-// shell and an MCP relay it started inside.
+// relay, a hook's shell and its ur hook inside; a worker of the daemon's outside, with a run of its own; and an Exec's
+// nsenter outside, with a shell and an MCP relay it started inside.
 const (
 	enclaveSocketTestDaemon  = 5
 	enclaveSocketTestNspawn  = 10
@@ -246,7 +246,7 @@ func newEnclaveSocketTest(t *testing.T, gateway EnclaveContainerGateway, inboxGu
 	processes.add(enclaveSocketTestRelay, enclaveSocketTestClaude, 3000, "ur")
 	processes.add(enclaveSocketTestShell, enclaveSocketTestClaude, 3050, "sh")
 	processes.add(enclaveSocketTestHook, enclaveSocketTestShell, 3100, "ur")
-	processes.add(enclaveSocketTestOutside, enclaveSocketTestDaemon, 4000, "pig")
+	processes.add(enclaveSocketTestOutside, enclaveSocketTestDaemon, 4000, "worker")
 	processes.add(enclaveSocketTestNsenter, enclaveSocketTestDaemon, 5000, "nsenter")
 	processes.add(enclaveSocketTestBash, enclaveSocketTestNsenter, 5100, "bash")
 	processes.add(enclaveSocketTestExecMcp, enclaveSocketTestBash, 5200, "ur")
@@ -283,7 +283,7 @@ func newEnclaveSocketTest(t *testing.T, gateway EnclaveContainerGateway, inboxGu
 	}
 	test.socket = socket
 	test.outsideRunId = NewId()
-	if err := runs.Create(context.Background(), &RunFile{RunId: test.outsideRunId, Harness: "pig", ProcessId: enclaveSocketTestOutside, ProcessStartMillis: 4000}); err != nil {
+	if err := runs.Create(context.Background(), &RunFile{RunId: test.outsideRunId, Harness: "worker", ProcessId: enclaveSocketTestOutside, ProcessStartMillis: 4000}); err != nil {
 		t.Fatal(err)
 	}
 	return test

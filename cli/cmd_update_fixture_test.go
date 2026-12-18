@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -235,6 +236,7 @@ func newTestUpdateWorld(t *testing.T, running string) *testUpdateWorld {
 	settings.ScriptLibDirectory = filepath.Join(world.root, "usr", "local", "lib", "ur")
 	settings.PackageBinPath = filepath.Join(world.root, "usr", "bin", "ur")
 	settings.PackageCacheDirectory = filepath.Join(world.root, "var", "cache", "ur")
+	settings.SystemConfigPath = filepath.Join(world.root, "etc", "ur", "update.json")
 	settings.ImageMarkerPath = filepath.Join(world.root, "etc", "ur", "image")
 	settings.SnapDirectory = filepath.Join(world.root, "snap")
 	settings.HomebrewPrefixes = []string{filepath.Join(world.root, "opt", "homebrew")}
@@ -263,9 +265,27 @@ func newTestUpdateWorld(t *testing.T, running string) *testUpdateWorld {
 		underHarness: func(ctx context.Context, cli *urCli, settings *urUpdateSettings) (bool, error) {
 			return world.harness, nil
 		},
-		daemonsLine: func(from string, to string) string { return "a running daemon keeps " + from + " until it restarts" },
+		daemonsLine: urUpdateDaemonsLine,
+		// a fixed seed, so the daily check's drawn minutes repeat from run to run
+		random: rand.New(rand.NewPCG(1, 2)).Int64N,
 	}
 	return world
+}
+
+// A ur of this world's, as a command or a daemon runs it: its own process, the world's settings and system.
+func (self *testUpdateWorld) updater() *urUpdater {
+	cli, _, _ := newTestUrCli("")
+	cli.settings.Update = self.settings
+	cli.updateHost = self.host
+	cli.getenv = func(name string) string { return self.environment[name] }
+	return cli.updater()
+}
+
+// The requests a stand-in recorded, in order.
+func (self *testUpdateServer) recorded() []*http.Request {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.requests)
 }
 
 // The pair of number, made on first use.

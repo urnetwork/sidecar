@@ -214,20 +214,24 @@ func TestSupportSentBundleRefusesAnEnrollmentChangeDuringRead(t *testing.T) {
 	}
 }
 
-// Copying the same enrolled identity during reconciliation leaves a retained read valid.
+// Adopting a fresh copy of the same enrolled identity leaves a retained read valid.
 func TestSupportSentBundleAcceptsEquivalentIdentityDuringRead(t *testing.T) {
 	fixture := newSupportSentReadFixture(t)
 	fixture.running.stateLock.Lock()
 	before := fixture.running.identity
 	fixture.running.stateLock.Unlock()
-	copyIdentity := func() { fixture.running.setIdentity(fixture.enrollment.secrets, before) }
+	copyIdentity := func() {
+		if err := fixture.running.adoptIdentity(fixture.enrollment.secrets); err != nil {
+			t.Error(err)
+		}
+	}
 	fixture.backend.afterOpen.Store(&copyIdentity)
 	fixture.requireBundle(t)
 	fixture.running.stateLock.Lock()
 	after := fixture.running.identity
 	fixture.running.stateLock.Unlock()
-	if fixture.backend.afterOpen.Load() != nil || after == nil || after == before {
-		t.Fatal("the read did not cross an identity copy")
+	if fixture.backend.afterOpen.Load() != nil || before == nil || after == nil || after == before || !after.equal(before) {
+		t.Fatal("the read did not cross an equivalent identity copy")
 	}
 }
 

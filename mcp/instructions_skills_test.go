@@ -3,12 +3,14 @@
 package mcp
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -91,6 +93,61 @@ func TestInstalledSkillInstructionsBothSurfaces(t *testing.T) {
 			!strings.HasSuffix(head, "urnetwork/skill.") || len(head) > settings.Mcp.InstructionsHeadCharCount || len(got) > settings.Mcp.InstructionsCharCount {
 			t.Fatalf("%s: unexpected skill paragraph: %q", version, head)
 		}
+	}
+}
+
+// Checks the current installer's rendered core and the daemon's registered reader over both wire handshakes.
+func TestInstalledSkillInstructionsReleaseSet(t *testing.T) {
+	settings := sidecar.DefaultSidecarSettings()
+	server, args := newSkillInstructionsTestServer(t, settings)
+	NewDaemonMcpCatalog(server, nil).Install(server)
+	const claims = McpDirectoryInstructionsAuto
+	server.SetInstructionsFor(func(*McpSession) string { return claims })
+	args.SetSkills(settings)
+	testInstallHarness(t, args)
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp}
+	conn := startTestMcpConn(t, server, hello)
+	expected := mcpCodexSkillHead + "Installed area skills include " + strings.Join(args.Skills[1:], ", ") + ". " + mcpPublishedSkillInstructions + "\n\n" + claims
+	if got := testInitializeInstructions(t, conn, "2025-06-18"); got != expected {
+		t.Fatalf("initialize after install: %q, want %q", got, expected)
+	}
+	discover := func() string {
+		return testDiscoverInstructions(t, startTestMcpConn(t, server, hello))
+	}
+	if got := discover(); got != expected {
+		t.Fatalf("discover after install: %q, want %q", got, expected)
+	}
+	const replacement = "Synthetic local instructions."
+	file := filepath.Join(args.Home, ".agents", "skills", sidecar.SkillMailName, "SKILL.md")
+	if err := os.WriteFile(file, []byte(replacement), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := discover(), strings.Replace(expected, sidecar.SkillMailName+", ", "", 1); got != want {
+		t.Fatalf("discover after editing mail: %q, want %q", got, want)
+	}
+	envelope := testEnvelopeOf(t, conn.callTool(mcpToolSkillRead, map[string]any{"name": sidecar.SkillMailName}))
+	out := &mcpSkillReadOut{}
+	if err := json.Unmarshal(envelope.Data, out); err != nil || envelope.Source != mcpSkillReadSourceName || envelope.Trust != McpTrustOwn ||
+		out.Name != sidecar.SkillMailName || out.Text != testMcpSkillBody(t, sidecar.SkillMailName) {
+		t.Fatalf("mail did not resolve to the release after a local edit: %+v, %v", envelope, err)
+	}
+}
+
+// The head retains as many complete names as fit and preserves the entire claims text.
+func TestInstalledSkillInstructionsReleaseBudget(t *testing.T) {
+	settings := sidecar.DefaultSidecarSettings()
+	const claims = McpDirectoryInstructionsSearchPrompt
+	first := sidecar.SkillSet(settings)[1].Name
+	head := mcpCodexSkillHead + "Installed area skills include " + first + ". " + mcpPublishedSkillInstructions
+	want := head + "\n\n" + claims
+	settings.Mcp.InstructionsCharCount = utf8.RuneCountInString(want)
+	server, args := newSkillInstructionsTestServer(t, settings)
+	server.SetInstructionsFor(func(*McpSession) string { return claims })
+	args.SetSkills(settings)
+	testInstallHarness(t, args)
+	conn := startTestMcpConn(t, server, &sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp})
+	if got := testDiscoverInstructions(t, conn); got != want {
+		t.Fatalf("limited whole: %q, want %q", got, want)
 	}
 }
 
