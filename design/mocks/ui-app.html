@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -4813,6 +4813,353 @@ Esc prompt    Stop ends the run</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>T72 · CO-67 · COMPUTE §34</small><strong id="parallel-settings-title">Hedging and busy sessions</strong>The hedge setting belongs to this agent. The busy-session default can be changed for an individual task.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="deadlines">
+<header>
+<h2>Deadlines and delivery</h2>
+<p>Follow one run from the first estimate to a checked delivery. Compare the deadline you gave with a proposal from the agent. Check the hosts in use, then see when work may continue past the deadline.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Deadlines and delivery">
+<a href="#deadlines-run"><b>T1</b>Time left on a run</a>
+<a href="#deadlines-extend"><b>T1</b>Extend the deadline</a>
+<a href="#deadlines-person"><b>T33</b>Your deadline</a>
+<a href="#deadlines-proposal"><b>T33</b>The agent’s proposal</a>
+<a href="#deadlines-skeleton"><b>T1</b>A working path</a>
+<a href="#deadlines-ready"><b>T1</b>First pass ready</a>
+<a href="#deadlines-cut"><b>T1</b>A cut explained</a>
+<a href="#deadlines-plan"><b>T25</b>First pass and later</a>
+<a href="#deadlines-delivered"><b>T1</b>Delivery at the deadline</a>
+<a href="#deadlines-overdue"><b>T1</b>Overdue with time to finish</a>
+<a href="#deadlines-stopped"><b>T1</b>No safe extension</a>
+<a href="#deadlines-program"><b>T14</b>Work across hosts</a>
+<a href="#deadlines-hosts"><b>T2</b>Capacity and use</a>
+<a href="#deadlines-settings"><b>T72</b>Deadline defaults</a>
+<a href="#deadlines-meter"><b>CN1</b>Clock and CPU</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="deadlines-run" aria-labelledby="deadlines-run-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Build a signup page</h3>
+<span class="ex-tag ex-ok">Working</span>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="active"></i><i class="active"></i></div>
+<p>First pass · 3 of 5 checks passed</p>
+<p>First pass in about 4 min · due 3:40 pm</p>
+<div class="ex-ops"><a href="#deadlines-extend">Extend</a><span>Stop now</span></div>
+<p>I’m testing the confirmation link.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-run-title">Time left on a run</strong>Count from the request, including waits. Show the corrected estimate separately from the deadline.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-extend" aria-labelledby="deadlines-extend-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Due 3:40 pm</h3>
+<p>Choose a new deadline for this run.</p>
+<div class="ex-row"><span>+15 min</span><b>3:55 pm</b></div>
+<div class="ex-row"><span>+1 h</span><b>4:40 pm</b></div>
+<div class="ex-row"><span>Change</span><b>Pick a time</b></div>
+<div class="ex-ops"><span class="ex-link">Remove deadline</span><a href="#deadlines-run">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-extend-title">Extend the deadline</strong>Only the person changes the deadline. Show No deadline after an explicit removal.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-person" aria-labelledby="deadlines-person-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>What I understood</h3>
+<div class="ex-chunk">
+<small>Your request</small>
+<p>Build a signup page by 3:40 pm.</p>
+</div>
+<h4>Get a new user signed in</h4>
+<p>Done when a new user can confirm their email and sign in.</p>
+<div class="ex-chunk">
+<span class="ex-tag ex-selected">Your deadline</span>
+<h4>Due 3:40 pm</h4>
+<p>First pass in about 15 min</p>
+<div class="ex-ops"><a class="ex-link" href="#deadlines-extend">Change</a></div>
+</div>
+<div class="ex-row"><span>First pass<small>Email, confirmation and sign-in</small></span></div>
+<div class="ex-row"><span>Later<small>Social login and styling</small></span></div>
+<div class="ex-ops"><span class="ex-link">Steer</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T33 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-person-title">Your deadline</strong>Preserve the person’s exact words.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-proposal" aria-labelledby="deadlines-proposal-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>What I understood</h3>
+<div class="ex-chunk">
+<small>Your request</small>
+<p>Build a signup page.</p>
+</div>
+<h4>Get a new user signed in</h4>
+<p>Done when a new user can confirm their email and sign in.</p>
+<div class="ex-chunk">
+<span class="ex-tag ex-selected">Agent’s proposal</span>
+<h4>Due 3:40 pm</h4>
+<p>First pass in about 15 min</p>
+<div class="ex-ops"><a class="ex-link" href="#deadlines-extend">Change</a></div>
+</div>
+<div class="ex-row"><span>First pass<small>Email, confirmation and sign-in</small></span></div>
+<div class="ex-row"><span>Later<small>Social login and styling</small></span></div>
+<div class="ex-ops"><span class="ex-link">Steer</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T33 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-proposal-title">The agent’s proposal</strong>Without an explicit deadline, propose twice the corrected first-pass estimate, within the person’s cap.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-skeleton" aria-labelledby="deadlines-skeleton-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Signup page</h3>
+<span class="ex-tag ex-ok">Working</span>
+<div class="ex-chunk">
+<h4>Skeleton working</h4>
+<p>One account can sign up and sign in using the test mailbox.</p>
+<div class="ex-row"><span>Smoke check<small>Signup → confirm → sign in</small></span><b>Passed</b></div>
+<div class="ex-ops"><span class="ex-link">Steer</span></div>
+</div>
+<p>Next I’ll test already registered addresses and expired links.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-skeleton-title">A working path</strong>The first end-to-end path has passed its checks. The remaining first-pass work stays visible.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-ready" aria-labelledby="deadlines-ready-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Signup page</h3>
+<div class="ex-chunk">
+<span class="ex-tag ex-ok">Ready · 3:25 pm</span>
+<h4>First pass ready</h4>
+<p>Email signup, confirmation and sign-in work together.</p>
+<div class="ex-row"><span>Signup checks<small>Including duplicates and expired links</small></span><b>5 of 5</b></div>
+<div class="ex-row"><span>Mentor<small>No blocking issues</small></span><b>Reviewed</b></div>
+<div class="ex-ops"><span class="ex-link">Open result</span></div>
+</div>
+<p>With 15 min left I’ll work on the later items.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-ready-title">First pass ready</strong>Deliver one merged result with its checks, time and mentor findings. Send the first-pass notification once when enabled.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-cut" aria-labelledby="deadlines-cut-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Signup page</h3>
+<span class="ex-tag ex-ok">Working</span>
+<div class="ex-chunk ex-warn">
+<h4>Cut: OAuth login → later</h4>
+<p>40 min behind</p>
+<p>Email sign-in stays in the first pass.</p>
+<div class="ex-ops"><a class="ex-link" href="#deadlines-plan">See the plan</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-cut-title">A cut explained</strong>A cut names what moved and why. Move back appears in the plan.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-plan" aria-labelledby="deadlines-plan-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Program</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Signup page</h3>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="active"></i><i class="active"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div>
+<p>First pass · 3 of 5 done</p>
+<h4>First pass</h4>
+<div class="ex-row"><span>Email signup<small>Skeleton · 4 min</small></span><b>Done</b></div>
+<div class="ex-row"><span>Confirmation<small>Skeleton · 2 min</small></span><b>Done</b></div>
+<div class="ex-row"><span>Sign-in<small>Skeleton · 3 min</small></span><b>Done</b></div>
+<div class="ex-row"><span>Duplicate address<small>After signup</small></span><b>2 min</b></div>
+<div class="ex-row"><span>Expired link<small>After confirmation</small></span><b>2 min</b></div>
+<h4>Later</h4>
+<div class="ex-row"><span>Focus order<small>Drag to reorder</small></span><b>3 min</b></div>
+<div class="ex-row"><span>Button states<small>Drag to reorder</small></span><b>2 min</b></div>
+<div class="ex-chunk">
+<h4>OAuth login · 20 min</h4>
+<p>Cut · 40 min behind</p>
+<div class="ex-ops"><span>Move back</span></div>
+</div>
+<small>Reported by the program</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T25 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-plan-title">First pass and later</strong>Each step has an estimate. Keep cut items in view and provide a keyboard alternative to dragging.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-delivered" aria-labelledby="deadlines-delivered-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Delivered at 3:40</h3>
+<span class="ex-tag">Ended</span>
+<h4>First pass and 2 of 5 later items</h4>
+<p>3 left for later</p>
+<div class="ex-row"><span>Checked<small>Signup in a fresh browser and all five confirmation tests</small></span><b>Passed</b></div>
+<div class="ex-row"><span>Added<small>Focus order and button states</small></span></div>
+<div class="ex-row"><span>Tried and removed<small>A duplicate confirmation dialog</small></span></div>
+<div class="ex-chunk">
+<h4>Later</h4>
+<p>OAuth login · additional languages · mobile screenshots</p>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-delivered-title">Delivery at the deadline</strong>Name what was checked and how, what was rejected and what remains. Later work stops at the deadline.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-overdue" aria-labelledby="deadlines-overdue-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Signup page</h3>
+<span class="ex-tag ex-warn">Working · Overdue 3 min</span>
+<h4>Last working version delivered</h4>
+<p>Email signup works. One check for expired links is still missing.</p>
+<div class="ex-row"><span>First pass only<small>Known work · about 2 min left</small></span><b>4 of 5</b></div>
+<p>Stops at 3:47:30 pm unless extended.</p>
+<div class="ex-ops"><a href="#deadlines-extend">Extend</a><span>Stop</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-overdue-title">Overdue with time to finish</strong>This 30-minute run allows up to 7½ minutes for known first-pass work that fits. No later work starts. An investigation receives no automatic extension.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-stopped" aria-labelledby="deadlines-stopped-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Stopped at 3:40 pm</h3>
+<h4>Last checked version delivered</h4>
+<p>You can create and confirm an account. I couldn’t reproduce a timeout in the sign-in service.</p>
+<div class="ex-row"><span>Needs investigation<small>Sign-in timeout</small></span><b>Left open</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-stopped-title">No safe extension</strong>Show the last passing result and what is missing when the remaining work is uncertain or too long.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-program" aria-labelledby="deadlines-program-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Signup page</h3>
+<span class="ex-tag ex-ok">Working · checking links</span>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="active"></i><i class="active"></i></div>
+<p>First pass in about 4 min · due 3:40 pm</p>
+<div class="ex-ops"><a href="#deadlines-extend">Extend</a><span>Stop now</span></div>
+<h4>In use by this run</h4>
+<div class="ex-chunk">
+<h4>dana-laptop</h4>
+<span class="ex-tag ex-ok">Working</span>
+<div class="ex-row"><span>CPU</span><b>6.8 / 8 cores</b></div>
+<div class="ex-row"><span>Memory</span><b>5 / 16 GiB</b></div>
+<div class="ex-row"><span>Storage</span><b>1 / 250 GiB</b></div>
+</div>
+<div class="ex-chunk">
+<h4>Agent enclave</h4>
+<span class="ex-tag ex-ok">Working</span>
+<div class="ex-row"><span>CPU</span><b>3.8 / 4 cores</b></div>
+<div class="ex-row"><span>Memory</span><b>4 / 8 GiB</b></div>
+<div class="ex-row"><span>Storage</span><b>2 / 40 GiB</b></div>
+</div>
+<div class="ex-chunk">
+<h4>Studio desktop</h4>
+<span class="ex-tag ex-ok">Working</span>
+<div class="ex-row"><span>CPU</span><b>7 / 8 cores</b></div>
+<div class="ex-row"><span>Memory</span><b>8 / 32 GiB</b></div>
+<div class="ex-row"><span>Storage</span><b>4 / 500 GiB</b></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-program-title">Work across hosts</strong>The run’s resource usage stays attached to each host. Extend and Stop now remain in reach.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="deadlines-hosts" aria-labelledby="deadlines-hosts-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Harnesses</h3>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<h4>dana-laptop</h4>
+<span class="ex-tag ex-ok">Working</span>
+<div class="ex-row"><span>CPU</span><b>6.8 / 8 cores</b></div>
+<div class="ex-row"><span>Memory</span><b>5 / 16 GiB</b></div>
+<div class="ex-row"><span>Storage</span><b>1 / 250 GiB</b></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>Agent enclave</h4>
+<span class="ex-tag ex-ok">Working</span>
+<div class="ex-row"><span>CPU</span><b>3.8 / 4 cores</b></div>
+<div class="ex-row"><span>Memory</span><b>4 / 8 GiB</b></div>
+<div class="ex-row"><span>Storage</span><b>2 / 40 GiB</b></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>Studio desktop</h4>
+<span class="ex-tag ex-ok">Working</span>
+<div class="ex-row"><span>CPU</span><b>7 / 8 cores</b></div>
+<div class="ex-row"><span>Memory</span><b>8 / 32 GiB</b></div>
+<div class="ex-row"><span>Storage</span><b>4 / 500 GiB</b></div>
+</div></div>
+</div>
+<div class="ex-row"><span>Travel laptop<small>Last seen yesterday · usage unknown</small></span><b>Offline</b></div>
+</div>
+</div>
+<figcaption><small>T2 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-hosts-title">Capacity and use</strong>Use this run’s numbers alongside capacity. An unavailable measurement stays unknown. Stacked host cards fit a narrow pane.</figcaption>
+</figure>
+<figure class="ex-sheet" id="deadlines-settings" aria-labelledby="deadlines-settings-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Agents</h3>
+<div class="ex-row"><span>Default deadline<small>When no other source supplies one</small></span><b>1 hour</b></div>
+<div class="ex-row"><span>Proposal limit<small>Maximum for an agent’s proposal</small></span><b>4 hours</b></div>
+<div class="ex-row"><span>First pass ready<small>One notification per run</small></span><b>On</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T72 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-settings-title">Deadline defaults</strong>These settings control defaults and the proposal cap. Existing explicit deadlines remain in force.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="deadlines-meter" aria-labelledby="deadlines-meter-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Signup page</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">[sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M, 78%) out 41K
+$1.84 | budget left $8.16 (run) | 12 of 30 min · first pass 3 of 5 · about 9 min for it
+CPU 96% on 3 hosts | 1 waiting on you | 3 running | hedges 2 ($0.03)
+
+› _</pre>
+</div>
+</div>
+<figcaption><small>CN1 · CO-69 · CO-70 · COMPUTE §35</small><strong id="deadlines-meter-title">Clock and CPU</strong>Wrap the full meter, keeping CPU with its host count. With a phase-only model, the model sees the phase alone. The person still sees the clock.</figcaption>
 </figure>
 </div>
 </div>
