@@ -15,7 +15,7 @@
 // first message (entry 25 §50.4's body, D-CACHE-5, harness_prefix.go), so every agent of a run on one model and profile
 // sends the same head.
 //
-// The core is followed by the selected areas when the agent has a skill reader (owner decision 819).
+// The core is followed by skill_read's list of the selected areas (owner decision 819).
 // The turn cap and the summary and plan reminders follow the strength in harness_strength_dispatch.go and agents_summary.go.
 
 package sidecar
