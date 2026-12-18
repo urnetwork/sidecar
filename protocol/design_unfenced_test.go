@@ -1419,10 +1419,6 @@ var testSecondPassMessages = []struct {
 	path  string
 	entry string
 }{
-	// Entry 6, QD-1937 and QD-2021. RECORD.md sections 6.3 and 6.4 reserve these for the private vault.
-	{"RedactionBody", "protocol/record.proto", "entry 6"},
-	{"RedactionPosting", "protocol/record.proto", "entry 6"},
-	{"RedactedBody", "protocol/record.proto", "entry 6"},
 	// entry 9, files (DESIGN-COMPUTE.md §39.8; RECORD.md section 6.4)
 	{"FileLink", "protocol/record.proto", "entry 9"},
 }

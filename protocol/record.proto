@@ -985,3 +985,33 @@ message ThreadClose {
   string text = 4;                          // "merged as 4f2a9c1 into main", "your answer: B"
   string who = 5;                           // the host's name for who closed it, else empty
 }
+
+// QD-2021. Reserved for the owner vault. No v1 writer publishes either kind.
+message RedactionBody {                     // redaction: one version for (epoch, value_hmac)
+  bytes value_hmac = 1;                     // whole 32 B HMAC-SHA256(K_r, value)
+  ContentRef replaces = 2;                  // absent on the first, otherwise the preceding decision
+  uint64 epoch = 3;
+  string rule = 4;
+  string class = 5;
+  uint32 length = 6;                        // bytes, only for a value no rule finds again
+  bytes fingerprint = 7;                    // then 8 B keyed rolling fingerprint
+  int64 first_seen_ms = 8;
+  bytes first_seen_run_id = 9;              // absent or 16 B
+  string first_seen_place = 10;
+  string service = 11;
+  uint32 state = 12;                        // 1 asked, 2 redact, 3 kept, 4 forgotten
+  string decided_by = 13;                   // you or rule
+  string decided_how = 14;                  // card, redact, rule, dropped or forget
+  int64 decided_ms = 15;
+  repeated RedactionPosting postings = 16;  // <= 1,000
+}
+message RedactionPosting {
+  bytes entry_id = 1;                       // 16 B in this vault
+  string field = 2;
+}
+message RedactedBody {                      // redacted: replacement for one signed entry
+  ContentRef original = 1;
+  uint32 original_kind = 2;
+  bytes body = 3;                           // rewritten body of original_kind
+  bytes erasure_id = 4;                     // the following reason-5 erasure
+}
