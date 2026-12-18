@@ -72,15 +72,19 @@ var urDaemonGitService sidecar.DaemonGitService
 // status's params.
 type urStatusParams struct {
 	Stats bool `json:"stats,omitempty"`
+	// Include the latest api clock in status, or return only that reading for update and doctor.
+	IncludeClock bool `json:"include_clock,omitempty"`
+	ClockOnly    bool `json:"clock_only,omitempty"`
 }
 
 // status's reply: nothing secret, which the daemon's reply walk holds it to.
 type urStatusReply struct {
-	Version    string `json:"version,omitempty"`
-	Instance   string `json:"instance"`
-	State      string `json:"state,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	Generation int64  `json:"generation,omitempty"`
+	ApiClock   *urUpdateApiClock `json:"api_clock,omitempty"`
+	Version    string            `json:"version,omitempty"`
+	Instance   string            `json:"instance"`
+	State      string            `json:"state,omitempty"`
+	Reason     string            `json:"reason,omitempty"`
+	Generation int64             `json:"generation,omitempty"`
 	// Why no Sidecar runs, when none does.
 	NoSidecar string `json:"no_sidecar,omitempty"`
 	// Which store wraps U: keychain, dpapi, secret_service, key_file or pass.
@@ -477,16 +481,21 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urStatusParams{}
 				decodeUrParams(call, params)
-				status, noSidecar := target.status()
-				reply := &urStatusReply{
-					Version:    sidecar.Version,
-					Instance:   instance,
-					State:      string(status.State),
-					Reason:     string(status.Reason),
-					Generation: status.Generation,
-					NoSidecar:  noSidecar,
-					KeyStore:   string(keyStoreKind),
+				reply := &urStatusReply{Version: sidecar.Version, Instance: instance}
+				if params.IncludeClock || params.ClockOnly {
+					if network, ok := target.(*urDaemonNetwork); ok && network.daemon != nil {
+						reply.ApiClock = urHostedApiClock(network.daemon)
+					}
+					if params.ClockOnly {
+						return reply, nil
+					}
 				}
+				status, noSidecar := target.status()
+				reply.State = string(status.State)
+				reply.Reason = string(status.Reason)
+				reply.Generation = status.Generation
+				reply.NoSidecar = noSidecar
+				reply.KeyStore = string(keyStoreKind)
 				for _, store := range hostStores() {
 					reply.CredentialStores = append(reply.CredentialStores, store.Kind)
 				}

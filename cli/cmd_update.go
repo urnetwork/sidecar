@@ -87,8 +87,8 @@ type urUpdateSettings struct {
 	RedirectCount int
 	// How long each half of the new release's self-test may run: 30 s (§45.8's test).
 	SelfTestTimeout time.Duration
-	// How long ur update waits for the person's daemon to say whether a harness started it: 5 s; past it, or with no
-	// daemon, the process names decide (cmd_update_caller.go).
+	// Time for a local caller or clock read, 5 s. On timeout or a non-positive bound, use process names for
+	// the caller and the local clock and verified signing time for release age.
 	CallerTimeout time.Duration
 	// How many of a process's ancestors the caller rule reads: 64, past any terminal, multiplexer and harness chain.
 	CallerAncestorDepthCount int
@@ -102,8 +102,7 @@ type urUpdateSettings struct {
 	// How far behind the later of the api's time and the newest signed time the clock may run before ur names it:
 	// 1 h, past ordinary skew; any distance behind a statement's own signed time is named (§45.7's behind and before).
 	ClockBehindAllowance time.Duration
-	// How old the api's time may be and still count: a day (§45.7, "with no api time from the last day, the clock alone
-	// counts").
+	// Maximum elapsed time since an api reply, one day (§45.7). Non-positive disables the observation.
 	ApiTimeLife time.Duration
 
 	// Where a script install's link lives: /usr/local/bin, holding ur, git-remote-ur and git-credential-ur (§45.6).
@@ -233,7 +232,7 @@ type urUpdateHost struct {
 	cacheDirectory func(cli *urCli) (string, error)
 	// This build's release key pair and its number (cmd_update_keys.go): the pins, none in a source build.
 	releaseKeys func() (*urUpdateKeyPair, error)
-	// The api's time now, from its last answer, and whether there is one from the last ApiTimeLife (§45.7).
+	// The api's time from a recent reply (§45.7). Nil selects the instance's running daemon.
 	apiTime func(ctx context.Context) (time.Time, bool)
 	// Whether a harness process is among this process's ancestors (cmd_update_caller.go). An error refuses.
 	underHarness func(ctx context.Context, cli *urCli, settings *urUpdateSettings) (bool, error)
@@ -269,12 +268,10 @@ func newUrUpdateHost() *urUpdateHost {
 			}
 			return filepath.Join(directory, "ur", "update"), nil
 		},
-		releaseKeys: urUpdateBuiltInKeys,
-		// no component keeps the api's time from its last answer yet, so the clock and the newest signed time count
-		apiTime:      func(ctx context.Context) (time.Time, bool) { return time.Time{}, false },
+		releaseKeys:  urUpdateBuiltInKeys,
 		underHarness: urUpdateUnderHarness,
-		daemonsLine: urUpdateDaemonsLine,
-		random:      rand.Int64N,
+		daemonsLine:  urUpdateDaemonsLine,
+		random:       rand.Int64N,
 	}
 }
 
@@ -326,7 +323,22 @@ func (self *urCli) updater() *urUpdater {
 	if host == nil {
 		host = newUrUpdateHost()
 	}
-	return &urUpdater{cli: self, settings: settings, host: host}
+	// Each invocation owns its clock reader. Status reuses its reply and the daily job reads its daemon directly.
+	localHost := *host
+	if localHost.apiTime == nil {
+		localHost.apiTime = func(ctx context.Context) (time.Time, bool) {
+			if settings.ApiTimeLife <= 0 || ctx.Err() != nil {
+				return time.Time{}, false
+			}
+			reply := &urStatusReply{}
+			params := &urStatusParams{ClockOnly: true}
+			if !urUpdateDaemonRead(ctx, self, settings, urMethodStatus, params, reply) {
+				return time.Time{}, false
+			}
+			return reply.updateClock(self.instance).current(settings.ApiTimeLife)
+		}
+	}
+	return &urUpdater{cli: self, settings: settings, host: &localHost}
 }
 
 // ur update: the refusals, then --self-test, --daily, --rollback, or the check and what follows it for this install,
@@ -394,7 +406,8 @@ func (self *urUpdater) update(ctx context.Context, check bool, dryRun bool, roll
 		}
 		return err
 	}
-	self.printCheck(result)
+	preview := !check && result.newer() && (install.kind == urUpdateInstallScript || install.kind == urUpdateInstallPackage)
+	self.printCheck(result, preview)
 	if check {
 		if result.newer() {
 			return &urExitError{code: urUpdateExitNewer, err: fmt.Errorf("ur %s is out (this is %s)", result.statement.Version, self.host.version)}

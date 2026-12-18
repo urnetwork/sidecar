@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 )
 
 var (
@@ -79,4 +80,24 @@ func (self *Daemon) SidecarForNetwork(networkId Id) (*Sidecar, bool) {
 	defer self.stateLock.Unlock()
 	sidecar, ok := self.networkIdSidecars[networkId]
 	return sidecar, ok
+}
+
+// The most recently received api Date across hosted networks and the elapsed time since receipt.
+// A zero date means none. Compare local receipts on the daemon's monotonic clock, never the server dates.
+func (self *Daemon) LastApiTime() (date time.Time, age time.Duration) {
+	var latest time.Time
+	for _, network := range self.Sidecars() {
+		api := network.Sidecar.sidecarApi
+		if api == nil {
+			continue
+		}
+		observed, receivedAt := api.lastApiTime()
+		if latest.Before(receivedAt) {
+			elapsed := api.now().Sub(receivedAt)
+			if elapsed >= 0 {
+				date, age, latest = observed, elapsed, receivedAt
+			}
+		}
+	}
+	return date, age
 }
