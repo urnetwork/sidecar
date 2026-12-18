@@ -151,6 +151,8 @@ type ComputePolicy struct {
 	// strictly (support_sources.go); nil where the policy carries none, and then no message is posted. A device posts
 	// to the newest policy's host whatever that policy's not_after (ComputePolicyStore.SupportLine).
 	Support json.RawMessage `json:"support,omitempty"`
+	// The cumulative signed bench counts used with this release's own prices.
+	Tags *PickerResults `json:"tags,omitempty"`
 	// Per provider, chip identities a custody registry vouches for: a match labels the instance A2.
 	Custody []*ComputePolicyCustody `json:"custody"`
 	// Refused whatever else passes.
@@ -867,6 +869,11 @@ func (self *ComputePolicy) check(settings *AttestSettings) error {
 	}
 	if self.NotAfterMs <= 0 {
 		return computePolicyFormatError("not_after_ms is not set")
+	}
+	if self.Tags != nil {
+		if err := self.Tags.Validate(); err != nil {
+			return computePolicyFormatError("invalid benchmark tags")
+		}
 	}
 	checks := []func(settings *AttestSettings) error{
 		self.checkRoots,
