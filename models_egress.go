@@ -36,6 +36,8 @@ const (
 	ModelEgressAddressDevice = "device"
 	// An exit's address, the network choosing the exit, in a country where the person picks one.
 	ModelEgressAddressNetworkExit = "network_exit"
+	// The selected enclave’s configured exit.
+	ModelEgressAddressEnclave = "enclave"
 )
 
 // Why a choice is not offered on this device.
@@ -219,7 +221,8 @@ func (self *Sidecar) ModelEgresses() ([]ModelEgressChoice, error) {
 	}
 	view := NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy))
 	// Named exits need the sink's accepted route links. The BridgeComponent exposes attempted compiles.
-	return modelEgressChoices(view.ModelEgressPolicy(), installed.state.EgressMode(installed.self), modelEgressInPage), nil
+	choices := modelEgressChoices(view.ModelEgressPolicy(), installed.state.EgressMode(installed.self), modelEgressInPage)
+	return append(choices, self.modelEnclaveChoices(state, installed.self.Id, view.ModelEgressPolicy())...), nil
 }
 
 // The choices and their refusals from the verified compute policy, the device's network egress mode and whether it

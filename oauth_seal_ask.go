@@ -394,14 +394,17 @@ func (self *DeviceSealKeeper) Sync(ctx context.Context) error {
 	}
 	self.syncLock.Lock()
 	defer self.syncLock.Unlock()
-	me, err := self.sealer.host.self()
+	// Enumeration grants no access to entries. An agents' daemon may
+	// ask only for plans, as syncRepoOnce checks after parsing each file.
+	enumerate := planSealer(ctx, self.sealer)
+	me, err := enumerate.host.self()
 	if err != nil {
 		return err
 	}
 	if me.MemberId == nil {
 		return nil
 	}
-	consented, err := self.sealer.host.consented(me.SidecarId, *me.MemberId)
+	consented, err := enumerate.host.consented(me.SidecarId, *me.MemberId)
 	if err != nil || !consented {
 		return err
 	}
@@ -530,7 +533,13 @@ func (self *DeviceSealKeeper) readAsks(ctx context.Context, repoId Id) ([]*devic
 // that does not answer leaves the asks for the next sync and keeps the rest of the step, its error returned after.
 func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*DeviceSealRepoSync, error) {
 	result := &DeviceSealRepoSync{}
-	me, ownerId, err := self.sealer.member(repoId)
+	sealer := self.sealer
+	me, ownerId, err := sealer.member(repoId)
+	planOnly := errors.Is(err, ErrDeviceSealRefused)
+	if planOnly {
+		sealer = planSealer(ctx, self.sealer)
+		me, ownerId, err = sealer.member(repoId)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -548,6 +557,15 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	record, err := kind.Parse(file.Content)
 	if err != nil {
 		return result, fmt.Errorf("%w: %s does not parse", errDeviceSealFormat, kind.FileName)
+	}
+	connection, isConnection := record.(*Connection)
+	plan := isConnection && connection.Kind == ConnectionKindPlan && connection.Plan != nil
+	if planOnly && !plan {
+		result.heldKnown = true
+		return result, nil
+	}
+	if plan {
+		sealer = planSealer(ctx, self.sealer)
 	}
 	secrets := slices.DeleteFunc(slices.Clone(record.SealedSecrets()), func(secret *DeviceSealedSecret) bool { return secret == nil })
 	for _, secret := range secrets {
@@ -574,8 +592,8 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		return result, err
 	}
 
-	now := self.sealer.clock.Now()
-	keys, ownKey, err := self.sealer.ownKeys(now)
+	now := sealer.clock.Now()
+	keys, ownKey, err := sealer.ownKeys(now)
 	if err != nil {
 		return result, err
 	}
@@ -588,7 +606,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		if held, found := consentedIds[device]; found {
 			return held, nil
 		}
-		held, err := self.sealer.host.consented(device, ownerId)
+		held, err := sealer.host.consented(device, ownerId)
 		if err != nil {
 			return false, err
 		}
@@ -649,7 +667,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	recipients := map[Id]*GkmReaderKey{}
 	var recipientsErr error
 	if 0 < len(askerIds) {
-		recipients, recipientsErr = self.sealer.recipientKeys(ctx, repoId, ownerId, askerIds, now)
+		recipients, recipientsErr = sealer.recipientKeys(ctx, repoId, ownerId, askerIds, now)
 		if recipientsErr != nil {
 			recipients = map[Id]*GkmReaderKey{}
 		}
@@ -674,7 +692,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			continue
 		}
 		err := func() error {
-			value, err := self.sealer.openEntry(repoId, secret.Purpose, own)
+			value, err := sealer.openEntry(repoId, secret.Purpose, own)
 			if errors.Is(err, ErrDeviceSealNoEntry) {
 				// an entry that does not open is no entry: it goes, and this device asks
 				if secret.dropEntry(me.SidecarId) {
@@ -687,7 +705,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			}
 			defer clear(value)
 			if stale {
-				resealed, err := self.sealer.sealOwn(repoId, secret.Purpose, me, ownKey, value)
+				resealed, err := sealer.sealOwn(repoId, secret.Purpose, me, ownKey, value)
 				if err != nil {
 					return err
 				}
@@ -697,7 +715,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			}
 			for _, askerId := range toSeal {
 				readerKey := recipients[askerId]
-				entry, err := self.sealer.sealEntry(repoId, secret.Purpose, askerId, readerKey.PublicKey, readerKey.KeySha256, readerKey.Body.GetNotAfter(), value)
+				entry, err := sealer.sealEntry(repoId, secret.Purpose, askerId, readerKey.PublicKey, readerKey.KeySha256, readerKey.Body.GetNotAfter(), value)
 				if err != nil {
 					return err
 				}
@@ -779,7 +797,8 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		result.AsksRemoved += 1
 	}
 	// the record goes where it changed for itself, or rides on the asks' push with what was dropped
-	if changed || (0 < dropped && 0 < len(writes)) {
+	// A revoked plan copy is removed even when no device is asking.
+	if changed || (0 < dropped && (plan || 0 < len(writes))) {
 		marshaled, err := record.Marshal()
 		if err != nil {
 			return result, err
@@ -797,6 +816,13 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			return &DeviceSealRepoSync{FileName: kind.FileName, Held: result.Held, heldKnown: true}, recipientsErr
 		}
 		return result, recipientsErr
+	}
+	if plan {
+		for _, device := range result.Sealed {
+			if held, err := sealer.host.consented(device, ownerId); err != nil || !held {
+				return result, ErrDeviceSealRefused
+			}
+		}
 	}
 	testHookBarrier("oauth_seal.write.before", repoId.String())
 	err = self.store.write(ctx, repoId, writes, &file.head)

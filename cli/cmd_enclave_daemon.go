@@ -166,7 +166,8 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 			return err
 		}
 		args.Agents = &sidecar.EnclaveDaemonAgents{
-			ReadSettings: readSettings,
+			ReadSettings:    readSettings,
+			StartModelRelay: running.StartEnclaveModelRelay,
 			RegisterHostKey: func(ctx context.Context, public ed25519.PublicKey) error {
 				return running.RegisterEnclaveHostKey(ctx, enclaveId, joined.SidecarId, public)
 			},

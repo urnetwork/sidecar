@@ -85,6 +85,12 @@ func (self *Sidecar) modelEgressRoute(ctx context.Context, request *modelEgressR
 	var selector string
 	switch kind {
 	case "device":
+		if configRowEnclave(state.SidecarRow(installed.self.Id)) {
+			if !self.webFetchEnclave() || self.fetchEnclaveRefusal() != nil {
+				return nil, "", ErrServiceEgressUnavailable
+			}
+			return &modelEnclaveLocalDialer{open: self.fetchSessionOpener(nil)}, installed.self.Id.String(), nil
+		}
 		if modelEgressInPage {
 			return nil, "", ErrServiceEgressUnavailable
 		}
@@ -92,8 +98,13 @@ func (self *Sidecar) modelEgressRoute(ctx context.Context, request *modelEgressR
 		if installed.state.EgressMode(installed.self) != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO {
 			return nil, "", ErrServiceEgressUnavailable
 		}
-	case "exit":
-		names, err := self.computeConfigSidecarNames(ctx)
+	case "exit", "enclave":
+		var names map[Id]string
+		if kind == "enclave" {
+			names, err = self.modelEnclaveNames(ctx, state, installed.self.Id)
+		} else {
+			names, err = self.computeConfigSidecarNames(ctx)
+		}
 		if err != nil {
 			return nil, "", err
 		}
@@ -103,6 +114,12 @@ func (self *Sidecar) modelEgressRoute(ctx context.Context, request *modelEgressR
 		}
 		if _, standing := state.standingSidecar(id, now.UnixMilli()); !standing {
 			return nil, "", ErrServiceEgressUnavailable
+		}
+		if kind == "enclave" {
+			if !modelEnclavePair(state, installed.self.Id, id, now) {
+				return nil, "", ErrServiceEgressUnavailable
+			}
+			return &modelEnclaveDialer{sidecar: self, target: id, choice: request.choice}, id.String(), nil
 		}
 		rules := installed.state.ExitRules(installed.self, AclSidecarSubject(id), now)
 		if !slices.ContainsFunc(rules, func(rule AclReachRule) bool { return rule.Internet }) {
@@ -192,7 +209,7 @@ func (self *ModelEgressDialer) attempt(ctx context.Context, request *modelEgress
 		} else if request.avoid != nil && !request.plan {
 			args.Exclude = []Id{*request.avoid}
 		}
-	case "exit":
+	case "exit", "enclave":
 		if selector == "" {
 			return nil, ErrServiceEgressUnavailable
 		}

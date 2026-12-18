@@ -18,7 +18,7 @@ const urPlanGatewayUsage = "  ur plan gateway <id> --harness=<h> (on | off) [--n
 // Keep the control call behind the daemon's same process-ancestry guard
 // as connecting or ending an account. Installation never invokes it.
 func init() {
-	registerUrCommand(&urCommand{name: "plan", usage: urPlanGatewayUsage, summary: "manage a personal plan on this device", run: runUrPlanGateway})
+	registerUrCommand(&urCommand{name: "plan", usage: urPlanUsage, summary: "manage a personal plan on this device", run: runUrPlan})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urPlanGatewayMethods)
 }
 
@@ -27,15 +27,20 @@ func urPlanGatewayMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if _, ok := target.(*urDaemonNetwork); !ok {
 		return nil
 	}
-	method := sidecar.DaemonPlanGatewayMethod()
-	handler := method.Handler
-	method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-		if urConnectionsUnderHarness(ctx, call) {
-			return nil, sidecar.ErrPlanSigninRefused
+	methods := sidecar.DaemonPlanMethods()
+	for _, method := range methods {
+		if !method.Confirm {
+			continue
 		}
-		return handler(ctx, call)
+		handler := method.Handler
+		method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			if urConnectionsUnderHarness(ctx, call) {
+				return nil, errUrConnectionsUnderHarness
+			}
+			return handler(ctx, call)
+		}
 	}
-	return []*sidecar.DaemonMethod{method}
+	return methods
 }
 
 // Show the exact warning accepted by the daemon before setting the switch.
