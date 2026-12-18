@@ -461,6 +461,12 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 			evidenceSha256 = claims.EvidenceSha256
 		}
 	case ComputePolicyCpuSnp:
+		if provider.Id == EnclaveProviderGcp && scheme == AttestSchemeEnclave {
+			// A plain answer cannot carry the Shielded VM quote and release checked by VerifyCloudEnclaveEvidence.
+			// A format refusal still lets the caller try the image's TDX form (QD-2043).
+			refusal.add(AttestTeeCheckFormat, errors.New("Google SEV-SNP needs the Shielded VM quote alongside the report"))
+			return nil, refusal
+		}
 		claims, err := attestVerifySnp(ctx, &attestSnpArgs{
 			Report:           evidence.Quote,
 			CertificateTable: evidence.CertificateTable,

@@ -12,14 +12,9 @@
 //	           selection the SHA-256 bank alone and exactly the PCRs the evidence gives, its digest SHA-256 of their
 //	           values in ascending order; re-encoded byte for byte, so nothing trails it
 //	signature  TPMT_SIGNATURE over SHA-256 of TPMS_ATTEST by the AK: RSASSA-PKCS1-v1_5 or ECDSA, SHA-256 alone
-//	replay     each PCR the profile replays, from zeros, extended by its events in order, then for the binding PCR by
-//	           the scheme's tail events (SHA-256(B), §11.7), equal to the quoted value; a PCR the profile replays and
-//	           the quote leaves out, tail events with no binding PCR replayed, or an event that is not a SHA-256
-//	           digest each refuse
-//
-// The binding PCR, the one the enclave image extends SHA-256(B) into, is attestGceVtpmBindingPcr: §11.3 says only "a
-// PCR"; 15 is the plan's reading, the register computetest's FakeEnclaveProvider measures the installed keys into
-// (CTEST-M14-02), which cloud-boot's image and enc-m14-08's measurement manifest must match.
+//	replay     each PCR the profile replays, from zeros, extended by its events in order. PCR 15 must be replayed
+//	           and quoted, with the answer's public key hash H as the sole final event after those in the profile.
+//	           The SHA-256 bank extends SHA-256(H) once (QD-2043).
 //
 // Every structure is TPM 2.0's, decoded by go-tpm (QD-1254). The AK certificate's instance identity extension is not
 // read: nothing here checks that the vTPM is the VM's the wizard created, beyond the keys H binds into the PCR and the
@@ -46,7 +41,7 @@ import (
 	"github.com/google/go-tpm/tpm2"
 )
 
-// The vTPM PCR the enclave image extends SHA-256(B) into: the plan's reading, see the file header. An identifier.
+// The binding PCR of the vTPM's SHA-256 bank (QD-2043).
 const attestGceVtpmBindingPcr = 15
 
 // One quoted PCR of the SHA-256 bank.
@@ -88,8 +83,8 @@ type attestGceVtpmArgs struct {
 	Profile  *ComputePolicyProfile
 	// The device's nonce, which the quote's qualifying data must equal.
 	Nonce []byte
-	// Event data appended to the binding PCR's replay after the profile's events, each extended as its SHA-256.
-	TailEvents [][]byte
+	// H, computed from the public fields and verified against the SEV-SNP report by attestVerifyGceSnp.
+	KeysSha256 [sha256.Size]byte
 	// Certificates the device holds for Google's root, DER.
 	Roots [][]byte
 	// This device's time.
@@ -208,12 +203,12 @@ func attestVerifyGceVtpm(args *attestGceVtpmArgs) (*AttestGceVtpmClaims, error) 
 		if !ok {
 			return refuse(AttestTeeCheckReplay, "profile %s replays %s, which the quote leaves out", args.Profile.Id, replayed.Register)
 		}
-		tailEvents := [][]byte{}
+		var binding *[sha256.Size]byte
 		if replayed.Register == bindingRegister {
 			bindingReplayed = true
-			tailEvents = args.TailEvents
+			binding = &args.KeysSha256
 		}
-		replay, err := attestVtpmReplay(replayed.Events, tailEvents)
+		replay, err := attestVtpmReplay(replayed.Events, binding)
 		if err != nil {
 			return refuse(AttestTeeCheckReplay, "profile %s: %w", args.Profile.Id, err)
 		}
@@ -221,8 +216,8 @@ func attestVerifyGceVtpm(args *attestGceVtpmArgs) (*AttestGceVtpmClaims, error) 
 			return refuse(AttestTeeCheckReplay, "%s is not profile %s's replay", replayed.Register, args.Profile.Id)
 		}
 	}
-	if 0 < len(args.TailEvents) && !bindingReplayed {
-		return refuse(AttestTeeCheckReplay, "the scheme binds events into %s, which profile %s does not replay", bindingRegister, args.Profile.Id)
+	if !bindingReplayed {
+		return refuse(AttestTeeCheckReplay, "the scheme binds H into %s, which profile %s does not replay", bindingRegister, args.Profile.Id)
 	}
 	return &AttestGceVtpmClaims{
 		AkCertificateSha256: sha256.Sum256(evidence.AkCertificate),
@@ -241,8 +236,8 @@ func attestVtpmSelection(selection []byte) []byte {
 	return trimmed
 }
 
-// A PCR of the SHA-256 bank replayed from zeros: each of events, a digest in hex, then each of tailEvents' SHA-256.
-func attestVtpmReplay(events []string, tailEvents [][]byte) ([sha256.Size]byte, error) {
+// Replay a SHA-256 PCR from zeros using the profile's hex digests, then SHA-256(H) for the binding PCR alone.
+func attestVtpmReplay(events []string, binding *[sha256.Size]byte) ([sha256.Size]byte, error) {
 	register := [sha256.Size]byte{}
 	extend := func(digest []byte) {
 		register = sha256.Sum256(slices.Concat(register[:], digest))
@@ -254,8 +249,8 @@ func attestVtpmReplay(events []string, tailEvents [][]byte) ([sha256.Size]byte, 
 		}
 		extend(digest)
 	}
-	for _, event := range tailEvents {
-		digest := sha256.Sum256(event)
+	if binding != nil {
+		digest := sha256.Sum256(binding[:])
 		extend(digest[:])
 	}
 	return register, nil

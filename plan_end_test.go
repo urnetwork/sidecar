@@ -1,0 +1,161 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The real connection lifecycle and the synthetic company's view of the login.
+package sidecar_test
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// The person's confirmed action.
+func testPlanEndArgs() *sidecar.PlanEndArgs {
+	return &sidecar.PlanEndArgs{Origin: sidecar.SidecarActConfirmed, PlanId: sidecar.PlanIdChatGpt}
+}
+
+// A disconnected login stops serving every device before revocation. Delete only after the answer.
+func TestPlanDisconnectRevokesThenDeletes(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	held, err := fixture.deviceA.Plans.Open(t.Context(), sidecar.PlanIdChatGpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Clear()
+	saw := false
+	fixture.route.beforeRevoke = func() {
+		saw = true
+		if fixture.world.Deleted(id) || fixture.world.Connection(id).State != sidecar.ConnectionStateRemoved {
+			t.Error("wrong revocation order")
+		}
+	}
+	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
+	if err != nil || !saw || !result.Revoked || !result.Deleted || !fixture.world.Deleted(id) || fixture.browser.CheckAccessToken(string(held.AccessToken())) {
+		t.Fatal("login still active", err)
+	}
+}
+
+// The old token no longer works and the new grant is shared under the same repo.
+func TestPlanReplaceEndsEveryDevice(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	other := fixture.device(nil)
+	id := fixture.connect().Entry.RepoId
+	other.Device.Sync(id)
+	fixture.deviceA.Device.Sync(id)
+	held, err := other.Plans.Open(t.Context(), sidecar.PlanIdChatGpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Clear()
+	replacing, err := fixture.end.Replace(t.Context(), &sidecar.PlanReplaceArgs{Origin: sidecar.SidecarActConfirmed, PlanId: sidecar.PlanIdChatGpt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replacing.Browser.Close()
+	if !replacing.Ended.Revoked || fixture.browser.CheckAccessToken(string(held.AccessToken())) || fixture.world.Connection(id).State != sidecar.ConnectionStateRejected {
+		t.Fatal("old account still active")
+	}
+	if _, err := other.Renewal.PlanToken(t.Context(), sidecar.PlanIdChatGpt); err == nil {
+		t.Fatal("other device used rejected login")
+	}
+	fresh, err := replacing.Browser.Complete(t.Context(), fixture.authorize(replacing.Browser, nil))
+	if err != nil || fresh.Entry.RepoId != id || fresh.Entry.Connection.Plan.AccessGeneration != 2 {
+		t.Fatal(err)
+	}
+}
+
+// Leaving from the connections entry point includes plans without exposing them as services.
+func TestPlanLeaveDisconnectsEachPlan(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	fixture.connect()
+	if _, err := fixture.code("approve").Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	leave := fixture.deviceA.Device.Lifecycle().Leave()
+	plan, err := leave.Plan(t.Context())
+	if err != nil || len(plan.Connections) != 0 || len(plan.Plans) != 2 {
+		t.Fatal(err)
+	}
+	ended, err := leave.Leave(t.Context(), &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed})
+	if err != nil || len(ended.Plans) != 2 || !ended.Plans[0].Revoked || ended.Plans[1].How != sidecar.PlanEndPage {
+		t.Fatal(err)
+	}
+	for _, result := range ended.Plans {
+		if !fixture.world.Deleted(result.RepoId) {
+			t.Fatal("login remained after leave")
+		}
+	}
+}
+
+// Removal by another member is not the person's own Leave.
+func TestPlanRemovedEndsNothing(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	count := len(fixture.browser.Requests())
+	lifecycle := fixture.deviceA.Device.Lifecycle()
+	lifecycle.RemoveMember()
+	lifecycle.Step(t.Context())
+	if fixture.world.Deleted(id) || count != len(fixture.browser.Requests()) {
+		t.Fatal("ended the login on removal")
+	}
+}
+
+// Manual removal is a page action, never a claimed remote revocation.
+func TestPlanGrokOpensRemovalPage(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	if _, err := fixture.code("approve").Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := fixture.end.Plan(t.Context(), sidecar.PlanIdGrok)
+	if err != nil || plan.How != sidecar.PlanEndPage {
+		t.Fatal(err)
+	}
+	count := len(fixture.issuer.Requests())
+	ended, err := fixture.end.Disconnect(t.Context(), &sidecar.PlanEndArgs{PlanId: sidecar.PlanIdGrok, Origin: sidecar.SidecarActConfirmed})
+	if err != nil || ended.Revoked || ended.How != sidecar.PlanEndPage || !ended.Deleted || count != len(fixture.issuer.Requests()) {
+		t.Fatal(err)
+	}
+}
+
+// A new device without a sealed copy names a holder and leaves the login untouched.
+func TestPlanEndWithNoCopyRefuses(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	_, other := fixture.device(nil).TestSignin(fixture.settings, fixture.clock, false)
+	var refusal *sidecar.PlanEndNoCopyError
+	if _, err := other.Disconnect(t.Context(), testPlanEndArgs()); !errors.As(err, &refusal) || !slices.Contains(refusal.Devices, fixture.deviceA.Device.Id) || fixture.world.Deleted(id) {
+		t.Fatal(err)
+	}
+}
+
+// Preserve a failed revocation for the person's retry without allowing more calls.
+func TestPlanRevocationFailsKeepsRecord(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	fixture.route.refuseRevocation = true
+	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
+	if !errors.Is(err, sidecar.ErrPlanNotRevoked) || result.Revoked || fixture.world.Deleted(id) || fixture.world.Connection(id).State != sidecar.ConnectionStateRemoved {
+		t.Fatal(err)
+	}
+	fixture.route.refuseRevocation = false
+	result, err = fixture.end.Disconnect(t.Context(), testPlanEndArgs())
+	if err != nil || !result.Revoked || !result.Deleted {
+		t.Fatal(err)
+	}
+}
+
+// Revocation of another device offers replacement without revoking at the company.
+func TestPlanLostDeviceOffersReplace(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	other := fixture.device(nil)
+	id := fixture.connect().Entry.RepoId
+	lifecycle := fixture.deviceA.Device.Lifecycle()
+	fixture.world.Revoke(other.Device, &sidecar.ConnectRevokeArgsForTest{})
+	lifecycle.Step(t.Context())
+	if !slices.Contains(lifecycle.Events(), "plan_replace "+id.String()) || fixture.world.Deleted(id) {
+		t.Fatal(lifecycle.Events())
+	}
+}

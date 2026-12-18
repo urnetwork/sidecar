@@ -110,9 +110,9 @@ func agentsEnclaveAdmitted(sidecar *aclSidecarState, nowMs int64) bool {
 	return 0 < admittedMs && admittedMs <= nowMs && nowMs < sidecar.notAfterMs
 }
 
-// The consent that counts for an owner's repo at this position. An agents' enclave counts through the sponsor's
-// consented admission signer at the admission's position, outside every compromise cascade.
-func (self *AclState) sidecarEvsConsented(sidecar *aclSidecarState) bool {
+// The sponsor's scoped admission predates the operation and stands outside every compromise cascade. When checking
+// a particular vault the same signer must figure in its current owner consent list.
+func (self *AclState) sidecarEvsConsented(sidecar *aclSidecarState, vault *aclRepoState) bool {
 	if !configRowEnclave(sidecar.facts.Row) {
 		return self.sidecarConsented(sidecar)
 	}
@@ -124,7 +124,11 @@ func (self *AclState) sidecarEvsConsented(sidecar *aclSidecarState) bool {
 		return false
 	}
 	return slices.ContainsFunc(row.GetAdmissionSigners(), func(signer []byte) bool {
-		return self.consentSignerCounts(signer, sidecar.memberId, row.GetAdmittedAt())
+		if !self.consentSignerCounts(signer, sidecar.memberId, row.GetAdmittedAt()) {
+			return false
+		}
+		// consentSignerCounts verified the signer's id and its device row.
+		return vault == nil || vault.consents[Id(signer)] && self.sidecarConsented(self.sidecarState(Id(signer)))
 	})
 }
 
@@ -140,5 +144,35 @@ func (self *AclState) EvsMember(sidecarId Id, memberId Id, now time.Time) bool {
 	if configRowEnclave(sidecar.facts.Row) && !agentsEnclaveAdmitted(sidecar, nowMs) {
 		return false
 	}
-	return (sidecar.notAfterMs == 0 || nowMs < sidecar.notAfterMs) && self.sidecarEvsConsented(sidecar)
+	return (sidecar.notAfterMs == 0 || nowMs < sidecar.notAfterMs) && self.sidecarEvsConsented(sidecar, nil)
+}
+
+// Resolve the separate §11.4 vault grant after consent replay. The incarnation takes no ordinary subject class,
+// device consent, rule atoms or admin rows. A new snapshot evaluates the sponsor and the live vault again.
+func (self *AclState) indexAgentsVaults() {
+	for i := range self.sidecars {
+		sidecar := &self.sidecars[i]
+		if !sidecar.tagged || !configRowEnclave(sidecar.facts.Row) || sidecar.suspended {
+			continue
+		}
+		vaultId, found := self.memberVaultIds[sidecar.memberId]
+		if !found {
+			continue
+		}
+		sponsor, ok := self.view.Sponsor(sidecar.id)
+		if ok && sponsor == sidecar.memberId && self.sidecarEvsConsented(sidecar, self.repos[vaultId]) {
+			sidecar.agentsVaultId = vaultId
+		}
+	}
+}
+
+// Whether the current agents' incarnation can use its sponsor's vault at the service check. The signed interval
+// also bounds a cached snapshot. Each requested scope still goes through EvsAccess.
+func (self *AclState) HoldsSponsorVault(sidecarId Id, now time.Time) bool {
+	return self.sidecarState(sidecarId).holdsSponsorVault(now.UnixMilli())
+}
+
+// A verified grant counts only within this incarnation's signed interval.
+func (self *aclSidecarState) holdsSponsorVault(nowMs int64) bool {
+	return self != nil && self.agentsVaultId != (Id{}) && agentsEnclaveAdmitted(self, nowMs)
 }

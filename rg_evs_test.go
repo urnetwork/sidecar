@@ -203,7 +203,7 @@ func TestRgEvsPrivateNamesAndBudget(t *testing.T) {
 	for _, item := range []struct {
 		platform string
 		limit    int64
-	}{{platform: "android", limit: 16 << 20}, {platform: "ios", limit: 16 << 20}, {platform: "js", limit: 8 << 20}, {platform: "linux", limit: 64 << 20}} {
+	}{{platform: "android", limit: 16 * 1024 * 1024}, {platform: "ios", limit: 16 * 1024 * 1024}, {platform: "js", limit: 8 * 1024 * 1024}, {platform: "linux", limit: 64 * 1024 * 1024}} {
 		if got, err := settings.budget(item.platform, 0); err != nil || got != item.limit {
 			t.Fatalf("budget %d %v", got, err)
 		}

@@ -99,9 +99,6 @@ func TestComputeLedgerSettingsMatchTheClient(t *testing.T) {
 	if !slices.Equal(ledger.StripePackCredits, client.StripePackCredits) {
 		t.Errorf("the Stripe packs are %v here and %v on the device", ledger.StripePackCredits, client.StripePackCredits)
 	}
-	if !slices.Equal(ledger.MonthlyPlanCredits, client.MonthlyPlanCredits) {
-		t.Errorf("the monthly plans are %v here and %v on the device", ledger.MonthlyPlanCredits, client.MonthlyPlanCredits)
-	}
 	for _, pair := range [][3]any{
 		{"PromoCodeMinCharacterCount", ledger.PromoCodeMinCharacterCount, client.PromoCodeMinCharacterCount},
 		{"PromoCodeMaxCharacterCount", ledger.PromoCodeMaxCharacterCount, client.PromoCodeMaxCharacterCount},

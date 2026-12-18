@@ -37,6 +37,8 @@ import (
 
 // What the daemon gives its update job.
 type urDaemonUpdateArgs struct {
+	// The running daemon supplies api time directly, without opening a control session against itself.
+	Daemon *sidecar.Daemon
 	// The daemon runs from its unit (--unit), or was spawned by a ur (--auto-spawned); neither is a daemon run by hand.
 	Unit        bool
 	AutoSpawned bool
@@ -75,6 +77,11 @@ func newUrDaemonUpdate(cli *urCli, args *urDaemonUpdateArgs) *urDaemonUpdate {
 	updater := cli.updater()
 	if updater.host.goos != "linux" || updater.host.version == "" {
 		return nil
+	}
+	if args.Daemon != nil {
+		updater.host.apiTime = func(context.Context) (time.Time, bool) {
+			return urHostedApiClock(args.Daemon).current(updater.settings.ApiTimeLife)
+		}
 	}
 	clock := args.Clock
 	if clock == nil {
@@ -223,6 +230,7 @@ func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon
 		return running
 	}
 	job := newUrDaemonUpdate(cli, &urDaemonUpdateArgs{
+		Daemon:      daemon,
 		Unit:        unit,
 		AutoSpawned: autoSpawned,
 		Quiet: func(quiet time.Duration) bool {

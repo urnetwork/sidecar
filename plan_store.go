@@ -66,6 +66,7 @@ type planStoreArgs struct {
 
 // The person's plan logins on one device: see the file header.
 type PlanStore struct {
+	supportLog  SupportLogWriter
 	connections *ConnectionStore
 	definitions PlanDefinitionSource
 	settings    *PlanSettings
@@ -88,7 +89,7 @@ func newPlanStore(args *planStoreArgs) (*PlanStore, error) {
 	if enclave == nil {
 		enclave = func() bool { return false }
 	}
-	return &PlanStore{connections: args.Connections, definitions: args.Definitions, settings: settings, enclave: enclave}, nil
+	return &PlanStore{supportLog: SupportLogOrNone(nil), connections: args.Connections, definitions: args.Definitions, settings: settings, enclave: enclave}, nil
 }
 
 // This device as a keeper of its person's plan logins: the connection store's member, and never an enclave.
