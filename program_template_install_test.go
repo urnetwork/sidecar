@@ -533,3 +533,35 @@ func TestProgramTemplateResumeOnce(t *testing.T) {
 		t.Fatalf("replayed after revocation %v", err)
 	}
 }
+
+// An update selected from a stale page cannot silently retarget a later definition.
+func TestProgramTemplateStaleUpdate(t *testing.T) {
+	world, standing, _, request := templateService(t)
+	ctx := t.Context()
+	preview, err := standing.PreviewTemplate(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	world.gate.approved = true
+	result, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := world.store.Get(ctx, result.Program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Update = true
+	request.PreviewSha256 = ""
+	request.EntryId = &version.EntryId
+	unchanged, err := standing.PreviewTemplate(ctx, request)
+	if err != nil || unchanged.CanInstall || unchanged.PreviousEntryId == nil || *unchanged.PreviousEntryId != version.EntryId {
+		t.Fatalf("unchanged %+v err %v", unchanged, err)
+	}
+	version.Program.Favorite = true
+	world.put(version.Program, &version.EntryId, sidecar.RecordSourceApprover)
+	if _, err := standing.PreviewTemplate(ctx, request); !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+		t.Fatalf("stale update err %v", err)
+	}
+}

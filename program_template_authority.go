@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -75,11 +76,15 @@ func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId,
 		return nil, err
 	}
 	if start.Verdict != ProgramStandingProceed || start.Scope == nil || start.Version == nil || start.Scope.Template == nil ||
-		start.Scope.Schedule.ProgramEntryId != start.Version.EntryId || start.Version.Program.Template == nil || !start.Version.Program.matchesTemplateOrigin() {
+		start.Scope.Schedule.ProgramEntryId != start.Version.EntryId || start.Version.Program == nil || start.Version.Program.Template == nil {
 		return nil, ErrProgramStandingNotCovered
 	}
 	grant := start.Scope
-	selected := start.Version.Program.Template.Selection
+	program := start.Version.Program
+	if !program.Trusted || program.Source != "" || program.Template.Selection == nil || !program.matchesTemplateRelease(releaseTemplate(program.Template.Id)) {
+		return nil, ErrProgramStandingNotCovered
+	}
+	selected := program.Template.Selection
 	if selected.ScheduleId != scheduleId || selected.Schedule != grant.Schedule.Trigger || selected.Zone != grant.Schedule.Zone {
 		return nil, ErrProgramStandingNotCovered
 	}
@@ -88,7 +93,8 @@ func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId,
 	if err != nil {
 		return nil, err
 	}
-	if !preview.CanInstall || preview.PreviewSha256 != selected.PreviewSha256 || preview.Base != selected.Base ||
+	if !preview.CanInstall || preview.Sha256 != grant.Template.Sha256.String() || preview.Version != grant.Template.Version ||
+		!slices.Equal(preview.installPaths(), grant.Template.Files) || preview.PreviewSha256 != selected.PreviewSha256 || preview.Base != selected.Base ||
 		preview.RunnerId != runnerId || preview.Runner != grant.Schedule.RunnerName || preview.Prefix != grant.Template.Prefix ||
 		preview.RunNanoUsd != grant.RunBudget.Amount || preview.MonthNanoUsd != grant.MonthBudget.Amount || preview.Model != selected.Model {
 		return nil, ErrProgramStandingNotCovered

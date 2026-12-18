@@ -43,6 +43,9 @@ func runUrProgramTemplates(ctx context.Context, cli *urCli, options docopt.Opts)
 func urProgramTemplateText(preview *sidecar.ProgramTemplatePreview) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s %s  %s\n%s at %s\n%s\n", preview.Name, preview.Version, preview.Sha256, preview.Repository, preview.Base, preview.Instructions)
+	if preview.Previous != "" {
+		fmt.Fprintf(&text, "Update from %s. Changes to checks wait for separate pull request approval.\n", preview.Previous)
+	}
 	if len(preview.MissingPins) > 0 {
 		fmt.Fprintf(&text, "Install needs verified release checksums for %s.\n", strings.Join(preview.MissingPins, ", "))
 	}

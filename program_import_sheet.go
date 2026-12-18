@@ -248,7 +248,14 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 				if err := text.take(name); err != nil {
 					return nil, nil, err
 				}
-				if _, _, ok := harness.tools.Tool(name, row.Profile); ok && !slices.Contains(kept, name) {
+				_, _, ok := harness.tools.Tool(name, row.Profile)
+				// The phone cannot build the Linux container's file tools. An
+				// exact release still carries their reviewed names. The runner
+				// checks its own enclave registry before it starts the agent.
+				if program.Template != nil && (name == "read" || name == "write" || name == "bash") {
+					ok = true
+				}
+				if ok && !slices.Contains(kept, name) {
 					kept = append(kept, name)
 				} else if !ok {
 					row.DroppedTools = append(row.DroppedTools, name)

@@ -40,7 +40,7 @@ func TestProgramTemplateApprovalRender(t *testing.T) {
 		approval.Schedule.Trigger = "weekly mon 06:00"
 		approval.Agents = approval.Agents[:1]
 		approval.Agents[0].Name = "fixer"
-		approval.Tools = []string{"bash", "file_read", "file_write"}
+		approval.Tools = []string{"bash", "read", "write"}
 		approval.Scope = ProgramStandingScope{}
 		approval.RunBudget.Amount = 1_000_000_000
 		approval.MonthBudget.Amount = 10_000_000_000

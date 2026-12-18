@@ -63,7 +63,7 @@ func pack(id string) entry {
 	}
 	files["graph.json"] = encode(map[string]any{"nodes": names, "edges": []any{}})
 	for _, name := range names {
-		files["agents/"+name+".json"] = encode(map[string]any{"model": "picker", "profile": "enclave", "role": name, "tools": []string{"file_read", "file_write", "bash"}})
+		files["agents/"+name+".json"] = encode(map[string]any{"model": "picker", "profile": "enclave", "role": name, "tools": []string{"read", "write", "bash"}})
 		files["agents/"+name+".md"] = []byte(fmt.Sprintf("Goal\n%s\nWhy\n%s\nDone\n%s\nChecks\n%s\n", template["goal"], template["why"], template["done"], manifest["checks"]))
 	}
 	delete(manifest, "checks")

@@ -72,6 +72,22 @@ func (self *Program) matchesTemplateOrigin() bool {
 	return selected != nil && selected.Original != "" && selected.Original == self.templateOrigin()
 }
 
+// Exactly the paths this review permits the runner to change.
+func (self *ProgramTemplatePreview) installPaths() []string {
+	var paths []string
+	for _, file := range self.Files {
+		if file.Action != "adopt" {
+			paths = append(paths, file.Path)
+		}
+	}
+	paths = append(paths, self.Baseline)
+	for name := range self.Lockfiles {
+		paths = append(paths, name)
+	}
+	slices.Sort(paths)
+	return paths
+}
+
 // The caller must be an approval-capable person's surface. No tool registers this operation.
 func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *ProgramTemplateRequest, confirmed bool) (*ProgramTemplateResult, error) {
 	if !confirmed {
@@ -95,16 +111,7 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 		Repository: preview.Repository, Base: preview.Base, Zone: preview.Zone, Schedule: preview.Trigger, Model: preview.Model,
 		PreviewSha256: preview.PreviewSha256, ScheduleId: NewId(), Update: request.Update,
 	}
-	for _, file := range preview.Files {
-		if file.Action != "adopt" {
-			selected.Files = append(selected.Files, file.Path)
-		}
-	}
-	selected.Files = append(selected.Files, preview.Baseline)
-	for name := range preview.Lockfiles {
-		selected.Files = append(selected.Files, name)
-	}
-	slices.Sort(selected.Files)
+	selected.Files = preview.installPaths()
 	program.Id = NewId()
 	program.Trusted = true
 	program.Template.Selection = selected
@@ -268,7 +275,6 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 	result.Branch = preview.branch()
 	if preview.Previous != "" {
 		title = "Changes checks: " + preview.Name + " " + preview.Version
-
 	}
 	result.Draft = preview.Hosted && !result.Parked
 	delivery := &ProgramTemplateDelivery{Result: *result, Branch: result.Branch, Title: title, Files: actual, Draft: result.Draft, Parked: result.Parked}

@@ -324,10 +324,12 @@ type ProgramPageRun struct {
 
 // A program's page (T14). It carries no agent's instructions.
 type ProgramPage struct {
-	Program     *ProgramListRow    `json:"program"`
-	Description string             `json:"description"`
-	Entry       string             `json:"entry"`
-	Nodes       []*ProgramPageNode `json:"nodes"`
+	// A signed upgrade the person may preview. No update is automatic.
+	TemplateUpdate *ProgramTemplateUpdate `json:"template_update,omitempty"`
+	Program        *ProgramListRow        `json:"program"`
+	Description    string                 `json:"description"`
+	Entry          string                 `json:"entry"`
+	Nodes          []*ProgramPageNode     `json:"nodes"`
 	// The manifest's edges, then the launches its runs' cards show.
 	Edges  []ProgramEdge  `json:"edges"`
 	Inputs []ProgramInput `json:"inputs"`
@@ -791,6 +793,9 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 		Nodes: []*ProgramPageNode{}, Edges: []ProgramEdge{}, Inputs: []ProgramInput{},
 		Runs: []*ProgramPageRun{}, Schedule: read.schedules[id], Shares: []*ProgramListShare{},
 		Actions: programActions(program, self.tagged()), Unavailable: read.unavailable,
+	}
+	if !self.tagged() {
+		page.TemplateUpdate = program.templateUpdate(version.EntryId)
 	}
 	page.Edges = append(page.Edges, program.Edges...)
 	page.Inputs = append(page.Inputs, program.Inputs...)

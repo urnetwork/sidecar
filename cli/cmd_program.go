@@ -462,6 +462,16 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			cli.printf("%s\n", line)
 		}
 	}
+	if page.Program.TemplateOrigin != "" {
+		cli.printf("%s\n", sidecar.HarnessSanitizeLine(page.Program.TemplateOrigin))
+	}
+	if update := page.TemplateUpdate; update != nil {
+		label := "Update"
+		if update.Proposal {
+			label = "Proposal"
+		}
+		cli.printf("%s to %s %s for %s\n", label, sidecar.HarnessSanitizeLine(update.Template), sidecar.HarnessSanitizeLine(update.Version), sidecar.HarnessSanitizeLine(update.Repository))
+	}
 	if page.Program.Source != "" {
 		cli.printf("Source: %s\n", sidecar.HarnessSanitizeLine(page.Program.Source))
 	}

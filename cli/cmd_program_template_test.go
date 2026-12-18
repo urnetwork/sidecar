@@ -70,3 +70,12 @@ func TestUrProgramTemplateInstall(t *testing.T) {
 		t.Fatal("approval receipt", stdout.String())
 	}
 }
+
+// The file supplies its name. The review service supplies its separate provenance.
+func TestUrProgramTemplateImportLabel(t *testing.T) {
+	sheet := &sidecar.ProgramImportReview{FileKind: sidecar.ProgramKindTemplate, Name: "Guardrails", TemplateOrigin: "changed from Guardrails 1.0\u202e"}
+	label := urProgramImportSheetText(sheet)
+	if !strings.Contains(label, "changed from Guardrails 1.0") || strings.ContainsRune(label, '\u202e') {
+		t.Errorf("unsafe import label %q", label)
+	}
+}

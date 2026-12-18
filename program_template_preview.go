@@ -23,6 +23,7 @@ import (
 
 // The person's choices. Install repeats the read and compares the whole preview before filing.
 type ProgramTemplateRequest struct {
+	EntryId       *Id    `json:"entry_id,omitempty"`
 	Network       string `json:"network,omitempty"`
 	Template      string `json:"template"`
 	Repository    string `json:"repository,omitempty"`
@@ -59,20 +60,21 @@ type ProgramTemplateChange struct {
 
 // One immutable view returned to all surfaces. The hash excludes only itself.
 type ProgramTemplatePreview struct {
-	Template    string                   `json:"template"`
-	Name        string                   `json:"name"`
-	Version     string                   `json:"version"`
-	Sha256      string                   `json:"sha256"`
-	Repository  string                   `json:"repository"`
-	Base        string                   `json:"base"`
-	Languages   []string                 `json:"languages"`
-	Unsupported []string                 `json:"unsupported"`
-	Checks      []ProgramTemplateCheck   `json:"checks"`
-	Files       []ProgramTemplateChange  `json:"files"`
-	Baseline    string                   `json:"baseline"`
-	Lockfiles   map[string]ProgramSha256 `json:"lockfiles,omitempty"`
-	ToolPins    map[string]ProgramSha256 `json:"tool_pins,omitempty"`
-	MissingPins []string                 `json:"missing_pins,omitempty"`
+	PreviousEntryId *Id                      `json:"previous_entry_id,omitempty"`
+	Template        string                   `json:"template"`
+	Name            string                   `json:"name"`
+	Version         string                   `json:"version"`
+	Sha256          string                   `json:"sha256"`
+	Repository      string                   `json:"repository"`
+	Base            string                   `json:"base"`
+	Languages       []string                 `json:"languages"`
+	Unsupported     []string                 `json:"unsupported"`
+	Checks          []ProgramTemplateCheck   `json:"checks"`
+	Files           []ProgramTemplateChange  `json:"files"`
+	Baseline        string                   `json:"baseline"`
+	Lockfiles       map[string]ProgramSha256 `json:"lockfiles,omitempty"`
+	ToolPins        map[string]ProgramSha256 `json:"tool_pins,omitempty"`
+	MissingPins     []string                 `json:"missing_pins,omitempty"`
 	// Only installed in the daemon after hashing. Lock contents stay out of the returned JSON.
 	baseLocks          map[string]string
 	Instructions       string                  `json:"instructions"`
@@ -317,6 +319,9 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 			}
 		}
 	}
+	if request.EntryId != nil && (previous == nil || previous.EntryId != *request.EntryId) {
+		return nil, nil, nil, ErrProgramVersionConflict
+	}
 	if !templatePath(repository) {
 		return nil, nil, nil, ErrProgramInvalid
 	}
@@ -351,11 +356,12 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 	if previous != nil {
 		prior := previous.Program.Template
 		preview.Previous = prior.Version
+		preview.PreviousEntryId = &previous.EntryId
 		preview.Trigger = cmp.Or(request.Trigger, prior.Selection.Schedule)
 		preview.Zone = cmp.Or(request.Zone, prior.Selection.Zone)
 		preview.Model = prior.Selection.Model
 		preview.Changes = templateChanges(previous.Program, program)
-		preview.Proposal = !previous.Program.Trusted || previous.Program.Template.Id != template.Id || !previous.Program.matchesTemplateOrigin()
+		preview.Proposal = !previous.Program.Trusted || previous.Program.Source != "" || !templateNewer(template.Version, prior.Version) || !previous.Program.matchesTemplateOrigin()
 	}
 	if _, err := ParseProgramTrigger(preview.Trigger, preview.Zone, &self.program); err != nil {
 		return nil, err
