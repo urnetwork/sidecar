@@ -4,7 +4,11 @@
 // The launch transport owns authentication, marks and the bounded reply.
 package sidecar
 
-import "time"
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
 
 // Validate the terminal assistant text against the originally admitted
 // shape. A failed independent check cannot be disguised by valid JSON.
@@ -52,4 +56,42 @@ func (self *harnessAgent) remoteChildWrapAt(now time.Time) (time.Time, bool) {
 		wrap = item.Due
 	}
 	return wrap, clock.Revision > 0 && !clock.Stopped && clock.Phase != "stop" && (wrap.IsZero() || now.Before(wrap))
+}
+
+// Compile independently at both ends. The receiver pins the admitted
+// schema on the child. Only the authenticated parent's side records
+// the target values, before the checked answer can enter its queue.
+func (self *Harness) remoteReader(raw json.RawMessage, start *harnessAgentStart) (func(context.Context, *harnessAgent, string) (string, error), error) {
+	reader, err := harnessCompileReader(raw, self.settings.ReaderValueCount)
+	if err != nil || reader == nil {
+		return nil, errHarnessReaderSchema
+	}
+	if start != nil {
+		start.reader = reader
+	}
+	return func(ctx context.Context, parent *harnessAgent, text string) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		canonical, values, err := reader.answer(text)
+		if err != nil {
+			return "", err
+		}
+		if parent != nil {
+			if parent.harness != self || parent.run == nil || parent.isClosed() || start != nil {
+				return "", errHarnessReaderAnswer
+			}
+			current, err := self.workAgent(parent.id, parent.run.Id())
+			if err != nil || current != parent {
+				return "", errHarnessReaderAnswer
+			}
+			if err := parent.rememberReaderTargets(ctx, values); err != nil {
+				return "", err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return canonical, nil
+	}, nil
 }

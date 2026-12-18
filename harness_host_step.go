@@ -173,11 +173,10 @@ func (self *harnessAgent) receiveHostStep(receipt *harnessStepReceipt, source Ha
 	text := "A plan child did not return a usable answer."
 	if child.Checked() && limit.available() && source.Allowed(ctx) && ctx.Err() == nil {
 		caller, answer, err := child.parentAnswer(ctx)
-		canonical, values, check := reader.answer(answer)
+		canonical, _, check := reader.answer(answer)
 		if err == nil && check == nil && caller != nil && caller.Tainted && caller.Kind == HarnessOriginRun &&
 			caller.RunId != nil && *caller.RunId != (Id{}) && caller.AgentId != nil && *caller.AgentId != (Id{}) &&
-			answer != "" && limit.available() && source.Allowed(ctx) && ctx.Err() == nil &&
-			self.rememberReaderTargets(ctx, values) == nil && limit.available() && source.Allowed(ctx) && ctx.Err() == nil {
+			answer != "" && limit.available() && source.Allowed(ctx) && ctx.Err() == nil {
 			origin = caller
 			state = AgentWorkDone
 			text = "Child answer\n" + canonical

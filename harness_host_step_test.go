@@ -13,6 +13,8 @@ import (
 
 // A fake transport with a test-controlled completion.
 type testPlacedChild struct {
+	parent   *harnessAgent
+	check    func(context.Context, *harnessAgent, string) (string, error)
 	finish   func()
 	read     func()
 	canceled chan struct{}
@@ -32,7 +34,8 @@ func (self *testPlacedChild) parentAnswer(ctx context.Context) (*HarnessOrigin, 
 	if self.read != nil {
 		self.read()
 	}
-	return HarnessRunOrigin(Id{3}, Id{4}, true), "true", nil
+	canonical, err := self.check(ctx, self.parent, "true")
+	return HarnessRunOrigin(Id{3}, Id{4}, true), canonical, err
 }
 
 // A real work_plan tool is the entire signed ceiling for the step.
@@ -57,6 +60,11 @@ func testHarnessPortableStep(t *testing.T) (*harnessAgent, *testPlacedChild, *bo
 		if parent != agent || !spec.Deadline.Equal(wrap) || wrap.IsZero() || ctx.Err() != nil {
 			t.Fatalf("launch escaped parent or deadline: %+v", spec)
 		}
+		check, err := parent.harness.remoteReader(spec.AnswerSchema, nil)
+		if err != nil {
+			return nil, err
+		}
+		child.parent, child.check = parent, check
 		return child, nil
 	}
 	pool.sources[source.SidecarId] = source
@@ -189,5 +197,53 @@ func TestHarnessHostsTypedChildOutcome(t *testing.T) {
 	agent.stateLock.Unlock()
 	if !agent.remoteChildOutcome() {
 		t.Fatal("lost checked typed answer")
+	}
+}
+
+// The receiving validator cannot write a marker on a parent. The caller
+// records exactly the permitted shape, including refusal on write failure.
+func TestHarnessHostsRemoteReaderAuthority(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	ctx := t.Context()
+	h := world.harness
+	start := &harnessAgentStart{}
+	for _, raw := range []string{"", `{"type":"string"}`, `{"type":"boolean","type":"string"}`} {
+		if _, err := h.remoteReader([]byte(raw), start); err == nil || start.reader != nil {
+			t.Fatalf("accepted schema %q", raw)
+		}
+	}
+	schema := []byte(`{"type":"object","properties":{"ok":{"type":"boolean"}}}`)
+	receiver, err := h.remoteReader(schema, start)
+	if err != nil || start.reader == nil {
+		t.Fatal(err)
+	}
+	const valid = `{"ok":true}`
+	if answer, err := receiver(ctx, nil, " "+valid); err != nil || answer != valid {
+		t.Fatalf("answer %q %v", answer, err)
+	}
+	if _, err := receiver(ctx, agent, valid); err == nil || agent.run.readerValues("true") {
+		t.Fatal("receiver wrote a parent marker")
+	}
+	for _, text := range []string{`{"ok":true,"ok":false}`, `{"ok":true,"text":"more"}`, `{"ok":1}`} {
+		if answer, err := receiver(ctx, nil, text); err == nil || answer != "" {
+			t.Fatalf("accepted %q", text)
+		}
+	}
+	parentCheck, err := h.remoteReader(schema, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.journal.stateLock.Lock()
+	world.journal.gate = func(*HarnessJournalNode) error { return errHarnessReaderAnswer }
+	world.journal.stateLock.Unlock()
+	if answer, err := parentCheck(ctx, agent, valid); err == nil || answer != "" || agent.run.readerValues("true") {
+		t.Fatal("answer released before the marker")
+	}
+	world.journal.stateLock.Lock()
+	world.journal.gate = nil
+	world.journal.stateLock.Unlock()
+	if answer, err := parentCheck(ctx, agent, valid); err != nil || answer != valid || !agent.run.readerValues("true") {
+		t.Fatalf("missing durable marker: %q %v", answer, err)
 	}
 }
