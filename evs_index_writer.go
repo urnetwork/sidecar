@@ -92,6 +92,7 @@ func (self *IndexWriter) Install() func() {
 type indexWriterChange struct {
 	planned *EvsPlannedPath
 	write   *EvsPathWrite
+	binary  bool
 }
 
 // Adds this writer's index files and removals to a write's plan: see the file header. An error fails the write; a
@@ -217,6 +218,21 @@ func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error 
 	if err != nil {
 		return nil
 	}
+	if plan.repoKind == protocol.RepoKind_REPO_KIND_GENERAL && !groupInbox && !view.writeRoot().off() {
+		padKey, err := indexNewPadKey(repoKey)
+		if err != nil {
+			return err
+		}
+		names, removed, err := view.writeNames(ctx, plan, changes, refKey, writerId, signedTimeMs, normalizer, padKey)
+		if errors.Is(err, errIndexCollected) {
+			return errEvsIndexMoved
+		}
+		if err != nil {
+			return err
+		}
+		files = append(files, names...)
+		removals = append(removals, removed...)
+	}
 	if err := guard.checkFiles(files, false); err != nil {
 		return err
 	}
@@ -310,6 +326,7 @@ func (self *indexWriterDocuments) enter(ctx context.Context, change *indexWriter
 	if err != nil || !ok {
 		return ok, err
 	}
+	change.binary = !extraction.text
 	if !extraction.text {
 		// a version turned binary: tombstones for what the replaced text held
 		return true, tombstones(0, count, planned.Version)

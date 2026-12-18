@@ -11,6 +11,7 @@
 package sidecar
 
 import (
+	"errors"
 	"path/filepath"
 )
 
@@ -31,5 +32,9 @@ func newGitWorkspaceFileSystem(workspace *harnessWorkspace, name string) (GitFil
 	if err != nil {
 		return nil, nil, err
 	}
-	return NewGitOsFileSystem(filepath.Join(workspace.HostPath(), harnessWorkspaceHostName(held)), NewGitCapBudget(workspace.CapByteCount(), used))
+	tree, closeTree, err := NewGitOsFileSystem(filepath.Join(workspace.HostPath(), harnessWorkspaceHostName(held)), NewGitCapBudget(workspace.CapByteCount(), used))
+	if err != nil {
+		return nil, nil, err
+	}
+	return tree, func() error { return errors.Join(closeTree(), workspace.rescanNames(held)) }, nil
 }

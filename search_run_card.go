@@ -83,7 +83,7 @@ func indexRunCardSources(logKind protocol.RepoKind) []RecordKind {
 	case protocol.RepoKind_REPO_KIND_VAULT:
 		return []RecordKind{
 			RecordKindContext, RecordKindToolCall, RecordKindChange, RecordKindTranscript, RecordKindCoverage, RecordKindClaim,
-			RecordKindHandoff,
+			RecordKindHandoff, RecordKindSessionEntry,
 		}
 	case protocol.RepoKind_REPO_KIND_TEAM_RECORD:
 		return []RecordKind{
