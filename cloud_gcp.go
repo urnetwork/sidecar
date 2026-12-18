@@ -1492,7 +1492,7 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	if stackId == (Id{}) {
 		return &CloudCredential{Cloud: CloudGcp, Account: read.Project}, nil
 	}
-	return self.joinStack(ctx, stackId, setup, token)
+	return self.joinStack(ctx, stackId, setup, token, start)
 }
 
 // An existing stack's sign-in on this device (QD-1670: each device that manages a stack signs in itself). Where the
@@ -1500,7 +1500,7 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 // CA made where it has none, and the credential names the stack. Where it holds none (a create that stopped before its
 // VM, or a delete that removed it), the credential this device keeps for the stack in that project stands, else one
 // naming the project alone, which CreateStack or Delete completes under the setup.
-func (self *CloudGcpAdapter) joinStack(ctx context.Context, stackId Id, setup *cloudGcpSetup, token []byte) (*CloudCredential, error) {
+func (self *CloudGcpAdapter) joinStack(ctx context.Context, stackId Id, setup *cloudGcpSetup, token []byte, start *CloudSignInStart) (*CloudCredential, error) {
 	instance, err := self.api.findInstance(ctx, token, setup.project, stackId)
 	if err != nil {
 		return nil, cloudGcpEngineError(err)
@@ -1526,6 +1526,11 @@ func (self *CloudGcpAdapter) joinStack(ctx context.Context, stackId Id, setup *c
 	identity, err := self.args.Keyring.Identity(stackId, sidecarId, true)
 	if err != nil {
 		return nil, err
+	}
+	if start.recordDevice != nil {
+		if err := start.recordDevice(ctx, self.credentialOf(stack)); err != nil {
+			return nil, err
+		}
 	}
 	if err := self.api.addProvider(ctx, token, stack, identity.CaCertificateDer, identity.CertificateSha256); err != nil {
 		return nil, cloudGcpEngineError(err)
