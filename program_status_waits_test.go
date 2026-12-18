@@ -57,6 +57,11 @@ func TestProgramStatusRemoteWaits(t *testing.T) {
 	check(3, AgentStateOffline)
 	world.schedules = []*ProgramListSchedule{{ProgramId: program.Id, Paused: true, Trigger: "weekly"}}
 	check(4, AgentStateOffline)
+	page, err = list.Show(t.Context(), program.Id)
+	if err != nil || len(page.Runs) != 2 || page.Runs[0].NeedsYou != 4 || page.Runs[1].NeedsYou != 0 ||
+		page.Runs[0].Oldest == nil || *page.Runs[0].Oldest != *tester.WorkWaits.Oldest {
+		t.Fatal("a program-wide pause appeared twice or hid the timed wait", err)
+	}
 	tester.WorkWaits = nil
 	check(3, AgentStateOffline)
 	entry.Work.NeedsYou, entry.Work.Oldest = 0, nil
@@ -76,6 +81,21 @@ func TestProgramStatusRemoteWaitScope(t *testing.T) {
 	run.addRemoteWaits(view)
 	if view.NeedsYou != 3 || view.Progress.TimeLeftS != nil || view.Oldest == nil || view.Oldest.Id != "" {
 		t.Fatal("duplicated or leaked a target")
+	}
+	for _, live := range []bool{true, false} {
+		clear := *agent
+		clear.workWaits = nil
+		if live {
+			clear.measured = &AgentWorkMember{}
+		} else {
+			clear.statusTime = world.now.Add(time.Minute)
+		}
+		view := &AgentWorkRunProjection{}
+		run := &programStatusRun{agents: []*programLiveAgent{agent, &clear}}
+		run.addRemoteWaits(view)
+		if view.NeedsYou != 0 || view.Oldest != nil {
+			t.Fatal("a stale observation survived a later zero")
+		}
 	}
 	for _, change := range []func(*programLiveAgent){
 		func(a *programLiveAgent) { a.measured = &AgentWorkMember{} },

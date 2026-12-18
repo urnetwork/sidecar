@@ -26,13 +26,21 @@ func (self *programLiveAgent) remoteWaits() *AgentStatusWaits {
 // observation has no target id, even when it precedes a live local wait. A paused schedule whose
 // start is unknown remains part of the count without supplying a fictional time.
 func (self *programStatusRun) addRemoteWaits(projection *AgentWorkRunProjection) {
-	seen := map[Id]bool{}
+	latest := map[Id]*programLiveAgent{}
 	for _, agent := range self.agents {
+		// Select before reading any waits. A newer zero or a live local measurement
+		// must suppress an older positive summary even if presented last.
+		previous := latest[agent.agentId]
+		if previous == nil || agent.local != nil || agent.measured != nil ||
+			previous.local == nil && previous.measured == nil && previous.statusTime.Before(agent.statusTime) {
+			latest[agent.agentId] = agent
+		}
+	}
+	for _, agent := range latest {
 		waits := agent.remoteWaits()
-		if waits == nil || seen[agent.agentId] {
+		if waits == nil {
 			continue
 		}
-		seen[agent.agentId] = true
 		projection.NeedsYou += min(int(waits.NeedsYou), math.MaxInt-projection.NeedsYou)
 		projection.Progress.TimeLeftS = nil
 		first := projection.Oldest
