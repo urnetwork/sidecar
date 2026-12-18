@@ -218,8 +218,6 @@ var urComputeCommandUnbuilt = []string{
 	"program export --goal",
 	"program share --goal --history",
 	"program unshare --all",
-	"program schedule --runner",
-	"program unschedule",
 }
 
 // A command word of a usage line or a form: lowercase letters, digits and hyphens, as ur's commands are spelled.
