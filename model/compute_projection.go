@@ -329,7 +329,7 @@ type ComputeHoldResult struct {
 	// The Redis TIME of the hold, the operation's start; for a refusal, when it was refused; zero for a repeat whose
 	// hold has settled.
 	Time time.Time
-	// For budget, the request's line that refused, so the refusal names its budget and period (§6.6); nil otherwise.
+	// The line that refused a call or limited a direct reservation (§44.4), when applicable.
 	Line *ComputeBudgetLine
 	// For taken, the reservation the hold took: the request's for a TEE call and a search, the script's for a direct
 	// call or an enclave interval. An interval's reservation is its actual hold and has no budget lines.

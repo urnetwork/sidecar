@@ -532,7 +532,7 @@ func ComputeLedgerMigrations() []*operator.Migration {
 			`,
 		},
 	}, append(append(append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...), computeTierLedgerMigrations()...),
-		computeCreditExpiryMigrations()...)...)
+		append(computeCreditExpiryMigrations(), computeOverrunMigrations()...)...)...)
 }
 
 // The overrun column (Q-BAL-16 by the owner, QD-1678; QD-1713), after the mismatch record's steps: what of a direct

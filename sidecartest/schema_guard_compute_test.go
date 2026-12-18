@@ -46,7 +46,7 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 	},
 	"compute-6": {
 		{Kind: MetadataFamilyRedis, Name: "{cmp_}"}, {Kind: MetadataFamilyTable, Name: "compute_auto_renew"},
-		{Kind: MetadataFamilyTable, Name: "compute_budget_raise"},
+		{Kind: MetadataFamilyTable, Name: "compute_budget_raise"}, {Kind: MetadataFamilyTable, Name: "compute_overrun_question"},
 		// a network's compute tier and its pay as you go (DESIGN-SECOND-PASS.md §48.17, §48.19)
 		{Kind: MetadataFamilyTable, Name: "compute_tier"}, {Kind: MetadataFamilyTable, Name: "compute_paygo"},
 	},

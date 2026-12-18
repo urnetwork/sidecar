@@ -1,0 +1,46 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// A device refresh may race with a hint or repeat a page after reconnect.
+package sidecar
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+// Duplicate and stale views must neither clear a pause nor prompt twice.
+// A kept provider emits at most one event per UTC date.
+func TestComputeOverrunEventsAndStaleReads(t *testing.T) {
+	host := &testComputeHost{events: make(chan SidecarEvent, 10)}
+	client := &ComputeClient{host: host}
+	network := NewId()
+	now := time.Date(2026, time.December, 10, 22, 0, 0, 0, time.UTC)
+	item := &ComputeOverrunItem{Provider: 3, ChargeId: NewId(), SettleTimeMs: now.UnixMilli()}
+	status := &ComputeProviderStatus{Provider: "saygm", State: "paused", Open: true, Revision: 2}
+	view := &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}, Overruns: []*ComputeOverrunItem{item}}
+	client.observeOverruns(view, network)
+	client.observeOverruns(view, network)
+	client.observeOverruns(&ComputeOverrunsView{Providers: []*ComputeProviderStatus{{Provider: "saygm", State: "in_use", Revision: 1}}}, network)
+	if !slices.Equal(client.pausedProviders, []string{"saygm"}) || len(host.events) != 1 {
+		t.Fatalf("pause %v notices %d", client.pausedProviders, len(host.events))
+	}
+	status.State = "kept"
+	status.Open = false
+	status.Revision++
+	status.AnswerTimeMs = now.UnixMilli()
+	for _, delay := range []time.Duration{0, time.Minute, 2 * time.Minute, 3 * time.Minute, 3 * time.Hour} {
+		item.ChargeId = NewId()
+		item.SettleTimeMs = now.Add(delay).UnixMilli()
+		client.observeOverruns(view, network)
+	}
+	if len(host.events) != 3 || len(client.pausedProviders) != 0 {
+		t.Fatalf("kept notices %d pauses %v", len(host.events), client.pausedProviders)
+	}
+	for len(host.events) > 0 {
+		event := <-host.events
+		if event.Kind != SidecarEventComputeOverrun || event.Outcome != "saygm" {
+			t.Fatalf("unexpected event %+v", event)
+		}
+	}
+}

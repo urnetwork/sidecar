@@ -318,6 +318,60 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8)",
 		list:     "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9)",
 	},
+	{
+		// Keep the fixed category and period only, as the call is booked (§44.4).
+		question: "overrun-second-pass-budget", // QD-1979
+		block:    "the hold, the budget reservation, the catalog version",
+		list:     "the hold, the budget reservation, the category and period of the budget limiting a direct reservation, the catalog version",
+	},
+	{
+		// Keep the fixed category and period only, as the call is booked (§44.4).
+		question: "overrun-second-pass-budget", // QD-1979
+		block:    "what of a direct call's amount ran past its budget reservation, times;",
+		list:     "what of a direct call's amount ran past its budget reservation and the limiting budget's category and period when known, times;",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "model or shape, units, amount, cost and what URnetwork absorbed of it",
+		list:     "model or shape (served id, and the declared id when different), units, amount, cost and what URnetwork absorbed of it",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "the auto-renew and budget raise routes",
+		list:     "the auto-renew, budget raise and provider decision routes",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "compute_budget_raise, compute_tier and compute_paygo (MG-C1);",
+		list:     "compute_budget_raise, compute_tier, compute_paygo and compute_overrun_question (MG-C1);",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "the projection's budget amounts by subject id)",
+		list:     "the projection's budget amounts by subject id and per-provider pauses)",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "what each subject's budgets have spent this UTC day and month (§16.4)",
+		list:     "what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "the compute tiers and pay as you go (§48.5, §48.9)",
+		list:     "the compute tiers and pay as you go (§48.5, §48.9); pause a direct provider until answered (§44.6)",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "a day's counters a day, a month's a month\"",
+		list:     "a day's counters a day, a month's a month; provider questions for the network's life, deleted with the network\"",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.

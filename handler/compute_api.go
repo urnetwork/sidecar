@@ -10,6 +10,8 @@
 //	GET  /compute/auto-renew    MayBuy
 //	POST /compute/auto-renew    MayBuy
 //	GET  /compute/charges       SeesNetwork, or a Member's own (SeesMember); ?cursor=&limit=, as the device pages
+//	GET  /compute/overruns      untagged member devices, filtered by role and device (§44.5)
+//	POST /compute/overruns      a policy writer's confirmed choice on an untagged device (§44.7)
 //	GET  /compute/statement     as charges
 //	GET  /compute/spend         as charges, and only from the person's consented device, on Community the network's
 //	                            credential (D-CACL-9); ?by=&days=
@@ -196,6 +198,8 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		route(http.MethodGet, "/compute/auto-renew", computeApiMayBuy),
 		route(http.MethodPost, "/compute/auto-renew", computeApiMayBuy),
 		route(http.MethodGet, "/compute/charges", computeApiMaySee, "cursor", "limit"),
+		route(http.MethodGet, "/compute/overruns", computeApiOverrunRead, "cursor"),
+		route(http.MethodPost, "/compute/overruns", computeApiOverrunWrite),
 		route(http.MethodGet, "/compute/statement", computeApiMaySee, "month"),
 		route(http.MethodGet, "/compute/spend", computeApiMaySeeFromConsentedDevice, "by", "days"),
 		route(http.MethodPost, "/compute/refund", computeApiMayRefund),

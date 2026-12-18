@@ -60,7 +60,7 @@ func readComputeRunSettlementOperation(ctx context.Context, tx operator.DbTx, ex
 	err = rows.Scan(
 		&op.OpKey, &op.NetworkId, &op.Shard, &state, &kind, &op.SubjectRef, &op.Attempt, &op.SidecarId, &op.AgentId,
 		&op.MemberId, &op.EnclaveId, &op.CatalogId, &op.CatalogVersion, &op.Provider, &op.PriceRead, &op.ProviderRef,
-		&op.HoldNanoUsd, &op.ReserveNanoUsd, &op.CostliestNanoUsd, &op.StartTime, &raw,
+		&op.HoldNanoUsd, &op.ReserveNanoUsd, &op.CostliestNanoUsd, &op.StartTime, &raw, &op.ProjectionDropped, &op.BindingBudget,
 	)
 	if err != nil {
 		return nil, nil, err
@@ -99,6 +99,7 @@ func readComputeRunSettlementBooking(ctx context.Context, tx operator.DbTx, expe
 		&charge.ChargeId, &charge.NetworkId, &kind, &charge.SubjectRef, &charge.SidecarId, &charge.AgentId,
 		&charge.MemberId, &charge.EnclaveId, &charge.CatalogId, &charge.Provider, &units, &charge.AmountNanoUsd,
 		&charge.CostNanoUsd, &charge.AbsorbedNanoUsd, &charge.OverrunNanoUsd, &charge.StartTime, &charge.EndTime, &charge.SettleTime,
+		&charge.DeclaredId, &charge.BindingBudget,
 	)
 	if err != nil {
 		return nil, err

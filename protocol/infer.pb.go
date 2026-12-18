@@ -1455,16 +1455,18 @@ type InferSettleAnswer struct {
 	State InferSettleState       `protobuf:"varint,1,opt,name=state,proto3,enum=urnetwork.sidecar.InferSettleState" json:"state,omitempty"`
 	// settled: the provider's usage and its own id for the model that served; the call's whole charge, at the named
 	// catalog version's prices of that model or, outside the catalog, the provider's own charge times the markup; the
-	// part the network was charged, never past the call's budget reservation; and what URnetwork covered (§9.7).
+	// whole charge is the network's. covered_nano_usd remains zero (§44.4, QD-1678).
 	Usage                 *InferSettleUsage `protobuf:"bytes,2,opt,name=usage,proto3" json:"usage,omitempty"`
 	ServedModel           string            `protobuf:"bytes,3,opt,name=served_model,json=servedModel,proto3" json:"served_model,omitempty"`
 	ProviderChargeNanoUsd int64             `protobuf:"varint,4,opt,name=provider_charge_nano_usd,json=providerChargeNanoUsd,proto3" json:"provider_charge_nano_usd,omitempty"`
 	ChargeNanoUsd         int64             `protobuf:"varint,5,opt,name=charge_nano_usd,json=chargeNanoUsd,proto3" json:"charge_nano_usd,omitempty"`
 	CoveredNanoUsd        int64             `protobuf:"varint,6,opt,name=covered_nano_usd,json=coveredNanoUsd,proto3" json:"covered_nano_usd,omitempty"`
 	// pending: when to ask again, in milliseconds; zero for the device's own interval.
-	RetryAfterMs  int64 `protobuf:"varint,7,opt,name=retry_after_ms,json=retryAfterMs,proto3" json:"retry_after_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RetryAfterMs int64 `protobuf:"varint,7,opt,name=retry_after_ms,json=retryAfterMs,proto3" json:"retry_after_ms,omitempty"`
+	// Part of the network's direct charge past the call's budget reservation.
+	OverrunNanoUsd int64 `protobuf:"varint,8,opt,name=overrun_nano_usd,json=overrunNanoUsd,proto3" json:"overrun_nano_usd,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *InferSettleAnswer) Reset() {
@@ -1542,6 +1544,13 @@ func (x *InferSettleAnswer) GetCoveredNanoUsd() int64 {
 func (x *InferSettleAnswer) GetRetryAfterMs() int64 {
 	if x != nil {
 		return x.RetryAfterMs
+	}
+	return 0
+}
+
+func (x *InferSettleAnswer) GetOverrunNanoUsd() int64 {
+	if x != nil {
+		return x.OverrunNanoUsd
 	}
 	return 0
 }
@@ -2331,7 +2340,7 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"\rcached_tokens\x18\x03 \x01(\x04R\fcachedTokens\x12)\n" +
 	"\x10reasoning_tokens\x18\x04 \x01(\x04R\x0freasoningTokens\x12,\n" +
 	"\x12cache_write_tokens\x18\x05 \x01(\x04R\x10cacheWriteTokens\x125\n" +
-	"\x17cache_write_long_tokens\x18\x06 \x01(\x04R\x14cacheWriteLongTokens\"\xdd\x02\n" +
+	"\x17cache_write_long_tokens\x18\x06 \x01(\x04R\x14cacheWriteLongTokens\"\x87\x03\n" +
 	"\x11InferSettleAnswer\x129\n" +
 	"\x05state\x18\x01 \x01(\x0e2#.urnetwork.sidecar.InferSettleStateR\x05state\x129\n" +
 	"\x05usage\x18\x02 \x01(\v2#.urnetwork.sidecar.InferSettleUsageR\x05usage\x12!\n" +
@@ -2339,7 +2348,8 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"\x18provider_charge_nano_usd\x18\x04 \x01(\x03R\x15providerChargeNanoUsd\x12&\n" +
 	"\x0fcharge_nano_usd\x18\x05 \x01(\x03R\rchargeNanoUsd\x12(\n" +
 	"\x10covered_nano_usd\x18\x06 \x01(\x03R\x0ecoveredNanoUsd\x12$\n" +
-	"\x0eretry_after_ms\x18\a \x01(\x03R\fretryAfterMs\"\xfc\x01\n" +
+	"\x0eretry_after_ms\x18\a \x01(\x03R\fretryAfterMs\x12(\n" +
+	"\x10overrun_nano_usd\x18\b \x01(\x03R\x0eoverrunNanoUsd\"\xfc\x01\n" +
 	"\fInferDispute\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\fR\trequestId\x12\x1a\n" +

@@ -35,7 +35,9 @@ const (
 	// The network's assurance_floor.
 	ComputeModelRuleFloor ComputeModelRule = "floor"
 	// The network's providers.
-	ComputeModelRuleProvider ComputeModelRule = "provider"
+	ComputeModelRuleProvider        ComputeModelRule = "provider"
+	ComputeModelRuleProviderStopped ComputeModelRule = "provider_stopped"
+	ComputeModelRuleProviderPaused  ComputeModelRule = "provider_paused"
 	// The person's tee_only, a floor of AP.
 	ComputeModelRuleTeeOnly ComputeModelRule = "tee_only"
 	// The person's allow.
@@ -66,7 +68,9 @@ type ComputeNetworkModels struct {
 	// none, AP, A1 or A2.
 	Floor ComputeLabel
 	// Provider slugs, `*` for every one; empty names none.
-	Providers []string
+	Providers     []string
+	DirectStopped []string
+	DirectPaused  []string
 }
 
 // CO-18's defaults, which a network with no compute block takes: every label and every provider (Q-CACL-3's (a)).
@@ -76,9 +80,11 @@ func DefaultComputeNetworkModels() *ComputeNetworkModels {
 
 // D-CACL-4's four limits for one device and one person.
 type ComputeModelGate struct {
-	floor     ComputeLabel
-	providers []string
-	teeOnly   bool
+	floor         ComputeLabel
+	providers     []string
+	directStopped []string
+	directPaused  []string
+	teeOnly       bool
 	// nil allows every model
 	allow []string
 	// the key did not read, and nothing is allowed
@@ -95,7 +101,7 @@ func NewComputeModelGate(network *ComputeNetworkModels, key *HarnessModelsKeyRea
 	if infer == nil {
 		infer = DefaultInferSettings()
 	}
-	gate := &ComputeModelGate{floor: network.Floor, providers: slices.Clone(network.Providers), infer: infer}
+	gate := &ComputeModelGate{floor: network.Floor, providers: slices.Clone(network.Providers), directStopped: slices.Clone(network.DirectStopped), directPaused: slices.Clone(network.DirectPaused), infer: infer}
 	if key != nil {
 		gate.unreadable = key.Unreadable
 		if key.Key != nil {
@@ -138,6 +144,10 @@ func (self *ComputeModelGate) Allows(name string, label ComputeLabel) error {
 			return refuse(ComputeModelRuleFloor, fmt.Sprintf("below the network's assurance floor %s", self.floor))
 		case !slices.Contains(self.providers, computeEveryProvider) && !slices.Contains(self.providers, parsed.Provider):
 			return refuse(ComputeModelRuleProvider, "its provider is not among the network's allowed providers")
+		case label == ComputeLabelNone && slices.Contains(self.directStopped, parsed.Provider):
+			return refuse(ComputeModelRuleProviderStopped, "your network stopped using "+parsed.Provider)
+		case label == ComputeLabelNone && slices.Contains(self.directPaused, parsed.Provider):
+			return refuse(ComputeModelRuleProviderPaused, parsed.Provider+" is paused for your network")
 		case self.teeOnly && !label.Meets(ComputeLabelAp):
 			return refuse(ComputeModelRuleTeeOnly, "tee_only allows TEE models alone")
 		}

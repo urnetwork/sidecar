@@ -71,6 +71,7 @@ func (self *aclCompiler) compileComputeBlock(rows *protocol.AclRows) error {
 		AssuranceFloor:        block.AssuranceFloor,
 		EnclaveAssuranceFloor: block.EnclaveAssuranceFloor,
 		Providers:             aclSortedStrings(block.Providers),
+		DirectStopped:         aclSortedStrings(block.DirectStopped),
 		EnclaveShapes:         aclSortedStrings(block.EnclaveShapes),
 		SearchEnabled:         block.Search == nil || block.Search.Enabled == nil || *block.Search.Enabled,
 	}

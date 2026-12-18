@@ -163,3 +163,48 @@ func RemoveComputeBlockDisclosure(source []byte, id string) ([]byte, error) {
 	}
 	return aclComputeEditParsed(aclHujsonEditRemoveMember(source, disclosures, index))
 }
+
+// Edit one provider without re-encoding unrelated policy or stripping comments.
+// An absent block is created as a block-alone record on the first stop.
+func editDirectStopped(source []byte, provider string, stopped bool) ([]byte, error) {
+	if !aclComputeProviderSlug(provider) {
+		return nil, ErrAclComputeEditInvalid
+	}
+	if len(bytes.TrimSpace(source)) == 0 {
+		source = []byte("{}")
+	}
+	policy, err := ParseAclPolicy(source)
+	if err != nil {
+		return nil, err
+	}
+	top, compute, _, err := aclComputeEditLocate(source)
+	if err != nil {
+		return nil, err
+	}
+	providers := []string{}
+	if policy.Compute != nil {
+		providers = slices.Clone(policy.Compute.DirectStopped)
+	}
+	if slices.Contains(providers, provider) == stopped {
+		return slices.Clone(source), nil
+	}
+	if stopped {
+		providers = append(providers, provider)
+	} else {
+		providers = slices.DeleteFunc(providers, func(name string) bool { return name == provider })
+	}
+	slices.Sort(providers)
+	value, err := json.Marshal(providers)
+	if err != nil {
+		return nil, err
+	}
+	entry := aclHujsonEditMemberText("direct_stopped", value)
+	if compute == nil {
+		block := append(append([]byte("{"), entry...), '}')
+		return aclComputeEditParsed(aclHujsonEditAdd(source, top, aclHujsonEditMemberText("compute", block)))
+	}
+	if member := compute.member("direct_stopped"); member != nil {
+		return aclComputeEditParsed(slices.Concat(source[:member.valueStart], value, source[member.valueEnd:]))
+	}
+	return aclComputeEditParsed(aclHujsonEditAdd(source, compute, entry))
+}

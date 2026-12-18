@@ -384,9 +384,11 @@ type ComputeChargeRow struct {
 	SidecarId Id  `json:"sidecar_id"`
 	AgentId   *Id `json:"agent_id"`
 	// Whom it counts to; nil for the network's own line.
-	MemberId  *Id    `json:"member_id"`
-	EnclaveId *Id    `json:"enclave_id"`
-	CatalogId string `json:"catalog_id"`
+	MemberId      *Id    `json:"member_id"`
+	EnclaveId     *Id    `json:"enclave_id"`
+	CatalogId     string `json:"catalog_id"`
+	DeclaredId    string `json:"declared_id,omitempty"`
+	BindingBudget string `json:"binding_budget,omitempty"`
 	// §4.6's provider code; 0 for none.
 	Provider int16        `json:"provider"`
 	Units    ComputeUnits `json:"units"`
@@ -917,6 +919,8 @@ type computeChargeAnswer struct {
 	MemberId        *Id                `json:"member_id"`
 	EnclaveId       *Id                `json:"enclave_id"`
 	CatalogId       string             `json:"catalog_id"`
+	DeclaredId      string             `json:"declared_id,omitempty"`
+	BindingBudget   string             `json:"binding_budget,omitempty"`
 	Provider        *int16             `json:"provider"`
 	Units           ComputeUnits       `json:"units"`
 	AmountNanoUsd   *int64             `json:"amount_nano_usd"`
@@ -968,18 +972,24 @@ func (self *SidecarApi) ComputeCharges(ctx context.Context, cursor string) (*Com
 		if row.OverrunNanoUsd < 0 || max(*row.AmountNanoUsd, 0) < row.OverrunNanoUsd {
 			return nil, computeReplyError(computeChargesRoute, "charge %d's overrun past its amount", index)
 		}
+		if !computeBindingBudgetValid(row.BindingBudget) || row.BindingBudget != "" && row.OverrunNanoUsd <= 0 {
+			return nil, computeReplyError(computeChargesRoute, "charge %d binding budget", index)
+		}
+		if row.DeclaredId != "" && !computeCatalogIdValid(row.DeclaredId, settings) {
+			return nil, computeReplyError(computeChargesRoute, "charge %d declared model", index)
+		}
 		if row.CatalogId != "" && !computeCatalogIdValid(row.CatalogId, settings) {
 			return nil, computeReplyError(computeChargesRoute, "charge %d's catalog id", index)
 		}
 		charges.Charges = append(charges.Charges, &ComputeChargeRow{
-			ChargeId:        *row.ChargeId,
-			Kind:            *row.Kind,
-			SubjectRef:      *row.SubjectRef,
-			SidecarId:       *row.SidecarId,
-			AgentId:         computeIdCopy(row.AgentId),
-			MemberId:        computeIdCopy(row.MemberId),
-			EnclaveId:       computeIdCopy(row.EnclaveId),
-			CatalogId:       row.CatalogId,
+			ChargeId:   *row.ChargeId,
+			Kind:       *row.Kind,
+			SubjectRef: *row.SubjectRef,
+			SidecarId:  *row.SidecarId,
+			AgentId:    computeIdCopy(row.AgentId),
+			MemberId:   computeIdCopy(row.MemberId),
+			EnclaveId:  computeIdCopy(row.EnclaveId),
+			CatalogId:  row.CatalogId, DeclaredId: row.DeclaredId, BindingBudget: row.BindingBudget,
 			Provider:        *row.Provider,
 			Units:           row.Units,
 			AmountNanoUsd:   *row.AmountNanoUsd,

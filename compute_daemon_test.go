@@ -85,7 +85,7 @@ func (self *testComputeDaemonWorld) call(t *testing.T, mode string, method strin
 	return dispatchTest(self.daemon, mode, string(line))
 }
 
-// Redemption and auto-renew's changes, and refunds, are Confirm methods: an unconfirmed control call, or a confirmed
+// Provider answers, redemption, auto-renew changes and refunds are Confirm methods: an unconfirmed control call, or a confirmed
 // one from mcp or hook, is refused before any route is called; a confirmed control call reaches its route and answers
 // its result, or api's refusal as a code. Every compute method acts on a network, and no other is a Confirm method.
 func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
@@ -99,7 +99,7 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 		}
 	}
 	slices.Sort(confirmed)
-	if want := []string{DaemonMethodComputeAutoRenewSet, DaemonMethodComputeRedeem, DaemonMethodComputeRefund}; !slices.Equal(confirmed, want) {
+	if want := []string{DaemonMethodComputeAutoRenewSet, DaemonMethodComputeAnswerOverrun, DaemonMethodComputeRedeem, DaemonMethodComputeRefund}; !slices.Equal(confirmed, want) {
 		t.Errorf("confirm methods %v, want %v", confirmed, want)
 	}
 
@@ -116,6 +116,7 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 		{method: DaemonMethodComputeRedeem, params: redeem},
 		{method: DaemonMethodComputeAutoRenewSet, params: change},
 		{method: DaemonMethodComputeRefund, params: refund},
+		{method: DaemonMethodComputeAnswerOverrun, params: &DaemonComputeOverrunParams{Network: network, ComputeProviderDecision: ComputeProviderDecision{Provider: "engy", Answer: "keep", Revision: 1}}},
 	} {
 		for _, refused := range []struct {
 			mode      string

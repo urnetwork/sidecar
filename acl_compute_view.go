@@ -154,6 +154,7 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 		return models
 	}
 	models.Floor = computePolicyLabel(self.block.AssuranceFloor, models.Floor)
+	models.DirectStopped = slices.Clone(self.block.DirectStopped)
 	if self.block.Providers != nil {
 		models.Providers = slices.Clone(self.block.Providers)
 	}
@@ -401,7 +402,11 @@ func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context)
 	if view.ModelEgressPolicy() != AclComputeModelEgressAny {
 		return nil, ErrModelEgressUnwired
 	}
-	return view.NetworkModels(), nil
+	models := view.NetworkModels()
+	if device, ok := any(self.sidecar).(interface{ pausedDirectProviders() []string }); ok {
+		models.DirectPaused = device.pausedDirectProviders()
+	}
+	return models, nil
 }
 
 // Wires the network's compute block into the router's checks (§6.4, D-CACL-4): CACL-M12-03's InferComputeBlockSource.

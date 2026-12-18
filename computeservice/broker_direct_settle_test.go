@@ -259,7 +259,7 @@ func TestLookupAfterCacheLossChargesAnOverrunWhole(t *testing.T) {
 	for _, delivery := range []string{"the device's settlement", "a repeat"} {
 		answer := world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, nil)))
 		if answer.GetState() != protocol.InferSettleState_INFER_SETTLE_STATE_SETTLED || answer.GetProviderChargeNanoUsd() != whole ||
-			answer.GetChargeNanoUsd() != whole || answer.GetCoveredNanoUsd() != 0 {
+			answer.GetChargeNanoUsd() != whole || answer.GetCoveredNanoUsd() != 0 || answer.GetOverrunNanoUsd() != whole-250_000_000 {
 			t.Fatalf("%s answered %v", delivery, answer)
 		}
 	}
@@ -349,9 +349,28 @@ func TestMismatchFlagsNetwork(t *testing.T) {
 	}
 }
 
-// A network's second mismatch in 30 days refuses its direct calls at the authorization, model_refused naming mismatch,
-// while one mismatch leaves them, and the flags are BAL's to count.
-func TestSecondMismatchRefusesDirectCalls(t *testing.T) {
+// Two charges past their reservations pause only this network's calls to
+// the direct provider, and the refusal persists beyond the counting window.
+func TestDirectProviderPausesAfterUnansweredOverruns(t *testing.T) {
+	world := newTestSettleWorld(t, func(world *testDirectWorld) { world.ledger.roomNanoUsd = 250_000_000 })
+	world.publishModels(2)
+	for _, label := range []string{"request-1", "request-2"} {
+		request, authorized := world.admit(testComputeId(label), "{\"model\":\"glm-5.2-max\"}", 2)
+		receipt := world.adapter.issue(request.GetBodySha256(), &ComputeUsage{ModelId: "glm-5.2-max", InputTokens: 100_000, OutputTokens: 10_000})
+		answer := world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, receipt)))
+		if answer.GetOverrunNanoUsd() != 1_150_000_000 {
+			t.Fatalf("wrong settled excess %v", answer)
+		}
+	}
+	world.fixture.clock.Advance(45 * 24 * time.Hour)
+	world.publishModels(3)
+	request := world.request(testComputeId("request-3"), "{}")
+	request.CatalogVersion = 3
+	requireDirectRefusal(t, world.authorize(request), ComputeRefusalModelRefused, ComputeDirectRefusedPaused)
+}
+
+// Two within-reservation mismatches leave direct calls enabled (§44.7).
+func TestSecondMismatchWithinReservationsKeepsDirectCalls(t *testing.T) {
 	world := newTestSettleWorld(t, nil)
 	world.publishModels(2)
 	lie := func(label string) {
@@ -365,7 +384,7 @@ func TestSecondMismatchRefusesDirectCalls(t *testing.T) {
 	lie("request-3")
 	request := world.request(testComputeId("request-4"), `{}`)
 	request.CatalogVersion = 2
-	requireDirectRefusal(t, world.authorize(request), ComputeRefusalModelRefused, ComputeDirectRefusedMismatch)
+	world.answer(world.authorize(request))
 	// 30 days on, the first has aged out of the window
 	world.fixture.clock.Advance(30 * 24 * time.Hour)
 	world.publishModels(3)

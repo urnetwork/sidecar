@@ -11,13 +11,15 @@
 //	compute.redeem           a promotion code: Confirm (D-CORE-13)
 //	compute.auto_renew       §9.8's two modes
 //	compute.auto_renew.set   one mode's change: Confirm
+//	compute.overruns         visible direct-call overruns and provider questions
+//	compute.overruns.answer  a confirmed provider decision bound to its revision
 //	compute.charges          a page of charges, named on the device
 //	compute.statement        a month's statement, named on the device
 //	compute.spend            §9.13's recent UTC spend and all-time totals by one dimension, named on the device
 //	compute.refund           a Stripe lot's unspent part: Confirm, an act on money only a person takes
 //	compute.budget.raise     kind 21 through the gate, approval_pending until a person decides
 //
-// Redemption, auto-renew's changes and refunds run only from a control call whose ur confirmed on /dev/tty or in an
+// Provider decisions, redemption, auto-renew's changes and refunds run only from a control call whose ur confirmed on /dev/tty or in an
 // app's UI, never from mcp or hook; `ur compute redeem` also refuses a caller with a harness process among its
 // ancestors (§9.11), which the command checks before it calls. A budget raise is not a Confirm method: kind 21's
 // approval is the gate's, decided on an approval-capable device, and the caller's word adds nothing.
@@ -38,24 +40,32 @@ import (
 
 // The methods.
 const (
-	DaemonMethodComputeBalance      = "compute.balance"
-	DaemonMethodComputeLow          = "compute.low"
-	DaemonMethodComputePacks        = "compute.packs"
-	DaemonMethodComputeCheckout     = "compute.checkout"
-	DaemonMethodComputeRedeem       = "compute.redeem"
-	DaemonMethodComputeAutoRenew    = "compute.auto_renew"
-	DaemonMethodComputeAutoRenewSet = "compute.auto_renew.set"
-	DaemonMethodComputeCharges      = "compute.charges"
-	DaemonMethodComputeStatement    = "compute.statement"
-	DaemonMethodComputeSpend        = "compute.spend"
-	DaemonMethodComputeRefund       = "compute.refund"
-	DaemonMethodComputeBudgetRaise  = "compute.budget.raise"
+	DaemonMethodComputeBalance       = "compute.balance"
+	DaemonMethodComputeLow           = "compute.low"
+	DaemonMethodComputePacks         = "compute.packs"
+	DaemonMethodComputeCheckout      = "compute.checkout"
+	DaemonMethodComputeRedeem        = "compute.redeem"
+	DaemonMethodComputeAutoRenew     = "compute.auto_renew"
+	DaemonMethodComputeAutoRenewSet  = "compute.auto_renew.set"
+	DaemonMethodComputeOverruns      = "compute.overruns"
+	DaemonMethodComputeAnswerOverrun = "compute.overruns.answer"
+	DaemonMethodComputeCharges       = "compute.charges"
+	DaemonMethodComputeStatement     = "compute.statement"
+	DaemonMethodComputeSpend         = "compute.spend"
+	DaemonMethodComputeRefund        = "compute.refund"
+	DaemonMethodComputeBudgetRaise   = "compute.budget.raise"
 )
 
 // Params that name the call's network alone.
 type DaemonComputeParams struct {
 	// The call's network, empty for .ur's or the only one (§5.8).
 	Network string `json:"network,omitempty"`
+}
+
+// The confirmed request carries the displayed revision, including zero on a first stop.
+type DaemonComputeOverrunParams struct {
+	Network string `json:"network,omitempty"`
+	ComputeProviderDecision
 }
 
 // compute.packs's params.
@@ -275,6 +285,39 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 					return nil, err
 				}
 				return answer(client.SetAutoRenew(ctx, &params.ComputeAutoRenewChange))
+			},
+		},
+		{
+			Name:    DaemonMethodComputeOverruns,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.Agent != nil {
+					return nil, ErrComputeProviderChoice
+				}
+				params := &DaemonComputeChargesParams{}
+				client, err := open(call, params)
+				if err != nil {
+					return nil, err
+				}
+				return answer(client.Overruns(ctx, params.Cursor))
+			},
+		},
+		{
+			Name:    DaemonMethodComputeAnswerOverrun,
+			Network: true, Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !call.Confirmed {
+					return nil, errDaemonComputeUnconfirmed
+				}
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.Agent != nil {
+					return nil, ErrComputeProviderChoice
+				}
+				params := &DaemonComputeOverrunParams{}
+				client, err := open(call, params)
+				if err != nil {
+					return nil, err
+				}
+				return answer(struct{}{}, client.AnswerOverrun(ctx, params.ComputeProviderDecision, SidecarActConfirmed))
 			},
 		},
 		{

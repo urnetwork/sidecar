@@ -121,6 +121,15 @@ func ComputeRebuild(env operator.Env, ctx context.Context, settings *model.Compu
 		if err := model.ComputeProjectionRebuild(env, ctx, settings, snapshot); err != nil {
 			return err
 		}
+		questions, err := model.ComputeOverrunsInTx(ctx, tx, networkId)
+		if err != nil {
+			return err
+		}
+		for _, q := range questions {
+			if err := model.ComputeOverrunProject(env, ctx, networkId, q.Provider, q.Revision, q.Paused); err != nil {
+				return err
+			}
+		}
 		testHookBarrier("compute_rebuild.script.after", networkId.String())
 		rebuilt = true
 		return nil

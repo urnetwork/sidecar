@@ -257,11 +257,11 @@ type InferUsage struct {
 	// retention, never more than CacheWriteTokens; the shorter lifetime's writes are the difference (QD-1884).
 	CacheWriteLongTokens uint64 `json:"cache_write_long_tokens,omitempty"`
 	ChargeNanoUsd        uint64 `json:"charge_nano_usd,omitempty"`
-	// A remote call's whole charge, the provider's usage at the catalog's prices of the model it served, of which
-	// ChargeNanoUsd is the part charged, never past the call's budget reservation (§9.7): equal to it where URnetwork
-	// covered nothing, zero where the broker gave no charge.
+	// A remote call's whole charge, equal to the amount charged to the network (QD-1678).
 	ProviderChargeNanoUsd uint64 `json:"provider_charge_nano_usd,omitempty"`
-	// What URnetwork covered of the whole charge, the "URnetwork covered $x" a direct call's usage shows (§9.7).
+	// Part of the call's full amount past the budget reservation (§44.4).
+	OverrunNanoUsd uint64 `json:"overrun_nano_usd,omitempty"`
+	// Legacy covered amounts from older broker replies. New settlements return zero.
 	CoveredNanoUsd uint64 `json:"covered_nano_usd,omitempty"`
 	// Why the call's cache served less than its request shared with the one before, as the device labeled it
 	// (D-CACHE-23, infer_cache_miss.go); nil where it missed nothing or nothing compared it. It stays on the device.

@@ -34,27 +34,27 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"units", "input_tokens", "output_tokens", "cached_tokens", "seconds", "egress_bytes", "searches", "count",
 		"device_units", "provider_units", "pack_credits", "monthly_credits", "top_up_day_count", "failure_day_count",
 		"failure_run_count", "redeem_max_count", "redeem_count", "search_cap_override", "attempt", "approval_use",
-		"cache_write_tokens", "held_bytes",
+		"cache_write_tokens", "held_bytes", "overrun_count", "since_answer",
 	},
 	// times and UTC days
 	"time": {
 		"update_time", "create_time", "expire_time", "reversed_time", "start_time", "end_time", "settle_time",
 		"first_charge_day", "day", "top_up_day", "top_up_month", "next_retry_time", "last_day", "redeem_time",
 		"first_purchase_day", "accept_time", "state_time", "mismatch_time", "review_time", "period_start", "period_end",
-		"credit_expire_time",
+		"credit_expire_time", "first_time", "latest_time", "window_start", "answer_time",
 	},
 	// identifiers, enums, flags and versions
 	"code": {
 		"state", "kind", "market", "provider", "shard", "mode", "enabled", "off_reason", "period",
 		"paid_lot_required", "version", "catalog_version", "price_read", "terms_version", "clause", "draw_index",
-		"review", "tier", "source", "renew", "first_paid",
+		"review", "tier", "source", "renew", "first_paid", "paused", "answer", "revision", "binding_budget",
 	},
 	// another party's id for the same money, model or call: a PaymentIntent, a transaction, an order, a catalog id,
 	// an instance and its nonce, a Stripe customer, method or subscription, a store's subscription, the provider's id
 	// of the model it served, a review's ticket
 	"reference": {
 		"market_ref", "catalog_id", "provider_ref", "stripe_customer_id", "stripe_payment_method_id",
-		"stripe_subscription_id", "store_ref", "served_model", "review_ref", "stripe_sub",
+		"stripe_subscription_id", "store_ref", "declared_id", "served_model", "review_ref", "stripe_sub",
 	},
 	// keyed hashes (§9.11)
 	"hash": {"code_hash", "payer_hash"},
@@ -164,7 +164,7 @@ func TestComputeSchemaHoldsNoContentColumn(t *testing.T) {
 		"compute_charge_total", "compute_charge_pruned", "compute_op", "compute_auto_renew", "compute_dispute",
 		"compute_budget_raise", "compute_promo_code", "compute_promo_redemption", "compute_payer",
 		"compute_payer_day", "compute_terms", "compute_direct_mismatch", "compute_tier", "compute_reserve",
-		"compute_paygo",
+		"compute_paygo", "compute_overrun_question",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("MG-C1 creates %v, want %v", names, want)

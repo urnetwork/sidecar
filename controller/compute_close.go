@@ -194,8 +194,11 @@ func ComputeCloseNetwork(env operator.Env, ctx context.Context, settings *model.
 			return err
 		}
 		account, err := model.ComputeAccountInTx(env, ctx, tx, networkId)
-		if err != nil || account == nil {
+		if err != nil {
 			return err
+		}
+		if account == nil {
+			return model.ComputeOverrunDeleteInTx(ctx, tx, networkId)
 		}
 		if _, err := model.ComputeAccountForUpdateInTx(env, ctx, tx, networkId, now); err != nil {
 			return err
@@ -213,7 +216,10 @@ func ComputeCloseNetwork(env operator.Env, ctx context.Context, settings *model.
 			return ErrComputeCloseStoresChanged
 		}
 		answer.Closed = true
-		// a closed account admits no direct call, so nothing is left for the network's mismatches to refuse
+		// Closure ends provider choices and mismatch retention.
+		if err := model.ComputeOverrunDeleteInTx(ctx, tx, networkId); err != nil {
+			return err
+		}
 		if _, err := model.ComputeDirectMismatchDeleteNetworkInTx(env, ctx, tx, networkId); err != nil {
 			return err
 		}

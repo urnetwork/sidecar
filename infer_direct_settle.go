@@ -329,6 +329,7 @@ func inferDirectChargeOf(answer *protocol.InferSettleAnswer) *InferDirectCharge 
 			ChargeNanoUsd:         amount(answer.GetChargeNanoUsd()),
 			ProviderChargeNanoUsd: amount(answer.GetProviderChargeNanoUsd()),
 			CoveredNanoUsd:        amount(answer.GetCoveredNanoUsd()),
+			OverrunNanoUsd:        min(amount(answer.GetOverrunNanoUsd()), amount(answer.GetChargeNanoUsd())),
 		},
 		ServedModelId: answer.GetServedModel(),
 	}

@@ -106,16 +106,19 @@ type ComputeClientArgs struct {
 
 // A Sidecar's compute client. Construct with NewComputeClient.
 type ComputeClient struct {
-	ctx           context.Context
-	cancel        context.CancelFunc
-	host          computeClientHost
-	settings      *ComputeClientSettings
-	inferSettings *InferSettings
-	sources       *ComputeLabelSources
-	clock         Clock
-	log           Logger
-	low           computeLowTracker
-	lowListeners  *CallbackList[ComputeLowListener]
+	ctx              context.Context
+	cancel           context.CancelFunc
+	host             computeClientHost
+	settings         *ComputeClientSettings
+	inferSettings    *InferSettings
+	sources          *ComputeLabelSources
+	clock            Clock
+	log              Logger
+	low              computeLowTracker
+	overrunNetworkId Id
+	overrunNotices   map[string]computeOverrunNotice
+	pausedProviders  []string
+	lowListeners     *CallbackList[ComputeLowListener]
 	// A read asked for by a hint, a resync or a refused hold: one waits at most, so a burst asks once.
 	asks chan struct{}
 	// Closed when the loop has returned; closed at once for a manual client.
@@ -945,6 +948,11 @@ func (self *ComputeClient) readBalance(ctx context.Context) error {
 		return nil
 	}
 	_, err := self.Balance(ctx)
+	if err == nil {
+		if _, ok := self.host.(*Sidecar); ok {
+			_, _ = self.Overruns(ctx, "")
+		}
+	}
 	return err
 }
 

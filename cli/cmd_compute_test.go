@@ -30,14 +30,14 @@ type testUrComputeStand struct {
 }
 
 // The methods ur compute calls, Confirm where the root's are.
-var testUrComputeConfirmMethods = []string{sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeAutoRenewSet, sidecar.DaemonMethodComputeRefund}
+var testUrComputeConfirmMethods = []string{sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeAutoRenewSet, sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeAnswerOverrun}
 
 func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 	methods := []*sidecar.DaemonMethod{}
 	for _, name := range []string{
 		sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputePacks, sidecar.DaemonMethodComputeCheckout,
 		sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeAutoRenew, sidecar.DaemonMethodComputeAutoRenewSet,
-		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeSpend,
+		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun, sidecar.DaemonMethodComputeSpend,
 		sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgetRaise,
 	} {
 		methods = append(methods, &sidecar.DaemonMethod{
@@ -434,6 +434,18 @@ func TestUrComputeChargesSayWhatRanPastTheBudgetsRoom(t *testing.T) {
 	}
 }
 
+// The CLI names the exact limit, without guessing for an older charge.
+func TestUrComputeBindingBudget(t *testing.T) {
+	cli, output := testUrComputeCli(t, newTestUrComputeStand())
+	agent := &sidecar.ComputeDisplayName{Text: "builder", Trust: sidecar.ComputeNamePlain}
+	printUrComputeBindingBudget(cli, "agent_day", agent, 1_950_000_000)
+	printUrComputeBindingBudget(cli, "ceiling_day", nil, 150_000_000)
+	printUrComputeBindingBudget(cli, "", agent, 1)
+	if got := output.stdout.String(); got != "  $1.95 past builder's budget (daily)\n  $0.15 past device ceiling (daily)\n" {
+		t.Fatalf("binding budget %q", got)
+	}
+}
+
 // A raise files kind 21, prints the approval to decide, asks again each interval while it is pending, and ends once the
 // approved raise reached the broker; the current amount comes from the device's budgets, and with no budget view
 // nothing is filed.
@@ -545,6 +557,34 @@ func TestUrComputeBudgetListWaitsForItsView(t *testing.T) {
 	}
 }
 
+// A provider choice is confirmed on the terminal, refers to the revision
+// just displayed and cannot be inspected or changed by a harness caller.
+func TestUrComputeProviderChoice(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeOverruns] = []any{&sidecar.ComputeOverrunsView{CanAnswer: true, Providers: []*sidecar.ComputeProviderStatus{{Provider: "saygm", State: "paused", Open: true, Revision: 7}}}}
+	cli, output := testUrComputeCli(t, stand)
+	args := []string{"ur", "compute", "providers", "keep", "saygm", "--network=net-a"}
+	if code := cli.main(context.Background(), args); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	calls, confirmed, params := stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun}) || !slices.Equal(confirmed, []bool{false, true}) {
+		t.Fatalf("calls %v confirmed %v", calls, confirmed)
+	}
+	var choice sidecar.DaemonComputeOverrunParams
+	if err := json.Unmarshal(params[1], &choice); err != nil || choice.Provider != "saygm" || choice.Answer != "keep" || choice.Network != "net-a" || choice.Revision != 7 {
+		t.Fatalf("choice %s: %v", params[1], err)
+	}
+	stand.reset()
+	stand.underHarness = true
+	if code := cli.main(context.Background(), args); code == urExitOk {
+		t.Fatal("a harness answered")
+	}
+	if calls, _, _ := stand.recorded(); len(calls) > 0 {
+		t.Fatalf("the harness reached %v", calls)
+	}
+}
+
 // ur daemon serves each compute method once, on its call's network, redemption, auto-renew's change and refunds as
 // Confirm methods; a target that hosts no Sidecar serves none; and ur native-host relays none of them (QD-1253).
 func TestUrDaemonServesTheComputeMethodsOnce(t *testing.T) {
@@ -552,7 +592,7 @@ func TestUrDaemonServesTheComputeMethodsOnce(t *testing.T) {
 	for _, name := range []string{
 		sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeLow, sidecar.DaemonMethodComputePacks,
 		sidecar.DaemonMethodComputeCheckout, sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeAutoRenew,
-		sidecar.DaemonMethodComputeAutoRenewSet, sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement,
+		sidecar.DaemonMethodComputeAutoRenewSet, sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,
 		sidecar.DaemonMethodComputeSpend, sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgetRaise,
 	} {
 		served := 0
