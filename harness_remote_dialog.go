@@ -11,7 +11,8 @@ import (
 // credentials, approval nor disclosure acknowledgement is a choice.
 func harnessRemoteAnswer(request *HarnessUiRequest, answer *HarnessUiResponse) bool {
 	clean := harnessRelayedDialog(request)
-	if clean == nil || answer == nil || answer.Id != clean.Id || answer.Acknowledged {
+	if clean == nil || answer == nil || answer.Id != clean.Id || answer.Acknowledged ||
+		(clean.Method != HarnessUiSelect && clean.Method != HarnessUiConfirm) {
 		return false
 	}
 	if answer.Cancelled {
