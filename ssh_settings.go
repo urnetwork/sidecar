@@ -14,6 +14,8 @@ type SshSettings struct {
 	EnclaveSessionMaxCount int
 	// A session idle for this long closes.
 	SessionIdleTimeout time.Duration
+	// Maximum lifetime of a single unconsumed native login review.
+	CommandReviewTimeout time.Duration
 	// How often to recheck the authority of a silent command.
 	CommandRecheckInterval time.Duration
 	// QD-1416 bounds the origin-only handshake on a roster read.
@@ -38,6 +40,7 @@ func DefaultSshSettings() *SshSettings {
 	return &SshSettings{
 		ClientSessionMaxCount:      16,
 		EnclaveSessionMaxCount:     64,
+		CommandReviewTimeout:       time.Minute,
 		CommandRecheckInterval:     time.Second,
 		SessionIdleTimeout:         12 * time.Hour,
 		RemoteHarnessProbeInterval: time.Minute,

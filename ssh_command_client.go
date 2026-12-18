@@ -54,6 +54,8 @@ func (self *sshInteractive) resize(size sshShellSize) error {
 
 // One caller owns this result. Archive no proof or secret on failure.
 type sshCommandClient struct {
+	matches    func(*sshDeviceGrant) bool
+	onStart    func()
 	op         sshOperation
 	settings   *SshSettings
 	current    func() bool
@@ -104,7 +106,7 @@ func (self *sshCommandClient) serve(link *sshDeviceLink, requests <-chan *ssh.Re
 	live := func() bool {
 		return self.current != nil && self.current() && link.grant.verify() == nil && link.grant.login == self.op.user
 	}
-	if !live() || !sshEffectSameOrigin(self.origin, binding.Origin) || self.op.operation == "shell" && self.onOpen == nil || self.op.operation != "lookup" && self.onOutput == nil {
+	if !live() || self.matches != nil && !self.matches(link.grant) || !sshEffectSameOrigin(self.origin, binding.Origin) || self.op.operation == "shell" && self.onOpen == nil || self.op.operation != "lookup" && self.onOutput == nil {
 		return ErrSshCommandRefused
 	}
 	raw, err := self.op.proof(self.settings, binding, sign)
@@ -129,6 +131,9 @@ func (self *sshCommandClient) serve(link *sshDeviceLink, requests <-chan *ssh.Re
 	accepted, err = link.channel.SendRequest(self.op.operation, true, body)
 	if !accepted || err != nil || !live() {
 		return ErrSshCommandRefused
+	}
+	if self.onStart != nil {
+		self.onStart()
 	}
 	drained := make(chan error, 2)
 	read := func(stream io.Reader, stderr bool) {

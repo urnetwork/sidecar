@@ -5703,7 +5703,12 @@ func (self *Sidecar) Enclaves() *SidecarEnclaves        // List() json; Create(j
                                                         // (§11.7); GrantMailbox(on) error (CO-20); Held(name)
                                                         // json; Release(name, refsJson) error, kind 24
                                                         // (§7.8); sponsor consent follows §20.4
-func (self *Sidecar) OpenSsh(host string, user string, cols int, rows int, listener SidecarSshListener) (*SidecarSshSession, error)
+func (self *Sidecar) OpenSsh(host string, user string, cols int, rows int, listener SidecarSshListener) (*SidecarSshSession, error) // agent shell only
+func (self *Sidecar) PreviewRootSsh(host string, cols int, rows int) (string, error)
+func (self *Sidecar) OpenConfirmedRootSsh(reference string, confirmed bool, listener SidecarSshListener) (*SidecarSshSession, error)
+func (self *SidecarSshSession) Write(data []byte) error
+func (self *SidecarSshSession) Resize(cols int, rows int) error
+func (self *SidecarSshSession) Close()
 func (self *Sidecar) Agents() *SidecarAgents            // List() json; Send(json) json; Broadcast(json) json;
                                                         // Inbox(json) json; Graph(json) json (§20.8), retired agents too when asked; AddListener(...)
 func (self *Sidecar) Calendar() *SidecarCalendar        // Links() json, never a secret; SetLink(json) error, its
@@ -5814,6 +5819,8 @@ func (self *Sidecar) SetSafetyClassifierHost(host SidecarSafetyClassifierHost)  
                                                         // error); Classify(handle, idsJson) (string, error), two
                                                         // logits a window; Unload(handle)
 ```
+
+The native app presents the root preview’s host, network, enclave id, incarnation, user, terminal size and host key fingerprint. Only the app’s own UI confirms the one-use reference on that same connection (QD-2112). The listener receives JSON events with base64 `data` and optional `stderr` followed by `exit` with the status, or `closed` on interruption. Closing a session ends its stream. No operation reconnects or replays a command.
 
 Store purchases are the app's (StoreKit, Play Billing); the sdk only reports the store's transaction to `api` for verification (`Compute().StorePurchase`, §14.3), as Pro's do today, the app setting the purchase's `appAccountToken` (Play: its obfuscated account id) to the network id so the credit lands in that network, and offering the products only where `Balance()` says the person may buy and Q-BAL-13 has opened sales.
 

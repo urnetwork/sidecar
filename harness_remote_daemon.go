@@ -59,6 +59,7 @@ func (self *harnessDaemonRemote) control(call *DaemonCall) *HarnessRemoteControl
 	ctx, cancel := context.WithCancel(context.Background())
 	control := call.Sidecar.NewHarnessRemoteControl(ctx)
 	control.presence = self.presence
+	control.terminalOwner = self.terminalOwner(call)
 	self.controls[key] = control
 	go func() {
 		<-key.done
@@ -99,4 +100,24 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 func harnessRemoteDaemonMethod(person func(context.Context, *DaemonCall) bool, presence func(*Sidecar) SidecarPresenceCheck) *DaemonMethod {
 	server := &harnessDaemonRemote{controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person, presence: presence}
 	return &DaemonMethod{Name: HarnessDaemonMethodRemote, Network: true, Confirm: true, Handler: server.handle}
+}
+
+// Pin the confirmed control to the actual process. A recycled PID, an
+// unreadable parent or a process inside a container is never a person.
+func (self *harnessDaemonRemote) terminalOwner(call *DaemonCall) func(context.Context) bool {
+	peer := int(call.Hello.PeerPid)
+	table := SystemProcessTable()
+	initial, err := table.Process(peer)
+	if err != nil || initial == nil || !initial.Identity.Known() || initial.Identity.Pid != peer || call.Hello.Mode != DaemonModeControl || call.Hello.fromContainer {
+		return func(context.Context) bool { return false }
+	}
+	identity := initial.Identity
+	witness := &DaemonCall{Hello: &DaemonHello{PeerPid: call.Hello.PeerPid, Mode: DaemonModeControl}, NetworkId: call.NetworkId, Sidecar: call.Sidecar, Confirmed: call.Confirmed, SessionDone: call.SessionDone}
+	return func(ctx context.Context) bool {
+		if !self.admitted(ctx, witness) {
+			return false
+		}
+		current, err := table.Process(peer)
+		return err == nil && current != nil && current.Identity == identity
+	}
 }

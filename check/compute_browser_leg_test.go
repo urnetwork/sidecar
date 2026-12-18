@@ -47,7 +47,7 @@ var computeSdkSurfaceTypes = []string{
 }
 
 var computeSdkSurfaceAccessors = []string{
-	"NewHarness", "RemoteHarnesses", "Compute", "Models", "Enclaves", "OpenSsh", "Agents", "Calendar", "Connections",
+	"NewHarness", "RemoteHarnesses", "Compute", "Models", "Enclaves", "OpenSsh", "PreviewRootSsh", "OpenConfirmedRootSsh", "Agents", "Calendar", "Connections",
 	"SetConnectHost", "Listeners", "Disclosures", "AckDisclosure", "AckNetworkDisclosure", "SetLocalInferenceHost",
 	"AutoApprovals", "Support", "SetSafetyClassifierHost",
 }
