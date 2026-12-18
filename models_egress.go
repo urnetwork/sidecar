@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -75,21 +74,7 @@ func (self ModelEgress) parts() (string, string, bool) {
 // Holds the known egress vocabulary, using the application's lowercase two-letter country codes: the syntax alone,
 // which the models key's settings bound (checkModelEgressEntry).
 func (self ModelEgress) valid() bool {
-	kind, target, hasTarget := self.parts()
-	if !hasTarget {
-		return self == ModelEgressDevice || self == ModelEgressAuto
-	}
-	switch kind {
-	case "auto":
-		return len(target) == 2 && 'a' <= target[0] && target[0] <= 'z' && 'a' <= target[1] && target[1] <= 'z'
-	case "exit":
-		return aclComputeSlug(target)
-	case "enclave":
-		return target != "" && strings.TrimSpace(target) == target && strings.IndexFunc(target, func(c rune) bool {
-			return c == ':' || !unicode.IsGraphic(c) || c == unicode.ReplacementChar
-		}) < 0
-	}
-	return false
+	return modelExitSyntax(string(self))
 }
 
 // An egress key and its choice by their syntax alone: the key is default or a remote provider's slug, never the local

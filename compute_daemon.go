@@ -140,7 +140,9 @@ type DaemonComputeLowReply struct {
 
 // What the compute methods act through: a nil Client takes the call's Sidecar's ComputeClient.
 type DaemonComputeBackends struct {
-	Client func(sidecar *Sidecar) (*ComputeClient, error)
+	// Peer ancestry, evaluated by the control daemon outside the client lock.
+	Personal func(context.Context, *DaemonCall) bool
+	Client   func(sidecar *Sidecar) (*ComputeClient, error)
 }
 
 // The params of a call that do not decode, or of an unbound call: the text names nothing they held.
@@ -314,7 +316,8 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(client.spendRecent(ctx, by, nil))
+				personal := call.Hello != nil && call.Hello.Mode == DaemonModeControl && call.Agent == nil && backends.Personal != nil && backends.Personal(ctx, call)
+				return answer(client.readRecentSpend(ctx, by, computeSpendReadOptions{personal: personal}))
 			},
 		},
 		{

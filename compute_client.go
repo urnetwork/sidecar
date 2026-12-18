@@ -457,11 +457,13 @@ func (self *ComputeClient) SpendRecentJSON(ctx context.Context, by ComputeSpendB
 
 // Reads the recent window for the daemon or app with its original enrollment scope.
 func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, encode func(*ComputeSpendView, error) error) (*ComputeSpendView, error) {
-	return self.readRecentSpend(ctx, by, computeSpendReadOptions{encode: encode})
+	return self.readRecentSpend(ctx, by, computeSpendReadOptions{encode: encode, personal: true})
 }
 
 // Optional consent checks and response handling for one scoped Spend read.
 type computeSpendReadOptions struct {
+	// Only the app or a person's control session may add local account usage.
+	personal     bool
 	consent      *computeSpendPermission
 	hostConsent  func() error
 	encode       func(*ComputeSpendView, error) error
@@ -662,6 +664,9 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 	var view *ComputeSpendView
 	if err == nil {
 		view = self.labeler(ctx).SpendView(spend)
+		if options.personal && core != nil && view != nil {
+			view.Plans = core.personalPlanUsage(ctx, identity.SidecarId, self.clock.Now())
+		}
 	}
 	if options.encode != nil {
 		err = options.encode(view, err)

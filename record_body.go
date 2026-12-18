@@ -32,6 +32,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -702,6 +703,26 @@ func recordModelManifestValidate(body *protocol.ModelManifest, writer bool) erro
 	return errors.Join(checks...)
 }
 
+// A device, an automatic exit optionally scoped to a country, a named
+// exit or an enclave. No empty name, nested selection or control byte.
+func modelExitSyntax(value string) bool {
+	kind, target, hasTarget := strings.Cut(value, ":")
+	if !hasTarget {
+		return value == "device" || value == "auto"
+	}
+	switch kind {
+	case "auto":
+		return len(target) == 2 && 'a' <= target[0] && target[0] <= 'z' && 'a' <= target[1] && target[1] <= 'z'
+	case "exit":
+		return aclComputeSlug(target)
+	case "enclave":
+		return target != "" && strings.TrimSpace(target) == target && strings.IndexFunc(target, func(c rune) bool {
+			return c == ':' || !unicode.IsGraphic(c) || c == unicode.ReplacementChar
+		}) < 0
+	}
+	return false
+}
+
 // ModelCallBody.route (DESIGN-COMPUTE §6.8): where a call ran. A hook's or a harness's own model_call has none.
 const (
 	RecordModelCallRouteLocal  = "local"
@@ -711,7 +732,7 @@ const (
 )
 
 // model_call (RECORD.md section 12, DESIGN-COMPUTE §6.8, D-INFER-4): model, provider and request id within their bytes;
-// a route, where there is one, of local, tee or direct; an attestation only on the TEE route; and the platform field at
+// a route, where there is one, of local, tee, direct or plan; an attestation only on the TEE route; and the platform field at
 // evidence 4, attested, only on the TEE route with the attestation set and naming the profile it verified, else at
 // declared or reported. No other field of the body carries evidence, so nothing claims more than what is behind it:
 // weaker evidence is never presented as attested (D-RECORD-11). A writer holds a body to it before it seals, and a
@@ -726,6 +747,7 @@ func recordModelCallValidate(body *protocol.ModelCallBody) error {
 		recordBodyRule(route == "" || route == RecordModelCallRouteLocal || route == RecordModelCallRouteTee || route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan,
 			"unknown model route of %d bytes", len(route)),
 		recordBodyRule(route != RecordModelCallRoutePlan || ((body.GetProvider() == "chatgpt" || body.GetProvider() == "grok") && body.GetReportedMicroUsd() == 0 && body.GetCatalogVersion() == 0), "a plan call names a non-plan provider, broker catalog or charge"),
+		recordBodyRule(body.GetExit() == "" || ((route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan) && len(body.GetExit()) <= settings.ModelCallFieldByteCount && modelExitSyntax(body.GetExit())), "an invalid model exit or one on another route"),
 		recordBodyRule(body.GetAttestation() == nil || route == RecordModelCallRouteTee, "an attestation off the tee route"),
 	}
 	if context := body.GetContext(); context != nil {

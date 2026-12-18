@@ -1419,7 +1419,7 @@ message AttestationBody {                   // attestation (M6), by a person's d
 
 ## 12. Model receipts
 
-**Plan exits (QD-1737, QD-1740, QD-1775).** Record the plan route as `plan`. For a remote call retain the chosen exit as `device`, `auto`, `auto:<country>`, `exit:<name>` or `enclave:<name>`. Local calls and hooks leave it empty. QD-1737 originally proposed field 16. DESIGN-COMPUTE §6.8 assigns `ModelCallBody.tier` to 16 and `seller_choice` to 17. Under QD-1947, keep the exit on the usage entry until C-26 declares `string exit = 18` on `ModelCallBody`. Only then add the field to the fence.
+**Plan exits (QD-1737, QD-1740, QD-1775, QD-1947).** A plan call records route `plan`. Direct and plan calls keep their chosen exit on the receipt. A local call and a hook leave it empty. DESIGN-COMPUTE.md 6.8 defines the extension fields 11 through 17, including `tier` at 16 and `seller_choice` at 17. A reader of an older receipt treats the absent exit as unknown.
 
 D-CTX-5 keeps per-request signing out of scope, because it needs an HTTP proxy that PLAN.md lacks, and this document adds no proxy. So a model receipt is not a signature on each request. It is three records that need no proxy, joined by run, grant and time, so product copy says per grant and 5-minute window, with calls recorded per request from the harness at `hook` strength (Q-RECORD-5; QD-581):
 
@@ -1450,6 +1450,8 @@ message ModelCallBody {                     // model_call (M6)
   uint64 cache_read_tokens = 6; uint64 cache_write_tokens = 7;
   uint64 reported_micro_usd = 8;            // the harness's own amount, else 0
   int64 started_millis = 9; uint32 duration_millis = 10;
+  // Fields 11 through 17 are in DESIGN-COMPUTE.md 6.8.
+  string exit = 18;                         // device, auto, auto:<country>, exit:<name> or enclave:<name>
 }
 ```
 

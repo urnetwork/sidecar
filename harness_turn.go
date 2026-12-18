@@ -716,7 +716,6 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		Billing: harnessMeterBilling(resolution.Entry)}
 	if resolution.Entry.Kind == InferCatalogKindPlan && stream.actualUsage != nil {
 		response.Plan = resolution.Entry.Provider
-		response.Exit = stream.actualUsage.planExit
 	}
 	response.RunNanoUsd = self.countUsage(response.Call, failure == nil)
 	hasTools := len(stream.toolIndexes) != 0
