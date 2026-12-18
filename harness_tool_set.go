@@ -45,7 +45,7 @@ func harnessEstimateTokens(settings *HarnessSettings, byteCount int) int64 {
 
 // The tokens one tool's declaration takes in a request: its name, description and schema.
 func harnessToolTokens(settings *HarnessSettings, tool HarnessTool) int64 {
-	return harnessEstimateTokens(settings, len(tool.Name())+len(tool.Description())+len(tool.Schema()))
+	return harnessEstimateTokens(settings, len(tool.Name())+len(tool.Description())+len(harnessJobSchema(tool)))
 }
 
 // The tool budget of a model: the catalog's where it gives one, else ToolBudgetFraction of its window; 0 where there
@@ -274,7 +274,7 @@ func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previ
 			}
 			declaration.Parameters = bytes.Clone(declaration.Parameters)
 		} else {
-			schema := tool.Schema()
+			schema := harnessJobSchema(tool)
 			if schema == nil {
 				// A nil RawMessage in a Pi declaration is recorded as JSON null.
 				schema = []byte("null")

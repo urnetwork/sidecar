@@ -89,7 +89,11 @@ func (self *harnessAgent) noteEnvironment(ctx context.Context, messages *[]*Harn
 	}
 	marker, inventory, _ := strings.Cut(output.Stdout, "\n")
 	if marker == "workspace" && self.enclaveDir == "" {
-		self.enclaveDir = harnessAttemptSource
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.enclaveDir = harnessAttemptSource
+		}()
 		marker, inventory, _ = strings.Cut(inventory, "\n")
 	}
 	switch marker {

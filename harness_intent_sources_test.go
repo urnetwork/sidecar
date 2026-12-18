@@ -163,3 +163,35 @@ func TestHarnessPlanFirstSteer(t *testing.T) {
 		t.Fatalf("corrected turn: file %q, %v", data, err)
 	}
 }
+
+// Show the accepted lanes and their longest dependency chain. Keep launch
+// instructions out of a review card, even for steps that name a child.
+func TestHarnessPlanFirstGraph(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	plan := &AgentWorkPlan{Goal: "Prepare files", Steps: []AgentWorkStep{
+		{Id: "draft", Title: "Write the text", State: AgentWorkTodo, Estimate: 4, Makes: []string{"notes.txt"}},
+		{Id: "count", Title: "Count rows", State: AgentWorkTodo, Estimate: 2, Agent: &AgentWorkLaunch{Model: harnessTestModel, Instructions: "private instructions"}},
+		{Id: "verify", Title: "Review the draft", State: AgentWorkTodo, After: []string{"draft"}, Estimate: 3, Agent: &AgentWorkLaunch{Model: harnessTestModel, Instructions: "private instructions"}},
+	}}
+	revision, err := agent.run.work.apply(t.Context(), "plan", &agentWorkUpdate{Plan: plan}, world.clock.Now(), world.harness.workSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.planning = harnessPlanning{required: true}
+	if err := agent.startReadySteps(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ready := agent.run.work.readyChildren(); len(ready) != 1 || ready[0].Id != "count" {
+		t.Fatalf("review consumed an independent child step: %+v", ready)
+	}
+	got, card := agent.currentPlan()
+	if got != revision || strings.Contains(card, "private instructions") {
+		t.Fatalf("wrong plan revision or fields: %s", card)
+	}
+	for _, label := range []string{"Lane 1", "Critical path · draft → verify", "after draft", "makes notes.txt", "4 min", "pass 1", "child agent"} {
+		if !strings.Contains(card, label) {
+			t.Fatalf("missing %q from %q", label, card)
+		}
+	}
+}

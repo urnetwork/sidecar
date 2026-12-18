@@ -70,9 +70,11 @@ func TestHarnessRgOptInRegistry(t *testing.T) {
 		tool.Mode() != HarnessToolParallel || !json.Valid(tool.Schema()) {
 		t.Fatalf("rg registration is not a local R/parallel tool: %v %v", tool, spec)
 	}
-	call := &HarnessPiToolCall{Name: HarnessToolRg}
-	if agent.callWrites(call) || agent.batchSequential([]*HarnessPiToolCall{call}, make([]*harnessCallResult, 1)) {
-		t.Fatal("the normal call scheduler classifies rg as a writer or sequential")
+	call := &HarnessPiToolCall{Name: HarnessToolRg, Arguments: json.RawMessage(`{"pattern":"needle"}`)}
+	keys := agent.batchKeys([]*HarnessPiToolCall{call}, make([]*harnessCallResult, 1))
+	if agent.batchTurnWide([]*HarnessPiToolCall{call}, make([]*harnessCallResult, 1)) || len(keys[0]) != 1 ||
+		keys[0][0].Writes || keys[0][0].Kind != "workspace" {
+		t.Fatalf("the call scheduler classifies rg as a writer or turn-wide: %v", keys[0])
 	}
 	if _, err := newHarnessToolSet(agent.harness.settings, agent.harness.Tools(), HarnessProfileEnclave,
 		[]string{HarnessToolRg}, "", 2048); !errors.Is(err, ErrHarnessToolOutsideProfile) {

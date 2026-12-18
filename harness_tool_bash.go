@@ -192,6 +192,9 @@ func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, 
 		directory = call.enclaveDir
 	}
 	capture := newHarnessEnclaveProcess(self.settings)
+	if call.job != nil {
+		call.job.watch(capture.snapshot)
+	}
 	process, err := self.container.Exec(ctx, &EnclaveContainerExec{
 		User:   harnessBashUser,
 		Dir:    directory,
