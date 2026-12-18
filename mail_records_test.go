@@ -429,3 +429,38 @@ func TestMailRecordsReceiverRepair(t *testing.T) {
 		t.Fatal("posted a changed key")
 	}
 }
+
+func TestMailRecordsHistoryDoesNotAcceptUnattributedData(t *testing.T) {
+	event := &MailRecordChange{Owner: "_dmarc.shop.example.", Type: "CNAME", Action: "step.quarantine", Time: 10}
+	row := &MailRecord{Owner: event.Owner, Type: event.Type}
+	zone := &MailDomain{Domain: "shop.example", Kind: "custom", Management: "managed", Stage: "quarantine", Hold: "unsigned 7 192.0.2.0/24",
+		History: []*MailRecordChange{event}, Records: []*MailRecord{row}}
+	if !zone.validHistory() {
+		t.Fatal("valid management details refused")
+	}
+	for _, bad := range []string{"private", "unsigned 10 192.0.2.3/32", "unsigned 7 ::1/48", "unsigned 1 192.0.2.7/24"} {
+		zone.Hold = bad
+		if zone.validHistory() {
+			t.Fatal("invalid hold accepted")
+		}
+	}
+	zone.Hold = ""
+	event.Action = "step.custom"
+	if zone.validHistory() {
+		t.Fatal("unbounded stage accepted")
+	}
+	event.Action = "repair"
+	zone.Records = []*MailRecord{row, row}
+	if zone.validHistory() {
+		t.Fatal("ambiguous row accepted")
+	}
+	zone.Records = nil
+	if zone.validHistory() {
+		t.Fatal("absent row accepted")
+	}
+	zone.Records = []*MailRecord{row}
+	zone.Departed = 100
+	if zone.validHistory() {
+		t.Fatal("departed domain accepted management")
+	}
+}

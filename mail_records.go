@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -23,12 +25,18 @@ type MailRecords struct {
 
 // A label, alias, scope or verified customer domain.
 type MailDomain struct {
-	Domain  string        `json:"domain"`
-	Kind    string        `json:"kind"`
-	Prompt  string        `json:"prompt"`
-	Device  string        `json:"device"`
-	Checked int64         `json:"checked"`
-	Records []*MailRecord `json:"records"`
+	Departed   int64               `json:"departed,omitempty"`
+	Management string              `json:"management,omitempty"`
+	Stage      string              `json:"stage,omitempty"`
+	Since      int64               `json:"since,omitempty"`
+	Hold       string              `json:"hold,omitempty"`
+	History    []*MailRecordChange `json:"history,omitempty"`
+	Domain     string              `json:"domain"`
+	Kind       string              `json:"kind"`
+	Prompt     string              `json:"prompt"`
+	Device     string              `json:"device"`
+	Checked    int64               `json:"checked"`
+	Records    []*MailRecord       `json:"records"`
 }
 
 // One authoritative finding and, where applicable, a repair on this device.
@@ -106,6 +114,83 @@ func (self *SidecarApi) requestMailRecords(ctx context.Context, method, path, op
 				return nil, ErrSidecarApiReply
 			}
 		}
+		if !domain.validHistory() {
+			return nil, ErrSidecarApiReply
+		}
 	}
 	return answer, nil
+}
+
+// One visible repair or managed-policy event. Owner is the public record name.
+type MailRecordChange struct {
+	Owner  string `json:"owner"`
+	Type   string `json:"type"`
+	Action string `json:"action"`
+	Time   int64  `json:"time"`
+}
+
+// Keep the API's new projection tied to currently visible records. Nothing from an audit request,
+// actor or unrelated network is an allowed history label.
+func (self *MailDomain) validHistory() bool {
+	if self.Departed < 0 || self.Since < 0 || !slices.Contains([]string{"", "managed", "leaving"}, self.Management) ||
+		!slices.Contains([]string{"", "none", "quarantine", "reject"}, self.Stage) {
+		return false
+	}
+	managed := self.Management != "" || self.Stage != "" || self.Since != 0 || self.Hold != ""
+	if self.Kind != "custom" && (self.Departed > 0 || managed) || self.Departed > 0 && (managed || len(self.History) > 0) {
+		return false
+	}
+	if managed && (self.Management == "" || !mailRecordsHold(self.Hold)) {
+		return false
+	}
+	if len(self.History) == 0 {
+		return true
+	}
+	type record struct{ owner, rrtype string }
+	visible := map[record]int{}
+	for _, row := range self.Records {
+		if row == nil {
+			return false
+		}
+		visible[record{row.Owner, row.Type}]++
+	}
+	for _, event := range self.History {
+		if event == nil || event.Time <= 0 || visible[record{event.Owner, event.Type}] != 1 {
+			return false
+		}
+		if event.Action == "repair" {
+			continue
+		}
+		change, stage, ok := strings.Cut(event.Action, ".")
+		if !ok || self.Kind != "custom" || event.Owner != "_dmarc."+strings.TrimSuffix(self.Domain, ".")+"." ||
+			!slices.Contains([]string{"none", "quarantine", "reject"}, stage) ||
+			!slices.Contains([]string{"manage", "leave", "removed", "changed", "reports", "unsigned", "resume", "step", "stop"}, change) {
+			return false
+		}
+	}
+	return true
+}
+
+// Accept only a bounded aggregate from the current management status.
+func mailRecordsHold(value string) bool {
+	switch value {
+	case "", "cache", "waiting_for_reports", "removed":
+		return true
+	}
+	parts := strings.Split(value, " ")
+	if len(parts) != 3 || parts[0] != "unsigned" {
+		return false
+	}
+	count, err := strconv.ParseUint(parts[1], 10, 64)
+	if err != nil || count == 0 {
+		return false
+	}
+	prefix, err := netip.ParsePrefix(parts[2])
+	if err != nil || prefix != prefix.Masked() || prefix.Addr().Is4In6() {
+		return false
+	}
+	if prefix.Addr().Is4() {
+		return prefix.Bits() == 24
+	}
+	return prefix.Bits() == 48
 }
