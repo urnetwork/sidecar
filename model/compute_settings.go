@@ -245,10 +245,9 @@ type ComputeLedgerSettings struct {
 	EnclaveGpuPurchasesNanoUsd int64
 	// §9.6's enclave interval: running time is written every 10 minutes and the next 10 held.
 	EnclaveInterval time.Duration
-	// §9.9's indexer enclave: a reserve of 7 days of its price, then 72 hours of grace. §48.13's month reserve
-	// replaces the 7-day reserve at M14 (tier-month-reserve-shapes), MonthReserveTime below; the grace stays.
-	IndexerReserveTime time.Duration
-	IndexerGraceTime   time.Duration
+	// §9.9's indexer enclave: past its month reserve (§48.13, MonthReserveTime below), 72 hours of grace at
+	// suspension, its intervals held past the floor by up to that much of its price.
+	IndexerGraceTime time.Duration
 
 	// §48.4 and §48.5's compute tiers, in 48.4's order: Compute Mini at $14.99 with 5 compute credits a month, Compute
 	// Pro at $29.99 with 15, Compute Ultra at $99.99 with 70 (CO-121, Q-TIER-1, Q-TIER-12).
@@ -578,7 +577,6 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		EnclaveNewAccountWait:      24 * time.Hour,
 		EnclaveGpuPurchasesNanoUsd: usd(50),
 		EnclaveInterval:            10 * time.Minute,
-		IndexerReserveTime:         7 * day,
 		IndexerGraceTime:           72 * time.Hour,
 
 		TierPlans: []ComputeTierPlanSettings{
