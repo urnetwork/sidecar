@@ -66,11 +66,13 @@ func scrubIdentity(text []byte) *scrubDecoded {
 // What one text's decodings may still spend.
 type scrubDecodeBudget struct {
 	remaining int
+	omitted   bool
 }
 
 // Takes byteCount from the budget: false, and nothing taken, past it.
 func (self *scrubDecodeBudget) take(byteCount int) bool {
 	if self.remaining < byteCount {
+		self.omitted = true
 		return false
 	}
 	self.remaining -= byteCount
@@ -80,8 +82,19 @@ func (self *scrubDecodeBudget) take(byteCount int) bool {
 // Every decoded form of text to settings' depth, each different from what it was decoded from, outermost first; the
 // text as written is not among them.
 func scrubDecodeAll(text []byte, settings *ScrubSettings) []*scrubDecoded {
-	if settings.DecodeDepth <= 0 || settings.DecodeByteMultiple <= 0 || len(text) == 0 {
-		return nil
+	decoded, _ := scrubDecodeChecked(text, settings)
+	return decoded
+}
+
+// Reopening an old answer requires knowing whether the decoder skipped
+// candidates after reaching its byte limit. Ordinary scans retain their
+// bounded decoded prefix and keep matching the raw spelling.
+func scrubDecodeChecked(text []byte, settings *ScrubSettings) ([]*scrubDecoded, bool) {
+	if len(text) == 0 {
+		return nil, true
+	}
+	if settings.DecodeDepth <= 0 || settings.DecodeByteMultiple <= 0 {
+		return nil, false
 	}
 	budget := &scrubDecodeBudget{remaining: settings.DecodeByteMultiple * len(text)}
 	decoded := []*scrubDecoded{}
@@ -94,7 +107,7 @@ func scrubDecodeAll(text []byte, settings *ScrubSettings) []*scrubDecoded {
 		decoded = append(decoded, next...)
 		layer = next
 	}
-	return decoded
+	return decoded, !budget.omitted
 }
 
 // The decodings one layer down from outer.
