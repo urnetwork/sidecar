@@ -163,7 +163,7 @@ func (self *enclaveNspawnRuntime) ExecCommand(plan *EnclaveContainerPlan, leader
 		plan.UrPath, "--", plan.NsenterPath,
 		"--target", strconv.Itoa(leaderPid),
 		"--user", "--mount", "--pid", "--net", "--ipc", "--uts", "--cgroup",
-		"--root", "--wd=" + dir,
+		"--root", "--wdns=" + dir,
 		"--setuid", strconv.FormatUint(uint64(uid), 10), "--setgid", strconv.FormatUint(uint64(gid), 10),
 		"--",
 	}

@@ -14,6 +14,7 @@ import (
 // Trusted evidence kept beside the card. A pin change invalidates a
 // pending request even when the readable arguments happen to match.
 type harnessCrossingView struct {
+	read    *EnclaveSettingsRead
 	owner   *Sidecar
 	guest   Id
 	sponsor Id

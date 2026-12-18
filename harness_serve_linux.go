@@ -19,7 +19,7 @@ func (self *HarnessSettings) ReserveEnclaveProfile() error {
 }
 
 // Build the socket's dispatcher in process for the admitted network.
-// The caller installs just MCP and its hook handlers. The dispatcher
+// The caller adds MCP and its hooks beside scoped git.run. The dispatcher
 // is never served as a daemon and has no listener of its own.
 func (self *EnclaveSshBinding) ContainerDispatcher(ctx context.Context) (*Daemon, error) {
 	if self == nil || self.bridge == nil || ctx.Err() != nil {
@@ -34,6 +34,10 @@ func (self *EnclaveSshBinding) ContainerDispatcher(ctx context.Context) (*Daemon
 		Local: settings.LocalSettings, Version: Version, Clock: owner.clock, Log: settings.Log,
 	}, nil, nil)
 	if err := daemon.AddSidecar(self.host.network, owner); err != nil {
+		daemon.cancel()
+		return nil, err
+	}
+	if err := daemon.RegisterMethod(owner.gitContainerMethod()); err != nil {
 		daemon.cancel()
 		return nil, err
 	}
@@ -70,7 +74,12 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 		if err != nil {
 			return nil, err
 		}
-		return self.bridge.owner.crossingView(ctx, settings.Enclave, self.host.device)
+		view, err := self.bridge.owner.crossingView(ctx, settings.Enclave, self.host.device)
+		if err != nil {
+			return nil, err
+		}
+		view.read = settings.enclaveRead
+		return view, nil
 	}
 	current := func(ctx context.Context) (*MemberHarnessConfigRead, error) {
 		settings, err := verified(ctx)

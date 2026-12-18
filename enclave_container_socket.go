@@ -608,6 +608,7 @@ func (self *EnclaveContainerSocket) serveConn(ctx context.Context, conn net.Conn
 		return fmt.Errorf("%w: a hello naming another process", ErrEnclaveContainerCaller)
 	}
 	// the daemon reads the caller as it sees it, never its word
+	hello.fromContainer = true
 	hello.Pid = int64(caller.Peer.Pid)
 	hello.PeerPid = int64(caller.Peer.Pid)
 	hello.Cwd = ""
