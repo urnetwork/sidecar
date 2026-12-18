@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net"
 	"sync"
@@ -58,9 +59,8 @@ func (self *Sidecar) NewSshDeviceEndpoint(flow SshDeviceFlow) (*SshDeviceEndpoin
 	if err != nil {
 		return nil, err
 	}
-	editor, _ := any(self).(remoteHarnessFileReceiver)
 	return &SshDeviceEndpoint{
-		local: local, flow: flow, target: target, editor: editor,
+		local: local, flow: flow, target: target, editor: self,
 		writer: record.Writer(), clock: clockOrReal(self.clock),
 	}, nil
 }
@@ -219,14 +219,17 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 			return err
 		}
 	}
+	// QD-2019 pairs one opening and one close by this exchange,
+	// independent of simultaneous logins by the same peer.
+	action := sha256.Sum256(append([]byte("urnetwork-sidecar-v1/device-attach\x00"), exchange...))
 	opened := self.clock.Now().UnixMilli()
-	if err := self.receipt(grant, opened, 0, link); err != nil {
+	if err := self.receipt(grant, action, opened, 0, link); err != nil {
 		request.Reply(false, nil)
 		return err
 	}
 	defer func() {
 		closed := max(opened, self.clock.Now().UnixMilli())
-		result = errors.Join(result, self.receipt(grant, opened, closed, link))
+		result = errors.Join(result, self.receipt(grant, action, opened, closed, link))
 	}()
 	if err := request.Reply(true, nil); err != nil {
 		return err
@@ -246,9 +249,9 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 
 // Log opening before dispatch and closure with separate direction counts.
 // Neither command text nor a workspace path belongs in the receipt.
-func (self *SshDeviceEndpoint) receipt(grant *sshDeviceGrant, opened int64, closed int64, link *sshDeviceLink) error {
+func (self *SshDeviceEndpoint) receipt(grant *sshDeviceGrant, action [sha256.Size]byte, opened int64, closed int64, link *sshDeviceLink) error {
 	_, err := self.writer.Append(&RecordDraft{
-		Kind: RecordKindReach, Source: RecordSourceObserved, NoSession: true,
+		Kind: RecordKindReach, ActionId: action[:], Source: RecordSourceObserved, NoSession: true,
 		Body: &protocol.ReachReceipt{
 			Kind: uint32(RecordReachKindSsh), Owner: grant.target.Bytes(), Peers: [][]byte{grant.source.Id.Bytes()},
 			SshUser: "agent", OpenedMillis: opened, ClosedMillis: closed,

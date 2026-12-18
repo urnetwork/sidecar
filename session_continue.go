@@ -892,7 +892,8 @@ func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
 			parts = append(parts, part)
 		}
 		journaled := &SessionJournaled{
-			Key: node.key, NodeId: nodeId, Item: node.itemNode.Body.GetItem(), Parts: parts,
+			links: sessionFileLinks(body),
+			Key:   node.key, NodeId: nodeId, Item: node.itemNode.Body.GetItem(), Parts: parts,
 			Redactions: int(body.GetRedactions()), Stubs: int(body.GetStubs()),
 		}
 		copy(journaled.ItemSha256[:], body.GetItemSha256())

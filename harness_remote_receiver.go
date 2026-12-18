@@ -7,7 +7,6 @@ package sidecar
 
 import (
 	"context"
-	"strings"
 )
 
 // The editor holds read versions and the allowed paths for one link.
@@ -88,7 +87,7 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		files = editor.FileSessionHandler(agent.Id())
 	}
 	return ServeHarnessRemoteSession(ctx, &session, func(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
-		if strings.HasPrefix(command.Type, "ur_file_") && files != nil {
+		if fileSessionCommand(command) && files != nil {
 			return files(ctx, command)
 		}
 		return agent.remoteSessionCommand(ctx, command)

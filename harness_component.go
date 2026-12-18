@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The name the Harness's compute component and its Sidecar component take.
@@ -356,6 +357,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		Untaken:       sources.Untaken,
 		SkillSettings: sidecar.settings.Skill,
 		Programs:      sources.Programs,
+		Threads:       newHarnessSidecarThreads(sidecar, settings.Threads),
 
 		QuestionSafetyInputs: sidecar.SafetyInputs,
 	})
@@ -364,6 +366,10 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	}
 	if hasObserver {
 		observed.bind(harness)
+	}
+	// Resume the desktop's registered folders even if the person never opens the review.
+	if _, err := harness.ThreadMonitor(); err != nil {
+		sidecar.log.Warningf("[harness]the local folder scanner is unavailable")
 	}
 	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness},
 		unwatchFinishes: func() {}}
@@ -395,6 +401,7 @@ func (self *Sidecar) Harness() (*Harness, error) {
 	component.addOnce.Do(func() {
 		_, component.addErr = self.AddComponent(component.component)
 		if component.addErr == nil {
+			self.watchFileSaves()
 			// the runs a daemon held open when it stopped are taken up again (harness_reopen.go)
 			go func() {
 				if _, err := component.harness.Reopen(self.ctx); err != nil {
@@ -435,4 +442,100 @@ func (self *HarnessComponent) Close() {
 // Whether the Harness holds an open run.
 func (self *HarnessComponent) Active() bool {
 	return self.harness.Active()
+}
+
+// The person's thread store as the Harness reaches it on a Sidecar (DESIGN-COMPUTE §36.5): one store over the record,
+// made at first use, so its own versions and listeners stay one; until the record opens, each call fails closed.
+type harnessSidecarThreads struct {
+	sidecar  *Sidecar
+	settings *ThreadSettings
+
+	stateLock sync.Mutex
+	store     *ThreadStore
+	listeners []func(*ThreadVersion)
+}
+
+// The Sidecar's threads under settings, nil taking the defaults.
+func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings) *harnessSidecarThreads {
+	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings)}
+}
+
+// The store, made once the record opens.
+func (self *harnessSidecarThreads) opened() (*ThreadStore, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.store != nil {
+		return self.store, nil
+	}
+	record, err := self.sidecar.Record()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrThreadVaultUnavailable, err)
+	}
+	store, err := NewThreadStore(record, self.settings, self.sidecar.settings.ClockOrReal())
+	if err != nil {
+		return nil, err
+	}
+	for _, listener := range self.listeners {
+		store.AddListener(listener)
+	}
+	self.store = store
+	return store, nil
+}
+
+// Files in the store, opening it first.
+func (self *harnessSidecarThreads) File(ctx context.Context, args *ThreadFileArgs) (*ThreadFiling, error) {
+	store, err := self.opened()
+	if err != nil {
+		return nil, err
+	}
+	return store.File(ctx, args)
+}
+
+// Lists the store's newest versions, opening it first.
+func (self *harnessSidecarThreads) List(ctx context.Context) ([]*ThreadVersion, error) {
+	store, err := self.opened()
+	if err != nil {
+		return nil, err
+	}
+	return store.List(ctx)
+}
+
+// Changes a thread in the store, opening it first.
+func (self *harnessSidecarThreads) Change(ctx context.Context, id Id, source RecordSource, change func(thread *Thread) error) (*ThreadVersion, error) {
+	store, err := self.opened()
+	if err != nil {
+		return nil, err
+	}
+	return store.Change(ctx, id, source, change)
+}
+
+// Closes a thread in the store, opening it first.
+func (self *harnessSidecarThreads) Close(ctx context.Context, id Id, state ThreadState, close *ThreadClose, source RecordSource) (*ThreadVersion, error) {
+	store, err := self.opened()
+	if err != nil {
+		return nil, err
+	}
+	return store.Close(ctx, id, state, close, source)
+}
+
+// Adds listener to the store, now or once it is made. The Harness listens for its life, so no removal reaches a
+// store made later.
+func (self *harnessSidecarThreads) AddListener(listener func(*ThreadVersion)) func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.store != nil {
+		return self.store.AddListener(listener)
+	}
+	self.listeners = append(self.listeners, listener)
+	return func() {}
+}
+
+// The thread settings the store opens with.
+func (self *harnessSidecarThreads) Settings() *ThreadSettings {
+	return self.settings
+}
+
+// The sidecar's clock now.
+func (self *harnessSidecarThreads) Now() time.Time {
+	return self.sidecar.settings.ClockOrReal().Now()
 }

@@ -127,18 +127,26 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
-	harness      *Harness
-	id           Id
-	statusCardId Id
-	name         string
-	spec         *HarnessAgentSpec
-	profile      HarnessProfile
-	run          *HarnessRun
-	workspace    *harnessWorkspace
-	toolSet      *harnessToolSet
-	subscribers  *harnessSubscribers
-	workEvents   harnessWorkEvents
-	maxTurns     int
+	// Pending person edits, guarded by stateLock.
+	fileNotices map[fileIdentity]*fileAgentNotice
+	// The tools and deferred calls sharing this workspace.
+	keyQueue harnessKeyQueue
+	// The workspace outlives watchers that may run an approved action on it.
+	parkedWorkers sync.WaitGroup
+	harness       *Harness
+	id            Id
+	statusCardId  Id
+	name          string
+	spec          *HarnessAgentSpec
+	profile       HarnessProfile
+	run           *HarnessRun
+	workspace     *harnessWorkspace
+	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
+	threadCheck harnessThreadCheck
+	toolSet     *harnessToolSet
+	subscribers *harnessSubscribers
+	workEvents  harnessWorkEvents
+	maxTurns    int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -178,6 +186,8 @@ type harnessAgent struct {
 	workPlanReminder agentWorkPlanReminder
 	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
 	questionPrompt harnessQuestionPromptPosition
+	// Read before publication and handed to the broker once reopening succeeds.
+	reopenedQuestions []*harnessQuestionWait
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
 	// The labeler of the agent's calls' cache misses and the planned breaks noted since its last call (entry 25 §50.5,
@@ -201,6 +211,7 @@ type harnessAgent struct {
 	workSlotHeld bool
 	// the last run's final assistant message and its stop reason, which agent_wait answers
 	lastMessage    *HarnessPiMessage
+	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
 	promptProgram *harnessPromptProgram
@@ -340,7 +351,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
+	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
 		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead)}
 	if continuation != nil {
@@ -429,7 +440,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
 	// continuation's system message patches the original, so its person's section is always written: an empty one
 	// clears the instructions the continued run started with.
-	sections := harnessModeSections(self.mode, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
+	sections := harnessModeSections(self.mode, saltLine, self.harness.threadsTaught(), skillText, head.skills, standingInstructions, continuation != nil)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiToolRuns(harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
@@ -591,7 +602,7 @@ func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessP
 		// a run whose marks do not read journals every mark
 		marks = harnessMarkAll
 	}
-	node := &HarnessJournalNode{
+	node := &HarnessJournalNode{names: self.workspaceNames(),
 		RunId:       self.run.Id(),
 		AgentId:     self.id,
 		Entry:       entry,
@@ -973,6 +984,7 @@ func (self *harnessAgent) Close() {
 		return self.idle
 	}()
 	<-idle
+	self.parkedWorkers.Wait()
 	self.freezeWorkProgress("", true)
 	self.stateLock.Lock()
 	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)
@@ -982,7 +994,7 @@ func (self *harnessAgent) Close() {
 	self.workEvents.wait()
 	close(done)
 	self.releaseWorkStatus()
-	if err := self.workspace.Remove(); err != nil {
+	if err := self.closeThreadWorkspace(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}
 	self.subscribers.close()
@@ -1024,6 +1036,7 @@ type harnessInput struct {
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.
 type harnessPause struct {
+	foreground        chan struct{}
 	turnCount         int
 	message           *HarnessPiMessage
 	remaining         []*HarnessPiToolCall
