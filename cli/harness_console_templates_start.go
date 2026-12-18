@@ -44,6 +44,17 @@ func (self *urCli) templateKeys(ctx context.Context, terminal *urHarnessConsoleT
 	if err != nil {
 		return err
 	}
+	return urPersonalConsoleKeys(ctx, view, menu, terminal, size, chunks)
+}
+
+// Both terminal pickers require the same isolation from model input.
+type urPersonalConsole interface {
+	receive(context.Context, *urHarnessView, *urHarnessConsoleInputEvent) bool
+	layout(urHarnessConsoleSize) urHarnessConsoleLayout
+}
+
+func urPersonalConsoleKeys(ctx context.Context, view *urHarnessView, menu urPersonalConsole, terminal *urHarnessConsoleTerminal, size urHarnessConsoleSize, chunks <-chan []byte) error {
+	var err error
 	decoder := newUrHarnessConsoleDecoder(0)
 	defer decoder.close()
 	var result error
@@ -70,7 +81,7 @@ func (self *urCli) templateKeys(ctx context.Context, terminal *urHarnessConsoleT
 				return err
 			}
 		} else {
-			menu.painted = false
+			menu.layout(urHarnessConsoleSize{})
 		}
 		select {
 		case <-ctx.Done():
