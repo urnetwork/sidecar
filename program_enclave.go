@@ -8,6 +8,9 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -16,6 +19,9 @@ import (
 // The one admitted incarnation and vault. Losing either invalidates
 // both services even during an existing share request.
 type programEnclaveBinding struct {
+	ending    atomic.Bool
+	entryLock sync.Mutex
+	harness   *Harness
 	ctx       context.Context
 	local     *Sidecar
 	identity  SidecarIdentity
@@ -53,7 +59,7 @@ func programEnclaveScope(state *ConfigState, at time.Time, enclaveId Id, runner 
 
 // Check the original session and a fresh verified head on each use.
 func (self *programEnclaveBinding) current() (programVaultScope, error) {
-	if self == nil || self.ctx == nil || self.ctx.Err() != nil || self.local == nil {
+	if self == nil || self.ending.Load() || self.ctx == nil || self.ctx.Err() != nil || self.local == nil {
 		return programVaultScope{}, ErrProgramVaultUnavailable
 	}
 	identity := self.local.Identity()
@@ -98,7 +104,7 @@ func (self *Sidecar) HostEnclavePrograms(ctx context.Context, enclaveId Id) (fun
 	if err != nil || harness == nil || harness.profile() != HarnessProfileEnclave || identity == nil {
 		return nil, ErrProgramVaultUnavailable
 	}
-	binding := &programEnclaveBinding{ctx: ctx, local: self, identity: *identity, enclaveId: enclaveId}
+	binding := &programEnclaveBinding{ctx: ctx, harness: harness, local: self, identity: *identity, enclaveId: enclaveId}
 	binding.scope, err = binding.current()
 	if err != nil {
 		return nil, err
@@ -126,8 +132,125 @@ func (self *Sidecar) HostEnclavePrograms(ctx context.Context, enclaveId Id) (fun
 		remove()
 		return nil, err
 	}
+	harness.stateLock.Lock()
+	if harness.closed || harness.programEntry != nil {
+		harness.stateLock.Unlock()
+		remove()
+		self.removeComponent(server)
+		return nil, ErrProgramVaultUnavailable
+	}
+	harness.programEntry = binding.acceptEntry
+	harness.stateLock.Unlock()
 	return func() {
+		if !binding.ending.CompareAndSwap(false, true) {
+			return
+		}
+		harness.stateLock.Lock()
+		harness.programEntry = nil
+		harness.stateLock.Unlock()
 		remove()
 		self.removeComponent(server)
 	}, nil
+}
+
+// An attended launch is the sponsor's own untagged person device.
+// Neither a container, another sponsor nor a sibling enclave qualifies.
+func (self programVaultScope) permitsEntry(auth RecordAuthView, peer Id) bool {
+	if auth == nil || peer == (Id{}) || self.memberId == (Id{}) || self.vaultId == (Id{}) {
+		return false
+	}
+	member, ok := auth.Member(peer)
+	if !ok || member != self.memberId {
+		return false
+	}
+	vault, ok := auth.Vault(member)
+	return ok && vault == self.vaultId && auth.Consented(vault, peer) && auth.Reads(vault, peer)
+}
+
+// Claim before starting. Losing a reply or crashing during a launch
+// must never permit a second run under the same key. The sealed local
+// file contains only the key, never inputs or the program definition.
+func (self *programEnclaveBinding) claimEntry(store SidecarStore, key ProgramSha256) error {
+	if store == nil || key == (ProgramSha256{}) {
+		return ErrHarnessRpcRefused
+	}
+	self.entryLock.Lock()
+	defer self.entryLock.Unlock()
+	if self.ending.Load() {
+		return ErrHarnessRpcRefused
+	}
+	name := key.String()
+	reader, err := store.Open(name)
+	if reader != nil {
+		reader.Close()
+		return ErrHarnessRpcRefused
+	}
+	if !errors.Is(err, ErrSidecarStoreAbsent) {
+		return ErrHarnessRpcRefused
+	}
+	writer, err := store.Create(name)
+	if err != nil {
+		return ErrHarnessRpcRefused
+	}
+	defer writer.Close()
+	if n, err := writer.Write(key[:]); err != nil || n != len(key) || writer.Commit() != nil {
+		return ErrHarnessRpcRefused
+	}
+	return nil
+}
+
+// The management transport fixes the verified caller and current
+// attested grant. Resolve the sponsor and exact version locally even
+// if a prior call on this link succeeded.
+func (self *programEnclaveBinding) acceptEntry(ctx context.Context, peer Id, cmd *HarnessRpcCommand, authorize func(context.Context) error) (*HarnessRpcResponse, error) {
+	entry, err := parseProgramEnclaveEntry(cmd)
+	if err != nil || authorize == nil || self.harness == nil || self.harness.profile() != HarnessProfileEnclave {
+		return nil, ErrHarnessRpcRefused
+	}
+	read := func(ctx context.Context, id Id) (*ProgramVersion, error) {
+		if id != entry.program || ctx.Err() != nil || authorize(ctx) != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+		host, err := self.local.Harness()
+		if err != nil || host != self.harness {
+			return nil, ErrHarnessRpcRefused
+		}
+		store, err := self.store()
+		if err != nil || !self.scope.permitsEntry(store.record.writer.auth(), peer) {
+			return nil, ErrHarnessRpcRefused
+		}
+		version, err := store.Get(ctx, id)
+		if err != nil || !entry.matches(version) || !self.scope.permitsEntry(store.record.writer.auth(), peer) ||
+			authorize(ctx) != nil || ctx.Err() != nil || self.ending.Load() {
+			return nil, ErrHarnessRpcRefused
+		}
+		return version, nil
+	}
+	if _, err := read(ctx, entry.program); err != nil {
+		return nil, err
+	}
+	claims, err := self.local.LocalStore().Directory("program-entry", "record")
+	if err != nil || self.claimEntry(claims, entry.effect) != nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	run, err := NewProgramRun(&ProgramRunSources{
+		Program:    read,
+		Harness:    func() (*Harness, error) { return self.harness, nil },
+		Ceilings:   self.local.programCeilingsSource(),
+		SupportLog: self.local.settings.SupportLog,
+	}, self.local.settings.Program)
+	if err != nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	result, err := run.Start(ctx, &ProgramRunArgs{
+		Program: entry.program, Inputs: entry.inputs, Confirmed: true,
+		recheck: func(ctx context.Context) error {
+			_, err := read(ctx, entry.program)
+			return err
+		},
+	})
+	if err != nil || authorize(ctx) != nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	return NewHarnessRpcSuccess(cmd.Id, cmd.Type, result)
 }

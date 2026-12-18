@@ -18,6 +18,7 @@ const harnessRpcManageRefusal = "this session may not manage this Harness"
 
 // The receiving Harness's read-only management endpoint.
 type HarnessRpcServer struct {
+	programEntry        HarnessRemoteHandler
 	harness             *Harness
 	authorizeListAgents HarnessRpcListAgentsAuthorize
 }
@@ -98,10 +99,20 @@ func (self *HarnessRpcServer) mayListAgents(ctx context.Context, link HarnessAtt
 	return open && ctx.Err() == nil
 }
 
-// Answers only the parameterless list request. Other operations stay behind their own future grants.
+// A list grant alone authorizes no launch, even on a management link.
 func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *HarnessRpcCodec, peer Id, command *HarnessRpcCommand) error {
 	refuse := func(message string) error {
 		return codec.WriteResponse(NewHarnessRpcFailure(command.Id, command.Type, message))
+	}
+	if command.Type == HarnessRpcLaunchAgent && self.programEntry != nil {
+		if command.Origin == nil || command.Origin.Kind != HarnessOriginPerson || !self.mayListAgents(ctx, codec.link, peer) {
+			return refuse(harnessRpcManageRefusal)
+		}
+		response, err := self.programEntry(ctx, command)
+		if err != nil || response == nil || !self.mayListAgents(ctx, codec.link, peer) {
+			return refuse(harnessRpcManageRefusal)
+		}
+		return codec.WriteResponse(response)
 	}
 	if command.Type != HarnessRpcListAgents {
 		return refuse("this Harness management operation is unavailable")

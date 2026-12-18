@@ -18,9 +18,11 @@ type HarnessRemoteHandler func(context.Context, *HarnessRpcCommand) (*HarnessRpc
 // Both endpoints require the current grant for the verified person on
 // this exact link. Close must interrupt any in-flight read or write.
 type HarnessRemoteSessionArgs struct {
-	Link      HarnessAttachLink
-	Settings  *HarnessSettings
-	Authorize func(context.Context, HarnessAttachLink, Id) error
+	// Installed only by the verified enclave transport, never a device list grant.
+	enclaveEntry bool
+	Link         HarnessAttachLink
+	Settings     *HarnessSettings
+	Authorize    func(context.Context, HarnessAttachLink, Id) error
 	// The caller's local registration after the handshake. Closing the
 	// session removes only this registration, even on a failed read.
 	OnOpen func(*HarnessRemoteSession) (detach func(), err error)
@@ -29,12 +31,13 @@ type HarnessRemoteSessionArgs struct {
 // The calling end of one native session. A single request occupies the
 // link until its matching response or closure. Waiting calls may cancel.
 type HarnessRemoteSession struct {
-	codec     *HarnessRpcCodec
-	authorize func(context.Context, HarnessAttachLink, Id) error
-	peer      Id
-	runList   bool
-	busy      chan struct{}
-	closed    chan struct{}
+	enclaveEntry bool
+	codec        *HarnessRpcCodec
+	authorize    func(context.Context, HarnessAttachLink, Id) error
+	peer         Id
+	runList      bool
+	busy         chan struct{}
+	closed       chan struct{}
 
 	stateLock sync.Mutex
 	detach    func()
@@ -59,8 +62,9 @@ func newHarnessRemoteEndpoint(ctx context.Context, args *HarnessRemoteSessionArg
 	codec := NewHarnessRpcCodec(args.Link, role, args.Settings)
 	session := &HarnessRemoteSession{
 		codec: codec, authorize: args.Authorize, peer: codec.Header().SidecarId,
-		runList: mode == HarnessRpcModeManage && sshDeviceRunList(args.Link, codec.Header().Origin),
-		busy:    make(chan struct{}, 1), closed: make(chan struct{}),
+		enclaveEntry: args.enclaveEntry && mode == HarnessRpcModeManage && codec.Header().Origin != nil && codec.Header().Origin.Kind == HarnessOriginPerson,
+		runList:      mode == HarnessRpcModeManage && sshDeviceRunList(args.Link, codec.Header().Origin),
+		busy:         make(chan struct{}, 1), closed: make(chan struct{}),
 	}
 	session.stateLock.Lock()
 	session.stop = context.AfterFunc(ctx, func() { session.Close() })
@@ -136,8 +140,13 @@ func (self *HarnessRemoteSession) Close() error {
 // Perform one request. Once sent, cancellation ends this link so a late
 // answer cannot be consumed by the next request. Never retry a write.
 func (self *HarnessRemoteSession) Call(ctx context.Context, cmd *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+	return self.call(ctx, cmd, HarnessRpcListAgents)
+}
+
+// Internal management operations name just their own command. A restricted run can list only.
+func (self *HarnessRemoteSession) call(ctx context.Context, cmd *HarnessRpcCommand, commandType string) (*HarnessRpcResponse, error) {
 	if cmd == nil || cmd.Origin != nil || cmd.Field("agent") != nil ||
-		self.codec.Mode() == HarnessRpcModeManage && cmd.Type != HarnessRpcListAgents {
+		self.codec.Mode() == HarnessRpcModeManage && (cmd.Type != commandType || self.runList && cmd.Type != HarnessRpcListAgents) {
 		return nil, ErrHarnessRpcRefused
 	}
 	select {

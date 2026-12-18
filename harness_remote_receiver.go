@@ -65,6 +65,19 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		if err != nil {
 			return err
 		}
+		if args.enclaveEntry && header.Origin.Kind == HarnessOriginPerson && self.profile() == HarnessProfileEnclave {
+			server.programEntry = func(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+				self.stateLock.Lock()
+				entry := self.programEntry
+				self.stateLock.Unlock()
+				if entry == nil {
+					return nil, ErrHarnessRpcRefused
+				}
+				return entry(ctx, header.SidecarId, command, func(ctx context.Context) error {
+					return args.Authorize(ctx, args.Link, header.SidecarId)
+				})
+			}
+		}
 		return server.ServeManage(ctx, args.Link)
 	}
 	agent, err := self.remoteSessionAgent(sessionId)
