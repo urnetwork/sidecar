@@ -333,6 +333,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		return nil, ErrHarnessToolUngated
 	}
 	call.tier = tier
+	if err := call.waitForFileEdit(ctx, tool, args); err != nil {
+		return nil, err
+	}
 	ctx, done := harnessObserveToolWork(ctx, call)
 	defer done()
 	if tier == HarnessToolTierOutward {

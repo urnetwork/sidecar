@@ -266,6 +266,8 @@ func urHarnessShowNodeType(nodeType sidecar.SessionNodeType) string {
 		return "custom_message"
 	case sidecar.SessionNodeLink:
 		return "link"
+	case sidecar.SessionNodeFileEdit:
+		return "file_edit"
 	}
 	return "type " + strconv.Itoa(int(nodeType))
 }

@@ -524,6 +524,9 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 			})
 		}
 	}
+	if node.fileEdit != nil && node.Type == SessionNodeFileEdit && !node.FromHarness && counts.redactions == 0 {
+		body.Links = []*protocol.FileLink{proto.CloneOf(node.fileEdit.link)}
+	}
 	written := &SessionJournaled{
 		links: sessionFileLinks(body),
 		Key:   node.Key, NodeId: nodeId, ItemSha256: itemSha256, ChainSha256: chainSha256,

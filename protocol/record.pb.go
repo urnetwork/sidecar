@@ -4371,7 +4371,7 @@ type ChangedPath struct {
 	BeforeSha256  []byte                 `protobuf:"bytes,2,opt,name=before_sha256,json=beforeSha256,proto3" json:"before_sha256,omitempty"`
 	AfterSha256   []byte                 `protobuf:"bytes,3,opt,name=after_sha256,json=afterSha256,proto3" json:"after_sha256,omitempty"`   // after redaction (section 5's file hashes); empty when absent or unknown
 	Mode          uint32                 `protobuf:"varint,4,opt,name=mode,proto3" json:"mode,omitempty"`                                   // git's file mode
-	Attribution   uint32                 `protobuf:"varint,5,opt,name=attribution,proto3" json:"attribution,omitempty"`                     // 1 edit, 2 shell, 3 foreign (§16.7)
+	Attribution   uint32                 `protobuf:"varint,5,opt,name=attribution,proto3" json:"attribution,omitempty"`                     // 1 edit, 2 shell, 3 foreign (§16.7), 4 person (§39.17)
 	BlobEntryId   []byte                 `protobuf:"bytes,6,opt,name=blob_entry_id,json=blobEntryId,proto3" json:"blob_entry_id,omitempty"` // V: the blob with the after bytes; empty past §16.7's 8 MiB
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6928,18 +6928,24 @@ func (x *DisclosedKey) GetLabel() string {
 }
 
 type DisclosureBody struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Act           uint32                 `protobuf:"varint,1,opt,name=act,proto3" json:"act,omitempty"`                                      // 1 packet, 2 opening, 3 export
-	PacketSha256  []byte                 `protobuf:"bytes,2,opt,name=packet_sha256,json=packetSha256,proto3" json:"packet_sha256,omitempty"` // acts 1, 2: the file's SHA-256
-	EntryIds      [][]byte               `protobuf:"bytes,3,rep,name=entry_ids,json=entryIds,proto3" json:"entry_ids,omitempty"`             // acts 1, 2: <= 1,024
-	Recipient     string                 `protobuf:"bytes,4,opt,name=recipient,proto3" json:"recipient,omitempty"`                           // <= 128 B (prose), as typed
-	Purpose       string                 `protobuf:"bytes,5,opt,name=purpose,proto3" json:"purpose,omitempty"`                               // <= 512 B (prose)
-	SinceMillis   int64                  `protobuf:"varint,6,opt,name=since_millis,json=sinceMillis,proto3" json:"since_millis,omitempty"`
-	UntilMillis   int64                  `protobuf:"varint,7,opt,name=until_millis,json=untilMillis,proto3" json:"until_millis,omitempty"` // act 3: the range, 0 where none was given
-	Format        uint32                 `protobuf:"varint,8,opt,name=format,proto3" json:"format,omitempty"`                              // act 3: 1 jsonl, 2 ocsf, 3 otel, 4 git (ur evs export)
-	Bodies        bool                   `protobuf:"varint,9,opt,name=bodies,proto3" json:"bodies,omitempty"`                              // act 3: bodies left the log
-	Kinds         []uint32               `protobuf:"varint,10,rep,packed,name=kinds,proto3" json:"kinds,omitempty"`                        // act 3: --kind's list, empty for all
-	RunId         []byte                 `protobuf:"bytes,11,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`                   // act 3: --run, else empty
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Act   uint32                 `protobuf:"varint,1,opt,name=act,proto3" json:"act,omitempty"` // 1 packet, 2 opening, 3 export, 4 file: the person shared or
+	// exported a file (DESIGN-COMPUTE.md 39.19)
+	PacketSha256 []byte   `protobuf:"bytes,2,opt,name=packet_sha256,json=packetSha256,proto3" json:"packet_sha256,omitempty"` // acts 1, 2: the file's SHA-256
+	EntryIds     [][]byte `protobuf:"bytes,3,rep,name=entry_ids,json=entryIds,proto3" json:"entry_ids,omitempty"`             // acts 1, 2: <= 1,024
+	Recipient    string   `protobuf:"bytes,4,opt,name=recipient,proto3" json:"recipient,omitempty"`                           // <= 128 B (prose), as typed
+	Purpose      string   `protobuf:"bytes,5,opt,name=purpose,proto3" json:"purpose,omitempty"`                               // <= 512 B (prose)
+	SinceMillis  int64    `protobuf:"varint,6,opt,name=since_millis,json=sinceMillis,proto3" json:"since_millis,omitempty"`
+	UntilMillis  int64    `protobuf:"varint,7,opt,name=until_millis,json=untilMillis,proto3" json:"until_millis,omitempty"` // act 3: the range, 0 where none was given
+	Format       uint32   `protobuf:"varint,8,opt,name=format,proto3" json:"format,omitempty"`                              // act 3: 1 jsonl, 2 ocsf, 3 otel, 4 git (ur evs export)
+	Bodies       bool     `protobuf:"varint,9,opt,name=bodies,proto3" json:"bodies,omitempty"`                              // act 3: bodies left the log
+	Kinds        []uint32 `protobuf:"varint,10,rep,packed,name=kinds,proto3" json:"kinds,omitempty"`                        // act 3: --kind's list, empty for all
+	RunId        []byte   `protobuf:"bytes,11,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`                   // act 3: --run, else empty
+	Destination  uint32   `protobuf:"varint,12,opt,name=destination,proto3" json:"destination,omitempty"`                   // act 4: 1 a share sheet, 2 a file or folder on this device,
+	// 3 a download
+	Target string `protobuf:"bytes,13,opt,name=target,proto3" json:"target,omitempty"` // act 4: what the platform reports, such as Mail or AirDrop, or
+	// the folder's name, <= 64 B; never the content
+	File          *FileLink `protobuf:"bytes,14,opt,name=file,proto3" json:"file,omitempty"` // act 4: the file, with its version and hash
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7047,6 +7053,27 @@ func (x *DisclosureBody) GetKinds() []uint32 {
 func (x *DisclosureBody) GetRunId() []byte {
 	if x != nil {
 		return x.RunId
+	}
+	return nil
+}
+
+func (x *DisclosureBody) GetDestination() uint32 {
+	if x != nil {
+		return x.Destination
+	}
+	return 0
+}
+
+func (x *DisclosureBody) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *DisclosureBody) GetFile() *FileLink {
+	if x != nil {
+		return x.File
 	}
 	return nil
 }
@@ -7437,7 +7464,8 @@ type SessionEntryBody struct {
 	ParentNodeId []byte                 `protobuf:"bytes,2,opt,name=parent_node_id,json=parentNodeId,proto3" json:"parent_node_id,omitempty"` // empty at a root; may name another run's node (24.7)
 	ParentRunId  []byte                 `protobuf:"bytes,3,opt,name=parent_run_id,json=parentRunId,proto3" json:"parent_run_id,omitempty"`    // set when the parent is another run's
 	Type         uint32                 `protobuf:"varint,4,opt,name=type,proto3" json:"type,omitempty"`                                      // 1 message, 2 model_change, 3 thinking_level_change, 4 usage,
-	// 5 compaction, 6 branch_summary, 7 custom, 8 custom_message, 9 link
+	// 5 compaction, 6 branch_summary, 7 custom, 8 custom_message, 9 link,
+	// 10 file_edit, the person's save through open (§39.17)
 	Item []byte `protobuf:"bytes,5,opt,name=item,proto3" json:"item,omitempty"` // the Harness's Pi v3 entry, or the gateway's API item, RFC 8785 JSON,
 	// after redaction and stubs (24.9); <= 16 KiB, larger parts in blobs
 	Parts       []*SessionPart `protobuf:"bytes,6,rep,name=parts,proto3" json:"parts,omitempty"`                                // <= 64
@@ -9802,7 +9830,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x03alg\x18\x03 \x01(\rR\x03alg\x12\x1d\n" +
 	"\n" +
 	"public_key\x18\x04 \x01(\fR\tpublicKey\x12\x14\n" +
-	"\x05label\x18\x05 \x01(\tR\x05label\"\xbf\x02\n" +
+	"\x05label\x18\x05 \x01(\tR\x05label\"\xaa\x03\n" +
 	"\x0eDisclosureBody\x12\x10\n" +
 	"\x03act\x18\x01 \x01(\rR\x03act\x12#\n" +
 	"\rpacket_sha256\x18\x02 \x01(\fR\fpacketSha256\x12\x1b\n" +
@@ -9815,7 +9843,10 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x06bodies\x18\t \x01(\bR\x06bodies\x12\x14\n" +
 	"\x05kinds\x18\n" +
 	" \x03(\rR\x05kinds\x12\x15\n" +
-	"\x06run_id\x18\v \x01(\fR\x05runId\"\x8e\x01\n" +
+	"\x06run_id\x18\v \x01(\fR\x05runId\x12 \n" +
+	"\vdestination\x18\f \x01(\rR\vdestination\x12\x16\n" +
+	"\x06target\x18\r \x01(\tR\x06target\x12/\n" +
+	"\x04file\x18\x0e \x01(\v2\x1b.urnetwork.sidecar.FileLinkR\x04file\"\x8e\x01\n" +
 	"\x0fAttestationBody\x12\x1c\n" +
 	"\tstatement\x18\x01 \x01(\rR\tstatement\x12\x18\n" +
 	"\acommits\x18\x02 \x03(\tR\acommits\x12\x17\n" +
@@ -10276,30 +10307,31 @@ var file_protocol_record_proto_depIdxs = []int32{
 	70, // 33: urnetwork.sidecar.DisclosurePacket.keys:type_name -> urnetwork.sidecar.DisclosedKey
 	54, // 34: urnetwork.sidecar.DisclosedEntry.opening:type_name -> urnetwork.sidecar.Opening
 	54, // 35: urnetwork.sidecar.DisclosedEntry.content:type_name -> urnetwork.sidecar.Opening
-	74, // 36: urnetwork.sidecar.ModelManifest.served_name:type_name -> urnetwork.sidecar.ModelField
-	74, // 37: urnetwork.sidecar.ModelManifest.engine:type_name -> urnetwork.sidecar.ModelField
-	74, // 38: urnetwork.sidecar.ModelManifest.engine_version:type_name -> urnetwork.sidecar.ModelField
-	74, // 39: urnetwork.sidecar.ModelManifest.quantization:type_name -> urnetwork.sidecar.ModelField
-	74, // 40: urnetwork.sidecar.ModelManifest.weights_digest:type_name -> urnetwork.sidecar.ModelField
-	94, // 41: urnetwork.sidecar.ModelCallBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
-	74, // 42: urnetwork.sidecar.ModelCallBody.platform:type_name -> urnetwork.sidecar.ModelField
-	79, // 43: urnetwork.sidecar.ModelCallBody.context:type_name -> urnetwork.sidecar.CallContext
-	77, // 44: urnetwork.sidecar.SessionEntryBody.parts:type_name -> urnetwork.sidecar.SessionPart
-	58, // 45: urnetwork.sidecar.SessionEntryBody.links:type_name -> urnetwork.sidecar.FileLink
-	82, // 46: urnetwork.sidecar.AutoVerdictBody.inputs:type_name -> urnetwork.sidecar.AutoInput
-	82, // 47: urnetwork.sidecar.AutoVerdictBody.payload:type_name -> urnetwork.sidecar.AutoInput
-	94, // 48: urnetwork.sidecar.EnclaveEntryBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
-	85, // 49: urnetwork.sidecar.RunCostBody.usage:type_name -> urnetwork.sidecar.ModelUsage
-	20, // 50: urnetwork.sidecar.SupportMessageBody.bundle:type_name -> urnetwork.sidecar.BundleManifest
-	22, // 51: urnetwork.sidecar.SupportMessageBody.files:type_name -> urnetwork.sidecar.FileFields
-	88, // 52: urnetwork.sidecar.ThreadBody.source:type_name -> urnetwork.sidecar.ThreadSource
-	89, // 53: urnetwork.sidecar.ThreadBody.where:type_name -> urnetwork.sidecar.ThreadWhere
-	90, // 54: urnetwork.sidecar.ThreadBody.close:type_name -> urnetwork.sidecar.ThreadClose
-	55, // [55:55] is the sub-list for method output_type
-	55, // [55:55] is the sub-list for method input_type
-	55, // [55:55] is the sub-list for extension type_name
-	55, // [55:55] is the sub-list for extension extendee
-	0,  // [0:55] is the sub-list for field type_name
+	58, // 36: urnetwork.sidecar.DisclosureBody.file:type_name -> urnetwork.sidecar.FileLink
+	74, // 37: urnetwork.sidecar.ModelManifest.served_name:type_name -> urnetwork.sidecar.ModelField
+	74, // 38: urnetwork.sidecar.ModelManifest.engine:type_name -> urnetwork.sidecar.ModelField
+	74, // 39: urnetwork.sidecar.ModelManifest.engine_version:type_name -> urnetwork.sidecar.ModelField
+	74, // 40: urnetwork.sidecar.ModelManifest.quantization:type_name -> urnetwork.sidecar.ModelField
+	74, // 41: urnetwork.sidecar.ModelManifest.weights_digest:type_name -> urnetwork.sidecar.ModelField
+	94, // 42: urnetwork.sidecar.ModelCallBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
+	74, // 43: urnetwork.sidecar.ModelCallBody.platform:type_name -> urnetwork.sidecar.ModelField
+	79, // 44: urnetwork.sidecar.ModelCallBody.context:type_name -> urnetwork.sidecar.CallContext
+	77, // 45: urnetwork.sidecar.SessionEntryBody.parts:type_name -> urnetwork.sidecar.SessionPart
+	58, // 46: urnetwork.sidecar.SessionEntryBody.links:type_name -> urnetwork.sidecar.FileLink
+	82, // 47: urnetwork.sidecar.AutoVerdictBody.inputs:type_name -> urnetwork.sidecar.AutoInput
+	82, // 48: urnetwork.sidecar.AutoVerdictBody.payload:type_name -> urnetwork.sidecar.AutoInput
+	94, // 49: urnetwork.sidecar.EnclaveEntryBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
+	85, // 50: urnetwork.sidecar.RunCostBody.usage:type_name -> urnetwork.sidecar.ModelUsage
+	20, // 51: urnetwork.sidecar.SupportMessageBody.bundle:type_name -> urnetwork.sidecar.BundleManifest
+	22, // 52: urnetwork.sidecar.SupportMessageBody.files:type_name -> urnetwork.sidecar.FileFields
+	88, // 53: urnetwork.sidecar.ThreadBody.source:type_name -> urnetwork.sidecar.ThreadSource
+	89, // 54: urnetwork.sidecar.ThreadBody.where:type_name -> urnetwork.sidecar.ThreadWhere
+	90, // 55: urnetwork.sidecar.ThreadBody.close:type_name -> urnetwork.sidecar.ThreadClose
+	56, // [56:56] is the sub-list for method output_type
+	56, // [56:56] is the sub-list for method input_type
+	56, // [56:56] is the sub-list for extension type_name
+	56, // [56:56] is the sub-list for extension extendee
+	0,  // [0:56] is the sub-list for field type_name
 }
 
 func init() { file_protocol_record_proto_init() }

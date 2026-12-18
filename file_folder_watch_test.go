@@ -75,7 +75,7 @@ func TestFileFindFolderRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := workspace.names.snapshot().paths["old.md"]
-	hint := folderHint(before)
+	hint := folderHint(root, before)
 	if err := os.Rename(filepath.Join(folder, "old.md"), filepath.Join(folder, "moved.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestFileFindFolderRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		current := after.names.snapshot()
-		restoreFolderIds(current, []*fileFolderHint{hint})
+		restoreFolderIds(root, current, []*fileFolderHint{hint})
 		if current.paths["moved.md"].file.FileId != before.file.FileId || current.paths["old.md"].file.FileId == before.file.FileId {
 			t.Fatal("restart lost an id or a replacement inherited it")
 		}

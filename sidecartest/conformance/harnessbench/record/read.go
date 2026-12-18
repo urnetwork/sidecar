@@ -626,7 +626,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 		return fmt.Errorf("%w: session item did not restore", ErrCheckpointInvalid)
 	}
 	pi := &sidecar.HarnessPiEntry{}
-	if json.Unmarshal(item, pi) != nil || pi.Type() == "" || uint32(sidecar.SessionNodeTypeOfPi(pi.Type())) != body.GetType() {
+	if json.Unmarshal(item, pi) != nil || pi.Type() == "" || !sidecar.SessionNodeType(body.GetType()).MatchesPi(pi) {
 		return fmt.Errorf("%w: session item does not match its recorded type", ErrCheckpointInvalid)
 	}
 	redactedOrStubbed := node.fact.Redactions != 0 || node.fact.Stubs != 0

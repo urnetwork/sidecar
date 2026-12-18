@@ -127,6 +127,8 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
+	// Pending person edits, guarded by stateLock.
+	fileNotices map[fileIdentity]*fileAgentNotice
 	// The tools and deferred calls sharing this workspace.
 	keyQueue harnessKeyQueue
 	// The workspace outlives watchers that may run an approved action on it.
