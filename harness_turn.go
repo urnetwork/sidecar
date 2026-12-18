@@ -905,6 +905,16 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		return nil, refused, fatal
 	}
 	request, resolution, receipt := prepared.request, prepared.selection, prepared.receipt
+	var engine *harnessHostLease
+	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hosts != nil {
+		var err error
+		engine, err = self.localLease(ctx, harnessHostWork{kind: "model/" + resolution.Name, model: true, localEngine: true, waiting: self.parent == nil, on: HarnessWait{Holds: HarnessWaitHoldsAgent}})
+		if err != nil {
+			return nil, nil, err
+		}
+		defer engine.close()
+	}
+	firstToken := false
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(resolution)
 	if refused != nil {
@@ -936,6 +946,10 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	// the bytes the call sends, which its cache miss label compares with the last call's (harness_cache_miss.go)
 	watchedCtx, cacheBody := harnessWatchCacheBody(ctx)
 	receive := func(event *InferEvent) {
+		if engine != nil && !firstToken && (event.Kind == InferEventText || event.Kind == InferEventToolCallStart) {
+			firstToken = true
+			engine.firstToken(self.harness.clock.Now())
+		}
 		switch event.Kind {
 		case InferEventEnd:
 			if receipt != nil {
@@ -982,6 +996,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	} else {
 		callErr = self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", "K-6", receive, observed)
 	}
+	engine.completed(false)
 	if stream.responseEnd != nil {
 		close(stream.responseEnd)
 		stream.waitingCalls.Wait()

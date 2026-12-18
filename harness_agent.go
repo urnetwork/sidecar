@@ -489,7 +489,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	close(agent.idle)
 	if start.parent != nil && workspaceRef != start.parent.workspaceRef {
-		if err := agent.copyParentBranches(ctx, start.parent); err != nil {
+		if err := agent.admitParentBranches(ctx, start.parent); err != nil {
 			workspaceRef.release()
 			lifeCancel()
 			return nil, err

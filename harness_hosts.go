@@ -245,7 +245,17 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 	host.reachable = ok
 	var stop []context.CancelFunc
 	if ok {
+		previous := host.sample
 		host.sample = sample.clone()
+		if host.sample.FirstToken == 0 {
+			host.sample.FirstToken = previous.FirstToken
+		}
+		if host.sample.SoloFirstToken == 0 {
+			host.sample.SoloFirstToken = previous.SoloFirstToken
+		}
+		for lease := range host.active {
+			lease.observeWithLock(host.sample)
+		}
 		stop = host.brakeWithLock()
 	}
 	self.changedWithLock()

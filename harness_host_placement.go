@@ -62,16 +62,23 @@ type harnessHostRequest struct {
 // A reservation stays live through a writer's cleanup, or the final
 // response and observer measurements for a normal call.
 type harnessHostLease struct {
-	pool    *HarnessHostPool
-	host    *harnessHost
-	request *harnessHostRequest
-	memory  int64
-	cpu     float64
-	volume  string
-	ctx     context.Context
-	cancel  context.CancelFunc
-	stopped bool
-	once    sync.Once
+	started     time.Time
+	initialHeap int64
+	initialFree int64
+	peak        int64
+	cpuSum      float64
+	cpuSamples  int
+	retained    bool
+	pool        *HarnessHostPool
+	host        *harnessHost
+	request     *harnessHostRequest
+	memory      int64
+	cpu         float64
+	volume      string
+	ctx         context.Context
+	cancel      context.CancelFunc
+	stopped     bool
+	once        sync.Once
 }
 
 // Drop all dimensions together, waking even smaller work behind a held request.
@@ -198,7 +205,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 		fit.resource, fit.impossible = "CPU tokens", true
 		return fit
 	}
-	if sample.Pressure || memory == 0 && len(host.active) > 0 {
+	if sample.Pressure {
 		fit.resource = "memory"
 		return fit
 	}
@@ -213,15 +220,17 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 	firstModel := false
 	for lease := range host.active {
 		held := lease.request.work
-		if lease.memory == 0 {
+		if !lease.retained && (lease.memory == 0 || memory == 0) {
 			fit.resource = "memory"
 			return fit
 		}
-		if available < lease.memory {
+		if !lease.retained && available < lease.memory {
 			fit.resource = "memory"
 			return fit
 		}
-		available -= lease.memory
+		if !lease.retained {
+			available -= lease.memory
+		}
 		if lease.volume == volume.Name {
 			free -= held.bytes
 			bandwidth -= held.bandwidth
@@ -230,7 +239,9 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 				return fit
 			}
 		}
-		load += lease.cpu
+		if !lease.retained {
+			load += lease.cpu
+		}
 		threads -= held.threads
 		if held.writer {
 			writers++

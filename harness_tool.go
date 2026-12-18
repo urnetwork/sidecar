@@ -378,14 +378,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if update == nil {
 		update = func(*HarnessToolUpdate) {}
 	}
-	if call.job != nil {
-		if err := call.job.begin(ctx); err != nil {
-			return nil, err
-		}
-	}
-	ctx, done := harnessObserveToolWork(ctx, call)
-	defer done()
-	result, err := tool.Execute(harnessCallContext(ctx, call), call.toolCallId, args, update)
+	result, err := call.executeOnHost(ctx, tool, args, update)
 	if call.parkedRequest != nil {
 		return nil, call.parkedRequest
 	}

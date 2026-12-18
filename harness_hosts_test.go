@@ -298,3 +298,42 @@ func TestHarnessHostsBatteryHeatAndLocalEngine(t *testing.T) {
 		t.Fatal("throttled existing model")
 	}
 }
+
+// DUE-20. A resource-constrained fit must account for independent work
+// and dependencies. Adding capacity improves this fixture before any launch.
+func TestHarnessHostsPlanBounds(t *testing.T) {
+	plan := &AgentWorkPlan{Goal: "build", Steps: []AgentWorkStep{
+		{Id: "a", Estimate: 8}, {Id: "b", Estimate: 7}, {Id: "c", Estimate: 6}, {Id: "d", Estimate: 5},
+		{Id: "check", Estimate: 3, After: []string{"a", "b", "c", "d"}},
+	}}
+	single, err := harnessSimulatePlan(plan, 1, 3)
+	if err != nil || single.Minutes != 29 || single.Order[0] != "a" {
+		t.Fatalf("serial schedule %+v, %v", single, err)
+	}
+	two, err := harnessSimulatePlan(plan, 2, 3)
+	if err != nil || two.Minutes != 16 || two.Floor != 15 || two.Ceiling != 26 || two.Order[len(two.Order)-1] != "check" {
+		t.Fatalf("two-core schedule %+v, %v", two, err)
+	}
+	four, err := harnessSimulatePlan(plan, 4, 3)
+	if err != nil || four.Minutes != 11 || four.Floor != 11 {
+		t.Fatalf("four-core schedule %+v, %v", four, err)
+	}
+	plan.Steps[0].After = []string{"check"}
+	if _, err := harnessSimulatePlan(plan, 2, 3); err == nil {
+		t.Fatal("scheduled a cycle")
+	}
+}
+
+// A public observer gets the same event stamp and no host payload.
+func TestHarnessHostsWithholdSamples(t *testing.T) {
+	sample := testHarnessHostSample(newHarnessTestClock(), Id{8})
+	event := newHarnessEventOf(HarnessEventHosts, "hosts", []HarnessHostSample{sample})
+	event.Agent, event.Seq = "agent", 21
+	public := event.WithholdWork()
+	if public.Seq != event.Seq || public.Agent != event.Agent || public.Field("hosts") != nil || len(event.Hosts()) != 1 {
+		t.Fatal("host payload was shared or mutated")
+	}
+	if line := harnessHostsLine(event.Hosts(), DefaultHarnessSettings().Hosts); line != "CPU 25% on 1 host" {
+		t.Fatal(line)
+	}
+}
