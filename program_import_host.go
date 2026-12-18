@@ -25,6 +25,12 @@ type ProgramImportHost interface {
 // Personal operations are unavailable on a device with no enrolled import backend.
 var ErrProgramImportUnavailable = errors.New("the import service is unavailable on this device")
 
+const (
+	DaemonMethodPackDetect = "import.detect"
+	DaemonMethodPackGet    = "import.get"
+	DaemonMethodPackList   = "import.list"
+)
+
 // Parameters shared by the person's CLI and SDK. Get accepts a pinned preview only.
 type ProgramPackRequest struct {
 	Network   string                  `json:"network,omitempty"`

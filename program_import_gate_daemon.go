@@ -7,12 +7,6 @@ package sidecar
 
 import "context"
 
-const (
-	DaemonMethodPackDetect = "import.detect"
-	DaemonMethodPackGet    = "import.get"
-	DaemonMethodPackList   = "import.list"
-)
-
 // Resolves the member on the daemon, with no fallback to a different network.
 func ProgramPackDaemonMethods(daemon *Daemon) []*DaemonMethod {
 	if daemon == nil {
