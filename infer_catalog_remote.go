@@ -8,7 +8,7 @@
 //   - a TEE model is listed only while the verified policy pins its provider and model and holds a current profile;
 //   - a TEE model's label, provider model id and serving-code measurement limit come from the policy's providers line;
 //   - a direct model the policy does not cover is listed unusable and never run;
-//   - a model's Harness mode comes from its verified policy row, with guided as the default;
+//   - a model's Harness strength comes from its verified policy row, with strong as the default;
 //   - a direct model's provider id, zero-retention rule and upstreams come from the policy's models map alone, and the
 //     host, receiver and targets the catalog names must equal the policy's, else it is listed unusable;
 //   - a catalog in which two entries share a name is refused whole, and the last good one is kept;
@@ -175,13 +175,11 @@ func InferCatalogAnswerEntries(answer *protocol.InferCatalogAnswer, settings *In
 	return entries, faults, nil
 }
 
-// Joins a broker entry with the policy's label, pin and Harness mode (§6.3). A direct model outside the policy is
+// Joins a broker entry with the policy's label, pin and Harness strength (§6.3). A direct model outside the policy is
 // unavailable. A TEE model without current signed coverage is omitted.
 func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *ComputePolicy, now time.Time) *InferCatalogEntry {
 	entry := answerEntry.Entry.clone()
-	entry.HarnessMode = HarnessModeGuided
-	entry.policyModel = nil
-	entry.BenchCache = nil
+	entry.clearHarnessStrength()
 	model := answerEntry.Model
 	unusable := func(reason string) *InferCatalogEntry {
 		entry.Unavailable = reason
@@ -193,7 +191,11 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	if policy == nil {
 		return unusable("no verified compute policy is current, so no remote model is usable")
 	}
-	var measuredMode HarnessMode
+	var strength HarnessStrength
+	var measured, frontier bool
+	var controls *HarnessModelSettings
+	var measuredOn string
+	var amplifiers InferAmplifiers
 	var measuredCache []InferBenchCache
 	switch entry.Kind {
 	case InferCatalogKindTee:
@@ -218,7 +220,10 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Label = provider.Label
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
 		entry.Remote.ServingCodeUnmeasured = provider.Label == ComputeLabelAp
-		measuredMode = policyModel.HarnessMode
+		controls = policyModel.HarnessSettings
+		frontier, measuredOn = policyModel.Frontier, policyModel.MeasuredOn
+		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier, policyModel.LegacyHarness)
+		amplifiers = policyModel.Amplifiers
 		measuredCache = policyModel.BenchCache
 	case InferCatalogKindDirect:
 		direct := policy.DirectProvider(entry.Provider)
@@ -246,14 +251,27 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		}
 		entry.Label = ComputeLabelNone
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
-		measuredMode = policyModel.HarnessMode
+		controls = policyModel.HarnessSettings
+		frontier, measuredOn = policyModel.Frontier, policyModel.MeasuredOn
+		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier, policyModel.LegacyHarness)
+		amplifiers = policyModel.Amplifiers
 		measuredCache = policyModel.BenchCache
 		entry.Remote.Profiles = nil
 		entry.Remote.ServingCodeUnmeasured = false
 	}
 	// Only the verifier attaches a signature to a parsed policy.
 	if entry.remote() && 0 < len(policy.signature) {
-		entry.HarnessMode = measuredMode.effective()
+		if !controls.supports(entry.Efforts) {
+			return unusable("the measured effort is not available on this model")
+		}
+		providerEffort := entry.DefaultEffort
+		entry.HarnessSettings = controls.clone()
+		if controls != nil && controls.Effort != "" {
+			entry.DefaultEffort = controls.Effort
+		}
+		entry.HarnessStrength = strength
+		entry.Frontier, entry.Measured, entry.MeasuredOn = frontier, measured, measuredOn
+		entry.Amplifiers = amplifiers
 		entry.BenchCache = slices.Clone(measuredCache)
 		entry.policyModel = &inferCatalogPolicyModel{
 			policy:          policy,
@@ -262,8 +280,9 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 			kind:            entry.Kind,
 			label:           entry.Label,
 			providerModelId: entry.Remote.ProviderModelId,
-			harnessMode:     entry.HarnessMode,
-			benchCache:      slices.Clone(measuredCache),
+			providerEffort:  providerEffort, harnessSettings: controls.clone(), defaultEffort: entry.DefaultEffort, harnessStrength: entry.HarnessStrength, frontier: frontier, measured: measured, measuredOn: measuredOn,
+			amplifiers: entry.Amplifiers,
+			benchCache: slices.Clone(measuredCache),
 		}
 	}
 	return entry

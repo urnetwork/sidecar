@@ -249,6 +249,9 @@ type SidecarRecord struct {
 	// Serializes the predecessor check and append of one program definition across this record's program views.
 	programWriteLock sync.Mutex
 	stateLock        sync.Mutex
+	// A standalone record without a spool redactor shares one in-memory epoch
+	// between its thread views. The key is never serialized or persisted.
+	threadRedactor *Redactor
 	// the mirrors and kept deposits (record_mirror.go, which no ios_extension leg links), made at the first Mirrors:
 	// held as any, as reach is
 	mirrors any

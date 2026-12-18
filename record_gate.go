@@ -186,7 +186,7 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	isTemplate := stored.Action.GetScope()
 
 	// 1: the run's taint, now
-	tainted := action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
+	tainted := action.readerTarget || action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
 
 	// 2: a standing grant, in an untainted run alone, for an action that is no template
 	if !tainted && !isTemplate && self.standingCovers(action, stored, now) {
@@ -288,7 +288,7 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 			return approvalId, nil
 		}
 	}
-	if self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
+	if !action.readerTarget && self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
 		// DESIGN-COMPUTE §27.9: the device's classifier decides first; an ask files below for the person
 		approvalId, decided, err := self.autoRequest(ctx, filed, filedStored, tainted)
 		if err != nil {
@@ -301,6 +301,9 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 	request, err := self.router.findOrFile(ctx, filed, filedStored, tainted)
 	if err != nil {
 		return Id{}, err
+	}
+	if action.readerTarget {
+		return Id{}, &ApprovalPendingError{ApprovalId: request.ApprovalId()}
 	}
 	if storedSigned := self.harnessDecision(ctx, filed, request); storedSigned != nil {
 		harnessApprovalId, err := self.inbox.Receive(ctx, storedSigned)

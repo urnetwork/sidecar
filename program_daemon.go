@@ -45,6 +45,7 @@ const (
 	DaemonMethodProgramList     = "program.list"
 	DaemonMethodProgramShow     = "program.show"
 	DaemonMethodProgramFavorite = "program.favorite"
+	DaemonMethodProgramPick     = "program.pick"
 	DaemonMethodProgramStop     = "program.stop"
 	DaemonMethodProgramRun      = "program.run"
 	DaemonMethodProgramStatus   = "program.status"
@@ -83,6 +84,14 @@ type DaemonProgramItemsParams struct {
 type DaemonProgramParams struct {
 	Network string `json:"network,omitempty"`
 	Program string `json:"program"`
+}
+
+// A confirmed choice made in the settings of the displayed version only.
+type DaemonProgramPickParams struct {
+	Network      string       `json:"network,omitempty"`
+	Program      string       `json:"program"`
+	Pick         *ProgramPick `json:"pick"`
+	Acknowledged bool         `json:"acknowledged,omitempty"`
 }
 
 // program.favorite's params.
@@ -237,6 +246,25 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			return list.Show(ctx, id)
+		}},
+		{Name: DaemonMethodProgramPick, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramPickParams
+			if err := programDaemonParams(call, DaemonMethodProgramPick, &params); err != nil {
+				return nil, err
+			}
+			// A prompt's process cannot change a pick, even with a confirmation bit.
+			if !call.Confirmed || source.underHarness(ctx, call) {
+				return nil, ErrProgramPersonAct
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			list, err := source.list(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return nil, list.SetPick(ctx, id, params.Pick, params.Acknowledged, true)
 		}},
 		{Name: DaemonMethodProgramFavorite, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramFavoriteParams

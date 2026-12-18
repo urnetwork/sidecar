@@ -111,7 +111,7 @@ func harnessSituationRoom(settings *HarnessSettings, entry *InferCatalogEntry) i
 	if output <= 0 || window <= output {
 		return 0
 	}
-	threshold, _ := harnessCompactionThresholds(settings, window)
+	threshold, _ := harnessWorkingBudget(settings, entry)
 	if threshold <= 0 || window < threshold {
 		return 0
 	}
@@ -180,7 +180,7 @@ func (self *harnessAgent) deliverSituationNote(ctx context.Context, person *Harn
 		return
 	}
 	// the context's own estimate, which compaction reads, stays under the threshold with the note and the words
-	threshold, _ := harnessCompactionThresholds(self.harness.settings, selection.Entry.ContextWindow)
+	threshold, _ := harnessWorkingBudget(self.harness.settings, selection.Entry)
 	words := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), entry.Id(), entry.Timestamp(), person)
 	if threshold < self.contextTokens()+self.entryTokens(entry)+self.entryTokens(words) {
 		return
@@ -287,4 +287,10 @@ func harnessSituationRequestTokens(settings *HarnessSettings, countRequest func(
 		return 0
 	}
 	return harnessEstimateTokens(settings, len(encoded))
+}
+
+// Use the model's tokenizer for prompt-size bands as well as budgeting.
+func (self *Harness) hedgePromptTokens(ctx context.Context, entry *InferCatalogEntry, request *InferRequest) int64 {
+	count, _ := self.situationTokenizer(ctx, entry)
+	return harnessSituationRequestTokens(self.settings, count, request)
 }

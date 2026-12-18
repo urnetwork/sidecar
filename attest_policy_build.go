@@ -169,6 +169,8 @@ func computePolicyBuildSettingsOrDefault(settings *ComputePolicyBuildSettings) *
 // revocations added. A key put twice, or both removed and put, is refused, as is a removal of what is not there and a
 // revocation already in force.
 type ComputePolicyChangeSet struct {
+	// New cumulative measurements may replace older ones, never drop a measured combination.
+	Tags *PickerResults `json:"tags,omitempty"`
 	// The vendor roots, replaced whole.
 	Roots *ComputePolicyRoots `json:"roots,omitempty"`
 	// The TCB rules, replaced whole.
@@ -207,9 +209,17 @@ type ComputePolicyProfileChange struct {
 
 // One catalog model's provider id put under a TEE provider (Chutes: a chute_id).
 type ComputePolicyModelChange struct {
-	Provider        string `json:"provider"`
-	Model           string `json:"model"`
-	ProviderModelId string `json:"provider_model_id"`
+	Provider        string          `json:"provider"`
+	Model           string          `json:"model"`
+	ProviderModelId string          `json:"provider_model_id"`
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// The bench measurements for this exact model pin (§42.9).
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Omission keeps the signed settings on the same pin. An empty object explicitly clears them.
+	Amplifiers *InferAmplifiers `json:"amplifiers,omitempty"`
+	Measured   bool             `json:"measured,omitempty"`
+	MeasuredOn string           `json:"measured_on,omitempty"`
+	Frontier   bool             `json:"frontier,omitempty"`
 	// Replacing a model pin requires measurements for that pin. No count
 	// from its predecessor follows it onto a different model.
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
@@ -510,6 +520,13 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		policy.Roots = *changes.Roots
 		note("roots replaced")
 	}
+	if changes.Tags != nil {
+		if policy.Tags != nil && !changes.Tags.Retains(*policy.Tags) {
+			return nil, computePolicyBuildError(errComputePolicyBuildChange, "the tags line drops or predates measured results")
+		}
+		policy.Tags = changes.Tags
+		note("tags replaced with %d measured cells", len(changes.Tags.Cells))
+	}
 	if changes.Tcb != nil {
 		policy.Tcb = *changes.Tcb
 		note("tcb replaced")
@@ -701,11 +718,34 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		if provider == nil {
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
-		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId, BenchCache: slices.Clone(change.BenchCache)}
+		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId,
+			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
+		if change.Amplifiers != nil {
+			entry.Amplifiers = *change.Amplifiers
+		}
+		if entry.HarnessSettings != nil {
+			note("model %s of %s: harness settings measured %s", entry.Model, provider.Id, entry.HarnessSettings.MeasuredOn)
+		}
+		if entry.Frontier || entry.Measured {
+			note("model %s of %s: frontier %t, harness %s, measured %t %s", entry.Model, provider.Id,
+				entry.Frontier, entry.HarnessStrength, entry.Measured, entry.MeasuredOn)
+		}
 		if index := slices.IndexFunc(provider.Models, func(held *ComputePolicyModel) bool { return held.Model == change.Model }); 0 <= index {
 			note("model %s of %s: its provider id %s, was %s", change.Model, provider.Id, change.ProviderModelId, provider.Models[index].ProviderModelId)
 			if provider.Models[index].ProviderModelId == change.ProviderModelId {
-				entry.HarnessMode = provider.Models[index].HarnessMode
+				// A cache-only update on the same provider pin preserves the signed strength.
+				if change.HarnessStrength == "" && !change.Measured && change.MeasuredOn == "" && !change.Frontier {
+					held := provider.Models[index]
+					entry.HarnessStrength = held.HarnessStrength
+					entry.LegacyHarness = held.LegacyHarness
+					entry.Measured, entry.MeasuredOn, entry.Frontier = held.Measured, held.MeasuredOn, held.Frontier
+				}
+				if change.HarnessSettings == nil {
+					entry.HarnessSettings = provider.Models[index].HarnessSettings.clone()
+				}
+				if change.Amplifiers == nil {
+					entry.Amplifiers = provider.Models[index].Amplifiers
+				}
 				if change.BenchCache == nil {
 					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)
 				}

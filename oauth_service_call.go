@@ -659,6 +659,9 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 		return nil, label, err
 	}
 	label := judgment.call.Label
+	if env.verifyOnly != nil && !harnessSameResource(env.verifyOnly, judgment.call) {
+		return nil, label, serviceRefusal(ServiceCodeRefused, nil, "no matching read for this change")
+	}
 	if err := self.admit(env, judgment.call, false); err != nil {
 		return nil, label, err
 	}
@@ -676,25 +679,32 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 	defer access.Clear()
 	if judgment.call.Class == ServiceRuleRead {
 		result, err := self.read(ctx, env, judgment, access, arguments)
-		return result, label, err
+		return result, label, serviceUnavailableError(err, label, judgment.definition.Name)
 	}
 	// as the run reads now: one that took taint while the token was fetched, or while its rates were taken, asks for
 	// approval
-	outward := env.CountsTainted || env.Tainted()
+	readerTarget := func() bool { return env.readerTarget != nil && env.readerTarget(judgment.call) }
+	outward := env.CountsTainted || env.Tainted() || readerTarget()
 	if !outward {
 		if err := self.admit(env, judgment.call, true); err != nil {
 			return nil, label, err
 		}
 		testHookBarrier("oauth_service_call.send.before", judgment.call.RepoId.String())
-		outward = env.Tainted()
+		outward = env.Tainted() || readerTarget()
 	}
 	if outward {
 		access.Clear()
 		result, err := self.writeOutward(ctx, env, judgment, arguments)
-		return result, label, err
+		if err == nil {
+			self.verifyMutation(ctx, env, judgment.call, arguments, result)
+		}
+		return result, label, serviceUnavailableError(err, label, judgment.definition.Name)
 	}
 	result, err := self.writeNow(ctx, judgment, access, arguments)
-	return result, label, err
+	if err == nil {
+		self.verifyMutation(ctx, env, judgment.call, arguments, result)
+	}
+	return result, label, serviceUnavailableError(err, label, judgment.definition.Name)
 }
 
 // A mark that could not be written, as a refusal: a *ServiceError or *ServiceToolError as it is (service_model), and
@@ -792,9 +802,13 @@ func (self *ServiceComponent) writeOutward(ctx context.Context, env *ServiceTool
 	if matcher, err := self.secrets(); err == nil && matcher != nil {
 		secrets = matcher
 	}
+	reasons := env.taintReasons()
+	if len(reasons) == 0 && env.readerTarget != nil && env.readerTarget(call) {
+		reasons = []RunTaintReason{RunTaintUntrustedData}
+	}
 	stored, err := ServiceWriteAction(&ServiceWriteActionArgs{
 		Call:         call,
-		TaintReasons: env.taintReasons(),
+		TaintReasons: reasons,
 		Secrets:      secrets,
 		Safety:       self.safety,
 	})

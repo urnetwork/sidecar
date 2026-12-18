@@ -1,0 +1,110 @@
+//go:build !ios_extension && !sidecar_http
+
+// First-token timing and provider races (§34.9). The device's router owns
+// these observations, shared by agents and keyed by provider, model and band.
+
+package sidecar
+
+import (
+	"slices"
+	"sync"
+	"time"
+)
+
+// Whether an unanswered turn can use one additional provider dispatch.
+type HarnessHedge string
+
+const (
+	HarnessHedgeAuto HarnessHedge = "auto"
+	HarnessHedgeOn   HarnessHedge = "on"
+	HarnessHedgeOff  HarnessHedge = "off"
+)
+
+// Automatic mode follows actual attendance at the deadline.
+func (self HarnessHedge) enabled(attended bool) bool {
+	return self == HarnessHedgeOn || (self == "" || self == HarnessHedgeAuto) && attended
+}
+
+// The catalog's first-token p95 figures in milliseconds, measured in the
+// four prompt-size bands. A missing figure takes the configured fallback.
+type InferFirstTokenTimes struct {
+	Under8K     int64 `json:"under_8k,omitempty"`
+	Under32K    int64 `json:"under_32k,omitempty"`
+	Through128K int64 `json:"through_128k,omitempty"`
+	Over128K    int64 `json:"over_128k,omitempty"`
+}
+
+// The four prompt-size bands in §34.9.
+type harnessPromptBand int
+
+const (
+	harnessUnder8K harnessPromptBand = iota
+	harnessUnder32K
+	harnessThrough128K
+	harnessOver128K
+)
+
+// First-token measurements are local to one model, provider and input band.
+type harnessTimingKey struct {
+	provider string
+	model    string
+	band     harnessPromptBand
+}
+
+// Classify a rendered request before either provider receives it.
+func harnessTiming(entry *InferCatalogEntry, tokens int64) harnessTimingKey {
+	key := harnessTimingKey{provider: entry.Provider, model: entry.Model}
+	switch {
+	case tokens < 8192:
+		key.band = harnessUnder8K
+	case tokens < 32768:
+		key.band = harnessUnder32K
+	case tokens <= 131072:
+		key.band = harnessThrough128K
+	default:
+		key.band = harnessOver128K
+	}
+	return key
+}
+
+// Recent first-token times shared by this device's native router.
+type harnessTokenTimes struct {
+	stateLock sync.Mutex
+	recent    map[harnessTimingKey][]time.Duration
+}
+
+// Retain only the newest samples in this band.
+func (self *harnessTokenTimes) record(key harnessTimingKey, elapsed time.Duration, limit int) {
+	if elapsed <= 0 || limit <= 0 {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.recent == nil {
+		self.recent = map[harnessTimingKey][]time.Duration{}
+	}
+	times := self.recent[key]
+	if limit <= len(times) {
+		times = times[len(times)-limit+1:]
+	}
+	self.recent[key] = append(times, elapsed)
+}
+
+// Use the catalog until enough local samples exist for a measured percentile.
+func (self *harnessTokenTimes) delay(key harnessTimingKey, entry *InferCatalogEntry, settings *HarnessSettings) time.Duration {
+	self.stateLock.Lock()
+	times := slices.Clone(self.recent[key])
+	self.stateLock.Unlock()
+	if 0 < len(times) && settings.HedgeSampleCount <= len(times) {
+		slices.Sort(times)
+		return times[(95*len(times)-1)/100]
+	}
+	if entry.Remote != nil && entry.Remote.FirstTokenP95 != nil {
+		figure := entry.Remote.FirstTokenP95
+		ms := [...]int64{figure.Under8K, figure.Under32K, figure.Through128K, figure.Over128K}[key.band]
+		if 0 < ms && ms <= int64((1<<63-1)/time.Millisecond) {
+			return time.Duration(ms) * time.Millisecond
+		}
+	}
+	return settings.HedgeDelay
+}

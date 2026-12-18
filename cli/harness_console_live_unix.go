@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -58,14 +59,26 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 	if err := self.callDaemon(ctx, urHarnessConsoleSessionMethod, &urHarnessConsoleSessionParams{Network: args.network}, true, &resume); err != nil {
 		resume = urHarnessConsoleSession{}
 	}
-	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Watch: true}
-	if args.agentName == "" && args.modelName == "" {
+	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Task: args.task, Watch: true}
+	args.combination.apply(params)
+	if args.agentName == "" && args.modelName == "" && args.task == "" {
 		params.Agent = resume.Agent
+	}
+	if params.Agent == "" && params.Task == "" && resume.Task.Label() != "" {
+		params.Task = string(resume.Task)
 	}
 	shortGuide := resume.ShortGuide
 	for {
-		view := &urHarnessView{cli: self, network: args.network, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}}
+		view := &urHarnessView{planFirst: args.planFirst, cli: self, network: args.network, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}}
 		client, err := view.openEventSession(ctx, params, view.agent)
+		if err != nil && urHarnessConsoleNeedsPick(params, err) {
+			task, err := self.pickBeforeRun(ctx, terminal, &size, input, args.network, sidecar.PickerTask(params.Task), defaultUrHarnessConsoleSettings().escapeTimeout)
+			if task == "" || err != nil {
+				return err
+			}
+			params.Task = string(task)
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -78,19 +91,22 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 			texts, view.acker = urHarnessDisclosureEntry(self, args.network)
 		}
 		view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: settings, Out: transcript, Disclosures: texts})
-		screen := &urHarnessLiveScreen{view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
+		screen := &urHarnessLiveScreen{modelTask: sidecar.PickerTask(view.agent.Task), view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
 		frame := &screen.input.frame
 		frame.sessionName = view.agent.Name
 		frame.contextShare = view.agent.Model
 		frame.hint = self.takeUpdateHint()
 		if resume.Agent == view.agent.Agent && resume.Run == view.agent.Run {
+			if resume.Task != "" {
+				screen.modelTask = resume.Task
+			}
 			frame.insertPaste(resume.Draft)
 		}
 		err = screen.attach(ctx, client, terminal, &size, input)
 		if err != nil {
 			return err
 		}
-		save := &urHarnessConsoleSessionParams{Network: args.network, Save: &urHarnessConsoleSession{Agent: view.agent.Agent, Run: view.agent.Run, Draft: frame.draft}}
+		save := &urHarnessConsoleSessionParams{Network: args.network, Save: &urHarnessConsoleSession{Agent: view.agent.Agent, Run: view.agent.Run, Task: screen.modelTask, Draft: frame.draft}}
 		if err := view.call(ctx, urHarnessConsoleSessionMethod, save, nil); err != nil && frame.draft != "" {
 			return errors.New("left the run open but the daemon could not keep this draft")
 		}

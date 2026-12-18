@@ -105,7 +105,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		if !method.Network {
 			t.Errorf("%s acts on no one network", method.Name)
 		}
-		wantConfirm := method.Name == HarnessDaemonMethodRespondUi || method.Name == HarnessDaemonMethodRespondQuestion || method.Name == HarnessDaemonMethodClose
+		wantConfirm := method.Name == HarnessDaemonMethodMemory || method.Name == HarnessDaemonMethodMentor || method.Name == HarnessDaemonMethodRespondUi || method.Name == HarnessDaemonMethodRespondQuestion || method.Name == HarnessDaemonMethodClose
 		if method.Confirm != wantConfirm {
 			t.Errorf("%s: Confirm %t", method.Name, method.Confirm)
 		}
@@ -118,7 +118,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 			t.Errorf("%s with no Sidecar: %v", method.Name, err)
 		}
 	}
-	want := []string{HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
+	want := []string{HarnessDaemonMethodMemory, HarnessDaemonMethodMentor, HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
 		HarnessDaemonMethodRespondUi, HarnessDaemonMethodRespondQuestion, HarnessDaemonMethodModelSwitch, HarnessDaemonMethodClose}
 	if !slices.Equal(names, want) {
 		t.Fatalf("methods %v, want %v", names, want)
@@ -870,8 +870,8 @@ func TestHarnessRunStaysOpenAfterViewCloses(t *testing.T) {
 	methods := newTestHarnessDaemonMethods(world, nil)
 	session := make(chan struct{})
 	view := &testHarnessCaller{pid: 100, confirmed: true, session: session}
-	agent, agentReply := testHarnessDaemonAgent(t, world, methods, view, &HarnessAgentParams{Name: "keeper", Model: harnessTestModel})
-	if !agentReply.Created || agentReply.Name != "keeper" {
+	agent, agentReply := testHarnessDaemonAgent(t, world, methods, view, &HarnessAgentParams{Name: "keeper", Task: "files", Model: harnessTestModel})
+	if !agentReply.Created || agentReply.Name != "keeper" || agentReply.Task != "files" {
 		t.Fatalf("agent %+v", agentReply)
 	}
 	runId := agent.Run().Id()
@@ -909,7 +909,7 @@ func TestHarnessRunStaysOpenAfterViewCloses(t *testing.T) {
 	// a later view finds the run by name and drives it on
 	next := &testHarnessCaller{pid: 100, confirmed: true}
 	found, foundReply := testHarnessDaemonAgent(t, world, methods, next, &HarnessAgentParams{Name: "keeper"})
-	if foundReply.Created || found.Id() != agent.Id() {
+	if foundReply.Created || found.Id() != agent.Id() || foundReply.Task != "files" {
 		t.Fatalf("the later view reached %+v", foundReply)
 	}
 	world.router.script(harnessTextCall("still here"))

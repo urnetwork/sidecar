@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"sync"
 	"time"
@@ -38,11 +39,12 @@ func defaultUrHarnessConsoleSettings() urHarnessConsoleSettings {
 
 // Only a saved live run can restore a draft. History is read separately, on demand.
 type urHarnessConsoleSession struct {
-	Agent      string   `json:"agent,omitempty"`
-	Run        string   `json:"run,omitempty"`
-	Draft      string   `json:"draft,omitempty"`
-	Prompts    []string `json:"prompts,omitempty"`
-	ShortGuide bool     `json:"short_guide,omitempty"`
+	Task       sidecar.PickerTask `json:"task,omitempty"`
+	Agent      string             `json:"agent,omitempty"`
+	Run        string             `json:"run,omitempty"`
+	Draft      string             `json:"draft,omitempty"`
+	Prompts    []string           `json:"prompts,omitempty"`
+	ShortGuide bool               `json:"short_guide,omitempty"`
 }
 
 // A private, network-scoped resume, save or history request.
@@ -91,33 +93,88 @@ func urHarnessConsoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return nil, err
 			}
 			shortGuide := params.Save == nil && urHarnessShortGuide(ctx, call.Sidecar)
-			stateLock.Lock()
-			defer stateLock.Unlock()
-			saved := drafts[call.NetworkId]
-			if params.Save != nil {
-				if len(params.Save.Draft) > max(0, settings.draftBytes) || params.Save.Prompts != nil {
-					return nil, errors.New("invalid console draft")
-				}
-				saved = urHarnessConsoleDraft{sidecar: call.Sidecar, session: *params.Save}
+			if save := params.Save; save != nil && (len(save.Draft) > max(0, settings.draftBytes) || save.Prompts != nil || (save.Task != "" && save.Task.Label() == "")) {
+				return nil, errors.New("invalid console draft")
 			}
-			id, err := sidecar.ParseId(saved.session.Agent)
-			if err == nil && saved.sidecar == call.Sidecar {
-				if agent, ok := harness.Agent(id); ok && agent.Run().Id().String() == saved.session.Run {
-					drafts[call.NetworkId] = saved
-					if params.Save != nil {
-						return nil, nil
+			session := func() *urHarnessConsoleSession {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				saved := drafts[call.NetworkId]
+				if params.Save != nil {
+					saved = urHarnessConsoleDraft{sidecar: call.Sidecar, session: *params.Save}
+				}
+				id, err := sidecar.ParseId(saved.session.Agent)
+				if err == nil && saved.sidecar == call.Sidecar {
+					if agent, ok := harness.Agent(id); ok && agent.Run().Id().String() == saved.session.Run {
+						drafts[call.NetworkId] = saved
+						return &saved.session
 					}
-					saved.session.ShortGuide = shortGuide
-					return &saved.session, nil
 				}
-			}
+				if params.Save == nil {
+					delete(drafts, call.NetworkId)
+				}
+				return nil
+			}()
 			if params.Save != nil {
-				return nil, sidecar.ErrHarnessAgentUnknown
+				if session == nil {
+					return nil, sidecar.ErrHarnessAgentUnknown
+				}
+				return nil, saveUrHarnessConsoleTask(call.Sidecar, session.Task)
 			}
-			delete(drafts, call.NetworkId)
-			return &urHarnessConsoleSession{ShortGuide: shortGuide}, nil
+			if session != nil {
+				session.ShortGuide = shortGuide
+				return session, nil
+			}
+			return &urHarnessConsoleSession{ShortGuide: shortGuide, Task: urHarnessConsoleTask(call.Sidecar)}, nil
 		},
 	}}
+}
+
+// Only the last For row survives a closed run, sealed on this device and network.
+// An absent, unreadable or unknown value leaves the ordinary Chat default in place.
+func urHarnessConsoleTask(running *sidecar.Sidecar) sidecar.PickerTask {
+	store, err := running.LocalStore().Directory("console", "console")
+	if err != nil {
+		return ""
+	}
+	reader, err := store.Open("task")
+	if err != nil {
+		return ""
+	}
+	defer reader.Close()
+	longest := 0
+	for _, task := range sidecar.PickerTasks() {
+		longest = max(longest, len(task))
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, int64(longest)+1))
+	task := sidecar.PickerTask(data)
+	if err != nil || len(data) > longest || task.Label() == "" {
+		return ""
+	}
+	return task
+}
+
+// A validated live session can remember a type, never a draft, prompt, pick or agent id.
+func saveUrHarnessConsoleTask(running *sidecar.Sidecar, task sidecar.PickerTask) error {
+	if task == "" {
+		return nil
+	}
+	if task.Label() == "" {
+		return sidecar.ErrModelsKeyInvalid
+	}
+	store, err := running.LocalStore().Directory("console", "console")
+	if err != nil {
+		return err
+	}
+	writer, err := store.Create("task")
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if _, err := writer.Write([]byte(task)); err != nil {
+		return err
+	}
+	return writer.Commit()
 }
 
 // Read just the signed console preference. Missing and unreadable settings use the full welcome.

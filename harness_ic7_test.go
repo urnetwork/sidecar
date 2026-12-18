@@ -13,6 +13,9 @@ import (
 // The local profile's files, which IC-7 holds to: nothing in them starts a process or opens a socket.
 var harnessLocalProfileFiles = []string{
 	"harness_workspace.go",
+	"harness_ur.go",
+	"harness_ur_command.go",
+	"harness_file_syntax.go",
 	"harness_tool_files.go",
 	"harness_tool_grep.go",
 	"harness_git_path.go",

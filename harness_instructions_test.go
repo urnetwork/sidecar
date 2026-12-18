@@ -554,7 +554,7 @@ func TestHarnessStandingInstructionsRunSnapshot(t *testing.T) {
 	for i, text := range []string{"First instruction.", "Second instruction."} {
 		request := world.router.made()[i]
 		_, got := InferCacheSaltCut(request.Messages[0].Text())
-		want := strings.Join([]string{world.skill.text, text}, "\n\n")
+		want := strings.Join([]string{world.skill.text, harnessStrongLimits, text}, "\n\n")
 		// the spec's instructions open the first message (entry 25 §50.4), then the prompt's situation note, then its
 		// words (harness_situation_prompt.go)
 		if got != want || len(request.Messages) != 4 || request.Messages[1].Text() != "Agent spec instruction." ||
@@ -720,14 +720,14 @@ func TestHarnessStandingInstructionsDaemonFollower(t *testing.T) {
 }
 
 // The person's standing instructions are theirs, not the skill (§7.4, §33.7): the rendered tool budget recheck counts
-// the skill sections alone, and a lean tools_load replay expects the person's section the run started with, no other.
+// the skill sections alone, and a weak tools_load replay expects the person's section the run started with, no other.
 func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 	saltLine, err := NewInferCacheSalt(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := &harnessToolSet{coreSkill: "core skill", skills: []*HarnessToolSkill{{Name: SupportSkillName, Text: "support skill"}}}
-	sections := harnessModeSections(HarnessModeGuided, saltLine, "", set.coreSkill, set, "Person's rule.", false)
+	set := &harnessToolSet{coreSkill: "core skill\n\n" + harnessStrongLimits, skills: []*HarnessToolSkill{{Name: SupportSkillName, Text: "support skill"}}}
+	sections := harnessStrengthSections(HarnessStrengthStrong, saltLine, "core skill", set, "Person's rule.", false)
 	now := time.UnixMilli(1_765_000_000_000)
 	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, NewHarnessPiSystemMessage(sections, nil, now.UnixMilli()))
 	item, err := entry.Json()
@@ -743,7 +743,7 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 		!strings.Contains(text, "\n\nPerson's rule.") || strings.Contains(text, "Spec instruction.") {
 		t.Fatalf("system: %q", system)
 	}
-	if len(byteCounts) != 2 || byteCounts[0] != len("core skill") || byteCounts[1] != len("support skill") {
+	if len(byteCounts) != 2 || byteCounts[0] != len(set.coreSkill) || byteCounts[1] != len("support skill") {
 		t.Fatalf("skill section byte counts: %v", byteCounts)
 	}
 
@@ -767,7 +767,7 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 
 	// a continuation writes the section even when it is empty, so the continued run's text is cleared, and the empty
 	// section counts nothing against the budget
-	cleared := harnessModeSections(HarnessModeGuided, saltLine, "", set.coreSkill, set, "", true)
+	cleared := harnessStrengthSections(HarnessStrengthStrong, saltLine, "core skill", set, "", true)
 	held := false
 	for _, section := range cleared {
 		if section.Name == harnessPersonInstructionsSection {
@@ -777,7 +777,28 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 	if !held {
 		t.Fatalf("a continuation's sections: %v", cleared)
 	}
-	if fresh := harnessModeSections(HarnessModeGuided, saltLine, "", set.coreSkill, set, "", false); len(fresh) != 2 {
+	if fresh := harnessStrengthSections(HarnessStrengthStrong, saltLine, "core skill", set, "", false); len(fresh) != 2 {
 		t.Fatalf("a new run without standing instructions wrote %d sections", len(fresh))
+	}
+}
+
+// A date follows only the standing text. Another save of the same text
+// cannot turn an old instruction into a fresh edit on a different device.
+func TestHarnessStandingInstructionsDate(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	stamp := time.Date(2026, 7, 20, 18, 15, 0, 0, time.UTC)
+	limit := harnessInstructionsMaxByteCount(world.settings)
+	for i, before := range []string{"", "Summarize first."} {
+		change, err := harnessInstructionsChange(limit, world.vaultId, before, "Summarize first.")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, harnessInstructionsAt(change, stamp.Add(time.Duration(i)*time.Hour))); err != nil {
+			t.Fatal(err)
+		}
+		view, err := readHarnessInstructions(t.Context(), world.storeOf(t, world.laptop), limit)
+		if err != nil || view.Text != "Summarize first." || !view.ChangedAt.Equal(stamp) {
+			t.Fatalf("dated view %+v: %v", view, err)
+		}
 	}
 }

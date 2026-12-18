@@ -316,3 +316,50 @@ func TestHarnessContextProjectionRefusesProtectedAndIncompleteEdits(t *testing.T
 		}
 	}
 }
+
+// Keep the model's ur call paired with its result and let the admitted tool
+// decide both the stub label and whether that result can enter a new branch.
+func TestHarnessContextProjectionCommand(t *testing.T) {
+	path := harnessContextProjectionFixture(false)
+	call := path[len(path)-4].entry
+	result := path[len(path)-3]
+	request := &HarnessPiToolCall{Id: "clear_id", Name: harnessToolUr, Arguments: []byte(`{"command":"ls"}`)}
+	call.object.set("message", NewHarnessPiAssistantMessage(&HarnessPiAssistant{
+		Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(request)}, StopReason: HarnessPiStopToolUse,
+	}))
+	result.tool.Name = "ls"
+	message := NewHarnessPiToolResultMessage(request.Id, request.Name, []*HarnessPiBlock{NewHarnessPiTextBlock("abc")}, nil, false, 0)
+	message.object.set("commandTool", "ls")
+	result.entry.object.set("message", message)
+	drop := &harnessContextEditArgs{Op: "drop", Ids: []string{request.Id}}
+	branch, err := harnessTestContextProjection(path, drop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := branch.entries[2]
+	stub := copied.entry.Message()
+	if stub.ToolName() != request.Name || stub.ToolCallId() != request.Id || copied.tool.Name != "ls" ||
+		stub.object.str("commandTool") != "ls" || stub.Text() != "[ls result, 3 bytes dropped]" {
+		t.Fatalf("lost command pairing or retention in the copy: %+v, %q", copied.tool, stub.Text())
+	}
+	refused := func(reason string) {
+		t.Helper()
+		if copy, err := harnessTestContextProjection(path, drop); copy != nil || !errors.Is(err, errHarnessContextEditRefused) {
+			t.Fatalf("%s allowed a copy: %v", reason, err)
+		}
+	}
+	result.tool.BuiltIn = false
+	refused("unverified tool")
+	result.tool.BuiltIn = true
+	result.tool.Name = "read"
+	refused("different tool")
+	result.tool.Name = sessionMailReadTool
+	message.object.set("commandTool", sessionMailReadTool)
+	result.entry.object.set("message", message)
+	refused("mail result")
+	result.tool.Name = WebSearchToolName
+	result.tool.KeepFalse = true
+	message.object.set("commandTool", WebSearchToolName)
+	result.entry.object.set("message", message)
+	refused("withheld search result without its stub")
+}

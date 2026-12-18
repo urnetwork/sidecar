@@ -44,6 +44,8 @@ const harnessModelsKeyName = "models"
 // The models key's fields (§16.4).
 const (
 	harnessModelsFieldDefault    = "default"
+	harnessModelsFieldPicks      = "picks"
+	harnessModelsFieldAlternates = "alternates"
 	harnessModelsFieldAllow      = "allow"
 	harnessModelsFieldTeeOnly    = "tee_only"
 	harnessModelsFieldSignInMail = "sign_in_mail"
@@ -93,8 +95,12 @@ type HarnessModelsAgent struct {
 // The person's models key (§16.4). The zero value is the defaults: every model, tee_only off, sign_in_mail withhold,
 // mcp_mail on.
 type HarnessModelsKey struct {
+	// Canonical worker or paired ids selected explicitly, by task type.
+	Picks map[string]string
 	// The default model, a canonical name; empty for none.
 	Default string
+	// Other providers the person chose, in order, by canonical model name (§34.9).
+	Alternates map[string][]string
 	// The globs every model a call runs must match one of; nil is every model, empty is none.
 	Allow []string
 	// The person's floor of AP: no remote model below it.
@@ -127,7 +133,12 @@ func (self *HarnessModelsKey) McpMailOn() bool {
 // A copy sharing nothing.
 func (self *HarnessModelsKey) Clone() *HarnessModelsKey {
 	clone := *self
+	clone.Picks = maps.Clone(self.Picks)
 	clone.Egress = maps.Clone(self.Egress)
+	clone.Alternates = maps.Clone(self.Alternates)
+	for model, names := range self.Alternates {
+		clone.Alternates[model] = slices.Clone(names)
+	}
 	if self.McpMail != nil {
 		on := *self.McpMail
 		clone.McpMail = &on
@@ -190,8 +201,19 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 	}
 	for _, member := range object.members {
 		switch member.key {
+		case harnessModelsFieldPicks:
+			if err := harnessModelsDecode(value(member), &key.Picks, "picks"); err != nil {
+				return nil, nil, err
+			}
+			if err := limits.checkPicks(key.Picks); err != nil {
+				return nil, nil, err
+			}
 		case harnessModelsFieldDefault:
 			if key.Default, err = limits.name(value(member), "default"); err != nil {
+				return nil, nil, err
+			}
+		case harnessModelsFieldAlternates:
+			if key.Alternates, err = limits.alternates(value(member)); err != nil {
 				return nil, nil, err
 			}
 		case harnessModelsFieldAllow:
@@ -263,6 +285,26 @@ func (self *harnessModelsLimits) name(value []byte, field string) (string, error
 func (self *harnessModelsLimits) checkName(name string, field string) error {
 	if _, err := InferParseModelName(name, self.infer); err != nil {
 		return fmt.Errorf("%w: %s is no canonical name: %w", ErrModelsKeyInvalid, field, err)
+	}
+	return nil
+}
+
+// A pick is scoped to a known task and names only recognized canonical model names.
+func (self *harnessModelsLimits) checkPicks(picks map[string]string) error {
+	for name, id := range picks {
+		task := PickerTask(name)
+		pair, ok := ParsePickerCombination(id)
+		if !ok || task.Label() == "" || (task == PickerChat && pair.Mentor != "") {
+			return fmt.Errorf("%w: invalid task or combination", ErrModelsKeyInvalid)
+		}
+		if err := self.checkName(pair.Worker, "picks"); err != nil {
+			return err
+		}
+		if pair.Mentor != "" {
+			if err := self.checkName(pair.Mentor, "picks"); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -406,6 +448,12 @@ func checkHarnessModelsKey(key *HarnessModelsKey, settings *ModelsKeySettings, i
 	if key == nil {
 		return fmt.Errorf("%w: no key", ErrModelsKeyInvalid)
 	}
+	if err := limits.checkPicks(key.Picks); err != nil {
+		return err
+	}
+	if err := limits.checkAlternates(key.Alternates); err != nil {
+		return err
+	}
 	if key.Default != "" {
 		if err := limits.checkName(key.Default, "default"); err != nil {
 			return err
@@ -482,6 +530,12 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 	if key.Default != "" {
 		add(harnessModelsFieldDefault, harnessModelsJson(key.Default))
 	}
+	if len(key.Picks) > 0 {
+		add(harnessModelsFieldPicks, harnessModelsJson(key.Picks))
+	}
+	if 0 < len(key.Alternates) {
+		add(harnessModelsFieldAlternates, harnessModelsJson(key.Alternates))
+	}
 	if key.Allow != nil {
 		add(harnessModelsFieldAllow, harnessModelsJson(key.Allow))
 	}
@@ -520,6 +574,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 	set := func(value json.RawMessage, path ...string) {
 		edits = append(edits, &MemberHarnessConfigEdit{Path: append([]string{harnessModelsKeyName}, path...), Value: value})
 	}
+	if !maps.Equal(was.Picks, now.Picks) {
+		if len(now.Picks) == 0 {
+			set(nil, harnessModelsFieldPicks)
+		} else {
+			set(harnessModelsJson(now.Picks), harnessModelsFieldPicks)
+		}
+	}
 	if was.Default != now.Default {
 		if now.Default == "" {
 			set(nil, harnessModelsFieldDefault)
@@ -532,6 +593,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 			set(nil, harnessModelsFieldAllow)
 		} else {
 			set(harnessModelsJson(now.Allow), harnessModelsFieldAllow)
+		}
+	}
+	if !maps.EqualFunc(was.Alternates, now.Alternates, slices.Equal[[]string]) {
+		if len(now.Alternates) == 0 {
+			set(nil, harnessModelsFieldAlternates)
+		} else {
+			set(harnessModelsJson(now.Alternates), harnessModelsFieldAlternates)
 		}
 	}
 	if was.TeeOnly != now.TeeOnly {

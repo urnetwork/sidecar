@@ -30,7 +30,7 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramFavorite,
+	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramPick, DaemonMethodProgramFavorite,
 		DaemonMethodProgramStop, DaemonMethodProgramRun, DaemonMethodProgramStatus, DaemonMethodProgramItems}) {
 		t.Fatalf("program methods = %v", names)
 	}
@@ -46,6 +46,7 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		{mode: DaemonModeHook, method: DaemonMethodProgramList, params: `{"favorites":true}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramList, params: `{}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramShow, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramPick, params: "{}", confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeHook, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true,"part":"running"}`, code: DaemonRpcFailed, text: "favorites=true alone"},
@@ -387,4 +388,41 @@ func TestDaemonProgramMethodsOutsideTheDaemon(t *testing.T) {
 	if _, err := call(DaemonMethodProgramItems, `{"program":"`+NewId().String()+`","step":"a"}`, false); !errors.Is(err, ErrProgramNotFound) {
 		t.Fatalf("items of an unknown program: %v", err)
 	}
+}
+
+// A harness cannot attach a confirmed bit and change the next run's pairing.
+func TestProgramPickerConfirmedPersonOnly(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Reports", "writer")
+	list := world.list(t)
+	list.sources.ValidatePick = func(context.Context, *InferModelsChange) error { return nil }
+	under := true
+	methods := NewDaemonProgramMethods(&DaemonProgramArgs{
+		List:            func(context.Context, *DaemonCall, string) (*ProgramList, error) { return list, nil },
+		HarnessAncestor: func(context.Context, *DaemonCall) bool { return under },
+	})
+	params, err := json.Marshal(&DaemonProgramPickParams{Program: program.Id.String(), Pick: &ProgramPick{Version: world.versions[0].EntryId, Task: "files", Id: "local"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range methods {
+		if method.Name != DaemonMethodProgramPick {
+			continue
+		}
+		call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Confirmed: true, Params: params}
+		if _, err := method.Handler(t.Context(), call); !errors.Is(err, ErrProgramPersonAct) {
+			t.Fatal("harness ancestor accepted")
+		}
+		under = false
+		call.Confirmed = false
+		if _, err := method.Handler(t.Context(), call); !errors.Is(err, ErrProgramPersonAct) || len(world.puts) != 0 {
+			t.Fatal("unconfirmed edit accepted")
+		}
+		call.Confirmed = true
+		if _, err := method.Handler(t.Context(), call); err != nil || len(world.puts) != 1 {
+			t.Fatalf("confirmed edit: %v", err)
+		}
+		return
+	}
+	t.Fatal("no program picker")
 }

@@ -72,9 +72,6 @@ const (
 )
 
 var (
-	// The act is the person's alone: confirmed on /dev/tty or in an app's UI, with no harness process among the
-	// caller's ancestors.
-	ErrHarnessPersonOnly = errors.New("this is the person's own act, from a terminal or the app with no harness process among its ancestors")
 	// No model was named, and the catalog recommends none for this device.
 	ErrHarnessModelUnnamed = errors.New("name a model: this device's catalog recommends none (ur models lists them)")
 	// A run budget that is not a positive amount of whole cents, or one an open agent does not have.
@@ -83,12 +80,19 @@ var (
 
 // harness.agent's params.
 type HarnessAgentParams struct {
-	Network string `json:"network,omitempty"`
+	Task          string       `json:"task,omitempty"`
+	Hedge         HarnessHedge `json:"hedge,omitempty"`
+	SingleAttempt bool         `json:"single_attempt,omitempty"`
+	PlanFirst     bool         `json:"plan_first,omitempty"`
+	Network       string       `json:"network,omitempty"`
 	// An open agent's id.
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
-	Name  string `json:"name,omitempty"`
-	Model string `json:"model,omitempty"`
+	Name                    string `json:"name,omitempty"`
+	Model                   string `json:"model,omitempty"`
+	Mentor                  string `json:"mentor,omitempty"`
+	MentorLabelAcknowledged bool   `json:"mentor_label_acknowledged,omitempty"`
+	Fallback                string `json:"fallback,omitempty"`
 	// Attend this run for the caller's session, when the session belongs to the person.
 	Watch bool `json:"watch,omitempty"`
 	// A new agent's budget for its run, in USD to the cent, as compute_budget_raise takes amounts; empty for none. It
@@ -99,12 +103,15 @@ type HarnessAgentParams struct {
 
 // harness.agent's reply.
 type HarnessAgentReply struct {
-	Agent   string `json:"agent"`
-	Name    string `json:"name"`
-	Run     string `json:"run"`
-	Model   string `json:"model"`
-	Created bool   `json:"created"`
-	Running bool   `json:"running"`
+	Task            string                `json:"task,omitempty"`
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	Agent           string                `json:"agent"`
+	Name            string                `json:"name"`
+	Run             string                `json:"run"`
+	Model           string                `json:"model"`
+	Strength        HarnessStrength       `json:"harness,omitempty"`
+	Created         bool                  `json:"created"`
+	Running         bool                  `json:"running"`
 	// The agent's budget for its run, in nano-USD; 0 for none.
 	RunBudgetNanoUsd uint64 `json:"run_budget_nano_usd,omitempty"`
 }
@@ -314,10 +321,13 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		model = inner.currentModel()
 	}
 	return &HarnessAgentReply{
+		Task:             HarnessAgentTask(agent),
 		Agent:            agent.Id().String(),
 		Name:             agent.Name(),
 		Run:              agent.Run().Id().String(),
 		Model:            model,
+		Strength:         HarnessAgentStrength(agent),
+		HarnessSettings:  HarnessAgentSettings(agent),
 		Created:          created,
 		Running:          agent.Running(),
 		RunBudgetNanoUsd: harnessAgentRunBudget(agent),
@@ -399,6 +409,43 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	}
 	return []*DaemonMethod{
 		{
+			Name: HarnessDaemonMethodMemory, Network: true, Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) || call.Sidecar == nil {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessMemoryParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.Edit == nil {
+					return call.Sidecar.HarnessMemory(ctx)
+				}
+				return call.Sidecar.EditHarnessMemory(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.Edit)
+			},
+		}, {
+			Name: HarnessDaemonMethodMentor, Network: true, Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) || call.Sidecar == nil {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessMentorParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.Read {
+					if params.Model != "" || params.Agent != "" || params.Program != "" || params.AcknowledgeLabel {
+						return nil, ErrHarnessSpecInvalid
+					}
+					return call.Sidecar.HarnessMentors(ctx)
+				}
+				harness, err := source.harness(call)
+				if err != nil {
+					return nil, err
+				}
+				return nil, call.Sidecar.saveHarnessMentor(ctx, harness, params)
+			},
+		}, {
 			Name:    HarnessDaemonMethodAgent,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -427,6 +474,14 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
+				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" {
+					if !person(ctx, call) {
+						return nil, ErrHarnessPersonOnly
+					}
+					if agent != nil {
+						return nil, fmt.Errorf("%w: these settings apply only when opening a new agent", ErrHarnessSpecInvalid)
+					}
+				}
 				runBudget, err := harnessDaemonRunBudget(params.RunBudgetUsd)
 				if err != nil {
 					return nil, err
@@ -447,7 +502,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return opened(agent, false), nil
 				}
 				model := params.Model
-				if model == "" {
+				_, member := harness.network.(*harnessSidecarNetwork)
+				if model == "" && (!member || !person(ctx, call)) {
 					catalog, err := harness.router.Catalog(ctx)
 					if err != nil {
 						return nil, err
@@ -456,8 +512,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					Budget: runBudget})
+				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
 				if err != nil {
 					return nil, err
 				}

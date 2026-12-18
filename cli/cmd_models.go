@@ -6,6 +6,8 @@
 //	    the catalog for this device and policy by canonical name: each model's label, efforts, whether this device may
 //	    use it and why not, a local model's file and whether it is pulled, and its provider's disclosure line from the
 //	    newest verified policy, none where the policy has none; the local model §6.5's defaults recommend
+//	ur models show <name>
+//	    catalog details and where the model's harness strength came from
 //	ur models pull <name>
 //	    a local model and, on a desktop, its engine's files: progress by chunks done, resumed where a cut left it, and a
 //	    chunk that fails its check every time stopping with download_corrupt naming it (CO-49); the pull runs in the
@@ -23,6 +25,7 @@
 //	    a change to the models key: printed, then taken on a yes at /dev/tty, refused without a terminal and, by the
 //	    daemon, to a caller with a harness process among its ancestors (DESIGN §5.8); a Confirm method, never MCP.
 //	    --mcp-mail=off keeps mail and calendars from every MCP session (QD-1658)
+//	    --alternate model=entry,entry names other providers of that model. model= removes that list
 //	    --egress sets the default remote model route unless --provider names one provider (DESIGN-COMPUTE §30.8)
 //
 // Every name and label printed comes from a signed source, the release manifest for a local model and the newest
@@ -50,16 +53,18 @@ import (
 )
 
 // ur models's forms.
-const urModelsUsage = "  ur models [--local | --tee | --provider=<p> | --harness] [--json] [--network=<net>]\n" +
+const urModelsUsage = "  ur models [--local | --tee | --provider=<p> | --harness] [--task=<type>] [--all] [--json] [--network=<net>]\n" +
+	"  ur models show <name> [--task=<type>] [--json] [--network=<net>]\n" +
+	"  ur models set --task=<type> --pick=<id> [--network=<net>]\n" +
 	"  ur models pull <name> [--network=<net>]\n" +
 	"  ur models remove <name> [--network=<net>]\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
-	"  ur models set [--default=<name>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--network=<net>]\n" +
+	"  ur models set [--default=<name>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--alternate=<model_entries>] [--network=<net>]\n" +
 	"  ur models set --harness=<h> --tier=<t> <name> [--network=<net>]\n" +
 	"  ur models set --egress=<choice> [--provider=<p>] [--network=<net>]"
 
 // A model set changes nothing.
-var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --mcp-mail, --allow, --egress or a harness's tier")
+var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --mcp-mail, --allow, --alternate, --egress or a harness's tier")
 
 // The daemon could not identify the network to show and use for an egress change.
 var errUrModelsEgressNetwork = errors.New("the daemon did not identify the requested network for this model egress change")
@@ -262,9 +267,47 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params.Local = urOptionBool(options, "--local")
 	params.Tee = urOptionBool(options, "--tee")
 	params.Provider, _ = options.String("--provider")
+	params.Task, _ = options.String("--task")
+	params.All = urOptionBool(options, "--all") || urOptionBool(options, "show")
+	// Keep the unqualified JSON catalog consumable by existing readers. Its
+	// picker field adds Chat rankings without replacing entries or search.
+	rawCatalog := jsonOut && params.Task == "" && !params.All
+	if params.Task == "" && (params.All || (!params.Local && !params.Tee && params.Provider == "")) {
+		params.Task = string(sidecar.PickerChat)
+	}
+	if params.Task != "" && sidecar.PickerTask(params.Task).Label() == "" {
+		return errors.New("unknown model task type")
+	}
 	listing := &sidecar.InferModelsListing{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsList, params, false, listing); err != nil {
 		return err
+	}
+	if listing.Picker != nil && params.Task != "" && !rawCatalog {
+		id := ""
+		if urOptionBool(options, "show") {
+			id, _ = options.String("<name>")
+			if listing.Picker.Entry(id) == nil {
+				for _, entry := range listing.Entries {
+					if entry.Alias == id || slices.Contains(entry.Names, id) {
+						id = entry.Name
+						break
+					}
+				}
+			}
+		}
+		return printUrPicker(cli, listing.Picker, id, jsonOut)
+	}
+	if urOptionBool(options, "show") {
+		name, _ := options.String("<name>")
+		for _, entry := range listing.Entries {
+			if name != "" && (entry.Name == name || entry.Alias == name || slices.Contains(entry.Names, name)) {
+				for _, line := range urModelsListingLines(&sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{entry}}) {
+					cli.printf("%s\n", line)
+				}
+				return nil
+			}
+		}
+		return sidecar.ErrInferModelUnknown
 	}
 	if jsonOut {
 		encoded, err := json.Marshal(listing)
@@ -299,6 +342,37 @@ func urModelsSize(byteCount int64) string {
 		return fmt.Sprintf("%.1f MB", float64(byteCount)/megabyte)
 	}
 	return fmt.Sprintf("%d bytes", byteCount)
+}
+
+// A signed row's measured choices in stable order, preserving explicitly disabled switches and exact
+// integer limits. The model and recorded run share this rendering but read different signed rows.
+func urHarnessSettingsLine(settings *sidecar.HarnessModelSettings) string {
+	if settings == nil {
+		return ""
+	}
+	encoded, err := json.Marshal(settings)
+	var fields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(encoded, &fields) != nil {
+		return ""
+	}
+	delete(fields, "measured_on")
+	var choices []string
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		value := string(fields[name])
+		switch value {
+		case "true":
+			value = "on"
+		case "false":
+			value = "off"
+		default:
+			value = strings.Trim(value, `"`)
+		}
+		choices = append(choices, name+"="+value)
+	}
+	if len(choices) == 0 {
+		return ""
+	}
+	return sidecar.HarnessSanitizeLine("settings measured " + settings.MeasuredOn + ": " + strings.Join(choices, ", "))
 }
 
 // The listing as the terminal shows it: a line a model, its disclosure line indented under it, then why no local or
@@ -344,6 +418,24 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			parts = append(parts, "recommended here")
 		}
 		lines = append(lines, strings.Join(parts, "  "))
+		if entry.Kind == sidecar.InferCatalogKindLocal {
+			lines = append(lines, "    Local · free · on this device")
+		}
+		if entry.Signed && entry.HarnessStrength != "" {
+			source := "not yet measured"
+			switch {
+			case entry.Measured && entry.MeasuredOn != "":
+				source = "measured " + sidecar.HarnessSanitizeLine(entry.MeasuredOn)
+			case entry.Measured:
+				source = "measured"
+			case entry.Frontier:
+				source = "frontier-class, not yet measured"
+			}
+			lines = append(lines, fmt.Sprintf("    harness: %s (%s)", entry.HarnessStrength, source), "    "+urHarnessStrengthExplanation)
+			if line := urHarnessSettingsLine(entry.HarnessSettings); line != "" {
+				lines = append(lines, "    "+line)
+			}
+		}
 		if entry.DisclosureLine != "" {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(entry.DisclosureLine))
 		}
@@ -433,6 +525,11 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 		defaultModel = "none"
 	}
 	lines = append(lines, "default: "+sidecar.HarnessSanitizeLine(defaultModel))
+	for _, task := range sidecar.PickerTasks() {
+		if id := settings.Picks[string(task)]; id != "" {
+			lines = append(lines, task.Label()+" · "+sidecar.HarnessSanitizeLine(id))
+		}
+	}
 	switch {
 	case settings.Allow == nil:
 		lines = append(lines, "allow: every model")
@@ -450,6 +547,9 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 		mcpMail = "on"
 	}
 	lines = append(lines, "tee_only: "+teeOnly, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail)
+	for _, name := range slices.Sorted(maps.Keys(settings.Alternates)) {
+		lines = append(lines, fmt.Sprintf("alternates %s: %s", sidecar.HarnessSanitizeLine(name), sidecar.HarnessSanitizeLine(strings.Join(settings.Alternates[name], ", "))))
+	}
 	for _, provider := range slices.Sorted(maps.Keys(settings.Egress)) {
 		lines = append(lines, fmt.Sprintf("egress %s: %s", sidecar.HarnessSanitizeLine(provider),
 			sidecar.HarnessSanitizeLine(string(settings.Egress[provider]))))
@@ -533,6 +633,15 @@ func urModelsEgressChoiceLines(choices []sidecar.ModelEgressChoice) []string {
 // The change the set's options ask, refused where it changes nothing or an option does not read.
 func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonModelsSetParams, error) {
 	params := &sidecar.DaemonModelsSetParams{Network: network}
+	task, _ := options.String("--task")
+	id, _ := options.String("--pick")
+	if task != "" || id != "" {
+		pair, ok := sidecar.ParsePickerCombination(id)
+		if !ok || sidecar.PickerTask(task).Label() == "" || (task == string(sidecar.PickerChat) && pair.Mentor != "") {
+			return nil, errors.New("choose a valid model combination for the task")
+		}
+		params.Picks = map[string]string{task: id}
+	}
 	if value, err := options.String("--default"); err == nil && value != "" {
 		params.Default = &value
 	}
@@ -568,6 +677,20 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 		allow := slices.Clone(globs)
 		params.Allow = &allow
 	}
+	if value, err := options.String("--alternate"); err == nil {
+		model, entries, found := strings.Cut(value, "=")
+		if !found || model == "" {
+			return nil, errors.New("--alternate takes model=entry[,entry...] or model= to remove the list")
+		}
+		names := []string{}
+		if entries != "" {
+			names = strings.Split(entries, ",")
+			if slices.Contains(names, "") {
+				return nil, errors.New("--alternate names an empty entry")
+			}
+		}
+		params.Alternates = map[string][]string{model: names}
+	}
 	if harness, _ := options.String("--harness"); harness != "" {
 		params.Harness = harness
 		params.Tier, _ = options.String("--tier")
@@ -601,8 +724,14 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 		}
 		return "off"
 	}
+	for task, id := range params.Picks {
+		change(sidecar.PickerTask(task).Label(), now.Picks[task], id)
+	}
 	if params.Default != nil {
 		change("default", now.Default, *params.Default)
+	}
+	for _, name := range slices.Sorted(maps.Keys(params.Alternates)) {
+		change("alternates "+sidecar.HarnessSanitizeLine(name), strings.Join(now.Alternates[name], ", "), strings.Join(params.Alternates[name], ", "))
 	}
 	if params.TeeOnly != nil {
 		change("tee_only", onOff(now.TeeOnly), onOff(*params.TeeOnly))
@@ -657,11 +786,27 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 		}
 		params.Network = now.NetworkId.String()
 	}
+	lines := urModelsSetLines(&now.InferModelsSettings, params)
+	for task, id := range params.Picks {
+		listing := &sidecar.InferModelsListing{}
+		request := &sidecar.DaemonModelsListParams{Network: params.Network, InferModelsFilter: sidecar.InferModelsFilter{Task: task, All: true}}
+		if err := callDaemon(ctx, sidecar.DaemonMethodModelsList, request, false, listing); err != nil {
+			return err
+		}
+		if listing.Picker == nil {
+			return sidecar.ErrInferPickRequired
+		}
+		row := listing.Picker.Entry(id)
+		if row == nil || row.Disabled != "" {
+			return sidecar.ErrInferPickRequired
+		}
+		lines = append(lines, urPickerDetail(row)...)
+		params.AcknowledgePair = row.Acknowledge
+	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	lines := urModelsSetLines(&now.InferModelsSettings, params)
 	if params.Egress != nil {
 		lines = append([]string{"network " + params.Network}, lines...)
 	}

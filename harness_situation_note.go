@@ -71,8 +71,8 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 	}
 	if self.questions != nil {
 		// One live Ask card can hold several individual questions.
-		if pending := self.PendingQuestions(agentId, runId); len(pending) == 1 {
-			snapshot.waitingQuestionCount = len(pending[0].Questions)
+		for _, pending := range self.PendingQuestions(agentId, runId) {
+			snapshot.waitingQuestionCount += len(pending.Questions)
 		}
 	}
 	current, err := self.workAgent(agentId, runId)

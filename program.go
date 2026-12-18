@@ -116,6 +116,17 @@ func (self *Program) validateDefinition(settings *ProgramSettings) error {
 		if strings.TrimSpace(spec.Model) == "" || !programPlainText(spec.Model, false) || !utf8.ValidString(spec.Instructions) {
 			return fmt.Errorf("%w: invalid agent model or instructions", ErrProgramInvalid)
 		}
+		if spec.MentorLabelAcknowledged && spec.Mentor == "" || spec.Mentor == spec.Model || spec.Fallback == spec.Model {
+			return fmt.Errorf("%w: invalid mentor or fallback", ErrProgramInvalid)
+		}
+		for _, model := range []string{spec.Mentor, spec.Fallback} {
+			if model != "" && (!programPlainText(model, false) || strings.TrimSpace(model) == "") {
+				return fmt.Errorf("%w: invalid mentor or fallback model", ErrProgramInvalid)
+			}
+		}
+		if spec.Test != "" && (spec.Profile != HarnessProfileEnclave || !programPlainText(spec.Test, false)) {
+			return fmt.Errorf("%w: invalid enclave test command", ErrProgramInvalid)
+		}
 		if spec.Profile != HarnessProfileLocal && spec.Profile != HarnessProfileEnclave {
 			return fmt.Errorf("%w: invalid agent profile", ErrProgramInvalid)
 		}

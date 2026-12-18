@@ -26,9 +26,6 @@ import (
 	"slices"
 )
 
-// The tool's name, as the Harness registers it.
-const inferModelsListToolName = "models_list"
-
 // What the model reads of the tool.
 const inferModelsListDescription = "List the models this agent may call, local and remote, each with its label (local, " +
 	"A2, A1, AP or none), provider, efforts, context window, whether it calls tools, its prices per million tokens and " +
@@ -64,40 +61,18 @@ func newInferModelsListTool(harness *Harness) (HarnessTool, error) {
 	if skill, ok := harness.skill.(*AgentsHarnessSkill); ok && skill != nil && skill.tools != nil && skill.tools.args != nil {
 		tool.source = skill.tools.args.attached
 	}
+	if host, ok := harness.network.(*harnessSidecarNetwork); ok && host.sidecar != nil {
+		tool.table = host.sidecar.pickerTable
+	}
 	return tool, nil
 }
 
 // models_list over a router.
 type inferModelsListTool struct {
 	source   *Sidecar
+	table    func() (*PickerTable, error)
 	router   InferRouter
 	settings *InferSettings
-}
-
-// One model as models_list gives it.
-type inferModelsListEntry struct {
-	// Session display names are marked and taint the read. Use harness_run for these rows.
-	Session string `json:"session,omitempty"`
-	// The canonical name at its default effort, or the first effort the agent may call it at, plain or between the
-	// markers.
-	Name     string       `json:"name"`
-	Label    ComputeLabel `json:"label"`
-	Provider string       `json:"provider"`
-	// The efforts this agent may call it at.
-	Efforts       []InferEffort `json:"efforts"`
-	ContextWindow int64         `json:"context_window"`
-	Tools         bool          `json:"tools"`
-	// A remote model's prices per million tokens, in nano-USD; none for a local one, which is free (CO-9).
-	InputNanoUsdPerMillion       int64 `json:"input_nano_usd_per_million,omitempty"`
-	OutputNanoUsdPerMillion      int64 `json:"output_nano_usd_per_million,omitempty"`
-	CachedInputNanoUsdPerMillion int64 `json:"cached_input_nano_usd_per_million,omitempty"`
-	// Whether its provider's disclosure is acknowledged, or none is needed; false for a model labeled none that waits.
-	DisclosureAcknowledged bool `json:"disclosure_acknowledged"`
-}
-
-// models_list's answer.
-type inferModelsListAnswer struct {
-	Models []*inferModelsListEntry `json:"models"`
 }
 
 // See HarnessTool.
@@ -169,6 +144,14 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 	if err != nil {
 		return nil, err
 	}
+	var table *PickerTable
+	if self.table != nil {
+		// Missing or rejected projections never change the router's admission.
+		if checked, err := self.table(); err == nil {
+			table = checked
+		}
+	}
+	own, _ := catalog.Recommended()
 	listing := inferCheckWithoutAsking(ctx)
 	answer := &inferModelsListAnswer{Models: []*inferModelsListEntry{}}
 	for _, entry := range catalog.Entries() {
@@ -176,11 +159,14 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 			continue
 		}
 		listed := &inferModelsListEntry{
-			Label:                  entry.Label,
-			Provider:               entry.Provider,
-			Efforts:                []InferEffort{},
-			ContextWindow:          entry.ContextWindow,
-			Tools:                  entry.Tools,
+			Label:           entry.Label,
+			Provider:        entry.Provider,
+			Efforts:         []InferEffort{},
+			ContextWindow:   entry.ContextWindow,
+			Tools:           entry.Tools,
+			HarnessStrength: entry.HarnessStrength,
+			HarnessSettings: entry.HarnessSettings.clone(), MeasuredOn: entry.MeasuredOn,
+			Measured:               entry.Measured,
 			DisclosureAcknowledged: true,
 		}
 		for _, effort := range entry.Efforts {
@@ -209,11 +195,22 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		}
 		// a model the checks pass is the manifest's or the signed policy's: a remote one the policy does not cover is
 		// refused before any other check
-		name, ok := self.nameText(entry.Name(effort), entry.Kind == InferCatalogKindLocal || entry.remote())
+		signed := entry.Kind == InferCatalogKindLocal || entry.remote()
+		name, ok := self.nameText(entry.Name(effort), signed)
 		if !ok {
 			continue
 		}
 		listed.Name = name
+		listed.Local = entry.Kind == InferCatalogKindLocal
+		listed.Free = listed.Local
+		listed.Tags = make(map[PickerTask]inferModelsListTag)
+		for _, task := range PickerTasks() {
+			tag := PickerTag{Status: "No tag yet"}
+			if table != nil && signed {
+				tag = table.Lookup(task, entry.Name(effort))
+			}
+			listed.Tags[task] = inferModelsListTag{Display: tag.Display, Status: tag.Status, Projected: tag.Projected, Measured: tag.Measured}
+		}
 		if entry.Remote != nil {
 			listed.InputNanoUsdPerMillion = entry.Remote.InputNanoUsdPerMillion
 			listed.OutputNanoUsdPerMillion = entry.Remote.OutputNanoUsdPerMillion
@@ -225,6 +222,10 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		// local first, as the picker shows them, each group in the catalog's order
 		aLocal, bLocal := a.Label == ComputeLabelLocal, b.Label == ComputeLabelLocal
 		switch {
+		case a.Name == own && b.Name != own:
+			return -1
+		case b.Name == own && a.Name != own:
+			return 1
 		case aLocal && !bLocal:
 			return -1
 		case !aLocal && bLocal:

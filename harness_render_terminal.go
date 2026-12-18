@@ -230,7 +230,57 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		return
 	}
 	switch event.Type {
-	case HarnessEventAgentStart, HarnessEventTurnStart, HarnessEventTurnEnd, HarnessEventAgentEnd:
+	case HarnessEventAgentStart:
+		var warning string
+		if event.Decode("pick_warning", &warning) && warning != "" {
+			self.noteWithLock(prefix, HarnessSanitizeLine(warning))
+		}
+	case HarnessEventTurnStart, HarnessEventTurnEnd:
+	case HarnessEventAgentEnd:
+		var attempts []HarnessAttempt
+		if event.Decode("attempts", &attempts) {
+			for _, attempt := range attempts {
+				self.noteWithLock(prefix, fmt.Sprintf("Attempt %d · %s · %s", attempt.Index, HarnessSanitizeLine(attempt.Status), harnessMeterMoney(attempt.NanoUsd)))
+			}
+		}
+		var remembered []HarnessMemoryEntry
+		if event.Decode("remembered", &remembered) {
+			for _, entry := range remembered {
+				if entry.Kind == harnessMemoryPreference {
+					self.noteWithLock(prefix, "Remembered: "+HarnessSanitizeLine(entry.Text)+" · Undo in Settings › Memory")
+				}
+			}
+		}
+		var status, detail string
+		if event.Decode("check", &status) {
+			event.Decode("checkDetail", &detail)
+			label := "Not checked"
+			switch status {
+			case "passed":
+				label = "Checked"
+			case "failed":
+				label = "Check failed"
+			}
+			if detail != "" {
+				label += ": " + HarnessSanitizeLine(detail)
+			}
+			self.noteWithLock(prefix, label)
+		}
+		var views []*HarnessThreadView
+		if event.Decode(harnessThreadsLeftOpenMember, &views) {
+			for _, view := range views {
+				if view == nil || view.Kind != "problem" {
+					continue
+				}
+				mark := ""
+				if view.Untrusted {
+					mark = " (untrusted text)"
+				}
+				self.noteWithLock(prefix, "Problem reported: "+view.Title+mark)
+			}
+		}
+	case HarnessEventLoop:
+		self.noteWithLock(prefix, "Repeated tool calls ("+HarnessSanitizeLine(harnessTerminalString(event, "stage"))+")")
 	case HarnessEventMessageStart:
 		if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
 			self.blocks = map[int]*harnessTerminalBlock{}
@@ -243,7 +293,7 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventMessageEnd:
 		self.messageEndWithLock(ctx, prefix, event.Message())
 	case HarnessEventToolExecutionStart:
-		name := harnessTerminalString(event, "toolName")
+		name := harnessTerminalToolName(event)
 		self.writeLine(prefix + self.style(harnessTerminalCyan, "● ") + self.style(harnessTerminalBold, HarnessSanitizeLine(name)) +
 			" " + self.argsSummary(event.Field("args")))
 	case HarnessEventToolExecutionUpdate:
@@ -290,6 +340,13 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventAttestation:
 		self.attestationWithLock(event)
 	case HarnessEventUsage:
+		if move := harnessTerminalString(event, "providerMove"); move != "" {
+			self.noteWithLock(prefix, move)
+		}
+		var hedges, cost uint64
+		if event.TurnMeter() == nil && event.Decode("hedges", &hedges) && event.Decode("hedgeNanoUsd", &cost) {
+			self.noteWithLock(prefix, fmt.Sprintf("hedges %d (%s)", hedges, harnessMeterMoney(cost)))
+		}
 		event.Decode("chargeNanoUsd", &self.status.chargeNanoUsd)
 		event.Decode("runNanoUsd", &self.status.runNanoUsd)
 		if model := harnessTerminalString(event, "model"); model != "" {
@@ -633,9 +690,20 @@ func harnessTerminalCut(text string, count int) string {
 	return string(runes[:max(0, count-1)]) + "…"
 }
 
+// A command card names the built-in which actually ran. The ur call id still joins the two events.
+func harnessTerminalToolName(event *HarnessEvent) string {
+	name := harnessTerminalString(event, "toolName")
+	if name == harnessToolUr {
+		if target := harnessTerminalString(event, "commandTool"); target != "" {
+			return target
+		}
+	}
+	return name
+}
+
 // tool_execution_end: the card's end, with the result's diff colored where its details carry one, else its last lines.
 func (self *HarnessTerminalRenderer) toolEndWithLock(prefix string, event *HarnessEvent) {
-	name := HarnessSanitizeLine(harnessTerminalString(event, "toolName"))
+	name := HarnessSanitizeLine(harnessTerminalToolName(event))
 	isError := false
 	event.Decode("isError", &isError)
 	durationMs := int64(-1)

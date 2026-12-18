@@ -103,6 +103,8 @@ var ErrInferManifestInvalid = errors.New("release manifest refused")
 
 // infer_manifest.json's content.
 type InferManifest struct {
+	// SHA-256 of the release's projections.json, absent until projections ship.
+	ProjectionsSha256 string `json:"projections_sha256,omitempty"`
 	// The format's version, 1.
 	Version int `json:"version"`
 	// The engine each platform pins, one entry a platform.
@@ -183,8 +185,17 @@ type InferManifestModel struct {
 	MaxOutput int64 `json:"max_output"`
 	// Whether it calls tools; a small model's tool use is weaker, and the catalog says so (§6.5).
 	Tools bool `json:"tools"`
-	// The Harness bench's mode for this model (§7.4). Omitted until measured.
-	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// The Harness bench's strength for this model (§42.6). Omitted until measured.
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// A local model starts strong. A measurement can select either strength.
+	Measured   bool   `json:"measured,omitempty"`
+	MeasuredOn string `json:"measured_on,omitempty"`
+	// Only for signed rows from before CO-96. Keep the signed spelling through a manifest copy.
+	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
+	// The bench measurements for this exact model pin (§42.9).
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Measured amplifier settings travel with the signed row.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// Whether it gives structured output, LiteRT-LM's LLGuidance mode (§6.5).
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in: text, and image where it reads images.
@@ -201,18 +212,23 @@ type InferManifestModel struct {
 	DecodeRates []*InferDecodeRate `json:"decode_rates"`
 }
 
-// Reads a model for the release and its draft tooling. The measured mode's member name matches by exact spelling.
+// Reads a model for the release and its draft tooling. Match all strength fields by exact spelling.
 func (self *InferManifestModel) UnmarshalJSON(data []byte) error {
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(data, &members); err != nil {
 		return err
 	}
 	for name := range members {
-		if name != "harness_mode" && strings.EqualFold(name, "harness_mode") {
-			return inferManifestFault("the model's harness mode member must be named harness_mode")
+		for _, field := range []string{"harness", "harness_mode", "measured", "measured_on", "harness_settings"} {
+			if name != field && strings.EqualFold(name, field) {
+				return inferManifestFault("the model's harness strength member must be named %s", field)
+			}
 		}
 	}
 
+	if members["harness_mode"] != nil && (members["harness"] != nil || members["measured"] != nil || members["measured_on"] != nil || members["harness_settings"] != nil) {
+		return inferManifestFault("the model mixes legacy and current harness fields")
+	}
 	type model InferManifestModel
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -278,6 +294,9 @@ func inferManifestFault(format string, a ...any) error {
 
 // Nil when the manifest is whole, else its first fault.
 func (self *InferManifest) validate(settings *InferSettings) error {
+	if self.ProjectionsSha256 != "" && !computePolicyHex(self.ProjectionsSha256, 32) {
+		return inferManifestFault("invalid projections pin")
+	}
 	if self.Version != inferManifestVersion {
 		return inferManifestFault("version %d, not %d", self.Version, inferManifestVersion)
 	}
@@ -401,8 +420,11 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 	fault := func(format string, a ...any) error {
 		return inferManifestFault("the model %s: %s", self.Model, fmt.Sprintf(format, a...))
 	}
-	if self.HarnessMode != "" && !self.HarnessMode.valid() {
-		return fault("unknown harness mode")
+	if !self.Amplifiers.valid(self.ContextWindow, self.Efforts) {
+		return fault("invalid amplifier settings")
+	}
+	if _, _, valid := inferHarnessStrength(self.HarnessStrength, self.Measured, self.MeasuredOn, false, self.LegacyHarness); !valid || !self.HarnessSettings.valid() || !self.HarnessSettings.supports(self.Efforts) || self.LegacyHarness != "" && self.HarnessSettings != nil {
+		return fault("unknown harness strength")
 	}
 	if len(self.Efforts) == 0 {
 		return fault("no effort")

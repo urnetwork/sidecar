@@ -142,6 +142,8 @@ type SafetySettings struct {
 	// evicted and the run no longer holds every input that tainted it, so each later decision in it asks
 	// (inputs_unknown).
 	RunInputMaxCount int
+	// Fingerprints of possible targets per run. Overflow and non-positive limits force a person to check.
+	RunTargetCount int
 	// The bytes of text the scoring queue holds while it waits, across its inputs: 64 MiB, a busy minute's pages. An
 	// input past it is dropped, unscored, as one past ScoreQueueMaxCount is (proposed, SAFE-M13-04: the design names no
 	// byte bound, and the queue's texts live only in memory, D-SAFE-9).
@@ -196,6 +198,7 @@ func DefaultSafetySettings() *SafetySettings {
 		HistoryMaxCount:                    200,
 		ScoreQueueMaxCount:                 256,
 		RunInputMaxCount:                   1024,
+		RunTargetCount:                     8192,
 		ScoreQueueMaxByteCount:             64 * 1024 * 1024,
 		RunMaxCount:                        256,
 		RunPersonWordsMaxByteCount:         256 * 1024,

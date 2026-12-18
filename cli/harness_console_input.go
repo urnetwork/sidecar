@@ -521,6 +521,7 @@ func (self *urHarnessConsoleInputView) searchRequest(query string) urHarnessCons
 
 // Returns to the draft and leaves any transient selection behind.
 func (self *urHarnessConsoleInputView) prompt() {
+	self.frame.picker = nil
 	self.focus = urHarnessFocusPrompt
 	self.selection = urHarnessConsoleChoiceId{}
 	self.activePill = urHarnessConsoleChoiceId{}
@@ -602,11 +603,19 @@ func (self *urHarnessConsoleInputView) apply(event *urHarnessConsoleInputEvent) 
 			count := utf8.RuneCountInString(self.frame.draft)
 			cursor := min(max(0, self.frame.draftCursor), count)
 			self.frame.draftCursor = min(max(0, cursor+direction), count)
+		} else if self.focus == urHarnessFocusTakeover && self.frame.picker != nil {
+			return self.pickerTask(direction)
 		} else if self.focus == urHarnessFocusPills {
 			self.moveChoice(self.pills, direction)
 		}
 	case urHarnessKeyUp, urHarnessKeyDown:
 		self.vertical(event.key == urHarnessKeyUp)
+		if self.focus == urHarnessFocusTakeover && self.frame.picker != nil {
+			copy := *self.frame.picker
+			copy.confirm = ""
+			copy.index = urHarnessConsoleChoiceIndex(self.activeTakeoverRows(), self.selection)
+			self.frame.picker = &copy
+		}
 	}
 	return urHarnessConsoleIntent{}
 }

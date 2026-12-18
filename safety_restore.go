@@ -268,7 +268,7 @@ type SafetyReproduction struct {
 // from record and held to its SHA-256, or named with why it cannot be shown. Its payload is the action's text, which
 // the request holds whole.
 func SafetyReproducible(ctx context.Context, record SafetyRestoreRecord, runId Id, entry *SafetyVerdictEntry) (*SafetyReproduction, error) {
-	if record == nil || entry == nil || entry.Body == nil {
+	if record == nil || entry == nil || entry.Body == nil || safetyAmbiguousVerdict(entry.Body) {
 		return nil, fmt.Errorf("%w: nothing to review", ErrSafetyVerdictInvalid)
 	}
 	reproduction := &SafetyReproduction{Reproducible: true, Inputs: []*SafetyReproducedInput{}}
@@ -352,15 +352,23 @@ func (self *SafetyVaultRecord) RunInputs(ctx context.Context, runId Id) (*Safety
 	}
 	entries, _ := reader.EntriesOfKinds(logId, 0, RecordKindAutoVerdict)
 	var newest *SafetyVerdictEntry
+	var refused error
 	for _, entry := range entries {
 		if entry.Body == nil || entry.BodyInvalid || !bytes.Equal(entry.Header.Header.GetRunId(), runId[:]) {
 			continue
 		}
 		parsed, err := ParseSafetyVerdictEntry(entry.Body, self.settings)
 		if err != nil {
+			if safetyAmbiguousRecord(entry.Body, nil) {
+				refused = err
+			}
 			continue
 		}
 		newest = parsed
+		refused = nil
+	}
+	if refused != nil {
+		return nil, refused
 	}
 	recorded := &SafetyRecordedInputs{Inputs: []*SafetyRecordedInput{}, Incomplete: safetyVaultRecordIncomplete}
 	if newest == nil {

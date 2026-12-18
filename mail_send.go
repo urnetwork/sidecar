@@ -215,6 +215,32 @@ type MailSendResult struct {
 	EffectKey []byte
 	// A previous presentation supplied a committed delivery receipt, including a member-only send's.
 	replayed bool
+	// Only a comparison with the original message can verify a sent copy.
+	sentCopyCheck string
+}
+
+// A sent copy is evidence of storage alone. No received message, delivery
+// assertion, email address or digest leaves the mailbox through this check.
+func (self *MailSendResult) SentCopyCheck() string {
+	if self == nil {
+		return ""
+	}
+	return self.sentCopyCheck
+}
+
+// The copy's local read has no bearing on delivery and must never cause a send retry.
+func mailCheckSentCopy(read func() (bool, error)) string {
+	same, err := read()
+	switch {
+	case errors.Is(err, ErrMailStoreTooLarge):
+		return "different"
+	case err != nil:
+		return "unavailable"
+	case !same:
+		return "different"
+	default:
+		return "verified"
+	}
 }
 
 // The recipients Delivered, in order.
@@ -245,7 +271,8 @@ func (self *MailClient) sendSettings() *MailSendSettings {
 // What a send carries: a draft whose message Send builds, or the message a submission handed in.
 type mailSendContent struct {
 	// A draft; nil for a submission.
-	draft *MailSendArgs
+	draft      *MailSendArgs
+	verifyCopy bool
 	// A submission's message as its client wrote it, read at offsets, which the submission holds still until the send
 	// has answered (MailClient.SubmitMessage); nil for a draft.
 	raw BlobSource
@@ -418,7 +445,36 @@ func mailSendOwnRecipient(row NetworkLabelRow, address string) (MailRecipient, b
 // recipient, or a tainted run's, waits on §5.4's gate, answered *ApprovalPendingError with nothing kept, deposited or
 // queued while a person's decision is awaited. ErrMailSendUncertain can follow partial delivery of a reserved use.
 // A retry can reconcile it. A completed send reports each recipient's outcome or returns the existing send receipt.
-func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
+func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (result *MailSendResult, err error) {
+	observe := mailSentCopyObserver(ctx)
+	check := observe != nil || (args != nil && args.Action.RunId != nil)
+	if check {
+		defer func() {
+			if err != nil || result == nil {
+				return
+			}
+			if result.sentCopyCheck == "" {
+				// A remote draft, replayed receipt or a missing mailbox grants
+				// no new permission to read or send.
+				result.sentCopyCheck = "unavailable"
+			}
+			if observe != nil {
+				// An exact copy cannot certify a rejected or partial delivery.
+				accepted := len(result.Recipients) > 0
+				for _, recipient := range result.Recipients {
+					if recipient == nil || (recipient.Outcome != MailSendDelivered && recipient.Outcome != MailSendQueued) {
+						accepted = false
+						break
+					}
+				}
+				if accepted {
+					observe(result.sentCopyCheck)
+				} else {
+					observe("unavailable")
+				}
+			}
+		}()
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -436,7 +492,7 @@ func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (*MailSend
 		return nil, err
 	}
 	draft := mailSendCopyArgs(args)
-	return self.sendPlanned(ctx, plan, &mailSendContent{draft: draft}, args.Action, func(ctx context.Context) (*mailSendPlan, error) {
+	return self.sendPlanned(ctx, plan, &mailSendContent{draft: draft, verifyCopy: check}, args.Action, func(ctx context.Context) (*mailSendPlan, error) {
 		return self.planSend(ctx, draft)
 	})
 }
@@ -682,7 +738,11 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		if checkpoint == nil || !checkpoint.CopyKept {
 			// on Community the sent copy waits in the write queue with the outbox's writes while the holder is away
 			// (D-SMTP-24), its read-back comparing against the cache's sealed copy
-			if err := self.keepSentCopy(ctx, mailOutboxStore(plan.parts.store(mailboxId)), result.SendId, message, sum, fromAddress, now, resuming); err != nil {
+			var check *string
+			if content.verifyCopy {
+				check = &result.sentCopyCheck
+			}
+			if err := self.keepSentCopy(ctx, mailOutboxStore(plan.parts.store(mailboxId)), result.SendId, message, sum, fromAddress, now, resuming, check); err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrMailSendCopyFailed, err)
 			}
 			if checkpoint != nil {
@@ -1035,7 +1095,7 @@ func mailSendStripBccHeader(header []byte) []byte {
 // planned from the cache's listing is held to segments the receiver appends to at the holder, so its queued push would
 // meet PATH_CONFLICT at delivery while the send's o/ entry, a change of its own, still delivered, and the mail would go
 // out with no copy kept, against §15.10's step 2 (question storage-mail-outbox-away-list-sent-copy-conflict).
-func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendId Id, message BlobSource, sum func() ([]byte, error), fromAddress string, now time.Time, resuming bool) error {
+func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendId Id, message BlobSource, sum func() ([]byte, error), fromAddress string, now time.Time, resuming bool, check *string) error {
 	store = &mailStoreListedAtHolder{mailStore: store}
 	parseSettings := self.settings.Ingest.Parse
 	if parseSettings == nil {
@@ -1101,9 +1161,15 @@ func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendI
 		tail.add(op)
 		_, writeErr := index.Append(ctx, entry, append(tail.writes, body)...)
 		if writeErr == nil {
+			if check != nil {
+				*check = mailCheckSentCopy(held)
+			}
 			return nil
 		}
 		if same, readErr := held(); readErr == nil && same {
+			if check != nil {
+				*check = "verified"
+			}
 			return nil
 		}
 		if !errors.Is(writeErr, ErrMailStoreConflict) || self.settings.Store.WriteRetryCount <= attempt {

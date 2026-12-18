@@ -38,10 +38,29 @@ import (
 
 // §7.4's spec of an agent.
 type HarnessAgentSpec struct {
+	// The type is chosen by the person or the program, never inferred from a prompt.
+	Task   string
+	picked bool
+	// A single advisory upon opening an allowed row below the recommendation threshold.
+	pickWarning string
+	// Restricts a prompt to reads until the person accepts the plan.
+	PlanFirst bool
+	// Keep a single workspace when the bench suggests concurrent attempts.
+	SingleAttempt bool
+	// Set only by a native launch, never taken from an agent or user command.
+	attemptDir string
+	// auto (the default) hedges only while a person attends the run.
+	Hedge HarnessHedge
 	// Registered at start (§20.5); empty takes the harness config's default.
 	Name string
 	// A canonical name (§6.3), or an alias.
 	Model string
+	// Only the person can pair a mentor or choose a fallback. Neither is accepted on agent_launch.
+	Mentor                  string
+	MentorLabelAcknowledged bool
+	Fallback                string
+	// A person-supplied command, run only inside the enclave profile.
+	Test string
 	// local or enclave; empty reads the Harness's own, local on a device and enclave in an enclave's Harness.
 	Profile HarnessProfile
 	// A subset of the profile's tools; empty takes the profile's whole set within the tool budget.
@@ -119,22 +138,30 @@ type harnessContextNode struct {
 	tokens int64
 	// The node predates the salt patch of a reopened run.
 	needsCacheSaltPatch bool
-	// The node predates the system message of the run's newest mode change (harness_mode_dispatch.go).
-	needsModePatch bool
+	// The node predates the system message of the run's newest strength change (harness_strength_dispatch.go).
+	needsStrengthPatch bool
 	// The node predates the run's newest tools_load patch (harness_tools_load_run.go).
 	needsToolsLoadPatch bool
 }
 
 // One agent.
 type harnessAgent struct {
-	harness      *Harness
-	id           Id
-	statusCardId Id
-	name         string
-	spec         *HarnessAgentSpec
-	profile      HarnessProfile
-	run          *HarnessRun
-	workspace    *harnessWorkspace
+	// Accessed only by the serialized turn loop.
+	pickWarningShown bool
+	reader           *harnessReaderSchema
+	parkedWorkers    sync.WaitGroup
+	paths            []string
+	harness          *Harness
+	id               Id
+	statusCardId     Id
+	name             string
+	spec             *HarnessAgentSpec
+	profile          HarnessProfile
+	run              *HarnessRun
+	workspace        *harnessWorkspace
+	workspaceRef     *harnessWorkspaceRef
+	branches         []harnessChildBranch
+	lastBranches     []harnessChildReport
 	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
 	threadCheck harnessThreadCheck
 	toolSet     *harnessToolSet
@@ -145,19 +172,28 @@ type harnessAgent struct {
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
 
+	// Only the owning turn changes the pending summary. Close joins its
+	// last worker after canceling the agent lifetime and settling the turn.
+	ahead     *harnessAheadSummary
+	summaries sync.WaitGroup
+	jobs      harnessJobs
+
 	stateLock sync.Mutex
 	model     string
-	// the mode the context was built for (harness_mode_dispatch.go)
-	mode HarnessMode
-	// the run's cache salt line, which a mode change's skill section starts with
+	// the strength the context was built for (harness_strength_dispatch.go)
+	strength HarnessStrength
+	// Immutable for the lifetime of this run.
+	controls HarnessModelSettings
+	// the run's cache salt line, which a change in strength's skill section starts with
 	saltLine string
-	// the sections the run's mode changes gave, which a branch from before the newest carries
-	modePatchSections []*HarnessPiSection
+	// the sections the run's strength changes gave, which a branch from before the newest carries
+	strengthPatchSections []*HarnessPiSection
 	// the tools tools_load declared and accepted (harness_tools_load.go)
 	toolsLoad harnessToolsLoadState
 	// the edit context_edit accepted and the evidence of the run's results (harness_context_edit.go)
 	contextEdit harnessContextEditState
 	// a SetModel waiting for the next call, and who asked
+	providerChoice   *harnessProviderChoice
 	pendingModel     string
 	pendingChangedBy string
 	running          bool
@@ -178,18 +214,37 @@ type harnessAgent struct {
 	paused *harnessPause
 	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
 	workPlanReminder agentWorkPlanReminder
+	// Owned by the active prompt, including while it is parked.
+	amplifier harnessAmplifier
+	guidance  harnessRepositoryGuidance
+	// Set by the first enclave prompt and retained for subsequent checks.
+	environmentRead bool
+	repositoryTest  string
+	enclaveDir      string
+	// Authenticated person messages, protected by stateLock.
+	memory            harnessMemoryPrompt
+	planning          harnessPlanning
+	personMessages    []harnessPersonMessage
+	personBytes       int
+	mentor            harnessMentor
+	lastGraphReminder string
 	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
 	questionPrompt harnessQuestionPromptPosition
+	// Read before publication and handed to the broker once reopening succeeds.
+	reopenedQuestions []*harnessQuestionWait
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
+	// Owned by the prompt's turn worker.
+	progress harnessProgress
 	// The labeler of the agent's calls' cache misses and the planned breaks noted since its last call (entry 25 §50.5,
 	// D-CACHE-23; harness_cache_miss.go).
 	cacheMiss harnessCacheMissState
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
+	step   *harnessStepReceipt
 	depth  int
 	// the tools the run's head declares that its set does not hold: a child's parent's, on a form whose tools lead the
-	// prefix (harness_cache_affinity.go), which a mode change never declares again
+	// prefix (harness_cache_affinity.go), which a change in strength never declares again
 	headExtra []string
 	// The entry agent owns the observed working clock of its tree.
 	workActivity agentWorkActivity
@@ -197,14 +252,20 @@ type harnessAgent struct {
 	closedWorkProgress *agentWorkTerminal
 	// The final report requested by an admitted local Work observer.
 	workCloseReport *harnessWorkCloseReport
+	// Pending published tips, removed once a merge contains them.
+	childTips map[harnessChildBranch]string
 	// the children this agent launched, by id
 	childIds map[Id]bool
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
 	workSlotHeld bool
+	runSlotsOnce sync.Once
+	runSlots     chan struct{}
 	// the last run's final assistant message and its stop reason, which agent_wait answers
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
+	// The completed prompt's independent check. Never read another agent's live amplifier.
+	lastCheckPassed bool
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
 	promptProgram *harnessPromptProgram
 }
@@ -243,8 +304,8 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 		return nil, fmt.Errorf("%w: a continuation names the run and node it continues", ErrHarnessSpecInvalid)
 	}
 	if journal, native := self.journal.(*harnessSessionJournal); native &&
-		journal.hasInterruptedModeTransition(continuation.ParentRunId, continuation.ParentNodeId) {
-		return nil, fmt.Errorf("%w: the parent path has an interrupted Harness mode transition", ErrSessionContinueRefused)
+		journal.hasInterruptedStrengthTransition(continuation.ParentRunId, continuation.ParentNodeId) {
+		return nil, fmt.Errorf("%w: the parent path has an interrupted Harness strength transition", ErrSessionContinueRefused)
 	}
 	agent, err := self.startAgent(ctx, spec, &harnessAgentStart{continuation: continuation})
 	if err != nil {
@@ -258,6 +319,10 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
+	reader       *harnessReaderSchema
+	step         *harnessStepReceipt
+	paths        []string
+	workspace    string
 	continuation *HarnessContinuation
 	parent       *harnessAgent
 	depth        int
@@ -275,14 +340,27 @@ func (self *Harness) modelEntry(ctx context.Context, model string) (*InferCatalo
 	if err != nil {
 		return nil, err
 	}
-	return catalog.Resolve(model, "")
+	selection, err := catalog.Resolve(model, "")
+	if err != nil {
+		return nil, err
+	}
+	return selection, nil
 }
 
 // NewAgent, Continue and Launch.
 func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, start *harnessAgentStart) (*harnessAgent, error) {
 	continuation := start.continuation
+	spec, err := self.resolveTask(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
 	if spec == nil || spec.Model == "" {
 		return nil, fmt.Errorf("%w: no model", ErrHarnessSpecInvalid)
+	}
+	switch spec.Hedge {
+	case "", HarnessHedgeAuto, HarnessHedgeOn, HarnessHedgeOff:
+	default:
+		return nil, fmt.Errorf("%w: hedge must be auto, on or off", ErrHarnessSpecInvalid)
 	}
 	// Own the initial tool ceiling before startup callbacks.
 	toolCeiling := slices.Clone(spec.Tools)
@@ -311,25 +389,33 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	standingInstructions, err := self.standingInstructions(ctx)
+	snapshot, err := self.runInstructions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resolution, err := self.modelEntry(ctx, spec.Model)
+	resolution, err := self.turnModelEntry(ctx, spec.Model)
 	if err != nil {
 		return nil, err
 	}
-	// the selected model's verified record picks the mode, and the mode the prompt and the tools (harness_mode_prompt.go)
-	mode := self.selectionMode(resolution)
-	toolSet, err := newHarnessModeToolSet(self.settings, self.tools, mode, profile, toolCeiling, skillText,
+	standingInstructions := snapshot.Text
+	spec = self.mentorForStart(ctx, spec, resolution, snapshot.mentors)
+	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
+	strength := self.selectionStrength(resolution)
+	controls := self.selectedSettings(resolution)
+	skillText = self.withThreadGuidance(strength, controls, skillText)
+	toolSet, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
+		return nil, err
+	}
+	toolSet.editFormat(resolution.Entry.Amplifiers.EditFormat)
+	if err := self.addMentor(ctx, spec, resolution, toolSet, harnessStrengthSkillText(strength, skillText)); err != nil {
 		return nil, err
 	}
 	// a launched child on its parent's model declares its parent's head where it can (harness_cache_affinity.go)
 	head := harnessOwnHead(toolSet)
 	if start.parentHead != nil && continuation == nil {
-		head = self.childHead(start.parentHead, resolution, mode, toolSet)
+		head = self.childHead(start.parentHead, resolution, strength, toolSet)
 	}
 
 	program, newPromptProgram, err := self.agentProgram(spec, start)
@@ -343,7 +429,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
+	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
 		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead)}
 	if continuation != nil {
@@ -354,7 +440,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	workspace, err := newHarnessWorkspace(self.workspaceArgs())
+	workspaceRef, err := self.workspaceFor(start, toolSet, toolCeiling)
 	if err != nil {
 		return nil, err
 	}
@@ -367,6 +453,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy.Program = program
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	agent := &harnessAgent{
+		reader:       start.reader,
+		enclaveDir:   spec.attemptDir,
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
@@ -374,17 +462,18 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		spec:         &specCopy,
 		profile:      profile,
 		run:          run,
-		workspace:    workspace,
-		toolSet:      toolSet,
-		subscribers:  newHarnessSubscribers(self.settings, self.log),
-		maxTurns:     maxTurns,
-		lifeCtx:      lifeCtx,
-		lifeCancel:   lifeCancel,
-		model:        resolution.Name,
-		mode:         mode,
-		idle:         make(chan struct{}),
-		parent:       start.parent,
-		depth:        max(start.depth, 1),
+		workspace:    workspaceRef.workspace, workspaceRef: workspaceRef,
+		toolSet:     toolSet,
+		subscribers: newHarnessSubscribers(self.settings, self.log),
+		maxTurns:    maxTurns,
+		lifeCtx:     lifeCtx,
+		lifeCancel:  lifeCancel,
+		model:       resolution.Name,
+		strength:    strength,
+		controls:    controls,
+		idle:        make(chan struct{}),
+		parent:      start.parent, step: start.step, paths: slices.Clone(start.paths),
+		depth: max(start.depth, 1),
 	}
 	for _, name := range head.tools.names {
 		if _, _, held := toolSet.tool(name); !held {
@@ -395,10 +484,20 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		agent.promptProgram = &harnessPromptProgram{}
 	}
 	close(agent.idle)
+	if start.parent != nil && workspaceRef != start.parent.workspaceRef {
+		if err := agent.copyParentBranches(ctx, start.parent); err != nil {
+			workspaceRef.release()
+			lifeCancel()
+			return nil, err
+		}
+	}
 	if err := agent.journalStart(ctx, skillText, standingInstructions, resolution, continuation, start, head); err != nil {
-		workspace.Remove()
+		workspaceRef.release()
 		lifeCancel()
 		return nil, err
+	}
+	if start.parent == nil || workspaceRef != start.parent.workspaceRef {
+		workspaceRef.finish = agent.closeThreadWorkspace
 	}
 	func() {
 		self.stateLock.Lock()
@@ -432,7 +531,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
 	// continuation's system message patches the original, so its person's section is always written: an empty one
 	// clears the instructions the continued run started with.
-	sections := harnessModeSections(self.mode, saltLine, self.harness.threadsTaught(), skillText, head.skills, standingInstructions, continuation != nil)
+	sections := harnessStrengthSections(self.strength, saltLine, skillText, head.skills, standingInstructions, continuation != nil)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiToolRuns(harnessPiToolsOf(head.tools), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
@@ -464,9 +563,26 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		// a continuation on another model than the continued run's: the change names the old one (§24.7)
 		modelChange.PreviousModelId = continuation.PreviousModel
 	}
-	// the run's first model_change records the mode it starts in, hanging from the last system message; prepared at the
+	// the run's first model_change records the strength it starts in, hanging from the last system message; prepared at the
 	// start's instant, so no timestamp depends on an earlier append
-	change := newHarnessModeChangeEntry(systemNodeId, now, modelChange, self.mode)
+	change := newHarnessStrengthChangeEntry(systemNodeId, now, modelChange, self.strength)
+	source := "default"
+	if _, bound := self.harness.router.(harnessSelectionRouter); bound {
+		if resolution.Entry.Measured {
+			source = "measurement"
+			if resolution.Entry.MeasuredOn != "" {
+				change.object.set("harnessMeasuredOn", resolution.Entry.MeasuredOn)
+			}
+		} else if resolution.Entry.Frontier {
+			source = "frontier"
+		}
+	}
+	change.object.set("harnessSource", source)
+	if self.controls.MeasuredOn != "" {
+		if err := change.object.set("harnessSettings", self.controls); err != nil {
+			return err
+		}
+	}
 	// each append is still its own; only the first system message can name a node of another run
 	if linkEntry != nil {
 		if err := self.journalWith(ctx, linkEntry, nil, false, ""); err != nil {
@@ -483,7 +599,13 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
 		return err
 	}
-	return self.journalOpening(ctx, continuation != nil)
+	if err := self.journalOpening(ctx, continuation != nil); err != nil {
+		return err
+	}
+	if continuation == nil {
+		return self.journalProgramProblems(ctx)
+	}
+	return nil
 }
 
 // Checks every system message against the journal's item format before any is written, so a declaration that cannot
@@ -682,6 +804,9 @@ func (self *harnessAgent) emit(event *HarnessEvent) {
 
 // One queued steer or follow-up: its text and where it came from.
 type harnessQueued struct {
+	job    string
+	step   *harnessStepReceipt
+	wake   bool
 	text   string
 	origin *HarnessOrigin
 }
@@ -710,14 +835,25 @@ func (self *harnessAgent) Prompt(ctx context.Context, text string, images [][]by
 // Starts a run on text and images from origin, refused while running. Text from an origin that is not trusted taints
 // the run before the run starts, so a failed taint refuses the prompt.
 func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) error {
+	_, err := self.promptWithIdle(ctx, origin, text, images)
+	return err
+}
+
+// Bind a caller waiting for this particular prompt to its completion,
+// even if another prompt is admitted before the caller resumes.
+func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (<-chan struct{}, error) {
 	runCtx, err := self.startRun()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := self.admit(ctx, origin); err != nil {
 		self.endRun()
-		return err
+		return nil, err
 	}
+	// No run can finish and replace this channel before its owner is launched.
+	self.stateLock.Lock()
+	idle := self.idle
+	self.stateLock.Unlock()
 	record := self.promptProgramStart(origin, text)
 	go func() {
 		// a new session's prompt program is recorded before its run journals anything more, so the record's write
@@ -725,7 +861,7 @@ func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, t
 		self.recordPromptProgram(runCtx, record)
 		self.runPrompt(runCtx, &harnessInput{text: text, images: images, origin: origin})
 	}()
-	return nil
+	return idle, nil
 }
 
 // Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model.
@@ -779,7 +915,12 @@ func (self *harnessAgent) endRun() {
 	self.running = false
 	self.workEntryAgent().workActivity.setRunning(self.id, self.paused != nil)
 	close(self.idle)
+	self.providerChoice = nil
+	next, input := self.claimRunMessageWithLock()
 	self.stateLock.Unlock()
+	if input != nil {
+		go self.runPrompt(next, input)
+	}
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
 }
@@ -930,7 +1071,7 @@ func (self *harnessAgent) applyPendingModel(ctx context.Context) error {
 	if err != nil {
 		return &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}
 	}
-	// the new model's mode, prompt and tools, as a policy refresh's mode change takes them (harness_mode_dispatch.go)
+	// the run keeps the strength, prompt and tools it started with
 	return self.changeSelection(ctx, resolution, previous, changedBy)
 }
 
@@ -976,6 +1117,11 @@ func (self *harnessAgent) Close() {
 		return self.idle
 	}()
 	<-idle
+	self.parkedWorkers.Wait()
+	self.summaries.Wait()
+	self.jobs.workers.Wait()
+	self.retainUnreadJobs()
+	self.fileParallelThreads()
 	self.freezeWorkProgress("", true)
 	self.stateLock.Lock()
 	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)
@@ -985,7 +1131,7 @@ func (self *harnessAgent) Close() {
 	self.workEvents.wait()
 	close(done)
 	self.releaseWorkStatus()
-	if err := self.closeThreadWorkspace(); err != nil {
+	if err := self.workspaceRef.release(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}
 	self.subscribers.close()
@@ -1020,6 +1166,9 @@ func (self *harnessAgent) waitWorkClosed() {
 
 // What a run was started on, and where it came from.
 type harnessInput struct {
+	wake   bool
+	job    string
+	step   *harnessStepReceipt
 	text   string
 	images [][]byte
 	origin *HarnessOrigin
@@ -1027,6 +1176,7 @@ type harnessInput struct {
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.
 type harnessPause struct {
+	foreground        chan struct{}
 	turnCount         int
 	message           *HarnessPiMessage
 	remaining         []*HarnessPiToolCall

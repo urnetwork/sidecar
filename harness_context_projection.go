@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// Plans a lean context_edit as a new Pi branch. No original node is changed.
+// Plans a weak context_edit as a new Pi branch. No original node is changed.
 // The branch starts with a custom entry naming the leaf it leaves and its own
 // last entry, then copies the path from the first edited turn on, edited, with
 // fresh IDs. The loop publishes it (harness_context_edit.go) only with the
@@ -57,9 +57,11 @@ var harnessContextEditResultNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // Arguments carry no protection metadata. Only the native execution evidence
 // can attest that a result does not record an approval.
 type harnessContextEditArgs struct {
-	Op      string   `json:"op"`
-	Ids     []string `json:"ids"`
-	Summary string   `json:"summary"`
+	// Only the native compaction trigger sets this. The argument decoder rejects extra keys.
+	clearing bool
+	Op       string   `json:"op"`
+	Ids      []string `json:"ids"`
+	Summary  string   `json:"summary"`
 }
 
 // Strict arguments, including duplicate and unknown field refusal.
@@ -167,6 +169,20 @@ func harnessContextFinishedTurn(path []*harnessContextEditNode, first int, end i
 	return harnessContextEditTurn{first: first, last: last}, true
 }
 
+// The journal keeps the admitted built-in for retention. A command's Pi result
+// stays paired with its ur call, and its commandTool records that same built-in.
+// Neither a message field by itself nor a different command can authorize a copy.
+func harnessContextResultMatches(tool *HarnessJournalTool, message *HarnessPiMessage) bool {
+	if tool == nil || tool.Name == "" {
+		return false
+	}
+	if len(message.Field("commandTool")) == 0 {
+		return tool.Name == message.ToolName()
+	}
+	return tool.BuiltIn && tool.Name != harnessToolUr && message.ToolName() == harnessToolUr &&
+		tool.Name == message.object.str("commandTool")
+}
+
 // Selects each named result once. A call ID repeated on the path is ambiguous
 // even when only one of its results is in an editable turn.
 func harnessContextEditResults(path []*harnessContextEditNode, args *harnessContextEditArgs, eligible map[int]bool) (map[int]*harnessContextEditNode, error) {
@@ -192,7 +208,8 @@ func harnessContextEditResults(path []*harnessContextEditNode, args *harnessCont
 		}
 		original := path[selected]
 		message := original.entry.Message()
-		if !harnessContextEditResultNamePattern.MatchString(message.ToolName()) || len(message.Blocks()) == 0 {
+		if !harnessContextResultMatches(original.tool, message) ||
+			!harnessContextEditResultNamePattern.MatchString(original.tool.Name) || len(message.Blocks()) == 0 {
 			return nil, errHarnessContextEditRefused
 		}
 		for _, block := range message.Blocks() {
@@ -201,7 +218,10 @@ func harnessContextEditResults(path []*harnessContextEditNode, args *harnessCont
 			}
 		}
 		text := message.Text()
-		replacement := fmt.Sprintf("[%s result, %d bytes dropped]", message.ToolName(), len(text))
+		replacement := fmt.Sprintf("[%s result, %d bytes dropped]", original.tool.Name, len(text))
+		if args.clearing {
+			replacement = fmt.Sprintf("[%s result, %d bytes. Use result_read with id %q]", original.tool.Name, len(text), original.entry.Id())
+		}
 		if args.Op == "shorten" {
 			lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 			if len(lines) < 3 {
@@ -230,7 +250,7 @@ func harnessContextEditSummary(path []*harnessContextEditNode, args *harnessCont
 	// Do not synthesize a durable summary from a path with withheld data.
 	for _, node := range path {
 		if message := node.entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult &&
-			(node.tool == nil || node.tool.Name != message.ToolName() || node.tool.KeepFalse || sessionMailTool(node.tool.Name)) {
+			(!harnessContextResultMatches(node.tool, message) || node.tool.KeepFalse || sessionMailTool(node.tool.Name)) {
 			return nil, errHarnessContextEditRefused
 		}
 	}
@@ -323,7 +343,7 @@ func planHarnessContextEdit(path []*harnessContextEditNode, systemId string, cur
 		return nil, errHarnessContextEditRefused
 	}
 	current, finished := harnessContextFinishedTurn(path, currentIndex, len(path))
-	if !finished || current.last != len(path)-1 || !slices.ContainsFunc(path[currentIndex].entry.Message().ToolCalls(),
+	if !finished || current.last != len(path)-1 || !args.clearing && !slices.ContainsFunc(path[currentIndex].entry.Message().ToolCalls(),
 		func(call *HarnessPiToolCall) bool { return call.Name == harnessContextProjectionEditorName }) {
 		return nil, errHarnessContextEditRefused
 	}
@@ -402,7 +422,7 @@ func planHarnessContextEdit(path []*harnessContextEditNode, systemId string, cur
 		if message := node.entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
 			// Retention belongs to the original result's admission, not the
 			// message body. Without its native form we cannot copy live text.
-			if node.tool == nil || node.tool.Name != message.ToolName() || sessionMailTool(node.tool.Name) ||
+			if !harnessContextResultMatches(node.tool, message) || sessionMailTool(node.tool.Name) ||
 				(node.tool.Name == WebSearchToolName && node.tool.KeepFalse && len(node.tool.SearchStub) == 0) {
 				return nil, errHarnessContextEditRefused
 			}
@@ -432,7 +452,7 @@ func planHarnessContextEdit(path []*harnessContextEditNode, systemId string, cur
 		seen[id], parentId = true, id
 	}
 	// A copied entry that names another entry of the suffix by ID (a
-	// tools_load patch's or a mode change's last system entry, an earlier
+	// tools_load patch's or a change in strength's last system entry, an earlier
 	// edit's tail) names its copy, so its own completeness reads the same.
 	for _, node := range branch.entries[1:] {
 		if node.entry.Type() != HarnessPiEntryCustom {

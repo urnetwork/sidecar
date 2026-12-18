@@ -204,7 +204,7 @@ func TestHarnessSystemMessageListsSkills(t *testing.T) {
 
 	world := newHarnessTestWorld(t, nil, specs(), &HarnessArgs{Support: supportOn})
 	system := systemOf(t, world, &HarnessAgentSpec{Name: "lister"})
-	if !strings.HasPrefix(system, world.skill.text+"\n\n"+list.Text) || strings.Count(system, list.Text) != 1 {
+	if !strings.HasPrefix(system, world.skill.text+"\n\n"+harnessStrongLimits+"\n\n"+list.Text) || strings.Count(system, list.Text) != 1 {
 		t.Fatalf("the system message does not hold the core and then the list once: %q", system)
 	}
 	if strings.Contains(system, SupportSkillText()) {
@@ -237,7 +237,7 @@ func TestHarnessSystemMessageListsSkills(t *testing.T) {
 
 	named := newHarnessTestWorld(t, nil, specs(), &HarnessArgs{Support: supportOn})
 	namedSystem := systemOf(t, named, &HarnessAgentSpec{Name: "named", Tools: []string{HarnessToolSupportList}})
-	if namedSystem != named.skill.text {
+	if namedSystem != named.skill.text+"\n\n"+harnessStrongLimits {
 		t.Fatalf("an agent without skill_read got more than the core: %q", namedSystem)
 	}
 }
@@ -271,12 +271,12 @@ func TestHarnessContinuationReplacesTheSkillList(t *testing.T) {
 	}
 	for _, withReader := range []bool{false, true} {
 		set := &harnessToolSet{}
-		want := inferCacheSaltText(saltLine, "current core")
+		want := inferCacheSaltText(saltLine, "current core"+"\n\n"+harnessStrongLimits)
 		if withReader {
 			set.skills = []*HarnessToolSkill{list}
 			want += "\n\n" + list.Text
 		}
-		sections := harnessModeSections(HarnessModeGuided, saltLine, "", "current core", set, "", true)
+		sections := harnessStrengthSections(HarnessStrengthStrong, saltLine, "current core", set, "", true)
 		system, _, _, err := sessionHarnessSystem([]*SessionRenderItem{parent, item(sections)})
 		if err != nil || system != want {
 			t.Errorf("continued prompt with reader %t: %q (%v), want %q", withReader, system, err, want)

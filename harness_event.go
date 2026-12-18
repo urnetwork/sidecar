@@ -125,6 +125,10 @@ var harnessEventTypes = map[HarnessEventType]*harnessEventRegistration{
 	HarnessEventUiRequest:        {origin: harnessEventOriginSidecar},
 	HarnessEventUiResponse:       {origin: harnessEventOriginSidecar},
 	HarnessEventWorkUpdate:       {origin: harnessEventOriginSidecar},
+	HarnessEventLoop:             {origin: harnessEventOriginSidecar},
+	HarnessEventJobStart:         {origin: harnessEventOriginSidecar},
+	HarnessEventJobUpdate:        {origin: harnessEventOriginSidecar},
+	HarnessEventJobEnd:           {origin: harnessEventOriginSidecar},
 }
 
 // Registers a card another area owns (thread_message, mail_summary, calendar_event, connection, enclave_status,
@@ -343,8 +347,10 @@ const (
 	HarnessStopEnded = "ended"
 	// Abort ended the turn.
 	HarnessStopAborted = "aborted"
-	// The prompt's turn cap ran: MaxTurnCount turns, or a budgeted lean run's LeanMaxTurnCount backstop.
-	HarnessStopMaxTurns = "max_turns"
+	// The prompt's turn cap ran: MaxTurnCount turns, or a budgeted weak run's WeakMaxTurnCount backstop.
+	HarnessStopMaxTurns    = "max_turns"
+	HarnessStopLoop        = "loop"
+	HarnessStopCheckFailed = "check_failed"
 	// The model failed and the person chose nothing more, or no one was attached to choose.
 	HarnessStopError = "error"
 	// A none model waits for a disclosure no attached person acknowledged (§2.8): the reason names it.

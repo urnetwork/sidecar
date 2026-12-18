@@ -1,15 +1,15 @@
 //go:build !ios_extension && !sidecar_http
 
-// The first-write decision's mode, resolved tier, and native Work inputs.
+// The first-write decision's strength, resolved tier, and native Work inputs.
 package sidecar
 
 import "testing"
 
-// An admitted Lean dispatch makes intent optional. Missing and unmeasured dispatches are Guided.
+// An admitted Weak dispatch makes intent optional. Missing and unmeasured dispatches are Strong.
 func TestHarnessIntentGateDispatchMode(t *testing.T) {
 	tool := &harnessTestTool{name: "write", tier: HarnessToolTierWrite}
 	spec := harnessTestSpec(tool, true, HarnessProfileLocal)
-	lean := &InferCatalogEntry{HarnessMode: HarnessModeLean}
+	weak := &InferCatalogEntry{HarnessStrength: HarnessStrengthWeak}
 	cases := []struct {
 		name       string
 		dispatched *inferDispatchedCall
@@ -18,9 +18,9 @@ func TestHarnessIntentGateDispatchMode(t *testing.T) {
 		{name: "no dispatch", required: true},
 		{name: "missing entry", dispatched: &inferDispatchedCall{name: "model"}, required: true},
 		{name: "unmeasured", dispatched: &inferDispatchedCall{name: "model", entry: &InferCatalogEntry{}}, required: true},
-		{name: "guided", dispatched: &inferDispatchedCall{name: "model", entry: &InferCatalogEntry{HarnessMode: HarnessModeGuided}}, required: true},
-		{name: "incomplete lean", dispatched: &inferDispatchedCall{entry: lean}, required: true},
-		{name: "admitted lean", dispatched: &inferDispatchedCall{name: "model", entry: lean}},
+		{name: "strong", dispatched: &inferDispatchedCall{name: "model", entry: &InferCatalogEntry{HarnessStrength: HarnessStrengthStrong}}, required: true},
+		{name: "incomplete weak", dispatched: &inferDispatchedCall{entry: weak}, required: true},
+		{name: "admitted weak", dispatched: &inferDispatchedCall{name: "model", entry: weak}},
 	}
 	for _, test := range cases {
 		var want error
@@ -41,7 +41,7 @@ func TestHarnessIntentGateDispatchMode(t *testing.T) {
 	}
 }
 
-// A Guided model can submit its native Work plan before the other W tools.
+// A Strong model can submit its native Work plan before the other W tools.
 func TestHarnessIntentGateNativeWorkPlan(t *testing.T) {
 	plan := &harnessWorkTool{name: AgentToolWorkPlan}
 	items := &harnessWorkTool{name: AgentToolWorkItems}

@@ -38,6 +38,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -100,6 +101,16 @@ var (
 
 // What a launch asks (§7.9's agent_launch).
 type HarnessLaunchSpec struct {
+	// Internal only, set by the parent after creating an enclave copy.
+	attemptDir  string
+	attemptTest string
+	// A closed answer schema from the parent. Empty requests ordinary text.
+	AnswerSchema json.RawMessage
+	Intent       json.RawMessage
+	Paths        []string
+	Workspace    string
+	// auto (the default) hedges only while a person attends the run.
+	Hedge HarnessHedge
 	// Registered at start (§20.5).
 	Name string
 	// A canonical name, or an alias, from models_list.
@@ -116,17 +127,52 @@ type HarnessLaunchSpec struct {
 	MaxTurnCount int
 }
 
+// A queued or busy run cannot occupy another root's backstop. A host
+// configured with a smaller global capacity retains that narrower limit.
+func (self *harnessAgent) workCapacity() chan struct{} {
+	root := self.workEntryAgent()
+	root.runSlotsOnce.Do(func() {
+		count := cap(self.harness.workSlots)
+		if count < harnessHostBackstop() {
+			root.runSlots = self.harness.workSlots
+		} else {
+			root.runSlots = make(chan struct{}, count)
+		}
+	})
+	return root.runSlots
+}
+
 // Takes one of the Harness's work slots for the agent's prompt, waiting its turn past AgentConcurrentCount, until ctx
 // ends. ErrHarnessNoWorkSlots where none may work, ctx's error where it ended first. Each agent holds at most one.
 func (self *harnessAgent) takeWorkSlot(ctx context.Context) error {
-	slots := self.harness.workSlots
+	slots := self.workCapacity()
 	if cap(slots) == 0 {
 		return ErrHarnessNoWorkSlots
 	}
-	select {
-	case slots <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		changed := func() chan struct{} {
+			self.harness.stateLock.Lock()
+			defer self.harness.stateLock.Unlock()
+			select {
+			case slots <- struct{}{}:
+				return nil
+			default:
+				if self.harness.workSlotChanged == nil {
+					self.harness.workSlotChanged = make(chan struct{})
+				}
+				return self.harness.workSlotChanged
+			}
+		}()
+		if changed == nil {
+			break
+		}
+		wait := &HarnessWait{Row: "K-33", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: self.run.Id(), AgentId: self.id, On: "a free agent slot"}
+		if err := self.harness.Wait(ctx, wait, changed, nil); err != nil {
+			return err
+		}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -137,7 +183,7 @@ func (self *harnessAgent) takeWorkSlot(ctx context.Context) error {
 // Takes a work slot as takeWorkSlot does, telling the agent's status it waits only where every slot is taken: a run
 // that starts at once publishes its turn and its first operation, never a wait it did not have.
 func (self *harnessAgent) takeWorkSlotObserved(ctx context.Context) error {
-	if slots := self.harness.workSlots; 0 < cap(slots) {
+	if slots := self.workCapacity(); 0 < cap(slots) {
 		select {
 		case slots <- struct{}{}:
 			self.stateLock.Lock()
@@ -161,7 +207,14 @@ func (self *harnessAgent) releaseWorkSlot() {
 		return held
 	}()
 	if held {
-		<-self.harness.workSlots
+		slots := self.workCapacity()
+		self.harness.stateLock.Lock()
+		defer self.harness.stateLock.Unlock()
+		<-slots
+		if self.harness.workSlotChanged != nil {
+			close(self.harness.workSlotChanged)
+			self.harness.workSlotChanged = nil
+		}
 	}
 }
 
@@ -282,6 +335,18 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 	if err == nil || !errors.As(err, &inferError) {
 		return nil
 	}
+	if inferCanFailOver(inferError) {
+		if router := self.turnRouter(); router != nil {
+			if primary := router.refusedPrimary(ctx, model); primary != nil {
+				if next := router.nextAlternate(ctx, primary, nil); next != nil {
+					request.alternate = &inferAlternate{name: next.Name}
+					if router.Check(ctx, request) == nil {
+						return nil
+					}
+				}
+			}
+		}
+	}
 	switch inferError.Code {
 	case InferErrorModelRefused, InferErrorServiceModel, InferErrorTeeUnverified:
 		return &HarnessLaunchError{Code: HarnessLaunchModelRefused, Message: inferError.Message, Model: model, Err: err}
@@ -292,8 +357,14 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 		if !self.ui.Attached(runId) {
 			return refused
 		}
-		_, askErr := self.ui.Ask(ctx, runId, agentId, &HarnessUiRequest{Method: HarnessUiDisclosure,
-			DisclosureId: inferError.DisclosureId, DisclosureVersion: inferError.DisclosureVersion})
+		disclosure := &HarnessUiRequest{Method: HarnessUiDisclosure,
+			DisclosureId: inferError.DisclosureId, DisclosureVersion: inferError.DisclosureVersion}
+		var askErr error
+		if call, ok := HarnessCallFromContext(ctx); ok && call.agent == parent {
+			_, askErr = call.Ask(ctx, disclosure)
+		} else {
+			_, askErr = self.ui.Ask(ctx, runId, agentId, disclosure)
+		}
 		if askErr != nil {
 			refused.Err = askErr
 			return refused
@@ -316,8 +387,18 @@ func (self *Harness) Launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 
 // Launch, answering the child as this file holds agents.
 func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunchSpec) (*harnessAgent, error) {
+	return self.launchStep(ctx, parentId, spec, nil)
+}
+
+// A plan launches through the same checks as a direct agent_launch.
+func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessLaunchSpec, step *harnessStepReceipt) (*harnessAgent, error) {
 	if spec == nil || spec.Model == "" {
 		return nil, fmt.Errorf("%w: a launch names a model", ErrHarnessSpecInvalid)
+	}
+	switch spec.Workspace {
+	case "", "branch", "shared":
+	default:
+		return nil, fmt.Errorf("%w: workspace must be branch or shared", ErrHarnessSpecInvalid)
 	}
 	switch {
 	case spec.Where == "" || spec.Where == HarnessLaunchWhereLocal:
@@ -327,6 +408,10 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 	default:
 		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "where is local"}
 	}
+	reader, err := harnessCompileReader(spec.AnswerSchema, self.settings.ReaderValueCount)
+	if err != nil {
+		return nil, err
+	}
 	parent, ok := self.agentOf(parentId)
 	if !ok || parent.isClosed() {
 		return nil, ErrHarnessAgentUnknown
@@ -335,6 +420,10 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 	if self.settings.AgentDepthCount < depth {
 		return nil, &HarnessLaunchError{Code: HarnessLaunchDepthLimit,
 			Message: fmt.Sprintf("agents may launch agents %d levels deep", max(self.settings.AgentDepthCount, 0))}
+	}
+	info, err := parent.launchContext(spec)
+	if err != nil {
+		return nil, err
 	}
 	budget, err := harnessChildBudget(parent, spec.Budget)
 	if err != nil {
@@ -366,10 +455,10 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 		tools = harnessParentOrder(parentHead.tools.names, spec.Tools)
 	}
 	// the child takes its parent's program and no other: a launch names none (§29.5)
-	childSpec := &HarnessAgentSpec{Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
+	childSpec := &HarnessAgentSpec{attemptDir: spec.attemptDir, Test: spec.attemptTest, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
-		parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
+		reader: reader, step: step, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
 		link:       &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
 		parentHead: parentHead,
 	})
@@ -395,12 +484,9 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 		return nil, err
 	}
 	parent.emit(NewHarnessAgentSpawnedEvent(child.link()))
-	if spec.Instructions != "" {
-		origin := HarnessRunOrigin(parent.run.Id(), parent.id, parentTainted)
-		if err := child.PromptAs(ctx, origin, spec.Instructions, nil); err != nil {
-			child.Close()
-			return nil, err
-		}
+	if err := parent.startChildPrompt(ctx, spec, child, info, parentTainted); err != nil {
+		child.Close()
+		return nil, err
 	}
 	return child, nil
 }

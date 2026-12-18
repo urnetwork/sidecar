@@ -15,8 +15,21 @@ import (
 	"time"
 )
 
+// Exercise the model policy that keeps attended questions synchronous, including abort and reopen.
+func newHarnessAskAndWaitWorld(t *testing.T, router *harnessScriptedRouter, tools map[string]*HarnessToolSpec, args *HarnessArgs) *harnessTestWorld {
+	t.Helper()
+	if args == nil {
+		args = &HarnessArgs{}
+	}
+	if args.Settings == nil {
+		args.Settings = DefaultHarnessSettings()
+	}
+	args.Settings.AskAndContinue = false
+	return newHarnessTestWorld(t, router, tools, args)
+}
+
 func TestHarnessAskPersonAttendedWithoutPlan(t *testing.T) {
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), nil)
 	methods := newTestHarnessDaemonMethods(world, map[int64]bool{300: true})
 	session := make(chan struct{})
 	closeSession := sync.OnceFunc(func() { close(session) })
@@ -39,7 +52,7 @@ func TestHarnessAskPersonAttendedWithoutPlan(t *testing.T) {
 	}
 	events := log.until(t, HarnessEventQuestion)
 	request := events[len(events)-1].Question()
-	if request == nil || request.Tainted || !request.Attended || request.RunId != agent.Run().Id() {
+	if request == nil || request.Working || request.Tainted || !request.Attended || request.RunId != agent.Run().Id() {
 		t.Fatalf("question: %+v", request)
 	}
 	if calls := world.router.made(); len(calls) != 1 {
@@ -51,7 +64,7 @@ func TestHarnessAskPersonAttendedWithoutPlan(t *testing.T) {
 	}
 	if peek.Work != nil || peek.Activity == nil || peek.Activity.Busy != AgentStateWaiting || peek.Activity.NeedsYou != 1 ||
 		peek.Activity.Oldest == nil || peek.Activity.Oldest.Kind != AgentWorkAttentionQuestion ||
-		peek.Activity.Oldest.Id != request.Id.String() || len(peek.Questions) != 1 || peek.Questions[0].Id != request.Id {
+		peek.Activity.Oldest.Id != request.Id.String() || len(peek.Questions) != 1 || peek.Questions[0].Working || peek.Questions[0].Id != request.Id {
 		t.Fatalf("question without a plan: %+v", peek)
 	}
 	other := "  Deliver it to my drafts.  "
@@ -114,7 +127,7 @@ func TestHarnessAskPersonAttendedWithoutPlan(t *testing.T) {
 func TestHarnessAskPersonTimeoutWinsAtDeadline(t *testing.T) {
 	settings := DefaultHarnessSettings()
 	settings.QuestionTimeout = time.Second
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
 	agent := world.agent(t, nil)
 	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
 	args := strings.Replace(testHarnessAskArguments, `,"recommended":0`, "", 1)
@@ -145,7 +158,7 @@ func TestHarnessAskPersonTimeoutWinsAtDeadline(t *testing.T) {
 
 func TestHarnessAskPersonTaintedSelectionDoesNotBecomePersonText(t *testing.T) {
 	inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
 		return inputs, nil
 	}})
 	agent := world.agent(t, nil)
@@ -176,7 +189,7 @@ func TestHarnessAskPersonTaintedSelectionDoesNotBecomePersonText(t *testing.T) {
 }
 
 func TestHarnessAskPersonCrossNetworkWatchAndAnswerRefused(t *testing.T) {
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), nil)
 	agent := world.agent(t, &HarnessAgentSpec{Name: "selected"})
 	selectedId, otherId := NewId(), NewId()
 	selected := &Sidecar{networkId: &selectedId}
@@ -239,7 +252,7 @@ func TestHarnessAskPersonCrossNetworkWatchAndAnswerRefused(t *testing.T) {
 }
 
 func TestHarnessAskPersonDecisionsAreHarnessOwned(t *testing.T) {
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), nil)
 	agent := world.agent(t, nil)
 	forged := NewHarnessAgentEndEvent(nil, false)
 	forged.fields.set(harnessQuestionDecisionsMember, []HarnessQuestionDecision{{Question: "Send it?", Choice: "Yes"}})
@@ -258,7 +271,7 @@ func TestHarnessAskPersonObserversCannotChangeQuestionOrDecisions(t *testing.T) 
 			event.fields.set(harnessQuestionDecisionsMember, []HarnessQuestionDecision{{Question: "Spoofed receipt", Choice: "Wrong"}})
 		}
 	}
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) { mutate(event) }})
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) { mutate(event) }})
 	agent := world.agent(t, nil)
 	t.Cleanup(agent.Subscribe(mutate))
 	log := harnessCollect(t, agent)
@@ -310,7 +323,7 @@ func TestHarnessAskPersonOrdinaryCallbacksCannotForgeQuestionEvents(t *testing.T
 		}
 	}
 	const annotation = "ordinary observer edit"
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
 		mutate(event)
 		event.fields.set("annotation", annotation)
 	}})
@@ -404,7 +417,7 @@ func TestHarnessAskPersonAbortAtSiblingStartDoesNotExecuteIt(t *testing.T) {
 			return &HarnessToolResult{Text: "Wrote.", Trust: HarnessToolTrusted}, nil
 		})
 	var agent HarnessAgent
-	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+	world := newHarnessAskAndWaitWorld(t, nil, tools, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
 		if event.Type == HarnessEventToolExecutionStart && event.fields.str("toolCallId") == "stopped-sibling" {
 			agent.Abort()
 		}
@@ -449,7 +462,7 @@ func TestHarnessAskPersonAbortDuringLiveSiblingForegroundCheck(t *testing.T) {
 			return &HarnessToolResult{Text: "Wrote.", Trust: HarnessToolTrusted}, nil
 		})
 	const askId = "live-question-before-background"
-	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{Foreground: foreground, Observer: func(_ Id, event *HarnessEvent) {
+	world := newHarnessAskAndWaitWorld(t, nil, tools, &HarnessArgs{Foreground: foreground, Observer: func(_ Id, event *HarnessEvent) {
 		if event.Type == HarnessEventToolExecutionEnd && event.fields.str("toolCallId") == askId {
 			checkingSibling.Store(true)
 		}
@@ -500,7 +513,7 @@ func TestHarnessAskPersonAbortDuringLiveSiblingForegroundCheck(t *testing.T) {
 func TestHarnessAskPersonWordsCatchUpWhenSafetyBecomesAvailable(t *testing.T) {
 	inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
 	var available atomic.Bool
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
 		if !available.Load() {
 			return nil, ErrSidecarStoreLocked
 		}
@@ -541,7 +554,7 @@ func TestHarnessAskPersonWordsCatchUpWhenSafetyBecomesAvailable(t *testing.T) {
 
 func TestHarnessAskPersonWordsSkipUnverifiedPreviousPrompt(t *testing.T) {
 	inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {
 		return inputs, nil
 	}})
 	world.journal.gate = func(node *HarnessJournalNode) error {

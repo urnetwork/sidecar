@@ -268,30 +268,30 @@ func TestRemoteCatalogDirectFieldsFromPolicyOnly(t *testing.T) {
 	}
 }
 
-// Neither a broker row nor a policy decoded without verification can select lean.
-func TestRemoteCatalogHarnessModeRequiresVerifiedPolicy(t *testing.T) {
+// Neither a broker row nor a policy decoded without verification can select weak.
+func TestRemoteCatalogHarnessStrengthRequiresVerifiedPolicy(t *testing.T) {
 	legacy, err := testAttestVerify(t, "policy.json.sig", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	model := testInferCatalogAnswerModel("teetest", "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1")
 	unknown := protowire.AppendTag(nil, 99, protowire.BytesType)
-	model.ProtoReflect().SetUnknown(protowire.AppendString(unknown, "lean"))
+	model.ProtoReflect().SetUnknown(protowire.AppendString(unknown, "weak"))
 	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{model}}
 	remote := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, legacy, newTestEnvelopeClock())
 	entries, err := remote.Entries(t.Context())
-	if err != nil || len(entries) != 1 || entries[0].HarnessMode != HarnessModeGuided || entries[0].Unavailable != "" {
-		t.Fatalf("the broker changed the signed legacy policy's guided default: %+v, %v", entries, err)
+	if err != nil || len(entries) != 1 || entries[0].HarnessStrength != HarnessStrengthStrong || entries[0].Unavailable != "" {
+		t.Fatalf("the broker changed the signed legacy policy's strong default: %+v, %v", entries, err)
 	}
 
 	const pin = `"provider_model_id": "chute-test-0001"`
-	document := testAttestPolicyEdit(t, pin, pin+`, "harness_mode": "lean"`)
+	document := testAttestPolicyEdit(t, pin, pin+`, "harness": "weak", "measured": true`)
 	var unsigned ComputePolicy
 	if err := json.Unmarshal(document, &unsigned); err != nil {
 		t.Fatal(err)
 	}
-	if unsigned.Provider("teetest").Model("test-model-27b").HarnessMode != HarnessModeLean {
-		t.Fatal("unsigned fixture did not decode lean")
+	if unsigned.Provider("teetest").Model("test-model-27b").HarnessStrength != HarnessStrengthWeak {
+		t.Fatal("unsigned fixture did not decode weak")
 	}
 	unsignedCatalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, &unsigned, newTestInferCatalogClock(testAttestNow))
 	entries, err = unsignedCatalog.Entries(t.Context())
@@ -302,7 +302,7 @@ func TestRemoteCatalogHarnessModeRequiresVerifiedPolicy(t *testing.T) {
 	if err != nil || len(parsed) != 1 || len(faults) != 0 {
 		t.Fatalf("could not read the broker fixture: %v, %v", faults, err)
 	}
-	parsed[0].Entry.HarnessMode = HarnessModeLean
+	parsed[0].Entry.HarnessStrength = HarnessStrengthWeak
 	if entry := inferJoinCatalogEntry(parsed[0], &unsigned, testAttestNow); entry != nil {
 		t.Fatal("an unsigned policy made a TEE model visible")
 	}
@@ -311,8 +311,8 @@ func TestRemoteCatalogHarnessModeRequiresVerifiedPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	measured := inferJoinCatalogEntry(parsed[0], verified, testAttestNow)
-	if measured.HarnessMode != HarnessModeLean {
-		t.Fatalf("a verified row did not select lean: %s", measured.HarnessMode)
+	if measured.HarnessStrength != HarnessStrengthWeak {
+		t.Fatalf("a verified row did not select weak: %s", measured.HarnessStrength)
 	}
 	data, err := json.Marshal(measured)
 	if err != nil {
@@ -326,20 +326,20 @@ func TestRemoteCatalogHarnessModeRequiresVerifiedPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := rebuilt.Entries()[0].HarnessMode; got != HarnessModeGuided {
-		t.Fatalf("decoded catalog JSON authorized a mode: %s", got)
+	if got := rebuilt.Entries()[0].HarnessStrength; got != HarnessStrengthStrong {
+		t.Fatalf("decoded catalog JSON authorized a strength: %s", got)
 	}
 }
 
-// An exported entry can keep its measured mode through a clone. Edits to what the signature vouches for drop it.
-func TestRemoteCatalogHarnessModeRecompositionBindsSignedSelection(t *testing.T) {
+// An exported entry can keep its measured strength through a clone. Edits to what the signature vouches for drop it.
+func TestRemoteCatalogHarnessStrengthRecompositionBindsSignedSelection(t *testing.T) {
 	const pin = `"provider_model_id": "chute-test-0001"`
-	document := testAttestPolicyEdit(t, pin, pin+`, "harness_mode": "lean"`)
-	lean, err := testAttestVerifyDocument(t, document)
+	document := testAttestPolicyEdit(t, pin, pin+`, "harness": "weak", "measured": true`)
+	weak, err := testAttestVerifyDocument(t, document)
 	if err != nil {
 		t.Fatal(err)
 	}
-	guided, err := testAttestVerify(t, "policy.json.sig", false)
+	strong, err := testAttestVerify(t, "policy.json.sig", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,9 +354,9 @@ func TestRemoteCatalogHarnessModeRecompositionBindsSignedSelection(t *testing.T)
 		}
 		return catalog.Entries()[0]
 	}
-	measured := compose(inferJoinCatalogEntry(raw, lean, testAttestNow))
-	if restored := compose(measured); restored.HarnessMode != HarnessModeLean || !restored.matchesPolicyModel() {
-		t.Fatalf("an unchanged copy lost the signed mode: %+v", restored)
+	measured := compose(inferJoinCatalogEntry(raw, weak, testAttestNow))
+	if restored := compose(measured); restored.HarnessStrength != HarnessStrengthWeak || !restored.matchesPolicyModel() {
+		t.Fatalf("an unchanged copy lost the signed strength: %+v", restored)
 	}
 	for _, edit := range []struct {
 		name  string
@@ -364,21 +364,24 @@ func TestRemoteCatalogHarnessModeRecompositionBindsSignedSelection(t *testing.T)
 	}{
 		{name: "provider", apply: func(entry *InferCatalogEntry) { entry.Provider = "anothertee" }},
 		{name: "model", apply: func(entry *InferCatalogEntry) { entry.Model = "another-model" }},
+		{name: "frontier", apply: func(entry *InferCatalogEntry) { entry.Frontier = true }},
+		{name: "measurement", apply: func(entry *InferCatalogEntry) { entry.Measured = false }},
+		{name: "measurement date", apply: func(entry *InferCatalogEntry) { entry.MeasuredOn = "2026-12-14" }},
 		{name: "provider pin", apply: func(entry *InferCatalogEntry) { entry.Remote.ProviderModelId = "another-pin" }},
 		{name: "label", apply: func(entry *InferCatalogEntry) { entry.Label = ComputeLabelA1 }},
 	} {
 		copy := measured.clone()
 		edit.apply(copy)
-		if restored := compose(copy); restored.HarnessMode != HarnessModeGuided || restored.policyModel != nil {
-			t.Errorf("an edited %s kept the signed mode: %+v", edit.name, restored)
+		if restored := compose(copy); restored.HarnessStrength != HarnessStrengthStrong || restored.policyModel != nil {
+			t.Errorf("an edited %s kept the signed strength: %+v", edit.name, restored)
 		}
 	}
-	populated := compose(inferJoinCatalogEntry(raw, guided, testAttestNow))
-	if err := json.Unmarshal([]byte(`{"harness_mode":"lean"}`), populated); err != nil {
+	populated := compose(inferJoinCatalogEntry(raw, strong, testAttestNow))
+	if err := json.Unmarshal([]byte(`{"harness":"weak", "measured": true}`), populated); err != nil {
 		t.Fatal(err)
 	}
-	if restored := compose(populated); restored.HarnessMode != HarnessModeGuided || restored.policyModel != nil {
-		t.Fatalf("decoding into a populated copy conferred a signed mode: %+v", restored)
+	if restored := compose(populated); restored.HarnessStrength != HarnessStrengthStrong || restored.policyModel != nil {
+		t.Fatalf("decoding into a populated copy conferred a signed strength: %+v", restored)
 	}
 }
 
@@ -532,5 +535,51 @@ func TestRemoteCatalogFetchFailureKeepsLastGood(t *testing.T) {
 	<-catalog.idle()
 	if fetcher.fetches != 3 {
 		t.Errorf("a failure was fetched again within its interval: %d fetches", fetcher.fetches)
+	}
+}
+
+// The policy signer, never the provider or a model name heuristic, sets the initial strength and can replace
+// it with a measurement in either direction. Old measured rows stay readable.
+func TestRemoteCatalogHarnessStrengthFromSignedRows(t *testing.T) {
+	const pin = `"provider_model_id": "chute-test-0001"`
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{
+		testInferCatalogAnswerModel("teetest", "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1"),
+	}}
+	entries, faults, err := InferCatalogAnswerEntries(answer, DefaultInferSettings())
+	if err != nil || len(faults) != 0 || len(entries) != 1 {
+		t.Fatalf("broker fixture: %v, %v", faults, err)
+	}
+	for _, row := range []struct {
+		fields   string
+		want     HarnessStrength
+		frontier bool
+		measured bool
+		date     string
+	}{
+		{want: HarnessStrengthStrong},
+		{fields: `, "frontier": true`, want: HarnessStrengthWeak, frontier: true},
+		{fields: `, "frontier": true, "harness": "strong", "measured": true`, want: HarnessStrengthStrong, frontier: true, measured: true},
+		{fields: `, "harness": "weak", "measured": true, "measured_on": "2026-12-14"`, want: HarnessStrengthWeak, measured: true, date: "2026-12-14"},
+		{fields: `, "harness_mode": "guided"`, want: HarnessStrengthStrong, measured: true},
+		{fields: `, "harness_mode": "lean"`, want: HarnessStrengthWeak, measured: true},
+	} {
+		document := testAttestPolicyEdit(t, pin, pin+row.fields)
+		policy, err := testAttestVerifyDocument(t, document)
+		if err != nil {
+			t.Fatalf("signed row %s: %v", row.fields, err)
+		}
+		entry := inferJoinCatalogEntry(entries[0], policy, testAttestNow)
+		if entry == nil || !entry.matchesPolicyModel() || entry.HarnessStrength != row.want || entry.Frontier != row.frontier ||
+			entry.Measured != row.measured || entry.MeasuredOn != row.date {
+			t.Fatalf("signed row %s yielded %+v", row.fields, entry)
+		}
+	}
+	for _, fields := range []string{
+		`"measured": true`, `"harness": "weak"`, `"harness": "strong", "frontier": true`,
+		`"harness_mode": "lean", "harness": "weak", "measured": true`, `"harness_mode": "weak"`,
+		`"harness_mode": "lean", "measured": false`, `"harness_mode": "guided", "frontier": false`,
+		`"frontier": "true"`, `"measured_on": "2026-12-14"`, `"harness": "strong", "measured": true, "measured_on": "2026-02-30"`,
+	} {
+		testAttestWantFormatRefusal(t, fields, testAttestPolicyEdit(t, pin, pin+", "+fields))
 	}
 }

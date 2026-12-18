@@ -1,9 +1,9 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
-// context_edit through a lean agent's loop on the Sidecar's router, the signed-policy fixture and the session journal
+// context_edit through a weak agent's loop on the Sidecar's router, the signed-policy fixture and the session journal
 // (harness_context_edit.go): the scripted model drops and summarizes earlier results, the next request carries the
 // edited view, the record keeps both views and rebuilds each, a reopened run takes only a whole branch, and protected
-// targets, a guided caller and a second edit in a turn are refused.
+// targets, a strong caller and a second edit in a turn are refused.
 
 package sidecar
 
@@ -23,8 +23,8 @@ import (
 // The page the fixture's fetch answers: four lines of outside text.
 const harnessContextEditTestPage = "Changelog\nrenamed Alpha to Beta\nremoved Gamma\nend of page"
 
-// The mode world's journal branches through the session journal under it.
-func (self *harnessModeTestJournal) branchPath(runId Id, key string) ([]*HarnessJournalNode, error) {
+// The strength world's journal branches through the session journal under it.
+func (self *harnessStrengthTestJournal) branchPath(runId Id, key string) ([]*HarnessJournalNode, error) {
 	journal, ok := self.HarnessContextJournal.(harnessContextEditJournal)
 	if !ok {
 		return nil, errHarnessContextEditUnwired
@@ -33,13 +33,13 @@ func (self *harnessModeTestJournal) branchPath(runId Id, key string) ([]*Harness
 }
 
 // Whether the session journal under it holds key.
-func (self *harnessModeTestJournal) holdsKey(runId Id, key string) bool {
+func (self *harnessStrengthTestJournal) holdsKey(runId Id, key string) bool {
 	journal, ok := self.HarnessContextJournal.(harnessContextEditJournal)
 	return ok && journal.holdsKey(runId, key)
 }
 
 // Keeps a branch's node as a restart reads it back, then journals it as a copy.
-func (self *harnessModeTestJournal) journalCopy(ctx context.Context, node *HarnessJournalNode) error {
+func (self *harnessStrengthTestJournal) journalCopy(ctx context.Context, node *HarnessJournalNode) error {
 	journal, ok := self.HarnessContextJournal.(harnessContextEditJournal)
 	if !ok {
 		return errHarnessContextEditUnwired
@@ -48,7 +48,7 @@ func (self *harnessModeTestJournal) journalCopy(ctx context.Context, node *Harne
 	if 0 < self.refuseAt && len(self.nodes) == self.refuseAt {
 		self.refuseAt = 0
 		self.stateLock.Unlock()
-		return errHarnessModeTestJournal
+		return errHarnessStrengthTestJournal
 	}
 	self.nodes = append(self.nodes, node)
 	self.stateLock.Unlock()
@@ -57,7 +57,7 @@ func (self *harnessModeTestJournal) journalCopy(ctx context.Context, node *Harne
 
 // A world with context_edit, a fetch from the small set that answers outside text, and git as an O tool that the
 // world's missing gate refuses, so its result is an approval's outcome.
-func newHarnessContextEditWorld(t *testing.T) *harnessModeTestWorld {
+func newHarnessContextEditWorld(t *testing.T) *harnessStrengthTestWorld {
 	t.Helper()
 	fetch := &harnessTestTool{name: "web_fetch", execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 		return &HarnessToolResult{Text: harnessContextEditTestPage, Trust: HarnessToolUntrusted}, nil
@@ -71,11 +71,15 @@ func newHarnessContextEditWorld(t *testing.T) *harnessModeTestWorld {
 			return &HarnessAuthorizeRequest{Kind: SidecarActionAliasCreate, Action: stored, PolicyRisk: SidecarRiskNormal,
 				AgentAskedRisk: SidecarRiskNormal, Effect: &harnessTestEffect{}}, nil
 		}}}
-	return newHarnessModeTestWorldWith(t, nil, map[string]*HarnessToolSpec{
+	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{
 		harnessToolContextEdit: harnessToolSpecs[harnessToolContextEdit],
 		"web_fetch":            harnessTestSpec(fetch, true, HarnessProfileLocal),
 		"git":                  harnessTestSpec(push, true, HarnessProfileLocal),
 	})
+	// Keep this fixture's direct fetch and git declarations under a measured typed-tool override.
+	world.measured = testHarnessSettingsPolicy(t, `"measured_on":"2026-12-14","typed_tools":true`)
+	world.check.policy.setPolicy(world.measured, nil)
+	return world
 }
 
 // The message of request answering callId, nil for none.
@@ -99,7 +103,7 @@ func harnessContextEditMessages(t *testing.T, request *InferRequest) string {
 }
 
 // The run's context_edit start entries, in journal order.
-func harnessContextEditStarts(world *harnessModeTestWorld, agent *harnessAgent) []*harnessContextEditStart {
+func harnessContextEditStarts(world *harnessStrengthTestWorld, agent *harnessAgent) []*harnessContextEditStart {
 	starts := []*harnessContextEditStart{}
 	for _, entry := range world.journal.entries(agent.run.Id(), HarnessPiEntryCustom) {
 		if start, ok := harnessContextEditStartOf(entry); ok {
@@ -110,7 +114,7 @@ func harnessContextEditStarts(world *harnessModeTestWorld, agent *harnessAgent) 
 }
 
 // The run's journaled tool results answering callId, in journal order.
-func harnessContextEditJournaledResults(world *harnessModeTestWorld, agent *harnessAgent, callId string) []*HarnessPiEntry {
+func harnessContextEditJournaledResults(world *harnessStrengthTestWorld, agent *harnessAgent, callId string) []*HarnessPiEntry {
 	results := []*HarnessPiEntry{}
 	for _, entry := range world.journal.entries(agent.run.Id(), HarnessPiEntryMessage) {
 		if message := entry.Message(); message.Role() == HarnessPiRoleToolResult && message.ToolCallId() == callId {
@@ -121,10 +125,10 @@ func harnessContextEditJournaledResults(world *harnessModeTestWorld, agent *harn
 }
 
 // Reopens world's runs on a new Harness and answers agent's.
-func harnessContextEditReopen(t *testing.T, world *harnessModeTestWorld, agent *harnessAgent) *harnessAgent {
+func harnessContextEditReopen(t *testing.T, world *harnessStrengthTestWorld, agent *harnessAgent) *harnessAgent {
 	t.Helper()
 	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Runs: world.runs,
-		Skill: &harnessTestSkill{text: harnessModeTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
+		Skill: &harnessTestSkill{text: harnessStrengthTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
 		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
 	if err != nil {
 		t.Fatal(err)
@@ -143,21 +147,21 @@ func harnessContextEditReopen(t *testing.T, world *harnessModeTestWorld, agent *
 	return nil
 }
 
-// The normal entry: a lean run on the scripted model fetches a page, which taints the run, and calls git, which the
+// The normal entry: a weak run on the scripted model fetches a page, which taints the run, and calls git, which the
 // gate refuses; then drops the page with context_edit. The next request carries the stub in the page's place, every
 // call beside its result, while the record keeps the page, rebuilds the earlier request from the old branch and the
 // next from the new one, and the run stays tainted. A reopened run takes the branch, counts no copy twice, and a
 // branch whose last entry never journaled is not taken.
-func TestHarnessContextEditThroughTheLeanLoop(t *testing.T) {
+func TestHarnessContextEditThroughTheWeakLoop(t *testing.T) {
 	world := newHarnessContextEditWorld(t)
 	script := newHarnessToolsLoadScript(world)
-	agent := world.agent(t, harnessModeTestLeanModel)
-	if _, _, ok := agent.toolSet.tool(harnessToolContextEdit); !ok || !agent.leanMode() {
-		t.Fatalf("the lean agent starts with %v", agent.toolSet.names)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	if _, _, ok := agent.toolSet.tool(harnessToolContextEdit); !ok || !agent.weakHarness() {
+		t.Fatalf("the weak agent starts with %v", agent.toolSet.names)
 	}
-	guided := world.agent(t, harnessModeTestGuidedModel)
-	if _, _, ok := guided.toolSet.tool(harnessToolContextEdit); ok || guided.leanMode() {
-		t.Fatalf("the guided agent declares context_edit: %v", guided.toolSet.names)
+	strong := world.agent(t, harnessStrengthTestStrongModel)
+	if _, _, ok := strong.toolSet.tool(harnessToolContextEdit); ok || strong.weakHarness() {
+		t.Fatalf("the strong agent declares context_edit: %v", strong.toolSet.names)
 	}
 
 	script.push([][3]string{{"f1", "web_fetch", `{}`}, {"g1", "git", `{}`}},
@@ -279,10 +283,10 @@ func TestHarnessContextEditThroughTheLeanLoop(t *testing.T) {
 
 // summarize through the loop: the agent's summary replaces its finished turn, named by the id of its call, in the next
 // request, fenced as the agent's own text; the record keeps the turn.
-func TestHarnessContextEditSummarizesThroughTheLeanLoop(t *testing.T) {
+func TestHarnessContextEditSummarizesThroughTheWeakLoop(t *testing.T) {
 	world := newHarnessContextEditWorld(t)
 	script := newHarnessToolsLoadScript(world)
-	agent := world.agent(t, harnessModeTestLeanModel)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
 	script.push([][3]string{{"f1", "web_fetch", `{}`}},
 		[][3]string{{"e1", harnessToolContextEdit, `{"op":"summarize","ids":["f1"],"summary":"Alpha is Beta now."}`}}, "Summarized.")
 	world.prompt(t, agent, "Read the changelog.")
@@ -319,11 +323,11 @@ func TestHarnessContextEditSummarizesThroughTheLeanLoop(t *testing.T) {
 
 // Every protected or unknown target refuses the whole call with nothing edited: the system prompt, the person's message,
 // an approval's outcome, the edit's own turn, an unknown id; so do arguments past the schema, a second edit in one turn
-// and a guided agent's call. The first edit of the turn still applies.
+// and a strong agent's call. The first edit of the turn still applies.
 func TestHarnessContextEditRefusesProtectedTargets(t *testing.T) {
 	world := newHarnessContextEditWorld(t)
 	script := newHarnessToolsLoadScript(world)
-	agent := world.agent(t, harnessModeTestLeanModel)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
 	script.push([][3]string{{"f1", "web_fetch", `{}`}, {"g1", "git", `{}`}}, "Fetched.")
 	world.prompt(t, agent, "Fetch the changelog.")
 	person := ""
@@ -376,15 +380,15 @@ func TestHarnessContextEditRefusesProtectedTargets(t *testing.T) {
 		t.Fatal("the turn's accepted edit did not apply")
 	}
 
-	// a guided agent's own call, which its tool set never declares, is refused by the tool itself too
-	guided := world.agent(t, harnessModeTestGuidedModel)
+	// a strong agent's own call, which its tool set never declares, is refused by the tool itself too
+	strong := world.agent(t, harnessStrengthTestStrongModel)
 	tool, _, ok := agent.toolSet.tool(harnessToolContextEdit)
 	if !ok {
-		t.Fatal("the lean agent lost context_edit")
+		t.Fatal("the weak agent lost context_edit")
 	}
-	call := NewHarnessCall(&HarnessCallArgs{Run: guided.run, Profile: guided.profile, ToolCallId: "x", ToolName: harnessToolContextEdit})
+	call := NewHarnessCall(&HarnessCallArgs{Run: strong.run, Profile: strong.profile, ToolCallId: "x", ToolName: harnessToolContextEdit})
 	if _, err := tool.Execute(harnessCallContext(t.Context(), call), "x", []byte(`{"op":"drop","ids":["f1"]}`), nil); !errors.Is(err, errHarnessContextEditCaller) {
-		t.Fatalf("a guided agent's call answered %v", err)
+		t.Fatalf("a strong agent's call answered %v", err)
 	}
 	if _, err := tool.Execute(t.Context(), "x", []byte(`{"op":"drop","ids":["f1"]}`), nil); !errors.Is(err, errHarnessContextEditCaller) {
 		t.Fatalf("a call outside any agent answered %v", err)
@@ -609,7 +613,7 @@ func TestHarnessContextEditCopiesOnlyTheRunsOwnWholeBranches(t *testing.T) {
 func TestHarnessContextEditCompactionStaysTheBackstop(t *testing.T) {
 	world := newHarnessContextEditWorld(t)
 	script := newHarnessToolsLoadScript(world)
-	agent := world.agent(t, harnessModeTestLeanModel)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
 	script.push([][3]string{{"f1", "web_fetch", `{}`}},
 		[][3]string{{"e1", harnessToolContextEdit, `{"op":"shorten","ids":["f1"]}`}}, "Shortened.")
 	world.prompt(t, agent, "Read the changelog.")

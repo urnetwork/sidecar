@@ -36,7 +36,10 @@ func TestHarnessContextEditSignedReceiptsDoNotProveEligibility(t *testing.T) {
 func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, []byte) {
 	t.Helper()
 	ctx := t.Context()
-	infer, measured, _ := testInferHarnessModeCheck(t)
+	infer, _, _ := testInferHarnessStrengthCheck(t)
+	// The approval controls exercise a typed fixture lookup, admitted by this model's signed switch.
+	measured := testHarnessSettingsPolicy(t, `"measured_on":"2026-12-14","typed_tools":true`)
+	infer.policy.setPolicy(measured, nil)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(*Sidecar) (*sidecarInfer, error) {
 		return &sidecarInfer{router: infer.router}, nil
@@ -107,7 +110,7 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 	names := []string{tool.Name(), editor.Name()}
 	harness, err := NewHarness(&HarnessArgs{
 		Settings: settings, Router: &harnessSidecarRouter{sidecar: host}, Journal: journal, Observer: journal.observe,
-		Runs: runs, Clock: clock, Skill: &harnessTestSkill{text: harnessModeTestSkillText}, WorkspaceParent: t.TempDir(),
+		Runs: runs, Clock: clock, Skill: &harnessTestSkill{text: harnessStrengthTestSkillText}, WorkspaceParent: t.TempDir(),
 		Gate: gate, Approvals: decisions, TurnHooks: map[string]HarnessTurnHook{},
 		Tools: map[string]*HarnessToolSpec{
 			tool.Name(): harnessTestSpec(tool, true, HarnessProfileLocal), editor.Name(): harnessTestSpec(editor, true, HarnessProfileLocal),
@@ -119,7 +122,7 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 	defer harness.Close()
 	recorder.bind(harness)
 	budget := &HarnessBudget{Id: NewId()}
-	agent, err := harness.NewAgent(ctx, &HarnessAgentSpec{Model: harnessModeTestLeanModel, Budget: budget, Tools: slices.Clone(names)})
+	agent, err := harness.NewAgent(ctx, &HarnessAgentSpec{Model: harnessStrengthTestWeakModel, Budget: budget, Tools: slices.Clone(names)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,11 +187,11 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 	runId, agentId := agent.Run().Id(), agent.Id()
 	for i, call := range calls {
 		r := call.Request
-		system, declared := harnessModeTestRequest(t, r)
-		if call.Policy != measured || call.Name != harnessModeTestLeanModel || call.Entry.HarnessMode != HarnessModeLean ||
+		system, declared := harnessStrengthTestRequest(t, r)
+		if call.Policy != measured || call.Name != harnessStrengthTestWeakModel || call.Entry.HarnessStrength != HarnessStrengthWeak ||
 			r.RunId == nil || *r.RunId != runId || r.AgentId == nil || *r.AgentId != agentId ||
 			r.Budget == nil || r.Budget.Id != budget.Id || r.Budget.Kind != InferBudgetHarness ||
-			system != agent.(*harnessAgent).saltLine+"\n"+harnessLeanPrompt+"\n\n"+harnessModeTestSkillText ||
+			system != agent.(*harnessAgent).saltLine+"\n"+harnessWeakPrompt+"\n\n"+harnessStrengthTestSkillText ||
 			!slices.Equal(declared, names) || !reflect.DeepEqual(r.Tools, calls[0].Request.Tools) {
 			t.Fatalf("wrong signed selection or declarations on request %d", i+1)
 		}
@@ -199,18 +202,18 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 			}
 		}
 	}
-	rows := testHarnessGuidedRows(t, records, world, world.auth.logId)
+	rows := testHarnessStrongRows(t, records, world, world.auth.logId)
 	return harnessEditSignedLinks(t, rows, calls, runId, agentId, names, args)
 }
 
 // The helper above verifies every pending signature and opens the original
 // commitments. Also require both chains, exact request hashes, the named result
 // and each recorder link to agree before comparing any tool bodies.
-func harnessEditSignedLinks(t *testing.T, rows []testHarnessGuidedRow, calls []*InferCall, runId, agentId Id, names []string, args string) (*protocol.ToolCallBody, []byte) {
+func harnessEditSignedLinks(t *testing.T, rows []testHarnessStrongRow, calls []*InferCall, runId, agentId Id, names []string, args string) (*protocol.ToolCallBody, []byte) {
 	t.Helper()
 	var system, previous *protocol.SessionEntryBody
 	var assistants, results []*protocol.SessionEntryBody
-	var models, tools, resultRows, assistantRows []testHarnessGuidedRow
+	var models, tools, resultRows, assistantRows []testHarnessStrongRow
 	var messages []*HarnessPiMessage
 	var user *protocol.SessionEntryBody
 	for _, row := range rows {
@@ -267,7 +270,7 @@ func harnessEditSignedLinks(t *testing.T, rows []testHarnessGuidedRow, calls []*
 			!bytes.Equal(scope.GetRequestSha256(), hash[:]) || !bytes.Equal(scope.GetSystemNodeId(), system.GetNodeId()) ||
 			!bytes.Equal(scope.GetInputNodeId(), inputs[i].GetNodeId()) || !bytes.Equal(assistants[i].GetParentNodeId(), inputs[i].GetNodeId()) ||
 			len(scope.GetOutputNodeIds()) != 1 || !bytes.Equal(scope.GetOutputNodeIds()[0], assistants[i].GetNodeId()) ||
-			body.GetModel() != harnessModeTestLeanModel || body.GetRoute() != RecordModelCallRouteDirect ||
+			body.GetModel() != harnessStrengthTestWeakModel || body.GetRoute() != RecordModelCallRouteDirect ||
 			model.header.GetSeq() <= assistantRows[i].header.GetSeq() {
 			t.Fatalf("model receipt %d did not bind the admitted request and signed assistant", i+1)
 		}

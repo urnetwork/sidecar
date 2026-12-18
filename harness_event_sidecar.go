@@ -32,6 +32,10 @@ const (
 	HarnessEventUiRequest        HarnessEventType = "ui_request"
 	HarnessEventUiResponse       HarnessEventType = "ui_response"
 	HarnessEventWorkUpdate       HarnessEventType = "work_update"
+	HarnessEventLoop             HarnessEventType = "loop"
+	HarnessEventJobStart         HarnessEventType = "job_start"
+	HarnessEventJobUpdate        HarnessEventType = "job_update"
+	HarnessEventJobEnd           HarnessEventType = "job_end"
 )
 
 // The work update's agent is in the event envelope. A nil Work clears the goal.

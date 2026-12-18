@@ -37,12 +37,10 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// The tool's name.
-const HarnessToolGit = "git"
 
 // The tool's description and schema, fixed by the build.
 const (
@@ -389,6 +387,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		}
 	}
 	connect := func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+		if expected, ok := ctx.Value(harnessBranchRemote{}).(string); ok && expected != remote.String() {
+			return nil, errGitToolRepoUnlisted
+		}
 		client, err := self.evsOf(ctx, call, remote)
 		if err != nil {
 			return nil, err
@@ -418,6 +419,14 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		CreateRepo: func(ctx context.Context, network string) (Id, error) { return Id{}, errGitToolInitNew },
 		Committer:  committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})
+	if self.harness != nil && result.ExitCode == 0 && (parsed.Command == "merge" || parsed.Command == "pull" || parsed.Command == "commit") {
+		if active, ok := self.harness.Agent(agentId); ok {
+			if agent, ok := active.(*harnessAgent); ok && agent.run == run {
+				details, _ := result.Details.(*GitMergeDetails)
+				agent.checkChildMerge(ctx, callId, worktree, fileSystem, self.settings, details)
+			}
+		}
+	}
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount)
 	text := stdout + stderr
 	if result.ExitCode != 0 {
@@ -427,6 +436,30 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
+	trust := HarnessToolTrusted
+	if result.ExitCode == 0 && call.guidance != nil && call.guidanceBytes > 0 && call.guidance.first("git:"+worktree) {
+		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+			info, err := fileSystem.Lstat(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil || !info.Mode().IsRegular() {
+				break
+			}
+			data, err := gitReadFile(fileSystem, name, call.guidanceBytes)
+			if err != nil || !utf8.Valid(data) {
+				break
+			}
+			// A local worktree alone cannot prove the provenance of
+			// every version. Keep its instructions inside the fence.
+			if err := run.Taint(ctx, RunTaintUntrustedData); err != nil {
+				return nil, fmt.Errorf("%w: %w", errHarnessDesignTaint, err)
+			}
+			trust = HarnessToolUntrusted
+			text += "\n" + name + "\n" + string(data)
+			break
+		}
+	}
 	succeeded = result.ExitCode == 0
-	return &HarnessToolResult{Text: text, Details: details, Trust: HarnessToolTrusted}, nil
+	return &HarnessToolResult{Text: text, Details: details, Trust: trust}, nil
 }
