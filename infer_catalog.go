@@ -220,6 +220,7 @@ type inferCatalogPolicyModel struct {
 	label           ComputeLabel
 	providerModelId string
 	harnessMode     HarnessMode
+	benchCache      []InferBenchCache
 }
 
 // One entry of §6.3's catalog: a model, or a search endpoint.
@@ -247,6 +248,8 @@ type InferCatalogEntry struct {
 	ToolBudget int64 `json:"tool_budget,omitempty"`
 	// The effective Harness mode from the release manifest or verified compute policy. Empty for a search endpoint.
 	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// Token counts from the signed Harness bench, per task type and strength (§50.5).
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// Whether it gives structured output.
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in.
@@ -268,6 +271,7 @@ type InferCatalogEntry struct {
 // A copy with its own model fields. The signed selection, when present, is immutable and shared.
 func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 	clone := *self
+	clone.BenchCache = slices.Clone(self.BenchCache)
 	clone.Efforts = slices.Clone(self.Efforts)
 	clone.Modalities = slices.Clone(self.Modalities)
 	if self.Local != nil {
@@ -288,7 +292,7 @@ func (self *InferCatalogEntry) matchesPolicyModel() bool {
 	signed := self.policyModel
 	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
 		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
-		self.HarnessMode == signed.harnessMode
+		self.HarnessMode == signed.harnessMode && slices.Equal(self.BenchCache, signed.benchCache)
 }
 
 // Whether a remote entry's pin and mode must be resolved again under the current policy.
@@ -516,6 +520,7 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 		entry.HarnessMode = entry.HarnessMode.effective()
 		if entry.remote() && !entry.matchesPolicyModel() {
 			entry.HarnessMode = HarnessModeGuided
+			entry.BenchCache = nil
 			entry.policyModel = nil
 		}
 		entry.ToolBudget = 0

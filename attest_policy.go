@@ -273,6 +273,8 @@ type ComputePolicyModel struct {
 	ProviderModelId string `json:"provider_model_id"`
 	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
 	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// Token counts from the signed Harness bench, per task type and strength (§50.5).
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 }
 
 // One measurement profile (§5.4): the TD's registers or the SNP measurement a provider's image yields, reviewed before
@@ -369,6 +371,8 @@ type ComputePolicyDirectModel struct {
 	ProviderModelId string `json:"provider_model_id"`
 	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
 	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// Token counts from the signed Harness bench, per task type and strength (§50.5).
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// The aliases its gate recorded.
 	Aliases []string `json:"aliases"`
 	// Whether zero retention is required, as engy's provider.zdr (Q-PROV-6).
@@ -995,6 +999,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if model == nil || !inferBenchCacheValid(model.BenchCache) {
+				return computePolicyFormatError("invalid or repeated model cache measurement")
+			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
 				return computePolicyFormatError("providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Id)
@@ -1156,6 +1163,9 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if model == nil || !inferBenchCacheValid(model.BenchCache) {
+				return computePolicyFormatError("invalid or repeated model cache measurement")
+			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
 				return computePolicyFormatError("direct.providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Slug)
