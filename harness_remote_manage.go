@@ -55,7 +55,10 @@ func harnessManageCommand(cmd *HarnessRpcCommand, requested bool) (Id, bool) {
 		if _, _, _, ok := harnessManagementReference(cmd); !ok {
 			return Id{}, false
 		}
-	case HarnessRpcAbort, HarnessRpcGetState:
+	case HarnessRpcAbort, HarnessRpcGetState, HarnessRpcGetMessages:
+		if requested && cmd.Type == HarnessRpcGetMessages {
+			return Id{}, false
+		}
 		if len(cmd.fields) != 1 {
 			return Id{}, false
 		}
@@ -84,7 +87,9 @@ func (self *HarnessRpcServer) manageExisting(ctx context.Context, link HarnessAt
 	}
 	var response *HarnessRpcResponse
 	var err error
-	if cmd.Type == HarnessRpcGetState {
+	if cmd.Type == HarnessRpcGetMessages {
+		response, err = selected.remoteMessages(ctx, link, cmd)
+	} else if cmd.Type == HarnessRpcGetState {
 		member, _, _ := selected.workMember(clockOrReal(self.harness.clock).Now())
 		row.Status = member.Busy
 		if requested {

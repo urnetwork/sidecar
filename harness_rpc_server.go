@@ -158,6 +158,8 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 	}
 	if sshRequestedManagement(codec.link) {
 		harnessRequestedList(&listing)
+	} else if harnessSponsorPerson(codec.link) {
+		harnessRemoteSummaries(ctx, codec.link, listing.Agents)
 	}
 	response, err := NewHarnessRpcSuccess(command.Id, command.Type, listing)
 	if err != nil {

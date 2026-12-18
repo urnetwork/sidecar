@@ -13,14 +13,23 @@ import (
 	"time"
 )
 
+// An optional, untrusted summary for a verified sponsor's personal view.
+type HarnessManageSummary struct {
+	Text      string `json:"text"`
+	Writer    Id     `json:"writer"`
+	Version   uint64 `json:"version"`
+	Untrusted bool   `json:"untrusted"`
+}
+
 // One open agent in a receiving Harness's management listing.
 type HarnessManageAgent struct {
-	Name   string     `json:"name"`
-	Id     Id         `json:"id"`
-	Model  string     `json:"model"`
-	Run    Id         `json:"run"`
-	Parent *Id        `json:"parent,omitempty"`
-	Status AgentState `json:"status"`
+	Summary *HarnessManageSummary `json:"summary,omitempty"`
+	Name    string                `json:"name"`
+	Id      Id                    `json:"id"`
+	Model   string                `json:"model"`
+	Run     Id                    `json:"run"`
+	Parent  *Id                   `json:"parent,omitempty"`
+	Status  AgentState            `json:"status"`
 }
 
 // One target from the member's verified enclave settings. The indexer

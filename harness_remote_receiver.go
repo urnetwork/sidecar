@@ -105,6 +105,12 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		files = editor.FileSessionHandler(agent.Id())
 	}
 	return ServeHarnessRemoteSession(ctx, &session, func(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+		if command.Type == HarnessRpcGetMessages {
+			if len(command.fields) != 0 {
+				return nil, ErrHarnessRpcRefused
+			}
+			return agent.remoteMessages(ctx, args.Link, command)
+		}
 		if fileSessionCommand(command) && files != nil {
 			return files(ctx, command)
 		}
