@@ -47,7 +47,7 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 	if selection == nil || selection.path == nil || !selection.path.settings.SignInOn || self.sourcesErr != nil || sources.Policy == nil || sources.ModelsKey == nil || sources.ComputeBlock == nil || sources.Marks == nil || sources.Acknowledgments == nil {
 		return inferRefused(call, InferRefusedRuleSource, "this device cannot use a personal plan")
 	}
-	if call.Request != nil && call.Request.Binding != nil {
+	if call.Request != nil && call.Request.Binding != nil && (call.Request.gatewayPlan == nil || !call.Request.gatewayPlan(call.Entry.Provider)) {
 		return inferRefused(call, InferRefusedRuleSource, "this gateway has no permission to use a personal plan")
 	}
 	path := selection.path
@@ -94,6 +94,12 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 		return err
 	}
 	entry, err := store.Get(ctx, id)
+	if err == nil && entry.RepoId == selection.repoId && entry.Connection.State == ConnectionStateLimited {
+		if err := path.checkLimit(ctx, store, entry); err != nil {
+			return err
+		}
+		entry, err = store.Get(ctx, id)
+	}
 	if err != nil || entry.RepoId != selection.repoId || entry.Connection.State != ConnectionStateActive {
 		return planNotAllowed()
 	}
@@ -235,6 +241,8 @@ func (self *planPath) send(ctx context.Context, store *PlanStore, selection *pla
 	switch response.StatusCode {
 	case http.StatusUnauthorized:
 		return true, nil
+	case http.StatusTooManyRequests:
+		return false, self.limited(ctx, store, definition, access, response.Body)
 	case http.StatusForbidden:
 		return false, planNotAllowed()
 	case http.StatusOK:

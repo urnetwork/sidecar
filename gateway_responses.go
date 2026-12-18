@@ -49,10 +49,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -463,7 +465,17 @@ func (self *GatewayFronts) prepare(request *http.Request, caller *GatewayCaller,
 		return nil, gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "the network's router is not available now")
 	}
 	prepared.router = router
-	if refusal := self.checkGrantModel(ctx, caller.Grant, router, inferRequest); refusal != nil {
+	if id, _, _ := strings.Cut(inferRequest.Model, "-"); planLoginIdKnown(id) {
+		// An unconnected plan and a plan outside this harness's grant
+		// are equally absent. Bind no run and disclose no account state.
+		if !caller.allowsPlan(id) {
+			return nil, self.callError(ctx, prepared, newInferError(InferErrorModelRefused, "the requested model is unavailable"))
+		}
+		inferRequest.gatewayPlan = caller.allowsPlan
+		prepared.restorePlanCarry(filtered)
+	}
+	catalogCtx := context.WithValue(ctx, planCatalogGrantKey{}, caller.allowsPlan)
+	if refusal := self.checkGrantModel(catalogCtx, caller.Grant, router, inferRequest); refusal != nil {
 		return nil, refusal
 	}
 	if checking, ok := front.(gatewayCheckingFront); ok {
@@ -553,6 +565,23 @@ func (self *GatewayFronts) answer(ctx context.Context, prepared *gatewayPrepared
 // Records and dispatches a new call, and starts its run: the answer its callers follow. entry is the table's, nil
 // where the call is not kept.
 func (self *GatewayFronts) dispatch(ctx context.Context, prepared *gatewayPreparedCall, entry *gatewayCallEntry) (*gatewayAnswer, *gatewayError) {
+	var releasePlan func()
+	transferred := false
+	if id, _, _ := strings.Cut(prepared.request.Model, "-"); planLoginIdKnown(id) {
+		release, err := prepared.caller.openPlan(id)
+		if errors.Is(err, errGatewayPlanBusy) {
+			return nil, self.callError(ctx, prepared, newInferError(InferErrorCapacity, "%s", errGatewayPlanBusy))
+		}
+		if err != nil {
+			return nil, self.callError(ctx, prepared, planNotAllowed())
+		}
+		releasePlan = release
+		defer func() {
+			if !transferred {
+				release()
+			}
+		}()
+	}
 	recorder := self.currentRecorder()
 	if recorder == nil {
 		return nil, gatewayUnavailable(GatewayErrorCodeRecordUnavailable, "the gateway records each call before it goes upstream, and it cannot record now (IC-19)")
@@ -620,7 +649,11 @@ func (self *GatewayFronts) dispatch(ctx context.Context, prepared *gatewayPrepar
 	}
 	producer := prepared.front.newProducer(run)
 	self.countRunning(1)
+	transferred = true
 	go func() {
+		if releasePlan != nil {
+			defer releasePlan()
+		}
 		defer self.countRunning(-1)
 		run.run(events, producer)
 	}()
@@ -1113,6 +1146,13 @@ func (self *gatewayResponsesProducer) event(ctx context.Context, event *InferEve
 	case InferEventUsage:
 		usage := *event.Usage
 		self.used = &usage
+		if usage.planReasoning != nil {
+			carry, err := self.planCarry(ctx, usage.planReasoning)
+			if err != nil {
+				return nil, err
+			}
+			frames = append(frames, carry...)
+		}
 	case InferEventAttestation:
 		self.attested = append(self.attested, event.Attest)
 	}

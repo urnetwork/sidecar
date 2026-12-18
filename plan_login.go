@@ -61,7 +61,9 @@ type PlanLogin struct {
 	Hosts []*PlanHost `json:"hosts"`
 	// The exit the plan's calls and renewals leave by (§30.8): device unless the person chose another.
 	Egress ModelEgress `json:"egress"`
-	// While limited, when the company said the limit ends, in Unix milliseconds; zero otherwise.
+	// Standing answer on this login. False asks for an explicit choice each time.
+	WaitAtLimit bool `json:"wait_at_limit,omitempty"`
+	// While limited, the reset time in Unix milliseconds. Zero otherwise.
 	LimitedUntilMs int64 `json:"limited_until_ms,omitempty"`
 	// Last usable model list in the person's sealed login. An empty list can be current.
 	ModelsAtMs int64             `json:"models_at_ms,omitempty"`

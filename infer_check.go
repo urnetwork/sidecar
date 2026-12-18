@@ -618,6 +618,11 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		if entry.Kind == InferCatalogKindPlan {
 			if err := self.checkPlan(inferCheckWithoutAsking(ctx), call); err != nil {
 				refused = inferErrorOf(err)
+				// Keep the selector usable so the caller gets plan_limit with
+				// its deadline, or can acknowledge the current disclosure.
+				if refused.Code == InferErrorPlanLimit || refused.Code == InferErrorDisclosureRequired {
+					refused = nil
+				}
 			}
 		} else if entry.Kind == InferCatalogKindLocal {
 			refused = self.localRefusal(call, facts)

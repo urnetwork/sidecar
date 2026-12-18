@@ -158,6 +158,9 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 		}
 	}()
 	self.workEntryAgent().workActivity.setRunning(self.id, end.stopReason == HarnessStopBackgrounded)
+	if end.stopReason == string(InferErrorPlanLimit) {
+		self.workEntryAgent().workActivity.setPlanWait(self.id, end.errorMessage)
+	}
 	self.finishWorkProgress(end.stopReason)
 	self.workActivityChanged()
 	if end.stopReason == HarnessStopEnded {

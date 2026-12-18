@@ -22,6 +22,9 @@ type planListedModel struct {
 	Efforts       []InferEffort `json:"efforts,omitempty"`
 }
 
+// An authenticated gateway list can read only the plans its grant covers.
+type planCatalogGrantKey struct{}
+
 // The private binding of a catalog row. Neither a wire catalog nor a
 // deserialized list can grant access to the person's login.
 type planSelection struct {
@@ -105,6 +108,9 @@ func (self *planPath) join(ctx context.Context, base *InferCatalog, provider str
 		return base
 	}
 	for _, id := range []string{PlanIdChatGpt, PlanIdGrok} {
+		if grant, ok := ctx.Value(planCatalogGrantKey{}).(func(string) bool); ok && !grant(id) {
+			continue
+		}
 		if provider != "" && provider != id {
 			continue
 		}

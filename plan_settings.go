@@ -46,8 +46,7 @@ type PlanSettings struct {
 	// Interval between attempts to reach the same missing exit, once per second.
 	// Non-positive values disable retries.
 	EgressRetryInterval time.Duration
-	// The most calls of one plan the gateway runs at once for one harness: §30.10's two. Read by the gateway's plan
-	// switch (PLAN-M12-17), which is not built yet.
+	// The most calls of one plan the gateway runs at once for one harness: §30.10's two. Zero refuses all.
 	GatewayCallMaxCount int
 	// How often a signed-in device reads the plan's model list from the company: §30.7's daily.
 	ModelListInterval time.Duration

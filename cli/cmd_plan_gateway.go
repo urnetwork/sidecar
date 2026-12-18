@@ -1,0 +1,69 @@
+// ur plan gateway turns a particular desktop harness's access to a personal
+// plan on or off. A human reads the risk and confirms on the controlling tty.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// The desktop form requires an explicit harness and action.
+const urPlanGatewayUsage = "  ur plan gateway <id> --harness=<h> (on | off) [--network=<net>]"
+
+// Keep the control call behind the daemon's same process-ancestry guard
+// as connecting or ending an account. Installation never invokes it.
+func init() {
+	registerUrCommand(&urCommand{name: "plan", usage: urPlanGatewayUsage, summary: "manage a personal plan on this device", run: runUrPlanGateway})
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urPlanGatewayMethods)
+}
+
+// Host the method on network daemons only.
+func urPlanGatewayMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	if _, ok := target.(*urDaemonNetwork); !ok {
+		return nil
+	}
+	method := sidecar.DaemonPlanGatewayMethod()
+	handler := method.Handler
+	method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+		if urConnectionsUnderHarness(ctx, call) {
+			return nil, sidecar.ErrPlanSigninRefused
+		}
+		return handler(ctx, call)
+	}
+	return []*sidecar.DaemonMethod{method}
+}
+
+// Show the exact warning accepted by the daemon before setting the switch.
+func runUrPlanGateway(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	args := &sidecar.DaemonPlanGatewayParams{Network: urOptionString(options, "--network"), Plan: urOptionString(options, "<id>"), Harness: urOptionString(options, "--harness"), On: urOptionBool(options, "on")}
+	warning, err := sidecar.PlanGatewayWarning(args.Plan, args.Harness)
+	if err != nil {
+		return err
+	}
+	question := fmt.Sprintf("Turn off %s access to your %s plan on this device?", args.Harness, args.Plan)
+	if args.On {
+		args.Warning = warning
+		question = warning + " Turn on access on this device?"
+	}
+	yes, err := confirmOnTty(cli, question)
+	if err != nil {
+		return err
+	}
+	if !yes {
+		return errors.New("plan access is unchanged")
+	}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodPlanGateway, args, true, &struct{}{}); err != nil {
+		return err
+	}
+	state := "off"
+	if args.On {
+		state = "on"
+	}
+	cli.printf("%s access to %s is %s on this device.\n", args.Harness, args.Plan, state)
+	return nil
+}
