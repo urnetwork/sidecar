@@ -145,7 +145,7 @@ func (self *pageHarnessRemote) bind() (*pageHarnessBinding, error) {
 	return b, nil
 }
 
-// Close all views before unregistering the sole source of new dials.
+// Ends all views before unregistering the sole source of new dials.
 // Repeated teardown, including a simultaneous generation end, is safe.
 func (self *pageHarnessRemote) Close() {
 	self.lock.Lock()
