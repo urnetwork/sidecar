@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#list-layouts">List sizes</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -3153,6 +3153,769 @@ FAIL  3 of 20 runs</pre></div>
 .qc.done .qa b{color:var(--pink)}
 footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted);font-size:12.5px}
 </style>
+<!-- Size-adaptive examples · UI-28, Q-UI-93 -->
+<style>
+#list-layouts{max-width:1228px;container-type:inline-size}
+#list-layouts .lt-anchor{display:block;scroll-margin-top:190px}
+#list-layouts .lt-controls{display:flex;align-items:flex-end;flex-wrap:wrap;gap:15px;margin:16px 0 25px}
+#list-layouts label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--ink-2);min-width:0}
+#list-layouts select,#list-layouts input,#list-layouts button{color:var(--ink);background:var(--card-2);border:1px solid #494b53;border-radius:10px;padding:11px 14px;max-width:100%;min-width:0;min-height:44px;font:500 14px/1.4 var(--f-text)}
+#list-layouts button,#list-layouts select,#list-layouts summary{cursor:pointer}
+#list-layouts button:hover,#list-layouts select:hover{border-color:var(--pink)}
+#list-layouts :focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+#list-layouts .lt-controls label:first-child{flex:1 1 290px}
+#list-layouts .lt-controls button{border-radius:24px}
+#list-layouts button[aria-pressed=true]{background:var(--pink);border-color:var(--pink);color:#171217;font-weight:700}
+#list-layouts .lt-pick{display:flex;gap:6px;flex-wrap:wrap}
+#list-layouts .lt-stage{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(255px,1fr);gap:32px;align-items:start}
+#list-layouts .lt-device{padding:22px;border:1px solid #37393d;border-radius:28px;background:var(--bg);box-shadow:0 16px 60px #0006;min-width:0;overflow-wrap:anywhere}
+#list-layouts .lt-stage[data-pane=compact]{grid-template-columns:minmax(0,390px) minmax(255px,1fr);max-width:900px;margin-inline:auto}
+#list-layouts .lt-stage[data-pane=fold]{grid-template-columns:repeat(2,minmax(0,1fr));background:linear-gradient(to right,transparent 49%,#242425 49%,#242425 51%,transparent 51%)}
+#list-layouts .lt-head{display:flex;gap:14px;align-items:center;font-size:14px;color:var(--ink-2)}
+#list-layouts .lt-chip{font:700 12px/1 var(--f-mono);color:#171217;background:var(--pink);padding:6px 8px;border-radius:6px}
+#list-layouts .lt-device h3{font:700 28px/1.15 var(--f-title);margin:14px 0 7px}
+#list-layouts .lt-stats{font-size:14px;color:#b9bec8;margin:0 0 16px;font-variant-numeric:tabular-nums}
+#list-layouts .lt-map{border-radius:5px;gap:2px;display:flex;height:14px;overflow:hidden;margin:13px 0}
+#list-layouts [hidden]{display:none}
+#list-layouts .lt-map.lt-jump{height:auto;flex-wrap:wrap;overflow:visible;gap:6px}
+#list-layouts .lt-map button{flex:1 1 44px;color:#101010;font-weight:700;background:var(--cell);border:0;border-radius:6px}
+#list-layouts .lt-section{font-size:13px;color:var(--ink-2);font-weight:700}
+#list-layouts .lt-map i{min-width:2px;flex:1;background:var(--cell)}
+#list-layouts .lt-filters:not([hidden]){display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+#list-layouts .lt-filters label{flex:1 1 128px}
+#list-layouts .lt-rows{max-height:506px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border-block:1px solid var(--rule-2)}
+#list-layouts .lt-rows ul{list-style:none;padding:0;margin:0}
+#list-layouts .lt-rows li+li{border-top:1px solid var(--rule)}
+#list-layouts .lt-rows li button{display:flex;width:100%;gap:12px;align-items:center;background:none;border:0;padding:12px 6px;text-align:left;min-height:56px}
+#list-layouts .lt-rows li button:focus-visible{outline-offset:-3px}
+#list-layouts .lt-rows li button[aria-current=true]{background:var(--pink-soft)}
+#list-layouts .lt-rows li button:hover{background:var(--card-2)}
+#list-layouts .lt-rows li b{display:grid;place-items:center;flex:none;border-radius:12px;background:#28282d;color:var(--cell);width:36px;height:36px;font:700 14px/1 var(--f-mono)}
+#list-layouts .lt-rows li span{min-width:0;flex:1;overflow-wrap:anywhere}
+#list-layouts .lt-rows li small{color:#b2b8bf;display:block;font-size:13px;margin-top:3px}
+#list-layouts .lt-rows li em{font-style:normal;font-size:12px;color:var(--cell)}
+#list-layouts .lt-rows summary{padding:13px 8px;color:#e2e5eb;font-size:14px;font-weight:600}
+#list-layouts .lt-rows details+details{border-top:1px solid var(--rule-2)}
+#list-layouts .lt-tip{font-size:14px;color:var(--ink-2);line-height:1.55;margin:15px 0 0}
+#list-layouts .lt-cue{display:grid;gap:16px;min-width:0;line-height:1.5;color:var(--ink-2);overflow-wrap:anywhere}
+#list-layouts .lt-cue h3{font:700 22px/1.25 var(--f-title);color:var(--ink);margin:0}
+#list-layouts .lt-cue p{margin:0}
+#list-layouts .lt-detail{padding:16px 18px;background:var(--card);border-radius:18px;border:1px solid var(--rule-2)}
+#list-layouts .lt-detail strong{display:block;font-size:18px;color:var(--ink);margin:4px 0}
+#list-layouts .lt-detail small{font:600 12px/1.5 var(--f-mono);color:var(--green)}
+#list-layouts .lt-graph{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;font-size:14px}
+#list-layouts .lt-graph span{background:var(--card-2);padding:8px 11px;border:1px solid #4e5157;border-radius:8px}
+#list-layouts .lt-rows .lt-load{display:block;margin:14px auto}
+#list-layouts .lt-rows .lt-msg{padding:15px 7px;line-height:1.5}
+#list-layouts .lt-menu .lt-rows button{font:14px/1.45 system-ui}
+#list-layouts .lt-terminal .lt-rows button{font:13px/1.5 var(--f-mono);border-radius:0}
+#list-layouts .lt-terminal,#list-layouts .lt-menu{border-radius:14px}
+@container (max-width:710px){
+  #list-layouts .lt-stage,#list-layouts .lt-stage[data-pane=compact],#list-layouts .lt-stage[data-pane=fold]{display:block;background:none}
+  #list-layouts .lt-cue{margin-top:24px}
+  #list-layouts .lt-device{padding:16px}
+  #list-layouts .lt-device h3{font-size:23px}
+}
+@media(max-width:490px){#list-layouts{padding-inline:12px}}
+</style>
+<section class="tab" id="list-layouts">
+<header><h2>Lists at every size</h2>
+<p>Pick a screen, change its count and compare the same selection in a phone, a wide window or a folding display. The examples use sample rows. Filter the larger lists, open a group or load another page.</p></header>
+<span class="lt-anchor" id="size-B1"></span>
+<span class="lt-anchor" id="size-B3"></span>
+<span class="lt-anchor" id="size-B4"></span>
+<span class="lt-anchor" id="size-B5"></span>
+<span class="lt-anchor" id="size-B6"></span>
+<span class="lt-anchor" id="size-B8"></span>
+<span class="lt-anchor" id="size-B10"></span>
+<span class="lt-anchor" id="size-B11"></span>
+<span class="lt-anchor" id="size-B12"></span>
+<span class="lt-anchor" id="size-B14"></span>
+<span class="lt-anchor" id="size-B15"></span>
+<span class="lt-anchor" id="size-B16"></span>
+<span class="lt-anchor" id="size-B17"></span>
+<span class="lt-anchor" id="size-B18"></span>
+<span class="lt-anchor" id="size-B19"></span>
+<span class="lt-anchor" id="size-B20"></span>
+<span class="lt-anchor" id="size-B21"></span>
+<span class="lt-anchor" id="size-B22"></span>
+<span class="lt-anchor" id="size-B25"></span>
+<span class="lt-anchor" id="size-T1"></span>
+<span class="lt-anchor" id="size-T2"></span>
+<span class="lt-anchor" id="size-T3"></span>
+<span class="lt-anchor" id="size-T4"></span>
+<span class="lt-anchor" id="size-T5"></span>
+<span class="lt-anchor" id="size-T6"></span>
+<span class="lt-anchor" id="size-T7"></span>
+<span class="lt-anchor" id="size-T8"></span>
+<span class="lt-anchor" id="size-T9"></span>
+<span class="lt-anchor" id="size-T10"></span>
+<span class="lt-anchor" id="size-T12"></span>
+<span class="lt-anchor" id="size-T13"></span>
+<span class="lt-anchor" id="size-T14"></span>
+<span class="lt-anchor" id="size-T15"></span>
+<span class="lt-anchor" id="size-T16"></span>
+<span class="lt-anchor" id="size-T17"></span>
+<span class="lt-anchor" id="size-T18"></span>
+<span class="lt-anchor" id="size-T19"></span>
+<span class="lt-anchor" id="size-T20"></span>
+<span class="lt-anchor" id="size-T21"></span>
+<span class="lt-anchor" id="size-T23"></span>
+<span class="lt-anchor" id="size-T24"></span>
+<span class="lt-anchor" id="size-T25"></span>
+<span class="lt-anchor" id="size-T26"></span>
+<span class="lt-anchor" id="size-T27"></span>
+<span class="lt-anchor" id="size-T28"></span>
+<span class="lt-anchor" id="size-T29"></span>
+<span class="lt-anchor" id="size-T30"></span>
+<span class="lt-anchor" id="size-T32"></span>
+<span class="lt-anchor" id="size-T33"></span>
+<span class="lt-anchor" id="size-T34"></span>
+<span class="lt-anchor" id="size-T35"></span>
+<span class="lt-anchor" id="size-T36"></span>
+<span class="lt-anchor" id="size-T37"></span>
+<span class="lt-anchor" id="size-T38"></span>
+<span class="lt-anchor" id="size-T39"></span>
+<span class="lt-anchor" id="size-T40"></span>
+<span class="lt-anchor" id="size-T41"></span>
+<span class="lt-anchor" id="size-T43"></span>
+<span class="lt-anchor" id="size-T44"></span>
+<span class="lt-anchor" id="size-T45"></span>
+<span class="lt-anchor" id="size-T46"></span>
+<span class="lt-anchor" id="size-T47"></span>
+<span class="lt-anchor" id="size-T48"></span>
+<span class="lt-anchor" id="size-T49"></span>
+<span class="lt-anchor" id="size-T50"></span>
+<span class="lt-anchor" id="size-T51"></span>
+<span class="lt-anchor" id="size-T52"></span>
+<span class="lt-anchor" id="size-T53"></span>
+<span class="lt-anchor" id="size-T54"></span>
+<span class="lt-anchor" id="size-T55"></span>
+<span class="lt-anchor" id="size-T56"></span>
+<span class="lt-anchor" id="size-T57"></span>
+<span class="lt-anchor" id="size-T58"></span>
+<span class="lt-anchor" id="size-T59"></span>
+<span class="lt-anchor" id="size-T60"></span>
+<span class="lt-anchor" id="size-T61"></span>
+<span class="lt-anchor" id="size-T62"></span>
+<span class="lt-anchor" id="size-T67"></span>
+<span class="lt-anchor" id="size-T69"></span>
+<span class="lt-anchor" id="size-T70"></span>
+<span class="lt-anchor" id="size-T71"></span>
+<span class="lt-anchor" id="size-S1"></span>
+<span class="lt-anchor" id="size-A1"></span>
+<span class="lt-anchor" id="size-A2"></span>
+<span class="lt-anchor" id="size-A3"></span>
+<span class="lt-anchor" id="size-A5"></span>
+<span class="lt-anchor" id="size-A6"></span>
+<span class="lt-anchor" id="size-TM1"></span>
+<span class="lt-anchor" id="size-TM2"></span>
+<span class="lt-anchor" id="size-TM3"></span>
+<span class="lt-anchor" id="size-TM4"></span>
+<span class="lt-anchor" id="size-TM5"></span>
+<span class="lt-anchor" id="size-TM6"></span>
+<span class="lt-anchor" id="size-TM7"></span>
+<span class="lt-anchor" id="size-TM8"></span>
+<span class="lt-anchor" id="size-TM9"></span>
+<span class="lt-anchor" id="size-TM10"></span>
+<span class="lt-anchor" id="size-TM11"></span>
+<span class="lt-anchor" id="size-BR1"></span>
+<span class="lt-anchor" id="size-BR2"></span>
+<span class="lt-anchor" id="size-BR3"></span>
+<span class="lt-anchor" id="size-BR4"></span>
+<span class="lt-anchor" id="size-BR5"></span>
+<span class="lt-anchor" id="size-D2"></span>
+<span class="lt-anchor" id="size-D3"></span>
+<span class="lt-anchor" id="size-D4"></span>
+<span class="lt-anchor" id="size-ST2"></span>
+<span class="lt-anchor" id="size-ST3"></span>
+<span class="lt-anchor" id="size-ST5"></span>
+<span class="lt-anchor" id="size-ST6"></span>
+<span class="lt-anchor" id="size-ST7"></span>
+<span class="lt-anchor" id="size-ST8"></span>
+<span class="lt-anchor" id="size-ST9"></span>
+<span class="lt-anchor" id="size-ST10"></span>
+<span class="lt-anchor" id="size-ST11"></span>
+<span class="lt-anchor" id="size-ST12"></span>
+<span class="lt-anchor" id="size-ST13"></span>
+<span class="lt-anchor" id="size-ST14"></span>
+<span class="lt-anchor" id="size-ST15"></span>
+<span class="lt-anchor" id="size-ST16"></span>
+<span class="lt-anchor" id="size-ST17"></span>
+<span class="lt-anchor" id="size-ST18"></span>
+<span class="lt-anchor" id="size-CL2"></span>
+<span class="lt-anchor" id="size-CL5"></span>
+<span class="lt-anchor" id="size-CL6"></span>
+<span class="lt-anchor" id="size-CL8"></span>
+<span class="lt-anchor" id="size-CL10"></span>
+<span class="lt-anchor" id="size-N4"></span>
+<span class="lt-anchor" id="size-N5"></span>
+<span class="lt-anchor" id="size-CN1"></span>
+<span class="lt-anchor" id="size-CN3"></span>
+<span class="lt-anchor" id="size-CN4"></span>
+<span class="lt-anchor" id="size-CN5"></span>
+<span class="lt-anchor" id="size-CN6"></span>
+<span class="lt-anchor" id="size-CN7"></span>
+<span class="lt-anchor" id="size-CN9"></span>
+<span class="lt-anchor" id="size-CN10"></span>
+<span class="lt-anchor" id="size-CN12"></span>
+<span class="lt-anchor" id="size-CN13"></span>
+<span class="lt-anchor" id="size-CN14"></span>
+<span class="lt-anchor" id="size-CN15"></span>
+<span class="lt-anchor" id="size-CN16"></span>
+<span class="lt-anchor" id="size-CN17"></span>
+<span class="lt-anchor" id="size-CN18"></span>
+<span class="lt-anchor" id="size-CN19"></span>
+<span class="lt-anchor" id="size-CN20"></span>
+<div class="lt-controls">
+  <label>Screen<select id="lt-screen"></select></label>
+  <label>Window<select id="lt-window"><option value="compact">Compact</option><option value="wide">Wide</option><option value="fold">Across a hinge</option></select></label>
+  <div class="lt-pick" role="group" aria-label="Collection size"><button type="button" aria-pressed="true">Small</button><button type="button" aria-pressed="false">Medium</button><button type="button" aria-pressed="false">Large</button></div>
+  <label>Sample count<input id="lt-count" type="number" min="1" value="6" max="10000"></label>
+</div>
+<div class="lt-stage" data-pane="compact">
+  <div class="lt-device">
+    <div class="lt-head"><span class="lt-chip"></span><span id="lt-name"></span></div>
+    <h3 id="lt-heading"></h3>
+    <div class="lt-graph"></div>
+    <p class="lt-stats" role="status"></p>
+    <div class="lt-map" aria-hidden="true" hidden></div>
+    <div class="lt-filters" hidden>
+      <label>Search<input id="lt-query" type="search"></label>
+      <label id="lt-filter-label"><span>Filter</span><select id="lt-filter"></select></label>
+    </div>
+    <div class="lt-rows" tabindex="0" role="region" aria-label="Sample list"></div>
+    <p class="lt-tip"></p>
+  </div>
+  <div class="lt-cue">
+    <div class="lt-detail" aria-live="polite"><small>Selected</small><strong id="lt-current"></strong><div id="lt-meta"></div></div>
+    <h3 id="lt-rule"></h3><p id="lt-guidance"></p>
+    <label>Example<select id="lt-mode"><option value="normal">Ready</option><option value="long">Long translated labels</option><option value="error">Next page failed</option></select></label>
+  </div>
+</div>
+</section>
+<script>
+(function() {
+  const samples = [
+    {"id": "B1", "title": "inboxes and categories", "by": "account", "search": "mailbox or category", "examples": ["Inbox", "Travel", "Receipts", "Subscriptions"], "note": "Pin indexer, mail checks and any pending outbox above the list.", "groups": ["Work", "Personal", "Home"], "name": "Burner home"},
+    {"id": "B3", "title": "messages across inboxes", "by": "inbox", "search": "subject or sender", "examples": ["Train tickets", "Quarterly update", "Design review"], "note": "Keep the original inbox beside every subject.", "groups": ["Work", "Personal", "Shopping"], "name": "All inboxes"},
+    {"id": "B4", "title": "messages", "by": "folder", "search": "subject or sender", "examples": ["Trip details", "Invoice ready", "Walking route"], "note": "Keep unread state and the reply address visible.", "groups": ["Inbox", "Sent", "Archive"], "name": "One inbox"},
+    {"id": "B5", "title": "search hits", "by": "inbox", "search": "matched words", "examples": ["Workshop receipt", "Ticket confirmation", "Travel request"], "note": "Keep snippets and filters with the current query.", "groups": ["Work", "Personal", "Shopping"], "name": "Search"},
+    {"id": "B6", "title": "sites in this category", "by": "last use", "search": "site name", "examples": ["shop.example", "library.example", "news.example"], "note": "Keep this address and its earlier rotations. Hide passwords until revealed.", "groups": ["Current", "Earlier access", "Archived"], "name": "A category"},
+    {"id": "B8", "title": "matching credentials", "by": "site", "search": "site or account", "examples": ["Workspace", "Reading list", "Design library"], "note": "Offer the new category first. No secret appears in a row.", "groups": ["shop.example", "work.example", "news.example"], "name": "Password manager"},
+    {"id": "B10", "title": "eligible indexers", "by": "host type", "search": "host or region", "examples": ["Home NAS", "Office desktop", "Mail enclave"], "note": "Keep machine cost and reserve with the selected option.", "groups": ["This device", "Your cloud", "Provider"], "name": "Indexer setup"},
+    {"id": "B11", "title": "covered inboxes", "by": "domain", "search": "inbox", "examples": ["Help", "Accounts", "Travel"], "note": "Keep the keeper and current sync state above the list.", "groups": ["shop.example", "work.example", "news.example"], "name": "Indexer status"},
+    {"id": "B12", "title": "message attachments", "by": "file type", "search": "file name", "examples": ["travel.pdf", "notes.txt", "agenda.ics"], "note": "Keep the receiver label and sender checks with the message.", "groups": ["Documents", "Images", "Other"], "name": "A message"},
+    {"id": "B14", "title": "messages after rotations", "by": "address", "search": "sender or subject", "examples": ["Booking change", "New departure time", "Ticket receipt"], "note": "Retain every address group through a rotation.", "groups": ["Current", "Earlier address", "Oldest address"], "name": "A category's inbox"},
+    {"id": "B15", "title": "eligible members", "by": "team", "search": "member", "examples": ["Sam Rivera", "Jo Wells", "Maya Ali"], "note": "A personal network shows only its owner and Create a team.", "groups": ["Engineering", "Design", "Editorial"], "name": "New group"},
+    {"id": "B16", "title": "group members and messages", "by": "sender", "search": "member or subject", "examples": ["Jo Wells", "Sam Rivera", "Maya Ali"], "note": "Keep management controls separate from message selection.", "groups": ["Sam Rivera", "Maya Ali", "Jo Wells"], "name": "A group"},
+    {"id": "B17", "title": "people to add", "by": "team", "search": "member", "examples": ["Maya Ali", "Jo Wells", "Sam Rivera"], "note": "An invitation must join the team before selection.", "groups": ["Engineering", "Design", "Editorial"], "name": "Add people"},
+    {"id": "B18", "title": "tools by inbox", "by": "account", "search": "inbox or group", "examples": ["Work", "Home", "Mailing lists"], "note": "Keep the sender count per eligible personal inbox.", "groups": ["Work", "Personal", "Home"], "name": "Mail tools"},
+    {"id": "B19", "title": "events in a message", "by": "date", "search": "event", "examples": ["Planning session", "Design review", "Team call"], "note": "Keep the one-click action separate from every event.", "groups": ["Today", "Yesterday", "Earlier"], "name": "Unsubscribe and events"},
+    {"id": "B20", "title": "spam messages", "by": "reason", "search": "sender or reason", "examples": ["Unverified sender", "Unusual link", "Failed sender check"], "note": "Keep the review action and reason alongside each result.", "groups": ["Suspicious links", "Address mismatch", "Unknown sender"], "name": "Spam"},
+    {"id": "B21", "title": "mail domains and checks", "by": "domain", "search": "record name", "examples": ["shop.example", "work.example", "news.example"], "note": "Pin the Fix action and the number still checking.", "groups": ["shop.example", "work.example", "news.example"], "name": "Burner settings"},
+    {"id": "B22", "title": "records to repair", "by": "zone", "search": "affected record", "examples": ["DKIM selector", "DMARC policy", "TLS reporting"], "note": "Keep every proposed change available before approval.", "groups": ["shop.example", "work.example", "news.example"], "name": "Fix"},
+    {"id": "B25", "title": "sender decisions", "by": "outcome", "search": "sender", "examples": ["Travel Offers", "Shop Daily", "Cooking Weekly"], "note": "Newest first. Retain the blocked count out of 5,000.", "groups": ["Blocked", "Unsubscribe sent", "Kept"], "name": "Blocked senders"},
+    {"id": "T1", "title": "session entries", "by": "turn", "search": "message or tool", "examples": ["Explore the project", "Read changes.md", "Check the examples"], "note": "Keep the current draft and unread position across changes.", "groups": ["Current turn", "Previous turn", "Earlier"], "name": "The bot"},
+    {"id": "T2", "title": "harnesses and active agents", "by": "host", "search": "device or agent", "examples": ["Sam’s phone", "Studio desktop", "Build enclave"], "note": "Show busy state and resource use beside the host.", "groups": ["Sam’s laptop", "Studio desktop", "Home NAS"], "name": "Harnesses"},
+    {"id": "T3", "title": "eligible machine offers", "by": "region", "search": "provider or shape", "examples": ["Frankfurt", "Ohio", "Montréal"], "note": "Keep price order, location claims and evidence.", "groups": ["Europe", "North America", "Asia Pacific"], "name": "Create remote harness"},
+    {"id": "T4", "title": "eligible models", "by": "task", "search": "model or provider", "examples": ["Qwen", "Gemma", "Grok"], "note": "Keep at most three recommended rows above the catalog.", "groups": ["Files and data", "Hard bugs", "Big builds"], "name": "The picker"},
+    {"id": "T5", "title": "agent feed entries", "by": "harness", "search": "agent or message", "examples": ["Build helper", "Release reviewer", "Inbox helper"], "note": "Preserve chronological order. Strip and feed open T8.", "groups": ["Studio desktop", "Build machine", "Sam’s laptop"], "name": "The agents' feed"},
+    {"id": "T6", "title": "agent matches", "by": "host", "search": "agent or task", "examples": ["Release reviewer", "Build helper", "Inbox helper"], "note": "Keep the active recipient visible when refining the name.", "groups": ["Sam’s laptop", "Studio desktop", "Home NAS"], "name": "@mention"},
+    {"id": "T7", "title": "balance activity", "by": "day", "search": "charge or date", "examples": ["Private model", "Storage reserve", "Enclave hour"], "note": "Separate personal and Team balances and mark reserved amounts.", "groups": ["Today", "Yesterday", "Earlier"], "name": "Compute balance"},
+    {"id": "T8", "title": "local runs and child agents", "by": "session", "search": "run or child agent", "examples": ["Review notes", "Check release", "Read updates"], "note": "Local runs open T1 once it can switch sessions.", "groups": ["This session", "Design review", "Build checks"], "name": "An agent"},
+    {"id": "T9", "title": "sessions and matching turns", "by": "harness", "search": "session or file", "examples": ["Review changes", "Trip plans", "Daily summary"], "note": "Read on open and Retry. Keep Join and Switch distinct.", "groups": ["Studio desktop", "Build machine", "Sam’s laptop"], "name": "Sessions"},
+    {"id": "T10", "title": "model alternatives", "by": "harness", "search": "model", "examples": ["Gemma", "Qwen", "Grok"], "note": "Only offer a replacement when the current model cannot run here.", "groups": ["Studio desktop", "Build machine", "Sam’s laptop"], "name": "Switch into a session from another harness"},
+    {"id": "T12", "title": "web results", "by": "site", "search": "title or site", "examples": ["Release guide", "Version notes", "Build options"], "note": "Show title, source and excerpt without opening a link.", "groups": ["shop.example", "work.example", "news.example"], "name": "Web search without an account"},
+    {"id": "T13", "title": "programs", "by": "activity", "search": "program or goal", "examples": ["Weekly review", "Daily roundup", "Build report"], "note": "Keep both the progress and activity indicators.", "groups": ["Needs you", "Working", "Waiting", "Idle"], "name": "Programs"},
+    {"id": "T14", "title": "dependency graph and agent runs", "by": "branch", "search": "agent or dependency", "examples": ["Planner", "Writer", "Verifier"], "note": "Keep the active path and predecessor links available as text.", "groups": ["Draft", "Review", "Release"], "name": "A program"},
+    {"id": "T15", "title": "items in the export review", "by": "kind", "search": "item", "examples": ["Agent instructions", "Build log", "Review notes"], "note": "Keep inclusion and redaction counts beside each kind.", "groups": ["Agent", "Instructions", "Logs"], "name": "Export"},
+    {"id": "T16", "title": "items shared", "by": "kind", "search": "file or message", "examples": ["Review instructions", "Goal notes", "Checks"], "note": "Keep the audience, removed counts and history choice visible.", "groups": ["Instructions", "Messages", "Files"], "name": "Share"},
+    {"id": "T17", "title": "incoming items", "by": "requested access", "search": "agent or file", "examples": ["Daily summary", "Review instructions", "Release checks"], "note": "Flag untrusted content and keep approval separate.", "groups": ["Files", "Mail", "Network"], "name": "Import"},
+    {"id": "T18", "title": "scheduled agents and recipients", "by": "trigger", "search": "agent or destination", "examples": ["Daily digest", "Weekly check", "Release report"], "note": "Always expose the full scope before approval.", "groups": ["Today", "This week", "Later"], "name": "Schedule"},
+    {"id": "T19", "title": "attached run activity", "by": "step", "search": "tool or step", "examples": ["Read notes", "Check diffs", "Review summary"], "note": "Preserve the current harness and its wait state.", "groups": ["Read", "Write", "Verify"], "name": "A run in a harness"},
+    {"id": "T20", "title": "matching sessions", "by": "device", "search": "project or harness", "examples": ["Docs", "Status page", "Release notes"], "note": "Keep effort and idle time on the row.", "groups": ["This device", "Your devices", "Team devices"], "name": "Which session"},
+    {"id": "T21", "title": "proposed effects", "by": "destination", "search": "resource", "examples": ["README.md", "CHANGELOG.md", "docs/guide.md"], "note": "Keep the full action available before the person answers.", "groups": ["Repository", "Workspace", "Build machine"], "name": "A harness's prompt"},
+    {"id": "T23", "title": "affected agents", "by": "plan", "search": "agent", "examples": ["Build helper", "Release reviewer", "Inbox helper"], "note": "Keep the reset time visible.", "groups": ["Personal", "Work", "Team"], "name": "A plan's limit"},
+    {"id": "T24", "title": "available exits", "by": "country", "search": "exit or location", "examples": ["Office", "Home", "Studio"], "note": "Keep This device first and show the effective selection.", "groups": ["Germany", "Canada", "United States"], "name": "Leaves from"},
+    {"id": "T25", "title": "plan steps", "by": "state", "search": "step", "examples": ["Read the brief", "Check inputs", "Write the guide"], "note": "Preserve First pass and Later and each estimate.", "groups": ["Doing", "Blocked", "To do", "Done", "Failed", "Skipped"], "name": "A program's plan"},
+    {"id": "T26", "title": "steps in a changed plan", "by": "state", "search": "step", "examples": ["Verify examples", "Review headings", "Check links"], "note": "Keep the change, count and reason above the cut.", "groups": ["Doing", "Blocked", "To do", "Done", "Failed", "Skipped"], "name": "A plan in the run"},
+    {"id": "T27", "title": "items in a step", "by": "state", "search": "item", "examples": ["intro.md", "install.md", "updates.md"], "note": "Show item counts up to 10,000.", "groups": ["Failed", "Blocked", "Doing", "To do", "Done", "Skipped"], "name": "A step's items"},
+    {"id": "T28", "title": "mentor options", "by": "task", "search": "mentor", "examples": ["Gemma", "Qwen", "Grok"], "note": "Show the added cost for each pairing.", "groups": ["Files and data", "Hard bugs", "Big builds"], "name": "Add a mentor"},
+    {"id": "T29", "title": "checked results", "by": "run", "search": "result or rule", "examples": ["Documentation change", "Unit check", "Smoke test"], "note": "Separate measurements from estimates.", "groups": ["Current run", "Yesterday", "Earlier"], "name": "A checked result"},
+    {"id": "T30", "title": "reviewed runs and saved preferences", "by": "date", "search": "run or preference", "examples": ["Daily review", "Writing preferences", "Weekly notes"], "note": "Keep erase actions explicit.", "groups": ["Today", "Yesterday", "Earlier"], "name": "Memory"},
+    {"id": "T32", "title": "questions and choices", "by": "agent", "search": "question", "examples": ["Which draft", "Which branch", "Which tests"], "note": "Keep recommendations distinct from the selected answers.", "groups": ["Writer", "Reviewer", "Planner"], "name": "A question"},
+    {"id": "T33", "title": "requests and plan lines", "by": "goal", "search": "request", "examples": ["Read the guide", "Test the steps", "Share findings"], "note": "Keep the original asks available after a change.", "groups": ["First pass", "Review", "Later"], "name": "What I understood"},
+    {"id": "T34", "title": "instruction lines", "by": "source", "search": "instruction", "examples": ["Test examples", "Keep changes local", "Report failures"], "note": "Respect the 8 KiB bound.", "groups": ["This program", "This project", "Your preferences"], "name": "Instructions"},
+    {"id": "T35", "title": "open threads", "by": "repository", "search": "question or branch", "examples": ["Finish release notes", "Check links", "Review package"], "note": "Keep urgent questions, unsent work and waiting reasons visible.", "groups": ["Documentation", "Website", "Release tools"], "name": "Left open"},
+    {"id": "T36", "title": "repositories and pending changes", "by": "repository", "search": "path or branch", "examples": ["docs/intro.md", "cli/help.go", "notes.md"], "note": "Show conflicts before any commit or push.", "groups": ["Documentation", "Website", "Release tools"], "name": "Finish"},
+    {"id": "T37", "title": "losses on Drop", "by": "type", "search": "file or commit", "examples": ["Update guide", "docs/intro.md", "release.txt", "Local stash", "test.log"], "note": "Keep sizes visible. Restore lasts 30 days and excludes ignored files.", "groups": ["Commits", "Changes", "Untracked", "Stashes", "Ignored"], "sizes": [24, 15, 6, 9, 128], "name": "Drop"},
+    {"id": "T38", "title": "detected sensitive values", "by": "type", "search": "safe label", "examples": ["Provider token", "Private key", "Password"], "note": "Use masked labels only. Never search secret bytes.", "groups": ["Keys", "Tokens", "Passwords"], "name": "Redact it?"},
+    {"id": "T39", "title": "affected entries", "by": "run", "search": "place", "examples": ["Tool request", "Transcript", "Run card"], "note": "Keep erasure progress separate from the preview.", "groups": ["Current run", "Yesterday", "Earlier"], "name": "Redact"},
+    {"id": "T40", "title": "redaction decisions", "by": "state", "search": "safe label", "examples": ["Masked token", "Masked password", "Masked key"], "note": "Use the private list in newest-first order.", "groups": ["Pending", "Redacted", "Kept"], "name": "Redacted"},
+    {"id": "T41", "title": "saved secret names", "by": "destination", "search": "name", "examples": ["Build login", "Registry login", "Workspace access"], "note": "Show only names and scope.", "groups": ["Repository", "Workspace", "Build machine"], "name": "Saved secrets"},
+    {"id": "T43", "title": "file locations and revisions", "by": "device", "search": "path", "examples": ["guide.md", "notes.md", "review.md"], "note": "Retain the five-line preview limit.", "groups": ["This device", "Your devices", "Team devices"], "name": "A file's card"},
+    {"id": "T44", "title": "matches in the open document", "by": "section", "search": "line", "examples": ["Install", "Update", "Rollback"], "note": "Keep the caret and unsaved draft.", "groups": ["Overview", "Details", "Notes"], "name": "Editor"},
+    {"id": "T45", "title": "conflicting edits", "by": "file", "search": "changed line", "examples": ["Title", "Opening text", "Footnote"], "note": "Expose both versions and the unresolved count.", "groups": ["guide.md", "install.md", "updates.md"], "name": "Changed while you edited"},
+    {"id": "T46", "title": "file matches", "by": "location", "search": "file or description", "examples": ["guide.md", "install.md", "release.md"], "note": "Show at most five initial cards. More opens the complete ranking.", "groups": ["This device", "Home NAS", "Studio desktop"], "name": "Which file"},
+    {"id": "T47", "title": "benchmark results", "by": "task", "search": "task or model", "examples": ["Hard bugs", "Files and data", "Big builds"], "note": "Label projected results.", "groups": ["Files and data", "Hard bugs", "Big builds"], "name": "How tags are made"},
+    {"id": "T48", "title": "measured comparisons", "by": "task", "search": "benchmark", "examples": ["Unit test pass", "Reproducible build", "Review quality"], "note": "Show the price and evidence on each comparison.", "groups": ["Files and data", "Hard bugs", "Big builds"], "name": "A combination"},
+    {"id": "T49", "title": "model preferences", "by": "provider", "search": "model", "examples": ["Gemma", "Qwen", "Grok"], "note": "Keep the current floor and exclusions in view.", "groups": ["Private machine", "Direct plan", "Local"], "name": "Settings › Models"},
+    {"id": "T50", "title": "templates", "by": "category", "search": "template", "examples": ["Release summary", "Daily review", "Inbox digest"], "note": "Keep checks and prerequisites with each result.", "groups": ["Writing", "Software", "Organization"], "name": "Templates"},
+    {"id": "T51", "title": "repositories and selected languages", "by": "host", "search": "repository or language", "examples": ["Documentation", "Website", "Release tools"], "note": "Keep the effective schedule and permissions on screen.", "groups": ["Sam’s laptop", "Studio desktop", "Home NAS"], "name": "Install a template"},
+    {"id": "T52", "title": "checks and findings", "by": "tool", "search": "finding or rule", "examples": ["Broken link", "Unchecked input", "Missing test"], "note": "Keep each finding attached to its check.", "groups": ["Compiler", "Test suite", "Link checker"], "name": "Checks"},
+    {"id": "T53", "title": "evaluation cases", "by": "rule", "search": "test case", "examples": ["Import examples", "Readme steps", "Link checks"], "note": "Keep the proposal and measured score above the cases.", "groups": ["Access", "Correctness", "Coverage"], "name": "An eval report"},
+    {"id": "T54", "title": "featured skills", "by": "category", "search": "skill", "examples": ["Draft a summary", "Review a change", "Read a document"], "note": "Keep verified sources distinct from personal links.", "groups": ["Writing", "Software", "Organization"], "name": "Featured skills"},
+    {"id": "T55", "title": "included skills and requirements", "by": "source", "search": "skill or requirement", "examples": ["Review", "Build", "Publish notes"], "note": "Keep setup needs and licences visible.", "groups": ["Direct", "Directory", "Group"], "name": "A featured skill"},
+    {"id": "T56", "title": "folders found in a source", "by": "format", "search": "folder", "examples": ["docs", "examples", "skills"], "note": "Retain selections when filtering.", "groups": ["Skills", "Instructions", "Agents"], "name": "Import from a link"},
+    {"id": "T57", "title": "imported agents and activity", "by": "agent", "search": "agent or task", "examples": ["Draft notes", "Review", "Check links"], "note": "Keep untrusted status visible across all views.", "groups": ["Writer", "Reviewer", "Planner"], "name": "An import"},
+    {"id": "T58", "title": "changes in an update", "by": "permission", "search": "folder or change", "examples": ["Skill added", "Tool changed", "Access removed"], "note": "Keep new reach ahead of unchanged permissions.", "groups": ["Files", "Messages", "Network"], "name": "Update an import"},
+    {"id": "T59", "title": "reachable destinations", "by": "grant", "search": "destination", "examples": ["Source repository", "Build cache", "Review service"], "note": "Always expose the boundary of the grant.", "groups": ["Direct", "Role", "Network"], "name": "What an import can reach"},
+    {"id": "T60", "title": "providers and overruns", "by": "state", "search": "provider", "examples": ["Cloud models", "Local models", "Direct provider"], "note": "Distinguish a signed stop from an automatic pause.", "groups": ["Stopped", "Paused", "Available"], "name": "Model providers"},
+    {"id": "T61", "title": "hosts for Antigravity", "by": "availability", "search": "device", "examples": ["Sam’s laptop", "Desktop", "Agent enclave"], "note": "Keep This computer first. Show the sign-in or upgrade needed on each host.", "groups": ["Ready", "Busy", "Offline"], "name": "Connect Google AI"},
+    {"id": "T62", "title": "allowed execution locations", "by": "region", "search": "provider or region", "examples": ["Frankfurt", "Ohio", "Montréal"], "note": "Leave the effective restrictions visible.", "groups": ["Europe", "North America", "Asia Pacific"], "name": "Where models may run"},
+    {"id": "T67", "title": "eligible machine options", "by": "shape", "search": "seller", "examples": ["CPU offer", "Protected worker", "Private worker"], "note": "Retain the hourly charge and monthly reserve for the chosen offer.", "groups": ["CPU", "Small GPU", "Large GPU"], "name": "Start an enclave"},
+    {"id": "T69", "title": "eligible review models", "by": "family", "search": "model", "examples": ["Gemma", "Qwen", "Grok"], "note": "Keep Auto and the same-family warning visible.", "groups": ["Qwen", "Gemma", "Grok"], "name": "Independent review"},
+    {"id": "T70", "title": "review findings", "by": "reason", "search": "finding", "examples": ["Scope checked", "Tests inspected", "Links verified"], "note": "Keep the verdict beside the evidence.", "groups": ["Scope", "Tests", "Changes"], "name": "A run's review"},
+    {"id": "T71", "title": "outward actions awaiting review", "by": "run", "search": "action", "examples": ["Share report", "Send summary", "Publish notes"], "note": "Preserve the person’s decision for each action.", "groups": ["Current run", "Yesterday", "Earlier"], "name": "Review didn't pass"},
+    {"id": "S1", "title": "support messages", "by": "day", "search": "message", "examples": ["Case opened", "Attachment requested", "Reply received"], "note": "Preserve conversation order and the unread position.", "groups": ["Today", "Yesterday", "Earlier"], "name": "The conversation"},
+    {"id": "A1", "title": "networks", "by": "account", "search": "network", "examples": ["Personal", "Design team", "Workshop"], "note": "Pin the active network.", "groups": ["Work", "Personal", "Home"], "name": "Account"},
+    {"id": "A2", "title": "ranking rows", "by": "category", "search": "public name", "examples": ["Ravenwood", "Meadow", "Juniper"], "note": "Preserve rank and the current tab.", "groups": ["Writing", "Software", "Organization"], "name": "Leaderboard"},
+    {"id": "A3", "title": "available networks", "by": "account", "search": "network", "examples": ["Home", "Editorial", "Design team"], "note": "Keep the active role by the current network.", "groups": ["Work", "Personal", "Home"], "name": "Account in a team network"},
+    {"id": "A5", "title": "connected sites", "by": "permission", "search": "site", "examples": ["wiki.example", "work.example", "news.example"], "note": "Keep billable access and device names visible.", "groups": ["Files", "Messages", "Network"], "name": "Connected apps"},
+    {"id": "A6", "title": "harness grants", "by": "plan", "search": "harness", "examples": ["Sam’s laptop", "Studio desktop", "Local agent"], "note": "Keep the three plan rows fixed and new grants off.", "groups": ["Personal", "Work", "Team"], "name": "Plans"},
+    {"id": "TM1", "title": "members and devices", "by": "role", "search": "member or device", "examples": ["Sam Rivera", "Jo Wells", "Maya Ali"], "note": "Keep pending admissions visible to their reviewers.", "groups": ["Owner", "Editor", "Member"], "name": "Team"},
+    {"id": "TM2", "title": "invitees", "by": "role", "search": "address", "examples": ["sam@example.test", "jo@example.test", "maya@example.test"], "note": "Keep the selected role with each invitation.", "groups": ["Owner", "Editor", "Member"], "name": "Add to the team"},
+    {"id": "TM3", "title": "requests to join", "by": "source", "search": "member or device", "examples": ["Sam’s laptop", "Maya Ali", "Jo Wells"], "note": "Display each role and address range before approval.", "groups": ["Direct", "Directory", "Group"], "name": "Waiting for approval"},
+    {"id": "TM4", "title": "available roles", "by": "scope", "search": "role", "examples": ["Editor", "Publisher", "Reader"], "note": "Keep the resulting access attached to the key preview.", "groups": ["Network", "Project", "Service"], "name": "New auth key"},
+    {"id": "TM5", "title": "roles", "by": "origin", "search": "role or range", "examples": ["Editor", "Publisher", "Reader"], "note": "Keep custom roles first and the seven built-ins together.", "groups": ["Custom", "Built in"], "name": "Roles"},
+    {"id": "TM6", "title": "assignments", "by": "source", "search": "member or group", "examples": ["Engineering", "Publishing", "Design"], "note": "Keep manual and synchronized grants distinct.", "groups": ["Direct", "Directory", "Group"], "name": "A role"},
+    {"id": "TM7", "title": "access rules", "by": "role", "search": "resource or role", "examples": ["Docs service", "Build workers", "Shared calendar"], "note": "Preserve policy order and indicate the matching rule.", "groups": ["Owner", "Editor", "Member"], "name": "Access rules"},
+    {"id": "TM8", "title": "directory groups", "by": "mapped role", "search": "group", "examples": ["Engineering", "Design", "Editorial"], "note": "Keep sync status beside each group.", "groups": ["Admin", "Editor", "Member"], "name": "Identity provider"},
+    {"id": "TM9", "title": "verified domains and records", "by": "domain", "search": "host", "examples": ["mail.example", "docs.example", "files.example"], "note": "Keep ownership verification separate from mail setup.", "groups": ["shop.example", "work.example", "news.example"], "name": "Custom domain"},
+    {"id": "TM10", "title": "records and policy history", "by": "check", "search": "record or date", "examples": ["MX", "DMARC", "DKIM"], "note": "Pin each pending correction.", "groups": ["Action needed", "Checking", "Ready"], "name": "Custom domain mail"},
+    {"id": "TM11", "title": "record changes", "by": "zone", "search": "DNS name", "examples": ["_dmarc", "_mta-sts", "ur._domainkey"], "note": "Keep proposed values intact and copyable.", "groups": ["shop.example", "work.example", "news.example"], "name": "Records to copy"},
+    {"id": "BR1", "title": "listeners", "by": "device", "search": "device or service", "examples": ["Docs service", "SSH", "Mail"], "note": "Keep this device first and label unreachable entries.", "groups": ["This device", "Your devices", "Team devices"], "name": "By device"},
+    {"id": "BR2", "title": "services on a device", "by": "protocol", "search": "name or port", "examples": ["Docs service", "SSH", "Mail"], "note": "Keep reach and sharing beside the address.", "groups": ["TLS", "TCP", "Socket"], "name": "A device"},
+    {"id": "BR3", "title": "published endpoints", "by": "protocol", "search": "name or address", "examples": ["docs.example", "mail.example", "files.example"], "note": "Show the serving device on every row.", "groups": ["TLS", "TCP", "Socket"], "name": "By endpoint"},
+    {"id": "BR4", "title": "blocked destinations", "by": "device", "search": "service", "examples": ["Private docs", "Build worker", "Support console"], "note": "Name the one rule that would permit the selected connection.", "groups": ["This device", "Your devices", "Team devices"], "name": "A blocked endpoint"},
+    {"id": "BR5", "title": "invited accounts and routes", "by": "grant", "search": "account or path", "examples": ["Sam Rivera", "Jo Wells", "Maya Ali"], "note": "Keep access and invitation lists separate. Preserve route matching order.", "groups": ["Direct", "Role", "Network"], "name": "A public name's sign-in"},
+    {"id": "D2", "title": "devices", "by": "online state", "search": "device", "examples": ["Home NAS", "Sam’s laptop", "Studio desktop"], "note": "Online by name, offline by last seen. Preserve paired labels.", "groups": ["Online", "Offline"], "max": 25, "name": "Devices"},
+    {"id": "D3", "title": "listeners", "by": "device", "search": "address", "examples": ["docs.example:443", "10.0.0.2:22", "mail.example:993"], "note": "This device, own, other members, then tagged devices. Keep reach badges.", "groups": ["This device", "Your devices", "Other members", "Tagged devices"], "max": 50, "name": "Listeners"},
+    {"id": "D4", "title": "running programs", "by": "activity", "search": "program", "examples": ["Daily build", "Weekly review", "Inbox digest"], "note": "Use text and a dot in priority order. More opens T13.", "groups": ["Needs you", "Working", "Waiting", "Idle"], "max": 20, "name": "Programs"},
+    {"id": "ST2", "title": "waiting changes and notices", "by": "holder", "search": "device or repo", "examples": ["Home NAS", "Studio desktop", "Sam’s laptop"], "note": "Keep the current sync state first.", "groups": ["This device", "Home NAS", "Studio desktop"], "name": "Sync status and notices"},
+    {"id": "ST3", "title": "stores and repositories", "by": "holder", "search": "store or repo", "examples": ["Home NAS", "Studio desktop", "Sam’s phone"], "note": "Distinguish local, hosted and retained copies.", "groups": ["This device", "Home NAS", "Studio desktop"], "name": "Storage"},
+    {"id": "ST5", "title": "export contents", "by": "repository", "search": "path", "examples": ["Work notes", "Calendar", "Messages"], "note": "Keep destination and encryption state in the summary.", "groups": ["Documentation", "Website", "Release tools"], "name": "Export"},
+    {"id": "ST6", "title": "eligible storage holders", "by": "device", "search": "host", "examples": ["Home NAS", "Studio desktop", "Cloud machine"], "note": "Show capacity and availability beside each host.", "groups": ["This device", "Your devices", "Team devices"], "name": "Store indexer"},
+    {"id": "ST7", "title": "repositories to move", "by": "source", "search": "repo", "examples": ["Messages", "Personal records", "Calendar"], "note": "Keep mail first and the destination visible.", "groups": ["This device", "Home NAS", "Studio desktop"], "name": "What moves"},
+    {"id": "ST8", "title": "conflicting files", "by": "repository", "search": "path", "examples": ["notes.md", "dates.txt", "summary.md"], "note": "Keep both versions available.", "groups": ["Documentation", "Website", "Release tools"], "name": "A clash"},
+    {"id": "ST9", "title": "setting differences", "by": "category", "search": "key", "examples": ["Sync limits", "Notifications", "Search settings"], "note": "Keep current and proposed choices together.", "groups": ["Search", "Notifications", "Sync"], "name": "Review settings"},
+    {"id": "ST10", "title": "transfer progress", "by": "repository", "search": "repo", "examples": ["Messages", "Personal records", "Calendar"], "note": "Keep the current transfer and remaining bytes visible.", "groups": ["Documentation", "Website", "Release tools"], "name": "Moving"},
+    {"id": "ST11", "title": "migration results", "by": "outcome", "search": "repo", "examples": ["Messages", "Personal records", "Calendar"], "note": "Preserve skipped rows and their reasons.", "groups": ["Needs review", "Finished", "Skipped"], "name": "Done"},
+    {"id": "ST12", "title": "remote stores and approvals", "by": "holder", "search": "device", "examples": ["Home NAS", "Studio desktop", "Workshop"], "note": "Name the device that has to approve.", "groups": ["This device", "Home NAS", "Studio desktop"], "name": "Driving another device's move"},
+    {"id": "ST13", "title": "unmoved repositories", "by": "holder", "search": "store or repo", "examples": ["Messages", "Personal records", "Calendar"], "note": "Keep the destination and remaining bytes visible.", "groups": ["This device", "Home NAS", "Studio desktop"], "name": "After an upgrade"},
+    {"id": "ST14", "title": "remaining hosted copies", "by": "repository", "search": "repo", "examples": ["Messages", "Personal records", "Calendar"], "note": "Retain the applicable funding and deadline line.", "groups": ["Documentation", "Website", "Release tools"], "name": "A downgrade's or a lapse's grace"},
+    {"id": "ST15", "title": "new holders", "by": "availability", "search": "device", "examples": ["Home NAS", "Studio desktop", "Workshop"], "note": "Keep the active holder until the replacement verifies.", "groups": ["Ready", "Busy", "Offline"], "name": "Moving or removing the store indexer"},
+    {"id": "ST16", "title": "verified export entries", "by": "repository", "search": "path", "examples": ["Home notes", "Mail", "Work records"], "note": "Keep manifest failures first.", "groups": ["Documentation", "Website", "Release tools"], "name": "Restoring an export"},
+    {"id": "ST17", "title": "affected repositories", "by": "holder", "search": "repo", "examples": ["Messages", "Personal records", "Calendar"], "note": "Retain the balance warning and recovery options.", "groups": ["This device", "Home NAS", "Studio desktop"], "name": "When a store enclave's balance runs out"},
+    {"id": "ST18", "title": "paired devices", "by": "connection", "search": "device", "examples": ["Sam’s laptop", "Studio desktop", "Sam’s phone"], "note": "Keep offline peers and pending confirmations distinct.", "groups": ["Waiting for confirmation", "Online", "Offline"], "name": "Paired devices"},
+    {"id": "CL2", "title": "cloud projects", "by": "account", "search": "project", "examples": ["Build", "Design", "Storage"], "note": "Show eligible projects after sign-in.", "groups": ["Work", "Personal", "Home"], "name": "Sign in to Google Cloud"},
+    {"id": "CL5", "title": "regions and sizes", "by": "region", "search": "location or shape", "examples": ["Ohio", "Ireland", "Frankfurt"], "note": "Include attestation and price, applying the capability filters first.", "groups": ["Europe", "North America", "Asia Pacific"], "name": "Where and how big"},
+    {"id": "CL6", "title": "setup activity", "by": "phase", "search": "step", "examples": ["Check access", "Create disk", "Start machine"], "note": "Keep progress and the failed step visible.", "groups": ["Checking", "Creating", "Starting"], "name": "Creating"},
+    {"id": "CL8", "title": "eligible roles and workloads", "by": "purpose", "search": "task", "examples": ["Mail", "Storage", "Agents"], "note": "Show only roles allowed on this machine.", "groups": ["Mail", "Agents", "Storage"], "name": "Use it"},
+    {"id": "CL10", "title": "machine activity and usage", "by": "day", "search": "task", "examples": ["Startup", "Backup", "Shutdown"], "note": "Keep the machine owner and charge visible.", "groups": ["Today", "Yesterday", "Earlier"], "name": "A cloud machine"},
+    {"id": "N4", "title": "affected addresses", "by": "domain", "search": "address", "examples": ["support@example.test", "mail@example.test", "work@example.test"], "note": "Keep the response deadline visible.", "groups": ["shop.example", "work.example", "news.example"], "name": "Notice"},
+    {"id": "N5", "title": "case evidence and notices", "by": "stage", "search": "notice", "examples": ["Claim received", "Evidence filed", "Reply due"], "note": "Keep the appeal deadline with the case.", "groups": ["Waiting for reply", "Under review", "Closed"], "name": "Case"},
+    {"id": "CN1", "title": "session lines", "by": "turn", "search": "command or reply", "examples": ["Inspect logs", "Check tests", "Review examples"], "note": "Preserve the prompt, hint and pills.", "groups": ["Current turn", "Previous turn", "Earlier"], "name": "The console"},
+    {"id": "CN3", "title": "prompt history", "by": "session", "search": "prompt", "examples": ["Review", "Build", "Check"], "note": "Keep the current draft.", "groups": ["This session", "Design review", "Build checks"], "name": "History"},
+    {"id": "CN4", "title": "matching prompts", "by": "session", "search": "query", "examples": ["Review", "Build", "Check"], "note": "Preserve the search cursor.", "groups": ["This session", "Design review", "Build checks"], "name": "Search"},
+    {"id": "CN5", "title": "items in the open pill", "by": "section", "search": "item", "examples": ["Release notes", "Work tasks", "Inbox"], "note": "Keep Escape bound to the draft.", "groups": ["Overview", "Details", "Notes"], "name": "A pill's takeover"},
+    {"id": "CN6", "title": "requests awaiting a response", "by": "kind", "search": "request", "examples": ["Confirm device", "Review change", "Choose answer"], "note": "Keep the earliest deadline visible.", "groups": ["Decisions", "Approvals", "Disclosures"], "name": "Needs you"},
+    {"id": "CN7", "title": "running agents", "by": "harness", "search": "agent", "examples": ["Build helper", "Release reviewer", "Inbox helper"], "note": "Keep the individual costs and stop scope.", "groups": ["Studio desktop", "Build machine", "Sam’s laptop"], "name": "Stop"},
+    {"id": "CN9", "title": "open threads", "by": "repository", "search": "thread", "examples": ["Release notes", "Test report", "Review branch"], "note": "Keep priority and reason visible.", "groups": ["Documentation", "Website", "Release tools"], "name": "Left open"},
+    {"id": "CN10", "title": "sensitive matches", "by": "type", "search": "safe label", "examples": ["Masked key", "Masked token", "Masked password"], "note": "Never search secret bytes.", "groups": ["Keys", "Tokens", "Passwords"], "name": "Redact"},
+    {"id": "CN12", "title": "detected harnesses", "by": "host", "search": "harness", "examples": ["Studio desktop", "Build shell", "Docs agent"], "note": "Keep each proposed change visible.", "groups": ["Sam’s laptop", "Studio desktop", "Home NAS"], "name": "Setting up harnesses"},
+    {"id": "CN13", "title": "managed changes to undo", "by": "file", "search": "path", "examples": ["config.toml", "instructions.md", "settings.json"], "note": "Keep user-modified files distinct.", "groups": ["guide.md", "install.md", "updates.md"], "name": "Taking ur out"},
+    {"id": "CN14", "title": "diagnostic checks", "by": "component", "search": "check", "examples": ["Daemon access", "Update statement", "Hook status"], "note": "Failures first. Keep evidence local.", "groups": ["Shell", "Daemon", "Harness"], "name": "Doctor"},
+    {"id": "CN15", "title": "file locations", "by": "device", "search": "path", "examples": ["guide.md", "notes.md", "review.md"], "note": "Preserve the preview limit.", "groups": ["This device", "Your devices", "Team devices"], "name": "A file's card"},
+    {"id": "CN16", "title": "matches in the file", "by": "section", "search": "line", "examples": ["Guide", "Update", "Rollback"], "note": "Keep the caret and unsaved draft.", "groups": ["Overview", "Details", "Notes"], "name": "Editor"},
+    {"id": "CN17", "title": "conflicting edits", "by": "file", "search": "line", "examples": ["Title", "Opening text", "Footnote"], "note": "Expose both versions as text.", "groups": ["guide.md", "install.md", "updates.md"], "name": "Changed while you edited"},
+    {"id": "CN18", "title": "model choices", "by": "task", "search": "model", "examples": ["Qwen", "Gemma", "Grok"], "note": "Keep up to three recommendations and a readable focused detail.", "groups": ["Files and data", "Hard bugs", "Big builds"], "name": "The picker"},
+    {"id": "CN19", "title": "templates", "by": "category", "search": "template", "examples": ["Documentation", "Weekly review", "Test checks"], "note": "Retain prerequisites in the focused detail.", "groups": ["Writing", "Software", "Organization"], "name": "Templates"},
+    {"id": "CN20", "title": "import folders and permissions", "by": "source", "search": "path", "examples": ["docs", "tools", "checks"], "note": "Keep trust and reach visible.", "groups": ["Direct", "Directory", "Group"], "name": "Import"}
+  ];
+  const root = document.getElementById("list-layouts");
+  const element = selector => root.querySelector(selector);
+  const screen = element("#lt-screen");
+  const pane = element("#lt-window");
+  const modes = element("#lt-mode");
+  const count = element("#lt-count");
+  const query = element("#lt-query");
+  const filter = element("#lt-filter");
+  const tray = element(".lt-rows");
+  const map = element(".lt-map");
+  const graph = element(".lt-graph");
+  const buttons = root.querySelectorAll(".lt-pick button");
+  const palette = ["var(--amber)", "#9cb4ff", "var(--green)", "var(--pink)"];
+  const colors = {
+    Failed:"#ff9085", Blocked:"var(--amber)", Doing:"#9cb4ff",
+    "To do":"#ced4dd", Done:"var(--green)", Skipped:"#a4a5ac"
+  };
+  const planIds = ["T25", "T26", "T27"];
+  let selected = 0;
+  let pageStart = 0;
+  function guidance(row, tier) {
+    if (row.max) {
+      return [
+        "Keep up to twelve rows in menu order.",
+        "Use the same text and order up to "+row.max+" entries.",
+        "Stop at "+row.max+" entries and show how many remain."
+      ][tier];
+    }
+    if (row.id === "T25" || row.id === "T26") {
+      return [
+        "Show all steps on every device, up to twelve.",
+        row.id === "T26" ? "List the steps that changed. Open the plan to see the full list." :
+          "Group up to 100 steps. On a phone keep Doing, Blocked and the next three To do open.",
+        "Keep the step’s totals in the plan. Open its items in T27."
+      ][tier];
+    }
+    return [
+      "Show up to twelve entries in full.",
+      "Group 13–100 by "+row.by+". Open the first group on a phone. Expand all groups on a wide window.",
+      "From 101 entries, show totals and a strip. Filter by "+row.by+" or search by "+row.search+". Load more as the list scrolls."
+    ][tier];
+  }
+  let loaded = 24;
+  let available = 0;
+  let searchEnabled = false;
+  let pagingError = false;
+  let pager;
+  let focusAfterPage = false;
+  function make(parent, type, text, style) {
+    const node = document.createElement(type);
+    if (text !== undefined) node.textContent = text;
+    if (style) node.className = style;
+    parent.append(node);
+    return node;
+  }
+  function screenRow() {
+    return samples[screen.selectedIndex];
+  }
+  function sizes() {
+    const row = screenRow();
+    return row.max ? [4, row.max, row.max + 18] : [6, 24, 144];
+  }
+  function resetFilter() {
+    query.value = "";
+    filter.value = "";
+    loaded = 24;
+    pageStart = 0;
+    pagingError = modes.value === "error";
+  }
+  function pick(index) {
+    selected = index;
+    const focus = tray.querySelector('[aria-current="true"]');
+    if (focus) focus.removeAttribute("aria-current");
+    const item = tray.querySelector('[data-order="'+index+'"]');
+    if (item) item.setAttribute("aria-current", "true");
+    element("#lt-current").textContent = item ? item.dataset.label : "No visible selection";
+    element("#lt-meta").textContent = item ? item.dataset.detail : "Change the filters to find another item.";
+  }
+  function more() {
+    if (!searchEnabled || pagingError || loaded >= available) return;
+    loaded += 24;
+    render();
+  }
+  function render() {
+    const row = screenRow();
+    const fullCount = Number(count.value);
+    const ceiling = row.max || 100;
+    const tier = fullCount > ceiling ? 2 : fullCount > 12 ? 1 : 0;
+    const isTray = !!row.max;
+    const isConsole = row.id.startsWith("CN");
+    const isPlan = planIds.includes(row.id);
+    const graphMode = row.id === "T14";
+    const changedOnly = row.id === "T26" && tier === 1;
+    const narrow = pane.value !== "wide" || root.clientWidth < 710;
+    const remembered = tray.scrollTop;
+    const openGroups = [...tray.querySelectorAll('details[open]')].map(detail=>detail.dataset.group);
+    const previous = tray.querySelector("[data-screen]");
+    const same = previous && previous.dataset.screen === row.id && previous.dataset.tier === String(tier);
+    const onStage = element(".lt-stage");
+    onStage.dataset.pane = pane.value;
+    element(".lt-device").className = "lt-device" + (isTray ? " lt-menu" : isConsole ? " lt-terminal" : "");
+    element(".lt-chip").textContent = row.id;
+    element("#lt-name").textContent = row.name;
+    element("#lt-heading").textContent = isPlan && tier === 2 ? "Items in this step" : row.title.charAt(0).toUpperCase() + row.title.slice(1);
+    element(".lt-tip").textContent = row.note;
+    element("#lt-rule").textContent = ["Small", "Medium", "Large"][tier] + " · " + fullCount.toLocaleString("en-US");
+    element("#lt-guidance").textContent = guidance(row, tier) + (pane.value === "fold" ? " Keep controls clear of the hinge. Open the selected detail on the other pane." : "");
+    buttons.forEach((button,i)=>button.setAttribute("aria-pressed",String(tier===i)));
+    searchEnabled = tier === 2 && !isTray;
+    element(".lt-filters").hidden = !searchEnabled;
+    modes.querySelector('[value="error"]').disabled = !searchEnabled;
+    if (!searchEnabled && modes.value === "error") {
+      modes.value = "normal";
+      pagingError = false;
+    }
+    const groups = isPlan && tier===2 ? ["Failed","Blocked","Doing","To do","Done","Skipped"] : row.groups;
+    const itemsView = row.id==="T27" || (isPlan && tier===2);
+    const stageTitle = element("#lt-heading");
+    if (changedOnly) stageTitle.textContent="2 done, 1 added";
+    if (itemsView) {
+      stageTitle.textContent="Check the guide";
+      element(".lt-tip").textContent="Items in this step · T27. Select a numbered group to open its items.";
+    }
+    const groupCount = groups.length;
+    const color = k => (isPlan && colors[groups[k]]) || palette[k%palette.length];
+    const limited = isTray ? Math.min(ceiling,fullCount) : changedOnly ? 3 : fullCount;
+    const buckets = groups.map(()=>[]);
+    const found = [];
+    const attention = Math.min(3, Math.ceil(limited / 5));
+    const bucket = n => n < attention ? 0 : 1 + Math.min(groupCount-2, Math.floor((n-attention) * (groupCount-1) / Math.max(1,limited-attention)));
+    const text = query.value.toLowerCase();
+
+    for (let n=0;n<limited;n++) {
+      const k = bucket(n);
+      const index = n % row.examples.length;
+      let name = row.examples[index] + (n >= row.examples.length ? " · " + (n+1) : "");
+
+      if (row.id==="D4") name=String.fromCharCode(65+n)+" · "+name;
+      if (itemsView) name="Chapter "+(n+1)+" · "+["Overview","Install","Update"][n%3];
+      if (row.id==="T37") name=[ "Add links", "docs/intro.md", "release.txt", "Local stash", "test.log" ][k]+" · "+(n+1);
+      if (modes.value === "long" && n===0) name += " — Änderungen an der Veröffentlichungsplanung für den kommenden Sommer";
+      const item = {n,k,name,detail: groups[k]+" · "+(n+1)+" / "+limited};
+      if (row.id==="T37") item.detail=groups[k]+" · "+row.sizes[k]+" KiB"+(k===4?" · No restore":"");
+      if (row.id==="D3") item.detail=groups[k]+" · "+(k===2 ? "blocked · Allow Docs" : "reachable");
+      if (itemsView) item.detail=groups[k]+" · "+["Check title","Waiting for review","Checking links","Waiting to start","Passed","Already checked"][k];
+      else if (isPlan) item.detail=groups[k]+" · "+["Sam","Jo","Maya"][index]+(k===1?" · Waiting for input":" · 5 min");
+      if (changedOnly) item.detail=n<2 ? "Done" : "Added";
+      if (row.id === "D4") item.detail = groups[k] + " · " + (n+1) + " of 24";
+      if (row.id === "D2") item.detail = groups[k]+" · "+(n%2 === 0 ? "macOS":"Linux")+(n===0 ? " · paired":"");
+      if (graphMode) item.detail = n===0 ? "Start" : "After "+row.examples[(n-1)%row.examples.length]+" · "+n;
+      buckets[k].push(item);
+      if ((!searchEnabled || ((!filter.value || filter.value===groups[k]) && (name+" "+item.detail).toLowerCase().includes(text)))) found.push(item);
+    }
+    map.replaceChildren();
+    map.hidden = !searchEnabled && !isPlan;
+    map.setAttribute("aria-hidden", String(!itemsView));
+    map.classList.toggle("lt-jump", itemsView);
+    if (!map.hidden) {
+      const cells = Math.min(itemsView ? 8 : 48, isPlan && !itemsView && tier===1 ? 1 : limited);
+      for (let i=0;i<cells;i++) {
+        const first=Math.floor(i*limited/cells);
+        const last=Math.floor((i+1)*limited/cells);
+        const cell=make(map,itemsView ? "button" : "i");
+        cell.style.setProperty("--cell", color(bucket(first)));
+        if (isPlan && !itemsView && tier===1) {
+          const filled = 100 * buckets[groups.indexOf("Done")].length / limited;
+          cell.style.background = "linear-gradient(to right, var(--green) "+filled+"%, #333 "+filled+"%)";
+        }
+        if (itemsView) {
+          cell.type="button";
+          const range = "Open items "+(first+1)+" to "+last;
+          const counts = groups.map(()=>0);
+          for (let n=first;n<last;n++) counts[bucket(n)]++;
+          const states = groups.map((group,k)=>counts[k] ? group+" "+counts[k] : "").filter(Boolean);
+          cell.setAttribute("aria-label",range+" · "+states.join(" · "));
+          cell.title = cell.getAttribute("aria-label");
+          cell.textContent = String(i+1);
+          cell.addEventListener("click",()=>{
+            resetFilter();
+            pageStart=first;
+            loaded=Math.min(first+24, last);
+            selected=first;
+            render();
+            const target=tray.querySelector('[data-order="'+first+'"]');
+            target.closest("details")?.setAttribute("open","");
+            target.focus();
+          });
+        }
+      }
+    }
+    graph.replaceChildren();
+    if (graphMode) {
+      const path = tier ? row.groups : found.map(item=>item.name);
+      path.forEach((label,i)=>{
+        if (i) make(graph,"b","→");
+        const node=make(graph,"button",tier ? label+" · "+buckets[i].length : label);
+        node.type="button";
+        node.addEventListener("click",()=>{
+          if (searchEnabled) {
+            resetFilter();
+            filter.value=label;
+            search();
+          }
+          const target=tray.querySelector('[data-order="'+(tier ? buckets[i][0].n : i)+'"]');
+          target.closest("details")?.setAttribute("open","");
+          target.click();
+          target.focus();
+        });
+      });
+    }
+    graph.hidden = !graphMode;
+    if (row.id === "B1") {
+      graph.hidden = false;
+      make(graph,"span","Indexer online");
+      make(graph,"span","Fix 1 record");
+      make(graph,"span","1 waiting to send");
+    }
+    element(".lt-stats").textContent = (searchEnabled ? found.length+" of "+fullCount+" · " : "") +
+      (changedOnly ? "3 changed · "+fullCount+" total" : groups.map((label,i)=>label+" "+buckets[i].length).join(" · "));
+    const lastFocus = document.activeElement;
+    const atList = tray.contains(lastFocus);
+    const prevFocus = lastFocus.dataset ? lastFocus.dataset.order : null;
+    tray.replaceChildren();
+    const body=make(tray,"div");
+    body.dataset.screen=row.id;
+    body.dataset.tier=tier;
+    body.dataset.pane=pane.value;
+    function drawList(parent,items) {
+      const list=make(parent,"ul");
+      items.forEach(item=>{
+        const button=make(make(list,"li"),"button");
+        button.type="button";
+        button.dataset.order=item.n;
+        button.dataset.label=item.name;
+        button.dataset.detail=item.detail;
+        button.style.setProperty("--cell",color(item.k));
+        if (!isTray && !isConsole) {
+          const glyph = make(button,"b",graphMode ? String(item.n+1) : item.name[0].toUpperCase());
+          glyph.setAttribute("aria-hidden","true");
+        }
+        const label=make(button,"span",isTray ? (row.id==="D4"?"• ":"")+item.name+" — "+item.detail : item.name);
+        if (!isTray) make(label,"small",item.detail);
+        button.addEventListener("click",()=>pick(item.n));
+      });
+    }
+    available=found.length;
+    if (searchEnabled && !query.value && !filter.value && selected>=loaded && selected<available) {
+      pageStart=Math.floor(selected/24)*24;
+      loaded=pageStart+24;
+    }
+    if (pageStart>0 && searchEnabled) {
+      const previousPage=make(body,"button","Previous items","lt-load");
+      previousPage.addEventListener("click",()=>{
+        pageStart=Math.max(0,pageStart-24);
+        render();
+        tray.querySelector("[data-order]").focus();
+      });
+    }
+    if (tier===1 && !isTray && !changedOnly) {
+      groups.forEach((name,i)=>{
+        if (!buckets[i].length) return;
+        const block=make(body,"details");
+        block.dataset.group=name;
+        block.open=!narrow || i===0 || (isPlan && i<=2) || (same && previous.dataset.pane===pane.value && openGroups.includes(name)) ||
+          buckets[i].some(item=>item.n===selected);
+        make(block,"summary",name+" · "+buckets[i].length);
+        if (isPlan && !itemsView && narrow && i===2 && buckets[i].length>3) {
+          drawList(block,buckets[i].slice(0,3));
+          const remaining=make(block,"details");
+          remaining.open=buckets[i].slice(3).some(item=>item.n===selected);
+          make(remaining,"summary","More to do · "+(buckets[i].length-3));
+          drawList(remaining,buckets[i].slice(3));
+        } else drawList(block,buckets[i]);
+      });
+    } else {
+      if (isTray && row.id!=="D4") {
+        buckets.forEach((items,i)=>{
+          if (!items.length) return;
+          if (row.id==="D3" || i) make(body,"p",groups[i],"lt-section");
+          drawList(body,items);
+        });
+      } else drawList(body,found.slice(searchEnabled?pageStart:0, searchEnabled?loaded:found.length));
+    }
+    if (!found.length) {
+      make(body,"p","No matches. Try another search.","lt-msg");
+      const clear=make(body,"button","Clear","lt-load");
+      clear.addEventListener("click",()=>{resetFilter();render();query.focus()});
+    }
+    if (isTray && tier===2) make(body,"p",(fullCount-limited)+" more"+(row.id==="D4"?" · Open Programs":"") ,"lt-msg");
+    if (row.id==="D2")make(body,"p","Pair a device…","lt-msg");
+
+    if (searchEnabled && loaded<available) {
+      if (pagingError)make(body,"p","Couldn’t load the next page. Your current rows are still here.","lt-msg");
+      pager=make(body,"button",pagingError ? "Retry" : "Load more","lt-load");
+      pager.type="button";
+      pager.addEventListener("click",()=>{
+        focusAfterPage=true;
+        pagingError=false;
+        modes.value="normal";
+        more();
+      });
+    }
+    const current = tray.querySelector('[data-order="'+selected+'"]') || tray.querySelector("[data-order]");
+    pick(current ? Number(current.dataset.order) : -1);
+    tray.scrollTop = same ? remembered : 0;
+    if (focusAfterPage) {
+      const firstNew=found[loaded-24];
+      const next=firstNew ? tray.querySelector('[data-order="'+firstNew.n+'"]') : pager;
+      if(next && next.isConnected)next.focus();
+      focusAfterPage=false;
+    } else if (atList && prevFocus!==undefined) {
+      const currentFocus=tray.querySelector('[data-order="'+prevFocus+'"]');
+      if(currentFocus)currentFocus.focus({preventScroll:true});
+    }
+  }
+  tray.addEventListener("scroll",()=>{
+    if (tray.scrollTop>0 && tray.scrollHeight-tray.clientHeight-tray.scrollTop<48) more();
+  });
+  function changeScreen() {
+    const row=screenRow();
+    filter.replaceChildren();
+    make(filter,"option","All").value="";
+    row.groups.forEach(group=>make(filter,"option",group));
+    element("#lt-filter-label span").textContent = "Filter by "+row.by;
+    query.placeholder=row.search;
+    selected=0;
+    count.max=row.id==="B25"?5000:10000;
+    count.value=Math.min(Number(count.max),Number(count.value));
+    resetFilter();
+    render();
+  }
+  samples.forEach(row=>make(screen,"option",row.id+" · "+row.name).value=row.id);
+  buttons.forEach((button,i)=>button.addEventListener("click",()=>{
+    count.value=sizes()[i];
+    resetFilter();
+    render();
+  }));
+  count.addEventListener("change",()=>{
+    count.value=Math.max(1,Math.min(Number(count.max),Math.round(Number(count.value)||1)));
+    resetFilter();
+    render();
+  });
+  function search() {
+    pageStart=0;
+    loaded=24;
+    tray.scrollTop=0;
+    render();
+  }
+  query.addEventListener("input",search);
+  filter.addEventListener("change",search);
+  modes.addEventListener("change",()=>{pagingError=modes.value==="error";render()});
+  pane.addEventListener("change",render);
+  screen.addEventListener("change",changeScreen);
+  let lastWidth=0;
+  new ResizeObserver(entries=>{
+    const width=entries[0].contentRect.width;
+    if (width!==lastWidth) render();
+    lastWidth=width;
+  }).observe(root);
+  function locationChanged() {
+    const code=location.hash.slice(6);
+    if (!location.hash.startsWith("#size-") || !samples.some(row=>row.id===code)) return;
+    screen.value=code;
+    changeScreen();
+  }
+  window.addEventListener("hashchange",locationChanged);
+  changeScreen();
+  locationChanged();
+})();
+</script>
+
+
 <section class="qs" id="questions">
 <header>
   <h2>Questions these mockups raised, all decided</h2>
