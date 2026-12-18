@@ -796,6 +796,7 @@ unset:
   CanonicalAction.support: "DESIGN-COMPUTE §28.8: kind 27's, which reaches no server path"
   CanonicalAction.device_action: "DESIGN-COMPUTE §29.10 and §29.11 (QD-1675): kinds 28 and 29, which reach no server path"
   EnclaveFields.name: "DESIGN-COMPUTE §16.3: empty on kind 19, the one kind whose enclave a server sees, its name riding sealed in field 38"
+  EnclaveFields.region: "DESIGN-COMPUTE §16.3 and QD-1964: the signed region for provisioning on the person’s own cloud, handled on the device and refused by a UR purchase"
   # A version-2 decision is kind 25's and a version-3 decision channel 4's, and neither reaches a server gate, since
   # kinds 23 to 26 have none (DESIGN-COMPUTE §23.9, §27.9).
   ApprovalDecision.selected: "DESIGN-COMPUTE §23.9: version 2's, kind 25's alone, which no server gate takes"
@@ -916,6 +917,7 @@ not_keys:
   "ur/": "the first segment of a ur/<service> platform socket name (§9.4), by which the sockets engine reads the service a name is of (SOCK-M9-01's namespace_ur.go): no stored key"
   "state/<>/<>": "a compute billing notice's key, state/<network>/<version>, which the account message outbox keeps only as the SHA-256 of it and its template's name (DESIGN-COMPUTE §9.9; BAL-M12-12): no stored key"
   "monthly/<>/<>": "a compute billing notice's key, monthly/<network>/<invoice>, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.8; BAL-M12-11): no stored key"
+  "off/<>": "the previous setup id marked disabled in Stripe Checkout metadata so an older checkout cannot restore metered billing (DESIGN-COMPUTE §48.9)"
   "closed/<>": "a compute billing notice's key, closed/<network>, a deleted network's closure notice, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.12; BAL-M12-14): no stored key"
   "btauth/1": "btauth/1's protocol line, the first of the eight lines K_P signs for a direct call (DESIGN-COMPUTE §6.6; INFER-M12-04's computeBtauthMessage): no stored key"
 
