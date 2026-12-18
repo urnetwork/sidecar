@@ -1,0 +1,381 @@
+//go:build !ios_extension && !sidecar_http
+
+// A find reads a ref head, its manifest and the shards the manifest names.
+// No content listing or file body is read. The authorization and path guard
+// are those of the caller, both before selection and at delivery.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A single ref's readable names. Coverage is nonempty for a partial result.
+type FileNames struct {
+	HeadVersion uint64
+	RepoId      Id
+	RefId       Id
+	Files       []*FileName
+	Coverage    string
+}
+
+// The manifest points directly to the shard paths. Feed those files alone
+// to the regular view loader, including the signed settings and erasure set.
+type fileNamesStore struct {
+	*indexEvsStore
+	refId  Id
+	format *IndexFormatSettings
+}
+
+// Refuse mixed heads even if the two versions carry an identical manifest.
+func (self *fileNamesStore) List(ctx context.Context, version uint64) (*indexListing, error) {
+	paths := indexNewPaths(self.companion, indexRootNumber)
+	files, head, err := self.fileVersions(ctx, self.refId, []string{paths.settings(), indexErasureSetPath(self.companion), paths.namesManifest()})
+	if err != nil {
+		return nil, err
+	}
+	if head.version != version {
+		return nil, errEvsIndexMoved
+	}
+	listing := &indexListing{head: head, files: files}
+	for _, file := range files {
+		if file.path != paths.namesManifest() {
+			continue
+		}
+		data, err := self.Read(ctx, file)
+		if err != nil {
+			return nil, err
+		}
+		parsed, _ := indexParsePath(file.path, self.companion)
+		checked, err := indexValidateFile(parsed, indexBytesFrames(data), file.contentSha256[:], self.format)
+		if err != nil {
+			return nil, err
+		}
+		names := []string{}
+		for _, shard := range checked.message.(*protocol.IndexManifest).Shards {
+			names = append(names, paths.namesShard(shard.N))
+		}
+		for batch := range slices.Chunk(names, DefaultEvsFormatSettings().ReadMaxPathCount) {
+			versions, held, err := self.fileVersions(ctx, self.refId, batch)
+			if err != nil {
+				return nil, err
+			}
+			if held.version != version || held.chain != head.chain {
+				return nil, errEvsIndexMoved
+			}
+			listing.files = append(listing.files, versions...)
+		}
+	}
+	return listing, nil
+}
+
+// Only names from effective, verified reads under this exact pin and policy
+// can supplement a ref that is offline or whose partition has not been built.
+func (self *EvsRepo) heldFileNames(refId Id, reason string) (*FileNames, error) {
+	state, err := self.client.verifier.config()
+	if err != nil {
+		return nil, err
+	}
+	pins := self.client.pins
+	pin, found, err := pins.Pin(self.repoId, refId)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return &FileNames{Coverage: reason + ", no pin"}, nil
+	}
+	auth := state.Pin().GetChain()
+	age := max(time.Duration(0), self.client.clock.Now().Sub(pin.PinnedAt)).Round(time.Second)
+	if reason == "offline" {
+		if cached := self.cachedFileNames(pin, auth); cached != nil {
+			cached.Coverage = fmt.Sprintf("offline, last pin %d (%s old)", pin.Version, age)
+			return cached, nil
+		}
+	}
+	held := &FileNames{HeadVersion: pin.Version, RepoId: self.repoId, RefId: refId, Coverage: fmt.Sprintf("%s, last pin %d (%s old), verified reads only", reason, pin.Version, age)}
+	pins.stateLock.Lock()
+	defer pins.stateLock.Unlock()
+	if repo := pins.repoIdRepos[self.repoId]; repo != nil {
+		for _, row := range repo.reads {
+			observed := row.search
+			if row.RefId != refId || observed == nil || observed.Head != pin.Version || observed.Chain != pin.Chain || !bytes.Equal(observed.AuthChain, auth) || !indexNameAllowed(row.Path) {
+				continue
+			}
+			held.Files = append(held.Files, &FileName{Path: row.Path, Version: observed.Version, WriterId: observed.Signer, Kind: "file", ChangedSeconds: observed.TimeMs / 1000, Tainted: observed.Tainted, Outside: observed.Outside})
+		}
+	}
+	return held, nil
+}
+
+// A live general ref only. The index is never a bypass around a group's
+// mail, an inbox, or the effective-read policy for a protected prefix.
+func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*FileNames, error) {
+	state, err := self.client.verifier.config()
+	if err != nil {
+		return nil, err
+	}
+	auth := slices.Clone(state.Pin().GetChain())
+	row, err := self.repoRow()
+	if err != nil {
+		return nil, err
+	}
+	if row.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || AclRepoIsInbox(row) {
+		return nil, ErrEvsIndexExcluded
+	}
+	content := newIndexEvsStore(self, refName, false)
+	refId, err := content.refId(ctx)
+	if err != nil {
+		return nil, err
+	}
+	head, err := content.Head(ctx)
+	if err != nil {
+		var offline *EvsHolderOfflineError
+		if errors.As(err, &offline) {
+			return self.heldFileNames(refId, "offline")
+		}
+		return nil, err
+	}
+	contentVersion := head.version
+	contentHead := head
+	if len(row.GetPrefixRules()) > 0 {
+		return self.heldFileNames(refId, "protected prefixes")
+	}
+	admin, err := self.indexAdmins()
+	if err != nil {
+		return nil, err
+	}
+	store := &fileNamesStore{indexEvsStore: content, refId: refId, format: DefaultIndexFormatSettings()}
+	if git {
+		store.indexEvsStore = newIndexEvsStore(self, nil, true)
+		store.refId, err = store.indexEvsStore.refId(ctx)
+		if err != nil {
+			return nil, err
+		}
+		head, err = store.Head(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	view, err := indexLoadView(ctx, &indexViewArgs{store: store, repoId: self.repoId, refId: store.refId, refVersion: head.version, repoKind: row.Kind, companion: git, isAdmin: admin, settings: store.format})
+	if err != nil {
+		return nil, err
+	}
+	if view.head.chain != head.chain || view.erasureSetUnreadable || view.newerFormat || view.writeRoot().off() {
+		return nil, ErrEvsIndexExcluded
+	}
+	if view.writeRoot().namesManifestFile == nil {
+		return self.heldFileNames(refId, "indexing")
+	}
+	key, err := self.client.args.Gkm.CurrentRepoKey(ctx, self.repoId)
+	if err != nil {
+		return nil, err
+	}
+	refKey, err := indexRefKey(key)
+	if err != nil {
+		return nil, err
+	}
+	_, names, err := view.readNames(ctx, refKey)
+	if err != nil {
+		return nil, err
+	}
+	out := &FileNames{HeadVersion: contentVersion, RepoId: self.repoId, RefId: refId}
+	for docKey, file := range names {
+		if !git || indexNameKey(refKey, refId, file.Path) == docKey {
+			out.Files = append(out.Files, file)
+		}
+	}
+	// A policy change while fetching the manifest can revoke a prefix.
+	// Never file the earlier complete view under the newer policy.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	state, err = self.client.verifier.config()
+	if err != nil {
+		return nil, err
+	}
+	if len(auth) == 0 || !bytes.Equal(auth, state.Pin().GetChain()) {
+		return nil, ErrEvsIndexExcluded
+	}
+	self.cacheFileNames(out, contentHead, store.refId, head, auth)
+	return out, nil
+}
+
+// A caller must supply both the authenticated repo handle and its path guard.
+type FileFindRepo struct {
+	Remote EvsRepoRemote
+	Names  func(context.Context, []byte, bool) (*FileNames, error)
+	Allow  func(string) bool
+}
+
+// Select a path only under a supplied canonical remote. A missing or refused
+// remote never reveals which component of the address was recognized.
+func fileRepoCandidates(ctx context.Context, args FileFindArgs, repos []*FileFindRepo) ([]*fileCandidate, []string, error) {
+	candidates := []*fileCandidate{}
+	coverage := []string{}
+	selected := false
+	for _, repo := range repos {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		remote := repo.Remote.Url
+		if remote == "" || repo.Names == nil || repo.Allow == nil || !repo.Allow("") {
+			continue
+		}
+		var ref []byte
+		prefix := ""
+		if args.Path != "" {
+			rest, ok := strings.CutPrefix(args.Path, remote)
+			if !ok {
+				continue
+			}
+			if named, ok := strings.CutPrefix(rest, "@"); ok {
+				branch, inside, _ := strings.Cut(named, "/")
+				if branch == "" || !indexNameAllowed(branch) {
+					return nil, nil, errHarnessEvsPath
+				}
+				ref = []byte(branch)
+				remote += "@" + branch
+				rest = "/" + inside
+			}
+			if rest != "" && !strings.HasPrefix(rest, "/") {
+				continue
+			}
+			prefix = strings.Trim(strings.TrimPrefix(rest, "/"), "/")
+			if prefix != "" && !indexNameAllowed(prefix) {
+				return nil, nil, errHarnessEvsPath
+			}
+		}
+		selected = true
+		snapshot, err := repo.Names(ctx, ref, repo.Remote.RefMode == "git")
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			if args.Path != "" {
+				return nil, nil, harnessEvsError(err)
+			}
+			coverage = append(coverage, "A repo was unavailable")
+			continue
+		}
+		if snapshot.Coverage != "" {
+			coverage = append(coverage, snapshot.Coverage)
+		}
+		for _, file := range snapshot.Files {
+			if !indexNameAllowed(file.Path) || prefix != "" && file.Path != prefix && !strings.HasPrefix(file.Path, prefix+"/") || !repo.Allow(file.Path) {
+				continue
+			}
+			display := *file
+			display.Path = remote + "/" + file.Path
+			candidates = append(candidates, &fileCandidate{scope: fileScope{where: 1, repoId: snapshot.RepoId, refId: snapshot.RefId}, file: &display, relative: strings.TrimPrefix(file.Path, prefix+"/"), folded: fileFoldName(file.Path)})
+		}
+	}
+	if !selected && args.Path != "" {
+		return nil, nil, errHarnessDesignNotAllowed
+	}
+	return candidates, coverage, nil
+}
+
+// Shared terminal, device and external-harness entry point.
+func FindRepoFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo, now time.Time, tainted bool) (*FileFindResult, error) {
+	if args.Untrusted == "include" && !tainted {
+		return nil, errHarnessDesignNotAllowed
+	}
+	candidates, coverage, err := fileRepoCandidates(ctx, args, repos)
+	if err != nil {
+		return nil, err
+	}
+	out, err := findFileNames(ctx, args, DefaultFileFindSettings(), now, candidates, nil, tainted)
+	if err != nil {
+		return nil, err
+	}
+	out.Coverage = coverage
+	return out, nil
+}
+
+// Re-evaluate access to each result after opening its partition.
+func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock Clock) []*FileFindRepo {
+	kinds := map[Id]protocol.RepoKind{}
+	for _, id := range network.RepoIds() {
+		if network.RepoKind(id) == protocol.RepoKind_REPO_KIND_GENERAL && harnessDesignAllow(network, clock.Now(), harnessDesignRepoAccess(id, protocol.AclAction_ACL_ACTION_READ)) == nil {
+			kinds[id] = protocol.RepoKind_REPO_KIND_GENERAL
+		}
+	}
+	repos := []*FileFindRepo{}
+	for id, remote := range network.EvsRepoRemotes(kinds) {
+		reader, ok := network.EvsRepo(id).(interface {
+			FileNames(context.Context, []byte, bool) (*FileNames, error)
+		})
+		if !ok || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
+			continue
+		}
+		repos = append(repos, &FileFindRepo{Remote: remote, Names: reader.FileNames, Allow: func(name string) bool {
+			operation := harnessRepoRead
+			if name == "" {
+				operation = harnessRepoName
+			}
+			return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, operation, name)}) == nil && harnessDesignAllow(network, clock.Now(), harnessDesignRepoAccess(id, protocol.AclAction_ACL_ACTION_READ)) == nil
+		}})
+	}
+	return repos
+}
+
+// The agent's file listing uses exactly the same network as its evs_read.
+func (self *harnessFindTool) repoNames(ctx context.Context, args FileFindArgs) ([]*fileCandidate, []string, error) {
+	_, network, err := harnessDesignCall(ctx, self.harness)
+	if err != nil {
+		return nil, nil, err
+	}
+	return fileRepoCandidates(ctx, args, harnessFindRepos(ctx, network, self.harness.clock))
+}
+
+// A person's search uses the same standing policy and credential filter as
+// an agent's. Trusted by default, an untrusted search needs the caller's gate.
+func (self *Sidecar) FindFiles(ctx context.Context, args FileFindArgs, taint func(context.Context) error) (*FileFindResult, error) {
+	if args.Untrusted == "include" {
+		if taint == nil {
+			return nil, errHarnessDesignNotAllowed
+		}
+		if err := taint(ctx); err != nil {
+			return nil, err
+		}
+	}
+	network := &harnessSidecarNetwork{sidecar: self}
+	matcher, err := network.SecretMatcher()
+	if err != nil {
+		return nil, err
+	}
+	repos := harnessFindRepos(ctx, network, self.clock)
+	out, err := self.findFiles(ctx, args, repos, self.clock.Now(), args.Untrusted == "include", true)
+	if err != nil {
+		return nil, err
+	}
+	for _, match := range out.Files {
+		if matcher([]byte(match.Path)) || matcher([]byte(match.Why)) {
+			return nil, errHarnessDesignNotAllowed
+		}
+	}
+	return out, nil
+}
+
+// Supply the bundled rg walker without exposing any other ref or opening
+// a file body. The caller applies its own path guard before every visit.
+func (self *EvsRepo) RgFileNames(ctx context.Context, ref []byte, git bool, visit func(name, kind string, version uint64, untrusted, ignored bool)) (Id, uint64, string, error) {
+	held, err := self.FileNames(ctx, ref, git)
+	if err != nil {
+		return Id{}, 0, "", err
+	}
+	for _, file := range held.Files {
+		if err := ctx.Err(); err != nil {
+			return Id{}, 0, "", err
+		}
+		visit(file.Path, file.Kind, file.Version, file.Tainted || file.Outside, file.Ignored)
+	}
+	return held.RefId, held.HeadVersion, held.Coverage, nil
+}
