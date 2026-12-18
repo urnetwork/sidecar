@@ -423,7 +423,8 @@ func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (*MailSend
 		if err != nil {
 			return nil, err
 		}
-		// members alone through the receiver; internet mail waits for storage-mail-remote-send (M9)
+		// through the receiver: an outward send passes this device's gate first, then goes by the route
+		// mailRemoteSendModeFor answers (mail_remote_client.go, mail_remote_prover.go)
 		return remote.sendMail(ctx, args)
 	}
 	if args != nil && 1 < args.Uses && args.Action.RunId == nil {
@@ -448,6 +449,11 @@ func (self *MailClient) SubmitSend(ctx context.Context, args *MailSendArgs) (*Ma
 // The send once planned: at once where it is W, else through the gate (the file header's gate row), whose effect
 // plans it again with replan at the spend.
 func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, content *mailSendContent, action MailConfigActionArgs, replan func(context.Context) (*mailSendPlan, error)) (*MailSendResult, error) {
+	if act, ok := mailRemoteActOf(ctx); ok && act.kind == SidecarActionMail {
+		// a paired device's act, which its own gate passed: run under the key it reserved, whatever would make it W
+		// here, so its lookup finds the receipt (mail_remote_server.go)
+		return self.gatedSend(ctx, plan, content, action, replan)
+	}
 	outside := plan.outsideRecipients()
 	if 0 < len(outside) && self.mailWaits() {
 		// the hosted outbox takes no writes in a downgrade's grace: its internet recipients wait, ungated (mail_grace.go)
@@ -474,16 +480,29 @@ func mailSendStandingEffectKey() []byte {
 // and the queue. effectKey is the use's, nil for a send to members alone, which queues nothing.
 func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, content *mailSendContent, effectKey []byte, checkpointName string) (result *MailSendResult, err error) {
 	row, authority, fromAddress := plan.row, plan.authority, plan.fromAddress
-	// A retry may find its queue committed before the gate recorded the answer.
-	if replay, err := self.priorSend(ctx, plan, content, effectKey); err != nil || replay != nil {
-		return replay, err
-	}
 	var checkpoint *mailSendCheckpoint
+	var origin *mailRemoteSendOrigin
+	if act, ok := mailRemoteActOf(ctx); ok {
+		origin = act.origin
+	}
 	if checkpointName != "" {
 		checkpoint, err = self.readSendCheckpoint(checkpointName)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, err)
 		}
+		if checkpoint != nil && (checkpoint.Remote != nil || origin != nil) &&
+			(checkpoint.Remote == nil || origin == nil || *checkpoint.Remote != *origin) {
+			return nil, ErrMailRemoteRefused
+		}
+	}
+	// A retry may find its queue committed before the gate recorded the answer. Match the caller first.
+	if replay, err := self.priorSend(ctx, plan, content, effectKey); err != nil || replay != nil {
+		if origin != nil && checkpoint == nil && replay != nil {
+			return nil, ErrMailRemoteRefused
+		}
+		return replay, err
+	}
+	if checkpointName != "" {
 		if checkpoint != nil && checkpoint.Complete {
 			if checkpoint.Queued {
 				return content.replayedSend(checkpoint.EffectRef, effectKey)
@@ -548,6 +567,10 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			refused = MailSendInternetWaits
 		} else {
 			queue, refused = self.prepareQueue(ctx, plan)
+			if act, ok := mailRemoteActOf(ctx); ok && act.filing != nil && queue != nil {
+				// a paired desktop proves this send: the receiver files or/ and keeps the message for it (QD-1683)
+				queue = act.filing.queueFor(queue)
+			}
 		}
 		if queue == nil {
 			for _, recipient := range outside {
@@ -646,7 +669,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		if checkpoint == nil {
 			checkpoint = &mailSendCheckpoint{
 				SendId: result.SendId, Time: now, Expires: mailSendCheckpointExpiry(ctx, plan.binding.Gate, now),
-				OpaqueId: opaqueId, PlanDigest: digest,
+				OpaqueId: opaqueId, PlanDigest: digest, Remote: origin,
 			}
 			if err := self.writeSendCheckpoint(checkpointName, checkpoint); err != nil {
 				return nil, err
@@ -689,7 +712,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			recipients: addresses,
 			message:    sendable,
 			flags:      flags,
-			notAfter:   mailSendApprovalNotAfter(ctx),
+			notAfter:   mailSendNotAfterOf(ctx),
 		})
 		if err != nil {
 			return nil, err

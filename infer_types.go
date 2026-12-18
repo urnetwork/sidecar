@@ -42,7 +42,9 @@ const (
 
 // One part of a message's content, in order: text, or an image.
 type InferPart struct {
-	Kind InferPartKind `json:"kind"`
+	// Gateway markers stay in memory, outside the request recorded by §24.8.
+	cacheMarker string
+	Kind        InferPartKind `json:"kind"`
 	// A text part's text.
 	Text string `json:"text,omitempty"`
 	// An image part's media type, such as image/png, and its bytes, already at the model's input size (§8.5).
@@ -53,7 +55,13 @@ type InferPart struct {
 // One message of a request (§6.4): the system text, a user's text and images, an assistant's answer with its reasoning
 // and tool calls, or a tool's result naming the call it answers.
 type InferMessage struct {
-	Role InferRole `json:"role"`
+	// A gateway tool result's marker belongs to the whole result.
+	cacheMarker string
+	// A compaction entry, set by the journal renderer rather than inferred from a user's text.
+	cacheSummary bool
+	// The positions of deferred tools loaded in a Messages result.
+	cacheToolReferences []inferCacheToolReference
+	Role                InferRole `json:"role"`
 	// The content, in order.
 	Parts []*InferPart `json:"parts,omitempty"`
 	// An assistant's reasoning, where the model gave it and the request sends it back.
@@ -77,9 +85,12 @@ func (self *InferMessage) Text() string {
 
 // A tool a request offers the model: its name, what it does, and the JSON schema of its arguments.
 type InferTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Schema      json.RawMessage `json:"schema,omitempty"`
+	// A Messages tool precedes the salt. Only a personal account may receive its marker.
+	cacheMarker  string
+	deferLoading *bool
+	Name         string          `json:"name"`
+	Description  string          `json:"description,omitempty"`
+	Schema       json.RawMessage `json:"schema,omitempty"`
 }
 
 // A request's sampling: each nil or empty leaves the engine's or provider's own default.
@@ -155,6 +166,19 @@ type InferRequest struct {
 	// where every tool listed may be called. Responses' form sends it as allowed_tools; on every form the Harness's own
 	// tool gate refuses a call outside it (harness_cache_affinity.go).
 	allowedTools []string
+	// The front and per-call hints are never part of the recorded request.
+	gatewayForm         InferApiForm
+	gatewayCacheKey     string
+	gatewayCacheControl string
+	// In-band changes live at the same message boundaries as their journal entries.
+	cacheEfforts []inferCacheEffort
+	// The caller knows this call ends the conversation (classifier, reviewer or title).
+	cacheOneShot bool
+}
+
+// Marks a final call for the provider's write policy. This dispatch hint never enters the journal.
+func (self *InferRequest) SetCacheOneShot(oneShot bool) {
+	self.cacheOneShot = oneShot
 }
 
 // The agent whose balance lines and charges a call uses. Callers outside a
@@ -188,13 +212,20 @@ func (self *InferRequest) callableTools() []string {
 //	a continuation's        the continued run's, whose salt and context it takes over
 //	a mentor's consults     the run's root and the mentor's own conversation, one instance for each mentor in a run
 //	                        (§50.12, D-CACHE-17); §31.10's mentor is not built yet, so no call names one
+//	a gateway call's        its run handle's run, else its session within the grant's run of unbound calls, else the
+//	                        hash of its head (gateway_cache_affinity.go)
 //
 // The affinity is a placement hint and never an isolation: the cache salt is the isolation (D-ATTEST-4).
 type InferAffinity struct {
 	// The root run whose calls share the head: the run itself for a run with no parent.
 	RunId Id
-	// The conversation within the root run: empty for the agents' own, a mentor's name for its consults.
+	// The conversation within the root run: empty for the agents' own, a mentor's name for its consults, a gateway
+	// call's session or head by its hash.
 	Conversation string
+	// For a call kept by the hash of its head alone, the head's estimated tokens: a head under the model's minimum
+	// prefix, which no provider's cache keeps, keeps no instance, and such a call draws per call (§50.6). 0 for every
+	// other affinity.
+	HeadTokenCount int64
 }
 
 // The wire form a model's route speaks, which decides what a provider's cache keys on (DESIGN-SECOND-PASS.md entry
@@ -233,9 +264,12 @@ func (self InferApiForm) changesSettingsInBand() bool {
 // A tool call the model makes: its id, the tool's name, and its arguments as JSON text, whole on tool_call_end and a
 // delta on tool_call_args.
 type InferToolCall struct {
-	Id        string `json:"id"`
-	Name      string `json:"name,omitempty"`
-	Arguments string `json:"arguments,omitempty"`
+	// The gateway marker after this call and the number of text parts that preceded it.
+	cacheMarker string
+	afterParts  int
+	Id          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Arguments   string `json:"arguments,omitempty"`
 }
 
 // What a call used (§6.4; DESIGN-SECOND-PASS.md entry 25 §50.5): all its input, of which some was read from a cache,

@@ -138,9 +138,9 @@ func TestHarnessRpcDaemonUnconfirmedOrUnderHarnessRefused(t *testing.T) {
 	}
 }
 
-// The session mode, pig and a network that reaches no Harness are refused in the link's protocol, the first two before
-// any network is resolved.
-func TestHarnessRpcDaemonRefusesSessionModePigAndUnresolved(t *testing.T) {
+// The session mode, a harness but ur and a network that reaches no Harness are refused in the link's protocol, the
+// first two before any network is resolved. pig is no such harness, as any other name is (HIMP-12).
+func TestHarnessRpcDaemonRefusesSessionModeOtherHarnessAndUnresolved(t *testing.T) {
 	unresolved := errors.New("fixture: no Harness runs for that network")
 	started, resolved := startTestHarnessRpcDaemon(t, func(ctx context.Context, hello *DaemonHello) (*harnessRpcDaemonTarget, error) {
 		return nil, unresolved
@@ -159,9 +159,9 @@ func TestHarnessRpcDaemonRefusesSessionModePigAndUnresolved(t *testing.T) {
 		},
 		{
 			name:    "pig",
-			edit:    func(hello *DaemonHello) { hello.RpcHarness = HarnessRpcHarnessPig },
-			hello:   NewHarnessRpcHelloArgs(HarnessRpcModeManage, HarnessRpcHarnessPig),
-			refusal: "pig runs one session",
+			edit:    func(hello *DaemonHello) { hello.RpcHarness = "pig" },
+			hello:   NewHarnessRpcHelloArgs(HarnessRpcModeManage, "pig"),
+			refusal: "no such harness",
 		},
 		{
 			name:    "unknown harness",
