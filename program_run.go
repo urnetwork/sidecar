@@ -403,7 +403,7 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	if _, err := newHarnessModeToolSet(self.settings, self.tools, self.selectionMode(resolution), profile,
+	if _, err := newHarnessStrengthToolSet(self.settings, self.tools, self.selectionStrength(resolution), profile,
 		slices.Clone(spec.Tools), skillText, harnessToolBudget(self.settings, resolution.Entry)); err != nil {
 		if errors.Is(err, ErrHarnessToolBudget) || errors.Is(err, ErrHarnessToolOutsideProfile) {
 			return refuse(ProgramRunRefusedTools, err.Error(), err)

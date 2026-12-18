@@ -207,13 +207,13 @@ func (self *harnessAgent) modelToolRefusal(ctx context.Context, admission *harne
 	return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true}
 }
 
-// Names only tools from the registry and the current offered set. Lean can suggest loading a known tool when
+// Names only tools from the registry and the current offered set. Weak can suggest loading a known tool when
 // tools_load is offered and the agent's ceiling, profile and feature availability permit the requested tool.
 func (self *harnessAgent) modelToolChoices(ctx context.Context, admission *harnessToolAdmission, requested string) string {
 	if admission == nil {
 		return "This turn has no available tools."
 	}
-	if admission.mode == HarnessModeLean && admission.schemas["tools_load"] != nil {
+	if admission.strength == HarnessStrengthWeak && admission.schemas["tools_load"] != nil {
 		_, _, canLoad := self.toolSet.tool("tools_load")
 		if _, declared := admission.schemas[requested]; canLoad && !declared &&
 			(len(self.spec.Tools) == 0 || slices.Contains(self.spec.Tools, requested)) {
@@ -309,7 +309,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	if admission == nil {
 		// a batch reopened from the record (harness_question_journal.go) has no live request: the agent's current
 		// declarations, which its reopened context renders, admit what is left of it
-		admission = newHarnessToolSetAdmission(self.toolSet, self.contextMode())
+		admission = newHarnessToolSetAdmission(self.toolSet, self.contextStrength())
 	}
 	results := make([]*harnessCallResult, len(toolCalls))
 	for index, toolCall := range toolCalls {

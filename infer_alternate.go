@@ -66,7 +66,7 @@ func (self *inferRouter) alternateSelection(ctx context.Context, primary *InferC
 // Check the grant, limits, assurance, egress and disclosure of this exact entry.
 func (self *inferSourceChecker) alternateSelection(ctx context.Context, catalog *InferCatalog, facts *inferCheckFacts, primary *InferCatalogResolution, route *inferAlternate) *InferCatalogResolution {
 	call, err := inferAlternateCall(catalog, primary.Name, route.name)
-	if err != nil || primary.Entry.Kind == InferCatalogKindPlan || call.Entry.Label != primary.Entry.Label || call.Entry.HarnessMode != primary.Entry.HarnessMode ||
+	if err != nil || primary.Entry.Kind == InferCatalogKindPlan || call.Entry.Label != primary.Entry.Label || call.Entry.HarnessStrength != primary.Entry.HarnessStrength ||
 		call.Entry.ContextWindow < primary.Entry.ContextWindow || call.Entry.MaxOutput < primary.Entry.MaxOutput ||
 		primary.Entry.Tools && !call.Entry.Tools || primary.Entry.StructuredOutput && !call.Entry.StructuredOutput {
 		return nil

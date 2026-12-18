@@ -630,3 +630,12 @@ func harnessThreadAge(age time.Duration) string {
 	}
 	return fmt.Sprintf("%dd", int(age/(24*time.Hour)))
 }
+
+// The thread paragraph is part of a strong run's core, so admission, journaling and later model
+// switches count the same bytes. Weak runs receive the protocol tools without this reminder.
+func (self *Harness) withThreadGuidance(strength HarnessStrength, skill string) string {
+	if taught := self.threadsTaught(); strength.effective() == HarnessStrengthStrong && taught != "" {
+		return taught + "\n\n" + skill
+	}
+	return skill
+}

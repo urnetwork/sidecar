@@ -18,8 +18,8 @@
 // A prompt, and each follow-up taken up once no work remained, is counted on the run (HarnessRun.PromptCount), and
 // opens with the situation note, journaled before the person's words (harness_situation_prompt.go).
 //
-// MaxTurnCount turns per prompt end the run with stop reason max_turns; a lean run whose run budget is enforced takes
-// that budget and LeanMaxTurnCount's backstop instead (harness_run_budget.go's turnCap). On a phone the loop starts no
+// MaxTurnCount turns per prompt end the run with stop reason max_turns; a weak run whose run budget is enforced takes
+// that budget and WeakMaxTurnCount's backstop instead (harness_run_budget.go's turnCap). On a phone the loop starts no
 // model call and no tool call while the app is in the background, settling with stop reason backgrounded at the item
 // boundary, and Resume takes it up again from what it left.
 
@@ -349,7 +349,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				toolCalls = message.ToolCalls()
 			}
 
-			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextMode(), turnCount, recoveredQuestion)
+			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), turnCount, recoveredQuestion)
 			if 0 < len(toolCalls) {
 				response := harnessResponseUsageOf(message)
 				var meter *HarnessTurnMeter
@@ -655,14 +655,6 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	if err != nil {
 		return nil, &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}, nil
 	}
-	// the context takes the mode of the selection the call is admitted under (harness_mode_dispatch.go)
-	if err := self.alignSelection(ctx, resolution); err != nil {
-		refused := &InferError{}
-		if errors.As(err, &refused) {
-			return nil, refused, nil
-		}
-		return nil, nil, err
-	}
 	// the tools tools_load declared and accepted, rechecked and declared for this turn (harness_tools_load_run.go)
 	if err := self.admitToolsLoad(ctx, resolution); err != nil {
 		return nil, nil, err
@@ -740,9 +732,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	if refused != nil {
 		return nil, refused, nil
 	}
-	// the tools this request offers, in the mode its context was rendered in, admit the answer's tool calls
+	// the tools this request offers, in the strength its context was rendered in, admit the answer's tool calls
 	// (harness_tool_schema.go)
-	toolAdmission := newHarnessToolAdmission(request, self.contextMode())
+	toolAdmission := newHarnessToolAdmission(request, self.contextStrength())
 	var observed *inferDispatchedCall
 	if receipt != nil {
 		observed = &receipt.dispatched

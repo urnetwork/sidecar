@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
-// The native session writer, a signed Lean selection and a detached system patch.
+// The native session writer, a signed Weak selection and a detached system patch.
 // No loader is registered and the live agent's session tip never advances to the patch.
 
 package sidecar
@@ -28,18 +28,18 @@ func TestHarnessToolsLoadRebindsSignedSystemPatches(t *testing.T) {
 	optional := harnessTestSpec(feature, true, HarnessProfileLocal)
 	specs := map[string]*HarnessToolSpec{"read": read, "report": report, "feature": optional}
 	native := newTestHarnessToolCeilingWorld(t, specs, nil)
-	mode := newHarnessModeTestWorld(t)
+	strength := newHarnessStrengthTestWorld(t)
 	settings := DefaultHarnessSettings()
 	settings.SystemToolByteCount = 1
-	host, err := NewHarness(&HarnessArgs{Settings: settings, Router: mode.router, Journal: native.journal,
-		Runs: native.harness.runs, Clock: newHarnessTestClock(), Skill: &harnessTestSkill{text: harnessModeTestSkillText},
+	host, err := NewHarness(&HarnessArgs{Settings: settings, Router: strength.router, Journal: native.journal,
+		Runs: native.harness.runs, Clock: newHarnessTestClock(), Skill: &harnessTestSkill{text: harnessStrengthTestSkillText},
 		WorkspaceParent: t.TempDir(), Tools: specs, TurnHooks: map[string]HarnessTurnHook{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(host.Close)
 	ceiling := []string{"read", "report", "feature"}
-	started, err := host.NewAgent(ctx, &HarnessAgentSpec{Model: harnessModeTestLeanModel, Tools: ceiling,
+	started, err := host.NewAgent(ctx, &HarnessAgentSpec{Model: harnessStrengthTestWeakModel, Tools: ceiling,
 		Instructions: "Close with the result.", Budget: &HarnessBudget{Id: NewId()}})
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestHarnessToolsLoadRebindsSignedSystemPatches(t *testing.T) {
 	agent := started.(*harnessAgent)
 	ceiling[0] = "other"
 	initial, leaf, system := agent.toolSet, agent.leafNodeId, agent.systemNodeId
-	if !agent.leanMode() || !slices.Equal(initial.names, []string{"read"}) {
+	if !agent.weakHarness() || !slices.Equal(initial.names, []string{"read"}) {
 		t.Fatalf("startup offered %v", initial.names)
 	}
 	selection, err := host.modelEntry(ctx, agent.currentModel())
@@ -55,13 +55,13 @@ func TestHarnessToolsLoadRebindsSignedSystemPatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	current, err := initial.prepareLoad(ctx, settings, host.tools, agent.profile, agent.spec.Tools, nil,
-		harnessModeSkillText(HarnessModeLean, "", harnessModeTestSkillText), harnessToolBudget(settings, selection.Entry))
+		harnessStrengthSkillText(HarnessStrengthWeak, harnessStrengthTestSkillText), harnessToolBudget(settings, selection.Entry))
 	if err != nil {
 		t.Fatal(err)
 	}
 	accepted := slices.Clone(agent.spec.Tools)
 	patch, err := current.prepareLoadPatch(ctx, settings, host.tools, agent.profile, accepted,
-		[]string{"report", "feature", "report"}, selection)
+		[]string{"report", "feature", "report"}, selection, HarnessStrengthWeak)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,12 +139,12 @@ func TestHarnessToolsLoadRebindsSignedSystemPatches(t *testing.T) {
 		received.declarations[0].Parameters[0] = '#'
 		received.skills[0].Text = "mutated"
 		if agent.leafNodeId != leaf || agent.systemNodeId != system || agent.toolSet != initial || native.journal.runs[runId].call != nil ||
-			mode.check.dispatched() != 0 || !slices.Equal(initial.names, []string{"read"}) {
+			strength.check.dispatched() != 0 || !slices.Equal(initial.names, []string{"read"}) {
 			t.Fatal("detached read changed the active run")
 		}
 	}
 	check()
-	repeat, err := patch.next.prepareLoadPatch(ctx, settings, registry, agent.profile, agent.spec.Tools, []string{"report"}, fresh)
+	repeat, err := patch.next.prepareLoadPatch(ctx, settings, registry, agent.profile, agent.spec.Tools, []string{"report"}, fresh, HarnessStrengthWeak)
 	if err != nil || len(repeat.tools) != 0 || len(repeat.sections) != 0 {
 		t.Fatal("a repeat produced a second patch")
 	}
@@ -175,9 +175,9 @@ func TestHarnessToolsLoadRebindsSignedSystemPatches(t *testing.T) {
 	fresh.Entry.Remote.InputNanoUsdPerMillion++
 	fail("changed model price", errHarnessToolLoadSnapshot)
 	fresh.Entry.Remote.InputNanoUsdPerMillion--
-	fresh.Entry.HarnessMode = HarnessModeGuided
-	fail("guided", errHarnessToolLoadSnapshot)
-	fresh.Entry.HarnessMode = HarnessModeLean
+	fresh.Entry.HarnessStrength = HarnessStrengthStrong
+	fail("strong", errHarnessToolLoadSnapshot)
+	fresh.Entry.HarnessStrength = HarnessStrengthWeak
 	projection.budget = NewId()
 	fail("different budget", errHarnessToolLoadRender)
 	projection.budget = agent.spec.Budget.Id

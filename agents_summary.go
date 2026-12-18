@@ -363,7 +363,7 @@ func (self *AgentSummaryClock) TurnEnd(now time.Time) AgentSummaryOutcome {
 	return self.turnEnd(now, true)
 }
 
-// TurnEnd for an agent that takes no reminders, a lean one (DESIGN-COMPUTE §7.4, Q-HARN-33): a summary due is the
+// TurnEnd for an agent that takes no reminders, a weak one (DESIGN-COMPUTE §7.4, Q-HARN-33): a summary due is the
 // Harness's mechanical one at once.
 func (self *AgentSummaryClock) TurnEndUnreminded(now time.Time) AgentSummaryOutcome {
 	return self.turnEnd(now, false)
@@ -452,12 +452,12 @@ func (self *agentWorkPlanReminder) reminded(settings *SkillSettings, count int) 
 	self.workedTurns = min(self.workedTurns, max(0, settings.WorkPlanReminderTurnCount-1))
 }
 
-// Whether reminders are enabled, the run has a slot left, and the model has the plan tool. A lean agent takes none
+// Whether reminders are enabled, the run has a slot left, and the model has the plan tool. A weak agent takes none
 // and counts no turns toward one (DESIGN-COMPUTE §7.4; DESIGN-UI Q-UI-101).
 func (self *harnessAgent) canRemindWorkPlan() bool {
 	settings := self.harness.skillSettings
 	reminder := &self.workPlanReminder
-	if self.leanMode() || reminder.toolNotDeclared || settings.WorkPlanReminderTurnCount <= 0 ||
+	if self.weakHarness() || reminder.toolNotDeclared || settings.WorkPlanReminderTurnCount <= 0 ||
 		settings.WorkPlanReminderMaxCount <= reminder.reminderCount {
 		return false
 	}
@@ -543,10 +543,10 @@ func (self *harnessAgent) restoreWorkPlanReminder(path []*HarnessJournalNode, re
 	var toolCalls []*HarnessPiToolCall
 	turnHasPlan := false
 	acceptedCallIds := map[string]bool{}
-	// a lean interval counts no worked turns, as a lean agent's loop counts none
-	lean := false
+	// a weak interval counts no worked turns, as a weak agent's loop counts none
+	weak := false
 	worked := func() {
-		if !lean {
+		if !weak {
 			reminder.worked(settings)
 		}
 	}
@@ -555,7 +555,7 @@ func (self *harnessAgent) restoreWorkPlanReminder(path []*HarnessJournalNode, re
 			continue
 		}
 		if node.Entry.Type() == HarnessPiEntryModelChange {
-			lean = harnessModelChangeMode(node.Entry) == HarnessModeLean
+			weak = harnessModelChangeStrength(node.Entry) == HarnessStrengthWeak
 			continue
 		}
 		if node.Entry.Type() == HarnessPiEntryCustomMessage && node.Entry.object.str("customType") == agentWorkPlanReminderType {

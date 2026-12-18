@@ -242,7 +242,7 @@ func (self *agentWorkRun) graphReminder() string {
 // Tell the strong harness when the set of independent steps changes.
 // Commit the notice to the same journal branch before exposing it.
 func (self *harnessAgent) deliverGraphReminder(ctx context.Context, messages *[]*HarnessPiMessage) {
-	if self.leanMode() {
+	if self.weakHarness() {
 		return
 	}
 	text := self.run.work.graphReminder()

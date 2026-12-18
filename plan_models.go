@@ -87,7 +87,7 @@ func (self *planPath) entries(selection *planSelection, definition *PlanDefiniti
 		entry := &InferCatalogEntry{
 			Kind: InferCatalogKindPlan, Provider: definition.Id, Model: names[i].Model, Label: ComputeLabelNone,
 			Efforts: efforts, DefaultEffort: efforts[0], ContextWindow: model.ContextWindow, MaxOutput: output,
-			Tools: true, Modalities: []InferModality{InferModalityText}, HarnessMode: HarnessModeGuided,
+			Tools: true, Modalities: []InferModality{InferModalityText}, HarnessStrength: HarnessStrengthStrong,
 			PlanName: "your " + definition.Name + " plan", ModelsAtMs: login.ModelsAtMs, plan: &binding,
 		}
 		if entry.fault(self.infer) == "" {

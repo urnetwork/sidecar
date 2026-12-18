@@ -45,6 +45,29 @@ func testInferModelsListNames(answer *inferModelsListAnswer) []string {
 	return names
 }
 
+// The agent sees the catalog's strength and measurement state, including an unmeasured default.
+func TestModelsListReportsHarnessStrength(t *testing.T) {
+	world := newTestInferCheckWorld(t, nil)
+	world.router.manifest.Models[0].HarnessStrength = HarnessStrengthWeak
+	world.router.manifest.Models[0].Measured = true
+	tool, ctx := testInferModelsListTool(world, NewId())
+	answer, result := testInferModelsList(t, tool, ctx, "")
+	if string(result.Details) != result.Text {
+		t.Fatal("the listing's structured details differ from the model's answer")
+	}
+	seenMeasured, seenDefault := false, false
+	for _, model := range answer.Models {
+		if model.Name == "local-gemma-4-e2b-off" {
+			seenMeasured = model.HarnessStrength == HarnessStrengthWeak && model.Measured
+		} else if model.HarnessStrength == HarnessStrengthStrong && !model.Measured {
+			seenDefault = true
+		}
+	}
+	if !seenMeasured || !seenDefault {
+		t.Fatalf("missing measured weak or default strong in %s", result.Text)
+	}
+}
+
 // Only the models the run may call: the network's floor and providers and the person's allow applied, effort by effort,
 // local models whatever the floor; and the filter.
 func TestModelsListOnlyAllowedModels(t *testing.T) {

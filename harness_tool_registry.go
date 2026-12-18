@@ -60,9 +60,9 @@ type HarnessToolSpec struct {
 	// The section it comes with, nil for none; the tools of one section share one. A built tool may name its own
 	// (harnessToolSkillSource).
 	Skill *HarnessToolSkill
-	// Whether only a lean agent declares it (§7.4's tools_load and context_edit): a guided set leaves it out, whether
+	// Whether only a weak agent declares it (§7.4's tools_load and context_edit): a strong set leaves it out, whether
 	// the spec names it or the profile's whole set is taken.
-	LeanOnly bool
+	WeakOnly bool
 	// Builds the tool for one Harness. An error leaves the tool out of that Harness, logged.
 	New func(harness *Harness) (HarnessTool, error)
 }

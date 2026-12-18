@@ -82,6 +82,9 @@ type inferModelsListEntry struct {
 	Efforts       []InferEffort `json:"efforts"`
 	ContextWindow int64         `json:"context_window"`
 	Tools         bool          `json:"tools"`
+	// The catalog's strength for new runs and whether the bench decided it.
+	HarnessStrength HarnessStrength `json:"harness"`
+	Measured        bool            `json:"measured"`
 	// A remote model's prices per million tokens, in nano-USD; none for a local one, which is free (CO-9).
 	InputNanoUsdPerMillion       int64 `json:"input_nano_usd_per_million,omitempty"`
 	OutputNanoUsdPerMillion      int64 `json:"output_nano_usd_per_million,omitempty"`
@@ -177,6 +180,8 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 			Efforts:                []InferEffort{},
 			ContextWindow:          entry.ContextWindow,
 			Tools:                  entry.Tools,
+			HarnessStrength:        entry.HarnessStrength,
+			Measured:               entry.Measured,
 			DisclosureAcknowledged: true,
 		}
 		for _, effort := range entry.Efforts {

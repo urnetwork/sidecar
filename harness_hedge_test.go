@@ -109,9 +109,9 @@ func testHedgeRoute(t *testing.T, world *testInferCheckWorld, mode HarnessHedge)
 	world.policy.policy.signature = []byte{1}
 	catalog := world.router.remoteCatalog.(*testInferRemoteCatalog)
 	for _, entry := range catalog.entries {
-		entry.HarnessMode = HarnessModeGuided
+		entry.HarnessStrength = HarnessStrengthStrong
 		entry.policyModel = &inferCatalogPolicyModel{policy: world.policy.policy, provider: entry.Provider,
-			model: entry.Model, kind: entry.Kind, label: entry.Label, providerModelId: entry.Remote.ProviderModelId, harnessMode: entry.HarnessMode}
+			model: entry.Model, kind: entry.Kind, label: entry.Label, providerModelId: entry.Remote.ProviderModelId, harnessStrength: entry.HarnessStrength}
 		entry.Remote.FirstTokenP95 = &InferFirstTokenTimes{Under8K: 2000}
 	}
 	world.key.read.Key.Alternates = map[string][]string{testAlternatePrimary: {testAlternateOther}}

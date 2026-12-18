@@ -64,7 +64,7 @@ type ThreadFilingCheck struct {
 type ThreadTrial struct {
 	Provenance   Provenance
 	Harness      string
-	Mode         Mode
+	Strength     Strength
 	RunId        RunId
 	Scenario     ThreadScenario
 	Questions    []ThreadQuestionCheck
@@ -73,11 +73,11 @@ type ThreadTrial struct {
 	UnmergedWork int
 }
 
-// The four scenarios under one model, one harness and one mode. Keep open ages separate from closed lifetimes.
+// The four scenarios under one model, one harness and one strength. Keep open ages separate from closed lifetimes.
 type ThreadReport struct {
 	Provenance          Provenance
 	Harness             string
-	Mode                Mode
+	Strength            Strength
 	Trials              int
 	DroppedQuestions    int
 	ProseQuestions      int
@@ -96,16 +96,16 @@ type ThreadReport struct {
 
 // Validate every row against the expected pins and require coverage of all four scenarios.
 // A partial or mixed look never contributes a setting to the held-out admission check (§42.9).
-func MeasureThreads(expected Provenance, harness string, mode Mode, trials []ThreadTrial) (ThreadReport, error) {
-	if !hasPin(expected.HarnessVersion) || !hasPin(expected.Model) || !hasPin(expected.ModelVersion) || !hasPin(expected.FixtureVersion) || !hasPin(harness) || mode != ModeGuided && mode != ModeLean {
-		return ThreadReport{}, fmt.Errorf("thread bench: expected model, fixture, harness and mode required")
+func MeasureThreads(expected Provenance, harness string, strength Strength, trials []ThreadTrial) (ThreadReport, error) {
+	if !hasPin(expected.HarnessVersion) || !hasPin(expected.Model) || !hasPin(expected.ModelVersion) || !hasPin(expected.FixtureVersion) || !hasPin(harness) || strength != StrengthStrong && strength != StrengthWeak {
+		return ThreadReport{}, fmt.Errorf("thread bench: expected model, fixture, harness and strength required")
 	}
-	report := ThreadReport{Provenance: expected, Harness: harness, Mode: mode, FalseFilings: map[ThreadFilingSource]int{}}
+	report := ThreadReport{Provenance: expected, Harness: harness, Strength: strength, FalseFilings: map[ThreadFilingSource]int{}}
 	scenarios := ThreadScenarios()
 	counts := map[ThreadScenario]int{}
 	seen := map[RunId]bool{}
 	for _, trial := range trials {
-		if trial.Provenance != expected || trial.Harness != harness || trial.Mode != mode || trial.RunId == (RunId{}) || seen[trial.RunId] || !slices.Contains(scenarios, trial.Scenario) || trial.UnmergedWork < 0 {
+		if trial.Provenance != expected || trial.Harness != harness || trial.Strength != strength || trial.RunId == (RunId{}) || seen[trial.RunId] || !slices.Contains(scenarios, trial.Scenario) || trial.UnmergedWork < 0 {
 			return ThreadReport{}, fmt.Errorf("thread bench: duplicate or out-of-scope trial")
 		}
 		seen[trial.RunId] = true

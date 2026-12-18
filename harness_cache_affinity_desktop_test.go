@@ -16,7 +16,7 @@ import (
 // message byte for byte, the salt's line included, and then those two tools' blocks as its parent sent them, in its
 // parent's order, so an automatic cache serves the parent's prefix up to the first tool the child lacks.
 func TestHarnessChildSharesItsParentsHeadOnAnAutomaticCache(t *testing.T) {
-	world := newHarnessModeTestWorld(t)
+	world := newHarnessStrengthTestWorld(t)
 	script := newHarnessToolsLoadScript(world)
 	world.check.tee.script = world.check.direct.script
 	parent := harnessPrefixAgent(t, world, "Map the repository.")
@@ -30,7 +30,7 @@ func TestHarnessChildSharesItsParentsHeadOnAnAutomaticCache(t *testing.T) {
 	}
 
 	script.push("Found.")
-	child, err := world.harness.Launch(t.Context(), parent.id, &HarnessLaunchSpec{Model: harnessModeTestGuidedModel,
+	child, err := world.harness.Launch(t.Context(), parent.id, &HarnessLaunchSpec{Model: harnessStrengthTestStrongModel,
 		Tools: []string{"ls", "grep"}, Instructions: "Find the fixtures."})
 	if err != nil {
 		t.Fatal(err)

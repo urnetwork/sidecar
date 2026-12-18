@@ -64,16 +64,21 @@ type InferModelsEntry struct {
 	Label    ComputeLabel     `json:"label"`
 	Efforts  []InferEffort    `json:"efforts"`
 	// The effort an alias runs at where the request names none.
-	DefaultEffort InferEffort `json:"default_effort"`
-	ContextWindow int64       `json:"context_window"`
-	MaxOutput     int64       `json:"max_output"`
-	Tools         bool        `json:"tools"`
-	HarnessMode   HarnessMode `json:"harness_mode,omitempty"`
+	DefaultEffort   InferEffort     `json:"default_effort"`
+	ContextWindow   int64           `json:"context_window"`
+	MaxOutput       int64           `json:"max_output"`
+	Tools           bool            `json:"tools"`
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	Measured   bool   `json:"measured"`
+	MeasuredOn string `json:"measured_on,omitempty"`
+	// Only the signed policy can mark a closed, top-tier model.
+	Frontier         bool            `json:"frontier,omitempty"`
+	StructuredOutput bool            `json:"structured_output"`
+	Modalities       []InferModality `json:"modalities"`
+	License          string          `json:"license,omitempty"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
-	BenchCache       []InferBenchCache `json:"bench_cache,omitempty"`
-	StructuredOutput bool              `json:"structured_output"`
-	Modalities       []InferModality   `json:"modalities"`
-	License          string            `json:"license,omitempty"`
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// Why this device may not use it; empty when it may (§6.3).
 	Unavailable string `json:"unavailable,omitempty"`
 	// Its provider's disclosure (§2.8), and that disclosure's one line from the newest verified policy, empty where the
@@ -162,18 +167,18 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		}
 		listed := &InferModelsEntry{
 			PlanName: entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
-			Name:             entry.Name(entry.DefaultEffort),
-			Names:            entry.Names(),
-			Alias:            entry.Alias(),
-			Provider:         entry.Provider,
-			Kind:             entry.Kind,
-			Label:            entry.Label,
-			Efforts:          slices.Clone(entry.Efforts),
-			DefaultEffort:    entry.DefaultEffort,
-			ContextWindow:    entry.ContextWindow,
-			MaxOutput:        entry.MaxOutput,
-			Tools:            entry.Tools,
-			HarnessMode:      entry.HarnessMode,
+			Name:            entry.Name(entry.DefaultEffort),
+			Names:           entry.Names(),
+			Alias:           entry.Alias(),
+			Provider:        entry.Provider,
+			Kind:            entry.Kind,
+			Label:           entry.Label,
+			Efforts:         slices.Clone(entry.Efforts),
+			DefaultEffort:   entry.DefaultEffort,
+			ContextWindow:   entry.ContextWindow,
+			MaxOutput:       entry.MaxOutput,
+			Tools:           entry.Tools,
+			HarnessStrength: entry.HarnessStrength, Measured: entry.Measured, MeasuredOn: entry.MeasuredOn, Frontier: entry.Frontier,
 			StructuredOutput: entry.StructuredOutput,
 			Modalities:       slices.Clone(entry.Modalities),
 			License:          entry.License,
@@ -184,7 +189,8 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			Signed:           entry.Kind == InferCatalogKindLocal,
 		}
 		if entry.policyChanged(policy) {
-			listed.HarnessMode = HarnessModeGuided
+			listed.HarnessStrength = HarnessStrengthStrong
+			listed.Measured, listed.MeasuredOn, listed.Frontier = false, "", false
 			if listed.Unavailable == "" {
 				listed.Unavailable = inferPolicyChangedMessage
 			}
