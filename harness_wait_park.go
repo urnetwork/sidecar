@@ -264,6 +264,10 @@ type harnessParkedAnswer struct {
 // Parks call, whose before-hook answered parked, and starts its watch on the agent's life. Answers the model's text.
 func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spec *HarnessToolSpec, tool HarnessTool,
 	toolCall *HarnessPiToolCall, parked *harnessParkedError) *harnessParkedAnswer {
+	if err := call.run.schedule.enter(); err != nil {
+		self.release(call)
+		return &harnessParkedAnswer{text: "The scheduled run stopped. This action did not run."}
+	}
 	now := self.harness.clock.Now()
 	row, expires := harnessParkedRowOf(parked.Kind), now.Add(self.harness.settings.ParkedCallTimeout)
 	if !parked.NotAfter.IsZero() {
@@ -322,6 +326,7 @@ func harnessParkedWaitingOn(harness *Harness, approvalId Id, toolName string) st
 // Watches entry's approval until it is decided or expires, remaking the call once it is approved, and tells the agent.
 func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 	ctx := entry.agent.workContext(entry.agent.lifeCtx)
+	defer entry.agent.run.schedule.leave(nil)
 	defer self.forget(entry)
 	for entry.dialog != nil {
 		if self.watchDialog(ctx, entry) {
@@ -513,7 +518,11 @@ func (self *harnessParkedCalls) settle(ctx context.Context, entry *harnessParked
 	entry.view.Outcome = outcome
 	view := entry.view
 	self.stateLock.Unlock()
+	limit := entry.agent.run.scheduledPauseExpired(&view, self.harness.clock.Now())
 	self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallResumed, &view))
+	if limit {
+		return
+	}
 	self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s, which waited on %s): %s", entry.toolCall.Id,
 		entry.toolCall.Name, view.WaitingOn, what))
 }
@@ -593,6 +602,9 @@ func (self *harnessAgent) deliverLater(ctx context.Context, text string) error {
 		if err := self.admit(ctx, origin); err != nil {
 			return err
 		}
+		if err := self.run.schedule.enter(); err != nil {
+			return err
+		}
 		queued := &harnessQueued{text: text, origin: origin}
 		idle, steered := func() (chan struct{}, bool) {
 			self.stateLock.Lock()
@@ -607,9 +619,11 @@ func (self *harnessAgent) deliverLater(ctx context.Context, text string) error {
 			return self.idle, true
 		}()
 		if !steered {
+			self.run.schedule.leave(nil)
 			continue
 		}
 		if idle == nil {
+			self.run.schedule.leave(nil)
 			return ErrHarnessAgentClosed
 		}
 		steering, followUps := self.queues()
@@ -621,6 +635,7 @@ func (self *harnessAgent) deliverLater(ctx context.Context, text string) error {
 
 // Once the run that took a later message's steer is idle, a steer it never took starts a run of its own.
 func (self *harnessAgent) resumeOnLater(ctx context.Context, idle chan struct{}, queued *harnessQueued) {
+	defer self.run.schedule.leave(nil)
 	// a watcher, holding no one's work: the steer waits in the queue meanwhile
 	harnessAwaitUnseen(ctx, idle)
 	if ctx.Err() != nil {

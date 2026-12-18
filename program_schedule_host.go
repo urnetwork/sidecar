@@ -31,14 +31,11 @@ type ProgramScheduleHost struct {
 	Report     func(ProgramScheduleNotice)
 }
 
-// The registration shares the daemon lifetime. An absent policy,
-// missing pause implementation or unhosted network arms nothing.
+// The registration shares the daemon lifetime. An absent policy
+// or unhosted network arms nothing.
 func (self *Daemon) HostProgramSchedules(networkId Id, host *ProgramScheduleHost) (func(), error) {
 	if self == nil || self.ctx == nil || self.ctx.Err() != nil || networkId == (Id{}) ||
 		host == nil || host.CheckModel == nil || host.Report == nil {
-		return nil, ErrProgramScheduleRefused
-	}
-	if _, ok := any((*HarnessRun)(nil)).(programScheduleParks); !ok {
 		return nil, ErrProgramScheduleRefused
 	}
 	local, ok := self.SidecarForNetwork(networkId)

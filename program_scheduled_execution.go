@@ -49,36 +49,27 @@ func (self *programScheduledRun) begin(start *ProgramScheduledStart, settings *P
 	return nil
 }
 
-// The scheduled approval wait implementation owns the K-86 deadline.
-// Children share its countdown. A build missing either piece must not run
-// scheduled prompts, even when the chosen program currently uses no tools.
-type programScheduleParks interface {
-	ParkUnderFor(row string, limit time.Duration) error
-	inheritScheduledParks(parent *HarnessRun) error
-}
-
 // Install the pause policy before the first prompt. A different run's
 // parent cannot delegate its approval, pause policy or activity counter.
 func (self *programScheduledRun) register(agent *harnessAgent) error {
 	if self == nil {
 		return nil
 	}
-	parks, ok := any(agent.run).(programScheduleParks)
-	if !ok || agent.run.schedule != self {
+	if agent == nil || agent.run == nil || agent.run.schedule != self {
 		return ErrProgramScheduleRefused
 	}
 	if agent.parent == nil {
 		if agent.run.Id() != self.root {
 			return ErrProgramScheduleRefused
 		}
-		if err := parks.ParkUnderFor("K-86", self.pauseLimit); err != nil {
+		if err := agent.run.ParkUnderFor("K-86", self.pauseLimit); err != nil {
 			return err
 		}
 	} else {
 		if agent.parent.run == nil || agent.parent.run.schedule != self {
 			return ErrProgramScheduleRefused
 		}
-		if err := parks.inheritScheduledParks(agent.parent.run); err != nil {
+		if err := agent.run.inheritScheduledParks(agent.parent.run); err != nil {
 			return err
 		}
 	}
@@ -220,9 +211,6 @@ func (self *ProgramRun) StartScheduled(ctx context.Context, start *ProgramSchedu
 	defer origin.close()
 	if err := origin.checkWindow(ctx); err != nil {
 		return err
-	}
-	if _, ok := any((*HarnessRun)(nil)).(programScheduleParks); !ok {
-		return ErrProgramScheduleRefused
 	}
 	result, err := self.Start(ctx, &ProgramRunArgs{Program: origin.program, Confirmed: true})
 	if err != nil {
