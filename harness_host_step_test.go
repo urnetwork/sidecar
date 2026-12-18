@@ -247,3 +247,44 @@ func TestHarnessHostsRemoteReaderAuthority(t *testing.T) {
 		t.Fatalf("missing durable marker: %q %v", answer, err)
 	}
 }
+
+// Only the native recording of a personal root is eligible for the
+// transport's additional authenticated prompt-group lookup.
+func TestHarnessHostsPromptGroup(t *testing.T) {
+	group := NewId()
+	parent := &harnessAgent{spec: &HarnessAgentSpec{}}
+	if !parent.remotePromptGroup() {
+		t.Fatal("ungrouped caller denied")
+	}
+	parent.spec.Program = &group
+	if parent.remotePromptGroup() {
+		t.Fatal("accepted a selected program")
+	}
+	parent.promptProgram = &harnessPromptProgram{trusted: true}
+	if parent.remotePromptGroup() {
+		t.Fatal("unpublished program escaped")
+	}
+	parent.promptProgram.recorded = true
+	if !parent.remotePromptGroup() {
+		t.Fatal("ordinary recorded prompt rejected")
+	}
+	parent.promptProgram.trusted = false
+	if parent.remotePromptGroup() {
+		t.Fatal("untrusted prompt admitted")
+	}
+	parent.promptProgram.trusted = true
+	parent.spec.programStart = true
+	if parent.remotePromptGroup() {
+		t.Fatal("standing entry admitted")
+	}
+	parent.spec.programStart = false
+	parent.spec.Parent = &group
+	if parent.remotePromptGroup() {
+		t.Fatal("non-root group admitted")
+	}
+	parent.spec.Parent = nil
+	parent.restrictedProgram = true
+	if parent.remotePromptGroup() {
+		t.Fatal("restricted parent admitted")
+	}
+}

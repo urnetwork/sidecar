@@ -44,10 +44,28 @@ func (self *harnessAgent) remoteChildOutcome() bool {
 	return self.lastCheckPassed
 }
 
+// QD-2074. An ordinary root can carry recording metadata only after
+// its native version was recorded. This is an eligibility check. The
+// transport independently verifies the signed group at each endpoint.
+func (self *harnessAgent) remotePromptGroup() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	spec := self.spec
+	if spec == nil || self.restrictedProgram || spec.programStart || spec.continuousProgram ||
+		spec.programWindow != 0 || spec.programItemWindow != 0 {
+		return false
+	}
+	if spec.Program == nil {
+		return true
+	}
+	return self.parent == nil && spec.Parent == nil && *spec.Program != (Id{}) && self.promptProgram != nil &&
+		self.promptProgram.recorded && self.promptProgram.trusted
+}
+
 // Reject expired grants and program-bound callers. A live undated prompt
 // has a zero wrap time. This distinction never extends an existing cap.
 func (self *harnessAgent) remoteChildWrapAt(now time.Time) (time.Time, bool) {
-	if self == nil || self.harness == nil || self.spec == nil || self.spec.Program != nil || self.restrictedProgram || self.lifeCtx == nil || self.lifeCtx.Err() != nil || self.isClosed() {
+	if self == nil || self.harness == nil || !self.remotePromptGroup() || self.lifeCtx == nil || self.lifeCtx.Err() != nil || self.isClosed() {
 		return time.Time{}, false
 	}
 	clock := self.deadlineSnapshot(now)

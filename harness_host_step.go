@@ -32,7 +32,7 @@ type harnessStepLauncher func(context.Context, *harnessAgent, *HarnessLaunchSpec
 // tool-less declaration inherits an unknown default set, so it stays too.
 func (self *harnessAgent) portableStep(step AgentWorkStep) bool {
 	if step.Agent == nil || step.Agent.Workspace != "" || len(step.After) > 0 || len(step.Makes) > 0 ||
-		len(step.Agent.Tools) == 0 || self.run.Tainted() || self.restrictedProgram || self.spec == nil || self.spec.Program != nil ||
+		len(step.Agent.Tools) == 0 || self.run.Tainted() || !self.remotePromptGroup() ||
 		len(step.Agent.AnswerSchema) == 0 {
 		return false
 	}
