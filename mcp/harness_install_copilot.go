@@ -38,7 +38,6 @@ package mcp
 import (
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -97,11 +96,7 @@ type copilotMcpEntryFile struct {
 
 // The entry: ur mcp naming its harness, then its agent and instance, every tool declared.
 func (self *copilotMcpEntryFile) entry(template *harnessTemplate) copilotMcpEntry {
-	args := template.mcpArgs()
-	if len(args) < 2 || args[1] != "--harness" {
-		args = slices.Insert(args, 1, "--harness", copilotHookHarness)
-	}
-	return copilotMcpEntry{Command: template.urPath, Args: args, Tools: []string{"*"}}
+	return copilotMcpEntry{Command: template.urPath, Args: template.mcpArgs(), Tools: []string{"*"}}
 }
 
 func (self *copilotMcpEntryFile) template(template *harnessTemplate) (any, error) {

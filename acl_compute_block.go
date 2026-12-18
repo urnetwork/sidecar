@@ -6,7 +6,7 @@
 //
 //	assurance_floor          none, AP, A1 or A2: the lowest label remote inference may use; none, every label, by
 //	                         default (CO-18, Q-CACL-3's (a))
-//	providers                `*` alone, or remote inference providers' slugs, never model names
+//	providers                `*` alone, or remote inference providers or attached harness selectors
 //	egress                   any, exits, auto or device: which model egress a Team allows (§30.8)
 //	enclave_assurance_floor  AP, A1 or A2: AP by default (Q-PROV-2), which a network may only raise
 //	budgets                  [{subjects, per, day_usd, month_usd}]: per subject, agent, member or network, an amount per
@@ -344,7 +344,7 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 			}
 		case "providers":
 			return func() (err error) {
-				block.Providers, err = self.readComputeNames(settings.ProviderMaxCount, settings.ProviderMaxByteCount, true, aclComputeProviderSlug)
+				block.Providers, err = self.readComputeNames(settings.ProviderMaxCount, settings.ProviderMaxByteCount, true, aclComputeProviderSelector)
 				return err
 			}
 		case "egress":
@@ -456,6 +456,20 @@ func aclComputeSlug(text string) bool {
 		return false
 	}
 	return strings.Trim(text, aclLowerAlphanumerics+"-") == ""
+}
+
+// Only the providers list also takes an attached harness (§16.4).
+// Neither a model name nor an arbitrary colon-delimited service is a provider.
+func aclComputeProviderSelector(text string) bool {
+	return aclComputeProviderSlug(text) || aclAttachedProvider(text)
+}
+
+func aclAttachedProvider(text string) bool {
+	switch text {
+	case "harness:claude", "harness:codex", "harness:agy", "harness:grok", "harness:gemini", "harness:copilot":
+		return true
+	}
+	return false
 }
 
 // A provider's slug: §6.3's [a-z0-9]+, the first part of a canonical name, so a model's name, which holds a hyphen,

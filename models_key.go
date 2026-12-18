@@ -298,6 +298,9 @@ func (self *harnessModelsLimits) checkGlob(glob string) error {
 	if glob == "" || self.infer.NameMaxByteCount < len(glob) {
 		return fmt.Errorf("a glob of 1 to %d bytes", self.infer.NameMaxByteCount)
 	}
+	if aclAttachedProvider(glob) {
+		return nil
+	}
 	wildcardCount := 0
 	for i := 0; i < len(glob); i += 1 {
 		c := glob[i]
@@ -740,7 +743,11 @@ func (self *Sidecar) SetModelsKey(ctx context.Context, args *MemberHarnessConfig
 	if err != nil {
 		return nil, err
 	}
-	return SetHarnessModelsKey(ctx, models.store, models.settings, models.infer, args, change)
+	written, err := SetHarnessModelsKey(ctx, models.store, models.settings, models.infer, args, change)
+	if err == nil {
+		self.bridgeComponent().RefreshModelExits()
+	}
+	return written, err
 }
 
 // Changes the models key in store, as Sidecar.SetModelsKey does.

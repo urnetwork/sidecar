@@ -161,7 +161,7 @@ func TestGeminiInstallWritesOneFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"command": testHarnessUrPath, "args": []any{"mcp"}}
+	want := map[string]any{"command": testHarnessUrPath, "args": []any{"mcp", "--harness", "gemini", "--agent", "gemini"}}
 	if !reflect.DeepEqual(entry, want) {
 		t.Errorf("mcpServers.ur is %v, want %v", entry, want)
 	}

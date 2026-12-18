@@ -287,6 +287,9 @@ type ingestRun struct {
 	tailStop func() bool
 	// whether the file needs writing
 	dirty bool
+	// The verified folder may be larger than the transcript checkpoint.
+	fileIds      map[string]sidecar.Id
+	fileIdsDirty bool
 	// the card's cadence (ingest_runcard.go): the moved due's timer, when the last due was, whether a source entry
 	// came since, and the dues waiting for the lock to be released
 	cardStop      func() bool
@@ -305,10 +308,12 @@ type ingestRun struct {
 // The persisted part of a run's ingest state: enough for a restart to resume the tail, keep the hour's budget and
 // write the Coverage's range.
 type ingestRunState struct {
-	Version   int    `json:"version"`
-	Harness   string `json:"harness"`
-	SessionId string `json:"session_id"`
-	Cwd       string `json:"cwd"`
+	// Digest of the separately sealed folder identities at this checkpoint.
+	FileIdsSha256 []byte `json:"file_ids_sha256,omitempty"`
+	Version       int    `json:"version"`
+	Harness       string `json:"harness"`
+	SessionId     string `json:"session_id"`
+	Cwd           string `json:"cwd"`
 	// The session's own recorded starting folder. A later tool's cwd cannot widen the scan.
 	ThreadFolder string `json:"thread_folder,omitempty"`
 	// the transcript and how far it was read: a byte offset and the next line's number, from 1
@@ -375,6 +380,7 @@ func (self *Ingest) runFor(ctx context.Context, network McpNetwork, networkId si
 	}
 	if found && state.Version == ingestStateVersion {
 		run.state = state
+		run.loadFileIds(store, self.settings.RestoreManifestByteCount)
 		if !state.Covered {
 			// a restart while the run lived: whatever came between is lost
 			self.gap(ctx, network, networkId, runId, sidecar.RecordCoverageGapDowntime)
@@ -409,7 +415,10 @@ func (self *Ingest) saveRunWithLock(run *ingestRun) {
 	if err != nil {
 		return
 	}
-	if err := writeRestoreJson(store, run.runId.String(), run.state); err != nil {
+	if run.fileIdsDirty {
+		run.saveFileIdsWithLock(store, self.settings.RestoreManifestByteCount)
+	}
+	if err := run.saveCheckpointWithLock(store, self.settings.IngestStateByteCount); err != nil {
 		self.log.Warningf("[ingest]a run's state was not written: %s", err)
 		return
 	}
@@ -498,6 +507,7 @@ func (self *Ingest) appendEntryWithLock(ctx context.Context, run *ingestRun, ent
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapMissedEvent)
 		return nil, false
 	}
+	self.linkEntryWithLock(run, entry.body)
 	runId := run.runId
 	refs, err := writer.Append(&sidecar.RecordDraft{
 		Kind:       entry.kind,
@@ -593,6 +603,7 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	if event.Kind == HookEventUserPrompt {
 		run.threadAssistant = ""
 	}
+	self.watchFolderWithLock(run)
 	self.captureContextWithLock(ctx, run, redactor, event, payload)
 	switch event.Kind {
 	case HookEventPostToolUse:

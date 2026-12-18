@@ -323,6 +323,7 @@ type testEgressLinks struct {
 
 	stateLock sync.Mutex
 	exits     []sidecar.Id
+	country   string
 	asked     []*sidecar.SidecarEgressLinkArgs
 	refuse    error
 	// links name no exit while set; askedExit closes at the first such link's first ask
@@ -334,7 +335,7 @@ type testEgressLinks struct {
 func (self *testEgressLinks) OpenLink(ctx context.Context, args *sidecar.SidecarEgressLinkArgs, receive connect.ReceivePacketFunction) (sidecar.SidecarEgressLink, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	asked := &sidecar.SidecarEgressLinkArgs{Exclude: slices.Clone(args.Exclude)}
+	asked := &sidecar.SidecarEgressLinkArgs{Country: args.Country, Exclude: slices.Clone(args.Exclude)}
 	if args.ClientId != nil {
 		clientId := *args.ClientId
 		asked.ClientId = &clientId
@@ -354,6 +355,7 @@ func (self *testEgressLinks) OpenLink(ctx context.Context, args *sidecar.Sidecar
 		return nil, errors.New("no exit offered")
 	}
 	link := newTestEgressLink(ctx, *exitId, self.world.route(*exitId), receive)
+	link.country = self.country
 	if self.unnamed {
 		link.unnamed = true
 		link.askedExit = self.askedExit
@@ -373,6 +375,7 @@ func (self *testEgressLinks) askedArgs() []*sidecar.SidecarEgressLinkArgs {
 // all fail.
 type testEgressLink struct {
 	exitId    sidecar.Id
+	country   string
 	nat       *connect.LocalUserNat
 	remove    func()
 	unnamed   bool
@@ -420,7 +423,7 @@ func (self *testEgressLink) Exit() (sidecar.Id, string, bool, <-chan struct{}) {
 		})
 		return sidecar.Id{}, "", false, self.closed
 	}
-	return self.exitId, "", true, make(chan struct{})
+	return self.exitId, self.country, true, make(chan struct{})
 }
 
 func (self *testEgressLink) Close() {
@@ -990,4 +993,33 @@ func TestEgressWindowBound(t *testing.T) {
 		t.Errorf("the closed egress's window was left open")
 	}
 	third.Close()
+}
+
+// Ask for a country and require that very country before the first lookup.
+// Real connect NAT and the fake exit exercise the public session boundary.
+func TestModelEgressCountry(t *testing.T) {
+	for _, country := range []string{"CA", "de", ""} {
+		world := newTestEgressWorld(t)
+		world.links.country = country
+		egress := world.egress(nil, nil)
+		session, err := egress.Session(t.Context(), &sidecar.SidecarEgressSessionArgs{Egress: sidecar.AclComputeEgressAuto, Country: "ca"})
+		asked := world.links.askedArgs()
+		if len(asked) != 1 || asked[0].Country != "ca" {
+			t.Fatalf("country selector missing: %v", asked)
+		}
+		if country != "CA" {
+			if err == nil || session != nil || !world.links.opened[0].isClosed() {
+				t.Fatalf("the exit in %q was usable", country)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, seen := session.Exit()
+		session.Close()
+		if seen != country {
+			t.Fatal(seen)
+		}
+	}
 }

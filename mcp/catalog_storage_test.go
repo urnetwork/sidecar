@@ -219,7 +219,7 @@ func TestMcpCatalogHasNoStorageOrCloudTool(t *testing.T) {
 // a method called Join could expose one of these acts without spelling out storage or cloud.
 func TestMcpCatalogNamesAreReviewed(t *testing.T) {
 	reviewedNames := []string{
-		"evs_repos", "evs_list", "evs_history", "evs_read", "evs_drop_preview", "evs_write", "evs_delete",
+		"evs_repos", "evs_find", "evs_list", "evs_history", "evs_read", "evs_drop_preview", "evs_write", "evs_delete",
 		"mail_list", "mail_read", "mail_send", "mail_aliases", "mail_alias_create", "mail_alias_delete",
 		"socket_list", "socket_status", "socket_listen", "socket_unlisten",
 		"tls_publish", "tls_unpublish",
