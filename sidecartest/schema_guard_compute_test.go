@@ -26,6 +26,7 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		// a call's reservation against a prepaid USDC account (QD-1793)
 		{Kind: MetadataFamilyTable, Name: "compute_usdc_request"},
 		{Kind: MetadataFamilyTable, Name: "compute_direct_usd_request"},
+		{Kind: MetadataFamilyTable, Name: "compute_tee_grant"},
 	},
 	"compute-2": {
 		{Kind: MetadataFamilyRedis, Name: "{cmpk_}"}, {Kind: MetadataFamilyTable, Name: "compute_lot"},

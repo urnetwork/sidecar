@@ -105,7 +105,6 @@ func TestComputeTeeRelayRefusesCrossedGrantAndRoute(t *testing.T) {
 		func(w *testTeeRelay) { w.header.CatalogVersion++ },
 		func(w *testTeeRelay) { w.header.InstanceId = "unlisted" },
 		func(w *testTeeRelay) { w.header.E2ENonce = "unlisted" },
-		func(w *testTeeRelay) { w.header.Stream = false },
 		func(w *testTeeRelay) { w.terms.inputPrice++ },
 		func(w *testTeeRelay) { w.pinned.invoke.Path = "/other" },
 		func(w *testTeeRelay) { w.policy.Version++ },

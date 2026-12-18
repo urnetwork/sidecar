@@ -53,7 +53,9 @@ type testComputeRequest struct {
 	authorization string
 	dpop          string
 	contentType   string
-	body          []byte
+	// every header it carried
+	header http.Header
+	body   []byte
 }
 
 // A broker over TLS that answers each request by script, recording what it saw.
@@ -75,6 +77,7 @@ func newTestComputeBroker(t *testing.T, answer func(index int, request *testComp
 			authorization: request.Header.Get("Authorization"),
 			dpop:          request.Header.Get(computeServiceDpopHeader),
 			contentType:   request.Header.Get("Content-Type"),
+			header:        request.Header.Clone(),
 			body:          body,
 		}
 		broker.stateLock.Lock()

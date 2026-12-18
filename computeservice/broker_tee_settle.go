@@ -74,9 +74,10 @@ func (self computeTeeRequest) owns(stream *ComputeStream) bool {
 }
 
 // The caller's authenticated selection must match the existing nine-field header. Informational
-// token maxima can never reduce a hold. Only the streaming codec has a bounded relay here.
+// token maxima can never reduce a hold. A streamed call has the bounded frame relay and a buffered one
+// (stream false) the whole-answer carriage of QD-1832.
 func (self computeTeeRequest) matches(header *protocol.ComputeInferHeader) bool {
-	return header != nil && header.Stream && header.Model == self.model && header.CatalogVersion == self.catalogVersion &&
+	return header != nil && header.Model == self.model && header.CatalogVersion == self.catalogVersion &&
 		bytes.Equal(header.RequestId, self.requestId[:]) &&
 		((self.agentId == (sidecar.Id{}) && len(header.AgentId) == 0) ||
 			(self.agentId != (sidecar.Id{}) && bytes.Equal(header.AgentId, self.agentId[:])))
@@ -220,7 +221,7 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 	ctx, cancel := context.WithTimeout(ctx, self.settings.InvokeTimeout)
 	defer cancel()
 	call := ComputeInvoke{InstanceId: header.InstanceId, E2eNonce: header.E2ENonce,
-		Envelope: slices.Clone(envelope), Stream: true}
+		Envelope: slices.Clone(envelope), Stream: header.Stream}
 	terms, ok := self.authorized(ctx, request)
 	if !ok || !request.owns(stream) {
 		return nil, errComputeTeeRefused
@@ -266,7 +267,11 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 		return nil, errComputeTeePending
 	}
 	answer := &computeTeeAnswer{ReadCloser: reply.Body, remaining: self.settings.AnswerMaxByteCount}
-	if relayComputeInferBody(ctx, stream, answer, computeInferChutesSseLf, self.settings.FrameMaxByteCount) != nil || !answer.read {
+	if call.Stream {
+		if relayComputeInferBody(ctx, stream, answer, computeInferChutesSseLf, self.settings.FrameMaxByteCount) != nil || !answer.read {
+			return nil, errComputeTeePending
+		}
+	} else if relayComputeInferBuffered(ctx, stream, answer) != nil || !answer.read {
 		return nil, errComputeTeePending
 	}
 	return self.settle(ctx, op, reply.RequestId)
@@ -276,7 +281,7 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 // additional cross-check, never the recovery authority. Reconciliation may have no reply id.
 // The ledger compares the entire operation to its committed admission before recording a decision.
 func (self *computeTeeBroker) settle(ctx context.Context, op computeTeeOperation, replyId string) (*computeTeeCharge, error) {
-	if !self.ready() || ctx.Err() != nil || op.opKey == (sidecar.Id{}) {
+	if !self.canSettle() || ctx.Err() != nil || op.opKey == (sidecar.Id{}) {
 		return nil, errComputeTeePending
 	}
 	if !computePrepareTokenValid(op.lookupId, self.settings.IdMaxByteCount) {
