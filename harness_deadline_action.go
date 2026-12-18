@@ -194,12 +194,12 @@ func (self *harnessAgent) retireParkWithLock(record harnessTimedPark) {
 	state := &self.deadline
 	if state.retired == nil {
 		state.retired = map[Id]bool{}
-		state.retiredCalls = map[string]bool{}
+		state.retiredCalls = map[Id]bool{}
 	}
 	if record.Approval != (Id{}) {
 		state.retired[record.Approval] = true
 	}
-	state.retiredCalls[record.Call] = true
+	state.retiredCalls[record.Parked] = true
 }
 
 // Fail closed on malformed, copied or reattributed retirement entries.
@@ -242,7 +242,7 @@ func (self *HarnessCall) mayReserve(approval Id) bool {
 	}
 	state := &self.agent.deadline
 	state.lock.Lock()
-	blocked := state.retired[approval] || state.retiredCalls[self.toolCallId]
+	blocked := state.retired[approval] || state.retiredCalls[self.parkedInvocation]
 	state.lock.Unlock()
 	return !blocked && self.timer.available()
 }
