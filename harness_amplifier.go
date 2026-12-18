@@ -151,7 +151,7 @@ func (self *harnessAgent) guardStop(ctx context.Context, reason, explanation str
 
 // Detect stuck work only after the results were journaled. A later identical
 // response gets a new turn and still spends the usual budget.
-func (self *harnessAgent) checkLoop(ctx context.Context, message *HarnessPiMessage, results []*HarnessPiMessage, messages *[]*HarnessPiMessage) *harnessRunEnd {
+func (self *harnessAgent) checkLoop(ctx context.Context, reviews *harnessStepReviews, message *HarnessPiMessage, results []*HarnessPiMessage, messages *[]*HarnessPiMessage) *harnessRunEnd {
 	guard := &self.amplifier
 	settings := self.harness.settings
 	calls := message.ToolCalls()
@@ -187,7 +187,7 @@ func (self *harnessAgent) checkLoop(ctx context.Context, message *HarnessPiMessa
 				break
 			}
 		}
-		text = self.stuckAdvice(ctx, text)
+		reviews.consult(self, text)
 		if err := self.steerAmplifier(ctx, point, text, messages); err != nil {
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
