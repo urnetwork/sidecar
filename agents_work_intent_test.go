@@ -15,7 +15,7 @@ type testAgentWorkIntentSchema struct {
 	MaxLength  int                                  `json:"maxLength"`
 	MaxItems   int                                  `json:"maxItems"`
 	Required   []string                             `json:"required"`
-	Enum       []string                             `json:"enum"`
+	Enum       []json.RawMessage                    `json:"enum"`
 	Properties map[string]testAgentWorkIntentSchema `json:"properties"`
 	Items      *testAgentWorkIntentSchema           `json:"items"`
 }
@@ -39,7 +39,11 @@ func TestAgentWorkIntentToolSchema(t *testing.T) {
 		also.MaxItems != 5 || unclear.MaxItems != 3 || also.Items == nil || unclear.Items == nil {
 		t.Fatalf("intent declaration: %s", tool.Schema())
 	}
-	if also.Items.Properties["text"].MaxLength != 120 || !reflect.DeepEqual(also.Items.Properties["kind"].Enum, []string{"do", "offer"}) ||
+	steps := properties["steps"]
+	if steps.Items == nil || !reflect.DeepEqual(steps.Items.Properties["pass"].Enum, []json.RawMessage{json.RawMessage("1"), json.RawMessage(`"later"`)}) {
+		t.Fatalf("work pass declaration: %s", tool.Schema())
+	}
+	if also.Items.Properties["text"].MaxLength != 120 || !reflect.DeepEqual(also.Items.Properties["kind"].Enum, []json.RawMessage{json.RawMessage(`"do"`), json.RawMessage(`"offer"`)}) ||
 		unclear.Items.Properties["text"].MaxLength != 120 || unclear.Items.Properties["default"].MaxLength != 120 ||
 		unclear.Items.Properties["question"].MaxLength != 120 {
 		t.Fatalf("intent item declaration: %s", tool.Schema())
