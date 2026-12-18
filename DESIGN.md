@@ -26449,7 +26449,7 @@ cost       one daily event per Team and daily meter. Hourly windows would send 2
 
 **D-QUOTA-17 (owner decision [816](#od-816), answer 14, amended by CO-139).** A lapse on its own does not start a free mail grace for storage on credits. Use the hosted balance while funded. At suspension the store refuses new payload, mail deposits included.
 
-**D-QUOTA-18 (proposed).** A fall to Community is a chosen downgrade only when the market records the customer's own cancellation, Stripe's `cancel_at_period_end` or `cancellation_details.reason` `cancellation_requested`, the App Store's `expirationIntent` 1, Google Play's `userInitiatedCancellation`, and a lapse otherwise, a reason the market cannot give included. Market cancellation reasons remain historical facts. A suspension's timestamp alone starts 20.7's deletion clock for storage on credits.
+**D-QUOTA-18 (adopted by the owner 2026-12-02, QD-1680).** A fall to Community is a chosen downgrade only when the market records the customer's own cancellation, Stripe's `cancel_at_period_end` or `cancellation_details.reason` `cancellation_requested`, the App Store's `expirationIntent` 1, Google Play's `userInitiatedCancellation`, and a lapse otherwise, a reason the market cannot give included. Market cancellation reasons remain historical facts. A suspension's timestamp alone starts 20.7's deletion clock for storage on credits.
 
 **D-QUOTA-19 (owner decision [816](#od-816), answer 22, amended by CO-139).** No former plan limit supplies a mail allowance on credits. Keep the regular mail caps, over-limit checks and suspension state.
 
