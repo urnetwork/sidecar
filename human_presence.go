@@ -101,7 +101,17 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 		return nil, ErrHumanInputUnavailable
 	}
 	authority, identity, own, err := self.standing(request.DeviceId)
-	if err != nil || len(authority.LiveKeys(identity.SidecarId)) == 0 {
+	if err != nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	usable := false
+	for _, key := range authority.LiveKeys(identity.SidecarId) {
+		if _, err := PresenceKeyAlg(key); err == nil && bytes.Equal(key.GetMemberId(), own.MemberId.Bytes()) {
+			usable = true
+			break
+		}
+	}
+	if !usable {
 		return nil, ErrHumanInputUnavailable
 	}
 	shown := *request
@@ -122,6 +132,10 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 	transcript, err := request.Approval(answer.Uses)
 	if err != nil {
 		return nil, ErrHumanInputField
+	}
+	displayed, err := shown.Approval(answer.Uses)
+	if err != nil || !bytes.Equal(displayed, transcript) {
+		return nil, ErrHumanInputDeclined
 	}
 	body := humanInputAuthorization(identity.NetworkId, own.MemberId, transcript)
 	authority, now, member, err := self.standing(request.DeviceId)

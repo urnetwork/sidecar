@@ -14,3 +14,7 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-lean` 919ef6c1b0b6b93b34d3c5e6f3704f62d0280b7d5785c1384c6f82d79962a333: Declare the thread tools and the requests tracked by work_plan. Each run on this head rewrites its cache once.
 - `local-guided` 54d95906f4acb657b61d50c4d3910b8701a630c2853a9a92f631d01ab4e8a10c: Declare the thread tools and the requests tracked by work_plan. Each run on this head rewrites its cache once.
 - `local-lean` 74d1386e5716203f8194f86127a2c4789b4e0b47458ab05023aa9f05b7dcc376: Declare the thread tools and the requests tracked by work_plan. Each run on this head rewrites its cache once.
+- `enclave-guided` ed6e696ffd5a256fbd289c5a09672de0ad5921847c1678bab73601b4eca7bd61: Show a private input example and sending rules in all skill profiles Each run on this head rewrites its cache once.
+- `enclave-lean` f903cf3e35a6ea273ac4374fa3cafb6c29d0ad277c4f3f3aeb00a4952cc6bab9: Show a private input example and sending rules in all skill profiles Each run on this head rewrites its cache once.
+- `local-guided` 99355e2ac930b60480279e0d30c14776cc09d5a014d360a65833731004b92a65: Show a private input example and sending rules in all skill profiles Each run on this head rewrites its cache once.
+- `local-lean` 16453dfa80d07633a4cc6fc63e3da04be584621c0874af22ea1737bf13b8c9eb: Show a private input example and sending rules in all skill profiles Each run on this head rewrites its cache once.
