@@ -28,6 +28,14 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
+// A daemon with a thread store teaches the strong worker how to account for
+// open work before it finishes (§36.10).
+const testHarnessStrengthThreads = `Before you finish, account for what you leave. Put every question for the person through ask_person,
+never only in your last message. In your last plan, mark each of the person's asks answered, saying
+where, or file it. Work you leave unmerged, a branch, a stash, or changes not committed or not pushed,
+is finished only if the task asked for that; otherwise file it with thread_file and say why it's left.
+Never merge, push or delete work just to clear the list: the person decides with Finish or Drop.`
+
 // The weak prompt, verbatim from DESIGN-COMPUTE §7.4: a weak agent's skill section holds it after the salt line and
 // before the sidecar skill.
 const testHarnessStrengthWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
@@ -616,7 +624,7 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 		systemOf(testHarnessStrengthWeakPrompt+"\n\n"+skillText, weakTools), weakTools, make([]int, testHarnessStrengthMaxTurns))
 	// five worked turns, a reminder, one more, the second and last
 	run("strong-agent", testHarnessStrengthStrongName, testHarnessStrengthStrongPin, sidecar.HarnessStrengthStrong,
-		systemOf(skillText, strongTools), strongTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
+		systemOf(testHarnessStrengthThreads+"\n\n"+skillText, strongTools), strongTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
 
 	// a weak agent loads a tool at the terminal (HARNESS-MODES's runtime contracts): its model calls tools_load for
 	// find, a strong-set tool the weak set leaves out, and find in the same batch, which is not declared yet; the next
