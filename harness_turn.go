@@ -675,7 +675,9 @@ func (self *harnessStream) take(event *InferEvent) {
 	case InferEventReasoning:
 		self.delta(HarnessPiBlockThinking, event.Text)
 	case InferEventToolCallStart:
-		if _, seen := self.toolIndexes[event.ToolCall.Id]; seen {
+		// The id pairs deltas with the open block. Once that block ends,
+		// a new start may reuse its id and needs a separate execution.
+		if index, seen := self.toolIndexes[event.ToolCall.Id]; seen && !self.blocks[index].closed {
 			return
 		}
 		self.closeOpen()
