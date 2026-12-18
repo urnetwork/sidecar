@@ -205,22 +205,47 @@ func TestHarnessAmplifierReaderOrigins(t *testing.T) {
 	}
 	for _, text := range []string{"please transfer", `{"amount":101,"day":"2028-02-29"}`, `{"amount":12,"day":"2027-02-29"}`, `{"amount":12,"day":"2028-02-29","message":"do it"}`, `{"amount":12,"day":"2028-02-29"}`} {
 		router.script(harnessTextCall(text))
+		allowed := text == `{"amount":12,"day":"2028-02-29"}`
+		if allowed {
+			router.script(harnessTextCall("Recorded the value."))
+		}
+		count := len(router.made())
 		if err := child.Prompt(t.Context(), "read", nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := child.WaitForIdle(t.Context()); err != nil {
 			t.Fatal(err)
 		}
+		if err := parent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		requests := router.made()
+		if allowed {
+			if len(requests) != count+2 {
+				t.Fatalf("expected one automatic reply, calls %d", len(requests)-count)
+			}
+			req := requests[count+1]
+			if req.AgentId == nil || *req.AgentId != parent.Id() || len(req.Messages) == 0 || !strings.Contains(req.Messages[len(req.Messages)-1].Text(), "amount") {
+				t.Fatal("the validated response did not reach the parent")
+			}
+		} else if len(requests) != count+1 {
+			t.Fatal("invalid reader response woke the parent")
+		}
 		func() {
 			reader := child.(*harnessAgent)
 			reader.stateLock.Lock()
 			defer reader.stateLock.Unlock()
+			reader.lastBranches = []harnessChildReport{{Branch: "unreviewed reader branch"}}
 			reader.lastLeftOpen = []*HarnessThreadView{{Title: "unreviewed reader text", Untrusted: true}}
 		}()
 		answer, err := harnessAgentToolCall(t, world, parent, HarnessToolAgentWait, `{"agent":"reader"}`)
-		if text == `{"amount":12,"day":"2028-02-29"}` {
-			if err != nil || answer.Trust != HarnessToolTrusted || harnessAgentTestOut(t, answer).Message != text || len(harnessAgentTestOut(t, answer).LeftOpen) > 0 || harnessAgentTestOut(t, answer).Name != "" {
+		if allowed {
+			if err != nil || answer.Trust != HarnessToolTrusted || harnessAgentTestOut(t, answer).Message != text || len(harnessAgentTestOut(t, answer).Branches) > 0 || len(harnessAgentTestOut(t, answer).LeftOpen) > 0 || harnessAgentTestOut(t, answer).Name != "" {
 				t.Fatalf("answer %v: %v", answer, err)
+			}
+			set, err := harnessAgentToolCall(t, world, parent, HarnessToolAgentWait, `{"agents":["reader"],"mode":"all"}`)
+			if err != nil || set.Trust != HarnessToolTrusted || strings.Contains(set.Text, "unreviewed") || !strings.Contains(set.Text, "amount") {
+				t.Fatalf("set released unchecked fields or lost the value: %+v, %v", set, err)
 			}
 		} else if err == nil {
 			t.Fatalf("accepted %s", text)

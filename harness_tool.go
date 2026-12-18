@@ -107,6 +107,7 @@ var (
 // the call's id, Emit for the tool's cards and Ask for a ui_request, and whether a person watches. Built by the loop
 // for each call; safe for concurrent use.
 type HarnessCall struct {
+	job      *harnessJob
 	readback harnessReadback
 	// A plan-first turn may execute only reads.
 	planFirst     bool
@@ -129,6 +130,18 @@ type HarnessCall struct {
 	// Frozen from this run's strength and per-model measurements before the call.
 	parseGates    bool
 	commandSyntax bool
+	// Whether the loop parks the call once its action waits for a person (harness_wait_park.go), nil for never.
+	parkable func() bool
+	// The native caller whose lifetime owns pending questions and approvals.
+	agent *harnessAgent
+	// The approvals a parked call made again already announced, which approval_pending does not show twice.
+	announcedApprovals []Id
+	// A native dialog encountered during preflight, and a single answer to the identical preflight on replay.
+	parkedDialog *harnessParkedError
+	// A service or calendar batch can request an approval while preparing its one effect.
+	parkedRequest *harnessParkedError
+	resumingTier  string
+	dialogAnswer  *harnessDialogAnswer
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of
@@ -244,6 +257,11 @@ func (self *HarnessCall) Ask(ctx context.Context, request *HarnessUiRequest) (*H
 		}
 		return nil, ErrHarnessUiUnattached
 	}
+	if request != nil && self.agent != nil && self.outcome == nil && self.Attached() {
+		if response, err := self.parkDialog(request); response != nil || err != nil {
+			return response, err
+		}
+	}
 	return self.ask(ctx, request)
 }
 
@@ -322,6 +340,12 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if call.planFirst && tier != HarnessToolTierRead {
 		return nil, errHarnessPlanning
 	}
+	if ctx.Value(harnessReadOnlyKey{}) != nil && tier != HarnessToolTierRead {
+		return nil, ErrHarnessToolTierInvalid
+	}
+	if call.resumingTier != "" && tier != call.resumingTier {
+		return nil, ErrHarnessToolUngated
+	}
 	call.tier = tier
 	ctx, done := harnessObserveToolWork(ctx, call)
 	defer done()
@@ -332,13 +356,16 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 			return nil, fmt.Errorf("%w: %s", ErrHarnessToolUngated, call.toolName)
 		}
 		request, err := outward.Outward(ctx, call, args)
+		if call.parkedDialog != nil {
+			return nil, call.parkedDialog
+		}
 		if err != nil {
 			return nil, err
 		}
 		if call.run == nil {
 			return nil, ErrSidecarGateDenied
 		}
-		outcome, err := call.run.authorize(ctx, request, call.approvalWait)
+		outcome, err := call.run.authorize(ctx, request, call)
 		if err != nil {
 			return nil, err
 		}
@@ -347,7 +374,19 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if update == nil {
 		update = func(*HarnessToolUpdate) {}
 	}
+	if call.job != nil {
+		if err := call.job.begin(ctx); err != nil {
+			return nil, err
+		}
+	}
 	result, err := tool.Execute(harnessCallContext(ctx, call), call.toolCallId, args, update)
+	if call.parkedRequest != nil {
+		return nil, call.parkedRequest
+	}
+	if err != nil && call.parkedDialog != nil {
+		// Some tools replace the broker's error with their own refusal.
+		return nil, call.parkedDialog
+	}
 	if err != nil {
 		return nil, err
 	}

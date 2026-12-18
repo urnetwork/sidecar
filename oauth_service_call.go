@@ -679,7 +679,7 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 	defer access.Clear()
 	if judgment.call.Class == ServiceRuleRead {
 		result, err := self.read(ctx, env, judgment, access, arguments)
-		return result, label, err
+		return result, label, serviceUnavailableError(err, label, judgment.definition.Name)
 	}
 	// as the run reads now: one that took taint while the token was fetched, or while its rates were taken, asks for
 	// approval
@@ -698,13 +698,13 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 		if err == nil {
 			self.verifyMutation(ctx, env, judgment.call, arguments, result)
 		}
-		return result, label, err
+		return result, label, serviceUnavailableError(err, label, judgment.definition.Name)
 	}
 	result, err := self.writeNow(ctx, judgment, access, arguments)
 	if err == nil {
 		self.verifyMutation(ctx, env, judgment.call, arguments, result)
 	}
-	return result, label, err
+	return result, label, serviceUnavailableError(err, label, judgment.definition.Name)
 }
 
 // A mark that could not be written, as a refusal: a *ServiceError or *ServiceToolError as it is (service_model), and

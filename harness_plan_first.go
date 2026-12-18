@@ -29,6 +29,7 @@ type harnessPlanning struct {
 // The last accepted plan as a compact card. Intent and titles are model
 // output. The select choices are separate native fields.
 func (self *harnessAgent) currentPlan() (uint64, string) {
+	settings := self.harness.workSettings()
 	work := &self.run.work
 	work.stateLock.Lock()
 	defer work.stateLock.Unlock()
@@ -54,16 +55,59 @@ func (self *harnessAgent) currentPlan() (uint64, string) {
 			fmt.Fprintf(&card, "%s · %s%s\n", item.Text, item.Default, item.Question)
 		}
 	}
-	for _, row := range current.steps {
-		fmt.Fprintf(&card, "%s · %s\n", row.step.Id, row.step.Title)
+
+	view := current.snapshotWithLock(work.revision, work.observedAt, settings.FinishedStepWindow, 0)
+	if graph := view.Graph; graph != nil {
+		for i, lane := range graph.Lanes {
+			fmt.Fprintf(&card, "Lane %d · %s\n", i+1, strings.Join(lane, " · "))
+		}
+		if len(graph.CriticalPath) > 0 {
+			fmt.Fprintf(&card, "Critical path · %s", strings.Join(graph.CriticalPath, " → "))
+			if graph.Estimate > 0 {
+				fmt.Fprintf(&card, " · %d min", graph.Estimate)
+			}
+			card.WriteByte('\n')
+		}
+		if len(graph.Ready) > 0 {
+			fmt.Fprintf(&card, "Ready · %s\n", strings.Join(graph.Ready, ", "))
+		}
+	}
+	for _, step := range view.Steps {
+		fmt.Fprintf(&card, "%s · %s · pass %s", step.Id, step.Title, step.Pass.String())
+		if step.Estimate > 0 {
+			fmt.Fprintf(&card, " · %d min", step.Estimate)
+		}
+		if step.Skeleton {
+			card.WriteString(" · minimum path")
+		}
+		if step.Agent {
+			card.WriteString(" · child agent")
+		}
+		if len(step.After) > 0 {
+			fmt.Fprintf(&card, " · after %s", strings.Join(step.After, ", "))
+		}
+		if len(step.Makes) > 0 {
+			fmt.Fprintf(&card, " · makes %s", strings.Join(step.Makes, ", "))
+		}
+		if view.Graph != nil && view.Graph.BlockedBy[step.Id] != "" {
+			fmt.Fprintf(&card, " · waiting for %s", view.Graph.BlockedBy[step.Id])
+		}
+		card.WriteByte('\n')
 	}
 	return work.revision, HarnessSanitize(card.String())
+}
+
+// Publish plan transitions to the workers that can remake parked calls.
+func (self *harnessAgent) setPlanning(plan harnessPlanning) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.planning = plan
 }
 
 // A start or revision stays read-only across all calls in the same batch.
 func (self *harnessAgent) beginPlan(ctx context.Context, messages *[]*HarnessPiMessage) error {
 	revision, _ := self.currentPlan()
-	self.planning = harnessPlanning{required: true, revision: revision}
+	self.setPlanning(harnessPlanning{required: true, revision: revision})
 	return self.steerAmplifier(ctx, nil, "Plan first. Read what you need and report work_plan with the intent and steps. Wait for Go before writing.", messages)
 }
 
@@ -99,7 +143,13 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		if err := self.steerAmplifier(ctx, nil, "The person selected Go. Follow the approved plan. All ordinary permissions and approval checks still apply.", messages); err != nil {
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
-		self.planning = harnessPlanning{}
+		self.setPlanning(harnessPlanning{})
+		if err := self.startReadySteps(ctx); err != nil {
+			if ctx.Err() != nil {
+				return self.aborted()
+			}
+			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+		}
 	case "Steer":
 		answer, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiInput, Title: "How should the plan change?"})
 		if err != nil || answer == nil || answer.Cancelled || answer.Value == nil || strings.TrimSpace(*answer.Value) == "" {

@@ -217,7 +217,9 @@ func TestHarnessTaintedParentChildStartsTainted(t *testing.T) {
 // settles.
 func TestHarnessLaunchLimitsEightAtWorkFourDeep(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
-	world := newHarnessLaunchTestWorld(t, router, nil)
+	settings := DefaultHarnessSettings()
+	settings.AgentConcurrentCount = 8
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Settings: settings})
 	root := world.agent(t, &HarnessAgentSpec{Name: "root"})
 	parentId := root.Id()
 	for depth := 2; depth <= 4; depth++ {
