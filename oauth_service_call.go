@@ -566,11 +566,17 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 	response, err := session.Do(request)
 	if err != nil {
 		if filled != nil {
-			return nil, sent.Load(), serviceRefusal(ServiceCodeUnreachable, nil, "the human-only request did not complete")
+			// Drop private transport details before classifying the deadline.
+			err = serviceRefusal(ServiceCodeUnreachable, nil, "the human-only request did not complete")
 		}
 		return nil, sent.Load(), failed(err)
 	}
 	defer response.Body.Close()
+	// A transport may deliver headers while the clock cancels the request.
+	// A late status cannot settle a write, authorize a retry or release a body.
+	if err := failed(nil); err != nil {
+		return nil, true, err
+	}
 	answer := &serviceAnswer{status: response.StatusCode, header: response.Header}
 	defer answer.maskHuman(values)
 	if answer.redirected() {
