@@ -293,3 +293,28 @@ func TestFileLinkSharedWorkspaceCalls(t *testing.T) {
 		t.Fatal("calls retained after delivery or failure")
 	}
 }
+
+// A tool can move a just-written tracked file before any rescan has had
+// the opportunity to observe the filesystem's timestamp.
+func TestFileLinkGitMoveAcrossClocks(t *testing.T) {
+	world := newGitTestToolWorld(t, nil)
+	world.workspace.names.setDevice(NewId())
+	world.workspace.clock = world.tool.settings.Clock
+	world.git("-C", "repo", "init")
+	world.write("repo/old.md", "draft")
+	world.git("add", "-A")
+	world.git("commit", "-m", "draft")
+	world.write("repo/old.md", "ready")
+	before := world.workspace.names.snapshot().paths["repo/old.md"]
+	if before == nil || before.info == nil || before.file.ChangedSeconds == before.info.ModTime().Unix() {
+		t.Fatal("expected the Git fixture clock to differ from the disk")
+	}
+	if _, result := world.git("mv", "old.md", "new.md"); result.ExitCode != 0 {
+		t.Fatal(result)
+	}
+	body := world.recordFiles("c", nil)
+	sum := sha256.Sum256([]byte("ready"))
+	if len(body.Links) != 1 || body.Links[0].Kind != 5 || body.Links[0].Path != "repo/new.md" || !bytes.Equal(body.Links[0].FileId, before.file.FileId.Bytes()) || !bytes.Equal(body.Links[0].Sha256, sum[:]) {
+		t.Fatal("git mv did not record the just-written file across clocks")
+	}
+}

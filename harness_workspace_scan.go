@@ -84,13 +84,18 @@ func (self *harnessWorkspace) rescanNames(held string) error {
 	}
 	inside := func(name string) bool { return held == "." || name == held || strings.HasPrefix(name, held+"/") }
 	type fingerprint struct {
-		size    uint64
+		size    int64
 		seconds int64
+	}
+	// Publication times come from the Harness clock. Compare the disk
+	// timestamps on both sides of a move before checking the inode.
+	metadata := func(info fs.FileInfo) fingerprint {
+		return fingerprint{size: info.Size(), seconds: info.ModTime().Unix()}
 	}
 	missing := map[fingerprint][]*fileCandidate{}
 	for name, row := range old.paths {
 		if inside(name) && row.info != nil && (names[name] == nil || !os.SameFile(row.info, names[name].info)) {
-			key := fingerprint{size: row.file.Size, seconds: row.file.ChangedSeconds}
+			key := metadata(row.info)
 			missing[key] = append(missing[key], row)
 		}
 	}
@@ -99,7 +104,7 @@ func (self *harnessWorkspace) rescanNames(held string) error {
 			row.retainFileIdentity(previous)
 			continue
 		}
-		key := fingerprint{size: row.file.Size, seconds: row.file.ChangedSeconds}
+		key := metadata(row.info)
 		for _, candidate := range missing[key] {
 			if os.SameFile(candidate.info, row.info) {
 				row.retainFileIdentity(candidate)
@@ -150,11 +155,12 @@ func (self *workspaceNames) publishScan(old *workspaceSnapshot, names map[string
 	}
 }
 
-// Carry a known digest over a metadata-only rescan, including a rename.
+// Carry the publication time and digest over a metadata-only rescan, including a rename.
 // A changed size or modification time makes that digest unavailable.
 func (self *fileCandidate) retainFileIdentity(previous *fileCandidate) {
 	self.file.FileId = previous.file.FileId
 	if self.info.Mode().IsRegular() && previous.info.Size() == self.info.Size() && previous.info.ModTime().Equal(self.info.ModTime()) {
+		self.file.ChangedSeconds = previous.file.ChangedSeconds
 		self.digest = previous.digest
 	}
 }
