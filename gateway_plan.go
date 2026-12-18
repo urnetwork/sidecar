@@ -9,35 +9,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"net/netip"
 	"slices"
 	"sync"
 )
-
-// A confirmed control method. A phone can read the desktop's reports but
-// cannot mutate a desktop grant through the person's shared models key.
-const DaemonMethodPlanGateway = "plan.gateway"
-
-// The answer names no credential and no account.
-type DaemonPlanGatewayParams struct {
-	Network string `json:"network,omitempty"`
-	Plan    string `json:"plan"`
-	Harness string `json:"harness"`
-	On      bool   `json:"on"`
-	Warning string `json:"warning"`
-}
-
-// The warning presented to the person by both CLI and desktop UI.
-func PlanGatewayWarning(planId, harness string) (string, error) {
-	app := map[string]string{HarnessModelsCodex: "Codex", HarnessModelsClaudeCode: "Claude Code"}[harness]
-	plan := map[string]string{PlanIdChatGpt: "ChatGPT", PlanIdGrok: "Grok"}[planId]
-	issuer := map[string]string{PlanIdChatGpt: "OpenAI", PlanIdGrok: "xAI"}[planId]
-	if app == "" || plan == "" {
-		return "", ErrGatewayGrantInvalid
-	}
-	return fmt.Sprintf("%s will use your %s plan through URnetwork. %s gives this login to one app, and may block your account for using it in another. URnetwork keeps a full, encrypted copy of these calls in your own vault.", app, plan, issuer), nil
-}
 
 // The host's own active desktop login. An enclave or unknown host is closed.
 func (self *Sidecar) gatewayPlanDevice() bool {
@@ -92,7 +67,7 @@ func (self *Sidecar) SetPlanGateway(ctx context.Context, origin SidecarActOrigin
 	if err != nil {
 		return err
 	}
-	_, memberId, err := end.who(origin)
+	me, memberId, err := end.who(origin)
 	if err != nil {
 		return err
 	}
@@ -105,7 +80,10 @@ func (self *Sidecar) SetPlanGateway(ctx context.Context, origin SidecarActOrigin
 	if err != nil {
 		return err
 	}
-	return grants.setPlan(ctx, origin, args)
+	if err := grants.setPlan(ctx, origin, args); err != nil {
+		return err
+	}
+	return self.reportPlanSwitches(ctx, end, me.SidecarId, memberId, args.Plan)
 }
 
 // The CLI registers the guarded method after attaching its process check.

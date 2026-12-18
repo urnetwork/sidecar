@@ -32,8 +32,12 @@ func init() {
 // The plans component on one Sidecar: its support log, the report its plan sources share, and its plan store, made
 // at first use, since the connection store it reads may construct after this component.
 type sidecarPlans struct {
-	supportLog SupportLogWriter
-	report     *planDefinitionsReport
+	// Per-network, short-lived second account decisions. Only a random
+	// request id and a one-shot response channel live here, never a token.
+	decisionLock sync.Mutex
+	decisions    map[string]chan bool
+	supportLog   SupportLogWriter
+	report       *planDefinitionsReport
 
 	storeLock sync.Mutex
 	store     *PlanStore
