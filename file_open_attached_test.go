@@ -1,0 +1,121 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// A carried person's session reaches a real workspace through both codecs.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+)
+
+// One synchronous round trip on an admitted in-process session.
+type testFileSessionLink struct {
+	caller   *HarnessRpcCodec
+	receiver *HarnessRpcCodec
+	handle   func(context.Context, *HarnessRpcCommand) (*HarnessRpcResponse, error)
+}
+
+// The receiver learns the caller's origin from the attach header alone.
+func (self *testFileSessionLink) Call(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+	if err := self.caller.WriteCommand(nil, command); err != nil {
+		return nil, err
+	}
+	request, err := self.receiver.ReadCommand()
+	if err != nil {
+		return nil, err
+	}
+	response, err := self.handle(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.receiver.WriteResponse(response); err != nil {
+		return nil, err
+	}
+	reply, event, err := self.caller.ReadRecord()
+	if event != nil {
+		return nil, ErrHarnessRpcMalformed
+	}
+	return reply, err
+}
+
+// A person can save the exact file read. A stale save cannot replace
+// another writer's bytes. Reusing a host label cannot revive the old link.
+func TestFileEditorAttachedWorkspace(t *testing.T) {
+	core, _ := newTestRemoteHarnessRoster(t)
+	// Unlock the committed identity for the same secret matcher used in production.
+	if !core.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) ||
+		!core.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: core.Identity().Generation}) {
+		t.Fatal("could not unlock the fixture enrollment")
+	}
+	workspace, err := newHarnessWorkspace(&harnessWorkspaceArgs{CapByteCount: 1024 * 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Remove()
+	workspace.names.setDevice(core.Identity().SidecarId)
+	const name = "notes.md"
+	if _, err := workspace.WriteFile(name, []byte("before")); err != nil {
+		t.Fatal(err)
+	}
+	agentId := NewId()
+	harness := &Harness{agents: map[Id]*harnessAgent{}}
+	harness.agents[agentId] = &harnessAgent{harness: harness, id: agentId, name: "writer", workspace: workspace}
+	// Install an already running harness without starting a daemon or its workers.
+	component := &sidecarHarness{harness: harness}
+	component.addOnce.Do(func() {})
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(harnessComponentName, func(*Sidecar) (*sidecarHarness, error) {
+			return component, nil
+		}, nil),
+	}))
+	if _, err := core.SecretMatcher(); err != nil {
+		t.Fatal(err)
+	}
+	attach := func() (fileOpenTarget, func()) {
+		t.Helper()
+		caller, receiver, _ := newTestHarnessRpcSession(t, testHarnessPersonHeader(), HarnessRpcModeSession, DefaultHarnessSettings())
+		detach, err := core.AttachFileSession("demo", &testFileSessionLink{caller: caller, receiver: receiver, handle: core.FileSessionHandler(agentId)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(detach)
+		target, err := core.fileRouteTarget(fileSaveRoute{Host: "demo"}, name, DefaultFileEditorSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return target, detach
+	}
+	ctx := t.Context()
+	target, detach := attach()
+	start, err := target.read(ctx, name)
+	if err != nil || string(start.data) != "before" || start.token == "" || start.location != "demo" {
+		t.Fatalf("read %v, %v", start, err)
+	}
+	saved, err := target.save(ctx, start, []byte("after"))
+	if err != nil || saved.token == start.token || !bytes.Equal(start.link.FileId, saved.link.FileId) {
+		t.Fatalf("save %v, %v", saved, err)
+	}
+	if data, _, err := workspace.ReadFile(name, 1024); err != nil || string(data) != "after" {
+		t.Fatalf("saved bytes %q, %v", data, err)
+	}
+	if _, err := workspace.WriteFile(name, []byte("parallel")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.save(ctx, saved, []byte("stale")); !errors.Is(err, ErrFileVersionChanged) {
+		t.Fatalf("stale save %v", err)
+	}
+	replacement, _ := attach()
+	detach()
+	if _, err := target.read(ctx, name); !errors.Is(err, ErrFileHostAway) {
+		t.Fatalf("old admission %v", err)
+	}
+	if _, err := replacement.save(ctx, saved, []byte("blind")); !errors.Is(err, ErrFileVersionChanged) {
+		t.Fatalf("unseen basis %v", err)
+	}
+	current, err := replacement.read(ctx, name)
+	if err != nil || string(current.data) != "parallel" {
+		t.Fatalf("replacement %v, %v", current, err)
+	}
+}
