@@ -22,6 +22,7 @@ import (
 
 // Local identity and non-exporting signer bound to the enrollment at open.
 type sshDeviceIdentity struct {
+	core     *Sidecar
 	network  Id
 	device   Id
 	registry *SshKeyRegistry
@@ -54,7 +55,7 @@ func (self *Sidecar) sshAttachIdentity() (*sshDeviceIdentity, error) {
 		return nil, ErrSshDeviceKeyRefused
 	}
 	return &sshDeviceIdentity{
-		network: identity.NetworkId, device: identity.SidecarId,
+		core: self, network: identity.NetworkId, device: identity.SidecarId,
 		registry: registry, signer: signer, settings: self.settings.Ssh,
 		active: func() bool {
 			current, err := keys.activeIdentity()
@@ -74,6 +75,8 @@ type sshDeviceGrant struct {
 	sourceKey ssh.PublicKey
 	targetKey ssh.PublicKey
 	identity  []byte
+	// Only the original signed activation can keep this link alive.
+	requested []byte
 }
 
 // The owner of a plain registered Ed25519 key. Certificates, even
@@ -109,11 +112,7 @@ func (self *sshDeviceGrant) verify() error {
 	if err != nil {
 		return ErrHarnessRpcRefused
 	}
-	if self.enclave != nil {
-		if !self.enclave.permits(self, acl, time.UnixMilli(at)) {
-			return ErrHarnessRpcRefused
-		}
-	} else if !acl.AllowsDeviceHarnessAttach(self.source, AclSidecarSubject(self.target), "agent", time.UnixMilli(at)) {
+	if !self.authorized(acl, time.UnixMilli(at)) {
 		return ErrHarnessRpcRefused
 	}
 	key := state.IdentityKey(self.source.Id)
@@ -157,6 +156,7 @@ func sshDeviceSession(command string) (Id, bool) {
 // One SSH channel carries one duplex codec. Closing interrupts the
 // underlying connection, including a caller blocked on a pending write.
 type sshDeviceLink struct {
+	exchange   []byte
 	launchOnly bool
 	grant      *sshDeviceGrant
 	channel    ssh.Channel
@@ -226,7 +226,7 @@ func (self *sshDeviceLink) sessionArgs(grant *sshDeviceGrant) *HarnessRemoteSess
 	return &HarnessRemoteSessionArgs{
 		fileGuest:    guest,
 		Link:         self,
-		enclaveEntry: grant.enclave != nil,
+		enclaveEntry: grant.enclave != nil && len(grant.requested) == 0,
 		Authorize: func(ctx context.Context, link HarnessAttachLink, peer Id) error {
 			if ctx.Err() != nil || link != self || peer != grant.source.Id {
 				return ErrHarnessRpcRefused

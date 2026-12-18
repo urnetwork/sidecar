@@ -130,6 +130,9 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	if err := grant.verify(); err != nil {
 		return nil, err
 	}
+	if len(grant.requested) != 0 && (origin == nil || origin.Kind != HarnessOriginPerson || sessionId != (Id{})) {
+		return nil, ErrHarnessRpcRefused
+	}
 	go ssh.DiscardRequests(requests)
 	go func() {
 		for channel := range channels {
@@ -195,7 +198,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	if err := grant.verify(); err != nil {
 		return nil, err
 	}
-	link := &sshDeviceLink{
+	link := &sshDeviceLink{exchange: append([]byte(nil), client.SessionID()...),
 		channel: channel, conn: conn, stop: stop, idle: idle, launchOnly: launchOnly, grant: grant,
 		header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: origin},
 	}

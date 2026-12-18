@@ -45,9 +45,16 @@ func (self *Sidecar) AttachRemoteHarness(ctx context.Context, name string, sessi
 	return self.openRemoteHarness(ctx, name, sessionId)
 }
 
-// Open the person's management view. This endpoint supports the existing
-// read-only list operation. File commands remain session-only.
+// Open the person's management view. Requested devices can be selected
+// by exact id without exposing a directory of another member's devices.
+// File commands belong only to the owner's separate session link.
 func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*HarnessRemoteSession, error) {
+	if self == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	if session, requested, err := self.requestedDeviceManagement(ctx, name); requested {
+		return session, err
+	}
 	return self.openRemoteHarness(ctx, name, Id{})
 }
 
@@ -206,6 +213,9 @@ func (self *HarnessRemoteSession) listAgents(ctx context.Context) ([]HarnessMana
 	var listing HarnessManageListReply
 	if !response.Success || json.Unmarshal(response.Data, &listing) != nil || listing.Agents == nil {
 		return nil, ErrHarnessRpcRefused
+	}
+	if sshRequestedManagement(self.codec.link) {
+		harnessRequestedList(&listing)
 	}
 	return listing.Agents, nil
 }

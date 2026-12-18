@@ -153,8 +153,23 @@ func (self *HarnessRemoteSession) Call(ctx context.Context, cmd *HarnessRpcComma
 
 // Internal management operations name just their own command. A restricted run can list only.
 func (self *HarnessRemoteSession) call(ctx context.Context, cmd *HarnessRpcCommand, commandType string) (*HarnessRpcResponse, error) {
-	if self.runLaunch && (commandType != HarnessRpcLaunchAgent && commandType != HarnessRpcManageSubscribe) || cmd == nil || cmd.Origin != nil || cmd.Field("agent") != nil ||
+	return self.callAddressed(ctx, cmd, commandType, nil)
+}
+
+// Serialize the signed message and its command in one management slot.
+func (self *HarnessRemoteSession) callAddressed(ctx context.Context, cmd *HarnessRpcCommand, commandType string, explicit *harnessManagementAddress) (*HarnessRpcResponse, error) {
+	if self.runLaunch && (commandType != HarnessRpcLaunchAgent && commandType != HarnessRpcManageSubscribe) || cmd == nil || cmd.Origin != nil ||
 		self.codec.Mode() == HarnessRpcModeManage && (cmd.Type != commandType || self.runList && cmd.Type != HarnessRpcListAgents) {
+		return nil, ErrHarnessRpcRefused
+	}
+	if cmd.Field("agent") != nil {
+		if self.codec.Mode() != HarnessRpcModeManage || !sshAgentManagement(self.codec.link) {
+			return nil, ErrHarnessRpcRefused
+		}
+		if _, ok := harnessManageCommand(cmd, sshRequestedManagement(self.codec.link)); !ok && cmd.Type != HarnessRpcPrompt && cmd.Type != HarnessRpcSteer && cmd.Type != HarnessRpcFollowUp {
+			return nil, ErrHarnessRpcRefused
+		}
+	} else if sshRequestedManagement(self.codec.link) && cmd.Type != HarnessRpcListAgents {
 		return nil, ErrHarnessRpcRefused
 	}
 	select {
@@ -174,6 +189,14 @@ func (self *HarnessRemoteSession) call(ctx context.Context, cmd *HarnessRpcComma
 	}
 	stop := context.AfterFunc(ctx, func() { self.Close() })
 	defer stop()
+	if cmd.Field("agent") != nil && (cmd.Type == HarnessRpcPrompt || cmd.Type == HarnessRpcSteer || cmd.Type == HarnessRpcFollowUp) {
+		if self.publishManagement(ctx, cmd, explicit) != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+		if _, ok := harnessManageCommand(cmd, sshRequestedManagement(self.codec.link)); !ok || !self.allowed(ctx) {
+			return nil, ErrHarnessRpcRefused
+		}
+	}
 	if err := self.codec.WriteCommand(nil, cmd); err != nil {
 		if !errors.Is(err, ErrHarnessRpcRefused) {
 			self.Close()
