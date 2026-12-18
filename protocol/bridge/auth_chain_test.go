@@ -210,3 +210,23 @@ func TestAuthEntryKindsAndPurposesStable(t *testing.T) {
 		t.Error("the purpose does not reach the signed bytes as written")
 	}
 }
+
+// A rows-only reader sees the exact revocation reason at field 24. Older rows encode no implicit lift.
+func TestSidecarRowRevokeReasonWire(t *testing.T) {
+	old := protowire.AppendTag(nil, 9, protowire.VarintType)
+	old = protowire.AppendVarint(old, 7)
+	for _, reason := range []SidecarRevokeReason{0, SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED, 77} {
+		want := bytes.Clone(old)
+		if reason != 0 {
+			want = protowire.AppendTag(want, 24, protowire.VarintType)
+			want = protowire.AppendVarint(want, uint64(reason))
+		}
+		row := &SidecarRow{}
+		if err := proto.Unmarshal(want, row); err != nil || row.GetRevokedAt() != 7 || row.GetRevokeReason() != reason {
+			t.Fatalf("decode field 24 as %d: %v", reason, err)
+		}
+		if got, err := (proto.MarshalOptions{Deterministic: true}).Marshal(row); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("encode reason %d: %x, want %x, %v", reason, got, want, err)
+		}
+	}
+}

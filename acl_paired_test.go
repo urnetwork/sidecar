@@ -515,6 +515,7 @@ func TestPairedStrongerRevocationPreventsLift(t *testing.T) {
 	net.everyVerifierAgrees()
 }
 
+// A base that predates field 24 or carries an unrecognized reason never authorizes re-pairing.
 func TestPairedLiftRequiresAnExplicitUnpairing(t *testing.T) {
 	net := newTestConfigNet(t)
 	device := net.admitPaired("pre-field-24")

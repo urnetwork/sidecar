@@ -125,6 +125,7 @@ func (self *Sidecar) verifyStoragePairedJoin(ctx context.Context, peer *StorageP
 		proto.Equal(proof.VerifiedAt, peer.joinAt)
 }
 
+// The current client binding from api, refusing a missing id or an omitted tagged flag.
 func (self *Sidecar) storagePairingIdentity(ctx context.Context, clientId Id) (*islandPairingIdentityReply, error) {
 	route := "GET /sidecar/identity?client_id=<client_id>"
 	api := self.sidecarApi
