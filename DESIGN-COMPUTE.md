@@ -14210,6 +14210,10 @@ tagged    a tagged sidecar, which never holds the person's key (DESIGN §8.5), r
 
 ### 37.6 The redaction list
 
+**Device-only until publication is verified (QD-1937, QD-2021).** Keep the active list and its local questions and observations sealed separately on this device. Show that scope. The owner-only secret repository holds `K_r` in reader envelopes. The reservation in RECORD.md §§6.3–4 grants no cross-device access. Only the owner's consented device or enclave may sign a version 1 record header for a kind 62 or 63 body, in the owner's vault alone. The daemon or SDK uses the observed source for an automatic act and the approver source for a personal one. Verify membership at the push, the predecessor and the committed body before accepting a version.
+
+**Published form.** Kind 62 `RedactionBody` identifies the decision by the full 32-byte HMAC and epoch. Its `replaces` refers to the exact previous version by `ContentRef`. Keep place, service and posting field to defined labels in the sealed body. Omit local context, value fragments, vendor suffixes, keys and unsaved human input. Rebuild grouped questions and outward-use reports from private history. A forgotten decision or dropped epoch leaves a tombstone against replay. A fresh encounter asks again.
+
 The owner asked to "remember the pattern (using a salted hash match)" (R-SCRUB-3; D-SCRUB-2, D-SCRUB-4):
 
 ```text
@@ -14319,6 +14323,10 @@ later     a continued or forked run has the markers but not the fills, which end
 ```
 
 ### 37.9 Redact: removed from all history
+
+**Release conditions (QD-1937, QD-2021).** Until authenticated publication, membership, replay protection, safe reads, purges and confirmations are implemented, keep historical rewriting closed and show only what the device has actually protected. Kind 63 `RedactedBody` links the previous body by `ContentRef` and carries the first entry's kind, one layer of replacement bytes and the erasure ID. A replacement is a view. It grants no approval or other authority and preserves the original visibility and expiry.
+
+Seal and verify the replacement by reading it back before erasing the previous body and closing the affected index. Preserve each signed header and the chain. Once redaction is known, withhold the superseded bytes even if recovery is incomplete. Require each holder's authenticated confirmation for the exact erasure, head and holder after read-back and purge, including mirrors, caches, spools, queues, returning devices and islands. Only authenticated removal can release a missing device from that requirement.
 
 Redacting removes a value from all of the person's history, past and future, on every device and in storage, so that a token that never left needn't be rotated: "scrubbing from history avoid having to rotate the tokens" (R-SCRUB-4; D-SCRUB-6):
 
