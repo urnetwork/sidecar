@@ -1,5 +1,6 @@
 //go:build !ios_extension
 
+// Cover bounded site and relying party lookups and recheck the chosen account before releasing a credential.
 package sidecar
 
 import (

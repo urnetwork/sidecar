@@ -1,5 +1,6 @@
 //go:build !sidecar_http && !sidecar_page && !js && !ios_extension
 
+// Exercise the one-receiver store probe and its daemon, custody, island and enrollment restrictions.
 package sidecar
 
 import (

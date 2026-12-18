@@ -1,5 +1,6 @@
 //go:build !sidecar_http && !sidecar_page && !js && !ios_extension
 
+// Verify live pairing and consent before a remote fill can return any secret.
 package sidecar
 
 import (
