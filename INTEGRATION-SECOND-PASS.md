@@ -1,6 +1,6 @@
 # Integration tests for the second pass
 
-[DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) holds every design change made since 2026-12-06, and each entry's tests. This file gathers those tests for the integration test developer: what each entry adds or changes, when it is built, the order and gates it runs under, what the harness needs, and an index of every test. [INTEGRATION.md](INTEGRATION.md) stays as it is until the second pass folds each entry in; its tests then join section 10, and the entry's row here becomes one line naming that commit.
+[DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) records each entry’s fold commit. This index gives the order, release gates, harness requirements and test links. The folded tests are in [INTEGRATION.md](INTEGRATION.md) §10.
 
 As of 2026-12-16: 487 new tests in thirty entries, 248 of them P0, 229 P1 and 10 P2. The 11 TEEP tests, 12 of the UPD tests, UPD-1 to UPD-11 and UPD-13, FL-7 and FL-9, HIMP-12, TIER-1 to TIER-30, and twenty CACHE tests, CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, gate version 0 and are built now. The other 411 gate the second pass. Nineteen tests already in INTEGRATION.md change: MODEL-4, GATE-1, MAIL-6 and BOT-2 now, with entry 10, PAY-1 and PAY-3 now, with entry 23, and BOT-6, PROG-3, SITE-7, BOT-11, BOT-7, BOT-8, MODEL-3, PAY-4, MODEL-7, TOOL-3, ENC-1, SAFE-1 and HELP-1 when their entries fold in; MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes. Entry 10 also changes entry 1's PAR-14, and entry 14 changes entry 1's PAR-17 and entry 3's DUE-3 and renames the modes in 15 more tests of entries 1, 3, 4 and 9. Entry 25 also changes entry 21's TEE-1, its idle step. Entry 28 revises MAIL-6 again and changes entry 6’s HUMAN-6. Entry 30 changes entry 27’s MERGE-6. Once all thirty entries are folded, section 10 plans 623 tests, 212 of them gating version 0.
 
@@ -25,7 +25,7 @@ As of 2026-12-16: 487 new tests in thirty entries, 248 of them P0, 229 P1 and 10
 - **Now, with entry 23:** [PAY-1](INTEGRATION.md#pay-1) buys a compute plan and credits by card and crypto in place of packs, and [PAY-3](INTEGRATION.md#pay-3)'s automatic credit is pay as you go, its indexer running on its month; both read as entry 23 gives them.
 - **Now: CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25** ([entry 25](DESIGN-SECOND-PASS.md#25-the-prompt-cache-maximized-to-minimize-cost-co-135-co-136)). The owner decided entry 25's core is built before the merge (CO-137: "Core before the merge (Recommended)" and "Pin before the merge (Recommended)"), so these twenty gate version 0 at M11, M12a, M12b and M13b, in wave 5: the TEE pin and its nonces, the meter and its 95% and 80% alarms, the miss labels, the prefix contract with its release test and summary fork, affinity, the markers, OpenAI's developer-message head and the cached-price check. CACHE-9 and CACHE-13 to CACHE-16 wait for the second pass. A test whose provider form isn't in the build yet runs its legs for the forms that are.
 - **Now, with entry 25:** entry 21's TEE-1 loses its 10-idle-minute redraw; it still gates the second pass, but the pin it tests is built now, by CACHE-17.
-- **With the second pass: everything else here.** Until the second pass starts, build to INTEGRATION.md as it reads (DESIGN-SECOND-PASS.md: "None of it governs the current build"). A test whose milestone reads "second pass, on M11" builds on M11's part of the current design.
+- **With the second pass: everything else here.** The design fold (QD-1838) keeps these release gates. A test whose milestone reads "second pass, on M11" builds on M11's part of the current design.
 - **Changed at the fold.** BOT-6, PROG-3, SITE-7, BOT-11, BOT-7 and BOT-8 change when entries 1, 4, 6, 8, 12 and 14 fold in, MODEL-3 and PAY-4 when entry 16 folds in, SITE-7 again when entry 18 folds in, MODEL-7 when entry 26 folds in, and MAIL-6, TOOL-3, ENC-1, SAFE-1 and HELP-1 when entry 28 folds in. Entry 28 also changes HUMAN-6. Its salt review leaves MODEL-4 and TEEP-1 as they stand. MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes with entry 14. Until then they test the current design as it reads now. Section 2 lists every change by entry.
 
 ## 2. The tests by entry
@@ -56,12 +56,12 @@ As of 2026-12-16: 487 new tests in thirty entries, 248 of them P0, 229 P1 and 10
 | [22](DESIGN-SECOND-PASS.md#22-harness2s-learnings-improvement-loops-that-checks-admit-in-sidecars-own-harness-co-114) | Harness2's learnings, loops that checks admit (CO-114, CO-117) | HIMP-1 to HIMP-14 (14) | 7 | version 0, M14, wave 6 for HIMP-12; the rest the second pass, wave 8 | none | `patch32_himp.py` |
 | [23](DESIGN-SECOND-PASS.md#23-compute-plans-tiers-that-include-pro-5-credits-pay-as-you-go-and-a-month-reserved-co-118) | Compute plans: tiers with Pro, $5 credits, pay as you go, the month reserve, storage, custom domains on every plan, and storage's retention reserve, amended 2026-12-16 (CO-118 to CO-131, CO-138 to CO-140) | TIER-1 to TIER-30 (30) | 19 | version 0: TIER-22 at M9, wave 4; TIER-1 to TIER-8, TIER-13 to TIER-17, TIER-19 to TIER-21 and TIER-23 to TIER-30 at M12a and TIER-18 at M13a, wave 5; TIER-9 to TIER-12 at M14, wave 6 | [PAY-1](INTEGRATION.md#pay-1) and [PAY-3](INTEGRATION.md#pay-3), now: PAY-1 a step, a hold, its uses and sources, for the plans and credits; PAY-3 its people, step, holds, uses and sources, for pay as you go and the month reserve | `patch33_tier.py` |
 | [24](DESIGN-SECOND-PASS.md#24-an-independent-reviewer-at-delivery-apart-from-the-mentor-co-133) | An independent reviewer at delivery, apart from the mentor, on by default for unattended runs (CO-132 to CO-134) | IREV-1 to IREV-12 (12) | 7 | second pass, wave 8 | none in their holds; the tests that name §31.10's paired reviewer or `reviewer_ask`, BOT-9 to BOT-12, the HSTR tests and HIMP-11 among them, take the rename at the fold | `patch34_irev.py` |
-| [25](DESIGN-SECOND-PASS.md#25-the-prompt-cache-maximized-to-minimize-cost-co-135-co-136) | The prompt cache, maximized to minimize cost (CO-135 to CO-137) | CACHE-1 to CACHE-25 (25) | 11 | version 0: CACHE-1 to CACHE-3, CACHE-18 and CACHE-23 at M11; CACHE-4 to CACHE-6, CACHE-19 and CACHE-24 at M12a; CACHE-7, CACHE-8, CACHE-10, CACHE-12, CACHE-17 and CACHE-20 to CACHE-22 at M12b; CACHE-11 and CACHE-25 at M13b; wave 5. Second pass, wave 8: CACHE-9 and CACHE-13 to CACHE-16 | entry 21's [TEE-1](DESIGN-SECOND-PASS.md#tee-1), its idle step | `patch35_cache.py` |
+| [25](DESIGN-SECOND-PASS.md#25-the-prompt-cache-maximized-to-minimize-cost-co-135-co-136) | The prompt cache, maximized to minimize cost (CO-135 to CO-137) | CACHE-1 to CACHE-25 (25) | 11 | version 0: CACHE-1 to CACHE-3, CACHE-18 and CACHE-23 at M11; CACHE-4 to CACHE-6, CACHE-19 and CACHE-24 at M12a; CACHE-7, CACHE-8, CACHE-10, CACHE-12, CACHE-17 and CACHE-20 to CACHE-22 at M12b; CACHE-11 and CACHE-25 at M13b; wave 5. Second pass, wave 8: CACHE-9 and CACHE-13 to CACHE-16 | entry 21's [TEE-1](INTEGRATION.md#tee-1), its idle step | `patch35_cache.py` |
 | [26](DESIGN-SECOND-PASS.md#26-devices-mail-support-and-model-calls-after-the-december-decisions) | Devices, mail, support and model calls after the December decisions | DEC-1 to DEC-16 (16) | 11 | second pass, wave 8 | [MODEL-7](INTEGRATION.md#model-7), removal by another member | pending in e2e-plan |
 | [27](DESIGN-SECOND-PASS.md#27-peer-identity-tls-sign-in-and-sharing-programs) | Peer identity, TLS sign-in and sharing programs | MERGE-1 to MERGE-17 (17) | 14 | second pass, wave 8 | none | pending in e2e-plan |
 | [28](DESIGN-SECOND-PASS.md#28-first-release-choices-for-compute-mail-and-support) | First-release choices for compute, mail and support | SCOPE-1 to SCOPE-15 (15) | 10 | second pass, wave 8 | [MAIL-6](INTEGRATION.md#mail-6), [TOOL-3](INTEGRATION.md#tool-3), [ENC-1](INTEGRATION.md#enc-1), [SAFE-1](INTEGRATION.md#safe-1), [HELP-1](INTEGRATION.md#help-1), [HUMAN-6](DESIGN-SECOND-PASS.md#human-6) | pending in e2e-plan |
 | [29](DESIGN-SECOND-PASS.md#29-running-work-in-attached-harnesses-and-managing-integrations) | Running work in attached harnesses and managing integrations | ATTACH-1 to ATTACH-17 (17) | 11 | second pass, wave 8 | none | pending in e2e-plan |
-| [30](DESIGN-SECOND-PASS.md#30-launch-disclosures-team-accounts-and-android-mail) | Launch disclosures, team accounts and Android mail | NOTICE-1 to NOTICE-14 (14) | 11 | second pass, wave 8 | [MERGE-6](DESIGN-SECOND-PASS.md#merge-6) | pending in e2e-plan |
+| [30](DESIGN-SECOND-PASS.md#30-launch-disclosures-team-accounts-and-android-mail) | Launch disclosures, team accounts and Android mail | NOTICE-1 to NOTICE-14 (14) | 11 | second pass, wave 8 | [MERGE-6](INTEGRATION.md#merge-6) | pending in e2e-plan |
 | **All** | | **487** | **248** | | | |
 
 Entries 2, 5 and 7 add no test: each adds one point to ur.io/cli, which [SITE-7](INTEGRATION.md#site-7) checks once entry 4's or entry 6's patch changes it.
@@ -121,17 +121,17 @@ Pieces marked **new** are not in INTEGRATION.md section 10.8 yet. Everything els
 
 ## 6. Rendering section 10
 
-Section 10 is generated by e2e-plan, which lives outside this repository; ask the owner for a copy. Entries 1–25 have patches for their tests. Before folding entry 26, prepare its patch from the DEC cases and the MODEL-7 edit in the addendum. Run it after the CACHE patch. Before folding entry 27, prepare its patch from the MERGE cases and run it after DEC. Before folding entry 28, prepare its patch from the SCOPE cases and the six revisions listed in the addendum. Run it after MERGE. Before folding entry 29, prepare its patch from the ATTACH cases and run it after SCOPE. Before folding entry 30, prepare its patch from the NOTICE cases and the revision to MERGE-6. Run it after ATTACH.
+Section 10 is generated by e2e-plan, which lives outside this repository; ask the owner for a copy. Entries 1–25 have patches for their tests. DEC and the MODEL-7 edit were integrated directly in 9e93d3600, followed by MERGE in 3c61757a5. For a fresh external render, carry those changes forward after CACHE and check the counts below. Before folding entry 28, prepare its patch from the SCOPE cases and the six revisions listed in the addendum. Run it after MERGE. Before folding entry 29, prepare its patch from the ATTACH cases and run it after SCOPE. Before folding entry 30, prepare its patch from the NOTICE cases and the revision to MERGE-6. Run it after ATTACH.
 
 1. Copy the patches into e2e-plan: `patch14_par.py`, `patch15_due.py`, `patch16_thr.py`, `patch17_scrub.py`, `patch18_inst.py`, `patch19_file.py`, `patch20_teep.py`, `patch21_maildns.py`, `patch22_pick.py`, `patch23_tmpl.py`, `patch24_hstr.py`, `patch25_imp.py`, `patch26_ovr.py`, `patch27_upd.py`, `patch28_gplan.py`, `patch29_bw.py`, `patch30_fl.py`, `patch31_tee.py`, `patch32_himp.py`, `patch33_tier.py`, `patch34_irev.py`, `patch35_cache.py`, in that order.
 2. Run each, in order, with `--into DIR` on a copy of e2e-plan. Each refuses to run before the patch it follows, a second time, or without `--into`.
 3. Run `render.py`, then `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10 at the entry's fold.
-4. Set section 1's "Section 10 plans N tests" by hand: 136 today, 477 after entry 22, 507 after entry 23, 519 after entry 24, 544 after entry 25, 560 after entry 26, 577 after entry 27, 592 after entry 28, 609 after entry 29 and 623 after entry 30.
+4. Set section 1's "Section 10 plans N tests" by hand: 136 before the folds, 477 after entry 22, 507 after entry 23, 519 after entry 24, 544 after entry 25, 560 after entry 26, 577 after entry 27, 592 after entry 28, 609 after entry 29 and 623 after entry 30.
 5. Never run `insert.py`.
 
 ## 7. Every test
 
-Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PASS.md; the test's name links there.
+Each test links to its definition in INTEGRATION.md §10.10 or, until folded, to its entry in DESIGN-SECOND-PASS.md.
 
 ### Entry 1: Parallel by default (CO-67)
 
@@ -520,179 +520,179 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [FL-1](DESIGN-SECOND-PASS.md#fl-1) | TEE only keeps tasks off my own harness sessions, and the picker agrees | **P0** | second pass, on M11 | stack (hosted) |
-| [FL-2](DESIGN-SECOND-PASS.md#fl-2) | A Team's floor and provider list bind its members' tasks to their own harnesses | **P0** | second pass, on M11 | stack (hosted) |
-| [FL-3](DESIGN-SECOND-PASS.md#fl-3) | A task waiting on a busy session is checked again when it starts | P1 | second pass, on M11 | stack (hosted) |
-| [FL-4](DESIGN-SECOND-PASS.md#fl-4) | With TEE only on, ur's tools give a harness on its own plan nothing, and one on ur's gateway everything | **P0** | second pass, on M12a | stack (hosted, store) |
-| [FL-5](DESIGN-SECOND-PASS.md#fl-5) | A Team's floor holds back what its members' harnesses read through ur | P1 | second pass, on M12a | stack (hosted, store) |
-| [FL-6](DESIGN-SECOND-PASS.md#fl-6) | With TEE only on, an agent's message to support asks every time | P1 | second pass, on M13b | stack (hosted) |
-| [FL-7](DESIGN-SECOND-PASS.md#fl-7) | `ur install claude` says who reads what Claude Code reads through ur | **P0** | M3; agy, gemini and copilot on M10 | stack (fixture homes) |
-| [FL-8](DESIGN-SECOND-PASS.md#fl-8) | The checklist's one preview names each harness's company | P1 | second pass, on M3 | stack (fixture homes) |
-| [FL-9](DESIGN-SECOND-PASS.md#fl-9) | Each lab's disclosure names the setting that keeps work out of its training | **P0** | M11; plans at M12a | stack (hosted) |
-| [FL-10](DESIGN-SECOND-PASS.md#fl-10) | Where your words go names your own plans and your own harnesses | P2 | second pass, on M13a | stack (Node, headless) |
+| [FL-1](INTEGRATION.md#fl-1) | TEE only keeps tasks off my own harness sessions, and the picker agrees | **P0** | second pass, on M11 | stack (hosted) |
+| [FL-2](INTEGRATION.md#fl-2) | A Team's floor and provider list bind its members' tasks to their own harnesses | **P0** | second pass, on M11 | stack (hosted) |
+| [FL-3](INTEGRATION.md#fl-3) | A task waiting on a busy session is checked again when it starts | P1 | second pass, on M11 | stack (hosted) |
+| [FL-4](INTEGRATION.md#fl-4) | With TEE only on, ur's tools give a harness on its own plan nothing, and one on ur's gateway everything | **P0** | second pass, on M12a | stack (hosted, store) |
+| [FL-5](INTEGRATION.md#fl-5) | A Team's floor holds back what its members' harnesses read through ur | P1 | second pass, on M12a | stack (hosted, store) |
+| [FL-6](INTEGRATION.md#fl-6) | With TEE only on, an agent's message to support asks every time | P1 | second pass, on M13b | stack (hosted) |
+| [FL-7](INTEGRATION.md#fl-7) | `ur install claude` says who reads what Claude Code reads through ur | **P0** | M3; agy, gemini and copilot on M10 | stack (fixture homes) |
+| [FL-8](INTEGRATION.md#fl-8) | The checklist's one preview names each harness's company | P1 | second pass, on M3 | stack (fixture homes) |
+| [FL-9](INTEGRATION.md#fl-9) | Each lab's disclosure names the setting that keeps work out of its training | **P0** | M11; plans at M12a | stack (hosted) |
+| [FL-10](INTEGRATION.md#fl-10) | Where your words go names your own plans and your own harnesses | P2 | second pass, on M13a | stack (Node, headless) |
 
 ### Entry 21: Where TEE work runs: who holds the machine, which seller (CO-113, CO-116)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [TEE-1](DESIGN-SECOND-PASS.md#tee-1) | A run keeps one instance, the faster of two drawn, and its cache; a hedge goes to the other | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEE-2](DESIGN-SECOND-PASS.md#tee-2) | No instance takes more than about 2 in N runs, however fast it answers | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEE-3](DESIGN-SECOND-PASS.md#tee-3) | Every TEE label names who holds the machine, and a region shows as a claim | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeEnclaveProvider) |
-| [TEE-4](DESIGN-SECOND-PASS.md#tee-4) | Custody evidence names a custodian, and a residency admits only the custodians it places | **P0** | second pass, on M15 | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEE-5](DESIGN-SECOND-PASS.md#tee-5) | A run with the private mark stays off anonymous holders unless its network allows it | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEE-6](DESIGN-SECOND-PASS.md#tee-6) | Every enclave offer names its holder, and an anonymous holder's disclosure what it could read | **P0** | second pass, on M14 | stack (FakeEnclaveProvider) |
-| [TEE-7](DESIGN-SECOND-PASS.md#tee-7) | Any verified seller: each run starts at the cheapest equivalent seller and stays there | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEE-8](DESIGN-SECOND-PASS.md#tee-8) | A price that changes the device's choice is the seller's own | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, a stand-in price list, an intercepting HTTPS proxy) |
-| [TEE-9](DESIGN-SECOND-PASS.md#tee-9) | Cheapest by: a cheaper start or a batch tier, never past the deadline | P1 | second pass, on M13a | stack (FakeInferenceProvider's TEE half, a test clock) |
-| [TEE-10](DESIGN-SECOND-PASS.md#tee-10) | The CPU floors: stale collateral, relaunch-advised TDs, the TD attributes, SMT, Milan, public VCEKs | **P0** | second pass, on M12b | stack (FakeTeeEvidence) |
-| [TEE-11](DESIGN-SECOND-PASS.md#tee-11) | The GPU checks: chained nonces, every GPU, identities, VBIOS floors, DevTools, PPCIe | **P0** | second pass, on M12b | stack (FakeTeeEvidence) |
-| [TEE-12](DESIGN-SECOND-PASS.md#tee-12) | The places sidecar never pays for | P1 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEE-13](DESIGN-SECOND-PASS.md#tee-13) | Streams leave sidecar's enclaves shaped | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a recorder at the relay) |
-| [TEE-14](DESIGN-SECOND-PASS.md#tee-14) | No surface says it doesn't matter who or where | P1 | second pass, on M12b | stack (a static check over the release's texts) |
+| [TEE-1](INTEGRATION.md#tee-1) | A run keeps one instance, the faster of two drawn, and its cache; a hedge goes to the other | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-2](INTEGRATION.md#tee-2) | No instance takes more than about 2 in N runs, however fast it answers | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-3](INTEGRATION.md#tee-3) | Every TEE label names who holds the machine, and a region shows as a claim | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeEnclaveProvider) |
+| [TEE-4](INTEGRATION.md#tee-4) | Custody evidence names a custodian, and a residency admits only the custodians it places | **P0** | second pass, on M15 | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-5](INTEGRATION.md#tee-5) | A run with the private mark stays off anonymous holders unless its network allows it | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-6](INTEGRATION.md#tee-6) | Every enclave offer names its holder, and an anonymous holder's disclosure what it could read | **P0** | second pass, on M14 | stack (FakeEnclaveProvider) |
+| [TEE-7](INTEGRATION.md#tee-7) | Any verified seller: each run starts at the cheapest equivalent seller and stays there | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-8](INTEGRATION.md#tee-8) | A price that changes the device's choice is the seller's own | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, a stand-in price list, an intercepting HTTPS proxy) |
+| [TEE-9](INTEGRATION.md#tee-9) | Cheapest by: a cheaper start or a batch tier, never past the deadline | P1 | second pass, on M13a | stack (FakeInferenceProvider's TEE half, a test clock) |
+| [TEE-10](INTEGRATION.md#tee-10) | The CPU floors: stale collateral, relaunch-advised TDs, the TD attributes, SMT, Milan, public VCEKs | **P0** | second pass, on M12b | stack (FakeTeeEvidence) |
+| [TEE-11](INTEGRATION.md#tee-11) | The GPU checks: chained nonces, every GPU, identities, VBIOS floors, DevTools, PPCIe | **P0** | second pass, on M12b | stack (FakeTeeEvidence) |
+| [TEE-12](INTEGRATION.md#tee-12) | The places sidecar never pays for | P1 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-13](INTEGRATION.md#tee-13) | Streams leave sidecar's enclaves shaped | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a recorder at the relay) |
+| [TEE-14](INTEGRATION.md#tee-14) | No surface says it doesn't matter who or where | P1 | second pass, on M12b | stack (a static check over the release's texts) |
 
 ### Entry 22: Harness2's learnings, loops that checks admit (CO-114, CO-117)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [HIMP-1](DESIGN-SECOND-PASS.md#himp-1) | The bench's search proposes on failing tasks, and only the held-out checkers admit | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
-| [HIMP-2](DESIGN-SECOND-PASS.md#himp-2) | A change from the search pays for its spend, and its report shows the noise floor | P1 | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
-| [HIMP-3](DESIGN-SECOND-PASS.md#himp-3) | No candidate reaches the pinned set or code, and none runs unchecked | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, the bench's build of `ur`) |
-| [HIMP-4](DESIGN-SECOND-PASS.md#himp-4) | Improver sessions read evidence as data and act on nothing, and probes reach no network | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, FakeEnclaveProvider, an intercepting HTTPS proxy) |
-| [HIMP-5](DESIGN-SECOND-PASS.md#himp-5) | The tripwire keeps checker output and held-out tasks out of every improver session | **P0** | second pass, on M14 | stack (the bench's runner, scripted models) |
-| [HIMP-6](DESIGN-SECOND-PASS.md#himp-6) | The search spends within its cap, failing and split tasks first, and counts every session | P1 | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
-| [HIMP-7](DESIGN-SECOND-PASS.md#himp-7) | `evals` drafts an edit from part of the history, measures it on the rest, and its pull request waits for a tap | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [HIMP-8](DESIGN-SECOND-PASS.md#himp-8) | No loop changes a person's setup by itself, and nothing of theirs reaches the search | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a recorder at the servers) |
-| [HIMP-9](DESIGN-SECOND-PASS.md#himp-9) | A memory note keeps its cue, lesson and evidence, and none is written without a checked repair | P1 | second pass, on M14 | stack (ScriptedModel, strong harness) |
-| [HIMP-10](DESIGN-SECOND-PASS.md#himp-10) | A pack's skills load by their line, packs keep always-on text small, and a broken pack never runs | P1 | second pass, on M12a | stack (the bench's runner, scripted models, a test policy) |
-| [HIMP-11](DESIGN-SECOND-PASS.md#himp-11) | The rubric judge checks the result's shape before anything else | P1 | second pass, on M14 | stack (ScriptedModel as agent and as reviewer) |
-| [HIMP-12](DESIGN-SECOND-PASS.md#himp-12) | No PiG in the enclave image, and attach reaches the `ur` Harness alone | P1 | M14 | stack (the image build, FakeEnclaveProvider) |
-| [HIMP-13](DESIGN-SECOND-PASS.md#himp-13) | Harness2 itself, tried on the bench, has no network and no say in what ships | P2 | second pass, on M14 | stack (the bench's runner, FakeEnclaveProvider, Harness2's pinned release) |
-| [HIMP-14](DESIGN-SECOND-PASS.md#himp-14) | Refined runs are off until a program's owner turns them on, and a refined run acts only once, tainted | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, an intercepting HTTPS proxy) |
+| [HIMP-1](INTEGRATION.md#himp-1) | The bench's search proposes on failing tasks, and only the held-out checkers admit | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
+| [HIMP-2](INTEGRATION.md#himp-2) | A change from the search pays for its spend, and its report shows the noise floor | P1 | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
+| [HIMP-3](INTEGRATION.md#himp-3) | No candidate reaches the pinned set or code, and none runs unchecked | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, the bench's build of `ur`) |
+| [HIMP-4](INTEGRATION.md#himp-4) | Improver sessions read evidence as data and act on nothing, and probes reach no network | **P0** | second pass, on M14 | stack (the bench's runner, scripted models, FakeEnclaveProvider, an intercepting HTTPS proxy) |
+| [HIMP-5](INTEGRATION.md#himp-5) | The tripwire keeps checker output and held-out tasks out of every improver session | **P0** | second pass, on M14 | stack (the bench's runner, scripted models) |
+| [HIMP-6](INTEGRATION.md#himp-6) | The search spends within its cap, failing and split tasks first, and counts every session | P1 | second pass, on M14 | stack (the bench's runner, scripted models, fake providers) |
+| [HIMP-7](INTEGRATION.md#himp-7) | `evals` drafts an edit from part of the history, measures it on the rest, and its pull request waits for a tap | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [HIMP-8](INTEGRATION.md#himp-8) | No loop changes a person's setup by itself, and nothing of theirs reaches the search | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a recorder at the servers) |
+| [HIMP-9](INTEGRATION.md#himp-9) | A memory note keeps its cue, lesson and evidence, and none is written without a checked repair | P1 | second pass, on M14 | stack (ScriptedModel, strong harness) |
+| [HIMP-10](INTEGRATION.md#himp-10) | A pack's skills load by their line, packs keep always-on text small, and a broken pack never runs | P1 | second pass, on M12a | stack (the bench's runner, scripted models, a test policy) |
+| [HIMP-11](INTEGRATION.md#himp-11) | The rubric judge checks the result's shape before anything else | P1 | second pass, on M14 | stack (ScriptedModel as agent and as reviewer) |
+| [HIMP-12](INTEGRATION.md#himp-12) | No PiG in the enclave image, and attach reaches the `ur` Harness alone | P1 | M14 | stack (the image build, FakeEnclaveProvider) |
+| [HIMP-13](INTEGRATION.md#himp-13) | Harness2 itself, tried on the bench, has no network and no say in what ships | P2 | second pass, on M14 | stack (the bench's runner, FakeEnclaveProvider, Harness2's pinned release) |
+| [HIMP-14](INTEGRATION.md#himp-14) | Refined runs are off until a program's owner turns them on, and a refined run acts only once, tainted | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, an intercepting HTTPS proxy) |
 
 ### Entry 23: Compute plans: tiers with Pro, $5 credits, pay as you go, the month reserve, storage, custom domains on every plan (CO-118 to CO-131; amended 2026-12-16, CO-138 to CO-140)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [TIER-1](DESIGN-SECOND-PASS.md#tier-1) | With no plan, an action the balance can't cover opens the tier sheet | **P0** | M12a | stack (FakeStores, FakeInferenceProvider, FakeEnclaveProvider) |
-| [TIER-2](DESIGN-SECOND-PASS.md#tier-2) | On a plan, the sheet offers the next one, prorated where it was bought | **P0** | M12a | stack (FakeStores) |
-| [TIER-3](DESIGN-SECOND-PASS.md#tier-3) | At Ultra, credits where the device can buy them, and the renewal date where it can't | **P0** | M12a | stack (FakeStores) |
-| [TIER-4](DESIGN-SECOND-PASS.md#tier-4) | Only what the balance can't cover opens a sheet | P1 | M12a | stack (FakeInferenceProvider) |
-| [TIER-5](DESIGN-SECOND-PASS.md#tier-5) | Credits in $5 steps, at one price, by card | **P0** | M12a | stack (FakeStores); live (Stripe test mode) |
-| [TIER-6](DESIGN-SECOND-PASS.md#tier-6) | Credits by crypto: one invoice, credited once | **P0** | M12a | stack (a fake crypto rail) |
-| [TIER-7](DESIGN-SECOND-PASS.md#tier-7) | The stores sell the three plans, monthly, at one price, and nothing else | **P0** | M12a | stack (FakeStores); live (the App Store sandbox, Play's test track) |
-| [TIER-8](DESIGN-SECOND-PASS.md#tier-8) | Every plan includes Pro, and no one pays for Pro twice | **P0** | M12a | stack (FakeStores) |
-| [TIER-9](DESIGN-SECOND-PASS.md#tier-9) | A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second | **P0** | M14 | stack (FakeEnclaveProvider, FakeInferenceProvider, a test clock) |
-| [TIER-10](DESIGN-SECOND-PASS.md#tier-10) | The reserve follows the enclave through a restart, and renews with a warning | **P0** | M14 | stack (FakeEnclaveProvider, a test clock) |
-| [TIER-11](DESIGN-SECOND-PASS.md#tier-11) | A plan's renewal reserves the mail enclave's month first, and the rest carries over | **P0** | M14 | stack (FakeStores, FakeEnclaveProvider, a test clock) |
-| [TIER-12](DESIGN-SECOND-PASS.md#tier-12) | The mail and search indexer runs on the smallest enclave | **P0** | M14 | stack (FakeEnclaveProvider, the MX world) |
-| [TIER-13](DESIGN-SECOND-PASS.md#tier-13) | In a Team, one balance for everyone, and members who can't buy ask the admins | P1 | M12a | stack (FakeInferenceProvider) |
-| [TIER-14](DESIGN-SECOND-PASS.md#tier-14) | A gateway caller gets the balance's answer naming the fix, and the person's apps show the sheet | P1 | M12a | stack (recorded harnesses) |
-| [TIER-15](DESIGN-SECOND-PASS.md#tier-15) | Onboarding shows no plan; the first suggestions are Burner, Bot, then compute | P1 | M12a | stack |
-| [TIER-16](DESIGN-SECOND-PASS.md#tier-16) | Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web | **P0** | M12a | stack (FakeStores, a test clock); live (Stripe test mode) |
-| [TIER-17](DESIGN-SECOND-PASS.md#tier-17) | A Team bills compute by usage with its seats, a plan's grant first | P1 | M12a | stack (FakeStores, a test clock) |
-| [TIER-18](DESIGN-SECOND-PASS.md#tier-18) | Six plans, in one order, everywhere they are listed | P2 | M13a | stack (Node, a headless browser) |
-| [TIER-19](DESIGN-SECOND-PASS.md#tier-19) | Hosted storage is charged per GB-month on the balance, and Community and Pro store locally | **P0** | M12a | stack (a test clock) |
-| [TIER-20](DESIGN-SECOND-PASS.md#tier-20) | The price list follows providers' prices, and each plan says what it includes | P1 | M12a | stack (FakeInferenceProvider, FakeEnclaveProvider, a test clock) |
-| [TIER-21](DESIGN-SECOND-PASS.md#tier-21) | Hosted storage's transfer in and out counts against the transfer balance, by ciphertext | **P0** | M12a | stack (a test clock) |
-| [TIER-22](DESIGN-SECOND-PASS.md#tier-22) | Every plan has custom domains, the TLS edge, mail, IP routing and connected harnesses | P1 | M9 | stack (the fake DNS host, Pebble, the MX world) |
-| [TIER-23](DESIGN-SECOND-PASS.md#tier-23) | A hosted store reserves its retention: held bytes at the storage price for 30 days | **P0** | M12a | stack (a test clock) |
-| [TIER-24](DESIGN-SECOND-PASS.md#tier-24) | The reserve follows the held bytes, hour by hour | **P0** | M12a | stack (a test clock) |
-| [TIER-25](DESIGN-SECOND-PASS.md#tier-25) | Delete, then run out: the retention is already paid | **P0** | M12a | stack (a test clock) |
-| [TIER-26](DESIGN-SECOND-PASS.md#tier-26) | Retained bytes release the reserve as they expire | P1 | M12a | stack (a test clock) |
-| [TIER-27](DESIGN-SECOND-PASS.md#tier-27) | Unfunded, writes that add bytes are refused; reads, deletes and downloads go on | **P0** | M12a | stack (FakeStores, a test clock) |
-| [TIER-28](DESIGN-SECOND-PASS.md#tier-28) | A Team's reserve is the network's, on its shared balance | P1 | M12a | stack (a test clock) |
-| [TIER-29](DESIGN-SECOND-PASS.md#tier-29) | The balance and the storage screen show the reserve, and a large write its estimate | P1 | M12a | stack |
-| [TIER-30](DESIGN-SECOND-PASS.md#tier-30) | Credits last a year from the last credit added, and reserves are kept | **P0** | M12a | stack (FakeStores, a fake crypto rail, a test clock) |
+| [TIER-1](INTEGRATION.md#tier-1) | With no plan, an action the balance can't cover opens the tier sheet | **P0** | M12a | stack (FakeStores, FakeInferenceProvider, FakeEnclaveProvider) |
+| [TIER-2](INTEGRATION.md#tier-2) | On a plan, the sheet offers the next one, prorated where it was bought | **P0** | M12a | stack (FakeStores) |
+| [TIER-3](INTEGRATION.md#tier-3) | At Ultra, credits where the device can buy them, and the renewal date where it can't | **P0** | M12a | stack (FakeStores) |
+| [TIER-4](INTEGRATION.md#tier-4) | Only what the balance can't cover opens a sheet | P1 | M12a | stack (FakeInferenceProvider) |
+| [TIER-5](INTEGRATION.md#tier-5) | Credits in $5 steps, at one price, by card | **P0** | M12a | stack (FakeStores); live (Stripe test mode) |
+| [TIER-6](INTEGRATION.md#tier-6) | Credits by crypto: one invoice, credited once | **P0** | M12a | stack (a fake crypto rail) |
+| [TIER-7](INTEGRATION.md#tier-7) | The stores sell the three plans, monthly, at one price, and nothing else | **P0** | M12a | stack (FakeStores); live (the App Store sandbox, Play's test track) |
+| [TIER-8](INTEGRATION.md#tier-8) | Every plan includes Pro, and no one pays for Pro twice | **P0** | M12a | stack (FakeStores) |
+| [TIER-9](INTEGRATION.md#tier-9) | A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second | **P0** | M14 | stack (FakeEnclaveProvider, FakeInferenceProvider, a test clock) |
+| [TIER-10](INTEGRATION.md#tier-10) | The reserve follows the enclave through a restart, and renews with a warning | **P0** | M14 | stack (FakeEnclaveProvider, a test clock) |
+| [TIER-11](INTEGRATION.md#tier-11) | A plan's renewal reserves the mail enclave's month first, and the rest carries over | **P0** | M14 | stack (FakeStores, FakeEnclaveProvider, a test clock) |
+| [TIER-12](INTEGRATION.md#tier-12) | The mail and search indexer runs on the smallest enclave | **P0** | M14 | stack (FakeEnclaveProvider, the MX world) |
+| [TIER-13](INTEGRATION.md#tier-13) | In a Team, one balance for everyone, and members who can't buy ask the admins | P1 | M12a | stack (FakeInferenceProvider) |
+| [TIER-14](INTEGRATION.md#tier-14) | A gateway caller gets the balance's answer naming the fix, and the person's apps show the sheet | P1 | M12a | stack (recorded harnesses) |
+| [TIER-15](INTEGRATION.md#tier-15) | Onboarding shows no plan; the first suggestions are Burner, Bot, then compute | P1 | M12a | stack |
+| [TIER-16](INTEGRATION.md#tier-16) | Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web | **P0** | M12a | stack (FakeStores, a test clock); live (Stripe test mode) |
+| [TIER-17](INTEGRATION.md#tier-17) | A Team bills compute by usage with its seats, a plan's grant first | P1 | M12a | stack (FakeStores, a test clock) |
+| [TIER-18](INTEGRATION.md#tier-18) | Six plans, in one order, everywhere they are listed | P2 | M13a | stack (Node, a headless browser) |
+| [TIER-19](INTEGRATION.md#tier-19) | Hosted storage is charged per GB-month on the balance, and Community and Pro store locally | **P0** | M12a | stack (a test clock) |
+| [TIER-20](INTEGRATION.md#tier-20) | The price list follows providers' prices, and each plan says what it includes | P1 | M12a | stack (FakeInferenceProvider, FakeEnclaveProvider, a test clock) |
+| [TIER-21](INTEGRATION.md#tier-21) | Hosted storage's transfer in and out counts against the transfer balance, by ciphertext | **P0** | M12a | stack (a test clock) |
+| [TIER-22](INTEGRATION.md#tier-22) | Every plan has custom domains, the TLS edge, mail, IP routing and connected harnesses | P1 | M9 | stack (the fake DNS host, Pebble, the MX world) |
+| [TIER-23](INTEGRATION.md#tier-23) | A hosted store reserves its retention: held bytes at the storage price for 30 days | **P0** | M12a | stack (a test clock) |
+| [TIER-24](INTEGRATION.md#tier-24) | The reserve follows the held bytes, hour by hour | **P0** | M12a | stack (a test clock) |
+| [TIER-25](INTEGRATION.md#tier-25) | Delete, then run out: the retention is already paid | **P0** | M12a | stack (a test clock) |
+| [TIER-26](INTEGRATION.md#tier-26) | Retained bytes release the reserve as they expire | P1 | M12a | stack (a test clock) |
+| [TIER-27](INTEGRATION.md#tier-27) | Unfunded, writes that add bytes are refused; reads, deletes and downloads go on | **P0** | M12a | stack (FakeStores, a test clock) |
+| [TIER-28](INTEGRATION.md#tier-28) | A Team's reserve is the network's, on its shared balance | P1 | M12a | stack (a test clock) |
+| [TIER-29](INTEGRATION.md#tier-29) | The balance and the storage screen show the reserve, and a large write its estimate | P1 | M12a | stack |
+| [TIER-30](INTEGRATION.md#tier-30) | Credits last a year from the last credit added, and reserves are kept | **P0** | M12a | stack (FakeStores, a fake crypto rail, a test clock) |
 
 ### Entry 24: An independent reviewer at delivery, apart from the mentor (CO-132 to CO-134)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [IREV-1](DESIGN-SECOND-PASS.md#irev-1) | The reviewer sees only the task, the result and the evidence | **P0** | second pass, on M11 | stack (ScriptedModel as worker, mentor and reviewer) |
-| [IREV-2](DESIGN-SECOND-PASS.md#irev-2) | It checks once, at delivery, before the outward action and before done | **P0** | second pass, on M13a | stack (ScriptedModel, a fake mail world) |
-| [IREV-3](DESIGN-SECOND-PASS.md#irev-3) | A fail gets one retry with its reasons, counted among the three attempts | **P0** | second pass, on M13a | stack (ScriptedModel) |
-| [IREV-4](DESIGN-SECOND-PASS.md#irev-4) | Failing again, an unattended run's send waits for the person as kind 31 | **P0** | second pass, on M13a | stack (ScriptedModel, a fake mail world, a test clock) |
-| [IREV-5](DESIGN-SECOND-PASS.md#irev-5) | On an attended run the person decides at once | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [IREV-6](DESIGN-SECOND-PASS.md#irev-6) | The default reviewer is of another family, under the run's floors | **P0** | second pass, on M12a | stack (FakeInferenceProvider, a test catalog) |
-| [IREV-7](DESIGN-SECOND-PASS.md#irev-7) | Labels and floors bind the reviewer | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [IREV-8](DESIGN-SECOND-PASS.md#irev-8) | The reviewer's reasons are untrusted, and change nothing by themselves | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [IREV-9](DESIGN-SECOND-PASS.md#irev-9) | Its cost is held when the run starts, on a line of its own | P1 | second pass, on M12a | stack (FakeInferenceProvider) |
-| [IREV-10](DESIGN-SECOND-PASS.md#irev-10) | Where it is on, and who turns it off | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [IREV-11](DESIGN-SECOND-PASS.md#irev-11) | With a reviewer set, the mentor's delivery consult is skipped | P1 | second pass, on M11 | stack (ScriptedModel as worker, mentor and reviewer) |
-| [IREV-12](DESIGN-SECOND-PASS.md#irev-12) | The mentor and the reviewer are named apart everywhere | P2 | second pass, on M12a | stack (a static check over the release's texts) |
+| [IREV-1](INTEGRATION.md#irev-1) | The reviewer sees only the task, the result and the evidence | **P0** | second pass, on M11 | stack (ScriptedModel as worker, mentor and reviewer) |
+| [IREV-2](INTEGRATION.md#irev-2) | It checks once, at delivery, before the outward action and before done | **P0** | second pass, on M13a | stack (ScriptedModel, a fake mail world) |
+| [IREV-3](INTEGRATION.md#irev-3) | A fail gets one retry with its reasons, counted among the three attempts | **P0** | second pass, on M13a | stack (ScriptedModel) |
+| [IREV-4](INTEGRATION.md#irev-4) | Failing again, an unattended run's send waits for the person as kind 31 | **P0** | second pass, on M13a | stack (ScriptedModel, a fake mail world, a test clock) |
+| [IREV-5](INTEGRATION.md#irev-5) | On an attended run the person decides at once | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [IREV-6](INTEGRATION.md#irev-6) | The default reviewer is of another family, under the run's floors | **P0** | second pass, on M12a | stack (FakeInferenceProvider, a test catalog) |
+| [IREV-7](INTEGRATION.md#irev-7) | Labels and floors bind the reviewer | **P0** | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [IREV-8](INTEGRATION.md#irev-8) | The reviewer's reasons are untrusted, and change nothing by themselves | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [IREV-9](INTEGRATION.md#irev-9) | Its cost is held when the run starts, on a line of its own | P1 | second pass, on M12a | stack (FakeInferenceProvider) |
+| [IREV-10](INTEGRATION.md#irev-10) | Where it is on, and who turns it off | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [IREV-11](INTEGRATION.md#irev-11) | With a reviewer set, the mentor's delivery consult is skipped | P1 | second pass, on M11 | stack (ScriptedModel as worker, mentor and reviewer) |
+| [IREV-12](INTEGRATION.md#irev-12) | The mentor and the reviewer are named apart everywhere | P2 | second pass, on M12a | stack (a static check over the release's texts) |
 
 ### Entry 25: The prompt cache, maximized to minimize cost (CO-135 to CO-137)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [CACHE-1](DESIGN-SECOND-PASS.md#cache-1) | A run's requests keep a byte-identical head and body | **P0** | M11 | stack (FakeInferenceProvider, a test clock) |
-| [CACHE-2](DESIGN-SECOND-PASS.md#cache-2) | A release that moves the head fails its check | **P0** | M11 | stack (a golden render of every head) |
-| [CACHE-3](DESIGN-SECOND-PASS.md#cache-3) | Compaction and clearing break the cache only where planned | **P0** | M11 | stack (FakeInferenceProvider) |
-| [CACHE-4](DESIGN-SECOND-PASS.md#cache-4) | The meter, T7, Settings and the CLI show the hit rate | **P0** | M12a | stack (FakeInferenceProvider) |
-| [CACHE-5](DESIGN-SECOND-PASS.md#cache-5) | The bench measures h, and placement and the picker use it | P1 | M12a | stack (FakeInferenceProvider, a test catalog) |
-| [CACHE-6](DESIGN-SECOND-PASS.md#cache-6) | The 95% goal's alarms: the 80% floor, the bench's drop and the fleet's | P1 | M12a | stack (FakeInferenceProvider) |
-| [CACHE-7](DESIGN-SECOND-PASS.md#cache-7) | Retries, children and a mentor's consults stay where their prefix is warm | **P0** | M12b | stack (FakeInferenceProvider's TEE half and its Messages form, FakeTeeEvidence, ScriptedModel) |
-| [CACHE-8](DESIGN-SECOND-PASS.md#cache-8) | The gateway keeps a harness's calls where their prefix is warm | **P0** | M12b | stack (recorded harnesses, FakeInferenceProvider's TEE half) |
-| [CACHE-9](DESIGN-SECOND-PASS.md#cache-9) | A program's burst of runs keeps its instance and its salt | P1 | second pass, on M13a | stack (FakeInferenceProvider, FakeTeeEvidence, a test clock) |
-| [CACHE-10](DESIGN-SECOND-PASS.md#cache-10) | Markers where a provider needs them, and none that can't pay | **P0** | M12b | stack (FakeInferenceProvider speaking Messages and Responses, a test clock) |
-| [CACHE-11](DESIGN-SECOND-PASS.md#cache-11) | The gateway passes markers through and adds nothing to the head | **P0** | M13b | stack (recorded harnesses, FakeInferenceProvider) |
-| [CACHE-12](DESIGN-SECOND-PASS.md#cache-12) | Cache writes are charged as the provider bills them | P1 | M12b | stack (FakeInferenceProvider) |
-| [CACHE-13](DESIGN-SECOND-PASS.md#cache-13) | Warm once, then fan out | P1 | second pass, on M14 | stack (ScriptedModel, FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [CACHE-14](DESIGN-SECOND-PASS.md#cache-14) | A program's head stays the same from run to run | P1 | second pass, on M13a | stack (FakeInferenceProvider, a test clock) |
-| [CACHE-15](DESIGN-SECOND-PASS.md#cache-15) | A pause: the miss accepted, a longer lifetime and pings only where they pay | P1 | second pass, on M12b | stack (FakeInferenceProvider, a test clock) |
-| [CACHE-16](DESIGN-SECOND-PASS.md#cache-16) | "Longer cache where it pays": Off buys nothing and keeps retention short | P2 | second pass, on M12b | stack (FakeInferenceProvider, a test clock) |
-| [CACHE-17](DESIGN-SECOND-PASS.md#cache-17) | A TEE run keeps its instance through idle gaps, its nonces fetched ahead | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, a test clock) |
-| [CACHE-18](DESIGN-SECOND-PASS.md#cache-18) | A compaction's summary is a fork of the agent's own request | **P0** | M11 | stack (FakeInferenceProvider) |
-| [CACHE-19](DESIGN-SECOND-PASS.md#cache-19) | Each miss is labeled on the device by its cause | P1 | M12a | stack (FakeInferenceProvider, a test clock) |
-| [CACHE-20](DESIGN-SECOND-PASS.md#cache-20) | Each TEE model's cached price is checked against the seller's bill | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
-| [CACHE-21](DESIGN-SECOND-PASS.md#cache-21) | Settings that break a prefix stay fixed for a run, or change in-band | P1 | M12b | stack (FakeInferenceProvider speaking Messages and Responses) |
-| [CACHE-22](DESIGN-SECOND-PASS.md#cache-22) | On Responses the head is a developer message, never `instructions` | **P0** | M12b | stack (FakeInferenceProvider speaking Responses) |
-| [CACHE-23](DESIGN-SECOND-PASS.md#cache-23) | Long tool output goes to a file, and the turn appends less | P1 | M11 | stack (FakeInferenceProvider) |
-| [CACHE-24](DESIGN-SECOND-PASS.md#cache-24) | A model change for price waits until it pays for its cache | P1 | M12a | stack (FakeInferenceProvider) |
-| [CACHE-25](DESIGN-SECOND-PASS.md#cache-25) | The gateway passes Claude Code's `defer_loading` through | P1 | M13b | stack (recorded harnesses, FakeInferenceProvider speaking Messages) |
+| [CACHE-1](INTEGRATION.md#cache-1) | A run's requests keep a byte-identical head and body | **P0** | M11 | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-2](INTEGRATION.md#cache-2) | A release that moves the head fails its check | **P0** | M11 | stack (a golden render of every head) |
+| [CACHE-3](INTEGRATION.md#cache-3) | Compaction and clearing break the cache only where planned | **P0** | M11 | stack (FakeInferenceProvider) |
+| [CACHE-4](INTEGRATION.md#cache-4) | The meter, T7, Settings and the CLI show the hit rate | **P0** | M12a | stack (FakeInferenceProvider) |
+| [CACHE-5](INTEGRATION.md#cache-5) | The bench measures h, and placement and the picker use it | P1 | M12a | stack (FakeInferenceProvider, a test catalog) |
+| [CACHE-6](INTEGRATION.md#cache-6) | The 95% goal's alarms: the 80% floor, the bench's drop and the fleet's | P1 | M12a | stack (FakeInferenceProvider) |
+| [CACHE-7](INTEGRATION.md#cache-7) | Retries, children and a mentor's consults stay where their prefix is warm | **P0** | M12b | stack (FakeInferenceProvider's TEE half and its Messages form, FakeTeeEvidence, ScriptedModel) |
+| [CACHE-8](INTEGRATION.md#cache-8) | The gateway keeps a harness's calls where their prefix is warm | **P0** | M12b | stack (recorded harnesses, FakeInferenceProvider's TEE half) |
+| [CACHE-9](INTEGRATION.md#cache-9) | A program's burst of runs keeps its instance and its salt | P1 | second pass, on M13a | stack (FakeInferenceProvider, FakeTeeEvidence, a test clock) |
+| [CACHE-10](INTEGRATION.md#cache-10) | Markers where a provider needs them, and none that can't pay | **P0** | M12b | stack (FakeInferenceProvider speaking Messages and Responses, a test clock) |
+| [CACHE-11](INTEGRATION.md#cache-11) | The gateway passes markers through and adds nothing to the head | **P0** | M13b | stack (recorded harnesses, FakeInferenceProvider) |
+| [CACHE-12](INTEGRATION.md#cache-12) | Cache writes are charged as the provider bills them | P1 | M12b | stack (FakeInferenceProvider) |
+| [CACHE-13](INTEGRATION.md#cache-13) | Warm once, then fan out | P1 | second pass, on M14 | stack (ScriptedModel, FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [CACHE-14](INTEGRATION.md#cache-14) | A program's head stays the same from run to run | P1 | second pass, on M13a | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-15](INTEGRATION.md#cache-15) | A pause: the miss accepted, a longer lifetime and pings only where they pay | P1 | second pass, on M12b | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-16](INTEGRATION.md#cache-16) | "Longer cache where it pays": Off buys nothing and keeps retention short | P2 | second pass, on M12b | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-17](INTEGRATION.md#cache-17) | A TEE run keeps its instance through idle gaps, its nonces fetched ahead | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, a test clock) |
+| [CACHE-18](INTEGRATION.md#cache-18) | A compaction's summary is a fork of the agent's own request | **P0** | M11 | stack (FakeInferenceProvider) |
+| [CACHE-19](INTEGRATION.md#cache-19) | Each miss is labeled on the device by its cause | P1 | M12a | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-20](INTEGRATION.md#cache-20) | Each TEE model's cached price is checked against the seller's bill | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [CACHE-21](INTEGRATION.md#cache-21) | Settings that break a prefix stay fixed for a run, or change in-band | P1 | M12b | stack (FakeInferenceProvider speaking Messages and Responses) |
+| [CACHE-22](INTEGRATION.md#cache-22) | On Responses the head is a developer message, never `instructions` | **P0** | M12b | stack (FakeInferenceProvider speaking Responses) |
+| [CACHE-23](INTEGRATION.md#cache-23) | Long tool output goes to a file, and the turn appends less | P1 | M11 | stack (FakeInferenceProvider) |
+| [CACHE-24](INTEGRATION.md#cache-24) | A model change for price waits until it pays for its cache | P1 | M12a | stack (FakeInferenceProvider) |
+| [CACHE-25](INTEGRATION.md#cache-25) | The gateway passes Claude Code's `defer_loading` through | P1 | M13b | stack (recorded harnesses, FakeInferenceProvider speaking Messages) |
 
 ### Entry 26. Devices, mail, support and model calls after the December decisions
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [DEC-1](DESIGN-SECOND-PASS.md#dec-1) | Starting over retains one network until enrollment commits | **P0** | second pass, on M8 | stack (fake devices and stores) |
-| [DEC-2](DESIGN-SECOND-PASS.md#dec-2) | Account sign-out keeps the device admitted | **P0** | second pass, on M8 | stack (fake devices and repo) |
-| [DEC-3](DESIGN-SECOND-PASS.md#dec-3) | Teams alone invite and the settings screen agrees with billing | P1 | second pass, on M8 | stack (billing fixtures) |
-| [DEC-4](DESIGN-SECOND-PASS.md#dec-4) | The mailbox keeps private settings and sends only a confirmed unsubscribe | **P0** | second pass, on M9 | stack (signed mail and fake exit) |
-| [DEC-5](DESIGN-SECOND-PASS.md#dec-5) | A repo URL grants nothing and the direct-admission set cannot delegate | **P0** | second pass, on M13a | stack (git and ACL fixtures) |
-| [DEC-6](DESIGN-SECOND-PASS.md#dec-6) | The session lease identifies the current holder | **P0** | second pass, on M14 | stack (lease clock) |
-| [DEC-7](DESIGN-SECOND-PASS.md#dec-7) | Support asks again for version two and separately for record erasure | **P0** | second pass, on M13b | stack (test signer and fake support) |
-| [DEC-8](DESIGN-SECOND-PASS.md#dec-8) | Design fixtures cannot enable an unverified harness | P1 | second pass, on M3 | stack (hook fixtures) |
-| [DEC-9](DESIGN-SECOND-PASS.md#dec-9) | The Cathedral disclosure precedes any login copy | **P0** | second pass, on M14 | stack (fake rooms and indexer) |
-| [DEC-10](DESIGN-SECOND-PASS.md#dec-10) | Plan sign-in and calls obey policy on every device | **P0** | second pass, on M12a | stack (fake issuers and browser) |
-| [DEC-11](DESIGN-SECOND-PASS.md#dec-11) | An exit follows the selected device route and is recorded | P1 | second pass, on M12a | stack (fake router and relay) |
-| [DEC-12](DESIGN-SECOND-PASS.md#dec-12) | A gateway grant stays on its device and hidden reasoning stays with its provider | **P0** | second pass, on M12a | stack (scripted providers) |
-| [DEC-13](DESIGN-SECOND-PASS.md#dec-13) | The payment stop survives restart and two operators clear one incident | **P0** | second pass, on M12a | stack (simulated chain and signer) |
-| [DEC-14](DESIGN-SECOND-PASS.md#dec-14) | Load hints, release refusals and transport signing stay bounded | **P0** | second pass, on M12b | stack (test policies and sampler) |
-| [DEC-15](DESIGN-SECOND-PASS.md#dec-15) | Removal and a person’s own Leave have distinct effects | P1 | second pass, on M12a | stack (fake issuer and Team) |
-| [DEC-16](DESIGN-SECOND-PASS.md#dec-16) | A run records its mode at each selection and reopens in it | P1 | second pass, on M11 | stack (ScriptedModel and a test policy) |
+| [DEC-1](INTEGRATION.md#dec-1) | Starting over retains one network until enrollment commits | **P0** | second pass, on M8 | stack (fake devices and stores) |
+| [DEC-2](INTEGRATION.md#dec-2) | Account sign-out keeps the device admitted | **P0** | second pass, on M8 | stack (fake devices and repo) |
+| [DEC-3](INTEGRATION.md#dec-3) | Teams alone invite and the settings screen agrees with billing | P1 | second pass, on M8 | stack (billing fixtures) |
+| [DEC-4](INTEGRATION.md#dec-4) | The mailbox keeps private settings and sends only a confirmed unsubscribe | **P0** | second pass, on M9 | stack (signed mail and fake exit) |
+| [DEC-5](INTEGRATION.md#dec-5) | A repo URL grants nothing and the direct-admission set cannot delegate | **P0** | second pass, on M13a | stack (git and ACL fixtures) |
+| [DEC-6](INTEGRATION.md#dec-6) | The session lease identifies the current holder | **P0** | second pass, on M14 | stack (lease clock) |
+| [DEC-7](INTEGRATION.md#dec-7) | Support asks again for version two and separately for record erasure | **P0** | second pass, on M13b | stack (test signer and fake support) |
+| [DEC-8](INTEGRATION.md#dec-8) | Design fixtures cannot enable an unverified harness | P1 | second pass, on M3 | stack (hook fixtures) |
+| [DEC-9](INTEGRATION.md#dec-9) | The Cathedral disclosure precedes any login copy | **P0** | second pass, on M14 | stack (fake rooms and indexer) |
+| [DEC-10](INTEGRATION.md#dec-10) | Plan sign-in and calls obey policy on every device | **P0** | second pass, on M12a | stack (fake issuers and browser) |
+| [DEC-11](INTEGRATION.md#dec-11) | An exit follows the selected device route and is recorded | P1 | second pass, on M12a | stack (fake router and relay) |
+| [DEC-12](INTEGRATION.md#dec-12) | A gateway grant stays on its device and hidden reasoning stays with its provider | **P0** | second pass, on M12a | stack (scripted providers) |
+| [DEC-13](INTEGRATION.md#dec-13) | The payment stop survives restart and two operators clear one incident | **P0** | second pass, on M12a | stack (simulated chain and signer) |
+| [DEC-14](INTEGRATION.md#dec-14) | Load hints, release refusals and transport signing stay bounded | **P0** | second pass, on M12b | stack (test policies and sampler) |
+| [DEC-15](INTEGRATION.md#dec-15) | Removal and a person’s own Leave have distinct effects | P1 | second pass, on M12a | stack (fake issuer and Team) |
+| [DEC-16](INTEGRATION.md#dec-16) | A run records its mode at each selection and reopens in it | P1 | second pass, on M11 | stack (ScriptedModel and a test policy) |
 
 ### Entry 27. Peer identity, TLS sign-in and sharing programs
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [MERGE-1](DESIGN-SECOND-PASS.md#merge-1) | Peer and session checks survive delayed delivery | **P0** | second pass, on M1 | stack (test peers and session manager) |
-| [MERGE-2](DESIGN-SECOND-PASS.md#merge-2) | A delayed proof cannot replace a live epoch | **P0** | second pass, on M1 | stack (scripted handshake clock) |
-| [MERGE-3](DESIGN-SECOND-PASS.md#merge-3) | Overlay reach stops at the exit | **P0** | second pass, on M4 | stack (fake hosts and exits) |
-| [MERGE-4](DESIGN-SECOND-PASS.md#merge-4) | The simulated release resolves the same sibling modules | P1 | second pass, on M0 | stack (local module and license fixtures) |
-| [MERGE-5](DESIGN-SECOND-PASS.md#merge-5) | Client removal and contract expiry free the right rows | **P0** | second pass, on M1 | stack (fake session store and clock) |
-| [MERGE-6](DESIGN-SECOND-PASS.md#merge-6) | Network deletion preserves only the held copies | **P0** | second pass, on M12a | stack (transactional test database) |
-| [MERGE-7](DESIGN-SECOND-PASS.md#merge-7) | Every reader agrees on the enclave claimant | **P0** | second pass, on M14 | stack (two readers and a test log) |
-| [MERGE-8](DESIGN-SECOND-PASS.md#merge-8) | Publishing and route changes require the right approval | **P0** | second pass, on M6 | stack (test policy and terminal) |
-| [MERGE-9](DESIGN-SECOND-PASS.md#merge-9) | Invites, tokens and forwarded headers stay within one origin | **P0** | second pass, on M6 | stack (fake issuer and local HTTP service) |
-| [MERGE-10](DESIGN-SECOND-PASS.md#merge-10) | Rotation and renewal retain only the intended charge authority | P1 | second pass, on M6 | stack (test keys and issuer) |
-| [MERGE-11](DESIGN-SECOND-PASS.md#merge-11) | A bind belongs to one prefix and one session | **P0** | second pass, on M6 | stack (fake edge and two sessions) |
-| [MERGE-12](DESIGN-SECOND-PASS.md#merge-12) | Revocation clears charge consent and roll-up counts bytes once | **P0** | second pass, on M6 | stack (test grant tables and clock) |
-| [MERGE-13](DESIGN-SECOND-PASS.md#merge-13) | Program import keeps the reviewed manifest and leaves history behind | **P0** | second pass, on M13a | stack (two test vaults) |
-| [MERGE-14](DESIGN-SECOND-PASS.md#merge-14) | A share exposes the description and protects its graph | **P0** | second pass, on M13a | stack (test DNS, sockets and page) |
-| [MERGE-15](DESIGN-SECOND-PASS.md#merge-15) | Only the scheduled runner can spend a standing approval | **P0** | second pass, on M13a | stack (two test devices and a clock) |
-| [MERGE-16](DESIGN-SECOND-PASS.md#merge-16) | Sponsor consent bounds access to agent summaries | **P0** | second pass, on M14 | stack (synthetic agents and enclave) |
-| [MERGE-17](DESIGN-SECOND-PASS.md#merge-17) | Whole-device hiding and listing use distinct arguments | P1 | second pass, on M13a | stack (test terminal and bridge) |
+| [MERGE-1](INTEGRATION.md#merge-1) | Peer and session checks survive delayed delivery | **P0** | second pass, on M1 | stack (test peers and session manager) |
+| [MERGE-2](INTEGRATION.md#merge-2) | A delayed proof cannot replace a live epoch | **P0** | second pass, on M1 | stack (scripted handshake clock) |
+| [MERGE-3](INTEGRATION.md#merge-3) | Overlay reach stops at the exit | **P0** | second pass, on M4 | stack (fake hosts and exits) |
+| [MERGE-4](INTEGRATION.md#merge-4) | The simulated release resolves the same sibling modules | P1 | second pass, on M0 | stack (local module and license fixtures) |
+| [MERGE-5](INTEGRATION.md#merge-5) | Client removal and contract expiry free the right rows | **P0** | second pass, on M1 | stack (fake session store and clock) |
+| [MERGE-6](INTEGRATION.md#merge-6) | Network deletion preserves only the held copies | **P0** | second pass, on M12a | stack (transactional test database) |
+| [MERGE-7](INTEGRATION.md#merge-7) | Every reader agrees on the enclave claimant | **P0** | second pass, on M14 | stack (two readers and a test log) |
+| [MERGE-8](INTEGRATION.md#merge-8) | Publishing and route changes require the right approval | **P0** | second pass, on M6 | stack (test policy and terminal) |
+| [MERGE-9](INTEGRATION.md#merge-9) | Invites, tokens and forwarded headers stay within one origin | **P0** | second pass, on M6 | stack (fake issuer and local HTTP service) |
+| [MERGE-10](INTEGRATION.md#merge-10) | Rotation and renewal retain only the intended charge authority | P1 | second pass, on M6 | stack (test keys and issuer) |
+| [MERGE-11](INTEGRATION.md#merge-11) | A bind belongs to one prefix and one session | **P0** | second pass, on M6 | stack (fake edge and two sessions) |
+| [MERGE-12](INTEGRATION.md#merge-12) | Revocation clears charge consent and roll-up counts bytes once | **P0** | second pass, on M6 | stack (test grant tables and clock) |
+| [MERGE-13](INTEGRATION.md#merge-13) | Program import keeps the reviewed manifest and leaves history behind | **P0** | second pass, on M13a | stack (two test vaults) |
+| [MERGE-14](INTEGRATION.md#merge-14) | A share exposes the description and protects its graph | **P0** | second pass, on M13a | stack (test DNS, sockets and page) |
+| [MERGE-15](INTEGRATION.md#merge-15) | Only the scheduled runner can spend a standing approval | **P0** | second pass, on M13a | stack (two test devices and a clock) |
+| [MERGE-16](INTEGRATION.md#merge-16) | Sponsor consent bounds access to agent summaries | **P0** | second pass, on M14 | stack (synthetic agents and enclave) |
+| [MERGE-17](INTEGRATION.md#merge-17) | Whole-device hiding and listing use distinct arguments | P1 | second pass, on M13a | stack (test terminal and bridge) |
 
 ### Entry 28. First-release choices for compute, mail and support
 
