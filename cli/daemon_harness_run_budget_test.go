@@ -231,7 +231,7 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 		}
 		return stdout.String()
 	}
-	// scripts count working turns on the weak model, the first matching prompt, each an ls call charging
+	// scripts count working turns on the weak model, the first matching prompt, each a ur ls call charging
 	// testHarnessRunBudgetCharge, then a text answer where finish; answers the index of the next call
 	script := func(prompt string, count int, finish bool) int {
 		t.Helper()
@@ -245,7 +245,7 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 				match.UserText = prompt
 			}
 			turns = append(turns, &computetest.ScriptedTurn{Match: match,
-				ToolCalls: []*computetest.ScriptedToolCall{{Name: "ls", Arguments: "{}"}}, Usage: usage()})
+				ToolCalls: []*computetest.ScriptedToolCall{testHarnessStrengthListing(testHarnessStrengthWeakName, i+1)}, Usage: usage()})
 		}
 		if finish {
 			turns = append(turns, &computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName},
