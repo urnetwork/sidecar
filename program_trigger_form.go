@@ -18,6 +18,7 @@ var ErrProgramTriggerInvalid = errors.New("invalid program trigger")
 // Civil fields use a neutral calendar so even a date skipped in the chosen zone can be represented.
 type programTriggerForm struct {
 	interval time.Duration
+	window   time.Duration
 	date     *time.Time
 	days     [7]bool
 	hour     int
@@ -32,7 +33,8 @@ func parseProgramTriggerForm(trigger string, zone string, minHours int, maxHours
 		return nil, ErrProgramTriggerInvalid
 	}
 	parsed := &programTriggerForm{}
-	form, value, ok := strings.Cut(trigger, " ")
+	base, due, hasDue := strings.Cut(trigger, " due ")
+	form, value, ok := strings.Cut(base, " ")
 	if !ok {
 		return nil, ErrProgramTriggerInvalid
 	}
@@ -44,6 +46,15 @@ func parseProgramTriggerForm(trigger string, zone string, minHours int, maxHours
 			return nil, ErrProgramTriggerInvalid
 		}
 		parsed.interval = time.Duration(hours) * time.Hour
+		if hasDue {
+			n, ok := strings.CutPrefix(due, "in ")
+			digits, suffix := strings.CutSuffix(n, "m")
+			minutes, err := strconv.Atoi(digits)
+			if !ok || !suffix || err != nil || minutes <= 0 || minutes > hours*60 || strconv.Itoa(minutes) != digits {
+				return nil, ErrProgramTriggerInvalid
+			}
+			parsed.window = time.Duration(minutes) * time.Minute
+		}
 		return parsed, nil
 	case "daily":
 		for day := range parsed.days {
@@ -75,6 +86,16 @@ func parseProgramTriggerForm(trigger string, zone string, minHours int, maxHours
 		return nil, ErrProgramTriggerInvalid
 	}
 	parsed.hour, parsed.minute = at.Hour(), at.Minute()
+	if hasDue {
+		end, err := time.Parse("15:04", due)
+		if err != nil || end.Format("15:04") != due || end.Equal(at) {
+			return nil, ErrProgramTriggerInvalid
+		}
+		parsed.window = end.Sub(at)
+		if parsed.window < 0 {
+			parsed.window += 24 * time.Hour
+		}
+	}
 	return parsed, nil
 }
 

@@ -120,12 +120,20 @@ func (self *Sidecar) safetyApprovalSettingsFrom(ctx context.Context, takeScope f
 	if err != nil {
 		return nil, err
 	}
-	place, _, err := store.place()
-	if err != nil {
-		return nil, err
-	}
-	if !scope.owns(place) {
-		return nil, ErrHarnessConfigUnavailable
+	var place *memberHarnessConfigPlace
+	if actor, ok := ctx.Value(approvalEnclaveContextKey{}).(*approvalEnclaveActor); ok {
+		place = scope.enclaveModePlace(store, actor)
+		if place == nil {
+			return nil, ErrHarnessConfigUnavailable
+		}
+	} else {
+		place, _, err = store.place()
+		if err != nil {
+			return nil, err
+		}
+		if !scope.owns(place) {
+			return nil, ErrHarnessConfigUnavailable
+		}
 	}
 
 	readCtx, cancel := context.WithCancel(ctx)

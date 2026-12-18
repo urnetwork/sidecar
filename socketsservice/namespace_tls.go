@@ -753,6 +753,9 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 		return tlsListenRefused("a port tlsedge does not serve")
 	}
 	// host
+	if sidecar.ProgramShareLabelReserved(host) {
+		return self.validateProgramShare(check, sidecarId, host)
+	}
 	if host == tlsNamespaceSystemHost {
 		// §13.9's system publish keeps lines of its own, and no other port takes the host
 		if check.Name != sidecar.SocketSystemPublishName {

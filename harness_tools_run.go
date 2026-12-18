@@ -184,6 +184,9 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 // the arguments, while the current set still governs whether the tool may execute.
 func (self *harnessAgent) modelToolRefusal(ctx context.Context, admission *harnessToolAdmission, call *HarnessPiToolCall) *harnessCallResult {
 	limit := self.harness.settings.ToolRefusalByteCount
+	if self.run != nil && self.run.schedule != nil && !slices.Contains(self.spec.Tools, call.Name) {
+		return &harnessCallResult{toolCall: call, text: "This tool is outside the approved schedule.", keep: true, isError: true}
+	}
 	_, spec, allowed := self.toolSet.tool(call.Name)
 	if admission != nil && allowed {
 		if schema, offered := admission.schemas[call.Name]; offered {

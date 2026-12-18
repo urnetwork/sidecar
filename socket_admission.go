@@ -63,7 +63,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -372,14 +371,10 @@ func socketSystemPublishListenable(generation *socketGeneration, policy SocketPo
 	return nil
 }
 
-// A program share host's label prefix (DESIGN-COMPUTE §29.11): every host label it begins is reserved to the share
-// hosts' system publish (second pass entry 27 item 16). The same prefix program_community.go makes a host with.
-const socketProgramShareHostPrefix = "programs-"
-
 // Whether host, a tls/ name's host segment, is reserved to the share hosts' system publish: a first label beginning
 // programs-, well formed or not, so no ordinary listen takes one.
 func socketProgramShareHostReserved(host string) bool {
-	return strings.HasPrefix(host, socketProgramShareHostPrefix)
+	return ProgramShareLabelReserved(host)
 }
 
 // Whether name is a share host's system publish: tls/443/programs-<h>, or tls/443/programs-<h>.<scope> for a member
@@ -393,17 +388,8 @@ func socketProgramShareName(name string) bool {
 	if err != nil || len(segments) != 3 || segments[1] != "443" {
 		return false
 	}
-	label, scope, scoped := strings.Cut(segments[2], ".")
-	hash, ok := strings.CutPrefix(label, socketProgramShareHostPrefix)
-	if !ok || hash == "" || scoped && (scope == "" || strings.Contains(scope, ".")) {
-		return false
-	}
-	for _, c := range hash {
-		if !('a' <= c && c <= 'z' || '2' <= c && c <= '7') {
-			return false
-		}
-	}
-	return true
+	_, _, ok := ParseProgramShareHost(segments[2])
+	return ok
 }
 
 // What a share host's registration and its admission ask in place of a tls/ grant: the share server's word.

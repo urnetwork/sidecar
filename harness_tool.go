@@ -333,6 +333,16 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		return nil, ErrHarnessToolUngated
 	}
 	call.tier = tier
+	if call.run != nil && call.run.scheduleRestricted {
+		// The durable restriction survives a restart even when there is
+		// no active claim. Then no caller can use a standing permission.
+		if call.run.schedule != nil {
+			ctx = call.run.schedule.bind(ctx)
+		} else {
+			ctx = context.WithValue(ctx, approvalScheduleContextKey{}, call.run.Id())
+		}
+		ctx = harnessCallContext(ctx, call)
+	}
 	if err := call.waitForFileEdit(ctx, tool, args); err != nil {
 		return nil, err
 	}

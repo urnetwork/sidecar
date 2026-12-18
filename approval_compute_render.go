@@ -396,6 +396,9 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 	renderer.kindChecks(request, args.Disclosures)
 	render.Compute.Auto = SafetyAskCardOf(request, args.AutoReason, args.RunningDevice)
 	render.Meaning = renderer.meaning(args.Detail)
+	if approvalScheduledScope(action) {
+		render.Meaning = "This action needs your approval under the program’s schedule. " + render.Meaning
+	}
 	render.Unshown = 0 < len(render.Compute.Withheld)
 	return render
 }
@@ -526,6 +529,9 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		return fmt.Sprintf("Remove %s (label %s): its running incarnation is revoked and its machine destroyed with everything on it, its settings are erased and its cards retired",
 			enclaveName(), self.named("enclave.label", "none"))
 	case SidecarActionFetchUnlistedUrl:
+		if approvalScheduledScope(action) {
+			return fmt.Sprintf("Fetch %s at host %s", self.named("url", ""), self.named("url.host", self.named("host", "")))
+		}
 		return fmt.Sprintf("Fetch %s, at host %s: the agent composed this URL, and it appeared in nothing the run may fetch from",
 			self.named("url", ""), self.named("url.host", self.named("host", "")))
 	case SidecarActionTaintedSend:
@@ -597,8 +603,10 @@ func (self *approvalComputeRenderer) sendMeaning() string {
 	if send.GetStdin() != "" || send.GetCwd() != "" {
 		what = "a command"
 	}
-	meaning := fmt.Sprintf("Send %s with %s %s, from a run tainted by %s", what, self.named("tool", "an unnamed tool"), to,
-		self.named("taint_reasons", "no reason given"))
+	meaning := fmt.Sprintf("Send %s with %s %s", what, self.named("tool", "an unnamed tool"), to)
+	if !approvalScheduledScope(action) {
+		meaning += ", from a run tainted by " + self.named("taint_reasons", "no reason given")
+	}
 	if context := action.GetContext(); context != nil {
 		act := "Continue"
 		if context.GetAct() == approvalComputeContextActCross {

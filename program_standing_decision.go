@@ -1,0 +1,274 @@
+//go:build !ios_extension && !sidecar_http
+
+// Local evidence for an action under a program's standing approval.
+// A proposal, a tool name and a clean run by themselves authorize nothing.
+// Re-read the committed schedule, approved manifest and root before use.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Fail closed on every unsupported action. An approved tool cannot turn
+// an unrelated operation into a covered one or extend its own scope.
+func programStandingActionCovered(scope *ProgramStandingApproval, tool string, action *protocol.CanonicalAction, tainted bool) bool {
+	if tainted || scope == nil || action == nil || action.GetScope() || len(action.GetTaintReasons()) != 0 ||
+		!scope.CoversTool(tool) || action.GetAuto().GetBasis() == approvalComputeAutoBasisTaint {
+		return false
+	}
+	kind := SidecarActionKind(action.GetKind())
+	rules := action.GetAuto().GetRules()
+	// An invitation on this approved calendar is covered by §29.10.
+	// Any other reason for a review stays with the person, even if the
+	// invitation would otherwise match.
+	if kind == SidecarActionCalendarWrite {
+		if action.GetAuto().GetBasis() != approvalComputeAutoBasisAlways || len(rules) != 1 || rules[0] != uint32(SafetyRuleReachesPeople) {
+			return false
+		}
+	} else if len(rules) != 0 {
+		return false
+	}
+	switch kind {
+	case SidecarActionMail:
+		if tool != "mail_send" || len(action.GetRecipients()) == 0 {
+			return false
+		}
+		for _, address := range action.GetRecipients() {
+			if !scope.CoversMailRecipient(address) {
+				return false
+			}
+		}
+		return true
+	case SidecarActionFetchUnlistedUrl:
+		return tool == WebFetchToolName && action.GetHost() != "" && scope.CoversFetchHost(action.GetHost())
+	case SidecarActionServiceWrite:
+		call := action.GetServiceCall()
+		return tool == ServiceToolCall && call.GetClass() == approvalComputeServiceClassWrite && scope.CoversConnection(call.GetLabel(), call.GetMethod())
+	case SidecarActionCalendarWrite:
+		events := action.GetCalendarEvents()
+		if len(events) == 0 || len(action.GetCalendarTarget()) != sha256.Size || len(action.GetCalendarLink()) != len(Id{}) ||
+			!scope.CoversCalendar(recordIdOf(action.GetCalendarLink()), [sha256.Size]byte(action.GetCalendarTarget())) {
+			return false
+		}
+		reachesPeople := false
+		for _, event := range events {
+			if len(event.GetAttendees()) != 0 || len(event.GetBefore().GetAttendees()) != 0 || len(event.GetMails()) != 0 {
+				reachesPeople = true
+			}
+			switch event.GetOperation() {
+			case approvalComputeEventOperationAdd:
+				if tool != CalendarToolAdd {
+					return false
+				}
+			case approvalComputeEventOperationChange:
+				if tool != CalendarToolUpdate {
+					return false
+				}
+			case approvalComputeEventOperationRemove:
+				if tool != CalendarToolDelete {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return reachesPeople
+	}
+	return false
+}
+
+// The local run and agent have exactly one signed, observed session root
+// naming this program and schedule. A missing or unreadable root is not
+// evidence, even if a current program with the same name is visible.
+func (self *programScheduleView) scheduledRoot(ctx context.Context, run, agent, program, schedule Id) error {
+	proved := false
+	err := self.record.Reader().viewSynced(ctx, self.vaultId, nil, func(log *recordReadLog) {
+		if log == nil || !log.complete || log.searchRevision != self.catalog.revision {
+			return
+		}
+		found := false
+		for _, entry := range log.ordered {
+			if entry.Kind() != RecordKindSessionEntry {
+				continue
+			}
+			header := entry.Header.Header
+			if !bytes.Equal(header.GetRunId(), run[:]) {
+				continue
+			}
+			if entry.State != RecordEntryLive || entry.BodyInvalid || RecordSource(header.GetSource()) != RecordSourceObserved ||
+				!bytes.Equal(header.GetWriterSidecarId(), self.record.writer.sidecarId[:]) || !bytes.Equal(header.GetAgentId(), agent[:]) {
+				return
+			}
+			body := &protocol.SessionEntryBody{}
+			if proto.Unmarshal(entry.Body, body) != nil {
+				return
+			}
+			if len(body.GetParentNodeId()) != 0 {
+				if len(body.GetProgramId()) != 0 || len(body.GetScheduleId()) != 0 {
+					return
+				}
+				continue
+			}
+			if found || !bytes.Equal(body.GetProgramId(), program[:]) || !bytes.Equal(body.GetScheduleId(), schedule[:]) {
+				return
+			}
+			found = true
+		}
+		proved = found
+	})
+	if err != nil {
+		return err
+	}
+	if !proved {
+		return ErrProgramStandingHistoryUnproved
+	}
+	return self.store.checkReadVault(ctx, self.vaultId)
+}
+
+// Require a current claim and its linked authorization, the exact runner,
+// current narrowed scope, matching budget ceilings and an untainted tool
+// invocation. A refusal leaves the action for the person's ordinary gate.
+func (self *Sidecar) programStandingEvidence(ctx context.Context, action *SidecarAction) (*programStandingDecision, error) {
+	call, ok := HarnessCallFromContext(ctx)
+	if !ok || call.run == nil || call.run.schedule == nil || action == nil || action.RunId == nil || action.AgentId == nil ||
+		*action.RunId != call.run.Id() || *action.AgentId != call.run.AgentId() || action.Uses > 1 || len(action.Template) != 0 || call.run.Tainted() {
+		return nil, ErrProgramScheduleRefused
+	}
+	stored, err := ParseStoredCanonicalAction(action.Canonical)
+	if err != nil {
+		return nil, err
+	}
+	if SidecarActionKind(stored.Action.GetKind()) != action.Kind {
+		return nil, ErrProgramScheduleRefused
+	}
+	review, err := self.programStandingReview(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	if !programStandingActionCovered(review.scope, call.toolName, stored.Action, call.run.Tainted()) {
+		return nil, ErrProgramScheduleRefused
+	}
+	review.action = stored.PayloadSha256()
+	return review, nil
+}
+
+// An untainted ordinary write and an outward calendar proposal use
+// the same current proof. Only the latter can have an action digest.
+func (self *Sidecar) programStandingReview(ctx context.Context, call *HarnessCall) (*programStandingDecision, error) {
+	if call == nil || call.run == nil || call.run.schedule == nil || !call.run.scheduleRestricted || call.run.Tainted() ||
+		ctx.Value(approvalScheduleContextKey{}) != call.run.schedule || ctx.Err() != nil {
+		return nil, ErrProgramScheduleRefused
+	}
+	origin := call.run.schedule
+	if !origin.activeScheduledCall(call.run) {
+		return nil, ErrProgramScheduleRefused
+	}
+	grant, err := self.programScheduleApproval(ctx, origin.approval)
+	if err != nil {
+		return nil, err
+	}
+	standing, err := self.ProgramStanding()
+	if err != nil {
+		return nil, err
+	}
+	record, store, err := standing.open()
+	if err != nil {
+		return nil, err
+	}
+	store.scheduleReader = record.writer.sidecarId
+	view, err := readProgramScheduleView(ctx, record, store)
+	if err != nil {
+		return nil, err
+	}
+	runner := record.writer.sidecarId
+	head := view.history.heads[origin.schedule]
+	if !view.history.running(head, runner, origin.root) {
+		return nil, ErrProgramScheduleRefused
+	}
+	activation, err := view.history.activation(head)
+	if err != nil {
+		return nil, err
+	}
+	actionId := ApprovalActionId(origin.approval, grant.action)
+	if !bytes.Equal(activation.actionId, actionId[:]) {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
+	checked, err := standing.Check(ctx, origin.approval, grant.action, head.body)
+	if err != nil {
+		return nil, err
+	}
+	scope := checked.Scope
+	if checked.Verdict != ProgramStandingProceed || scope == nil || scope.Schedule.ManifestSha256 != origin.manifest ||
+		scope.Schedule.ProgramId != origin.program || scope.Schedule.ScheduleId != origin.schedule ||
+		scope.RunBudget.Amount < origin.runNanoUsd || scope.MonthBudget.Amount < origin.monthNanoUsd ||
+		!scope.CoversTool(call.toolName) {
+		return nil, ErrProgramScheduleRefused
+	}
+	if err := view.scheduledRoot(ctx, call.run.Id(), call.run.AgentId(), origin.program, origin.schedule); err != nil {
+		return nil, err
+	}
+	if !origin.activeScheduledCall(call.run) || ctx.Err() != nil || call.run.Tainted() {
+		return nil, ErrProgramScheduleRefused
+	}
+	digest := ApprovalPayloadSha256(grant.action)
+	return &programStandingDecision{member: grant.member, runner: runner, run: call.run.Id(), agent: call.run.AgentId(),
+		channel: grant.channel, basis: &protocol.StandingBasis{ApprovalId: origin.approval.Bytes(), PayloadSha256: digest[:]}, scope: scope}, nil
+}
+
+// A pending or completed claim alone cannot authorize work. Only a run
+// registered on the active execution may present a scheduled action.
+func (self *programScheduledRun) activeScheduledCall(run *HarnessRun) bool {
+	life := &self.life
+	life.stateLock.Lock()
+	defer life.stateLock.Unlock()
+	if !life.started || life.closed || life.outcome != nil || life.pauseExpired {
+		return false
+	}
+	for _, agent := range life.agents {
+		if agent.run == run {
+			return true
+		}
+	}
+	return false
+}
+
+// The private origin belongs to this daemon and this invocation. No
+// remote request may introduce a basis or identify its own approver.
+func (self *programScheduledRun) currentStanding(ctx context.Context, action *SidecarAction) (*programStandingDecision, error) {
+	if self == nil || self.runner == nil || ctx.Value(approvalScheduleContextKey{}) != self {
+		return nil, ErrProgramScheduleRefused
+	}
+	return self.runner.programStandingEvidence(ctx, action)
+}
+
+// Build the decision only from a current, locally verified action. The
+// runner signs its own request after the person's durable kind 29.
+func (self *programScheduledRun) signStanding(ctx context.Context, action *SidecarAction, request *StoredApprovalRequest, pin *bridge.AuthPin) ([]byte, error) {
+	proof, err := self.currentStanding(ctx, action)
+	if err != nil {
+		return nil, err
+	}
+	identity := self.runner.Identity()
+	if identity == nil || identity.SidecarId != proof.runner {
+		return nil, ErrProgramScheduleRefused
+	}
+	body, err := proof.body(request, pin)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	signed, err := self.runner.Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	return proto.Marshal(signed)
+}

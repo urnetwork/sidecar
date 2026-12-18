@@ -160,7 +160,11 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	var sections []*HarnessPiSection
 	var added []*HarnessPiTool
 	if mode != current {
-		target, err := newHarnessModeToolSet(settings, self.harness.tools, mode, self.profile, self.spec.Tools, skillText, budget)
+		var scheduled *programScheduledRun
+		if self.run != nil {
+			scheduled = self.run.schedule
+		}
+		target, err := scheduled.toolSet(settings, self.harness.tools, mode, self.profile, self.spec.Tools, skillText, budget)
 		if err != nil {
 			return harnessSelectionRefusal(selection, "the %s mode's tools do not fit the model: %v", mode, err)
 		}
