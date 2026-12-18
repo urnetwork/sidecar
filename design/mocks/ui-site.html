@@ -1566,12 +1566,14 @@ irm https://ur.io/app/uninstall.ps1 | iex</pre>
       </div>
     </div>
     <div class="s-sec">
-      <h2 class="s-h2">Where your words go</h2>
+      <h2 class="s-h2" id="w-readers">Where your words go</h2>
       <div class="wtab">
         <div class="r"><span>Model</span><span>What happens to your prompt</span><span>Who could read it</span></div>
         <div class="r"><b>On your device</b><span>Stays on the device that runs the model.</span><span class="ok">No one else</span></div>
         <div class="r"><b>In a TEE</b><span>Runs on the provider's TEE hardware, which proves the machine, not the code that reads your words. The provider is trusted not to attack it.</span><span class="mid">Only the provider</span></div>
         <div class="r"><b>Direct</b><span>Labeled "not in a TEE"; Bot asks before the first use.</span><span class="bad">The model's provider</span></div>
+        <div class="r"><b>Your own plans</b><span>Runs on your ChatGPT, Grok or Google AI plan, which you connect yourself, after its disclosure, which names the setting that keeps your work out of training. TEE only stops it.</span><span class="bad">The plan&#x27;s company: OpenAI, xAI or Google</span></div>
+        <div class="r"><b>Your own harnesses</b><span>A task you send your own Claude Code, Codex or other harness session, after its disclosure, and what that harness reads through ur&#x27;s tools, which `ur install` names. TEE only stops both.</span><span class="bad">The harness&#x27;s company: Anthropic, OpenAI, SpaceXSI, Google or GitHub, and the company whose model it runs</span></div>
         <div class="r"><b>Web search</b><span>Goes through URnetwork's network to Parallel, which may keep it and train on it, never knowing who asked. Your history keeps what you searched for, not the results.</span><span class="mid">Parallel, and Vercel, which hosts its gateway</span></div>
         <div class="r"><b>URnetwork</b><span>Routes and bills each call and search without seeing its content.</span><span class="ok">Never</span></div>
       </div>
