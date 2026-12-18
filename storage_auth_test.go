@@ -579,6 +579,43 @@ func TestStoragePeerTravelsInTheContextAsACopy(t *testing.T) {
 	}
 }
 
+// A pairing mark on a malformed or sponsored admission does not even permit island reach.
+func TestStoragePeerMalformedPairIsRefused(t *testing.T) {
+	net := newStorageAuthTestNet(t)
+	device := net.admitPaired("device with a pairing")
+	net.sync(t)
+	peer := net.peer(device)
+	if classified, err := net.classifier.Classify(peer); err != nil || classified.Class != StoragePeerPaired {
+		t.Fatalf("expected a paired device before changing its row: %v", err)
+	}
+	tagged := peer.clone()
+	tagged.Tagged = true
+	if _, err := net.classifier.Classify(tagged); !errors.Is(err, ErrStoragePeerRefused) {
+		t.Fatal("the api tag did not suppress the pairing")
+	}
+	for name, change := range map[string]func(*bridge.SidecarRow){
+		"sponsor":              func(row *bridge.SidecarRow) { row.Sponsor = net.ownerMemberId.Bytes() },
+		"delegation":           func(row *bridge.SidecarRow) { row.DelegationId = []byte{1} },
+		"other capability":     func(row *bridge.SidecarRow) { row.Capabilities |= configCapabilityPersistentDisk },
+		"no live position":     func(row *bridge.SidecarRow) { row.LiveSince = 0 },
+		"future live position": func(row *bridge.SidecarRow) { row.LiveSince = net.n + 1 },
+		"reason without revocation": func(row *bridge.SidecarRow) {
+			row.RevokeReason = bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST
+		},
+	} {
+		// Present a conflicting projection alongside the formerly valid ACL.
+		state := configCopyState(net.log.State())
+		state.sidecars = configCloneMap(state.sidecars)
+		row := proto.Clone(state.sidecars[device.sidecarId]).(*bridge.SidecarRow)
+		change(row)
+		state.sidecars[device.sidecarId] = row
+		net.states.snapshot.Config = state
+		if _, err := net.classifier.Classify(peer); !errors.Is(err, ErrStoragePeerRefused) {
+			t.Errorf("%s allowed a pairing: %v", name, err)
+		}
+	}
+}
+
 // An unpaired client has exactly the reach of a new pairing candidate. Its old rights never return.
 func TestStoragePeerUnpairedOnlyReopensPairing(t *testing.T) {
 	net := newStorageAuthTestNet(t)

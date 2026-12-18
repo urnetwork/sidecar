@@ -499,7 +499,9 @@ func configPairedAdmissionRow(row *bridge.SidecarRow, sidecarId Id) bool {
 	_, member := configRowMember(row)
 	return member && bytes.Equal(row.GetSidecarId(), sidecarId.Bytes()) &&
 		row.GetCapabilities() == configCapabilityPaired && !row.GetEphemeral() && row.GetNotAfter() == 0 &&
+		len(row.GetSponsor()) == 0 && len(row.GetDelegationId()) == 0 &&
 		row.GetAdmittedAt() != 0 && row.GetLiveSince() >= row.GetAdmittedAt() && row.GetParkedAt() == 0 &&
+		(row.GetRevokedAt() != 0 || row.GetRevokeReason() == 0) &&
 		row.GetIdentityAlg() == configIdentityAlgDouble && len(row.GetIdentityKeySha256()) == bridge.SigningKeyHashSize
 }
 

@@ -213,12 +213,15 @@ func (self *StoragePeerClassifier) classifyAt(snapshot *AclGateSnapshot, peer *S
 		}
 		if configRowPaired(row) {
 			id := peer.SidecarId
+			member, ok := configRowMember(row)
+			if peer.Tagged || !configPairedAdmissionRow(row, id) || row.GetLiveSince() > state.n ||
+				!ok || state.members[member] == nil || snapshot.Acl.Suspended(member) || snapshot.Acl.Suspended(id) ||
+				state.n != snapshot.Pin.GetVersion() || !state.OnChain(snapshot.Pin) {
+				return 0, ErrStoragePeerRefused
+			}
 			network := self.deps.NetworkStore != nil && self.deps.NetworkStore(state)
 			if network || row.GetRevokedAt() != 0 {
-				member, ok := configRowMember(row)
-				if !ok || state.members[member] == nil || snapshot.Acl.Suspended(member) || snapshot.Acl.Suspended(id) ||
-					peer.Tagged || peer.InProcess || !configIdentityKeyValid(peer.IdentityPublicKey) ||
-					state.n != snapshot.Pin.GetVersion() || !state.OnChain(snapshot.Pin) {
+				if peer.InProcess || !configIdentityKeyValid(peer.IdentityPublicKey) {
 					return 0, ErrStoragePeerRefused
 				}
 				if network && storagePairedJoinStands(state, id, peer.IdentityPublicKey, now) {
