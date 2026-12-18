@@ -10,7 +10,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"strings"
 )
 
 // The version id and manifest bind the person's reviewed definition.
@@ -82,8 +81,7 @@ func (self *programEnclaveEntry) matches(version *ProgramVersion) bool {
 // Bind the invocation to a live, attested management link. A lost
 // response always ends this attempt, with no local or remote retry.
 func (self *Sidecar) runProgramInEnclave(ctx context.Context, version *ProgramVersion, args *ProgramRunArgs) (*ProgramRunResult, error) {
-	if _, agent := HarnessCallFromContext(ctx); agent || args == nil || !args.Confirmed || args.Enclave == "" ||
-		strings.TrimSpace(args.Enclave) != args.Enclave || strings.ContainsAny(args.Enclave, "/\\\r\n\x00") {
+	if !args.enclaveAuthorized(ctx) || args.enclaveHost != nil && args.enclaveHost != self {
 		return nil, ErrProgramConfirmationRequired
 	}
 	digest, err := ProgramManifestSha256(version.Program)
@@ -115,12 +113,15 @@ func (self *Sidecar) runProgramInEnclave(ctx context.Context, version *ProgramVe
 	if err != nil {
 		return nil, err
 	}
+	if !args.enclaveAuthorized(ctx) {
+		return nil, ErrProgramConfirmationRequired
+	}
 	response, err := session.call(ctx, cmd, HarnessRpcLaunchAgent)
 	if err != nil {
 		return nil, err
 	}
 	result := &ProgramRunResult{}
-	if !response.Success || json.Unmarshal(response.Data, result) != nil || result.Program != entry.program ||
+	if !args.enclaveAuthorized(ctx) || response == nil || !response.Success || json.Unmarshal(response.Data, result) != nil || result.Program != entry.program ||
 		result.Agent == (Id{}) || result.Run == (Id{}) || result.Name == "" || result.Model == "" ||
 		(!version.Program.Trusted && !result.Tainted) {
 		return nil, ErrHarnessRpcRefused

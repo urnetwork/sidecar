@@ -113,11 +113,29 @@ type ProgramRunArgs struct {
 	Enclave string
 	// The caller's word that the person acts: the daemon's rule, or an app's UI.
 	Confirmed bool
+	// A daemon request keeps the exact attended caller, process and
+	// hosted enrollment until dispatch. In-process UI calls have none.
+	enclaveCaller func(context.Context) bool
+	enclaveHost   *Sidecar
 	// The daemon's: called with the entry agent once it has started, before its first prompt, to open its view so ur
 	// harness follows the run from its start (Harness.OpenView, which only the daemon's leg builds). Nil opens nothing.
 	started func(harness *Harness, agent Id)
 	// The admitted receiving host checks the exact binding again before opening and prompting the entry.
 	recheck func(context.Context) error
+}
+
+// The exact terminal-safe name used by the local review, the daemon
+// and the SDK. No path or selector can be supplied in place of a name.
+func ValidProgramEnclaveTarget(name string) bool {
+	return enclaveLaunchWord(name) && name != "." && name != ".." && !strings.ContainsAny(name, "/\\:\uFFFD")
+}
+
+// Preserve both the person's confirmation and the daemon's independent
+// transport witness. A program action cannot have a Harness caller.
+func (self *ProgramRunArgs) enclaveAuthorized(ctx context.Context) bool {
+	_, agent := HarnessCallFromContext(ctx)
+	return self != nil && self.Confirmed && !agent && ctx.Err() == nil && ValidProgramEnclaveTarget(self.Enclave) &&
+		(self.enclaveCaller == nil || self.enclaveCaller(ctx))
 }
 
 // A run as it started.
@@ -241,7 +259,7 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 			Message: "the entry agent has no instructions and the program asks for no input, so a run has nothing to start on"}
 	}
 	if args.Enclave != "" {
-		if scheduled != nil || args.recheck != nil || version.EntryId == (Id{}) {
+		if scheduled != nil || args.recheck != nil || version.EntryId == (Id{}) || !args.enclaveAuthorized(ctx) {
 			return nil, ErrProgramConfirmationRequired
 		}
 		for _, agent := range program.Agents {

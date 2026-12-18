@@ -8,8 +8,8 @@
 // input's value is a path, whose text ur reads, at most ProgramSettings.RunInputMaxByteCount bytes; a date is
 // YYYY-MM-DD, which the daemon checks. An input not given with no terminal to ask fails here, naming what the program
 // asks; the daemon refuses the rest, a missing, unknown or invalid input and an agent a check refuses, naming it.
-// --enclave is refused not_built until PROG-M14-01. Under a harness process the daemon refuses the act unconfirmed,
-// and ur then asks on /dev/tty before calling again confirmed, as ur program's other acts do. The program's own words
+// A named enclave needs an explicit person on /dev/tty before the only program.run call. The daemon checks the
+// person and the live management target independently. Local runs keep the same rule as other program acts. The program's own words
 // (its prompts, its agents' names) print sanitized, and --json prints terminal-safe JSON.
 
 package main
@@ -57,6 +57,9 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 		inputs[name] = value
 	}
 	enclave := urOptionString(options, "--enclave")
+	if options["--enclave"] != nil && !sidecar.ValidProgramEnclaveTarget(enclave) {
+		return fmt.Errorf("%w: --enclave takes one enclave name", sidecar.ErrProgramInvalid)
+	}
 	// A remote entry takes the same checked inputs, including file contents, after confirmation.
 	page := &sidecar.ProgramPage{}
 	show := &sidecar.DaemonProgramParams{Network: network, Program: id.String()}
@@ -66,13 +69,18 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if inputs, err = urProgramRunInputs(cli, page.Inputs, inputs); err != nil {
 		return err
 	}
-	question := fmt.Sprintf("Run program %s?", id)
-	if enclave != "" {
-		question = fmt.Sprintf("Run program %s with these inputs on enclave %s?", id, sidecar.HarnessSanitizeLine(enclave))
-	}
 	params := &sidecar.DaemonProgramRunParams{Network: network, Program: id.String(), Inputs: inputs, Enclave: enclave}
 	result := &sidecar.ProgramRunResult{}
-	done, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramRun, params, question, result)
+	var done bool
+	if enclave != "" {
+		question := fmt.Sprintf("Run program %s with these inputs on enclave %s?", id, enclave)
+		done, err = confirmOnTty(cli, question)
+		if err == nil && done {
+			err = cli.callDaemon(ctx, sidecar.DaemonMethodProgramRun, params, true, result)
+		}
+	} else {
+		done, err = callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramRun, params, fmt.Sprintf("Run program %s?", id), result)
+	}
 	if err != nil {
 		return err
 	}

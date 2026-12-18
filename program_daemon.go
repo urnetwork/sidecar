@@ -21,7 +21,7 @@
 //	program.run       {program, inputs?, enclave?}: the person's act (PROG-M13-05); starts a run from the program's
 //	                  manifest on this device's Harness, the inputs the person's own, and opens the entry agent's view so
 //	                  ur harness follows it (ProgramRunResult); a refusal names its agent or input and why
-//	                  (ProgramRunRefusedError's text), and an enclave answers not_built
+//	                  (ProgramRunRefusedError's text), and an enclave needs an independent confirmed person
 //
 // A person's act (favorite, stop, run, and every later task's export, import, trust, share and schedule) is refused to a
 // caller with a harness process among its ancestors unless ur confirmed it on /dev/tty (Sidecar.HarnessAncestor, the
@@ -98,7 +98,7 @@ type DaemonProgramRunParams struct {
 	Program string `json:"program"`
 	// Each input by name: a file input's text as its caller read it, a date as YYYY-MM-DD.
 	Inputs map[string]string `json:"inputs,omitempty"`
-	// An enclave to run in, by name; "" runs on this device. Refused not_built until PROG-M14-01.
+	// An enclave to run in, by name; "" runs on this device. A remote target also needs an attended control.
 	Enclave string `json:"enclave,omitempty"`
 }
 
@@ -144,6 +144,9 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 			sidecar, err := hosted(call, network)
 			if err != nil {
 				return nil, err
+			}
+			if args.Enclave != "" && args.enclaveHost != sidecar {
+				return nil, ErrProgramConfirmationRequired
 			}
 			run, err := sidecar.ProgramRun()
 			if err != nil {
@@ -283,21 +286,26 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 		}},
 		{Name: DaemonMethodProgramRun, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramRunParams
-			if err := programDaemonParams(call, DaemonMethodProgramRun, &params); err != nil {
+			if err := programRunWire(call, &params); err != nil {
 				return nil, err
 			}
 			id, err := programDaemonId(params.Program)
 			if err != nil {
 				return nil, err
 			}
-			if err := programPersonAct(ctx, call, source); err != nil {
+			args := &ProgramRunArgs{Program: id, Inputs: params.Inputs, Enclave: params.Enclave, Confirmed: true}
+			if params.Enclave != "" {
+				args.enclaveCaller = programDaemonEnclavePermit(daemon, call, params.Network, source, args)
+				if args.enclaveCaller == nil || !args.enclaveAuthorized(ctx) {
+					return nil, ErrProgramConfirmationRequired
+				}
+			} else if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
 			if source.run == nil {
 				return nil, fmt.Errorf("%w: program runs", ErrComputeComponentUnavailable)
 			}
-			return source.run(ctx, call, params.Network, &ProgramRunArgs{Program: id, Inputs: params.Inputs,
-				Enclave: params.Enclave, Confirmed: true})
+			return source.run(ctx, call, params.Network, args)
 		}},
 		{Name: DaemonMethodProgramStatus, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramStatusParams
