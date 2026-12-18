@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A write in the same batch as a plan must fail, even if the model says Go.
@@ -19,6 +20,7 @@ func TestHarnessPlanFirstWaitsForPerson(t *testing.T) {
 		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
 			AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], "write": harnessToolSpecs["write"],
 		}, nil)
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
 		agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
 		detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())
 		t.Cleanup(detach)

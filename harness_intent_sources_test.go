@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A worker cannot bypass the review by batching its write with work_plan.
@@ -17,6 +18,7 @@ func TestHarnessPlanFirstReview(t *testing.T) {
 		tools := testWorkPlanReminderTools()
 		tools["write"] = harnessToolSpecs["write"]
 		world := newHarnessTestWorld(t, nil, tools, nil)
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
 		agent := world.agent(t, nil)
 		var detach func()
 		if choice != "" {
@@ -120,6 +122,7 @@ func TestHarnessPlanFirstSteer(t *testing.T) {
 	tools := testWorkPlanReminderTools()
 	tools["write"] = harnessToolSpecs["write"]
 	world := newHarnessTestWorld(t, nil, tools, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
 	agent := world.agent(t, nil)
 	detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())
 	defer detach()
