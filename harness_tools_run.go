@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 )
 
 // What one call came to.
@@ -539,6 +540,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if err != nil {
 		return nil, err
 	}
+	self.observeItemArrivals(tool.Name, result, time.UnixMilli(timestampMs))
 	self.noteContextEditAuthority(entry.Id(), result.authority)
 	shown := journaled
 	if !result.keep {

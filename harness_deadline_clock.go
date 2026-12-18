@@ -56,6 +56,11 @@ func harnessDueMinutes(span time.Duration) int {
 // elapsed-only meter.
 func (self *harnessAgent) deadlineMeter(at time.Time) *HarnessDeadlineMeter {
 	reading := self.deadlineSnapshot(at)
+	if item := self.activeItemClock(at); !item.Due.IsZero() {
+		reading.Requested, reading.Due, reading.GraceEnd = item.Arrived, item.Due, item.GraceEnd
+		reading.phaseAt(at, self.harness.settings.Deadline)
+		reading.FirstChecked, reading.FirstCount = 0, 1
+	}
 	if reading.Revision == 0 || reading.Due.IsZero() {
 		return nil
 	}

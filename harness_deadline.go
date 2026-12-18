@@ -111,6 +111,7 @@ type HarnessDeadlineChange struct {
 // Writes can arrive while a response streams. Serialize deadline entries
 // on a side branch so a change never replaces the active model history.
 type harnessDeadlineState struct {
+	arrivals     map[string]time.Time
 	driftWarned  bool
 	started      map[string]harnessDurationSample
 	cuts         []HarnessPlanCut
@@ -378,6 +379,9 @@ func (self *harnessAgent) changeDeadline(now time.Time, change HarnessDeadlineCh
 	}
 	if change.Revision != 0 && change.Revision != reading.Revision {
 		return nil, errors.New("the deadline changed, reload the card")
+	}
+	if self.spec != nil && self.spec.continuousProgram && !change.Stop {
+		return nil, errors.New("this program keeps a separate deadline for each item")
 	}
 	if reading.Revision == 0 || count != 1 || change.Extend < 0 || change.Extend > 0 && reading.Due.IsZero() {
 		return nil, errors.New("choose one deadline change")

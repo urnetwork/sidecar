@@ -28,8 +28,9 @@ type HarnessWorkItemPage = agentWorkItemPage
 
 // An accepted report's content-free receipt in the existing tool result node.
 type harnessWorkReceipt struct {
-	Revision uint64    `json:"revision"`
-	Reported time.Time `json:"reported,omitzero"`
+	ItemClocks []HarnessItemDeadline `json:"item_clocks,omitempty"`
+	Revision   uint64                `json:"revision"`
+	Reported   time.Time             `json:"reported,omitzero"`
 }
 
 // A successful work receipt can have been withheld or lost with its session context.
@@ -71,6 +72,7 @@ func (self *HarnessRun) stageWorkWithLock(call *HarnessPiToolCall, settings *Age
 			if current := &goal.steps[i]; current.step.Id == step.Id && current.items != nil {
 				items := *current.items
 				items.idItems = maps.Clone(items.idItems)
+				items.clocks = maps.Clone(items.clocks)
 				current.items = &items
 				break
 			}
@@ -117,6 +119,7 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 	var result *harnessCallResult
 	var changed bool
 	var previous *AgentWorkPlan
+	items, checked := self.checkItemUpdate(ctx, call, settings)
 	message, err := func() (*HarnessPiMessage, error) {
 		work.writeLock.Lock()
 		defer work.writeLock.Unlock()
@@ -128,6 +131,16 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 				result.text, result.isError, result.details = err.Error(), true, nil
 			}
 		}
+		var clocks []HarnessItemDeadline
+		if !result.isError && items != nil && staged.work.revision != work.revision {
+			var err error
+			clocks, err = self.itemClocks(items, &staged.work, checked)
+			if err != nil {
+				result.text, result.isError, result.details = err.Error(), true, nil
+			} else if err := staged.work.applyItemClocks(items, clocks); err != nil {
+				return nil, err
+			}
+		}
 		if !result.isError {
 			receipt := &harnessWorkReceipt{}
 			if err := json.Unmarshal(result.details, receipt); err != nil {
@@ -135,6 +148,7 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 			}
 			if receipt.Revision == staged.work.revision {
 				receipt.Reported = staged.work.observedAt
+				receipt.ItemClocks = clocks
 			}
 			encoded, err := json.Marshal(receipt)
 			if err != nil {
@@ -475,7 +489,7 @@ func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalN
 				return reported, ctx.Err()
 			}
 			revision, err := work.apply(ctx, call.Id, report, reported, settings)
-			if err != nil || revision != receipt.Revision {
+			if err != nil || revision != receipt.Revision || work.applyItemClocks(report.Items, receipt.ItemClocks) != nil {
 				if ctx.Err() != nil {
 					return time.Time{}, ctx.Err()
 				}

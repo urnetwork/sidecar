@@ -14,6 +14,7 @@ import (
 // One invocation keeps its original pass and prompt across rechecks of the
 // action's keys or its approval. The agent's deadline lock guards the fields.
 type harnessTimedAction struct {
+	itemStop time.Time
 	first    bool
 	agent    *harnessAgent
 	due      time.Time
@@ -30,10 +31,15 @@ func (self *harnessAgent) watchLater(cancel func()) *harnessTimedAction {
 // First-pass waits get the same grace decision as the next turn boundary.
 // A queued wait and an invocation use this one absolute, re-armable limit.
 func (self *harnessAgent) watchRunLimit(first bool, cancel func()) *harnessTimedAction {
+	item := self.activeItemClock(self.harness.clock.Now())
+	itemStop := item.Due
+	if first && !item.GraceEnd.IsZero() {
+		itemStop = item.GraceEnd
+	}
 	state := &self.deadline
 	state.lock.Lock()
 	defer state.lock.Unlock()
-	action := &harnessTimedAction{agent: self, cancel: cancel, first: first}
+	action := &harnessTimedAction{agent: self, cancel: cancel, first: first, itemStop: itemStop}
 	if state.actions == nil {
 		state.actions = map[*harnessTimedAction]bool{}
 	}
@@ -56,6 +62,9 @@ func (self *harnessTimedAction) armWithLock(clock HarnessDeadline) {
 	self.due = clock.Due
 	if self.first && clock.FirstReady.IsZero() && !clock.GraceEnd.IsZero() {
 		self.due = clock.GraceEnd
+	}
+	if !self.itemStop.IsZero() && (self.due.IsZero() || self.itemStop.Before(self.due)) {
+		self.due = self.itemStop
 	}
 	if clock.Stopped {
 		self.due = now

@@ -262,6 +262,9 @@ func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool 
 	if tier == HarnessToolTierRead {
 		return nil
 	}
+	if item := self.activeItemClock(now); item.Phase == "stop" && !harnessWorkToolName(spec.Name) {
+		return errors.New("the item deadline has passed, report its status and move to the next item")
+	}
 	if !reading.FirstReady.IsZero() {
 		if native, ok := tool.(*harnessWorkTool); ok && native.name == AgentToolWorkPlan {
 			return nil

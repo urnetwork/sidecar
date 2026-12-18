@@ -217,7 +217,7 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	state.lock.Lock()
 	reading, scope := state.current, state.scope
 	state.lock.Unlock()
-	if reading.Revision == 0 || scope == nil || !reading.FirstReady.IsZero() || self.planning.required {
+	if reading.Revision == 0 || scope == nil || !reading.FirstReady.IsZero() || self.planning.required || self.spec.continuousProgram {
 		return nil
 	}
 	plan, _ := self.run.work.deadlinePlan()
