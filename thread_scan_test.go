@@ -92,6 +92,7 @@ type threadTestFixture struct {
 	worktree string
 }
 
+// Build a private repository with a remote and a linked worktree.
 func newThreadTestFixture(t *testing.T) *threadTestFixture {
 	t.Helper()
 	// Stock git records a linked repository's physical path, including beneath a temporary-folder symlink.
@@ -180,6 +181,7 @@ func threadTestFindings(result *ThreadScanResult) map[string]*Thread {
 	return findings
 }
 
+// Compare the complete repository snapshots before and after collecting findings.
 func TestThreadScanFindsEveryKindOfUnmergedWorkReadOnly(t *testing.T) {
 	fixture := newThreadTestFixture(t)
 	before := threadTestSnapshot(t, fixture.work, fixture.worktree, fixture.remote)
@@ -249,6 +251,7 @@ func TestThreadScanFindsEveryKindOfUnmergedWorkReadOnly(t *testing.T) {
 	}
 }
 
+// A linked checkout resolves its own worktree through the shared repository.
 func TestThreadScanReadsALinkedWorktreeAsItsRepository(t *testing.T) {
 	fixture := newThreadTestFixture(t)
 	result, err := ThreadScanRepository(context.Background(), &ThreadScanArgs{Path: fixture.worktree})
@@ -260,6 +263,7 @@ func TestThreadScanReadsALinkedWorktreeAsItsRepository(t *testing.T) {
 	}
 }
 
+// An unsupported object format is unverified. An absent repository is a separate outcome.
 func TestThreadScanFilesAnUnreadableRepositoryUnverified(t *testing.T) {
 	folder := t.TempDir()
 	threadTestGit(t, folder, "init", "-q", "-b", "main")
@@ -277,6 +281,7 @@ func TestThreadScanFilesAnUnreadableRepositoryUnverified(t *testing.T) {
 	}
 }
 
+// Exclude hidden roots, dependencies and repositories below the walk limit.
 func TestThreadFindRepositoriesSkipsHiddenAndDependencyFolders(t *testing.T) {
 	folder := t.TempDir()
 	for _, name := range []string{"a", "deep/b/c", ".hidden/d", "node_modules/e", "one/two/three/four/five"} {
@@ -305,11 +310,13 @@ type threadTestLog struct {
 	bodies [][]byte
 }
 
+// Give the store a private version log controlled by the supplied clock.
 func newThreadTestStore(clock Clock) (*ThreadStore, *threadTestLog) {
 	log := &threadTestLog{writer: NewId(), clock: clockOrReal(clock), versions: map[Id]*ThreadVersion{}}
 	return newThreadStoreOn(log, nil, clock), log
 }
 
+// Copy each thread so a reader cannot edit the stored version.
 func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (map[Id]*ThreadVersion, error, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -322,6 +329,7 @@ func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (
 	return versions, nil, nil
 }
 
+// Round-trip the wire body before retaining the new version and its predecessor.
 func (self *threadTestLog) append(ctx context.Context, thread *Thread, replaces *Id, source RecordSource) (Id, Id, error) {
 	encoded, err := proto.Marshal(threadBodyOf(thread, replaces))
 	if err != nil {
@@ -364,6 +372,7 @@ func threadTestState(t *testing.T, store *ThreadStore) (map[string]*Thread, map[
 	return counted, closed
 }
 
+// Close only findings that a later scan can prove resolved.
 func TestThreadEvidenceClosesWhatTheScanShowsDone(t *testing.T) {
 	fixture := newThreadTestFixture(t)
 	store, _ := newThreadTestStore(nil)
@@ -439,6 +448,7 @@ func TestThreadEvidenceClosesWhatTheScanShowsDone(t *testing.T) {
 	}
 }
 
+// A dropped branch stays closed until its tip changes.
 func TestThreadStoreKeepsDroppedWorkDroppedWhileItStands(t *testing.T) {
 	store, log := newThreadTestStore(nil)
 	runId := NewId()
@@ -474,6 +484,7 @@ func TestThreadStoreKeepsDroppedWorkDroppedWhileItStands(t *testing.T) {
 	}
 }
 
+// Two successors of one version keep a fork marker on the winning revision.
 func TestThreadStoreNewestHoldsAcrossAFork(t *testing.T) {
 	clock := newHarnessTestClock()
 	store, log := newThreadTestStore(clock)

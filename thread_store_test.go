@@ -20,6 +20,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Open the device's store over its actual record log.
 func testThreadStore(t *testing.T, record *sidecar.SidecarRecord) *sidecar.ThreadStore {
 	t.Helper()
 	store, err := sidecar.NewThreadStore(record, nil, nil)
@@ -29,6 +30,7 @@ func testThreadStore(t *testing.T, record *sidecar.SidecarRecord) *sidecar.Threa
 	return store
 }
 
+// Verify membership, sealed storage and cross-device reads of kind 61.
 func TestThreadRecordIsKind61SealedInTheMembersVault(t *testing.T) {
 	world := newTestRecordWorld(t)
 	first, second := world.device(true), world.device(true)
@@ -96,6 +98,7 @@ func TestThreadRecordIsKind61SealedInTheMembersVault(t *testing.T) {
 	}
 }
 
+// Refuse filing without member consent or a backing record.
 func TestThreadRecordRefusesADeviceThatIsNoConsentedMembers(t *testing.T) {
 	world := newTestRecordWorld(t)
 	store := testThreadStore(t, world.device(false).open())
@@ -108,6 +111,7 @@ func TestThreadRecordRefusesADeviceThatIsNoConsentedMembers(t *testing.T) {
 	}
 }
 
+// A locked device cannot defer a thread write for later delivery.
 func TestThreadRecordNeverSpools(t *testing.T) {
 	world := newTestRecordWorld(t)
 	device := world.device(true)
