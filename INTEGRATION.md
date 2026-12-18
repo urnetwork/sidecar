@@ -6413,7 +6413,10 @@ bills them directly.
   Two requests produce one stack. The one-use plan stays spent. Other stacks remain visible if a VM read
   fails or a record was deleted (QD-1857 to QD-1859, QD-2013).
 - Neither device can give the other a credential. A confirmed `cloud.share` returns `CLOUD_NOT_SHARED`.
-  The laptop uses Sign in here and retains independent access after revocation of the phone (QD-1670).
+  On a laptop without a credential, use Sign in here with the existing stack id. Try local and control
+  calls. Read the member’s record, never VM status, before sign-in. Reject a stale or missing record, a
+  different member’s stack or a mismatched region before opening the browser. After sign-in Resource can
+  read the VM. Revoking the phone leaves the laptop’s access intact (QD-1670, QD-2042).
 - The kept key starts, stops, resizes and deletes what the wizard made, and the cloud refuses it anything else.
   Nothing is made or billed before Create. No agent has a tool that reaches the wizard or that key.
 - The machine joins by a one-use invite, opens no inbound port, and is admitted only after a member's device matches
