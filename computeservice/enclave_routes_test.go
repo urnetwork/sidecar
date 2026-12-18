@@ -142,6 +142,13 @@ func TestEnclaveBrokerPersonalStartAndRelay(t *testing.T) {
 		t.Fatal("no independently verified origin")
 	}
 	authority.permitted = true
+	if r := start(raw); r.Code != http.StatusForbidden || computeRefusalCodeOf(r) != ComputeRefusalScope {
+		t.Fatal("a missing predecessor was accepted")
+	}
+	// The store's latest pointer and addressable incarnation must agree.
+	store.records = map[EnclaveIncarnation]*EnclaveRecord{prior: store.record}
+	store.events = map[EnclaveIncarnation][]enclaveRunWindowState{}
+	store.appendEvent(store.record)
 	for _, change := range []func(*protocol.EnclaveCreateRequest){
 		func(b *protocol.EnclaveCreateRequest) { b.StartAuthority = 0 },
 		func(b *protocol.EnclaveCreateRequest) { b.StartAuthority = sidecar.EnclaveStartKeeper },
