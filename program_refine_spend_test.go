@@ -48,6 +48,28 @@ func TestProgramRefineSpendUsesPreviousPlainCompletion(t *testing.T) {
 	if comparison(false) != nil {
 		t.Fatal("a tagged page returned a comparison")
 	}
+	// An intervening run with no refinement record cannot be assumed plain
+	// or ignored in favor of an older known result.
+	gap := entry("missing record", 8, 9, 0)
+	gap.started, gap.model = gap.local.charge.started, gap.local.charge.model
+	gap.local = nil
+	agents = append(agents, gap)
+	if spend := comparison(true); spend == nil || spend.RunNanoUsd != 250 || spend.PreviousPlainNanoUsd != nil || spend.PreviousPlainRunId != nil {
+		t.Fatalf("filled a gap in the refinement history: %+v", spend)
+	}
+	other := *gap
+	other.model = "synthetic-low"
+	later := *gap
+	later.started = time.Unix(12, 0)
+	unrelated := *gap
+	unrelated.program = NewId()
+	for _, excluded := range []*programLiveAgent{&other, &later, &unrelated} {
+		agents[len(agents)-1] = excluded
+		if spend := comparison(true); spend == nil || spend.PreviousPlainRunId == nil || *spend.PreviousPlainRunId != free.runId {
+			t.Fatalf("an unrelated record hid the matched plain run: %+v", spend)
+		}
+	}
+	agents = agents[:len(agents)-1]
 	free.local.charge.incomplete = true
 	if spend := comparison(true); spend == nil || spend.PreviousPlainNanoUsd != nil || spend.PreviousPlainRunId != nil {
 		t.Fatalf("filled a missing amount from another run: %+v", spend)

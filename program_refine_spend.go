@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"math"
+	"slices"
 	"time"
 )
 
@@ -59,9 +60,16 @@ func (self *programRunCharge) include(agent *programLiveAgent) {
 	}
 }
 
+// Without a meter the run may have been plain. It has no trustworthy completion
+// time, so a compatible earlier start leaves the closest plain run uncertain.
+func (self *programRunCharge) possiblePredecessor(agent *programLiveAgent) bool {
+	return agent.program == self.program && (agent.model == "" || agent.model == self.model) &&
+		(agent.started.IsZero() || agent.started.Before(self.started))
+}
+
 // Use the nearest earlier completed plain run, including a genuinely free run. An
 // incomplete charge on that run cannot make an older comparison current.
-func compareProgramCharges(runs []*ProgramPageRun, charges map[Id]*programRunCharge) {
+func compareProgramCharges(runs []*ProgramPageRun, charges map[Id]*programRunCharge, unknown []*programLiveAgent) {
 	for _, run := range runs {
 		own := charges[run.RunId]
 		if own == nil || !own.refined || own.incomplete || run.Running {
@@ -69,6 +77,9 @@ func compareProgramCharges(runs []*ProgramPageRun, charges map[Id]*programRunCha
 		}
 		spend := &ProgramRefinementSpend{RunNanoUsd: own.nanoUsd}
 		run.RefinementSpend = spend
+		if slices.ContainsFunc(unknown, own.possiblePredecessor) {
+			continue
+		}
 		var previous *programRunCharge
 		var previousId Id
 		tied := false

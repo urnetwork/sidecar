@@ -915,6 +915,7 @@ func programRunsOf(read *programListRead, agents []*programLiveAgent, owner bool
 	}
 	runs := []*ProgramPageRun{}
 	charges := map[Id]*programRunCharge{}
+	var unknown []*programLiveAgent
 	for _, root := range roots {
 		run := &ProgramPageRun{RunId: root.runId, Entry: root.name, Started: root.started, Agents: []string{}}
 		var charge *programRunCharge
@@ -951,10 +952,12 @@ func programRunsOf(read *programListRead, agents []*programLiveAgent, owner bool
 		run.SpendTodayNanoUsd, run.SpendWindowNanoUsd = today, window
 		if charge != nil && !run.Running {
 			charges[root.runId] = charge
+		} else if owner && !run.Running {
+			unknown = append(unknown, root)
 		}
 		runs = append(runs, run)
 	}
-	compareProgramCharges(runs, charges)
+	compareProgramCharges(runs, charges, unknown)
 	slices.SortFunc(runs, func(a *ProgramPageRun, b *ProgramPageRun) int {
 		return cmp.Or(b.Started.Compare(a.Started), cmp.Compare(a.Entry, b.Entry))
 	})
