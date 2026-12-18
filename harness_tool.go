@@ -107,6 +107,7 @@ var (
 // the call's id, Emit for the tool's cards and Ask for a ui_request, and whether a person watches. Built by the loop
 // for each call; safe for concurrent use.
 type HarnessCall struct {
+	job *harnessJob
 	// Only the exact successful tool execution transfers these links.
 	files      atomic.Pointer[fileCallActivity]
 	run        *HarnessRun
@@ -365,6 +366,11 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	}
 	if update == nil {
 		update = func(*HarnessToolUpdate) {}
+	}
+	if call.job != nil {
+		if err := call.job.begin(ctx); err != nil {
+			return nil, err
+		}
 	}
 	result, err := tool.Execute(harnessCallContext(ctx, call), call.toolCallId, args, update)
 	if call.parkedRequest != nil {

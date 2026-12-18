@@ -140,6 +140,8 @@ func TestHarnessTurnMeterSettlesOnLastResultInCallOrder(t *testing.T) {
 		}),
 	}
 	world := newHarnessRecordTestWorld(t, router, tools)
+	// Keep the delayed call in this batch through its full 23-minute interval.
+	world.harness.settings.JobForegroundLimit = 24 * time.Minute
 	day, month := int64(7_160_000_000), int64(9_160_000_000)
 	world.harness.purchases = &harnessMeterTestHost{left: &ComputeBudgetLeft{
 		Day: &ComputeBudgetPeriodLeft{LeftNanoUsd: &day}, Month: &ComputeBudgetPeriodLeft{LeftNanoUsd: &month},

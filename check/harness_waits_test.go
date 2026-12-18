@@ -19,6 +19,18 @@ import (
 // Exceptions bind one operation to a specific file and function. A second receive
 // added to the function still needs its own reason.
 var harnessWaitExceptions = map[string]string{
+	"harness_agent.go:Close:self.jobs.workers.Wait()":                          "Join tool workers after lifetime cancellation before reclaiming the workspace.",
+	"harness_agent.go:Close:self.summaries.Wait()":                             "Join the canceled provisional summary after the owning turn has stopped.",
+	"harness_job.go:runJobCall:<-job.foreground":                               "Receive the single tool result or K-21 and K-23 job receipt after admission.",
+	"harness_agent_wait.go:harnessAwaitTargets:group.Wait()":                   "Join K-32 target listeners after cancellation.",
+	"harness_agent_wait.go:harnessAwaitTargets:<-watches.Done()":               "Cancel a detached K-32 listener when the waiter settles.",
+	"harness_agent_wait.go:harnessAwaitTargets:<-target.idle":                  "Relay one target into the aggregate K-32 condition.",
+	"harness_turn_route.go:startHedge:<-hedgeCtx.Done()":                       "Release a separately admitted hedge if its original stream won.",
+	"harness_turn_route.go:race:<-ctx.Done()":                                  "Cancel the K-5 stream and its pending alternate admission.",
+	"harness_turn_route.go:race:<-alarm":                                       "Relay the K-5 deadline action to the first token race.",
+	"harness_turn_route.go:race:<-pending":                                     "Join the alternate admission while relaying K-5 first tokens.",
+	"harness_turn_route.go:race:<-first.events":                                "Relay first-provider stream events into the K-5 decision.",
+	"harness_turn_route.go:race:<-competing":                                   "Relay second-provider stream events into the K-5 decision.",
 	"harness_thread.go:close:<-monitor.done":                                   "Join the folder monitor after cancellation during teardown.",
 	"agents_work_activity.go:relayInferenceWork:range events":                  "Relay the provider or summary stream until its terminal receipt.",
 	"agents_work_activity.go:relayInferenceWork:relay.Wait()":                  "Join the provider or summary stream before reading the terminal receipt.",
@@ -44,7 +56,7 @@ var harnessWaitExceptions = map[string]string{
 	"harness_instructions.go:harnessInstructionsContext:<-lifetime.Done()":     "The replica closed.",
 	"harness_instructions.go:harnessInstructionsContext:<-self.ctx.Done()":     "The device closed.",
 	"harness_instructions.go:harnessInstructionsContext:<-operationCtx.Done()": "A finished read releases its watcher.",
-	"harness_launch.go:releaseWorkSlot:<-self.harness.workSlots":               "The caller owns a slot, so this receive never blocks.",
+	"harness_launch.go:releaseWorkSlot:<-slots":                                "The caller owns a slot, so this receive never blocks.",
 	"harness_rpc.go:read:<-changed":                                            "Backpressure in the in-process attach pipe.",
 	"harness_rpc.go:write:<-changed":                                           "Backpressure in the in-process attach pipe.",
 	"harness_rpc_server.go:ServeManage:<-closed":                               "Close the management transport before returning.",
@@ -54,8 +66,6 @@ var harnessWaitExceptions = map[string]string{
 	"harness_tools_run.go:runTools:group.Wait()":                               "Join all dispatched workers before recording results.",
 	"harness_tools_run.go:runTools:read.finished.Wait()":                       "Join reads started during streaming.",
 	"harness_tools_run.go:runTools:early[i].finished.Wait()":                   "Join early reads before recording ordered turn edits.",
-	"harness_wait.go:harnessAwaitUnseen:<-ready":                               "Detached watcher of an already delivered steer.",
-	"harness_wait.go:harnessAwaitUnseen:<-ctx.Done()":                          "End a detached watcher when its owner closes.",
 }
 
 // A nonblocking select's communication clauses poll readiness. Receives inside

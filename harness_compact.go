@@ -111,6 +111,9 @@ func (self *harnessAgent) compactIfDue(ctx context.Context) error {
 		return nil
 	}
 	threshold, _ := harnessCompactionThresholds(self.harness.settings, resolution.Entry.ContextWindow)
+	if threshold > 0 {
+		return self.compactAhead(ctx, resolution, threshold, false)
+	}
 	if self.contextTokens() <= threshold {
 		return nil
 	}
@@ -155,6 +158,13 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	if err != nil {
 		return err
 	}
+	if reason == HarnessCompactionOverflow && self.ahead != nil {
+		threshold, _ := harnessCompactionThresholds(self.harness.settings, resolution.Entry.ContextWindow)
+		if err := self.compactAhead(ctx, resolution, threshold, true); !errors.Is(err, errHarnessNothingToCompact) {
+			return err
+		}
+	}
+	self.cancelAhead()
 	if err := self.compactWithSelection(ctx, reason, instructions, resolution); err != nil {
 		return err
 	}
@@ -192,6 +202,14 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
 	}
+	return self.installSummary(ctx, reason, nodes, lead, cut, summary, leaf, system, branchable, tokensBefore)
+}
+
+// Commit on the owning turn only. The fresh context may extend the prefix
+// whose summary was prepared, but every node from the cut stays intact.
+func (self *harnessAgent) installSummary(ctx context.Context, reason string, nodes []*harnessContextNode, lead *harnessCompactionLead,
+	cut int, summary string, leaf string, system string, branchable bool, tokensBefore int64) error {
+	var err error
 	firstKept := ""
 	if branchable {
 		firstKept, err = self.compactByBranch(ctx, nodes, lead, cut, summary, leaf, system)
@@ -263,6 +281,12 @@ func (self *harnessAgent) summarize(ctx context.Context, instruction string, sel
 		defer self.stateLock.Unlock()
 		return self.leafNodeId, self.systemNodeId
 	}()
+	return self.summarizeFrom(ctx, instruction, selection, leaf, systemNodeId)
+}
+
+// Render only the captured fork, even if another turn has since appended
+// to the run. This call never moves the live context's leaf.
+func (self *harnessAgent) summarizeFrom(ctx context.Context, instruction string, selection *InferCatalogResolution, leaf string, systemNodeId string) (string, error) {
 	request := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(),
 		harnessCompactionCustomType, instruction, false)
 	marks, err := self.run.Marks()

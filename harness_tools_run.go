@@ -32,14 +32,15 @@ import (
 
 // What one call came to.
 type harnessCallResult struct {
-	files      *fileCallActivity
-	toolCall   *HarnessPiToolCall
-	text       string
-	details    json.RawMessage
-	keep       bool
-	isError    bool
-	untrusted  bool
-	durationMs *int64
+	files       *fileCallActivity
+	resumeError error
+	toolCall    *HarnessPiToolCall
+	text        string
+	details     json.RawMessage
+	keep        bool
+	isError     bool
+	untrusted   bool
+	durationMs  *int64
 	// whether the tool is built into sidecar, whose keep: false the record honors (§24.9)
 	builtIn bool
 	// the tool's record stub, SRCH's web search stub, which the journal keeps for a built-in's keep: false result
@@ -94,7 +95,7 @@ func (self *harnessAgent) toolActivity(call *HarnessCall, activity harnessToolAc
 }
 
 // Runs one call: the tool found in the agent's set, the call built, the hooks told if it runs long.
-func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall *HarnessPiToolCall) *harnessCallResult {
+func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolCall *HarnessPiToolCall, args []byte, job *harnessJob) *harnessCallResult {
 	result := &harnessCallResult{toolCall: toolCall, keep: true}
 	tool, spec, ok := self.toolSet.tool(toolCall.Name)
 	if !ok {
@@ -105,6 +106,7 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 	result.builtIn = spec.BuiltIn
 	call := self.newLoopCall(run, toolCall)
 	defer self.harness.parked.release(call)
+	call.job = job
 	call.approvalWait = func(waiting bool) {
 		if waiting {
 			self.toolActivity(call, harnessToolWaiting)
@@ -119,17 +121,22 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 	})
 	started := self.harness.clock.Now()
 	update := func(partial *HarnessToolUpdate) {
+		if job != nil {
+			job.update(partial.Text)
+		}
 		self.emit(NewHarnessToolExecutionUpdateEvent(toolCall.Id, toolCall.Name, toolCall.Arguments,
 			&HarnessToolResultPayload{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(partial.Text)}, Details: partial.Details}))
 	}
-	ran, err := harnessRunToolCall(ctx, call, spec, tool, toolCall.Arguments, update)
+	ran, err := harnessRunToolCall(ctx, call, spec, tool, args, update)
 	stopSlow()
 	durationMs := self.harness.clock.Now().Sub(started).Milliseconds()
 	result.durationMs = &durationMs
 	result.authority = harnessContextEditAuthorityOf(call)
 	if parked := (*harnessParkedError)(nil); errors.As(err, &parked) {
 		// §34.6: the call answers at once, and its result comes as a message once the person decides
-		answer := self.harness.parked.park(self, call, spec, tool, toolCall, parked)
+		held := *toolCall
+		held.Arguments = args
+		answer := self.harness.parked.park(self, call, spec, tool, &held, parked)
 		result.text = answer.text
 		result.details = answer.details
 		return result
@@ -254,7 +261,12 @@ func (self *harnessAgent) batchKeys(toolCalls []*HarnessPiToolCall, refusals []*
 		if !ok {
 			continue
 		}
-		keys[index] = harnessCallKeys(tool, []byte(toolCall.Arguments))
+		args, _, err := harnessJobArguments(toolCall)
+		if err == nil {
+			keys[index] = harnessCallKeys(tool, args)
+		} else {
+			refusals[index] = &harnessCallResult{toolCall: toolCall, text: errHarnessAgentArguments.Error(), isError: true, keep: true}
+		}
 	}
 	return keys
 }
@@ -272,12 +284,13 @@ func harnessAllExclusive(keys [][]HarnessToolKey) bool {
 
 // Even a serial turn shares keys with an action resuming after approval.
 func (self *harnessAgent) runSerialCall(ctx context.Context, call *HarnessPiToolCall, keys []HarnessToolKey) *harnessCallResult {
-	claim := self.keyQueue.reserve(keys, call.Id)
-	defer self.keyQueue.release(claim)
+	claim := self.workspaceRef.keyQueue.reserve(keys, call.Id)
+	release := func() { self.workspaceRef.keyQueue.release(claim) }
 	if err := claim.acquire(ctx, self); err != nil {
+		release()
 		return &harnessCallResult{toolCall: call, text: err.Error(), isError: true, keep: true}
 	}
-	return self.runCall(ctx, self.run, call)
+	return self.runClaimedCall(ctx, self.run, call, release)
 }
 
 // Runs a turn's tool calls as the file header says, answering their results in call order. done holds results a
@@ -287,6 +300,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	done []*HarnessPiMessage, turnCount int, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
 	if message.StopReason() == HarnessPiStopLength {
 		return self.failTruncated(ctx, toolCalls, message.earlyReads, settleMeter)
+	}
+	for _, read := range message.earlyReads {
+		read.routeJob(nil, harnessEarlyAccepted)
 	}
 	turn, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)
 	admission := message.toolAdmission
@@ -405,13 +421,16 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		if i < len(early) {
 			continue
 		}
-		claim := self.keyQueue.reserve(keys[i], toolCall.Id)
+		claim := self.workspaceRef.keyQueue.reserve(keys[i], toolCall.Id)
 		group.Go(func() {
-			defer self.keyQueue.release(claim)
+			release := func() { self.workspaceRef.keyQueue.release(claim) }
 			if err := claim.acquire(ctx, self); err != nil {
+				release()
 				results[i] = &harnessCallResult{toolCall: toolCall, text: err.Error(), isError: true, keep: true}
 			} else if results[i] == nil {
-				results[i] = self.runCall(ctx, self.run, toolCall)
+				results[i] = self.runClaimedCall(ctx, self.run, toolCall, release)
+			} else {
+				release()
 			}
 			emitEnd(results[i])
 		})

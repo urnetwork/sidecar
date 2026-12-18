@@ -13,9 +13,13 @@ import (
 // The call's record is written before the worker starts. Its result belongs to the
 // final response unless that response was cut short.
 type harnessEarlyRead struct {
-	entryId  string
-	finished sync.WaitGroup
-	result   *harnessCallResult
+	stateLock sync.Mutex
+	decision  uint8
+	job       *harnessJob
+	routed    bool
+	entryId   string
+	finished  sync.WaitGroup
+	result    *harnessCallResult
 }
 
 // Advance in response order, even when several calls' argument chunks interleave.
@@ -38,12 +42,17 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 			self.prefixClosed = true
 			return
 		}
-		keys := harnessCallKeys(tool, call.Arguments)
+		args, _, err := harnessJobArguments(call)
+		if err != nil {
+			self.prefixClosed = true
+			return
+		}
+		keys := harnessCallKeys(tool, args)
 		if slices.ContainsFunc(keys, func(key HarnessToolKey) bool { return key.Writes }) {
 			self.prefixClosed = true
 			return
 		}
-		tier, err := harnessCallTier(agent.newLoopCall(agent.run, call), tool, call.Arguments)
+		tier, err := harnessCallTier(agent.newLoopCall(agent.run, call), tool, args)
 		if err != nil || tier != HarnessToolTierRead || ctx.Err() != nil {
 			self.prefixClosed = true
 			return
@@ -68,14 +77,16 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 		}
 		read := &harnessEarlyRead{entryId: entry.Id()}
 		self.earlyReads = append(self.earlyReads, read)
-		claim := agent.keyQueue.reserve(keys, call.Id)
+		claim := agent.workspaceRef.keyQueue.reserve(keys, call.Id)
 		agent.emit(NewHarnessToolExecutionStartEvent(call.Id, call.Name, call.Arguments))
 		read.finished.Go(func() {
-			defer agent.keyQueue.release(claim)
+			release := func() { agent.workspaceRef.keyQueue.release(claim) }
 			if err := claim.acquire(ctx, agent); err != nil {
+				release()
 				read.result = &harnessCallResult{toolCall: call, text: err.Error(), isError: true, keep: true}
 			} else {
-				read.result = agent.runCall(context.WithValue(ctx, harnessReadOnlyKey{}, true), agent.run, call)
+				readCtx := context.WithValue(ctx, harnessReadOnlyKey{}, true)
+				read.result = agent.runClaimedCall(context.WithValue(readCtx, harnessEarlyJobKey{}, read), agent.run, call, release)
 			}
 			result := read.result
 			agent.emit(NewHarnessToolExecutionEndEvent(call.Id, call.Name, result.payload(), result.isError, result.durationMs))
@@ -89,17 +100,22 @@ type harnessReadOnlyKey struct{}
 // Preserve the actual result beside the speculative call, off the context path.
 func (self *harnessEarlyRead) keepAside(ctx context.Context, agent *harnessAgent) error {
 	self.finished.Wait()
-	result := self.result
+	defer self.routeJob(nil, harnessEarlyCut)
+	return self.journalAside(ctx, agent, self.result)
+}
+
+// Journal a speculative answer as a sibling off the active context path.
+func (self *harnessEarlyRead) journalAside(ctx context.Context, agent *harnessAgent, result *harnessCallResult) error {
+	// This sibling is the only journal owner of the successful execution.
+	files := result.files
+	result.files = nil
+	defer files.discard()
 	now := agent.harness.clock.Now()
 	marks, err := agent.run.Marks()
 	if err != nil {
 		return err
 	}
 	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), self.entryId, now, result.message(now.UnixMilli(), true))
-	// This sibling is the only journal owner of the successful execution.
-	files := result.files
-	result.files = nil
-	defer files.discard()
 	return agent.harness.journal.Journal(ctx, &HarnessJournalNode{
 		names: agent.workspaceNames(),
 		RunId: agent.run.Id(), AgentId: agent.id, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,
@@ -138,5 +154,45 @@ func (self *harnessStream) waitForResponseEnd(ctx context.Context) {
 				agent.harness.log.Warningf("[harness]the response wait did not register: %v", err)
 			}
 		})
+	}
+}
+
+// Carry the response boundary only to this early call's worker.
+type harnessEarlyJobKey struct{}
+
+const (
+	harnessEarlyAccepted uint8 = 1
+	harnessEarlyCut      uint8 = 2
+)
+
+// Neither side waits for the other. Whichever arrives last routes the one
+// completion. A truncated response can never wake its agent with this job.
+func (self *harnessEarlyRead) routeJob(job *harnessJob, decision uint8) {
+	self.stateLock.Lock()
+	if job != nil {
+		self.job = job
+	}
+	if decision != 0 {
+		self.decision = decision
+	}
+	if self.job == nil || self.decision == 0 || self.routed {
+		self.stateLock.Unlock()
+		return
+	}
+	self.routed = true
+	job = self.job
+	cut := self.decision == harnessEarlyCut
+	self.stateLock.Unlock()
+	if !cut {
+		job.deliverCompletion()
+		return
+	}
+	jobs := &job.agent.jobs
+	jobs.stateLock.Lock()
+	delete(jobs.idJobs, job.id)
+	jobs.changedWithLock()
+	jobs.stateLock.Unlock()
+	if err := self.journalAside(context.Background(), job.agent, job.result); err != nil {
+		job.agent.harness.log.Warningf("[harness]discarded job result was not recorded: %v", err)
 	}
 }

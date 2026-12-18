@@ -506,6 +506,9 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	if facts.keyErr != nil {
 		return "", "", nil, inferRefused(call, string(ComputeModelRuleAllow), "the models key does not read: %s", facts.keyErr)
 	}
+	if refused := inferAlternateRefusal(call, facts.key, self.settings); refused != nil {
+		return "", "", nil, refused
+	}
 	gate := NewComputeModelGate(facts.network, facts.key, self.settings)
 	if refused := inferModelGateRefusal(call, gate.Allows(call.Name, label)); refused != nil {
 		return "", "", nil, refused

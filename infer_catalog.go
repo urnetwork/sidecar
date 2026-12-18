@@ -181,6 +181,7 @@ func (self *InferLocalModel) clone() *InferLocalModel {
 // provider's own id for the model, the network's three prices, and for a TEE label the policy profiles it may run on
 // and whether the TEE's evidence leaves the provider's serving code unmeasured (§4.5).
 type InferRemoteModel struct {
+	FirstTokenP95 *InferFirstTokenTimes `json:"first_token_p95_ms,omitempty"`
 	// The provider's own id for the model, as the policy pins it (Chutes: its chute_id's model).
 	ProviderModelId string `json:"provider_model_id"`
 	// The network's prices per million tokens, in nano-USD (model.NanoCents' unit, §9.6).
@@ -202,6 +203,10 @@ func (self *InferRemoteModel) clone() *InferRemoteModel {
 	clone := *self
 	clone.Profiles = slices.Clone(self.Profiles)
 	clone.Cache = self.Cache.clone()
+	if self.FirstTokenP95 != nil {
+		times := *self.FirstTokenP95
+		clone.FirstTokenP95 = &times
+	}
 	return &clone
 }
 

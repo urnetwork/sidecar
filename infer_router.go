@@ -110,6 +110,7 @@ type inferRouterArgs struct {
 
 // §6.4's router.
 type inferRouter struct {
+	tokenTimes       harnessTokenTimes
 	settings         *InferSettings
 	log              Logger
 	manifest         *InferManifest
@@ -385,7 +386,15 @@ func (self *inferRouter) prepare(ctx context.Context, request *InferRequest, exp
 		return nil, &InferError{Code: InferErrorModelRefused, Model: request.Model, Message: "a negative maximum output"}
 	}
 	catalog := self.baseForModel(ctx, request.Model)
-	resolution, err := catalog.Resolve(request.Model, request.Reasoning)
+	name := request.Model
+	if route := request.alternate; route != nil {
+		if _, err := inferAlternateCall(catalog, name, route.name); err != nil {
+			return nil, self.refusal(catalog, name, err)
+		}
+		name = route.name
+		ctx = inferCheckWithoutAsking(ctx)
+	}
+	resolution, err := catalog.Resolve(name, request.Reasoning)
 	if err != nil {
 		return nil, self.refusal(catalog, request.Model, err)
 	}
@@ -495,10 +504,19 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		return nil, refused
 	}
 	emit := stream.emit
-	if self.usage != nil {
+	var charge *inferTurnCharge
+	if call.Request != nil {
+		charge = call.Request.turnCharge
+	}
+	if self.usage != nil || charge != nil {
 		emit = func(event *InferEvent) {
 			if event != nil && event.Kind == InferEventUsage && event.Usage != nil {
-				self.usage(call, event.Usage)
+				if charge != nil {
+					charge.record(event.Usage)
+				}
+				if self.usage != nil {
+					self.usage(call, event.Usage)
+				}
 			}
 			stream.emit(event)
 		}
@@ -507,6 +525,9 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		defer tracked()
 		defer cancelCall()
 		err := source(callCtx, call, emit)
+		if charge != nil {
+			charge.finish()
+		}
 		stream.finish(err)
 	}()
 	go stream.run(ctx)

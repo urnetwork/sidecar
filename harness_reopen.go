@@ -557,7 +557,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		spec:         spec,
 		profile:      profile,
 		run:          run,
-		workspace:    workspace,
+		workspace:    workspace, workspaceRef: &harnessWorkspaceRef{workspace: workspace, owners: 1},
 		toolSet:      toolSet,
 		subscribers:  newHarnessSubscribers(self.settings, self.log),
 		maxTurns:     maxTurns,
@@ -574,6 +574,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		modePatchSections: modeSections,
 		toolsLoad:         toolsLoad,
 	}
+	agent.workspaceRef.finish = agent.closeThreadWorkspace
 	// the head's tools past the set, which a mode change never declares again
 	for _, name := range allDeclared.names {
 		if _, _, held := toolSet.tool(name); !held {

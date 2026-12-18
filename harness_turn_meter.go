@@ -26,6 +26,8 @@ const (
 // usage event carry the same snapshot. ContextTokens is nil when the model
 // returned no usage. A nil BudgetLeft means no applicable balance was observed.
 type HarnessTurnMeter struct {
+	Hedges          uint64              `json:"hedges,omitempty"`
+	HedgeNanoUsd    uint64              `json:"hedgeNanoUsd,omitempty"`
 	Turn            uint64              `json:"turn"`
 	ContextTokens   *uint64             `json:"contextTokens,omitempty"`
 	ContextWindow   uint64              `json:"contextWindow"`
@@ -83,7 +85,7 @@ func harnessReadTurnMeter(raw json.RawMessage) *HarnessTurnMeter {
 // A tool's card can carry its own payload. Core usage and message accounting
 // fields are reserved for the Harness's turn loop.
 func harnessToolEventHasAccounting(event *HarnessEvent) bool {
-	if event.Type == HarnessEventUsage || event.Field(harnessTurnMeterMember) != nil || event.Field(harnessResponseUsageMember) != nil {
+	if event.Type == HarnessEventUsage || event.Type == HarnessEventJobStart || event.Type == HarnessEventJobUpdate || event.Type == HarnessEventJobEnd || event.Field(harnessTurnMeterMember) != nil || event.Field(harnessResponseUsageMember) != nil {
 		return true
 	}
 	hasAccounting := func(message *HarnessPiMessage) bool {
@@ -136,6 +138,9 @@ func (self *HarnessTurnMeter) text(share bool) string {
 	cached := harnessMeterTokens(self.RunCachedTokens, inputUnit)
 	if share {
 		cached += fmt.Sprintf(", %d%%", InferCacheHitPercent(self.RunCachedTokens, self.RunInputTokens))
+	}
+	if 0 < self.Hedges {
+		budget += fmt.Sprintf(" | hedges %d (%s)", self.Hedges, harnessMeterMoney(self.HedgeNanoUsd))
 	}
 	return fmt.Sprintf(harnessMeterLinePrefix+"%d | context %s of %s | in %s (cached %s) out %s | %s%s | %s",
 		self.Turn, contextText, harnessMeterTokens(self.ContextWindow, 0),
@@ -256,6 +261,9 @@ func harnessMeterBilling(entry *InferCatalogEntry) string {
 type harnessResponseUsage struct {
 	Plan          string      `json:"plan,omitempty"`
 	Exit          ModelEgress `json:"exit,omitempty"`
+	Hedges        uint64      `json:"hedges,omitempty"`
+	HedgeNanoUsd  uint64      `json:"hedgeNanoUsd,omitempty"`
+	ProviderMove  string      `json:"providerMove,omitempty"`
 	Call          *InferUsage `json:"call,omitempty"`
 	ContextWindow uint64      `json:"contextWindow"`
 	Billing       string      `json:"billing"`
@@ -287,9 +295,11 @@ func harnessPiUsageOf(usage *InferUsage) *HarnessPiUsage {
 // What has been observed over the run, including compaction and failed calls.
 // An agent holds this under stateLock and restores it before opening the run.
 type harnessMeterAccounting struct {
-	started time.Time
-	turns   uint64
-	usage   InferUsage
+	hedges       uint64
+	hedgeNanoUsd uint64
+	started      time.Time
+	turns        uint64
+	usage        InferUsage
 }
 
 // Adds available token counts and charge, saturating at their maximum.
@@ -380,6 +390,8 @@ func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 		case HarnessPiRoleAssistant:
 			if response := harnessResponseUsageOf(message); response != nil {
 				meter.add(response.Call)
+				meter.hedges = max(meter.hedges, response.Hedges)
+				meter.hedgeNanoUsd = max(meter.hedgeNanoUsd, response.HedgeNanoUsd)
 				meter.usage.ChargeNanoUsd = max(meter.usage.ChargeNanoUsd, response.RunNanoUsd)
 			} else {
 				meter.add(harnessLegacyUsage(message.Usage()))
@@ -393,6 +405,8 @@ func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 			// paid usage whose separate retry or compaction node was lost.
 			if settled := message.TurnMeter(); settled != nil {
 				meter.turns = max(meter.turns, settled.Turn)
+				meter.hedges = max(meter.hedges, settled.Hedges)
+				meter.hedgeNanoUsd = max(meter.hedgeNanoUsd, settled.HedgeNanoUsd)
 				meter.usage.InputTokens = max(meter.usage.InputTokens, settled.RunInputTokens)
 				meter.usage.CachedTokens = max(meter.usage.CachedTokens, settled.RunCachedTokens)
 				meter.usage.OutputTokens = max(meter.usage.OutputTokens, settled.RunOutputTokens)
@@ -419,6 +433,7 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	self.stateLock.Unlock()
 	settled := &HarnessTurnMeter{
 		Turn: meter.turns, ContextWindow: response.ContextWindow, Billing: response.Billing,
+		Hedges: meter.hedges, HedgeNanoUsd: meter.hedgeNanoUsd,
 		RunInputTokens: meter.usage.InputTokens, RunCachedTokens: meter.usage.CachedTokens,
 		RunOutputTokens: meter.usage.OutputTokens, RunNanoUsd: meter.usage.ChargeNanoUsd,
 	}
@@ -437,7 +452,7 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 
 // Publishes available call usage with the settled meter when one exists.
 func (self *harnessAgent) emitResponseUsage(model string, response *harnessResponseUsage, meter *HarnessTurnMeter) {
-	if response == nil || response.Call == nil && meter == nil {
+	if response == nil || response.Call == nil && meter == nil && response.ProviderMove == "" && response.Hedges == 0 {
 		return
 	}
 	usage := &HarnessUsage{Model: model, RunNanoUsd: response.RunNanoUsd, TurnMeter: meter}
@@ -451,5 +466,13 @@ func (self *harnessAgent) emitResponseUsage(model string, response *harnessRespo
 		usage.ChargeNanoUsd = call.ChargeNanoUsd
 		usage.CacheMiss = call.CacheMiss
 	}
-	self.emit(NewHarnessUsageEvent(usage))
+	event := NewHarnessUsageEvent(usage)
+	if response.ProviderMove != "" {
+		event.SetField("providerMove", response.ProviderMove)
+	}
+	if 0 < response.Hedges {
+		event.SetField("hedges", response.Hedges)
+		event.SetField("hedgeNanoUsd", response.HedgeNanoUsd)
+	}
+	self.emit(event)
 }

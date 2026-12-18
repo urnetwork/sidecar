@@ -17,6 +17,7 @@ const programManifestFormat = 1
 
 // The execution fields stored for a program agent and covered by its standing approval.
 type programAgentSpec struct {
+	Hedge        HarnessHedge   `json:"hedge,omitempty"`
 	Name         string         `json:"name"`
 	Model        string         `json:"model"`
 	Profile      HarnessProfile `json:"profile"`
@@ -33,11 +34,16 @@ type programManifestAgent struct {
 
 // Takes the declared fields and rejects runtime state outside the standing approval.
 func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
+	switch spec.Hedge {
+	case "", HarnessHedgeAuto, HarnessHedgeOn, HarnessHedgeOff:
+	default:
+		return programAgentSpec{}, fmt.Errorf("%w: invalid hedge choice", ErrProgramInvalid)
+	}
 	if spec.Parent != nil || spec.MaxTurnCount != 0 || spec.Program != nil {
 		return programAgentSpec{}, fmt.Errorf("%w: a program agent carries per-run settings", ErrProgramInvalid)
 	}
 	return programAgentSpec{
-		Name: spec.Name, Model: spec.Model, Profile: spec.Profile, Tools: append([]string{}, spec.Tools...),
+		Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: spec.Profile, Tools: append([]string{}, spec.Tools...),
 		Budget: spec.Budget, Instructions: spec.Instructions,
 	}, nil
 }

@@ -172,6 +172,7 @@ func (self *HarnessRun) ParkUnderFor(row string, limit time.Duration) error {
 
 // One parked call and what remaking it needs.
 type harnessParkedCall struct {
+	background bool
 	// Drop cancels only this watch. The registry lock protects thread and execution ownership.
 	pending   context.Context
 	cancel    context.CancelFunc
@@ -289,7 +290,8 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	}
 	pending, cancel := context.WithCancel(agent.lifeCtx)
 	entry := &harnessParkedCall{
-		pending: pending, cancel: cancel,
+		background: call.job != nil && call.job.background,
+		pending:    pending, cancel: cancel,
 		view: HarnessParkedCall{Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
@@ -426,8 +428,14 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 // Makes entry's call again now its approval moved. Answers true once the call is settled: it ran, or was refused at
 // its check; false where it parked again, on the same approval (a decision the gate did not count) or a new one.
 func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParkedCall) bool {
-	claim := entry.agent.keyQueue.reserve(harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
-	defer entry.agent.keyQueue.release(claim)
+	claim := entry.agent.workspaceRef.keyQueue.reserve(harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
+	release := func() { entry.agent.workspaceRef.keyQueue.release(claim) }
+	transferred := false
+	defer func() {
+		if !transferred {
+			release()
+		}
+	}()
 	if err := claim.acquireUntil(ctx, entry.agent, entry.view.Expires); err != nil {
 		if ctx.Err() == nil {
 			self.settle(ctx, entry, HarnessParkedExpired, "its approval expired before the call could run")
@@ -450,7 +458,42 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	if entry.view.ApprovalId != (Id{}) {
 		call.announcedApprovals = []Id{entry.view.ApprovalId}
 	}
-	ran, err := harnessRunToolCall(ctx, call, entry.spec, entry.tool, entry.toolCall.Arguments, nil)
+	// Fresh authority and version checks still precede job admission. Keep a
+	// resumed dialog synchronous until its original interaction is complete.
+	run := func(ctx context.Context, job *harnessJob) *harnessCallResult {
+		defer release()
+		call.job = job
+		var update func(*HarnessToolUpdate)
+		if job != nil {
+			update = func(partial *HarnessToolUpdate) { job.update(partial.Text) }
+		}
+		ran, err := harnessRunToolCall(ctx, call, entry.spec, entry.tool, entry.toolCall.Arguments, update)
+		result := &harnessCallResult{toolCall: entry.toolCall, keep: true, builtIn: entry.spec.BuiltIn, resumeError: err}
+		if err != nil {
+			result.isError = true
+			result.text = err.Error()
+		} else if ran != nil && ran.result != nil {
+			result.files = ran.files
+			result.text = ran.result.Text
+			result.keep = ran.keep
+			result.untrusted = ran.result.Trust == HarnessToolUntrusted
+		}
+		return result
+	}
+	transferred = true
+	var answer *harnessCallResult
+	if entry.dialog == nil && harnessJobEligible(entry.toolCall.Name) && self.harness.settings.JobForegroundLimit > 0 && self.harness.settings.JobConcurrentCount > 0 {
+		answer = entry.agent.runJobCall(ctx, entry.toolCall, entry.background, run)
+	} else {
+		answer = run(ctx, nil)
+	}
+	// The original parked receipt is already journaled. This message
+	// must never lend its links to that receipt or a later execution.
+	defer answer.files.discard()
+	err := answer.resumeError
+	if answer.isError && err == nil {
+		err = errors.New(answer.text)
+	}
 	parked := (*harnessParkedError)(nil)
 	switch {
 	case errors.As(err, &parked) && parked.Dialog != nil:
@@ -499,10 +542,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		return true
 	}
 	text := ""
-	if ran != nil && ran.result != nil {
-		// No new tool receipt is journaled for a resumed message.
-		ran.files.discard()
-		text = ran.result.Text
+	if answer.keep {
+		text = answer.text
 	}
 	self.settle(ctx, entry, HarnessParkedRan, "it was approved and ran: "+harnessParkedResultText(text,
 		self.harness.settings.ParkedResultByteCount))
@@ -600,67 +641,10 @@ func renderHarnessParked(event *HarnessEvent) ([]string, error) {
 	return []string{fmt.Sprintf("Parked %s (%s): %s", call.ToolName, call.CallId, call.Outcome)}, nil
 }
 
-// Hands text to the agent between turns (§34.6's message): a steer while it runs, else a follow-up that starts a run on
-// it. A run that ends before it takes the steer is resumed on it once idle. The text is the run's own, trusted while
-// the run is untainted.
+// A late approval or answer uses the same wake as jobs and children.
+// The idle transition claims a queued result exactly once.
 func (self *harnessAgent) deliverLater(ctx context.Context, text string) error {
-	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
-	for {
-		err := self.PromptAs(ctx, origin, text, nil)
-		if !errors.Is(err, ErrHarnessAgentRunning) {
-			return err
-		}
-		if err := self.admit(ctx, origin); err != nil {
-			return err
-		}
-		queued := &harnessQueued{text: text, origin: origin}
-		idle, steered := func() (chan struct{}, bool) {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if self.closed {
-				return nil, true
-			}
-			if !self.running {
-				return nil, false
-			}
-			self.steering = append(self.steering, queued)
-			return self.idle, true
-		}()
-		if !steered {
-			continue
-		}
-		if idle == nil {
-			return ErrHarnessAgentClosed
-		}
-		steering, followUps := self.queues()
-		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
-		go self.resumeOnLater(ctx, idle, queued)
-		return nil
-	}
-}
-
-// Once the run that took a later message's steer is idle, a steer it never took starts a run of its own.
-func (self *harnessAgent) resumeOnLater(ctx context.Context, idle chan struct{}, queued *harnessQueued) {
-	// a watcher, holding no one's work: the steer waits in the queue meanwhile
-	harnessAwaitUnseen(ctx, idle)
-	if ctx.Err() != nil {
-		return
-	}
-	left := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		index := slices.Index(self.steering, queued)
-		if index < 0 {
-			return false
-		}
-		self.steering = slices.Delete(self.steering, index, index+1)
-		return true
-	}()
-	if left {
-		if err := self.deliverLater(ctx, queued.text); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
-			self.harness.log.Warningf("[harness]a later message did not reach its agent: %v", err)
-		}
-	}
+	return self.deliverRunMessage(ctx, HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted()), text)
 }
 
 // A confirmation belongs to exactly one call, for the request the broker showed.

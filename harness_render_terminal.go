@@ -295,6 +295,13 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		event.Decode("resetAtMs", &reset)
 		self.noteWithLock(prefix, fmt.Sprintf("%s plan limit, resets at %s", harnessTerminalString(event, "plan"), time.UnixMilli(reset).UTC().Format(time.RFC3339)))
 	case HarnessEventUsage:
+		if move := harnessTerminalString(event, "providerMove"); move != "" {
+			self.noteWithLock(prefix, move)
+		}
+		var hedges, cost uint64
+		if event.TurnMeter() == nil && event.Decode("hedges", &hedges) && event.Decode("hedgeNanoUsd", &cost) {
+			self.noteWithLock(prefix, fmt.Sprintf("hedges %d (%s)", hedges, harnessMeterMoney(cost)))
+		}
 		event.Decode("chargeNanoUsd", &self.status.chargeNanoUsd)
 		event.Decode("runNanoUsd", &self.status.runNanoUsd)
 		if model := harnessTerminalString(event, "model"); model != "" {

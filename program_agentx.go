@@ -447,7 +447,7 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 		spec := agent.Spec
 		path := "agents/" + spec.Name
 		specMember, err := writer.jsonMember(path+".json", agentxAgentSpec{
-			Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
+			Hedge: spec.Hedge, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
 			Budget: spec.Budget, Role: agent.Role,
 		})
 		if err != nil {
