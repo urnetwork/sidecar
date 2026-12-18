@@ -6638,7 +6638,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1022. **CO-140 · When do credits expire?**
     - Statement: on credit expiry: ""Credits you buy never expire" I want to change the credit expiry to one year since the last top up. Can we do that? Liefetime credits are a nightmare if we shut down."; "This protects us for example if we stop selling compute, we can wind it down one year later"; then, asked what restarts the clock, "Any credit added (Recommended)"; and, asked about credits an App Store subscription grants, "Same rule for all" (2026-12-16)
-    - Answer: Use one year from the last qualifying credit addition under D-TIER-39.
+    - Answer: The free balance expires one year after the latest purchase, pay-as-you-go block or plan grant, including an App Store grant. Reserves never expire. Promotions keep their 30 days.
     - Cost: Track the latest qualifying addition and the expiry boundary.
     - Not taken: Keeping purchased credits forever or using the old short keeps.
     - Source: DESIGN-COMPUTE.md, CO-140, 2026-12-16.

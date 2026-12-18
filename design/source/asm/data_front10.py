@@ -3849,7 +3849,7 @@ INDEX += [
     (1019, 'CO-137 · What cache performance is measured?', 'Use a 95% goal and an 80% floor with the selected measurement rules.'),
     (1020, 'CO-138 · How is retention funded?', 'Reserve through the maximum applicable retention period, even for bytes deleted today.'),
     (1021, 'CO-139 · What does the reserve cover?', 'Apply the selected retention period to every billable byte.'),
-    (1022, 'CO-140 · When do credits expire?', 'Use one year from the last qualifying credit addition under D-TIER-39.'),
+    (1022, 'CO-140 · When do credits expire?', 'The free balance expires one year after the latest purchase, pay-as-you-go block or plan grant, including an App Store grant. Reserves never expire. Promotions keep their 30 days.'),
     (1023, 'CO-143 · What can launch on Cathedral?', 'Offer own cloud and Cathedral as provided, disclosing command access. Preserve the separate TEE gates.'),
     (1024, 'UI-23 · Which sharing paths need a short flow?', 'Offer the requested sharing actions with sign-in and audience review.'),
     (1025, 'UI-24 · Where is Community storage kept?', 'Explain local EVS storage and the role of each paired device.'),

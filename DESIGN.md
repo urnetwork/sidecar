@@ -1067,7 +1067,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1019"></a>1019 | 2026-12-15 | CO-137 · What cache performance is measured? | Use a 95% goal and an 80% floor with the selected measurement rules. | DESIGN-COMPUTE.md |
 | <a id="od-1020"></a>1020 | 2026-12-16 | CO-138 · How is retention funded? | Reserve through the maximum applicable retention period, even for bytes deleted today. | DESIGN-COMPUTE.md |
 | <a id="od-1021"></a>1021 | 2026-12-16 | CO-139 · What does the reserve cover? | Apply the selected retention period to every billable byte. | DESIGN-COMPUTE.md |
-| <a id="od-1022"></a>1022 | 2026-12-16 | CO-140 · When do credits expire? | Use one year from the last qualifying credit addition under D-TIER-39. | DESIGN-COMPUTE.md |
+| <a id="od-1022"></a>1022 | 2026-12-16 | CO-140 · When do credits expire? | The free balance expires one year after the latest purchase, pay-as-you-go block or plan grant, including an App Store grant. Reserves never expire. Promotions keep their 30 days. | DESIGN-COMPUTE.md |
 | <a id="od-1023"></a>1023 | 2026-11-27 | CO-143 · What can launch on Cathedral? | Offer own cloud and Cathedral as provided, disclosing command access. Preserve the separate TEE gates. | DESIGN-COMPUTE.md |
 | <a id="od-1024"></a>1024 | 2026-11-30 | UI-23 · Which sharing paths need a short flow? | Offer the requested sharing actions with sign-in and audience review. | DESIGN-UI.md |
 | <a id="od-1025"></a>1025 | 2026-12-01 | UI-24 · Where is Community storage kept? | Explain local EVS storage and the role of each paired device. | DESIGN-UI.md |
