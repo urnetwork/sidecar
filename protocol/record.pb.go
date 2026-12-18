@@ -7125,6 +7125,8 @@ type ModelCallBody struct {
 	CatalogVersion   uint64                 `protobuf:"varint,13,opt,name=catalog_version,json=catalogVersion,proto3" json:"catalog_version,omitempty"` // the broker's catalog version a remote call named
 	Platform         *ModelField            `protobuf:"bytes,14,opt,name=platform,proto3" json:"platform,omitempty"`                                    // evidence 4: the policy profile verified; the model stays evidence 2
 	Context          *CallContext           `protobuf:"bytes,15,opt,name=context,proto3" json:"context,omitempty"`                                      // the call's place in the run's session tree (DESIGN-COMPUTE §24.5)
+	Tier             string                 `protobuf:"bytes,16,opt,name=tier,proto3" json:"tier,omitempty"`                                            // "interactive" | "batch" (§6.6.1)
+	SellerChoice     string                 `protobuf:"bytes,17,opt,name=seller_choice,json=sellerChoice,proto3" json:"seller_choice,omitempty"`        // "picked" | "any_verified" (§6.6.1)
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -7262,6 +7264,20 @@ func (x *ModelCallBody) GetContext() *CallContext {
 		return x.Context
 	}
 	return nil
+}
+
+func (x *ModelCallBody) GetTier() string {
+	if x != nil {
+		return x.Tier
+	}
+	return ""
+}
+
+func (x *ModelCallBody) GetSellerChoice() string {
+	if x != nil {
+		return x.SellerChoice
+	}
+	return ""
 }
 
 // DESIGN-COMPUTE.md §24.5: a run's session tree, one node an entry, its large parts as blobs, and a model call's place
@@ -9157,7 +9173,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\n" +
 	"ModelField\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x1a\n" +
-	"\bevidence\x18\x02 \x01(\rR\bevidence\"\xfc\x04\n" +
+	"\bevidence\x18\x02 \x01(\rR\bevidence\"\xb5\x05\n" +
 	"\rModelCallBody\x12\x14\n" +
 	"\x05model\x18\x01 \x01(\tR\x05model\x12\x1a\n" +
 	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x1d\n" +
@@ -9175,7 +9191,9 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x05route\x18\f \x01(\tR\x05route\x12'\n" +
 	"\x0fcatalog_version\x18\r \x01(\x04R\x0ecatalogVersion\x129\n" +
 	"\bplatform\x18\x0e \x01(\v2\x1d.urnetwork.sidecar.ModelFieldR\bplatform\x128\n" +
-	"\acontext\x18\x0f \x01(\v2\x1e.urnetwork.sidecar.CallContextR\acontext\"\xbc\x03\n" +
+	"\acontext\x18\x0f \x01(\v2\x1e.urnetwork.sidecar.CallContextR\acontext\x12\x12\n" +
+	"\x04tier\x18\x10 \x01(\tR\x04tier\x12#\n" +
+	"\rseller_choice\x18\x11 \x01(\tR\fsellerChoice\"\xbc\x03\n" +
 	"\x10SessionEntryBody\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\fR\x06nodeId\x12$\n" +
 	"\x0eparent_node_id\x18\x02 \x01(\fR\fparentNodeId\x12\"\n" +
