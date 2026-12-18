@@ -157,6 +157,9 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 	emitEnd(result)
 	self.emitToolResult(message)
 	if changed {
+		if self.harness.threads != nil && call.Name == AgentToolWorkPlan {
+			self.threadCheck.planAsks(work, settings)
+		}
 		self.workChanged()
 	}
 	return message, nil
