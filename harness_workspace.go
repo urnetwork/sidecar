@@ -82,6 +82,11 @@ func (self *harnessWorkspace) CapByteCount() int64 {
 
 // Removes the workspace and everything in it, as its run ends. Every later use is refused.
 func (self *harnessWorkspace) Remove() error {
+	return self.closeWorkspace(true)
+}
+
+// Release the directory handle even when saving unsent work failed and its files must stay.
+func (self *harnessWorkspace) closeWorkspace(remove bool) error {
 	first := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -94,7 +99,12 @@ func (self *harnessWorkspace) Remove() error {
 	if !first {
 		return nil
 	}
-	self.root.Close()
+	if err := self.root.Close(); err != nil {
+		return err
+	}
+	if !remove {
+		return nil
+	}
 	return os.RemoveAll(self.hostPath)
 }
 
