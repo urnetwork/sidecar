@@ -11,16 +11,16 @@ The owner answered the entry's five questions the same day, each with its recomm
 - **Q-FL-4**, whether each lab's disclosure names the setting that stops it training on the person's work: "Yes, checked (Recommended)", whose option read: "yes: its name, where it is, and its default where the lab says, such as ChatGPT's "Improve the model for everyone", on by default on Free, Plus and Pro, and plainly where a lab doesn't say, read again before each release".
 - **Q-FL-5**, when it lands: "Two small now (Recommended)", whose option read: "`ur install <binary>`'s line and the disclosure texts before the merge, with M3 and M11, so the launch's frontier-labs follow-up can say "you're told who reads it first"; TEE only's wider reach, the lines that state it and the checklist's line in the second pass".
 
-What the design does with that ([§47.7](DESIGN-SECOND-PASS.md#477-who-reads-it-said-at-ur-install), [§47.8](DESIGN-SECOND-PASS.md#478-each-labs-training-setting-named)):
+What the design does with that ([§47.7](DESIGN-COMPUTE.md#477-who-reads-it-said-at-ur-install), [§47.8](DESIGN-COMPUTE.md#478-each-labs-training-setting-named)):
 - **The install's line** (D-FL-4). `ur install <binary>` prints, after its diff and above its question: "<vendor> reads what <harness> reads through ur: the files, mail and history it opens with ur's tools, under your <vendor> account's terms. <harness> also reads this computer's files without ur." Where `<readers>` names more than the vendor, the line names them too. The person's y acknowledges no disclosure.
 - **The training lines** (D-FL-6). Each `harness:<binary>` text names the lab's training setting in the lab's own words, where it is and its default, or says the lab doesn't state it. It also gains a line on what the harness reads through ur's tools. `plan:chatgpt` and `plan:grok` gain their own training sentences. §18's conformance run reads the labs' pages again before each release. A changed name or default is a new version, with grace 0 where a lab starts training by default.
 - **Now, and later** (D-FL-7). The line comes with M3's install and the harness texts with M11's attached sessions. The plans' texts come with M12a, which brings the plans. Everything else in entry 20 is the second pass's, starting with TEE only's wider reach.
 
 ## Read first
 
-1. Entry 20's Summary and "When it lands".
-2. [§47.7](DESIGN-SECOND-PASS.md#477-who-reads-it-said-at-ur-install) and [§47.8](DESIGN-SECOND-PASS.md#478-each-labs-training-setting-named): the install's line, and the texts with their `<training>` fills.
-3. [§47.13](DESIGN-SECOND-PASS.md#4713-decisions) and [§47.14](DESIGN-SECOND-PASS.md#4714-questions): D-FL-4, D-FL-6 and D-FL-7, and Q-FL-2, Q-FL-4 and Q-FL-5. Then the "Before the merge" point of [§47.16](DESIGN-SECOND-PASS.md#4716-phasing).
+1. [§47.1](DESIGN-COMPUTE.md#471-purpose-and-scope) and [§47.16](DESIGN-COMPUTE.md#4716-phasing).
+2. [§47.7](DESIGN-COMPUTE.md#477-who-reads-it-said-at-ur-install) and [§47.8](DESIGN-COMPUTE.md#478-each-labs-training-setting-named): the install's line, and the texts with their `<training>` fills.
+3. [§47.13](DESIGN-COMPUTE.md#4713-decisions) and [§47.14](DESIGN-COMPUTE.md#4714-questions): D-FL-4, D-FL-6 and D-FL-7, and Q-FL-2, Q-FL-4 and Q-FL-5. Then the "Before the merge" point of [§47.16](DESIGN-COMPUTE.md#4716-phasing).
 4. The entry's items:
    - 2: DESIGN.md §16.7;
    - 15, 16, 18 and 19: §2.8's harness texts;
