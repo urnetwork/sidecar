@@ -104,8 +104,8 @@ func TestHarnessEnclaveFileToolsResolveInsideRoot(t *testing.T) {
 			t.Fatal("trusted enclave result")
 		}
 		if name == "read" || name == "write" || name == "edit" {
-			activity := workspace.names.takeActivity("file-tool")
-			if activity == nil || activity.Where != 4 || !bytes.Equal(activity.AgentId, world.run.AgentId().Bytes()) {
+			activity := call.files.Swap(nil).take(&workspace.names, call.fileActivityKey())
+			if len(activity) != 1 || activity[0].Where != 4 || !bytes.Equal(activity[0].AgentId, world.run.AgentId().Bytes()) {
 				t.Fatalf("incorrect enclave activity %v", activity)
 			}
 		}
