@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -7282,6 +7282,424 @@ Stays on this device · 4.8 GiB · 18 tokens/s · Weak harness by default
 </div>
 </div>
 <figcaption><small>CN18 · UI-50 · CO-89 to CO-92</small><strong id="picker-terminal-title">The console picker</strong>The highlighted row supplies the detail line automatically. Changing the highlight alone cannot select or run a model.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="templates">
+<header>
+<h2>Program templates</h2>
+<p>Walk through a sample Go repository. Review what each template installs, what its next run can change and how its evaluation report separates evidence from a recommendation.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Program templates">
+<a href="#templates-phone"><b>T50</b>Phone gallery</a>
+<a href="#templates-wide"><b>T50</b>Desktop gallery</a>
+<a href="#templates-go"><b>T51</b>Merge a Go configuration</a>
+<a href="#templates-runner"><b>T51</b>No agents’ enclave</a>
+<a href="#templates-checks"><b>T52</b>A paused check</a>
+<a href="#templates-helps"><b>T53</b>Helps · +14 points</a>
+<a href="#templates-hurts"><b>T53</b>Hurts · −12 points</a>
+<a href="#templates-expense"><b>T53</b>Costs more for nothing</a>
+<a href="#templates-unclear"><b>T53</b>No detectable difference</a>
+<a href="#templates-program"><b>T14</b>A template program</a>
+<a href="#templates-terminal"><b>CN19</b>Console template picker</a>
+<a href="#templates-preview"><b>CN19</b>Terminal preview</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="templates-phone" aria-labelledby="templates-phone-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Templates</h3>
+<small>From URnetwork, signed with this release</small>
+<div class="ex-chunk">
+<h4>Guardrails</h4>
+<p>Format, lint and check import boundaries on every change.</p>
+<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
+<p>Lint configuration and a CI job.</p>
+<small>Monday 06:00 · v1 · Signed with this release</small>
+</div><div class="ex-chunk">
+<h4>CI gate and fast tests</h4>
+<p>Keep the fast test loop within budget.</p>
+<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
+<p>Fast tests and a required aggregate check.</p>
+<small>Monday 06:00 · v1 · Signed with this release</small>
+</div><div class="ex-chunk">
+<h4>Mutation testing</h4>
+<p>Find changes your tests miss.</p>
+<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
+<p>Mutations on changed lines and a report.</p>
+<small>Monday 06:00 · v1 · Signed with this release</small>
+</div><div class="ex-chunk">
+<h4>Property tests and fuzzing</h4>
+<p>Test the behavior across inputs.</p>
+<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
+<p>A property harness and a regression corpus.</p>
+<small>Monday 06:00 · v1 · Signed with this release</small>
+</div><div class="ex-chunk">
+<h4>Dead-code sweep</h4>
+<p>Identify code that can be removed.</p>
+<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
+<p>A reachability check and proposed removals.</p>
+<small>Monday 06:00 · v1 · Signed with this release</small>
+</div><div class="ex-chunk">
+<h4>Eval suite</h4>
+<p>Check the effect of rules and skills.</p>
+<small>Runs across languages</small>
+<p>A comparison suite and paired results.</p>
+<small>Weekly on change and monthly regardless · v1 · Signed with this release</small>
+</div>
+<div class="ex-ops"><a class="ex-link" href="#templates-go">Review Guardrails</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T50 · CO-93 · COMPUTE §41</small><strong id="templates-phone-title">Phone gallery</strong>Each card opens a preview. Only measured templates earn an In our tests line.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="templates-wide" aria-labelledby="templates-wide-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Templates</h3>
+<small>From URnetwork, signed with this release</small>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<h4>Guardrails</h4>
+<p>Format, lint and check import boundaries on every change.</p>
+<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
+<p>Lint configuration and a CI job.</p>
+<small>Monday 06:00 · v1 · Signed with this release</small>
+</div></div>
+<div><div class="ex-chunk">
+<h4>CI gate and fast tests</h4>
+<p>Keep the fast test loop within budget.</p>
+<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
+<p>Fast tests and a required aggregate check.</p>
+<small>Monday 06:00 · v1 · Signed with this release</small>
+</div></div>
+<div><div class="ex-chunk">
+<h4>Mutation testing</h4>
+<p>Find changes your tests miss.</p>
+<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
+<p>Mutations on changed lines and a report.</p>
+<small>Monday 06:00 · v1 · Signed with this release</small>
+</div></div>
+<div><div class="ex-chunk">
+<h4>Property tests and fuzzing</h4>
+<p>Test the behavior across inputs.</p>
+<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
+<p>A property harness and a regression corpus.</p>
+<small>Monday 06:00 · v1 · Signed with this release</small>
+</div></div>
+<div><div class="ex-chunk">
+<h4>Dead-code sweep</h4>
+<p>Identify code that can be removed.</p>
+<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
+<p>A reachability check and proposed removals.</p>
+<small>Monday 06:00 · v1 · Signed with this release</small>
+</div></div>
+<div><div class="ex-chunk">
+<h4>Eval suite</h4>
+<p>Check the effect of rules and skills.</p>
+<small>Runs across languages</small>
+<p>A comparison suite and paired results.</p>
+<small>Weekly on change and monthly regardless · v1 · Signed with this release</small>
+</div></div>
+</div>
+<div class="ex-ops"><a class="ex-link" href="#templates-go">Review Guardrails</a></div>
+</div>
+</div>
+<figcaption><small>T50 · CO-93 · COMPUTE §41</small><strong id="templates-wide-title">Desktop gallery</strong>Each card opens a preview. Only measured templates earn an In our tests line.</figcaption>
+</figure>
+<figure class="ex-sheet" id="templates-go" aria-labelledby="templates-go-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Templates</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Guardrails · acme/api</h3>
+<h4>Go found · one module</h4>
+<p>Keep formatting, lint and imports consistent. Done when changed files pass without increasing the baseline.</p>
+<div class="ex-chunk">
+<h4>Checks</h4>
+<div class="ex-row"><span>gofumpt<small>Go formatting via golangci-lint v2</small></span><b>BSD-3-Clause</b></div>
+<div class="ex-row"><span>golangci-lint v2<small>standard · staticcheck · nolintlint</small></span><b>GPL-3.0</b></div>
+<div class="ex-row"><span>depguard<small>Import boundaries · bundled</small></span><b>BSD-3-Clause</b></div>
+</div>
+<div class="ex-chunk">
+<h4>Files</h4>
+<div class="ex-row"><span>.golangci.yml</span><b>Merged</b></div>
+<code>  linters:
+    enable:
+      - staticcheck
++     - nolintlint
++     - depguard</code>
+<div class="ex-row"><span>.github/workflows/guardrails.yml<small>Runs Guardrails on changes</small></span><b>New</b></div>
+<div class="ex-row"><span>go.mod</span><b>Kept as it is</b></div>
+</div>
+<p>214 findings in 31 files, recorded so they hold nothing.</p>
+<div class="ex-row"><span>Runner<small>Agent enclave · build1</small></span><b>Ready</b></div>
+<div class="ex-row"><span>Schedule<small>Monday · 06:00 local</small></span><b>Change</b></div>
+<div class="ex-row"><span>Quick fixes<small>Qwen3.8 27B · verified hardware</small></span><b>Change</b></div>
+<div class="ex-row"><span>Independent review before delivery<small>Auto</small></span><b>On</b></div>
+<div class="ex-row"><span>Budget<small>$1 per run · $10 per month</small></span><b>Edit</b></div>
+<div class="ex-chunk">
+<h4>Scope</h4>
+<p>Pushes only branches under ur/guardrails/, opens and updates only its own pull requests, never pushes to main.</p>
+<p>Each pull request waits for your tap.</p>
+</div>
+<div class="ex-ops"><span class="ex-main">Install</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T51 · CO-93 · COMPUTE §41</small><strong id="templates-go-title">Merge a Go configuration</strong>Show the complete file plan, installed versions, licensing and scope before approval. This is a sample diff for a repository with an existing file. Install never starts a run.</figcaption>
+</figure>
+<figure class="ex-sheet" id="templates-runner" aria-labelledby="templates-runner-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Templates</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Guardrails · acme/api</h3>
+<div class="ex-chunk ex-warn">
+<h4>You don’t have one yet</h4>
+<p>The checks need a shell in your agents’ enclave.</p>
+<div class="ex-ops"><span class="ex-main">Create remote harness</span></div>
+</div>
+<p>Keep the preview while you review the new machine and its price.</p>
+<div class="ex-ops"><span class="ex-off">Install</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T51 · CO-93 · COMPUTE §41</small><strong id="templates-runner-title">No agents’ enclave</strong>The machine requires its own approval. Creating one alone does not install this template.</figcaption>
+</figure>
+<figure class="ex-sheet" id="templates-checks" aria-labelledby="templates-checks-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Guardrails</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Checks</h3>
+<div class="ex-chunk">
+<h4>Imports · depguard · Go</h4>
+<span class="ex-tag ex-warn">Paused</span>
+<div class="ex-row"><span>Findings<small>8 fixed · 4 left</small></span></div>
+<div class="ex-row"><span>Last 50<small>Action rate 16% · not useful 40%</small></span></div>
+<div class="ex-ops"><span>Resume</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Lint · Go</h4>
+<span class="ex-tag ex-warn">Findings</span>
+<div class="ex-row"><span>nolintlint<small>api/routes.go:82 · name the excluded check</small></span><b>Not useful</b></div>
+<p>Fix · replace the broad directive with an explicit rule.</p>
+</div>
+<div class="ex-row"><span>Formatting<small>gofumpt · Go</small></span><b>Passing</b></div>
+<div class="ex-row"><span>Fast loop p90<small>42 s / 60 s budget · slowest test 12 s</small></span><b>Passing</b></div>
+<div class="ex-row"><span>Fix 8 findings<small>Pull request #23 · CI green</small></span><b>View</b></div>
+<div class="ex-chunk">
+<h4>Changes checks: narrow import rule</h4>
+<p>Pull request #24 · waiting for you</p>
+<div class="ex-ops"><span>Review pull request</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T52 · CO-93 · COMPUTE §41</small><strong id="templates-checks-title">A paused check</strong>Paused checks stay visible. Changing a check requires its own review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="templates-helps" aria-labelledby="templates-helps-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Eval suite</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Evaluation report</h3>
+<span class="ex-tag">Illustrative results</span>
+<h4>Helps · +14 points</h4>
+
+<small>docs/review.md · 2d187a…af12 · Qwen · ur CLI 0.4.2</small>
+<p>36 tasks · 3 runs per arm · 216 runs</p>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<h4>With rule</h4>
+<div class="ex-row"><span>Pass</span><b>83%</b></div>
+<div class="ex-row"><span>pass^3</span><b>72%</b></div>
+<div class="ex-row"><span>Per solved task<small>$0.09</small></span><b>41 s</b></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>Without rule</h4>
+<div class="ex-row"><span>Pass</span><b>69%</b></div>
+<div class="ex-row"><span>pass^3</span><b>55%</b></div>
+<div class="ex-row"><span>Per solved task<small>$0.11</small></span><b>48 s</b></div>
+</div></div>
+</div>
+<div class="ex-row"><span>Paired 95% interval<small>+8 to +20 points</small></span></div>
+<p>Margin set before the run · 2 points. Detectable effect · 9 points.</p>
+
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T53 · CO-93 · COMPUTE §41</small><strong id="templates-helps-title">Helps · +14 points</strong>Use a paired interval and the original margin. A proposed removal always waits for the person.</figcaption>
+</figure>
+<figure class="ex-sheet" id="templates-hurts" aria-labelledby="templates-hurts-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Eval suite</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Evaluation report</h3>
+<span class="ex-tag">Illustrative results</span>
+<h4>Hurts · −12 points</h4>
+
+<small>docs/review.md · 2d187a…af12 · Qwen · ur CLI 0.4.2</small>
+<p>36 tasks · 3 runs per arm · 216 runs</p>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<h4>With rule</h4>
+<div class="ex-row"><span>Pass</span><b>61%</b></div>
+<div class="ex-row"><span>pass^3</span><b>48%</b></div>
+<div class="ex-row"><span>Per solved task<small>$0.14</small></span><b>64 s</b></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>Without rule</h4>
+<div class="ex-row"><span>Pass</span><b>73%</b></div>
+<div class="ex-row"><span>pass^3</span><b>59%</b></div>
+<div class="ex-row"><span>Per solved task<small>$0.11</small></span><b>49 s</b></div>
+</div></div>
+</div>
+<div class="ex-row"><span>Paired 95% interval<small>−17 to −7 points</small></span></div>
+<p>Margin set before the run · 2 points. Detectable effect · 9 points.</p>
+<div class="ex-chunk">
+<h4>Propose removing this rule</h4>
+<p>Pull request waiting for your tap.</p>
+<div class="ex-ops"><span>Review</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T53 · CO-93 · COMPUTE §41</small><strong id="templates-hurts-title">Hurts · −12 points</strong>Use a paired interval and the original margin. A proposed removal always waits for the person.</figcaption>
+</figure>
+<figure class="ex-sheet" id="templates-expense" aria-labelledby="templates-expense-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Eval suite</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Evaluation report</h3>
+<span class="ex-tag">Illustrative results</span>
+<h4>Costs more for nothing</h4>
+
+<small>docs/review.md · 2d187a…af12 · Qwen · ur CLI 0.4.2</small>
+<p>36 tasks · 3 runs per arm · 216 runs</p>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<h4>With rule</h4>
+<div class="ex-row"><span>Pass</span><b>72%</b></div>
+<div class="ex-row"><span>pass^3</span><b>55%</b></div>
+<div class="ex-row"><span>Per solved task<small>$0.15</small></span><b>53 s</b></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>Without rule</h4>
+<div class="ex-row"><span>Pass</span><b>72%</b></div>
+<div class="ex-row"><span>pass^3</span><b>55%</b></div>
+<div class="ex-row"><span>Per solved task<small>$0.10</small></span><b>42 s</b></div>
+</div></div>
+</div>
+<div class="ex-row"><span>Paired 95% interval<small>−5 to +5 points</small></span></div>
+<p>Margin set before the run · 2 points. Detectable effect · 9 points.</p>
+<div class="ex-chunk">
+<h4>Propose removing this rule</h4>
+<p>Pull request waiting for your tap.</p>
+<div class="ex-ops"><span>Review</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T53 · CO-93 · COMPUTE §41</small><strong id="templates-expense-title">Costs more for nothing</strong>Use a paired interval and the original margin. A proposed removal always waits for the person.</figcaption>
+</figure>
+<figure class="ex-sheet" id="templates-unclear" aria-labelledby="templates-unclear-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Eval suite</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Evaluation report</h3>
+<span class="ex-tag">Illustrative results</span>
+<h4>No detectable difference</h4>
+<p>It may help or hurt by up to 9 points.</p>
+<small>docs/review.md · 2d187a…af12 · Qwen · ur CLI 0.4.2</small>
+<p>36 tasks · 3 runs per arm · 216 runs</p>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<h4>With rule</h4>
+<div class="ex-row"><span>Pass</span><b>73%</b></div>
+<div class="ex-row"><span>pass^3</span><b>56%</b></div>
+<div class="ex-row"><span>Per solved task<small>$0.10</small></span><b>43 s</b></div>
+</div></div>
+<div><div class="ex-chunk">
+<h4>Without rule</h4>
+<div class="ex-row"><span>Pass</span><b>72%</b></div>
+<div class="ex-row"><span>pass^3</span><b>55%</b></div>
+<div class="ex-row"><span>Per solved task<small>$0.10</small></span><b>42 s</b></div>
+</div></div>
+</div>
+<div class="ex-row"><span>Paired 95% interval<small>−7 to +9 points</small></span></div>
+<p>Margin set before the run · 2 points. Detectable effect · 9 points.</p>
+
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T53 · CO-93 · COMPUTE §41</small><strong id="templates-unclear-title">No detectable difference</strong>Use a paired interval and the original margin. A proposed removal always waits for the person.</figcaption>
+</figure>
+<figure class="ex-sheet" id="templates-program" aria-labelledby="templates-program-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Guardrails</h3>
+<span class="ex-tag">Template · v1</span>
+<div class="ex-row"><span>Checks<small>2 active · 1 paused</small></span><b>Open</b></div>
+<div class="ex-row"><span>Update available<small>Review v2 before applying</small></span><b>Update</b></div>
+<div class="ex-chunk">
+<h4>Fix import boundaries</h4>
+<p>acme/api · ur/guardrails/imports</p>
+<p>Open pull request · waiting for your tap</p>
+<div class="ex-ops"><span>Review change</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · CO-93 · COMPUTE §41</small><strong id="templates-program-title">A template program</strong>A program update opens its own preview. The repository’s pull request requires a separate action.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="templates-terminal" aria-labelledby="templates-terminal-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Templates</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">› /templates
+
+› Guardrails · Format, lint and check import boundaries on every change.
+  CI gate and fast tests · Keep the fast test loop within budget.
+  Mutation testing · Find changes your tests miss.
+  Property tests and fuzzing · Test the behavior across inputs.
+  Dead-code sweep · Identify code that can be removed.
+  Eval suite · Check the effect of rules and skills.
+
+↑ ↓ Select    Enter Preview    Esc Prompt</pre>
+</div>
+</div>
+<figcaption><small>CN19 · CO-93 · COMPUTE §41</small><strong id="templates-terminal-title">Console template picker</strong>The gallery is also available from ur program new --template.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="templates-preview" aria-labelledby="templates-preview-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Templates</span><span>URnetwork</span></div>
+<div class="ex-view">
+<pre class="ex-term">Guardrails · acme/api · Go
+.golangci.yml                     merge nolintlint and depguard
+.github/workflows/guardrails.yml new CI job
+214 existing findings in 31 files form the baseline.
+Monday 06:00 local · build1 · Quick fixes · independent review on
+$1 per run · $10 per month
+Branches under ur/guardrails/ only. No push to main.
+Each pull request waits for your tap.
+
+Install guardrails in acme/api? [y/N]</pre>
+</div>
+</div>
+<figcaption><small>CN19 · CO-93 · COMPUTE §41</small><strong id="templates-preview-title">Terminal preview</strong>Only /dev/tty files an approval. Escape returns without filing one. Starting a run is separate.</figcaption>
 </figure>
 </div>
 </div>
