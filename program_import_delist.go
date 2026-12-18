@@ -102,7 +102,7 @@ func (self *ComputePolicyGate) FeaturedSkills() ([]ProgramFeaturedSkill, error) 
 
 // A newer version observed but not yet read also blocks a new Get. Admission
 // of a remote operation still requires its ticket and the ordinary checks.
-func (self *ComputePolicyGate) featuredSkills(release []byte) ([]ProgramFeaturedSkill, error) {
+func (self *ComputePolicyGate) featuredReviews(release []byte) ([]featuredReview, error) {
 	if self == nil {
 		return nil, ErrComputePolicyNotCurrent
 	}
@@ -121,11 +121,24 @@ func (self *ComputePolicyGate) featuredSkills(release []byte) ([]ProgramFeatured
 	if err != nil {
 		return nil, err
 	}
-	skills := make([]ProgramFeaturedSkill, 0, len(entries))
+	skills := make([]featuredReview, 0, len(entries))
 	for _, entry := range entries {
 		if featuredWithdrawal(withdrawals, entry.Pin.Name, entry.Pin.Commit) == nil {
-			skills = append(skills, entry.Pin)
+			skills = append(skills, entry)
 		}
+	}
+	return skills, nil
+}
+
+// Expose display values alone. Each lookup decodes a fresh, owned release.
+func (self *ComputePolicyGate) featuredSkills(release []byte) ([]ProgramFeaturedSkill, error) {
+	entries, err := self.featuredReviews(release)
+	if err != nil {
+		return nil, err
+	}
+	skills := make([]ProgramFeaturedSkill, 0, len(entries))
+	for _, entry := range entries {
+		skills = append(skills, entry.Pin)
 	}
 	return skills, nil
 }
