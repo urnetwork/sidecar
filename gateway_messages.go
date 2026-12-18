@@ -760,6 +760,7 @@ func (gatewayMessagesFront) word(ctx context.Context, settings *GatewaySettings,
 
 // One content block of the answer from its first event to its content_block_stop (see the producer).
 type gatewayMessagesOutputBlock struct {
+	planCarry *planReasoning
 	// text, thinking or tool_use
 	blockType string
 	// its index in the message's content, set as it opens
@@ -921,6 +922,9 @@ func (self *gatewayMessagesProducer) event(ctx context.Context, event *InferEven
 	case InferEventUsage:
 		usage := *event.Usage
 		self.used = &usage
+		if usage.planReasoning != nil {
+			self.pending = append(self.pending, &gatewayMessagesOutputBlock{blockType: gatewayMessagesBlockThinking, planCarry: usage.planReasoning})
+		}
 	case InferEventAttestation:
 		self.attested = append(self.attested, event.Attest)
 	}
@@ -1014,14 +1018,22 @@ func (self *gatewayMessagesProducer) stop(ctx context.Context, block *gatewayMes
 	case gatewayMessagesBlockThinking:
 		text := block.text.String()
 		whole = gatewayJsonObject{{Key: "type", Value: gatewayMessagesBlockThinking}, {Key: "thinking", Value: text}}
-		nodeId, err := self.record(ctx, whole)
+		recorded := slices.Clone(whole)
+		if block.planCarry != nil {
+			recorded = append(recorded, gatewayJsonMember{Key: "sidecar_plan_carry", Value: block.planCarry})
+		}
+		nodeId, err := self.record(ctx, recorded)
 		if err != nil {
 			return nil, err
 		}
 		signature := ""
 		run := self.run
 		if run.prepared.key != nil {
-			signature, err = (&GatewayReasoningBlob{NodeId: nodeId, Text: text}).Seal(run.prepared.key, run.fronts.random)
+			if block.planCarry != nil {
+				signature, err = run.sealPlanCarry(nodeId, block.planCarry)
+			} else {
+				signature, err = (&GatewayReasoningBlob{NodeId: nodeId, Text: text}).Seal(run.prepared.key, run.fronts.random)
+			}
 			if err != nil {
 				return nil, err
 			}
