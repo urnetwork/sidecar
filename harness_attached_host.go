@@ -29,6 +29,9 @@ type AttachedHarnessRelay struct {
 // A hook event on the same process, resolved network and session. A missing
 // model on a later status event leaves the current model unchanged.
 type AttachedHarnessHook struct {
+	// Verified working directory and actual permission ceiling.
+	Directory string
+	ReadOnly  bool
 	// Seals only the verified provenance of the task into this session’s
 	// current record. A task cannot start without a positive receipt.
 	RecordStart func(context.Context, AttachedTaskOrigin) error
@@ -49,6 +52,7 @@ type AttachedHarnessHook struct {
 
 // The host projection kept until the associated relay closes.
 type attachedHostSession struct {
+	tasks   map[AgentThreadId]*attachedReservation
 	relay   *AttachedHarnessRelay
 	hook    AttachedHarnessHook
 	session *attachedSession
@@ -57,6 +61,9 @@ type attachedHostSession struct {
 // A single writer. The lock serializes publications with closure, including
 // an in-progress periodic write, so a stale snapshot cannot resurrect a session.
 type AttachedHarnessHost struct {
+	pollStop  func() bool
+	queue     *HarnessSessionQueue
+	consent   func(context.Context, string) error
 	stateLock sync.Mutex
 	sessions  map[string]*attachedHostSession
 	clock     Clock
@@ -122,7 +129,16 @@ func (self *Sidecar) NewAttachedHarnessHost() (*AttachedHarnessHost, error) {
 		return registration.Name, nil
 	}
 	return &AttachedHarnessHost{sessions: map[string]*attachedHostSession{}, clock: vault.agents.clock, vault: self.attachedVault,
-		register: register, eligible: self.attachedGatewayClear}, nil
+		register: register, eligible: self.attachedGatewayClear, consent: func(ctx context.Context, binary string) error {
+			check, err := self.ComputeDisclosureCheck()
+			if err != nil {
+				return err
+			}
+			if err := check.requireHarness(ctx, binary); err != nil {
+				return errAttachedDisclosure
+			}
+			return nil
+		}}, nil
 }
 
 // A verified event must be unambiguous even where two machines use the same
@@ -143,7 +159,7 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		if previous == nil {
 			return errAttachedSession
 		}
-		delete(self.sessions, event.Session)
+		self.forget(event.Session)
 		return self.publish(ctx)
 	}
 	if previous == nil && !event.Start {
@@ -158,6 +174,10 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	var name AgentName
 	if previous != nil {
 		name = previous.session.Agent
+		hook.Directory = previous.hook.Directory
+		if hook.Permission == "" {
+			hook.ReadOnly = previous.hook.ReadOnly
+		}
 		if hook.Model == "" {
 			hook.Model = previous.hook.Model
 		}
@@ -177,7 +197,7 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	path := vault.paths.selectPath(relay.Binary, relay.Version, hook.Paths)
 	if path == "" || hook.Project == "" || hook.Model == "" || strings.Contains(hook.Model, "/") || !self.eligible(ctx, vault, relay) {
 		if previous != nil {
-			delete(self.sessions, event.Session)
+			self.forget(event.Session)
 			return errors.Join(errAttachedSession, self.publish(ctx))
 		}
 		return errAttachedSession
@@ -207,7 +227,12 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	if !session.valid(vault.agents.settings) {
 		return errAttachedSession
 	}
-	self.sessions[hook.Session] = &attachedHostSession{relay: relay, hook: hook, session: session}
+	current := &attachedHostSession{relay: relay, hook: hook, session: session}
+	if previous != nil {
+		current.tasks = previous.tasks
+	}
+	self.sessions[hook.Session] = current
+	self.arm()
 	return self.publish(ctx)
 }
 
@@ -219,7 +244,7 @@ func (self *AttachedHarnessHost) CloseRelay(ctx context.Context, relay *Attached
 	changed := false
 	for key, row := range self.sessions {
 		if row.relay == relay {
-			delete(self.sessions, key)
+			self.forget(key)
 			changed = true
 		}
 	}
@@ -232,18 +257,21 @@ func (self *AttachedHarnessHost) CloseRelay(ctx context.Context, relay *Attached
 // Recheck ownership and path conformance while preparing every refresh.
 // Retry only the advertisement. A refresh never resubmits a task.
 func (self *AttachedHarnessHost) publish(ctx context.Context) error {
-	vault, err := self.vault()
-	if err != nil {
-		return err
-	}
 	if self.stop != nil {
 		self.stop()
 		self.stop = nil
 	}
+	vault, err := self.vault()
+	if err != nil {
+		for key := range self.sessions {
+			self.forget(key)
+		}
+		return err
+	}
 	sessions := []*attachedSession{}
 	for key, row := range self.sessions {
 		if !self.eligible(ctx, vault, row.relay) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
-			delete(self.sessions, key)
+			self.forget(key)
 			continue
 		}
 		sessions = append(sessions, row.session)

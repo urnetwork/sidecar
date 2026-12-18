@@ -1,0 +1,245 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// The adapter is the authority on available operations. An arbitrary
+// thread id from a listener never selects a reservation.
+func (self *AttachedHarnessHost) active(ctx context.Context, relay *AttachedHarnessRelay, name, path string) (*attachedVault, *attachedHostSession, *attachedReservation, *attachedCard, *AgentThreadRead, error) {
+	session := self.sessions[name]
+	if session == nil || relay == nil || session.relay != relay || session.session.Path != path {
+		return nil, nil, nil, nil, nil, errAttachedStale
+	}
+	var active *attachedReservation
+	for _, held := range session.tasks {
+		if held.started {
+			if active != nil {
+				return nil, nil, nil, nil, nil, errAttachedStale
+			}
+			active = held
+		}
+	}
+	if active == nil {
+		return nil, session, nil, nil, nil, nil
+	}
+	vault, err := self.vault()
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	card, thread, err := active.latest(ctx, vault)
+	if err != nil || card.finished() || !card.started || active.key != session.key() {
+		return nil, nil, nil, nil, nil, errAttachedStale
+	}
+	return vault, session, active, card, thread, nil
+}
+
+// Return each ordered, signed control once. A stop with no documented
+// abort sends a notice and leaves the current turn to finish.
+func (self *AttachedHarnessHost) Control(ctx context.Context, relay *AttachedHarnessRelay, name, path string, afterTurn bool) (*AttachedDelivery, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	vault, session, held, card, thread, err := self.active(ctx, relay, name, path)
+	if err != nil || held == nil {
+		return nil, err
+	}
+	binary := relay.Binary
+	for _, entry := range thread.Messages {
+		message := entry.Message
+		run := message.Run
+		if held.handled[message.Id] || run == nil {
+			continue
+		}
+		switch run.Op {
+		case "stop":
+			held.handled[message.Id] = true
+			if binary == "claude" || binary == "gemini" || binary == "codex" && path == "app-server" {
+				return &AttachedDelivery{Thread: thread.Thread, Op: "stop"}, nil
+			}
+			if int(card.latest) < vault.agents.settings.Attached.ProgressMaxCount-1 {
+				_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "progress", State: "working", Notice: "cannot stop"}, AgentMessageId{})
+			}
+			return nil, err
+		case "steer":
+			if card.withdrawing {
+				continue
+			}
+			if !afterTurn && (run.Mode == "follow_up" || path != "app-server" && path != "mod") {
+				return nil, nil
+			}
+			if err := self.checkTask(ctx, vault, session, card); err != nil {
+				return nil, err
+			}
+			held.handled[message.Id] = true
+			text := *run.Text
+			if entry.attachedTaint {
+				text = HarnessUntrustedText(string(message.From.Name), text)
+			}
+			return &AttachedDelivery{Thread: thread.Thread, Op: "steer", Text: text, Mode: run.Mode}, nil
+		}
+	}
+	return nil, nil
+}
+
+// A transition has its own message, with capacity left for the final
+// result. The periodic notice never carries any tool output.
+func (self *AttachedHarnessHost) Working(ctx context.Context, relay *AttachedHarnessRelay, name, path string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	vault, _, held, card, _, err := self.active(ctx, relay, name, path)
+	if err != nil || held == nil {
+		return err
+	}
+	settings := vault.agents.settings.Attached
+	now := self.clock.Now()
+	if card.State == "waiting" || card.withdrawing || int(card.latest) >= settings.ProgressMaxCount-1 ||
+		now.Before(held.last.Add(settings.WorkingInterval)) {
+		return nil
+	}
+	text := "still working"
+	_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "progress", State: "working", Text: &text}, AgentMessageId{})
+	if err == nil {
+		held.last = now
+	}
+	return err
+}
+
+// Complete exactly the active task. An adapter reports only its final
+// message and stop reason. No later event can reopen this turn.
+func (self *AttachedHarnessHost) Complete(ctx context.Context, relay *AttachedHarnessRelay, name, path string, id AgentThreadId, text, reason, limit string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	vault, session, held, card, _, err := self.active(ctx, relay, name, path)
+	if err != nil {
+		return err
+	}
+	if held == nil || id != held.opening.Message.Thread || reason == "withdrawn" {
+		return errAttachedStale
+	}
+	_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: reason, Limit: limit}, AgentMessageId{})
+	if err == nil {
+		self.release(session, id)
+	}
+	return err
+}
+
+// An adapter may report a single permission without supplying any answer.
+// The requesting device receives only the session's actual prompt.
+func (self *AttachedHarnessHost) prompt(ctx context.Context, relay *AttachedHarnessRelay, name, path, tool, text string, canRelay bool) (*attachedReservation, AgentMessageId, time.Time, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	vault, session, held, card, _, err := self.active(ctx, relay, name, path)
+	if err != nil {
+		return nil, AgentMessageId{}, time.Time{}, err
+	}
+	if held == nil || card.withdrawing || int(card.latest) >= vault.agents.settings.Attached.ProgressMaxCount-2 {
+		return nil, AgentMessageId{}, time.Time{}, errAttachedStale
+	}
+	if err := self.checkTask(ctx, vault, session, card); err != nil {
+		return nil, AgentMessageId{}, time.Time{}, err
+	}
+	at := "session"
+	if canRelay && (relay.Binary == "claude" || relay.Binary == "codex" && path == "app-server" || relay.Binary == "agy" || relay.Binary == "copilot") {
+		at = "relay"
+	}
+	deadline := self.clock.Now().Add(vault.agents.settings.Attached.PromptRelayTimeout)
+	sent, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "prompt", Tool: tool, Text: &text, At: at}, AgentMessageId{})
+	if err != nil {
+		return nil, AgentMessageId{}, time.Time{}, err
+	}
+	if at != "relay" {
+		return nil, AgentMessageId{}, time.Time{}, nil
+	}
+	return held, sent.Message.Id, deadline, nil
+}
+
+// A later prompt replaces the earlier one even if their display text is
+// identical. The verified card checks signer, thread and calling device.
+func (self *AttachedHarnessHost) decision(ctx context.Context, relay *AttachedHarnessRelay, name, path string, expected *attachedReservation, prompt AgentMessageId, deadline time.Time) (string, time.Duration, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	vault, session, held, card, thread, err := self.active(ctx, relay, name, path)
+	if err != nil {
+		return "", 0, err
+	}
+	if held != expected || held == nil || card.withdrawing || !self.clock.Now().Before(deadline) {
+		return "", 0, errAttachedStale
+	}
+	if card.Prompt != nil && card.Prompt.Id == prompt.String() && card.Prompt.Relayed {
+		return "", min(vault.agents.settings.WatchPassMinInterval, deadline.Sub(self.clock.Now())), nil
+	}
+	last := thread.Messages[len(thread.Messages)-1]
+	op := last.Message.Run
+	if op.Op != "answer" || op.Prompt != prompt.String() || !vault.place.attachedSender(last, true) ||
+		last.SignerSidecarId != held.opening.SignerSidecarId || held.handled[prompt] || op.Decision != "allow" && op.Decision != "deny" {
+		return "", 0, errAttachedStale
+	}
+	if err := self.checkTask(ctx, vault, session, card); err != nil {
+		return "", 0, err
+	}
+	if !self.clock.Now().Before(deadline) || ctx.Err() != nil {
+		return "", 0, errAttachedStale
+	}
+	held.handled[prompt] = true
+	return op.Decision, 0, nil
+}
+
+// Only allow or deny for this one live prompt may be returned. No answer,
+// timeout, disconnection or read failure leaves it at the session's own UI.
+func (self *AttachedHarnessHost) Permission(ctx context.Context, relay *AttachedHarnessRelay, name, path, tool, text string, canRelay bool) (string, error) {
+	held, id, deadline, err := self.prompt(ctx, relay, name, path, tool, text, canRelay)
+	if err != nil || held == nil {
+		return "", err
+	}
+	for {
+		answer, wait, err := self.decision(ctx, relay, name, path, held, id, deadline)
+		if err != nil || answer != "" {
+			return answer, err
+		}
+		if wait <= 0 {
+			return "", errors.New("permission remains at the session")
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-self.clock.After(wait):
+		}
+	}
+}
+
+// The host may acknowledge waiting requests without taking a slot. This
+// makes pre-start withdrawal possible between hooks and on an idle desktop.
+func (self *AttachedHarnessHost) arm() {
+	if self.queue == nil || self.pollStop != nil || len(self.sessions) == 0 {
+		return
+	}
+	vault, err := self.vault()
+	if err != nil {
+		return
+	}
+	wait := vault.agents.settings.WatchPassMinInterval
+	if wait <= 0 {
+		return
+	}
+	self.pollStop = self.clock.AfterFunc(wait, func() {
+		self.stateLock.Lock()
+		collected := []*attachedHostSession{}
+		for _, session := range self.sessions {
+			collected = append(collected, session)
+		}
+		self.stateLock.Unlock()
+		for _, session := range collected {
+			ctx := context.Background()
+			self.Next(ctx, session.relay, session.session.Session, session.session.Path, false)
+			self.Working(ctx, session.relay, session.session.Session, session.session.Path)
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.pollStop = nil
+		self.arm()
+	})
+}

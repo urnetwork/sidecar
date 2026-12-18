@@ -1,0 +1,163 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+// A private device queue, two admitted devices, signed in-memory repos
+// and a recorder. The synthetic fixture grants no live release evidence.
+type testAttachedDispatch struct {
+	host    *AttachedHarnessHost
+	sender  *attachedVault
+	local   *attachedVault
+	relay   *AttachedHarnessRelay
+	session *attachedHostSession
+	sent    *AgentSendResult
+	origins []AttachedTaskOrigin
+	allowed bool
+}
+
+func newTestAttachedDispatch(t *testing.T) *testAttachedDispatch {
+	t.Helper()
+	env := newTestAgentThreadEnv(t)
+	d := &testAttachedDispatch{local: testAttachedVault(t, env.laptop), sender: testAttachedVault(t, env.phone), allowed: true}
+	row := testAttachedSession()
+	d.relay = &AttachedHarnessRelay{Binary: row.Harness, NetworkId: testConfigId("network"), Version: row.Version}
+	d.session = &attachedHostSession{session: row, relay: d.relay, hook: AttachedHarnessHook{RecordStart: func(ctx context.Context, origin AttachedTaskOrigin) error {
+		d.origins = append(d.origins, origin)
+		return nil
+	}}}
+	d.host = &AttachedHarnessHost{sessions: map[string]*attachedHostSession{"session": d.session}, clock: env.world.clock,
+		vault:    func() (*attachedVault, error) { return d.local, nil },
+		eligible: func(context.Context, *attachedVault, *AttachedHarnessRelay) bool { return d.allowed },
+		consent:  func(context.Context, string) error { return nil },
+	}
+	if err := d.host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
+		t.Fatal(err)
+	}
+	request := &AgentAttachedRun{Op: "request", Offer: agentCardIdText(env.world.laptop) + "/session",
+		Model: "harness/claude/claude-opus-5-5", Effort: "max", Task: "read the project", WhenBusy: "queue"}
+	sent, err := d.sender.postPerson(t.Context(), "fix", nil, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.sent = sent
+	return d
+}
+
+func (self *testAttachedDispatch) next(t *testing.T, ready bool) *AttachedDelivery {
+	t.Helper()
+	run, err := self.host.Next(t.Context(), self.relay, "session", "hook", ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func (self *testAttachedDispatch) card(t *testing.T) *attachedCard {
+	t.Helper()
+	ctx := t.Context()
+	thread, err := self.sender.agents.Thread(ctx, self.sent.RepoId, self.sent.Message.Thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := self.sender.card(ctx, thread, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return card
+}
+
+// Refuse dispatch on a changed gate and do not grant a replacement
+// until the original exact reservation has been withdrawn.
+func TestAttachedQueuedDispatch(t *testing.T) {
+	for _, withdraw := range []bool{false, true} {
+		d := newTestAttachedDispatch(t)
+		if d.next(t, false) != nil {
+			t.Fatal("busy task started")
+		}
+		queued := d.card(t)
+		if queued.Position != 1 || !queued.Acknowledged || queued.SwitchTo != "new_session" {
+			t.Fatal(queued)
+		}
+		if withdraw {
+			if _, err := d.sender.postPerson(t.Context(), "", queued, &AgentAttachedRun{Op: "stop"}); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			d.allowed = false
+		}
+		if d.next(t, true) != nil || len(d.origins) != 0 {
+			t.Fatal("dispatched after withdrawal or refusal")
+		}
+		terminal := d.card(t)
+		if withdraw != terminal.withdrawnBy(queued.opening) || !terminal.finished() || len(d.session.tasks) != 0 {
+			t.Fatal(terminal)
+		}
+	}
+}
+
+// An unavailable record aborts the start, and a started request can
+// never be redelivered on a later idle notification.
+func TestAttachedDispatchReceipt(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	denied := errors.New("record unavailable")
+	d.session.hook.RecordStart = func(context.Context, AttachedTaskOrigin) error { return denied }
+	if task, err := d.host.Next(t.Context(), d.relay, "session", "hook", true); task != nil || !errors.Is(err, denied) {
+		t.Fatal("unrecorded task", task, err)
+	}
+	if !d.card(t).finished() {
+		t.Fatal("unresolved record refusal")
+	}
+	d = newTestAttachedDispatch(t)
+	task := d.next(t, true)
+	if task == nil || task.Text != "read the project" || task.Thread != d.sent.Message.Thread || d.card(t).State != "started" {
+		t.Fatal(task)
+	}
+	if d.next(t, true) != nil || len(d.origins) != 1 || d.origins[0].SidecarId != d.sender.place.sidecarId || d.origins[0].ThreadId != task.Thread || d.origins[0].Agent != "" {
+		t.Fatal(d.origins)
+	}
+	if err := d.host.Complete(t.Context(), d.relay, "session", "hook", task.Thread, "checked", "done", ""); err != nil {
+		t.Fatal(err)
+	}
+	if d.card(t).Result != "checked" || d.next(t, true) != nil || len(d.origins) != 1 {
+		t.Fatal("turn replayed")
+	}
+}
+
+// A later permission supersedes the previous one. Only the live original
+// message may authorize one answer, and only before its exact deadline.
+func TestAttachedRelayPromptOnce(t *testing.T) {
+	ctx := t.Context()
+	d := newTestAttachedDispatch(t)
+	if d.next(t, true) == nil {
+		t.Fatal("missing delivery")
+	}
+	held, old, deadline, err := d.host.prompt(ctx, d.relay, "session", "hook", "read", "one", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, id, expires, err := d.host.prompt(ctx, d.relay, "session", "hook", "read", "two", true)
+	if err != nil || held != current || id == old {
+		t.Fatal(err)
+	}
+	decision := func(id AgentMessageId, deadline time.Time) string {
+		answer, _, _ := d.host.decision(ctx, d.relay, "session", "hook", held, id, deadline)
+		return answer
+	}
+	if decision(old, deadline) != "" {
+		t.Fatal("superseded")
+	}
+	answer := &AgentAttachedRun{Op: "answer", Prompt: id.String(), Decision: "deny"}
+	if _, err := d.sender.postPerson(ctx, "", d.card(t), answer); err != nil {
+		t.Fatal(err)
+	}
+	if decision(id, d.host.clock.Now()) != "" || decision(id, expires) != "deny" || decision(id, expires) != "" {
+		t.Fatal("late or repeated decision")
+	}
+}

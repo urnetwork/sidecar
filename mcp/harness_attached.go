@@ -25,6 +25,7 @@ type mcpAttachedKey struct {
 // Only the daemon holds these bindings. A relay can end before its hooks
 // do and SessionStart can precede initialization of its MCP client.
 type mcpAttachedBindings struct {
+	queue     *sidecar.HarnessSessionQueue
 	stateLock sync.Mutex
 	hosts     map[sidecar.Id]*sidecar.AttachedHarnessHost
 	relays    map[*McpSession]*sidecar.AttachedHarnessRelay
@@ -99,6 +100,12 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 		if bindings.hosts == nil {
 			bindings.hosts = map[sidecar.Id]*sidecar.AttachedHarnessHost{}
 		}
+		if bindings.queue == nil {
+			bindings.queue = sidecar.NewHarnessSessionQueue(nil)
+		}
+		if err := host.BindQueue(bindings.queue); err != nil {
+			return
+		}
 		bindings.hosts[networkId] = host
 	}
 	if bindings.relays == nil {
@@ -162,6 +169,9 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 	}
 	if event.Cwd != "" {
 		hook.Project = filepath.Base(event.Cwd)
+		if filepath.IsAbs(event.Cwd) && filepath.Clean(event.Cwd) == event.Cwd {
+			hook.Directory = event.Cwd
+		}
 	}
 	if hook.Start {
 		hook.Paths = []string{"hook"}
