@@ -36,6 +36,8 @@ type harnessCallResult struct {
 	readResult  bool
 	resumeError error
 	writtenPath string
+	// Typed invocation that produced the completed result, absent on a job receipt.
+	executed *HarnessPiToolCall
 	// A command's actual built-in for retention, redaction and billing.
 	commandTool string
 	readback    harnessReadback
@@ -188,6 +190,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	}
 	result.readback = call.readback
 	result.writtenPath = ran.result.writtenPath
+	result.executed = &resolvedCall
 	result.text = ran.result.Text
 	result.details = ran.result.Details
 	result.keep = ran.keep
@@ -554,15 +557,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if err != nil {
 		return nil, err
 	}
-	// An immediate job receipt carries no completed mutation. Only a
-	// successful native result can name a file for end-of-run verification.
-	self.amplifier.readback.add(result.readback)
-	if !result.isError && result.writtenPath != "" {
-		if self.amplifier.files == nil {
-			self.amplifier.files = map[string]bool{}
-		}
-		self.amplifier.files[result.writtenPath] = true
-	}
+	self.recordOutcome(result)
 	self.observeItemArrivals(tool.Name, result, time.UnixMilli(timestampMs))
 	self.noteContextEditAuthority(entry.Id(), result.authority)
 	shown := journaled

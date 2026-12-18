@@ -130,7 +130,6 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
-	self.jobs.consume(input.job)
 	if err := self.recordStep(ctx, input.step); err != nil {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
@@ -145,6 +144,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.threadsNextMessage(ctx, input.origin, input.text)
 	self.startMeter(entry.Timestamp())
 	self.startAmplifier()
+	self.recordOutcome(self.jobs.consume(input.job))
 	self.emit(NewHarnessMessageStartEvent(message))
 	self.emit(NewHarnessMessageEndEvent(message))
 	newMessages = append(newMessages, message)
@@ -348,7 +348,6 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 			return err
 		}
 		self.rememberPerson(entry)
-		self.jobs.consume(item.job)
 		if err := self.recordStep(ctx, item.step); err != nil {
 			return err
 		}
@@ -357,6 +356,7 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 			self.startQuestionPrompt(ctx, entry)
 			self.startAmplifier()
 		}
+		self.recordOutcome(self.jobs.consume(item.job))
 		self.emitDeliveredMessage(message, newMessages)
 	}
 	return nil
@@ -508,7 +508,6 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				return self.aborted()
 			}
 			if 0 < len(toolCalls) {
-				self.recordOutcomes(message, results)
 				self.observeDeadlineDrift(message)
 				if err := self.checkFirstPass(ctx, message.Text()); err != nil {
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
