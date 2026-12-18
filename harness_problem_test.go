@@ -105,6 +105,7 @@ func TestHarnessProblemRejectsInvalidCalls(t *testing.T) {
 	valid := []byte(`{"what":"Broken","why":"Missing dependency"}`)
 	for _, raw := range []string{`{}`, `{"what":" ","why":"missing"}`, `{"what":"broken","why":"missing","blocks":null}`,
 		`{"what":"broken","why":"missing","program":"unexpected"}`, string(valid) + " {}",
+		`{"what":"broken","why":"missing","why":"different"}`, `{"what":"broken","WHY":"missing"}`,
 		fmt.Sprintf(`{"what":%q,"why":"missing"}`, strings.Repeat("界", 121))} {
 		if _, err := tool.Execute(ctx, "report", []byte(raw), nil); !errors.Is(err, ErrThreadInvalid) {
 			t.Errorf("malformed input %s: %v", raw, err)
@@ -190,6 +191,19 @@ type harnessProblemIncompleteLog struct{ *threadTestLog }
 func (self *harnessProblemIncompleteLog) read(ctx context.Context, settings *ThreadSettings) (map[Id]*ThreadVersion, error, error) {
 	versions, _, err := self.threadTestLog.read(ctx, settings)
 	return versions, ErrThreadVaultUnavailable, err
+}
+
+// A close with its original filing missing proves neither the submitted text nor the full quota.
+func TestHarnessProblemOrphanClosureRefusesReplay(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	run := NewId()
+	thread := &Thread{Kind: ThreadKindProblem, Source: ThreadSource{Kind: ThreadSourceRun, RunId: &run}, Where: ThreadWhere{Fingerprint: bytes.Repeat([]byte{1}, 32)}}
+	closed := thread.Clone()
+	closed.Close = &ThreadClose{By: ThreadCloserPerson, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceFinished}
+	versions := map[Id]*ThreadVersion{NewId(): {Thread: closed}}
+	if replay, err := store.problemReplayWithLock(versions, thread); !errors.Is(err, ErrThreadVaultUnavailable) || replay != nil {
+		t.Fatalf("orphan closure accepted: %+v %v", replay, err)
+	}
 }
 
 // Unknown quota never becomes a new allowance.
