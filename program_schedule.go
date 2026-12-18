@@ -38,6 +38,12 @@ type programScheduleCatalog struct {
 	cached bool
 }
 
+// An entry with no readable header could conceal a newer grant, a revocation
+// or a second root. It cannot be dismissed as a different record kind.
+func programScheduleHasHeader(entry *RecordReadEntry) bool {
+	return entry != nil && entry.Header != nil && entry.Header.Header != nil
+}
+
 // Capture the journal before syncing so a concurrent push appears in at least one view.
 // Take the reader's entries, chain checks and completeness together, with a committed
 // disposition (including an erasure) taking precedence over the journal.
@@ -75,6 +81,10 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 		disputed := programScheduleDisputed(log, writer, journal)
 		catalog.complete = len(disputed) == 0 && programScheduleChainsComplete(log, writer, journal)
 		for _, entry := range log.ordered {
+			if !programScheduleHasHeader(entry) {
+				catalog.complete = false
+				continue
+			}
 			if entry.Kind() != RecordKindProgramSchedule {
 				continue
 			}

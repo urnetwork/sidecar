@@ -93,7 +93,7 @@ func (self *programScheduleView) openScheduledRuns(ctx context.Context, runs map
 	}
 	runner := self.record.writer.sidecarId
 	count, err := self.record.Reader().FetchBodies(ctx, self.vaultId, func(entry *RecordReadEntry) bool {
-		if entry == nil || entry.Header == nil || entry.Header.Header == nil || entry.Kind() != RecordKindSessionEntry {
+		if !programScheduleHasHeader(entry) || entry.Kind() != RecordKindSessionEntry {
 			return false
 		}
 		header := entry.Header.Header
@@ -135,6 +135,9 @@ func (self *programScheduleView) scheduledRoot(ctx context.Context, run, agent, 
 		}
 		found := false
 		for _, entry := range log.ordered {
+			if !programScheduleHasHeader(entry) {
+				return
+			}
 			if entry.Kind() != RecordKindSessionEntry {
 				continue
 			}
