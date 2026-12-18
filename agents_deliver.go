@@ -440,6 +440,10 @@ func (self *AgentInboxWatch) targets(ctx context.Context, place *agentsPlace) ([
 
 // Whether message, in the repo repoId, is target's: see the file header's address row.
 func (self *AgentInboxWatch) addressed(place *agentsPlace, target *agentWatchTarget, repoId Id, message *AgentMessageRead) bool {
+	// The attached session handles the thread. A run never wakes a Harness agent.
+	if message.Message.Kind == AgentMessageKindRun {
+		return false
+	}
 	if sender := message.Trust.Sender.AgentId; sender != nil && !target.person && *sender == target.card.AgentId {
 		// its own message
 		return false
