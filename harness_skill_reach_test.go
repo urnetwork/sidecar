@@ -28,7 +28,7 @@ func TestHarnessReadsSelectedReachSkills(t *testing.T) {
 				settings  *SkillSettings
 				available bool
 			}{
-				{name: "default selection"},
+				{name: "default selection", available: true},
 				{name: "explicit selection", settings: selected, available: true},
 				{name: "tier withholds", settings: withheld},
 			} {

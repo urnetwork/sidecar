@@ -116,9 +116,13 @@ func TestEvsBoundedBodyTransfer(t *testing.T) {
 			}
 			counter.stateLock.Lock()
 			counted := counter.pendingByteCount
+			body := counter.partByteCounts[transferPartRequestBody]
 			counter.stateLock.Unlock()
-			if counted != 5 || calls != test.want {
-				t.Fatalf("%s: counted %d transfer bytes, observations %d", test.name, counted, calls)
+			// The pending total includes both heads, with an implicit 200 and Date on the empty reply.
+			const reply = "HTTP/1.1 200 OK\r\nDate: " + http.TimeFormat + "\r\n\r\n"
+			want := int64(len(wire) + len(reply))
+			if body != 5 || counted != want || calls != test.want {
+				t.Fatalf("%s: counted %d body bytes, %d transfer bytes (want %d), observations %d", test.name, body, counted, want, calls)
 			}
 		}()
 	}

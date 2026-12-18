@@ -1,0 +1,119 @@
+#!/usr/bin/env -S python3 -I
+"""Records an explicit choice or a recommendation under standing acceptance: a ledger row, a RESOLUTIONS.md entry, an answer line at the top of the
+question file (the file stays, since plan entries name it), and a rendered item queued in
+.stack/decisions/later-pending.md for DESIGN-AMENDMENTS.md's "Later decisions".
+
+usage: record-answer <answer.json>
+  {"stem": "details-1-own-bases", "option": "option 1, own bases", "recommended": true,
+   "decision": "...", "changes": ["..."], "reversible": "cheap|costly", "also_answers": ["..."],
+   "raised_by": "the details-1 design track", "section": 11}
+"""
+import datetime
+import fcntl
+import os
+from pathlib import Path
+import tempfile
+import json
+import re
+import sys
+
+STACK = "/Users/builder/urnetwork-sidecar/.stack"
+DATE = datetime.date.today().isoformat()
+SECTIONS = {
+    1: "Context, goals, and requirements", 2: "Trust model and threat model", 3: "Architecture overview and end-to-end flows",
+    4: "Repositories, code placement, branches, and build", 5: "The Sidecar core", 6: "The sidecar subprotocol",
+    7: "Networks, teams, members, enrollment, and SSO", 8: "Access control", 9: "Abstract socket listeners and the scheduler",
+    10: "Group keys for evs: MLS and the GKM service", 11: "Encrypted versioned storage", 12: "DNS", 13: "The TLS edge and certificates",
+    14: "The SMTP edge", 15: "The local email server, inbound mail, and burner email", 16: "The local MCP server and record primitives",
+    17: "IP addresses, subnet routing, and port forwarding", 18: "SDK, apps, and extension integration", 19: "Server services",
+    20: "Tiers, quotas, metering, and billing", 21: "Abuse, safety, and legal process", 22: "Testing and verification",
+    23: "Phasing, milestones, and rollout",
+}
+
+
+def write(path, text):
+    """Replace complete records so readers cannot see a partial ledger."""
+    path = Path(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as output:
+        output.write(text)
+        os.fchmod(output.fileno(), path.stat().st_mode & 0o777)
+    os.replace(output.name, path)
+
+
+def main():
+    """Serialize ledger numbering and write each attribution from the same decision."""
+    a = json.load(open(sys.argv[1]))
+    stem = a["stem"]
+    if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", stem):
+        sys.exit("Invalid question name")
+    standing = a.get("standing", False)
+    if standing and not a.get("recommended"):
+        sys.exit("Standing acceptance requires the recommended option")
+    author = "orchestrator, standing acceptance" if standing else "owner"
+    qpath = f"{STACK}/questions/{stem}.md"
+    lines = open(qpath).read().split("\n")
+    title = lines[0].lstrip("# ").strip()
+    if any(l.startswith("**Answer (") for l in lines[:6]):
+        sys.exit(f"{stem}: already answered")
+    ledger_path = f"{STACK}/decisions/LEDGER.json"
+    ledger = json.load(open(ledger_path))
+    last = max(int(e["id"].split("-")[1]) for e in ledger if e["id"].startswith("QD-"))
+    qd = f"QD-{last + 1:03d}"
+    how = "the recommendation" if a.get("recommended") else "not the recommendation"
+    raised = a.get("raised_by", "DESIGN-DETAILS.md's design agent")
+    if any(stem + ".md" in row.get("files", []) for row in ledger):
+        sys.exit(f"{stem}: already recorded")
+    if standing:
+        why = f"Raised by {raised}. Accepted by the orchestrator under standing acceptance."
+        attribution = f"Adopted by the orchestrator under standing acceptance on {DATE}"
+    else:
+        why = f"Raised by {raised}. The owner selected {a['option']} ({how}) on {DATE}."
+        attribution = f"Decided by the owner on {DATE}"
+    ledger.append({
+        "id": qd, "class": "owner", "title": title,
+        "files": [f"{stem}.md"] + [f"{s}.md" for s in a.get("also_answers", [])],
+        "resolution": a["decision"], "interim": "", "options": [],
+        "why": why,
+        "blocks": [], "changes": a.get("changes", []), "reversible": a.get("reversible", "cheap"),
+        "status": "decided", "decidedBy": author if standing else f"owner {DATE}", "decision": a["decision"],
+    })
+    write(ledger_path, json.dumps(ledger, indent=1, ensure_ascii=False))
+
+    res_path = f"{STACK}/decisions/RESOLUTIONS.md"
+    res = open(res_path).read().rstrip("\n")
+    res += "\n\n" + "\n".join([f"## {stem}", f"Class: owner. Ledger: {qd}. {attribution}: {a['option']} ({how}).", a["decision"]]
+                              + [f"This also answers `{s}`." for s in a.get("also_answers", [])]) + "\n"
+    for s in a.get("also_answers", []):
+        res += f"\n## {s}\nClass: owner. Ledger: {qd}. {attribution} through `{stem}`: {a['option']}. {a['decision']}\n"
+    write(res_path, res)
+
+    lines[1:1] = ["", f"**Answer ({author}, {DATE}; ledger {qd}).** {a['option']} ({how}). {a['decision']}"]
+    write(qpath, "\n".join(lines))
+    for s in a.get("also_answers", []):
+        p = f"{STACK}/questions/{s}.md"
+        try:
+            ql = open(p).read().split("\n")
+        except FileNotFoundError:
+            continue
+        if not any(l.startswith("**Answer (") for l in ql[:6]):
+            ql[1:1] = ["", f"**Answer ({author}, {DATE}; ledger {qd}, through {stem}).** {a['option']}. {a['decision']}"]
+            write(p, "\n".join(ql))
+
+    sec = a.get("section")
+    if not sec:
+        m = re.findall(r"§(\d+)", " ".join(a.get("changes", [])) + " " + a["decision"])
+        sec = int(m[0]) if m and int(m[0]) in SECTIONS else 0
+    folds = (f"Folds into §{sec} {SECTIONS[sec]}." if sec in SECTIONS else "Names no section.")
+    item = [f"### {qd}: {title}", f"*{attribution}. {folds}*", "", a["decision"]]
+    if a.get("changes"):
+        item += ["", "Changes: " + "; ".join(a["changes"]) + "."]
+    item += ["", "Questions: " + ", ".join(f"`{f}`" for f in [f"{stem}.md"] + [f"{s}.md" for s in a.get("also_answers", [])]) + ".", ""]
+    with open(f"{STACK}/decisions/later-pending.md", "a") as f:
+        f.write("\n".join(item) + "\n")
+    print(qd, stem, "recorded")
+
+
+if __name__ == "__main__":
+    with open(f"{STACK}/decisions/.record.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        main()

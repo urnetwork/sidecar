@@ -17,6 +17,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 const mailSendCheckpointPrefix = "send-checkpoints/"
@@ -45,6 +47,17 @@ type mailSendCheckpoint struct {
 	Complete   bool               `json:"complete,omitempty"`
 	Queued     bool               `json:"queued,omitempty"`
 	EffectRef  Id                 `json:"effect_ref,omitempty"`
+	// Only the paired device that filed the send may report its outcomes and delivery failures.
+	Remote *mailRemoteSendOrigin `json:"remote,omitempty"`
+}
+
+// The receiver records the peer's verified identity and the digest of its request in its sealed checkpoint.
+// A send through the receiver's outbox grants no right to file outcomes, even after the outbox entry is gone.
+type mailRemoteSendOrigin struct {
+	SidecarId   Id                              `json:"sidecar_id"`
+	KeyHash     [bridge.SigningKeyHashSize]byte `json:"key_hash"`
+	RequestHash [sha256.Size]byte               `json:"request_hash"`
+	Proves      bool                            `json:"proves"`
 }
 
 // The sealed file of one send. All actual spenders of this key have the same requester-sidecar identity.
