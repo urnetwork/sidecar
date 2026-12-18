@@ -231,7 +231,7 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 		}
 		return stdout.String()
 	}
-	// scripts count working turns on the weak model, the first matching prompt, each an ls call charging
+	// scripts count working turns on the weak model, the first matching prompt, each a ur ls call charging
 	// testHarnessRunBudgetCharge, then a text answer where finish; answers the index of the next call
 	script := func(prompt string, count int, finish bool) int {
 		t.Helper()
