@@ -1550,3 +1550,38 @@ func TestHumanInputServiceCall(t *testing.T) {
 		}
 	}
 }
+
+// A late success must not turn an expired write into a completed one.
+// The request reached the fixture, so its result remains uncertain even
+// when a private body requires suppressing transport errors.
+func TestHumanInputServiceDeadline(t *testing.T) {
+	const value = "synthetic-plum-773"
+	host := &testServiceHumanHost{supplied: []byte(value)}
+	settings := sidecar.DefaultHumanInputSettings()
+	settings.DeviceId = sidecar.NewId()
+	settings.Host = host
+	input, err := sidecar.NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{HumanInput: input}})
+	defer input.EndRun(calls.world.RunId())
+	calls.api.handle(func(w http.ResponseWriter, r *http.Request) {
+		calls.testConnect.world.Advance(sidecar.DefaultOauthSettings().CallTimeout)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", value)
+		io.WriteString(w, `{"id":"`+value+`"}`)
+	})
+	_, err = calls.call(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"⟦ask:text:Note⟧"}}`)
+	if sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeTimeout || !strings.Contains(err.Error(), "may have reached") {
+		t.Fatalf("deadline produced %v instead of an uncertain timeout", sidecar.ServiceErrorCodeOf(err))
+	}
+	written := calls.api.taken()
+	if len(written) != 1 || !strings.Contains(written[0].body, value) || !bytes.Equal(host.supplied, make([]byte, len(value))) {
+		t.Fatal("private request repeated or not cleared")
+	}
+	data, encodeErr := json.Marshal([]any{err.Error(), calls.log.Lines(), host.request})
+	if encodeErr != nil || bytes.Contains(data, []byte(value)) {
+		t.Fatal("private body in a timeout or log")
+	}
+}
