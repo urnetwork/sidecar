@@ -441,7 +441,6 @@ stream_listen.go
 stream_peer.go
 stream_session.go
 stream_state.go
-support_log_vault_leg.go
 testhook.go
 tls_attestation.go
 tls_identifier.go
