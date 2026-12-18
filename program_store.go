@@ -82,11 +82,13 @@ func (self ProgramDefinitionCursor) Compare(other ProgramDefinitionCursor) (int,
 
 // One version to append. The first prompt supplies a missing name only when its program starts.
 type ProgramPutArgs struct {
-	Program     *Program
-	Replaces    *Id
-	Source      RecordSource
-	Confirmed   bool
-	FirstPrompt string
+	// Set for redacted prompt captures so a retry never crosses vaults.
+	expectedScope *programVaultScope
+	Program       *Program
+	Replaces      *Id
+	Source        RecordSource
+	Confirmed     bool
+	FirstPrompt   string
 	// Refuses the write while this writer's journal holds a version of the program not yet published, so an edit on
 	// the published newest, such as a star, cannot drop it.
 	NoPending bool
@@ -154,7 +156,14 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	self.record.programWriteLock.Lock()
 	defer self.record.programWriteLock.Unlock()
 	writer := self.record.writer
-	vaultId, ok := recordProgramVault(writer.auth(), writer.sidecarId)
+	auth := writer.auth()
+	vaultId, ok := recordProgramVault(auth, writer.sidecarId)
+	if expected := args.expectedScope; expected != nil {
+		member, current := auth.Member(writer.sidecarId)
+		if !current || !ok || expected.memberId != member || expected.vaultId != vaultId {
+			return nil, ErrProgramInvalid
+		}
+	}
 	if !ok {
 		return nil, ErrProgramVaultUnavailable
 	}

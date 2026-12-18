@@ -17,7 +17,7 @@
 //	          (ProgramRunRefusedError); a check its own calls meet again (a balance, a budget's room now) does not
 //	start     the entry agent starts on its spec with the program's id, so its run's root and its card name the program
 //	          (§29.5) and every agent it launches takes it; its instructions open its context after the sidecar skill,
-//	          and its first prompt, the person's, carries the run's inputs, or a start line where the program asks for
+//	          and its first prompt carries the verified redacted task, the person's inputs or a start line where it asks for
 //	          none. The entry launches the others as its instructions direct (§7.9)
 //	trust     an untrusted program's run starts tainted: untrusted_program is written ahead through RunStore.Taint when
 //	          the run opens, before its first node is journaled or a prompt reaches the model, so every outward action
@@ -25,9 +25,7 @@
 //	          changes later runs only
 //	run       a run is its entry agent's: the list's runs and spend come from it and its children (program_list.go)
 //	refused   a run in an enclave answers not_built until PROG-M14-01; a manifest that fails Validate never starts; and
-//	          a program whose entry agent has no instructions and that asks for no input has nothing to start on
-//	          (nothing_to_run), which is a prompt program's Run again until its first prompt has a place in the
-//	          manifest (.stack/questions/prog-m13-05-run-again-prompt-program.md)
+//	          a legacy program with no starting prompt, entry instructions or inputs still has nothing to run
 //	support   the programs component's codes: run_started naming the entry agent's run, and run_refused with no field
 //
 // The person's act: the daemon's program.run under PROG-M13-04's rule, ur program run and the sdk's Run; no Harness or
