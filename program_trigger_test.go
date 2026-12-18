@@ -158,3 +158,26 @@ func TestTriggerPortableZones(t *testing.T) {
 		}
 	}
 }
+
+// A window is an elapsed duration from an actual start even when a clock
+// skips an hour, and a time before the start means the following day.
+func TestTriggerParseDueWindow(t *testing.T) {
+	for text, minutes := range map[string]int{
+		"daily 07:00": 0, "daily 07:00 due 07:30": 30, "weekly mon,wed 23:55 due 00:20": 25,
+		"once 2027-03-14 01:30 due 03:30": 120, "every 1h due in 60m": 60, "every 24h due in 1m": 1,
+	} {
+		trigger, err := ParseProgramTrigger(text, "America/New_York", nil)
+		if err != nil || trigger.Window() != time.Duration(minutes)*time.Minute {
+			t.Errorf("window for %q = %+v, %v", text, trigger, err)
+		}
+	}
+	for _, text := range []string{
+		"daily 07:00 due 07:00", "daily 07:00 due 7:30", "daily 07:00 due 24:00", "daily 07:00 due 08:00 due 09:00",
+		"daily 07:00 due in 1m", "every 1h due 12:00", "every 1h due in 61m", "every 1h due in 00m", "every 1h due in 0m",
+		"every 1h due in +2m", "every 2h due in 01m", "every 1h due in 99999999999999999999m",
+	} {
+		if _, err := ParseProgramTrigger(text, "UTC", nil); !errors.Is(err, ErrProgramTriggerInvalid) {
+			t.Errorf("accepted %q", text)
+		}
+	}
+}

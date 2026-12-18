@@ -337,10 +337,17 @@ func (self *Sidecar) ProgramPageHostArgs() *ProgramPageHostArgs {
 
 // The member's devices in the current store, from this device's standing config, and its own id.
 func (self *Sidecar) programPageDevices() (*ProgramPageDevices, error) {
+	return self.programDevicesForRunner(Id{})
+}
+
+// Only the local daemon supplies its own runner id. The ordinary
+// page never asks for access through a tagged admission.
+func (self *Sidecar) programDevicesForRunner(runner Id) (*ProgramPageDevices, error) {
 	store, err := self.ProgramStore()
 	if err != nil {
 		return nil, err
 	}
+	store.scheduleReader = runner
 	vault, err := store.readableVaultScope()
 	if err != nil {
 		return nil, err
@@ -355,8 +362,13 @@ func (self *Sidecar) programPageDevices() (*ProgramPageDevices, error) {
 			rows = append(rows, row)
 		}
 	}
+	proof := newConfigRecordAuth(state, self.settings.ClockOrReal().Now())
 	return &ProgramPageDevices{
-		Devices:   &ProgramCommunityDevices{Ref: self.headCheckStoreRef(), MemberId: vault.memberId, Rows: rows},
+		Devices: &ProgramCommunityDevices{Ref: self.headCheckStoreRef(), MemberId: vault.memberId, Rows: rows,
+			EnclaveVault: func(candidate Id, sponsor Id) bool {
+				member, id, ok := recordProgramRunnerVault(proof, candidate)
+				return ok && sponsor == member && vault.vaultId == id
+			}},
 		SidecarId: sidecarId,
 	}, nil
 }
@@ -471,6 +483,8 @@ type ProgramPageRunner struct {
 
 // program_schedule_review's answer: the approval as kind 29's card shows it, with its review id.
 type ProgramPageScheduleReview struct {
+	// The person may confirm narrower terms under the existing approval.
+	Narrows  bool                     `json:"narrows,omitempty"`
 	ReviewId string                   `json:"review_id"`
 	Expires  time.Time                `json:"expires"`
 	Approval *ProgramStandingApproval `json:"approval"`
@@ -948,16 +962,9 @@ func (self *ProgramPageHost) importReview(ctx context.Context, archive io.Reader
 	return importer.Review(ctx, io.LimitReader(archive, self.settings.CompressedMaxByteCount+1), true)
 }
 
-// program_schedule_review: the leg's runner refusals first, then the standing review, held here by a random id.
-func (self *ProgramPageHost) scheduleReview(ctx context.Context, request *programPageRequest) (*ProgramPageScheduleReview, error) {
-	picked := request.Schedule
-	if picked == nil {
-		return nil, fmt.Errorf("%w: schedule is required", errProgramPageRequest)
-	}
-	programId, err := programPageId(request.Program)
-	if err != nil {
-		return nil, err
-	}
+// Map the shared page and app choices to the standing review. Neither
+// caller can supply an earlier approval or the identity of the approver.
+func (picked *ProgramPageScheduleRequest) standingRequest(programId Id) (*ProgramStandingRequest, error) {
 	runnerId, err := ParseId(picked.Runner)
 	if err != nil || runnerId == (Id{}) {
 		return nil, fmt.Errorf("%w: not a runner's id", errProgramPageRequest)
@@ -981,6 +988,24 @@ func (self *ProgramPageHost) scheduleReview(ctx context.Context, request *progra
 	if picked.Scope != nil {
 		standing.Scope = *picked.Scope
 	}
+	return standing, nil
+}
+
+// program_schedule_review: the leg's runner refusals first, then the standing review, held here by a random id.
+func (self *ProgramPageHost) scheduleReview(ctx context.Context, request *programPageRequest) (*ProgramPageScheduleReview, error) {
+	picked := request.Schedule
+	if picked == nil {
+		return nil, fmt.Errorf("%w: schedule is required", errProgramPageRequest)
+	}
+	programId, err := programPageId(request.Program)
+	if err != nil {
+		return nil, err
+	}
+	standing, err := picked.standingRequest(programId)
+	if err != nil {
+		return nil, err
+	}
+	runnerId := standing.RunnerSidecarId
 	if self.args.Devices == nil || self.args.ScheduleReview == nil {
 		return nil, ErrProgramVaultUnavailable
 	}

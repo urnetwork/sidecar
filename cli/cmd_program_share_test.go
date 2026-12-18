@@ -142,3 +142,13 @@ func TestUrProgramUnshareRevokes(t *testing.T) {
 		t.Fatalf("the calls: %+v", unshares)
 	}
 }
+
+// A person can keep the link without being told that the page is live.
+func TestUrProgramShareUnavailableHost(t *testing.T) {
+	review := &sidecar.ProgramShareReview{ProgramId: sidecar.NewId(), Warning: sidecar.ProgramCommunityServingProofRequired,
+		Link: "https://programs-xzc4wjqf.net.example/share"}
+	shown := urProgramShareSheetText(review)
+	if !strings.Contains(shown, review.Link) || !strings.Contains(shown, "link is unavailable") || strings.Contains(shown, "Served by:") {
+		t.Fatal(shown)
+	}
+}

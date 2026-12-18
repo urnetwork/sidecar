@@ -459,6 +459,14 @@ func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, con
 		// the hosted outbox takes no writes in a downgrade's grace: its internet recipients wait, ungated (mail_grace.go)
 		return self.sendWaiting(ctx, plan, content, action, replan)
 	}
+	if marker := ctx.Value(approvalScheduleContextKey{}); marker != nil {
+		scope, ok := marker.(interface {
+			coversMail(context.Context, MailConfigActionArgs, []string) bool
+		})
+		if !ok || !scope.coversMail(ctx, action, plan.recipients) {
+			return self.gatedSend(ctx, plan, content, action, replan)
+		}
+	}
 	tainted := action.RunId != nil && plan.binding.RunTainted != nil && plan.binding.RunTainted(*action.RunId)
 	if len(outside) == 0 && !tainted {
 		return self.deliverSend(ctx, plan, content, nil, "")

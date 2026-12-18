@@ -86,6 +86,9 @@ func RegisterWebFetchEnclaveTools(spec *HarnessToolSpec) *HarnessToolSpec {
 // How call's fetch of rawUrl by view's run stands (the file header's rule row), a counted fetch taken from the turn
 // where take is set: FetchListingEnclave for an enclave's run without the private mark, else FetchRunUrls' rule.
 func (self *WebFetchTool) listing(call *HarnessCall, view FetchRunView, rawUrl string, take bool) FetchListing {
+	if call.scheduledFetchReview(rawUrl) {
+		return FetchListingOutward
+	}
 	if self.enclaveRead(call) {
 		return FetchListingEnclave
 	}

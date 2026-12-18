@@ -61,6 +61,8 @@ type ApprovalAutoEvidence interface {
 
 // What an automatic decision decides.
 type ApprovalAutoArgs struct {
+	// Only the requesting daemon's local classifier can consume this proof.
+	enclave *approvalEnclaveActor
 	// The action as presented, and its request as the ledger stores it, not yet filed in the log.
 	Action  *SidecarAction
 	Request *StoredApprovalRequest
@@ -117,7 +119,7 @@ func approvalFiledIn(state *ApprovalLedgerState) bool {
 func approvalAsksAuto(stored *StoredCanonicalAction, tainted bool) bool {
 	action := stored.Action
 	auto := action.GetAuto()
-	return tainted && !action.GetScope() && action.GetVersion() == canonicalActionVersionCompute &&
+	return tainted && !approvalScheduledScope(action) && !action.GetScope() && action.GetVersion() == canonicalActionVersionCompute &&
 		slices.Contains(aclComputeApprovalKindsAll, SidecarActionKind(action.GetKind())) &&
 		auto != nil && auto.GetBasis() == approvalComputeAutoBasisTaint && len(auto.GetRules()) == 0
 }
@@ -266,10 +268,18 @@ func (self *ApprovalGate) autoDecide(ctx context.Context, action *SidecarAction,
 		return false, nil
 	}
 	memberId, ok := approvalAutoMember(states, self.args.SidecarId, request)
-	if !ok {
-		return false, nil
-	}
 	args := &ApprovalAutoArgs{Action: action, Request: request, MemberId: memberId, Pin: states.Pin()}
+	if !ok {
+		classifier, local := self.auto.(approvalEnclaveClassifier)
+		actor := approvalEnclaveFor(states, self.args.SidecarId, request, self.args.Clock.Now())
+		if !local || actor == nil {
+			return false, nil
+		}
+		args.MemberId, args.enclave = actor.member, actor
+		if !classifier.checkEnclaveAuto(ctx, args, nil, nil) {
+			return false, nil
+		}
+	}
 	// a verdict a kill left before the signature is decided on as it stands, never classified again
 	verdict := approvalAutoVerdictOf(state)
 	if verdict == nil {
@@ -343,6 +353,12 @@ func (self *ApprovalGate) fileAutoOwed(approvalId Id) error {
 	if err != nil {
 		return err
 	}
+	return self.markLocalFiled(approvalId, ref)
+}
+
+// A locally decided request is spendable only after recording its log
+// destination, or the durable spool holding it until publication.
+func (self *ApprovalGate) markLocalFiled(approvalId Id, ref *RecordEntryRef) error {
 	filed := &ApprovalFiledRow{Spooled: ref.Spooled, Millis: self.args.Clock.Now().UnixMilli()}
 	if !ref.Spooled {
 		filed.LogId = ref.LogId

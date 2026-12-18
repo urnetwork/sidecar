@@ -184,6 +184,8 @@ func TestHarnessSituationNoteProjectsOnlyCurrentCommittedWork(t *testing.T) {
 // The signed native Ask path counts each question until resolution and keeps disclosure waits separate.
 func TestHarnessSituationNoteCountsOnlyLiveNativeQuestions(t *testing.T) {
 	world := newTestHarnessToolCeilingWorld(t, testHarnessAskTools(), nil)
+	// This case checks the model policy that holds its current prompt.
+	world.harness.settings.AskAndContinue = false
 	acks := newHarnessTestAcks()
 	broker := world.harness.UiBroker()
 	broker.acks = acks

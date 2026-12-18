@@ -123,10 +123,30 @@ func (self *harnessAgent) takeWorkSlot(ctx context.Context) error {
 	if cap(slots) == 0 {
 		return ErrHarnessNoWorkSlots
 	}
-	select {
-	case slots <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		changed := func() chan struct{} {
+			self.harness.stateLock.Lock()
+			defer self.harness.stateLock.Unlock()
+			select {
+			case slots <- struct{}{}:
+				return nil
+			default:
+				if self.harness.workSlotChanged == nil {
+					self.harness.workSlotChanged = make(chan struct{})
+				}
+				return self.harness.workSlotChanged
+			}
+		}()
+		if changed == nil {
+			break
+		}
+		wait := &HarnessWait{Row: "K-33", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: self.run.Id(), AgentId: self.id, On: "a free agent slot"}
+		if err := self.harness.Wait(ctx, wait, changed, nil); err != nil {
+			return err
+		}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -161,7 +181,13 @@ func (self *harnessAgent) releaseWorkSlot() {
 		return held
 	}()
 	if held {
+		self.harness.stateLock.Lock()
+		defer self.harness.stateLock.Unlock()
 		<-self.harness.workSlots
+		if self.harness.workSlotChanged != nil {
+			close(self.harness.workSlotChanged)
+			self.harness.workSlotChanged = nil
+		}
 	}
 }
 
@@ -277,6 +303,7 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 	runId, agentId := parent.run.Id(), parent.id
 	request := &InferRequest{Model: model}
 	parent.run.bindInferRequest(request)
+	ctx = parent.run.schedule.modelContext(ctx, model)
 	err := self.router.Check(ctx, request)
 	inferError := &InferError{}
 	if err == nil || !errors.As(err, &inferError) {
@@ -289,11 +316,17 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 		refused := &HarnessLaunchError{Code: HarnessLaunchDisclosureRequired, Model: model, DisclosureId: inferError.DisclosureId,
 			DisclosureVersion: inferError.DisclosureVersion, Err: err,
 			Message: "the model's disclosure is not acknowledged: pick another model, or ask the person to acknowledge it"}
-		if !self.ui.Attached(runId) {
+		if parent.run.schedule != nil || !self.ui.Attached(runId) {
 			return refused
 		}
-		_, askErr := self.ui.Ask(ctx, runId, agentId, &HarnessUiRequest{Method: HarnessUiDisclosure,
-			DisclosureId: inferError.DisclosureId, DisclosureVersion: inferError.DisclosureVersion})
+		disclosure := &HarnessUiRequest{Method: HarnessUiDisclosure,
+			DisclosureId: inferError.DisclosureId, DisclosureVersion: inferError.DisclosureVersion}
+		var askErr error
+		if call, ok := HarnessCallFromContext(ctx); ok && call.agent == parent {
+			_, askErr = call.Ask(ctx, disclosure)
+		} else {
+			_, askErr = self.ui.Ask(ctx, runId, agentId, disclosure)
+		}
 		if askErr != nil {
 			refused.Err = askErr
 			return refused

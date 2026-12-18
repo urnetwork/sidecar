@@ -67,11 +67,11 @@ func TestHarnessEnclaveTimeoutOption(t *testing.T) {
 }
 
 // A command's signals and streams, each kept to byteCount.
-func newTestHarnessEnclaveProcess(byteCount int) (*harnessEnclaveProcess, <-chan struct{}, chan<- harnessEnclaveProcessCompletion) {
+func newTestHarnessEnclaveProcess(byteCount int) (*harnessEnclaveProcess, <-chan struct{}, func(harnessEnclaveProcessCompletion)) {
 	settings := DefaultHarnessSettings()
 	settings.BashStreamByteCount = int64(byteCount)
 	process := newHarnessEnclaveProcess(settings)
-	return process, process.stop, process.completed
+	return process, process.stop, process.publish
 }
 
 // A completion reported before the wait settles it, cancelled or not, with no stop asked.
@@ -81,7 +81,7 @@ func TestHarnessEnclaveProcessKeepsPublishedCompletion(t *testing.T) {
 		t.Fatalf("overflowing the stream consumed %d bytes and returned %v", n, err)
 	}
 	clock := RealClock{}
-	completed <- harnessEnclaveProcessCompletion{finishedAt: clock.Now(), exitCode: 7}
+	completed(harnessEnclaveProcessCompletion{finishedAt: clock.Now(), exitCode: 7})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	outcome, err := process.wait(ctx, clock, time.Second, time.Second)
@@ -112,7 +112,7 @@ func TestHarnessEnclaveProcessTimeoutKeepsBothStreams(t *testing.T) {
 			stoppedAt = clock.Now()
 			cancel()
 			process.stderr.Write([]byte("warn"))
-			completed <- harnessEnclaveProcessCompletion{finishedAt: clock.Now(), exitCode: -1, stopped: true}
+			completed(harnessEnclaveProcessCompletion{finishedAt: clock.Now(), exitCode: -1, stopped: true})
 		}()
 		started := clock.Now()
 		outcome, err := process.wait(ctx, clock, time.Second, time.Second)
@@ -151,7 +151,7 @@ func TestHarnessEnclaveProcessCancellationWaitsForConfirmation(t *testing.T) {
 			t.Fatal("cancel returned while the fake owner still held its scope")
 		default:
 		}
-		completed <- harnessEnclaveProcessCompletion{finishedAt: clock.Now(), exitCode: -1}
+		completed(harnessEnclaveProcessCompletion{finishedAt: clock.Now(), exitCode: -1})
 		result := <-settled
 		if result.outcome != nil || !errors.Is(result.err, context.Canceled) {
 			t.Errorf("cancellation returned %+v, %v", result.outcome, result.err)
@@ -182,7 +182,7 @@ func TestHarnessEnclaveProcessComparesFinishToDeadline(t *testing.T) {
 		limit := clock.Now().Add(time.Second)
 		go func() {
 			<-clock.After(1500 * time.Millisecond)
-			completed <- harnessEnclaveProcessCompletion{finishedAt: clock.Now()}
+			completed(harnessEnclaveProcessCompletion{finishedAt: clock.Now()})
 		}()
 		outcome, err := process.wait(t.Context(), clock, time.Second, time.Second)
 		if err != nil || outcome == nil || !outcome.timedOut {
@@ -208,7 +208,7 @@ func TestHarnessEnclaveProcessKeepsTimelyFinishPublishedAfterStop(t *testing.T) 
 			finishedAt := clock.Now().Add(elapsed)
 			go func() {
 				<-stop
-				completed <- harnessEnclaveProcessCompletion{finishedAt: finishedAt, exitCode: 7}
+				completed(harnessEnclaveProcessCompletion{finishedAt: finishedAt, exitCode: 7})
 			}()
 			outcome, err := process.wait(t.Context(), clock, time.Second, time.Second)
 			if err != nil || outcome == nil || outcome.timedOut || outcome.exitCode != 7 {
@@ -227,7 +227,7 @@ func TestHarnessEnclaveProcessRefusesLateCleanupProof(t *testing.T) {
 		go func() {
 			<-stop
 			<-clock.After(1500 * time.Millisecond)
-			completed <- harnessEnclaveProcessCompletion{finishedAt: clock.Now()}
+			completed(harnessEnclaveProcessCompletion{finishedAt: clock.Now()})
 		}()
 		outcome, err := process.wait(t.Context(), clock, time.Second, time.Second)
 		if outcome != nil || !errors.Is(err, errHarnessEnclaveProcessIncomplete) {
@@ -257,8 +257,14 @@ func TestHarnessEnclaveProcessUnconfirmedCleanupHasABound(t *testing.T) {
 		if elapsed := clock.Now().Sub(started); elapsed != 3*time.Second {
 			t.Errorf("unconfirmed cleanup finished after %s, want three seconds", elapsed)
 		}
+		sent := make(chan struct{})
+		go func() {
+			completed(harnessEnclaveProcessCompletion{finishedAt: clock.Now(), stopped: true})
+			close(sent)
+		}()
+		synctest.Wait()
 		select {
-		case completed <- harnessEnclaveProcessCompletion{finishedAt: clock.Now(), stopped: true}:
+		case <-sent:
 		default:
 			t.Error("the fake owner's single late cleanup report would block")
 		}
@@ -270,7 +276,7 @@ func TestHarnessEnclaveProcessCleanupFailureWithholdsOutput(t *testing.T) {
 	process, _, completed := newTestHarnessEnclaveProcess(5)
 	process.stdout.Write([]byte("held"))
 	failed := errors.New("synthetic cleanup failure")
-	completed <- harnessEnclaveProcessCompletion{err: failed}
+	completed(harnessEnclaveProcessCompletion{err: failed})
 	outcome, err := process.wait(t.Context(), RealClock{}, time.Second, time.Second)
 	if outcome != nil || !errors.Is(err, failed) {
 		t.Errorf("failed cleanup returned %+v, %v", outcome, err)

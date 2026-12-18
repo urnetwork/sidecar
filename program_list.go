@@ -183,9 +183,14 @@ type ProgramAgentSpend struct {
 
 // A schedule as the list shows it, from PROG-M13-11's kind 59.
 type ProgramListSchedule struct {
-	ProgramId Id     `json:"program_id"`
-	Trigger   string `json:"trigger"`
-	Runner    string `json:"runner"`
+	ScheduleId        *Id    `json:"schedule_id,omitempty"`
+	State             string `json:"state,omitempty"`
+	Zone              string `json:"zone,omitempty"`
+	CatchUpMinutes    uint32 `json:"catch_up_minutes"`
+	PauseLimitMinutes uint32 `json:"pause_limit_minutes"`
+	ProgramId         Id     `json:"program_id"`
+	Trigger           string `json:"trigger"`
+	Runner            string `json:"runner"`
 	// Zero where the schedule has no next run.
 	NextRun     time.Time `json:"next_run"`
 	LastOutcome string    `json:"last_outcome,omitempty"`
@@ -669,7 +674,7 @@ func (self *ProgramList) List(ctx context.Context, args *ProgramListArgs) (*Prog
 		if wants(ProgramListPartRunning) && 0 < row.AgentsRunning {
 			view.Running = append(view.Running, row)
 		}
-		if wants(ProgramListPartScheduled) && row.Schedule != nil {
+		if wants(ProgramListPartScheduled) && row.Schedule != nil && row.Schedule.State != "off" {
 			view.Scheduled = append(view.Scheduled, row)
 		}
 		if wants(ProgramListPartFavorites) && row.Favorite {
@@ -1008,8 +1013,8 @@ func harnessAgentProgramOf(agent HarnessAgent) (Id, bool) {
 	return *inner.spec.Program, true
 }
 
-// This device's program list: its member's vault, agents repo, Harness and spend view. Schedules and shares stay
-// unbuilt until PROG-M13-11 and PROG-M13-15 land.
+// This device's program list combines the member's vault and schedules,
+// agents repo, Harness and current spend view.
 func (self *Sidecar) ProgramList() (*ProgramList, error) {
 	store, err := self.ProgramStore()
 	if err != nil {
@@ -1021,6 +1026,13 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 	}
 	sources := &ProgramListSources{
 		Definitions: store.List,
+		Schedules: func(ctx context.Context) ([]*ProgramListSchedule, error) {
+			schedules, err := self.ProgramSchedules()
+			if err != nil {
+				return nil, err
+			}
+			return schedules.List(ctx)
+		},
 		Agents:      self.programListAgents,
 		LocalAgents: self.programLocalAgents,
 		Spend:       self.programListSpend(),

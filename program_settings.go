@@ -154,7 +154,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		PauseLimitMin:              time.Hour,
 		PauseLimitMax:              72 * time.Hour,
 		ShareIdByteCount:           16,
-		HostHashCharCount:          8,
+		HostHashCharCount:          DefaultProgramActionSettings().HostHashCharCount,
 		ShareStepListMaxCount:      12,
 		ShareCompactTodoCount:      3,
 		SharePieceMaxCount:         8,
