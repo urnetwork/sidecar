@@ -6,19 +6,8 @@
 // (CTXH-M11-01), which RECORD.md now carries: both are the vault's alone, raw and never indexed or projected to the
 // team record (I-20), and both file their bodies apart from their headers, at s/<n> beside e/<n> (BodyApart).
 //
-// DESIGN-COMPUTE.md §11.12 and §12.7 add kind 57 enclave, class action, an enclave's life events, and ReachReceipt's
-// kind 7 ssh, one receipt an SSH session (CTXH-M11-08; compute-plan-enc-readings, QD-1243), ahead of the fold that writes
-// them into RECORD.md: record_kind_test.go takes them through its additions lists (QD-1366). Kind 57 is the number
-// after 56, auto_verdict (SAFE-M13-08), which stays 56 whichever lands first, and sits in the raw capture block's
-// numbers though its class is action, as 56's does (CONTRACTS C-26).
-//
-// DESIGN-COMPUTE.md §36.5 adds kind 61 thread, class action, an open thread's versions in the person's vault, its body
-// ThreadBody (question thr-thread-record-end-check-thread-body), ahead of the fold that writes it into RECORD.md:
-// record_kind_test.go takes it through its additions list, as it takes 58 to 60 (QD-1366).
-//
-// DESIGN-COMPUTE.md §27.9 adds kind 56 auto_verdict, class action, one verdict of the safety classifier in auto mode,
-// its body AutoVerdictBody (SAFE-M13-08), ahead of the fold that writes it into RECORD.md: record_kind_test.go takes it
-// through its additions list (QD-1366), and section 6.1's exception already gives it the number after 55.
+// RECORD.md carries kinds 56 to 60. DESIGN-COMPUTE.md §36.5 adds kind 61, thread, class action. Each version is
+// a ThreadBody sealed in the person's vault (QD-1922). The registry test lists it separately until the design fold.
 //
 // A kind's number and name are permanent once released and never reused, and 0 is never written. 1 to 1,023 are the
 // registry's, in blocks by class (section 6.1); 1,024 and up are private use, shown generically, like any kind this

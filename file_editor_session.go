@@ -273,6 +273,15 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 		return nil, ErrFileEditorReadOnly
 	}
 	if current.token == "" || !bytes.Equal(output, current.data) {
+		// A queued remote save is a single authorization. Consume the
+		// durable request before dispatch, keeping the original draft.
+		// A host already away before dispatch can queue it anew.
+		if store, ok := self.store.(*fileOpenStore); ok && store.route.Host != "" && self.waiting {
+			if err := store.draft(ctx, self.base, mine, false); err != nil {
+				return nil, err
+			}
+			self.waiting = false
+		}
 		current, err = self.store.save(ctx, current, output)
 		if err != nil {
 			return self.wait(ctx, mine, choice, err)

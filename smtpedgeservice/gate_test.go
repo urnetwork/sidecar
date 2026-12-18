@@ -301,7 +301,7 @@ func TestSmtpGateDeniesAFromInAnotherNetworksZone(t *testing.T) {
 	g.expect("other.example", 0, protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED, "from_domain")
 }
 
-// A verified domain's rows are gate_custom_domain_test.go's: it sends only on the team tier.
+// A verified domain's rows are gate_custom_domain_test.go's: each tier uses its own caps.
 func TestSmtpGatePassesAliasScopeAndVerifiedDomain(t *testing.T) {
 	g := newGateWorld(t)
 	g.facts.Limits.Tier = "team"
