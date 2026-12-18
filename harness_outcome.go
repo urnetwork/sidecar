@@ -248,7 +248,7 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 
 // Allow one in-context repair per attempt. A new guided attempt starts at
 // the prompt's journal point, retaining evidence but no failed conversation.
-func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMessage, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
+func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStepReviews, message *HarnessPiMessage, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
 	guard := &self.amplifier
 	guard.checks = self.outcome(ctx, message.Text())
 	if ctx.Err() != nil {
@@ -318,7 +318,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMe
 			text += "\n" + HarnessUntrustedText("files touched", harnessEvidence(self.harness.settings, strings.Join(names, "\n")))
 		}
 	}
-	text = self.stuckAdvice(ctx, text)
+	reviews.consult(self, text)
 	if err := self.steerAmplifier(ctx, point, text, messages); err != nil {
 		return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 	}

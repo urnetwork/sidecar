@@ -641,10 +641,18 @@ func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan 
 				}
 			})
 			on := "the model's response"
-			if waitRow == "K-25" {
+			holds := HarnessWaitHoldsAgent
+			switch waitRow {
+			case "K-25":
 				on = "the model's context summary"
+			case "K-91":
+				// The worker can continue while the consult is open.
+				holds = HarnessWaitHoldsCall
+				on = "the mentor's advice"
+			case "K-92":
+				on = "the mentor's delivery review"
 			}
-			wait := &HarnessWait{Row: waitRow, Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsAgent,
+			wait := &HarnessWait{Row: waitRow, Cause: HarnessWaitProvider, Holds: holds,
 				On: on, RunId: self.run.Id(), AgentId: self.id}
 			err := self.harness.Wait(ctx, wait, ready, nil)
 			// Cancellation must not race the router's terminal receipt.
