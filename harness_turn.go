@@ -72,6 +72,13 @@ type harnessRunEnd struct {
 // it aborted.
 func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
+	self.startDeadline(input)
+	if !input.wake && self.workspace != nil {
+		if err := self.freezeChecks(ctx); err != nil {
+			self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
+	}
 	self.threadCheck = harnessThreadCheck{}
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
@@ -119,6 +126,10 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	}
 	self.jobs.consume(input.job)
 	if err := self.recordStep(ctx, input.step); err != nil {
+		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+		return
+	}
+	if err := self.journalDeadlines(ctx); err != nil {
 		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 		return
 	}
@@ -197,6 +208,14 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 // Emits agent_end and agent_settled with the run's end, keeping the run's last assistant message and stop reason for
 // agent_wait (harness_launch.go).
 func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMessage, end *harnessRunEnd) {
+	if end.stopReason != HarnessStopBackgrounded && self.delivery.laterActive != 0 {
+		if err := self.finishLater(context.WithoutCancel(ctx), "", true); err != nil {
+			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+		}
+	}
+	if err := self.journalDeadlines(context.WithoutCancel(ctx)); err != nil {
+		end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+	}
 	var branches []harnessChildReport
 	if end.stopReason == HarnessStopEnded && 0 < len(self.branches) {
 		branches = self.publishBranches(ctx)
@@ -228,6 +247,14 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		}
 	}
 	ended := NewHarnessAgentEndEvent(newMessages, false)
+	if len(self.delivery.results) != 0 {
+		ended.SetField("deliveries", self.delivery.results)
+	}
+	if self.parent == nil {
+		if waits := self.workActivity.resultWaits(); len(waits) != 0 {
+			ended.SetField("longWaits", waits)
+		}
+	}
 	outcome := self.amplifier.checks
 	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopCheckFailed {
 		outcome = harnessOutcome{}
@@ -400,6 +427,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
 				turnCount += 1
+				if end := self.beforeDeadlineCall(ctx, newMessages); end != nil {
+					return end
+				}
 				if err := self.rotateIfDue(ctx, newMessages); err != nil {
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
@@ -409,6 +439,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					}
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
+				self.deliverBatchReminder(ctx, newMessages)
 				self.deliverGraphReminder(ctx, newMessages)
 				self.deliverWorkPlanReminder(ctx, newMessages)
 				var end *harnessRunEnd
@@ -420,6 +451,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				toolCalls = message.ToolCalls()
 			}
 
+			if end := self.deadlineBoundary(ctx); end != nil {
+				return end
+			}
 			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), self.controls.QuestionCap, turnCount, recoveredQuestion)
 			var meter *HarnessTurnMeter
 			if 0 < len(toolCalls) {
@@ -473,6 +507,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 			if 0 < len(toolCalls) {
 				self.recordOutcomes(message, results)
+				if err := self.checkFirstPass(ctx, message.Text()); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
 				if err := self.teacherHint(ctx, results, newMessages); err != nil {
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
@@ -504,7 +541,16 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				self.amplifier.firstLoop = nil
 				self.amplifier.detections = 0
 			}
+			if !hasMoreToolCalls && len(pending) == 0 && self.delivery.laterActive != 0 {
+				if err := self.finishLater(ctx, message.Text(), false); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
+				continue
+			}
 			if !hasMoreToolCalls && len(pending) == 0 {
+				if err := self.checkFirstPass(ctx, message.Text()); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
 				retry, end := self.verifyAnswer(ctx, reviews, message, newMessages)
 				if end != nil {
 					return end
@@ -516,6 +562,15 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 		}
 		pending = self.takeFollowUps()
+		if len(pending) == 0 {
+			item, err := self.nextLater(ctx)
+			if err != nil {
+				return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+			}
+			if item != nil {
+				pending = []*harnessQueued{item}
+			}
+		}
 		if len(pending) == 0 {
 			// the end-of-run check (harness_thread_check.go): a strong harness's one follow-up takes another turn
 			if self.threadsEndCheck(ctx, newMessages) {

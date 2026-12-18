@@ -72,6 +72,8 @@ type ProgramStatusProgress struct {
 
 // One program's status, the object DESIGN-UI.md writes (see the file header).
 type ProgramStatus struct {
+	RunningCount int                 `json:"running_count,omitempty"`
+	Waits        []HarnessWaitRecord `json:"waits,omitempty"`
 	// ProgramStatusVersion.
 	V       int `json:"v"`
 	Program Id  `json:"program"`
@@ -320,6 +322,7 @@ func (self *ProgramList) statusOf(read *programListRead, program Id, agents []*p
 	status := &ProgramStatus{
 		V: ProgramStatusVersion, Program: program, Busy: projection.Busy, Activity: projection.Activity,
 		NeedsYou: projection.NeedsYou, DevicesOffline: projection.DevicesOffline,
+		RunningCount: projection.RunningCount, Waits: projection.Waits,
 		Progress: programStatusProgressOf(projection.Progress),
 	}
 	if status.Busy == AgentStateBlocked {

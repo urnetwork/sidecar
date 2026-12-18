@@ -475,7 +475,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	toolSet, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
+	toolSet, err := newHarnessStrengthToolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
 	}
@@ -582,6 +582,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
+	}
+	if err := agent.restoreDeadline(originals); err != nil {
+		workspace.Remove()
+		lifeCancel()
+		return nil, err
 	}
 	for _, node := range originals {
 		if node != nil && node.RunId == open.RunId && node.AgentId == open.AgentId && !node.Untrusted && !node.untrustedAccounting {

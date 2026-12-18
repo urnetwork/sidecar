@@ -48,6 +48,12 @@ func (self *harnessAgent) currentPlan() (uint64, string) {
 				fmt.Fprintf(&card, "Claimed answer · %s · %s\n", ask.Text, ask.Answered)
 			}
 		}
+		for _, first := range intent.FirstPass {
+			fmt.Fprintf(&card, "First pass · %s\n", first)
+		}
+		for _, later := range intent.Later {
+			fmt.Fprintf(&card, "Later · %s · %s · %s\n", later.Kind, later.Text, later.Why)
+		}
 		for _, also := range intent.Also {
 			fmt.Fprintf(&card, "%s · %s\n", also.Kind, also.Text)
 		}

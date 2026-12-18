@@ -27,6 +27,8 @@ type HarnessSettings struct {
 	RefineByteCount int
 	// Upper bound on copy-only worker turns for each reference or probe.
 	RefineTurnCount int
+	// Per-run limits and the person's preferred zone (§35).
+	Deadline HarnessDeadlineSettings
 	// Compactions between session handoffs. Non-positive disables this trigger.
 	RotationCompactionCount int
 	// Bounded file or page evidence for one rubric. Non-positive omits the judge.
@@ -355,8 +357,15 @@ func harnessHostBackstop() int {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		RefineByteCount:             16 * 1024,
-		RefineTurnCount:             3,
+		RefineByteCount: 16 * 1024,
+		RefineTurnCount: 3,
+		Deadline: HarnessDeadlineSettings{
+			Default: time.Hour, ProposalCap: 4 * time.Hour, ProposalMultiple: 2,
+			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,
+			WrapPercent: 10, GracePercent: 25, HighPercent: 70, FinalizePercent: 30,
+			ReminderPercent: 20, DriftTurns: 3, SkeletonPercent: 20, ReviewPercent: 25,
+			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, NotifyFirstPass: true,
+		},
 		RotationCompactionCount:     2,
 		RubricEvidenceByteCount:     16384,
 		RubricCriterionCount:        8,

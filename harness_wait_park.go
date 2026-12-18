@@ -25,7 +25,7 @@
 // pause limit its parked calls wait under (K-86), for the scheduled run's code (PROG-M13-13).
 //
 // Not yet: a parked call survives no restart of the daemon (its request stays in the approvals, and the person's
-// decision then reaches no one); the run's deadline does not yet withdraw a parked call of later work (§35.9); a
+// decision then reaches no one); the deadline withdraws later calls locally (§35.9); a
 // call with a native disclosure, confirmation or connection waits on the broker, separately from an O approval.
 //
 // Safe for concurrent use.
@@ -85,14 +85,16 @@ func (self *harnessParkedError) Error() string {
 
 // A parked call as call_parked, call_resumed and the run's card show it.
 type HarnessParkedCall struct {
-	Id         Id     `json:"parked"`
-	RunId      Id     `json:"run"`
-	AgentId    Id     `json:"agent"`
-	CallId     string `json:"call"`
-	ToolName   string `json:"tool"`
-	Row        string `json:"row"`
-	WaitingOn  string `json:"waiting_on"`
-	ApprovalId Id     `json:"approval"`
+	Later           bool   `json:"later,omitempty"`
+	LocalWithdrawal bool   `json:"local_withdrawal,omitempty"`
+	Id              Id     `json:"parked"`
+	RunId           Id     `json:"run"`
+	AgentId         Id     `json:"agent"`
+	CallId          string `json:"call"`
+	ToolName        string `json:"tool"`
+	Row             string `json:"row"`
+	WaitingOn       string `json:"waiting_on"`
+	ApprovalId      Id     `json:"approval"`
 	// the approval it waited on before its effect changed, where it went back to the person
 	ChangedFrom *Id                  `json:"changed_from,omitempty"`
 	ParkedAt    time.Time            `json:"parked_at"`
@@ -172,6 +174,7 @@ func (self *HarnessRun) ParkUnderFor(row string, limit time.Duration) error {
 
 // One parked call and what remaking it needs.
 type harnessParkedCall struct {
+	timer      *harnessTimedAction
 	background bool
 	// Drop cancels only this watch. The registry lock protects thread and execution ownership.
 	pending   context.Context
@@ -207,7 +210,7 @@ func newHarnessParkedCalls(harness *Harness) *harnessParkedCalls {
 // Reserve the last available place under the same lock that publishes a parked
 // call. Independent keys can wait on the person's decision at the same time.
 func (self *harnessParkedCalls) reserve(call *HarnessCall) bool {
-	if !self.harness.settings.ParkCalls {
+	if !self.harness.settings.ParkCalls || call.agent != nil && !call.agent.controls.ParkCalls.enabled(true) {
 		return false
 	}
 	if call.resumingTier != "" {
@@ -292,7 +295,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	entry := &harnessParkedCall{
 		background: call.job != nil && call.job.background,
 		pending:    pending, cancel: cancel,
-		view: HarnessParkedCall{Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
+		view: HarnessParkedCall{Later: call.timer != nil, Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
 		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog, tier: call.tier,
@@ -306,6 +309,12 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	view := entry.view
 	self.stateLock.Unlock()
 	self.emit(agent.id, newHarnessParkedEvent(HarnessEventCallParked, &view))
+	if view.Later {
+		entry.timer = agent.watchLater(func() { self.withdrawLater(entry) })
+		if agent.recordTimedPark(view) != nil || !entry.timer.available() {
+			self.withdrawLater(entry)
+		}
+	}
 	agent.parkedWorkers.Go(func() { self.watch(entry) })
 
 	answer := struct {
@@ -332,7 +341,11 @@ func harnessParkedWaitingOn(harness *Harness, approvalId Id, toolName string) st
 func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 	ctx := entry.agent.workContext(entry.pending)
 	defer entry.cancel()
+	defer entry.timer.close()
 	defer self.forget(entry)
+	if ctx.Err() != nil {
+		return
+	}
 	for entry.dialog != nil {
 		if self.watchDialog(ctx, entry) {
 			return
@@ -446,11 +459,21 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		self.settle(ctx, entry, HarnessParkedExpired, "its approval expired before the call could run")
 		return true
 	}
+	if !entry.timer.available() {
+		self.withdrawLater(entry)
+		return true
+	}
 	if !self.beginRemake(entry) {
 		return true
 	}
-	defer self.endRemake(entry)
+	defer func() {
+		self.endRemake(entry)
+		if !entry.timer.available() {
+			self.withdrawLater(entry)
+		}
+	}()
 	call := entry.agent.newLoopCall(entry.agent.run, entry.toolCall)
+	call.timer = entry.timer
 	call.parkable = func() bool { return true }
 	call.resumingTier = entry.tier
 	call.dialogAnswer = entry.answer
@@ -481,7 +504,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	}
 	transferred = true
 	var answer *harnessCallResult
-	if entry.dialog == nil && harnessJobEligible(entry.toolCall.Name) && self.harness.settings.JobForegroundLimit > 0 && self.harness.settings.JobConcurrentCount > 0 {
+	if entry.dialog == nil && harnessJobEligible(entry.toolCall.Name) && entry.agent.jobsEnabled() {
 		answer = entry.agent.runJobCall(ctx, entry.toolCall, entry.background, run)
 	} else {
 		answer = run(ctx, nil)
@@ -525,6 +548,10 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		entry.view.Outcome = HarnessParkedChanged
 		view := entry.view
 		self.stateLock.Unlock()
+		if view.Later && entry.agent.recordTimedPark(view) != nil {
+			entry.timer.close()
+			return true
+		}
 		if was != (Id{}) {
 			entry.agent.run.emitResolved(was)
 		}
@@ -534,6 +561,9 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			view.WaitingOn))
 		return false
 	case err != nil:
+		if !entry.timer.available() {
+			return true
+		}
 		self.settle(ctx, entry, HarnessParkedRefused, "it was approved, and refused at its check: "+err.Error())
 		return true
 	}
@@ -632,7 +662,14 @@ func renderHarnessParked(event *HarnessEvent) ([]string, error) {
 		return nil, ErrHarnessEventInvalid
 	}
 	if event.Type == HarnessEventCallParked {
-		return []string{fmt.Sprintf("Parked %s (%s): waiting on %s", call.ToolName, call.CallId, call.WaitingOn)}, nil
+		label := "Parked"
+		if call.ChangedFrom != nil {
+			label = "Changed · Parked"
+		}
+		return []string{fmt.Sprintf("%s %s (%s): waiting on %s", label, call.ToolName, call.CallId, call.WaitingOn)}, nil
+	}
+	if call.LocalWithdrawal {
+		return []string{fmt.Sprintf("Parked %s (%s) withdrawn locally at the deadline", call.ToolName, call.CallId)}, nil
 	}
 	return []string{fmt.Sprintf("Parked %s (%s): %s", call.ToolName, call.CallId, call.Outcome)}, nil
 }

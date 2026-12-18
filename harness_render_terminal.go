@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -274,6 +275,42 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 				self.noteWithLock(prefix, "Problem reported: "+view.Title+mark)
 			}
 		}
+		var waits []HarnessWaitRecord
+		if event.Decode("longWaits", &waits) {
+			for _, wait := range waits {
+				if wait.DurationMs >= (2 * time.Minute).Milliseconds() {
+					self.noteWithLock(prefix, fmt.Sprintf("Waited %s on %s", harnessWaitTime(wait.DurationMs), HarnessSanitizeLine(wait.On)))
+				}
+			}
+		}
+	case HarnessEventDeadline:
+		var clock HarnessDeadline
+		if event.Decode("deadline", &clock) {
+			label := "No deadline"
+			if !clock.Due.IsZero() {
+				label = "Due " + clock.Due.Local().Format(time.RFC3339)
+			}
+			self.noteWithLock(prefix, label+" · "+HarnessSanitizeLine(clock.Source))
+		}
+	case HarnessEventFirstPass:
+		self.noteWithLock(prefix, "First pass ready")
+	case HarnessEventLaterStep:
+		var result HarnessPassResult
+		if event.Decode("later_step", &result) {
+			self.noteWithLock(prefix, fmt.Sprintf("Later item %d · %s", result.Index, HarnessSanitizeLine(result.Stage)))
+		}
+	case HarnessEventJobStart, HarnessEventJobUpdate, HarnessEventJobEnd:
+		job := HarnessSanitizeLine(harnessTerminalString(event, "job"))
+		tool := HarnessSanitizeLine(harnessTerminalString(event, "tool"))
+		state := harnessTerminalString(event, "status")
+		if reason := harnessTerminalString(event, "stopReason"); reason != "" {
+			state = reason
+		}
+		text := fmt.Sprintf("Job %s · %s · %s", job, tool, HarnessSanitizeLine(state))
+		if output := HarnessSanitizeLine(harnessTerminalString(event, "output")); output != "" {
+			text += " · " + output
+		}
+		self.noteWithLock(prefix, text)
 	case HarnessEventLoop:
 		self.noteWithLock(prefix, "Repeated tool calls ("+HarnessSanitizeLine(harnessTerminalString(event, "stage"))+")")
 	case HarnessEventMessageStart:

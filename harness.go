@@ -206,6 +206,8 @@ func RegisterHarnessTurnHook(name string, hook HarnessTurnHook) {
 
 // What a Harness is built on.
 type HarnessArgs struct {
+	// A content-free notification after the first successful checkpoint.
+	FirstPassWake func()
 	// Nil takes DefaultHarnessSettings.
 	Settings *HarnessSettings
 	Log      Logger
@@ -437,6 +439,7 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
+	firstPassWake   func()
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
 	log             Logger
@@ -523,6 +526,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		workspaceParent = os.TempDir()
 	}
 	harness := &Harness{
+		firstPassWake:   args.FirstPassWake,
 		settings:        settings,
 		skillSettings:   skillSettings,
 		log:             log,
@@ -623,6 +627,7 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 // The harness alone owns questions, wait records and the state of a parked action.
 func harnessOwnsRunEvent(event *HarnessEvent) bool {
 	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventWait ||
+		event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
 		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
 }
 

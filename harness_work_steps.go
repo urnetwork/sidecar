@@ -159,6 +159,10 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 
 	goal, ready := self.run.work.readyChildren()
 	for _, step := range ready {
+		now := self.harness.clock.Now()
+		if self.canStartStep(step, self.deadlineSnapshot(now), now) != nil {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}

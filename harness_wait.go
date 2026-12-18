@@ -186,7 +186,7 @@ func renderHarnessWait(event *HarnessEvent) ([]string, error) {
 		return nil, ErrHarnessEventInvalid
 	}
 	if record.Phase == HarnessWaitPhaseStart {
-		line := fmt.Sprintf("Waiting on %s (%s, %s)", record.On, record.Cause, record.Row)
+		line := fmt.Sprintf("Waiting on %s (%s, %s, holds %s)", record.On, record.Cause, record.Row, record.Holds)
 		if !record.Deadline.IsZero() {
 			line += fmt.Sprintf(" until %s: %s", record.Deadline.UTC().Format(time.RFC3339), record.Default)
 		}
@@ -376,9 +376,15 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	record := &HarnessWaitRecord{Phase: HarnessWaitPhaseStart, Row: checked.Row, Cause: checked.Cause, On: checked.On,
 		Holds: checked.Holds, Deadline: checked.Deadline, Default: checked.Default, RunId: checked.RunId,
 		CallId: checked.CallId, Started: started}
+	// Keep this exact entry through close, even if its agent is retired.
+	var activity *agentWorkActivity
 	// Standalone gate and dialog callers have a clock but no agent subscriber.
 	if self.waits != nil {
 		self.waits.open(record, self.settings.WaitRunCount)
+		if agent, ok := self.agentOf(checked.AgentId); ok && agent.run.Id() == checked.RunId {
+			activity = &agent.workEntryAgent().workActivity
+			activity.openParallelWait(record)
+		}
 		self.emitWait(checked.AgentId, record)
 	}
 
@@ -407,6 +413,9 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	end.DurationMs = elapsed.Milliseconds()
 	if self.waits != nil {
 		self.waits.close(&end, elapsed, self.settings.WaitRunCount)
+		if activity != nil {
+			activity.closeParallelWait(&end, elapsed)
+		}
 		self.emitWait(checked.AgentId, &end)
 	}
 	if ended == HarnessWaitDeadline {

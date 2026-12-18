@@ -150,6 +150,11 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	if err != nil {
 		return nil, err
 	}
+	if loopCall != nil {
+		action.mayReserve = loopCall.mayReserve
+	} else if call, ok := HarnessCallFromContext(ctx); ok && call.run == self {
+		action.mayReserve = call.mayReserve
+	}
 	action.readerTarget = self.readerTarget(request.Action.Action)
 	action.Detail = request.Detail
 	action.Uses = request.Uses

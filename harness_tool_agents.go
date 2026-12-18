@@ -49,7 +49,7 @@ const (
 	harnessAgentLaunchDescription = "Launches a sub-agent in this Harness on a model from models_list, with instructions it starts on: " +
 		"name it for its task, give it the tools it needs (empty for its profile's set), and optionally a budget in USD per " +
 		"day, month and run, which comes out of yours. A model a rule refuses answers model_refused, one whose disclosure " +
-		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep. " + harnessDelegation
+		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep. " + harnessDelegation + " " + harnessBatchReminder + " " + harnessParallelGuidance
 	harnessAgentPromptDescription = "Sends an agent of this Harness a prompt, or with mode steer delivers it after its current turn, or with " +
 		"follow_up once it has no more work. A prompt to an agent at work is refused: steer or follow up instead."
 	harnessAgentWaitDescription = "Wait for agent or for agents with mode any or all. Return settled answers and those still working at timeout_ms (10 minutes by default). Answers from tainted runs remain untrusted."
@@ -66,7 +66,7 @@ var (
 		`"answer_schema":{"type":"object","description":"Closed answer with booleans, bounded numbers, dates or string enums."},` +
 		`"tools":{"type":"array","items":{"type":"string"},"description":"Its tools; empty for its profile's set."},` +
 		`"intent":{"type":"object","properties":{` + agentWorkIntentSchema(DefaultAgentWorkSettings()) + `},"additionalProperties":false},` +
-		`"paths":{"type":"array","items":{"type":"string"}},` +
+		`"deadline":{"type":"string","format":"date-time"},"paths":{"type":"array","items":{"type":"string"}},` +
 		`"workspace":{"type":"string","enum":["branch","shared"]},` +
 		`"hedge":{"type":"string","enum":["auto","on","off"]},` +
 		`"where":{"type":"string","enum":["local"],"description":"local: in this Harness."},` +
@@ -113,7 +113,7 @@ func init() {
 			tier: HarnessToolTierWrite, execute: harnessAgentPromptCall},
 		{name: HarnessToolAgentWait, description: harnessAgentWaitDescription, schema: harnessAgentWaitSchema,
 			tier: HarnessToolTierRead, execute: harnessAgentWaitCall},
-		{name: HarnessToolJobRead, description: "Read output from your job, optionally starting at a one-based line.", schema: []byte(harnessJobReadSchema),
+		{name: HarnessToolJobRead, description: "Read output from your job, optionally starting at a one-based line. Never poll. Its result comes as a message.", schema: []byte(harnessJobReadSchema),
 			tier: HarnessToolTierRead, execute: harnessJobReadCall},
 		{name: HarnessToolJobWait, description: "Wait for any or all named jobs, returning completed results at the timeout.", schema: []byte(harnessJobWaitSchema),
 			tier: HarnessToolTierRead, execute: harnessJobWaitCall},
@@ -235,6 +235,7 @@ func harnessNanoUsdOf(usd float64) uint64 {
 type harnessAgentLaunchIn struct {
 	AnswerSchema json.RawMessage `json:"answer_schema,omitempty"`
 	Intent       json.RawMessage `json:"intent,omitempty"`
+	Deadline     time.Time       `json:"deadline,omitzero"`
 	Paths        []string        `json:"paths,omitempty"`
 	Workspace    string          `json:"workspace,omitempty"`
 	Hedge        HarnessHedge    `json:"hedge,omitempty"`
@@ -274,7 +275,7 @@ func harnessAgentLaunchCall(ctx context.Context, tool *harnessAgentTool, call *H
 	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, errHarnessAgentArguments
 	}
-	spec := &HarnessLaunchSpec{AnswerSchema: in.AnswerSchema, Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
+	spec := &HarnessLaunchSpec{Deadline: in.Deadline, AnswerSchema: in.AnswerSchema, Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
 	if in.Budget != nil {
 		spec.Budget = &HarnessBudget{DayNanoUsd: harnessNanoUsdOf(in.Budget.Day), MonthNanoUsd: harnessNanoUsdOf(in.Budget.Month),
 			RunNanoUsd: harnessNanoUsdOf(in.Budget.Run)}
@@ -373,15 +374,20 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if err != nil {
 		return nil, err
 	}
-	wait := &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: caller.run.Id(), AgentId: caller.id,
+	wait := &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: call.Run().Id(), AgentId: call.AgentId(),
 		Deadline: tool.harness.clock.Now().Add(timeout), On: "agent " + target.name, CallId: call.ToolCallId()}
 	settled := false
-	caller.yieldWorkSlot(ctx, func() {
+	waitForAgent := func() {
 		target.stateLock.Lock()
 		idle := target.idle
 		target.stateLock.Unlock()
 		settled = tool.harness.Wait(ctx, wait, idle, nil) == nil
-	})
+	}
+	if caller == nil {
+		waitForAgent()
+	} else {
+		caller.yieldWorkSlot(ctx, waitForAgent)
+	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

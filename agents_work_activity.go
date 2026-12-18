@@ -34,24 +34,28 @@ type AgentWorkAttention struct {
 // An authorized observation of an agent, from local execution, live attach or
 // its latest status. ScopeRunId identifies the entry's run for this observation.
 type AgentWorkMember struct {
-	AgentId    Id
-	RunId      Id
-	ScopeRunId Id
-	DeviceId   Id
-	Reachable  bool
-	Running    bool
-	External   bool
-	Busy       AgentState
-	Activity   string
-	LastActive time.Time
-	Attention  []AgentWorkAttention
-	Progress   *AgentWorkProgress
+	AgentId      Id
+	RunId        Id
+	ScopeRunId   Id
+	DeviceId     Id
+	Reachable    bool
+	Running      bool
+	RunningCount int
+	Waits        []HarnessWaitRecord
+	External     bool
+	Busy         AgentState
+	Activity     string
+	LastActive   time.Time
+	Attention    []AgentWorkAttention
+	Progress     *AgentWorkProgress
 	// Authenticated status work for older native writers or a current fallback.
 	Work *AgentWorkSnapshot
 }
 
 // A work view's four-state busy indicator and its independent human waits.
 type AgentWorkActivity struct {
+	RunningCount   int                 `json:"running_count,omitempty"`
+	Waits          []HarnessWaitRecord `json:"waits,omitempty"`
 	Busy           AgentState          `json:"busy"`
 	Activity       string              `json:"activity,omitempty"`
 	LastActive     time.Time           `json:"last_active,omitzero"`
@@ -118,6 +122,8 @@ func ProjectAgentWorkRun(runId Id, entryAgentId Id, members []AgentWorkMember, r
 			continue
 		}
 		reachableDeviceIds[member.DeviceId] = true
+		view.RunningCount += member.RunningCount
+		view.Waits = append(view.Waits, member.Waits...)
 		if member.Running {
 			runningAgentIds[member.AgentId] = true
 		}
@@ -144,6 +150,7 @@ func ProjectAgentWorkRun(runId Id, entryAgentId Id, members []AgentWorkMember, r
 		}
 	}
 	slices.SortFunc(view.OfflineDevices, Id.Cmp)
+	slices.SortFunc(view.Waits, compareHarnessWaits)
 	view.DevicesOffline = len(view.OfflineDevices)
 	view.NeedsYou, view.Oldest = len(attention), attention.oldest()
 	if entryProgress != nil {
@@ -242,6 +249,7 @@ type agentWorkActivity struct {
 	observedAt    time.Time
 	serial        uint64
 	clock         agentWorkTime
+	parallel      harnessParallelClock
 	agentIdStates map[Id]*agentWorkActivityState
 }
 
@@ -283,6 +291,7 @@ func (self *agentWorkActivity) setQueued(agentId Id, queued bool) {
 // An actual invocation, with independent nested waits while it is blocked.
 type agentWorkOperationState struct {
 	label       string
+	tool        bool
 	serial      uint64
 	waitOnly    bool
 	waitActions map[*agentWorkWait]bool
@@ -309,14 +318,21 @@ type agentWorkOperation struct {
 
 // Starts measuring when an invocation is actually entered, not when announced.
 func (self *agentWorkActivity) begin(agentId Id, clock Clock, label string, waitOnly bool, changed func()) *agentWorkOperation {
+	return self.beginOperation(agentId, clock, label, waitOnly, false, changed)
+}
+
+// A tool contributes work only between slot admission and completion, less
+// any interval in which it waits for an answer.
+func (self *agentWorkActivity) beginOperation(agentId Id, clock Clock, label string, waitOnly, tool bool, changed func()) *agentWorkOperation {
+	now := clock.Now()
 	self.stateLock.Lock()
-	at := self.observeWithLock(clock.Now())
+	at := self.observeWithLock(now)
 	state := self.stateWithLock(agentId)
 	self.serial++
-	operation := &agentWorkOperationState{label: label, serial: self.serial, waitOnly: waitOnly}
+	operation := &agentWorkOperationState{label: label, serial: self.serial, waitOnly: waitOnly, tool: tool}
 	state.operations[operation] = true
 	if !waitOnly {
-		self.adjustWithLock(state, at, 1)
+		self.adjustWithLock(state, at, 1, operation.tool)
 	}
 	self.stateLock.Unlock()
 	handle := &agentWorkOperation{activity: self, agentId: agentId, clock: clock, state: operation, changed: changed}
@@ -325,7 +341,11 @@ func (self *agentWorkActivity) begin(agentId Id, clock Clock, label string, wait
 }
 
 // Applies a clock change to the agent and the whole run.
-func (self *agentWorkActivity) adjustWithLock(state *agentWorkActivityState, at time.Time, delta int) {
+func (self *agentWorkActivity) adjustWithLock(state *agentWorkActivityState, at time.Time, delta int, tool bool) {
+	self.parallel.advance(at, self.clock.active)
+	if tool {
+		self.parallel.tools.adjust(at, delta)
+	}
 	state.clock.adjust(at, delta)
 	self.clock.adjust(at, delta)
 	state.lastActive = at
@@ -378,7 +398,7 @@ func (self *agentWorkOperation) finish() {
 		}
 	}
 	if !self.state.waitOnly && len(self.state.waitActions) == 0 {
-		activity.adjustWithLock(state, activity.observeWithLock(self.clock.Now()), -1)
+		activity.adjustWithLock(state, activity.observeWithLock(self.clock.Now()), -1, self.state.tool)
 	}
 	activity.stateLock.Unlock()
 	self.notify()
@@ -396,7 +416,7 @@ func (self *agentWorkOperation) wait(label string, attention *AgentWorkAttention
 	}
 	at := activity.observeWithLock(self.clock.Now())
 	if !self.state.waitOnly && len(self.state.waitActions) == 0 {
-		activity.adjustWithLock(state, at, -1)
+		activity.adjustWithLock(state, at, -1, self.state.tool)
 	}
 	if attention != nil {
 		copy := *attention
@@ -426,7 +446,7 @@ func (self *agentWorkOperation) wait(label string, attention *AgentWorkAttention
 		delete(self.state.waitActions, wait)
 		changed := self.advanceAttentionWithLock(state, wait)
 		if !self.state.waitOnly && len(self.state.waitActions) == 0 {
-			activity.adjustWithLock(state, activity.observeWithLock(self.clock.Now()), 1)
+			activity.adjustWithLock(state, activity.observeWithLock(self.clock.Now()), 1, self.state.tool)
 		}
 		activity.stateLock.Unlock()
 		self.notify()
@@ -446,6 +466,7 @@ func (self *agentWorkActivity) member(agentId Id, at time.Time) (AgentWorkMember
 		return member, 0, self.clock.duration(at)
 	}
 	member.Running, member.LastActive = state.running, state.lastActive.UTC()
+	member.RunningCount = state.clock.active
 	if state.running || state.queued || 0 < len(state.operations) {
 		member.Busy = AgentStateWaiting
 	}
@@ -534,10 +555,14 @@ func harnessObserveToolWork(ctx context.Context, call *HarnessCall) (context.Con
 	switch call.toolName {
 	case HarnessToolAgentWait:
 		label, waitOnly = "waiting for another agent", true
+	case HarnessToolJobWait:
+		label, waitOnly = "waiting for a job", true
 	case "harness_run_wait":
 		label, waitOnly = "waiting for a harness run", true
 	}
-	operation := native.agent.beginWorkOperation(label, waitOnly)
+	agent := native.agent
+	operation := agent.workEntryAgent().workActivity.beginOperation(agent.id, agent.harness.clock, label, waitOnly, true, agent.workActivityChanged)
+	operation.attentionChanged = agent.workAttentionChanged
 	observed := &harnessWorkContext{agent: native.agent, operation: operation}
 	return context.WithValue(ctx, harnessWorkContextKey{}, observed), operation.finish
 }
@@ -682,6 +707,15 @@ func (self *harnessAgent) workMember(at time.Time) (AgentWorkMember, time.Durati
 	entry := self.workEntryAgent()
 	member, own, total := entry.workActivity.member(self.id, at)
 	member.RunId, member.ScopeRunId = self.run.Id(), entry.run.Id()
+	if self.harness.waits != nil {
+		for _, wait := range self.harness.RunWaits(member.RunId).Open {
+			wait.DurationMs = max(int64(0), at.Sub(wait.Started).Milliseconds())
+			member.Waits = append(member.Waits, *wait)
+		}
+		if member.Busy == AgentStateIdle && len(member.Waits) != 0 {
+			member.Busy = AgentStateWaiting
+		}
+	}
 	member.Activity = AgentStatusText(member.Activity, DefaultSkillSettings().StatusActivityCharCount)
 	return member, own, total
 }
@@ -706,6 +740,7 @@ func (self *Harness) WorkActivity(agentId Id, runId Id) (AgentWorkActivity, erro
 	attention.add(member.Attention)
 	return AgentWorkActivity{
 		Busy: member.Busy, Activity: member.Activity, LastActive: member.LastActive,
+		RunningCount: member.RunningCount, Waits: member.Waits,
 		NeedsYou: len(attention), Oldest: attention.oldest(),
 	}, nil
 }

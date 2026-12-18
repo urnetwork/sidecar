@@ -105,7 +105,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		if !method.Network {
 			t.Errorf("%s acts on no one network", method.Name)
 		}
-		wantConfirm := method.Name == HarnessDaemonMethodMemory || method.Name == HarnessDaemonMethodMentor || method.Name == HarnessDaemonMethodRespondUi || method.Name == HarnessDaemonMethodRespondQuestion || method.Name == HarnessDaemonMethodClose
+		wantConfirm := method.Name == HarnessDaemonMethodDeadline || method.Name == HarnessDaemonMethodMemory || method.Name == HarnessDaemonMethodMentor || method.Name == HarnessDaemonMethodRespondUi || method.Name == HarnessDaemonMethodRespondQuestion || method.Name == HarnessDaemonMethodClose
 		if method.Confirm != wantConfirm {
 			t.Errorf("%s: Confirm %t", method.Name, method.Confirm)
 		}
@@ -119,7 +119,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		}
 	}
 	want := []string{HarnessDaemonMethodMemory, HarnessDaemonMethodMentor, HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
-		HarnessDaemonMethodRespondUi, HarnessDaemonMethodRespondQuestion, HarnessDaemonMethodModelSwitch, HarnessDaemonMethodClose}
+		HarnessDaemonMethodRespondUi, HarnessDaemonMethodRespondQuestion, HarnessDaemonMethodDeadline, HarnessDaemonMethodModelSwitch, HarnessDaemonMethodClose}
 	if !slices.Equal(names, want) {
 		t.Fatalf("methods %v, want %v", names, want)
 	}
@@ -1107,5 +1107,38 @@ func TestHarnessUntrustedSteerTaintsWhenQueued(t *testing.T) {
 	})
 	if !fenced {
 		t.Errorf("the injected steer read as %q", texts)
+	}
+}
+
+// A clock can only be changed by a person looking at that run's current card.
+func TestHarnessDaemonDeadlineRefusesStaleOrAgentActions(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil)
+	world.router.script(harnessTextCall("Ready"))
+	harnessPromptIdle(t, agent, "Please finish in 20 minutes")
+	method := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})[HarnessDaemonMethodDeadline]
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	params := &HarnessDeadlineParams{Agent: agent.Id().String()}
+	clock := &HarnessDeadline{}
+	if err := person.call(method, params, clock); err != nil || clock.Run != agent.Run().Id() || clock.Revision == 0 {
+		t.Fatalf("clock %+v, %v", clock, err)
+	}
+	params.Change = &HarnessDeadlineChange{Revision: clock.Revision, Extend: 15 * time.Minute}
+	params.Run = NewId()
+	if err := person.call(method, params, nil); err == nil {
+		t.Fatal("accepted a card from another run")
+	}
+	params.Run = clock.Run
+	for _, caller := range []*testHarnessCaller{{pid: 100}, {pid: 200, confirmed: true}} {
+		if err := caller.call(method, params, nil); !errors.Is(err, ErrHarnessPersonOnly) {
+			t.Fatalf("deadline caller %+v got %v", caller, err)
+		}
+	}
+	var changed HarnessDeadline
+	if err := person.call(method, params, &changed); err != nil || !changed.Due.Equal(clock.Due.Add(15*time.Minute)) {
+		t.Fatalf("change %+v, %v", changed, err)
+	}
+	if err := person.call(method, params, nil); err == nil {
+		t.Fatal("accepted a repeated extension")
 	}
 }

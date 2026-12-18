@@ -220,6 +220,8 @@ const (
 
 // One outward action on its way through §5.4's gate (I-8).
 type SidecarAction struct {
+	// Additional local refusal immediately before a fresh use. Never authorizes.
+	mayReserve func(Id) bool
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool

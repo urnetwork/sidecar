@@ -242,7 +242,9 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	}
 	programId := program.Id
 	spec.Program = &programId
-	start := &harnessAgentStart{}
+	// The authenticated entry's original tools precede any caller or child selection (QD-2024).
+	start := &harnessAgentStart{restrictedProgram: program.Trusted && version.EntryId != (Id{}) &&
+		version.WriterSidecarId != (Id{}) && len(entry.Spec.Tools) > 0 && !slices.Contains(entry.Spec.Tools, AgentToolWorkPlan)}
 	if self.sources.refinement != nil {
 		start.refinement, err = self.sources.refinement(ctx, program.Id, harness)
 		if err != nil {
@@ -412,7 +414,7 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	}
 	strength, controls := self.selectionStrength(resolution), self.selectedSettings(resolution)
 	skillText = self.withThreadGuidance(strength, controls, skillText)
-	if _, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile,
+	if _, err := newHarnessStrengthToolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile,
 		slices.Clone(spec.Tools), skillText, harnessToolBudget(self.settings, resolution.Entry)); err != nil {
 		if errors.Is(err, ErrHarnessToolBudget) || errors.Is(err, ErrHarnessToolOutsideProfile) {
 			return refuse(ProgramRunRefusedTools, err.Error(), err)

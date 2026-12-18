@@ -107,6 +107,7 @@ var (
 // the call's id, Emit for the tool's cards and Ask for a ui_request, and whether a person watches. Built by the loop
 // for each call; safe for concurrent use.
 type HarnessCall struct {
+	timer    *harnessTimedAction
 	job      *harnessJob
 	readback harnessReadback
 	// A plan-first turn may execute only reads.
@@ -348,8 +349,11 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		return nil, ErrHarnessToolUngated
 	}
 	call.tier = tier
-	ctx, done := harnessObserveToolWork(ctx, call)
-	defer done()
+	if call.agent != nil && call.resumingTier == "" {
+		if err := call.agent.deadlineTool(tier, spec, tool); err != nil {
+			return nil, err
+		}
+	}
 	if tier == HarnessToolTierOutward {
 		call.gated.Store(true)
 		outward, ok := tool.(HarnessOutwardTool)
@@ -380,6 +384,8 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 			return nil, err
 		}
 	}
+	ctx, done := harnessObserveToolWork(ctx, call)
+	defer done()
 	result, err := tool.Execute(harnessCallContext(ctx, call), call.toolCallId, args, update)
 	if call.parkedRequest != nil {
 		return nil, call.parkedRequest
