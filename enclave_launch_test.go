@@ -322,3 +322,46 @@ func TestEnclaveLaunchSelectedProvider(t *testing.T) {
 		t.Fatal("a seller change reached approval", err)
 	}
 }
+
+// Bind offers to the same synthetic host that counts approval and launch.
+type testEnclaveMachineHost struct {
+	*testEnclaveLaunch
+	shapes []*EnclaveShape
+}
+
+// Return the host's own slice to exercise copy isolation.
+func (self *testEnclaveMachineHost) EnclaveShapes(ctx context.Context) ([]*EnclaveShape, error) {
+	return self.shapes, nil
+}
+
+// A display preference confers no attestation and never changes a label.
+func TestLabelUnchanged(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	host := &testEnclaveMachineHost{testEnclaveLaunch: test}
+	test.launch.host = host
+	if _, err := test.launch.Machines(t.Context()); !errors.Is(err, ErrEnclaveNoProvider) {
+		t.Fatal("offered an unverified machine", err)
+	}
+	host.shapes = []*EnclaveShape{
+		{Provider: "first", ShapeId: "cpu-4", Label: "A1", Cpu: ComputePolicyCpuTdx},
+		{Provider: EnclaveProviderCathedral, ShapeId: "cpu-1"},
+		{Provider: "second", ShapeId: "cpu-2", Label: "AP", Cpu: ComputePolicyCpuSnp},
+		{Provider: "third", ShapeId: "cpu-8", Label: "A1", Cpu: ComputePolicyCpuSnp},
+	}
+	offers, err := test.launch.Machines(t.Context())
+	if err != nil || len(offers) != len(host.shapes) {
+		t.Fatal(offers, err)
+	}
+	for i, original := range []int{2, 3, 0, 1} {
+		if *offers[i] != *host.shapes[original] || offers[i] == host.shapes[original] {
+			t.Fatalf("offer %d changed or exposed its catalog", i)
+		}
+	}
+	host.shapes[1].Label = "A1"
+	if _, err := test.launch.Machines(t.Context()); !errors.Is(err, ErrEnclaveShapeUnoffered) {
+		t.Fatal("upgraded an unattested room", err)
+	}
+	if test.request != nil || test.done != nil {
+		t.Fatal("a listing attempted an approval or launch")
+	}
+}
