@@ -15,7 +15,7 @@
 // first message (entry 25 §50.4's body, D-CACHE-5, harness_prefix.go), so every agent of a run on one model and profile
 // sends the same head.
 //
-// Until the integration skills split the sidecar skill (owner decision 819), its core is the profile's whole text.
+// In both modes the core is followed by skill_read's list of the selected areas (owner decision 819).
 // The turn cap and the summary and plan reminders follow the mode in harness_mode_dispatch.go and agents_summary.go.
 
 package sidecar
@@ -43,13 +43,16 @@ const (
 	harnessToolToolsLoad   = "tools_load"
 )
 
-// The skill section's text after the salt line for mode: the sidecar skill for guided, the lean prompt and the
-// skill's core for lean.
-func harnessModeSkillText(mode HarnessMode, skillText string) string {
+// The skill section's text after the salt line for mode: for guided, the strong harness's taught paragraphs where it
+// has any (§36.10's, Harness.threadsTaught) and the sidecar skill; for lean, the lean prompt and the skill's core.
+func harnessModeSkillText(mode HarnessMode, taught string, skillText string) string {
 	if mode.effective() == HarnessModeLean {
 		return harnessLeanPrompt + "\n\n" + skillText
 	}
-	return skillText
+	if taught == "" {
+		return skillText
+	}
+	return taught + "\n\n" + skillText
 }
 
 // The tools lean mode starts with: the small set, then its own additions, each named once.
@@ -87,7 +90,7 @@ func newHarnessLeanToolSet(settings *HarnessSettings, registry *HarnessToolRegis
 		}
 		set.add(name, tool, spec)
 	}
-	if tokens := set.tokens(settings, harnessModeSkillText(HarnessModeLean, skillText)); budget < tokens {
+	if tokens := set.tokens(settings, harnessModeSkillText(HarnessModeLean, "", skillText)); budget < tokens {
 		return nil, fmt.Errorf("%w: %d tokens for a budget of %d", ErrHarnessToolBudget, tokens, budget)
 	}
 	return set, nil
@@ -108,8 +111,8 @@ func newHarnessModeToolSet(settings *HarnessSettings, registry *HarnessToolRegis
 // 4): the spec's instructions open the first message instead (harness_prefix.go). A continuation also writes the
 // instructions section empty, so a run recorded before they moved, whose system text still ends with them, sends them
 // only where its opening now puts them.
-func harnessModeSections(mode HarnessMode, saltLine string, skillText string, toolSet *harnessToolSet, standingInstructions string, continued bool) []*HarnessPiSection {
-	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessModeSkillText(mode, skillText))}}
+func harnessModeSections(mode HarnessMode, saltLine string, taught string, skillText string, toolSet *harnessToolSet, standingInstructions string, continued bool) []*HarnessPiSection {
+	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessModeSkillText(mode, taught, skillText))}}
 	for _, skill := range toolSet.skills {
 		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
 	}
@@ -117,6 +120,13 @@ func harnessModeSections(mode HarnessMode, saltLine string, skillText string, to
 		sections = append(sections, &HarnessPiSection{Name: harnessPersonInstructionsSection, Text: standingInstructions})
 	}
 	if continued {
+		// A continuation patches the parent by section name. Clear a list the new run no longer offers, and
+		// clear the support body that older releases included directly. Empty sections render no text.
+		for _, name := range []string{harnessSkillReadSection, SupportSkillName} {
+			if !slices.ContainsFunc(toolSet.skills, func(skill *HarnessToolSkill) bool { return skill.Name == name }) {
+				sections = append(sections, &HarnessPiSection{Name: name})
+			}
+		}
 		sections = append(sections, &HarnessPiSection{Name: sessionHarnessSectionLast})
 	}
 	return sections

@@ -97,6 +97,9 @@ var (
 	ErrRecordDraftUnspoolable = errors.New("record draft too large to spool")
 	// A program version could not reach its direct journal and has no predecessor entry id to return.
 	ErrProgramJournalUnavailable = errors.New("program versions require a direct journal")
+	// An open thread's version could not reach the person's own vault stream now (DESIGN-COMPUTE §36.5): nothing was
+	// written, and the thread is not filed.
+	ErrThreadVaultUnavailable = errors.New("open threads require the person's own vault stream")
 	// An entry a write-ahead act waits on did not commit in evs now: the act is refused.
 	ErrRecordNotLanded = errors.New("record entry not landed")
 	// The drain met a record no handler takes, or a draft no log takes yet: it stopped there, leaving that record and
@@ -191,7 +194,9 @@ var recordSidecarAgentSigner func(sidecar *Sidecar) RecordAgentSignFunction
 
 // What a SidecarRecord needs of its sidecar, which Sidecar.Record fills and a test fakes.
 type SidecarRecordArgs struct {
-	SidecarId Id
+	// The local support ring. Nil records no events.
+	SupportLog SupportLogWriter
+	SidecarId  Id
 	// This sidecar's identity key, which every entry it adopts from its own stream must verify under.
 	IdentityPublicKey []byte
 	// The record component's sealed directory, <state>/net/<network_id>/record/ (§5.9).
@@ -569,6 +574,7 @@ type recordCapturePosition struct {
 
 // The writer: routing, sealing, spooling, and the queues the push loop empties.
 type recordWriter struct {
+	support           vaultSupport
 	sidecarId         Id
 	identityPublicKey []byte
 	store             SidecarStore
@@ -651,6 +657,7 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 		log = NewNoopLogger()
 	}
 	return &recordWriter{
+		support:           vaultSupport{log: args.SupportLog},
 		sidecarId:         args.SidecarId,
 		identityPublicKey: bytes.Clone(args.IdentityPublicKey),
 		store:             args.Store,
@@ -1267,6 +1274,10 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 		// A definition needs a signed entry id for its successors. Its writer retries when it can journal directly.
 		return nil, ErrProgramJournalUnavailable
 	}
+	if RecordKind(draft.Kind) == RecordKindThread {
+		// a thread's next version names this one by its entry id, which a spooled draft has not got (thread_store.go)
+		return nil, ErrThreadVaultUnavailable
+	}
 	if draft.bodySource != nil {
 		// the spool holds a body whole, which this one never is: its caller writes it again later (owner decision 815)
 		return nil, fmt.Errorf("%w: a %s of %d bytes", ErrRecordDraftUnspoolable, RecordKind(draft.Kind), draft.bodySource.Size())
@@ -1302,6 +1313,7 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 
 // Counts one gap against a run, when the entry has one.
 func (self *recordWriter) countGap(runId *Id, code string) {
+	self.support.recordGap(code)
 	if runId != nil && self.gap != nil {
 		self.gap(*runId, code)
 	}
@@ -1347,6 +1359,8 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 		var err error
 		if RecordKind(draft.Kind) == RecordKindProgram {
 			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrProgramJournalUnavailable)
+		} else if RecordKind(draft.Kind) == RecordKindThread {
+			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrThreadVaultUnavailable)
 		} else {
 			routes, err = self.routesOf(draft)
 		}

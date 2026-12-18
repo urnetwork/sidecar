@@ -156,3 +156,29 @@ func TestInstallWhoReadsLineOnlyWhereTheInstallAsks(t *testing.T) {
 		t.Fatalf("an install that only reseals:\n%s", resealed)
 	}
 }
+
+// The one-name preview stays visible in a script's log. The dry run leaves the install for --yes.
+func TestInstallWhoReadsWithoutTerminal(t *testing.T) {
+	cli, _, _, state, _ := testInstallBatch(t)
+	cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
+	for _, option := range []string{"--dry-run", "--yes"} {
+		stdout := &bytes.Buffer{}
+		cli.stdout = stdout
+		if code := cli.main(t.Context(), []string{"ur", "install", "codex", option}); code != urExitOk {
+			t.Fatalf("%s: exit %d: %s", option, code, cli.stderr)
+		}
+		output := stdout.String()
+		diffAt := strings.Index(output, "+++ b")
+		notice := testInstallWhoReadsLines["codex"] + "\n" + urInstallHarnessMailSwitchLine + "\n"
+		if diffAt < 0 || strings.Index(output, notice) < diffAt || strings.Count(output, notice) != 1 || strings.Contains(output, "[y/N]") {
+			t.Fatalf("%s: %s", option, output)
+		}
+		if option == "--dry-run" {
+			if entries, err := os.ReadDir(state); err != nil || len(entries) != 0 {
+				t.Fatalf("dry run left state: %v, %v", entries, err)
+			}
+		} else if !strings.Contains(output, "installed in codex") {
+			t.Fatalf("missing install result: %s", output)
+		}
+	}
+}

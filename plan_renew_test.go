@@ -1,0 +1,547 @@
+//go:build !ios_extension && !sidecar_http
+
+// A plan's renewal (DESIGN-COMPUTE §30.6; PLAN-M12-04) on computetest's fake device-code plan issuer (CTEST-M12-08),
+// strict, consuming each renewal token at its first presentation, on the world's clock: three devices renew once, a
+// lost answer asks the person to sign in again, a late answer after a sign-in is dropped, a crash before the note
+// renews then, an idle plan is not renewed, a tier not let in asks nothing, the shared token serves its life, and the
+// policy's plans line governs each renewal. The login comes from a recorded device-code exchange on the fake; no
+// company is called.
+
+package sidecar_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest/computetest"
+)
+
+// The fake's person, and the policy version of the test's plans line.
+const (
+	testPlanPerson        = "plan-person"
+	testPlanPolicyVersion = 11
+)
+
+// The test's plans line: Grok on the fake issuer's synthetic hosts, its device client, and the fake's words.
+func testPlanLine(issuerHost string, clientId string, on bool) []byte {
+	definition := map[string]any{
+		"id": "grok", "name": "Grok", "on": on,
+		"signin": map[string]any{
+			"kind": "device_code", "client_id": clientId, "scopes": []string{"openid", "offline_access", "fixture_plan"},
+			"referrer": "urnetwork-test",
+		},
+		"hosts": map[string]any{"issuer": "https://" + issuerHost, "api": "https://api.grok.plan.example"},
+		"api": map[string]any{
+			"responses": map[string]any{"method": "POST", "path": "/v1/responses"},
+			"models":    map[string]any{"method": "GET", "path": "/v1/models"},
+			"store":     false, "stream": true,
+		},
+		"renewal":    map[string]any{"kind": "strict", "grace_seconds": 0},
+		"errors":     map[string]any{"limit": []string{"plan_limit"}, "not_allowed": []string{"plan_not_allowed"}, "revoked": []string{"refresh_token_reused"}},
+		"disclosure": "plan:grok",
+	}
+	line, err := json.Marshal([]any{definition})
+	if err != nil {
+		panic(err)
+	}
+	return line
+}
+
+// The fake issuer's transport, counting the renewals that reach it, and holding or losing one where a test says.
+type testPlanTransport struct {
+	base http.RoundTripper
+
+	stateLock sync.Mutex
+	renewals  int
+	hold      bool
+	held      chan struct{}
+	release   chan struct{}
+	lose      bool
+}
+
+// See http.RoundTripper.
+func (self *testPlanTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	renewal := false
+	if request.Method == http.MethodPost && request.Body != nil {
+		body, err := io.ReadAll(request.Body)
+		request.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		request.Body = io.NopCloser(bytes.NewReader(body))
+		form, err := url.ParseQuery(string(body))
+		renewal = err == nil && form.Get("grant_type") == "refresh_token"
+	}
+	if !renewal {
+		return self.base.RoundTrip(request)
+	}
+	hold, held, release, lose := func() (bool, chan struct{}, chan struct{}, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.renewals += 1
+		hold, lose := self.hold, self.lose
+		self.hold, self.lose = false, false
+		return hold, self.held, self.release, lose
+	}()
+	if hold {
+		held <- struct{}{}
+		<-release
+	}
+	if lose {
+		// applied at the company, and the answer lost on the way back
+		response, err := self.base.RoundTrip(request)
+		if err == nil {
+			io.Copy(io.Discard, response.Body)
+			response.Body.Close()
+		}
+		return nil, errors.New("test: the connection broke before the answer arrived")
+	}
+	return self.base.RoundTrip(request)
+}
+
+// The renewals that reached the issuer.
+func (self *testPlanTransport) Renewals() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.renewals
+}
+
+// Holds the next renewal before it leaves: its held channel says it is held, and closing its release lets it go.
+func (self *testPlanTransport) HoldNext() (chan struct{}, chan struct{}) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.hold, self.held, self.release = true, make(chan struct{}, 1), make(chan struct{})
+	return self.held, self.release
+}
+
+// Loses the next renewal's answer after the company applied it.
+func (self *testPlanTransport) LoseNext() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lose = true
+}
+
+// A person's world with the fake Grok issuer and the plans line naming it.
+type testPlanFixture struct {
+	t           *testing.T
+	world       *sidecar.ConnectWorldForTest
+	issuer      *computetest.FakePlanIssuer
+	transport   *testPlanTransport
+	definitions *sidecar.PlanDefinitionsForTest
+}
+
+func newTestPlanFixture(t *testing.T) *testPlanFixture {
+	t.Helper()
+	world := sidecar.NewConnectWorldForTest(t, nil)
+	issuer, err := computetest.NewFakePlanIssuer(&computetest.FakePlanIssuerArgs{Kind: computetest.FakePlanGrok, Clock: world.Clock(), Seed: "plan-renew-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(issuer.Close)
+	if err := issuer.AddPerson(testPlanPerson); err != nil {
+		t.Fatal(err)
+	}
+	base := issuer.HttpClient()
+	t.Cleanup(base.CloseIdleConnections)
+	definitions, err := sidecar.NewPlanDefinitionsForTest(testPlanLine(testPlanIssuerHost(t, issuer), issuer.DeviceClientId(), true), testPlanPolicyVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testPlanFixture{t: t, world: world, issuer: issuer, transport: &testPlanTransport{base: base.Transport}, definitions: definitions}
+}
+
+// The issuer's host, from its token endpoint.
+func testPlanIssuerHost(t *testing.T, issuer *computetest.FakePlanIssuer) string {
+	t.Helper()
+	parsed, err := url.Parse(issuer.TokenEndpoint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parsed.Host
+}
+
+// The client every renewal leaves by: the fake's transport through the counting one.
+func (self *testPlanFixture) client() (*http.Client, error) {
+	return &http.Client{Transport: self.transport}, nil
+}
+
+// A new device of the person with its plans.
+func (self *testPlanFixture) device(args *sidecar.ConnectDeviceArgsForTest) *sidecar.PlanDeviceForTest {
+	return self.world.Device(args).PlanDevice(self.definitions, self.client)
+}
+
+// Posts form to address on the fake and reads its JSON answer into result.
+func (self *testPlanFixture) post(address string, form url.Values, result any) int {
+	self.t.Helper()
+	client, _ := self.client()
+	response, err := client.PostForm(address, form)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if result != nil && 0 < len(body) {
+		if err := json.Unmarshal(body, result); err != nil {
+			self.t.Fatalf("the fake's answer %s: %v", body, err)
+		}
+	}
+	return response.StatusCode
+}
+
+// The person's Grok sign-in on device, as a recorded device-code exchange with the fake, saved to the plan store: the
+// sign-in itself is PLAN-M12-06's.
+func (self *testPlanFixture) signIn(device *sidecar.PlanDeviceForTest, hostId string) *sidecar.ConnectionEntry {
+	self.t.Helper()
+	code := struct {
+		DeviceCode string `json:"device_code"`
+		UserCode   string `json:"user_code"`
+		Verify     string `json:"verification_uri"`
+		Interval   int64  `json:"interval"`
+	}{}
+	scope := "openid offline_access fixture_plan"
+	if status := self.post(self.issuer.DeviceCodeEndpoint(), url.Values{"client_id": {self.issuer.DeviceClientId()}, "scope": {scope}}, &code); status != http.StatusOK {
+		self.t.Fatalf("the device code: %d", status)
+	}
+	if status := self.post(code.Verify, url.Values{"user_code": {code.UserCode}, "person": {testPlanPerson}, "decision": {"approve"}}, nil); status != http.StatusNoContent {
+		self.t.Fatalf("the person's answer: %d", status)
+	}
+	self.world.Advance(time.Duration(code.Interval) * time.Second)
+	tokens := struct {
+		Access  string `json:"access_token"`
+		Refresh string `json:"refresh_token"`
+		Expiry  int64  `json:"expires_in"`
+	}{}
+	if status := self.post(self.issuer.TokenEndpoint(), url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"},
+		"client_id": {self.issuer.DeviceClientId()}, "device_code": {code.DeviceCode}}, &tokens); status != http.StatusOK || tokens.Refresh == "" {
+		self.t.Fatalf("the device code's tokens: %d", status)
+	}
+	entry, err := device.Plans.Save(self.t.Context(), &sidecar.PlanSaveArgs{
+		Confirmed:       true,
+		PlanId:          sidecar.PlanIdGrok,
+		Iss:             "https://" + testPlanIssuerHost(self.t, self.issuer),
+		Endpoints:       &sidecar.ServiceEndpoints{Token: self.issuer.TokenEndpoint()},
+		Account:         &sidecar.ConnectionAccount{Name: testPlanPerson + "@example.com"},
+		Subject:         "synthetic-plan-subject",
+		Scopes:          strings.Fields(scope),
+		ClientId:        self.issuer.DeviceClientId(),
+		RefreshToken:    []byte(tokens.Refresh),
+		AccessToken:     []byte(tokens.Access),
+		AccessExpiresAt: self.world.Clock().Now().Add(time.Duration(tokens.Expiry) * time.Second),
+		HostId:          hostId,
+	})
+	if err != nil {
+		self.t.Fatalf("saving the sign-in: %v", err)
+	}
+	return entry
+}
+
+// The code of err's PlanRefusal; empty for none.
+func testPlanRefusalCode(err error) sidecar.PlanRefusalCode {
+	var refusal *sidecar.PlanRefusal
+	if errors.As(err, &refusal) {
+		return refusal.Code
+	}
+	return ""
+}
+
+// One PlanToken's outcome.
+type testPlanAccess struct {
+	token []byte
+	fresh bool
+	err   error
+}
+
+// device's PlanToken for Grok, its token copied and the access cleared.
+func testPlanToken(ctx context.Context, device *sidecar.PlanDeviceForTest) testPlanAccess {
+	access, err := device.Renewal.PlanToken(ctx, sidecar.PlanIdGrok)
+	if err != nil {
+		return testPlanAccess{err: err}
+	}
+	defer access.Clear()
+	return testPlanAccess{token: bytes.Clone(access.AccessToken()), fresh: access.Fresh}
+}
+
+// The two host ids of the tests' devices.
+const (
+	testPlanHostIdA = "0123456789abcdef0123456789abcdef"
+	testPlanHostIdB = "fedcba9876543210fedcba9876543210"
+)
+
+// Three devices call as the shared token lapses, the first's renewal held in flight: the other two wait for its write
+// and use its token, so the issuer sees one renewal, and every device holds the token it brought.
+func TestPlanThreeDevicesRenewOnce(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	laptop := fixture.device(nil)
+	phone := fixture.device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformIos})
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	laptop.Device.Sync(entry.RepoId)
+	phone.Device.Sync(entry.RepoId)
+	desktop.Device.Sync(entry.RepoId)
+	fixture.world.Advance(6 * time.Hour)
+	ctx := t.Context()
+
+	held, release := fixture.transport.HoldNext()
+	results := make(chan testPlanAccess, 3)
+	go func() { results <- testPlanToken(ctx, desktop) }()
+	<-held
+	watching := fixture.world.WatchCount(entry.RepoId)
+	for _, device := range []*sidecar.PlanDeviceForTest{laptop, phone} {
+		go func() { results <- testPlanToken(ctx, device) }()
+	}
+	// both wait on the desktop's attempt before its answer comes
+	for fixture.world.WatchCount(entry.RepoId) < watching+2 {
+		runtime.Gosched()
+	}
+	close(release)
+	tokens := [][]byte{}
+	fresh := 0
+	for range 3 {
+		result := <-results
+		if result.err != nil {
+			t.Fatalf("a device's call: %v", result.err)
+		}
+		tokens = append(tokens, result.token)
+		if result.fresh {
+			fresh += 1
+		}
+	}
+	if renewals := fixture.transport.Renewals(); renewals != 1 {
+		t.Fatalf("the issuer saw %d renewals", renewals)
+	}
+	if fresh != 1 || !bytes.Equal(tokens[0], tokens[1]) || !bytes.Equal(tokens[1], tokens[2]) || !fixture.issuer.CheckAccessToken(string(tokens[0])) {
+		t.Fatal("the devices did not share the one renewal's token")
+	}
+	connection := fixture.world.Connection(entry.RepoId)
+	if connection.Tokens[0].Generation != 2 || connection.Plan.AccessGeneration != 2 || connection.Refresh != nil {
+		t.Fatalf("the login after the renewal: generation %d, access %d", connection.Tokens[0].Generation, connection.Plan.AccessGeneration)
+	}
+}
+
+// A renewal's answer lost after the company applied it ends the login everywhere: the device that presented it and
+// every other device ask the person to sign in again, and nothing presents the token again.
+func TestPlanLostAnswerAsksToSignIn(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	laptop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	laptop.Device.Sync(entry.RepoId)
+	desktop.Device.Sync(entry.RepoId)
+	fixture.world.Advance(6 * time.Hour)
+	ctx := t.Context()
+	fixture.transport.LoseNext()
+	if result := testPlanToken(ctx, desktop); testPlanRefusalCode(result.err) != sidecar.PlanCodeSignInRequired {
+		t.Fatalf("the lost answer: %v", result.err)
+	}
+	connection := fixture.world.Connection(entry.RepoId)
+	if connection.State != sidecar.ConnectionStateRejected || connection.Reason != sidecar.ConnectionReasonRefreshLost || connection.Refresh == nil {
+		t.Fatalf("the login after a lost answer: %s %s", connection.State, connection.Reason)
+	}
+	for _, device := range []*sidecar.PlanDeviceForTest{desktop, laptop} {
+		if result := testPlanToken(ctx, device); testPlanRefusalCode(result.err) != sidecar.PlanCodeSignInRequired {
+			t.Fatalf("a device after the lost answer: %v", result.err)
+		}
+	}
+	if renewals := fixture.transport.Renewals(); renewals != 1 {
+		t.Fatalf("the token was presented %d times", renewals)
+	}
+}
+
+// A renewal's answer that comes after the person signed in again is dropped: the call uses the new sign-in's token,
+// and the login keeps the sign-in's generation.
+func TestPlanLateAnswerAfterReconnectDropped(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	laptop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	laptop.Device.Sync(entry.RepoId)
+	desktop.Device.Sync(entry.RepoId)
+	fixture.world.Advance(6 * time.Hour)
+	ctx := t.Context()
+	held, release := fixture.transport.HoldNext()
+	results := make(chan testPlanAccess, 1)
+	go func() { results <- testPlanToken(ctx, desktop) }()
+	<-held
+	expires := fixture.world.Clock().Now().Add(6 * time.Hour).UnixMilli()
+	if err := laptop.SignInAgainForTest(ctx, entry.RepoId, []byte("renewal-signed-in-again"), []byte("access-signed-in-again"), expires); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	result := <-results
+	if result.err != nil || string(result.token) != "access-signed-in-again" || result.fresh {
+		t.Fatalf("the call after the sign-in: %q %v", result.token, result.err)
+	}
+	connection := fixture.world.Connection(entry.RepoId)
+	if connection.Tokens[0].Generation != 2 || connection.Plan.AccessGeneration != 2 || connection.Refresh != nil ||
+		connection.State != sidecar.ConnectionStateActive {
+		t.Fatalf("the late answer was written: generation %d", connection.Tokens[0].Generation)
+	}
+}
+
+// A device that stops after writing its attempt and before its note never presented the token: its next call, after
+// a restart, notes it and presents it once.
+func TestPlanCrashBeforeNoteRenewsThen(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	fixture.world.Advance(6 * time.Hour)
+	ctx := t.Context()
+	desktop.Device.Notes.FailNoteWrites(1)
+	if result := testPlanToken(ctx, desktop); result.err == nil {
+		t.Fatal("the call went on with no note")
+	}
+	if connection := fixture.world.Connection(entry.RepoId); connection.Refresh == nil || fixture.transport.Renewals() != 0 {
+		t.Fatalf("after the crash: the attempt %v, %d renewals", connection.Refresh, fixture.transport.Renewals())
+	}
+	desktop.Restart()
+	result := testPlanToken(ctx, desktop)
+	if result.err != nil || !result.fresh || fixture.transport.Renewals() != 1 {
+		t.Fatalf("the call after the restart: %v, %d renewals", result.err, fixture.transport.Renewals())
+	}
+	if connection := fixture.world.Connection(entry.RepoId); connection.Refresh != nil || connection.Tokens[0].Generation != 2 {
+		t.Fatal("the attempt did not resolve")
+	}
+}
+
+// Nothing renews a plan no call is using: a day passes with no call and the issuer sees nothing; the next call renews
+// once.
+func TestPlanIdleNotRenewed(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	for range 24 {
+		fixture.world.Advance(time.Hour)
+	}
+	if renewals := fixture.transport.Renewals(); renewals != 0 || fixture.world.Connection(entry.RepoId).Tokens[0].Generation != 1 {
+		t.Fatalf("an idle plan renewed %d times", renewals)
+	}
+	if result := testPlanToken(t.Context(), desktop); result.err != nil || fixture.transport.Renewals() != 1 {
+		t.Fatalf("the first call after a day: %v", result.err)
+	}
+}
+
+// A 403 at renewal means the account's tier is not let in: the login turns off, every call says plan_not_allowed, and
+// no one is asked to sign in again or presents anything more.
+func TestPlanTierNotAllowedAsksNothing(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	if err := fixture.issuer.SetTierAllowed(testPlanPerson, false); err != nil {
+		t.Fatal(err)
+	}
+	fixture.world.Advance(6 * time.Hour)
+	ctx := t.Context()
+	for range 2 {
+		if result := testPlanToken(ctx, desktop); testPlanRefusalCode(result.err) != sidecar.PlanCodeNotAllowed {
+			t.Fatalf("a call of a tier not let in: %v", result.err)
+		}
+	}
+	connection := fixture.world.Connection(entry.RepoId)
+	if connection.State != sidecar.ConnectionStateOff || connection.Reason != sidecar.ConnectionReasonNotAllowed || connection.Refresh != nil {
+		t.Fatalf("the login after the 403: %s %s", connection.State, connection.Reason)
+	}
+	if renewals := fixture.transport.Renewals(); renewals != 1 {
+		t.Fatalf("%d renewals", renewals)
+	}
+}
+
+// Every device uses the shared access token for its life, renewing only near its end, and a renewal by one is the
+// others' too; a 401 with the shared token makes it stale, so the next call renews once, and a 401 with a token the
+// call's own renewal brought ends the login.
+func TestPlanSharedTokenUsedForItsLife(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	laptop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	laptop.Device.Sync(entry.RepoId)
+	desktop.Device.Sync(entry.RepoId)
+	ctx := t.Context()
+	first := testPlanToken(ctx, desktop)
+	if first.err != nil || first.fresh {
+		t.Fatalf("the signed-in token: %v", first.err)
+	}
+	fixture.world.Advance(6*time.Hour - 3*time.Minute)
+	for _, device := range []*sidecar.PlanDeviceForTest{desktop, laptop} {
+		if result := testPlanToken(ctx, device); result.err != nil || !bytes.Equal(result.token, first.token) {
+			t.Fatalf("a device within the token's life: %v", result.err)
+		}
+	}
+	if renewals := fixture.transport.Renewals(); renewals != 0 {
+		t.Fatalf("%d renewals within the token's life", renewals)
+	}
+	fixture.world.Advance(2 * time.Minute)
+	renewed := testPlanToken(ctx, laptop)
+	if renewed.err != nil || !renewed.fresh || bytes.Equal(renewed.token, first.token) {
+		t.Fatalf("the laptop near the token's end: %v", renewed.err)
+	}
+	if result := testPlanToken(ctx, desktop); result.err != nil || !bytes.Equal(result.token, renewed.token) || fixture.transport.Renewals() != 1 {
+		t.Fatalf("the desktop after the laptop's renewal: %v", result.err)
+	}
+
+	shared, err := desktop.Renewal.PlanToken(ctx, sidecar.PlanIdGrok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := desktop.Renewal.PlanUnauthorized(ctx, shared); err != nil {
+		t.Fatalf("a 401 with the shared token: %v", err)
+	}
+	shared.Clear()
+	fresh, err := laptop.Renewal.PlanToken(ctx, sidecar.PlanIdGrok)
+	if err != nil || !fresh.Fresh || fixture.transport.Renewals() != 2 {
+		t.Fatalf("the call after a stale token: %v", err)
+	}
+	if err := laptop.Renewal.PlanUnauthorized(ctx, fresh); testPlanRefusalCode(err) != sidecar.PlanCodeSignInRequired {
+		t.Fatalf("a 401 with a fresh token: %v", err)
+	}
+	fresh.Clear()
+	if connection := fixture.world.Connection(entry.RepoId); connection.State != sidecar.ConnectionStateRejected ||
+		connection.Reason != sidecar.ConnectionReasonUnauthorized {
+		t.Fatalf("the login after a fresh token's 401: %s %s", connection.State, connection.Reason)
+	}
+}
+
+// The newest policy governs each renewal on every device (DEC-10): a plan turned off is refused before anything
+// leaves, and a token endpoint the line no longer lists gets no token.
+func TestPlanRenewalFollowsThePolicy(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	fixture.signIn(desktop, testPlanHostIdA)
+	fixture.world.Advance(6 * time.Hour)
+	ctx := t.Context()
+	host := testPlanIssuerHost(t, fixture.issuer)
+	if err := fixture.definitions.Set(testPlanLine(host, fixture.issuer.DeviceClientId(), false), testPlanPolicyVersion+1); err != nil {
+		t.Fatal(err)
+	}
+	if result := testPlanToken(ctx, desktop); testPlanRefusalCode(result.err) != sidecar.PlanCodeOff {
+		t.Fatalf("a plan turned off: %v", result.err)
+	}
+	if err := fixture.definitions.Set(testPlanLine("auth.moved.plan.example", fixture.issuer.DeviceClientId(), true), testPlanPolicyVersion+2); err != nil {
+		t.Fatal(err)
+	}
+	if result := testPlanToken(ctx, desktop); testPlanRefusalCode(result.err) != sidecar.PlanCodeUnreachable {
+		t.Fatalf("a token endpoint off the plan's hosts: %v", result.err)
+	}
+	if renewals := fixture.transport.Renewals(); renewals != 0 {
+		t.Fatalf("%d renewals left against the policy", renewals)
+	}
+	if err := fixture.definitions.Set(testPlanLine(host, fixture.issuer.DeviceClientId(), true), testPlanPolicyVersion+3); err != nil {
+		t.Fatal(err)
+	}
+	if result := testPlanToken(ctx, desktop); result.err != nil || !result.fresh {
+		t.Fatalf("the plan back on: %v", result.err)
+	}
+}
