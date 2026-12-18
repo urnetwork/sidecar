@@ -336,3 +336,25 @@ func featuredNameReview(name string) (string, error) {
 	}
 	return "", nil
 }
+
+// Public release inputs for the offline daily scan. Include withdrawn pins
+// until the next release. There is no device, installation or policy lookup.
+type ProgramFeaturedSource struct {
+	Name       string
+	Repository string
+	Commit     string
+	TreeSha256 string
+}
+
+// Expose no private import values, approvals, or maintainer evidence.
+func ProgramFeaturedSources() ([]ProgramFeaturedSource, error) {
+	entries, err := readFeaturedRelease(programFeaturedRelease)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]ProgramFeaturedSource, 0, len(entries))
+	for _, entry := range entries {
+		result = append(result, ProgramFeaturedSource{Name: entry.Pin.Name, Repository: entry.Pin.Repo, Commit: entry.Pin.Commit, TreeSha256: entry.Pin.TreeSha256})
+	}
+	return result, nil
+}
