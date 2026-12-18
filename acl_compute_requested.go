@@ -68,12 +68,15 @@ func (self *AclState) harnessRequestOwner(rule *protocol.AclRequestRule, ask *Ac
 	target := AclSidecarSubject(id)
 	owner := self.harnessDeviceMember(target, now.UnixMilli())
 	if owner == (Id{}) {
-		resolved := self.resolve(&target, now.UnixMilli())
-		d := resolved.sidecar
-		if resolved.deny != 0 || d == nil || !self.agentsEnclaveAdmission(d) || !self.EvsMember(id, d.memberId, now) {
+		// An agents' enclave has both member and tags. It deliberately
+		// receives no ordinary ACL subject class. Verify its signed sponsor,
+		// current consent, standing and admission interval for this grant only.
+		d := self.sidecarState(id)
+		sponsor, ok := self.view.Sponsor(id)
+		if d == nil || d.valid || !ok || d.memberGone || !self.agentsEnclaveAdmission(d) || d.memberId != sponsor || !self.EvsMember(id, sponsor, now) {
 			return Id{}
 		}
-		owner = d.memberId
+		owner = sponsor
 	}
 	if member == (Id{}) || owner == member {
 		return Id{}
