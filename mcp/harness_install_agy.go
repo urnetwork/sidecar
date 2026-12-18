@@ -92,6 +92,11 @@ func (self *agyInstallAdapter) projectSettingsFiles(cwd string) []*harnessFile {
 	}
 }
 
+// DESIGN-COMPUTE §2.8's fills for agy, which the install's who-reads line names (§47.7, D-FL-4).
+func (self *agyInstallAdapter) words() harnessWords {
+	return harnessWords{harness: "Antigravity", vendor: "Google", readers: "Google, and for another company's model, that company"}
+}
+
 // --project is refused until §16.7 names Antigravity's project files (QD-1594).
 func (self *agyInstallAdapter) projectRefusal() error {
 	return fmt.Errorf("%w: Antigravity takes a user install only, `ur install agy` without --project: §16.7 names no "+
