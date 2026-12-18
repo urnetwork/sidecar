@@ -4368,6 +4368,8 @@ This section owns `sidecar.Sidecar` (lifecycle, components, events, the outward-
 
 ### 5.4 Sidecar: fields, settings, lifecycle, components
 
+**Reserved approval kinds (QD-1923).** After one-click unsubscribe, reserve 31 `delivery_review` and 32 `threads_finish`. If independent review fails again after the retry on an unattended run, park each outward action under 31. Only the person can answer on an approval-capable device. No standing approval covers it. Drop the action after seven days without an answer. Use 32 to Finish one thread or a batch, or to grant standing approval for a named repository. The person's confirmed Drop of a thread stays separate (DESIGN-COMPUTE.md 16.3, 36.12, 49.8).
+
 **Programs (CA-109, CA-110, QD-1511).** Use kind 28 `program_share` and kind 29 `program_schedule`. Creating a schedule or widening its scope takes kind 29. Use `Sidecar.Authorize` at action version 5 on an approval-capable device. Neither the safety classifier nor a server gate decides these actions. Look up the effect key on the kind-60 share or the kind-59 schedule naming the approval.
 
 **One-click unsubscribe (I-8, QD-1753).** The confirmed one-click unsubscribe is an outward action. Bind the approved effect to the stored message and the exact destination. Require a verified DKIM signature covering both `List-Unsubscribe` and `List-Unsubscribe-Post`. Send the fixed RFC 8058 control value `List-Unsubscribe=One-Click` through the network’s egress as §15.9.2 specifies. Keep the incoming body local. An unrelated valid signature, a changed destination or missing approval authorizes nothing. The live action waits for the gate, signature checks and passkey prerequisite.
@@ -19697,6 +19699,8 @@ A tainted run's restore also needs a decision, and it appends a `restore` entry.
 ### 16.8 Record primitives (X20)
 
 **Standing channel (CA-119, QD-1520).** At `ApprovalDecision` version 4, channel 5 carries `StandingBasis` at 17. Verify the approval id and the stored kind-29 action’s SHA-256 as §16.6 requires.
+
+**Review and Finish (QD-1675, QD-1923).** Reserve the same version-5 `CanonicalAction.device_action` field 90 for the previews of kinds 31 and 32 (§5.4). Each has its own builder and effect lookup. The requesting daemon builds the preview and the approver renders all of it as untrusted text. The reservation grants no authority to a reader that cannot verify the kind or version.
 
 **Program actions (CA-109, CA-110, QD-1675).** Use version 5, kinds 28 and 29 (§5.4). §16.3’s review binds the full effect and SHA-256. `DeviceActionFields` occupies 90. Reserve 91–119.
 
