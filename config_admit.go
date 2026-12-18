@@ -499,13 +499,13 @@ func configPairedAdmissionRow(row *bridge.SidecarRow, sidecarId Id) bool {
 	_, member := configRowMember(row)
 	return member && bytes.Equal(row.GetSidecarId(), sidecarId.Bytes()) &&
 		row.GetCapabilities() == configCapabilityPaired && !row.GetEphemeral() && row.GetNotAfter() == 0 &&
-		row.GetAdmittedAt() != 0 && row.GetParkedAt() == 0 &&
+		row.GetAdmittedAt() != 0 && row.GetLiveSince() >= row.GetAdmittedAt() && row.GetParkedAt() == 0 &&
 		row.GetIdentityAlg() == configIdentityAlgDouble && len(row.GetIdentityKeySha256()) == bridge.SigningKeyHashSize
 }
 
 // A missing reason on an older revoked row does not identify an unpairing.
 func configUnpairedAdmission(row *bridge.SidecarRow, sidecarId Id) bool {
-	return configPairedAdmissionRow(row, sidecarId) && row.GetAdmittedAt() < row.GetRevokedAt() &&
+	return configPairedAdmissionRow(row, sidecarId) && row.GetLiveSince() < row.GetRevokedAt() &&
 		row.GetRevokeReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED
 }
 
@@ -521,7 +521,7 @@ func (self *ConfigState) canAdmitSidecar(admit *protocol.SidecarAdmit, admission
 	if row == nil {
 		return true
 	}
-	if !configPairedAdmissionRow(row, id) || admission.tagged || admission.ephemeral ||
+	if !configPairedAdmissionRow(row, id) || row.GetLiveSince() > self.n || admission.tagged || admission.ephemeral ||
 		admit.GetNotAfter() != 0 || !self.IdentityKeyMatches(id, admit.GetIdentityPublicKey()) ||
 		admit.GetIdentityAlg() != row.GetIdentityAlg() {
 		return false
@@ -541,6 +541,43 @@ func (self *ConfigState) canAdmitSidecar(admit *protocol.SidecarAdmit, admission
 		admit.GetCapabilities()&^configKnownCapabilities == 0
 }
 
+// Judge a replacement at the signed pin and at the position carrying the admission, including when a
+// proposal completes (QD-2048). The current base bounds what even a freshly restored reader can check.
+// A fold or StateAt reconstruction applies the kept verdict, never a new judgment against a later store.
+func (self *ConfigState) checkAdmissionPosition(admit *protocol.SidecarAdmit, admission *configAdmission, timeMs int64) bool {
+	if !self.canAdmitSidecar(admit, admission) {
+		return false
+	}
+	id := admission.sidecarId
+	row := self.sidecars[id]
+	if row == nil {
+		return true
+	}
+	pin := admit.GetHeader().GetAt()
+	if !self.OnChain(pin) {
+		return false
+	}
+	if admit.GetCapabilities() == configCapabilityPaired {
+		return true
+	}
+	if self.base == nil || pin.GetVersion() < self.Base().GetVersion() {
+		return false
+	}
+	then, err := self.StateAt(pin)
+	if err != nil || then.sidecars[id] == nil || !then.canAdmitSidecar(admit, admission) {
+		return false
+	}
+	paired := then.sidecars[id]
+	if paired.GetAdmittedAt() != row.GetAdmittedAt() || !bytes.Equal(paired.GetMemberId(), row.GetMemberId()) {
+		return false
+	}
+	prior, held := then.communityStoreIndexerAt(then.timeMs)
+	current, standing := self.communityStoreIndexerAt(timeMs)
+	return held && standing && prior.At <= then.n && prior.At == current.At &&
+		prior.SidecarId == current.SidecarId && len(prior.Nonce) == configNonceByteCount &&
+		bytes.Equal(prior.Nonce, current.Nonce)
+}
+
 // A SidecarAdmit: this network; a new sidecar_id or one of the same-key transitions above; a double identity key; a
 // member of this state or tags; a not_after above the entry's time for a tagged or ephemeral admission and none for a
 // member device; only known capability bits; and its signers' row.
@@ -553,7 +590,7 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 	if err != nil {
 		return err
 	}
-	if !state.canAdmitSidecar(admit, admission) {
+	if !state.checkAdmissionPosition(admit, admission, statement.timeMs) {
 		return fmt.Errorf("%w: a sidecar_id admitted before", ErrConfigRule)
 	}
 	if !configIdentityKeyValid(admit.GetIdentityPublicKey()) || admit.GetIdentityAlg() != configIdentityAlgDouble {

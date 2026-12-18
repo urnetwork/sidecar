@@ -258,7 +258,7 @@ func storagePairedJoinStands(state *ConfigState, id Id, key []byte, now time.Tim
 		return false
 	}
 	row, standing := state.standingSidecar(id, now.UnixMilli())
-	if !standing || !configPairedAdmissionRow(row, id) || row.GetRevokeReason() != 0 || row.GetAdmittedAt() > state.n {
+	if !standing || !configPairedAdmissionRow(row, id) || row.GetRevokeReason() != 0 || row.GetLiveSince() > state.n {
 		return false
 	}
 	memberId, _ := configRowMember(row)
@@ -267,7 +267,7 @@ func storagePairedJoinStands(state *ConfigState, id Id, key []byte, now time.Tim
 		return false
 	}
 	indexer, designated := state.communityStoreIndexerAt(now.UnixMilli())
-	return designated && indexer.At <= state.n
+	return designated && indexer.At <= state.n && len(indexer.Nonce) == configNonceByteCount
 }
 
 // Whether the state lets an admitted sidecar act at now, as §7.8's exchange judges it (server's

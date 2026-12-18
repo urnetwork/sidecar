@@ -184,7 +184,7 @@ func storagePairedJoinDelta(state *ConfigState, caller ConfigLogCaller, signed *
 		return configLogUnadmitted()
 	}
 	admission, err := configSidecarAdmission(admit)
-	if err != nil || admission.sidecarId != caller.SidecarId || !state.canAdmitSidecar(admit, admission) {
+	if err != nil || admission.sidecarId != caller.SidecarId || !state.checkAdmissionPosition(admit, admission, state.timeMs) {
 		return configLogUnadmitted()
 	}
 	return nil

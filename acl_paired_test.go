@@ -515,6 +515,91 @@ func TestPairedStrongerRevocationPreventsLift(t *testing.T) {
 	net.everyVerifierAgrees()
 }
 
+// Both positions must name the same effective designation, even if a holder retires and is designated again.
+func TestPairedJoinPinsOneStandingDesignation(t *testing.T) {
+	net := newTestConfigNet(t)
+	device := net.admitPaired("phone")
+	first := net.device("first holder", net.ownerMemberId)
+	second := net.device("second holder", net.ownerMemberId)
+	net.admitDevice(net.owner, first, 0)
+	net.admitDevice(net.owner, second, 0)
+	designate := func(holder testConfigDevice) {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	}
+	retire := func(holder testConfigDevice) {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(holder, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, true))
+	}
+	join := func() *protocol.SidecarAdmit { return net.admission(device, nil, false, 0, 0) }
+	refuse := func(admit *protocol.SidecarAdmit) {
+		t.Helper()
+		net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit, ErrConfigRule)
+		verdict, _ := net.propose(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+		if verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigRule) {
+			t.Fatalf("a proposal changed the admission's position check: %v", verdict.Refusal)
+		}
+	}
+	refuse(join())
+	beforeDesignation := join()
+	designate(first)
+	refuse(beforeDesignation)
+	beforeRetirement := join()
+	retire(first)
+	designate(first)
+	refuse(beforeRetirement)
+	designate(second)
+	beforeChange := join()
+	retire(first)
+	// The second designation already existed at the signed pin, but it was not effective there.
+	refuse(beforeChange)
+	beforeBase := join()
+	if verdict := net.fold(net.owner, net.n, 2); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	allowed := func(admit *protocol.SidecarAdmit) bool {
+		t.Helper()
+		admission, err := configSidecarAdmission(admit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return net.log.State().checkAdmissionPosition(admit, admission, net.timeMs)
+	}
+	missing, offChain := join(), join()
+	missing.Header.At = nil
+	offChain.Header.At.Chain[0] ^= 1
+	if allowed(beforeBase) || allowed(missing) || allowed(offChain) {
+		t.Fatal("a pin before the current base, absent or off this chain allowed a join")
+	}
+	matching := join()
+	// An unrelated ordinary admission neither invalidates the signed pin nor requires a pairing.
+	net.admitDevice(net.owner, net.device("other device", net.ownerMemberId), 0)
+	// Even with the same holder and position a different designation nonce does not match.
+	key := configIndexerKey{sidecarId: second.sidecarId, scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK}
+	view := net.log.State()
+	indexer := proto.Clone(view.indexers[key]).(*bridge.IndexerRow)
+	indexer.Nonce[0] ^= 1
+	replaced := newConfigStateBuilder(view, net.n+1, [32]byte{}, net.timeMs+1)
+	replaced.putIndexer(key, indexer)
+	admission, err := configSidecarAdmission(matching)
+	if err != nil || replaced.snapshot().checkAdmissionPosition(matching, admission, net.timeMs+1) {
+		t.Fatalf("the designation nonce did not bind the pinned admission: %v", err)
+	}
+	foldThrough := net.n
+	verdict, _ := net.propose(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, matching)
+	if !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	joinedAt := net.n
+	retire(second)
+	if verdict := net.fold(net.owner, foldThrough, 3); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	row := net.log.State().SidecarRow(device.sidecarId)
+	if row.GetAdmittedAt() != joinedAt || row.GetLiveSince() != joinedAt || row.GetCapabilities() != 0 {
+		t.Fatal("replay judged the accepted replacement against a later designation")
+	}
+	net.everyVerifierAgrees()
+}
+
 // A base that predates field 24 or carries an unrecognized reason never authorizes re-pairing.
 func TestPairedLiftRequiresAnExplicitUnpairing(t *testing.T) {
 	net := newTestConfigNet(t)

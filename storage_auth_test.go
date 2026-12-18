@@ -635,6 +635,7 @@ func TestStoragePeerPairedJoinIsBoundToTheCurrentDesignation(t *testing.T) {
 		}
 	}
 	refuse(peer)
+	beforeDesignation := net.admission(device, nil, false, 0, 0)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
 	net.sync(t)
 	net.networkStore = false
@@ -706,6 +707,7 @@ func TestStoragePeerPairedJoinIsBoundToTheCurrentDesignation(t *testing.T) {
 	for _, refused := range []*bridge.Signed{
 		recovery,
 		{Type: uint32(bridge.SignedType_SIGNED_MEMBER_ADMIT)},
+		statement(beforeDesignation),
 		statement(swap),
 		statement(net.admission(holder, nil, false, 0, 0)),
 		statement(net.admission(device, nil, false, 0, configCapabilityPaired)),
