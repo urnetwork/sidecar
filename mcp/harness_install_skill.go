@@ -80,10 +80,18 @@ func harnessSkillDirectories(adapter harnessInstallAdapter, home string, project
 	return directories
 }
 
+// Claude keeps its own skills with its relocated settings. Agent Skills stay shared at home.
+func (self HarnessInstallLocations) skillDirectories(adapter harnessInstallAdapter, home, project string) []string {
+	if _, claude := adapter.(*claudeInstallAdapter); claude && project == "" && self.ConfigDirectory != "" {
+		return []string{self.ConfigDirectory}
+	}
+	return harnessSkillDirectories(adapter, home, project)
+}
+
 // The skill files an install writes: those of the harness's skills directory, then each mirror's.
 func harnessInstallSkillFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate) []*harnessFile {
 	files := []*harnessFile{}
-	for index, directory := range harnessSkillDirectories(adapter, home, projectDirectory) {
+	for index, directory := range template.locations.skillDirectories(adapter, home, projectDirectory) {
 		for _, file := range harnessSkillFiles(directory, projectDirectory, template) {
 			file.kind.(*harnessSkillFile).mirror = 0 < index
 			files = append(files, file)
@@ -462,14 +470,14 @@ func (self *HarnessInstallPlan) otherSkillRecords() ([]*harnessSkillRecord, erro
 		}
 		seals[peer.Name()] = seal
 	}
-	directory := harnessInstallAdapters[args.Harness].skillDirectory(args.Home, args.ProjectDirectory)
+	directory := args.Locations.skillDirectories(harnessInstallAdapters[args.Harness], args.Home, args.ProjectDirectory)[0]
 	var records []*harnessSkillRecord
 	for _, seal := range seals {
 		adapter, known := harnessInstallAdapters[seal.Harness]
 		if !known {
 			return nil, harnessConfigError("unknown harness in installed state")
 		}
-		other := adapter.skillDirectory(seal.Home, seal.ProjectDirectory)
+		other := seal.Locations.skillDirectories(adapter, seal.Home, seal.ProjectDirectory)[0]
 		if !harnessSameSkillDirectory(directory, other) {
 			continue
 		}
@@ -547,7 +555,7 @@ func (self *HarnessInstallPlan) planSkillRecord(adapter harnessInstallAdapter) e
 		}
 		next.Skills = append(next.Skills, entry)
 	}
-	directories := harnessSkillDirectories(adapter, args.Home, args.ProjectDirectory)
+	directories := args.Locations.skillDirectories(adapter, args.Home, args.ProjectDirectory)
 	directory, mirrors := directories[0], directories[1:]
 	for _, entry := range old.Skills {
 		if _, remains := next.find(entry.Name); remains || entry.WrittenSha256 == "" {
@@ -736,7 +744,7 @@ func (self *HarnessInstallPlan) recoverSkill(record *harnessSkillRecord) error {
 	}
 	record.Pending = nil
 	args := self.args
-	dir := harnessInstallAdapters[args.Harness].skillDirectory(args.Home, args.ProjectDirectory)
+	dir := args.Locations.skillDirectories(harnessInstallAdapters[args.Harness], args.Home, args.ProjectDirectory)[0]
 	path := filepath.Join(dir, harnessSkillsDirectoryName, stage.Entry.Name, harnessSkillFileName)
 	staged := filepath.Join(filepath.Dir(path), stage.Base)
 	content, _, exists, err := self.readSkillFile(staged)
