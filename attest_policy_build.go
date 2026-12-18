@@ -217,6 +217,9 @@ type ComputePolicyModelChange struct {
 	Measured        bool                  `json:"measured,omitempty"`
 	MeasuredOn      string                `json:"measured_on,omitempty"`
 	Frontier        bool                  `json:"frontier,omitempty"`
+	// Replacing a model pin requires measurements for that pin. No count
+	// from its predecessor follows it onto a different model.
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 }
 
 // A catalog model of a TEE provider, by its model part.
@@ -706,7 +709,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
 		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId,
-			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), Amplifiers: change.Amplifiers}
+			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), Amplifiers: change.Amplifiers, BenchCache: slices.Clone(change.BenchCache)}
 		if entry.HarnessSettings != nil {
 			note("model %s of %s: harness settings measured %s", entry.Model, provider.Id, entry.HarnessSettings.MeasuredOn)
 		}
@@ -716,6 +719,21 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		}
 		if index := slices.IndexFunc(provider.Models, func(held *ComputePolicyModel) bool { return held.Model == change.Model }); 0 <= index {
 			note("model %s of %s: its provider id %s, was %s", change.Model, provider.Id, change.ProviderModelId, provider.Models[index].ProviderModelId)
+			if provider.Models[index].ProviderModelId == change.ProviderModelId {
+				// A cache-only update on the same provider pin preserves the signed strength.
+				if change.HarnessStrength == "" && !change.Measured && change.MeasuredOn == "" && !change.Frontier {
+					held := provider.Models[index]
+					entry.HarnessStrength = held.HarnessStrength
+					entry.LegacyHarness = held.LegacyHarness
+					entry.Measured, entry.MeasuredOn, entry.Frontier = held.Measured, held.MeasuredOn, held.Frontier
+				}
+				if change.HarnessSettings == nil {
+					entry.HarnessSettings = provider.Models[index].HarnessSettings.clone()
+				}
+				if change.BenchCache == nil {
+					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)
+				}
+			}
 			provider.Models[index] = entry
 		} else {
 			provider.Models = append(provider.Models, entry)
