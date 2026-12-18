@@ -123,6 +123,11 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	resolvedCall := *toolCall
 	resolvedCall.Name, resolvedCall.Arguments = spec.Name, args
 	call := self.newLoopCall(run, &resolvedCall)
+	// The native plan report writes only to the staged copy of this run.
+	// Keep ordinary writes and item changes blocked until Go.
+	if work, ok := tool.(*harnessWorkTool); ok && spec.BuiltIn && work.name == AgentToolWorkPlan && run != self.run {
+		call.planFirst = false
+	}
 	if self.laterCall(tool, args) {
 		if job != nil {
 			job.later = true
