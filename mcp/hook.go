@@ -398,6 +398,7 @@ func (self *McpServer) HandleHook(ctx context.Context, hello *sidecar.DaemonHell
 		return err
 	}
 	self.noteHookStatus(network, hello, adapter, event)
+	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload)
 	return nil
 }
 
