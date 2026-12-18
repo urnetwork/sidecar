@@ -421,7 +421,7 @@ func TestComputeDifferencesAreReportedAndTheRestFail(t *testing.T) {
 			want: "IndexerSet.enclave_id is 17, and its fence writes 7", mutate: renumber("protocol/config.proto", "IndexerSet", "enclave_id", 17),
 		},
 		{
-			name: "a listed value addition, renumbered", compute: true,
+			name: "a folded key purpose, renumbered",
 			want: "KeyPurpose.KEY_PURPOSE_SSH is 9, and its fence writes 3", mutate: renumberValue(auth, "KeyPurpose", "KEY_PURPOSE_SSH", 9),
 		},
 		{
