@@ -123,6 +123,24 @@ func TestScrubSessionExportReasoning(t *testing.T) {
 		if err != nil || len(page.Rows) != 1 {
 			t.Fatal("missing named record", err)
 		}
+		untrusted := page.Rows[0].Trust == sidecar.RecordTrustUntrusted
+		if untrusted {
+			if !page.Rows[0].Stub || page.Rows[0].Fields != nil || page.Rows[0].StubReason != sidecar.RecordStubUntrusted {
+				t.Fatal("untrusted body reached an ordinary read")
+			}
+			if _, err := projection.Query(t.Context(), &sidecar.RecordQueryArgs{EntryId: &entry.EntryId, Untrusted: true}); !errors.Is(err, sidecar.ErrRecordProjectionNoTaint) {
+				t.Fatal("untrusted named read skipped taint")
+			}
+		}
+		taints := 0
+		taint := func() error {
+			taints++
+			return nil
+		}
+		page, err = projection.Query(t.Context(), &sidecar.RecordQueryArgs{EntryId: &entry.EntryId, Untrusted: true, Taint: taint})
+		if err != nil || len(page.Rows) != 1 || page.Tainted != untrusted {
+			t.Fatal("missing named record under authorized taint", err)
+		}
 		row := page.Rows[0]
 		streams, _ := reader.Reader().Streams(world.world.vaultId)
 		var byCopy *sidecar.RecordQueryCopy
@@ -135,12 +153,15 @@ func TestScrubSessionExportReasoning(t *testing.T) {
 		if byCopy == nil {
 			t.Fatal("missing synthetic copy")
 		}
-		copied, err := projection.Query(t.Context(), &sidecar.RecordQueryArgs{Copy: byCopy})
+		copied, err := projection.Query(t.Context(), &sidecar.RecordQueryArgs{Copy: byCopy, Untrusted: true, Taint: taint})
 		if err != nil || len(copied.Rows) != 1 || copied.Rows[0].EntryId != entry.EntryId ||
 			copied.Rows[0].Stub != row.Stub || !reflect.DeepEqual(copied.Rows[0].Fields, row.Fields) {
 			t.Error("named and copy queries returned different projections", err)
 		}
 
+		if untrusted && taints != 2 || !untrusted && taints != 0 {
+			t.Error("wrong number of taint calls")
+		}
 		switch id {
 		case publicId:
 			if row.Stub || row.Fields["content"] != hex.EncodeToString([]byte(ordinary)) {
@@ -162,11 +183,20 @@ func TestScrubSessionExportReasoning(t *testing.T) {
 	// A vault does not issue a team disclosure packet. Its own confirmed
 	// Open is the operation that would supply an original to that packet.
 	for _, entry := range held {
-		if entry.Kind() != sidecar.RecordKindSessionEntry && hex.EncodeToString(entry.EntryId.Bytes()) != privateId {
+		if entry.Kind() != sidecar.RecordKindSessionEntry && entry.Kind() != sidecar.RecordKindSessionBlob {
 			continue
 		}
 		ids := []sidecar.Id{entry.EntryId}
-		if out, err := reader.Disclosure().Open(t.Context(), &sidecar.RecordOpenArgs{EntryIds: ids, Confirmed: true}); !errors.Is(err, sidecar.ErrRecordDisclosureArgs) || out != nil {
+		out, err := reader.Disclosure().Open(t.Context(), &sidecar.RecordOpenArgs{EntryIds: ids, Confirmed: true})
+		if hex.EncodeToString(entry.EntryId.Bytes()) == publicId {
+			if err != nil || out == nil {
+				t.Fatal("ordinary part refused", err)
+			}
+			packet, err := sidecar.ParseRecordDisclosurePacket(out.Packet)
+			if err != nil || len(packet.Entries) != 1 || !bytes.Equal(packet.Entries[0].Opening.Body, entry.CommittedBody()) {
+				t.Error("ordinary opening changed", err)
+			}
+		} else if !errors.Is(err, sidecar.ErrRecordDisclosureArgs) || out != nil {
 			t.Error("a private reasoning opening was available", err)
 		}
 	}
