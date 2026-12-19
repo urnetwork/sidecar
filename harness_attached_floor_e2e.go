@@ -4,7 +4,20 @@
 // world. There is no harness process, external provider or release override.
 package sidecar
 
-import "context"
+import (
+	"context"
+	"time"
+)
+
+// The transcript supplies each turn explicitly. Keep its wait and refresh
+// jobs on the test thread so timer callbacks cannot consume a later turn.
+type recordedFloorClock struct {
+	Clock
+}
+
+func (recordedFloorClock) AfterFunc(time.Duration, func()) func() bool {
+	return func() bool { return true }
+}
 
 // A transcript for the session, the asking phone and its current signed thread.
 // Tests exercise the actual dispatch queue and read replies from the sender.
@@ -22,6 +35,9 @@ type RecordedFloorSession struct {
 // Only the enrolled member's own fixture agent can be the destination. Reopen
 // the local vault at every use and supply exactly one in-memory recorded path.
 func NewRecordedFloorSessionForTest(phone, laptop *Sidecar, registration *AgentRegistration) (*RecordedFloorSession, error) {
+	if phone == nil || laptop == nil {
+		return nil, errAttachedStale
+	}
 	sender, err := phone.attachedVault()
 	if err != nil {
 		return nil, err
@@ -30,7 +46,8 @@ func NewRecordedFloorSessionForTest(phone, laptop *Sidecar, registration *AgentR
 	if err != nil {
 		return nil, err
 	}
-	if phone.Identity().NetworkId != laptop.Identity().NetworkId || sender.place.sidecarId == recipient.place.sidecarId ||
+	origin, target := phone.Identity(), laptop.Identity()
+	if origin == nil || target == nil || origin.NetworkId != target.NetworkId || sender.place.sidecarId == recipient.place.sidecarId ||
 		sender.place.memberId != recipient.place.memberId || registration == nil || registration.Card == nil ||
 		registration.Name != "floor-review" || registration.Card.Name != registration.Name ||
 		registration.Card.SidecarId != recipient.place.sidecarId || registration.Card.AgentId != registration.AgentId {
@@ -40,6 +57,7 @@ func NewRecordedFloorSessionForTest(phone, laptop *Sidecar, registration *AgentR
 	if err != nil {
 		return nil, err
 	}
+	host.clock = recordedFloorClock{host.clock}
 	if err := host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
 		return nil, err
 	}
@@ -48,7 +66,7 @@ func NewRecordedFloorSessionForTest(phone, laptop *Sidecar, registration *AgentR
 		Idle: true, Permissions: "ask", Path: "hook",
 		Models: []*attachedModel{{Id: "claude-opus-5-5", Name: "Opus 5.5", Efforts: []string{"low", "max"}, By: "subagent"}},
 	}
-	relay := &AttachedHarnessRelay{NetworkId: laptop.Identity().NetworkId, Binary: row.Harness, Agent: string(row.Agent), Version: row.Version}
+	relay := &AttachedHarnessRelay{NetworkId: target.NetworkId, Binary: row.Harness, Agent: string(row.Agent), Version: row.Version}
 	fixture := &RecordedFloorSession{host: host, relay: relay, phone: phone, registration: registration, session: row}
 	host.vault = func() (*attachedVault, error) {
 		vault, err := laptop.attachedVault()
@@ -167,7 +185,41 @@ func (self *RecordedFloorSession) Turn(ctx context.Context, idle bool) (state, r
 	return card.State, card.Reason, len(thread.Messages), self.recorded, self.delivered, nil
 }
 
-// Withdraw only this isolated relay and stop its refresh timer.
+// Withdraw only this isolated relay.
 func (self *RecordedFloorSession) Close(ctx context.Context) error {
 	return self.host.CloseRelay(ctx, self.relay)
+}
+
+// Render a fixed lab recording against the current enrolled device's real
+// policy. Its ids are never published, and there is no send or grant path.
+func RecordedFloorTaskForTest(ctx context.Context, core *Sidecar, binary string) ([]*AttachedModelChoice, error) {
+	if core == nil || (binary != "claude" && binary != "codex") {
+		return nil, errAttachedInput
+	}
+	identity := core.Identity()
+	vault, err := core.attachedVault()
+	if err != nil {
+		return nil, err
+	}
+	if identity == nil || identity.SidecarId != vault.place.sidecarId {
+		return nil, errAttachedStale
+	}
+	if err := core.checkAttachedModel(ctx, binary); err != nil {
+		return nil, err
+	}
+	notices, err := core.ComputeDisclosures(ctx, "en")
+	if err != nil {
+		return nil, err
+	}
+	if current := core.Identity(); current == nil || current.Generation != identity.Generation || current.NetworkId != identity.NetworkId || current.SidecarId != identity.SidecarId {
+		return nil, errAttachedStale
+	}
+	offer := &attachedOffer{
+		device: "private recording", updated: vault.agents.clock.Now(),
+		session: &attachedSession{
+			Session: "recorded-training", Harness: binary, Permissions: "ask", Idle: true,
+			Models: []*attachedModel{{Id: "recorded", Name: "recorded lab", Efforts: []string{"low"}}},
+		},
+	}
+	return attachedChoices(vault, identity.NetworkId, identity.Generation, []*attachedOffer{offer}, notices)
 }

@@ -111,12 +111,21 @@ func (self *Sidecar) supportAgentReaders(ctx context.Context, scope string, vers
 	return supportApprovedReaders(policy, scope, version, supportReleaseReaderPairs())
 }
 
+// The reader source stays fixed for this client and only the enrolled host
+// can authorize a release. Changing disclosure sources cannot change that host.
+func (self *SupportClient) supportAgentReaders(ctx context.Context, scope string, version uint32) (supportReaderPair, error) {
+	if self.recordedReaders != nil {
+		return self.recordedReaders(ctx, scope, version)
+	}
+	return self.host.supportAgentReaders(ctx, scope, version)
+}
+
 // Recheck a sealed item's authorization before presenting or spending its request and before every post.
 func (self *SupportClient) checkAgentReaders(ctx context.Context, item *supportOutboxItem) error {
 	if item.Agent == "" {
 		return nil
 	}
-	readers, err := self.host.supportAgentReaders(ctx, item.Scope, item.Disclosure)
+	readers, err := self.supportAgentReaders(ctx, item.Scope, item.Disclosure)
 	if err != nil {
 		return err
 	}

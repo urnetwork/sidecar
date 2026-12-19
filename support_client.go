@@ -195,12 +195,17 @@ type SupportClientArgs struct {
 	// The service's client, nil for one that verifies against the system's roots: a test sets one trusting its server.
 	HttpClient *http.Client
 	Sources    *SupportSources
+	// A hosted fixture can supply its own signed reader policy while the
+	// actual enrolled host retains ownership of the store and approvals.
+	recordedReaders func(context.Context, string, uint32) (supportReaderPair, error)
 	// No run loop: a test drives each pass itself, so what it reads is what one pass did.
 	manual bool
 }
 
 // A Sidecar's support client.
 type SupportClient struct {
+	recordedReaders func(context.Context, string, uint32) (supportReaderPair, error)
+
 	ctx        context.Context
 	cancel     context.CancelFunc
 	host       supportHost
@@ -279,6 +284,8 @@ func NewSupportClient(args *SupportClientArgs) (*SupportClient, error) {
 		sources = &SupportSources{}
 	}
 	self := &SupportClient{
+		recordedReaders: args.recordedReaders,
+
 		ctx:        ctx,
 		cancel:     cancel,
 		host:       args.Host,
@@ -575,7 +582,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	}
 	var readers supportReaderPair
 	if !person {
-		readers, err = self.host.supportAgentReaders(ctx, scope, disclosureVersion)
+		readers, err = self.supportAgentReaders(ctx, scope, disclosureVersion)
 		if err != nil {
 			return nil, err
 		}
