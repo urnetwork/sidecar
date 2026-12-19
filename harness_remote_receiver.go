@@ -88,6 +88,7 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		return err
 	}
 	session := *args
+	session.receivingAgent = agent
 	session.Settings = self.Settings()
 	session.Authorize = func(ctx context.Context, link HarnessAttachLink, peer Id) error {
 		if peer != header.SidecarId || args.Authorize(ctx, link, peer) != nil {
@@ -104,6 +105,12 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		files = editor.FileSessionHandler(agent.Id())
 	}
 	return ServeHarnessRemoteSession(ctx, &session, func(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+		if command.Type == HarnessRpcGetMessages {
+			if len(command.fields) != 0 {
+				return nil, ErrHarnessRpcRefused
+			}
+			return agent.remoteMessages(ctx, args.Link, command)
+		}
 		if fileSessionCommand(command) && files != nil {
 			return files(ctx, command)
 		}

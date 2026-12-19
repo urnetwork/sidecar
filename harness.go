@@ -530,8 +530,10 @@ type Harness struct {
 	stateLock sync.Mutex
 	// The current host link for confirmed continuations, nil until one is admitted.
 	enclaveLink SessionEnclaveLink
-	agents      map[Id]*harnessAgent
-	closed      bool
+	// Independent receiving connections share the durable confirmation registry.
+	continuationLock sync.Mutex
+	agents           map[Id]*harnessAgent
+	closed           bool
 }
 
 // A Harness over args. Its tools are built for it from their registrations.

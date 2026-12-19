@@ -73,6 +73,8 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 
 	threads, endThreads := self.managementThreads(ctx, link, peer)
 	defer endThreads()
+	sender := &harnessWatchSender{codec: codec, harness: self.harness, authorize: func(ctx context.Context) bool { return self.mayListAgents(ctx, link, peer) }}
+	defer sender.close()
 	for {
 		command, err := codec.ReadCommand()
 		if _, answered := err.(*HarnessRpcRefusal); answered {
@@ -83,6 +85,18 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 		}
 		if err != nil {
 			return err
+		}
+		if command.Type == HarnessRpcUiResponse {
+			if err := sender.answer(ctx, command); err != nil {
+				return err
+			}
+			continue
+		}
+		if command.Type == HarnessRpcManageSubscribe {
+			if err := sender.subscribe(ctx, command); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := self.serveManageCommand(ctx, codec, peer, command, threads); err != nil {
 			return err
@@ -108,6 +122,13 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 	refuse := func(message string) error {
 		return codec.WriteResponse(NewHarnessRpcFailure(command.Id, command.Type, message))
 	}
+	if command.Type == HarnessRpcContinue {
+		response, err := self.continueHere(ctx, codec.link, peer, command)
+		if err != nil || response == nil {
+			return refuse(harnessRpcManageRefusal)
+		}
+		return codec.WriteResponse(response)
+	}
 	if sshRequestedManagement(codec.link) && command.Type != HarnessRpcListAgents && command.Field("agent") == nil {
 		return refuse(harnessRpcManageRefusal)
 	}
@@ -120,6 +141,9 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 			return refuse(harnessRpcManageRefusal)
 		}
 		return codec.WriteResponse(response)
+	}
+	if command.Type == HarnessRpcLaunchAgent && command.Field("program") == nil {
+		return self.launchPerson(ctx, codec, peer, command)
 	}
 	if command.Type == HarnessRpcLaunchAgent && self.programEntry != nil {
 		if command.Origin == nil || command.Origin.Kind != HarnessOriginPerson || !self.mayListAgents(ctx, codec.link, peer) {
@@ -146,6 +170,8 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 	}
 	if sshRequestedManagement(codec.link) {
 		harnessRequestedList(&listing)
+	} else if harnessSponsorPerson(codec.link) {
+		harnessRemoteSummaries(ctx, codec.link, listing.Agents)
 	}
 	response, err := NewHarnessRpcSuccess(command.Id, command.Type, listing)
 	if err != nil {

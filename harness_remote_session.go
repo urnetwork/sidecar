@@ -18,6 +18,9 @@ type HarnessRemoteHandler func(context.Context, *HarnessRpcCommand) (*HarnessRpc
 // Both endpoints require the current grant for the verified person on
 // this exact link. Close must interrupt any in-flight read or write.
 type HarnessRemoteSessionArgs struct {
+	targetName     string
+	sessionId      Id
+	receivingAgent *harnessAgent
 	// Installed only by the verified enclave transport, never a device list grant.
 	enclaveEntry bool
 	fileGuest    Id
@@ -32,6 +35,10 @@ type HarnessRemoteSessionArgs struct {
 // The calling end of one native session. A single request occupies the
 // link until its matching response or closure. Waiting calls may cancel.
 type HarnessRemoteSession struct {
+	life         context.Context
+	targetName   string
+	sessionId    Id
+	stream       *harnessRemoteEventStream
 	enclaveEntry bool
 	fileGuest    Id
 	codec        *HarnessRpcCodec
@@ -64,7 +71,7 @@ func newHarnessRemoteEndpoint(ctx context.Context, args *HarnessRemoteSessionArg
 	}
 	codec := NewHarnessRpcCodec(args.Link, role, args.Settings)
 	session := &HarnessRemoteSession{
-		codec: codec, authorize: args.Authorize, peer: codec.Header().SidecarId,
+		life: ctx, targetName: args.targetName, sessionId: args.sessionId, codec: codec, authorize: args.Authorize, peer: codec.Header().SidecarId,
 		enclaveEntry: args.enclaveEntry && mode == HarnessRpcModeManage && codec.Header().Origin != nil && codec.Header().Origin.Kind == HarnessOriginPerson,
 		runLaunch:    mode == HarnessRpcModeManage && sshDeviceRunLaunch(args.Link, codec.Header().Origin),
 		runList:      mode == HarnessRpcModeManage && sshDeviceRunList(args.Link, codec.Header().Origin),
@@ -158,15 +165,26 @@ func (self *HarnessRemoteSession) call(ctx context.Context, cmd *HarnessRpcComma
 
 // Serialize the signed message and its command in one management slot.
 func (self *HarnessRemoteSession) callAddressed(ctx context.Context, cmd *HarnessRpcCommand, commandType string, explicit *harnessManagementAddress) (*HarnessRpcResponse, error) {
+	return self.callStream(ctx, cmd, commandType, explicit, nil)
+}
+
+// An acknowledged subscription switches the single reader to the event
+// stream while this command still holds the transport request slot.
+func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRpcCommand, commandType string, explicit *harnessManagementAddress, watch *harnessRemoteEventStream) (*HarnessRpcResponse, error) {
 	if self.runLaunch && (commandType != HarnessRpcLaunchAgent && commandType != HarnessRpcManageSubscribe) || cmd == nil || cmd.Origin != nil ||
 		self.codec.Mode() == HarnessRpcModeManage && (cmd.Type != commandType || self.runList && cmd.Type != HarnessRpcListAgents) {
 		return nil, ErrHarnessRpcRefused
 	}
-	if cmd.Field("agent") != nil {
+	if cmd.Type == HarnessRpcContinue {
+		if self.codec.Mode() != HarnessRpcModeManage || commandType != HarnessRpcContinue ||
+			!self.enclaveEntry || self.runList || self.runLaunch || !harnessSponsorPerson(self.codec.link) {
+			return nil, ErrHarnessRpcRefused
+		}
+	} else if cmd.Field("agent") != nil {
 		if self.codec.Mode() != HarnessRpcModeManage || !sshAgentManagement(self.codec.link) {
 			return nil, ErrHarnessRpcRefused
 		}
-		if _, ok := harnessManageCommand(cmd, sshRequestedManagement(self.codec.link)); !ok && cmd.Type != HarnessRpcPrompt && cmd.Type != HarnessRpcSteer && cmd.Type != HarnessRpcFollowUp {
+		if _, ok := harnessManageCommand(cmd, sshRequestedManagement(self.codec.link)); !ok && !(cmd.Type == HarnessRpcUiResponse && harnessSponsorPerson(self.codec.link)) && cmd.Type != HarnessRpcPrompt && cmd.Type != HarnessRpcSteer && cmd.Type != HarnessRpcFollowUp {
 			return nil, ErrHarnessRpcRefused
 		}
 	} else if sshRequestedManagement(self.codec.link) && cmd.Type != HarnessRpcListAgents {
@@ -182,6 +200,9 @@ func (self *HarnessRemoteSession) callAddressed(ctx context.Context, cmd *Harnes
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if watch != nil && self.stream != nil || watch == nil && (cmd.Type == HarnessRpcSubscribe || cmd.Type == HarnessRpcManageSubscribe && !self.runLaunch) {
+		return nil, ErrHarnessRpcRefused
 	}
 	if !self.allowed(ctx) {
 		self.Close()
@@ -206,7 +227,7 @@ func (self *HarnessRemoteSession) callAddressed(ctx context.Context, cmd *Harnes
 		}
 		return nil, err
 	}
-	response, event, err := self.codec.ReadRecord()
+	response, event, err := self.receiveReply(ctx)
 	if err != nil || event != nil || response == nil || response.Id != cmd.Id || response.Command != cmd.Type {
 		self.Close()
 		if ctx.Err() != nil {
@@ -223,6 +244,10 @@ func (self *HarnessRemoteSession) callAddressed(ctx context.Context, cmd *Harnes
 			return nil, ctx.Err()
 		}
 		return nil, ErrHarnessRpcRefused
+	}
+	if watch != nil && response.Success {
+		self.stream = watch
+		go self.receiveEvents(watch)
 	}
 	return response, nil
 }
@@ -242,6 +267,11 @@ func ServeHarnessRemoteSession(ctx context.Context, args *HarnessRemoteSessionAr
 		return err
 	}
 	defer session.Close()
+	var sender *harnessWatchSender
+	if agent := args.receivingAgent; agent != nil {
+		sender = &harnessWatchSender{codec: session.codec, harness: agent.harness, selected: agent.id, authorize: session.allowed}
+		defer sender.close()
+	}
 	for {
 		cmd, err := session.codec.ReadCommand()
 		if _, answered := err.(*HarnessRpcRefusal); answered {
@@ -256,6 +286,18 @@ func ServeHarnessRemoteSession(ctx context.Context, args *HarnessRemoteSessionAr
 		if harnessOriginCheck(cmd.Origin) != nil || cmd.Origin.Kind != HarnessOriginPerson ||
 			cmd.Field("agent") != nil || !session.allowed(ctx) {
 			return ErrHarnessRpcRefused
+		}
+		if cmd.Type == HarnessRpcUiResponse && sender != nil {
+			if err := sender.answer(ctx, cmd); err != nil {
+				return err
+			}
+			continue
+		}
+		if cmd.Type == HarnessRpcSubscribe && sender != nil {
+			if err := sender.subscribe(ctx, cmd); err != nil {
+				return err
+			}
+			continue
 		}
 		id, kind := cmd.Id, cmd.Type
 		response, err := handle(ctx, cmd)

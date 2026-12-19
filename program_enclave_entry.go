@@ -92,12 +92,15 @@ func (self *Sidecar) runProgramInEnclave(ctx context.Context, version *ProgramVe
 	}
 	entry := &programEnclaveEntry{program: args.Program, version: version.EntryId, manifest: ProgramSha256(digest), inputs: args.Inputs}
 	rand.Read(entry.effect[:])
-	session, err := self.ManageRemoteHarness(ctx, "enclave:"+args.Enclave)
+	lease, err := self.OpenHarnessManagement(ctx, "enclave:"+args.Enclave)
 	if err != nil {
 		return nil, err
 	}
-	defer session.Close()
-	if !session.enclaveEntry || session.runList {
+	defer lease.Close()
+	lease.host.lock.Lock()
+	defer lease.host.lock.Unlock()
+	session, err := lease.currentWithLock(ctx)
+	if err != nil || !session.enclaveEntry || session.runList || session.runLaunch || !harnessSponsorPerson(session.codec.link) {
 		return nil, ErrHarnessRpcRefused
 	}
 	current, err := self.ProgramStore()

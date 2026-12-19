@@ -118,6 +118,11 @@ func (self *SessionContinue) previewEnclave(ctx context.Context, spec *SessionCo
 	}
 	link := self.harness.sessionEnclaveLink()
 	if link == nil {
+		if native, ok := self.live.(interface{ sessionLink() SessionEnclaveLink }); ok {
+			link = native.sessionLink()
+		}
+	}
+	if link == nil {
 		return nil, nil, ErrSessionContinueEnclave
 	}
 	target, err := link.LocalTarget(ctx, spec.Enclave)
@@ -185,7 +190,7 @@ type SessionEnclaveContinue struct {
 	continues    *SessionContinue
 	current      func(context.Context) (SessionEnclaveTarget, error)
 	decisions    SidecarStore
-	decisionLock sync.Mutex
+	decisionLock *sync.Mutex
 }
 
 // Current reads the admitted incarnation from the enclave's own state.
@@ -197,7 +202,7 @@ func NewSessionEnclaveContinue(continues *SessionContinue, store SidecarStore, c
 	if err != nil {
 		return nil, err
 	}
-	return &SessionEnclaveContinue{continues: continues, current: current, decisions: decisions}, nil
+	return &SessionEnclaveContinue{continues: continues, current: current, decisions: decisions, decisionLock: &continues.harness.continuationLock}, nil
 }
 
 // Commit before starting an agent. An uncertain outcome requires a new human decision.

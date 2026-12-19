@@ -1,0 +1,102 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+// In-process views and the authenticated daemon use identical closed
+// operations. The daemon also checks peer process ancestry, network and
+// control session before each dispatch and before returning its result.
+package sidecar
+
+import (
+	"context"
+	"sync"
+)
+
+// A view belongs to a concrete control connection and hosted network.
+// A process id by itself cannot identify a session after reconnect.
+type harnessDaemonRemoteOwner struct {
+	done    <-chan struct{}
+	network Id
+	core    *Sidecar
+	peer    int64
+}
+
+// Keep the view until this session's reader reports closure. A caller
+// with no connection lifetime can never open a view.
+type harnessDaemonRemote struct {
+	presence func(*Sidecar) SidecarPresenceCheck
+	lock     sync.Mutex
+	controls map[harnessDaemonRemoteOwner]*HarnessRemoteControl
+	person   func(context.Context, *DaemonCall) bool
+}
+
+// Preserve the existing cross-network ancestry check on every request,
+// including list, polling and release.
+func (self *harnessDaemonRemote) admitted(ctx context.Context, call *DaemonCall) bool {
+	if ctx.Err() != nil || call == nil || !call.Confirmed || call.Hello == nil || call.Hello.PeerPid <= 0 || call.SessionDone == nil ||
+		call.Sidecar == nil || call.NetworkId == (Id{}) || self.person == nil {
+		return false
+	}
+	select {
+	case <-call.SessionDone:
+		return false
+	default:
+	}
+	if !self.person(ctx, call) {
+		return false
+	}
+	enrolled := call.Sidecar.NetworkId()
+	return enrolled != nil && *enrolled == call.NetworkId
+}
+
+// Only the authenticated reader's session lifetime owns this table entry.
+// A single request's shorter deadline cannot release a different view.
+func (self *harnessDaemonRemote) control(call *DaemonCall) *HarnessRemoteControl {
+	key := harnessDaemonRemoteOwner{done: call.SessionDone, network: call.NetworkId, core: call.Sidecar, peer: int64(call.Hello.PeerPid)}
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if existing := self.controls[key]; existing != nil {
+		return existing
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	control := call.Sidecar.NewHarnessRemoteControl(ctx)
+	control.presence = self.presence
+	self.controls[key] = control
+	go func() {
+		<-key.done
+		cancel()
+		self.lock.Lock()
+		delete(self.controls, key)
+		self.lock.Unlock()
+		control.Close()
+	}()
+	return control
+}
+
+// No arbitrary method names, signed origin overrides or untyped proxy
+// requests can cross this boundary.
+func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (any, error) {
+	if !self.admitted(ctx, call) {
+		return nil, ErrHarnessPersonOnly
+	}
+	params := &HarnessRemoteParams{}
+	if !harnessRemoteBody(call.Params, params) || params.Network != call.Network {
+		return nil, errHarnessDaemonParams
+	}
+	control := self.control(call)
+	if !self.admitted(ctx, call) {
+		return nil, ErrHarnessPersonOnly
+	}
+	result, err := control.Call(ctx, params)
+	if !self.admitted(ctx, call) {
+		return nil, ErrHarnessPersonOnly
+	}
+	if err != nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	return result, nil
+}
+
+// Use only the existing local, confirmed network control path.
+func harnessRemoteDaemonMethod(person func(context.Context, *DaemonCall) bool, presence func(*Sidecar) SidecarPresenceCheck) *DaemonMethod {
+	server := &harnessDaemonRemote{controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person, presence: presence}
+	return &DaemonMethod{Name: HarnessDaemonMethodRemote, Network: true, Confirm: true, Handler: server.handle}
+}

@@ -27,6 +27,7 @@ func (self *Sidecar) InstallSshDeviceHarnesses(host RemoteHarnessHost, dial SshD
 	if dial == nil || host.Observe == nil {
 		return nil, ErrRemoteHarnessUnavailable
 	}
+	host.shared = true
 	otherOpen, otherManage := host.Open, host.Manage
 	host.Open = func(ctx context.Context, target RemoteHarnessTarget, sessionId Id) (*HarnessRemoteSessionArgs, error) {
 		if sessionId == (Id{}) {

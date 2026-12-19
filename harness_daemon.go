@@ -226,17 +226,30 @@ type HarnessCloseReply struct {
 
 // What the methods are built on: the Harness a call reaches, and whether its caller runs under a harness.
 type harnessDaemonSource struct {
+	presence     func(*Sidecar) SidecarPresenceCheck
 	harness      func(call *DaemonCall) (*Harness, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
 }
 
 // The methods over each network's Sidecar: its Harness, and its run files' ancestry rule.
 func HarnessDaemonMethods(hosted ...func() []DaemonNetwork) []*DaemonMethod {
+	return harnessDaemonMethodsWithPresence(nil, hosted...)
+}
+
+// Use this daemon's own presence provider after the person's explicit
+// device-key confirmation. No provider means no presence evidence.
+func (self *Daemon) HarnessMethods() []*DaemonMethod {
+	return harnessDaemonMethodsWithPresence(self.PresencePrompt, self.Sidecars)
+}
+
+// Hosted networks remain the source of the independent ancestor check.
+func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceCheck, hosted ...func() []DaemonNetwork) []*DaemonMethod {
 	var networks func() []DaemonNetwork
 	if len(hosted) == 1 {
 		networks = hosted[0]
 	}
 	return harnessDaemonMethods(&harnessDaemonSource{
+		presence: presence,
 		harness: func(call *DaemonCall) (*Harness, error) {
 			if call.Sidecar == nil {
 				return nil, fmt.Errorf("%w: no sidecar runs for this network", ErrComputeComponentUnavailable)
@@ -410,6 +423,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
 	methods := []*DaemonMethod{
+		harnessRemoteDaemonMethod(person, source.presence),
 		{
 			Name: HarnessDaemonMethodMemory, Network: true, Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {

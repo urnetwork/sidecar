@@ -1,0 +1,191 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// The preview is scoped to its own UI and device. Only a fingerprint
+// can cross the control channel.
+func testHarnessKeyPreview(t *testing.T, a *HarnessRemoteControl) *HarnessRemoteKeyPreview {
+	t.Helper()
+	response, err := a.Call(t.Context(), &HarnessRemoteParams{Operation: "register_key_preview"})
+	if err != nil || response == nil || response.Key == nil {
+		t.Fatalf("preview failed: %v", err)
+	}
+	identity := a.core.Identity()
+	key := response.Key
+	if key.Device != identity.SidecarId.String() || key.Network != identity.NetworkId.String() || key.Reference == "" || key.Purpose != "ssh" || !strings.HasPrefix(key.Fingerprint, "SHA256:") {
+		t.Fatal("preview omitted reviewed key details")
+	}
+	var fields map[string]any
+	encoded, err := json.Marshal(key)
+	if err != nil || json.Unmarshal(encoded, &fields) != nil || len(fields) != 5 {
+		t.Fatal("unexpected key material")
+	}
+	return key
+}
+
+// Confirm on a specified control, allowing a deliberate foreign replay.
+func testHarnessConfirmKey(t *testing.T, a *HarnessRemoteControl, key *HarnessRemoteKeyPreview, confirmed bool) error {
+	t.Helper()
+	raw, err := json.Marshal(HarnessRemoteKeyConfirmation{Reference: key.Reference, Confirmed: confirmed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.Call(t.Context(), &HarnessRemoteParams{Operation: "register_key", Body: raw})
+	return err
+}
+
+// A member confirms one specific local key. Replaying a decision, even
+// from another confirmed UI, cannot manufacture an authorization.
+func TestHarnessRemoteDeviceKey(t *testing.T) {
+	device, _, _, transport := newTestSshRegistration(t)
+	keys := testSshComponent(t, device)
+	first := device.NewHarnessRemoteControl(t.Context())
+	other := device.NewHarnessRemoteControl(t.Context())
+	defer first.Close()
+	defer other.Close()
+	if _, err := keys.readSigner(false); err == nil {
+		t.Fatal("ordinary access created a key")
+	}
+	previous := testHarnessKeyPreview(t, first)
+	signer, err := keys.readSigner(false)
+	if err != nil || previous.Fingerprint != ssh.FingerprintSHA256(signer.PublicKey()) {
+		t.Fatalf("wrong fingerprint: %v", err)
+	}
+	current := testHarnessKeyPreview(t, first)
+	if previous.Reference == current.Reference || previous.Fingerprint != current.Fingerprint || testHarnessConfirmKey(t, first, previous, true) == nil || testHarnessConfirmKey(t, other, current, true) == nil {
+		t.Fatal("unbound review")
+	}
+	if testHarnessConfirmKey(t, first, current, false) == nil || testHarnessConfirmKey(t, first, current, true) == nil {
+		t.Fatal("decline left a live reference")
+	}
+	current = testHarnessKeyPreview(t, first)
+	for _, body := range []string{
+		`{"reference":"X","confirmed":false,"confirmed":true}`,
+		`{"reference":"X","Confirmed":true}`,
+		`{"reference":"X","confirmed":true,"origin":"person"}`,
+		`{"reference":"X","confirmed":true}{}`,
+		`{"reference":"X","confirmed":"yes"}`,
+	} {
+		if _, err := first.Call(t.Context(), &HarnessRemoteParams{Operation: "register_key", Body: []byte(strings.ReplaceAll(body, "X", current.Reference))}); err == nil {
+			t.Fatal("malformed confirmation")
+		}
+	}
+	if _, err := first.Call(t.Context(), &HarnessRemoteParams{Operation: "register_key_preview", Harness: "enclave:example"}); err == nil {
+		t.Fatal("preview accepted a target")
+	}
+	if len(transport.posts) != 0 {
+		t.Fatal("preview or refused action posted")
+	}
+	if err := testHarnessConfirmKey(t, first, current, true); err != nil {
+		t.Fatal(err)
+	}
+	if testHarnessConfirmKey(t, first, current, true) == nil {
+		t.Fatal("confirmation replay")
+	}
+	standing := testHarnessKeyPreview(t, other)
+	if err := testHarnessConfirmKey(t, other, standing, true); err != nil || len(transport.posts) != 1 {
+		t.Fatalf("same-key standing: %v (%d posts)", err, len(transport.posts))
+	}
+	next := testHarnessKeyPreview(t, first)
+	first.Close()
+	if testHarnessConfirmKey(t, first, next, true) == nil || first.key != nil {
+		t.Fatal("confirmation after close")
+	}
+}
+
+// Retiring a key or its authority during review revokes the capability.
+// The authenticating operation cannot recreate a deleted seed.
+func TestHarnessRemoteDeviceKeyRevoked(t *testing.T) {
+	device, _, client, transport := newTestSshRegistration(t)
+	keys := testSshComponent(t, device)
+	control := device.NewHarnessRemoteControl(t.Context())
+	defer control.Close()
+	name := "ssh/client/" + device.Identity().SidecarId.String()
+	previous := testHarnessKeyPreview(t, control)
+	if err := device.coreSecrets.Delete(name); err != nil {
+		t.Fatal(err)
+	}
+	if testHarnessConfirmKey(t, control, previous, true) == nil {
+		t.Fatal("key deletion ignored")
+	}
+	if _, err := keys.readSigner(false); err == nil {
+		t.Fatal("recreated key on confirmation")
+	}
+	previous = testHarnessKeyPreview(t, control)
+	if err := device.coreSecrets.Put(name, bytes.Repeat([]byte{0x51}, ed25519.SeedSize)); err != nil {
+		t.Fatal(err)
+	}
+	if testHarnessConfirmKey(t, control, previous, true) == nil {
+		t.Fatal("replacement key confirmed")
+	}
+	current := testHarnessKeyPreview(t, control)
+	if current.Fingerprint == previous.Fingerprint {
+		t.Fatal("fixture did not replace key")
+	}
+	t.Cleanup(device.InstallAuthority(device.authority()))
+	if testHarnessConfirmKey(t, control, current, true) == nil {
+		t.Fatal("survived authority change")
+	}
+	current = testHarnessKeyPreview(t, control)
+	device.instance.Lock()
+	if err := device.instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	if testHarnessConfirmKey(t, control, current, true) == nil {
+		t.Fatal("survived keychain reopen")
+	}
+	current = testHarnessKeyPreview(t, control)
+	client.configLog.Store(transport.net.newReader())
+	if testHarnessConfirmKey(t, control, current, true) == nil || len(transport.posts) != 0 {
+		t.Fatal("registration on replaced state")
+	}
+}
+
+// A lost registration response needs a new explicit confirmation. Even
+// with the new reference only the original signed bytes are retried.
+func TestHarnessRemoteDeviceKeyPending(t *testing.T) {
+	device, _, _, transport := newTestSshRegistration(t)
+	testSshComponent(t, device)
+	a := device.NewHarnessRemoteControl(t.Context())
+	defer a.Close()
+	first := testHarnessKeyPreview(t, a)
+	transport.loseReply = true
+	if err := testHarnessConfirmKey(t, a, first, true); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatal(err)
+	}
+	if testHarnessConfirmKey(t, a, first, true) == nil || len(transport.posts) != 1 {
+		t.Fatal("automatic resubmission")
+	}
+	next := testHarnessKeyPreview(t, a)
+	if err := testHarnessConfirmKey(t, a, next, true); err != nil || len(transport.posts) != 2 || !bytes.Equal(transport.posts[0], transport.posts[1]) {
+		t.Fatalf("pending registration changed: %v", err)
+	}
+}
+
+// The person's original control must still exist when signing starts,
+// even if authority and key have not changed since the preview.
+func TestHarnessRemoteDeviceKeyLostControl(t *testing.T) {
+	device, _, _, transport := newTestSshRegistration(t)
+	testSshComponent(t, device)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a := device.NewHarnessRemoteControl(ctx)
+	defer a.Close()
+	first := testHarnessKeyPreview(t, a)
+	a.presence = func(*Sidecar) SidecarPresenceCheck { a.Close(); return nil }
+	if testHarnessConfirmKey(t, a, first, true) == nil || len(transport.posts) != 0 {
+		t.Fatal("registration after loss of control")
+	}
+}

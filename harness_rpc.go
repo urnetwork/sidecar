@@ -17,7 +17,7 @@
 //	manage     Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, Pi's other
 //	           commands staying in the session mode; and the Harness's ur_list_agents {}, ur_launch_agent {name, model,
 //	           instructions, tools?, budget?, parent, effectKey, program?}, ur_subscribe {from?, agents?, level?},
-//	           ui_response {agent, request_id, …} and ur_continue {run, at, act, agent?, model?, confirmation}
+//	           ui_response {agent, request_id, …} and ur_continue {run, at, act, agent?, model?} with confirmation in the command id
 //	refusals   a command with no id (a non-empty JSON string), one its mode does not take, a manage command naming no
 //	           agent, a ui_response naming no request: each answered with Pi's failed response, the command run never
 //	origin     carried: every command's origin is the session's one, from the verified header, and a line that carries
