@@ -935,7 +935,8 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	var engine *harnessHostLease
 	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hosts != nil {
 		var err error
-		engine, err = self.localLease(ctx, harnessHostWork{kind: "model/" + resolution.Name, model: true, localEngine: true, waiting: self.parent == nil, on: HarnessWait{Holds: HarnessWaitHoldsAgent}})
+		engine, err = self.localLease(ctx, harnessHostWork{kind: "model/" + resolution.Name, model: true, localEngine: true, waiting: self.parent == nil,
+			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})
 		if err != nil {
 			return nil, nil, err
 		}
