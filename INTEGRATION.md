@@ -4183,8 +4183,13 @@ visitors can pay for their own traffic.
 
 **Holds**
 
-- The app receives plain HTTP with a token of at most 5 minutes naming Vic's account, network, network name and the
-  client that signed in, and it verifies against the published keys.
+- The app receives plain HTTP and verifies the HS256 bearer with the secret its sidecar delivered privately
+  for this endpoint. The token names Vic's user id and network. Check the hosted network name and its
+  omission on a local-policy Community sign-in. Only app sign-in names a client.
+  The token expires within five minutes and by the end of the session or grant. Verify the issuer’s ID token separately at the front.
+- Check that missing private delivery returns 503 before the app sees a signed-in request. The retired visitor
+  key URL returns 404. Reject expired, legacy and wrong-origin tokens at the app.
+  No visitor key reaches a browser, a public key set, a log or another service (QD-1781, QD-2168).
 - A visitor's own `Authorization` and `Ur-` headers never reach the app, except on public routes where they pass
   unchanged.
 - Only bytes the edge carried on Vic's connections are charged, to Vic, from the first request with the session until
@@ -4202,7 +4207,7 @@ while sessions are open.
 
 *Uses* sdk: `GetApprovals`, `GetSockets`, `TlsSignIn().SetSignIn`; CLI: `ur bridge public-tls`; services: tlsedge, sockets, api, auth, quota.
 
-*In* `user_web_test.go`, `TestE2eUserWeb2`. *Builds on* S5's audiences, owner decisions 811 to 813.
+*In* `user_web_visitor_test.go`, `TestE2eUserWeb2`. *Builds on* S5's audiences, owner decisions 811 to 813.
 
 <a id="web-3"></a>
 
@@ -21692,8 +21697,11 @@ model that caches by itself.
 **Who** — A visitor with two verified emails and sessions with and without an app client.
 
 1. Check the origin-specific invite digest against both emails and repeat on a second origin. The second origin cannot use the first digest. Enforce the invite limit.
-2. Read the visitor token’s claims. Check the user id for a Team member, the absent client on a browser sign-in and expiry under the controlled clock. The token’s key and MAC follow QD-1781 and are tested where that answer is folded.
-3. Capture service headers on each route. Preserve caller authorization and mixed-case `Ur-` headers only on public routes. No route leaks front cookies or accepts visitor-supplied forwarding headers.
+2. Exercise BR5 against a local service that receives the endpoint secret privately. Verify the HS256 token before reading its claims. Check the exact origin in `iss` and `aud`, the Team user id in `sub` and no `client_id` on browser sign-in. Advance the fixture clock across the minute, five minutes, session expiry and grant expiry. Check reuse only within one session, minute, route and charge state.
+3. Exercise a registered in-process listener and the private desktop handoff. Verify the current token at the intended service. Reject a legacy token, another origin’s token and an expired token independently. Withhold delivery and check 503 with no signed-in request at the service. Repeat after restart and republish. Old generations and stale, unsafe or unlocked files must fail. An anonymous optional request still succeeds.
+4. Check for 404 at `/.well-known/ur/jwks.json` and no secret in forwarded headers, responses or logs. Verify the issuer’s ID keys and the charge grant separately. Require independent visitor service results on T2 and T3 for FS-150 (QD-1781, QD-2168, QD-2170).
+5. Try both member audiences with a v1 cookie and an incomplete v2 cookie. When the verified user is missing, require sign-in on eligible navigations or 401 otherwise, on required and optional routes, before charges or service delivery. Reject an ID token or pending device step without a valid user. Sign in again and prove that the user and member differ and only the user reaches the service as `sub` (QD-2171).
+6. Capture service headers on each route. Preserve caller authorization and mixed-case `Ur-` headers only on public routes. No route leaks front cookies or accepts visitor-supplied forwarding headers.
 
 <a id="merge-10"></a>
 
@@ -22163,7 +22171,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 | [WEB-6](#web-6) Names in the network's own zone | P1 | partial (written) | MCP dns_records, dns_set, dns_delete; sdk GetApprovals; dns, dnsedge, certs services | World, sdk fixture, Pebble | harness: live runner; owner: a delegated test domain |
 
 - WEB-1: `TestE2eUserWeb1` in `user_web_test.go`. Smoke case. Open: browser credential entry, the audience stages, port 8883 client-certificate case, CT-log alarm. Community publish must end within 7 days.
-- WEB-2: `TestE2eUserWeb2` in `user_web_visitor_test.go`. Set routes and visitors-pay at publish time through the CLI. For BR5 pair `TestTlsRefileReplacesThePublicationsGrantInOneTransition` with `TestAclTlsPublishRefileRefusesAnAdditionalEffectiveGrant`, `TestTlsChargeBindFenceWithholdsAnEarlierBind` and sdk's `TestSidecarTlsSignInOffEndsTheChargesAtApi`. Confirm an approval replaces only the current HTTP grant, fences pending binds and reports Off only after api confirms revocation. Ledger open: visitor charges, per-path rules, Connected Apps revoke.
+- WEB-2: `TestE2eUserWeb2` in `user_web_visitor_test.go`. Verify the hosted issuer separately from the local service’s private visitor check. Run [MERGE-9](#merge-9) for the private handoff and independent refusal cases. Set routes and visitors-pay at publish time through the CLI. For BR5 pair `TestTlsRefileReplacesThePublicationsGrantInOneTransition` with `TestAclTlsPublishRefileRefusesAnAdditionalEffectiveGrant`, `TestTlsChargeBindFenceWithholdsAnEarlierBind` and sdk's `TestSidecarTlsSignInOffEndsTheChargesAtApi`. Confirm an approval replaces only the current HTTP grant, fences pending binds and reports Off only after api confirms revocation. Ledger open: visitor charges, per-path rules, Connected Apps revoke.
 - WEB-3: `TestE2eUserWeb3` in `user_web_blog_test.go`. Ledger open: publisher crash, one server's wrong clock, a stale cache at lease lapse, exact transfer settlement.
 - WEB-4: `TestE2eUserWeb4` in `user_web_workers_test.go`. Ledger open: Redis lost and back, cross-network workers, abrupt process loss.
 - WEB-5: `TestE2eUserWeb5` in `user_web_share_test.go`. Ledger open: accounting for unique plaintext offsets across an interrupted transfer.
