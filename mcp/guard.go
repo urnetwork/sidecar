@@ -299,6 +299,13 @@ var mcpGuardRows = []mcpGuardRow{
 		},
 	},
 	{
+		refusal: NewMcpError(McpCodeRefused, "only the device daemon writes session offers", false),
+		refuses: func(target *McpTarget) bool {
+			return target.Kind == McpTargetRepo && target.repoWrite() && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
+				(target.Path == "offers" || strings.HasPrefix(target.Path, "offers/"))
+		},
+	},
+	{
 		refusal: NewMcpError(McpCodeRefused, "MCP never reaches a mailbox's vault entries", false),
 		refuses: func(target *McpTarget) bool {
 			return target.Kind == McpTargetRepo && target.onMailboxVault()

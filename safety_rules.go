@@ -68,6 +68,8 @@ const (
 	SafetyRulePrivateData SafetyRule = 15
 	// A message to support that names a file (27, §28.7).
 	SafetyRuleAttachment SafetyRule = 16
+	// A task, steer or follow-up sent to an attached session (24).
+	SafetyRuleHarnessRun SafetyRule = 17
 	// A target copied from an untrusted source (§27.7), checked at decision time.
 	SafetyRuleUntrustedTarget SafetyRule = 19
 )
@@ -90,6 +92,7 @@ var safetyRuleNames = map[SafetyRule]string{
 	SafetyRuleInputsUnknown:    "inputs_unknown",
 	SafetyRulePrivateData:      "private_data",
 	SafetyRuleAttachment:       "attachment",
+	SafetyRuleHarnessRun:       "harness_run",
 	SafetyRuleUntrustedTarget:  "untrusted_target",
 }
 
@@ -108,11 +111,13 @@ func (self SafetyRule) Known() bool {
 }
 
 // Whether the rule follows from the action alone, so field 70 may carry it for kind: other_member to hidden_text for
-// every kind, and private_data and attachment for kind 27 alone.
+// every kind, private_data and attachment for kind 27, and harness_run for kind 24.
 func (self SafetyRule) InAction(kind SidecarActionKind) bool {
 	switch {
 	case SafetyRuleOtherMember <= self && self <= SafetyRuleHiddenText:
 		return true
+	case self == SafetyRuleHarnessRun:
+		return kind == SidecarActionTaintedSend
 	case self == SafetyRulePrivateData || self == SafetyRuleAttachment:
 		return kind == SidecarActionSupportSend
 	}
@@ -176,6 +181,8 @@ type SafetyAutoFacts struct {
 	PrivateData bool
 	// A message to support naming a file (27).
 	Attachment bool
+	// A run or steer sent to an attached session (24).
+	HarnessRun bool
 }
 
 // Field 70 for an action of kind (see the file comment): its basis and the rules that follow from facts, ascending;
@@ -209,6 +216,7 @@ func SafetyAutoFields(kind SidecarActionKind, facts *SafetyAutoFacts, settings *
 	add(SafetyHiddenText(facts.Text), SafetyRuleHiddenText)
 	add(facts.PrivateData, SafetyRulePrivateData)
 	add(facts.Attachment, SafetyRuleAttachment)
+	add(facts.HarnessRun, SafetyRuleHarnessRun)
 	basis := safetyAutoBasisTaint
 	if facts.OutwardInAnyRun {
 		basis = safetyAutoBasisAlways

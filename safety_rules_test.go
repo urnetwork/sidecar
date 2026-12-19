@@ -30,7 +30,7 @@ func TestSafetyRuleNumbersAreTheDesigns(t *testing.T) {
 	names := []string{
 		"other_member", "reaches_people", "unclassified", "own_definition", "interactive", "continue_run",
 		"private_container", "amount", "secret", "hidden_text", "new_destination", "audience", "flagged_url",
-		"inputs_unknown", "private_data", "attachment",
+		"inputs_unknown", "private_data", "attachment", "harness_run",
 	}
 	for i, name := range names {
 		rule := SafetyRule(i + 1)
@@ -46,7 +46,7 @@ func TestSafetyRuleNumbersAreTheDesigns(t *testing.T) {
 			t.Errorf("kind %d accepted a rule that requires a check at decision time", kind)
 		}
 	}
-	if SafetyRule(0).Known() || SafetyRule(17).Known() || SafetyRule(18).Known() || SafetyRule(20).Known() {
+	if SafetyRule(0).Known() || SafetyRule(18).Known() || SafetyRule(20).Known() {
 		t.Error("a rule §27.7 does not give reads as known")
 	}
 	if uint32(SafetyRuleOtherMember) != approvalComputeAutoRuleFirst || uint32(SafetyRuleHiddenText) != approvalComputeAutoRuleLast ||
@@ -60,6 +60,9 @@ func TestSafetyRuleNumbersAreTheDesigns(t *testing.T) {
 		inAction := rule <= SafetyRuleHiddenText
 		if rule.InAction(SidecarActionFetchUnlistedUrl) != inAction {
 			t.Errorf("%s in a kind-23 action: %v", rule, rule.InAction(SidecarActionFetchUnlistedUrl))
+		}
+		if rule.InAction(SidecarActionTaintedSend) != (inAction || rule == SafetyRuleHarnessRun) {
+			t.Errorf("%s in a kind-24 action", rule)
 		}
 		support := inAction || rule == SafetyRulePrivateData || rule == SafetyRuleAttachment
 		if rule.InAction(SidecarActionSupportSend) != support {

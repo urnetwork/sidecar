@@ -1,6 +1,6 @@
 --- a/$HOME/.gemini/config/mcp_config.json
 +++ b/$HOME/.gemini/config/mcp_config.json
-@@ -1,6 +1,12 @@
+@@ -1,6 +1,16 @@
  {
    "mcpServers": {
 -    "user-server": {"command": "/fixture/user-server", "args": ["--fixture"]}
@@ -8,7 +8,11 @@
 +    "ur": {
 +      "command": "/opt/ur/bin/ur",
 +      "args": [
-+        "mcp"
++        "mcp",
++        "--harness",
++        "agy",
++        "--agent",
++        "agy"
 +      ]
 +    }
    },

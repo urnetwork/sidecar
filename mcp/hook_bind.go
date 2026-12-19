@@ -600,6 +600,7 @@ func (self *RunBinder) spoolTaintHandler(ctx context.Context, runs *sidecar.RunS
 
 // Ends a session's bindings: a placeholder that holds a file starts its retention, so the sweep removes it in time.
 func (self *McpSession) close() {
+	self.server.attached.closeSession(context.Background(), self)
 	self.stateLock.Lock()
 	humanRuns := self.humanRuns
 	self.humanRuns = nil

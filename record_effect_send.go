@@ -68,6 +68,9 @@ func (self *Sidecar) taintedSendLookup(ctx context.Context, canonical []byte, ef
 		return &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: fmt.Errorf("%w: kind %d", ErrSidecarActionInvalid, stored.Action.GetKind())}, nil
 	}
 	tool := stored.Action.GetTool()
+	if device := stored.Action.GetDeviceAction(); device != nil {
+		tool = device.GetTool()
+	}
 	lookup := func() SidecarEffectLookup {
 		self.records.stateLock.Lock()
 		defer self.records.stateLock.Unlock()

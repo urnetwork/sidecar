@@ -144,6 +144,7 @@ const (
 	harnessGuardRowHarnessConfig   = "harness config"
 	harnessGuardRowEditorDraft     = "editor draft"
 	harnessGuardRowHostStatus      = "host status"
+	harnessGuardRowOffers          = "session offers"
 	harnessGuardRowMailboxVault    = "mailbox vault"
 	harnessGuardRowInboxSettings   = "inbox settings"
 	harnessGuardRowRecipients      = "recipients"
@@ -284,6 +285,13 @@ var harnessGuardRows = []harnessGuardRow{
 		refusal: newHarnessGuardRefusal(harnessGuardRowHostStatus, "host reports are private to the person"),
 		refuses: func(target *harnessGuardTarget) bool {
 			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && harnessGuardFamily(target.Path, "hosts")
+		},
+	},
+	{
+		refusal: newHarnessGuardRefusal(harnessGuardRowOffers, "only the device daemon writes session offers"),
+		refuses: func(target *harnessGuardTarget) bool {
+			return target.Kind == harnessTargetRepo && target.repoWrite() && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
+				(target.Path == "offers" || strings.HasPrefix(target.Path, "offers/"))
 		},
 	},
 	{

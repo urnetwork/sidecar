@@ -293,3 +293,11 @@ func TestRecordAttachedRunDescriptor(t *testing.T) {
 		}
 	}
 }
+
+// The number appears in a tainted send's action and in its automatic-approval refusal.
+func TestRecordHarnessRuleDescriptor(t *testing.T) {
+	rule := AutoRule_AUTO_RULE_HARNESS_RUN
+	if rule.Number() != 17 || rule.String() != "AUTO_RULE_HARNESS_RUN" || AutoRule_AUTO_RULE_ATTACHMENT.Number() != 16 {
+		t.Fatal("attached harness rule displaced a previously assigned number")
+	}
+}

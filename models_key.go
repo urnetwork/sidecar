@@ -340,6 +340,9 @@ func (self *harnessModelsLimits) checkGlob(glob string) error {
 	if glob == "" || self.infer.NameMaxByteCount < len(glob) {
 		return fmt.Errorf("a glob of 1 to %d bytes", self.infer.NameMaxByteCount)
 	}
+	if aclAttachedProvider(glob) || glob == "harness:*" && self.settings.AllowGlobWildcardMaxCount > 0 {
+		return nil
+	}
 	wildcardCount := 0
 	for i := 0; i < len(glob); i += 1 {
 		c := glob[i]

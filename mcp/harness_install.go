@@ -188,12 +188,13 @@ func newHarnessTemplate(harness string, urPath string, agent string, instance st
 	}
 }
 
-// The MCP entry's arguments: ur mcp, its agent and its instance.
+// The sealed MCP entry names its binary, initial card label and instance (§7.12).
 func (self *harnessTemplate) mcpArgs() []string {
-	args := []string{"mcp"}
-	if self.agent != "" {
-		args = append(args, "--agent", self.agent)
+	agent := self.agent
+	if agent == "" {
+		agent = self.harness
 	}
+	args := []string{"mcp", "--harness", self.harness, "--agent", agent}
 	if self.instance != "" {
 		args = append(args, "--instance", self.instance)
 	}
