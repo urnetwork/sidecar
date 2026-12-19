@@ -482,6 +482,12 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 		"TestGkmLadderVectors",
 		"TestGkmWrapAadVectors",
 		"TestGkmWrapPathVectors",
+		// The Worker checks sponsor vault rights and exchanges. Only the gate needs AclHonorScope.
+		"TestAgentsEnclaveSponsorVaultRights",
+		"TestAgentsEnclaveSponsorVaultCallerDenial",
+		"TestAgentsEnclaveSponsorVaultInterval",
+		"TestAgentsEnclaveSponsorVaultRevocation",
+		"TestAgentsEnclaveSponsorVaultScope",
 		// gkm's client runs on every leg, the page Worker's included (KEYS-M2-18)
 		"TestGkmApiBatchesRepoScopesSixtyFourAToken",
 		"TestGkmApiMapsAnswers",

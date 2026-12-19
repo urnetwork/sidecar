@@ -114,6 +114,29 @@ func TestAclHonorScopeHoldsTheRightsTheStateGives(t *testing.T) {
 	}
 }
 
+// A gate honors a sponsor vault's read and write scope for the agents' incarnation in either admission
+// order, including after restoration. The exchange and the underlying rights also run in the HTTP Worker.
+func TestAgentsEnclaveSponsorVaultGate(t *testing.T) {
+	for _, vaultFirst := range []bool{true, false} {
+		net := newTestEnclaveNet(t)
+		vaultId, runner := net.sponsorVaultRunner(vaultFirst)
+		for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
+			acl, err := phase.state.Acl()
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := time.UnixMilli(phase.state.TimeMs())
+			for _, audience := range []AclTokenAudience{AclTokenAudienceEvs, AclTokenAudienceGkm} {
+				readWrite := AclHonorScope(acl, runner.sidecarId, vaultId, AclEvsRead|AclEvsWrite, audience, at)
+				admin := AclHonorScope(acl, runner.sidecarId, vaultId, AclEvsAdmin, audience, at)
+				if readWrite != AclScopeHonored || admin != AclScopeRefused {
+					t.Errorf("%s vault first %t: gate for %v returned rw %v, admin %v", phase.name, vaultFirst, audience, readWrite, admin)
+				}
+			}
+		}
+	}
+}
+
 // Deposit implies no read: a depositor's deposit is honored and its read refused, so it is never counted a reader.
 func TestAclHonorScopeDepositIsNoRead(t *testing.T) {
 	scope := newAclScopeWorld(t, aclScopePolicy)

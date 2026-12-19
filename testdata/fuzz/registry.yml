@@ -464,6 +464,13 @@ rows:
       - {name: FuzzBridgeTranslator, package: device}
       - {name: FuzzBridgeDiscoveryWatch, package: "."}
 
+  - id: plan-responses-stream
+    spec: "PLAN-M12-09's Tests line (DESIGN-COMPUTE §30): the Responses stream must keep provider errors, reasoning and charges out of plan events"
+    owner: PLAN-M12-09
+    milestone: M12
+    targets:
+      - {name: FuzzPlanResponsesStream, package: "."}
+
   - id: listeners-file
     spec: "LSTN-M13-01's Tests line (DESIGN-COMPUTE §26.6): FuzzListenersFile, the listeners file's parser total and bounded, what it takes marshalling again to the same bytes"
     owner: LSTN-M13-01

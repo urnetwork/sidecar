@@ -1222,21 +1222,56 @@ func (self *testEnclaveSponsorWorld) commitCount() int {
 	return len(self.vault.commits)
 }
 
+// For the nonwriter control, withhold just this incarnation's vault writer role in EVS's current view.
+// The admission, signer, readers, historical pins and all other writers still come from the verified log.
+type testEnclaveReadOnlyVault struct {
+	GkmAuthView
+	vaultId       Id
+	incarnationId Id
+}
+
+// Retain the sponsor's own writer status and leave the underlying view unchanged.
+func (self *testEnclaveReadOnlyVault) RepoWriters(repoId Id) []Id {
+	writers := self.GkmAuthView.RepoWriters(repoId)
+	if repoId != self.vaultId {
+		return writers
+	}
+	return slices.DeleteFunc(slices.Clone(writers), func(id Id) bool { return id == self.incarnationId })
+}
+
 // EnclaveDaemonSponsorReader, what ur enclave boot hands the agents' role, on a real Sidecar whose identity is the
 // incarnation: its tagged row maps to its sponsor for this read alone, so it reads enclaves/<id>.json and
 // harness/config.json from the sponsor's vault as the sponsor's device wrote them, through the replica's verifying EVS
-// client, and writes nothing. The vault is owner-bound and the incarnation does not write it, so each read that
-// decrypts deposits its receipt first (§16.8's gate; the test's depositor stands in for RecordReceipts, which
-// RecordReplica binds), and with no depositor the read is refused. A missing harness config reads as missing, which
+// client, and writes nothing. QD-1987 grants the incarnation its own writer stream in this vault. A writer
+// reads without receipts. With only read access, §16.8 requires a receipt before decryption and refuses a
+// read with no depositor. A missing harness config reads as missing, which
 // the role takes. Each is refused (ErrEnclaveSettingsUnavailable): no file yet, a reader for another enclave of the
 // sponsor than the admission's tag, though the sponsor wrote that enclave's file, one for another sidecar than the
 // identity, a file whose role is not agents, a removed file, and a suspended incarnation; a reader built before a
 // change reads the change.
 func TestEnclaveDaemonSponsorReaderReadsTheSponsorsVault(t *testing.T) {
+	testEnclaveDaemonSponsorReader(t, true)
+	testEnclaveDaemonSponsorReader(t, false)
+}
+
+// Each case starts without a depositor or cached vault state.
+func testEnclaveDaemonSponsorReader(t *testing.T, writer bool) {
+	t.Helper()
 	ctx := t.Context()
 	world := newTestEnclaveSponsorWorld(t)
 	net, core, file := world.net, world.core, world.file
 	enclaveId, incarnationId := file.EnclaveId, world.incarnation.sidecarId
+	vaultId := world.vault.repoId
+	config := world.evs.args.Config
+	if !slices.Contains(config().RepoReaders(vaultId), incarnationId) ||
+		!slices.Contains(config().RepoWriters(vaultId), incarnationId) {
+		t.Fatal("signed admission did not grant the sponsor's vault stream")
+	}
+	if !writer {
+		world.evs.args.Config = func() GkmAuthView {
+			return &testEnclaveReadOnlyVault{GkmAuthView: config(), vaultId: vaultId, incarnationId: incarnationId}
+		}
+	}
 	settingsPath := EnclaveSettingsPath(enclaveId)
 	read, err := core.EnclaveDaemonSponsorReader(enclaveId, incarnationId)
 	if err != nil {
@@ -1261,8 +1296,12 @@ func TestEnclaveDaemonSponsorReaderReadsTheSponsorsVault(t *testing.T) {
 
 	refused("no file yet", read)
 	pushFile(file, &evsTestChange{path: path.Dir(settingsPath), children: []string{path.Base(settingsPath)}})
-	if sponsor, err := read(ctx); !errors.Is(err, ErrEvsReceiptGate) {
-		t.Fatalf("a read with no receipt depositor: %+v, %v", sponsor, err)
+	if sponsor, err := read(ctx); writer {
+		if err != nil || sponsor == nil || sponsor.Enclave == nil || sponsor.Enclave.EnclaveId != enclaveId {
+			t.Fatalf("writer without a depositor: %+v, %v", sponsor, err)
+		}
+	} else if !errors.Is(err, ErrEvsReceiptGate) || sponsor != nil {
+		t.Fatalf("nonwriter without a depositor: %+v, %v", sponsor, err)
 	}
 	// the depositor's stand-in: each read's repo and the objects it names, an inline file naming none, which
 	// RecordReceipts deposits nothing for
@@ -1279,8 +1318,12 @@ func TestEnclaveDaemonSponsorReaderReadsTheSponsorsVault(t *testing.T) {
 		t.Fatal(err)
 	}
 	depositLock.Lock()
-	if len(deposited) != 1 || !slices.ContainsFunc(deposited[world.vault.repoId], func(count int) bool { return 0 < count }) {
-		t.Fatalf("receipts deposited %v, want the sponsor's vault's naming the file's segment", deposited)
+	if writer {
+		if len(deposited) != 0 {
+			t.Errorf("writer deposited receipts %v", deposited)
+		}
+	} else if len(deposited) != 1 || !slices.ContainsFunc(deposited[vaultId], func(count int) bool { return 0 < count }) {
+		t.Errorf("receipts deposited %v, want the sponsor's vault's naming the file's segment", deposited)
 	}
 	depositLock.Unlock()
 	if sponsor.Enclave.EnclaveId != enclaveId || sponsor.Enclave.Name != file.Name || sponsor.Enclave.Role != "agents" ||

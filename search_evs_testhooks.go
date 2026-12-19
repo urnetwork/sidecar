@@ -71,12 +71,12 @@ func ReadSearchTestEvsIndex(ctx context.Context, repo *EvsRepo, refName []byte, 
 	if err != nil {
 		return nil, err
 	}
-	kind, err := repo.repoKind()
+	kind, groupInbox, err := repo.indexRepoKind()
 	if err != nil {
 		return nil, err
 	}
 	view, err := indexLoadView(ctx, &indexViewArgs{
-		store: store, repoId: repo.repoId, refId: refId, repoKind: kind,
+		store: store, repoId: repo.repoId, refId: refId, repoKind: kind, groupInbox: groupInbox,
 		isAdmin:  func(file *indexFileVersion) bool { return isAdmin(file.signerSidecarId) },
 		settings: DefaultIndexFormatSettings(),
 	})
@@ -240,7 +240,7 @@ func RollUpSearchTestEvs(ctx context.Context, repo *EvsRepo, refName []byte, run
 	if err != nil {
 		return nil, err
 	}
-	kind, err := repo.repoKind()
+	kind, groupInbox, err := repo.indexRepoKind()
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +253,7 @@ func RollUpSearchTestEvs(ctx context.Context, repo *EvsRepo, refName []byte, run
 		return nil, err
 	}
 	roller, err := indexNewRoller(&indexRollerArgs{
-		store: store, repoId: repo.repoId, refId: refId, repoKind: kind,
+		store: store, repoId: repo.repoId, refId: refId, repoKind: kind, groupInbox: groupInbox,
 		isAdmin: func(file *indexFileVersion) bool { return isAdmin(file.signerSidecarId) },
 		format:  DefaultIndexFormatSettings(),
 		padKey:  func(ctx context.Context) (*indexPadKey, error) { return padKey, nil },
@@ -264,6 +264,6 @@ func RollUpSearchTestEvs(ctx context.Context, repo *EvsRepo, refName []byte, run
 	if err != nil {
 		return nil, err
 	}
-	outcome, err := roller.Roll(ctx, indexRootNumber)
+	outcome, err := roller.Roll(ctx, indexRepoRoot(kind, groupInbox))
 	return searchTestRollUpOf(outcome, runner), searchTestErr(err)
 }
