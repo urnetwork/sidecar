@@ -99,12 +99,15 @@ func TestHarnessWorkHistoryUsesExistingEncryptedSessionRecord(t *testing.T) {
 	harness, agent, router := newTestWorkHistoryHarness(t, world, host)
 	router.report(
 		&sidecar.InferToolCall{Id: "plan-first", Name: sidecar.AgentToolWorkPlan,
-			Arguments: `{"goal":"` + goal + `","steps":[{"id":"deliveries","title":"Deliveries","state":"doing"}]}`},
+			Arguments: `{"goal":"` + goal + `","done":"Report every delivery","first_pass":["deliveries"],"deadline":"in an hour","steps":[{"id":"deliveries","title":"Deliveries","state":"doing"}]}`},
 		&sidecar.InferToolCall{Id: "report-items", Name: sidecar.AgentToolWorkItems, Arguments: string(report)},
+	)
+	host.prompt(agent, "Review the deliveries.")
+	router.report(
 		&sidecar.InferToolCall{Id: "plan-next", Name: sidecar.AgentToolWorkPlan,
 			Arguments: `{"goal":"Check tomorrow","steps":[{"id":"new","title":"Tomorrow","state":"todo"}]}`},
 	)
-	host.prompt(agent, "Review the deliveries.")
+	host.prompt(agent, "Start a new goal for tomorrow.")
 	runId := agent.Run().Id()
 	if live, err := harness.WorkState(agent.Id(), runId); err != nil || live == nil || live.Revision != 3 {
 		t.Fatalf("live work did not accept all three reports: %+v, %v", live, err)
@@ -192,11 +195,11 @@ func TestHarnessWorkHistoryExplicitGoalAgesThroughPublicViews(t *testing.T) {
 	ctx, runId := t.Context(), agent.Run().Id()
 	router.report(
 		&sidecar.InferToolCall{Id: "open", Name: sidecar.AgentToolWorkPlan,
-			Arguments: `{"goal":"Check mail","open_ended":true,"steps":[{"id":"mail","title":"Mailbox","state":"doing"}]}`},
+			Arguments: `{"goal":"Check mail","done":"Report each letter","first_pass":["mail"],"deadline":"in an hour","open_ended":true,"steps":[{"id":"mail","title":"Mailbox","state":"doing"}]}`},
 		&sidecar.InferToolCall{Id: "items", Name: sidecar.AgentToolWorkItems,
 			Arguments: `{"step":"mail","items":[{"id":"letter","name":"Letter","state":"done"}]}`},
 		&sidecar.InferToolCall{Id: "finish", Name: sidecar.AgentToolWorkPlan,
-			Arguments: `{"goal":"Check mail","open_ended":true,"steps":[{"id":"mail","title":"Mailbox","state":"done"}]}`},
+			Arguments: `{"goal":"Check mail","done":"Report each letter","first_pass":["mail"],"deadline":"in an hour","open_ended":true,"steps":[{"id":"mail","title":"Mailbox","state":"done"}]}`},
 	)
 	host.prompt(agent, "Update mailbox duty.")
 	if err := host.record.Flush(ctx); err != nil {
