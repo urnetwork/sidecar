@@ -83,7 +83,7 @@ func registerInferRemotePath(kind InferCatalogKind, construct InferRemotePathCon
 	registered := slices.ContainsFunc(inferRemotePathRegistrations, func(registration *inferRemotePathRegistration) bool {
 		return registration.kind == kind
 	})
-	if (kind != InferCatalogKindTee && kind != InferCatalogKindDirect) || construct == nil || registered {
+	if (kind != InferCatalogKindTee && kind != InferCatalogKindDirect && kind != InferCatalogKindPlan) || construct == nil || registered {
 		panic(fmt.Sprintf("remote inference path %q registered twice, for no remote kind or without a constructor", kind))
 	}
 	inferRemotePathRegistrations = append(inferRemotePathRegistrations, &inferRemotePathRegistration{

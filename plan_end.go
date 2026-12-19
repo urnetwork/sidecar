@@ -532,6 +532,7 @@ func (self *Sidecar) PlanEnd() (*PlanEnd, error) {
 	if err != nil {
 		return nil, err
 	}
+	signin.signedIn = self.planSignedIn
 	component.end, err = newPlanEnd(&planEndArgs{Store: store, Signin: signin, ApprovalCapable: self.connectApprovalCapable, Http: self.planHttpClient, Clock: self.clock})
 	return component.end, err
 }

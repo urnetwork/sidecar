@@ -71,6 +71,8 @@ type inferModelsListTool struct {
 
 // One model as models_list gives it.
 type inferModelsListEntry struct {
+	PlanName   string `json:"plan_name,omitempty"`
+	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
 	// The canonical name at its default effort, or the first effort the agent may call it at, plain or between the
 	// markers.
 	Name     string       `json:"name"`
@@ -169,6 +171,7 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 			continue
 		}
 		listed := &inferModelsListEntry{
+			PlanName: entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
 			Label:                  entry.Label,
 			Provider:               entry.Provider,
 			Efforts:                []InferEffort{},
@@ -203,6 +206,9 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		// a model the checks pass is the manifest's or the signed policy's: a remote one the policy does not cover is
 		// refused before any other check
 		name, ok := self.nameText(entry.Name(effort), entry.Kind == InferCatalogKindLocal || entry.remote())
+		if ok && entry.Kind == InferCatalogKindPlan {
+			name = (&ComputeDisplayName{Text: name, Trust: ComputeNameMarked, Writer: entry.Provider}).ModelText()
+		}
 		if !ok {
 			continue
 		}
