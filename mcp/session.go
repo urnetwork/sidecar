@@ -71,6 +71,8 @@ type McpSession struct {
 	networkIdBindings map[sidecar.Id]*mcpSessionBinding
 	// the agent's id in each network it called in, taken at its first call there; nil before any
 	networkIdAgentIds map[sidecar.Id]sidecar.Id
+	// Network and run pairs whose transient human inputs end with this relay.
+	humanRuns map[[2]sidecar.Id]bool
 }
 
 // A copy of the hello the session opened with. PeerPid is the system's report of the relay's pid.

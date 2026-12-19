@@ -132,8 +132,10 @@ type HarnessCall struct {
 	parkedDialog *harnessParkedError
 	// A service or calendar batch can request an approval while preparing its one effect.
 	parkedRequest *harnessParkedError
-	resumingTier  string
-	dialogAnswer  *harnessDialogAnswer
+	// The secure worker hands the original response to only one checked call.
+	human        *harnessHumanPrompt
+	resumingTier string
+	dialogAnswer *harnessDialogAnswer
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of
@@ -328,6 +330,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	defer call.files.Store(nil)
 	if spec == nil || tool == nil || !slices.Contains(spec.Profiles, call.profile) {
 		return nil, fmt.Errorf("%w: %s in %s", ErrHarnessToolOutsideProfile, call.toolName, call.profile)
+	}
+	if err := CheckHumanInput(call.toolName, args); err != nil {
+		return nil, err
 	}
 	tier, err := harnessCallTier(call, tool, args)
 	if err != nil {

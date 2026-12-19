@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // How bash runs a command in the container: the shell's path there and its flag, the user, and the environment the
@@ -160,6 +161,32 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 	// write-ahead: the run reads as the container's before anything runs there (D-HARN-11)
 	if err := call.Run().Taint(ctx, harnessContainerTaint); err != nil {
 		return nil, fmt.Errorf("the run's taint did not persist, so the command did not start: %w", err)
+	}
+	if strings.ContainsAny(*in.Command, humanOpen+humanClose) {
+		secure, ok := self.container.(interface {
+			HumanEnclaveHost
+			HumanInput() *HumanInput
+		})
+		if !ok {
+			return nil, ErrHumanInputEnclave
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := self.clock.AfterFunc(timeout, cancel)
+		defer stop()
+		input := secure.HumanInput()
+		if input != nil {
+			call.Run().humanInput.Store(input)
+		}
+		result, err := input.bash(ctx, secure, "", HumanInputRequest{RunId: call.Run().Id(), AgentId: call.AgentId(), Tool: "bash", Call: *in.Command, Tainted: call.Run().Tainted()})
+		if err != nil {
+			return nil, err
+		}
+		out, err := json.Marshal(result)
+		if err != nil {
+			return nil, ErrHumanInputEnclave
+		}
+		return &HarnessToolResult{Text: string(out), Details: out, Trust: HarnessToolUntrusted}, nil
 	}
 	capture := newHarnessEnclaveProcess(self.settings)
 	if call.job != nil {
