@@ -134,26 +134,35 @@ func (self *AgentsTools) taskWait(ctx context.Context, vault *attachedVault, fro
 	}
 	clock := vault.agents.clock
 	deadline := clock.Now().Add(time.Duration(request.Timeout) * time.Second)
-	for {
+	wait := &HarnessWait{Row: "K-40", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsAgent,
+		On: "the attached task's progress", Deadline: deadline}
+	var progress *attachedCard
+	read := func(ctx context.Context) (time.Duration, error) {
 		_, thread, err := agentsThreadRepo(ctx, vault.agents, "", id)
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 		card, err := vault.card(ctx, thread, nil)
 		if err != nil || card.opening.SignerSidecarId != vault.place.sidecarId || card.opening.Message.From.Person || card.opening.Message.From.Name != from {
-			return nil, errAttachedStale
+			return 0, errAttachedStale
 		}
-		remaining := deadline.Sub(clock.Now())
-		if card.finished() || card.State == "waiting" || remaining <= 0 || settings.WatchPassMinInterval <= 0 {
-			card.Prompt = nil
-			return card, nil
+		card.Prompt = nil
+		progress = card
+		if card.finished() || card.State == "waiting" || !clock.Now().Before(deadline) {
+			return 0, ctx.Err()
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-clock.After(min(remaining, settings.WatchPassMinInterval)):
-		}
+		return settings.WatchPassMinInterval, ctx.Err()
 	}
+	// Reopen the signed thread on timeout too. Revocation or a changed
+	// sender after the last poll must not deliver a cached card.
+	final := func() error {
+		_, err := read(ctx)
+		return err
+	}
+	if err := waitAttached(ctx, clock, wait, read, final); err != nil {
+		return nil, err
+	}
+	return progress, nil
 }
 
 // MCP supplies a gate callback, whereas a native tainted write has already

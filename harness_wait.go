@@ -106,6 +106,10 @@ type HarnessWait struct {
 	RunId   Id
 	AgentId Id
 	CallId  string
+
+	// When an external session has no local readiness channel, the
+	// next observation still belongs to this one wait and deadline.
+	sessionPoll *harnessSessionPoll
 }
 
 // One row of Appendix K as the code holds it (harness_wait_register.go, written from DESIGN-COMPUTE.md by go generate).
@@ -382,21 +386,64 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		self.emitWait(checked.AgentId, record)
 	}
 
+	observe, interrupt := ctx, func() {}
+	if checked.sessionPoll != nil {
+		observe, interrupt = context.WithCancel(ctx)
+		defer interrupt()
+	}
 	var deadline <-chan struct{}
 	stop := func() bool { return false }
 	if !checked.Deadline.IsZero() {
 		fired := make(chan struct{})
-		stop = ClockAfterFuncAt(self.clock, checked.Deadline, func() { close(fired) })
+		stop = ClockAfterFuncAt(self.clock, checked.Deadline, func() {
+			close(fired)
+			interrupt()
+		})
 		deadline = fired
 	}
 	ended, answer := HarnessWaitDone, error(nil)
-	// the one blocking receive the analyzer allows: every other wait of the Harness comes here
-	select {
-	case <-ready:
-	case <-ctx.Done():
-		ended, answer = HarnessWaitCanceled, ctx.Err()
-	case <-deadline:
-		ended = HarnessWaitDeadline
+	// A session check can observe a still-open request. Keep the
+	// original timer and meter entry while waiting for its next pass.
+	for {
+		var refresh <-chan struct{}
+		stopRefresh := func() bool { return false }
+		if poll := checked.sessionPoll; poll != nil && poll.next.Before(checked.Deadline) {
+			tick := make(chan struct{})
+			stopRefresh = ClockAfterFuncAt(self.clock, poll.next, func() { close(tick) })
+			refresh = tick
+		}
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			ended, answer = HarnessWaitCanceled, ctx.Err()
+		case <-deadline:
+			ended = HarnessWaitDeadline
+		case <-refresh:
+			if ctx.Err() != nil {
+				ended, answer = HarnessWaitCanceled, ctx.Err()
+				break
+			}
+			if observe.Err() != nil || !self.clock.Now().Before(checked.Deadline) {
+				ended = HarnessWaitDeadline
+				break
+			}
+			poll := checked.sessionPoll
+			delay, err := poll.read(observe)
+			switch {
+			case ctx.Err() != nil:
+				ended, answer = HarnessWaitCanceled, ctx.Err()
+			case !self.clock.Now().Before(checked.Deadline):
+				ended = HarnessWaitDeadline
+			case err != nil:
+				ended, answer = HarnessWaitCanceled, err
+			case delay > 0:
+				stopRefresh()
+				poll.next = self.clock.Now().Add(delay)
+				continue
+			}
+		}
+		stopRefresh()
+		break
 	}
 	stop()
 
