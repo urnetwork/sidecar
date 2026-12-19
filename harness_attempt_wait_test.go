@@ -46,7 +46,8 @@ func testFinishAttempt(item *harnessAttempt, cost uint64) {
 // must be canceled before joining even the first stalled writer.
 func TestHarnessAttemptsWaitLimit(t *testing.T) {
 	for _, scenario := range []string{"default", "configured", "earlier", "canceled", "lost-session"} {
-		t.Run(scenario, func(t *testing.T) {
+		t.Logf("K-32 case %s", scenario)
+		func() {
 			settings := DefaultHarnessSettings()
 			settings.AgentConcurrentCount = 1
 			if settings.AgentWaitTimeout != 10*time.Minute {
@@ -144,7 +145,7 @@ func TestHarnessAttemptsWaitLimit(t *testing.T) {
 			if want == nil && len(parent.workCapacity()) != 1 {
 				t.Fatal("parent lost its slot")
 			}
-		})
+		}()
 	}
 }
 
