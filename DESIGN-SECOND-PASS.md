@@ -4,15 +4,15 @@ The owner, 2026-12-06: "this design change will be implemented after the current
 
 Then, asked whether fixes the current build needs go here too: "yes all fixes in design should go into the second pass design".
 
-**The owner lifted the freeze on 15 December (QD-1838).** Fold the entries in order. Once a row says folded, use its decision in [DESIGN.md](DESIGN.md), [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md), [DESIGN-UI.md](DESIGN-UI.md) or [RECORD.md](RECORD.md), and its tests in [INTEGRATION.md](INTEGRATION.md). The decisions about which tests gate version 0 still apply. The 6 December instructions above record the earlier schedule.
+**The owner lifted the freeze on 15 December (QD-1838).** All 30 entries are folded. No entry remains to fold. Read each decision in [DESIGN.md](DESIGN.md), [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md), [DESIGN-UI.md](DESIGN-UI.md) or [RECORD.md](RECORD.md), and its tests in [INTEGRATION.md](INTEGRATION.md). The decisions about which tests gate version 0 still apply. The 6 December instructions above record the earlier schedule.
 
-Earlier on 2026-12-15 the owner authorized the compute amendments fold (QD-1834): DESIGN-COMPUTE-AMENDMENTS.md's answers were folded into DESIGN-COMPUTE.md where each governs, and that file keeps only what the fold could not place, with an index of where each answer now stands. The entries quote DESIGN-COMPUTE.md as that fold left it: an item whose quote, or whose pointer to the amendments file, the fold changed says so ("Updated for the compute amendments fold").
+Earlier on 2026-12-15 the owner authorized the compute amendments fold (QD-1834): DESIGN-COMPUTE-AMENDMENTS.md's answers were folded into DESIGN-COMPUTE.md where each governs, and that file keeps only what the fold could not place, with an index of where each answer now stands. The original entries identified changes to their quotations and pointers as “Updated for the compute amendments fold”.
 
 The pre-freeze [amendments](DESIGN-AMENDMENTS.md#later) record QD-024 and QD-1086. [HANDOFF.md](HANDOFF.md) §11 identifies the work due before the merge.
 
 ## How to read an entry
 
-Each entry gives:
+Each receipt below identifies the commit that put the entry in the governing documents. The original entry, in that commit’s parent, gave
 
 - the owner's words, verbatim, and its status: drafted, decided or folded;
 - a short summary;
@@ -26,7 +26,7 @@ IDs continue the current documents' series. CO-67 follows DESIGN-COMPUTE.md's CO
 
 ## Folding an entry in
 
-Each track takes one entry in order. It records the fold and its receipt in separate commits.
+The tracks took one entry at a time in order. Each recorded the changes and the receipt in separate commits.
 
 1. Apply the changes to the governing sections and add or revise the tests in INTEGRATION.md §10. Commit these together.
 2. Mark the row folded and replace its body here with one line naming the first commit. Keep incoming anchors valid.
@@ -64,7 +64,7 @@ Each track takes one entry in order. It records the fold and its receipt in sepa
 | 27 | [Peer identity, TLS sign-in and sharing programs](#27-peer-identity-tls-sign-in-and-sharing-programs) | CO-50, CO-51 and the decisions in 3c61757a5 | 2026-11-30 to 2026-12-14 | Peer checks, network data, visitor access and billing, programs and listener commands. Adds MERGE-1 through MERGE-17 after entry 26. | folded |
 | 28 | [First-release choices for compute, mail and support](#28-first-release-choices-for-compute-mail-and-support) | CO-144 and the decisions below | 2026-12-02 | Connected services, model access, enclaves, approvals, payments and the support conversation. Adds SCOPE-1 through SCOPE-15 after entry 27. | folded |
 | 29 | [Running work in attached harnesses and managing integrations](#29-running-work-in-attached-harnesses-and-managing-integrations) | CO-52 and the decisions below | 2026-11-30 to 2026-12-14 | Harness installation, attached sessions, program review, calendar retries, connections and enclave setup. Adds ATTACH-1 through ATTACH-17 after entry 28. | folded |
-| 30 | [Launch disclosures, team accounts and Android mail](#30-launch-disclosures-team-accounts-and-android-mail) | CO-145 and the decisions below | 2026-11-27 to 2026-12-14 | Launch scope, service notices, Team and personal accounts, Android, mail and search. Adds NOTICE-1 through NOTICE-14 and revises MERGE-6. | draft, service and SDK dependencies pending |
+| 30 | [Launch disclosures, team accounts and Android mail](#30-launch-disclosures-team-accounts-and-android-mail) | CO-145 and the decisions below | 2026-11-27 to 2026-12-14 | Launch scope, service notices, Team and personal accounts, Android, mail and search. Adds NOTICE-1 through NOTICE-14 and revises MERGE-6. | folded |
 
 Entries 26-30 were numbered 23-27 on sidecar before 2026-12-16 (unpublished); a reference dated before then to entry 23-27 or its sections from this run's code, tests, questions or ledger means the entry now numbered three higher. Their owner statements were renumbered twice on 2026-12-16, their test IDs unchanged both times: in the morning CO-118, CO-119 and CO-120 became CO-140, CO-141 and CO-142, since entries 23 to 25 use CO-118 to CO-139; and at 13:35's amendment of entry 23, which defines CO-140 as credit expiry (D-TIER-39), CO-140, CO-141 and CO-142 became CO-143, CO-144 and CO-145, above every CO number the designer's text and the repo use. So CO-118 to CO-120 → CO-140 to CO-142 → CO-143 to CO-145, in order: entry 26's statement is CO-143, entry 28's CO-144 and entry 30's CO-145. A reference by this run dated 2026-12-16 before that amendment to CO-140, CO-141 or CO-142 means CO-143, CO-144 or CO-145; CO-140 is the designer's from then on, and this run uses neither CO-141 nor CO-142. They were written without sight of entries 23 to 25: where they quote text that those entries also change, they quote it as entries 1 to 22 leave it.
 
@@ -186,277 +186,4 @@ Folded on 2026-12-18 (QD-1838) in commit e2cbc44ed. See DESIGN.md, DESIGN-COMPUT
 
 ## 30. Launch disclosures, team accounts and Android mail
 
-**Status** — Second-pass draft. The dates below are the decisions’ dates. Item 9 also records QD-1828 and QD-1829 of 14 December, which settle which apps and browsers an Android fill answers. The cases specify behavior to check. They establish no release, policy signature, migration, new declaration or change to the current screens.
-
-**Summary.** People should know what a service sees, when an approval sends a message and which account a Team action affects. The launch material needs to distinguish a local model from an online service. Android needs to show what is still waiting, even when another device has the next decision.
-
-### Sources and precedence
-
-- In the launch plan on 27 November 2026 the owner answered Q-OB-23 “Disclose; retire it at Bot launch”. On 30 November the answer to QD-1498 was “Split by repo again (Recommended)”. Only the disclosure and product boundary belong here.
-- For QD-1628 on 2 December the owner chose “option 1”. Keep DESIGN §4.7’s “shared modules match connect, sdk and server” and entry 27 item 4. The integration instruction to take server main’s dependency versions once merged adds no product setting or new pin.
-- **CO-145, QD-1697, 2 December 2026.** The owner’s words for DESIGN-COMPUTE §19, CA-181, were “i think we should just lock in version 1 with what we have, and defer these until a future version”. Item 1 records which work this meant. Keep subsequent express decisions about the current build.
-- On QD-1722 the owner confirmed option 1 on 8 December. The option starts “Give a person left with no network a new, empty personal network, and make deletion work by role.” The account stranded without a network in the question’s opening example describes the problem. The confirmed option and its full resolution govern.
-- For Q-UI-49 the owner said “Keep it generic”, then “Yes keep it generic because we want to move to our own private open models soon.” For Q-OB-21 the owner said “Yes to both (Recommended)” and “I want to be clear that a human drives and reviews the support loop every day, and that a human is cc'd on every support inbox message.” Keep the whole disclosure and the signed version change in entry 26 item 11.
-
-The following recommendations carry the owner’s standing acceptance. They were not individual replies.
-
-- 2026-11-30 — QD-1493, QD-1494, QD-1495, QD-1496, QD-1497.
-- 2026-12-02 — QD-1686, QD-1696, QD-1700, QD-1701, QD-1702.
-- 2026-12-03 — QD-1705, QD-1707, QD-1710, QD-1716, QD-1718, QD-1720, QD-1721, QD-1725, QD-1745, QD-1746, QD-1749, QD-1750.
-- 2026-12-14 — QD-1828, QD-1829.
-
-### Changes to the current text
-
-#### Launch scope and disclosures
-
-1. **DESIGN-COMPUTE §§6.5, 15, 19 and Appendix H, CO-48, CO-52, CA-181 (QD-1697).** In entry 28 item 13 qualify “Keep CO-48’s ur.io parity for v1”. Retain the page’s role as a full member device and the parity goal. Defer the local browser engine and its classifier. In entry 28 item 8 and entry 29 items 5 and 9, the remaining two harnesses and the attached-session SDK screens come after v1. Availability of an engine, a screen or a provider alone cannot move any of the twelve held tracks into v1.
-
-    | Work as held on 2 December | Tracks |
-    |---|---|
-    | Browser engine and classifier | `infer-m13-01`, `safe-m13-16` |
-    | Attached-session SDK and web screens | `harn-m11-21`, `harn-m13-05` |
-    | Later harnesses and SSH additions | `harn-m11-22`, `ssh-m14-06` |
-    | Provider canary and provider-dependent enclave, inference and attestation work | `prov-m12-04`, the held part of `enc-m14-18`, `enc-m15-01`, `infer-m15-02`, `attest-m15-02`, `ctest-m15-01` |
-
-    Apply entry 10’s later, specific decision for TEE inference before the merge, including its provider and verification gates. That exception leaves the other GPU enclave work deferred. Keep entry 21’s holder rules, entry 28’s support conversation and all other express pre-merge decisions in HANDOFF §11. SCOPE-15 remains a second-pass test of the later adapter. Do not turn these proposed tests into version 0 gates.
-
-    QD-1784 of 8 December and QD-1824 of 14 December read Gemini CLI’s and Copilot CLI’s hooks, and each keeps its adapter off the install list until a live run at a pinned release confirms the reading (entry 26 item 20, entry 29 item 1). Those readings stand. Such a run meets only that condition: under CO-145 both harnesses still come after v1.
-
-2. **DESIGN-COMPUTE §§20.4 and 22, R-FETCH-3, launch plan §7, Q-OB-22 and Q-OB-23 (QD-1496, QD-1497, QD-1498).** Beside “urnetwork/skill: the published copy” identify the earlier MCP `fetch` service separately. The published skill, `server.json`, plugin manifests and ur.io’s `agents.md` explain that it runs on URnetwork’s server, which reads the page and its cookies, and that it goes away at Bot launch. At that launch retire `fetch` and its `mcp:fetch` scope, remove the tool from the skill and registries, and keep `providerLocations`. The device’s `web_fetch` follows §22. Never extend its privacy claim to the server tool.
-
-    In place of “100% open source and transparent”, the reviewed source line for `open_source_transparent` is “App and server source on GitHub”. Keep the key, description and platforms. Match the line in all 28 locales, using the site’s six reviewed translations where available. A public repository does not prove what runs. The skill checkout, publication, site text and generated app strings stay with their owners.
-
-3. **DESIGN-COMPUTE §§2.4, 6.5 and 9, IC-5 and R-BAL-5, outbound plan §§3–4 (QD-1493, QD-1494, QD-1710).** Replace “a first local-model run in Bot” as a measure by campaign arm. For Bot report reactivation at 7 and 90 days and whether the release has reached the reader’s platform. Label local-model figures as aggregate only. Never join a local run or model download to a reader or campaign arm.
-
-    For Team and Burner distinguish `teams_21d`, `burner_address_14d`, `cli_two_devices_21d` and `teammates_invited_21d`. If a source table is absent, omit that measure and say so. An unavailable measure cannot count as zero. Keep the relaunch’s consent, suppression, holdout and timing checks. Require a recorded last connection at least 31 days old. Later waves fill as the record ages. Keep the legacy backlog off.
-
-4. **Outbound plan §§5 and 9, Q-OB-21, DESIGN-COMPUTE §28.13 (QD-1495, QD-1498).** Asking for a call is a separate choice after answering. The invitation says “I'll write from support@ur.io within two working days. A person is copied on every message to our support inbox, and an AI agent helps sort and answer mail. The call is just us.” Save the yes only on that press, with the network and the answer, retained like the answer. Use the address only to arrange the call.
-
-    The campaign sender routes one transactional message to the support inbox, with the reader’s address as Reply-To. The body says only that the reader asked for a call about Team and which answer they tapped. A repeat press in the same campaign produces no second message. Keep the scheduling message separate from the conversation. Supply the campaign strings in all 28 locales without an English fallback. Only the owner enables the campaign.
-
-5. **DESIGN §§2.8 and 19.8, D-OPS-8, I-13 and DESIGN-COMPUTE §§5.7 and 14.6, compute-5, IC-13 (QD-1686).** Distinguish what a tunnel relays from what metrics retain. Use the allowlist entry’s `kind`, either `evidence` or `setup`, for the opened count, bytes and duration. Keep direction on bytes. Leave the host, destination address and session contents out of metrics. No provider name substitutes for a host. This changes no rule about when setup is available.
-
-6. **DESIGN §2.8, DESIGN-COMPUTE §§9.5, 9.9, 9.12–9.13, 14.5–14.6 and entry 27 item 6 (QD-1700).** Replace the instruction to remove all seven compute records in the network deletion transaction. Keep its hold and rollback rules. An open account still blocks deletion. After closure, remove the terms, auto-renewal, abuse hold and direct mismatch records as there specified. Retain only the other three of those seven for the later sweep.
-
-    Until then the closed account refuses late credits and can book late settlements. Keep its lifetime totals and pruned sums to reconcile the books. When the last daily row is pruned and no operation is open, remove `compute_account`, `compute_charge_total` and `compute_charge_pruned` together in that prune transaction. Skip a network on hold. The ordinary bound is the 400-day window plus one day.
-
-    When the declaring work is verified, replace “deleted with the network” for those totals in compute-3 with the retention decision “for the network's life, and a deleted network's closed account with its lifetime totals and pruned sums until its last day row goes”. Apply the open-operation and hold conditions above. Preserve compute-1’s separate charge and daily limits and entry 16 item 32’s overrun disclosure. The pinned deletion inventory still calls the three records owed. No present metadata row changes here.
-
-#### Personal accounts and Android
-
-7. **DESIGN §§7.5 and 7.8, “Networks”, “Members”, “The last Owner” and “Notices”, D-TEAM-2, DESIGN-UI A1, A3 and A4 (QD-1716, QD-1722).** Creating a Team converts the person’s network in place, as in owner decisions 911, 920 and 934. Each member retains authority over their own account, including the first Owner. `RolePermissionAccount` applies only to the caller’s own user. The synthetic owner of record has no sign-in. A password reset retires the resetting person’s sessions and credentials in every network. Send the notice of a sign-in change to that person’s own addresses. Keep role-based Team notices separate.
-
-    | Choice or event | What happens |
-    |---|---|
-    | Remove a member who owns no other network and belongs to no other Team | In that removal transaction give the person a new, empty personal network. Every later sign-in can land there. Do this also after SCIM or config removal. Keep the old Team’s data and authority out of the new network. |
-    | Remove a member who still has a network | Keep that network. Create no extra one. |
-    | Delete my account | A member can do this from a Team credential. Remove their memberships, sign-ins and user row. Keep the Team. Refuse before changing anything if the member is the last Owner of any Team. Identify it and explain the handover or Team deletion choices. |
-    | Delete the Team | Require the Owner role. The personal-network deletion check remains the personal network’s `admin_user_id`. Apply the retention rules in item 6. |
-
-    A3 should make the account and the Team distinct targets. Preserve entry 26’s separate account sign-out and device sign-out actions. No sign-out deletes an account.
-
-8. **DESIGN §§5.9, 7.4, 18.4, 18.6, 18.17 and 19.11, DP1, DESIGN-UI Tabs, A1 and A2, Q-UI-16 to Q-UI-18 (QD-1707, QD-1720).** With Android’s `SidecarAppGate` closed by default, keep the existing four-tab app and Feedback as Support. Create no app Sidecar. Only debug builds show the Developer switch. In any build the SDK’s network availability answer can open the gate when AN-2 is present. Preserve all server and preview-network checks.
-
-    An open gate shows Connect, Burner, Bot, Support and Account with titles. Keep the Leaderboard under Account and the survey under Settings. Until the service is ready, say what is coming or unavailable. The app switch governs the screens and entry into setup. It never enables forwarding.
-
-    After AN-34 and before enabling forwarding, supply the key store and directory on devices under either gate state. Before setup the SDK creates no key and writes no file. Only `EnableBridge` controls forwarding. Preserve the interim behavior with forwarding disabled until its prerequisites are met.
-
-9. **DESIGN §§15.8, 18.4 and 18.15, owner decision 197, DESIGN-UI B8, Q-UI-10 and Q-UI-82 (QD-1705).** Include Android fill in the “OS-granted windows”. Open the Sidecar for one fill request, use the key store and any device unlock or biometric check required by the system’s flow, answer from `Book()` and `Codes`, and close it immediately. Passwords, one-time codes and passkeys share that window. Keep the vault in the Sidecar’s store. Budget for cold start. Preserve B8’s separate pairing and receiver availability limits on creating addresses. Do not infer an iOS change.
-
-    On 14 December QD-1828 and QD-1829 settled which requests that window answers. A native app’s form names no site, so the person first picks a login in Burner’s sheet. The app then fetches that login’s site’s `assetlinks.json` over HTTPS and fills only if it delegates `get_login_creds` to the requesting package and every current signer. It keeps nothing of the fetch. A web domain counts only when a listed browser reports it. The list is a settings default of browser packages and release-certificate SHA-256 values, taken from the privileged-browser list Android’s Credential Manager uses, and the owner reviews it each release. Any other app or browser gets no fill.
-
-10. **DESIGN-UI S1, S3 and Q-UI-49, DESIGN-COMPUTE §§2.8 and 28.13, D-CTRUST-6 (QD-1725).** Before acknowledging `support:urnetwork`, the person sees the whole signed text. “I understand” acknowledges the version shown. Keep the company name wherever that text contains it. The version 1 fixture names Anthropic, including in its summary. Until the replacement is signed, do not shorten the notice or substitute a generic summary in the composer.
-
-    Entry 26 item 11 governs version 2. The summary and list use “its model's provider”. The support line’s subprocessor list and the trust page identify the company. Retain the daily human review, copy on every message and AI assistance. Ask again on the new version. A mockup, translation or version 1 acknowledgment cannot stand in for showing the replacement policy. Keep entry 28 item 15’s release and device-log limits.
-
-#### Burner and search
-
-11. **DESIGN §15.7, DESIGN-UI B4, B12 and Q-UI-21 (QD-1745, QD-1746).** Keep remote images off by default. Tapping an HTTP or HTTPS address in a message asks before opening. Show the host in ASCII, including the encoded form of an internationalized name, with the full address below. Offer Open link, Copy and Cancel. Fetch nothing until Open link hands the address to the browser. Leave an address with a user name hiding its host as plain text.
-
-    In B4 keep Inbox, Sent, Spam and Archive. Always offer Trash in the inbox menu. Show it as a fifth folder only while the person is viewing Trash. B12’s Delete moves the message there. After the brief Undo prompt, offer Put back on the trashed message until §15.7’s 30-day erasure.
-
-12. **DESIGN §§15.10, 16.6 and 18.5, I-8, D-SDK-31, DESIGN-UI B1, B12 and B14 (QD-1749, QD-1750).** Below search in B1 show Outbox only while something needs attention or is on its way. A tap opens a draft, an approval in progress, a failed send or delivery in progress. Offer continued editing, a retry or the available outcomes by domain as appropriate. Say when a draft lives in memory alone. Once AN-73 and AN-74 supply both capabilities, show Drafts in the inbox and outcomes on the copy in Sent. Outbox then keeps only work still on its way. Keep B1’s offline and B14’s current-address rules.
-
-    For mail waiting on approval, until AN-75 is available say explicitly to press Send again on the unchanged message after approval. Do not poll and resubmit. With that capability the original Send asks for exactly the reviewed words, sender and recipients. Tell the approver that approval sends it. When the yes reaches the core, send it once and report the outcome through `mail_send`. A refusal or any change to the approved content or parties cannot cause that send. Apply the same decision to a waiting address under AN-58. These are screen and approval requirements. They do not declare an SDK event, a new mail format or a storage path.
-
-13. **DESIGN §§11.14, 15.7, 15.9 and 16.10, DESIGN-COMPUTE §§16.4 and 23.4, R-MAILCAL-9, D-MAILCAL-10 (QD-1701, QD-1702).** Keep entry 28 item 2’s `mcp_mail` exclusion from search. It is QD-1696’s answer of 2 December: while the person’s `mcp_mail` switch is off, MCP’s search tools leave mail documents’ hits out. Keep entry 29 item 12’s sign-in hit wording. Never fetch a message entry because a query matched it. Where the device already holds the entry, merge its classification, codes and links with those on the hit before withholding. Otherwise use the hit’s own text.
-
-    For both local and served search, a sign-in code or secret part of its link must not match, even when the snippet itself is withheld. Mask those values before indexing. The app’s `GetOneTimeCodes` and an authorized read remain separate. Neither permission to read a code nor a choice to withhold it changes what can match.
-
-14. **DESIGN §16.10, “Pages” and coverage, D-MCP-25 (QD-1718, QD-1721).** A sync that changes nothing a scan reads cannot end that scan or its cursor. Wait out a read already in progress before treating a stream as absent. Respect a changed entry or state, erasure, expiry, invalidated body or loss of read authority. Keep the existing pinned versions and refusal rules.
-
-    Apply one bounded wait across the whole query for built record indexes, the Team directory and validation of remote record and directory hits. Use a search setting. The answer suggests two seconds to match `wait_ms`. Report any remaining gap after the limit. Never report complete coverage while skipping a source. The storage and signature owners retain the reader, index and synchronization changes behind these requirements.
-
-### Tests
-
-#### Revision to an earlier case
-
-At the fold, rename [MERGE-6](#merge-6) “Network deletion separates immediate cleanup from the closed account”. In step 1 replace “all nine live-row removals” with “the two domain and certificate removals and the four immediate compute removals. Keep the three closed-account rows for the later prune and keep their hold protections”. Preserve step 2’s rollback check. The revision adds no case. NOTICE-6 below checks the later transaction.
-
-#### New cases
-
-Use synthetic accounts, local clocks, a scripted browser and an in-memory message sink. The Android screens are references for their owner. These cases request no app build, service contact, campaign activation, owner action or live sign-in. They supply no release evidence.
-
-<a id="notice-1"></a>
-
-##### NOTICE-1. Readiness alone does not change launch scope
-
-*P1 · second pass, on M13a · stack (two release manifests and a local catalog) · from QD-1697, CO-145*
-
-**Who** — A reviewer with an engine that passed its spike, completed screens and a willing provider.
-
-1. Apply the twelve deferrals. Make each prerequisite true in turn. The affected work stays deferred in the v1 manifest.
-2. Apply the later express TEE decision. Preserve its qualification gates, keep other GPU enclave work deferred and keep the launch support conversation. Compare both manifests with the version 0 test list.
-
-<a id="notice-2"></a>
-
-##### NOTICE-2. A fetch disclosure follows the service that handles the page
-
-*P0 · second pass, on M11 · stack (two skill versions and a fake tool catalog) · from QD-1496, QD-1497, QD-1498*
-
-**Who** — A person reading the published skill and the site before and after the Bot launch.
-
-1. Check that the earlier service names the server and discloses the page and cookies on every listed surface. Check the reviewed source claim and its locale coverage without generating app files.
-2. In the launch fixture check that the earlier tool and scope are absent and the unrelated location tool remains. Check the device tool against its own disclosure. Contact no site.
-
-<a id="notice-3"></a>
-
-##### NOTICE-3. An aggregate count cannot identify local model use by campaign arm
-
-*P0 · second pass, on M13a · stack (synthetic launch reports and a test clock) · from QD-1493, QD-1494, QD-1710*
-
-**Who** — A reviewer comparing a campaign group and its holdout.
-
-1. Include one recorded connection at 30 days, one at 31 and one with no history. Apply the other eligibility rules. Only the 31-day record can qualify. Age the first by a day. Leave the missing history out.
-2. Remove one source and leave a second present with a count of zero. The first is named as unavailable. The second reads zero.
-3. Change only local model use. The aggregate may move. The per-arm Bot report stays fixed. Check both reactivation windows and platform availability.
-
-<a id="notice-4"></a>
-
-##### NOTICE-4. A request for a Team call is a separate choice
-
-*P0 · second pass, on M6 · stack (local answer page and in-memory sink) · from QD-1495, QD-1498*
-
-**Who** — A reader who answers a launch question before deciding about a call.
-
-1. Check that the invitation names the human copy and AI assistance. Record only the initial answer. No request or message appears.
-2. Press the call button twice in the same campaign. Check a single yes and one local message with only the agreed body and reply address. The yes expires with the answer. Exercise every locale without a fallback.
-
-<a id="notice-5"></a>
-
-##### NOTICE-5. Evidence and setup metrics identify no host
-
-*P0 · second pass, on M14 · stack (local metrics registry and scripted relay) · from QD-1686*
-
-**Who** — A reviewer with two evidence hosts and one setup host.
-
-1. Record activity at each endpoint. Both evidence hosts contribute to the same kind. Setup has its own kind. Bytes retain the permitted direction.
-2. Inspect every label and value on the opened count, bytes and duration. Check for exactly the two kinds and the absence of host, address, provider and session content.
-
-<a id="notice-6"></a>
-
-##### NOTICE-6. The last daily row and the last operation govern cleanup
-
-*P0 · second pass, on M12a · stack (transactional ledger fixture and test clock) · from QD-1700, QD-1621*
-
-**Who** — Two closed network accounts, one under hold, and a third network with an open account.
-
-1. Refuse deletion of the open account. For a closed account retain the three rows after deletion. Refuse a late credit, settle a prior operation and reconcile against the totals.
-2. Keep an operation open after the last daily row goes. Then close it. Interrupt the prune transaction during cleanup. All three records survive rollback.
-3. Retry successfully. All three leave together. Verify the ordinary 400-day window plus a day in a separate idle case. Preserve the held account through the same sweep.
-
-<a id="notice-7"></a>
-
-##### NOTICE-7. Removal, personal deletion and Team deletion have different effects
-
-*P0 · second pass, on M6 · stack (local Team and identity fixtures) · from QD-1716, QD-1722*
-
-**Who** — The first Owner of a converted network, another Owner and an ordinary member.
-
-1. Change a member’s sign-in details and reset their password. Check the notice addresses and the affected sessions across networks. The synthetic owner and unrelated people are unaffected.
-2. Remove the first Owner through each supported removal path on a fresh fixture. Create exactly one empty personal network inside the transaction only if no other network remains. Roll back once. Check sign-in after successful removal without access to the old Team.
-3. Delete an ordinary member’s own account and keep the Team. Refuse account deletion for the last Owner with a remedy. A non-Owner cannot delete the Team. The Owner can.
-
-<a id="notice-8"></a>
-
-##### NOTICE-8. The Android shell and forwarding have separate controls
-
-*P0 · second pass, on M6 · stack (scripted Android navigation and fake SDK) · from QD-1707, QD-1720*
-
-**Who** — A person opening the app before setup, after setup and while forwarding is enabled.
-
-1. Start closed. Verify the four tabs and Feedback, no app Sidecar and no setup key or file. Only the debug fixture offers the manual switch.
-2. Change the SDK availability answer. Inspect the five titled tabs, the Account destinations and honest unavailable states. No screen switch enables forwarding.
-3. After the device prerequisites are present, close the app gate on a configured device. Keep its forwarding state subject to the SDK’s independent switch.
-
-<a id="notice-9"></a>
-
-##### NOTICE-9. An Android fill ends with the operating system request
-
-*P0 · second pass, on M9 · stack (test fill service and local vault) · from QD-1705, QD-1828, QD-1829*
-
-**Who** — One consented device receiving a password, code or passkey request.
-
-1. Exercise each request with the required unlock. Only the one request’s window opens. Check closure on success, cancellation and failed unlock. No second vault copy appears.
-2. Try creating an address on a phone for which the required receiver is offline. Show the applicable B8 state. No address is promised.
-3. Ask from a native app and from a browser. The app fills only after the person picks a login whose site’s local `assetlinks.json` delegates `get_login_creds` to its package and every current signer. The browser fills only if the pinned list names its package and every current signer. Drop the delegation or a signer, or take the browser off the list. Each refuses, and the app keeps nothing of the fetch.
-
-<a id="notice-10"></a>
-
-##### NOTICE-10. The support acknowledgment follows the whole signed version
-
-*P0 · second pass, on M13a · stack (two policy fixtures and a local composer) · from QD-1725, QD-1762*
-
-**Who** — A person who saw version 1 before the support wording changed.
-
-1. Show version 1 including its company name. A short preview alone gives no acknowledgment. Keep the displayed version’s wording above the composer.
-2. Introduce version 2. Require the complete replacement before the next message. Verify human review, the copy and AI assistance. The generic summary and named subprocessor remain consistent with the same policy.
-
-<a id="notice-11"></a>
-
-##### NOTICE-11. Mail links ask first and Trash remains reachable
-
-*P1 · second pass, on M9 · stack (scripted message viewer and local clock) · from QD-1745, QD-1746*
-
-**Who** — A reader viewing a test message with remote images and links.
-
-1. Open the question for each supported scheme. Show the ASCII host and full address. Copy and Cancel trigger no fetch. Only Open link invokes the test browser. Leave the disguised host as text and the remote image unloaded.
-2. Delete the message and let Undo disappear. Open Trash from the menu and put the message back. Check the four normal folders. Leave a second message in Trash for its 30-day expiry.
-
-<a id="notice-12"></a>
-
-##### NOTICE-12. The approval screen says when Send takes effect
-
-*P0 · second pass, on M9 · stack (scripted Outbox and two devices) · from QD-1749, QD-1750*
-
-**Who** — One person composing and a person reviewing the exact message on another device.
-
-1. Exercise memory-only drafts, approval, a failed send and per-domain outcomes. Show the home row only while needed. With the later capabilities use Drafts and the matching Sent copy.
-2. Before support for sending on approval, display the need to press Send again. Keep the message unchanged. Verify there is no timed retry.
-3. With the new behavior, display the consequence before approval. A yes sends once and updates the view. Repeating the notification cannot send twice. Test denial and changes to sender, recipient or words separately. No old answer sends a changed message.
-
-<a id="notice-13"></a>
-
-##### NOTICE-13. Withheld mail cannot be found by searching for the secret
-
-*P0 · second pass, on M13a · stack (synthetic local and served search) · from QD-1696, QD-1701, QD-1702*
-
-**Who** — A reader with a sign-in message and one locally retained index entry.
-
-1. Use a hit whose own text misses the classification. Apply the local entry’s class, codes and links before shaping the hit. Repeat without the local entry. No query causes a remote message read.
-2. Try the test code and secret link part as queries. Neither matches locally or at an indexer, under either sign-in setting. Ordinary text still matches. Disabled MCP mail returns no mail hit. The person’s separate code view still works.
-
-<a id="notice-14"></a>
-
-##### NOTICE-14. Search waits once and preserves a cursor across unchanged sync
-
-*P1 · second pass, on M10 · stack (controlled search views and clock) · from QD-1718, QD-1721*
-
-**Who** — A member paging through a vault while synchronization is in progress.
-
-1. Pause a no-change sync during a read. Resume it. Check scan results and the next page. Repeat with an erasure or a lost read in scope and check the cursor ends.
-2. Delay the built index, Team directory and remote result checks together. Finish within the shared budget and check coverage. Exceed it and report the gap without spending a fresh budget per source.
-
-#### Section 10 totals after entry 30
-
-The fourteen NOTICE cases add eleven P0 and three P1 tests in one area. The change to MERGE-6 adds no case. Through entry 30, section 10 then has 622 tests in 50 areas, with 292 P0, 309 P1 and 21 P2. The version 0 total stays at 211.
+Folded on 2026-12-18 (QD-1838) in commit 1c43c5d32. See DESIGN.md, DESIGN-COMPUTE.md and DESIGN-UI.md and [the NOTICE tests](INTEGRATION.md#notice-1) in INTEGRATION.md §10.10. <a id="notice-1"></a><a id="notice-2"></a><a id="notice-3"></a><a id="notice-4"></a><a id="notice-5"></a><a id="notice-6"></a><a id="notice-7"></a><a id="notice-8"></a><a id="notice-9"></a><a id="notice-10"></a><a id="notice-11"></a><a id="notice-12"></a><a id="notice-13"></a><a id="notice-14"></a>
