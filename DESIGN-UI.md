@@ -568,7 +568,7 @@ The sdk's `Programs()` gives each program's status as one object, and `Subscribe
 - A plan lives only in the member's own encrypted status files and records, which only their own devices and agents read (COMPUTE §20.4). No URnetwork server reads a goal, a step or a count, and a Team's admins don't see a member's programs (COMPUTE §29.12).
 - Notifications come as content-free wakes, and the device writes the words (DESIGN.md owner decision 88; Q-UI-99).
 
-Sizes and colors follow mmm/DESIGNSTYLE.md. The mockups will set them (Next, item 7).
+Sizes and colors follow mmm/DESIGNSTYLE.md. See [Run progress](design/mocks/ui-app.html#run-progress) for phone and wide views.
 
 ### Amplifiers
 
@@ -1154,7 +1154,7 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
 4. UI-24’s [storage and migration screens](design/mocks/ui-app.html#storage) show ST1 to ST17, Community, local and hosted Pro, the distinct downgrade and lapse periods, suspension, phone backup and restoring without keys. [Pairing](design/mocks/ui-app.html#pairing) shows both ends of ST18, the paired and unpaired app and desktop screens, and what changes after choosing a store indexer.
 5. The [cloud setup wizard](design/mocks/ui-app.html#cloud) shows CL1 to CL10 on Google Cloud and AWS, with the choices in B10, ST6, T3, T2, B11 and BR2 (UI-25).
 6. The [harness screens](design/mocks/ui-app.html#harness-runs) show models in T4, the T1 session pill and T19 to T22, including a prompt in a running session (CO-52).
-7. Mock UI-27's screens in design/mocks/ui-app.html: T13 and T14 with both indicators in each state (Working, Waiting, Idle, Offline and Needs you; steps, a step with items, open-ended and no goal; done, stopped, failed and ended), T25 in each size tier, T26, T27, T1's bar under the session pill, and the desktop menu's Programs (D4).
+7. [Run progress](design/mocks/ui-app.html#run-progress) shows UI-27 on T13 and T14 in each activity and goal state, all three plan sizes, T26, T27, T1’s bar and D4. Try the plan changes and menus in the [interactive wireframes](design/mocks/progress-wireframes.html).
 8. CO-65's screens are all mocked in design/mocks/ui-app.html. T32 to T34 (2026-12-05): T32's question card waiting, answered and decided for you; T33 collapsed, open and with `/plan`'s Go and Stop; and T34. T30 and CN6 (2026-12-06): T30 with the person's preferences beside the checked runs' entries, Erase all and the switch; and CN6 with an agent's question, an approval answered in the console and one that names the device to approve on.
 9. UI-28 (Q-UI-93) is drawn in [Lists at every size](design/mocks/ui-app.html#list-layouts). The screen rows give the boundaries, including the plan, graph and desktop menu exceptions.
 10. [Parallel work](design/mocks/ui-app.html#parallel) (CO-67 · COMPUTE §34) is drawn. The gallery covers T32 working while it asks, and its Withdrawn state; the parked call's card, and its Changed state; a job's card in T1 and in the console; the program page's activity line with "3 running" and a wait; a plan with steps running at once and its critical path; T19's choice of New session, Queue and Auto, with each reason line and its switch; T4's alternates; Settings › Agents' hedge switch and busy-session default.
