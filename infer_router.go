@@ -276,7 +276,7 @@ func (self *inferRouter) catalogForModel(ctx context.Context, model string) (*In
 
 // See InferRouter.
 func (self *inferRouter) Check(ctx context.Context, request *InferRequest) error {
-	call, err := self.prepare(ctx, request, nil)
+	call, err := self.prepareSelection(ctx, request, nil, true)
 	if err != nil {
 		return err
 	}
@@ -357,6 +357,12 @@ func (self *inferRouter) dispatchChecked(ctx context.Context, request *InferRequ
 
 // The call request makes, resolved and checked; else the *InferError Infer answers.
 func (self *inferRouter) prepare(ctx context.Context, request *InferRequest, expected *InferCatalogResolution) (*InferCall, error) {
+	return self.prepareSelection(ctx, request, expected, false)
+}
+
+// A check can run before the Harness assigns a run to an agent.
+// Bind its distinction from dispatch to this one resolved call.
+func (self *inferRouter) prepareSelection(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, checkOnly bool) (*InferCall, error) {
 	if ctx.Err() != nil {
 		return nil, newInferError(InferErrorCanceled, "the call's context ended before it was sent")
 	}
@@ -382,6 +388,9 @@ func (self *inferRouter) prepare(ctx context.Context, request *InferRequest, exp
 	}
 	if expected != nil && !inferModelSelectionMatches(expected, resolution) {
 		return nil, inferSelectionRefused(call)
+	}
+	if checkOnly {
+		ctx = context.WithValue(ctx, programScheduledCheckKey{}, call)
 	}
 	if err := self.checker.check(ctx, call, expected != nil); err != nil {
 		refused := inferErrorOf(err)

@@ -10,22 +10,57 @@ import (
 	"testing"
 )
 
-// A scheduled request for an unapproved model of the same provider
-// cannot borrow the person's ordinary acknowledgment or ask them.
-func TestScheduledModelNotCoveredFailsDisclosureRequired(t *testing.T) {
-	start := testScheduledOrigin()
-	const approved = "engy-glm-5.2-off"
-	start.Approval.Agents[0].Model = approved
-	start.Approval.Agents[0].DisclosureVersion = 2
+// Register a native agent before any dispatch. A checked schedule without
+// a registered agent is sufficient only for a non-dispatching preflight.
+func testScheduledDisclosureAgent(t *testing.T, world *testInferCheckWorld, version uint32) (*programScheduledRun, *InferRequest) {
+	t.Helper()
+	start, _, clock := testScheduledExecution(t)
+	const model = "engy-glm-5.2-off"
+	start.Approval.Agents[0].Model = model
+	start.Approval.Agents[0].DisclosureVersion = version
+	start.Approval.Tools = nil
 	run := start.origin()
+	run.clock = clock
+	harness := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Router: world.router})
+	if err := run.begin(start, DefaultProgramSettings()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(run.close)
+	agent, err := harness.harness.NewAgent(run.bind(t.Context()), &HarnessAgentSpec{Name: "entry", Program: &run.program, Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := testInferRequest(model, "")
+	agent.Run().bindInferRequest(request)
+	return run, request
+}
+
+// No unapproved model, unrelated run, gateway binding or expired agent
+// can borrow the person's ordinary acknowledgment. Never ask a person.
+func TestScheduledModelNotCoveredFailsDisclosureRequired(t *testing.T) {
 	world := newTestInferCheckWorld(t, nil)
+	run, request := testScheduledDisclosureAgent(t, world, 2)
+	ctx := run.modelContext(t.Context(), request.Model)
 	world.acks.acknowledge("inference:engy", 2)
-	ctx := run.modelContext(t.Context(), approved)
-	request := testInferRunRequest("engy-glm-5.2-high", run.root)
-	testInferDisclosureRequired(t, world.router.Check(ctx, request), InferDisclosureReasonUnacknowledged)
-	request.Model = approved
-	request.RunId = new(Id)
-	*request.RunId = NewId()
+	world.asker.attached[run.root] = true
+	for _, change := range []func(*InferRequest){
+		func(r *InferRequest) { r.Model = "engy-glm-5.2-high" },
+		func(r *InferRequest) { r.Model = "engy-deepseek-v4.1-flash-off" },
+		func(r *InferRequest) { other := NewId(); r.RunId = &other },
+		func(r *InferRequest) { other := NewId(); r.AgentId = &other },
+		func(r *InferRequest) { r.Binding = &InferBinding{GrantId: NewId(), Handle: "codex-1"} },
+		func(r *InferRequest) { r.AgentId = nil },
+	} {
+		changed := *request
+		change(&changed)
+		testInferDisclosureRequired(t, world.router.Check(ctx, &changed), InferDisclosureReasonUnacknowledged)
+	}
+	if events, err := world.router.Infer(ctx, testInferRequest(request.Model, "")); events != nil || err == nil {
+		t.Fatal("preflight became a dispatch")
+	} else {
+		testInferDisclosureRequired(t, err, InferDisclosureReasonUnacknowledged)
+	}
+	run.close()
 	testInferDisclosureRequired(t, world.router.Check(ctx, request), InferDisclosureReasonUnacknowledged)
 	if world.dispatched() != 0 || len(world.asker.asked()) != 0 {
 		t.Fatal("an uncovered call reached a provider or a person")
@@ -35,17 +70,13 @@ func TestScheduledModelNotCoveredFailsDisclosureRequired(t *testing.T) {
 // The router consumes the approved provider version for this occurrence
 // alone. Neither a later schedule nor an ordinary caller inherits it.
 func TestScheduledApprovedDisclosureCoversItsRunsOnly(t *testing.T) {
-	start := testScheduledOrigin()
-	const model = "engy-glm-5.2-off"
-	start.Approval.Agents[0].Model = model
-	start.Approval.Agents[0].DisclosureVersion = 2
-	run := start.origin()
 	world := newTestInferCheckWorld(t, nil)
-	ctx := run.modelContext(t.Context(), model)
-	if err := world.router.Check(ctx, &InferRequest{Model: model}); err != nil {
+	run, request := testScheduledDisclosureAgent(t, world, 2)
+	ctx := run.modelContext(t.Context(), request.Model)
+	if err := world.router.Check(ctx, &InferRequest{Model: request.Model}); err != nil {
 		t.Fatal("scheduled model preflight", err)
 	}
-	events, err := world.router.Infer(ctx, testInferRunRequest(model, run.root))
+	events, err := world.router.Infer(ctx, request)
 	if err != nil {
 		t.Fatal("approved occurrence", err)
 	}
@@ -53,14 +84,10 @@ func TestScheduledApprovedDisclosureCoversItsRunsOnly(t *testing.T) {
 	if len(all) == 0 || all[len(all)-1].Kind != InferEventEnd {
 		t.Fatal("the approved call did not complete")
 	}
-	testInferDisclosureRequired(t, world.router.Check(t.Context(), testInferRunRequest(model, run.root)), InferDisclosureReasonUnacknowledged)
-	start.RunId = NewId()
-	start.ApprovalId = NewId()
-	start.Approval.Schedule.ScheduleId = NewId()
-	start.Approval.Agents[0].DisclosureVersion = 1
-	stale := start.origin()
-	testInferDisclosureRequired(t, world.router.Check(stale.modelContext(t.Context(), model),
-		testInferRunRequest(model, stale.root)), InferDisclosureReasonUnacknowledged)
+	testInferDisclosureRequired(t, world.router.Check(t.Context(), request), InferDisclosureReasonUnacknowledged)
+	stale, other := testScheduledDisclosureAgent(t, world, 1)
+	testInferDisclosureRequired(t, world.router.Check(stale.modelContext(t.Context(), other.Model), other), InferDisclosureReasonUnacknowledged)
+	testInferDisclosureRequired(t, world.router.Check(ctx, other), InferDisclosureReasonUnacknowledged)
 	if world.dispatched() != 1 || len(world.asker.asked()) != 0 {
 		t.Fatal("the authorization escaped its approved occurrence")
 	}
