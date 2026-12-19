@@ -1,8 +1,10 @@
 //go:build !ios_extension && !sidecar_http
 
+// Verify the local measured image recipe and its negative controls.
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -117,12 +119,53 @@ func TestEnclaveImageCloudRecipeSelectsTheDistribution(t *testing.T) {
 	for _, arguments := range [][]string{
 		{"/nonexistent/input", "/nonexistent/output", "1", "fedora"},
 		{"/nonexistent/input", "/nonexistent/output", "1", "ubuntu", "extra"},
+		{"/nonexistent/input", "/nonexistent/output", "1", "debian", "cloud:aws"},
+		{"/nonexistent/input", "/nonexistent/output", "1", "ubuntu", "cloud:gcp"},
+		{"/nonexistent/input", "/nonexistent/output", "1", "debian", ""},
+		{"/nonexistent/input", "/nonexistent/output", "1", "", "cloud:gcp"},
 	} {
 		command := exec.Command("sh", append([]string{"enclave/image/build.sh"}, arguments...)...)
 		output, err := command.CombinedOutput()
 		var exitError *exec.ExitError
 		if !errors.As(err, &exitError) || exitError.ExitCode() != 2 {
 			t.Errorf("build.sh %v: %v, want usage refusal 2\n%s", arguments, err, output)
+		}
+	}
+}
+
+// Read the unit as the pinned recipe emits it, without invoking mkosi.
+func testMeasuredCloudUnit(t *testing.T, recipe, cloud string) []byte {
+	t.Helper()
+	distribution := "debian"
+	if cloud == "aws" {
+		distribution = "ubuntu"
+	}
+	data, err := exec.CommandContext(t.Context(), "sh", filepath.Join(recipe, "boot-unit.sh"), distribution, "cloud:"+cloud).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// The default image still uses the original broker unit verbatim.
+func TestEnclaveImageBootUnit(t *testing.T) {
+	recipe := filepath.Join("enclave", "image")
+	broker, err := os.ReadFile(filepath.Join(recipe, "ur-enclave-boot.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dist := range []string{"debian", "ubuntu"} {
+		rendered, err := exec.CommandContext(t.Context(), "sh", filepath.Join(recipe, "boot-unit.sh"), dist, "broker").Output()
+		if err != nil || !bytes.Equal(rendered, broker) {
+			t.Fatal("changed default", dist, err)
+		}
+	}
+	for _, cloud := range []string{"gcp", "aws"} {
+		content := string(testMeasuredCloudUnit(t, recipe, cloud))
+		if strings.Contains(content, "/launch") || strings.Contains(content, "ExecStopPost") || strings.Count(content, "ExecStart=") != 1 ||
+			!strings.Contains(content, "ExecStart=/usr/bin/ur enclave boot --launch=cloud:"+cloud+"\n") ||
+			!strings.Contains(content, "RuntimeDirectoryPreserve=yes\n") {
+			t.Fatal("wrong unit", cloud)
 		}
 	}
 }

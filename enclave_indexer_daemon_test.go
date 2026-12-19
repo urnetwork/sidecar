@@ -30,10 +30,20 @@ type testEnclaveIndexerBoot struct {
 // Install a real signed admission, current authority and local EVS identity.
 func newTestEnclaveIndexerBoot(t *testing.T) *testEnclaveIndexerBoot {
 	t.Helper()
+	return newTestEnclaveIndexerBootDisk(t, false)
+}
+
+// Bit 4 is signed separately from the indexer role.
+func newTestEnclaveIndexerBootDisk(t *testing.T, persistent bool) *testEnclaveIndexerBoot {
+	t.Helper()
 	net := newTestEnclaveNet(t)
 	guest := net.incarnation("indexer boot")
 	id := NewEnclaveId()
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.indexerEnclaveAdmission(guest, id))
+	admission := net.indexerEnclaveAdmission(guest, id)
+	if persistent {
+		admission.Capabilities = configCapabilityPersistentDisk
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admission)
 	local := newSearchTestSidecar(t, nil)
 	local.clock.current = time.UnixMilli(net.timeMs)
 	running := local.sidecar

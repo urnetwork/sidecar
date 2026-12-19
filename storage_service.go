@@ -219,6 +219,8 @@ func (self *storageServiceStates) Changed(networkId Id) {
 
 // One store's service. See the file header.
 type StorageService struct {
+	// A measured guest must re-establish the same live volume for every request.
+	volume    storageIndexerVolume
 	networkId Id
 	directory string
 	settings  *SidecarStorageSettings
@@ -299,7 +301,13 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 	clock := clockOrReal(args.Clock)
 	directory := StorageStoreDirectoryName(args.NetworkId, args.GenesisSha256)
 	ctx, cancel := context.WithCancel(context.Background())
+	volume, _ := storageFs.(storageIndexerVolume)
+	if volume != nil && (len(args.GenesisSha256) != 0 || args.AppHost || !volume.indexerHolds(args.NetworkId)) {
+		cancel()
+		return nil, ErrStorageStoreUnreachable
+	}
 	self := &StorageService{
+		volume:     volume,
 		networkId:  args.NetworkId,
 		directory:  directory,
 		settings:   settings,
@@ -546,8 +554,16 @@ func (self *StorageService) route(path string) *storageRoute {
 	return found
 }
 
+// No stream, even an in-process one, extends a guest's store permission.
+func (self *StorageService) indexerCurrent() bool {
+	return self.volume == nil || self.volume.indexerHolds(self.networkId)
+}
+
 // The peer as the store judges it: the holder's own sidecar, in process, as admitted; any other by the classifier.
 func (self *StorageService) classify(peer *StoragePeer) (*StoragePeer, error) {
+	if !self.indexerCurrent() {
+		return nil, ErrStoragePeerRefused
+	}
 	if peer == nil || peer.NetworkId != self.networkId {
 		return nil, fmt.Errorf("%w: another network's client", ErrStoragePeerRefused)
 	}
@@ -697,6 +713,9 @@ func (storageServiceNoLimits) StorageLimits() (*QuotaLimits, bool) {
 // snapshot, with its frozen listing, and the log's tip and Genesis read from what the hold froze. ErrStorageExportHeld
 // while another export holds the store. The caller releases it.
 func (self *StorageService) ExportSnapshot(ctx context.Context) (*StorageExportSnapshot, error) {
+	if !self.indexerCurrent() {
+		return nil, ErrStorageStoreUnreachable
+	}
 	hold, err := self.backend.HoldExport(ctx)
 	if err != nil {
 		return nil, err
