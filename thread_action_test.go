@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -374,5 +375,53 @@ func TestThreadDaemonRequiresPersonForEveryBoundary(t *testing.T) {
 	review := &ThreadReview{}
 	if err := user.call(methods[ThreadDaemonList], &ThreadDaemonParams{}, review); err != nil || review.Questions != 0 || len(review.Groups) != 1 || review.Groups[0].Kind != "dropped" {
 		t.Fatalf("review %v %v", review, err)
+	}
+}
+
+// An unborn branch can gain a HEAD between indexing and review. A later
+// matching branch name cannot supply the missing version of the saved work.
+func TestThreadFinishRequiresTheRecordedWorktreeHead(t *testing.T) {
+	ctx := t.Context()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, release, err := NewGitOsFileSystem(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := release(); err != nil {
+			t.Error(err)
+		}
+	})
+	repo, err := InitGitRepository(ctx, &GitInitArgs{FileSystem: fs, Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := &ThreadVersion{EntryId: NewId(), Thread: &Thread{Id: NewId(), Kind: ThreadKindWork,
+		State: ThreadStateOpen, What: ThreadWhatUncommitted, Title: "Uncommitted files",
+		Source: ThreadSource{Kind: ThreadSourceFolder, Folder: root},
+		Where:  ThreadWhere{Repository: root, Worktree: root, Branch: "topic"}}}
+	location := &ThreadFinishLocation{Run: NewId(), Checkout: root, Target: "main"}
+	result, err := repo.Commit(ctx, &GitCommitArgs{Messages: []string{"later"}, AllowEmpty: true, Committer: &GitCommitter{ClientId: NewId(), Name: "recorded"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Switch(ctx, "topic", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	threadTestWrite(t, root, "draft.txt", "local\n")
+	for _, what := range []ThreadWhat{ThreadWhatUncommitted, ThreadWhatWorktree} {
+		version.Thread.What = what
+		if step, err := ThreadInspectFinish(ctx, version, location, ThreadFinishMerge, nil); step != nil || !errors.Is(err, ErrThreadReviewChanged) {
+			t.Fatalf("missing saved tip admitted for %v, step %v, err %v", what, step, err)
+		}
+	}
+	version.Thread.What = ThreadWhatUncommitted
+	version.Thread.Where.Oid = &result.Oid
+	step, err := ThreadInspectFinish(ctx, version, location, ThreadFinishMerge, nil)
+	if err != nil || step == nil || step.Tip != result.Oid.String() || !slices.Equal(step.Commit, []string{"draft.txt"}) {
+		t.Fatal("recorded head", step, err)
 	}
 }
