@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Public held-out evidence, indexed by release, task, combination and round.
 package sidecar
 
