@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Check cache measurements, release criteria and prompt history on synthetic runs.
 package harnessbench
 
 import (
