@@ -209,6 +209,8 @@ func egressReferenceResolve(
 				return deny("subject")
 			}
 			subjectId = connect.Id(subject.GetSidecarId())
+		} else if flow.SourceSubjectSidecarHeld {
+			return deny("subject")
 		} else {
 			// it holds the rows autogroup:untagged holds, the field's, and none without it
 			otherClient = true
@@ -1215,8 +1217,12 @@ func TestBridgeEgressPolicyEqualsTheReference(t *testing.T) {
 		nows := []time.Time{}
 		for range 60 {
 			flow, now := gen.flow(state)
-			flows = append(flows, flow)
-			nows = append(nows, now)
+			// Keep the generator's seed sequence and row counts intact. Compare
+			// both marks on each flow, including every untagged fallback (QD-1872).
+			marked := *flow
+			marked.SourceSubjectSidecarHeld = true
+			flows = append(flows, flow, &marked)
+			nows = append(nows, now, now)
 			decision := egressReferenceResolve(state.profile, state.input, flow, now, 600*time.Second, 5*time.Minute)
 			rows[decision.row+" "+decision.verdict.String()] += 1
 			if decision.untagged {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/connect"
+	"github.com/urnetwork/connect/protocol"
 
 	"github.com/urnetwork/sidecar/device"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -689,5 +690,54 @@ func TestBridgeChangeCallbacksRunAfterEachPublish(t *testing.T) {
 	test.setState(egressTestFixture(), true)
 	if count != 2 {
 		t.Fatalf("%d calls after removal", count)
+	}
+}
+
+// A subject with no row cannot inherit the app client's reach after the
+// signer marks it as a sidecar. Exercise both the bridge and its policy,
+// with and without an active local limit. The public role stays unchanged.
+func TestBridgeSdkProviderRefusesUnlistedSidecar(t *testing.T) {
+	for _, document := range []bool{false, true} {
+		fixture := egressTestFixture()
+		fixture.Untagged = &sidecartest.BridgeRulesFixtureUntagged{
+			Exit: []sidecartest.BridgeRulesFixtureReach{{Ports: "tcp:443"}},
+		}
+		test := newStateTestWithSettings(t, fixture, document, func(settings *device.BridgeSettings) {
+			settings.PolicyProfile = device.BridgePolicyProfileSdkProvider
+		})
+		posture := device.PostureEnforcingNoDocument
+		if document {
+			posture = device.PostureEnforcingDocument
+		}
+		policy := newEgressTest(t, device.BridgePolicyProfileSdkProvider, posture, fixture).policy
+		flow := test.flow(0x7f, connect.IpProtocolTcp, "203.0.113.9:443")
+		flow.Principal = nil
+		flow.Sealed = false
+		check := func(hook connect.EgressHook) {
+			t.Helper()
+			flow.ProvideMode = protocol.ProvideMode_Network
+			flow.SourceSubject = sidecartest.BridgeFixtureClientId(0x7f)
+			flow.SourceSubjectSidecarHeld = false
+			if got := hook.ResolveEgress(flow); got.Verdict != connect.EgressVerdictPass {
+				t.Fatalf("document %t: unmarked app refused: %+v", document, got)
+			}
+			flow.SourceSubjectSidecarHeld = true
+			if got := hook.ResolveEgress(flow); got.Verdict != connect.EgressVerdictDeny {
+				t.Fatalf("document %t: unlisted sidecar admitted: %+v", document, got)
+			}
+			flow.ProvideMode = protocol.ProvideMode_Public
+			if got := hook.ResolveEgress(flow); got.Verdict != connect.EgressVerdictPass {
+				t.Fatalf("document %t: public mode changed: %+v", document, got)
+			}
+			flow.ProvideMode = protocol.ProvideMode_Network
+			flow.SourceSubject = sidecartest.BridgeFixtureClientId(egressTestUntagged)
+			if got := hook.ResolveEgress(flow); got.Verdict != connect.EgressVerdictPass {
+				t.Fatalf("document %t: admitted sidecar refused: %+v", document, got)
+			}
+		}
+		check(policy)
+		check(test.bridge.EgressHook())
+		test.bridge.SetLocalReachRefusals(1, []connect.Id{connect.Id(sidecartest.BridgeFixtureSidecarId(egressTestTagged))}, false)
+		check(test.bridge.EgressHook())
 	}
 }
