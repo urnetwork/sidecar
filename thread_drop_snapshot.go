@@ -369,7 +369,7 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 	if err != nil {
 		return err
 	}
-	if status.Merging || status.Lazy || status.Sparse != "" || status.Head == nil || *status.Head != *t.Where.Oid ||
+	if status.Merging || status.Lazy || status.Sparse != "" || status.Head == nil || t.Where.Oid == nil || *status.Head != *t.Where.Oid ||
 		status.Branch != t.Where.Branch || len(t.Where.Fingerprint) != 0 && !bytes.Equal(t.Where.Fingerprint, threadStatusFingerprint(view, status)) {
 		return ErrThreadReviewChanged
 	}
