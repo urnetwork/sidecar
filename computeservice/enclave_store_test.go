@@ -113,7 +113,12 @@ func testEnclaveAdvanceMilestones(t *testing.T, orchestrator *EnclaveOrchestrato
 	t.Helper()
 	for next := record.State + 1; next <= to; next++ {
 		var err error
-		record, err = orchestrator.Transition(t.Context(), record.Ref, next)
+		if next == enclaveRunning {
+			caller, report := testEnclaveReadiness(record)
+			record, err = orchestrator.Ready(t.Context(), caller, report)
+		} else {
+			record, err = orchestrator.Transition(t.Context(), record.Ref, next)
+		}
 		if err != nil || record == nil || record.State != next {
 			t.Fatalf("advance to %v: %+v, %v", next, record, err)
 		}
@@ -156,7 +161,8 @@ func TestEnclaveRunWindowReadinessAndProviderLoss(t *testing.T) {
 	startedAt := clock.Now()
 	started := testReadEnclaveRunWindow(t, store, running, startedAt, noTime)
 	clock.Advance(time.Second)
-	replayed, err := orchestrator.Transition(t.Context(), running.Ref, enclaveRunning)
+	caller, report := testEnclaveReadiness(running)
+	replayed, err := orchestrator.Ready(t.Context(), caller, report)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,6 +233,7 @@ func TestEnclaveRunWindowStopReplayAndNewIncarnation(t *testing.T) {
 	nextRef.Incarnation++
 	nextRequest := *request
 	nextRequest.Authorization = nil
+	nextRequest.ApprovedAction = nil
 	nextRequest.PricePerHourNanoUsd *= 2
 	nextRequest.Spec = testEnclaveLaunchSpec(t, nextRef, nextRequest.SidecarId, nextRequest.Role, orchestrator.settings.Enclave.Formats)
 	next, err := orchestrator.Start(t.Context(), &nextRequest)

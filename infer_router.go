@@ -106,6 +106,8 @@ type inferRouterArgs struct {
 	// Nil counts nothing: else called with each dispatched call's usage as its engine or path emits it, before its
 	// reader sees it (infer_cache_share.go's count).
 	Usage func(call *InferCall, usage *InferUsage)
+	// The account balance refused a remote call, once per failed stream.
+	ComputeNeeded func(action string)
 }
 
 // §6.4's router.
@@ -123,7 +125,8 @@ type inferRouter struct {
 	// the app's lifecycle: calls in flight, and whether the app is in the background (infer_background.go)
 	background *inferBackground
 	// sees each call's usage, nil for none
-	usage func(call *InferCall, usage *InferUsage)
+	usage         func(call *InferCall, usage *InferUsage)
+	computeNeeded func(action string)
 
 	stateLock   sync.Mutex
 	localEngine InferLocalEngine
@@ -162,6 +165,7 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 		checker:          args.Checker,
 		background:       newInferBackground(args.Settings, args.Clock),
 		usage:            args.Usage,
+		computeNeeded:    args.ComputeNeeded,
 	}, nil
 }
 
@@ -509,6 +513,9 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source func(ctx context.Context, call *InferCall, emit InferEmit) error, gpu bool) (<-chan *InferEvent, error) {
 	callCtx, cancelCall := context.WithCancel(ctx)
 	stream := newInferStream(self.settings, call.Name, cancelCall)
+	if call.Entry.Kind == InferCatalogKindDirect || call.Entry.Kind == InferCatalogKindTee {
+		stream.computeNeeded = self.computeNeeded
+	}
 	// tracked for the app's lifecycle until the source returns (infer_background.go)
 	tracked := self.background.track(gpu, cancelCall)
 	testHookBarrier("infer.dispatch.before", string(call.Entry.Kind))
@@ -556,7 +563,8 @@ type inferStream struct {
 	// the canonical name a terminal error names
 	name string
 	// ends the engine's or path's context
-	cancelCall context.CancelFunc
+	cancelCall    context.CancelFunc
+	computeNeeded func(action string)
 
 	stateLock sync.Mutex
 	// events not yet handed to out, in order, deltas folded
@@ -752,6 +760,11 @@ func (self *inferStream) run(ctx context.Context) {
 			}
 			select {
 			case self.out <- terminal:
+				// Native clients and gateway clients consume this same stream.
+				if self.computeNeeded != nil && terminal.Kind == InferEventError && terminal.Error != nil &&
+					terminal.Error.Code == InferErrorInsufficientQuota && terminal.Error.Reason == InferQuotaReasonBalance {
+					self.computeNeeded(ComputeActionModel)
+				}
 				return
 			case <-ctx.Done():
 			}
@@ -817,12 +830,13 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 		return sidecar.LocalStore().Directory(inferCacheShareDirectory, inferCacheShareClass)
 	}, sidecar.log)
 	args := &inferRouterArgs{
-		Settings:    settings,
-		Log:         sidecar.log,
-		Clock:       sidecar.clock,
-		RemotePaths: newInferRemotePaths(sidecar, settings, inferRemotePathRegistrations),
-		Checker:     newInferSidecarChecker(sidecar, settings),
-		Usage:       shares.count,
+		Settings:      settings,
+		Log:           sidecar.log,
+		Clock:         sidecar.clock,
+		RemotePaths:   newInferRemotePaths(sidecar, settings, inferRemotePathRegistrations),
+		Checker:       newInferSidecarChecker(sidecar, settings),
+		Usage:         shares.count,
+		ComputeNeeded: sidecarComputeNeeded(sidecar),
 	}
 	if inferRemoteCatalogRegistration != nil {
 		args.RemoteCatalog, args.RemoteCatalogErr = inferRemoteCatalogRegistration(sidecar, settings)
@@ -856,5 +870,14 @@ func (self *Sidecar) SetInferLocalEngine(engine InferLocalEngine) error {
 		return err
 	}
 	infer.router.setLocalEngine(engine)
+	return nil
+}
+
+// The compute client is absent on the browser build, which also uses
+// this router and the search client.
+func sidecarComputeNeeded(sidecar *Sidecar) func(action string) {
+	if host, ok := any(sidecar).(interface{ ComputeNeeded(string) }); ok {
+		return host.ComputeNeeded
+	}
 	return nil
 }

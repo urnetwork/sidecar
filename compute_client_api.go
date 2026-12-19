@@ -106,6 +106,7 @@ const (
 	ComputeChargeKindAdjustment ComputeChargeKind = 5
 	// One web search.
 	ComputeChargeKindWebSearch ComputeChargeKind = 6
+	ComputeChargeKindStorage   ComputeChargeKind = 7
 	// An agent's own payment, counted on its budgets alone (QD-1904).
 	ComputeChargeKindX402Topup ComputeChargeKind = 8
 )
@@ -117,6 +118,7 @@ var computeChargeKindsWritten = []ComputeChargeKind{
 	ComputeChargeKindEnclaveHostEgress,
 	ComputeChargeKindAdjustment,
 	ComputeChargeKindWebSearch,
+	ComputeChargeKindStorage,
 }
 
 // §9.6's name, or kind<n> for a number §9.6 does not name.
@@ -134,6 +136,8 @@ func (self ComputeChargeKind) String() string {
 		return "adjustment"
 	case ComputeChargeKindWebSearch:
 		return "web_search"
+	case ComputeChargeKindStorage:
+		return "storage"
 	case ComputeChargeKindX402Topup:
 		return "x402_topup"
 	}
@@ -149,6 +153,8 @@ func (self ComputeChargeKind) Service() ComputeService {
 		return ComputeServiceEnclaves
 	case ComputeChargeKindWebSearch:
 		return ComputeServiceWebSearch
+	case ComputeChargeKindStorage:
+		return ComputeServiceStorage
 	}
 	return ComputeServiceAdjustments
 }
@@ -163,6 +169,7 @@ const (
 	ComputeServiceEnclaves ComputeService = "enclaves"
 	// Web search: kind 6.
 	ComputeServiceWebSearch ComputeService = "web_search"
+	ComputeServiceStorage   ComputeService = "storage"
 	// Adjustments: kind 5, net.
 	ComputeServiceAdjustments ComputeService = "adjustments"
 )
@@ -181,6 +188,7 @@ const (
 	ComputeLotKindSubscription ComputeLotKind = 2
 	ComputeLotKindPromotion    ComputeLotKind = 3
 	ComputeLotKindAdjustment   ComputeLotKind = 4
+	ComputeLotKindPaygoBlock   ComputeLotKind = 5
 )
 
 // Where a lot came from (§9.4), as compute_lot.market holds it.
@@ -192,6 +200,8 @@ const (
 	ComputeMarketGooglePlay ComputeMarket = 3
 	ComputeMarketManual     ComputeMarket = 4
 	ComputeMarketPromotion  ComputeMarket = 5
+	ComputeMarketCrypto     ComputeMarket = 6
+	ComputeMarketX402       ComputeMarket = 7
 )
 
 // The market's word: stripe, app_store, google_play, manual or promotion, or market<n> for one §9.4 does not name.
@@ -207,6 +217,10 @@ func (self ComputeMarket) String() string {
 		return "manual"
 	case ComputeMarketPromotion:
 		return "promotion"
+	case ComputeMarketCrypto:
+		return "crypto"
+	case ComputeMarketX402:
+		return "x402"
 	}
 	return "market" + strconv.Itoa(int(self))
 }
@@ -243,28 +257,34 @@ const (
 
 // A charge's units (§9.4's typed columns), each a count: tokens, seconds in running, egress bytes and searches.
 type ComputeUnits struct {
-	InputTokens  int64 `json:"input_tokens"`
-	OutputTokens int64 `json:"output_tokens"`
-	CachedTokens int64 `json:"cached_tokens"`
-	Seconds      int64 `json:"seconds"`
-	EgressBytes  int64 `json:"egress_bytes"`
-	Searches     int64 `json:"searches"`
+	InputTokens          int64 `json:"input_tokens"`
+	OutputTokens         int64 `json:"output_tokens"`
+	CachedTokens         int64 `json:"cached_tokens"`
+	CacheWriteTokens     int64 `json:"cache_write_tokens"`
+	CacheWriteLongTokens int64 `json:"cache_write_long_tokens,omitempty"`
+	Seconds              int64 `json:"seconds"`
+	EgressBytes          int64 `json:"egress_bytes"`
+	Searches             int64 `json:"searches"`
 }
 
 // The sum of two units.
 func (self ComputeUnits) add(other ComputeUnits) ComputeUnits {
 	return ComputeUnits{
-		InputTokens:  self.InputTokens + other.InputTokens,
-		OutputTokens: self.OutputTokens + other.OutputTokens,
-		CachedTokens: self.CachedTokens + other.CachedTokens,
-		Seconds:      self.Seconds + other.Seconds,
-		EgressBytes:  self.EgressBytes + other.EgressBytes,
-		Searches:     self.Searches + other.Searches,
+		InputTokens:          self.InputTokens + other.InputTokens,
+		OutputTokens:         self.OutputTokens + other.OutputTokens,
+		CachedTokens:         self.CachedTokens + other.CachedTokens,
+		CacheWriteTokens:     self.CacheWriteTokens + other.CacheWriteTokens,
+		CacheWriteLongTokens: self.CacheWriteLongTokens + other.CacheWriteLongTokens,
+		Seconds:              self.Seconds + other.Seconds,
+		EgressBytes:          self.EgressBytes + other.EgressBytes,
+		Searches:             self.Searches + other.Searches,
 	}
 }
 
 // What GET /compute/balance answers (§9.7, §9.9, §14.3).
 type ComputeBalance struct {
+	StorageReserve *ComputeStorageReserve `json:"storage_reserve"`
+	Reserves       []*ComputeReserve      `json:"reserves"`
 	// settled less unsettled charges less open holds: what admission reads.
 	AvailableNanoUsd int64 `json:"available_nano_usd"`
 	// Open holds and a running enclave's current 10 minutes, shown apart as held (§9.13).
@@ -614,6 +634,7 @@ func computeChargeKindValid(kind ComputeChargeKind) bool {
 
 // GET /compute/balance's body, every required field a pointer, so an absent one is told from a zero.
 type computeBalanceAnswer struct {
+	StorageReserve   *ComputeStorageReserve  `json:"storage_reserve"`
 	AvailableNanoUsd *int64                  `json:"available_nano_usd"`
 	HeldNanoUsd      *int64                  `json:"held_nano_usd"`
 	BalanceNanoUsd   *int64                  `json:"balance_nano_usd"`
@@ -631,9 +652,6 @@ type computeBalanceAnswer struct {
 	// Only the server may select a billing contact. Older answers omit the notice.
 	StorageDeleteTimeMs *int64 `json:"storage_delete_time_ms"`
 	StorageDeleteNotice bool   `json:"storage_delete_notice"`
-	StorageReserve      *struct {
-		HeldBytes int64 `json:"held_bytes"`
-	} `json:"storage_reserve"`
 }
 
 // The legacy renewal state nested in the balance reply.
@@ -761,12 +779,16 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	if self.computeSettings().AnswerMaxRowCount < len(answer.AtRiskEnclaveIds) {
 		return nil, computeReplyError(computeBalanceRoute, "past %d enclaves", self.computeSettings().AnswerMaxRowCount)
 	}
+	if row := answer.StorageReserve; row != nil && (row.AmountNanoUsd < 0 || row.HeldBytes < 0 || row.TargetNanoUsd < 0) {
+		return nil, computeReplyError(computeBalanceRoute, "a negative storage reserve")
+	}
 	autoRenew, err := answer.AutoRenew.read(computeBalanceRoute)
 	if err != nil {
 		return nil, err
 	}
 	balance := &ComputeBalance{
 		AvailableNanoUsd: *answer.AvailableNanoUsd,
+		StorageReserve:   answer.StorageReserve,
 		HeldNanoUsd:      *answer.HeldNanoUsd,
 		BalanceNanoUsd:   *answer.BalanceNanoUsd,
 		PromoNanoUsd:     answer.PromoNanoUsd,
@@ -1093,8 +1115,8 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 		if lot == nil || lot.LotId == nil || lot.Kind == nil || lot.Market == nil || lot.AmountNanoUsd == nil || lot.CreateTimeMs == nil {
 			return nil, computeReplyError(computeStatementRoute, "lot %d lacks a required field", index)
 		}
-		if *lot.Kind < ComputeLotKindPurchase || ComputeLotKindAdjustment < *lot.Kind ||
-			*lot.Market < ComputeMarketStripe || ComputeMarketPromotion < *lot.Market {
+		if *lot.Kind < ComputeLotKindPurchase || ComputeLotKindPaygoBlock < *lot.Kind ||
+			*lot.Market < ComputeMarketStripe || ComputeMarketX402 < *lot.Market {
 			return nil, computeReplyError(computeStatementRoute, "lot %d's kind or market", index)
 		}
 		if *lot.AmountNanoUsd < 0 || lot.RemainingNanoUsd < 0 || (lot.LapsedNanoUsd != nil && *lot.LapsedNanoUsd < 0) {
@@ -1139,12 +1161,14 @@ func (self *computeSpendField[T]) UnmarshalJSON(encoded []byte) error {
 
 // The six unit counters emitted in every Spend figure.
 type computeSpendUnitsAnswer struct {
-	InputTokens  computeSpendField[int64] `json:"input_tokens"`
-	OutputTokens computeSpendField[int64] `json:"output_tokens"`
-	CachedTokens computeSpendField[int64] `json:"cached_tokens"`
-	Seconds      computeSpendField[int64] `json:"seconds"`
-	EgressBytes  computeSpendField[int64] `json:"egress_bytes"`
-	Searches     computeSpendField[int64] `json:"searches"`
+	InputTokens          computeSpendField[int64] `json:"input_tokens"`
+	OutputTokens         computeSpendField[int64] `json:"output_tokens"`
+	CachedTokens         computeSpendField[int64] `json:"cached_tokens"`
+	CacheWriteTokens     computeSpendField[int64] `json:"cache_write_tokens"`
+	CacheWriteLongTokens computeSpendField[int64] `json:"cache_write_long_tokens,omitempty"`
+	Seconds              computeSpendField[int64] `json:"seconds"`
+	EgressBytes          computeSpendField[int64] `json:"egress_bytes"`
+	Searches             computeSpendField[int64] `json:"searches"`
 }
 
 // One Spend figure's body, including which fields the explicit view can validate.
@@ -1161,6 +1185,9 @@ func (self *computeSpendFiguresAnswer) read(requireComplete bool) (*ComputeSpend
 		return nil, false
 	}
 	units := &self.Units.value
+	if units.CacheWriteLongTokens.value < 0 || units.CacheWriteLongTokens.value > units.CacheWriteTokens.value {
+		return nil, false
+	}
 	if requireComplete && (!self.AmountNanoUsd.presentOnce || !self.RefundedNanoUsd.presentOnce || !self.Count.presentOnce || !self.Units.presentOnce ||
 		!units.InputTokens.presentOnce || !units.OutputTokens.presentOnce || !units.CachedTokens.presentOnce ||
 		!units.Seconds.presentOnce || !units.EgressBytes.presentOnce || !units.Searches.presentOnce ||
@@ -1173,12 +1200,14 @@ func (self *computeSpendFiguresAnswer) read(requireComplete bool) (*ComputeSpend
 		RefundedNanoUsd: self.RefundedNanoUsd.value,
 		Count:           self.Count.value,
 		Units: ComputeUnits{
-			InputTokens:  units.InputTokens.value,
-			OutputTokens: units.OutputTokens.value,
-			CachedTokens: units.CachedTokens.value,
-			Seconds:      units.Seconds.value,
-			EgressBytes:  units.EgressBytes.value,
-			Searches:     units.Searches.value,
+			InputTokens:          units.InputTokens.value,
+			OutputTokens:         units.OutputTokens.value,
+			CachedTokens:         units.CachedTokens.value,
+			CacheWriteTokens:     units.CacheWriteTokens.value,
+			CacheWriteLongTokens: units.CacheWriteLongTokens.value,
+			Seconds:              units.Seconds.value,
+			EgressBytes:          units.EgressBytes.value,
+			Searches:             units.Searches.value,
 		},
 	}, true
 }

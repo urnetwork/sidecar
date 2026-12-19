@@ -127,6 +127,7 @@ type ComputeClient struct {
 	spendScopeGate chan struct{}
 
 	stateLock sync.Mutex
+	notNow    map[string]time.Time
 	// Roles can change without an account version change. A newer read supersedes the old device warning.
 	balanceRead uint64
 	// How many client generations hold the compute push topic now.
@@ -254,6 +255,12 @@ func (self *ComputeClient) bounded(ctx context.Context) (context.Context, contex
 // The network's balance as the caller may see it (GET /compute/balance), which also moves compute_low. A person's
 // surface's: an agent-facing path reads AccountState, never this (§7.5).
 func (self *ComputeClient) Balance(ctx context.Context) (*ComputeBalance, error) {
+	return self.readBalanceWith(ctx, nil)
+}
+
+// The person's reserve view takes another read. Check that the warning
+// still belongs to the same account and caller after that read too.
+func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(*ComputeBalance) error) (*ComputeBalance, error) {
 	api, err := self.api()
 	if err != nil {
 		return nil, err
@@ -273,6 +280,11 @@ func (self *ComputeClient) Balance(ctx context.Context) (*ComputeBalance, error)
 		return nil, err
 	}
 	self.observe(balance)
+	if complete != nil {
+		if err := complete(balance); err != nil {
+			return nil, err
+		}
+	}
 	if deadline := balance.StorageDeleteTime; deadline != nil {
 		_, currentEpoch := api.currentBearer()
 		current := func() bool {

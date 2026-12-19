@@ -214,7 +214,7 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 		}
 		networkId := identity.NetworkId
 		receiver, err := NewMailReceiver(&MailReceiverArgs{
-			Host: "mx",
+			Host: "mx", Indexer: args.Indexer,
 			Listen: func(ctx context.Context, address string, settings *SocketListenSettings) (MailReceiverListener, error) {
 				listener, err := sidecar.Listen(ctx, address, settings)
 				if err != nil {

@@ -20495,6 +20495,8 @@ message EnclaveFields {
   string label = 5;                         // DESIGN-COMPUTE.md §4.3's label, as the catalog writes it
   uint64 price_per_hour = 6;                // nano-USD
   uint64 incarnation = 7;
+  uint32 reserve_month = 8;                 // kind 19 only: 0 legacy, 1 on, 2 off
+  uint64 reserve_nano_usd = 9;              // on: 720 times price_per_hour, otherwise zero
 }
 // What field 43 holds, and a launch's budget in field 46: an amount over a period
 message BudgetFields {

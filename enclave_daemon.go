@@ -352,11 +352,7 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 		return nil
 	}
 	roleReady := func() bool {
-		status := self.Readiness()
-		if self.bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
-			return status.MailReceiverUp && status.SearchUp
-		}
-		return status.HarnessServing && status.CardsTakenOver
+		return self.Readiness().RoleReady(self.bootstrap.GetRole())
 	}
 	var readinessCheck <-chan time.Time
 	if roleReady() {

@@ -1,18 +1,13 @@
 // ur compute (DESIGN-COMPUTE §9, §15.1; BAL-M12-18): the compute balance from the terminal, over the daemon's compute
 // methods (BAL-M12-17's DaemonComputeMethods, which cmd_compute_methods.go registers), each on the call's network:
 //
-//	ur compute status                         the balance, held, the state, both auto-renew modes (a threshold
-//	                                          turned off says why), whether this person may buy and whether credits
-//	                                          are on sale
-//	ur compute buy <usd>                      credits in $5 steps, $5 to $500 (§48.7): Checkout's url, printed and opened in the browser,
-//	                                          refused where this person may not buy or sales are closed (Q-BAL-13)
-//	ur compute buy --tier=<mini|pro|ultra>    a compute tier on Stripe (§48.6), through Checkout as a subscription
-//	                                          that replaces the network's Pro subscription with proration, or changed
-//	                                          in place where the network's tier is on Stripe already
+//  ur compute status   balance, reservations, expiry and purchase rights
+//  ur compute buy <usd> [--crypto <coin>] Stripe checkout or payment instructions
+//  ur compute plan [mini|pro|ultra] [--prices] the six plans and one price list
+//  ur compute paygo   this month's meter, with its setup page
 //	ur compute redeem <code>                  a promotion code: confirmed on /dev/tty, a Confirm method, refused to a
 //	                                          caller with a harness process among its ancestors (§9.11); <code> -
 //	                                          takes the code from /dev/tty unechoed, out of argv
-//	ur compute auto-renew                     legacy status from the balance, read only
 //	ur compute providers                      direct providers and the choices to keep, stop or resume one
 //	ur compute charges                        a page of charges, each named on the device
 //	ur compute statement --month=<YYYY-MM>    a UTC month's statement and its lots
@@ -56,6 +51,8 @@ const urComputeNanoUsdPerUsd int64 = 1_000_000_000
 
 // Tunables of ur compute.
 type urComputeSettings struct {
+	// The signed-in setup page opens the Stripe mandate.
+	PaygoUrl string
 	// How long a budget raise waiting on its approval lets pass before it asks again: 2 s, as ur bridge's.
 	ApprovalPollInterval time.Duration
 	// How long it waits in all before it gives up, leaving the approval for a later run: 10 min, as ur bridge's.
@@ -68,7 +65,7 @@ type urComputeSettings struct {
 
 // The values above.
 func defaultUrComputeSettings() *urComputeSettings {
-	return &urComputeSettings{
+	return &urComputeSettings{PaygoUrl: "https://ur.io/app/account/compute",
 		ApprovalPollInterval:       2 * time.Second,
 		ApprovalWaitTimeout:        10 * time.Minute,
 		PromoCodeMaxCharacterCount: 32,
@@ -126,7 +123,7 @@ var urComputeSubcommands = []*urComputeSubcommand{}
 // ur compute itself: its usage is its subcommands', rebuilt as each registers.
 var urComputeCommand = &urCommand{
 	name:    "compute",
-	summary: "the compute balance: status, buy, redeem, auto-renew, providers, charges, statement, refund, budgets and spend",
+	summary: "the compute balance: status, plan, buy, paygo, redeem, providers, charges, statement, refund, budgets and spend",
 	run:     runUrCompute,
 }
 
@@ -157,18 +154,11 @@ func init() {
 	registerUrCommand(urComputeCommand)
 	for _, subcommand := range []*urComputeSubcommand{
 		{words: []string{"status"}, usage: "  ur compute status [--json] [--network=<net>]", run: runUrComputeStatus},
-		{
-			words: []string{"buy"},
-			usage: "  ur compute buy <usd> [--network=<net>]\n" +
-				"  ur compute buy --tier=<tier> [--network=<net>]",
-			run: runUrComputeBuy,
-		},
+		{words: []string{"buy"}, usage: "  ur compute buy <usd> [--crypto=<coin>] [--network=<net>]\n" +
+			"  ur compute buy --tier=<tier> [--network=<net>]", run: runUrComputeBuy},
+		{words: []string{"plan"}, usage: "  ur compute plan [<tier>] [--prices] [--json] [--network=<net>]", run: runUrComputePlan},
+		{words: []string{"paygo"}, usage: "  ur compute paygo [--json] [--network=<net>]", run: runUrComputePaygo},
 		{words: []string{"redeem"}, usage: "  ur compute redeem <code> [--network=<net>]", run: runUrComputeRedeem},
-		{
-			words: []string{"auto-renew"},
-			usage: "  ur compute auto-renew [--json] [--network=<net>]",
-			run:   runUrComputeAutoRenew,
-		},
 		{words: []string{"charges"}, usage: "  ur compute charges [--cursor=<cursor>] [--json] [--network=<net>]", run: runUrComputeCharges},
 		{words: []string{"statement"}, usage: "  ur compute statement --month=<month> [--json] [--network=<net>]", run: runUrComputeStatement},
 		{words: []string{"refund"}, usage: "  ur compute refund <lot> [--network=<net>]", run: runUrComputeRefund},
@@ -333,7 +323,7 @@ func urComputeName(name *sidecar.ComputeDisplayName) string {
 	return name.ModelText()
 }
 
-// The balance, the state and auto-renew.
+// The balance, expiry and the open reserves.
 func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	balance := &sidecar.ComputeBalance{}
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: urOptionString(options, "--network")}, false, balance); err != nil {
@@ -352,7 +342,17 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 		cli.printf("promotion  %s of it, which pays no web search\n", sidecar.ComputeMoneyText(balance.PromoNanoUsd))
 	}
 	cli.printf("state      %s\n", balance.State)
-	printUrComputeAutoRenew(cli, balance.AutoRenew)
+	if balance.CreditExpireTime != nil {
+		cli.printf("Credits expire %s\n", balance.CreditExpireTime.UTC().Format("Jan 2, 2006"))
+	}
+	if row := balance.StorageReserve; row != nil {
+		cli.printf("Storage reserve  %s of %s credits for %d bytes\n", urComputeCredits(row.AmountNanoUsd), urComputeCredits(row.TargetNanoUsd), row.HeldBytes)
+	}
+	for _, row := range balance.Reserves {
+		if row != nil && row.Open {
+			cli.printf("Enclave %s  %s credits reserved through %s\n", row.EnclaveId, urComputeCredits(row.LeftNanoUsd), time.UnixMilli(row.PeriodEndMs).UTC().Format("Jan 2, 2006"))
+		}
+	}
 	switch {
 	case !balance.MayBuy:
 		cli.printf("buy        not this person: %s\n", urComputeRefusalFix("may_not_buy"))
@@ -381,65 +381,31 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	return nil
 }
 
-// Both auto-renew modes, a threshold turned off with why.
-func printUrComputeAutoRenew(cli *urCli, autoRenew *sidecar.ComputeAutoRenew) {
-	if autoRenew == nil {
-		autoRenew = &sidecar.ComputeAutoRenew{}
-	}
-	switch threshold := autoRenew.Threshold; {
-	case threshold == nil:
-		cli.printf("threshold  off\n")
-	case threshold.On:
-		cli.printf("threshold  on: %d credits once the balance falls below %s, at most %s a month\n", threshold.PackCredits,
-			sidecar.ComputeMoneyText(threshold.BelowNanoUsd), sidecar.ComputeMoneyText(threshold.MonthLimitNanoUsd))
-	case threshold.OffReason != "":
-		cli.printf("threshold  off: %s\n", urComputeOffReasonText(threshold.OffReason))
-	default:
-		cli.printf("threshold  off\n")
-	}
-	switch monthly := autoRenew.Monthly; {
-	case monthly != nil && monthly.On:
-		cli.printf("monthly    on: %d credits a month, through %s\n", monthly.Credits, monthly.Market)
-	default:
-		cli.printf("monthly    off\n")
-	}
-}
-
-// Why threshold top-up turned off (§9.8), for a person.
-func urComputeOffReasonText(reason string) string {
-	switch reason {
-	case sidecar.ComputeAutoRenewOffAuthenticationRequired:
-		return "a top-up asked for the card's authentication: the emailed link turns it back on"
-	case sidecar.ComputeAutoRenewOffFailed:
-		return "three top-ups failed in a row. Manage pay as you go on the signed-in web page"
-	case sidecar.ComputeAutoRenewOffPayerLeft:
-		return "the paying member left or lost the right to buy. Manage pay as you go on the signed-in web page"
-	}
-	return reason
-}
-
 // Credits in §48.7's $5 steps, or a compute tier, through Checkout: the url printed and opened. Credits off the steps
 // are refused before anything is sent (TIER-5's $12, $0 and $505).
 func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	args := &sidecar.ComputeCheckoutArgs{}
 	if word := urOptionString(options, "--tier"); word != "" {
-		tier, ok := sidecar.ParseComputeTier(word)
-		if !ok {
-			return fmt.Errorf("--tier=%s: a compute tier is mini, pro or ultra", word)
+		// Older scripts use buy --tier. Keep the same store and role
+		// checks as the plan command on every subscription.
+		return runUrComputePlan(ctx, cli, docopt.Opts{"<tier>": word, "--network": network})
+	}
+	credits, err := parseUrComputeCredits(urOptionString(options, "<usd>"))
+	if err != nil {
+		return err
+	}
+	if settings := sidecar.DefaultComputeClientSettings(); !sidecar.ComputeCreditsSold(settings, credits) {
+		step := settings.CreditStepNanoUsd / urComputeNanoUsdPerUsd
+		return fmt.Errorf("$%d: credits are bought in $%d steps, from $%d to $%d", credits, step,
+			settings.CreditMinNanoUsd/urComputeNanoUsdPerUsd, settings.CreditMaxNanoUsd/urComputeNanoUsdPerUsd)
+	}
+	args.Credits = credits
+	if asset := urOptionString(options, "--crypto"); asset != "" {
+		settings := sidecar.DefaultComputeClientSettings()
+		if !slices.Contains(sidecar.ComputeInvoiceAssets(), asset) || settings.CryptoStepMaxCount < credits*urComputeNanoUsdPerUsd/settings.CreditStepNanoUsd {
+			return errors.New("choose a supported coin and $5 to $100 in $5 steps")
 		}
-		args.Tier = tier
-	} else {
-		credits, err := parseUrComputeCredits(urOptionString(options, "<usd>"))
-		if err != nil {
-			return err
-		}
-		if settings := sidecar.DefaultComputeClientSettings(); !sidecar.ComputeCreditsSold(settings, credits) {
-			step := settings.CreditStepNanoUsd / urComputeNanoUsdPerUsd
-			return fmt.Errorf("$%d: credits are bought in $%d steps, from $%d to $%d", credits, step,
-				settings.CreditMinNanoUsd/urComputeNanoUsdPerUsd, settings.CreditMaxNanoUsd/urComputeNanoUsdPerUsd)
-		}
-		args.Credits = credits
 	}
 	balance := &sidecar.ComputeBalance{}
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
@@ -451,8 +417,16 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if !balance.SalesOpen {
 		return &urComputeRefusalError{code: "sales_closed"}
 	}
+	if asset := urOptionString(options, "--crypto"); asset != "" {
+		return urComputeBuyInvoice(ctx, cli, network, args.Credits, asset)
+	}
+	return urComputeCheckout(ctx, cli, network, args, nil)
+}
+
+// Open one card checkout or report an in-place tier change.
+func urComputeCheckout(ctx context.Context, cli *urCli, network string, args *sidecar.ComputeCheckoutArgs, review *sidecar.ComputeTierReview) error {
 	checkout := &sidecar.ComputeCheckout{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCheckout, &sidecar.DaemonComputeCheckoutParams{Network: network, ComputeCheckoutArgs: *args}, false, checkout); err != nil {
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCheckout, &sidecar.DaemonComputeCheckoutParams{Network: network, ComputeCheckoutArgs: *args, Review: review}, review != nil, checkout); err != nil {
 		return err
 	}
 	if checkout.Changed {
@@ -506,20 +480,6 @@ func runUrComputeRedeem(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	cli.printf("redeemed   %s of promotional credit, lot %s\n", sidecar.ComputeMoneyText(redemption.CreditNanoUsd), redemption.LotId)
 	cli.printf("lapses     %s; it pays for inference and enclaves, never web search\n", redemption.ExpireTime.UTC().Format(time.RFC3339))
-	return nil
-}
-
-// Read the legacy status only. The command accepts no renewal instructions.
-func runUrComputeAutoRenew(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	network := urOptionString(options, "--network")
-	autoRenew := &sidecar.ComputeAutoRenew{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeAutoRenew, &sidecar.DaemonComputeParams{Network: network}, false, autoRenew); err != nil {
-		return err
-	}
-	if on, _ := options["--json"].(bool); on {
-		return printUrComputeJson(cli, autoRenew)
-	}
-	printUrComputeAutoRenew(cli, autoRenew)
 	return nil
 }
 
@@ -595,6 +555,8 @@ func urComputeLotKindText(kind sidecar.ComputeLotKind) string {
 		return "subscription grant"
 	case sidecar.ComputeLotKindPromotion:
 		return "promotion"
+	case sidecar.ComputeLotKindPaygoBlock:
+		return "pay as you go"
 	case sidecar.ComputeLotKindAdjustment:
 		return "adjustment"
 	}
@@ -793,6 +755,13 @@ func printUrComputeSpend(cli *urCli, view *sidecar.ComputeSpendView) {
 			}
 			cli.printf("  %s  %s in all, %s in the %d days\n", urComputeName(row.Name), urComputeFigureText(row.Row.Total),
 				sidecar.ComputeMoneyText(urComputeDaysSum(row.Row.Days)), dayCount)
+			if view.By == sidecar.ComputeSpendByModel && row.Row.Total != nil && line.Kind == sidecar.ComputeChargeKindInference {
+				units := row.Row.Total.Units
+				if share := units.CacheUseBasisPoints(); share != nil {
+					cli.printf("    Cached %d.%02d%% (%d of %d input tokens)\n", *share/100, *share%100, units.CachedTokens, units.InputTokens)
+				}
+				cli.printf("    Cache writes  %d tokens\n", units.CacheWriteTokens)
+			}
 		}
 	}
 	if len(view.Plans) > 0 {

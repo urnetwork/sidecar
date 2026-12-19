@@ -1,4 +1,4 @@
-//go:build sidecar_testhooks
+//go:build sidecar_testhooks && !ios_extension
 
 // mls_*'s decoders of a GroupInfo and a ratchet tree, for mlsinterop's §22.6 targets, which hold them to mls-go's
 // and tmc/mls's (D-TEST-4). The root imports no peer, so the comparison lives in mlsinterop, and nothing exported
@@ -6,8 +6,8 @@
 // say which step refused. Each function here decodes as every leg does, so a basic credential is refused as in
 // production, and returns the decoded value's encoding, which the subset's canonical decoding makes the input again.
 //
-// Nothing here holds or derives a key. Only the sidecar_testhooks build has these, which no release leg is
-// (§22.4).
+// Nothing here holds or derives a key. Only the sidecar_testhooks build has these (§22.4). The forwarding
+// extension has no GroupInfo decoder and never runs the interop suite.
 
 package sidecar
 

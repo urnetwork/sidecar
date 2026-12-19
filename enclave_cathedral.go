@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension
 
 // Cathedral's enclaves as offered, the device's words for them (DESIGN-COMPUTE §11.3, §2.8; the owner's decision of 27
 // November 2026, design/reports/Cathedral enclave integration.md's "What the owner decided", confirmed in QD-1632;
@@ -10,10 +10,9 @@
 
 package sidecar
 
-// Cathedral's slug, its disclosure's id, and the badge every card of a Cathedral enclave shows in place of a TEE label
+// Cathedral's disclosure id and the badge every card of a Cathedral enclave shows in place of a TEE label
 // (Q-CATH-8: the owner's words). Identifiers and the owner's text.
 const (
-	EnclaveProviderCathedral     = "cathedral"
 	EnclaveCathedralDisclosureId = "enclave:" + EnclaveProviderCathedral
 	EnclaveCathedralBadge        = "Cathedral: URnetwork and Cathedral can run commands inside"
 )

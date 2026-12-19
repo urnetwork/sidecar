@@ -158,3 +158,26 @@ func TestComputeStorageWarningIdentityReplaced(t *testing.T) {
 		t.Fatalf("a replaced identity returned %+v, %v", balance, err)
 	}
 }
+
+// The personal view finishes by reading the open reserves. A credential
+// replaced during that second read invalidates the earlier alert.
+func TestComputeStorageWarningBalanceViewReplaced(t *testing.T) {
+	clock := newTestComputeClock()
+	var host *testComputeHost
+	transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		computeBalanceRoute: func(*http.Request, []byte) (int, string) {
+			wire := testStorageWarningWire(clock.Now().Add(time.Hour))
+			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateSuspended, 7, wire)
+		},
+		"GET /compute/reserve": func(*http.Request, []byte) (int, string) {
+			host.api.SetByJwt("synthetic-new-credential")
+			return http.StatusOK, `{"reserves":[]}`
+		},
+	})
+	host = newTestComputeHost(t, transport)
+	client := newTestStorageWarningClient(t, host, clock)
+	balance, err := client.BalanceView(t.Context())
+	if err != nil || balance.StorageDeleteTime != nil || transport.requestCount() != 2 {
+		t.Fatalf("a warning crossed the reserve read after replacement: %+v, %v", balance, err)
+	}
+}

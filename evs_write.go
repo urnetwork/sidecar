@@ -336,6 +336,7 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 			}
 		}
 	}
+	ctx = evsStorageWriteContext(ctx)
 	if args.budget == nil {
 		// the write's one blob budget, which every attempt's plan, its reads and its diffs share (owner decision 815)
 		budgeted := *args

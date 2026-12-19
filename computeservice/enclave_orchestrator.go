@@ -15,7 +15,6 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -30,6 +29,7 @@ var (
 	ErrEnclaveFirstHold   = errors.New("enclave first interval hold failed")
 	ErrEnclaveRoomUnknown = errors.New("the provider may have created an unidentified room")
 	ErrEnclaveTimeout     = errors.New("enclave provisioning timed out")
+	ErrEnclavePaused      = errors.New("paused")
 	// available could not set the start's month aside: the device opens the upsell sheet, and the start goes on
 	// without a month only if the person turns it off (DESIGN-SECOND-PASS.md §48.13).
 	ErrEnclaveReserveUnfunded = errors.New("enclave month reserve unfunded")
@@ -81,6 +81,12 @@ type EnclaveFirstHold interface {
 	Release(ctx context.Context, record *EnclaveRecord) error
 }
 
+// The paid broker's operator stop. True and unavailable both suspend
+// launches. Customer-owned cloud machines do not use this broker.
+type EnclaveChainStop interface {
+	Standing(ctx context.Context) (bool, error)
+}
+
 // A create or start prepared by a caller that checked the request's device, disclosure, approval,
 // catalog and account allowance. The raw bootstrap and token stay in the call.
 type EnclaveLaunchRequest struct {
@@ -97,7 +103,11 @@ type EnclaveLaunchRequest struct {
 	AccountCpuMaxCount int
 	// A keeper will restart this enclave.
 	Kept bool
-	// The person's choice on the start's approval (kind 19). A nil choice takes the default for the role and keeper.
+	// The exact, transient bytes previously authorized by the caller.
+	// Stored records keep just the approval id, use and effect key.
+	ApprovedAction []byte
+	// Optional redundant request value. If supplied it must match the
+	// authorized fields. A nil choice leaves the signed choice intact.
 	ReserveMonth *bool
 }
 
@@ -107,6 +117,8 @@ type EnclaveOrchestratorArgs struct {
 	Redis     sidecar.Redis
 	Provider  ComputeProvider
 	FirstHold EnclaveFirstHold
+	// If absent the same primary as the lifecycle store supplies the paid compute stop.
+	ChainStop EnclaveChainStop
 	// Optional override for the month ledger. By default it shares the broker’s granted Env.
 	MonthReserve EnclaveMonthReserve
 	Clock        sidecar.Clock
@@ -129,6 +141,7 @@ type EnclaveOrchestrator struct {
 	redis       sidecar.Redis
 	provider    ComputeProvider
 	firstHold   EnclaveFirstHold
+	chainStop   EnclaveChainStop
 	monthly     EnclaveMonthReserve
 	clock       sidecar.Clock
 	settings    *EnclaveOrchestratorSettings
@@ -163,11 +176,17 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		}
 		monthly = ledger
 	}
+	chainStop := args.ChainStop
+	if chainStop == nil {
+		// Keep cleanup available even when the primary is missing.
+		// An unreadable stop can never authorize paid work.
+		chainStop = computePaymentStop{env: args.Env}
+	}
 	store := NewEnclaveStore(args.Env)
 	return &EnclaveOrchestrator{
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
 		redis: args.Redis, provider: args.Provider,
-		firstHold: args.FirstHold, monthly: monthly, clock: clock, settings: settings,
+		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, clock: clock, settings: settings,
 	}, nil
 }
 
@@ -189,17 +208,25 @@ func (self *EnclaveOrchestrator) Start(ctx context.Context, request *EnclaveLaun
 	return self.launch(ctx, request, true)
 }
 
+// Read outside the store's transactions. A missing or failed read never
+// discloses an account balance, diagnostic or credential to the caller.
+func (self *EnclaveOrchestrator) paused(ctx context.Context) bool {
+	if self.chainStop == nil {
+		return true
+	}
+	stopped, err := self.chainStop.Standing(ctx)
+	return stopped || err != nil || ctx.Err() != nil
+}
+
 // Checks the bootstrap against the prepared authorization, and claims its one provider call after
 // the requested row and its hold stand.
 func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLaunchRequest, start bool) (*EnclaveRecord, error) {
 	if request == nil || request.Spec == nil || request.Shape == nil {
 		return nil, ErrEnclaveInvalid
 	}
-	reserveMonth := controller.ComputeEnclaveReserveDefault(controller.ComputeEnclaveReserveDefaultArgs{
-		Indexer: request.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, Kept: request.Kept,
-	})
-	if request.ReserveMonth != nil {
-		reserveMonth = *request.ReserveMonth
+	reserveMonth, err := request.approvedMonth()
+	if err != nil {
+		return nil, err
 	}
 	if reserveMonth && self.monthly == nil {
 		return nil, ErrEnclaveInvalid
@@ -246,12 +273,22 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	}
 
 	now := self.clock.Now().UTC()
-	record, err := self.store.accept(ctx, &EnclaveRecord{
+	requested := &EnclaveRecord{
 		Ref: ref, SponsorSidecarId: request.SidecarId, ShapeId: spec.ShapeId, Provider: ComputeProviderIdCathedral,
 		Role: request.Role, Egress: egress, PricePerHourNanoUsd: request.PricePerHourNanoUsd,
 		BootstrapSha256: bootstrapSha256, Authorization: authorization, State: enclaveRequested, StateTime: now,
 		CreatedTime: now, stateSequence: 1, tryCount: 1,
-	}, start, enclaveLaunchLimits{
+	}
+	if self.paused(ctx) {
+		// A transport replay can recover a committed answer. A request
+		// awaiting dispatch cannot claim a hold or a new room.
+		previous, err := self.store.Read(ctx, ref)
+		if err == nil && previous != nil && previous.State != enclaveRequested && enclaveLaunchMatches(previous, requested) {
+			return previous, nil
+		}
+		return nil, ErrEnclavePaused
+	}
+	record, err := self.store.accept(ctx, requested, start, enclaveLaunchLimits{
 		tier: self.settings.Enclave.Tiers.For(request.Tier), accountMax: request.AccountCpuMaxCount,
 		tryMaxCount: self.settings.Enclave.TryMaxCount,
 	})
@@ -280,12 +317,18 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		if current.State != enclaveRequested {
 			return current, nil
 		}
+		if self.paused(ctx) {
+			return nil, ErrEnclavePaused
+		}
 		// the month first, so the first interval is held from it (§48.13)
 		var reserveErr error
 		if reserveMonth {
 			reserveErr = self.monthly.Reserve(ctx, current)
 		}
 		holdErr := reserveErr
+		if reserveMonth && reserveErr == nil && self.paused(ctx) {
+			holdErr = ErrEnclavePaused
+		}
 		if holdErr == nil {
 			holdErr = self.firstHold.Hold(ctx, current)
 		}
@@ -295,13 +338,16 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 					return ErrEnclaveConflict
 				}
 				record.VmGone = true
+				if errors.Is(holdErr, ErrEnclavePaused) {
+					return self.move(record, enclaveFailed, EnclaveCauseProvisioningRefused)
+				}
 				return self.move(record, enclaveFailed, EnclaveCauseFirstHold)
 			})
 			if failErr == nil {
-				failErr = self.firstHold.Release(ctx, failed)
+				failed, failErr = self.cleanup(ctx, lease, failed)
 			}
-			if failErr == nil && self.monthly != nil {
-				failErr = self.monthly.Ended(ctx, failed)
+			if errors.Is(holdErr, ErrEnclavePaused) {
+				return failed, errors.Join(ErrEnclavePaused, failErr)
 			}
 			if errors.Is(reserveErr, ErrEnclaveReserveUnfunded) {
 				return failed, errors.Join(ErrEnclaveReserveUnfunded, failErr)
@@ -328,9 +374,16 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 
 		// Only this call has committed the requested to creating transition. A takeover may clean up,
 		// but has no path that retries this provider create, even if the answer is lost.
+		paused := self.paused(ctx)
 		created, createErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
 			if record.State != enclaveCreating || record.VmId != "" {
 				return ErrEnclaveConflict
+			}
+			if paused {
+				// The hold is reversible. Mark the room absent before
+				// releasing it so a replay cannot dispatch this claim.
+				record.VmGone = true
+				return self.move(record, enclaveFailed, EnclaveCauseProvisioningRefused)
 			}
 			if expired, err := self.expire(record); expired || err != nil {
 				// This owner has not dispatched the provider call yet.
@@ -355,6 +408,9 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 			return created, createErr
 		}
 		cleaned, cleanupErr := self.cleanup(ctx, lease, created)
+		if paused {
+			return cleaned, errors.Join(ErrEnclavePaused, cleanupErr)
+		}
 		if created.StateCause == EnclaveCauseTimeout {
 			return cleaned, errors.Join(ErrEnclaveTimeout, cleanupErr)
 		}
@@ -362,17 +418,24 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	})
 }
 
-// Records a protocol milestone from the authenticated relay or a device whose readiness was
-// verified. The provider alone cannot enter running.
+// Records a provisioning milestone from the authenticated relay. Only the
+// sponsor device's separate readiness report can open the billing window.
 func (self *EnclaveOrchestrator) Transition(ctx context.Context, ref EnclaveIncarnation, to protocol.EnclaveState) (*EnclaveRecord, error) {
 	switch to {
-	case enclaveAttesting, enclaveProvisioned, enclaveJoining, enclaveRunning, enclaveFailed:
+	case enclaveAttesting, enclaveProvisioned, enclaveJoining, enclaveFailed:
+		return self.transition(ctx, ref, to, nil)
 	default:
 		return nil, ErrEnclaveInvalid
 	}
+}
 
+// Commits the approved milestone and its journal time under one lease.
+func (self *EnclaveOrchestrator) transition(ctx context.Context, ref EnclaveIncarnation, to protocol.EnclaveState, ready *enclaveReadiness) (*EnclaveRecord, error) {
 	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
 		record, err := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+			if to == enclaveRunning && !ready.matches(record) {
+				return ErrEnclaveConflict
+			}
 			if expired, err := self.expire(record); expired || err != nil {
 				return err
 			}

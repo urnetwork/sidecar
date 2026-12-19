@@ -171,6 +171,8 @@ type WebSearchClientArgs struct {
 	Budget WebSearchBudget
 	// Where outcomes wait to be reported; nil keeps none.
 	Outcomes *WebSearchOutcomeLog
+	// Optional device event for an authorization refused for balance.
+	ComputeNeeded func(action string)
 	// Nil reads real time.
 	Clock Clock
 	// Nil logs nothing.
@@ -185,17 +187,18 @@ type WebSearchClientArgs struct {
 
 // See the file header.
 type WebSearchClient struct {
-	settings *WebSearchSettings
-	policy   WebSearchPolicy
-	broker   WebSearchBroker
-	dialer   WebSearchDialer
-	budget   WebSearchBudget
-	outcomes *WebSearchOutcomeLog
-	clock    Clock
-	log      Logger
-	rootCAs  *x509.CertPool
-	version  string
-	random   io.Reader
+	settings      *WebSearchSettings
+	policy        WebSearchPolicy
+	broker        WebSearchBroker
+	dialer        WebSearchDialer
+	budget        WebSearchBudget
+	outcomes      *WebSearchOutcomeLog
+	computeNeeded func(action string)
+	clock         Clock
+	log           Logger
+	rootCAs       *x509.CertPool
+	version       string
+	random        io.Reader
 
 	stateLock sync.Mutex
 	paced     []time.Time
@@ -224,17 +227,18 @@ func NewWebSearchClient(args *WebSearchClientArgs) (*WebSearchClient, error) {
 		random = rand.Reader
 	}
 	return &WebSearchClient{
-		settings: settings,
-		policy:   args.Policy,
-		broker:   args.Broker,
-		dialer:   args.Dialer,
-		budget:   args.Budget,
-		outcomes: args.Outcomes,
-		clock:    clock,
-		log:      log,
-		rootCAs:  args.RootCAs,
-		version:  args.Version,
-		random:   random,
+		settings:      settings,
+		policy:        args.Policy,
+		broker:        args.Broker,
+		dialer:        args.Dialer,
+		budget:        args.Budget,
+		outcomes:      args.Outcomes,
+		computeNeeded: args.ComputeNeeded,
+		clock:         clock,
+		log:           log,
+		rootCAs:       args.RootCAs,
+		version:       args.Version,
+		random:        random,
 	}, nil
 }
 
@@ -746,6 +750,11 @@ func (self *webSearchRun) authorize(ctx context.Context, requestId []byte, attem
 			if refusal.Code == WebSearchCodePaused {
 				refusal.Message = "Paid search is paused. Continue without web search."
 				return nil, nil, 0, refusal
+			}
+			var serviceError *ComputeServiceError
+			if client.computeNeeded != nil && ctx.Err() == nil && refusal.Code == WebSearchCodeInsufficientQuota &&
+				errors.As(err, &serviceError) && serviceError.Reason == InferQuotaReasonBalance {
+				client.computeNeeded(ComputeActionSearch)
 			}
 			if refusal.Code != WebSearchCodeCatalogStale || staleAsked {
 				return nil, nil, 0, refusal

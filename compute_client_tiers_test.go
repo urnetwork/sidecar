@@ -1,0 +1,156 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"testing"
+	"time"
+)
+
+// TIER-1 through TIER-4, TIER-13. The action is a refused hold, never
+// local inference, onboarding, a budget refusal or a hold still in flight.
+func TestComputeUpsellFromOneTable(t *testing.T) {
+	for _, test := range []struct {
+		action ComputeAction
+		tier   string
+		member bool
+		cap    int64
+		sheet  string
+		plan   string
+	}{
+		{action: ComputeAction{Action: "model", Reason: "balance"}, sheet: "tiers", plan: "pro"},
+		{action: ComputeAction{Action: "search", Reason: "balance"}, sheet: "tiers", plan: "mini"},
+		{action: ComputeAction{Action: "enclave", Reason: "balance"}, sheet: "tiers", plan: "mini"},
+		{action: ComputeAction{Action: "model", Reason: "balance"}, tier: "mini", sheet: "upgrade", plan: "pro"},
+		{action: ComputeAction{Action: "storage", Reason: "balance"}, tier: "pro", sheet: "upgrade", plan: "ultra"},
+		{action: ComputeAction{Action: "search", Reason: "balance", CanBuyCredits: true}, tier: "ultra", sheet: "credits", plan: "credits"},
+		{action: ComputeAction{Action: "model", Reason: "balance"}, tier: "ultra", sheet: "renewal", plan: "ultra"},
+		{action: ComputeAction{Action: "model", Reason: "balance"}, member: true, sheet: "request", plan: "pro"},
+		{action: ComputeAction{Action: "model", Reason: "balance"}, cap: 10},
+		{action: ComputeAction{Action: "model", Reason: "balance", CanLink: true}, tier: "mini", cap: 5, sheet: "upgrade", plan: "pro"},
+		{action: ComputeAction{Action: "local", Reason: "balance"}},
+		{action: ComputeAction{Action: "model", Reason: "budget"}},
+		{action: ComputeAction{Action: "model", Reason: "held"}},
+		{action: ComputeAction{Action: "model", Reason: "balance", Onboarding: true}},
+	} {
+		facts := &ComputeTiers{MayBuy: !test.member, Plans: []*ComputePlan{{Tier: "ultra", ComputeCredits: 70}}}
+		if test.tier != "" {
+			facts.Period = &ComputePeriod{Tier: test.tier, EndMs: 1797600000000}
+		}
+		if test.cap != 0 {
+			facts.Paygo = &ComputePaygo{State: "on", CapNanoUsd: test.cap, PeriodBlocksNanoUsd: 5, BlockNanoUsd: 5}
+		}
+		got := facts.Upsell(test.action)
+		if got.Sheet != test.sheet || got.Plan != test.plan || got.RaiseCap != test.action.CanLink {
+			t.Errorf("%+v chose %+v", test, got)
+		}
+		if got.Sheet == "renewal" && (got.ComputeCredits != 70 || got.RenewMs != facts.Period.EndMs) {
+			t.Error("the renewal lost its date or amount")
+		}
+	}
+}
+
+// Not now suppresses only the same action for exactly a day.
+func TestComputeNeededDismissalPerAction(t *testing.T) {
+	host := newTestComputeHost(t, testComputeApi(nil))
+	clock := newTestComputeClock()
+	client, err := NewComputeClient(&ComputeClientArgs{Host: host, Clock: clock, manual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	client.NotNow("model")
+	client.Needed("model")
+	client.Needed("search")
+	clock.advance(24*time.Hour - time.Second)
+	client.Needed("model")
+	clock.advance(time.Second)
+	client.Needed("model")
+	for _, action := range []string{"search", "model"} {
+		event := host.nextEvent(t)
+		if event.Kind != SidecarEventComputeNeeded || event.Outcome != action {
+			t.Fatalf("wrong prompt %+v", event)
+		}
+	}
+	select {
+	case <-host.events:
+		t.Fatal("another prompt")
+	default:
+	}
+}
+
+// The client's actual wire paths, including a new catalog field kept for
+// the CLI and SDK, the storage reserve, expiry and the crypto amount.
+func TestComputePlanClientWire(t *testing.T) {
+	enclave := NewId()
+	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"GET /compute/tiers": func(request *http.Request, body []byte) (int, string) {
+			if request.Header.Get("Authorization") == "" {
+				t.Error("anonymous device read")
+			}
+			return 200, `{"plans":[{"plan":"community"},{"plan":"network_pro"},{"plan":"mini"},{"plan":"pro"},{"plan":"ultra"},{"plan":"team"}],"network_plan":"team","paygo":{"state":"off"},"price_list":{"new":1}}`
+		},
+		"GET /compute/balance": func(request *http.Request, body []byte) (int, string) {
+			return 200, testComputeBalanceBody(ComputeAccountStateActive, 1, `,"storage_reserve":{"amount_nano_usd":7,"held_bytes":17,"target_nano_usd":7,"funded":true},"credit_expire_time_ms":1797600000000`)
+		},
+		"GET /compute/reserve": func(request *http.Request, body []byte) (int, string) {
+			return 200, fmt.Sprintf(`{"reserves":[{"enclave_id":%q,"open":true,"left_nano_usd":9},{"open":false}]}`, enclave)
+		},
+		"POST /compute/credits/crypto": func(request *http.Request, body []byte) (int, string) {
+			if string(body) != `{"asset":"btc","quantity":20}` {
+				t.Errorf("unknown purchase %s", body)
+			}
+			return 200, `{"asset":"btc","quantity":20,"intent_id":"fake","amount":"0.01","address":"example","expires_at":"2027-01-15T00:00:00Z"}`
+		},
+		"POST /compute/request": func(request *http.Request, body []byte) (int, string) {
+			if string(body) != `{"action":"search"}` {
+				t.Error("unexpected request body")
+			}
+			return 200, `{}`
+		},
+	})
+	client := newTestComputeClient(t, newTestComputeHost(t, transport), nil)
+	tiers, err := client.Tiers(t.Context())
+	if err != nil || string(tiers.PriceList) != `{"new":1}` {
+		t.Fatalf("tiers %v %v", tiers, err)
+	}
+	balance, err := client.BalanceView(t.Context())
+	if err != nil || balance.StorageReserve.HeldBytes != 17 || len(balance.Reserves) != 1 || balance.Reserves[0].EnclaveId != enclave || balance.CreditExpireTime.UnixMilli() != 1797600000000 {
+		t.Fatalf("balance %v %v", balance, err)
+	}
+	if err := client.Request(t.Context(), "search"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Invoice(t.Context(), 100, "btc"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Invoice(t.Context(), 105, "btc"); err == nil {
+		t.Fatal("past the crypto bound")
+	}
+}
+
+// Cache writes are already part of all input. The count of longer writes
+// is a subset of writes. Lifetime totals can approach int64's limit.
+func TestComputePlanSpendCountsWritesOnce(t *testing.T) {
+	units := ComputeUnits{InputTokens: 100, CachedTokens: 79, CacheWriteTokens: 20, CacheWriteLongTokens: 10}
+	share := units.CacheUseBasisPoints()
+	if share == nil || *share != 7900 {
+		t.Fatal("incorrect share")
+	}
+	large := ComputeUnits{InputTokens: math.MaxInt64, CachedTokens: math.MaxInt64}
+	if *large.CacheUseBasisPoints() != 10000 {
+		t.Fatal("overflow")
+	}
+	data, err := json.Marshal(units)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read ComputeUnits
+	if err := json.Unmarshal(data, &read); err != nil || read != units {
+		t.Fatal("lost cache writes")
+	}
+}

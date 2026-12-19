@@ -1,0 +1,213 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// A person's compute actions. All use the selected network's current
+// device session and the same bounded transport as its balance.
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math/bits"
+	"net/http"
+	"slices"
+)
+
+// What the network set aside to keep its files.
+type ComputeStorageReserve struct {
+	AmountNanoUsd int64 `json:"amount_nano_usd"`
+	HeldBytes     int64 `json:"held_bytes"`
+	TargetNanoUsd int64 `json:"target_nano_usd"`
+	Funded        bool  `json:"funded"`
+}
+
+// An enclave's month, open or already returned.
+type ComputeReserve struct {
+	ReserveId       Id     `json:"reserve_id"`
+	EnclaveId       Id     `json:"enclave_id"`
+	PeriodStartMs   int64  `json:"period_start_ms"`
+	PeriodEndMs     int64  `json:"period_end_ms"`
+	AmountNanoUsd   int64  `json:"amount_nano_usd"`
+	DrawnNanoUsd    int64  `json:"drawn_nano_usd"`
+	ReturnedNanoUsd int64  `json:"returned_nano_usd"`
+	LeftNanoUsd     int64  `json:"left_nano_usd"`
+	EndTimeMs       int64  `json:"end_time_ms,omitempty"`
+	Source          string `json:"source"`
+	Renew           bool   `json:"renew"`
+	Open            bool   `json:"open"`
+}
+
+// On a shortfall the existing reserve and available balance are unchanged.
+type ComputeReserveResult struct {
+	Reserve          *ComputeReserve `json:"reserve"`
+	ReturnedNanoUsd  int64           `json:"returned_nano_usd"`
+	Unfunded         bool            `json:"unfunded"`
+	NeedNanoUsd      int64           `json:"need_nano_usd"`
+	AvailableNanoUsd int64           `json:"available_nano_usd"`
+}
+
+// The actual share of all input served from cache. A zero denominator
+// carries no measurement. The product is exact even for lifetime totals.
+func (self ComputeUnits) CacheUseBasisPoints() *int64 {
+	if self.InputTokens <= 0 || self.CachedTokens < 0 || self.CachedTokens > self.InputTokens {
+		return nil
+	}
+	hi, lo := bits.Mul64(uint64(self.CachedTokens), 10000)
+	value, _ := bits.Div64(hi, lo, uint64(self.InputTokens))
+	points := int64(value)
+	return &points
+}
+
+// Get a read or send a typed change. No route accepts caller-selected
+// identity or an arbitrary URL.
+func (self *ComputeClient) planCall(ctx context.Context, path string, operation string, body any, result any) error {
+	api, err := self.api()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := self.bounded(ctx)
+	defer cancel()
+	method := http.MethodGet
+	if body != nil {
+		method = http.MethodPost
+	}
+	return api.sendJson(ctx, &sidecarApiRequest{
+		route: method + " " + path, operation: operation, method: method, url: api.computeUrl(path, nil), bearer: true,
+	}, body, result)
+}
+
+// The current network and the six plans, with a live catalog.
+func (self *ComputeClient) Tiers(ctx context.Context) (*ComputeTiers, error) {
+	answer := &ComputeTiers{}
+	if err := self.planCall(ctx, "/compute/tiers", "compute_tiers", nil, answer); err != nil {
+		return nil, err
+	}
+	order := []string{"community", "network_pro", "mini", "pro", "ultra", "team"}
+	if len(answer.Plans) != len(order) || answer.NetworkPlan == "" || answer.Paygo == nil || len(answer.PriceList) == 0 || answer.PriceList[0] != '{' || !json.Valid(answer.PriceList) {
+		return nil, computeReplyError("GET /compute/tiers", "incomplete network or catalog")
+	}
+	for i, plan := range answer.Plans {
+		if plan == nil || plan.Plan != order[i] || plan.MonthNanoUsd < 0 || plan.ComputeCredits < 0 || plan.GrantNanoUsd < 0 {
+			return nil, computeReplyError("GET /compute/tiers", "invalid plan or order")
+		}
+	}
+	return answer, nil
+}
+
+// Open a Stripe subscription or change it in place. An existing store
+// subscription is managed in the same store, never via a second checkout.
+func (self *ComputeClient) Subscribe(ctx context.Context, tier string) (*ComputeCheckout, error) {
+	level, ok := ParseComputeTier(tier)
+	if !ok {
+		return nil, computeArgsError(computeCheckoutRoute, "unknown tier")
+	}
+	tiers, err := self.Tiers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tiers.Period != nil && tiers.Period.Market != "stripe" {
+		return nil, &SidecarApiError{Route: computeCheckoutRoute, Status: http.StatusConflict, Code: "manage_in_store"}
+	}
+	return self.Checkout(ctx, &ComputeCheckoutArgs{Tier: level})
+}
+
+// A crypto invoice displays instructions only. This route neither pays
+// the invoice nor submits an agent purchase.
+func (self *ComputeClient) Invoice(ctx context.Context, usd int64, asset string) (*ComputeInvoice, error) {
+	if !ComputeCreditsSold(self.settings, usd) || self.settings.CryptoStepMaxCount < usd*computeCreditNanoUsd/self.settings.CreditStepNanoUsd || !slices.Contains(ComputeInvoiceAssets(), asset) {
+		return nil, computeArgsError("POST /compute/credits/crypto", "invalid asset or amount")
+	}
+	args := struct {
+		Asset    string `json:"asset"`
+		Quantity int64  `json:"quantity"`
+	}{Asset: asset, Quantity: usd * computeCreditNanoUsd / self.settings.CreditStepNanoUsd}
+	answer := &ComputeInvoice{}
+	if err := self.planCall(ctx, "/compute/credits/crypto", "compute_invoice", &args, answer); err != nil {
+		return nil, err
+	}
+	if answer.Asset != asset || answer.Quantity != args.Quantity || answer.Address == "" || answer.Amount == "" || answer.IntentId == "" || answer.ExpiresAt.IsZero() {
+		return nil, computeReplyError("POST /compute/credits/crypto", "invoice does not match the purchase")
+	}
+	return answer, nil
+}
+
+// The meter's current state, limits and monthly total.
+func (self *ComputeClient) Paygo(ctx context.Context) (*ComputePaygo, error) {
+	answer := &ComputePaygo{}
+	if err := self.planCall(ctx, "/compute/paygo", "compute_paygo", nil, answer); err != nil {
+		return nil, err
+	}
+	if !slices.Contains([]string{"on", "off", "suspended"}, answer.State) || answer.CapNanoUsd < 0 || answer.PeriodBlocksNanoUsd < 0 {
+		return nil, computeReplyError("GET /compute/paygo", "invalid meter state")
+	}
+	return answer, nil
+}
+
+// Start or end a month of the caller's enclave.
+func (self *ComputeClient) Reserve(ctx context.Context, enclaveId Id, on bool) (*ComputeReserveResult, error) {
+	if enclaveId == (Id{}) {
+		return nil, computeArgsError("POST /compute/reserve", "missing enclave")
+	}
+	args := struct {
+		EnclaveId Id   `json:"enclave_id"`
+		On        bool `json:"on"`
+	}{EnclaveId: enclaveId, On: on}
+	answer := &ComputeReserveResult{}
+	if err := self.planCall(ctx, "/compute/reserve", "compute_reserve", &args, answer); err != nil {
+		return nil, err
+	}
+	if answer.Unfunded {
+		self.Needed(ComputeActionEnclave)
+	} else {
+		self.Refresh()
+	}
+	return answer, nil
+}
+
+// Only the person's balance view includes enclave ids. An older API or
+// a restricted device can return just the storage reserve.
+func (self *ComputeClient) BalanceView(ctx context.Context) (*ComputeBalance, error) {
+	return self.readBalanceWith(ctx, func(balance *ComputeBalance) error {
+		answer := struct {
+			Reserves []*ComputeReserve `json:"reserves"`
+		}{}
+		if err := self.planCall(ctx, "/compute/reserve", "compute_reserves", nil, &answer); err != nil {
+			var refusal *SidecarApiError
+			if errors.As(err, &refusal) && (refusal.Status == http.StatusNotFound || refusal.Status == http.StatusForbidden || refusal.Code == ComputeRefusalNotBuilt) {
+				return nil
+			}
+			return err
+		}
+		balance.Reserves = []*ComputeReserve{}
+		for _, row := range answer.Reserves {
+			if row != nil && row.Open {
+				balance.Reserves = append(balance.Reserves, row)
+			}
+		}
+		return nil
+	})
+}
+
+// Send only a fixed action identifier, never the work.
+func (self *ComputeClient) Request(ctx context.Context, action string) error {
+	if ComputeSuggestedPlan(action, "") == "" {
+		return computeArgsError("POST /compute/request", "invalid action")
+	}
+	args := struct {
+		Action string `json:"action"`
+	}{Action: action}
+	return self.planCall(ctx, "/compute/request", "compute_request", &args, &struct{}{})
+}
+
+// One decision for every client. Avoid even reading billing details for
+// an ineligible action.
+func (self *ComputeClient) Upsell(ctx context.Context, action ComputeAction) (*ComputeUpsell, error) {
+	if action.Onboarding || action.Reason != "balance" || ComputeSuggestedPlan(action.Action, "") == "" {
+		return &ComputeUpsell{}, nil
+	}
+	tiers, err := self.Tiers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return tiers.Upsell(action), nil
+}

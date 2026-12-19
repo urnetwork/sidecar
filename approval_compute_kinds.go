@@ -41,14 +41,29 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The provider for which kind 19 allows an absent TEE label
+// (QD-1963). The gate validates the same bytes on every build.
+const EnclaveProviderCathedral = "cathedral"
+
+// Zero is absent in an older action. A new approval always names
+// one of the explicit choices, including an indexer's opt-out.
+const (
+	enclaveReserveAbsent uint32 = 0
+	enclaveReserveOn     uint32 = 1
+	enclaveReserveOff    uint32 = 2
 )
 
 const (
@@ -460,6 +475,9 @@ func approvalComputeIdCheck(name string, id []byte, optional bool) error {
 // Field 42: an enclave id of 16 bytes, required where the action names an enclave that stands (20, 22, 24); on kind 19
 // its shape, provider and label, and no name, which rides sealed in field 38.
 func approvalComputeEnclaveCheck(kind SidecarActionKind, enclave *protocol.EnclaveFields) error {
+	if err := checkEnclaveReserveChoice(kind, enclave); err != nil {
+		return err
+	}
 	if err := approvalComputeIdCheck("enclave_id", enclave.GetEnclaveId(), kind == SidecarActionEnclaveCreate); err != nil {
 		return err
 	}
@@ -469,7 +487,7 @@ func approvalComputeEnclaveCheck(kind SidecarActionKind, enclave *protocol.Encla
 	if enclave.GetName() != "" {
 		return fmt.Errorf("%w: an enclave_create naming its enclave in the clear", ErrCanonicalActionInvalid)
 	}
-	if enclave.GetShape() == "" || enclave.GetProvider() == "" || enclave.GetLabel() == "" {
+	if enclave.GetShape() == "" || enclave.GetProvider() == "" || (enclave.GetLabel() == "" && enclave.GetProvider() != EnclaveProviderCathedral) {
 		return fmt.Errorf("%w: an enclave_create without its shape, provider or label", ErrCanonicalActionInvalid)
 	}
 	return nil
@@ -614,4 +632,49 @@ func approvalComputeAutoCheck(kind SidecarActionKind, auto *protocol.AutoFields)
 		}
 	}
 	return nil
+}
+
+// A reserve is a rolling period, independent of a calendar month and of
+// storage's GB-month.
+type ComputeEnclaveMonthSettings struct {
+	// The signed month is exactly 720 hours.
+	ReserveTime time.Duration
+}
+
+// The duration approved on an ordinary create or start.
+func DefaultComputeEnclaveMonthSettings() *ComputeEnclaveMonthSettings {
+	return &ComputeEnclaveMonthSettings{ReserveTime: 30 * 24 * time.Hour}
+}
+
+// A quote cannot omit the rate, round a fractional hour down or wrap
+// into a smaller reserve.
+func (self *ComputeEnclaveMonthSettings) Quote(hourNanoUsd int64) (int64, error) {
+	hours := int64(self.ReserveTime / time.Hour)
+	if hourNanoUsd <= 0 || hours <= 0 || self.ReserveTime%time.Hour != 0 || hourNanoUsd > math.MaxInt64/hours {
+		return 0, errors.New("missing or invalid enclave month price")
+	}
+	return hourNanoUsd * hours, nil
+}
+
+// Accept historic bytes untouched, reject reserve values on every
+// other kind and reject a changed or overflowing quote.
+func checkEnclaveReserveChoice(kind SidecarActionKind, fields *protocol.EnclaveFields) error {
+	switch fields.GetReserveMonth() {
+	case enclaveReserveAbsent:
+		if fields.GetReserveNanoUsd() == 0 {
+			return nil
+		}
+	case enclaveReserveOff:
+		if kind == SidecarActionEnclaveCreate && fields.GetReserveNanoUsd() == 0 && 0 < fields.GetPricePerHour() && fields.GetPricePerHour() <= math.MaxInt64 {
+			return nil
+		}
+	case enclaveReserveOn:
+		if kind == SidecarActionEnclaveCreate && fields.GetPricePerHour() <= math.MaxInt64 {
+			amount, err := DefaultComputeEnclaveMonthSettings().Quote(int64(fields.GetPricePerHour()))
+			if err == nil && fields.GetReserveNanoUsd() == uint64(amount) {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%w: invalid enclave reserve choice or quote", ErrCanonicalActionInvalid)
 }

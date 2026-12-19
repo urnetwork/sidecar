@@ -52,6 +52,7 @@ func TestEnclaveMonthIsReservedBeforeTheFirstHoldAndEndedAtStop(t *testing.T) {
 	orchestrator.monthly = monthly
 	orchestrator.firstHold = &testEnclaveOrderedHold{calls: &calls}
 	request.ReserveMonth = new(true)
+	testPrepareEnclaveApproval(t, request)
 	created, err := orchestrator.Create(t.Context(), request)
 	if err != nil || created == nil || provider.createCount != 1 {
 		t.Fatalf("create: %+v, %v", created, err)
@@ -75,6 +76,7 @@ func TestEnclaveUnfundedMonthRefusesTheStartBeforeTheProvider(t *testing.T) {
 	monthly := &testEnclaveMonthReserve{calls: &calls, reserveErr: fmt.Errorf("%w: synthetic", ErrEnclaveReserveUnfunded)}
 	orchestrator.monthly = monthly
 	request.ReserveMonth = new(true)
+	testPrepareEnclaveApproval(t, request)
 	failed, err := orchestrator.Create(t.Context(), request)
 	if !errors.Is(err, ErrEnclaveReserveUnfunded) || errors.Is(err, ErrEnclaveFirstHold) || failed == nil ||
 		failed.State != enclaveFailed || provider.createCount != 0 || holds.holds != 0 || holds.releases != 1 {
@@ -119,6 +121,7 @@ func TestEnclaveMonthDefaultsAndExplicitChoiceAtLaunch(t *testing.T) {
 			ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: request.Spec.EnclaveId, Incarnation: request.Spec.Incarnation}
 			request.Spec = testEnclaveLaunchSpec(t, ref, request.SidecarId, request.Role, orchestrator.settings.Enclave.Formats)
 		}
+		testPrepareEnclaveApproval(t, request)
 		if _, err := orchestrator.Create(t.Context(), request); err != nil || provider.createCount != 1 || (len(calls) == 1) != c.want {
 			t.Fatalf("launch %+v, calls %v, provider calls %d, error %v", c, calls, provider.createCount, err)
 		}
@@ -129,6 +132,7 @@ func TestEnclaveMonthDefaultsAndExplicitChoiceAtLaunch(t *testing.T) {
 func TestEnclaveMonthCannotBeSkippedWhenTheLedgerIsMissing(t *testing.T) {
 	orchestrator, _, provider, holds, _, request := newTestEnclaveLifecycle(t)
 	request.ReserveMonth = new(true)
+	testPrepareEnclaveApproval(t, request)
 	if _, err := orchestrator.Create(t.Context(), request); !errors.Is(err, ErrEnclaveInvalid) || provider.createCount != 0 || holds.holds != 0 {
 		t.Fatalf("missing month ledger, provider calls %d, holds %d, error %v", provider.createCount, holds.holds, err)
 	}

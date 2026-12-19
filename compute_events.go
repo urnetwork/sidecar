@@ -185,3 +185,43 @@ func computeLowNoticeOf(balance *ComputeBalance, previous ComputeAccountState, s
 func computeLowEvent(notice *ComputeLowNotice) SidecarEvent {
 	return SidecarEvent{Kind: SidecarEventComputeLow, Outcome: string(notice.State)}
 }
+
+// A balance refusal needs a plan decision on the person's device. The
+// event carries the action kind alone, with no prompt or request body.
+const SidecarEventComputeNeeded SidecarEventKind = "compute_needed"
+
+// A refusal triggers a balance refresh even if this prompt was dismissed.
+func (self *ComputeClient) Needed(action string) {
+	if ComputeSuggestedPlan(action, "") == "" {
+		return
+	}
+	self.ask()
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	muted := self.closed || now.Before(self.notNow[action])
+	self.stateLock.Unlock()
+	if !muted {
+		self.host.emitEvent(SidecarEvent{Kind: SidecarEventComputeNeeded, Outcome: action})
+	}
+}
+
+// Silence just this kind of action until a day after Not now.
+func (self *ComputeClient) NotNow(action string) {
+	if ComputeSuggestedPlan(action, "") == "" {
+		return
+	}
+	until := self.clock.Now().Add(self.settings.NotNowInterval)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.notNow == nil {
+		self.notNow = map[string]time.Time{}
+	}
+	self.notNow[action] = until
+}
+
+// Called only on a remote action refused for the account balance.
+func (self *Sidecar) ComputeNeeded(action string) {
+	if client, err := self.ComputeClient(); err == nil {
+		client.Needed(action)
+	}
+}

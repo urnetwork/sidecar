@@ -213,7 +213,18 @@ func (self *ComputeEngine) paymentStopped(ctx context.Context) (bool, error) {
 	if test := self.deps.testPaymentStopped; test != nil {
 		return test(ctx)
 	}
-	env := self.Env()
+	return computePaymentStop{env: self.Env()}.Standing(ctx)
+}
+
+// Each paid operation resolves the current primary grant. A broker
+// cannot keep using an earlier connection after losing its grant.
+type computePaymentStop struct {
+	env operator.Env
+}
+
+// Keep environment lookup outside all ledger and lifecycle callbacks.
+func (self computePaymentStop) Standing(ctx context.Context) (bool, error) {
+	env := self.env
 	if env == nil {
 		return true, model.ErrComputeChainStopUnreadable
 	}

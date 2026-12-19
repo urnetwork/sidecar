@@ -33,21 +33,22 @@ import (
 
 // The world a search runs in.
 type testWebSearchWorld struct {
-	t        *testing.T
-	clock    *sidecartest.FakeClock
-	base     *computetest.FakeBase
-	parallel *computetest.FakeParallel
-	payer    *computetest.FakeEvmKey
-	signer   hpke.PrivateKey
-	line     *sidecar.WebSearchPolicyLine
-	policy   *testWebSearchPolicy
-	broker   *testWebSearchBroker
-	dialer   *testWebSearchDialer
-	budget   *testWebSearchBudget
-	store    *sidecartest.FakeStore
-	outcomes *sidecar.WebSearchOutcomeLog
-	client   *sidecar.WebSearchClient
-	settings *sidecar.WebSearchSettings
+	t             *testing.T
+	clock         *sidecartest.FakeClock
+	base          *computetest.FakeBase
+	parallel      *computetest.FakeParallel
+	payer         *computetest.FakeEvmKey
+	signer        hpke.PrivateKey
+	line          *sidecar.WebSearchPolicyLine
+	policy        *testWebSearchPolicy
+	broker        *testWebSearchBroker
+	dialer        *testWebSearchDialer
+	budget        *testWebSearchBudget
+	store         *sidecartest.FakeStore
+	outcomes      *sidecar.WebSearchOutcomeLog
+	client        *sidecar.WebSearchClient
+	computeNeeded func(action string)
+	settings      *sidecar.WebSearchSettings
 }
 
 // What a world is built with beyond its defaults.
@@ -116,15 +117,16 @@ func newTestWebSearchWorld(t *testing.T, args *testWebSearchWorldArgs) *testWebS
 // A client over the world's seams, as a restart builds one.
 func (self *testWebSearchWorld) newClient() *sidecar.WebSearchClient {
 	client, err := sidecar.NewWebSearchClient(&sidecar.WebSearchClientArgs{
-		Settings: self.settings,
-		Policy:   self.policy,
-		Broker:   self.broker,
-		Dialer:   self.dialer,
-		Budget:   self.budget,
-		Outcomes: self.outcomes,
-		Clock:    self.clock,
-		RootCAs:  self.parallel.RootCAs(),
-		Version:  "2026.11.27-test",
+		Settings:      self.settings,
+		Policy:        self.policy,
+		Broker:        self.broker,
+		Dialer:        self.dialer,
+		Budget:        self.budget,
+		Outcomes:      self.outcomes,
+		ComputeNeeded: self.computeNeeded,
+		Clock:         self.clock,
+		RootCAs:       self.parallel.RootCAs(),
+		Version:       "2026.11.27-test",
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -1052,5 +1054,30 @@ func TestWebSearchClientBudgetFirst(t *testing.T) {
 	}
 	if world.broker.requestCount() != 0 || len(world.parallel.Requests()) != 0 || len(world.dialer.asked) != 0 {
 		t.Fatal("past the budget, the gateway or the broker was asked")
+	}
+}
+
+// Search should ask for credit only when the broker refused a payment
+// for lack of balance, never for an agent's budget or an outstanding hold.
+func TestComputeNeededOnSearchAuthorization(t *testing.T) {
+	for _, test := range []struct {
+		reason  string
+		prompts int
+	}{
+		{reason: sidecar.InferQuotaReasonBudget},
+		{reason: sidecar.InferQuotaReasonHeld},
+		{reason: ""},
+		{reason: sidecar.InferQuotaReasonBalance, prompts: 1},
+	} {
+		world := newTestWebSearchWorld(t, nil)
+		var actions []string
+		world.computeNeeded = func(action string) { actions = append(actions, action) }
+		world.client = world.newClient()
+		world.broker.refusal = &sidecar.ComputeServiceError{Code: sidecar.WebSearchCodeInsufficientQuota, Reason: test.reason}
+		_, err := world.client.Search(context.Background(), testWebSearchQuery())
+		if sidecar.WebSearchErrorCode(err) != sidecar.WebSearchCodeInsufficientQuota || len(actions) != test.prompts ||
+			len(actions) != 0 && actions[0] != sidecar.ComputeActionSearch {
+			t.Fatalf("reason %s ended %v, prompts %v", test.reason, err, actions)
+		}
 	}
 }

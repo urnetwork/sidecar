@@ -112,6 +112,8 @@ const computePriceListBasisPoints int64 = 10_000
 // GET api/compute/tiers' price list: what a credit buys, from one catalog version (see the file header). One credit is
 // one US dollar of compute.
 type ComputePriceList struct {
+	// The free row is separate from paid providers and sorted first by the client.
+	LocalModel *ComputeLocalModel `json:"local_model"`
 	// The catalog version every price here is from, and when it was published, in Unix milliseconds.
 	CatalogVersion  uint64 `json:"catalog_version"`
 	PublishedTimeMs int64  `json:"published_time_ms"`
@@ -122,6 +124,10 @@ type ComputePriceList struct {
 	TokenCount int64 `json:"token_count"`
 	// The enclave shapes a verified seller offers, cheapest first.
 	Enclaves []*ComputePriceListEnclave `json:"enclaves"`
+	// The authenticated launch sheet also needs each verified seller.
+	// Its exact 30-day reserve is calculated separately from the
+	// 730-hour average month in the public rows.
+	EnclaveSellers []*ComputePriceListEnclave `json:"-"`
 	// The private models, by blended input, cheapest first.
 	Models []*ComputePriceListModel `json:"models"`
 	// A web search's price, in nano-USD; 0 where the catalog version lists no search.
@@ -189,6 +195,9 @@ type ComputePriceListEnclave struct {
 
 // One private model on the list. Its prices are for the list's TokenCount tokens, in nano-USD.
 type ComputePriceListModel struct {
+	// The provider limits at this catalog version, in tokens.
+	ContextWindow int64 `json:"context_window,omitempty"`
+	MaxOutput     int64 `json:"max_output,omitempty"`
 	// The provider's slug and the model part of the model's canonical names (§6.3), and the provider's own id for it.
 	Provider        string `json:"provider"`
 	Model           string `json:"model"`
@@ -281,13 +290,18 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 	if ledger.StorageGbMonthNanoUsd <= 0 {
 		return nil, fmt.Errorf("%w: storage's price is positive", ErrComputePriceList)
 	}
-	list := &ComputePriceList{
+	local, err := computeLocalPriceRow(computeLocalPriceData)
+	if err != nil {
+		return nil, err
+	}
+	list := &ComputePriceList{LocalModel: local,
 		CatalogVersion:    args.Catalog.GetVersion(),
 		PublishedTimeMs:   args.Catalog.GetPublishedMs(),
 		MarkupNumerator:   ledger.MarkupNumerator,
 		MarkupDenominator: ledger.MarkupDenominator,
 		TokenCount:        settings.TokenCount,
 		Enclaves:          ComputePriceListEnclaves(args.Shapes, ledger, settings),
+		EnclaveSellers:    computePriceListSellers(args.Shapes, ledger, settings),
 		Models:            computePriceListModels(args, settings),
 		SearchNanoUsd:     max(0, args.SearchNanoUsd),
 
@@ -432,6 +446,33 @@ func ComputePriceListEnclaves(offers []*ComputePriceListShapeOffer, ledger *Comp
 	return enclaves
 }
 
+// Keep only one offer per provider and shape. The same markup and
+// completeness checks apply to the public comparison and the signed-in
+// seller picker. Ties have a stable order across repeated reads.
+func computePriceListSellers(offers []*ComputePriceListShapeOffer, ledger *ComputeLedgerSettings, settings *ComputePriceListSettings) []*ComputePriceListEnclave {
+	byProvider := map[string][]*ComputePriceListShapeOffer{}
+	for _, offer := range offers {
+		if offer != nil && offer.Provider != "" {
+			byProvider[offer.Provider] = append(byProvider[offer.Provider], offer)
+		}
+	}
+	var sellers []*ComputePriceListEnclave
+	for _, group := range byProvider {
+		sellers = append(sellers, ComputePriceListEnclaves(group, ledger, settings)...)
+	}
+	sort.Slice(sellers, func(i int, j int) bool {
+		left, right := sellers[i], sellers[j]
+		if left.HourNanoUsd != right.HourNanoUsd {
+			return left.HourNanoUsd < right.HourNanoUsd
+		}
+		if left.ShapeId != right.ShapeId {
+			return left.ShapeId < right.ShapeId
+		}
+		return left.Provider < right.Provider
+	})
+	return sellers
+}
+
 // The model rows: the version's TEE models, by blended input, then output, a community build after the model it
 // ties, then by name.
 func computePriceListModels(args *ComputePriceListArgs, settings *ComputePriceListSettings) []*ComputePriceListModel {
@@ -464,6 +505,8 @@ func computePriceListModels(args *ComputePriceListArgs, settings *ComputePriceLi
 		}
 		check := catalogModel.GetCachedPriceCheck()
 		models = append(models, &ComputePriceListModel{
+			ContextWindow:       catalogModel.GetContextWindow(),
+			MaxOutput:           catalogModel.GetMaxOutput(),
 			Provider:            catalogModel.GetProvider(),
 			Model:               catalogModel.GetModel(),
 			ProviderModelId:     catalogModel.GetProviderModelId(),

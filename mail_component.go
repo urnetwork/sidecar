@@ -92,6 +92,8 @@ type mailReceiverFactory func(args *mailReceiverFactoryArgs) (*MailReceiver, fun
 
 // What a receiver is built over.
 type mailReceiverFactoryArgs struct {
+	// Only the network's indexer enclave waits for its Team notice period.
+	Indexer *EnclaveIndexerServingGate
 	// The signed network-scope mail designation of this daemon, checked before each direct bind.
 	DirectMxEligible func() bool
 	recordsWake      chan<- struct{}
@@ -850,6 +852,18 @@ func (self *MailClient) mayReceive(binding *MailBinding) bool {
 	return state.MayListen(AclSidecarSubject(self.sidecarId), AclSocketName{PublicName: aclMailReceiverName}, self.clock.Now()).Allowed
 }
 
+// The same signed designation selects the receiver and gates every serve.
+func (self *MailClient) indexerServingGate(binding *MailBinding) *EnclaveIndexerServingGate {
+	settings := DefaultEnclaveSettings()
+	if self.sidecar != nil {
+		settings = self.sidecar.settings.Enclave
+	}
+	return &EnclaveIndexerServingGate{
+		SidecarId: self.sidecarId, State: binding.Config, Services: binding.IndexerServices, Settings: settings,
+		MayListen: func() bool { return self.mayReceive(binding) }, Storage: self.storageState,
+	}
+}
+
 // Whether this device registers a receiver's listener by its own choice at the bound config (MailReceiverEligible):
 // a host that binds no config gates nothing here, policy's grant of the listen deciding alone.
 func (self *MailClient) receiverEligible(binding *MailBinding) bool {
@@ -862,6 +876,12 @@ func (self *MailClient) receiverEligible(binding *MailBinding) bool {
 	state, err := binding.Config()
 	if err != nil {
 		return false
+	}
+	if state != nil {
+		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(self.sidecarId)); enclave {
+			ok, _ := self.indexerServingGate(binding).eligible(state, self.clock.Now())
+			return ok
+		}
 	}
 	return MailReceiverEligible(state, self.sidecarId, binding.IndexerServices)
 }
@@ -939,6 +959,15 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 		Settings:    self.settings.Receive,
 		Clock:       self.clock,
 		Log:         self.log,
+	}
+	if binding.Config != nil {
+		state, err := binding.Config()
+		if err != nil || state == nil {
+			return nil, errors.New("mail receiver needs the current network configuration")
+		}
+		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(self.sidecarId)); enclave {
+			args.Indexer = self.indexerServingGate(binding)
+		}
 	}
 	if self.Profile().MayIndex() && binding.Config != nil {
 		args.DirectMxEligible = func() bool {

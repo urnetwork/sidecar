@@ -30,19 +30,20 @@ type testUrComputeStand struct {
 }
 
 // The methods ur compute calls, Confirm where the root's are.
-var testUrComputeConfirmMethods = []string{sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeAutoRenewSet, sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeAnswerOverrun}
+var testUrComputeConfirmMethods = []string{sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeReserve, sidecar.DaemonMethodComputeRequest, sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeAnswerOverrun}
 
 func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 	methods := []*sidecar.DaemonMethod{}
 	for _, name := range []string{
-		sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputePacks, sidecar.DaemonMethodComputeCheckout,
-		sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeAutoRenew, sidecar.DaemonMethodComputeAutoRenewSet,
-		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun, sidecar.DaemonMethodComputeSpend,
+		"compute.auto_renew.set", urEnclaveReserveResolve, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice, sidecar.DaemonMethodComputeCheckout,
+		sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputePaygo, sidecar.DaemonMethodComputeReserve, sidecar.DaemonMethodComputeRequest, sidecar.DaemonMethodComputeNotNow, sidecar.DaemonMethodComputeNeeded,
+		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeSpend,
+		sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,
 		sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgetRaise,
 	} {
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name:    name,
-			Confirm: slices.Contains(testUrComputeConfirmMethods, name),
+			Confirm: name == "compute.auto_renew.set" || slices.Contains(testUrComputeConfirmMethods, name),
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
@@ -79,15 +80,20 @@ func (self *testUrComputeStand) reset() {
 // A stand-in whose balance lets this person buy, with open sales, and whose other methods answer typical replies.
 func newTestUrComputeStand() *testUrComputeStand {
 	lotId := sidecar.NewId()
+	network := sidecar.NewId()
+	plans := []*sidecar.ComputePlan{}
+	for _, product := range sidecar.ComputeStoreProducts(nil) {
+		plans = append(plans, &sidecar.ComputePlan{Plan: product.Tier.String(), Tier: product.Tier.String(), Name: product.Tier.Name(), MonthNanoUsd: product.PriceNanoUsd})
+	}
 	return &testUrComputeStand{replies: map[string][]any{
 		sidecar.DaemonMethodComputeBalance: {&sidecar.ComputeBalance{
 			AvailableNanoUsd: 10 * urComputeNanoUsdPerUsd, HeldNanoUsd: 2_345_000_000, BalanceNanoUsd: 12_345_000_000,
 			State: sidecar.ComputeAccountStateActive, MayBuy: true, SalesOpen: true,
-			AutoRenew: &sidecar.ComputeAutoRenew{Threshold: &sidecar.ComputeThreshold{OffReason: sidecar.ComputeAutoRenewOffFailed}},
+			StorageReserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 7_000_000_000, TargetNanoUsd: 7_000_000_000, Funded: true},
 		}},
-		sidecar.DaemonMethodComputePacks: {&sidecar.DaemonComputePacksReply{Packs: []*sidecar.ComputePack{
-			{Market: sidecar.ComputeMarketStripe, Credits: 10}, {Market: sidecar.ComputeMarketStripe, Credits: 25},
-		}}},
+		sidecar.DaemonMethodComputeTiers:    {&sidecar.ComputeTiers{NetworkId: &network, Plans: plans, MayBuy: true, SalesOpen: true, NetworkPlan: "team", PriceList: json.RawMessage(`{"catalog_version":42,"models":[{"model":"test","context_window":262144,"max_output":131072}]}`)}},
+		sidecar.DaemonMethodComputePaygo:    {&sidecar.ComputePaygo{State: "on", BlockNanoUsd: 5_000_000_000, PeriodBlocksNanoUsd: 15_000_000_000}},
+		sidecar.DaemonMethodComputeInvoice:  {&sidecar.ComputeInvoice{Asset: "btc", Address: "example", Amount: "0.01", ExpiresAt: time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)}},
 		sidecar.DaemonMethodComputeCheckout: {&sidecar.ComputeCheckout{Url: "https://checkout.example/c/test", ExpireTime: time.Date(2026, 11, 25, 13, 0, 0, 0, time.UTC)}},
 		sidecar.DaemonMethodComputeRedeem:   {&sidecar.ComputeRedemption{LotId: lotId, CreditNanoUsd: 5 * urComputeNanoUsdPerUsd, ExpireTime: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}},
 		sidecar.DaemonMethodComputeRefund:   {&sidecar.ComputeRefund{LotId: lotId, RefundedNanoUsd: 7 * urComputeNanoUsdPerUsd}},
@@ -149,12 +155,17 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 			params:  map[string]any{"credits": float64(25)},
 		},
 		{
-			args:    []string{"buy", "--tier=pro"},
-			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
+			args: []string{"buy", "10", "--crypto", "btc"}, methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeInvoice}, params: map[string]any{"usd": float64(10), "asset": "btc"},
+		},
+		{
+			args: []string{"buy", "--tier=pro"}, confirmed: true,
+			methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeCheckout},
 			params:  map[string]any{"tier": float64(sidecar.ComputeTierPro)},
 		},
 		{args: []string{"redeem", "Spring2026Code"}, methods: []string{sidecar.DaemonMethodComputeRedeem}, confirmed: true, params: map[string]any{"code": "Spring2026Code"}},
-		{args: []string{"auto-renew"}, methods: []string{sidecar.DaemonMethodComputeAutoRenew}, params: map[string]any{}},
+		{args: []string{"plan", "--prices"}, methods: []string{sidecar.DaemonMethodComputeTiers}},
+		{args: []string{"plan", "ultra"}, confirmed: true, methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeCheckout}, params: map[string]any{"tier": float64(sidecar.ComputeTierUltra)}},
+		{args: []string{"paygo"}, methods: []string{sidecar.DaemonMethodComputePaygo}},
 		{args: []string{"charges", "--cursor=page-2"}, methods: []string{sidecar.DaemonMethodComputeCharges}, params: map[string]any{"cursor": "page-2"}},
 		{args: []string{"statement", "--month=2026-11"}, methods: []string{sidecar.DaemonMethodComputeStatement}, params: map[string]any{"month": "2026-11"}},
 		{args: []string{"refund", lotId.String()}, methods: []string{sidecar.DaemonMethodComputeRefund}, confirmed: true, params: map[string]any{"lot_id": lotId.String()}},
@@ -189,8 +200,11 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 	if !slices.Contains(output.opened, "https://checkout.example/c/test") || !strings.Contains(output.stdout.String(), "checkout   https://checkout.example/c/test") {
 		t.Errorf("opened %v, printed:\n%s", output.opened, output.stdout.String())
 	}
-	// status said why threshold is off
-	if !strings.Contains(output.stdout.String(), "three top-ups failed in a row") || !strings.Contains(output.stdout.String(), "balance    $12.35") {
+	if !strings.Contains(output.stdout.String(), "Manage on the web  https://ur.io/app/account/compute") {
+		t.Errorf("missing signed-in setup link, printed %s", output.stdout.String())
+	}
+	// Status and the list carry their own live amounts and limits.
+	if !strings.Contains(output.stdout.String(), "Storage reserve  7") || !strings.Contains(output.stdout.String(), "256K") || !strings.Contains(output.stdout.String(), "128K") || !strings.Contains(output.stdout.String(), "balance    $12.35") {
 		t.Errorf("status printed:\n%s", output.stdout.String())
 	}
 }
@@ -199,7 +213,7 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 // Every old change spelling must fail before the CLI sends any request.
 func TestUrComputeRefusesLegacyRenewalBeforeDispatch(t *testing.T) {
 	stand := newTestUrComputeStand()
-	stand.replies[sidecar.DaemonMethodComputeAutoRenewSet] = []any{&sidecar.ComputeAutoRenew{}}
+	stand.replies["compute.auto_renew.set"] = []any{&sidecar.ComputeAutoRenew{}}
 	cli, output := testUrComputeCli(t, stand)
 	for _, args := range [][]string{
 		{"buy", "10", "--auto-renew=threshold"},
@@ -333,7 +347,7 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 	marked := &sidecar.ComputeDisplayName{Text: "nightly-builder", Trust: sidecar.ComputeNameMarked, Writer: "a member's laptop"}
 	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{
 		view(sidecar.ComputeSpendByAgent, marked, nil),
-		view(sidecar.ComputeSpendByModel, &sidecar.ComputeDisplayName{Text: "chutes-qwen3.8-27b-tee-high", Trust: sidecar.ComputeNamePlain}, &sidecar.ComputeSpendFigures{AmountNanoUsd: 39 * urComputeNanoUsdPerUsd}),
+		view(sidecar.ComputeSpendByModel, &sidecar.ComputeDisplayName{Text: "chutes-qwen3.8-27b-tee-high", Trust: sidecar.ComputeNamePlain}, &sidecar.ComputeSpendFigures{AmountNanoUsd: 39 * urComputeNanoUsdPerUsd, Units: sidecar.ComputeUnits{InputTokens: 1000, CachedTokens: 810, CacheWriteTokens: 110}}),
 	}
 	cli, output := testUrComputeCli(t, stand)
 	if code := cli.main(context.Background(), []string{"ur", "compute", "spend", "--by=agent"}); code != urExitOk {
@@ -362,7 +376,7 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "compute", "spend", "--by=model"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
-	if byModel := output.stdout.String()[before:]; !strings.Contains(byModel, "  chutes-qwen3.8-27b-tee-high  $39.00 in all, $1.50 in the 7 days") {
+	if byModel := output.stdout.String()[before:]; !strings.Contains(byModel, "Cached 81.00% (810 of 1000 input tokens)") || !strings.Contains(byModel, "Cache writes  110 tokens") || !strings.Contains(byModel, "  chutes-qwen3.8-27b-tee-high  $39.00 in all, $1.50 in the 7 days") {
 		t.Errorf("by model printed:\n%s", byModel)
 	}
 }
@@ -602,9 +616,10 @@ func TestUrComputeProviderChoice(t *testing.T) {
 func TestUrDaemonServesTheComputeMethodsOnce(t *testing.T) {
 	methods := urDaemonMethods("default", &urDaemonNetwork{}, osKeyStoreKeyFile, nil)
 	for _, name := range []string{
-		sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeLow, sidecar.DaemonMethodComputePacks,
-		sidecar.DaemonMethodComputeCheckout, sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeAutoRenew,
-		sidecar.DaemonMethodComputeAutoRenewSet, sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,
+		sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeLow, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice,
+		sidecar.DaemonMethodComputeCheckout, sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputePaygo,
+		sidecar.DaemonMethodComputeReserve, sidecar.DaemonMethodComputeRequest, sidecar.DaemonMethodComputeNotNow, sidecar.DaemonMethodComputeNeeded, sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement,
+		sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,
 		sidecar.DaemonMethodComputeSpend, sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgetRaise,
 	} {
 		served := 0

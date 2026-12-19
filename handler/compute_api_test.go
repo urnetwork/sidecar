@@ -63,7 +63,8 @@ func testComputeApiCode(t *testing.T, answer *ComputeApiAnswer) (string, uint32)
 // handler's JSON; a route the table does not name, a second registration and a nil handler are refused.
 func TestComputeApiRoutesRefuseUntilRegistered(t *testing.T) {
 	want := []string{
-		"GET /compute/balance", "POST /compute/checkout", "GET /compute/paygo", "POST /compute/paygo",
+		"GET /compute/balance", "POST /compute/checkout", "POST /compute/credits/crypto",
+		"GET /compute/tiers", "POST /compute/request", "GET /compute/paygo", "POST /compute/paygo",
 		"GET /compute/charges", "GET /compute/overruns", "POST /compute/overruns",
 		"GET /compute/statement", "GET /compute/spend", "POST /compute/refund",
 		"POST /compute/promo/redeem", "GET /compute/terms", "POST /compute/terms", "GET /compute/reserve",
