@@ -13,6 +13,9 @@ import (
 func TestTeePlacementExcludedPlace(t *testing.T) {
 	now := time.Unix(7, 0)
 	call := &InferCall{Entry: &InferCatalogEntry{Kind: InferCatalogKindTee, Remote: &InferRemoteModel{}}}
+	// An independently verified billing outcome keeps the unrelated
+	// anonymous_eu refusal from masking a geographic policy error.
+	call.placement.outsideEuAndUk = true
 	inv := &inferTeeVerifiedInvocation{}
 	for _, claim := range []string{"Iran", "cn-north-1", "Crimea", "China", "HONG KONG", "Macao", "ru-east-2", "North Korea", "DNR", "LNR", "Cuba", "Venezuela", "ＣＮ"} {
 		call.Entry.Remote.RegionClaim = claim

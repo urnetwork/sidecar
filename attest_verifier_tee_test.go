@@ -3,7 +3,8 @@
 // The front door's vectors for the TEE inference path (DESIGN-SECOND-PASS entry 10: D-TEEP-1, TEEP-2): evidence goes
 // through AttestVerifier.Verify as the device's admission calls it, under chutes-e2e-v1, for a TEE provider the policy
 // names beside Chutes, a synthetic one under a neutral slug, whose machine carries two GPUs that a test NRAS attests.
-// One valid vector passes. Each invalid vector is refused at the check that names it: a measurement no profile pins, a
+// The CPU-only vector passes. NRAS passes both GPUs separately. The CPU report does not bind the GPU reports,
+// so no combined pass is cached (QD-2142). Each invalid vector is refused at the check that names it: a measurement no profile pins, a
 // TCB level or collateral the policy does not take, a debug TD or GPU, a key the quote does not bind, an instance the
 // device's own read does not list, evidence for another nonce, a GPU NRAS does not pass or whose token does not chain
 // to the pinned NRAS root, another provider's root, and a scheme this build does not bind. SEV-SNP's vectors go
@@ -51,7 +52,7 @@ type testVerifierTeeWorld struct {
 	gpus attestGpuVerifier
 }
 
-// A world whose instance, quote, collateral and GPUs pass every check until a test changes one.
+// A world whose instance, quote, collateral and GPUs independently pass. The legacy wrapper cannot bind those GPUs.
 func newTestVerifierTeeWorld(t *testing.T) *testVerifierTeeWorld {
 	t.Helper()
 	chutes := newTestChutesWorld(t)
@@ -96,11 +97,20 @@ func (self *testVerifierTeeWorld) verify() (*AttestPass, error) {
 	return self.verifyExpecting(testVerifierTeeProvider, self.chutes.instanceId, self.chutes.expected())
 }
 
-// The valid vector passes: the wrapper, the quote under the provider's profile, and both GPUs through NRAS, asked with
-// the nonce derived from the device's nonce and the instance's key; the result names the synthetic provider, its label,
-// profile and GPUs, and the pass is kept for that provider, instance and key alone.
-func TestVerifierTeeVectorVerifies(t *testing.T) {
+// An independently acceptable CPU-only profile and evidence. A GPU
+// deployment cannot use this profile because it carries GPU evidence.
+func newTestVerifierTeeCpuWorld(t *testing.T) *testVerifierTeeWorld {
+	t.Helper()
 	world := newTestVerifierTeeWorld(t)
+	world.chutes.tdx.profile.GpuModel, world.chutes.tdx.profile.GpuCount = "", 0
+	world.chutes.gpus = nil
+	return world
+}
+
+// A valid CPU-only vector passes. The result names the synthetic
+// provider, label and profile and is kept for this instance and key.
+func TestVerifierTeeVectorVerifies(t *testing.T) {
+	world := newTestVerifierTeeCpuWorld(t)
 	verifier := world.verifier()
 	evidence := world.chutes.evidence()
 	pass, err := verifier.Verify(context.Background(), &AttestEvidence{Provider: testVerifierTeeProvider, InstanceId: world.chutes.instanceId, Chutes: evidence}, AttestSchemeChutesE2e, world.chutes.expected())
@@ -113,14 +123,37 @@ func TestVerifierTeeVectorVerifies(t *testing.T) {
 	if result.GetProvider() != testVerifierTeeProvider || result.GetLabel() != string(ComputeLabelAp) || result.GetScheme() != ComputePolicySchemeChutesE2e ||
 		result.GetCpu() != ComputePolicyCpuTdx || result.GetProfileId() != testVerifierTeeProfile || result.GetTcb() != ComputePolicyTdxUpToDate ||
 		result.GetProviderModelId() != testChutesChuteId || result.GetInstanceId() != world.chutes.instanceId || result.GetPolicyVersion() != 3 ||
-		!slices.Equal(result.GetGpus(), []string{"b200", "b200"}) || result.GetVerifier() != "ur test / nras" ||
+		len(result.GetGpus()) != 0 || result.GetVerifier() != "ur test" ||
 		!slices.Equal(result.GetKeySha256(), keySha256[:]) || !slices.Equal(result.GetEvidenceSha256(), bodySha256[:]) {
 		t.Fatalf("the result %+v", result)
 	}
-	if len(pass.Gpus) != 2 || pass.Gpus[0].Serial != "1650035000000" || pass.Gpus[1].Serial != "1650035000001" || pass.Tdx == nil || pass.OneUse {
+	if len(pass.Gpus) != 0 || pass.Tdx == nil || pass.OneUse {
 		t.Fatalf("the pass %+v", pass)
 	}
+	if verifier.Pass(testVerifierTeeProvider, world.chutes.instanceId, keySha256) == nil {
+		t.Fatal("no pass kept for the provider's instance")
+	}
+	otherKeySha256 := sha256.Sum256([]byte("another E2E key"))
+	if verifier.Pass("chutes", world.chutes.instanceId, keySha256) != nil || verifier.Pass(testVerifierTeeProvider, world.chutes.instanceId, otherKeySha256) != nil {
+		t.Fatal("a pass kept for another provider or key")
+	}
+}
+
+// Vendor signatures, a nonce derived from the device and the instance
+// key, and two real test serials do not imply that the CPU bound the
+// GPU reports or that their topology meets the policy.
+func TestVerifierTeeRequiresGpuBinding(t *testing.T) {
+	world := newTestVerifierTeeWorld(t)
+	verifier := world.verifier()
+	evidence := world.chutes.evidence()
+	tdx := world.chutes.tdx
+	instance := evidence.Instance(world.chutes.instanceId)
 	gpuNonce := attestChutesGpuNonce(world.chutes.nonce, world.chutes.e2eKey)
+	gpus, name, err := verifier.verifyGpus(t.Context(), instance.Gpus, gpuNonce[:], tdx.policy, tdx.profile, tdx.clock.Now())
+	if err != nil || name != "nras" || len(gpus) != 2 || gpus[0].Model != "b200" || gpus[1].Model != "b200" ||
+		gpus[0].Serial != "1650035000000" || gpus[1].Serial != "1650035000001" {
+		t.Fatalf("independent GPU verification %s %v %v", name, gpus, err)
+	}
 	requested, _ := world.server.seen()
 	request := map[string]any{}
 	if err := json.Unmarshal(requested, &request); err != nil {
@@ -129,12 +162,11 @@ func TestVerifierTeeVectorVerifies(t *testing.T) {
 	if request["nonce"] != hex.EncodeToString(gpuNonce[:]) || request["arch"] != "BLACKWELL" {
 		t.Fatalf("NRAS was asked %v", request)
 	}
-	if verifier.Pass(testVerifierTeeProvider, world.chutes.instanceId, keySha256) == nil {
-		t.Fatal("no pass kept for the provider's instance")
-	}
-	otherKeySha256 := sha256.Sum256([]byte("another E2E key"))
-	if verifier.Pass("chutes", world.chutes.instanceId, keySha256) != nil || verifier.Pass(testVerifierTeeProvider, world.chutes.instanceId, otherKeySha256) != nil {
-		t.Fatal("a pass kept for another provider or key")
+	key := sha256.Sum256(world.chutes.e2eKey)
+	pass, err := verifier.Verify(t.Context(), &AttestEvidence{Provider: testVerifierTeeProvider, InstanceId: world.chutes.instanceId, Chutes: evidence}, AttestSchemeChutesE2e, world.chutes.expected())
+	requireAttestChecks(t, err, AttestCheckGpu)
+	if pass != nil || verifier.Pass(testVerifierTeeProvider, world.chutes.instanceId, key) != nil {
+		t.Fatal("unbound GPU evidence became a usable pass")
 	}
 }
 
@@ -191,7 +223,7 @@ func TestVerifierTeeTcbRefused(t *testing.T) {
 	_, err := world.verify()
 	requireAttestChecks(t, err, AttestTeeCheckTcb)
 
-	world = newTestVerifierTeeWorld(t)
+	world = newTestVerifierTeeCpuWorld(t)
 	takesHardening(world, ComputePolicyTdxSwHardeningNeeded, "INTEL-SA-00615")
 	pass, err := world.verify()
 	if err != nil {
@@ -380,7 +412,7 @@ func TestVerifierTeeGpuRefused(t *testing.T) {
 // one provider's pinned VM root is refused as another provider's at the certificate check, and passes as its own.
 // A provider the policy does not list, or whose entry does not give the scheme, is refused at the policy check.
 func TestVerifierTeeProvidersKeepTheirOwnRoots(t *testing.T) {
-	world := newTestVerifierTeeWorld(t)
+	world := newTestVerifierTeeCpuWorld(t)
 	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)

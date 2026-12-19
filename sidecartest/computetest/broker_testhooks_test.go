@@ -150,6 +150,12 @@ func TestBrokerAdmissionsReadTheirStores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireBrokerRefusal(t, "a missing placement snapshot before the hold check", response, http.StatusServiceUnavailable, computeservice.ComputeRefusalUnavailable)
+	testBrokerPlacementSnapshot(t, world.broker, held)
+	response, err = davePhone.Do(ctx, http.MethodPost, "/v1/infer", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	requireBrokerRefusal(t, "an operator's hold", response, http.StatusForbidden, computeservice.ComputeRefusalSuspended)
 
 	// §21.7's standing
