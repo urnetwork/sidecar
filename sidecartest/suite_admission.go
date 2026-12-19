@@ -2393,10 +2393,9 @@ func AdmissionPairedReachRows(net *AdmissionNet) *protocol.AclRows {
 // alike, before M5 files any of it. An Owner's device admits a device with capability bit 5 alone, k = 1: it is no
 // config writer or signer, holds no leaf, commits nothing, holds no key of the config, is consented for no one and has
 // no evs right, while a reach rule's dial passes and a send does not; it signs no admission and its cosign counts toward
-// no k of n. Bit 4 off an enclave's admission, bit 5 beside another bit, an unpaired revocation of a full device, a
-// same-sidecar_id replacement either way and an unpaired revocation's lift are refused while their rule is not in the
-// design (questions storage-plan-same-id-readmission and storage-plan-paired-row-reason). An unpaired revocation is
-// read as removed and rotates nothing. A store designation by an Owner's device at network scope with no services,
+// no k of n. Bit 4 off an enclave's admission, bit 5 beside another bit and an unpaired revocation of a full device
+// are refused. Unpairing removes reach and rotates nothing. Only a fresh pairing for the same member and key can
+// lift an explicit unpairing (QD-1561, QD-2028). A store designation by an Owner's device at network scope with no services,
 // naming the daemon the island is paired with, holds past a fold at every reader, retires the pairings and refuses the
 // next until it retires; one at member scope or naming an ephemeral or read_only subject is refused.
 func admissionRowPaired(t testing.TB, net *AdmissionNet) {
@@ -2451,35 +2450,41 @@ func admissionRowPaired(t testing.TB, net *AdmissionNet) {
 
 	// the paired phone: reach alone
 	phone := net.Device("paired phone", owner.MemberId)
-	net.AdmitDevice(owner, phone, paired)
-	everyReader("the phone's row", true, func(state *sidecar.ConfigState) bool {
-		return state.SidecarRow(phone.SidecarId).GetCapabilities() == paired
-	})
-	everyReader("the phone as a config writer", false, func(state *sidecar.ConfigState) bool { return state.IsConfigWriter(phone.SidecarId) })
-	everyReader("the phone's leaf", false, func(state *sidecar.ConfigState) bool {
-		_, live := state.LeafRank(phone.SidecarId)
-		return live || state.LeafEntitled(phone.SidecarId)
-	})
-	everyReader("a commit for the phone's admission", false, func(state *sidecar.ConfigState) bool {
-		return state.MayCommit(owner.SidecarId, phone.SidecarId) != sidecar.ConfigCommits{}
-	})
-	everyReader("the phone as a key holder", false, func(state *sidecar.ConfigState) bool { return keyHolder(state, phone) })
-	everyReader("the owner's device as a key holder", true, func(state *sidecar.ConfigState) bool { return keyHolder(state, owner) })
-	everyReader("the phone's class", true, func(state *sidecar.ConfigState) bool { return acl(state).Paired(phone.SidecarId) })
-	everyReader("the phone's consent", false, func(state *sidecar.ConfigState) bool {
-		return acl(state).ConsentedFor(phone.SidecarId, owner.MemberId) || acl(state).ConfigSigner(phone.SidecarId, owner.MemberId)
-	})
-	everyReader("the phone's evs right", false, func(state *sidecar.ConfigState) bool {
-		access := acl(state).EvsAccess(sidecar.AclSidecarSubject(phone.SidecarId), net.configRepoId, sidecar.AclTokenAudienceEvs, net.clock.Now())
-		return access.Allowed || access.Rights != 0
-	})
-	everyReader("the phone's dial", true, dials(phone))
-	everyReader("the phone's send", false, func(state *sidecar.ConfigState) bool {
-		return reach(state).MaySend(sidecar.AclSidecarSubject(phone.SidecarId), net.clock.Now()).Allowed
-	})
+	checkPairedPhone := func(at uint64) {
+		t.Helper()
+		everyReader("the phone's row", true, func(state *sidecar.ConfigState) bool {
+			row := state.SidecarRow(phone.SidecarId)
+			return row.GetCapabilities() == paired && row.GetAdmittedAt() == at && row.GetLiveSince() == at &&
+				row.GetRevokedAt() == 0 && row.GetRevokeReason() == 0 && bytes.Equal(row.GetMemberId(), owner.MemberId.Bytes()) &&
+				state.IdentityKeyMatches(phone.SidecarId, phone.PublicKey())
+		})
+		everyReader("the phone as a config writer", false, func(state *sidecar.ConfigState) bool { return state.IsConfigWriter(phone.SidecarId) })
+		everyReader("the phone's leaf", false, func(state *sidecar.ConfigState) bool {
+			_, live := state.LeafRank(phone.SidecarId)
+			return live || state.LeafEntitled(phone.SidecarId)
+		})
+		everyReader("a commit for the phone's admission", false, func(state *sidecar.ConfigState) bool {
+			return state.MayCommit(owner.SidecarId, phone.SidecarId) != sidecar.ConfigCommits{}
+		})
+		everyReader("the phone as a key holder", false, func(state *sidecar.ConfigState) bool { return keyHolder(state, phone) })
+		everyReader("the owner's device as a key holder", true, func(state *sidecar.ConfigState) bool { return keyHolder(state, owner) })
+		everyReader("the phone's class", true, func(state *sidecar.ConfigState) bool { return acl(state).Paired(phone.SidecarId) })
+		everyReader("the phone's consent", false, func(state *sidecar.ConfigState) bool {
+			return acl(state).ConsentedFor(phone.SidecarId, owner.MemberId) || acl(state).ConfigSigner(phone.SidecarId, owner.MemberId)
+		})
+		everyReader("the phone's evs right", false, func(state *sidecar.ConfigState) bool {
+			access := acl(state).EvsAccess(sidecar.AclSidecarSubject(phone.SidecarId), net.configRepoId, sidecar.AclTokenAudienceEvs, net.clock.Now())
+			return access.Allowed || access.Rights != 0
+		})
+		everyReader("the phone's dial", true, dials(phone))
+		everyReader("the phone's send", false, func(state *sidecar.ConfigState) bool {
+			return reach(state).MaySend(sidecar.AclSidecarSubject(phone.SidecarId), net.clock.Now()).Allowed
+		})
+	}
+	checkPairedPhone(net.AdmitDevice(owner, phone, paired).Pin.GetVersion())
 	net.MustRefuse(net.Sign(phone, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(net.Device("by the paired phone", owner.MemberId), nil, false, 0, 0)), sidecar.ErrConfigAuthority)
 
-	// the replacements and the lift, refused while their rule is not in the design; unpaired names a bit-5 admission
+	// The island has no store designation for a full join. A full device cannot become a paired one.
 	laptop := net.Device("full laptop", owner.MemberId)
 	net.AdmitDevice(owner, laptop, 0)
 	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(phone, nil, false, 0, 0)), sidecar.ErrConfigRule)
@@ -2488,9 +2493,11 @@ func admissionRowPaired(t testing.TB, net *AdmissionNet) {
 	net.Fold(true)
 	everyReader("the phone's dial past a base", true, dials(phone))
 
-	// unpaired: read as removed, rotating nothing; its lift refused
+	// Even a valid Owner signature from before the unpairing cannot start the next pairing.
+	stale := net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(phone, nil, false, 0, paired))
 	before := net.State()
-	net.MustLand(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.Revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED, 0)))
+	unpair := net.Revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED, 0)
+	unpairedAt := net.MustLand(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, unpair)).Pin.GetVersion()
 	if net.Admitted(phone) {
 		t.Fatal("unpaired left the phone admitted")
 	}
@@ -2501,7 +2508,29 @@ func admissionRowPaired(t testing.TB, net *AdmissionNet) {
 		return state.MayCommit(owner.SidecarId, phone.SidecarId) != sidecar.ConfigCommits{}
 	})
 	everyReader("the unpaired phone's dial", false, dials(phone))
+	net.MustRefuse(stale, sidecar.ErrConfigRule)
+	net.Fold(true)
+	everyReader("the unpairing past a base", true, func(state *sidecar.ConfigState) bool {
+		row := state.SidecarRow(phone.SidecarId)
+		return row.GetRevokedAt() == unpairedAt && row.GetRevokeReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED
+	})
+
+	// Only the original member and key can regain reach, with bit 5 alone.
+	other := net.AdmitMember(owner, "another phone owner", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	wrongMember := net.Admission(phone, nil, false, 0, paired)
+	wrongMember.MemberId = other.Bytes()
+	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, wrongMember), sidecar.ErrConfigRule)
+	wrongKey := net.Admission(phone, nil, false, 0, paired)
+	wrongKey.IdentityPublicKey = shapes.PublicKey()
+	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, wrongKey), sidecar.ErrConfigRule)
+	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(phone, nil, false, 0, 0)), sidecar.ErrConfigRule)
+	checkPairedPhone(net.AdmitDevice(owner, phone, paired).Pin.GetVersion())
+
+	// A fresh pairing cannot lift a loss.
+	lost := net.Revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, 0)
+	net.MustLand(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, lost))
 	net.MustRefuse(net.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.Admission(phone, nil, false, 0, paired)), sidecar.ErrConfigRule)
+	everyReader("the lost phone's dial", false, dials(phone))
 
 	// IndexerSet.store naming the paired daemon retires the pairings
 	daemon := net.Device("paired daemon", owner.MemberId)

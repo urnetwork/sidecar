@@ -19,9 +19,7 @@
 //     reach rule lets it dial and its send rule does not let it send; E's own admission of a device is refused; an
 //     unpaired revocation of a full device is refused, and E's is read as removed, rotating nothing and ending its
 //     reach; the store designation of paired daemon I retires every pairing and refuses the next until it retires.
-//     The same-sidecar_id replacements and an unpaired revocation's lift wait on questions
-//     storage-plan-same-id-readmission and storage-plan-paired-row-reason, so the admission suite's paired devices row
-//     holds their refusal and this clause names neither.
+//     The admission suite's paired devices row also checks when a new pairing can lift the unpairing (QD-2028).
 
 package fault
 
