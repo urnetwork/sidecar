@@ -3,5 +3,5 @@
 // Generic JavaScript builds cannot act as the enrolled member Worker.
 package sidecar
 
-// Other platforms use their own connection bindings.
-const servicePageLeg = false
+// Other platforms retain their own bindings.
+const sidecarEnrolledPageLeg = false

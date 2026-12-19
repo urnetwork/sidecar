@@ -17,7 +17,7 @@ type servicePageRegistration struct {
 // Install the page's connection service without supplying credentials,
 // an alternate route, a browser callback or an identity.
 func (self *Sidecar) InstallPageServices() (func(), error) {
-	if self == nil || !servicePageLeg {
+	if self == nil || !sidecarEnrolledPageLeg {
 		return nil, ErrDeviceSealRefused
 	}
 	component, err := sidecarComputeComponent[oauthComponent](self, oauthComponentName)
@@ -46,7 +46,7 @@ type servicePageSealHost struct {
 // every use, including a read of a token held in memory.
 func (self *servicePageSealHost) self() (*deviceSealSelf, error) {
 	local := self.sidecar
-	if !servicePageLeg || local == nil || !local.Admitted() || local.ctx.Err() != nil {
+	if !sidecarEnrolledPageLeg || local == nil || !local.Admitted() || local.ctx.Err() != nil {
 		return nil, ErrDeviceSealRefused
 	}
 	component, err := sidecarComputeComponent[oauthComponent](local, oauthComponentName)
@@ -94,7 +94,7 @@ func servicePagePurpose(secret *DeviceSealedSecret) bool {
 
 // Keep all other hosts, including every generic JavaScript build, unchanged.
 func servicePageSealer(base *DeviceSealer) *DeviceSealer {
-	if !servicePageLeg || base == nil {
+	if !sidecarEnrolledPageLeg || base == nil {
 		return base
 	}
 	host, ok := base.host.(*deviceSealSidecarHost)

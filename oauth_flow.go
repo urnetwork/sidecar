@@ -468,7 +468,7 @@ type ConnectFlow struct {
 // opens AuthorizationUrl in the system browser (desktops) or hands it to the host's browser seam, then calls Wait
 // (the loopback's) or Complete (the host's callback), and Close in every case.
 func (self *Connector) Begin(ctx context.Context, args *ConnectArgs) (*ConnectFlow, error) {
-	if args == nil || servicePageLeg {
+	if args == nil || sidecarEnrolledPageLeg {
 		return nil, ErrConnectRefused
 	}
 	store, err := self.store()
