@@ -440,7 +440,9 @@ func TestCathedralServesAsOffered(t *testing.T) {
 				t.Errorf("%s: %s is labeled %s", name, shape.ShapeId, shape.Label)
 			}
 		}
-		if strings.Join(shapes, " ") != "cpu-2 cpu-4" || catalog.GammaNanoUsd != 1_000_000_000 || catalog.Shapes[0].HourNanoGamma != 20_000_000 {
+		if strings.Join(shapes, " ") != "cpu-2 cpu-4 cpu-1 cpu-2s" || catalog.GammaNanoUsd != 1_000_000_000 || catalog.Shapes[0].HourNanoGamma != 20_000_000 ||
+			catalog.Shapes[2].HourNanoGamma != 5_000_000 || catalog.Shapes[2].VcpuCount != 1 || catalog.Shapes[2].MemoryByteCount != 2*1024*1024*1024 ||
+			catalog.Shapes[3].HourNanoGamma != 10_000_000 || catalog.Shapes[3].VcpuCount != 2 || catalog.Shapes[3].MemoryByteCount != 4*1024*1024*1024 {
 			t.Errorf("%s: the catalog: %v", name, shapes)
 		}
 	}
