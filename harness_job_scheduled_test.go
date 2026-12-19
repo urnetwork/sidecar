@@ -15,10 +15,9 @@ import (
 // completion wakes that same agent, then the last prompt settles the run.
 func TestHarnessJobScheduledDelivery(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)
-	agent := world.agent(t, nil).(*harnessAgent)
-	schedule := &programScheduledRun{root: agent.run.Id(), clock: world.clock,
-		life: programScheduledExecution{started: true, changed: make(chan struct{}, 1)}}
-	agent.run.schedule = schedule
+	// The completion is a priced turn on the same approved occurrence.
+	schedule, entry := testScheduledExitAgent(t, world, harnessRunBudgetTestWorstCase)
+	agent := entry.(*harnessAgent)
 	world.router.script(harnessTextCall("Job received."))
 	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(30*time.Second))
 	defer cancel()

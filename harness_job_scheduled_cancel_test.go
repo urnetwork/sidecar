@@ -16,10 +16,9 @@ func TestHarnessJobScheduledQueueCancel(t *testing.T) {
 	settings := DefaultHarnessSettings()
 	settings.JobConcurrentCount = 1
 	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Settings: settings})
-	agent := world.agent(t, nil).(*harnessAgent)
-	schedule := &programScheduledRun{root: agent.run.Id(), clock: world.clock,
-		life: programScheduledExecution{started: true, changed: make(chan struct{}, 1)}}
-	agent.run.schedule = schedule
+	// The completion is a priced turn on the same approved occurrence.
+	schedule, entry := testScheduledExitAgent(t, world, harnessRunBudgetTestWorstCase)
+	agent := entry.(*harnessAgent)
 	world.router.script(harnessTextCall("Canceled."))
 	agent.jobs.stateLock.Lock()
 	agent.jobs.active = 1
