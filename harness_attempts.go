@@ -165,11 +165,25 @@ func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudge
 	return n, &HarnessBudget{RunNanoUsd: each}
 }
 
+// A claimed run must still hold the exact session. Explicitly isolated
+// Harnesses have no claim source but still obey closure and cancellation.
+func (self *harnessAgent) attemptAuthorized(ctx context.Context) bool {
+	if ctx.Err() != nil || self.isClosed() {
+		return false
+	}
+	return self.lease == nil || self.sessionHeld(ctx)
+}
+
 // All setup and checking uses the parent's authorized, tainting bash tool.
 // No host process or host filesystem is available to this workflow.
 func (self *harnessAgent) attemptCommand(ctx context.Context, command string) (string, bool) {
-	result, err := self.enclaveCheck(ctx, command, false)
-	if err != nil || result.TimedOut || result.ExitCode == nil || *result.ExitCode != 0 {
+	// Cleanup never detaches from the prompt. Losing this lease also
+	// forbids starting a removal on behalf of a successor.
+	if ctx.Err() != nil || !self.lease.live() {
+		return "", false
+	}
+	result, err := self.enclaveCheckWhen(ctx, command, false, self.attemptAuthorized)
+	if err != nil || result.TimedOut || result.ExitCode == nil || *result.ExitCode != 0 || !self.attemptAuthorized(ctx) {
 		return "", false
 	}
 	return result.Stdout, true
