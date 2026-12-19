@@ -8,6 +8,7 @@ package sidecar
 // the walk that keeps secrets out of replies.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -28,11 +29,11 @@ type testComputeDaemonWorld struct {
 // auto-renew change with both modes.
 func newTestComputeDaemonWorld(t *testing.T) *testComputeDaemonWorld {
 	t.Helper()
-	return newTestComputeDaemonWorldAt(t, RealClock{})
+	return newTestComputeDaemonWorldAt(t, RealClock{}, nil)
 }
 
 // The same daemon on a clock that a storage deadline test can pin.
-func newTestComputeDaemonWorldAt(t *testing.T, clock Clock) *testComputeDaemonWorld {
+func newTestComputeDaemonWorldAt(t *testing.T, clock Clock, personal func(context.Context, *DaemonCall) bool) *testComputeDaemonWorld {
 	t.Helper()
 	lotId := NewId()
 	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
@@ -70,9 +71,10 @@ func newTestComputeDaemonWorldAt(t *testing.T, clock Clock) *testComputeDaemonWo
 	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
 		t.Fatal(err)
 	}
-	for _, method := range DaemonComputeMethods(&DaemonComputeBackends{Client: func(sidecar *Sidecar) (*ComputeClient, error) {
-		return client, nil
-	}}) {
+	for _, method := range DaemonComputeMethods(&DaemonComputeBackends{
+		Personal: personal,
+		Client:   func(*Sidecar) (*ComputeClient, error) { return client, nil },
+	}) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +86,20 @@ func newTestComputeDaemonWorldAt(t *testing.T, clock Clock) *testComputeDaemonWo
 // tool surfaces even when the daemon uses an Owner's device credential.
 func TestDaemonComputeStorageWarning(t *testing.T) {
 	clock := newTestComputeClock()
-	world := newTestComputeDaemonWorldAt(t, clock)
+	// Two callers share a shell. Only one runs under the recorded harness.
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	table := testProcessTable{}
+	table.add(10, 1, 100, "zsh")
+	table.add(20, 10, 200, "claude")
+	table.add(30, 20, 300, "ur")
+	table.add(40, 10, 400, "ur")
+	if err := runs.Create(t.Context(), &RunFile{RunId: NewId(), Harness: "claude", ProcessId: 20, ProcessStartMillis: 200}); err != nil {
+		t.Fatal(err)
+	}
+	ingest := DefaultSidecarSettings().Ingest
+	world := newTestComputeDaemonWorldAt(t, clock, func(ctx context.Context, call *DaemonCall) bool {
+		return !harnessAncestorOn(ctx, runs, table, ingest, int(call.Hello.PeerPid))
+	})
 	deadline := clock.Now().Add(24 * time.Hour)
 	wire := testStorageWarningWire(deadline)
 	world.transport.answer = testComputeApi(map[string]func(*http.Request, []byte) (int, string){
@@ -92,24 +107,93 @@ func TestDaemonComputeStorageWarning(t *testing.T) {
 			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateSuspended, 7, wire)
 		},
 	}).answer
-	for _, mode := range []string{DaemonModeControl, DaemonModeMcp, DaemonModeHook} {
-		reply := world.call(t, mode, DaemonMethodComputeBalance, &DaemonComputeParams{Network: world.networkId.String()}, false)
+	cases := []struct {
+		mode string
+		pid  int
+		warn bool
+	}{
+		{mode: DaemonModeControl, pid: 40, warn: true},
+		{mode: DaemonModeControl, pid: 30},
+		{mode: DaemonModeControl, pid: 999},
+		{mode: DaemonModeControl},
+		{mode: DaemonModeMcp, pid: 40},
+		{mode: DaemonModeHook, pid: 40},
+	}
+	for _, test := range cases {
+		reply := world.callFromPeer(t, test.mode, test.pid, DaemonMethodComputeBalance, &DaemonComputeParams{Network: world.networkId.String()}, false)
 		balance := &ComputeBalance{}
 		if reply.Error != nil || json.Unmarshal(reply.Result, balance) != nil || balance.State != ComputeAccountStateSuspended {
-			t.Fatalf("%s read returned %+v %s", mode, reply.Error, reply.Result)
+			t.Fatalf("%s read returned %+v %s", test.mode, reply.Error, reply.Result)
 		}
 		got := balance.StorageDeleteTime
-		if (got != nil) != (mode == DaemonModeControl) || got != nil && !got.Equal(deadline) {
-			t.Errorf("unexpected deadline on %s: %v", mode, got)
+		if (got != nil) != test.warn || got != nil && !got.Equal(deadline) {
+			t.Errorf("unexpected deadline on %s for peer %d: %v", test.mode, test.pid, got)
 		}
 	}
-	if count := world.transport.requestCount(); count != 3 {
-		t.Errorf("three balance reads sent %d requests", count)
+	if count := world.transport.requestCount(); count != len(cases) {
+		t.Errorf("%d balance reads sent %d requests", len(cases), count)
+	}
+}
+
+// A control-mode hello alone cannot establish who is using the socket.
+func TestDaemonComputeStorageWarningNeedsPersonalControl(t *testing.T) {
+	clock := newTestComputeClock()
+	wire := testStorageWarningWire(clock.Now().Add(24 * time.Hour))
+	transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		computeBalanceRoute: func(*http.Request, []byte) (int, string) {
+			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateSuspended, 7, wire)
+		},
+	})
+	client := newTestStorageWarningClient(t, newTestComputeHost(t, transport), clock)
+	host, _, _ := newIdentityTestSidecar(t)
+	accept := func(context.Context, *DaemonCall) bool { return true }
+	refuse := func(context.Context, *DaemonCall) bool { return false }
+	cases := []struct {
+		name     string
+		personal func(context.Context, *DaemonCall) bool
+		hello    *DaemonHello
+		agent    *SidecarAgent
+	}{
+		{name: "unknown ancestry", hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40}},
+		{name: "harness ancestor", personal: refuse, hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40}},
+		{name: "named agent", personal: accept, hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40, Agent: "agent"}},
+		{name: "named harness", personal: accept, hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40, Harness: "harness"}},
+		{name: "resolved agent", personal: accept, hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40}, agent: &SidecarAgent{}},
+		{name: "missing hello", personal: accept},
+		{name: "missing peer", personal: accept, hello: &DaemonHello{Mode: DaemonModeControl, Pid: 40}},
+	}
+	for i, test := range cases {
+		var balanceMethod *DaemonMethod
+		for _, method := range DaemonComputeMethods(&DaemonComputeBackends{
+			Personal: test.personal,
+			Client:   func(*Sidecar) (*ComputeClient, error) { return client, nil },
+		}) {
+			if method.Name == DaemonMethodComputeBalance {
+				balanceMethod = method
+			}
+		}
+		if balanceMethod == nil {
+			t.Fatal("missing compute.balance method")
+		}
+		reply, err := balanceMethod.Handler(t.Context(), &DaemonCall{
+			Hello: test.hello, Agent: test.agent, Sidecar: host, Params: json.RawMessage(`{}`),
+		})
+		balance, ok := reply.(*ComputeBalance)
+		if err != nil || !ok || balance == nil || balance.State != ComputeAccountStateSuspended ||
+			balance.StorageDeleteTime != nil || transport.requestCount() != i+1 {
+			t.Fatalf("%s received an unexpected balance or performed an extra read: %+v, %v", test.name, reply, err)
+		}
 	}
 }
 
 // One request line of method in mode, its params, confirmed as asked.
 func (self *testComputeDaemonWorld) call(t *testing.T, mode string, method string, params any, confirmed bool) *daemonRpcResponse {
+	t.Helper()
+	return self.callFromPeer(t, mode, 0, method, params, confirmed)
+}
+
+// Send a call with the peer PID that the daemon obtained from the socket.
+func (self *testComputeDaemonWorld) callFromPeer(t *testing.T, mode string, peerPid int, method string, params any, confirmed bool) *daemonRpcResponse {
 	t.Helper()
 	encoded, err := json.Marshal(params)
 	if err != nil {
@@ -120,11 +204,11 @@ func (self *testComputeDaemonWorld) call(t *testing.T, mode string, method strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dispatchTest(self.daemon, mode, string(line))
+	return dispatchDirectoryTest(self.daemon, mode, peerPid, string(line))
 }
 
-// Redemption, legacy renewal and refunds require confirmation. Only
-// redemption and refunds can proceed, even with a positive older broker.
+// Provider decisions, redemption, legacy renewal and refunds require confirmation.
+// Legacy renewal is refused locally even after confirmation.
 func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 	confirmed := []string{}
 	for _, method := range DaemonComputeMethods(nil) {
@@ -136,7 +220,7 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 		}
 	}
 	slices.Sort(confirmed)
-	if want := []string{DaemonMethodComputeAutoRenewSet, DaemonMethodComputeRedeem, DaemonMethodComputeRefund}; !slices.Equal(confirmed, want) {
+	if want := []string{DaemonMethodComputeAutoRenewSet, DaemonMethodComputeAnswerOverrun, DaemonMethodComputeRedeem, DaemonMethodComputeRefund}; !slices.Equal(confirmed, want) {
 		t.Errorf("confirm methods %v, want %v", confirmed, want)
 	}
 
@@ -153,6 +237,7 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 		{method: DaemonMethodComputeRedeem, params: redeem},
 		{method: DaemonMethodComputeAutoRenewSet, params: change},
 		{method: DaemonMethodComputeRefund, params: refund},
+		{method: DaemonMethodComputeAnswerOverrun, params: &DaemonComputeOverrunParams{Network: network, ComputeProviderDecision: ComputeProviderDecision{Provider: "engy", Answer: "keep", Revision: 1}}},
 	} {
 		for _, refused := range []struct {
 			mode      string

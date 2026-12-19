@@ -5,7 +5,7 @@ package computeservice
 // admitted by POST compute/v1/infer/authorize, a settlement adapter that keeps the receipts it issued and answers its
 // lookups by nonce, and the authorization's ledger fake, which settles as BAL-M12-21 does since QD-1678: the network
 // charged the provider's whole charge, past the call's budget reservation where it runs over, nothing absorbed, and a
-// network's direct calls refused at its second mismatch in 30 days.
+// provider's direct calls paused at a second unanswered overrun in 30 days.
 
 import (
 	"context"
@@ -174,7 +174,7 @@ func newTestSettleWorld(t *testing.T, edit func(world *testDirectWorld)) *testSe
 	})
 	settle.testDirectWorld = direct
 	direct.ledger.stateLock.Lock()
-	direct.ledger.now = direct.fixture.clock.Now
+
 	direct.ledger.stateLock.Unlock()
 	return settle
 }
@@ -529,7 +529,7 @@ func (self *refusingSettleEnv) Clock() (operator.Clock, error) {
 // again.
 func TestSettleRealLedgerAsksBalsCalls(t *testing.T) {
 	ledger := NewComputeDirectLedger(&refusingSettleEnv{}, nil)
-	if allowed, err := ledger.DirectAllowed(context.Background(), testComputeId("network-a")); err == nil || allowed {
+	if allowed, err := ledger.DirectAllowed(context.Background(), testComputeId("network-a"), ComputeProviderCodeEngy); err == nil || allowed {
 		t.Errorf("allowed: %t %v", allowed, err)
 	}
 	if err := ledger.FlagMismatch(context.Background(), &ComputeDirectMismatch{NetworkId: testComputeId("network-a"), OpKey: testComputeId("op-1")}); err == nil {

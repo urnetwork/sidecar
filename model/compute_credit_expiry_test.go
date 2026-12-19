@@ -147,3 +147,25 @@ func TestComputeCreditExpireColumnFollowsPaygo(t *testing.T) {
 		t.Error("expiry must protect open reserves and months still owed a draw")
 	}
 }
+
+// The nullable date still precedes all four provider steps once the other ledger steps are linked.
+func TestComputeCreditExpireColumnIsBalsLastStepBeforeOverruns(t *testing.T) {
+	steps := ComputeLedgerMigrations()
+	index := -1
+	for i, step := range steps {
+		if step.Id == "compute_account_credit_expire" {
+			index = i
+		}
+	}
+	if index < 1 || steps[index-1].Id != "compute_paygo" {
+		t.Fatal("credit expiry must immediately follow the pay as you go table")
+	}
+	expiry := steps[index]
+	if expiry.Id != "compute_account_credit_expire" ||
+		strings.TrimSpace(expiry.Sql) != "ALTER TABLE compute_account ADD COLUMN credit_expire_time timestamptz" {
+		t.Errorf("unexpected credit expiry step %s: %q", expiry.Id, expiry.Sql)
+	}
+	if len(steps)-index < 12 || steps[index+8].Id != "compute_charge_declared" {
+		t.Fatal("the direct provider steps must follow the x402, storage warning and metered billing steps")
+	}
+}

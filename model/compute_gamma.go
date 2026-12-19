@@ -477,6 +477,9 @@ type ComputeProviderCostDay struct {
 	CostNanoUsd int64
 	// The part of it the enclave kinds hold (§9.6's 2, 3 and 4); the rest is inference's and search's.
 	EnclaveCostNanoUsd int64
+	// Direct calls billed past their reservations, independent of cost and payments.
+	OverrunCount   int64
+	OverrunNanoUsd int64
 }
 
 // Each provider's cost by UTC day for the charges that started from since's UTC day up to until's, summed from
@@ -499,7 +502,8 @@ func ComputeProviderCostDays(env operator.Env, ctx context.Context, since time.T
 		rows, err := conn.Query(ctx, `
 			SELECT provider, (start_time AT TIME ZONE 'UTC')::date AS day,
 				sum(cost_nano_usd)::bigint,
-				coalesce(sum(cost_nano_usd) FILTER (WHERE kind = ANY($3::smallint[])), 0)::bigint
+				coalesce(sum(cost_nano_usd) FILTER (WHERE kind = ANY($3::smallint[])), 0)::bigint,
+				count(*) FILTER (WHERE overrun_nano_usd > 0), sum(overrun_nano_usd)::bigint
 			FROM compute_charge
 			WHERE start_time >= $1 AND start_time < $2 AND provider <> 0
 			GROUP BY provider, day
@@ -511,7 +515,7 @@ func ComputeProviderCostDays(env operator.Env, ctx context.Context, since time.T
 		defer rows.Close()
 		for rows.Next() {
 			costDay := &ComputeProviderCostDay{}
-			if err := rows.Scan(&costDay.Provider, &costDay.Day, &costDay.CostNanoUsd, &costDay.EnclaveCostNanoUsd); err != nil {
+			if err := rows.Scan(&costDay.Provider, &costDay.Day, &costDay.CostNanoUsd, &costDay.EnclaveCostNanoUsd, &costDay.OverrunCount, &costDay.OverrunNanoUsd); err != nil {
 				return err
 			}
 			costDay.Day = ComputeUtcDay(costDay.Day)

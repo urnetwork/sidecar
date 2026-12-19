@@ -218,7 +218,7 @@ func TestDeviceSettlementOfAnAttemptThatServedNothingWaitsForNone(t *testing.T) 
 func TestDirectUsageEventCarriesTheCharge(t *testing.T) {
 	world := newTestDirectPathWorld(t, nil)
 	world.settlement.setCharge(&sidecar.InferDirectCharge{
-		Usage:         &sidecar.InferUsage{InputTokens: 20, OutputTokens: 2, ChargeNanoUsd: 250_000_000, ProviderChargeNanoUsd: 1_400_000_000, CoveredNanoUsd: 1_150_000_000},
+		Usage:         &sidecar.InferUsage{InputTokens: 20, OutputTokens: 2, ChargeNanoUsd: 1_400_000_000, ProviderChargeNanoUsd: 1_400_000_000, OverrunNanoUsd: 1_150_000_000},
 		ServedModelId: testDirectPathModel,
 	})
 	world.provider.Script(testDirectTurn())
@@ -232,8 +232,8 @@ func TestDirectUsageEventCarriesTheCharge(t *testing.T) {
 			usage = event.Usage
 		}
 	}
-	if usage == nil || usage.InputTokens != 20 || usage.OutputTokens != 2 || usage.ChargeNanoUsd != 250_000_000 ||
-		usage.ProviderChargeNanoUsd != 1_400_000_000 || usage.CoveredNanoUsd != 1_150_000_000 {
+	if usage == nil || usage.InputTokens != 20 || usage.OutputTokens != 2 || usage.ChargeNanoUsd != 1_400_000_000 ||
+		usage.ProviderChargeNanoUsd != 1_400_000_000 || usage.CoveredNanoUsd != 0 || usage.OverrunNanoUsd != 1_150_000_000 {
 		t.Fatalf("the usage event %+v", usage)
 	}
 }

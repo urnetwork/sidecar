@@ -464,7 +464,8 @@ func (self *testEnclaveFirstIntervalDb) Exec(_ context.Context, sql string, args
 		if self.ops[key] != nil {
 			self.t.Fatalf("operation %v inserted again", key)
 		}
-		self.ops[key] = slices.Clone(args)
+		// SELECT reads projection_dropped IS TRUE before the optional binding budget.
+		self.ops[key] = slices.Insert(slices.Clone(args), 21, any(false))
 		self.inserts++
 	default:
 		self.t.Fatalf("unexpected ledger statement: %s", sql)

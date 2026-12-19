@@ -74,6 +74,7 @@ message AclComputeRows {
   // The block's programs.share (DESIGN-COMPUTE §29.12; QD-1521), which devices, the sockets service and DNS read
   // alike: 0 where the block leaves it out, reading anyone; a value a reader does not name reads off
   ProgramsShareMode programs_share = 8;
+  repeated string direct_stopped = 9;      // direct providers stopped by network policy (§44.6)
 }
 
 // One subject's budget: per 1 subject, 2 agent, 3 member, 4 network; each amount a cap on what its subjects are

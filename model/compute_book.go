@@ -179,7 +179,19 @@ func ComputeChargeOf(op *ComputeOp) (*ComputeCharge, error) {
 	if op.Outcome == nil {
 		return nil, fmt.Errorf("%w: a row with no outcome books no charge", ErrComputeOpArgs)
 	}
+	catalogId := op.CatalogId
+	var declaredId *string
+	if op.CostliestNanoUsd != nil && op.Outcome.ServedId != "" && catalogId != nil && *catalogId != op.Outcome.ServedId {
+		declaredId = catalogId
+		catalogId = &op.Outcome.ServedId
+	}
+	var bindingBudget *string
+	if ComputeOpOverrunNanoUsd(op) > 0 {
+		bindingBudget = op.BindingBudget
+	}
 	return &ComputeCharge{
+		DeclaredId:      declaredId,
+		BindingBudget:   bindingBudget,
 		ChargeId:        op.OpKey,
 		NetworkId:       op.NetworkId,
 		Kind:            op.Kind,
@@ -188,7 +200,7 @@ func ComputeChargeOf(op *ComputeOp) (*ComputeCharge, error) {
 		AgentId:         op.AgentId,
 		MemberId:        op.MemberId,
 		EnclaveId:       op.EnclaveId,
-		CatalogId:       op.CatalogId,
+		CatalogId:       catalogId,
 		Provider:        op.Provider,
 		Units:           op.Outcome.Units,
 		AmountNanoUsd:   op.Outcome.AmountNanoUsd,
@@ -219,6 +231,7 @@ func ComputeChargeInsertInTx(env operator.Env, ctx context.Context, tx operator.
 		return inserted, nil
 	}
 	chargeIds, networkIds, subjectRefs, sidecarIds := []string{}, []string{}, []string{}, []string{}
+	declaredIds, bindingBudgets := []*string{}, []*string{}
 	agentIds, memberIds, enclaveIds, catalogIds := []*string{}, []*string{}, []*string{}, []*string{}
 	kinds, providers := []int16{}, []int16{}
 	units := []string{}
@@ -237,6 +250,8 @@ func ComputeChargeInsertInTx(env operator.Env, ctx context.Context, tx operator.
 		memberIds = append(memberIds, computeIdText(charge.MemberId))
 		enclaveIds = append(enclaveIds, computeIdText(charge.EnclaveId))
 		catalogIds = append(catalogIds, charge.CatalogId)
+		declaredIds = append(declaredIds, charge.DeclaredId)
+		bindingBudgets = append(bindingBudgets, charge.BindingBudget)
 		kinds = append(kinds, int16(charge.Kind))
 		providers = append(providers, charge.Provider)
 		units = append(units, string(data))
@@ -251,14 +266,14 @@ func ComputeChargeInsertInTx(env operator.Env, ctx context.Context, tx operator.
 	rows, err := tx.Query(ctx, `
 		INSERT INTO compute_charge (charge_id, network_id, kind, subject_ref, sidecar_id, agent_id, member_id, enclave_id,
 			catalog_id, provider, units, amount_nano_usd, cost_nano_usd, absorbed_nano_usd, overrun_nano_usd, start_time,
-			end_time, settle_time)
+			end_time, settle_time, declared_id, binding_budget)
 		SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::smallint[], $4::uuid[], $5::uuid[], $6::uuid[], $7::uuid[],
 			$8::uuid[], $9::text[], $10::smallint[], $11::jsonb[], $12::bigint[], $13::bigint[], $14::bigint[],
-			$15::bigint[], $16::timestamptz[], $17::timestamptz[], $18::timestamptz[])
+			$15::bigint[], $16::timestamptz[], $17::timestamptz[], $18::timestamptz[], $19::text[], $20::text[])
 		ON CONFLICT DO NOTHING
 		RETURNING charge_id
 	`, chargeIds, networkIds, kinds, subjectRefs, sidecarIds, agentIds, memberIds, enclaveIds, catalogIds, providers,
-		units, amounts, costs, absorbeds, overruns, starts, ends, settles)
+		units, amounts, costs, absorbeds, overruns, starts, ends, settles, declaredIds, bindingBudgets)
 	if err != nil {
 		return nil, err
 	}

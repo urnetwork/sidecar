@@ -412,7 +412,8 @@ func (self *testEnclaveStore) Exec(ctx context.Context, sql string, args ...any)
 		return operator.DbResult{}, nil
 	case strings.Contains(sql, "INSERT INTO compute_op"):
 		self.inserts++
-		self.rows[args[0].(operator.Id)] = slices.Clone(args)
+		// SELECT reads projection_dropped IS TRUE before the optional binding budget.
+		self.rows[args[0].(operator.Id)] = slices.Insert(slices.Clone(args), 21, any(false))
 	case strings.Contains(sql, "UPDATE compute_op SET state = $3, outcome = $4::jsonb"):
 		row := self.rows[args[0].(operator.Id)]
 		if row == nil || row[1] != args[1] || row[3] != args[4] {
@@ -424,7 +425,7 @@ func (self *testEnclaveStore) Exec(ctx context.Context, sql string, args ...any)
 		var marked int64
 		for key, row := range self.rows {
 			if row[3] == args[1] && !testEnclaveRowDropped(row) && slices.Contains(args[0].([]string), key.String()) {
-				self.rows[key] = append(row[:21:21], true)
+				row[21] = true
 				marked++
 			}
 		}
@@ -458,8 +459,7 @@ func (self *testEnclaveStore) Exec(ctx context.Context, sql string, args ...any)
 	return operator.DbResult{RowsAffected: 1}, nil
 }
 
-// Whether a stand-in row's projection drop was acknowledged. The insert leaves that column unset, so a row has it
-// only once marked.
+// The stand-in reads the nullable projection drop as false until acknowledged.
 func testEnclaveRowDropped(row []any) bool {
 	return len(row) > 21 && row[21] == true
 }

@@ -65,7 +65,7 @@ func ComputeNetworkLotsInTx(env operator.Env, ctx context.Context, tx operator.D
 // compute_charge's columns, in the order computeChargeScan reads them.
 const computeChargeColumns = `charge_id, network_id, kind, subject_ref, sidecar_id, agent_id, member_id, enclave_id, catalog_id,
 	provider, units::text, amount_nano_usd, cost_nano_usd, absorbed_nano_usd, overrun_nano_usd, start_time, end_time,
-	settle_time`
+	settle_time, declared_id, binding_budget`
 
 // chargeId's charge in tx, of networkId where given, started at or after since; nil where none stands, as past the
 // charges' retention, whose partitions are dropped.
@@ -93,7 +93,7 @@ func computeChargeQueryOne(ctx context.Context, tx operator.DbTx, sql string, ar
 	var units string
 	err = rows.Scan(&charge.ChargeId, &charge.NetworkId, &kind, &charge.SubjectRef, &charge.SidecarId, &charge.AgentId,
 		&charge.MemberId, &charge.EnclaveId, &charge.CatalogId, &charge.Provider, &units, &charge.AmountNanoUsd,
-		&charge.CostNanoUsd, &charge.AbsorbedNanoUsd, &charge.OverrunNanoUsd, &charge.StartTime, &charge.EndTime, &charge.SettleTime)
+		&charge.CostNanoUsd, &charge.AbsorbedNanoUsd, &charge.OverrunNanoUsd, &charge.StartTime, &charge.EndTime, &charge.SettleTime, &charge.DeclaredId, &charge.BindingBudget)
 	if err != nil {
 		return nil, err
 	}

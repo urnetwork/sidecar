@@ -29,8 +29,8 @@
 //	             entry (its provider id and the aliases its gate recorded) and the provider's list as the call's
 //	             catalog version holds it: an id that list does not hold, one the provider listed after the call
 //	             was admitted, is its substitution, alarmed and never the network's; one it holds alarms and flags
-//	             the network through BAL (ComputeDirectMismatch), which refuses its direct calls after a review or a
-//	             second in 30 days (§9.11), never its enclaves or TEE calls
+//	             the network through BAL (ComputeDirectMismatch). A mismatch is advisory. Two unanswered overruns
+//	             pause the affected provider's direct calls (§44.7)
 //	receipts     a settled call whose provider's account (its receipt, or its usage record) fails the policy's rule,
 //	             a served model the entry does not map to or zero retention not shown where the map requires it,
 //	             alarms, and counts against the provider's UTC day, each network's at most
@@ -75,6 +75,7 @@ import (
 
 // One direct call's settlement as BAL's ledger takes it (§9.7's direct row).
 type ComputeDirectSettleRequest struct {
+	ServedId  string
 	NetworkId sidecar.Id
 	OpKey     sidecar.Id
 	// The provider's usage, as charged.
@@ -96,7 +97,8 @@ type ComputeDirectSettleAnswer struct {
 	// row booked and deleted.
 	State controller.ComputeSettleState
 	// For settled and repeat: what the network was charged, the whole charge as the call's row holds it.
-	AmountNanoUsd int64
+	AmountNanoUsd  int64
+	OverrunNanoUsd int64
 }
 
 // A served model the policy does not map to the declared entry (§6.6, §9.11), which BAL counts toward the network.
@@ -117,8 +119,8 @@ type ComputeDirectSettleLedger interface {
 	SettleDirect(ctx context.Context, request *ComputeDirectSettleRequest) (*ComputeDirectSettleAnswer, error)
 	// Flags the network for a mismatch.
 	FlagMismatch(ctx context.Context, mismatch *ComputeDirectMismatch) error
-	// Whether the network's direct calls may be admitted: false after a review or a second mismatch in 30 days.
-	DirectAllowed(ctx context.Context, networkId sidecar.Id) (bool, error)
+	// False only for a pause on this network's direct calls to this provider.
+	DirectAllowed(ctx context.Context, networkId sidecar.Id, provider ComputeProviderCode) (bool, error)
 }
 
 // See ComputeDirectSettleLedger: controller.ComputeSettle on the direct path, which charges the network the whole
@@ -129,7 +131,7 @@ func (self *envComputeDirectLedger) SettleDirect(ctx context.Context, request *C
 		OpKey:     request.OpKey,
 		Path:      model.ComputeHoldPathDirect,
 		Outcome: &controller.ComputeOutcome{
-			Units:         request.Units,
+			Units: request.Units, ServedId: request.ServedId,
 			AmountNanoUsd: request.ChargeNanoUsd,
 			CostNanoUsd:   request.CostNanoUsd,
 			EndTime:       request.EndTime,
@@ -142,6 +144,7 @@ func (self *envComputeDirectLedger) SettleDirect(ctx context.Context, request *C
 	result := &ComputeDirectSettleAnswer{State: answer.State}
 	if answer.Outcome != nil {
 		result.AmountNanoUsd = answer.Outcome.AmountNanoUsd
+		result.OverrunNanoUsd = answer.OverrunNanoUsd
 	}
 	return result, nil
 }
@@ -161,8 +164,8 @@ func (self *envComputeDirectLedger) FlagMismatch(ctx context.Context, mismatch *
 }
 
 // See ComputeDirectSettleLedger: controller.ComputeDirectAllowed.
-func (self *envComputeDirectLedger) DirectAllowed(ctx context.Context, networkId sidecar.Id) (bool, error) {
-	return controller.ComputeDirectAllowed(self.env, ctx, self.settings, networkId)
+func (self *envComputeDirectLedger) DirectAllowed(ctx context.Context, networkId sidecar.Id, provider ComputeProviderCode) (bool, error) {
+	return controller.ComputeDirectAllowed(self.env, ctx, self.settings, networkId, int16(provider))
 }
 
 // Where a settlement reaches a provider's adapter for work under way: the registry's Reachable, which serves a
@@ -213,9 +216,10 @@ type computeDirectSettleResult struct {
 	state protocol.InferSettleState
 	// settled: the provider's usage, the whole charge as priced now and what the network was charged, the row's, which
 	// are one figure since QD-1678; nil and zeros for a row the ledger had already booked away
-	usage         *ComputeUsage
-	chargeNanoUsd int64
-	amountNanoUsd int64
+	usage          *ComputeUsage
+	chargeNanoUsd  int64
+	amountNanoUsd  int64
+	overrunNanoUsd int64
 	// pending: when to ask again
 	retryAfter time.Duration
 }
@@ -353,6 +357,12 @@ func (self *computeDirectSettler) charge(ctx context.Context, flights *computeDi
 		CatalogVersion: record.CatalogVersion,
 		EndTime:        now,
 	}
+	if !declared {
+		request.ServedId = "other"
+		if entry != nil {
+			request.ServedId = string(call.provider) + "-" + entry.GetModel()
+		}
+	}
 	barrierKey := sidecar.EvsKeyId(opKey)
 	testHookBarrier(BarrierComputeDirectSettleBefore, barrierKey)
 	answer, err := self.ledger.SettleDirect(ctx, request)
@@ -370,6 +380,7 @@ func (self *computeDirectSettler) charge(ctx context.Context, flights *computeDi
 		result.usage = usage
 		result.chargeNanoUsd = chargeNanoUsd
 		result.amountNanoUsd = answer.AmountNanoUsd
+		result.overrunNanoUsd = answer.OverrunNanoUsd
 	case controller.ComputeSettleReleased:
 		result.state = protocol.InferSettleState_INFER_SETTLE_STATE_RELEASED
 	case controller.ComputeSettleGone:

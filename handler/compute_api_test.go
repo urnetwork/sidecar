@@ -64,7 +64,8 @@ func testComputeApiCode(t *testing.T, answer *ComputeApiAnswer) (string, uint32)
 func TestComputeApiRoutesRefuseUntilRegistered(t *testing.T) {
 	want := []string{
 		"GET /compute/balance", "POST /compute/checkout", "GET /compute/paygo", "POST /compute/paygo",
-		"GET /compute/charges", "GET /compute/statement", "GET /compute/spend", "POST /compute/refund",
+		"GET /compute/charges", "GET /compute/overruns", "POST /compute/overruns",
+		"GET /compute/statement", "GET /compute/spend", "POST /compute/refund",
 		"POST /compute/promo/redeem", "GET /compute/terms", "POST /compute/terms", "GET /compute/reserve",
 		"POST /compute/reserve",
 	}

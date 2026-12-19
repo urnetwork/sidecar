@@ -30,11 +30,11 @@ import (
 type ComputeRefusalReason string
 
 const (
-	ComputeRefusalBalance  ComputeRefusalReason = "balance"
-	ComputeRefusalBudget   ComputeRefusalReason = "budget"
-	ComputeRefusalHeld     ComputeRefusalReason = "held"
-	ComputeRefusalCapacity ComputeRefusalReason = "capacity"
-	ComputeRefusalMismatch ComputeRefusalReason = "mismatch"
+	ComputeRefusalBalance        ComputeRefusalReason = "balance"
+	ComputeRefusalBudget         ComputeRefusalReason = "budget"
+	ComputeRefusalHeld           ComputeRefusalReason = "held"
+	ComputeRefusalCapacity       ComputeRefusalReason = "capacity"
+	ComputeRefusalProviderPaused ComputeRefusalReason = "provider_paused"
 )
 
 // The broker's codes for a refusal, as its frame spells them (computeservice's ComputeRefusalCode).
@@ -81,8 +81,8 @@ func ComputeRefusalAnswer(refusal *ComputeRefusal) *ComputeRefusalReply {
 		return reply
 	case ComputeRefusalHeld:
 		return &ComputeRefusalReply{Status: http.StatusTooManyRequests, Code: ComputeRefusalCodeInsufficientQuota, Reason: string(ComputeRefusalHeld), RetryAfter: refusal.RetryAfter}
-	case ComputeRefusalMismatch:
-		return &ComputeRefusalReply{Status: http.StatusForbidden, Code: ComputeRefusalCodeModelRefused, Reason: string(ComputeRefusalMismatch)}
+	case ComputeRefusalProviderPaused:
+		return &ComputeRefusalReply{Status: http.StatusForbidden, Code: ComputeRefusalCodeModelRefused, Reason: string(refusal.Reason)}
 	}
 	// capacity, and any reason this package does not name, which refuses as capacity does rather than admit
 	return &ComputeRefusalReply{Status: http.StatusServiceUnavailable, Code: ComputeRefusalCodeCapacity, RetryAfter: refusal.RetryAfter}

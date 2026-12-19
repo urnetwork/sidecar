@@ -644,6 +644,8 @@ func (self *testPendingRebuildDb) Query(ctx context.Context, query string, args 
 				}
 			}
 		}
+	case strings.Contains(query, "FROM compute_overrun_question WHERE network_id=$1 ORDER BY provider"):
+		// This enclave-only network has no direct provider questions to restore.
 	case strings.Contains(query, "FROM compute_charge_day"), strings.Contains(query, "FROM compute_budget_raise"), strings.Contains(query, "FROM compute_terms"):
 	default:
 		return self.testEnclaveStore.Query(ctx, query, args...)
