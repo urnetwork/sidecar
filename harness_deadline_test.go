@@ -374,3 +374,27 @@ func TestHarnessDeadlineReopenOrderAndTrust(t *testing.T) {
 		}
 	}
 }
+
+// A previous goal cannot release an item's first write on the next
+// person prompt. The same update succeeds on a fresh, complete plan.
+func TestHarnessDeadlineFirstWriteNativeItems(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	const plan = `{"goal":"Review boxes","done":"Report each box","first_pass":["box"],"deadline":"in an hour","steps":[{"id":"box","title":"Review","state":"doing"}]}`
+	const report = `{"step":"box","items":[{"id":"a","name":"First box","state":"done"}]}`
+	harnessWorkPrompt(t, world, agent, [3]string{"prior", AgentToolWorkPlan, plan})
+	harnessWorkPrompt(t, world, agent, [3]string{"refused", AgentToolWorkItems, report})
+	calls := world.router.made()
+	if len(calls) != 4 || !strings.Contains(testHarnessAskToolText(t, calls[3], "refused"), "first_pass") {
+		t.Fatalf("the previous plan released an item update on a new prompt, %d calls", len(calls))
+	}
+	current, err := world.harness.WorkState(agent.Id(), agent.Run().Id())
+	if err != nil || current == nil || current.Revision != 1 {
+		t.Fatalf("the refused update affected the plan: %+v, %v", current, err)
+	}
+	harnessWorkPrompt(t, world, agent, [3]string{"current", AgentToolWorkPlan, plan},
+		[3]string{"accepted", AgentToolWorkItems, report})
+	page, err := world.harness.WorkItems(agent.Id(), agent.Run().Id(), HarnessWorkItemQuery{Step: "box"})
+	if err != nil || page == nil || len(page.Items) != 1 || page.Items[0].Id != "a" {
+		t.Fatalf("a complete first plan did not release the item: %+v, %v", page, err)
+	}
+}
