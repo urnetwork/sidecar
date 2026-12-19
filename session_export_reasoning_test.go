@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -28,7 +29,7 @@ func TestScrubSessionExportReasoning(t *testing.T) {
 	extra := `"sidecarPlanReasoning":{"provider":"plan","items":["` + carry + `"]},"nested":{"encrypted_content":"opaque one","EncryptedReasoning":"opaque two"},`
 	node.Item = bytes.Replace(node.Item, []byte(`"role":"assistant"`), []byte(extra+`"role":"assistant"`), 1)
 	world.journalNodes(run, node)
-	nodes, pieces, _ := world.stored()
+	nodes, pieces, held := world.stored()
 	if len(nodes) != 1 || len(pieces) != 2 {
 		t.Fatalf("wanted one item with both large parts, got %d and %d", len(nodes), len(pieces))
 	}
@@ -104,6 +105,48 @@ func TestScrubSessionExportReasoning(t *testing.T) {
 				}
 			}
 		})
+	}
+	// A direct name or copy is sufficient for an ordinary raw query.
+	// Never expose the provider-only item by its node or by a piece id.
+	projection := testRecordProjection(t, world.record, 16)
+	for _, entry := range held {
+		if entry.Kind() != sidecar.RecordKindSessionEntry && entry.Kind() != sidecar.RecordKindSessionBlob {
+			continue
+		}
+		id := hex.EncodeToString(entry.EntryId.Bytes())
+		page, err := projection.Query(t.Context(), &sidecar.RecordQueryArgs{EntryId: &entry.EntryId})
+		if err != nil || len(page.Rows) != 1 {
+			t.Fatal("missing named record", err)
+		}
+		row := page.Rows[0]
+		switch id {
+		case publicId:
+			if row.Stub || row.Fields["content"] != hex.EncodeToString([]byte(ordinary)) {
+				t.Error("unrelated named piece withheld")
+			}
+		case privateId:
+			if !row.Stub || row.Fields != nil {
+				t.Error("private named piece exposed")
+			}
+		default:
+			encoded, _ := row.Fields["item"].(string)
+			item, err := hex.DecodeString(encoded)
+			if err != nil || len(item) == 0 || bytes.Contains(item, []byte("sidecarPlanReasoning")) ||
+				bytes.Contains(item, []byte("opaque")) || row.Fields["item_sha256"] != nil || row.Fields["chain_sha256"] != nil {
+				t.Error("named node retained private reasoning or its old opening")
+			}
+		}
+		if id == publicId {
+			continue
+		}
+		ids := []sidecar.Id{entry.EntryId}
+		args := &sidecar.RecordDiscloseArgs{LogId: world.world.vaultId, EntryIds: ids}
+		if plan, err := world.record.Disclosure().Plan(t.Context(), args); !errors.Is(err, sidecar.ErrRecordDisclosureArgs) || plan != nil {
+			t.Error("signed disclosure preview did not refuse private reasoning", err)
+		}
+		if out, err := world.record.Disclosure().Open(t.Context(), &sidecar.RecordOpenArgs{EntryIds: ids, Confirmed: true}); !errors.Is(err, sidecar.ErrRecordDisclosureArgs) || out != nil {
+			t.Error("a private reasoning opening was available", err)
+		}
 	}
 	view, err := world.record.SessionReader().Open(t.Context(), world.world.vaultId, run.RunId)
 	if err != nil || len(view.Nodes) != 1 || view.Nodes[0].Body == nil {
