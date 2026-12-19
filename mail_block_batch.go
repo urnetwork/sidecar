@@ -88,10 +88,13 @@ type mailBlockCandidate struct {
 // The stable handle the SDK returns with a person's decision.
 func (self mailBlockSender) key() string { return self.Kind + ":" + self.Value }
 
+// Gmail addresses identify individual senders, never one organization.
+const mailBlockGmailDomain = "gmail.com"
+
 // Whether unrelated people share this well-known mailbox domain.
 func mailBlockPublicInbox(domain string) bool {
 	switch domain {
-	case "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com",
+	case mailBlockGmailDomain, "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com",
 		"icloud.com", "me.com", "mac.com", "yahoo.com", "yahoo.co.uk", "aol.com", "proton.me",
 		"protonmail.com", "pm.me", "fastmail.com", "mail.com", "gmx.com", "gmx.de", "yandex.com", "hey.com":
 		return true

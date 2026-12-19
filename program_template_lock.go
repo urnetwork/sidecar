@@ -15,6 +15,9 @@ import (
 	"strings"
 )
 
+// Only packages resolved directly under this registry qualify for automatic additions.
+const templateNpmRegistry = "https://registry.npmjs.org/"
+
 // Every known name and version in the base stays byte-for-byte pinned.
 func templateLockAddsOnly(name, before, after string) bool {
 	switch name {
@@ -58,7 +61,7 @@ func templateLockAddsOnly(name, before, after string) bool {
 				Link             bool   `json:"link"`
 				HasInstallScript bool   `json:"hasInstallScript"`
 			}
-			if !strings.HasPrefix(key, "node_modules/") || !templatePath(key) || json.Unmarshal(pin, &item) != nil || item.Version == "" || item.Link || item.HasInstallScript || !strings.HasPrefix(item.Resolved, "https://registry.npmjs.org/") {
+			if !strings.HasPrefix(key, "node_modules/") || !templatePath(key) || json.Unmarshal(pin, &item) != nil || item.Version == "" || item.Link || item.HasInstallScript || !strings.HasPrefix(item.Resolved, templateNpmRegistry) {
 				return false
 			}
 			integrity, ok := strings.CutPrefix(item.Integrity, "sha512-")
