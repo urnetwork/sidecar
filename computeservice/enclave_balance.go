@@ -133,10 +133,60 @@ func (self *EnclaveOrchestrator) intentionalStop(ctx context.Context, lease *enc
 	})
 }
 
-// The enclosing transaction already holds the network fence and latest
-// incarnation row. A personal stop committed since the offer wins. The
-// regular launch path still has to obtain the new incarnation's first hold.
-func (self *EnclaveStore) checkBalanceRestart(ctx context.Context, tx operator.DbTx, ref EnclaveIncarnation) error {
+// Only the lease holder can change state or act on the provider. A competing
+// stop can still withdraw eligibility. Take the same anchor lock as withRecord
+// before examining the exact incarnation, even when its delete is in flight.
+// Never advance the lease fence or turn a failed stop into a successful one.
+func (self *EnclaveStore) withdrawBalanceRestart(ctx context.Context, ref EnclaveIncarnation, providerTimeout time.Duration) error {
+	db, err := self.env.Db()
+	if err != nil {
+		return err
+	}
+	// Only this transaction waits up to one provider operation for the
+	// anchor. The caller's own deadline still applies.
+	return db.Tx(ctx, func(tx operator.DbTx) error {
+		if _, err := enclaveFenceQuery(ctx, tx, `SELECT lease_fence FROM compute_enclave
+			WHERE enclave_id = $1 AND incarnation = 1 AND network_id = $2 FOR UPDATE`, ref.EnclaveId, ref.NetworkId); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE compute_enclave SET balance_restart = false
+			WHERE enclave_id = $1 AND incarnation = $2 AND network_id = $3
+				AND state IN ($4, $5) AND balance_restart AND balance_stop_time IS NOT NULL
+				AND removed_time IS NULL
+		`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId, int16(enclaveStopping), int16(enclaveStopped))
+		return err
+	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone, operator.DbLockTimeout(providerTimeout))
+}
+
+// Read the exact predecessor under the admission or lifecycle fence. Another
+// successful acceptance does not carry authority across a subsequent stop.
+func (self *EnclaveStore) checkKeeperPredecessor(ctx context.Context, tx operator.DbTx, ref EnclaveIncarnation) error {
+	if !ref.valid() || ref.Incarnation < 2 {
+		return ErrEnclaveConflict
+	}
+	previous, err := enclaveRecordQuery(ctx, tx, `SELECT `+enclaveRecordColumns+` FROM compute_enclave
+		WHERE enclave_id = $1 AND incarnation = $2 AND network_id = $3 FOR UPDATE`,
+		ref.EnclaveId, int64(ref.Incarnation-1), ref.NetworkId)
+	if err != nil {
+		return err
+	}
+	return self.checkKeeperCause(ctx, tx, previous)
+}
+
+// Both new starts and pending replays must still have the same terminal
+// evidence. A provider loss has its own policy, independent of the wallet.
+func (self *EnclaveStore) checkKeeperCause(ctx context.Context, tx operator.DbTx, previous *EnclaveRecord) error {
+	if previous == nil || !previous.VmGone || !previous.RemovedTime.IsZero() {
+		return ErrEnclaveConflict
+	}
+	if previous.State == enclaveFailed && previous.StateCause == EnclaveCauseProviderLost {
+		return nil
+	}
+	if previous.State != enclaveStopped || previous.StateCause != EnclaveCauseNone {
+		return ErrEnclaveConflict
+	}
+	ref := previous.Ref
 	deadline, eligible, err := readEnclaveBalanceStop(ctx, tx, ref)
 	if err != nil {
 		return err
@@ -294,4 +344,52 @@ func (self *ComputeEngine) startEnclaveBalanceStops() {
 			}
 		}
 	}()
+}
+
+// FirstHold has its own ledger transaction. Do not hold a lifecycle row
+// while asking the ledger for a hold. Dispatch checks again after it returns.
+func (self *EnclaveOrchestrator) checkKeeperHold(ctx context.Context, lease *enclaveLease) error {
+	store, ok := self.store.(*EnclaveStore)
+	if !ok {
+		return ErrEnclaveInvalid
+	}
+	_, err := store.withRecord(ctx, lease, func(tx operator.DbTx, current *EnclaveRecord) error {
+		if current.State != enclaveRequested {
+			return ErrEnclaveConflict
+		}
+		if err := store.checkKeeperPredecessor(ctx, tx, current.Ref); err != nil {
+			return err
+		}
+		return lease.check(ctx)
+	})
+	return err
+}
+
+// Keep the predecessor locked through provider dispatch. A revoked claim
+// has no room and takes the same release path as a provisioning refusal.
+func (self *EnclaveOrchestrator) dispatchLaunch(ctx context.Context, lease *enclaveLease, keeper bool, dispatch func(*EnclaveRecord) error) (*EnclaveRecord, error) {
+	if !keeper {
+		return self.store.change(ctx, lease, dispatch)
+	}
+	store, ok := self.store.(*EnclaveStore)
+	if !ok {
+		return nil, ErrEnclaveInvalid
+	}
+	return store.changeInTx(ctx, lease, func(tx operator.DbTx, current *EnclaveRecord) error {
+		if current.State != enclaveCreating || current.VmId != "" {
+			return ErrEnclaveConflict
+		}
+		approvalErr := store.checkKeeperPredecessor(ctx, tx, current.Ref)
+		if err := lease.check(ctx); err != nil {
+			return err
+		}
+		if approvalErr != nil {
+			if !errors.Is(approvalErr, ErrEnclaveConflict) && !errors.Is(approvalErr, ErrEnclaveInvalid) {
+				return approvalErr
+			}
+			current.VmGone = true
+			return self.move(current, enclaveFailed, EnclaveCauseProvisioningRefused)
+		}
+		return dispatch(current)
+	})
 }

@@ -309,6 +309,13 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 			if !enclaveLaunchMatches(existing, requested) {
 				return ErrEnclaveConflict
 			}
+			// A completed answer is only a read. A pending answer can still
+			// acquire its first hold and dispatch a new room.
+			if limits.keeperRestart && existing.State == enclaveRequested {
+				if err := self.checkKeeperPredecessor(ctx, tx, ref); err != nil {
+					return err
+				}
+			}
 			record = existing
 			return nil
 		}
@@ -327,8 +334,8 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 			}
 			// The device checked placement and standing authority before dispatch.
 			// Compare the current cause again under the same fence as admission.
-			if limits.keeperRestart && latest.State == enclaveStopped {
-				if err := self.checkBalanceRestart(ctx, tx, latest.Ref); err != nil {
+			if limits.keeperRestart {
+				if err := self.checkKeeperCause(ctx, tx, latest); err != nil {
 					return err
 				}
 			}
