@@ -500,7 +500,7 @@ type indexLayoutResult struct {
 
 // The header a laid-out shard takes, its pad's generation named, as build sets it.
 func (self *indexLayoutArgs) header() *protocol.IndexFileHeader {
-	header := indexNewFileHeader(self.fileType, self.tables)
+	header := self.root.newFileHeader(self.fileType, self.tables)
 	if self.fileType == indexFileBucketShard {
 		header.BucketStartDay = self.window.startDay
 		header.BucketDays = self.window.days

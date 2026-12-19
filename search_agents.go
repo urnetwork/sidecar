@@ -47,6 +47,8 @@ type SearchAgentsRequest struct {
 	Secret func(text []byte) bool
 	// Whether a hit may be named at all, by its repo and whole path (MCP's guard); nil admits every hit.
 	Admit func(repoId Id, path string) bool
+	// Also exclude mail by document kind when a served row lacks a recognizable mail path.
+	ExcludeMail bool
 	// The team directory's folded view (§16.11's tools row; DirectoryClient.SearchAgentsFold): reads each run
 	// announcement hit at its item's current state and expiry, which a renewal moves and no index entry follows, and
 	// answers the hits that stand. Nil leaves every hit as its row reads.
@@ -104,6 +106,9 @@ func (self *SearchEngine) Agents(ctx context.Context, session Id, networkId Id, 
 	hits, progress, done, err := searchCollect(ctx, stream, self.clock, settings.AgentsHitCount, wait, nil)
 	if err != nil {
 		return nil, err
+	}
+	if request.ExcludeMail {
+		hits = slices.DeleteFunc(hits, searchHitIsMail)
 	}
 	if request.Admit != nil {
 		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool { return !request.Admit(hit.Repo, hit.Path) })
@@ -185,4 +190,10 @@ func searchCollect(ctx context.Context, stream *searchEngineStream, clock Clock,
 		done = false
 	}
 	return hits, progress, done, nil
+}
+
+// A hit is mail by its kind or its exact message path. Neither a missing kind nor a misleading path can opt it in.
+func searchHitIsMail(hit SearchHit) bool {
+	_, _, message := ParseMailMessagePath(hit.Path)
+	return hit.DocKind == int(IndexDocMail) || message
 }
