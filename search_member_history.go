@@ -48,11 +48,22 @@ func (self *Sidecar) historyView(record *SidecarRecord, repo Id, kind protocol.R
 		return &memberHistoryView{unavailable: true}
 	}
 	own, found := auth.Vault(author)
-	if found && own != repo {
-		return nil
+	if !found || own != repo {
+		// Vault returns only the earliest personal vault. A different ID
+		// alone cannot establish that the history belongs to another member.
+		if config, ok := auth.(*configRecordAuth); ok {
+			reader := record.writer.sidecarId
+			row := config.acl.repos[repo]
+			if row != nil && !row.deleted && row.kind == kind && row.ownerId != (Id{}) && row.ownerId != author &&
+				config.state.Member(row.ownerId) != nil && config.Reads(repo, reader) &&
+				(found || config.state.evsShareSubjectAt(config.acl, reader, repo, config.at.UnixMilli())) {
+				return nil
+			}
+		}
+		return &memberHistoryView{unavailable: true}
 	}
 	list := self.historyList()
-	if !found || list == nil || !auth.Reads(repo, record.writer.sidecarId) || !auth.Consented(repo, record.writer.sidecarId) {
+	if list == nil || !auth.Reads(repo, record.writer.sidecarId) || !auth.Consented(repo, record.writer.sidecarId) {
 		return &memberHistoryView{unavailable: true}
 	}
 	list.stateLock.Lock()
