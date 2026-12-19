@@ -5,12 +5,12 @@
 // with an entry it refuses.
 //
 // testdata/disclosure/disclosures.json is the fixture disclosures line. Its English texts are DESIGN-COMPUTE.md's
-// version 2 for Chutes and version 1 otherwise, each fence's wrapped lines joined with a space, the enclave form filled with each provider's <inside> line,
-// the cloud form with each customer cloud's <label>, <account> and <inside> lines (owner decision 817), the harness
-// form with each binary's <harness>, <vendor> and <readers> lines (CO-52) and its <training> line (CO-112, §47.8),
-// holding back the TEE-only promise until D-FL-1 and D-FL-2 both hold (D-FL-7), and
-// the connect form with each service's <revocation> line, connect:custom's <service> worded generically (QD-1440);
-// its one translation is a test translation. With
+// version 3 for Chutes and version 1 otherwise. Join wrapped lines with a space. Fill the enclave form with each
+// provider's <inside> line and the cloud form with each customer's <label>, <account> and <inside> lines (owner
+// decision 817). The harness form takes each binary's <harness>, <vendor> and <readers> lines (CO-52) and its
+// <training> line (CO-112, §47.8). Hold back the TEE-only promise until D-FL-1 and D-FL-2 both hold (D-FL-7).
+// Fill the connect form with each service's <revocation> line and use generic wording for connect:custom's
+// <service> (QD-1440). The one translation is a test translation. With
 // SIDECAR_REGENERATE_DISCLOSURE_FIXTURE=1, TestComputeDisclosureTextsVersion1 writes the English texts again from the
 // design, keeping each entry's version, grace, instant and translations.
 
@@ -402,8 +402,8 @@ func TestComputeDisclosureTextsVersion1(t *testing.T) {
 		english := entry.English()
 		version := uint32(1)
 		if entry.Id == "inference:chutes" {
-			version = 2
-			if !strings.Contains(want.header, " · version 2 · AP: in a TEE, Chutes trusted · anonymous holder · ") {
+			version = 3
+			if !strings.Contains(want.header, " · version 3 · AP: in a TEE, Chutes trusted · anonymous holder · ") {
 				t.Errorf("Chutes disclosure lacks its version or holder in §2.8: %s", want.header)
 			}
 		}
@@ -547,6 +547,8 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 			held := fixture[index]
 			entry.Version, entry.Revision, entry.GraceDays, entry.SinceMs = held.Version, held.Revision, held.GraceDays, held.SinceMs
 			entry.Locales = append(entry.Locales, held.Locales[1:]...)
+		} else if id == "inference:chutes" {
+			entry.Version = 3
 		}
 		regenerated = append(regenerated, entry)
 	}
