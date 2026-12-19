@@ -14,6 +14,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // The core keychain namespace's record prefix of a stack's kept credential.
@@ -31,11 +33,25 @@ type CloudCredential struct {
 	Identifiers map[string]string `json:"identifiers"`
 }
 
-// What a setup sign-in starts for: the cloud and the stack it signs in to, the zero Id for a new stack.
+// A setup sign-in starts with a cloud for a new stack, or the existing stack's id. On an existing stack
+// the member's record supplies the cloud and region. Any supplied values must agree (QD-2042).
 type CloudSignInBeginArgs struct {
-	Cloud   string `json:"cloud"`
+	Cloud   string `json:"cloud,omitempty"`
 	StackId Id     `json:"stack_id"`
 	Region  string `json:"region,omitempty"`
+}
+
+// What an existing stack's sign-in was opened for. A second device signs in as itself, against the same
+// member's current stack. No VM status authority or creator authority follows from this read.
+type cloudSignInScope struct {
+	sidecarId Id
+	vaultId   Id
+	memberId  Id
+	creatorId Id
+	cloud     string
+	region    string
+	kind      string
+	account   string
 }
 
 // A setup sign-in begun: the url the person opens (GCP's sign-in, AWS's quick-create link), and when it lapses. The
@@ -50,6 +66,16 @@ type CloudSignInStart struct {
 	adapterState any
 	// The wizard records a provider identity before authorization, while the sign-in still owns this stack.
 	recordDevice func(context.Context, *CloudCredential) error
+	scope        *cloudSignInScope
+	current      func(context.Context) error
+}
+
+// Checks the existing resource and device again after a wait, before using the sign-in's authority.
+func (self *CloudSignInStart) checkScope(ctx context.Context) error {
+	if self.current != nil {
+		return self.current(ctx)
+	}
+	return ctx.Err()
 }
 
 // The adapter's state, set by its BeginSignIn.
@@ -83,6 +109,32 @@ func NewCloudCredentialStore(secrets SidecarSecrets) *CloudCredentialStore {
 // The record name of stackId's credential.
 func cloudCredentialRecordName(stackId Id) string {
 	return cloudCredentialRecordPrefix + hex.EncodeToString(stackId[:])
+}
+
+// The stacks this device has credentials for in this network, ordered by id. Only the keychain's names are read.
+func (self *CloudCredentialStore) StackIds() ([]Id, error) {
+	if self == nil || self.secrets == nil {
+		return nil, cloudRefusal(CloudCodeSignIn, "this device keeps no cloud credential")
+	}
+	names, err := self.secrets.List(cloudCredentialRecordPrefix)
+	if err != nil {
+		return nil, err
+	}
+	names = slices.Clone(names)
+	slices.Sort(names)
+	ids := make([]Id, 0, len(names))
+	for _, name := range slices.Compact(names) {
+		suffix, ok := strings.CutPrefix(name, cloudCredentialRecordPrefix)
+		var id Id
+		if !ok || len(suffix) != hex.EncodedLen(len(id)) {
+			return nil, ErrCloudCredentialUnreadable
+		}
+		if _, err := hex.Decode(id[:], []byte(suffix)); err != nil || id == (Id{}) || cloudCredentialRecordName(id) != name {
+			return nil, ErrCloudCredentialUnreadable
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // The credential kept for stackId, nil without error where none is.

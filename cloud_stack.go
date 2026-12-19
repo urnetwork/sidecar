@@ -177,8 +177,10 @@ type CloudStackRead struct {
 	// The record, nil where none was written or the newest one taken is a removal.
 	Record *CloudStackRecord
 	// the path's newest version, which a write is made on, and the vault read
-	base    uint64
-	vaultId Id
+	base      uint64
+	vaultId   Id
+	memberId  Id
+	sidecarId Id
 }
 
 // Where the wizard keeps its stack records.
@@ -264,7 +266,7 @@ func (self *cloudVaultStackStore) read(ctx context.Context, stackId Id, fresh bo
 		return nil, err
 	}
 	path := CloudStackPath(stackId)
-	read := &CloudStackRead{StackId: stackId, vaultId: place.vaultId}
+	read := &CloudStackRead{StackId: stackId, vaultId: place.vaultId, memberId: place.memberId, sidecarId: place.sidecarId}
 	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path, Fresh: fresh, NoWait: fresh})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
@@ -381,7 +383,7 @@ func (self *cloudVaultStackStore) Write(ctx context.Context, read *CloudStackRea
 	if err != nil {
 		return nil, err
 	}
-	written := &CloudStackRead{StackId: read.StackId, vaultId: place.vaultId}
+	written := &CloudStackRead{StackId: read.StackId, vaultId: place.vaultId, memberId: place.memberId, sidecarId: place.sidecarId}
 	if record != nil {
 		// the caller's record is copied, so a later change of it changes nothing written
 		if written.Record, err = parseCloudStackRecord(data, read.StackId, self.settings); err != nil {
