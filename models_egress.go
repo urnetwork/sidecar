@@ -219,6 +219,9 @@ func (self *Sidecar) ModelEgresses() ([]ModelEgressChoice, error) {
 	return append(choices, self.modelEnclaveChoices(state, installed.self.Id, view.ModelEgressPolicy())...), nil
 }
 
+// Why a browser cannot send plan traffic over the local network.
+const modelPageDeviceRefusal = "a page opens no connection of its own, so calls made here leave by URnetwork unless an exit is picked"
+
 // The choices and their refusals from the verified compute policy, the device's network egress mode and whether it
 // runs in a page: device, never offered in a page; auto, refused where the egress mode offers no automatic exit;
 // either refused where the policy narrows members' choices past it.
@@ -232,7 +235,7 @@ func modelEgressChoices(policy AclComputeModelEgress, mode bridge.BridgeEgressMo
 		switch {
 		case choice.Egress == ModelEgressDevice && page:
 			choice.RefusedBy = ModelEgressRefusedPage
-			choice.Refusal = "a page opens no connection of its own, so calls made here leave by URnetwork unless an exit is picked"
+			choice.Refusal = modelPageDeviceRefusal
 		case !policy.allows(choice.Egress):
 			choice.RefusedBy = ModelEgressRefusedPolicy
 			choice.Refusal = "the network's compute policy does not allow this route"
