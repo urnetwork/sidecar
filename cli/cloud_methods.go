@@ -5,8 +5,8 @@
 // call (cloud.sign_in_begin, or an AWS create's console page) is still open at cloud.sign_in_end, and the adapters
 // keep their sessions in memory between calls. The adapters of GCP and AWS are cloud-gcp's and cloud-aws's (T66, T67;
 // cloud_aws.go registers AWS's): a cloud none registers is not offered, and its plan and create are
-// CLOUD_NOT_OFFERED. ur's daemon mints no invite of its own (the admin command runner is the app's), so a create here
-// stops at the invite until one is wired. ur native-host relays none of these: its allow-list holds no cloud method.
+// CLOUD_NOT_OFFERED. A confirmed create uses the hosted device's mint for an ordinary, untagged VM. The daemon
+// supplies no authority for a tagged indexer enclave. The native host relays no cloud method.
 
 package main
 

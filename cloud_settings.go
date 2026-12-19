@@ -53,6 +53,8 @@ type CloudSettings struct {
 	Clouds map[string]*CloudOfferSettings
 	// How long a minted invite lives: 15 minutes, at most, never pre-approved (question storage-plan-cloud-invite-mint).
 	InviteLifetime time.Duration
+	// The shortest invite the network's key service accepts, five minutes (QD-2030).
+	InviteMinLifetime time.Duration
 	// How many invites past the first one create may mint for a stack: one replacement, else CLOUD_ENROLL.
 	InviteReplacementCount int
 	// The longest one of create's steps may run before it fails and the stack record keeps the step before it.
@@ -154,6 +156,7 @@ func DefaultCloudSettings() *CloudSettings {
 			},
 		},
 		InviteLifetime:           15 * time.Minute,
+		InviteMinLifetime:        5 * time.Minute,
 		InviteReplacementCount:   1,
 		StepTimeout:              10 * time.Minute,
 		StepTryCount:             3,

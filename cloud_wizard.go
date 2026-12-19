@@ -382,7 +382,7 @@ func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*
 		return nil, err
 	}
 	run := &cloudCreateRun{wizard: self, adapter: adapter}
-	defer run.invite.erase()
+	defer func() { run.invite.erase() }()
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -540,7 +540,16 @@ func (self *cloudCreateRun) mintInvite(ctx context.Context, record *CloudStackRe
 	if err != nil {
 		return err
 	}
-	key, err := self.wizard.args.Minter.MintCloudInvite(ctx, settings.InviteLifetime)
+	var key *AuthKey
+	if record.Kind == CloudKindIndexerEnclave {
+		minter, ok := self.wizard.args.Minter.(CloudIndexerInviteMinter)
+		if !ok || record.EnclaveId == nil || *record.EnclaveId == (Id{}) {
+			return cloudRefusal(CloudCodeNotOffered, "the network indexer needs authority for its enclave tags")
+		}
+		key, err = minter.MintCloudIndexerInvite(ctx, settings.InviteLifetime, *record.EnclaveId)
+	} else {
+		key, err = self.wizard.args.Minter.MintCloudInvite(ctx, settings.InviteLifetime)
+	}
 	if err != nil {
 		return err
 	}
@@ -1146,7 +1155,8 @@ func (self *Sidecar) cloudDesignate(ctx context.Context, record *CloudStackRecor
 	return self.DesignateIndexerSidecar(ctx, designation, SidecarActConfirmed, nil)
 }
 
-// What a host gives NewCloudWizardOn: its adapters and invite minter, and a hardware signer where it has one.
+// What a host gives NewCloudWizardOn. Without an explicit minter the wizard uses the enrolled device's
+// authority for an ordinary VM. A tagged network indexer requires an explicit CloudIndexerInviteMinter.
 type CloudWizardHostArgs struct {
 	Adapters map[string]CloudAdapter
 	Minter   CloudInviteMinter
@@ -1207,9 +1217,13 @@ func (self *Sidecar) newEnrolledCloudWizard(host *CloudWizardHostArgs) (*CloudWi
 	if err != nil {
 		return nil, err
 	}
+	minter := host.Minter
+	if minter == nil {
+		minter = &cloudDeviceInviteMinter{sidecar: self}
+	}
 	return NewCloudWizard(&CloudWizardArgs{
 		Sidecar: self, Adapters: host.Adapters, Stacks: stacks, Keyring: keyring, Credentials: NewCloudCredentialStore(secrets),
-		Minter: host.Minter, Enclaves: enclaves, Clock: self.clock, Settings: settings,
+		Minter: minter, Enclaves: enclaves, Clock: self.clock, Settings: settings,
 	})
 }
 

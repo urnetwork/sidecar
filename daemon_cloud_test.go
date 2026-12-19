@@ -65,6 +65,7 @@ type testCloudDaemonWorld struct {
 	transport *testCloudDaemonTransport
 	adapter   *testCloudAdapter
 	minter    *testCloudMinter
+	wizard    *CloudWizard
 	vmId      Id
 	vmSafety  string
 	clock     *testCloudClock
@@ -174,6 +175,7 @@ func newTestCloudDaemonWorldWith(t *testing.T, adapters func(world *testCloudDae
 			t.Fatal(err)
 		}
 	}
+	world.wizard = wizard
 	world.daemon = daemon
 	return world
 }
