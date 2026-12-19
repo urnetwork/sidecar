@@ -54,7 +54,22 @@ func SetRecordedSupportFloorForTest(args *SupportClientArgs, triage bool) error 
 	}
 	host := &recordedSupportFloor{Sidecar: running, policy: store, notices: args.Sources.Disclosures, readers: pair}
 	args.recordedReaders = host.supportAgentReaders
+	args.manual = true
 	return nil
+}
+
+// Drive the requester's normal outbox after the test has chosen the next
+// policy. The simulated phone still uses its own ordinary event loop.
+func PassRecordedSupportFloorForTest(client *SupportClient) error {
+	if client == nil || client.recordedReaders == nil || client.ctx.Err() != nil {
+		return ErrSupportUnavailable
+	}
+	select {
+	case <-client.runDone:
+		return client.pass()
+	default:
+		return ErrSupportUnavailable
+	}
 }
 
 // As in the release, no exact pair means no agent send under a floor.
