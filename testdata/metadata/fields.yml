@@ -908,6 +908,11 @@ values:
   # (certsservice's order.go and acme.go)
   "every SAN, that is <net>.<root>, *.<net>.<root>, live aliases and Team scope labels": cert-2
   "URnetwork's ACME accounts": cert-2
+  # The custom domain's DNS hosts see the queries and the owner applies the signed template (§15.9.1).
+  "URnetwork's authoritative queries, from the site, for a custom domain's mail names": ext-16
+  "the signed template URnetwork mail and its values": ext-16
+  # The public artifact request identifies the file, architecture and system (§4.10, DESIGN-COMPUTE §45.11).
+  "the client's address and time and the file's name, which names the release, the system and the architecture": ext-17
 
 not_keys:
   "urnetwork/evs-merge-activation-witnesses/v1<>": "the hash domain for a merge activation's signed ref witness inventory (§11.13.1)"
@@ -919,6 +924,7 @@ not_keys:
   "ur/": "the first segment of a ur/<service> platform socket name (§9.4), by which the sockets engine reads the service a name is of (SOCK-M9-01's namespace_ur.go): no stored key"
   "state/<>/<>": "a compute billing notice's key, state/<network>/<version>, which the account message outbox keeps only as the SHA-256 of it and its template's name (DESIGN-COMPUTE §9.9; BAL-M12-12): no stored key"
   "monthly/<>/<>": "a compute billing notice's key, monthly/<network>/<invoice>, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.8; BAL-M12-11): no stored key"
+  "paygo/<>/<>": "the first nonterminal pay-as-you-go invoice failure notice outside Team, hashed with the recipient and template into the outbox message key as monthly/ is (DESIGN-COMPUTE §9.8, §48.9, QD-2221)"
   "off/<>": "the previous setup id marked disabled in Stripe Checkout metadata so an older checkout cannot restore metered billing (DESIGN-COMPUTE §48.9)"
   "closed/<>": "a compute billing notice's key, closed/<network>, a deleted network's closure notice, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.12; BAL-M12-14): no stored key"
   "btauth/1": "btauth/1's protocol line, the first of the eight lines K_P signs for a direct call (DESIGN-COMPUTE §6.6; INFER-M12-04's computeBtauthMessage): no stored key"

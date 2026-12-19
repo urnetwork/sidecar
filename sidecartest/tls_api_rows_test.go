@@ -77,7 +77,7 @@ var testTlsApiFields = map[reflect.Type]map[string]testTlsApiField{
 	reflect.TypeFor[sidecar.TlsCertRegisterArgs](): {
 		"cert_id":          {row: "cert-1", sees: "cert_id"},
 		"claim_seq":        {row: "cert-1", sees: "the claim sequence"},
-		"chain":            {row: "cert-1", sees: "Team custom-domain chains"},
+		"chain":            {row: "cert-1", sees: "custom-domain chains and queued CSRs (v1)"},
 		"account_uri":      {row: "cert-1", sees: "account URI"},
 		"ari_window_start": {row: "cert-1", sees: "ARI window"},
 		"ari_window_end":   {row: "cert-1", sees: "ARI window"},
