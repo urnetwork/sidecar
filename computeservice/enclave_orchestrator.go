@@ -240,6 +240,9 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	if err != nil {
 		return nil, err
 	}
+	if request.keeperRestart && (!start || !request.Kept || request.Authorization != nil) {
+		return nil, ErrEnclaveInvalid
+	}
 	if reserveMonth && self.monthly == nil {
 		return nil, ErrEnclaveInvalid
 	}
@@ -342,6 +345,16 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		var reserveErr error
 		if !admissible {
 			reserveErr = ErrEnclaveProvider
+		} else if request.keeperRestart {
+			// A keeper may obtain only a new first hold. Sample the prior
+			// stop after the admission reads and before that hold.
+			if err := self.checkKeeperHold(ctx, lease); err != nil {
+				reserveErr = errors.Join(ErrEnclaveProvider, err)
+			} else if !self.installation.accepts(ctx, request) {
+				reserveErr = ErrEnclaveProvider
+			} else if self.paused(ctx) {
+				reserveErr = ErrEnclavePaused
+			}
 		} else if reserveMonth {
 			reserveErr = self.monthly.Reserve(ctx, current)
 		}
@@ -403,7 +416,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		// but has no path that retries this provider create, even if the answer is lost.
 		allowed := self.installation.accepts(ctx, request)
 		paused := self.paused(ctx)
-		created, createErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+		created, createErr := self.dispatchLaunch(ctx, lease, request.keeperRestart, func(record *EnclaveRecord) error {
 			if record.State != enclaveCreating || record.VmId != "" {
 				return ErrEnclaveConflict
 			}
