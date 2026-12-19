@@ -1,0 +1,128 @@
+// The console must end its keyboard ownership before acquiring another.
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// A failed cleanup cancels the handoff. Even a queued editor cannot
+// acquire the controlling terminal if the original owner did not leave.
+func TestUrOpenConsoleGuardFailure(t *testing.T) {
+	problem := errors.New("restore failed")
+	console := &urHarnessConsole{local: func(ctx context.Context, in io.Reader, out io.Writer, args urHarnessConsoleArgs) (bool, error) {
+		args.file.agent = "agent"
+		args.file.words = "secret.md"
+		return true, problem
+	}}
+	cli := &urCli{}
+	handled, err := cli.fileConsole(console).local(t.Context(), nil, nil, urHarnessConsoleArgs{})
+	if !handled || !errors.Is(err, problem) {
+		t.Fatal("lost the failed cleanup")
+	}
+}
+
+// The same four choices appear in the same order as the phone. No
+// keystroke from the file itself can select one of those actions.
+func TestUrOpenConsoleChoices(t *testing.T) {
+	menu := &urConsoleConflict{}
+	for index, want := range []string{"mine", "theirs", "copy", "resolve"} {
+		if index > 0 {
+			menu.key(27, "[B")
+		}
+		if _, done, _ := menu.key('m', ""); done {
+			t.Fatal("text accepted as a choice")
+		}
+		if choice, done, err := menu.key('\r', ""); err != nil || !done || choice != want {
+			t.Fatalf("choice %d gave %q", index, choice)
+		}
+	}
+	menu.key(27, "[A")
+	if menu.selected != 2 {
+		t.Fatal("up did not select the preceding choice")
+	}
+	if choice, done, err := menu.key(27, ""); choice != "" || !done || err != nil {
+		t.Fatal("escape committed a choice")
+	}
+	if choice, done, err := menu.key(4, ""); choice != "" || !done || !errors.Is(err, errUrFileDetach) {
+		t.Fatal("Ctrl-D did not leave the console")
+	}
+	result := &sidecar.FileEditorResult{Path: "notes\x1b[3J.txt", Writer: "A\x1b[1J", Text: "draft\x1b[0J"}
+	frame := menu.frame(result, 80, 20)
+	if strings.Count(frame, "\x1b") != 2 || !strings.Contains(frame, "> Save mine as a copy") {
+		t.Fatalf("unsafe frame %q", frame)
+	}
+}
+
+// A literal typed slash command requests a card. It never goes to the model.
+func TestUrOpenConsoleSlash(t *testing.T) {
+	screen := &urHarnessLiveScreen{}
+	if err := screen.submit(t.Context(), "/open notes from Tuesday"); err != nil || screen.fileCommand != "notes from Tuesday" {
+		t.Fatal("wrong open selection")
+	}
+	if err := screen.submit(t.Context(), "/open"); err == nil {
+		t.Fatal("empty command accepted")
+	}
+}
+
+// A page number is valid only while visible. A names-only result is
+// never opened without an exact current card in the same workspace.
+func TestUrOpenConsoleMore(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		tty := &testTty{lines: []string{"m", "500", "n", "p", "/needle", "1"}}
+		editor := &urFileEditor{tty: tty}
+		selected := &sidecar.FileCard{Path: "notes/needle.md", Location: "laptop", Why: "name"}
+		shortlist := &sidecar.FileCardResult{More: 495}
+		listing := &sidecar.FileCardResult{Coverage: []string{"build1 is offline"}}
+		for i := range 499 {
+			row := &sidecar.FileCard{Path: "docs/file.md", Location: "laptop", Why: "contents"}
+			if i < 5 {
+				shortlist.Cards = append(shortlist.Cards, row)
+			}
+			listing.Cards = append(listing.Cards, row)
+		}
+		listing.Cards = append(listing.Cards, selected)
+		calls := 0
+		editor.call = func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+			calls++
+			if method != "files.card" || args.AgentId != "agent" || args.Host != "" {
+				t.Fatal("changed host or agent")
+			}
+			if calls == 1 {
+				if !args.NamesOnly || args.Query != "notes" {
+					t.Fatal("expanded file contents")
+				}
+				return &sidecar.FileEditorAnswer{Card: listing}, nil
+			}
+			if args.NamesOnly || args.Path != selected.Path || args.Query != "" {
+				t.Fatal("opened a hidden row")
+			}
+			card := &sidecar.FileCard{Path: args.Path, Preview: "fresh"}
+			if changed {
+				card.Path = "another file"
+			}
+			return &sidecar.FileEditorAnswer{Card: &sidecar.FileCardResult{Cards: []*sidecar.FileCard{card}}}, nil
+		}
+		card, err := editor.chooseConsoleCard(t.Context(), sidecar.FileOpenArgs{Query: "notes", AgentId: "agent"}, shortlist)
+		if changed {
+			if !errors.Is(err, sidecar.ErrFileVersionChanged) || card != nil {
+				t.Fatal("displayed a substituted card")
+			}
+		} else if err != nil || card == nil || card.Preview != "fresh" {
+			t.Fatalf("missing fresh card %+v %v", card, err)
+		}
+		if calls != 2 || len(tty.lines) != 0 {
+			t.Fatal("unexpected hidden selection or file read")
+		}
+		for _, shown := range []string{"495 more", "500 matches", "build1 is offline", "1 match", "notes/needle.md", "Choose a displayed number"} {
+			if !strings.Contains(tty.written.String(), shown) {
+				t.Fatalf("did not show %q", shown)
+			}
+		}
+	}
+}
