@@ -112,3 +112,16 @@ func TestAttachedHookSingleDecision(t *testing.T) {
 		t.Fatal("non-relay hook")
 	}
 }
+
+// A detached shell's exit is a notification, never a permission result.
+func TestAttachedNotification(t *testing.T) {
+	event := &HookEvent{Kind: HookEventNotification, Harness: "copilot", HarnessEvent: "notification", SessionId: "owner"}
+	reply := &HookTaskReply{Version: 1, Session: "owner", Kind: "notification", Text: "review only"}
+	if answer := string(reply.Answer(event, 1024)); answer != "{\"additionalContext\":\"review only\"}" {
+		t.Fatal(answer)
+	}
+	event.HarnessEvent = "permissionRequest"
+	if reply.Answer(event, 1024) != nil {
+		t.Fatal("notification reached a prompt")
+	}
+}

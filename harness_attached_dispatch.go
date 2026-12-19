@@ -371,8 +371,14 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 func (self *AttachedHarnessHost) Next(ctx context.Context, relay *AttachedHarnessRelay, name, path string, ready bool) (*AttachedDelivery, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.nextWithLock(ctx, relay, name, path, ready, nil)
+}
+
+// Only the watcher that supplied this path may use it to start a run.
+// Periodic polls can acknowledge a queued task without consuming it.
+func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *AttachedHarnessRelay, name, path string, ready bool, watch *AttachedHarnessWatch) (*AttachedDelivery, error) {
 	session := self.sessions[name]
-	if session == nil || self.queue == nil || session.relay != relay || session.session.Path != path {
+	if session == nil || self.queue == nil || session.relay != relay || session.session.Path != path || ready && session.watch != watch {
 		return nil, errAttachedStale
 	}
 	vault, err := self.vault()

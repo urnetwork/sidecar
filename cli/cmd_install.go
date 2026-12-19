@@ -88,7 +88,7 @@ type urGatewayInstaller func(ctx context.Context, cli *urCli, args *mcp.HarnessI
 func newUrInstallCommand(prepare urGatewayInstaller) *urCommand {
 	return &urCommand{
 		name: "install",
-		usage: "  ur install [<harness>...] [--all] [--yes] [--dry-run] [--diff] [--agent=<name>] [--project] [--cloud-key-file=<path>] [--record-required]\n" +
+		usage: "  ur install [<harness>...] [--all] [--yes] [--dry-run] [--diff] [--agent=<name>] [--project] [--plugin] [--cloud-key-file=<path>] [--record-required]\n" +
 			"  ur install [<harness>...] --gateway [--default] [--all] [--yes] [--dry-run] [--diff] [--agent=<name>] [--record-required] [--network=<net>]",
 		summary: "install ur's MCP entry, outward-tool ask rule, hooks and skills in a harness: " + strings.Join(mcp.HarnessNames(), ", "),
 		run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -148,6 +148,9 @@ func urHarnessTelemetry(ingest *sidecar.SidecarIngestSettings, stateDirectory st
 // One command selects the eligible harnesses before any plans or questions are made.
 func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare urGatewayInstaller) error {
 	names := urInstallNames(options)
+	if urOptionBool(options, "--plugin") && (len(names) != 1 || names[0] != "claude" || urOptionBool(options, "--project") || urOptionBool(options, "--all") || urOptionBool(options, "--gateway")) {
+		return errors.New("--plugin is for ur install claude in your own home")
+	}
 	for _, name := range names {
 		if err := mcp.HarnessReleased(name, cli.ingest); err != nil {
 			return err
@@ -210,6 +213,13 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 	defer plan.Close()
 	cli.printf("%s", requiredNote)
 	cli.printf("%s", mcp.HarnessInstallNote(harness))
+	if harness == "claude" && plan.Seal.ProjectDirectory == "" && plan.Seal.Gateway == nil {
+		if plan.Seal.Plugin {
+			cli.printf("The private Claude plugin preview in ~/.ur-claude-plugin/ is inactive. Registration and activation are separate.\n")
+		} else {
+			cli.printf("To stage a private, inactive plugin preview, run ur install claude --plugin.\n")
+		}
+	}
 	for _, path := range plan.KeptSkills {
 		cli.printf("leaving an edited or shared skill in place at %s\n", path)
 	}
@@ -287,6 +297,7 @@ func urPlanInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare
 	}
 	args := &mcp.HarnessInstallArgs{
 		Harness:        harness,
+		Plugin:         urOptionBool(options, "--plugin"),
 		Agent:          agent,
 		Instance:       cli.instance,
 		Home:           home,

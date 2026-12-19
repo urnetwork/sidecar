@@ -39,28 +39,32 @@ type AttachedHarnessHook struct {
 	ReadOnly  bool
 	// Seals only the verified provenance of the task into this session’s
 	// current record. A task cannot start without a positive receipt.
-	RecordStart func(context.Context, AttachedTaskOrigin) error
-	NetworkId   Id
-	Binary      string
-	Session     string
-	Version     string
-	Process     ProcessIdentity
-	Project     string
-	Model       string
-	Effort      string
-	Permission  string
-	Paths       []string
-	Start       bool
-	End         bool
-	Idle        bool
+	RecordStart  func(context.Context, AttachedTaskOrigin) error
+	NetworkId    Id
+	Binary       string
+	Session      string
+	Version      string
+	Process      ProcessIdentity
+	Project      string
+	Model        string
+	Effort       string
+	Permission   string
+	Paths        []string
+	Notification bool
+	FirstCapture bool
+	Start        bool
+	End          bool
+	Idle         bool
 }
 
 // The host projection kept until the associated relay closes.
 type attachedHostSession struct {
-	tasks   map[AgentThreadId]*attachedReservation
-	relay   *AttachedHarnessRelay
-	hook    AttachedHarnessHook
-	session *attachedSession
+	watch     *AttachedHarnessWatch
+	wakeUntil time.Time
+	tasks     map[AgentThreadId]*attachedReservation
+	relay     *AttachedHarnessRelay
+	hook      AttachedHarnessHook
+	session   *attachedSession
 }
 
 // A single writer. The lock serializes publications with closure, including
@@ -167,7 +171,7 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		self.forget(event.Session)
 		return self.publish(ctx)
 	}
-	if previous == nil && !event.Start {
+	if previous == nil && !event.Start && !(event.FirstCapture && relay.Binary == "grok" && event.RecordStart != nil) {
 		return errAttachedSession
 	}
 	vault, err := self.vault()
@@ -208,7 +212,7 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		if hook.Permission == "" {
 			hook.Permission = previous.hook.Permission
 		}
-		if event.Paths == nil {
+		if event.Paths == nil || event.FirstCapture {
 			hook.Paths = slices.Clone(previous.hook.Paths)
 		}
 	}
@@ -251,6 +255,13 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	current := &attachedHostSession{relay: relay, hook: hook, session: session}
 	if previous != nil {
 		current.tasks = previous.tasks
+		if !event.Start {
+			current.watch = previous.watch
+			if event.Notification {
+				current.wakeUntil = previous.wakeUntil
+				session.Idle = previous.session.Idle
+			}
+		}
 	}
 	self.sessions[hook.Session] = current
 	self.arm()
