@@ -213,7 +213,11 @@ func TestProgramImportProviderGuest(t *testing.T) {
 		t.Fatal("changed tree")
 	}
 	guest := &programImportGuest{}
-	if _, err = guest.ResolvePublicRef(t.Context(), "https://github.com/team/repo", "main"); !errors.Is(err, ErrProgramImportChanged) {
+	const repo = "https://a.test/team/repo.git"
+	if target, err := programImportRepositoryURL(repo); err != nil || target.Host != "a.test" || target.Path != "/team/repo" {
+		t.Fatal("invalid guest repository fixture", err)
+	}
+	if _, err = guest.ResolvePublicRef(t.Context(), repo, "main"); !errors.Is(err, ErrProgramImportChanged) {
 		t.Fatal("guest branch resolution", err)
 	}
 }

@@ -43,9 +43,11 @@ func TestProgramImportTransition(t *testing.T) {
 		"incarnation": func(ref *ProgramImportReference) { ref.Enclave = before.Enclave },
 		"previous":    func(ref *ProgramImportReference) { ref.Fields.UpdateOf = strings.Repeat("a", 40) },
 		"same commit": func(ref *ProgramImportReference) { ref.Fields.Commit = before.Fields.Commit },
-		"source":      func(ref *ProgramImportReference) { ref.Fields.Source = "https://github.com/another/repo" },
-		"name":        func(ref *ProgramImportReference) { ref.Name = "other" },
-		"removed":     func(ref *ProgramImportReference) { ref.Removed = true; ref.Enclave = ""; ref.Snapshot = "" },
+		"source": func(ref *ProgramImportReference) {
+			ref.Fields.Source = testProgramImportOtherSource(t, ref.Fields.Source, "another/repo")
+		},
+		"name":    func(ref *ProgramImportReference) { ref.Name = "other" },
+		"removed": func(ref *ProgramImportReference) { ref.Removed = true; ref.Enclave = ""; ref.Snapshot = "" },
 	} {
 		ref := next.clone()
 		edit(ref)

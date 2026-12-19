@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,6 +37,16 @@ func testProgramImportDefinition(t *testing.T) (*Program, *ProgramSettings) {
 		t.Fatal("caller retained import fields")
 	}
 	return program, settings
+}
+
+// Change the repository while keeping the installed source's exact origin.
+func testProgramImportOtherSource(t *testing.T, source, repository string) string {
+	t.Helper()
+	origin, ok := strings.CutSuffix(source, "/fixtures/folding")
+	if !ok {
+		t.Fatal("unexpected installed repository")
+	}
+	return origin + "/" + repository
 }
 
 // Kind 5 is distinct from kind 2. Its reference is a mandatory part of the
@@ -77,7 +88,7 @@ func TestProgramImportInstalledRecord(t *testing.T) {
 		"template":          func(b *protocol.ProgramBody) { b.TemplateJson = []byte("{}") },
 		"ordinary imported": func(b *protocol.ProgramBody) { b.Kind = 2 },
 		"trusted":           func(b *protocol.ProgramBody) { b.Trusted = true },
-		"other source":      func(b *protocol.ProgramBody) { b.Source = "https://github.com/other/project" },
+		"other source":      func(b *protocol.ProgramBody) { b.Source = testProgramImportOtherSource(t, b.Source, "other/project") },
 		"other agent":       func(b *protocol.ProgramBody) { b.Agents = append(b.Agents, b.Agents[0]) },
 	} {
 		copy := proto.Clone(body).(*protocol.ProgramBody)
