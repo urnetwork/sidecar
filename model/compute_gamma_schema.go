@@ -27,6 +27,8 @@
 //	compute_direct_usd_account    a directly paid account's balance, exposure and payment pause (compute-7, QD-1797)
 //	compute_direct_usd_request    a call's hold and served cost on that account (compute-1, QD-1797)
 //
+//	compute_chain_stop       the current payment stop, two operator clears and last signer acknowledgment (QD-1738)
+//
 // Every provider column is the provider's fixed code (compute_charge.provider's, §9.4). No row names a user, network,
 // sidecar or device. The balance, hold and served units of a prepaid account use the unit that account declares.
 // Treasury amounts elsewhere are nano-USD, a gamma unit being one, and TAO is rao. Hotkeys, coldkeys and hashes are
@@ -276,6 +278,41 @@ func ComputeGammaMigrations() []*operator.Migration {
 			Sql: `
 				CREATE INDEX compute_direct_usd_request_settle ON compute_direct_usd_request (settle_time)
 				WHERE settle_time IS NOT NULL
+			`,
+		},
+		{
+			// Seed with the DDL. A missing row after this migration means unreadable, never running.
+			Id: "compute_chain_stop",
+			Sql: `
+				CREATE TABLE compute_chain_stop (
+					singleton boolean NOT NULL,
+					revision bigint NOT NULL,
+					incident_id text NOT NULL,
+					recorded_by text NOT NULL,
+					reason text NOT NULL,
+					set_time timestamptz,
+					first_by text NOT NULL,
+					first_key bytea,
+					first_time timestamptz,
+					second_by text NOT NULL,
+					second_time timestamptz,
+					signer_revision bigint NOT NULL,
+					PRIMARY KEY (singleton),
+					CHECK (singleton),
+					CHECK (revision >= 0 AND signer_revision BETWEEN -1 AND revision),
+					CHECK ((revision = 0) = (set_time IS NULL)),
+					CHECK ((revision = 0) = (incident_id = '')),
+					CHECK ((revision = 0) = (recorded_by = '')),
+					CHECK ((revision = 0) = (reason = '')),
+					CHECK ((first_by = '') = (first_time IS NULL)),
+					CHECK ((first_key IS NULL) = (first_time IS NULL)),
+					CHECK (first_key IS NULL OR octet_length(first_key) = 32),
+					CHECK (first_time IS NULL OR (set_time IS NOT NULL AND set_time <= first_time)),
+					CHECK ((second_by = '') = (second_time IS NULL)),
+					CHECK ((revision > 0 AND revision % 2 = 0) = (second_time IS NOT NULL)),
+					CHECK (second_time IS NULL OR (first_time IS NOT NULL AND first_by <> second_by))
+				);
+				INSERT INTO compute_chain_stop (singleton, revision, incident_id, recorded_by, reason, first_by, second_by, signer_revision) VALUES (true, 0, '', '', '', '', '', -1)
 			`,
 		},
 	}

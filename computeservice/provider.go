@@ -558,12 +558,12 @@ const (
 	// In gamma, spent by the API-key hotkey at the provider's service (§10.4): an operator's top-up buys TAO, mints it
 	// into the provider's deposit and spends it whole in one sitting (GAMMA-M12-07).
 	ComputeProviderPaymentGamma ComputeProviderPaymentMethod = 1
-	// A prepaid account at the provider under URnetwork's API key, which an operator tops up by hand, by card, TAO or
-	// USDC as the provider takes it, when the balance check pages, and records with one command (QD-1637;
-	// GAMMA-M12-10, GAMMA-M12-12): the method of every provider that takes no gamma (§10.10), Chutes' when its path is
-	// built and Cathedral's USD account key at launch. Its netuid is kept for the day its subnet takes gamma and moves
-	// it to gamma's top-up by configuration. Never a user's account: the API key is URnetwork's, in vault.
+	// A provider account funded by the operator under agreed terms, as with Cathedral's USD
+	// account (QD-1637). The operator records each payment with compute payout record.
+	// The netuid remains available for a later deployment paying that provider in gamma.
 	ComputeProviderPaymentApiKey ComputeProviderPaymentMethod = 2
+	// Chutes' explicitly selected K-112 fallback, never selected by a failed gamma request.
+	ComputeProviderPaymentDirect ComputeProviderPaymentMethod = 3
 )
 
 // The method's word, as compute_gamma.yml and the treasury's commands write it.
@@ -575,6 +575,8 @@ func (self ComputeProviderPaymentMethod) String() string {
 		return "gamma"
 	case ComputeProviderPaymentApiKey:
 		return "manual"
+	case ComputeProviderPaymentDirect:
+		return "direct"
 	}
 	return fmt.Sprintf("method %d", int(self))
 }
@@ -596,7 +598,7 @@ type ComputeProviderPayment struct {
 // balance pages for a card, TAO or USDC payment that `sidecarctl compute payout record` writes (GAMMA-M12-10,
 // GAMMA-M12-12). False for gamma, which gamma's top-up pays, and for a provider paid nothing.
 func (self ComputeProviderPayment) ManualPaid() bool {
-	return self.Method == ComputeProviderPaymentApiKey
+	return self.Method == ComputeProviderPaymentApiKey || self.Method == ComputeProviderPaymentDirect
 }
 
 // An error for a setup no deployment may run under: a method this build does not know; gamma without its whole triple,
@@ -626,7 +628,10 @@ func (self ComputeProviderPayment) Validate() error {
 		if serviceHotkey == apiKeyHotkey {
 			return errors.New("gamma's service and API-key hotkeys are one account")
 		}
-	case ComputeProviderPaymentApiKey:
+	case ComputeProviderPaymentApiKey, ComputeProviderPaymentDirect:
+		if self.Method == ComputeProviderPaymentDirect && self.Netuid != computeChutesNetuid {
+			return errors.New("Chutes direct payment requires SN64")
+		}
 		if self.ServiceHotkey != "" || self.ApiKeyHotkey != "" {
 			return errors.New("a prepaid account is paid by hand and names no hotkey")
 		}

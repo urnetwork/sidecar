@@ -17,6 +17,7 @@
 package searchsigner
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"net/http"
@@ -28,10 +29,11 @@ import (
 
 // The API's routes and its body's media type: identifiers of the format, the broker's client's too.
 const (
-	SearchSignerSignPath    = "/v1/sign"
-	SearchSignerReportsPath = "/v1/reports"
-	SearchSignerAnswersPath = "/v1/reports/answers"
-	SearchSignerDayPath     = "/v1/day"
+	SearchSignerSignPath         = "/v1/sign"
+	SearchSignerReportsPath      = "/v1/reports"
+	SearchSignerAnswersPath      = "/v1/reports/answers"
+	SearchSignerDayPath          = "/v1/day"
+	SearchSignerOperatorStopPath = "/v1/operator-stop"
 
 	searchSignerContentType = "application/x-protobuf"
 )
@@ -44,7 +46,7 @@ func (self *SearchSigner) Handler() http.Handler {
 // Serves one request (see the file header).
 func (self *SearchSigner) serveHttp(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
-	case SearchSignerSignPath, SearchSignerReportsPath, SearchSignerAnswersPath, SearchSignerDayPath:
+	case SearchSignerSignPath, SearchSignerReportsPath, SearchSignerAnswersPath, SearchSignerDayPath, SearchSignerOperatorStopPath:
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -86,6 +88,20 @@ func (self *SearchSigner) serveHttp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = self.Answer(ctx, answers)
+	case SearchSignerOperatorStopPath:
+		request := &protocol.SearchSignerOperatorStop{}
+		if proto.Unmarshal(body, request) != nil || request.Revision == nil || request.GetRevision() < 0 || len(request.ProtoReflect().GetUnknown()) != 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		// QD-2147. Protobuf alone takes the last occurrence of a scalar.
+		// Reject ambiguous updates before touching the isolated primary.
+		canonical, encodeErr := (proto.MarshalOptions{Deterministic: true}).Marshal(request)
+		if encodeErr != nil || !bytes.Equal(canonical, body) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		reply, err = self.OperatorStop(ctx, request.GetRevision())
 	case SearchSignerDayPath:
 		request := &protocol.SearchSignerDayRequest{}
 		if proto.Unmarshal(body, request) != nil {

@@ -9,9 +9,7 @@
 //     payment setup for it is the direct form, the API-key method naming no subnet (§4.6). Otherwise capacity, reason
 //     provider, as the direct path refuses a provider it does not serve;
 //  2. the payment stop (CO-53, C-55): while it stands, or while it cannot be read, the provider's calls answer paused,
-//     as every paid model's do (§10.10's "The stop"). The build has no `paused` refusal code yet (GAMMA-M12-17's) and
-//     no reader of compute_chain_stop (GAMMA-M12-15's), so this answers capacity, reason paused, with PausedRetryAfter,
-//     and no stop reader reads as stopped;
+//     as every paid model's do (§10.10's "The stop"). An extra account reader can also stop payments;
 //  3. the transfers: while compute_direct_topup holds the provider paused for a transfer uncredited past its time,
 //     capacity, reason paused, with PausedRetryAfter;
 //  4. the account's room (§10.4): its newest balance, at most BalanceMaxAge old, less its open holds and the served
@@ -27,7 +25,7 @@
 // by request (direct_usd_reconcile.go).
 //
 // K-108 and the provider agreement remain external. Only a deployment with an
-// explicit account and stop reader can use the shared store.
+// explicit account can use the shared store.
 //
 // An account is safe for concurrent use: it holds nothing that changes, and its seams and store must be safe.
 
@@ -250,7 +248,7 @@ func (self *ComputeDirectUsdAccount) Admit(ctx context.Context, requestId operat
 		return capacity(ComputeDirectUsdCapacityProvider, self.settings.CapacityRetryAfter)
 	}
 	if self.stopped(ctx) {
-		return capacity(ComputeDirectUsdCapacityPaused, self.settings.PausedRetryAfter)
+		return &ComputeRefusal{Code: ComputeRefusalPaused, RetryAfter: self.settings.PausedRetryAfter}
 	}
 	if self.store == nil {
 		return NewComputeRefusal(ComputeRefusalUnavailable)
@@ -307,7 +305,12 @@ func (self *ComputeEngine) DirectUsdAccount() (*ComputeDirectUsdAccount, error) 
 	if install := self.deps.DirectUsd; install != nil && install.Settings != nil && self.settings.Providers != nil {
 		args.settings = install.Settings
 		args.payment = self.settings.Providers.Payment(install.Settings.Provider)
-		args.paymentStopped = install.PaymentStopped
+		args.paymentStopped = func(ctx context.Context) (bool, error) {
+			if stopped, err := self.paymentStopped(ctx); stopped || err != nil || install.PaymentStopped == nil {
+				return stopped, err
+			}
+			return install.PaymentStopped(ctx)
+		}
 		args.store = &computeDirectUsdPostgresStore{env: self.Env(), now: self.clock.Now}
 	}
 	return newComputeDirectUsdAccount(args)

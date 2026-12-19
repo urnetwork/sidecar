@@ -209,3 +209,16 @@ message WebSearchCatalogEntry {
   // The network's price per search, in nano-USD: the gateway's price times the compute markup, rounded up (§21.8).
   int64 nano_usd_per_search = 3;
 }
+
+// POST /v1/operator-stop from the broker over the existing mTLS channel (QD-1738, QD-2004).
+// Revision 0 is running, an odd revision is stopped. Reject a missing revision.
+message SearchSignerOperatorStop {
+  optional int64 revision = 1;
+}
+
+// The durable revision actually held by the signer, with an independent alarm from its own watcher.
+// Neither the signer nor this acknowledgment receives a platform operator's identity or incident text.
+message SearchSignerOperatorAnswer {
+  optional int64 revision = 1;
+  bool automatic_stop = 2;
+}

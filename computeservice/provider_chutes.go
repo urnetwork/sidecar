@@ -12,16 +12,18 @@
 //	Evidence      GET https://<evidence.host><evidence.path, {model} the chute>?nonce=<hex>, sent without URnetwork's
 //	              key as a device sends it (attest_chutes.go), and the one entry of the answer's evidence[] naming the
 //	              instance asked, relayed byte for byte under chutes-e2e-v1. The broker verifies none of it (§5.6)
-//	Usage         through the deployment's authenticated read by invocation. Absent that K-112 read the provider
+//	Usage         through the deployment's authenticated read by invocation. Absent that read the provider
 //	              refuses. Settlement separately authenticates the pre-dispatch binding and exact billed units.
 //	Catalog       refused: no read of Chutes' models and gamma prices is built for the adapter, so a deployment that
 //	              enabled Chutes would list none of its models (the hourly read keeps its last for it)
-//	Payment       none, and Balance not offered: Chutes paid in gamma (CO-97) is chutes-gamma-first's (AU-30)
+//  Payment       SN64 gamma at the configured triple after a live services.json check at each gate.
+//                Only the explicit K-112 fallback uses the prepaid API key instead.
+//  Balance       gamma's account in nano-USD, read under K_P (CO-97).
 //
 // The adapter builds only where its settings name the response header that carries Chutes' invocation id, which no
 // capture of the live API confirms yet (ComputeChutesTeeSettings.InvocationIdHeader; K-112, owner item 4), so the
 // registry's constructor refuses on the defaults and no deployment serves Chutes, whose compute_provider row reads
-// gated only once G-PROV-chutes passes. Its credentials are its section of compute-providers.yml, api_key alone, read
+// gated only once G-PROV-chutes passes. Only the K-112 fallback reads the api_key in compute-providers.yml, read
 // at each call that sends it; none of these shapes has met Chutes' live API (QD-1233).
 //
 // Safe for concurrent use: the provider holds only its args and settings, and every call reads the policy and the key
@@ -38,6 +40,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -54,6 +57,12 @@ var errComputeChutesProvider = errors.New("chutes")
 
 // Chutes' provider's settings.
 type ComputeChutesProviderSettings struct {
+	// The public treasury configuration. Gamma and K-112 fallback are mutually exclusive.
+	Gamma        *GammaTreasuryConfig
+	UsdcFallback bool
+	// Bounds on the SN64 service and payment reads, independent of model responses.
+	PaymentMaxByteCount int64
+	PaymentTimeout      time.Duration
 	// The adapter's bounds and Chutes' documented facts, its unconfirmed invocation id header among them.
 	Tee *ComputeChutesTeeSettings
 	// The broker's TEE bounds the provider's reads take: the instance list's limits, and the prepare and invoke
@@ -67,9 +76,11 @@ type ComputeChutesProviderSettings struct {
 // The defaults, the only place one is set.
 func DefaultComputeChutesProviderSettings() *ComputeChutesProviderSettings {
 	return &ComputeChutesProviderSettings{
-		Tee:    DefaultComputeChutesTeeSettings(),
-		Broker: DefaultComputeTeeBrokerSettings(),
-		Attest: sidecar.DefaultAttestSettings(),
+		PaymentMaxByteCount: 64 * 1024,
+		PaymentTimeout:      10 * time.Second,
+		Tee:                 DefaultComputeChutesTeeSettings(),
+		Broker:              DefaultComputeTeeBrokerSettings(),
+		Attest:              sidecar.DefaultAttestSettings(),
 	}
 }
 
@@ -78,6 +89,15 @@ func DefaultComputeChutesProviderSettings() *ComputeChutesProviderSettings {
 func (self *ComputeChutesProviderSettings) Validate() error {
 	if self == nil || self.Tee == nil || self.Broker == nil || self.Attest == nil {
 		return errors.New("chutes: no settings")
+	}
+	if self.PaymentTimeout <= 0 || self.PaymentMaxByteCount <= 0 || self.PaymentMaxByteCount == math.MaxInt64 {
+		return errors.New("chutes: payment reads require positive bounds")
+	}
+	if self.Gamma != nil {
+		triple, err := self.Gamma.Triple(ComputeProviderIdChutes)
+		if err != nil || triple.Netuid != computeChutesNetuid || self.UsdcFallback {
+			return errors.New("chutes: gamma requires its SN64 triple with fallback off")
+		}
 	}
 	if err := self.Tee.Validate(); err != nil {
 		return err
@@ -111,6 +131,7 @@ func init() {
 type chutesProvider struct {
 	ComputeProviderBase
 	args     *ComputeProviderArgs
+	reach    *computeDirectProviderReach
 	settings *ComputeChutesProviderSettings
 }
 
@@ -119,7 +140,7 @@ var _ ComputeProvider = (*chutesProvider)(nil)
 // Chutes' adapter over args and settings, refused where the settings do not validate, which the defaults do not. It
 // does no I/O.
 func newChutesProvider(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) (*chutesProvider, error) {
-	if args == nil || args.Settings == nil || args.Policy == nil || args.Credentials == nil {
+	if args == nil || args.Settings == nil || args.Policy == nil || (args.Credentials == nil && (settings == nil || settings.Gamma == nil)) {
 		return nil, errors.New("chutes: no args, policy or credentials")
 	}
 	if err := settings.Validate(); err != nil {
@@ -137,6 +158,7 @@ func newChutesProvider(args *ComputeProviderArgs, settings *ComputeChutesProvide
 		ComputeProviderBase: ComputeProviderBase{ProviderId: ComputeProviderIdChutes},
 		args:                &built,
 		settings:            settings,
+		reach:               newComputeDirectProviderReach(&built),
 	}, nil
 }
 
@@ -148,6 +170,9 @@ type computeChutesCredentials struct {
 // URnetwork's API key at Chutes, read at each call; an error naming no value where the section does not read or names
 // none.
 func (self *chutesProvider) apiKey(ctx context.Context) (string, error) {
+	if self.args.Credentials == nil {
+		return "", errors.New("chutes: no fallback credentials")
+	}
 	section, err := self.args.Credentials()
 	if err != nil {
 		return "", fmt.Errorf("%w: no section in compute-providers.yml", errComputeChutesProvider)
@@ -189,9 +214,22 @@ func (self *chutesProvider) teeRoute(modelId string) (computeTeeRoute, error) {
 	return route, nil
 }
 
+// The service document, account key and signer can each block after the broker's last admission check.
+func (self *chutesProvider) canInvoke(ctx context.Context) bool {
+	if self.args.paymentStopped == nil {
+		return false
+	}
+	stopped, err := self.args.paymentStopped(ctx)
+	return !stopped && err == nil && ctx.Err() == nil
+}
+
 // The broker half bound to route, over this provider's key, transport and clock: what the broker's TEE path sends a
 // call through under its operation (broker_tee_settle.go). It does no I/O.
 func (self *chutesProvider) teeAdapter(route computeTeeRoute) (*computeChutesTeeAdapter, error) {
+	payment := self.Payment()
+	if payment.Method == ComputeProviderPaymentNone {
+		return nil, errors.New("chutes: no tested gamma route or approved fallback")
+	}
 	transport := self.args.HttpClient.Transport
 	if transport == nil {
 		transport = http.DefaultTransport
@@ -200,6 +238,8 @@ func (self *chutesProvider) teeAdapter(route computeTeeRoute) (*computeChutesTee
 		settings:  self.settings.Tee,
 		route:     route,
 		apiKey:    self.apiKey,
+		authorize: self.authorizeGammaRequest(payment),
+		canInvoke: self.canInvoke,
 		transport: transport,
 		now:       self.args.Clock.Now,
 	})

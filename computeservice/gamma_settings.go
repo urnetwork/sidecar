@@ -58,6 +58,10 @@ type GammaTreasurySettings struct {
 	// The longest reference, operator name or reason a recorded payment or a top-up's step holds, in bytes: 1024. A
 	// longer one is refused, never cut.
 	RecordTextMaxByteCount int
+	// Both clear signatures must be this recent (QD-1739).
+	ClearWindow time.Duration
+	// Maximum attempts in a wallet watch pass before an unreadable-chain page.
+	ChainWatchAttempts int
 }
 
 // The defaults, the only place one is set.
@@ -75,13 +79,15 @@ func DefaultGammaTreasurySettings() *GammaTreasurySettings {
 		ConfigProviderMaxCount:   64,
 		FloorMaxUsd:              1_000_000,
 		RecordTextMaxByteCount:   1024,
+		ClearWindow:              24 * time.Hour,
+		ChainWatchAttempts:       3,
 	}
 }
 
 // An error for settings no treasury could run under: a bound that is not positive, or a top-up's target no further
 // than its own page, gamma's or the manual one.
 func (self *GammaTreasurySettings) Validate() error {
-	if self.ForecastTrailingDayCount <= 0 || self.GammaPageUnder <= 0 || self.GammaTopUpTo <= 0 || self.ManualPageUnder <= 0 ||
+	if self.ChainWatchAttempts <= 0 || self.ClearWindow <= 0 || self.ForecastTrailingDayCount <= 0 || self.GammaPageUnder <= 0 || self.GammaTopUpTo <= 0 || self.ManualPageUnder <= 0 ||
 		self.ManualTopUpTo <= 0 || self.MintImpactMaxBasisPoints <= 0 || self.PriceFeedMaxAgeBlocks == 0 ||
 		self.MintMinUnits == 0 || self.ConfigMaxByteCount <= 0 || self.ConfigProviderMaxCount <= 0 || self.FloorMaxUsd <= 0 ||
 		self.RecordTextMaxByteCount <= 0 {

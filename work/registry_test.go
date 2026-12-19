@@ -32,8 +32,8 @@ import (
 // both and never neither, with a known area, a group of §14.4's or none, and a cadence its settings give.
 func TestComputeJobDesignIsRegisteredOrUnbuilt(t *testing.T) {
 	design := ComputeJobDesign(nil)
-	if len(design) != 21 {
-		t.Fatalf("the table holds %d jobs, want eighteen and three retirements", len(design))
+	if len(design) != 22 {
+		t.Fatalf("the table holds %d jobs, want nineteen and three retirements", len(design))
 	}
 	names := map[string]bool{}
 	taskNames := map[string]bool{}

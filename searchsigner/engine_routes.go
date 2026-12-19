@@ -25,6 +25,7 @@ var searchSignerRouteDesigns = []*searchSignerRouteDesign{
 	{path: SearchSignerReportsPath, owner: "SRCH-M13-04"},
 	{path: SearchSignerAnswersPath, owner: "SRCH-M13-04"},
 	{path: SearchSignerDayPath, owner: "SRCH-M13-04"},
+	{path: SearchSignerOperatorStopPath, owner: "GAMMA-M12-16"},
 }
 
 // The design routes no area has registered yet, which TestSearchSignerRoutesAreRegisteredOrUnbuilt holds to the
