@@ -66,7 +66,12 @@ No Go test was run for this change.
 
 About 1 to 1.5 engineer-months in M11 on track H ([DESIGN-COMPUTE.md §19.4](DESIGN-COMPUTE.md#194-effort-and-staffing)). The whole build is now about 114 to 158 engineer-months, and the first release's path grows by about a quarter to a third of a month unless track H grows.
 
+## Keyboard and terminal drawings
+
+[Console and terminal](design/mocks/ui-app.html#console) links the console drawings, including
+[CN1 to CN8](design/mocks/ui-app.html#console-states), other pill states and CN21.
+The terminal mockups illustrate the visible result. They never start a process.
+
 ## Not done yet
 
-- The mockups don't show the console. DESIGN-UI.md describes its screens, CN1 to CN8, as it does T25 to T31.
 - The CLI page's number stays projected until the bench measures it (DESIGN-COMPUTE §40.16).
