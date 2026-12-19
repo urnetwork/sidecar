@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><a href="#accounts-devices-closed">Android · Closed</a><span>Connect · Account · Leaderboard · Support</span><a href="#accounts-devices-open">Open</a><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#storage">Storage and moves</a><a href="#pairing">Pairing and local mail</a><a href="#cloud">In your own cloud</a><a href="#harness-runs">Runs in an open harness</a><a href="#console-states">Inside the console</a><a href="#menu-and-checks">Listeners and agent checks</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#storage">Storage and moves</a><a href="#pairing">Pairing and local mail</a><a href="#cloud">In your own cloud</a><a href="#harness-runs">Runs in an open harness</a><a href="#console-states">Inside the console</a><a href="#menu-and-checks">Listeners and agent checks</a><a href="#run-progress">Run progress</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -14980,6 +14980,551 @@ Tagged · CI · waiting</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>T29 · UI-26 · UI-31 · COMPUTE §§26 and 31</small><strong id="menu-and-checks-result-title">A first pass with a failed extra</strong>Keep the first pass. Show what failed and what was never checked separately.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+
+<style>
+#run-progress .ex-view .one-bar{gap:0}
+#run-progress .ex-view i.partial{background:linear-gradient(to right,var(--green) 0 var(--fill),var(--card-3) var(--fill) 100%)}
+#run-progress .ex-busy>span::before{content:"";display:inline-block;border-radius:50%;border:2px solid var(--ink-2,#999);box-sizing:border-box;background:var(--ink-2,#999);height:10px;width:10px;margin-right:6px}
+#run-progress .ex-busy.waiting>span::before{background:transparent}
+#run-progress .ex-busy.offline>span::before{background:linear-gradient(135deg,#999 40%,#222 40% 60%,#999 60%);border:0}
+#run-progress .ex-busy.working>span::before{background:var(--green);border:0}
+@keyframes activity-pulse{50%{opacity:.4}}
+@media (prefers-reduced-motion:no-preference){#run-progress .ex-busy.working>span::before{animation:activity-pulse 1.8s ease-in-out infinite}}
+#run-progress .ex-indefinite{height:9px;border-radius:8px;margin:12px 0;background:repeating-linear-gradient(135deg,#62606e 0 4px,#272634 4px 8px)}
+#run-progress .ex-grid-progress{display:grid;grid-template-columns:repeat(20,minmax(0,1fr));gap:3px;margin:10px 0}
+#run-progress .ex-grid-progress i{background:#404049;height:11px;border-radius:2px}
+#run-progress i.ex-cell-failed{background:#eb775f}
+#run-progress i.ex-cell-done{background:#5bb8a5}
+#run-progress i.ex-cell-blocked{background:#e2bd5c}
+</style>
+<section class="tab examples" id="run-progress">
+<header>
+<h2>Run progress</h2>
+<p>Read the program’s own progress and the Harness’s activity separately. A pending request can coexist with a working agent. Every example is local.</p>
+<p><a href="progress-wireframes.html">Try the plan, its item groups, cuts and desktop menus</a></p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Run progress">
+<a href="#run-progress-list-live"><b>T13</b>Activity and goals</a>
+<a href="#run-progress-list-quiet"><b>T13</b>No goal, offline and Needs you</a>
+<a href="#run-progress-list-ended"><b>T13</b>Final outcomes</a>
+<a href="#run-progress-program-steps"><b>T14</b>Morning brief · Working</a>
+<a href="#run-progress-program-items"><b>T14</b>Copy the site · Working</a>
+<a href="#run-progress-program-waiting"><b>T14</b>Send invitations · Waiting</a>
+<a href="#run-progress-program-open"><b>T14</b>Support mail · Idle</a>
+<a href="#run-progress-program-none"><b>T14</b>Partner session · Working</a>
+<a href="#run-progress-program-offline"><b>T14</b>Weekly notes · Offline</a>
+<a href="#run-progress-program-question"><b>T14</b>Review the site · Working</a>
+<a href="#run-progress-program-done"><b>T14</b>Release digest · Idle</a>
+<a href="#run-progress-program-stopped"><b>T14</b>Image captions · Idle</a>
+<a href="#run-progress-program-failed"><b>T14</b>Fix links · Idle</a>
+<a href="#run-progress-program-ended"><b>T14</b>Check prices · Idle</a>
+<a href="#run-progress-program-delivered"><b>T14</b>Signup page · Idle</a>
+<a href="#run-progress-chat"><b>T1</b>Under the session pill</a>
+<a href="#run-progress-small"><b>T25</b>Small · Six steps</a>
+<a href="#run-progress-medium"><b>T25</b>Medium · Phone</a>
+<a href="#run-progress-wide"><b>T25</b>Medium · Wide window</a>
+<a href="#run-progress-large"><b>T25</b>Large · Step with items</a>
+<a href="#run-progress-whole"><b>T26</b>A whole checklist</a>
+<a href="#run-progress-changed"><b>T26</b>Changed steps only</a>
+<a href="#run-progress-items"><b>T27</b>10,000 named items</a>
+<a href="#run-progress-tray"><b>D4</b>Programs menu</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="run-progress-list-live" aria-labelledby="run-progress-list-live-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Programs</h3>
+<div class="ex-chunk">
+<div class="ex-row ex-busy working"><span>Morning brief<small>Comparing releases · 1 running</small></span><b>Working</b></div>
+<small>Review today’s notices</small>
+<div class="ex-track one-bar" aria-hidden="true"><i class="done" style="flex:11"></i><i class="failed" style="flex:1"></i><i class="pending" style="flex:8"></i></div><p>12 of 20 · 1 failed · about 10 min left</p>
+</div>
+<div class="ex-chunk">
+<div class="ex-row ex-busy working"><span>Copy the site<small>Checking links · 1 running</small></span><b>Working</b></div>
+<small>Migrate 500 pages</small>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="partial" style="--fill:68%"></i><i class="pending"></i></div><p>1 of 3 · migrating 340 of 500 · 3 failed · about 25 min left</p>
+</div>
+<div class="ex-chunk">
+<div class="ex-row ex-busy waiting"><span>Send invitations<small>Waiting for your answer · 4 min</small></span><b>Waiting</b></div><span class="ex-tag">Needs you (1)</span>
+<small>Send the reviewed invitations</small>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div><p>2 of 5</p>
+</div>
+<div class="ex-chunk">
+<div class="ex-row ex-busy idle"><span>Support mail<small>Active 5 minutes ago</small></span><b>Idle</b></div>
+<small>Keep the support queue clear</small>
+<div class="ex-indefinite" aria-hidden="true"></div><p>5 open · 31 done in 24 h</p>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T13 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-list-live-title">Activity and goals</strong>This excerpt focuses on the indicators. Open a row for its program and the bar for its plan. Needs you opens the oldest request.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-list-quiet" aria-labelledby="run-progress-list-quiet-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Programs</h3>
+<div class="ex-chunk">
+<div class="ex-row ex-busy working"><span>Partner session<small>Two agents running</small></span><b>Working</b></div>
+<small>No goal reported</small>
+<div class="ex-indefinite" aria-hidden="true"></div><p>No goal · 2 agents running</p>
+</div>
+<div class="ex-chunk">
+<div class="ex-row ex-busy offline"><span>Weekly notes<small>Office Mac · last seen 20 min ago</small></span><b>Offline</b></div>
+<small>Prepare the team report</small>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div><p>2 of 6</p>
+</div>
+<div class="ex-chunk">
+<div class="ex-row ex-busy working"><span>Review the site<small>Testing redirects · 2 running</small></span><b>Working</b></div><span class="ex-tag">Needs you (2)</span>
+<small>Review the new home page</small>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div><p>3 of 7</p>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T13 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-list-quiet-title">No goal, offline and Needs you</strong>This excerpt focuses on the indicators. Open a row for its program and the bar for its plan. Needs you opens the oldest request.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-list-ended" aria-labelledby="run-progress-list-ended-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Programs</h3>
+<div class="ex-chunk">
+<div class="ex-row ex-busy idle"><span>Release digest<small>Finished at 14:10 · active 5 min ago</small></span><b>Idle</b></div>
+<small>Summarize releases</small>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i></div><p>Done</p>
+</div>
+<div class="ex-chunk">
+<div class="ex-row ex-busy idle"><span>Image captions<small>Stopped by you · active 5 min ago</small></span><b>Idle</b></div>
+<small>Describe all photos</small>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i></div><p>Stopped at 3 of 5</p>
+</div>
+<div class="ex-chunk">
+<div class="ex-row ex-busy idle"><span>Fix links<small>Couldn’t reach the repository · active 5 min ago</small></span><b>Idle</b></div>
+<small>Repair broken links</small>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="failed"></i><i class="pending"></i><i class="pending"></i></div><p>Failed at 3 of 5</p>
+</div>
+<div class="ex-chunk">
+<div class="ex-row ex-busy idle"><span>Check prices<small>Steps left open · active 5 min ago</small></span><b>Idle</b></div>
+<small>Compare three offers</small>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="pending"></i></div><p>Ended at 2 of 3</p>
+</div>
+<div class="ex-chunk">
+<div class="ex-row ex-busy idle"><span>Signup page<small>Deadline reached · active 5 min ago</small></span><b>Idle</b></div>
+<small>Publish a signup page</small>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div><p>Delivered at 3:40 · first pass and 1 of 4 later items</p>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T13 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-list-ended-title">Final outcomes</strong>This excerpt focuses on the indicators. Open a row for its program and the bar for its plan. Needs you opens the oldest request.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-steps" aria-labelledby="run-progress-program-steps-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Morning brief</h3>
+<h4>Review today’s notices</h4>
+<div class="ex-track one-bar" aria-hidden="true"><i class="done" style="flex:11"></i><i class="failed" style="flex:1"></i><i class="pending" style="flex:8"></i></div><p>12 of 20 · 1 failed · about 10 min left</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy working"><span>Working<small>Comparing releases · 1 running</small></span></div>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Agents</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-steps-title">Morning brief · Working</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-items" aria-labelledby="run-progress-program-items-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Copy the site</h3>
+<h4>Migrate 500 pages</h4>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="partial" style="--fill:68%"></i><i class="pending"></i></div><p>1 of 3 · migrating 340 of 500 · 3 failed · about 25 min left</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy working"><span>Working<small>Checking links · 1 running</small></span></div>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Agents</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-items-title">Copy the site · Working</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-waiting" aria-labelledby="run-progress-program-waiting-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Send invitations</h3>
+<h4>Send the reviewed invitations</h4>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div><p>2 of 5</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy waiting"><span>Waiting<small>Waiting for your answer · 4 min</small></span></div><span class="ex-tag">Needs you (1)</span>
+<div class="ex-ops"><span class="ex-main">Open oldest request</span></div>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Agents</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-waiting-title">Send invitations · Waiting</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-open" aria-labelledby="run-progress-program-open-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Support mail</h3>
+<h4>Keep the support queue clear</h4>
+<div class="ex-indefinite" aria-hidden="true"></div><p>5 open · 31 done in 24 h</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy idle"><span>Idle<small>Active 5 minutes ago</small></span></div>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Agents</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-open-title">Support mail · Idle</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-none" aria-labelledby="run-progress-program-none-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Partner session</h3>
+<h4>No goal reported</h4>
+<div class="ex-indefinite" aria-hidden="true"></div><p>No goal · 2 agents running</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy working"><span>Working<small>Two agents running</small></span></div>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Agents</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-none-title">Partner session · Working</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-offline" aria-labelledby="run-progress-program-offline-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Weekly notes</h3>
+<h4>Prepare the team report</h4>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div><p>2 of 6</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy offline"><span>Offline<small>Office Mac · last seen 20 min ago</small></span></div>
+<p>These are the last reported counts. Check again after reconnecting.</p>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Agents</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-offline-title">Weekly notes · Offline</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-question" aria-labelledby="run-progress-program-question-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review the site</h3>
+<h4>Review the new home page</h4>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div><p>3 of 7</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy working"><span>Working<small>Testing redirects · 2 running</small></span></div><span class="ex-tag">Needs you (2)</span>
+<div class="ex-ops"><span class="ex-main">Open oldest request</span></div>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Agents</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-question-title">Review the site · Working</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-done" aria-labelledby="run-progress-program-done-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Release digest</h3>
+<h4>Summarize releases</h4>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i></div><p>Done</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy idle"><span>Idle<small>Finished at 14:10 · active 5 min ago</small></span></div>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Run again</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-done-title">Release digest · Idle</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-stopped" aria-labelledby="run-progress-program-stopped-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Image captions</h3>
+<h4>Describe all photos</h4>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i></div><p>Stopped at 3 of 5</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy idle"><span>Idle<small>Stopped by you · active 5 min ago</small></span></div>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Run again</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-stopped-title">Image captions · Idle</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-failed" aria-labelledby="run-progress-program-failed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Fix links</h3>
+<h4>Repair broken links</h4>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="failed"></i><i class="pending"></i><i class="pending"></i></div><p>Failed at 3 of 5</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy idle"><span>Idle<small>Couldn’t reach the repository · active 5 min ago</small></span></div>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Run again</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-failed-title">Fix links · Idle</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-ended" aria-labelledby="run-progress-program-ended-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Check prices</h3>
+<h4>Compare three offers</h4>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="pending"></i></div><p>Ended at 2 of 3</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy idle"><span>Idle<small>Steps left open · active 5 min ago</small></span></div>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Run again</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-ended-title">Check prices · Idle</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-program-delivered" aria-labelledby="run-progress-program-delivered-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Signup page</h3>
+<h4>Publish a signup page</h4>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div><p>Delivered at 3:40 · first pass and 1 of 4 later items</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy idle"><span>Idle<small>Deadline reached · active 5 min ago</small></span></div>
+<div class="ex-ops"><a href="#run-progress-small">Plan</a><span>Run again</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-program-delivered-title">Signup page · Idle</strong>A failed step fills its segment in the terminal count. An indefinite bar stays striped. Remove the time guess while waiting on a person or without a reliable estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-chat" aria-labelledby="run-progress-chat-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Bot</h3>
+<span class="ex-tag ex-ok">Morning brief · 62%</span>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div><p>2 of 6 · about 7 min left</p>
+<div class="ex-row ex-busy working"><span>Working<small>Building the first pass · 1 running</small></span></div>
+<div class="ex-chunk">
+<p>I’ll compare the releases while the checks run.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#run-progress-small">View plan</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T1 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-chat-title">Under the session pill</strong>Keep the session and context share above the bar. Show the plan even when its activity read fails.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-small" aria-labelledby="run-progress-small-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Morning brief</h3>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div><p>2 of 6 · first pass in about 7 min · due 07:30</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy working"><span>Working<small>Two agents comparing releases and checking links</small></span></div>
+<h4>First pass</h4>
+<div class="ex-row"><span>1. Fetch release notes<small>Skeleton · 2 min</small></span><b>Done</b></div>
+<div class="ex-row"><span>2. Check dates<small>Skeleton · 1 min</small></span><b>Done</b></div>
+<div class="ex-row"><span>3. Compare releases<small>Skeleton · after 1, 2 · 4 min</small></span><b>Doing</b></div>
+<div class="ex-row"><span>4. Check links<small>After 1, 2 · 2 min</small></span><b>Doing</b></div>
+<div class="ex-row"><span>5. Write brief<small>After 3, 4 · 3 min</small></span><b>To do</b></div>
+<p>Critical path · 1 → 3 → 5</p>
+<h4>Later</h4>
+<div class="ex-row"><span>6. Format for email<small>After 5 · 3 min</small></span><b>To do</b></div>
+<h4>Earlier goals</h4>
+<div class="ex-row"><span>Review yesterday’s changes</span><b>Done</b></div>
+<div class="ex-ops"><span class="ex-main">Steer</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T25 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-small-title">Small · Six steps</strong>Show every step up to 12. A failure blocks only the steps that depend on it. The critical path determines the remaining estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-medium" aria-labelledby="run-progress-medium-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Release package</h3>
+<div class="ex-track one-bar" aria-hidden="true"><i class="done" style="flex:4"></i><i class="pending" style="flex:9"></i></div><p>4 of 13</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy working"><span>Working<small>Waiting for access · 3 min · 2 running</small></span></div><span class="ex-tag">Needs you (1)</span>
+<h4>Doing</h4>
+<div class="ex-row"><span>5. Fix metadata<small>release-agent</small></span><b>Doing</b></div>
+<div class="ex-row"><span>6. Export drafts<small>release-agent</small></span><b>Doing</b></div>
+<h4>Blocked</h4>
+<div class="ex-row"><span>7. Merge fixes<small>Needs access to docs</small></span><b>Blocked</b></div>
+<h4>Next</h4>
+<div class="ex-row"><span>8. Build manifest<small>release-agent</small></span><b>To do</b></div>
+<div class="ex-row"><span>9. Check links<small>release-agent</small></span><b>To do</b></div>
+<div class="ex-row"><span>10. Test on mobile<small>release-agent</small></span><b>To do</b></div>
+<div class="ex-ops"><span>3 more to do</span><span>4 done</span><span class="ex-main">Steer</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T25 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-medium-title">Medium · Phone</strong>At 13 to 100 steps show activity, blocked steps and three next items first. Expand a group in place.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="run-progress-wide" aria-labelledby="run-progress-wide-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Release package</h3>
+<div class="ex-track one-bar" aria-hidden="true"><i class="done" style="flex:4"></i><i class="pending" style="flex:9"></i></div><p>4 of 13</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy working"><span>Working<small>Waiting for access · 3 min · 2 running</small></span></div><span class="ex-tag">Needs you (1)</span>
+<div class="ex-split">
+<div><div class="ex-chunk">
+<div class="ex-row"><span>1. Collect notes<small>release-agent</small></span><b>Done</b></div>
+<div class="ex-row"><span>2. Check dates<small>release-agent</small></span><b>Done</b></div>
+<div class="ex-row"><span>3. Index links<small>release-agent</small></span><b>Done</b></div>
+<div class="ex-row"><span>4. Compare changes<small>release-agent</small></span><b>Done</b></div>
+<div class="ex-row"><span>5. Fix metadata<small>release-agent</small></span><b>Doing</b></div>
+<div class="ex-row"><span>6. Export drafts<small>release-agent</small></span><b>Doing</b></div>
+<div class="ex-row"><span>7. Merge fixes<small>Needs access to docs</small></span><b>Blocked</b></div>
+</div></div>
+<div><div class="ex-chunk">
+<div class="ex-row"><span>8. Build manifest<small>release-agent</small></span><b>To do</b></div>
+<div class="ex-row"><span>9. Check links<small>release-agent</small></span><b>To do</b></div>
+<div class="ex-row"><span>10. Test on mobile<small>release-agent</small></span><b>To do</b></div>
+<div class="ex-row"><span>11. Check desktop<small>release-agent</small></span><b>To do</b></div>
+<div class="ex-row"><span>12. Review wording<small>release-agent</small></span><b>To do</b></div>
+<div class="ex-row"><span>13. Deliver<small>release-agent</small></span><b>To do</b></div>
+</div></div>
+</div>
+<div class="ex-ops"><span class="ex-main">Steer</span></div>
+</div>
+</div>
+<figcaption><small>T25 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-wide-title">Medium · Wide window</strong>Read every step in its original order across the two panes. Avoid the hinge.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-large" aria-labelledby="run-progress-large-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Publish the catalog</h3>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="partial" style="--fill:75%"></i><i class="pending"></i></div><p>1 of 3 · migrating 7,500 of 10,000 · 12 failed</p>
+<small>Reported by the program</small>
+<div class="ex-row ex-busy working"><span>Working<small>Copying records · 1 running</small></span></div>
+<div class="ex-row"><span>1. Read catalog</span><b>Done</b></div>
+<div class="ex-row"><span>2. Migrate records<small>7,488 done · 12 failed · 2,500 left</small></span><b>Doing</b></div>
+<div class="ex-ops"><a class="ex-main" href="#run-progress-items">View 10,000 items</a></div>
+<div class="ex-row"><span>3. Verify<small>After 2</small></span><b>To do</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T25 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-large-title">Large · Step with items</strong>Open the item view from the step. The plan keeps one line for the batch.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-whole" aria-labelledby="run-progress-whole-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Morning brief</h3>
+<div class="ex-chunk">
+<div class="ex-row ex-busy working"><span>Working<small>Two agents on the brief</small></span></div>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i><i class="pending"></i></div><p>2 done · 2 running at once</p>
+<div class="ex-row"><span>1. Fetch release notes</span><b>Done</b></div>
+<div class="ex-row"><span>2. Check dates</span><b>Done</b></div>
+<div class="ex-row"><span>3. Compare releases</span><b>Doing</b></div>
+<div class="ex-row"><span>4. Check links</span><b>Doing</b></div>
+<div class="ex-row"><span>5. Write brief</span><b>To do</b></div>
+<div class="ex-row"><span>6. Format for email</span><b>To do</b></div>
+<div class="ex-ops"><a class="ex-main" href="#run-progress-small">Open plan</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T26 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-whole-title">A whole checklist</strong>A small plan keeps the full checklist on the update card.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-changed" aria-labelledby="run-progress-changed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Release package</h3>
+<div class="ex-chunk">
+<div class="ex-row ex-busy working"><span>Working<small>Two agents on the package</small></span></div>
+<div class="ex-track one-bar" aria-hidden="true"><i class="done" style="flex:4"></i><i class="pending" style="flex:9"></i></div><p>2 done, 1 added · 2 running at once</p>
+<div class="ex-row"><span>3. Index links<small>release-agent</small></span><b>Done</b></div>
+<div class="ex-row"><span>4. Compare changes<small>release-agent</small></span><b>Done</b></div>
+<div class="ex-row"><span>5. Fix metadata<small>release-agent</small></span><b>Doing</b></div>
+<div class="ex-row"><span>6. Export drafts<small>release-agent</small></span><b>Doing</b></div>
+<div class="ex-row"><span>13. Deliver<small>release-agent</small></span><b>To do</b></div>
+<p>Cut: Deliver → later; 40 min behind</p>
+<div class="ex-ops"><a class="ex-main" href="#run-progress-medium">Open plan</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T26 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-changed-title">Changed steps only</strong>Beyond 12 steps keep just the changed rows and explain cuts. The card opens the full plan.</figcaption>
+</figure>
+<figure class="ex-sheet" id="run-progress-items" aria-labelledby="run-progress-items-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Migrate records</h3>
+<div class="ex-row ex-busy working"><span>Working<small>Copying records · 1 running</small></span></div>
+<div class="ex-track one-bar" aria-hidden="true"><i class="done" style="flex:7488"></i><i class="failed" style="flex:12"></i><i style="flex:2500"></i></div><p>7,500 of 10,000 · 12 failed</p>
+<div class="ex-grid-progress" aria-hidden="true"><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-failed"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-failed"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-failed"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-done"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-blocked"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i><i class="ex-cell-next"></i></div>
+<small>100 groups of 100 items. Group 6 selected.</small>
+<div class="ex-chunk">
+<div class="ex-row"><span>Failed<small>2 in this group</small></span><b>12</b></div>
+<div class="ex-row"><span>Blocked<small>Awaiting access</small></span><b>10</b></div>
+<div class="ex-row"><span>Done</span><b>7,488</b></div>
+<div class="ex-row"><span>To do</span><b>2,490</b></div>
+</div>
+<div class="ex-row"><span>Search by name<small>release</small></span></div>
+<div class="ex-ops"><span>Failed</span><span>Blocked</span><span>All</span></div>
+<div class="ex-row"><span>release-503<small>Timeout</small></span><b>Failed</b></div>
+<div class="ex-row"><span>release-521<small>Missing file</small></span><b>Failed</b></div>
+<div class="ex-ops"><span class="ex-main">Next group</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T27 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-items-title">10,000 named items</strong>A cell opens its named items. The list loads by page. Use the status counts and names with the keyboard or screen reader instead of relying on color.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="run-progress-tray" aria-labelledby="run-progress-tray-title">
+<div class="ex-art">
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Programs</h3>
+<pre class="ex-term">●  Morning brief — 2 of 5 · needs you (1)
+●  Check links — 12 of 20 · about 10 min left
+○  Review docs — 1 of 3
+·  Support mail — 5 open</pre>
+<small>Working · Waiting · Idle</small>
+</div>
+</div>
+<figcaption><small>D4 · UI-27 · UI-28 · COMPUTE §§34–35</small><strong id="run-progress-tray-title">Programs menu</strong>Program rows open T14. After 20 rows, a remaining count opens T13. Signed out, omit Programs entirely.</figcaption>
 </figure>
 </div>
 </div>
