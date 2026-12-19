@@ -604,7 +604,7 @@ func (self *harnessAgent) inferSelectedWithWork(ctx context.Context, request *In
 }
 
 // Measures and forwards an accepted inference stream.
-func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan *InferEvent, activity, waitRow string, receive func(*InferEvent)) {
+func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan *InferEvent, activity, waitRow string, receive func(*InferEvent), prefix ...*InferEvent) {
 	var operation *agentWorkOperation
 	stream := self.newScrubStream(receive)
 	take := func(event *InferEvent) {
@@ -626,6 +626,13 @@ func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan 
 			operation.finish()
 		}
 	}()
+	// A hedge can return the winner's first token separately. Keep a
+	// single redaction stream across that boundary and its next delta.
+	for _, event := range prefix {
+		if event != nil {
+			take(event)
+		}
+	}
 	// Buffered responses need no wait. After the first gap, the router owns
 	// the stream deadline (the nonce limit or the TEE stall timer) and closes
 	// its event channel after delivering the terminal usage and outcome.
