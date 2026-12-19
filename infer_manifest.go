@@ -107,10 +107,30 @@ type InferManifest struct {
 	ProjectionsSha256 string `json:"projections_sha256,omitempty"`
 	// The format's version, 1.
 	Version int `json:"version"`
+	// Only a release explicitly enabling the support service exposes the skill.
+	Support bool `json:"support"`
 	// The engine each platform pins, one entry a platform.
 	Engines []*InferManifestEngine `json:"engines"`
 	// The local models the release offers, one entry a model.
 	Models []*InferManifestModel `json:"models"`
+}
+
+// A release switch requires its exact spelling. The standard decoder accepts
+// case aliases and null for a bool, neither of which declares this switch.
+func (self *InferManifest) UnmarshalJSON(data []byte) error {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err
+	}
+	for name, raw := range members {
+		if strings.EqualFold(name, "support") && (name != "support" || (string(raw) != "true" && string(raw) != "false")) {
+			return inferManifestFault("support must be a boolean with its exact name")
+		}
+	}
+	type release InferManifest
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode((*release)(self))
 }
 
 // The LiteRT-LM build one platform pins (§6.5, Q-INFER-2).

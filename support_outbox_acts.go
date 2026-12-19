@@ -72,7 +72,7 @@ func supportPageOutboxWholeOf(item *supportOutboxItem, state string, kept bool) 
 	carried := &SupportPageMessage{SupportReadMessage: &SupportReadMessage{}}
 	supportPageCarried(carried, item, kept)
 	return &SupportPageOutbox{
-		ClientRef: item.ClientRef, Entry: item.Entry, State: state, CreatedMillis: item.CreatedMillis, ApprovalId: item.ApprovalId,
+		ClientRef: item.ClientRef, Entry: item.Entry, State: state, Hold: item.Hold, CreatedMillis: item.CreatedMillis, ApprovalId: item.ApprovalId,
 		Text: supportOutboxBody(item).Text, Files: carried.Files, Logs: carried.Bundle,
 	}
 }

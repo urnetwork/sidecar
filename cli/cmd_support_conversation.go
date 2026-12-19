@@ -789,6 +789,12 @@ func runUrSupportConversation(ctx context.Context, cli *urCli, options docopt.Op
 	if jsonOutput {
 		return urSupportPrintJson(cli.stdout, reply)
 	}
+	renderUrSupportList(cli, reply)
+	return nil
+}
+
+// Keep the hold beside the draft that received it. A pause may apply to one agent alone.
+func renderUrSupportList(cli *urCli, reply *urSupportListReply) {
 	for _, item := range reply.Items {
 		entry := item.Entry
 		if entry == "" {
@@ -799,6 +805,8 @@ func runUrSupportConversation(ctx context.Context, cli *urCli, options docopt.Op
 		switch item.Hold {
 		case sidecar.SupportHoldReviewDisclosure:
 			cli.printf("  Review and acknowledge the current support disclosure before this draft can send.\n")
+		case sidecar.SupportHoldPaused:
+			cli.printf("  support_paused — support paused submissions from this sender. The message remains on this device.\n")
 		case sidecar.SupportHoldNewDraft:
 			cli.printf("  Review the current support disclosure and send a new draft with a new approval where required.\n")
 		}
@@ -806,7 +814,6 @@ func runUrSupportConversation(ctx context.Context, cli *urCli, options docopt.Op
 	if len(reply.Items) == 0 {
 		cli.printf("no items\n")
 	}
-	return nil
 }
 
 // ur support send: the person's message at a terminal no run binds, confirmed on /dev/tty, warned on a secret first;

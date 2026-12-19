@@ -126,9 +126,11 @@ type SupportPageOutbox struct {
 	// The item it continues, empty for one it opens.
 	Entry string `json:"entry,omitempty"`
 	// sending, awaiting_approval or not_sent
-	State         string `json:"state"`
-	CreatedMillis int64  `json:"created_ms"`
-	ApprovalId    *Id    `json:"approval_id,omitempty"`
+	State string `json:"state"`
+	// Why the service or the current policy held this specific draft.
+	Hold          SupportHold `json:"hold,omitempty"`
+	CreatedMillis int64       `json:"created_ms"`
+	ApprovalId    *Id         `json:"approval_id,omitempty"`
 	// The message whole, so a screen shows its words after a restart (AN-41, support_outbox_acts.go): its text as it
 	// will be posted, an enumerated report's as its one line; its files by name, type and size; and the support log's
 	// bundle it carries, which Logs' sent reads whole while kept.
