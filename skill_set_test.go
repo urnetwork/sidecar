@@ -234,3 +234,15 @@ func TestSkillsNamedKeepTheReleaseOrder(t *testing.T) {
 		t.Fatalf("no names selected %v", names(got))
 	}
 }
+
+// Removing any one reviewed task tool must withhold the instructions.
+func TestSidecarModelsInstalledOnlyWithRunTools(t *testing.T) {
+	if !skillRunToolsPresent(HarnessToolRegistered) || !slices.Contains(testSkillNames(SkillSet(nil)), SkillModelsName) {
+		t.Fatal("attached operations missing from this release")
+	}
+	for _, spec := range AttachedTaskSpecs() {
+		if skillRunToolsPresent(func(name string) bool { return name != spec.Name && HarnessToolRegistered(name) }) {
+			t.Fatal("accepted a missing tool", spec.Name)
+		}
+	}
+}

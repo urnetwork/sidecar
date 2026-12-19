@@ -114,7 +114,8 @@ var sidecarSkills = []SidecarSkill{
 	},
 	{Name: SkillMailName, WhenToRead: "for inbox summaries, reading messages, and mail approvals", source: skillMailText},
 	{Name: SkillSearchName, WhenToRead: "for index and web search, and reading web pages", source: skillSearchText},
-	{Name: SkillModelsName, WhenToRead: "for models and attached runs", source: skillModelsText},
+	{Name: SkillModelsName, WhenToRead: "for models and attached runs", source: skillModelsText,
+		feature: func(*SidecarSettings) bool { return skillRunToolsPresent(HarnessToolRegistered) }},
 	{Name: SkillCalendarName, WhenToRead: "for listing and changing calendar events", source: skillCalendarText},
 	{
 		Name:       SkillProgramsName,
@@ -253,4 +254,15 @@ func (self *SidecarSkill) Description() (string, error) {
 func HarnessToolRegistered(name string) bool {
 	_, ok := harnessToolSpecs[name]
 	return ok
+}
+
+// Keep the models instructions out of any build missing an attached
+// operation. The MCP inventory controls check the same five names.
+func skillRunToolsPresent(registered func(string) bool) bool {
+	for _, name := range []string{"harness_models", "harness_run", "harness_run_wait", "harness_run_steer", "harness_run_stop"} {
+		if !registered(name) {
+			return false
+		}
+	}
+	return true
 }
