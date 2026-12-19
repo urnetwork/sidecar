@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// A synthetic runner clock drives single wakes, overlap handling and disarm.
 package sidecar_test
 
 import (

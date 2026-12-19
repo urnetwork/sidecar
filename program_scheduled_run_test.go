@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Exercise catch-up, skipped occurrences and recovery against the signed journal.
 package sidecar_test
 
 import (

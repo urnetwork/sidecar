@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// A native schedule limits every child and cannot be supplied by an attach request.
 package sidecar
 
 import (

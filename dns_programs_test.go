@@ -1,5 +1,6 @@
 //go:build !ios_extension
 
+// Keep fixed share hosts distinct from ordinary DNS labels and invalid member names.
 package sidecar
 
 import "testing"

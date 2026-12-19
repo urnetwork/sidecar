@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// A claimed occurrence owns its execution window and all outstanding native work.
 package sidecar
 
 import (

@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// A calendar invitation needs explicit standing coverage for its exact destination.
 package sidecar
 
 import (

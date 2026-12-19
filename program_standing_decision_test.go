@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Check each outward operation against the effective approved scope.
 package sidecar
 
 import (

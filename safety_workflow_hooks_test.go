@@ -1,5 +1,6 @@
 //go:build sidecar_testhooks && !ios_extension && !sidecar_http && !js
 
+// Check the approval workflow over the in-process scripted model and its real router.
 package sidecar_test
 
 import (

@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Apply the daily run limit and preserve the configured calendar zone.
 package sidecar
 
 import (

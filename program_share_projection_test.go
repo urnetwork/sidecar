@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// A share host needs current serving evidence before it can be advertised.
 package sidecar
 
 import (

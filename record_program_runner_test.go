@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// A runner needs current sponsor-vault rights for both a claim and its outcome.
 package sidecar
 
 import (

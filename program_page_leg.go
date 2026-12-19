@@ -964,29 +964,29 @@ func (self *ProgramPageHost) importReview(ctx context.Context, archive io.Reader
 
 // Map the shared page and app choices to the standing review. Neither
 // caller can supply an earlier approval or the identity of the approver.
-func (picked *ProgramPageScheduleRequest) standingRequest(programId Id) (*ProgramStandingRequest, error) {
-	runnerId, err := ParseId(picked.Runner)
+func (self *ProgramPageScheduleRequest) standingRequest(programId Id) (*ProgramStandingRequest, error) {
+	runnerId, err := ParseId(self.Runner)
 	if err != nil || runnerId == (Id{}) {
 		return nil, fmt.Errorf("%w: not a runner's id", errProgramPageRequest)
 	}
-	standing := &ProgramStandingRequest{ProgramId: programId, Trigger: picked.Trigger, Zone: picked.Zone,
-		RunnerSidecarId: runnerId, RunnerName: picked.RunnerName, Tools: picked.Tools,
-		RunBudgetNanoUsd: picked.RunBudgetNanoUsd, MonthBudgetNanoUsd: picked.MonthBudgetNanoUsd}
-	if picked.ScheduleId != "" {
-		if standing.ScheduleId, err = programPageId(picked.ScheduleId); err != nil {
+	standing := &ProgramStandingRequest{ProgramId: programId, Trigger: self.Trigger, Zone: self.Zone,
+		RunnerSidecarId: runnerId, RunnerName: self.RunnerName, Tools: self.Tools,
+		RunBudgetNanoUsd: self.RunBudgetNanoUsd, MonthBudgetNanoUsd: self.MonthBudgetNanoUsd}
+	if self.ScheduleId != "" {
+		if standing.ScheduleId, err = programPageId(self.ScheduleId); err != nil {
 			return nil, err
 		}
 	}
-	if picked.CatchUpMinutes != nil {
-		catchUp := time.Duration(*picked.CatchUpMinutes) * time.Minute
+	if self.CatchUpMinutes != nil {
+		catchUp := time.Duration(*self.CatchUpMinutes) * time.Minute
 		standing.CatchUp = &catchUp
 	}
-	if picked.PauseLimitMinutes != nil {
-		pauseLimit := time.Duration(*picked.PauseLimitMinutes) * time.Minute
+	if self.PauseLimitMinutes != nil {
+		pauseLimit := time.Duration(*self.PauseLimitMinutes) * time.Minute
 		standing.PauseLimit = &pauseLimit
 	}
-	if picked.Scope != nil {
-		standing.Scope = *picked.Scope
+	if self.Scope != nil {
+		standing.Scope = *self.Scope
 	}
 	return standing, nil
 }

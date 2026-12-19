@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// An edit wakes a subscribed local runner without retaining a removed observer.
 package sidecar
 
 import "testing"

@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
+// Require person control and an unambiguous network before a daemon schedule operation.
 package sidecar
 
 import (

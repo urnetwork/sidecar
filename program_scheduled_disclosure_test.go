@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// A reviewed provider version covers a scheduled model without changing personal acknowledgments.
 package sidecar
 
 import (

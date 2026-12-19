@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Preserve the service classification and personal approval gates on outward calls.
 package sidecar
 
 import (

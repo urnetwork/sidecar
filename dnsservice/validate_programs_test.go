@@ -1,3 +1,4 @@
+// Reserved program names cannot be claimed through a user DNS record.
 package dnsservice
 
 import "testing"

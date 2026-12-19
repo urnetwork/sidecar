@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Even a clean call keeps the scheduled scope and reports the actual taint on review.
 package sidecar
 
 import (

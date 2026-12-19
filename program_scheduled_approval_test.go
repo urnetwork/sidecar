@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Verify that the native run preserves the signed schedule origin through approval.
 package sidecar
 
 import (

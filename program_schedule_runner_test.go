@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Exercise durable runner claims, missed wakes and their matching terminal outcomes.
 package sidecar
 
 import (

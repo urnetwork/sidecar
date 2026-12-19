@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// A classifier cannot act for a schedule, even on otherwise eligible requests.
 package sidecar
 
 import "testing"

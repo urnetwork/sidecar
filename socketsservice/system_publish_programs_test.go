@@ -1,3 +1,4 @@
+// Only an eligible member device or admitted enclave can register its fixed share listener.
 package socketsservice
 
 import (

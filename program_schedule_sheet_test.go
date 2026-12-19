@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Only the exact reviewed schedule can be filed, including after a pending decision.
 package sidecar_test
 
 import (
