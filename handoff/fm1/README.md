@@ -54,6 +54,12 @@ python3 -I -B handoff/fm1/review_provisional.py --root "$ROOT" "$report" "$sha25
 
 Repeat `--companion` for every companion ref with its full commit and `--atomic` for each required ordered set. For optional history outside `waitFor`, supply `--via "$track=$projection"` for each negative ancestry comparison. The named projection must be an observed, hash-bound TSV of repo, head and tree with verified ancestry. No alternative can satisfy a required dependency.
 
+Keep all board waits exactly as declared. A handoff may bind additional earlier parents and an ordered peer even when the board prerequisites have landed. The checker reads the handoff's queue rows with repository pins, or its numbered member sections with source pins and both receipt and handoff hashes. A referenced owner witness must also match. The output reports unresolved board waits, earlier parents and the ordered peer separately.
+
+For an off-board product supplement only, the lander must classify the exact member as `supplemental-product`. Supply `--supplemental-product "$member"` to match that classification. Administrative, held and dedicated direct work stays outside this comparison. A tracked supplemental source must match the member's current checkout and committed blob.
+
+For a private multi-repo comparison, repeat `--projection "$repo@$head"` for every reviewed aggregate input. The script verifies all original history against those revisions and reconciles every negative comparison with the lander's unqualified evidence. This mode cannot be used for a claim. All outstanding waits remain open.
+
 The script expects the lander's reviewed `boundary`, `still_needed`, `earlier`, `paired`, `landed`, `individual`, source pins and `observed` receipt hashes. It follows unchanged earlier receipts into `done/` and verifies actual landed revisions before claim. A changed prefix or new member needs a fresh review. Keep both original reports and the evidence. The comparison always returns `authorized=false` on success. The coordinator and lander must still establish eligibility, coverage, group completeness, clean inputs and holds under [QD-2167](LANES.md#provisional-ordinary-handoffs-qd-2167).
 
 ### Progress reports

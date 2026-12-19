@@ -1,5 +1,6 @@
 """Compare a reviewed QD-2167 report with the ordinary queue. Never submit, claim or authorize work."""
 import argparse
+from contextlib import ExitStack
 import fcntl
 from functools import cache
 import hashlib
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import stat
 import subprocess
 import sys
 
@@ -36,6 +38,116 @@ def commit(value):
     return value
 
 
+def source_file(root, review, path, expected):
+    """Restrict supplemental observations to regular files from that exact Git checkout."""
+    member = review["member"]
+    directory = root / ".tracks" / member
+    require(path.is_relative_to(directory), "unexpected source path")
+    repo, *relative = path.relative_to(directory).parts
+    checkout = directory / name(repo)
+    require(repo in review["pins"] and relative and not any(map(board["excluded"], relative))
+            and not checkout.is_symlink() and not (checkout / ".git").is_symlink(), "unsafe source path")
+    pin = commit(review["pins"][repo])
+    git = board["git"]
+    top, common, head, branch = git(checkout, "rev-parse", "--show-toplevel", "--path-format=absolute",
+                                     "--git-common-dir", "HEAD", "--symbolic-full-name", "HEAD")
+    require(Path(top) == checkout.resolve(strict=True) and Path(top).parts[-2:] == (member, repo)
+            and Path(common) == (root / repo / ".git").resolve(strict=True)
+            and head == pin and branch == "refs/heads/sc/" + member, "wrong source checkout")
+    # Git's tracked mode excludes committed symlinks. Keep each physical parent open
+    # until the next component is opened without following links.
+    entry, = git(checkout, "--literal-pathspecs", "ls-tree", pin, "--", "/".join(relative)) or ("",)
+    require(entry.startswith(("100644 blob ", "100755 blob ")), "missing regular source blob")
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        def open_directory(part, parent=None):
+            fd = os.open(part, flags | os.O_DIRECTORY, dir_fd=parent)
+            stack.callback(os.close, fd)
+            return fd
+
+        try:
+            directory = open_directory(checkout)
+            for part in relative[:-1]:
+                directory = open_directory(part, directory)
+            source = stack.enter_context(os.fdopen(os.open(relative[-1], flags | os.O_NONBLOCK, dir_fd=directory), "rb"))
+        except OSError as error:
+            raise ValueError("unsafe source file") from error
+        require(stat.S_ISREG(os.fstat(source.fileno()).st_mode), "irregular source file")
+        require(hashlib.file_digest(source, "sha256").hexdigest() == expected, "changed source file")
+    blob = subprocess.check_output(["git", "--no-optional-locks", "-C", checkout, "cat-file", "blob", entry.split()[2]])
+    require(hashlib.sha256(blob).hexdigest() == expected, "changed source blob")
+
+
+def pending_handoff(folder, review, rows, companions, claim):
+    """Bind handoff-only parents and ordered peers without adding synthetic board waits."""
+    hand = folder / "LAND-HANDOFF.md"
+    require(review["observed"].get(str(hand)) == review["handoff_sha256"], "wrong handoff hash")
+    body = hand.read_text()
+
+    def matches(text, pins):
+        return all(re.search(rf"(?<![\w.-]){re.escape(repo)}\s+{pin}\b", text, re.I) for repo, pin in pins.items())
+
+    require(re.search(r"\bQD-2167\b", body), "missing provisional handoff")
+    linked = set()
+    for line in body.splitlines():
+        # Each queue reference and its pins share the same row in an ordinary handoff.
+        match = re.search(r"\|\s*((?:claimed/)?([\w.-]+)\.json)\s*\|", line)
+        if not match:
+            continue
+        if not re.search(r"\b[0-9a-f]{40}\b", line):
+            continue
+        track = match[2]
+        require(track in rows and track not in linked, f"{track}: unknown or repeated handoff obligation")
+        row = rows[track]
+        receipt = Path(row["receipt"]).relative_to(folder.parents[1] / "state/fm1/landq")
+        require(match[1] == str(receipt) and matches(line, row["pins"]),
+                f"{track}: wrong handoff receipt or source")
+        linked.add(track)
+
+    # Supplemental product handoffs cite the two full hashes under each ordered member.
+    for block in re.split(r"(?m)(?=^\*\*\d+\.\d+ )", body):
+        heading = re.match(r"\*\*(\d+)\.(\d+) ([\w.-]+)\*\*", block)
+        if heading:
+            track = heading[3]
+            require(track in rows and track not in linked, f"{track}: unknown or repeated handoff member")
+            row = rows[track]
+            require((int(heading[1]), int(heading[2])) == (row["batch"], row["slot"])
+                    and row["receipt_sha256"] in block and row["handoff_sha256"] in block
+                    and matches(block, row["pins"]), f"{track}: changed handoff evidence")
+            linked.add(track)
+
+    # A lander may additionally check indirect inputs. Only a pinned owner witness can
+    # distinguish them from the obligations that must be in the member's own handoff.
+    required = set(rows)
+    witnesses = [Path(p) for p in review["observed"]
+                 if Path(p).name == "witness.json" and Path(p).is_relative_to(folder)]
+    if witnesses:
+        witness, = witnesses
+        require(str(witness.relative_to(folder)) in body and review["observed"][str(witness)] in body,
+                "unbound handoff witness")
+        required = set()
+        for track, dep in board["read"](witness)["dependencies"].items():
+            pins = unique([value.split("@") for value in dep["pins"]])
+            if dep["state"] == "waiting":
+                state = folder.parents[1] / "state/fm1/status" / (name(track) + ".json")
+                sibling = folder.parent / track / "LAND-HANDOFF.md"
+                require(not claim and track in review["still_needed"] and track in body and pins
+                        and review["observed"].get(str(state)) == dep["status"]["sha256"]
+                        and review["observed"].get(str(sibling)) == dep["handoff"]["sha256"]
+                        and board["read"](state)["status"] == "waiting"
+                        and all(companions.get(repo) == pin and pin in body for repo, pin in pins.items()),
+                        f"{track}: pending handoff companion")
+                continue
+            require(track in rows and dep["state"] == "queued" and pins == rows[track]["pins"],
+                    f"{track}: missing handoff dependency")
+            for key in ("receipt", "handoff", "status"):
+                require(dep[key]["sha256"] == rows[track][key + "_sha256"], f"{track}: handoff witness mismatch")
+            required.add(track)
+    require(linked == required and linked.intersection(review["earlier"])
+            and (not review.get("paired") or review["paired"]["track"] in linked),
+            "unbound handoff obligations")
+
+
 def inspect(root, review, args):
     """Check roster, receipts and Git. Human reviewers own coverage, ownership and holds."""
     stack = root / ".stack"
@@ -44,7 +156,8 @@ def inspect(root, review, args):
     scratch = stack / "scratch"
     member = name(review["member"])
     require(review["read_only"] is True and review["mode"] in ("verify", "queued"), "need reviewed evidence")
-    require(not member.startswith("tip-reds-"), "direct fix")
+    require(not member.casefold().startswith("tip-reds-"), "direct fix")
+    require(not (args.claim is not None and args.projection), "private projections cannot support a claim")
     queued = review["mode"] == "queued"
     claim = args.claim is not None
     require(queued or not claim, "claim needs the queued report")
@@ -85,13 +198,26 @@ def inspect(root, review, args):
         require(any([t for t in batch if t in names] == names for batch in batches), "split or reordered atomic group")
 
     live = board["Board"](root)
-    lane, index = live.owners[member]
-    waits = live.lanes[lane]["items"][index].get("waitFor", [])
-    require(waits == review["waitFor"] and set(waits) & set(earlier)
-            and set(waits) <= (set(earlier) | set(review["landed"])),
+    supplemental = member not in live.tracks
+    if supplemental:
+        require(args.supplemental_product == member and review.get("classification") == "supplemental-product"
+                and all(t.casefold() != member.casefold() for t in live.tracks)
+                and not review["landed"], "need the exact supplemental product review")
+        waits = []
+    else:
+        require(not args.supplemental_product and not review.get("classification"), "unexpected supplemental review")
+        lane, index = live.owners[member]
+        waits = live.lanes[lane]["items"][index].get("waitFor", [])
+    require(waits == review["waitFor"] and set(waits) <= (set(earlier) | set(review["landed"])),
             "changed dependencies")
-    require(live.status(member) in ({"queued"} if queued else {"waiting", "committed-not-landed", "not-started"}),
-            "member hold or inconsistent status")
+    eligible = {"waiting", "committed-not-landed"}
+    if not supplemental:
+        eligible.add("not-started")
+    require(live.status(member) in ({"queued"} if queued else eligible), "member hold or inconsistent status")
+
+    if supplemental and not queued:
+        pinned = unique([ref.split("@") for row in live.records[member]["commits"] for ref in row.split()])
+        require(pinned == review["pins"], "supplemental status pins changed")
 
     def git(repo, *argv):
         return board["git"](root / name(repo), *argv)
@@ -116,6 +242,9 @@ def inspect(root, review, args):
     original = {}
     for rel, expected in observed.items():
         path = Path(rel)
+        if supplemental and path.is_relative_to(root / ".tracks"):
+            source_file(root, review, path, expected)
+            continue
         parts = path.relative_to(stack).parts
         require(all(not board["excluded"](p) for p in parts), "unsafe evidence path")
         if path.parent in (queue, queue / "claimed"):
@@ -157,7 +286,8 @@ def inspect(root, review, args):
         require(git(repo, "rev-parse", "--verify", "refs/heads/" + ref) == [commit(pin)], f"{repo}: companion drift")
 
     @cache
-    def revisions(track):
+    def revision_rows(track):
+        """Earlier landed histories can name several original commits in the same repo."""
         path = status / (name(track) + ".json")
         require(str(path) in observed, f"{track}: missing status proof")
         data = board["read"](path)
@@ -170,13 +300,19 @@ def inspect(root, review, args):
                 require(re.fullmatch("[0-9a-f]{7,40}", pin), "invalid revision")
                 pins.append((name(repo), git(repo, "rev-parse", "--verify", pin + "^{commit}")[0]))
         require(pins, "missing revision")
-        return unique(pins)
+        return pins
+
+    def revisions(track):
+        """A reviewed queue head still has exactly one revision per repo."""
+        return unique(revision_rows(track))
 
     for track, pins in review["landed"].items():
         require(live.verify(track) == "landed" and revisions(track) == pins, f"{track}: prior landing changed")
     members = dict(earlier)
     if paired:
         members[paired["track"]] = paired
+    if not set(waits).intersection(earlier):
+        pending_handoff(scratch / member, review, members, companions, claim)
     members[member] = dict(pins=review["pins"], handoff_sha256=review["handoff_sha256"])
     for track, row in members.items():
         hand = scratch / name(track) / "LAND-HANDOFF.md"
@@ -202,22 +338,40 @@ def inspect(root, review, args):
     # The owner may have checked optional history outside waitFor. A negative comparison
     # needs its own reviewed projection and an earlier receipt or actual landing.
     via = unique([value.split("=", 1) for value in args.via])
+    projections = unique([value.split("@") for value in args.projection])
+    comparisons = dict(review.get("private_comparisons", {}))
+    require(bool(projections) == bool(comparisons) and not (projections and (claim or via)),
+            "private projections require exact pins and cannot support a claim")
+    count = 0
     owner = scratch / member / "provisional-2167/manifest.json"
     require(str(owner) in observed or not owner.exists(), "missing owner evidence")
     if str(owner) in observed:
         sources = {**companions, **review["pins"]}
-        for row in board["read"](owner)["pins"]:
+        history = board["read"](owner)["pins"]
+        require(not projections or projections.keys() == {row["repo"] for row in history},
+                "incomplete private projections")
+        for row in history:
             track, repo = name(row["track"]), name(row["repo"])
             pin = commit(row["revision"])
             require(sources.get(repo) == row["head"], f"{repo}: source or companion drift")
-            if track in prefix and not claim:
+            if track in group or (track in prefix and not claim):
                 require(revisions(track)[repo] == pin, f"{track}: source changed")
             else:
                 require(live.verify(track) == "landed", f"{track}: missing landing")
-                ancestor(repo, pin, revisions(track)[repo])
+                if claim and track in prefix:
+                    ancestor(repo, pin, revisions(track)[repo])
+                else:
+                    require((repo, pin) in revision_rows(track), f"{track}: missing historical source")
             actual = board["ancestor"](root, repo, pin, row["head"])
             require(actual is row["ancestor"], f"{track}: history changed")
-            if not actual:
+            if projections:
+                ancestor(repo, pin, commit(projections[repo]))
+                if not actual:
+                    record = comparisons.pop(track + "@" + repo, {})
+                    require(record.get("source") == pin and record.get("projection") == projections[repo]
+                            and record.get("qualified") is False, f"{track}: wrong private projection")
+                count += 1
+            elif not actual:
                 require(track not in waits and track in via, f"{track}: missing alternative evidence")
                 projection = via.pop(track)
                 require(projection in observed, f"{track}: unreviewed projection")
@@ -225,10 +379,13 @@ def inspect(root, review, args):
                 tip, tree = unique([(name(r), (commit(c), commit(t))) for r, c, t in entries])[repo]
                 require(git(repo, "rev-parse", tip + "^{tree}") == [tree], f"{repo}: wrong projected tree")
                 ancestor(repo, pin, tip)
-    require(not via, "unused alternative evidence")
+    require(not via and not comparisons, "unused alternative evidence")
     require((claimed, pending) == (ordering(queue / "claimed"), ordering(queue)), "FIFO changed during review")
     return dict(member=member, phase="before-claim" if claim else review["mode"],
-                read_only=True, authorized=False, sha256=args.sha256)
+                read_only=True, authorized=False, sha256=args.sha256,
+                projected=count, qualified=False, waits=[t for t in waits if not live.ready(t)],
+                earlier_pending=[t for t in prefix if t in earlier and not live.ready(t)],
+                paired=paired["track"] if paired else None)
 
 
 def main():
@@ -240,6 +397,8 @@ def main():
     parser.add_argument("--atomic", action="append", default=[], metavar="FIRST,SECOND")
     parser.add_argument("--claim", type=int, metavar="N",
                         help="check a reviewed prefix of N against reconciled parents without claiming")
+    parser.add_argument("--supplemental-product", metavar="EXACT_MEMBER")
+    parser.add_argument("--projection", action="append", default=[], metavar="REPO@SHA")
     parser.add_argument("--via", action="append", default=[], metavar="TRACK=PROJECTED_TSV")
     args = parser.parse_args()
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"
