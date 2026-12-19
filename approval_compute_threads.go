@@ -36,6 +36,7 @@ type ThreadFinishPlan struct {
 // One entry in the preview. Branch and target tips pin the conflict check. Run names the authorized execution,
 // and Where names its host in terms the person knows. Check descriptions do not grant permission to run commands.
 type ThreadFinishStep struct {
+	After       string   `json:"after,omitempty"`
 	Thread      string   `json:"thread"`
 	Version     string   `json:"version"`
 	Repository  string   `json:"repository"`
@@ -82,6 +83,17 @@ func threadFinishRef(name string) bool {
 		!strings.HasSuffix(name, "/") && !strings.Contains(name, "//")
 }
 
+// QD-2162. A linked pair is one exact personal merge sequence on the same
+// registered checkout. An id alone never resolves a predecessor across plans.
+func (self ThreadFinishStep) follows(previous ThreadFinishStep) bool {
+	return self.After != "" && self.After == previous.Thread && self.Thread != previous.Thread &&
+		self.Repository == previous.Repository && self.Session != "" && self.Session == previous.Session &&
+		self.Remote == previous.Remote && self.Destination == previous.Destination && self.Target == previous.Target &&
+		self.Where == previous.Where && self.Base == previous.Base && self.Branch != previous.Branch &&
+		self.Run != previous.Run && self.Version != previous.Version && self.Update &&
+		previous.Practice == ThreadFinishMerge && self.Practice == ThreadFinishMerge
+}
+
 // Check the plan's shape before a device builds or displays it. The owner and the current repository state are
 // checked a second time when a decision arrives, before the run is given any authority.
 func (self *ThreadFinishPlan) valid() bool {
@@ -89,6 +101,8 @@ func (self *ThreadFinishPlan) valid() bool {
 		return false
 	}
 	seen := map[string]bool{}
+	previous := map[string]ThreadFinishStep{}
+	branches := map[[2]string]bool{}
 	first := self.Items[0]
 	for _, item := range self.Items {
 		if seen[item.Thread] || !threadFinishHex(item.Thread, recordIdByteCount) || !threadFinishHex(item.Version, recordIdByteCount) ||
@@ -102,6 +116,13 @@ func (self *ThreadFinishPlan) valid() bool {
 			return false
 		}
 		seen[item.Thread] = true
+		key := strings.TrimRight(item.Repository, "/")
+		branch := [2]string{key, item.Branch}
+		if item.After != "" && (self.Always || branches[branch] || !item.follows(previous[key])) {
+			return false
+		}
+		previous[key] = item
+		branches[branch] = true
 		if self.Always && (item.Repository != first.Repository || item.Destination != first.Destination || item.Remote != first.Remote || item.Target != first.Target || item.Practice != first.Practice) {
 			return false
 		}
@@ -124,7 +145,11 @@ func (self *ThreadFinishPlan) valid() bool {
 func (self ThreadFinishStep) Commands() [][]string {
 	var commands [][]string
 	if self.Update {
-		commands = append(commands, []string{"git", "merge", "--no-edit", self.Base})
+		target := self.Base
+		if self.After != "" {
+			target = "refs/heads/" + self.Target
+		}
+		commands = append(commands, []string{"git", "merge", "--no-edit", target})
 	}
 	if len(self.Commit) != 0 {
 		commands = append(commands, append([]string{"git", "add", "--"}, self.Commit...), []string{"git", "commit", "-m", "Finish " + self.Branch})
@@ -142,9 +167,14 @@ func (self *ThreadFinishPlan) Lines() []string {
 	if self.Always {
 		lines = append(lines, "Always finish work in "+self.Items[0].Repository+" by this practice until revoked")
 	}
+	previous := map[string]string{}
 	for i, item := range self.Items {
 		lines = append(lines, fmt.Sprintf("%d. %s  %s (%s)", i+1, item.Repository, item.Branch, item.Tip),
 			"Run on "+item.Where, "Push destination "+item.Destination, "Target "+item.Target+" ("+item.Base+")")
+		if item.After != "" {
+			lines = append(lines, "Use only the verified merge of "+previous[item.After]+" into "+item.Target+" after its checks pass again")
+		}
+		previous[item.Thread] = item.Branch
 		if item.Session != "" {
 			lines = append(lines, "Session "+item.Session)
 		}
@@ -297,7 +327,7 @@ func (self ProgramStandingFinish) line() string {
 // Membership in a signed scope alone cannot spend an approval. The scheduler must recheck live
 // execution, ownership, branch evidence, template restrictions and taint for each proposed effect.
 func (self *ProgramStandingApproval) IncludesThreadFinish(step ThreadFinishStep) bool {
-	if self == nil {
+	if self == nil || step.After != "" {
 		return false
 	}
 	scope := ProgramStandingFinish{
