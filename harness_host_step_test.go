@@ -234,6 +234,11 @@ func TestHarnessHostsRemoteReaderAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, text := range []string{`{"ok":false,"ok":true}`, `{"ok":false,"\u006fk":true}`} {
+		if answer, err := parentCheck(ctx, agent, text); err != errHarnessReaderAnswer || answer != "" || agent.run.readerValues("true", "false") {
+			t.Fatal("ambiguous answer reached the parent or its marker")
+		}
+	}
 	world.journal.stateLock.Lock()
 	world.journal.gate = func(*HarnessJournalNode) error { return errHarnessReaderAnswer }
 	world.journal.stateLock.Unlock()
