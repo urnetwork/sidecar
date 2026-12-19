@@ -374,6 +374,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-14",
 				why:   "OpenSSH's algorithm names, ssh-mldsa44-ed25519@openssh.com among them, which the SSH wire format fixes; no host",
 			},
+			"cli/harness_console_skills_test.go github.com": {
+				since: "2026-12-19",
+				why:   "§43.15 names the featured obra/superpowers repository. The console must show its GitHub URL before consent.",
+			},
 			"cloud_aws_sigv4_test.go example.amazonaws.com": {
 				since: "2026-12-16",
 				why:   "AWS's published Signature Version 4 test suite, whose host is part of each signed vector",
@@ -485,6 +489,50 @@ func defaultCheckSettings() *checkSettings {
 			"oauth_definition_test.go www.googleapis.com": {
 				since: "2026-11-29",
 				why:   "DESIGN-COMPUTE §25.4's table fixes Google's API host and its calendar scopes, which name it, which the test holds the staging definition's fixture to",
+			},
+			"program_import_change_test.go github.com": {
+				since: "2026-12-19",
+				why:   "§43.6 resolves owner/repo to GitHub. The §43.16 comparison fixture accepts only that source and its two pinned commits.",
+			},
+			"program_import_featured_get_test.go github.com": {
+				since: "2026-12-19",
+				why:   "The §43.14 import notice identifies the GitHub URL resolved from the §43.6 shorthand.",
+			},
+			"program_import_featured_get_test.go registry.npmjs.org": {
+				since: "2026-12-19",
+				why:   "The review must disclose the §43.15 npm registry even with setup off.",
+			},
+			"program_import_featured_test.go registry.npmjs.org": {
+				since: "2026-12-19",
+				why:   "The §43.15 npm setup entry must match the registry in the reviewed host list.",
+			},
+			"program_import_featured_tree_test.go github.com": {
+				since: "2026-12-19",
+				why:   "§43.15 binds a featured tree to its GitHub repository. A different owner on the same host must fail.",
+			},
+			"program_import_public_test.go api.github.com": {
+				since: "2026-12-19",
+				why:   "The §43.16 comparison of GitHub commits must address the GitHub API.",
+			},
+			"program_import_public_test.go bitbucket.org": {
+				since: "2026-12-19",
+				why:   "§43.6 accepts Bitbucket pages. Its archive uses the get path and a twelve-character commit prefix in the root.",
+			},
+			"program_import_public_test.go codeberg.org": {
+				since: "2026-12-19",
+				why:   "§43.6 recognizes a Codeberg page without a .git suffix and fetches the archive on that host.",
+			},
+			"program_import_public_test.go codeload.github.com": {
+				since: "2026-12-19",
+				why:   "The GitHub archive for §43.6 uses the codeload host listed in §43.15.",
+			},
+			"program_import_public_test.go github.com": {
+				since: "2026-12-19",
+				why:   "The §43.6 GitHub repository URL must resolve to the separate archive host.",
+			},
+			"program_import_public_test.go gitlab.com": {
+				since: "2026-12-19",
+				why:   "§43.6 accepts GitLab pages. Its archive stays on GitLab and names the pinned commit in both directory and filename.",
 			},
 			"record_presence_attest_test.go ur.io": {
 				since: "2026-11-09",
