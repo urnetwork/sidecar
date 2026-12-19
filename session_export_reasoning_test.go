@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -123,6 +124,23 @@ func TestScrubSessionExportReasoning(t *testing.T) {
 			t.Fatal("missing named record", err)
 		}
 		row := page.Rows[0]
+		streams, _ := reader.Reader().Streams(world.world.vaultId)
+		var byCopy *sidecar.RecordQueryCopy
+		for _, stream := range streams {
+			if len(entry.Copies) > 0 && stream.StreamSidecarId == entry.Copies[0].StreamSidecarId && stream.RefId != (sidecar.Id{}) {
+				byCopy = &sidecar.RecordQueryCopy{RefId: stream.RefId, Path: entry.Copies[0].Path}
+				break
+			}
+		}
+		if byCopy == nil {
+			t.Fatal("missing synthetic copy")
+		}
+		copied, err := projection.Query(t.Context(), &sidecar.RecordQueryArgs{Copy: byCopy})
+		if err != nil || len(copied.Rows) != 1 || copied.Rows[0].EntryId != entry.EntryId ||
+			copied.Rows[0].Stub != row.Stub || !reflect.DeepEqual(copied.Rows[0].Fields, row.Fields) {
+			t.Error("named and copy queries returned different projections", err)
+		}
+
 		switch id {
 		case publicId:
 			if row.Stub || row.Fields["content"] != hex.EncodeToString([]byte(ordinary)) {

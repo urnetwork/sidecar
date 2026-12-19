@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -105,4 +106,32 @@ func TestScrubHistoryReasoningPieces(t *testing.T) {
 	check("another run", false, piece, parent(NewId(), "words", hash[:]))
 	check("changed hash", false, piece, parent(run, "words", make([]byte, sha256.Size)))
 	check("plan", false, piece, parent(run, "sidecarPlanReasoning", hash[:]))
+	// Existing content and copies contain original openings. A piece
+	// arriving in either has no authenticated local parent.
+	original := func(entry *RecordReadEntry, allow bool) {
+		t.Helper()
+		opening := &protocol.Opening{Header: entry.SignedBytes, Salt: entry.Salt, Body: entry.Body}
+		if _, err := VerifyRecordOpening(opening); err != nil {
+			t.Fatal(err)
+		}
+		packet, err := proto.Marshal(&protocol.DisclosurePacket{
+			Version: RecordDisclosurePacketVersion, LogId: world.auth.logId.Bytes(),
+			Entries: []*protocol.DisclosedEntry{{Opening: opening}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, _, err := recordDisclosureContent(world.auth, [][]byte{packet})
+		if allow && (err != nil || len(content) != 1) || !allow && (!errors.Is(err, ErrRecordDisclosureArgs) || len(content) != 0) {
+			t.Error("incorrect content-opening refusal", err)
+		}
+		nested := seal(run, RecordKindCopy, &protocol.CopyBody{Entries: []*protocol.Opening{opening}})
+		if recordFileBodyAllowed(world.auth, nested) != allow {
+			t.Error("incorrect nested-opening refusal")
+		}
+	}
+	original(plain, true)
+	original(private, false)
+	original(piece, false)
+
 }
