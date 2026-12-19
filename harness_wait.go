@@ -300,7 +300,7 @@ func (self *Harness) RunWaits(runId Id) *HarnessRunWaits {
 // earlier holder's release, the local fsync, or the next free agent slot.
 func (self harnessWaitRow) eventDeadline() bool {
 	switch self.row {
-	case "K-6", "K-19", "K-20", "K-25", "K-26", "K-33":
+	case "K-6", "K-19", "K-20", "K-23", "K-25", "K-26", "K-33":
 		return true
 	}
 	return false
@@ -313,9 +313,9 @@ func (self harnessWaitRow) allows(holds HarnessWaitHolds) bool {
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
 	case "K-13":
 		return holds == HarnessWaitHoldsRun
-	case "K-6", "K-7", "K-8", "K-17", "K-18", "K-25", "K-32", "K-33":
+	case "K-5", "K-24", "K-6", "K-7", "K-8", "K-17", "K-18", "K-25", "K-32", "K-33":
 		return holds == HarnessWaitHoldsAgent
-	case "K-19", "K-20", "K-22", "K-26", "K-29", "K-30", "K-54", "K-56", "K-57", "K-58", "K-59", "K-65", "K-74", "K-81":
+	case "K-19", "K-20", "K-21", "K-22", "K-23", "K-26", "K-29", "K-30", "K-54", "K-56", "K-57", "K-58", "K-59", "K-65", "K-74", "K-81":
 		return holds == HarnessWaitHoldsCall
 	case "K-55":
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
@@ -416,15 +416,6 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		return atDeadline()
 	}
 	return answer
-}
-
-// A detached watcher checks that a steer was consumed once the prompt ends.
-// It holds no call, agent or run, and never waits after the agent closes.
-func harnessAwaitUnseen(ctx context.Context, ready <-chan struct{}) {
-	select {
-	case <-ready:
-	case <-ctx.Done():
-	}
 }
 
 // Emits a wait event as agentId's; one that does not emit is logged, never fatal to the wait.

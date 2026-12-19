@@ -241,6 +241,7 @@ func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T
 	// Exercise the in-turn dialog. The parked variant is covered by the parked dialog tests.
 	settings := DefaultHarnessSettings()
 	settings.ParkCalls = false
+	settings.JobForegroundLimit = 30 * time.Minute
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
 		readName:   makeTool(readName, HarnessToolTierRead, startRead, holdRead),
 		askName:    ask,
@@ -338,6 +339,7 @@ func TestHarnessMeasuredWorkExcludesRetryAndNativeApprovalWaits(t *testing.T) {
 	// Measure the approval while it holds the current turn, including its cancellation.
 	settings := DefaultHarnessSettings()
 	settings.ParkCalls = false
+	settings.JobForegroundLimit = 30 * time.Minute
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{toolName: harnessTestSpec(tool, false, HarnessProfileLocal)},
 		&HarnessArgs{Settings: settings, Gate: approval.gate, Approvals: approval.approvals, Observer: func(_ Id, event *HarnessEvent) {
 			if event.Type == HarnessEventApprovalPending {

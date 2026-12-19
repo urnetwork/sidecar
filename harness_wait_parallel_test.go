@@ -74,6 +74,13 @@ func TestHarnessParallelStreamReadBeforeEnd(t *testing.T) {
 
 // A truncated response keeps the read in the record, but its text never reaches the next request.
 func TestHarnessParallelStreamCut(t *testing.T) {
+	for _, background := range []bool{false, true} {
+		testHarnessParallelStreamCut(t, background)
+	}
+}
+
+// A cut read stays out of context even when it has already become a job.
+func testHarnessParallelStreamCut(t *testing.T, background bool) {
 	tools := map[string]*HarnessToolSpec{
 		"read": harnessLoopTool("read", "", HarnessToolTierRead, func(context.Context, []byte) (*HarnessToolResult, error) {
 			return &HarnessToolResult{Text: "discard this read", Trust: HarnessToolTrusted}, nil
@@ -86,7 +93,11 @@ func TestHarnessParallelStreamCut(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, tools, nil)
 	agent := world.agent(t, nil)
 	log := harnessCollect(t, agent)
-	first := harnessToolsCall([3]string{"first", "read", `{"path":"a"}`}, [3]string{"second", "write", `{"path":"b"}`})
+	args := `{"path":"a"}`
+	if background {
+		args = `{"path":"a","background":true}`
+	}
+	first := harnessToolsCall([3]string{"first", "read", args}, [3]string{"second", "write", `{"path":"b"}`})
 	for _, event := range first.events {
 		if event.Kind == InferEventUsage {
 			event.Usage.OutputTokens = 1000000
@@ -95,6 +106,13 @@ func TestHarnessParallelStreamCut(t *testing.T) {
 	world.router.script(first, harnessTextCall("done"))
 	harnessPromptIdle(t, agent, "a cut response")
 	log.until(t, HarnessEventAgentSettled)
+	if background {
+		actual := agent.(*harnessAgent)
+		actual.jobs.workers.Wait()
+		if len(actual.jobs.unread(100)) != 0 || len(world.router.made()) != 2 {
+			t.Fatal("a discarded job remained visible")
+		}
+	}
 	for _, id := range []string{"first", "second"} {
 		if got := testHarnessAskToolText(t, world.router.made()[1], id); !strings.Contains(got, "output token limit") || strings.Contains(got, "discard this read") {
 			t.Fatalf("cut %s: %s", id, got)
@@ -131,7 +149,10 @@ func TestHarnessParallelKeys(t *testing.T) {
 		completed = append(completed, call.ToolCallId())
 		return &HarnessToolResult{Text: call.ToolCallId(), Trust: HarnessToolTrusted}, nil
 	})
-	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"write": tool}, nil)
+	// Keep this call foreground through the full minute of key contention.
+	settings := DefaultHarnessSettings()
+	settings.JobForegroundLimit = 2 * time.Minute
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"write": tool}, &HarnessArgs{Settings: settings})
 	agent := world.agent(t, nil)
 	log := harnessCollect(t, agent)
 	world.router.script(harnessToolsCall([3]string{"a1", "write", `{"path":"a.txt"}`}, [3]string{"b", "write", `{"path":"b.txt"}`},

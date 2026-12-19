@@ -189,6 +189,9 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 		return &HarnessToolResult{Text: string(out), Details: out, Trust: HarnessToolUntrusted}, nil
 	}
 	capture := newHarnessEnclaveProcess(self.settings)
+	if call.job != nil {
+		call.job.watch(capture.snapshot)
+	}
 	process, err := self.container.Exec(ctx, &EnclaveContainerExec{
 		User:   harnessBashUser,
 		Argv:   []string{harnessBashShellPath, harnessBashShellFlag, *in.Command},

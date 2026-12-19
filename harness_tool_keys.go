@@ -173,11 +173,28 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 			key.Writes = true
 		}
 		return []HarnessToolKey{key}
+	case HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop:
+		// The job owns the file keys. Its controller must be able to stop
+		// it even while an otherwise exclusive job owns the entire workspace.
+		return []HarnessToolKey{}
 	case "agent_wait", "agent_prompt", "agent_stop", "agent_send":
 		var target struct {
-			Agent string `json:"agent"`
+			Agent  string   `json:"agent"`
+			Agents []string `json:"agents"`
 		}
 		if json.Unmarshal(args, &target) == nil {
+			if tool.Name() == HarnessToolAgentWait && len(target.Agents) > 0 {
+				keys := make([]HarnessToolKey, 0, len(target.Agents))
+				for _, name := range target.Agents {
+					if agentTool, ok := tool.(*harnessAgentTool); ok {
+						if agent, err := agentTool.harness.agentByIdOrName(name); err == nil {
+							name = agent.id.String()
+						}
+					}
+					keys = append(keys, HarnessToolKey{Kind: "agent", Name: name})
+				}
+				return keys
+			}
 			if agentTool, ok := tool.(*harnessAgentTool); ok {
 				if agent, err := agentTool.harness.agentByIdOrName(target.Agent); err == nil {
 					target.Agent = agent.id.String()

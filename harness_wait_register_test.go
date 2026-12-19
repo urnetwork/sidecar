@@ -33,11 +33,10 @@ import (
 // The rows of Appendix K a run's work waits on whose waits the code makes its own way, not yet through Harness.Wait,
 // each with the sections its code lives in. The rows this file's test finds named in the code are not listed.
 var harnessWaitRowsAwaitingCode = map[string]string{
-	"K-2": "§5.7", "K-3": "§6.3", "K-4": "§5.3, §6.6", "K-5": "§6.4, §34.9",
+	"K-2": "§5.7", "K-3": "§6.3", "K-4": "§5.3, §6.6",
 	"K-9": "§6.6", "K-10": "§6.6", "K-11": "§6.5",
 	"K-12": "§6.5", "K-14": "§6.5", "K-15": "§6.5", "K-16": "§6.5",
-	"K-21": "§34.6", "K-23": "§34.6, §35.15",
-	"K-24": "§34.6", "K-27": "§7.7, §24.5, §34.10",
+	"K-27": "§7.7, §24.5, §34.10",
 	"K-28": "§7.7, §11.9, §34.13", "K-31": "§7.8, §20.4",
 	"K-34": "§7.10, §20.9", "K-35": "§7.12, §34.11",
 	"K-36": "§7.12", "K-37": "§7.12, §46.9", "K-38": "§7.12", "K-39": "§7.12", "K-40": "§7.5, §15.1, §15.2",

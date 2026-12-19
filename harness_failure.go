@@ -32,6 +32,10 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		return false, stop
 	}
 	options := []string{HarnessFailureRetry, HarnessFailureAnotherModel, HarnessFailureLocal}
+	providers := self.offerProviders(ctx)
+	if 0 < len(providers) {
+		options = append(options, HarnessFailureAnotherProvider)
+	}
 	message := failure.Message
 	if failure.Code == InferErrorInsufficientQuota {
 		switch failure.Reason {
@@ -70,6 +74,11 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		switch *response.Value {
 		case HarnessFailureRetry:
 			return true, nil
+		case HarnessFailureAnotherProvider:
+			picked, end := self.pickProvider(ctx, providers)
+			if end != nil || picked {
+				return picked, end
+			}
 		case HarnessFailureAnotherModel:
 			picked, end := self.pickModel(ctx, failure)
 			if end != nil {

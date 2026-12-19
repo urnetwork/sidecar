@@ -83,7 +83,8 @@ var (
 
 // harness.agent's params.
 type HarnessAgentParams struct {
-	Network string `json:"network,omitempty"`
+	Hedge   HarnessHedge `json:"hedge,omitempty"`
+	Network string       `json:"network,omitempty"`
 	// An open agent's id.
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
@@ -427,6 +428,14 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
+				if params.Hedge != "" {
+					if !person(ctx, call) {
+						return nil, ErrHarnessPersonOnly
+					}
+					if agent != nil {
+						return nil, fmt.Errorf("%w: hedge applies when an agent starts", ErrHarnessSpecInvalid)
+					}
+				}
 				runBudget, err := harnessDaemonRunBudget(params.RunBudgetUsd)
 				if err != nil {
 					return nil, err
@@ -456,7 +465,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
 					Budget: runBudget})
 				if err != nil {
 					return nil, err

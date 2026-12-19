@@ -290,6 +290,13 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventAttestation:
 		self.attestationWithLock(event)
 	case HarnessEventUsage:
+		if move := harnessTerminalString(event, "providerMove"); move != "" {
+			self.noteWithLock(prefix, move)
+		}
+		var hedges, cost uint64
+		if event.TurnMeter() == nil && event.Decode("hedges", &hedges) && event.Decode("hedgeNanoUsd", &cost) {
+			self.noteWithLock(prefix, fmt.Sprintf("hedges %d (%s)", hedges, harnessMeterMoney(cost)))
+		}
 		event.Decode("chargeNanoUsd", &self.status.chargeNanoUsd)
 		event.Decode("runNanoUsd", &self.status.runNanoUsd)
 		if model := harnessTerminalString(event, "model"); model != "" {
