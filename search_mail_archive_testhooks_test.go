@@ -6,13 +6,15 @@ package sidecar
 import (
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Every historical message has a distinct key and the real subject and month.
 func TestSearchMailArchiveRows(t *testing.T) {
 	first := time.Date(2024, time.February, 29, 23, 30, 0, 0, time.UTC)
 	clock := &testTextCheckClock{now: first.Add(90 * 24 * time.Hour)}
-	world, err := NewSearchTestWorld(&SearchTestWorldArgs{RepoId: NewId(), RefId: NewId(), Clock: clock})
+	world, err := NewSearchTestWorld(&SearchTestWorldArgs{RepoId: NewId(), RefId: NewId(), Clock: clock, Kind: protocol.RepoKind_REPO_KIND_MAILBOX})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,11 +43,52 @@ func TestSearchMailArchiveRows(t *testing.T) {
 		}
 	}
 	partition := &SearchTestPartition{All: true, RolledThroughDay: SearchTestBucketStartDay(first), ShardDocumentCount: 20}
-	if err := world.commitShards(t.Context(), world.ref.store(NewId()), clock.Now(), partition, rows); err != nil {
+	root, err := searchTestArchiveRoot(world.kind, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.commitShards(t.Context(), world.ref.store(NewId()), clock.Now(), partition, rows, root); err != nil {
 		t.Fatal(err)
 	}
 	if world.AllByteCount() <= 0 {
 		t.Fatal("missing signed archive")
+	}
+	live, err := world.LiveDocKeys(t.Context())
+	if err != nil || len(live) != batch.Count {
+		t.Fatalf("active mail index returned %d documents: %v", len(live), err)
+	}
+	for key := range seen {
+		if live[key] != 1 {
+			t.Fatal("archive lost a signed message version")
+		}
+	}
+	for _, file := range world.Files() {
+		path, ok := indexParsePath(file.Path, false)
+		if !ok || path.rootNumber != 2 {
+			t.Fatalf("historical mail escaped the current root: %s", file.Path)
+		}
+	}
+}
+
+// Check the typed archive route before accepting a fixture's rows.
+func TestSearchMailArchiveScope(t *testing.T) {
+	for _, tc := range []struct {
+		kind       protocol.RepoKind
+		groupInbox bool
+		mail       bool
+		number     uint32
+	}{
+		{kind: protocol.RepoKind_REPO_KIND_MAILBOX, mail: true, number: 2},
+		{kind: protocol.RepoKind_REPO_KIND_GENERAL, groupInbox: true, mail: true, number: 2},
+		{kind: protocol.RepoKind_REPO_KIND_GENERAL, number: 1},
+	} {
+		root, err := searchTestArchiveRoot(tc.kind, tc.groupInbox, tc.mail)
+		if err != nil || root.number != tc.number || root.newFileHeader(indexFileAllShard, indexLinkedTables()).Extractor != tc.number {
+			t.Fatalf("wrong fixture root or extractor for %+v: %v", tc, err)
+		}
+		if other, err := searchTestArchiveRoot(tc.kind, tc.groupInbox, !tc.mail); err == nil || other != nil {
+			t.Fatalf("accepted the wrong archive kind for %+v", tc)
+		}
 	}
 }
 
