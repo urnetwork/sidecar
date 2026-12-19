@@ -162,7 +162,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	}
 	var grant []sidecar.ProgramStandingFinish
 	var gitWorld *evsgit.World
-	var bundled *evsgit.Device
+	var bundled, sessions *evsgit.Device
 	if mode == standingWithBranch {
 		binary, err := os.Executable()
 		if err != nil {
@@ -173,6 +173,10 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 		gitWorld = evsgit.NewMemberWorld(t, settings, network, world.memberId)
 		writer := gitWorld.Device("writer", nil)
 		bundled = gitWorld.MemberDevice("runner", nil, requester.Identity().ClientId, &sidecartest.FakeGkmSigner{SidecarId: laptop.sidecarId, PrivateKey: laptop.key})
+		sessionSettings := *settings
+		sessionSettings.RepoKind = protocol.RepoKind_REPO_KIND_VAULT
+		sessionWorld := evsgit.NewMemberRepoWorld(t, &sessionSettings, network, world.memberId, world.vaultId)
+		sessions = sessionWorld.MemberDevice("session", nil, requester.Identity().ClientId, &sidecartest.FakeGkmSigner{SidecarId: laptop.sidecarId, PrivateKey: laptop.key})
 		dir := writer.Clone()
 		writer.Commit(dir, "start", map[string]*string{"README.md": evsgit.Text("original\n")})
 		if body, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
@@ -368,7 +372,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	assertStandingActivation(t, requester, answers, world.vaultId, request, filed.ScheduleId, filed.ScheduleEntryId, program, grant)
 	if signed != nil {
 		signed.Check(t, ctx, requester, approvalId, request.Action.Bytes)
-		runStandingBranch(t, world, signed, requester, record, gitWorld, bundled, filed.ScheduleId)
+		runStandingBranch(t, world, signed, requester, record, gitWorld, bundled, sessions, filed.ScheduleId)
 	}
 }
 
@@ -535,7 +539,7 @@ func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRec
 
 // Execute a pair of approved synthetic occurrences against the real journal,
 // Git publication and signed transport, retaining the exact enrolled holder.
-func runStandingBranch(t *testing.T, world *testRecordWorld, signed *sidecar.ProgramFinishWorldForTest, core *sidecar.Sidecar, record *sidecar.SidecarRecord, repo *evsgit.World, bundled *evsgit.Device, schedule sidecar.Id) {
+func runStandingBranch(t *testing.T, world *testRecordWorld, signed *sidecar.ProgramFinishWorldForTest, core *sidecar.Sidecar, record *sidecar.SidecarRecord, repo *evsgit.World, bundled, sessions *evsgit.Device, schedule sidecar.Id) {
 	t.Helper()
 	files := sidecartest.NewFakeStore()
 	directory, err := files.Root().Directory("session", "session")
@@ -556,7 +560,7 @@ func runStandingBranch(t *testing.T, world *testRecordWorld, signed *sidecar.Pro
 		t.Fatal(err)
 	}
 	fixture := &sidecar.GitEvsArgs{Evs: bundled.Client}
-	signed.Exercise(t, core, journal, threads, schedule, world.vaultId, fixture,
+	signed.Exercise(t, core, journal, threads, schedule, world.vaultId, fixture, sessions.Client,
 		func(now time.Time) { world.clock.AdvanceTo(now) })
 	_, _, dir, _ := gitWorldClone(t, repo, bundled, "main", "")
 	content, err := os.ReadFile(filepath.Join(dir, "README.md"))

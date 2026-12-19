@@ -92,7 +92,7 @@ func (self *ProgramFinishWorldForTest) Check(t *testing.T, ctx context.Context, 
 
 // A real scheduler activation must verify both signed claims and their root journals.
 // The fixture does not invoke a model or contact any external provider.
-func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, journal *SessionJournal, store *ThreadStore, schedule, vault Id, fixture *GitEvsArgs, advance func(time.Time)) {
+func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, journal *SessionJournal, store *ThreadStore, schedule, vault Id, fixture *GitEvsArgs, sessions *EvsClient, advance func(time.Time)) {
 	t.Helper()
 	ctx := t.Context()
 	record, err := core.Record()
@@ -114,7 +114,11 @@ func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, jou
 		fixture.Evs.args.Identity().ClientId != core.Identity().ClientId || fixture.Evs.args.Identity().SidecarId != place.Holder {
 		t.Fatal("unavailable isolated repository")
 	}
-	core.leg = &sidecarConnectLeg{sidecar: core, components: []SidecarComponent{&EvsComponent{client: fixture.Evs}}}
+	if sessions == nil || sessions == fixture.Evs || sessions.args.Identity() == nil ||
+		sessions.args.Identity().ClientId != core.Identity().ClientId || sessions.args.Identity().SidecarId != place.Holder {
+		t.Fatal("wrong session client")
+	}
+	core.leg = &sidecarConnectLeg{sidecar: core, components: []SidecarComponent{&EvsComponent{client: sessions}}}
 	defer func() { core.leg = nil }()
 	local := newHarnessSidecarThreads(core, DefaultThreadSettings())
 	local.store = store
@@ -147,6 +151,18 @@ func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, jou
 		nodes := newHarnessSessionJournal(func() (harnessSessionStore, error) { return journal, nil })
 		harness := &Harness{log: NewNoopLogger(), clock: self.clock, settings: DefaultHarnessSettings(), journal: nodes, threads: &harnessThreads{store: local}}
 		agent := &harnessAgent{spec: &HarnessAgentSpec{Program: &origin.program}, harness: harness, id: agentId, run: run, model: start.Approval.Agents[0].Model}
+		harness.sessionClaims = &harnessSessionClaims{open: core.sessionClaimVault, clock: self.clock, settings: harness.settings}
+		take := func() *harnessSessionLease {
+			lease, err := harness.sessionClaims.acquire(ctx, run.Id())
+			if err != nil || lease == nil {
+				t.Fatal("session claim", err)
+			}
+			return lease
+		}
+		agent.lease = take()
+		defer func() { agent.lease.release() }()
+		agent.lifeCtx, agent.lifeCancel = agent.lease.lifetime()
+		defer func() { agent.lifeCancel() }()
 		if err := origin.register(agent); err != nil {
 			t.Fatal("register", err)
 		}
@@ -240,7 +256,7 @@ func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, jou
 		if err != nil || len(versions) != 1 {
 			t.Fatal("expected one prior branch", len(versions), err)
 		}
-		proof := &programBranchProof{running: run, store: store, owner: place, version: versions[0], grant: origin.threads.grants[0]}
+		proof := &programBranchProof{agent: agent, running: run, store: store, owner: place, version: versions[0], grant: origin.threads.grants[0]}
 		if !proof.observed() {
 			v := proof.version
 			row := v.Thread
@@ -253,6 +269,31 @@ func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, jou
 		}
 		if err := proof.current(ctx); err != nil {
 			t.Fatal("previous run not verified", err)
+		}
+		stale := agent.lease
+		agent.lease = nil
+		if proof.current(ctx) == nil {
+			t.Fatal("scheduled grant substituted for current session")
+		}
+		agent.lease = stale
+		// The authenticated head changes while the old lease still appears live locally.
+		released := stale.claim
+		released.Released = true
+		stale.stateLock.Lock()
+		version := stale.version
+		stale.stateLock.Unlock()
+		if _, err := stale.vault.write(ctx, released, version, harness.settings); err != nil {
+			t.Fatal("retire session head", err)
+		}
+		if !stale.live() || proof.current(ctx) == nil || stale.live() {
+			t.Fatal("accepted a stale session claim")
+		}
+		agent.lifeCancel()
+		stale.release()
+		agent.lease = take()
+		agent.lifeCtx, agent.lifeCancel = agent.lease.lifetime()
+		if agent.lease.claim.LeaseId == stale.claim.LeaseId || proof.current(ctx) != nil {
+			t.Fatal("new current session was not verified")
 		}
 		self.checkTemplateRefusal(t, ctx, standing, proof)
 		if err := proof.current(t.Context()); err == nil {
