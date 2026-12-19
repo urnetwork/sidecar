@@ -7,6 +7,7 @@ package sidecar
 
 import "context"
 
+// Keep the approved reader pair bound to the test device and its disclosure sources.
 type recordedSupportFloor struct {
 	*Sidecar
 	policy  *ComputePolicyStore

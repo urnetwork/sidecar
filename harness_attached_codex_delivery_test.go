@@ -28,7 +28,7 @@ func (self *testAttachedCodexPeer) Settings(ctx context.Context) (AttachedCodexS
 	return self.settings, ctx.Err()
 }
 
-// Poll one available notification without any wall-clock timing.
+// Return the next recorded event immediately, or nil when the queue is empty.
 func (self *testAttachedCodexPeer) Poll(ctx context.Context) (*AttachedCodexEvent, error) {
 	if len(self.events) == 0 {
 		return nil, ctx.Err()

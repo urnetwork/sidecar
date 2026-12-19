@@ -1,5 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// Check release pins and replay recorded paths locally. Only an operator selects a live driver.
 package conformance
 
 import (

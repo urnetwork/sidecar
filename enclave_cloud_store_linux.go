@@ -12,8 +12,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// NewEnclaveCloudVolumes wires the fixed measured recipes. Both real
-// block probes happen inside Boot, after the closed firewall is installed.
+// Prepare both measured volume recipes without probing the devices.
+// Boot installs the closed firewall before either block probe runs.
 func NewEnclaveCloudVolumes(cloud string, log Logger) (*EnclaveScratchVolume, *EnclaveCloudStore, error) {
 	data := enclaveCloudDiskSettings()
 	scratch := DefaultEnclaveScratchSettings()

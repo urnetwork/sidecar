@@ -1,5 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// Verify delivery order and fallback when a pinned path fails conformance.
 package sidecar
 
 import (
