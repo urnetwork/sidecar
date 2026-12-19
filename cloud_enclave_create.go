@@ -186,15 +186,25 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 	return nil
 }
 
+// A spent nonce can only be resumed on this wizard with its matching verified pass. Check before
+// scheduling a background run and again at admission (QD-1669).
+func (self *CloudWizard) verifiedEnclaveRun(record *CloudStackRecord) (*cloudEnclaveRun, error) {
+	run := self.enclaveRun(record.StackId)
+	if run == nil || run.verified == nil || record.SidecarId == nil || run.verified.SidecarId != *record.SidecarId ||
+		!bytes.Equal(run.nonce, record.Nonce) {
+		return nil, cloudRefusal(CloudCodeEvidence, "the enclave's provisioning was interrupted after its evidence: delete the stack and create it again (QD-1669)")
+	}
+	return run, nil
+}
+
 // The admit step of an enclave kind (the file's comment): pending "admission" until the admission takes effect, then
 // the settings sent.
 func (self *cloudCreateRun) enclaveAdmit(ctx context.Context, record *CloudStackRecord) (string, error) {
 	wizard := self.wizard
 	provider := wizard.args.Enclaves
-	run := wizard.enclaveRun(record.StackId)
-	if run == nil || run.verified == nil || record.SidecarId == nil || run.verified.SidecarId != *record.SidecarId ||
-		!bytes.Equal(run.nonce, record.Nonce) {
-		return "", cloudRefusal(CloudCodeEvidence, "the enclave's provisioning was interrupted after its evidence: delete the stack and create it again (QD-1669)")
+	run, err := wizard.verifiedEnclaveRun(record)
+	if err != nil {
+		return "", err
 	}
 	admitted, err := provider.Admitted(run.verified.SidecarId)
 	if err != nil {

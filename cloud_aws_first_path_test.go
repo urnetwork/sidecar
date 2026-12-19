@@ -187,6 +187,40 @@ func TestCloudAwsDaemonCreateThroughTheConsole(t *testing.T) {
 			t.Errorf("a reply holds %q", secret)
 		}
 	}
+
+	// No VM read, borrowed key or account choice is needed to open this stack's own console.
+	if err := world.ForgetCredential(record.StackId); err != nil {
+		t.Fatal(err)
+	}
+	existing := &sidecar.DaemonCloudSignInBeginParams{CloudSignInBeginArgs: sidecar.CloudSignInBeginArgs{StackId: record.StackId}}
+	for _, answer := range []string{strings.ReplaceAll(returnLink, credential.Account, "000000000001"), returnLink} {
+		before := len(aws.Calls())
+		opened := &sidecar.CloudSignInStart{}
+		if err := world.Call(t, sidecar.DaemonMethodCloudSignInBegin, existing, false, opened); err != nil ||
+			opened.Cloud != sidecar.CloudAws || len(aws.Calls()) != before {
+			t.Fatalf("signing in here required VM access: %v", err)
+		}
+		outputs, err := url.Parse(opened.Url)
+		if err != nil || outputs.Host != console.Host || outputs.Query().Get("region") != "us-east-2" ||
+			!strings.Contains(outputs.Fragment, "stackId=ur-"+record.StackId.String()) {
+			t.Fatal("the console did not open on the selected stack and region")
+		}
+		endHere := &sidecar.DaemonCloudSignInEndParams{SignInId: opened.SignInId, Answer: answer}
+		kept := &sidecar.CloudCredential{}
+		err = world.Call(t, sidecar.DaemonMethodCloudSignInEnd, endHere, false, kept)
+		if answer != returnLink {
+			if cloudAwsTestCode(err) != sidecar.CloudCodeSignIn || len(aws.Calls()) != before {
+				t.Fatal("another account reached AWS")
+			}
+			continue
+		}
+		if err != nil || kept.Account != credential.Account || kept.StackId != record.StackId {
+			t.Fatalf("the console return did not complete the sign-in: %v", err)
+		}
+	}
+	if err := world.Call(t, sidecar.DaemonMethodCloudStatus, stackParams, false, status); err != nil || status.Vm.State != "running" {
+		t.Fatalf("the new AWS credential did not read the VM: %v", err)
+	}
 }
 
 // A device's keychain in memory.

@@ -202,4 +202,42 @@ func TestCloudGcpDaemonCreateToAdmission(t *testing.T) {
 	if strings.Contains(string(encoded), "ur-authkey-") {
 		t.Error("a reply holds the invite")
 	}
+
+	// Sign in again without a credential. No VM read occurs until the person returns from Google.
+	if err := world.ForgetCredential(record.StackId); err != nil {
+		t.Fatal(err)
+	}
+	existing := &sidecar.DaemonCloudSignInBeginParams{CloudSignInBeginArgs: sidecar.CloudSignInBeginArgs{StackId: record.StackId}}
+	for _, project := range []string{"another-project", ""} {
+		before := len(fake.Calls())
+		opened := &sidecar.CloudSignInStart{}
+		if err := world.Call(t, sidecar.DaemonMethodCloudSignInBegin, existing, false, opened); err != nil ||
+			opened.Cloud != sidecar.CloudGcp || len(fake.Calls()) != before {
+			t.Fatalf("signing in here required VM access: %v", err)
+		}
+		callback, err := fake.Approve(opened.Url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := json.Marshal(map[string]string{"redirect_url": callback, "project": project})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before = len(fake.Calls())
+		endHere := &sidecar.DaemonCloudSignInEndParams{SignInId: opened.SignInId, Answer: string(answer)}
+		kept := &sidecar.CloudCredential{}
+		err = world.Call(t, sidecar.DaemonMethodCloudSignInEnd, endHere, false, kept)
+		if project != "" {
+			if testCloudGcpRpcCode(err) != sidecar.CloudCodeSignIn || len(fake.Calls()) != before {
+				t.Fatal("another project reached Google")
+			}
+			continue
+		}
+		if err != nil || kept.Account != testCloudGcpProject || kept.StackId != record.StackId {
+			t.Fatalf("the browser callback alone did not complete the sign-in: %v", err)
+		}
+	}
+	if err := world.Call(t, sidecar.DaemonMethodCloudStatus, stackParams, false, status); err != nil || status.Vm.State != "running" {
+		t.Fatalf("the new Google credential did not read the VM: %v", err)
+	}
 }

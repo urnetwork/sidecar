@@ -132,7 +132,7 @@ func (self *Daemon) ShouldIdleExit() bool {
 }
 
 // When the daemon will have been idle for IdleExitTimeout, and whether it may idle out at all: false for a unit-run
-// daemon, with no timeout, or with a session open.
+// daemon, with no timeout, with a session open or during a cloud create.
 func (self *Daemon) idleAt() (time.Time, bool) {
 	timeout := self.settings.Local.IdleExitTimeout
 	if !self.settings.AutoSpawned || timeout <= 0 {
@@ -140,7 +140,7 @@ func (self *Daemon) idleAt() (time.Time, bool) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if 0 < len(self.sessions) {
+	if 0 < len(self.sessions) || 0 < self.cloudCreateCount {
 		return time.Time{}, false
 	}
 	return self.lastActivity.Add(timeout), true
