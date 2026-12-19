@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><a href="#accounts-devices-closed">Android · Closed</a><span>Connect · Account · Leaderboard · Support</span><a href="#accounts-devices-open">Open</a><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -11537,6 +11537,368 @@ Choose a network to offer a session.</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>TM1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-team-title">Delete a Team</strong>Keep the Team and personal-network authorization checks separate. Remove the final retained totals only together and in the eligible prune transaction.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="mail-safety">
+<header>
+<h2>Mail actions and device fill</h2>
+<p>Check the origin before filling a login or opening a link. Compare unsent text, an approval request and actual delivery. The examples never open a site, access credentials or send mail.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Mail actions and device fill">
+<a href="#mail-safety-pick"><b>B8</b>Fill an Android app</a>
+<a href="#mail-safety-confirm"><b>B8</b>Verified app</a>
+<a href="#mail-safety-browser"><b>B8</b>Approved browser</a>
+<a href="#mail-safety-locked"><b>B8</b>Locked device</a>
+<a href="#mail-safety-cannot"><b>B8</b>Unverified request</a>
+<a href="#mail-safety-images"><b>B12</b>Remote images blocked</a>
+<a href="#mail-safety-link"><b>B12</b>Review before opening</a>
+<a href="#mail-safety-unsafe"><b>B12</b>Hidden destination</a>
+<a href="#mail-safety-folders"><b>B4</b>Inbox menu</a>
+<a href="#mail-safety-undo"><b>B12</b>Just deleted</a>
+<a href="#mail-safety-trash"><b>B4</b>Viewing Trash</a>
+<a href="#mail-safety-putback"><b>B12</b>After Undo expires</a>
+<a href="#mail-safety-outbox"><b>B1</b>Outbox visible</a>
+<a href="#mail-safety-draft"><b>B12</b>Draft in memory</a>
+<a href="#mail-safety-address"><b>B14</b>Rotated address</a>
+<a href="#mail-safety-offline"><b>B1</b>Receiver unavailable</a>
+<a href="#mail-safety-approval"><b>B12</b>Before automatic delivery</a>
+<a href="#mail-safety-once"><b>B12</b>When approval sends</a>
+<a href="#mail-safety-outcomes"><b>B12</b>Outcomes by domain</a>
+<a href="#mail-safety-persisted"><b>B4</b>With both mailbox capabilities</a>
+<a href="#mail-safety-search"><b>B5</b>Sensitive mail excluded</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="mail-safety-pick" aria-labelledby="mail-safety-pick-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android · One fill request</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Which login?</h3>
+<div class="ex-row"><span>Requesting app<small>Bookshop</small></span></div>
+<p>Choose a saved login first. Burner will check that its site authorizes this app.</p>
+<div class="ex-row"><span>books.example<small>sam · Work</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#mail-safety-confirm">Check this login</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-pick-title">Fill an Android app</strong>A native app does not name a site. After selection verify the HTTPS asset links for the package and every current signer. Keep no copy of that response.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-confirm" aria-labelledby="mail-safety-confirm-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android · One fill request</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Fill Bookshop?</h3>
+<span class="ex-tag ex-ok">Verified for books.example</span>
+<div class="ex-row"><span>Account<small>sam · Work</small></span></div>
+<div class="ex-row"><span>Password<small>••••••••</small></span></div>
+<div class="ex-row"><span>One-time code<small>Hidden</small></span></div>
+<div class="ex-ops"><span class="ex-main">Fill once</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-confirm-title">Verified app</strong>Use the OS-granted request with device keys and required unlock. Passwords, codes and passkeys share this short window. Close it after answering.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-browser" aria-labelledby="mail-safety-browser-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android · One fill request</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Fill books.example?</h3>
+<div class="ex-row"><span>Request<small>Recognized browser · books.example</small></span></div>
+<div class="ex-row"><span>Login<small>sam · Work</small></span></div>
+<div class="ex-ops"><span class="ex-main">Use passkey</span><span>Choose another login</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-browser-title">Approved browser</strong>Accept a reported domain only from a listed browser with its expected release certificate. Keep iOS behavior separate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-locked" aria-labelledby="mail-safety-locked-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android · One fill request</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Unlock to fill</h3>
+<p>Use your device unlock to continue. No login has been shared.</p>
+<div class="ex-ops"><span class="ex-main">Unlock</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-locked-title">Locked device</strong>Show no saved entries before the necessary unlock. Cancellation or expiry closes this request.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-cannot" aria-labelledby="mail-safety-cannot-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android · One fill request</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Can’t fill here</h3>
+<p>The app or site couldn’t be verified. No details were shared.</p>
+<div class="ex-ops"><span>Close</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-cannot-title">Unverified request</strong>Refuse an unlisted browser, an incomplete signer match or a failed check. No partial response escapes.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-images" aria-labelledby="mail-safety-images-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your order is ready</h3>
+<div class="ex-row"><span>Bookshop<small>orders@books.example</small></span></div>
+<div class="ex-chunk">
+<h4>Remote images are off</h4>
+<p>The sender could learn when you load this image.</p>
+<div class="ex-ops"><span>Load image</span></div>
+</div>
+<p>Your order is ready to collect.</p>
+<div class="ex-ops"><a href="#mail-safety-link">Review link</a><a href="#mail-safety-undo">Delete</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-images-title">Remote images blocked</strong>No image request is made by opening a message. Read the text without fetching remote content.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-link" aria-labelledby="mail-safety-link-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Open in your browser?</h3>
+<h4>xn--bcher-kva.example</h4>
+<code>https://xn--bcher-kva.example/pickup?order=42</code>
+<p>The browser will connect only if you open this link.</p>
+<div class="ex-ops"><span class="ex-main">Open link</span><span>Copy</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-link-title">Review before opening</strong>Use the ASCII host for HTTP and HTTPS and show the entire address. Copy and Cancel never fetch the destination.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-unsafe" aria-labelledby="mail-safety-unsafe-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your order is ready</h3>
+<p>This address is plain text because a username could hide the destination.</p>
+<code>https://books.example@other.example/pickup</code>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-unsafe-title">Hidden destination</strong>The text cannot open in the browser. Never generate a link or a preview request.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-folders" aria-labelledby="mail-safety-folders-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Main inbox</h3>
+<div class="ex-row"><span>Inbox<small>3 unread</small></span></div>
+<div class="ex-row"><span>Sent</span></div>
+<div class="ex-row"><span>Spam</span></div>
+<div class="ex-row"><span>Archive</span></div>
+<div class="ex-chunk">
+<h4>Inbox menu</h4>
+<div class="ex-ops"><a href="#mail-safety-trash">Trash</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B4 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-folders-title">Inbox menu</strong>Keep Trash in the menu. Its fifth folder row appears only while visiting Trash.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-undo" aria-labelledby="mail-safety-undo-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Moved to Trash</h3>
+<div class="ex-row"><span>Your order is ready<small>Bookshop</small></span></div>
+<div class="ex-ops"><span class="ex-main">Undo</span><a href="#mail-safety-trash">Open Trash</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-undo-title">Just deleted</strong>Keep Undo available briefly for a message deletion. A calendar entry takes a different correction route.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-trash" aria-labelledby="mail-safety-trash-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Main inbox</h3>
+<div class="ex-row"><span>Inbox</span></div>
+<div class="ex-row"><span>Sent</span></div>
+<div class="ex-row"><span>Spam</span></div>
+<div class="ex-row"><span>Archive</span></div>
+<div class="ex-row"><span>Trash<small>Selected</small></span><b>1</b></div>
+<div class="ex-row"><span>Your order is ready<small>Bookshop</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#mail-safety-putback">Open message</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B4 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-trash-title">Viewing Trash</strong>When leaving Trash return to the four permanent folders.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-putback" aria-labelledby="mail-safety-putback-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your order is ready</h3>
+<span class="ex-tag ex-hold">In Trash</span>
+<p>This message will be erased after 30 days in Trash.</p>
+<div class="ex-ops"><span class="ex-main">Put back</span><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-putback-title">After Undo expires</strong>Keep Put back until erasure. Read back the result before removing the item from this folder.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-outbox" aria-labelledby="mail-safety-outbox-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner</h3>
+<div class="ex-row"><span>Search mail</span></div>
+<div class="ex-chunk">
+<h4>Outbox · 4</h4>
+<div class="ex-row"><span>Design notes<small>Draft · In memory only</small></span><b>Edit</b></div>
+<div class="ex-row"><span>Release update<small>Waiting for approval</small></span></div>
+<div class="ex-row"><span>Trip dates<small>Failed</small></span><b>Review</b></div>
+<div class="ex-row"><span>Team lunch<small>On its way</small></span><b>Status</b></div>
+</div>
+<div class="ex-row"><span>All inboxes<small>3 unread</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B1 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-outbox-title">Outbox visible</strong>Show Outbox beneath Search only while attention or delivery is pending. Keep it absent when empty.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-draft" aria-labelledby="mail-safety-draft-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Design notes</h3>
+<div class="ex-row"><span>From<small>team@studio.ur.network</small></span></div>
+<div class="ex-row"><span>To<small>dana@example.com</small></span></div>
+<p>This draft is in memory only. Closing the app can lose it.</p>
+<div class="ex-chunk">
+<p>Here are the changes we discussed.</p>
+</div>
+<div class="ex-ops"><span class="ex-main">Continue editing</span><span>Discard</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-draft-title">Draft in memory</strong>A volatile draft is never labelled saved. Keep the current address restriction for a category sender.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-address" aria-labelledby="mail-safety-address-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Reply from Shopping</h3>
+<div class="ex-row"><span>Previous address<small>Retired · Can’t send</small></span></div>
+<div class="ex-row"><span>Current address<small>shopping@studio.ur.network</small></span></div>
+<p>Review this message with the current address before sending.</p>
+<div class="ex-ops"><span class="ex-main">Review sender</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B14 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-address-title">Rotated address</strong>Only the current category address can send. A change to the sender requires a fresh authorization.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-offline" aria-labelledby="mail-safety-offline-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner</h3>
+<div class="ex-row"><span>Search mail</span></div>
+<span class="ex-tag ex-hold">sam-laptop is offline</span>
+<p>Showing mail kept on this device. Sending waits for the receiver.</p>
+<div class="ex-row"><span>All inboxes<small>Last updated at 08:10</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B1 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-offline-title">Receiver unavailable</strong>Omit the Outbox row when it is empty. No automatic retry is implied.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-approval" aria-labelledby="mail-safety-approval-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Release update</h3>
+<span class="ex-tag ex-ok">Approval received</span>
+<div class="ex-row"><span>Sender<small>sam@studio.ur.network</small></span></div>
+<div class="ex-row"><span>To<small>dana@example.com</small></span></div>
+<p>Press Send again on this unchanged message. Approval alone hasn’t sent it.</p>
+<div class="ex-ops"><span class="ex-main">Send</span><span>Edit</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-approval-title">Before automatic delivery</strong>Before the send-on-approval capability, never poll or resubmit. Editing requires renewed review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-once" aria-labelledby="mail-safety-once-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review this send</h3>
+<div class="ex-row"><span>From<small>sam@studio.ur.network</small></span></div>
+<div class="ex-row"><span>To<small>dana@example.com</small></span></div>
+<h4>Release update</h4>
+<p>The release is ready for review.</p>
+<p>Approving sends these exact words once, from this address to this recipient.</p>
+<div class="ex-ops"><span class="ex-main">Approve and send</span><span>Deny</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-once-title">When approval sends</strong>Only with the corresponding capability. Changes or a refusal prevent delivery. The same one-time rule applies to an approved waiting address.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-outcomes" aria-labelledby="mail-safety-outcomes-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Team lunch</h3>
+<div class="ex-row"><span>example.com<small>Delivered</small></span></div>
+<div class="ex-row"><span>example.org<small>Temporary failure</small></span><b>Retry available</b></div>
+<div class="ex-row"><span>example.net<small>Still on its way</small></span></div>
+<div class="ex-ops"><span class="ex-main">Review failed recipients</span><span>Close</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-outcomes-title">Outcomes by domain</strong>Do not resubmit a delivered message. Check the domain outcome before an explicit retry.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-persisted" aria-labelledby="mail-safety-persisted-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Main inbox</h3>
+<div class="ex-row"><span>Inbox</span></div>
+<div class="ex-row"><span>Drafts<small>Design notes · Saved</small></span></div>
+<div class="ex-row"><span>Sent<small>Team lunch · View outcomes</small></span></div>
+<div class="ex-row"><span>Spam</span></div>
+<div class="ex-row"><span>Archive</span></div>
+<div class="ex-ops"><span>Inbox menu</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B4 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-persisted-title">With both mailbox capabilities</strong>Only after persistent drafts and Sent outcomes are both available. Outbox then contains in-flight work alone.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-search" aria-labelledby="mail-safety-search-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Search mail</h3>
+<p>No matches.</p>
+<div class="ex-ops"><span>Clear search</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B5 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-search-title">Sensitive mail excluded</strong>Do not match sign-in codes or the secret part of a link, even when the snippet is not displayed. Apply the same exclusion before creating local and served indexes.</figcaption>
 </figure>
 </div>
 </div>
