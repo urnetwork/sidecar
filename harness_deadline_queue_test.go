@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
 // Admission and expiry at deterministic boundaries.
 package sidecar
