@@ -9,7 +9,8 @@
 //	          text whose id §12.7's _mta-sts carries (DNS-M8-01). The zones are the network's own, <label>.<root> and
 //	          its live alias's <alias>.<root>; an alias's TXT is its label's (dnsservice's alias view copies TXT as
 //	          it stands), and that id stays a version of both, since one setting changes both texts together. Any
-//	          other host gets 404: a burner's <blabel>, which relies on DANE and publishes no policy, since senders
+//	          verified custom domain uses its own MX set and the shared id (§15.9.1, MAILDNS-16). Other hosts
+//	          get 404: a burner's <blabel>, which relies on DANE and publishes no policy, since senders
 //	          never take a parent zone's (RFC 8461 §3.4), a Team scope's and another network's
 //	serve     the mail component serves it through Sidecar.ServeTlsSystemPublish (tls/443/mta-sts, audience public,
 //	          no tls_endpoints unit or expiry) once mail is on, this device's receiver holds its smtp/25/mx listen
@@ -62,6 +63,8 @@ type MailMtaStsHandler struct {
 	// The zones answered, <label>.<root> and the live alias's <alias>.<root>, read at each request.
 	zones    func() []string
 	settings *MtaStsSettings
+	// Only the listening receiver installs a current network's authenticated policy source.
+	custom *mailMtaStsHosts
 }
 
 var _ http.Handler = (*MailMtaStsHandler)(nil)
@@ -105,11 +108,16 @@ func (self *MailMtaStsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		host = r.TLS.ServerName
 	}
 	zone, ok := self.zoneOf(host)
-	if !ok {
+	var policy string
+	if ok {
+		policy = MtaStsPolicy("mx."+zone, self.settings)
+	} else if zone != "" && self.custom != nil {
+		policy = self.custom.policy(mailMtaStsHostLabel + "." + zone)
+	}
+	if policy == "" {
 		http.NotFound(w, r)
 		return
 	}
-	policy := MtaStsPolicy("mx."+zone, self.settings)
 	// RFC 8461 §3.3: text/plain, and nothing for a cache between to keep past the policy's own max_age
 	w.Header().Set("Content-Type", "text/plain")
 	w.Header().Set("Cache-Control", "no-store")
@@ -207,7 +215,9 @@ func (self *MailClient) passMtaSts(run *mailComponentRun, binding *MailBinding) 
 	zones := func() []string {
 		return mailMtaStsZones(self.mtaStsNetwork(binding))
 	}
-	closer, err := publisher.Serve(run.ctx, NewMailMtaStsHandler(zones, settings.Policy))
+	handler := NewMailMtaStsHandler(zones, settings.Policy)
+	handler.custom = self.mailPolicyHosts(run, binding, receiver, settings)
+	closer, err := publisher.Serve(run.ctx, handler)
 	if err != nil {
 		func() {
 			self.stateLock.Lock()

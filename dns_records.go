@@ -132,7 +132,7 @@ type DnsZone struct {
 	// The serial of the zone's last write, zero before any.
 	Version    uint64             `json:"version"`
 	RecordSets []DnsZoneRecordSet `json:"record_sets"`
-	// The custom hosts mapped to owners this caller may publish or administer.
+	// The caller's ordinary mappings and, for the verified receiver only, its reserved policy mappings.
 	CustomHosts []DnsCustomHost `json:"custom_hosts,omitempty"`
 }
 
@@ -215,7 +215,7 @@ const DnsCustomHostWeakDisclosure = "Weak mode points this host into URnetwork's
 
 // The body of POST /network/dns/custom-host-add (§12.8, DNS-M6-02): host, <host>.<domain> or an apex
 // <domain> of a verified domain, maps to owner, a host owner <host>.<label>.<root> of the network's
-// zone, never an apex or a system owner.
+// zone, never an apex. QD-2241 permits only the exact approved weak mail-policy pair under a system owner.
 type DnsCustomHostAddRequest struct {
 	Host  string `json:"host"`
 	Owner string `json:"owner"`
@@ -246,6 +246,18 @@ type DnsCustomHost struct {
 	Ready bool `json:"ready"`
 	// the interfaces not yet current for a pending host (DNS-M6-03)
 	PendingInterfaces []string `json:"pending_interfaces,omitempty"`
+	// Only a receiver's authenticated zone read supplies the system mapping's policy (§15.9.1).
+	MailPolicy *DnsMailPolicy `json:"mail_policy,omitempty"`
+}
+
+// The receiver's exact custom MTA-STS publication. The mapping supplies the host and its network owner.
+type DnsMailPolicy struct {
+	// The UTC change id in the network's shared _mta-sts TXT.
+	Id string `json:"id"`
+	// The enforced MX hosts without preference or final dot. A departing domain names none.
+	Mx []string `json:"mx,omitempty"`
+	// UTC milliseconds of removal or verification loss. A receiver cannot restart the grace period.
+	Departed int64 `json:"departed,omitempty"`
 }
 
 // The answer of the custom-host routes.

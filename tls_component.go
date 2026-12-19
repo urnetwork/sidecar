@@ -206,6 +206,9 @@ func (self *Sidecar) tlsCertNames(ctx context.Context) (*TlsCertNames, error) {
 		return nil, ErrTlsPublishUnavailable
 	}
 	names := tlsDeviceZoneNames(zone, scope.Label, func(owner string) bool {
+		if owner == tlsSystemPublishHost {
+			return !scoped && acl.mayReceiveMailPolicy(zone.NetworkId, identity.SidecarId, self.clock.Now())
+		}
 		return tlsDevicePublishGrant(acl, identity.SidecarId, owner, tlsCustomPublishPorts, self.clock.Now())
 	})
 	// the state the grants were read at, past which a name held for a certs token refused for good is tried again
@@ -219,10 +222,17 @@ func tlsDeviceZoneNames(zone *DnsZone, scope string, granted func(string) bool) 
 	if zone.Alias != "" && scope == "" {
 		names.Aliases = []string{zone.Alias}
 	}
+	// An order requires an active policy. The zero time excludes every departed row even during its grace day.
+	policies := zone.MailPolicies(time.Time{}, nil)
 	for _, mapping := range zone.CustomHosts {
 		owner, inside := strings.CutSuffix(strings.TrimSuffix(mapping.Owner, "."), "."+zone.Label+"."+names.Root)
 		if !inside || mapping.State != DnsCustomHostStateActive || granted == nil || !granted(owner) {
 			continue
+		}
+		if owner == tlsSystemPublishHost || mapping.MailPolicy != nil {
+			if _, ok := policies[mapping.Host]; !ok || owner != tlsSystemPublishHost || scope != "" {
+				continue
+			}
 		}
 		if _, err := TlsCustomIdentifierSet(mapping.Host, []string{names.Root}); err != nil {
 			continue

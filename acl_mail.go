@@ -80,6 +80,31 @@ func (self *AclState) mayReceive(receiver AclSubject, scope AclScope, now time.T
 	return self.MayListenInScope(receiver, AclSocketName{PublicName: name}, scope, now)
 }
 
+// MAILDNS-16 requires the admitted, unscoped receiver's current grant in one verified snapshot.
+// A local store's general permission to listen says nothing about a custom domain's ownership.
+func (self *AclGateView) MayReceiveMailPolicy(networkId Id, sidecarId Id, now time.Time) bool {
+	snapshot, local, deny := self.snapshot(networkId)
+	return deny == 0 && !local && snapshot.Config != nil &&
+		snapshot.Acl.View() == snapshot.Config && snapshot.Acl.mayReceiveMailPolicy(networkId, sidecarId, now)
+}
+
+// The DNS gate, receiver and ordering desktop apply the same rule. The ordinary TLS publish grant
+// gives no authority to issue or serve the reserved policy.
+func (self *AclState) mayReceiveMailPolicy(networkId Id, sidecarId Id, now time.Time) bool {
+	if self == nil || networkId == (Id{}) || sidecarId == (Id{}) {
+		return false
+	}
+	config, ok := self.View().(*ConfigState)
+	if !ok || config == nil || config.NetworkId() != networkId || config.Sidecar(sidecarId) == nil {
+		return false
+	}
+	if _, scoped := config.TeamScopeForDevice(sidecarId); scoped {
+		return false
+	}
+	decision := self.mayReceive(AclSidecarSubject(sidecarId), AclScope{}, now)
+	return decision.Allowed && decision.Rule != nil
+}
+
 // Whether a subject may send mail through smtpedge: a send grant with mail_send (D-ACL-12). The From domain is
 // smtpedge's to check beside it (§14.5).
 func (self *AclGateView) MaySendMail(networkId Id, subject AclSubject, now time.Time) AclDecision {

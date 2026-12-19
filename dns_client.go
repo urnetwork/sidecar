@@ -150,6 +150,11 @@ type DnsClient struct {
 	fetchTime time.Time
 	// a hint above the cached version arrived, or a resync notice: the next Zone fetches
 	stale bool
+	// The system publish stops advertising stale names immediately, even before a resync changes the version.
+	mailPolicyChanged chan struct{}
+	// A response crossing a resync or behind a removal notice cannot reactivate a custom policy.
+	mailPolicyGeneration uint64
+	mailPolicyMinVersion uint64
 	// the label table each fetch feeds, and its root
 	labels *NetworkLabelTable
 	hints  *dnsHints
@@ -281,6 +286,11 @@ func (self *DnsClient) doOnce(ctx context.Context, route string, method string, 
 
 // GET /dns/zone now, kept and fed to the label table.
 func (self *DnsClient) fetchZone(ctx context.Context) (*DnsZone, error) {
+	generation := func() uint64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.mailPolicyGeneration
+	}()
 	answer, err := self.do(ctx, "GET "+DnsZonePath, http.MethodGet, DnsZonePath, nil, nil)
 	if err != nil {
 		return nil, err
@@ -290,26 +300,52 @@ func (self *DnsClient) fetchZone(ctx context.Context) (*DnsZone, error) {
 		return nil, fmt.Errorf("%w: GET %s", ErrDnsClientReply, DnsZonePath)
 	}
 	var labels *NetworkLabelTable
+	policy := slices.ContainsFunc(zone.CustomHosts, func(host DnsCustomHost) bool { return host.MailPolicy != nil })
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if policy && (generation != self.mailPolicyGeneration || zone.Version < self.mailPolicyMinVersion) ||
+			self.stale && self.zone != nil && zone.Version < self.zone.Version {
+			zone = nil
+			return
+		}
+		if policy && self.zone != nil && zone.Version >= self.zone.Version &&
+			!zone.mailPolicyFollows(self.zone, self.clock.Now()) {
+			self.stale = true
+			self.mailPolicyGeneration++
+			self.notifyMailPolicyWithLock()
+			zone = nil
+			return
+		}
 		// a fetch that lost a race to a newer one keeps the newer
 		if self.zone == nil || self.zone.Version <= zone.Version {
 			self.zone = zone
 			self.fetchTime = self.clock.Now()
 			self.stale = false
+			self.notifyMailPolicyWithLock()
 			self.version.Set(zone.Version)
 		} else {
 			zone = self.zone
 		}
 		labels = self.labels
 	}()
+	if zone == nil {
+		return nil, fmt.Errorf("%w: stale GET %s", ErrDnsClientReply, DnsZonePath)
+	}
 	if labels != nil {
 		if err := labels.SetZoneLabel(zone); err != nil {
 			return nil, err
 		}
 	}
 	return cloneDnsZone(zone), nil
+}
+
+// End this snapshot's use by a listening mail receiver. The next reader subscribes to the next snapshot.
+func (self *DnsClient) notifyMailPolicyWithLock() {
+	if self.mailPolicyChanged != nil {
+		close(self.mailPolicyChanged)
+		self.mailPolicyChanged = nil
+	}
 }
 
 // A copy that shares nothing with zone.
@@ -319,6 +355,11 @@ func cloneDnsZone(zone *DnsZone) *DnsZone {
 	copied.CustomHosts = slices.Clone(zone.CustomHosts)
 	for index := range copied.CustomHosts {
 		copied.CustomHosts[index].PendingInterfaces = slices.Clone(copied.CustomHosts[index].PendingInterfaces)
+		if policy := copied.CustomHosts[index].MailPolicy; policy != nil {
+			value := *policy
+			value.Mx = slices.Clone(policy.Mx)
+			copied.CustomHosts[index].MailPolicy = &value
+		}
 	}
 	copied.RecordSets = make([]DnsZoneRecordSet, 0, len(zone.RecordSets))
 	for _, recordSet := range zone.RecordSets {
@@ -385,6 +426,8 @@ func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, ef
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.stale = true
+		self.mailPolicyGeneration++
+		self.notifyMailPolicyWithLock()
 	}()
 	return answer, nil
 }
