@@ -82,11 +82,12 @@ func testRecordVersionsKnown(versions ...uint32) func(version uint32) bool {
 	}
 }
 
-// §22.5's §16 row: versions 0 and 8 are refused, and 1 parses. Version 3, an access request's (MCP-M6-01), version 4, a
+// §22.5's §16 row: versions 0 and 9 are unknown, and 1 parses. Version 3, an access request's (MCP-M6-01), version 4, a
 // dial or route grant's (QD-740), version 5, DESIGN-COMPUTE.md's kinds' (CACL-M12-01), version 6, a publish's sign-in
-// fields' (QD-1510), and version 7, a publish re-file's (QD-1867), are known, and none is a dns action's.
+// fields' (QD-1510), version 7, a publish re-file's (QD-1867), and version 8, a requested Harness grant's (QD-2084),
+// are known but invalid for DNS.
 func TestApproverRefusesUnknownVersion(t *testing.T) {
-	for _, version := range []uint32{0, 8} {
+	for _, version := range []uint32{0, 9} {
 		action := testRecordDnsAction()
 		action.Version = version
 		_, err := ParseStoredCanonicalAction(testRecordStored(t, action))
@@ -132,10 +133,10 @@ func TestApproverRefusesUnknownVersion(t *testing.T) {
 	if _, err := ParseStoredCanonicalAction(testRecordStored(t, write)); !errors.Is(err, ErrCanonicalActionInvalid) {
 		t.Errorf("versioning at version 1: %v", err)
 	}
-	for _, version := range []uint32{3, 4} {
+	for _, version := range []uint32{3, 4, 8} {
 		misplaced := testRecordDnsAction()
 		misplaced.Version = version
-		if _, err := ParseStoredCanonicalAction(testRecordStored(t, misplaced)); !errors.Is(err, ErrCanonicalActionInvalid) {
+		if _, err := ParseStoredCanonicalAction(testRecordStored(t, misplaced)); !errors.Is(err, ErrCanonicalActionInvalid) || errors.Is(err, ErrCanonicalActionVersionUnknown) {
 			t.Errorf("a dns action at version %d: %v", version, err)
 		}
 	}
