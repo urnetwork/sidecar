@@ -26,7 +26,7 @@
 // The wizard of such a world is kept from the first call on, as ur daemon keeps each hosted Sidecar's (cli's
 // urCloudWizardCache), since an enclave's verified pass, its filed admission and its sealed settings live in the
 // wizard's memory alone (cloud_enclave_create.go): a create pending "admission" goes on in the next call. A world
-// without CloudWorldEnclaves keeps making a wizard per call, and its wizard has no provider.
+// without CloudWorldEnclaves has no enclave provider.
 //
 // A VM the wizard deletes alone, after a refusal, or with its stack, ends: its guest's boot is cancelled and its
 // Sidecar closed.
@@ -149,9 +149,7 @@ type cloudWorldEnclaveState struct {
 	settings   *CloudWorldEnclaves
 	provider   *sidecar.CloudEnclaveProvider
 	supportLog *cloudWorldSupportLog
-	// the kept wizard (the file's comment)
-	wizard *sidecar.CloudWizard
-	guests map[sidecar.Id]*cloudWorldEnclaveGuest
+	guests     map[sidecar.Id]*cloudWorldEnclaveGuest
 }
 
 // The support log the device's enclave verifier writes to: each event's code, in order.
@@ -268,32 +266,6 @@ func (self *CloudWorld) AwaitEnclaveBoot(ctx context.Context, stackId sidecar.Id
 		return nil, err
 	}
 	return guest.view(), nil
-}
-
-// The kept wizard where the world makes enclaves, else nil and false.
-func (self *CloudWorld) keptWizard() (*sidecar.CloudWizard, bool) {
-	if self.enclaves == nil {
-		return nil, false
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.enclaves.wizard, self.enclaves.wizard != nil
-}
-
-// Keeps wizard where the world makes enclaves.
-func (self *CloudWorld) keepWizard(wizard *sidecar.CloudWizard) {
-	if self.enclaves == nil {
-		return
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.enclaves.wizard = wizard
-}
-
-// The device's daemon restarts: the kept wizard, and with it every enclave's pass, filing and sealed settings in its
-// memory, is dropped, as a kill of ur daemon drops it. The next call makes another.
-func (self *CloudWorld) DropWizard() {
-	self.keepWizard(nil)
 }
 
 // The wizard's provider, nil in a world without enclaves.
