@@ -410,6 +410,23 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 		origin.clock = self.Clock
 		origin.review = self.review
 		origin.runner = self.runner
+		if self.runner != nil && self.review != nil {
+			// Only the installed daemon can repeat its eligibility, approval
+			// and running-claim proof. Never adopt a fresh deadline.
+			claim := *result
+			deadline := start.Deadline
+			origin.refresh = func(checkCtx context.Context) (*ProgramScheduledStart, error) {
+				if ctx.Err() != nil || checkCtx.Err() != nil {
+					return nil, ErrProgramScheduleRefused
+				}
+				current, err := self.checked(checkCtx, scheduleId, &claim, activation)
+				if err != nil || ctx.Err() != nil || checkCtx.Err() != nil {
+					return nil, ErrProgramScheduleRefused
+				}
+				current.Deadline = deadline
+				return current, nil
+			}
+		}
 		err = self.Run(origin.bind(ctx), start)
 	}
 	switch {

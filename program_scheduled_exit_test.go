@@ -5,9 +5,11 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
+	"time"
 )
 
 // Register a native agent before any dispatch. A checked schedule without
@@ -16,11 +18,13 @@ func testScheduledDisclosureAgent(t *testing.T, world *testInferCheckWorld, vers
 	t.Helper()
 	start, _, clock := testScheduledExecution(t)
 	const model = "engy-glm-5.2-off"
+	start.Approval.Schedule.RunnerSidecarId = NewId()
 	start.Approval.Agents[0].Model = model
 	start.Approval.Agents[0].DisclosureVersion = version
 	start.Approval.Tools = nil
 	run := start.origin()
 	run.clock = clock
+	run.refresh = func(context.Context) (*ProgramScheduledStart, error) { return start, nil }
 	harness := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Router: world.router})
 	if err := run.begin(start, DefaultProgramSettings()); err != nil {
 		t.Fatal(err)
@@ -90,6 +94,65 @@ func TestScheduledApprovedDisclosureCoversItsRunsOnly(t *testing.T) {
 	testInferDisclosureRequired(t, world.router.Check(ctx, other), InferDisclosureReasonUnacknowledged)
 	if world.dispatched() != 1 || len(world.asker.asked()) != 0 {
 		t.Fatal("the authorization escaped its approved occurrence")
+	}
+}
+
+// An earlier successful preflight cannot outlive eligibility, the
+// active root, the selected version or the authority read itself.
+func TestScheduledDisclosureRechecksTheClaim(t *testing.T) {
+	world := newTestInferCheckWorld(t, nil)
+	run, request := testScheduledDisclosureAgent(t, world, 2)
+	ctx := run.modelContext(t.Context(), request.Model)
+	if err := world.router.Check(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		events, err := world.router.Infer(ctx, request)
+		if events != nil {
+			t.Fatal("stale approval reached dispatch")
+		}
+		testInferDisclosureRequired(t, err, InferDisclosureReasonUnacknowledged)
+	}
+	verified := run.refresh
+	run.refresh = nil
+	check()
+	run.refresh = func(context.Context) (*ProgramScheduledStart, error) { return nil, ErrProgramScheduleRefused }
+	check()
+	for _, change := range []func(*ProgramScheduledStart){
+		func(s *ProgramScheduledStart) { s.RunId = NewId() },
+		func(s *ProgramScheduledStart) { s.ApprovalId = NewId() },
+		func(s *ProgramScheduledStart) { s.Version.EntryId = NewId() },
+		func(s *ProgramScheduledStart) { s.Approval.Schedule.ProgramId = NewId() },
+		func(s *ProgramScheduledStart) { s.Approval.Schedule.ScheduleId = NewId() },
+		func(s *ProgramScheduledStart) { s.Approval.Schedule.RunnerSidecarId = NewId() },
+		func(s *ProgramScheduledStart) { s.Approval.Schedule.ManifestSha256[0] ^= 1 },
+		func(s *ProgramScheduledStart) { s.Approval.RunBudget.Amount-- },
+		func(s *ProgramScheduledStart) { s.Approval.Agents[0].DisclosureVersion++ },
+		func(s *ProgramScheduledStart) { s.Approval.Agents[0].Model = "another" },
+		func(s *ProgramScheduledStart) { s.Deadline = s.Deadline.Add(time.Minute) },
+	} {
+		run.refresh = func(ctx context.Context) (*ProgramScheduledStart, error) {
+			start, err := verified(ctx)
+			current, version, approval, agent := *start, *start.Version, *start.Approval, *start.Approval.Agents[0]
+			approval.Agents = slices.Clone(approval.Agents)
+			approval.Agents[0] = &agent
+			current.Approval, current.Version = &approval, &version
+			change(&current)
+			return &current, err
+		}
+		check()
+	}
+	run.refresh = verified
+	run.clock.(*harnessTestClock).Advance(4 * time.Hour)
+	testInferDisclosureRequired(t, world.router.Check(ctx, &InferRequest{Model: request.Model}), InferDisclosureReasonUnacknowledged)
+	run.refresh = func(ctx context.Context) (*ProgramScheduledStart, error) {
+		run.close()
+		return verified(ctx)
+	}
+	check()
+	if world.dispatched() != 0 || len(world.asker.asked()) != 0 {
+		t.Fatal("unproved authority caused an effect")
 	}
 }
 

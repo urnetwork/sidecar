@@ -15,6 +15,8 @@ import (
 // approval without changing this record or enlarging a child's authority.
 type programScheduledRun struct {
 	runner       *Sidecar
+	runnerId     Id
+	refresh      func(context.Context) (*ProgramScheduledStart, error)
 	life         programScheduledExecution
 	review       func(context.Context, *HarnessCall) (*programStandingDecision, error)
 	fetchHosts   []string
@@ -39,7 +41,7 @@ type programScheduledRun struct {
 func (self *ProgramScheduledStart) origin() *programScheduledRun {
 	approval := self.Approval
 	run := &programScheduledRun{deadline: self.Deadline, pauseLimit: time.Duration(approval.Schedule.PauseLimitMinutes) * time.Minute,
-		approval: self.ApprovalId, program: approval.Schedule.ProgramId, schedule: approval.Schedule.ScheduleId, root: self.RunId,
+		runnerId: approval.Schedule.RunnerSidecarId, approval: self.ApprovalId, program: approval.Schedule.ProgramId, schedule: approval.Schedule.ScheduleId, root: self.RunId,
 		models: map[string]string{}, disclosures: map[string]ProgramStandingAgent{}, manifest: approval.Schedule.ManifestSha256,
 		tools: slices.Clone(approval.Tools), fetchHosts: slices.Clone(approval.Scope.FetchHosts), runNanoUsd: approval.RunBudget.Amount, monthNanoUsd: approval.MonthBudget.Amount}
 	if self.Version != nil {
