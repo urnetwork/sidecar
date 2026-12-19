@@ -1,8 +1,8 @@
 //go:build js && sidecar_page
 
 // Worker fixtures keep the actual HTTP and TLS handlers but pass connections
-// over net.Pipe. A browser page can neither reach these services nor act as
-// the transport for a failed dial.
+// over a buffered memory stream. A browser page cannot reach the services
+// or serve as the transport for a failed dial.
 package computetest
 
 import (
@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A connection number, local to one fixture. FakeWeb associates the
@@ -25,18 +27,6 @@ func (self fakePipeAddress) Network() string { return "pipe" }
 // Distinguish the client's end of each synthetic connection.
 func (self fakePipeAddress) String() string { return "fixture-" + strconv.FormatUint(uint64(self), 10) }
 
-// The server's RemoteAddr must match the client's LocalAddr.
-type fakePipeConnection struct {
-	net.Conn
-	local, remote fakePipeAddress
-}
-
-// The address attached to this end.
-func (self *fakePipeConnection) LocalAddr() net.Addr { return self.local }
-
-// The address attached to the peer.
-func (self *fakePipeConnection) RemoteAddr() net.Addr { return self.remote }
-
 // A synchronous handoff. A canceled dial cannot strand a connection in a queue.
 type fakePipeListener struct {
 	next     chan net.Conn
@@ -45,10 +35,17 @@ type fakePipeListener struct {
 	sequence atomic.Uint64
 }
 
+// Share the test transport with the synthetic OAuth API. The listener
+// and dial function belong only to this fixture.
+func NewWorkerServiceListener() (net.Listener, func(context.Context) (net.Conn, error)) {
+	listener := &fakePipeListener{next: make(chan net.Conn), closed: make(chan struct{})}
+	return listener, listener.dial
+}
+
 // The standard test server still supplies all TLS policy and request accounting.
 func newFakeServiceServer(handler http.Handler) (*httptest.Server, fakeServiceDial) {
-	listener := &fakePipeListener{next: make(chan net.Conn), closed: make(chan struct{})}
-	return &httptest.Server{Listener: listener, Config: &http.Server{Handler: handler}}, listener.dial
+	listener, dial := NewWorkerServiceListener()
+	return &httptest.Server{Listener: listener, Config: &http.Server{Handler: handler}}, dial
 }
 
 // Hand one pair to the server or close both ends on failure.
@@ -56,12 +53,13 @@ func (self *fakePipeListener) dial(ctx context.Context) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	client, server := net.Pipe()
+	// Allow both TLS peers to write or cancel a handshake simultaneously.
 	id := fakePipeAddress(self.sequence.Add(1))
+	client, server := sidecartest.NewMxPipe(id, self.Addr())
 	var err error
 	select {
-	case self.next <- &fakePipeConnection{Conn: server, remote: id}:
-		return &fakePipeConnection{Conn: client, local: id}, nil
+	case self.next <- server:
+		return client, nil
 	case <-ctx.Done():
 		err = ctx.Err()
 	case <-self.closed:

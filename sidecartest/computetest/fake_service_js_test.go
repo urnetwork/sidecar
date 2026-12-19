@@ -48,6 +48,14 @@ func TestWorkerServiceAddressAndClose(t *testing.T) {
 		if seen[local] || local != peer.conn.RemoteAddr().String() || conn.RemoteAddr().String() != peer.conn.LocalAddr().String() {
 			t.Fatal("unstable pipe identity", local)
 		}
+		// Neither TLS peer must wait for its writes to be drained by
+		// the other before it can respond, cancel or close.
+		if _, err := conn.Write([]byte{1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := peer.conn.Write([]byte{2}); err != nil {
+			t.Fatal(err)
+		}
 		seen[local] = true
 	}
 	if err := listener.Close(); err != nil {
