@@ -36,8 +36,30 @@ const (
 	indexErasureSetName = "x"
 )
 
-// The root normalizer 1 and format 1 write.
-const indexRootNumber = 1
+// Mail has a separate root after sign-in masking (QD-2016). Do not select a root by which files happen to
+// be present. Only the verified repo class determines the extractor.
+const (
+	indexRootNumber      = 1
+	indexMailRootNumber  = 2
+	indexMailExtractorId = 2
+)
+
+// The current root for a repo, including general repos created as group inboxes.
+func indexRepoRoot(kind protocol.RepoKind, groupInbox bool) uint32 {
+	if kind == protocol.RepoKind_REPO_KIND_MAILBOX || groupInbox {
+		return indexMailRootNumber
+	}
+	return indexRootNumber
+}
+
+// Each mail file commits to the current extractor. A legacy file moved to i2 must never become searchable there.
+func (self *indexViewRoot) newFileHeader(fileType uint32, tables indexTables) *protocol.IndexFileHeader {
+	header := indexNewFileHeader(fileType, tables)
+	if self.number == indexMailRootNumber {
+		header.Extractor = indexMailExtractorId
+	}
+	return header
+}
 
 // a/ holds shards 0 to 3,498 as files beside m; from 3,499 a shard sits in a/<k>/, 1,000 a directory.
 const (
@@ -62,6 +84,8 @@ const (
 	indexPathSettings indexPathKind = iota + 1
 	indexPathLock
 	indexPathAllManifest
+	indexPathNamesManifest
+	indexPathNamesShard
 	indexPathAllShard
 	indexPathBucketManifest
 	indexPathBucketShard
@@ -113,6 +137,16 @@ func (self indexPaths) settings() string {
 // <root>/lock, the roll-up's.
 func (self indexPaths) lock() string {
 	return self.root + "/lock"
+}
+
+// The unbucketed names partition uses the all manifest layout.
+func (self indexPaths) namesManifest() string {
+	return self.root + "/n/m"
+}
+
+// A names shard, numbered directly under n/.
+func (self indexPaths) namesShard(n uint32) string {
+	return self.root + "/n/" + indexDecimal(n)
 }
 
 // <root>/a/m.
@@ -219,6 +253,15 @@ func indexParsePath(path string, companion bool) (indexPath, bool) {
 		parsed.kind = indexPathSettings
 	case len(parts) == 1 && parts[0] == "lock":
 		parsed.kind = indexPathLock
+	case len(parts) == 2 && parts[0] == "n" && parts[1] == "m":
+		parsed.kind = indexPathNamesManifest
+	case len(parts) == 2 && parts[0] == "n":
+		n, ok := indexParseDecimal(parts[1])
+		if !ok {
+			return indexPath{}, false
+		}
+		parsed.kind = indexPathNamesShard
+		parsed.shardNumber = n
 	case len(parts) == 2 && parts[0] == "a" && parts[1] == "m":
 		parsed.kind = indexPathAllManifest
 	case len(parts) == 2 && parts[0] == "a":
@@ -294,6 +337,10 @@ func (self indexPath) String() string {
 		return paths.settings()
 	case indexPathLock:
 		return paths.lock()
+	case indexPathNamesManifest:
+		return paths.namesManifest()
+	case indexPathNamesShard:
+		return paths.namesShard(self.shardNumber)
 	case indexPathAllManifest:
 		return paths.allManifest()
 	case indexPathAllShard:
@@ -587,17 +634,20 @@ func indexValidateFile(path indexPath, source indexFrameSource, contentSha256 []
 	validated := &indexValidatedFile{path: path}
 
 	switch path.kind {
-	case indexPathAllShard, indexPathBucketShard:
+	case indexPathAllShard, indexPathBucketShard, indexPathNamesShard:
 		reader, err := indexOpenShard(source, path.companion)
 		if err != nil {
 			return nil, err
 		}
 		header := reader.layout.header
-		if path.kind == indexPathAllShard && header.Type != indexFileAllShard ||
+		if path.rootNumber == indexMailRootNumber && header.Extractor != indexMailExtractorId {
+			return nil, indexMalformed("a mail file with the wrong extractor")
+		}
+		if (path.kind == indexPathAllShard || path.kind == indexPathNamesShard) && header.Type != indexFileAllShard ||
 			path.kind == indexPathBucketShard && (header.Type != indexFileBucketShard || header.BucketStartDay != path.bucketStartDay) {
 			return nil, indexMalformed("a shard that is not its path's")
 		}
-		if err := reader.walk(indexShardVisitor{}); err != nil {
+		if err := reader.walk(indexShardVisitor{document: func(_ uint32, document *indexShardDocument) error { return indexCheckNameRow(path.kind, document.row) }}); err != nil {
 			return nil, err
 		}
 		validated.shardLayout = reader.layout
@@ -616,6 +666,9 @@ func indexValidateFile(path indexPath, source indexFrameSource, contentSha256 []
 			return nil, err
 		}
 		header := slot.header
+		if path.rootNumber == indexMailRootNumber && header.Extractor != indexMailExtractorId {
+			return nil, indexMalformed("a mail file with the wrong extractor")
+		}
 		wantType := uint32(indexFileSlot)
 		if path.kind == indexPathLargeEntry {
 			wantType = indexFileLargeEntry
@@ -630,7 +683,7 @@ func indexValidateFile(path indexPath, source indexFrameSource, contentSha256 []
 		validated.message, err = indexDecodeSettings(file)
 	case indexPathLock:
 		validated.message, err = indexDecodeLock(file)
-	case indexPathAllManifest:
+	case indexPathAllManifest, indexPathNamesManifest:
 		validated.message, err = indexDecodeManifest(file, true)
 	case indexPathBucketManifest:
 		var manifest *protocol.IndexManifest

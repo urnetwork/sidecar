@@ -8,6 +8,18 @@ import "time"
 
 // Limits for a program's definition, archive, schedules and reviews (DESIGN-COMPUTE §29).
 type ProgramSettings struct {
+	// Verified repository and enclave access supplied by the host. Nil leaves the gallery available.
+	TemplateHost ProgramTemplateHost `json:"-"`
+	// Maximum output bytes read for each check. Zero refuses all machine output.
+	TemplateOutputMaxByteCount int
+	// Maximum bytes of one pinned executable. Zero disables all tools.
+	TemplateToolMaxByteCount int64
+	// Bytes of canonical template definition including its install files. Zero refuses templates.
+	TemplateMaxByteCount int
+	// Maximum characters in a template's goal or reasons. Zero refuses templates.
+	TemplateGoalMaxCharCount int
+	// Maximum characters in the completion criteria. Zero refuses templates.
+	TemplateDoneMaxCharCount int
 	// Name characters. Zero allows no name.
 	NameMaxCharCount int
 	// Description characters. Zero requires an empty description.
@@ -130,6 +142,11 @@ type ProgramSettings struct {
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
+		TemplateOutputMaxByteCount: 8 * 1024 * 1024,
+		TemplateToolMaxByteCount:   512 * 1024 * 1024,
+		TemplateMaxByteCount:       1024 * 1024,
+		TemplateGoalMaxCharCount:   1000,
+		TemplateDoneMaxCharCount:   2000,
 		NameMaxCharCount:           80,
 		DescriptionMaxCharCount:    2000,
 		RoleMaxCharCount:           200,

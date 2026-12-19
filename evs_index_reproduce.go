@@ -99,13 +99,14 @@ type indexReproduceBase struct {
 
 // What a reproducer runs with.
 type indexReproducerArgs struct {
-	repoId    Id
-	refId     Id
-	repoKind  protocol.RepoKind
-	companion bool
-	isAdmin   func(file *indexFileVersion) bool
-	format    *IndexFormatSettings
-	tables    indexTables
+	repoId     Id
+	refId      Id
+	repoKind   protocol.RepoKind
+	groupInbox bool
+	companion  bool
+	isAdmin    func(file *indexFileVersion) bool
+	format     *IndexFormatSettings
+	tables     indexTables
 	// K_index_g of a generation; errIndexReproduceLacking, or an error wrapping it, where the device holds none.
 	padKeyOf func(ctx context.Context, generation uint64) (*indexPadKey, error)
 	// Whether the device may reproduce now: a phone only in the foreground or a background window. Nil always may.
@@ -201,10 +202,10 @@ func (self *indexHeldStore) Commit(ctx context.Context, push *indexPush) (*index
 // The index at the push's base, from what the device holds.
 func (self *IndexReproducer) loadBase(ctx context.Context, base *indexReproduceBase) (*indexView, error) {
 	return indexLoadView(ctx, &indexViewArgs{
-		store:     &indexHeldStore{base: base},
-		repoId:    self.args.repoId,
-		refId:     self.args.refId,
-		repoKind:  self.args.repoKind,
+		store:    &indexHeldStore{base: base},
+		repoId:   self.args.repoId,
+		refId:    self.args.refId,
+		repoKind: self.args.repoKind, groupInbox: self.args.groupInbox,
 		companion: self.args.companion,
 		isAdmin:   self.args.isAdmin,
 		settings:  self.args.format,

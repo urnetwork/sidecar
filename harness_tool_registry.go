@@ -60,15 +60,19 @@ type HarnessToolSpec struct {
 	// The section it comes with, nil for none; the tools of one section share one. A built tool may name its own
 	// (harnessToolSkillSource).
 	Skill *HarnessToolSkill
-	// Whether only a lean agent declares it (§7.4's tools_load and context_edit): a guided set leaves it out, whether
+	// Whether only a weak agent declares it (§7.4's tools_load and context_edit): a strong set leaves it out, whether
 	// the spec names it or the profile's whole set is taken.
-	LeanOnly bool
+	WeakOnly bool
 	// Builds the tool for one Harness. An error leaves the tool out of that Harness, logged.
 	New func(harness *Harness) (HarnessTool, error)
 }
 
 // Every registration, by name, written only during the package's init.
 var harnessToolSpecs = map[string]*HarnessToolSpec{}
+
+// Native network-bound search upgrades the default local file tools.
+// A replay or caller-provided registry keeps its original schemas.
+var harnessNetworkSearchSpecs map[string]*HarnessToolSpec
 
 // Registers a tool from an init function in its area's own file. A name registered twice, an empty name, no profile,
 // a profile this build does not know or a nil constructor is a build error, which panics at start.

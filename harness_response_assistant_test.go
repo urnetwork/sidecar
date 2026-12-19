@@ -322,7 +322,7 @@ func TestHarnessCollectedAssistantUsesActualTerminalOutcome(t *testing.T) {
 		t.Fatal("the accepted caller cancellation lost its owned partial")
 	}
 	stale := world.prepare(t)
-	world.infer.policy.setPolicy(testInferHarnessModeReplacement(t), nil)
+	world.infer.policy.setPolicy(testInferHarnessStrengthReplacement(t), nil)
 	beforeWork := world.workSerial()
 	staleOccurrence := newHarnessResponseOccurrence()
 	accepted, completion, err = staleOccurrence.openAssistant(t.Context(), world.agent, stale, testHarnessResponseActivity, limits,

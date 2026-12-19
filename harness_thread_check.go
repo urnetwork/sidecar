@@ -7,9 +7,9 @@
 //	gathers   the ask_person questions the run's stop left unanswered; questions in the last message, by the prose
 //	          check (§36.6's prose, the bench's list in ThreadSettings.ProseOpenings); the scan of each repository in
 //	          the run's workspace (thread_scan.go)
-//	strong    a guided agent with a finding nobody filed gets one follow-up naming what is left, and after its next
+//	strong    a strong agent with a finding nobody filed gets one follow-up naming what is left, and after its next
 //	          reply the Harness files whatever is still unfiled, marked found
-//	weak      a lean agent's findings are filed by the Harness at once, marked found, with no follow-up (Q-HARN-33)
+//	weak      a weak agent's findings are filed by the Harness at once, marked found, with no follow-up (Q-HARN-33)
 //	never     the check never tells the agent to run a git action and never loops: one follow-up at most a prompt; a
 //	          repository it cannot read is filed unverified
 //	result    agent_end carries leftOpen, the run's threads still counted (§7.6); a run that leaves nothing says
@@ -63,7 +63,7 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	checkCtx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
 	defer cancel()
 	gathered := self.threadsGather(checkCtx, *newMessages, false)
-	if !self.leanMode() && !self.threadCheck.followUpSent {
+	if !self.weakHarness() && !self.threadCheck.followUpSent {
 		if named := self.threadsUnfiled(checkCtx, gathered); 0 < len(named) {
 			if self.deliverThreadsFollowUp(ctx, harnessThreadsFollowUpText(named), newMessages) {
 				self.threadCheck.followUpSent = true
@@ -316,6 +316,7 @@ func (self *harnessAgent) deliverThreadsFollowUp(ctx context.Context, text strin
 // marked found where nothing accounts for them), the last message's questions past the agent's, and the stopped asks;
 // then the run's counted threads, for agent_end.
 func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThreadGathered) []*HarnessThreadView {
+	self.fileParkedThreads(ctx)
 	threads := self.harness.threads
 	settings := threads.store.Settings()
 	accounted := self.threadsAccounted(ctx)

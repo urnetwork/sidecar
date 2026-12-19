@@ -8,9 +8,15 @@
 //	            it lands
 //	promo       the unexpired promotional credit left, which pays no search (§9.11)
 //	state       §9.9's, as compute_suspend last set it; a network with no account reads active, version 0
+//	storage_delete_time  while the account is suspended, the earliest its hosted store, where it holds one, may be
+//	            deleted (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22; ComputeStorageDeleteTime), from which a device counts
+//	            the days left and asks an Owner or Billing admin to add credit or move the data to local islands; the
+//	            device shows it where its quota limits name hosted bytes. nil outside a suspension
 //	storage     the hosted store's retention reserve (DESIGN-SECOND-PASS.md §48.11, §48.18): what it holds, the held
 //	            bytes its last hourly recompute covered and its target then, and whether the balance funded it; nil for
-//	            a network whose hosted store never held bytes on credits. available and balance leave it out
+//	            a network whose hosted store never held bytes on credits. available and balance leave it out, and the
+//	            enclaves' months too (§48.13), whose open interval holds held counts but available leaves to the month
+//	            (model.ComputeAccountBalance.ReserveHeldNanoUsd); GET api/compute/reserve answers the months
 //	expires     the date the free balance lapses, a year after the last credit added, or a lifetime past the
 //	            terms' effective time for credit added before them (DESIGN-SECOND-PASS.md §48.7, D-TIER-39); none
 //	            while the rule is off or the network has no account
@@ -49,6 +55,8 @@ type ComputeBalanceState struct {
 	// nil where it has none (§9.9).
 	AtRiskEnclaveIds []operator.Id
 	IndexerDaysLeft  *int64
+	// While the account is suspended: the earliest its hosted store may be deleted (§48.11); nil otherwise.
+	StorageDeleteTime *time.Time
 	// The hosted store's retention reserve; nil where the network has none.
 	StorageReserve *ComputeStorageReserveState
 	// When the free balance expires (§48.7); nil while the rule is off or the network has no account.
@@ -116,13 +124,23 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 		}
 		state.HeldNanoUsd = held
 		state.BalanceNanoUsd = balance.BalanceNanoUsd
-		state.AvailableNanoUsd = balance.BalanceNanoUsd - held
+		state.AvailableNanoUsd = balance.BalanceNanoUsd - held + balance.ReserveHeldNanoUsd
 		state.PromoNanoUsd = projection.PromoNanoUsd
 		if account := balance.Account; account != nil {
 			state.State = account.State
 			state.Version = account.Version
 			state.UpdateTime = account.UpdateTime
 			state.CreditExpireTime = settings.CreditExpireTimeOf(account.CreditExpireTime)
+		}
+		if state.State == model.ComputeAccountStateSuspended {
+			suspended, err := model.ComputeStorageSuspendedInTx(env, ctx, tx, networkId, false)
+			if err != nil {
+				return err
+			}
+			if suspended != nil {
+				deleteTime := ComputeStorageDeleteTime(settings, suspended, now)
+				state.StorageDeleteTime = &deleteTime
+			}
 		}
 		return nil
 	}, operator.DbIsolationRepeatableRead, operator.DbReadOnly)

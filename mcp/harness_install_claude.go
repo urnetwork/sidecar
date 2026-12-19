@@ -91,6 +91,11 @@ func (self *claudeInstallAdapter) projectSettingsFiles(cwd string) []*harnessFil
 	}
 }
 
+// DESIGN-COMPUTE §2.8's fills for claude, which the install's who-reads line names (§47.7, D-FL-4).
+func (self *claudeInstallAdapter) words() harnessWords {
+	return harnessWords{harness: "Claude Code", vendor: "Anthropic", readers: "Anthropic"}
+}
+
 // One event ur hooks: its name, the matcher its group carries ("" for none), whether its entry may wait on a
 // presence prompt and so carries Ingest.PermissionHookTimeout, and whether it is the session's start, whose step the
 // cloud profile's connect comes before.

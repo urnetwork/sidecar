@@ -88,6 +88,13 @@ type AgentWorkPlan struct {
 
 // One reported step. A batch count and a named item list are mutually exclusive.
 type AgentWorkStep struct {
+	After    []string         `json:"after,omitempty"`
+	Makes    []string         `json:"makes,omitempty"`
+	Pass     AgentWorkPass    `json:"pass,omitempty"`
+	Estimate int              `json:"estimate,omitempty"`
+	Skeleton bool             `json:"skeleton,omitempty"`
+	Agent    *AgentWorkLaunch `json:"agent,omitempty"`
+
 	Id    string          `json:"id"`
 	Title string          `json:"title"`
 	State AgentWorkState  `json:"state"`
@@ -142,7 +149,13 @@ func ValidateAgentWorkPlan(plan *AgentWorkPlan, settings *AgentWorkSettings) (*A
 			}
 			step.Count = &count
 		}
+		if err := step.ownGraph(settings); err != nil {
+			return nil, fmt.Errorf("step %d: %w", i+1, err)
+		}
 		checked.Steps[i] = step
+	}
+	if _, err := checked.Graph(); err != nil {
+		return nil, err
 	}
 	return checked, nil
 }
@@ -356,6 +369,7 @@ type agentWorkItemList struct {
 
 // The current definition and live details for one reported step.
 type agentWorkStepState struct {
+	launch     string
 	step       AgentWorkStep
 	finishedAt time.Time
 	items      *agentWorkItemList
@@ -532,6 +546,15 @@ func (self *agentWorkRun) replacePlanWithLock(plan *AgentWorkPlan, intent *agent
 		}
 		priorFinish, retired := current.retiredIdFinishes[step.Id]
 		steps[i] = agentWorkStepState{step: step, items: old.items}
+		// A report can retain a running child, but cannot revive a
+		// retired child or transfer its answer to a replacement.
+		if old.launch != "" && step.Agent != nil && (step.State == AgentWorkDoing || step.State == AgentWorkTodo) &&
+			old.step.Agent.Model == step.Agent.Model && old.step.Agent.Instructions == step.Agent.Instructions &&
+			old.step.Agent.Workspace == step.Agent.Workspace && slices.Equal(old.step.Agent.Tools, step.Agent.Tools) &&
+			slices.Equal(old.step.After, step.After) && slices.Equal(old.step.Makes, step.Makes) {
+			steps[i].step.State = AgentWorkDoing
+			steps[i].launch = old.launch
+		}
 		if step.State.finished() {
 			finishedAt := now
 			if kept && old.step.State == step.State {
@@ -649,16 +672,20 @@ func (self *agentWorkItemList) summaryWithLock(previewCount int) *agentWorkItemS
 
 // A private view of the reported plan. Text in these fields is plain text for the person's views.
 type agentWorkSnapshot struct {
-	Goal         string              `json:"goal"`
-	GoalRevision uint64              `json:"goal_revision"`
-	Revision     uint64              `json:"revision"`
-	OpenEnded    bool                `json:"open_ended,omitempty"`
-	Source       string              `json:"source"`
-	UpdatedAt    time.Time           `json:"updated"`
-	ClosedAt     time.Time           `json:"closed_at,omitzero"`
-	Counts       agentWorkCounts     `json:"counts"`
-	Done24h      *int                `json:"done_24h,omitempty"`
-	Progress     *AgentWorkProgress  `json:"progress,omitempty"`
+	Graph        *AgentWorkGraph    `json:"graph,omitempty"`
+	Goal         string             `json:"goal"`
+	GoalRevision uint64             `json:"goal_revision"`
+	Revision     uint64             `json:"revision"`
+	OpenEnded    bool               `json:"open_ended,omitempty"`
+	Source       string             `json:"source"`
+	UpdatedAt    time.Time          `json:"updated"`
+	ClosedAt     time.Time          `json:"closed_at,omitzero"`
+	Counts       agentWorkCounts    `json:"counts"`
+	Done24h      *int               `json:"done_24h,omitempty"`
+	Progress     *AgentWorkProgress `json:"progress,omitempty"`
+	// Only the sealed status projection includes these display hints.
+	NeedsYou     uint16              `json:"needs_you,omitempty"`
+	Oldest       *AgentStatusWait    `json:"oldest,omitempty"`
 	Added        int                 `json:"added,omitempty"`
 	Steps        []agentWorkStepView `json:"steps"`
 	Truncated    bool                `json:"truncated,omitempty"`
@@ -667,6 +694,13 @@ type agentWorkSnapshot struct {
 
 // A step's text and state, with either a batch count or a summary of its item list.
 type agentWorkStepView struct {
+	After    []string      `json:"after,omitempty"`
+	Makes    []string      `json:"makes,omitempty"`
+	Pass     AgentWorkPass `json:"pass,omitempty"`
+	Estimate int           `json:"estimate,omitempty"`
+	Skeleton bool          `json:"skeleton,omitempty"`
+	Agent    bool          `json:"agent,omitempty"`
+
 	Id    string                `json:"id"`
 	Title string                `json:"title,omitempty"`
 	State AgentWorkState        `json:"state"`
@@ -693,7 +727,9 @@ func (self *agentWorkGoal) snapshotWithLock(revision uint64, now time.Time, wind
 		if self.openEnded && step.State == AgentWorkDone {
 			done24h++
 		}
-		view := agentWorkStepView{Id: step.Id, Title: step.Title, State: step.State, Note: step.Note}
+		view := agentWorkStepView{Id: step.Id, Title: step.Title, State: step.State, Note: step.Note,
+			After: slices.Clone(step.After), Makes: slices.Clone(step.Makes), Pass: step.Pass, Estimate: step.Estimate,
+			Skeleton: step.Skeleton, Agent: step.Agent != nil}
 		if step.Count != nil {
 			count := *step.Count
 			view.Count = &count
@@ -702,6 +738,15 @@ func (self *agentWorkGoal) snapshotWithLock(revision uint64, now time.Time, wind
 			view.Items = current.items.summaryWithLock(previewCount)
 		}
 		result.Steps = append(result.Steps, view)
+	}
+	if slices.ContainsFunc(self.steps, func(current agentWorkStepState) bool { return current.step.graphStep() }) {
+		plan := &AgentWorkPlan{Steps: make([]AgentWorkStep, len(self.steps))}
+		for i, current := range self.steps {
+			plan.Steps[i] = current.step
+		}
+		if graph, err := plan.Graph(); err == nil {
+			result.Graph = graph
+		}
 	}
 	return result
 }
@@ -756,6 +801,7 @@ func (self *agentWorkRun) status(now time.Time, settings *AgentWorkSettings) (*a
 	if fits() {
 		return snapshot, nil
 	}
+	snapshot.Graph = nil
 	snapshot.OmittedSteps = len(snapshot.Steps)
 	snapshot.Steps = []agentWorkStepView{}
 	if fits() {

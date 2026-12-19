@@ -6,10 +6,7 @@
 //	GET  /compute/balance        available, held, the balance the states read, the state, auto-renew, whether the
 //	                             caller may buy and whether sales are open (Q-BAL-13), and §9.9's notice's enclaves
 //	                             and indexer days
-//	POST /compute/checkout       a Stripe Checkout session for a pack, or the monthly plan, with the auto-renew mode
-//	                             the paying person turns on in that act (§9.5)
-//	GET  /compute/auto-renew     threshold and monthly settings (§9.8)
-//	POST /compute/auto-renew     one mode's change, a mode turned on naming a card the person turning it on saved
+//	POST /compute/checkout       one Stripe Checkout for credits in $5 steps (§48.7) or a compute tier (§48.6)
 //	GET  /compute/charges        per-request charges, a page at a time (§9.10's roles, filtered server-side)
 //	GET  /compute/statement      a month's day rows and the lots bought or redeemed (§9.13)
 //	GET  /compute/spend          §9.13's spend view: each charge kind's total since the first charge day and its recent
@@ -51,8 +48,6 @@ import (
 const (
 	computeBalanceRoute        = "GET /compute/balance"
 	computeCheckoutRoute       = "POST /compute/checkout"
-	computeAutoRenewRoute      = "GET /compute/auto-renew"
-	computeSetAutoRenewRoute   = "POST /compute/auto-renew"
 	computeChargesRoute        = "GET /compute/charges"
 	computeStatementRoute      = "GET /compute/statement"
 	computeSpendRoute          = "GET /compute/spend"
@@ -63,6 +58,9 @@ const (
 	computeCursorAlphabet      = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~"
 	computeCheckoutSchemeHttps = "https"
 )
+
+// A credit, one US dollar of compute, in nano-USD (D-BAL-2): the unit's identifier, as the ledger's ComputeCreditNanoUsd.
+const computeCreditNanoUsd int64 = 1_000_000_000
 
 // §14.3's and §9's refusal codes the device acts on, as api answers them in a refusal's code.
 const (
@@ -108,6 +106,8 @@ const (
 	ComputeChargeKindAdjustment ComputeChargeKind = 5
 	// One web search.
 	ComputeChargeKindWebSearch ComputeChargeKind = 6
+	// An agent's own payment, counted on its budgets alone (QD-1904).
+	ComputeChargeKindX402Topup ComputeChargeKind = 8
 )
 
 // The kinds a charge may carry at launch: every one but enclave_disk.
@@ -134,6 +134,8 @@ func (self ComputeChargeKind) String() string {
 		return "adjustment"
 	case ComputeChargeKindWebSearch:
 		return "web_search"
+	case ComputeChargeKindX402Topup:
+		return "x402_topup"
 	}
 	return "kind" + strconv.Itoa(int(self))
 }
@@ -328,7 +330,7 @@ type ComputeMonthly struct {
 	PayerMemberId *Id `json:"payer_member_id"`
 }
 
-// One change of one mode (POST /compute/auto-renew). A zero amount keeps the mode's current value, or its default.
+// The legacy change shape, retained for older callers. All changes are refused locally.
 type ComputeAutoRenewChange struct {
 	Mode ComputeAutoRenewMode `json:"mode"`
 	On   bool                 `json:"on"`
@@ -340,25 +342,27 @@ type ComputeAutoRenewChange struct {
 	Credits int64 `json:"credits,omitempty"`
 }
 
-// What POST /compute/checkout takes: a pack bought once, with threshold top-up turned on in the same act or not, or
-// the monthly plan alone, which Checkout opens as a subscription (§9.5, §9.8).
+// Checkout takes credits in §48.7's steps or a compute tier alone.
+// Legacy renewal fields are retained for callers and refused before dispatch.
 type ComputeCheckoutArgs struct {
-	// A Stripe pack, in credits; zero for the monthly plan alone.
-	PackCredits int64 `json:"pack_credits,omitempty"`
-	// The mode the paying person turns on in this act, which saves their card for it; empty for none.
+	// The credits bought, a credit a dollar, in the settings' $5 steps from $5 to $500; zero for a tier.
+	Credits int64 `json:"credits,omitempty"`
+	// Deprecated. Manage pay as you go on the signed-in web page.
 	AutoRenew ComputeAutoRenewMode `json:"auto_renew,omitempty"`
-	// threshold's T, P and L, where AutoRenew is threshold; zero for the defaults
+	// Deprecated. Any nonzero threshold amount is refused.
 	BelowNanoUsd      int64 `json:"below_nano_usd,omitempty"`
 	TopUpPackCredits  int64 `json:"top_up_pack_credits,omitempty"`
 	MonthLimitNanoUsd int64 `json:"month_limit_nano_usd,omitempty"`
-	// monthly's M, where AutoRenew is monthly
-	MonthlyCredits int64 `json:"monthly_credits,omitempty"`
+	// A compute tier (§48.5), alone; zero for credits.
+	Tier ComputeTier `json:"tier,omitempty"`
 }
 
-// What POST /compute/checkout answers: the url a surface opens, which no log carries.
+// What POST /compute/checkout answers: the url a surface opens, which no log carries; or, for a tier the network
+// already holds on Stripe, the change made in place, prorated, with no url.
 type ComputeCheckout struct {
-	Url        string    `json:"url"`
-	ExpireTime time.Time `json:"expire_time"`
+	Url        string    `json:"url,omitempty"`
+	ExpireTime time.Time `json:"expire_time,omitempty"`
+	Changed    bool      `json:"changed,omitempty"`
 }
 
 // What POST /compute/promo/redeem answers: the redemption's lot, which lapses at its expire time (§9.11).
@@ -622,7 +626,7 @@ type computeBalanceAnswer struct {
 	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms"`
 }
 
-// The auto-renew routes' body, as the balance route nests it.
+// The legacy renewal state nested in the balance reply.
 type computeAutoRenewAnswer struct {
 	Threshold *computeThresholdAnswer `json:"threshold"`
 	Monthly   *computeMonthlyAnswer   `json:"monthly"`
@@ -784,41 +788,53 @@ func computeCheckoutUrlValid(checkoutUrl string, settings *ComputeClientSettings
 	return slices.Contains(settings.CheckoutHosts, parsed.Host)
 }
 
-// POST /compute/checkout (§9.5, §14.3): a Checkout session for args, whose url a surface opens in the person's
-// browser. A pack must be one of §9.5's, a monthly plan one of §9.8's, and threshold rides a pack; the server refuses
-// a caller who may not buy, closed sales and a purchase past the limits.
+// Whether credits is a purchase §48.7 sells: a whole number of the settings' steps within their range, a credit a
+// dollar, as api's ledger checks it again; what a surface checks before it asks for a Checkout.
+func ComputeCreditsSold(settings *ComputeClientSettings, credits int64) bool {
+	if credits <= 0 || settings.CreditStepNanoUsd <= 0 || settings.CreditMaxNanoUsd/computeCreditNanoUsd < credits {
+		return false
+	}
+	amount := credits * computeCreditNanoUsd
+	return settings.CreditMinNanoUsd <= amount && amount <= settings.CreditMaxNanoUsd && amount%settings.CreditStepNanoUsd == 0
+}
+
+// A legacy renewal request must never reach a peer that still accepts it (QD-2190).
+func computeRenewalUnavailable() error {
+	return computeArgsError("compute", "manage pay as you go on the signed-in web page")
+}
+
+// POST /compute/checkout opens one purchase. Check a private copy and
+// send the same values, including when an older broker accepts legacy fields.
 func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
-	settings := self.computeSettings()
 	if args == nil {
 		return nil, computeArgsError(computeCheckoutRoute, "no purchase")
 	}
-	switch args.AutoRenew {
-	case "", ComputeAutoRenewThreshold:
-		if !slices.Contains(settings.StripePackCredits, args.PackCredits) {
-			return nil, computeArgsError(computeCheckoutRoute, "a pack is one of %v credits", settings.StripePackCredits)
-		}
-		if args.MonthlyCredits != 0 {
-			return nil, computeArgsError(computeCheckoutRoute, "a monthly plan without the monthly mode")
-		}
-		if args.AutoRenew == "" && (args.BelowNanoUsd != 0 || args.TopUpPackCredits != 0 || args.MonthLimitNanoUsd != 0) {
-			return nil, computeArgsError(computeCheckoutRoute, "threshold settings without the threshold mode")
-		}
-		if args.BelowNanoUsd < 0 || args.TopUpPackCredits < 0 || args.MonthLimitNanoUsd < 0 {
-			return nil, computeArgsError(computeCheckoutRoute, "a negative threshold")
-		}
-	case ComputeAutoRenewMonthly:
-		if args.PackCredits != 0 || args.BelowNanoUsd != 0 || args.TopUpPackCredits != 0 || args.MonthLimitNanoUsd != 0 {
-			return nil, computeArgsError(computeCheckoutRoute, "the monthly plan opens alone")
-		}
-		if !slices.Contains(settings.MonthlyPlanCredits, args.MonthlyCredits) {
-			return nil, computeArgsError(computeCheckoutRoute, "a monthly plan is one of %v credits", settings.MonthlyPlanCredits)
-		}
-	default:
-		return nil, computeArgsError(computeCheckoutRoute, "an auto-renew mode is threshold or monthly")
+	purchase := *args
+	if purchase.AutoRenew != "" || purchase.BelowNanoUsd != 0 || purchase.TopUpPackCredits != 0 || purchase.MonthLimitNanoUsd != 0 {
+		return nil, computeRenewalUnavailable()
 	}
+	settings := self.computeSettings()
+	if purchase.Tier != 0 {
+		if purchase.Tier.String() == "" {
+			return nil, computeArgsError(computeCheckoutRoute, "a compute tier is mini, pro or ultra")
+		}
+		if purchase.Credits != 0 {
+			return nil, computeArgsError(computeCheckoutRoute, "a compute tier opens alone")
+		}
+	} else if !ComputeCreditsSold(settings, purchase.Credits) {
+		return nil, computeArgsError(computeCheckoutRoute, "credits are bought in steps of $%d, from $%d to $%d",
+			settings.CreditStepNanoUsd/computeCreditNanoUsd, settings.CreditMinNanoUsd/computeCreditNanoUsd,
+			settings.CreditMaxNanoUsd/computeCreditNanoUsd)
+	}
+	return self.computeCheckoutSend(ctx, settings, &purchase)
+}
+
+// Sends a checked checkout and reads its answer: a session's url and expiry, or a tier changed in place.
+func (self *SidecarApi) computeCheckoutSend(ctx context.Context, settings *ComputeClientSettings, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
 	answer := struct {
 		Url          *string `json:"url"`
 		ExpireTimeMs *int64  `json:"expire_time_ms"`
+		Changed      bool    `json:"changed"`
 	}{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computeCheckoutRoute,
@@ -830,6 +846,9 @@ func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeChecko
 	if err != nil {
 		return nil, err
 	}
+	if answer.Changed && args.Tier != 0 && answer.Url == nil {
+		return &ComputeCheckout{Changed: true}, nil
+	}
 	if answer.Url == nil || answer.ExpireTimeMs == nil || *answer.ExpireTimeMs <= 0 {
 		return nil, computeReplyError(computeCheckoutRoute, "no url or expiry")
 	}
@@ -839,59 +858,19 @@ func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeChecko
 	return &ComputeCheckout{Url: *answer.Url, ExpireTime: computeTimeOf(*answer.ExpireTimeMs)}, nil
 }
 
-// GET /compute/auto-renew (§9.8, §14.3).
+// Read the legacy renewal status through the balance route.
 func (self *SidecarApi) ComputeAutoRenew(ctx context.Context) (*ComputeAutoRenew, error) {
-	answer := &computeAutoRenewAnswer{}
-	err := self.sendJson(ctx, &sidecarApiRequest{
-		route:     computeAutoRenewRoute,
-		operation: "compute_auto_renew",
-		method:    "GET",
-		url:       self.computeUrl("/compute/auto-renew", nil),
-		bearer:    true,
-	}, nil, answer)
+	balance, err := self.ComputeBalance(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return answer.read(computeAutoRenewRoute)
+	return balance.AutoRenew, nil
 }
 
-// POST /compute/auto-renew (§9.8, §14.3): one mode's change, answered with both modes as they now stand. A mode
-// turned on must name a card the person turning it on saved for it, which api checks (card_required otherwise).
+// Older callers cannot change a renewal. Even an off request
+// requires current plan data before it can be acknowledged.
 func (self *SidecarApi) ComputeSetAutoRenew(ctx context.Context, change *ComputeAutoRenewChange) (*ComputeAutoRenew, error) {
-	settings := self.computeSettings()
-	if change == nil {
-		return nil, computeArgsError(computeSetAutoRenewRoute, "no change")
-	}
-	switch change.Mode {
-	case ComputeAutoRenewThreshold:
-		if change.Credits != 0 {
-			return nil, computeArgsError(computeSetAutoRenewRoute, "a monthly plan on the threshold mode")
-		}
-		if change.BelowNanoUsd < 0 || change.PackCredits < 0 || change.MonthLimitNanoUsd < 0 {
-			return nil, computeArgsError(computeSetAutoRenewRoute, "a negative threshold")
-		}
-	case ComputeAutoRenewMonthly:
-		if change.BelowNanoUsd != 0 || change.PackCredits != 0 || change.MonthLimitNanoUsd != 0 {
-			return nil, computeArgsError(computeSetAutoRenewRoute, "threshold settings on the monthly mode")
-		}
-		if change.Credits != 0 && !slices.Contains(settings.MonthlyPlanCredits, change.Credits) {
-			return nil, computeArgsError(computeSetAutoRenewRoute, "a monthly plan is one of %v credits", settings.MonthlyPlanCredits)
-		}
-	default:
-		return nil, computeArgsError(computeSetAutoRenewRoute, "a mode is threshold or monthly")
-	}
-	answer := &computeAutoRenewAnswer{}
-	err := self.sendJson(ctx, &sidecarApiRequest{
-		route:     computeSetAutoRenewRoute,
-		operation: "compute_set_auto_renew",
-		method:    "POST",
-		url:       self.computeUrl("/compute/auto-renew", nil),
-		bearer:    true,
-	}, change, answer)
-	if err != nil {
-		return nil, err
-	}
-	return answer.read(computeSetAutoRenewRoute)
+	return nil, computeRenewalUnavailable()
 }
 
 // Whether cursor is one a page may carry: the url-safe alphabet, within the settings' bound.
@@ -1511,4 +1490,14 @@ func ComputeRefusalCodeOf(err error) string {
 		return apiErr.Code
 	}
 	return ""
+}
+
+// Whether credits are a compute tier's compute credits, by which auto-renew's monthly mode names its tier.
+func computeTierCreditsSold(credits int64) bool {
+	for _, product := range ComputeStoreProducts(nil) {
+		if product.ComputeCredits == credits {
+			return true
+		}
+	}
+	return false
 }

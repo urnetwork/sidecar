@@ -71,6 +71,8 @@ type inferModelsListTool struct {
 
 // One model as models_list gives it.
 type inferModelsListEntry struct {
+	PlanName   string `json:"plan_name,omitempty"`
+	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
 	// The canonical name at its default effort, or the first effort the agent may call it at, plain or between the
 	// markers.
 	Name     string       `json:"name"`
@@ -80,6 +82,9 @@ type inferModelsListEntry struct {
 	Efforts       []InferEffort `json:"efforts"`
 	ContextWindow int64         `json:"context_window"`
 	Tools         bool          `json:"tools"`
+	// The catalog's strength for new runs and whether the bench decided it.
+	HarnessStrength HarnessStrength `json:"harness"`
+	Measured        bool            `json:"measured"`
 	// A remote model's prices per million tokens, in nano-USD; none for a local one, which is free (CO-9).
 	InputNanoUsdPerMillion       int64 `json:"input_nano_usd_per_million,omitempty"`
 	OutputNanoUsdPerMillion      int64 `json:"output_nano_usd_per_million,omitempty"`
@@ -169,11 +174,14 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 			continue
 		}
 		listed := &inferModelsListEntry{
+			PlanName: entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
 			Label:                  entry.Label,
 			Provider:               entry.Provider,
 			Efforts:                []InferEffort{},
 			ContextWindow:          entry.ContextWindow,
 			Tools:                  entry.Tools,
+			HarnessStrength:        entry.HarnessStrength,
+			Measured:               entry.Measured,
 			DisclosureAcknowledged: true,
 		}
 		for _, effort := range entry.Efforts {
@@ -203,6 +211,9 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		// a model the checks pass is the manifest's or the signed policy's: a remote one the policy does not cover is
 		// refused before any other check
 		name, ok := self.nameText(entry.Name(effort), entry.Kind == InferCatalogKindLocal || entry.remote())
+		if ok && entry.Kind == InferCatalogKindPlan {
+			name = (&ComputeDisplayName{Text: name, Trust: ComputeNameMarked, Writer: entry.Provider}).ModelText()
+		}
 		if !ok {
 			continue
 		}

@@ -2,9 +2,10 @@
 // too (BAL-M12-11), each in the caller's transaction:
 //
 //	ComputeAccountBalanceInTx    the balance the states and auto-renew read: the account's settled less what its open
-//	                             storage reserve holds (DESIGN-SECOND-PASS.md §48.11, §48.17) and less its settled
-//	                             operations not yet booked, holds left out (and the running enclaves' time accrued in
-//	                             their current interval, BAL-M14-01's, zero until it lands)
+//	                             reserves have yet to pay for, storage's and the enclaves' months (DESIGN-SECOND-PASS.md
+//	                             §48.11, §48.13, §48.17; ComputeReservedInTx) and less its settled operations not yet
+//	                             booked, holds left out (and the running enclaves' time accrued in their current
+//	                             interval, BAL-M14-01's, zero until it lands)
 //	ComputeChargesSinceInTx      what a network was charged since a time, adjustments and refunds left out: §9.9's burn
 //	ComputeAccountReviewInTx     an account locked with when it entered its state, for compute_suspend
 //	ComputeAccountStateSetInTx   its state and floor moved, the version raised, the state's time set on a change
@@ -33,8 +34,11 @@ type ComputeAccountBalance struct {
 	SettledNanoUsd int64
 	// The settled operations not yet booked: their charges, a refund's negative.
 	UnsettledNanoUsd int64
-	// What the network's open storage reserve holds (§48.11): settled counts it, the balance does not.
+	// What the network's open reserves have yet to pay for (§48.11, §48.13): settled counts it, the balance does not.
 	ReservedNanoUsd int64
+	// Of ReservedNanoUsd, the part the enclave months' open interval holds stand on, which a reader that also takes the
+	// open holds away (the balance route's available) adds back, so nothing is counted twice.
+	ReserveHeldNanoUsd int64
 	// settled less reserved and unsettled, holds left out: what a hold, a worst case, never moves.
 	BalanceNanoUsd int64
 }
@@ -52,23 +56,28 @@ func ComputeAccountBalanceInTx(env operator.Env, ctx context.Context, tx operato
 	balance.SettledNanoUsd = account.SettledNanoUsd
 	// the shard's index finds the network's settled rows, which compute_settle books within seconds
 	rows, err := tx.Query(ctx, `
-		SELECT
-			(SELECT coalesce(sum((outcome->>'amount_nano_usd')::bigint), 0)::bigint FROM compute_op
-				WHERE shard = $2 AND state = $3 AND network_id = $1),
-			`+computeStorageReservedSql+`
+		SELECT coalesce(sum((outcome->>'amount_nano_usd')::bigint), 0)::bigint FROM compute_op
+		WHERE shard = $2 AND state = $3 AND network_id = $1
 	`, networkId, ComputeOpShard(settings, networkId), int16(ComputeOpStateSettled))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	if rows.Next() {
-		if err := rows.Scan(&balance.UnsettledNanoUsd, &balance.ReservedNanoUsd); err != nil {
+		if err := rows.Scan(&balance.UnsettledNanoUsd); err != nil {
+			rows.Close()
 			return nil, err
 		}
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	reserved, err := ComputeReservedInTx(ctx, tx, networkId)
+	if err != nil {
+		return nil, err
+	}
+	balance.ReservedNanoUsd = reserved.BalanceNanoUsd
+	balance.ReserveHeldNanoUsd = reserved.HeldNanoUsd
 	balance.BalanceNanoUsd = balance.SettledNanoUsd - balance.ReservedNanoUsd - balance.UnsettledNanoUsd
 	return balance, nil
 }
@@ -126,7 +135,8 @@ func ComputeAccountReviewInTx(env operator.Env, ctx context.Context, tx operator
 }
 
 // Sets networkId's state and floor in tx, its version raised by one and update_time now; where the state changes, its
-// state_time is now. The account as it stands after.
+// state_time is now and its hosted storage's warnings are forgotten (compute_storage_suspend.go). The account as it
+// stands after.
 func ComputeAccountStateSetInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, state ComputeAccountState, floorNanoUsd int64, now time.Time) (*ComputeAccount, error) {
 	if !state.Valid() || floorNanoUsd < 0 || computeLuaMaxExactInteger < floorNanoUsd {
 		return nil, fmt.Errorf("%w: a state and a floor of zero or more", ErrComputeLotArgs)
@@ -134,6 +144,8 @@ func ComputeAccountStateSetInTx(env operator.Env, ctx context.Context, tx operat
 	accounts, err := computeAccountQuery(ctx, tx, `
 		UPDATE compute_account SET
 			state_time = CASE WHEN state = $2 THEN state_time ELSE $4 END,
+			storage_warned_lead_days = CASE WHEN state = $2 THEN storage_warned_lead_days END,
+			storage_warned_time = CASE WHEN state = $2 THEN storage_warned_time END,
 			state = $2,
 			negative_floor_nano_usd = $3,
 			version = version + 1,

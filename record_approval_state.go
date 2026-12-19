@@ -533,6 +533,14 @@ func (self *ApprovalInbox) markDecided(approvalId Id) bool {
 	return true
 }
 
+// A private decision cannot join the active spend through a second caller's explicit presentation.
+func (self *ApprovalInbox) completionOnly(approvalId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	indexed := self.approvalIdRequests[approvalId]
+	return indexed != nil && indexed.request.Request.GetVersion() == approvalRequestVersion3
+}
+
 // Notes that a Cancel row is kept for the request.
 func (self *ApprovalInbox) markCancelled(approvalId Id) {
 	self.stateLock.Lock()
@@ -559,6 +567,11 @@ func (self *ApprovalInbox) candidates(action *StoredCanonicalAction, detail *Sid
 	defer self.stateLock.Unlock()
 	candidates := []*approvalIndexed{}
 	for _, indexed := range self.approvalIdRequests {
+		// A version-3 decision serves only the live action that filed it. A restart, edit or second call
+		// cannot recover one by matching canonical bytes, even while it is waiting.
+		if indexed.request.Request.GetVersion() == approvalRequestVersion3 {
+			continue
+		}
 		if indexed.runId != run || indexed.agentId != agent || !indexed.request.Detail().Equal(detail) {
 			continue
 		}
@@ -640,6 +653,13 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 		request, err := ParseStoredApprovalRequest(state.Request)
 		if err != nil {
 			return false, err
+		}
+		if request.Request.GetVersion() == approvalRequestVersion3 {
+			switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
+			case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
+			default:
+				return false, fmt.Errorf("%w: completion requires a person's decision", ErrApprovalRefused)
+			}
 		}
 		if !decision.Binds(request) {
 			return false, fmt.Errorf("%w: a decision that does not name its request's stored bytes", ErrApprovalRefused)
@@ -968,6 +988,11 @@ func (self *ApprovalRouter) FindOrFile(ctx context.Context, action *SidecarActio
 
 // FindOrFile, with the action parsed and the run's taint read.
 func (self *ApprovalRouter) findOrFile(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool) (*StoredApprovalRequest, error) {
+	return self.fileVersion(ctx, action, stored, tainted, approvalRequestVersion2)
+}
+
+// Version 3 always gets a new id. Nothing else can join a person's in-memory action.
+func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool, version uint32) (*StoredApprovalRequest, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -980,13 +1005,15 @@ func (self *ApprovalRouter) findOrFile(ctx context.Context, action *SidecarActio
 	}
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
-	if waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now()); waiting != nil {
-		if !waiting.filed {
-			self.fileToLog(waiting.request)
+	if version == approvalRequestVersion2 {
+		if waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now()); waiting != nil {
+			if !waiting.filed {
+				self.fileToLog(waiting.request)
+			}
+			return waiting.request, nil
 		}
-		return waiting.request, nil
 	}
-	request, err := self.newRequest(action, stored, tainted, uses)
+	request, err := self.newRequest(action, stored, tainted, uses, version)
 	if err != nil {
 		return nil, err
 	}
@@ -1010,11 +1037,11 @@ func approvalActionUses(action *SidecarAction, stored *StoredCanonicalAction) (u
 	return uses, nil
 }
 
-// A new ApprovalRequest for action, as stored: §16.8's fields at version 2, the approvers P names, not_after reading
+// A new ApprovalRequest for action, as stored: §16.8's fields at the filing version, the approvers P names, not_after reading
 // 3's, the action's daemon-built detail as socket_name, local_port, weight and alpn (QD-740, QD-772), which the parse
 // holds to the action's kind, a listen's name to its action's grant_dst as far as no key is needed, and uses, the
 // count approvalActionUses answered for it (QD-1010), which the parse holds to the action's scope.
-func (self *ApprovalRouter) newRequest(action *SidecarAction, stored *StoredCanonicalAction, tainted bool, uses uint32) (*StoredApprovalRequest, error) {
+func (self *ApprovalRouter) newRequest(action *SidecarAction, stored *StoredCanonicalAction, tainted bool, uses uint32, version uint32) (*StoredApprovalRequest, error) {
 	states, err := self.args.states()
 	if err != nil {
 		return nil, err
@@ -1044,7 +1071,7 @@ func (self *ApprovalRouter) newRequest(action *SidecarAction, stored *StoredCano
 		RequesterSidecarId: self.args.SidecarId.Bytes(),
 		Tainted:            tainted,
 		NotAfterMillis:     notAfterMillis,
-		Version:            approvalRequestVersion2,
+		Version:            version,
 		Uses:               uses,
 	}
 	if action.RunId != nil {

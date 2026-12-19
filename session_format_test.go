@@ -67,6 +67,7 @@ func TestSessionWireFieldNumbersMatchDesign(t *testing.T) {
 			{name: "marks", number: 12, kind: protoreflect.Uint32Kind},
 			{name: "program_id", number: 13, kind: protoreflect.BytesKind},
 			{name: "schedule_id", number: 14, kind: protoreflect.BytesKind},
+			{name: "links", number: 15, kind: protoreflect.MessageKind, repeated: true, message: "FileLink"},
 		}},
 		{message: &protocol.SessionPart{}, whole: true, fields: []testSessionWireField{
 			{name: "pointer", number: 1, kind: protoreflect.StringKind},

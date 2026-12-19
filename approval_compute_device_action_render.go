@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/url"
 	"slices"
@@ -121,7 +122,9 @@ func (self *ProgramSha256) UnmarshalJSON(src []byte) error {
 // from that version on (program_standing.go). Lists are sorted and hold no entry twice, so the same choices are the
 // same bytes.
 type ProgramStandingApproval struct {
-	Format int `json:"format"`
+	// An install or update binds the exact preview to the schedule (§41.7).
+	Template *ProgramTemplateApproval `json:"template,omitempty"`
+	Format   int                      `json:"format"`
 	// Field 100.
 	Schedule ProgramStandingSchedule `json:"schedule"`
 	// Field 101: each agent of the program, by name.
@@ -136,6 +139,18 @@ type ProgramStandingApproval struct {
 	// What this approval covers that the one it replaces did not, in the daemon's words, each a line of its card;
 	// empty for a first approval.
 	Widens []string `json:"widens,omitempty"`
+}
+
+// The install details rendered by every kind 29 approver, including those without a local runner.
+type ProgramTemplateApproval struct {
+	Id            string        `json:"id"`
+	Version       string        `json:"version"`
+	Sha256        ProgramSha256 `json:"sha256"`
+	PreviewSha256 ProgramSha256 `json:"preview_sha256"`
+	Repository    string        `json:"repository"`
+	Prefix        string        `json:"prefix"`
+	Files         []string      `json:"files"`
+	Update        bool          `json:"update"`
 }
 
 // The program and its schedule (QD-1511's ProgramScheduleFields), and the version reviewed.
@@ -428,6 +443,31 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 		settings.TriggerEveryMaxHours); err != nil {
 		return fmt.Errorf("%w: %w", ErrProgramActionInvalid, err)
 	}
+	if template := self.Template; template != nil {
+		if template.Prefix != "ur/"+template.Id+"/" || strings.Contains(template.Id, "/") ||
+			template.Sha256 == (ProgramSha256{}) || template.PreviewSha256 == (ProgramSha256{}) || len(template.Files) == 0 ||
+			len(self.Scope.MailRecipients)+len(self.Scope.MailDomains)+len(self.Scope.Calendars)+len(self.Scope.Connections)+len(self.Scope.FetchHosts) != 0 {
+			return fmt.Errorf("%w: template scope", ErrProgramActionInvalid)
+		}
+		for _, value := range []string{template.Id, template.Version, template.Repository} {
+			if !fs.ValidPath(value) || value == "." || strings.ContainsAny(value, "\\:") || programActionText("template", value, settings, false, false) != nil {
+				return ErrProgramActionInvalid
+			}
+		}
+		if err := programActionList("install files", template.Files, settings, func(file string) error {
+			if !fs.ValidPath(file) || file == "." || strings.ContainsAny(file, "\\:") {
+				return ErrProgramActionInvalid
+			}
+			for part := range strings.SplitSeq(file, "/") {
+				if strings.EqualFold(part, ".git") {
+					return ErrProgramActionInvalid
+				}
+			}
+			return programActionText("file", file, settings, false, false)
+		}); err != nil {
+			return err
+		}
+	}
 	for i, agent := range self.Agents {
 		if agent == nil {
 			return fmt.Errorf("%w: an empty agent", ErrProgramActionInvalid)
@@ -575,6 +615,18 @@ func (self *ProgramStandingApproval) Lines() []string {
 		fmt.Sprintf("Runs %s in time zone %s, schedule %s", schedule.Trigger, schedule.Zone, schedule.ScheduleId),
 		fmt.Sprintf("Runner %s (%s)", schedule.RunnerName, schedule.RunnerSidecarId),
 		fmt.Sprintf("Catch-up window %d minutes, pause limit %d minutes", schedule.CatchUpMinutes, schedule.PauseLimitMinutes),
+	}
+	if template := self.Template; template != nil {
+		verb := "Install"
+		if template.Update {
+			verb = "Update"
+		}
+		lines = append(lines, fmt.Sprintf("%s template %s %s, SHA-256 %s", verb, template.Id, template.Version, template.Sha256),
+			fmt.Sprintf("Repository %s, own pull requests under %s only, never the default branch", template.Repository, template.Prefix),
+			fmt.Sprintf("First run in the enclave, preview SHA-256 %s", template.PreviewSha256))
+		for _, file := range template.Files {
+			lines = append(lines, "File "+file)
+		}
 	}
 	for _, agent := range self.Agents {
 		line := fmt.Sprintf("Agent %s: model %s, label %s", agent.Name, agent.Model, agent.Label)

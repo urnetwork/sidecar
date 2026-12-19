@@ -126,6 +126,9 @@ func testHarnessGnuGrepFrontend(t *testing.T, optIn *HarnessToolSpec, calls []ha
 		tool.Name() != "grep" || tool.Mode() != HarnessToolParallel || tool.Tier() != HarnessToolTierRead {
 		t.Fatalf("local grep registration: tool %v, spec %v", tool, spec)
 	}
+	if string(tool.Schema()) != wantSchema {
+		t.Fatal("the private grep schema changed")
+	}
 	if _, _, ok := harness.Tools().Tool("grep", HarnessProfileEnclave); ok {
 		t.Fatal("enclave exposes workspace grep")
 	}
@@ -187,7 +190,9 @@ func testHarnessGnuGrepFrontend(t *testing.T, optIn *HarnessToolSpec, calls []ha
 			t.Errorf("%s: model received %s with text %q", want.id, message.ToolCallId, message.Text())
 		}
 	}
-	testHarnessGnuGrepDeclaration(t, requests[0], wantDescription, wantSchema)
+	// Both the model and the provider see the additional optional job flag.
+	advertised := testHarnessJobDeclaration(t, []byte(wantSchema))
+	testHarnessGnuGrepDeclaration(t, requests[0], wantDescription, string(advertised))
 }
 
 // Checks the model declaration and the actual encoder for the scripted model's provider without sending a request.

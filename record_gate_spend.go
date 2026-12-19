@@ -91,7 +91,7 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 	plan, err := func() (*approvalSpendPlan, error) {
 		hold := self.args.Ledger.Hold(approvalId)
 		defer hold.Release()
-		return self.planWithHold(hold, action, stored, approvalId, actionId, effectKey, tainted)
+		return self.planWithHold(ctx, hold, action, stored, approvalId, actionId, effectKey, tainted)
 	}()
 	if err != nil {
 		return nil, err
@@ -126,7 +126,7 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 
 // Steps 1 to 4 under the approval's mutex: the request binds this requester, run, agent and action; spendable; the
 // retry path where this action's use is reserved; step 3's refusals; and the Reserve.
-func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction, stored *StoredCanonicalAction, approvalId Id,
+func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, action *SidecarAction, stored *StoredCanonicalAction, approvalId Id,
 	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool) (*approvalSpendPlan, error) {
 	state, err := hold.State()
 	if err != nil {
@@ -138,6 +138,12 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 	request, err := ParseStoredApprovalRequest(state.Request)
 	if err != nil {
 		return nil, err
+	}
+	completion := mailCompletionOf(ctx)
+	if (request.Request.GetVersion() == approvalRequestVersion3) != (completion != nil) ||
+		(completion != nil && (completion.approvalId != approvalId || completion.gate != self || completion.action != action)) {
+		// Also refuse an explicit signed version-3 decision presented to an ordinary call.
+		return nil, ErrApprovalRefused
 	}
 	if recordIdOf(request.Request.GetRequesterSidecarId()) != self.args.SidecarId ||
 		recordIdOf(request.Request.GetRunId()) != approvalIdOrZero(action.RunId) ||
@@ -232,6 +238,11 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 		if err := holder.HolderAway(); err != nil {
 			return nil, err
 		}
+	}
+
+	// Serialize the last chance to withdraw with claiming this exact action, after holder and authority checks.
+	if completion != nil && !completion.claim(ctx) {
+		return nil, ErrApprovalCancelled
 	}
 
 	// 4: the Reserve, fsynced before the mutex is released

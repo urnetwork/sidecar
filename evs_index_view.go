@@ -34,10 +34,11 @@ var errIndexViewSettings = errors.New("index view without its format settings")
 
 // What loading a view reads.
 type indexViewArgs struct {
-	store    indexRefStore
-	repoId   Id
-	refId    Id
-	repoKind protocol.RepoKind
+	store      indexRefStore
+	repoId     Id
+	refId      Id
+	repoKind   protocol.RepoKind
+	groupInbox bool
 	// ur/index, rather than a file-mode ref's .ur-index/.
 	companion bool
 	// 0 reads the head.
@@ -75,11 +76,12 @@ type indexViewAlarm struct {
 
 // One ref's index at a ref version.
 type indexView struct {
-	store     indexRefStore
-	repoId    Id
-	refId     Id
-	repoKind  protocol.RepoKind
-	companion bool
+	store      indexRefStore
+	repoId     Id
+	refId      Id
+	repoKind   protocol.RepoKind
+	groupInbox bool
+	companion  bool
 	// As of the listed version.
 	head  *indexRefHead
 	roots []*indexViewRoot
@@ -110,6 +112,9 @@ type indexViewRoot struct {
 	allManifestFile *indexFileVersion
 	// The all shards a/m names, by n.
 	allShards []*indexViewShard
+	// n/m and the shards it covers, opened only for names.
+	namesManifestFile *indexFileVersion
+	namesShardFiles   map[uint32]*indexFileVersion
 	// Ascending by start day.
 	buckets []*indexViewBucket
 }
@@ -166,10 +171,10 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 		return nil, err
 	}
 	view := &indexView{
-		store:     args.store,
-		repoId:    args.repoId,
-		refId:     args.refId,
-		repoKind:  args.repoKind,
+		store:    args.store,
+		repoId:   args.repoId,
+		refId:    args.refId,
+		repoKind: args.repoKind, groupInbox: args.groupInbox,
 		companion: args.companion,
 		head:      listing.head,
 		settings:  args.settings,
@@ -177,11 +182,13 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 	refVersion := listing.head.version
 
 	type rootFiles struct {
-		settings    *indexFileVersion
-		lock        *indexFileVersion
-		allManifest *indexFileVersion
-		allShards   map[uint32]*indexFileVersion
-		buckets     map[uint32][]*indexFileVersion
+		settings      *indexFileVersion
+		lock          *indexFileVersion
+		allManifest   *indexFileVersion
+		allShards     map[uint32]*indexFileVersion
+		namesManifest *indexFileVersion
+		namesShards   map[uint32]*indexFileVersion
+		buckets       map[uint32][]*indexFileVersion
 	}
 	rootFileSets := map[uint32]*rootFiles{}
 	for _, file := range listing.files {
@@ -196,7 +203,7 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 		}
 		files := rootFileSets[path.rootNumber]
 		if files == nil {
-			files = &rootFiles{allShards: map[uint32]*indexFileVersion{}, buckets: map[uint32][]*indexFileVersion{}}
+			files = &rootFiles{namesShards: map[uint32]*indexFileVersion{}, allShards: map[uint32]*indexFileVersion{}, buckets: map[uint32][]*indexFileVersion{}}
 			rootFileSets[path.rootNumber] = files
 		}
 		switch path.kind {
@@ -204,6 +211,10 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 			files.settings = file
 		case indexPathLock:
 			files.lock = file
+		case indexPathNamesManifest:
+			files.namesManifest = file
+		case indexPathNamesShard:
+			files.namesShards[path.shardNumber] = file
 		case indexPathAllManifest:
 			files.allManifest = file
 		case indexPathAllShard:
@@ -237,7 +248,7 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 	slices.Sort(rootNumbers)
 	for _, number := range rootNumbers {
 		files := rootFileSets[number]
-		root := &indexViewRoot{number: number, paths: indexNewPaths(args.companion, number)}
+		root := &indexViewRoot{number: number, namesManifestFile: files.namesManifest, namesShardFiles: files.namesShards, paths: indexNewPaths(args.companion, number)}
 		if files.settings != nil {
 			if err := view.loadSettings(ctx, root, refVersion, args.isAdmin); err != nil {
 				return nil, err
@@ -542,12 +553,24 @@ func (self *indexView) root(number uint32) *indexViewRoot {
 	return nil
 }
 
-// The root format 1 writes, as an empty one where nothing is written yet, so a first writer has paths to write.
+// The root this repo writes. A mailbox or group inbox inherits the admin's last settings during migration,
+// including off and the retention window. Never copy a posting or lock from the legacy root.
 func (self *indexView) writeRoot() *indexViewRoot {
-	if root := self.root(indexRootNumber); root != nil {
-		return root
+	number := indexRepoRoot(self.repoKind, self.groupInbox)
+	root := self.root(number)
+	if root == nil {
+		root = &indexViewRoot{number: number, paths: indexNewPaths(self.companion, number)}
 	}
-	return &indexViewRoot{number: indexRootNumber, paths: indexNewPaths(self.companion, indexRootNumber)}
+	if number == indexMailRootNumber {
+		legacy := self.root(indexRootNumber)
+		if legacy != nil && legacy.settings != nil && (root.settings == nil ||
+			legacy.settingsFile != nil && root.settingsFile != nil && root.settingsFile.commitVersion < legacy.settingsFile.commitVersion) {
+			inherited := *root
+			inherited.settings = legacy.settings
+			return &inherited
+		}
+	}
+	return root
 }
 
 // Whether the index is off: the counted settings say so. Absent, it is on (§11.14's settings row).
@@ -687,11 +710,18 @@ func (self *indexView) shard(ctx context.Context, shard *indexViewShard) (*index
 	case err != nil:
 		return nil, err
 	}
-	if header := decoded.header; shard.path.kind == indexPathBucketShard &&
-		(header.Type != indexFileBucketShard || header.BucketStartDay != shard.path.bucketStartDay) ||
-		shard.path.kind == indexPathAllShard && header.Type != indexFileAllShard {
+	if header := decoded.header; shard.path.rootNumber == indexMailRootNumber && header.Extractor != indexMailExtractorId ||
+		shard.path.kind == indexPathBucketShard &&
+			(header.Type != indexFileBucketShard || header.BucketStartDay != shard.path.bucketStartDay) ||
+		(shard.path.kind == indexPathAllShard || shard.path.kind == indexPathNamesShard) && header.Type != indexFileAllShard {
 		self.alarm(indexViewAlarmMalformed, shard.file)
 		return nil, nil
+	}
+	for _, document := range decoded.documents {
+		if indexCheckNameRow(shard.path.kind, document.row) != nil {
+			self.alarm(indexViewAlarmMalformed, shard.file)
+			return nil, nil
+		}
 	}
 	shard.decoded = decoded
 	return decoded, nil

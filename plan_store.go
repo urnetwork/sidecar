@@ -47,8 +47,8 @@ var (
 	ErrPlanNotConnected = errors.New("no login of the plan")
 	// The person holds a login of the plan already: a person holds one account per plan (§30.5).
 	ErrPlanLoginStands = errors.New("the person holds a login of the plan already")
-	// An agents' enclave holds no copy of a login until PLAN-M14-01's per-enclave switch (plans30-cathedral-copy).
-	ErrPlanEnclave = errors.New("an agents' enclave holds no plan login yet")
+	// An enclave without an eligible sponsor or enabled copy.
+	ErrPlanEnclave = errors.New("this enclave has no authorized plan login")
 	// This device holds no copy of the login yet: it asked, and a device that holds it seals one at its next sync.
 	ErrPlanWaitingForDevice = errors.New("Waiting for another of your devices")
 )
@@ -66,6 +66,7 @@ type planStoreArgs struct {
 
 // The person's plan logins on one device: see the file header.
 type PlanStore struct {
+	supportLog  SupportLogWriter
 	connections *ConnectionStore
 	definitions PlanDefinitionSource
 	settings    *PlanSettings
@@ -88,12 +89,13 @@ func newPlanStore(args *planStoreArgs) (*PlanStore, error) {
 	if enclave == nil {
 		enclave = func() bool { return false }
 	}
-	return &PlanStore{connections: args.Connections, definitions: args.Definitions, settings: settings, enclave: enclave}, nil
+	return &PlanStore{supportLog: SupportLogOrNone(nil), connections: args.Connections, definitions: args.Definitions, settings: settings, enclave: enclave}, nil
 }
 
-// This device as a keeper of its person's plan logins: the connection store's member, and never an enclave.
+// This device as a keeper of its person's plan logins: the connection store's member.
+// An enclave needs a scoped sealer, which rechecks its authorization on every operation.
 func (self *PlanStore) member(change bool) (*deviceSealSelf, Id, error) {
-	if self.enclave() {
+	if _, scoped := self.connections.sealer.host.(*planDeviceSealHost); self.enclave() && !scoped {
 		return nil, Id{}, ErrPlanEnclave
 	}
 	return self.connections.member(change)
@@ -264,6 +266,9 @@ func (self *PlanStore) draft(args *PlanSaveArgs, definition *PlanDefinition, pol
 // Saves a sign-in's new login: see the file header. The saved entry, as read back once written, before which the
 // caller uses neither token.
 func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*ConnectionEntry, error) {
+	if self.enclave() {
+		return nil, ErrPlanEnclave
+	}
 	if args == nil || !args.Confirmed {
 		return nil, ErrConnectionUnconfirmed
 	}
@@ -389,7 +394,7 @@ func (self *PlanStore) Open(ctx context.Context, planId string) (*PlanOpened, er
 
 // repoId's plan login opened on this device.
 func (self *PlanStore) openRepo(ctx context.Context, repoId Id) (*PlanOpened, error) {
-	if self.enclave() {
+	if _, scoped := self.connections.sealer.host.(*planDeviceSealHost); self.enclave() && !scoped {
 		return nil, ErrPlanEnclave
 	}
 	opened, err := self.connections.open(ctx, repoId, ConnectionKindPlan)

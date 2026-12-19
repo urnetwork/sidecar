@@ -56,6 +56,8 @@ type fakeSocketListener struct {
 	// Reports of this listener from any dialer, for the two-network rule.
 	reports      []*socketsservice.SocketFailureReport
 	dialerShares map[connect.Id]*socketsservice.SocketDialerShare
+	// The lease's ticket_key (D-SOCK-23), kept while the lease is of the same listen_id; nil for none.
+	ticketKey []byte
 }
 
 // One group: its listeners and what the listing shows of it.
@@ -399,11 +401,17 @@ func fakeSocketPageWellFormed(page *socketsservice.SocketStorePage) error {
 	}
 	var previousNameKey []byte
 	allowedNameKeys := map[string]bool{}
+	if len(page.Registrations) < len(page.TicketKeys) {
+		return fmt.Errorf("%w: more ticket keys than entries", socketsservice.ErrSocketStoreRequest)
+	}
 	for index, registration := range page.Registrations {
 		nameKey := registration.NameKey()
 		if len(nameKey) == 0 || !fakeSocketInRange(nameKey, page.KeyStart, page.KeyEnd) ||
 			(0 < index && bytes.Compare(nameKey, previousNameKey) <= 0) {
 			return fmt.Errorf("%w: entry %d", socketsservice.ErrSocketStoreRequest, index)
+		}
+		if index < len(page.TicketKeys) && len(page.TicketKeys[index]) != sidecar.SocketTicketKeyByteCount {
+			return fmt.Errorf("%w: entry %d's ticket key", socketsservice.ErrSocketStoreRequest, index)
 		}
 		previousNameKey = nameKey
 		allowedNameKeys[string(nameKey)] = true
@@ -448,7 +456,7 @@ func (self *FakeSocketStore) ApplyPage(ctx context.Context, page *socketsservice
 		pageNameKeys := map[string]bool{}
 		standingNameKeys := map[string]bool{}
 		lastListenerNameKeys := map[string]bool{}
-		for _, registration := range page.Registrations {
+		for registrationIndex, registration := range page.Registrations {
 			key := fakeSocketGroupKey{networkId: page.NetworkId, nameKey: string(registration.NameKey())}
 			pageNameKeys[key.nameKey] = true
 			outcome := &socketsservice.SocketStoreEntryOutcome{}
@@ -503,6 +511,15 @@ func (self *FakeSocketStore) ApplyPage(ctx context.Context, page *socketsservice
 				group.listeners[page.ListenerClientId] = listener
 				group.version += 1
 			}
+			// the lease keeps its ticket_key while it is of the same listen; a new listen, or a lease that was not live,
+			// takes the page's fresh one (D-SOCK-23)
+			if existing == nil || fakeSocketListenId(existing.registration) != fakeSocketListenId(registration) || listener.ticketKey == nil {
+				listener.ticketKey = nil
+				if registrationIndex < len(page.TicketKeys) {
+					listener.ticketKey = bytes.Clone(page.TicketKeys[registrationIndex])
+				}
+			}
+			outcome.TicketKey = bytes.Clone(listener.ticketKey)
 			// a tls/ entry's stated expiry among the rest, as server's m:<L> keeps it, which a Community ticket's grant
 			// end reads (sock-1; QD-1576)
 			listener.registration = copySocketRegistration(registration)
@@ -666,6 +683,7 @@ func fakeSocketStoreListener(listenerClientId connect.Id, listener *fakeSocketLi
 		SidecarId:     copySocketId(listener.sidecarId),
 		PolicyVersion: listener.policyVersion,
 		SetVersion:    listener.setVersion,
+		TicketKey:     bytes.Clone(listener.ticketKey),
 	}
 }
 
@@ -712,7 +730,8 @@ func (self *FakeSocketStore) Pick(ctx context.Context, request *socketsservice.S
 		reporterWindowMillis := scheduler.ReporterWindow.Milliseconds()
 		for _, report := range request.Reports {
 			listener := group.listeners[report.ListenerClientId]
-			if listener == nil || fakeSocketListenId(listener.registration) != report.ListenId {
+			if listener == nil || fakeSocketListenId(listener.registration) != report.ListenId ||
+				len(report.TicketKey) != sidecar.SocketTicketKeyByteCount || !bytes.Equal(listener.ticketKey, report.TicketKey) {
 				continue
 			}
 			share := listener.dialerShares[request.DialerClientId]
@@ -833,6 +852,32 @@ func (self *FakeSocketStore) ListListeners(ctx context.Context, networkId connec
 		return nil, err
 	}
 	return listeners, nil
+}
+
+// See socketsservice.SocketStore.
+func (self *FakeSocketStore) LeaseTicketKeys(ctx context.Context, networkId connect.Id, nameKey []byte, listenerClientIds []connect.Id) ([]*socketsservice.SocketStoreLeaseKey, error) {
+	leaseKeys := make([]*socketsservice.SocketStoreLeaseKey, len(listenerClientIds))
+	err := self.call(ctx, "LeaseTicketKeys", func(nowMillis int64) error {
+		group := self.liveGroupWithLock(fakeSocketGroupKey{networkId: networkId, nameKey: string(nameKey)}, nowMillis)
+		if group == nil {
+			return nil
+		}
+		for index, listenerClientId := range listenerClientIds {
+			listener := group.listeners[listenerClientId]
+			if listener == nil || listener.ticketKey == nil {
+				continue
+			}
+			leaseKeys[index] = &socketsservice.SocketStoreLeaseKey{
+				ListenId:  fakeSocketListenId(listener.registration),
+				TicketKey: bytes.Clone(listener.ticketKey),
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return leaseKeys, nil
 }
 
 var _ socketsservice.SocketListenersStore = (*FakeSocketStore)(nil)
@@ -1203,6 +1248,8 @@ func (self *FakeSocketStore) PrivacyItems() []*PrivacyItem {
 					body.WriteString(strconv.FormatUint(acmeName.ClaimSeq, 10))
 				}
 			}
+			// the lease's ticket_key, which sock-1's lease keeps (D-SOCK-23)
+			body.Write(listener.ticketKey)
 		}
 		for listenerClientId := range self.groupTombstones[key] {
 			body.Write(listenerClientId.Bytes())

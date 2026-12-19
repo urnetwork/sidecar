@@ -16,6 +16,7 @@ import (
 type ProgramKind string
 
 const (
+	ProgramKindTemplate ProgramKind = "template"
 	ProgramKindPrompt   ProgramKind = "prompt"
 	ProgramKindImported ProgramKind = "imported"
 	ProgramKindDerived  ProgramKind = "derived"
@@ -31,19 +32,23 @@ const (
 
 // A program definition and the member's preferences (DESIGN-COMPUTE §29.4).
 type Program struct {
-	Id           Id
-	Kind         ProgramKind
-	Name         string
-	Description  string
-	Parent       *Id
-	Source       string
-	Entry        string
-	Agents       []ProgramAgent
-	Edges        []ProgramEdge
-	Inputs       []ProgramInput
-	DeclaredWork *AgentWorkPlan `json:"-"`
-	Trusted      bool
-	Favorite     bool
+	// Execution text comes only from first-prompt capture or the verified
+	// vault. Ordinary views, control replies and JSON copies omit it.
+	startingPrompt string
+	Id             Id
+	Kind           ProgramKind
+	Name           string
+	Description    string
+	Parent         *Id
+	Source         string
+	Entry          string
+	Agents         []ProgramAgent
+	Edges          []ProgramEdge
+	Inputs         []ProgramInput
+	Template       *ProgramTemplate `json:"template,omitempty"`
+	DeclaredWork   *AgentWorkPlan   `json:"-"`
+	Trusted        bool
+	Favorite       bool
 }
 
 // One agent in the definition and the short role the graph displays.
@@ -84,6 +89,12 @@ func (self *Program) validateDefinition(settings *ProgramSettings) error {
 	}
 	if self == nil || self.Id == (Id{}) || programKindNumber(self.Kind) == 0 {
 		return fmt.Errorf("%w: missing program, id or kind", ErrProgramInvalid)
+	}
+	if !self.startingPromptValid(settings) {
+		return fmt.Errorf("%w: invalid starting prompt", ErrProgramInvalid)
+	}
+	if _, err := self.templateBytes(settings); err != nil {
+		return err
 	}
 	if self.Kind == ProgramKindDerived && self.Parent == nil ||
 		self.Parent != nil && (*self.Parent == (Id{}) || *self.Parent == self.Id) {
@@ -155,6 +166,14 @@ func (self *Program) validateDefinition(settings *ProgramSettings) error {
 	return nil
 }
 
+// An absent field retains the original manifest. An empty or malformed
+// field on the wire is rejected separately before protobuf decoding.
+func (self *Program) startingPromptValid(settings *ProgramSettings) bool {
+	text := self.startingPrompt
+	return text == "" || self.Kind == ProgramKindPrompt && len(self.Inputs) == 0 &&
+		len(text) <= settings.RunInputMaxByteCount && strings.TrimSpace(text) != "" && programPlainText(text, true)
+}
+
 // Derives the name of a new prompt program from the first line, limited by characters.
 func ProgramNameFromFirstPrompt(firstPrompt string, settings *ProgramSettings) string {
 	if settings == nil {
@@ -188,7 +207,7 @@ func programPlainText(value string, multiline bool) bool {
 	return true
 }
 
-// The fixed QD-1516 record numbers for the three kinds.
+// The fixed record numbers from QD-1516 and QD-1944.
 func programKindNumber(kind ProgramKind) uint32 {
 	switch kind {
 	case ProgramKindPrompt:
@@ -197,6 +216,8 @@ func programKindNumber(kind ProgramKind) uint32 {
 		return 2
 	case ProgramKindDerived:
 		return 3
+	case ProgramKindTemplate:
+		return 4
 	}
 	return 0
 }

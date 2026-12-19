@@ -151,6 +151,8 @@ type ComputePolicy struct {
 	// strictly (support_sources.go); nil where the policy carries none, and then no message is posted. A device posts
 	// to the newest policy's host whatever that policy's not_after (ComputePolicyStore.SupportLine).
 	Support json.RawMessage `json:"support,omitempty"`
+	// The cumulative signed bench counts used with this release's own prices.
+	Tags *PickerResults `json:"tags,omitempty"`
 	// Per provider, chip identities a custody registry vouches for: a match labels the instance A2.
 	Custody []*ComputePolicyCustody `json:"custody"`
 	// Refused whatever else passes.
@@ -269,8 +271,15 @@ type ComputePolicyModel struct {
 	Model string `json:"model"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
 	ProviderModelId string `json:"provider_model_id"`
-	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
-	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// The Harness bench's strength for the pinned model (§42.6).
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	Measured   bool   `json:"measured,omitempty"`
+	MeasuredOn string `json:"measured_on,omitempty"`
+	// Only the signed policy can mark a closed, top-tier model.
+	Frontier bool `json:"frontier,omitempty"`
+	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
+	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 }
@@ -360,15 +369,22 @@ type ComputePolicyDirectTarget struct {
 	Path string `json:"path"`
 }
 
-// One model a direct provider may serve. Its provider id, retention rule, route and Harness mode come from here.
+// One model a direct provider may serve. Its provider id, retention rule, route and Harness strength come from here.
 // The unsigned catalog adds prices and capacity (§5.4).
 type ComputePolicyDirectModel struct {
 	// The model part of its canonical names.
 	Model string `json:"model"`
 	// The id the provider knows it by.
 	ProviderModelId string `json:"provider_model_id"`
-	// The Harness bench's mode for the pinned model (§7.4). Omitted until measured.
-	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// The Harness bench's strength for the pinned model (§42.6).
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	Measured   bool   `json:"measured,omitempty"`
+	MeasuredOn string `json:"measured_on,omitempty"`
+	// Only the signed policy can mark a closed, top-tier model.
+	Frontier bool `json:"frontier,omitempty"`
+	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
+	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// The aliases its gate recorded.
@@ -747,6 +763,9 @@ func (self *computePolicyJsonWalk) object(target reflect.Type, path string, dept
 			return err
 		}
 	}
+	if seen["harness_mode"] && (seen["harness"] || seen["measured"] || seen["measured_on"] || seen["frontier"]) {
+		return computePolicyFormatError("%s mixes legacy and current harness fields", computePolicyPathName(path))
+	}
 	if _, err := self.decoder.Token(); err != nil {
 		return computePolicyFormatError("%s is not json", computePolicyPathName(path))
 	}
@@ -867,6 +886,11 @@ func (self *ComputePolicy) check(settings *AttestSettings) error {
 	}
 	if self.NotAfterMs <= 0 {
 		return computePolicyFormatError("not_after_ms is not set")
+	}
+	if self.Tags != nil {
+		if err := self.Tags.Validate(); err != nil {
+			return computePolicyFormatError("invalid benchmark tags")
+		}
 	}
 	checks := []func(settings *AttestSettings) error{
 		self.checkRoots,
@@ -994,6 +1018,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		for _, model := range provider.Models {
 			if model == nil || !inferBenchCacheValid(model.BenchCache) {
 				return computePolicyFormatError("invalid or repeated model cache measurement")
+			}
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid {
+				return computePolicyFormatError("the model has an invalid harness strength or measurement")
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
@@ -1158,6 +1185,9 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 		for _, model := range provider.Models {
 			if model == nil || !inferBenchCacheValid(model.BenchCache) {
 				return computePolicyFormatError("invalid or repeated model cache measurement")
+			}
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid {
+				return computePolicyFormatError("the model has an invalid harness strength or measurement")
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {

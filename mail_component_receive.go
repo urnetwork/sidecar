@@ -165,6 +165,12 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 			},
 		})
 		sessions, err := NewMailSessionServer(&MailSessionArgs{
+			blocks: func(mailbox Id) *mailBlockSet {
+				if client, ok := sidecar.mail.Load().(*MailClient); ok {
+					return client.blocks.active(mailbox)
+				}
+				return nil
+			},
 			ReceiverSidecarId: identity.SidecarId,
 			mailConfig:        config,
 			// a bare RCPT TO:<Postmaster> with no SNI: this network receiver's own zone, <label>.<root>, under the root

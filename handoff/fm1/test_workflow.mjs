@@ -18,6 +18,7 @@ for (const file of readdirSync(scripts)) {
 
 // Fail on unexpected calls, including retries of already delivered work.
 async function run(file, args, replies) {
+  const events = []
   const calls = []
   const agent = async (prompt, options) => {
     calls.push({prompt, ...options})
@@ -26,10 +27,10 @@ async function run(file, args, replies) {
     if (reply instanceof Error) throw reply
     return reply
   }
-  const result = await compile(file)(args, agent, () => {}, () => {},
+  const result = await compile(file)(args, agent, message => events.push(message), () => {},
     tasks => Promise.all(tasks.map(task => task())))
   assert.equal(replies.length, 0)
-  return {result, calls}
+  return {result, calls, events}
 }
 
 const args = {lane: '67-plans', expectItems: 1}
@@ -228,4 +229,156 @@ test('a malformed claim is read again before a batch number or member is used', 
   ])
   assert.equal(result.batches[0].batch, 'land-batch-44')
   assert.equal(calls.filter(c => c.phase === 'Batch').length, 1)
+})
+
+test('all roles inherit the host model at xhigh, ignoring old launch settings', async () => {
+  const stale = {model: 'old-provider', effort: 'low'}
+  const {calls} = await run(lane, {...args, ...stale}, [ready, report, receipt, done])
+  const batch = await run(lander, stale, [claimed, integrated, audited, finished])
+  for (const call of [...calls, ...batch.calls]) {
+    assert.equal(call.model, undefined)
+    assert.equal(call.effort, 'xhigh')
+  }
+})
+
+test('a board read cannot silently omit or duplicate work on a malformed row', async () => {
+  const {calls} = await run(lane, args, [
+    {...ready, items: [{...item, tracks: ['child', 'child']}]},
+    {...ready, items: [{...item, tracks: ['../invalid']}]},
+    ready, report, receipt, done,
+  ])
+  assert.deepEqual(calls.map(call => call.phase), ['Load', 'Load', 'Load', 'Deliver', 'Verify', 'Load'])
+})
+
+test('an empty dependency list cannot turn missing evidence into a hold', async () => {
+  const wait = {status: 'waiting', waitingOn: [], ownerHolds: []}
+  const {calls} = await run(lane, args, [ready, wait, missing, report, receipt, done])
+  assert.equal(calls.filter(c => c.phase === 'Deliver').length, 2)
+})
+
+test('one lane can repair changing gaps with a single read-retry budget', async () => {
+  const {result} = await run(lander, {recoveries: 1}, [
+    claimed, integrated, {missing: ['first coverage gap'], evidence: ''},
+    integrated, {missing: ['second coverage gap'], evidence: ''}, integrated, audited, finished,
+  ])
+  assert.equal(result.batches.length, 1)
+})
+
+test('repeating a gap after another correction preserves the claim without cycling', async () => {
+  const failed = missing => ({missing: [missing], evidence: ''})
+  const {result} = await run(lander, {}, [
+    claimed, integrated, failed('a'), integrated, failed('b'), integrated, failed('a'),
+  ])
+  assert.equal(result.interrupted, true)
+  assert.deepEqual(result.members, ['child'])
+})
+
+test('a damaged fold reference cannot authorize the next entry', async () => {
+  const invalid = {...checkedFold(20), commit: 'unverified'}
+  const {result} = await run(fold, {}, [invalid, invalid])
+  assert.equal(result.resumeAt, 20)
+})
+
+test('a lost fold write reads the actual receipt before resuming the chain', async () => {
+  const heads = Array.from({length: 8}, (_, i) => checkedFold(i + 20))
+  const missed = checkedFold(28)
+  const {calls, result} = await run(fold, {}, [timedOut(), ...heads, missed, missed])
+  assert.match(calls[1].prompt, /Read only/)
+  assert.equal(result.verification.commit, missed.commit)
+  assert.ok(calls.every(c => c.model === undefined && c.effort === 'xhigh'))
+})
+
+const direct = ['land-android-merge', 'main-merge-1216', 'tip-fix-0640', 'tip-fix-0710', 'tip-fix-1200']
+const accepted = {status: 'landed', evidence: 'checked example@1234567', missing: []}
+const rejected = {status: 'incomplete', evidence: 'no receipt', missing: ['absent test']}
+
+for (const name of direct) {
+  test(name + ' checks actual results after a lost write and repairs only the failed member', async () => {
+    const count = name === 'tip-fix-1200' ? 4 : 1
+    const sequence = new Array(count).fill(report)
+    sequence[0] = timedOut()
+    const {calls, result} = await run(name + '.js', {model: 'old', effort: 'low'}, [
+      ...sequence, rejected, ...new Array(count - 1).fill(accepted), report, accepted,
+    ])
+    assert.equal(result.completed.length, count)
+    assert.deepEqual(result.outstanding, [])
+    assert.ok(calls.every(c => c.model === undefined && c.effort === 'xhigh'))
+    assert.match(calls[count].prompt, /Read only/)
+    assert.match(calls[count * 2].prompt, /absent test/)
+    assert.equal(calls[0].label, calls[count * 2].label)
+  })
+}
+
+test('a missing direct audit retries the read and retains unresolved evidence', async () => {
+  const {calls, result} = await run('tip-fix-0640.js', {}, [
+    report, null, timedOut(), {...accepted, evidence: ' '},
+  ])
+  assert.equal(result.completed.length, 0)
+  assert.equal(result.outstanding.length, 1)
+  assert.deepEqual(calls.map(c => c.phase), ['Fix', 'Verify', 'Verify', 'Verify'])
+})
+
+test('an explicit dependency or a repeated direct failure preserves its evidence', async () => {
+  const wait = {...rejected, status: 'waiting'}
+  const {result} = await run('land-android-merge.js', {}, [report, wait])
+  assert.deepEqual(result.outstanding[0].proof, wait)
+  const retry = await run('land-android-merge.js', {}, [report, rejected, report, rejected])
+  assert.deepEqual(retry.result.outstanding[0].proof, rejected)
+})
+
+test('the interrupted lane preserves the exact unaudited report for reconciliation', async () => {
+  const {result} = await run(lane, args, [ready, report, null, null, null])
+  assert.deepEqual(result.pending, {track: 'child', report})
+})
+
+test('each direct entry point is generated from the same runner and role objectives', async () => {
+  const {render, roles} = await import('./direct.mjs')
+  assert.deepEqual(Object.keys(roles).sort(), direct)
+  for (const name of direct) {
+    assert.equal(readFileSync(new URL(name + '.js', scripts), 'utf8'), render(name))
+  }
+})
+
+test('unchanged waits stay quiet and a changed blocker still reaches the coordinator', async () => {
+  const waiting = (...waitFor) => ({...ready, items: [{...item, waitFor}]})
+  const {calls, events, result} = await run(lane, args, [
+    waiting('sdk', 'server'), waiting('server', 'sdk'), waiting('sdk'), waiting('sdk'),
+    ready, report, receipt, done,
+  ])
+  assert.equal(events.length, 2)
+  assert.match(events[0], /server/)
+  assert.match(events[1], /waiting for sdk$/)
+  assert.ok(calls.slice(1, 5).every(c => c.prompt.includes('--wait-minutes 9')))
+  assert.deepEqual(calls.filter(c => c.phase !== 'Load').map(c => c.phase), ['Deliver', 'Verify'])
+  assert.deepEqual(result.results.map(r => r.track), ['child'])
+})
+
+test('a dependency that returns after work resumed is a new blocker', async () => {
+  const waiting = {...ready, items: [{...item, waitFor: ['provider']}]}
+  const {events, calls} = await run(lane, args, [waiting, ready, report, receipt, waiting, done])
+  assert.deepEqual(events, Array(2).fill('67-plans waiting for provider'))
+  assert.equal(calls.filter(c => c.phase === 'Verify').length, 1)
+})
+
+test('delivery prompts relay events and keep complete evidence on disk', async () => {
+  const jobs = [
+    run(lane, args, [ready, report, receipt, done]),
+    run(lander, {}, [claimed, integrated, audited, finished]),
+    run(fold, {}, Array.from({length: 10}, (_, i) => checkedFold(i + 20))),
+    ...direct.map(name => {
+      const count = name === 'tip-fix-1200' ? 4 : 1
+      return run(name + '.js', {}, [...Array(count).fill(report), ...Array(count).fill(accepted)])
+    }),
+  ]
+  for (const {calls} of await Promise.all(jobs)) {
+    const writers = calls.filter(c => !['Load', 'Claim', 'Verify'].includes(c.phase))
+    assert.ok(writers.length)
+    for (const {prompt, effort} of writers) {
+      assert.equal(effort, 'xhigh')
+      assert.match(prompt, /long interruptible waits/)
+      assert.match(prompt, /changed blockers/)
+      assert.match(prompt, /full evidence on disk/)
+    }
+    assert.ok(calls.some(c => c.phase === 'Verify'))
+  }
 })

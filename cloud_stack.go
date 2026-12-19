@@ -254,29 +254,46 @@ func (self *cloudVaultStackStore) place() (*enclaveSettingsPlace, error) {
 
 // The stack's record as this sidecar reads it now: the newest version a member's device wrote.
 func (self *cloudVaultStackStore) Read(ctx context.Context, stackId Id) (*CloudStackRead, error) {
+	return self.read(ctx, stackId, false)
+}
+
+// For inventory confirmation only a fresh authenticated history and the selected fresh version count.
+func (self *cloudVaultStackStore) read(ctx context.Context, stackId Id, fresh bool) (*CloudStackRead, error) {
 	place, err := self.place()
 	if err != nil {
 		return nil, err
 	}
 	path := CloudStackPath(stackId)
 	read := &CloudStackRead{StackId: stackId, vaultId: place.vaultId}
-	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path})
+	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path, Fresh: fresh, NoWait: fresh})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if history == nil || fresh && (history.Path != path || history.BelowUnknown) {
+		return nil, ErrCloudStackUnreadable
+	}
 	if 0 < len(history.Versions) {
+		if history.Versions[0] == nil {
+			return nil, ErrCloudStackUnreadable
+		}
 		read.base = history.Versions[0].Version
 	}
 	for i, version := range history.Versions {
 		if self.settings.StackReadVersionMaxCount <= i {
 			return nil, fmt.Errorf("%w: no version among the newest %d is one a member's device wrote", ErrCloudStackUnreadable, self.settings.StackReadVersionMaxCount)
 		}
+		if version == nil {
+			return nil, ErrCloudStackUnreadable
+		}
 		if version.Ignored || !place.authority.ConfigWriter(version.SignerSidecarId, place.memberId) {
 			if !version.Ignored {
 				self.alarm(place.vaultId, version)
+			}
+			if fresh {
+				return nil, ErrCloudStackUnreadable
 			}
 			continue
 		}
@@ -284,11 +301,15 @@ func (self *cloudVaultStackStore) Read(ctx context.Context, stackId Id) (*CloudS
 			return read, nil
 		}
 		buffer := &harnessConfigBuffer{maxByteCount: self.settings.StackRecordMaxByteCount}
-		if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
+		info, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version, Fresh: fresh, NoWait: fresh}, buffer)
+		if err != nil {
 			if errors.Is(err, errHarnessConfigOversize) {
 				return nil, fmt.Errorf("%w: version %d is past %d bytes", ErrCloudStackUnreadable, version.Version, self.settings.StackRecordMaxByteCount)
 			}
 			return nil, err
+		}
+		if fresh && (info == nil || info.Path != path || info.Version != version.Version || info.Offline != nil || info.IgnoredAbove != 0 || info.RuleState != "" || info.SignerSidecarId != version.SignerSidecarId) {
+			return nil, ErrCloudStackUnreadable
 		}
 		record, err := parseCloudStackRecord(buffer.data, stackId, self.settings)
 		if err != nil {

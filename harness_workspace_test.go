@@ -1,15 +1,53 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// A local workspace keeps the Harness clock, path restrictions and byte cap.
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
+
+// Both storage implementations timestamp files and newly created parent
+// folders from their own Harness, with or without an app host.
+func TestHarnessWorkspacePublicationClock(t *testing.T) {
+	clock := fixedClock{at: time.Unix(978307200, 0)}
+	harness := &Harness{clock: clock, workspaceParent: t.TempDir(), workspaceCap: 1024, settings: DefaultHarnessSettings()}
+	for _, host := range []HarnessHost{nil, &harnessTestHost{directory: t.TempDir(), mobile: true}} {
+		harness.SetHost(host)
+		args := harness.workspaceArgs()
+		disk, err := newHarnessWorkspace(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { disk.Remove() })
+		memory := newHarnessMemoryWorkspace(args)
+		for _, store := range []struct {
+			name  string
+			write func(string, []byte) (string, error)
+			names *workspaceNames
+		}{
+			{name: "disk", write: disk.WriteFile, names: &disk.names},
+			{name: "memory", write: memory.WriteFile, names: &memory.names},
+		} {
+			if _, err := store.write("notes/a.md", []byte("a")); err != nil {
+				t.Fatal(err)
+			}
+			paths := store.names.snapshot().paths
+			for _, path := range []string{"notes", "notes/a.md"} {
+				if row := paths[path]; row == nil || row.file.ChangedSeconds != clock.Now().Unix() {
+					t.Errorf("%s %s did not use the Harness clock", store.name, path)
+				}
+			}
+		}
+	}
+}
 
 // A workspace in a test's temp directory with cap, removed at the test's end.
 func newHarnessTestWorkspace(t *testing.T, capByteCount int64) *harnessWorkspace {
@@ -154,5 +192,74 @@ func TestHarnessWorkspaceRemovedAtRunEnd(t *testing.T) {
 	}
 	if err := workspace.Remove(); err != nil {
 		t.Fatalf("a second removal: %v", err)
+	}
+}
+
+// A workspace may publish a file with a clock far from the disk clock.
+// Moves keep the same identity and known digest, while even an in-place
+// edit within the same second must invalidate that digest.
+func TestHarnessWorkspaceRenameClock(t *testing.T) {
+	clock := fixedClock{at: time.Unix(978307200, 0)}
+	workspace, err := newHarnessWorkspace(&harnessWorkspaceArgs{Parent: t.TempDir(), Clock: clock, CapByteCount: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { workspace.Remove() })
+	if _, err := workspace.WriteFile("start.md", []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	initial := workspace.names.snapshot().paths["start.md"]
+	if initial == nil || initial.info == nil || len(initial.digest) == 0 || initial.file.ChangedSeconds == initial.info.ModTime().Unix() {
+		t.Fatal("expected a fresh publication on a clock distinct from the disk")
+	}
+	if err := workspace.root.Rename("start.md", "moved.md"); err != nil {
+		t.Fatal(err)
+	}
+	// Reuse the old path with the same size and timestamp on a new inode.
+	when := initial.info.ModTime()
+	if err := workspace.root.WriteFile("start.md", []byte("other"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.root.Chtimes("start.md", when, when); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.rescanNames("."); err != nil {
+		t.Fatal(err)
+	}
+	paths := workspace.names.snapshot().paths
+	if row := paths["start.md"]; row == nil || row.file.FileId == initial.file.FileId || len(row.digest) != 0 {
+		t.Fatal("replacement inherited the original identity or digest")
+	}
+	moved := paths["moved.md"]
+	if moved == nil || moved.file.FileId != initial.file.FileId || !bytes.Equal(moved.digest, initial.digest) || moved.file.ChangedSeconds != initial.file.ChangedSeconds {
+		t.Fatal("rename across clocks lost the published file identity, digest or time")
+	}
+	if err := workspace.root.WriteFile("moved.md", []byte("third"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	changed := when.Truncate(time.Second)
+	if when.Nanosecond() < 500000000 {
+		changed = changed.Add(750 * time.Millisecond)
+	}
+	if err := workspace.root.Chtimes("moved.md", changed, changed); err != nil {
+		t.Fatal(err)
+	}
+	stat, err := workspace.root.Lstat("moved.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stat.ModTime().Equal(when) {
+		// A filesystem with whole-second timestamps needs a larger step.
+		changed = when.Add(2 * time.Second)
+		if err := workspace.root.Chtimes("moved.md", changed, changed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := workspace.rescanNames("."); err != nil {
+		t.Fatal(err)
+	}
+	edited := workspace.names.snapshot().paths["moved.md"]
+	if edited == nil || edited.file.FileId != initial.file.FileId || len(edited.digest) != 0 || edited.file.ChangedSeconds != edited.info.ModTime().Unix() {
+		t.Fatal("an edit lost its identity or kept stale metadata")
 	}
 }

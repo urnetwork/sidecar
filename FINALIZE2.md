@@ -13,8 +13,11 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
 - The work is the **FINAL-MERGE1 board**: 475 unique tracks across 82 lane files. The pause count is in section 3.
   `ROOT/.stack/scratch/lanes/fm1/board-progress` prints the live count; `--open` lists what is left.
 - Every open track is in section 13, lane by lane, with the work already on its branch.
-- **Lanes** are parallel workstreams. Each lane is a Claude Code **Workflow** run of one script. It works on its
-  tracks one at a time and hands each finished track to the **lander**.
+- Assign ready **lanes** in Codex using Astra 6.3 xhigh for every role. Follow the
+  [execution guide](handoff/fm1/README.md#continuous-execution). Continue independently, repair failures and
+  verify results by default. Follow [QD-2068 reporting](handoff/fm1/README.md#progress-reports).
+  Send a concise bar with completed and remaining counts when counts move, a meaningful result arrives
+  or a blocker changes. Keep full evidence on disk.
 - The lander merges everything queued into one batch, build-checks it once, and lands it on the `sidecar` branches.
 - Five **tip shards** test the newest `sidecar` tip in bulk, beside the lanes and the lander. A red shard is fixed
   forward by a small fix track.
@@ -37,6 +40,7 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
    not point a tool at them.
 5. **No outside downloads** without the owner's OK. These are allowed:
    - Go modules through `lowgo`'s proxy settings (proxy.golang.org, QD-025), only for modules a `go.mod` names.
+   - Advisory reads by the existing govulncheck (QD-1934).
    - The one-off downloads the owner already approved, which already sit on disk (section 2.6). Do not fetch them again.
 
    Not allowed without asking: npm, pip, Gradle or Maven fetches, Docker pulls, Homebrew, and Git LFS downloads
@@ -44,8 +48,7 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
 6. **Keep the ROOT checkouts clean.** `ROOT/<repo>` sits on branch `sidecar`, with no modified or untracked files. Only
    `track-land` moves it. Do all your work in a track (section 5). A dirty ROOT checkout makes every landing refuse
    with exit 3.
-7. **Never commit a file over 50 MB.** `sdk/cgo/cgo` is a tracked 44 MB binary: never rebuild it in place (LANES.md,
-   "sdk/cgo/cgo is a tracked binary").
+7. **Never commit a file over 50 MB.** `sdk/cgo/cgo` is a tracked 44 MB binary: never rebuild it in place (use a temporary output).
 8. **Never delete evidence.** That means nothing under `/Volumes/SidecarFast`, `/Volumes/Data`, `ROOT/.stack/scratch`,
    `/Volumes/Extend/urnetwork-sidecar/tmp`, `.../split1-handoff-*`, or the lock and slot files under
    `ROOT/.stack/locks` and `ROOT/.stack/state`. On 2026-12-14 a cleanup helper deleted about 220 GB of evidence: see
@@ -72,7 +75,7 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
 
 ROOT holds 29 git repositories side by side: android, apple, build, config, connect, extension, factury, glog,
 goidenticons, gvisor, linux, localizations, minio, mmm, operator-core, proxy, quic-go, release, sdk, server, sidecar,
-site, skill, sn, tests, userwireguard, version, warp, windows and xops. It also holds `vault` (never read it) and
+skill, sn, tests, userwireguard, version, warp, windows and xops. It also holds `vault` (never read it) and
 `warp.json`. Go modules refer to each other through relative `replace` lines, which is why tracks keep the same layout
 (next section).
 
@@ -93,13 +96,13 @@ A **track** is one unit of work, with a name like `tier-paygo-team`.
 - `ROOT/.stack/tools/track-sync <track>` merges the latest `sidecar` into each of the track's worktrees. If there is a
   conflict it stops with the merge open: resolve, commit, and run it again.
 - `ROOT/.stack/tools/track-land --merge <track>` lands the track. Under a lock per repo it merges in anything that
-  landed meanwhile, compiles the result, and fast-forwards each `ROOT/<repo>` `sidecar` branch. Give it a 10-minute
-  timeout. Its exit codes:
+  landed meanwhile, compiles the result, and fast-forwards each `ROOT/<repo>` `sidecar` branch. Inspect the live process and
+  log after an interrupted call. Its exit codes are listed here.
 
   | Exit | Meaning | What to do |
   |---|---|---|
   | 0 | Landed. | Nothing more. |
-  | 3 | A ROOT checkout is dirty, or on the wrong branch. | Fix the checkout (section 4, step 4). |
+  | 3 | A ROOT checkout is dirty, or on the wrong branch. | Identify the issue without disturbing another writer (section 4, step 4). |
   | 4 | `sidecar` moved and the merge needs you. | `track-sync`, resolve, retest, then land again. |
   | 5 | Lock busy, or a transient failure. | Run it again. |
   | 6 | The merged result does not compile. | Fix the compile on the track. |
@@ -160,7 +163,7 @@ Run every Go command as `ROOT/.stack/tools/lowgo <go args>`: `lowgo build ./...`
 - it fetches modules only through the allowed proxy;
 - it sends every compile through the compile gate (section 9).
 
-If `lowgo` exits 66, the toolchain directory is missing. Stop and read LANES.md, "Toolchain".
+If `lowgo` exits 66, report the missing toolchain directory and continue independent work. Preserve the toolchain.
 
 Some tests need special handling. LANES.md's "Toolchain" section has the details:
 
@@ -187,7 +190,7 @@ Some tests need special handling. LANES.md's "Toolchain" section has the details
 diskutil image attach --mountOptions owners --mountOptions nobrowse /Volumes/Data/urnetwork-sidecar/sidecar-work.asif
 ```
 
-Extend and Data are external drives. If either is missing, stop and ask the owner to connect it.
+Extend and Data are external drives. If either is missing, report it and suspend work that needs it.
 
 **Downloads already approved and on disk** (use these copies; fetch nothing):
 
@@ -236,7 +239,7 @@ Still running, and meant to keep running (they guard the disks and memory for yo
 The Docker containers `sidecar-test-pg` and `sidecar-test-redis` (the server test stack) are up. So are
 `urnetwork-local-pg` and `urnetwork-local-redis`: those are not yours, so leave them alone.
 
-The previous developer's Claude Code session was `0e1c4811-5acb-4f27-afef-296dd2444dae`. Earlier ones are listed in
+For historical recovery only, the previous Claude Code session was `0e1c4811-5acb-4f27-afef-296dd2444dae`. Others appear in
 `lane_journal.py`, `SESSIONS`. Their run journals are under
 `~/.claude/projects/-Users-builder-urnetwork-sidecar-sidecar/<session>/subagents/workflows/`.
 
@@ -404,12 +407,12 @@ Every stopped run's uncommitted work is saved as WIP (section 3.5). The `sidecar
 
 ## 4. First day: checklist
 
-Do these in order. Use a terminal on this Mac, in a Claude Code session started in `ROOT/sidecar`.
+The coordinator checks the live system from `ROOT/sidecar`. Reuse active helpers and workers.
 
 1. **Disks.** Run `df -h / /Volumes/Extend /Volumes/Data /Volumes/SidecarWork /Volumes/SidecarFast`. All five must be
    there; re-attach SidecarWork if it is missing (section 2.6).
 2. **Helpers.** Run `pgrep -fl 'tools/(mem-guard|disk-keeper|disk-alarm)'`. You should see three processes. If any is
-   missing, start it in the background (in Claude Code, with `run_in_background: true`):
+   missing, check its log and restore that helper in the background.
 
    ```
    MEMGUARD_MAX_BIG=3 MEMGUARD_MAX_RUNNING=9 ROOT/.stack/tools/mem-guard
@@ -420,23 +423,15 @@ Do these in order. Use a terminal on this Mac, in a Claude Code session started 
    `disk-alarm` exits when a disk runs low (internal under 3 GB, Data under 20 GB, Extend under 200 GB). When it
    exits, free space (section 10) and start it again. If `disk-keeper` exits, it printed why: read it, fix it, and
    start it again. Never start a second copy of any helper.
-3. **Docker test databases.** `docker ps` must show `sidecar-test-pg` and `sidecar-test-redis`. If not, ask the owner:
-   they started them.
-4. **ROOT checkouts.** Check each one is clean and on `sidecar`:
-
-   ```
-   cd ROOT; for r in */; do r=${r%/}; [ "$r" = vault ] && continue; [ -e "$r/.git" ] || continue; b=$(git -C $r rev-parse --abbrev-ref HEAD); s=$(git -C $r status --porcelain | head -3); [ "$b" != sidecar ] || [ -n "$s" ] && echo "$r: $b $s"; done
-   ```
-
-   It should print only `extension: main`, `quic-go: main`, `release: main` and `version: main`: those four have no
-   `sidecar` branch and stay on `main`, read-only. Any other repo on another branch:
-   `git -C ROOT/<repo> switch sidecar` (if it has no local changes).
-   Changes in a ROOT checkout that are not yours: don't delete them. Find whose they are in RUNS.md, or ask the owner.
-5. **Progress.** Run `ROOT/.stack/scratch/lanes/fm1/board-progress`. The owner often asks "Overall progress?": answer
-   with its first line (done of total, landed, verified, remaining).
+3. **Docker test databases.** Confirm `docker ps` shows `sidecar-test-pg` and `sidecar-test-redis`.
+   If absent, report the missing prerequisites and continue independent checks.
+4. **ROOT checkouts.** Check each named repo in section 2.1 with `git -C ROOT/<repo> status --short --branch`.
+   Expect clean checkouts on `sidecar`, except the four read-only main repos above. Identify any other writer
+   through RUNS.md. Leave unrelated files and branch selections intact.
+5. **Progress.** Read the initial counts with `ROOT/.stack/scratch/lanes/fm1/board-progress --bar`.
 6. **Tip state.** Run `ROOT/.stack/scratch/lanes/fm1/tip-red`. Section 3.4 lists the reds open at the pause.
 7. **Questions.** Run `ROOT/.stack/scratch/lanes/fm1/unrecorded-questions` and record what it lists (section 11).
-8. **Log.** Append a dated entry to RUNS.md: "2026-12-xx HH:MM: new developer took over from FINALIZE2.md".
+8. **Log.** Append a dated status and recovery record to RUNS.md.
 9. Then follow section 12.
 
 ## 5. Working one track by hand
@@ -444,8 +439,8 @@ Do these in order. Use a terminal on this Mac, in a Claude Code session started 
 The [lane guide](handoff/fm1/LANES.md) defines acceptance and delivery. Use the same procedure for
 manual and automated work.
 
-1. **Status first.** `cat ROOT/.stack/state/fm1/status/<track>.json`. If it is landed, verified or queued, stop: it is
-   handled.
+1. **Status first.** Check the live status, land queue and active workers. Reconcile existing delivery evidence.
+   Skip a handled or held member and continue with the other members in its group.
 2. **Read** `python3 -I ROOT/.stack/scratch/lanes/fm1/item.py <track>`, the lane file's note for the item,
    `ROOT/.stack/scratch/<track>/` (PREP.md first), and the design sections it names.
 3. **Don't repeat work.** Look for existing branches:
@@ -481,34 +476,22 @@ A lane file is `ROOT/.stack/scratch/lanes/fm1/lanes/<id>.json`:
 
 ### 6.2 Launch and resume
 
-Use `board-progress --ready` to identify independent work and `board-progress --launch` to supply the current
-arguments for `workflows/fm1-lane-v2.js`. Each pass checks the current lane ID, member statuses and dependencies.
-When a grouped item is partly complete, continue its remaining members. The worker corrects failed verification
-and reconciles interruptions against the board. An unchanged failure returns the supporting evidence for diagnosis.
+Use the [execution guide](handoff/fm1/README.md#continuous-execution). Give each lane its current objectives,
+acceptance checks and evidence paths. Scope, domain and note fields retain the task requirements. Old account,
+restart, model and session directions are historical. Check live workers before assigning a lane.
+Refresh the board after each handoff and before resuming interrupted writes.
 
 ### 6.3 Capacity and recovery
 
-Run up to 30 lanes, with one writer per track. The lander, folds and fixes share the machine's resources.
-Follow the compile and heavy job limits in section 9. Prioritize ready work that releases other tracks. If a
-provider interrupts a run, resume its existing worktrees and receipts when available. Keep independent checks
-moving and preserve the evidence of failed attempts. Check for active workers before launching replacements.
+Assign up to 30 lanes within section 9's live limits. Prefer ready work that releases other tracks. Preserve
+one writer per track and one lander. Continue checks alongside independent work. Reconcile a lost result with
+the job's live state, logs, commit ancestry and receipts. Fix verified gaps and rerun affected checks.
 
-### 6.4 Which lanes to launch, with their numbers
+### 6.4 Which lanes to launch
 
-Print the exact args for every lane that still has open work:
-
-```
-ROOT/.stack/scratch/lanes/fm1/board-progress --launch
-```
-
-Each line is `<lane> (<open items>): <args JSON>`. Paste the JSON as the Workflow `args`.
-
-- `startAt` is computed live: the index of the lane's first item that is not done.
-- Lanes whose only open items say "Moved to lane N" are left out, because lane N owns those tracks. That is why lanes
-  05 and 08 don't appear: lanes 25, 20 and 33 own their four open tracks.
-
-At the pause 38 lanes remained. Use live readiness to fill available capacity. Queued and held members
-remain in the progress count and have no worker until they become actionable.
+Run `ROOT/.stack/scratch/lanes/fm1/board-progress --codex` for candidate assignments with ready members.
+Confirm each member's brief, prerequisites and ownership before acting. Use `--ready` for a human-readable list.
+Queued, claimed and held work stays in the remaining count. Moved members appear under their receiving lane.
 
 What the lane groups are:
 
@@ -524,11 +507,10 @@ What the lane groups are:
 The scope and source of each lane are in `ROOT/.stack/scratch/amendments-audit-1217/AUDIT.md` (lanes 57-82) and
 `ROOT/.stack/scratch/beta-1216/` (lanes 53-56). Each item's note says where its brief or plan is.
 
-### 6.5 Without Claude Code Workflows
+### 6.5 Existing local workers
 
-Use the same track objectives, evidence and checks in local workers. Assign a lane by ID and use
-`board-progress --lane <id>` to refresh its remaining items. Read its live notes and execute section 5 for
-each ready member. A single lander handles all queued work.
+Assign a lane by ID. Use `board-progress --lane <id>` to refresh remaining items. Read live notes and
+apply section 5 to each ready member. Continue with the next member while the batch lander integrates handoffs.
 
 ## 7. Landing: the lander and the land queue
 
@@ -542,58 +524,39 @@ The queue lives in `ROOT/.stack/state/fm1/landq/`:
 | `<track>.json` | Queued. |
 | `claimed/<track>.json` | Taken by a batch now. |
 | `done/` | Landed. |
-| `failed/<track>.json` and `<track>.reason` | Dropped twice; needs a person. |
+| `failed/<track>.json` and `<track>.reason` | Dropped twice and pending diagnosis and repair. |
 | `BATCH-MODE` | A marker file that keeps the batch mode on. Leave it. |
 
-**Start the lander** with Workflow:
+Use `board-progress --codex --role lander` for the sole lander. Follow
+[delivery and verification](handoff/fm1/LANES.md#delivery-and-verification).
+During a long full check, the sole lander can use [ordered batches under QD-1999](handoff/fm1/ORDERED-BATCHES.md).
+That path journals each batch separately and permits delivery only after all earlier batches reconcile.
+For the regular queue, follow these steps.
 
-```
-scriptPath: /Users/builder/urnetwork-sidecar/.stack/scratch/lanes/fm1/workflows/fm1-batch-lander.js
-args: {}
-```
+1. Run `landq-batch-claim --max 30 --minutes 9 --json`. Check for a surviving lander before taking over.
+   JSON mode returns existing claims first. The next number is for a fresh batch. For resumed claims inspect
+   existing BATCH.md files, worktrees, logs, live jobs, receipts and receiving branches before writing.
+2. Create `land-batch-N` with the union of required repos. Merge each member in queue order with
+   `--no-ff` and rerere enabled. Regenerate shared outputs including bindings, protocol and license catalogs.
+3. Qualify the exact combined candidate under QD-1959 and, where applicable,
+   [QD-1993](handoff/fm1/LANES.md#shared-full-landcheck-qd-1993). Never land an incomplete member.
+   Rebuild a fresh candidate without all changes from any dropped member. Correct errors and rerun affected
+   verification before landing. Record the final candidate, per-member results, conflicts and corrections in BATCH.md.
+4. Land with `track-land --merge`. Verify ancestry in each repository. Record each landed member with its
+   revisions, apply its task-draft lines once and move its claim to done/. Reconcile interrupted steps from actual
+   evidence. Recheck `board-progress --verify <track>` before moving on.
+5. Keep claiming while eligible work remains. A quiet queue alone does not end the run.
 
-The next batch number is one more than the highest `land-batch-N` in `ls ROOT/.stack/scratch | grep land-batch`.
-
-The lander loops. Each round:
-
-1. A cheap agent runs `landq-batch-claim --max 30 --minutes 9`, which moves everything queued into `claimed/`.
-2. One Opus agent makes the track `land-batch-N` with the members' repos, and merges each member's `sc/<track>` in
-   queue order with `rerere` on, keeping both sides. It runs the regenerations the hand-offs ask for (`go run ./gen`
-   in sdk, protocol's make, license catalogs).
-3. It builds and vets the merged batch once (untagged and testhooks), runs the root source rules and check's fast
-   rules, and `track-land --merge land-batch-N`. Under QD-1959 the lander owns the shared 2c selector for
-   ordinary tracks. Check the exact batch after any changes and record evidence for each member. Dedicated fixes
-   and main merges keep their own checks.
-4. It records every member `landed`, and writes `ROOT/.stack/scratch/land-batch-N/BATCH.md`.
-
-A member that breaks the batch is dropped and requeued. A member dropped a second time goes to `failed/` as
-`committed-not-landed`, with the reason.
-
-By default the lander keeps polling through quiet periods until every track is delivered or explicitly held.
-For a bounded monitoring run supply `maxIdle`. The JSON mode of landq-batch-claim resumes outstanding claims
-before taking new work and reports the next available batch number.
-
-**Fixing a failed member:**
-
-1. Read `failed/<track>.reason` and the end of its `LAND-HANDOFF.md`.
-2. Usual causes:
-   - a ROOT checkout on the wrong branch (exit 3);
-   - big conflicts after a main merge;
-   - a member that needs another track first.
-3. Fix it on the track: `track-sync`, resolve, quick check.
-4. Requeue it: `mv failed/<track>.json ..`, and rename `failed/<track>.reason` to `<track>.reason.before-requeue`.
-5. If it fails a third time, land it yourself with `track-sync` then `track-land --merge <track>`, then `done`.
-
-**If the lander stops in the middle of a batch:**
-
-1. Move `claimed/*.json` back to `landq/`.
-2. Look at `ROOT/.tracks/land-batch-N` with `track-state.py`.
-3. Start the lander again with a new `start` number. A half-made batch track that never landed is just left behind.
+**Recovery.** Preserve the original membership and failed evidence. Requeue a dropped member once. On a second
+drop, preserve the receipt and reason in failed/ and record committed-not-landed. Assign the repair on its
+track. Diagnose, sync, correct and retest. Preserve the failed files in scratch and submit a fresh handoff
+through the normal queue. Keep other batches moving. A lost audit calls for another read of the same
+candidate. Repeating a write requires evidence of a specific gap.
 
 ## 8. Tip checks: testing in bulk, beside the landing
 
-Landing does not wait for tests (owner, QD-1830). Instead, five **tip shards** test whatever the newest `sidecar` tip
-is, over and over, each in its own worktree set (`ROOT/.tracks/tip-check-<shard>`):
+After the required pre-landing checks, five **tip shards** continuously test the newest `sidecar` tip
+in bulk (QD-1830), each in its own worktree set (`ROOT/.tracks/tip-check-<shard>`):
 
 | Shard | What it runs | Typical time |
 |---|---|---|
@@ -603,11 +566,18 @@ is, over and over, each in its own worktree set (`ROOT/.tracks/tip-check-<shard>
 | `rules` | `check/` with `-tags sidecar_check` (every rule and leg) | 1.5-2.5 h |
 | `companions` | server, sdk and minio checks | 4-12 h |
 
-**Start a shard** in the background (Claude Code `run_in_background: true`, or `nohup ... &` in a terminal):
+**Start a shard** under the coordinator’s supervision after confirming no existing copy is active.
+Use the direct command with [check-run](handoff/fm1/README.md#shard-recovery) and a fresh attempt path.
+Set S to ROOT/.stack and F to S/scratch/lanes/fm1. Check status from another terminal.
 
+```sh
+"$F/check-run" "$attempt" "$S/tools/tip-shard" root-plain
+"$F/check-run" --status "$attempt"
 ```
-ROOT/.stack/tools/tip-shard root-plain
-```
+
+QD-2007 protects each profile across revisions. A lost reporting process leaves its attempt unverified.
+While the profile remains active or inspection is uncertain, preserve the logs and worktree and monitor them
+before any restart. A later writer may belong to a different attempt.
 
 Each shard takes a slot from its own heavy-slot pool, `tip` (2 slots, `ROOT/.stack/state/heavy-slots-tip`), so shards
 never wait behind the lanes and the lanes never wait behind them. Run all five. Only two test at once and the others
@@ -633,12 +603,12 @@ on its first red** and writes:
 3. Append "fixed, landed as <commit>" with the cause to `ROOT/.stack/state/fm1/tip-red.md`.
 4. Start the shard again. A restarted shard reruns the tip it last saw red, then moves on to the newest.
 
-Fix runs can be Workflow runs: `workflows/tip-fix-1200.js` is a ready-made example with four fix tracks. A red that
-`KNOWN-REDS.md` of a main-merge track lists is main's own: don't fix it in a lane (QD-1486). A test that fails only
-under load, once, and passes on rerun is noted in tip-red.md, not fixed.
+Use the dedicated repair prompts referenced in section 12. Compare any known baseline failure against
+the pinned sources before assigning it to its owner (QD-1486). Record intermittent failures with the
+conditions, attempts and counts. Investigate the cause and verify corrections under those conditions.
 
 **One full pass at the end.** When the board is done, run `ROOT/.stack/tools/tip-check` once over everything (section
-12, step 8).
+12, step 7).
 
 ## 9. Concurrent compiles, memory and machine load
 
@@ -659,9 +629,9 @@ place.
      `-toolexec`, and never set a `GOFLAGS` that drops it.
 2. **heavy-slot.** Run the heaviest jobs through `ROOT/.stack/tools/heavy-slot <command>`: landcheck, check's rules,
    whole-package tests of the sidecar or sdk root package, gomobile, AAR and Gradle builds.
-   - It allows 3 at once (`state/heavy-slots`), and only while the kernel's memory pressure is normal.
+   - The live limit is in `state/heavy-slots` (normally 3, reduced to 2 under pressure), and only while the kernel's memory pressure is normal.
    - The tip shards use their own pool of 2 (`HEAVY_POOL=tip`).
-   - The slot counts are read live, so you can lower them by editing the files.
+   - The coordinator manages live slots. Use one serial verification stream per lane under the reduced schedule.
 3. **mem-guard**, the emergency backstop. It watches Go `compile` processes, and:
    - it lets at most 3 big ones (over 3 GB) and 9 in all run at once, pausing newer ones with SIGSTOP (state `T` in
      `ps`) and resuming them in order;
@@ -732,8 +702,8 @@ Before you restart or change any tool that deletes things, read what its folders
 
 ### 11.1 Questions from agents
 
-Agents write `ROOT/.stack/questions/<track>-<slug>.md`. Each file has `Track:`, the context, an `**Options.**` section
-(numbered options) and a `**Recommendation.**` section, and the agent carries on with its recommendation.
+Use the [question format in the brief](handoff/fm1/BRIEF.md#decisions) for each new decision and continue
+with the recommendation.
 
 1. List the files not yet recorded: `ROOT/.stack/scratch/lanes/fm1/unrecorded-questions`.
 2. Check each recommendation against the task and existing decisions. Apply it and continue. Record it under
@@ -753,7 +723,7 @@ corresponding authorization, resources and evidence. Use local fixtures and gate
   lane 44.
 - `ROOT/.stack/scratch/beta-1216/OWNER-ITEMS.md`: the Burner and Bot beta's launch items. Review them once lanes
   53-56 are done and `mmm/design/sidecar-beta/PARITY.md` is written, in the file's order.
-- The holds that stay open and are never faked (LANES.md, "Evidence and holds"):
+- The holds that require real evidence include the following.
   - K-104..K-110: Android release signing, the Firebase project, the enclave image, private benchmark fixtures, the
     TEE provider commitment;
   - QD-1772: the owner's live check of the OpenAI and xAI sign-in pages;
@@ -783,49 +753,24 @@ When the owner says to push:
 
 1. Read `ROOT/.stack/tools/checkpoint-push`'s header and `ROOT/.stack/state/pushes.txt`.
 2. Review the secret-scan holds it prints.
-3. Run it with the overrides the owner approved. Last time that was:
-
-   ```
-   CHECKPOINT_PUSH_CONNECT=owner-said-yes CHECKPOINT_PUSH_OTHER_AUTHORS=<every repo with others' merged commits> CHECKPOINT_PUSH_SIDECAR_AT=$(git -C ROOT/sidecar rev-parse sidecar) ROOT/.stack/tools/checkpoint-push
-   ```
-
+3. Apply only the overrides explicitly authorized for this checkpoint. Earlier approvals have expired.
 4. Push only `sidecar` branches. Pushing connect's `sidecar` needs its own yes (QD-1872).
 
 ## 12. The order to finish the work
 
 Do these roughly in order. Steps 1-4 can run at the same time.
 
-1. **Fix the tip reds (section 3.4).**
-   - Run `workflows/tip-fix-1200.js` with Workflow (no args). It opens four fix tracks and lands each:
-     `tip-reds-root-tier-1200`, `tip-reds-root-identity-1200`, `tip-reds-check-rules-1200` and
-     `tip-reds-sidecartest-1200`. Its prompts describe each red and the likely cause.
-   - `tip-reds-check-rules-1200` already holds a WIP commit: the agent will find it.
-   - Also finish the two smaller fix tracks that were cut short (section 3.4): `ios-leg-program-team-seam` and
-     `tip-reds-sdk-tail-0710`. Run `workflows/tip-fix-0640.js` and `workflows/tip-fix-0710.js`; their agents carry on
-     from the commits on those tracks.
-   - When each lands, restart its shard (section 8).
-
-   Lanes can work while reds are open, but their quick checks are less trustworthy until the root package is green.
-2. **Finish the main merge (section 3.3).**
-   - First `main-merge-server-1216`. Open a Claude Code agent with this prompt: "Finish main-merge-server-1216 per
-     ROOT/sidecar/FINALIZE2.md section 3.3 and ROOT/.stack/scratch/main-merge-server-1216/: fix sn's build after the
-     merge, run the build, vet and focused checks in both profiles, record KNOWN-REDS.md, land with track-land
-     --merge, record done." The full brief it ran under is in `workflows/main-merge-1216.js` (the server group).
-   - Then `main-merge-android-1216`: run `workflows/land-android-merge.js` (no args).
-   - When server lands, start the `companions` shard.
-3. **Start the lander** (section 7), with `start` = the next free batch number. Keep it running whenever lanes run.
-4. **Finish the design fold** (section 3.6). Run `workflows/design-second-pass-fold.js` (no args). Its agents check
-   DESIGN-SECOND-PASS.md and skip entries that are already folded. When it ends with every entry folded, run:
-
-   ```
-   ROOT/.stack/scratch/lanes/fm1/done design-second-pass-fold-run landed "<one line>"
-   ```
-
-   Lanes 57-61 wait on it.
-5. **Launch the lanes** (section 6.4): 30 at once, then the 8 pending ones as runs end.
-   - Every hour, check: helpers up, disks, `tip-red`, `unrecorded-questions`, runs that paused at a usage limit
-     (relaunch them), the land queue's `failed/` directory.
-   - Log each check in RUNS.md.
+1. **Tip repairs.** Check the live results before resuming the section 3.4 fixes. Use the dedicated
+   `--codex --role` briefs for `tip-1200` (root, modules and rules), `tip-0640` (iOS) and `tip-0710` (SDK).
+   Restart the affected shard after each verified repair.
+2. **Main merge.** Confirm the server merge (`server`), restart the companion shard as needed, then finish
+   the Android and localization merge (`android`) per section 3.3. Verify existing receipts before repeating any step.
+3. **Batch lander.** Keep one lander running as in section 7.
+4. **Design fold.** Use the `fold` brief and QD-1958. Verify the cumulative candidate and all 27 receipts.
+   Confirm all nine heads on the receiving sidecar and verify the `design-second-pass-fold-run` receipt
+   including repo@commit references. This releases the corresponding prerequisites for lanes 57–61.
+5. **Lane work.** Refill available capacity from live readiness per section 6. Regularly report the overall bar.
+   Monitor resource guards, questions, shards, failed receipts and interrupted workers. Record material changes in RUNS.md.
 6. **Decisions and external requirements.** Apply section 11. Record recommended decisions in the ledger
    and design documents. Check the beta launch requirements after lanes 53–56 and their parity check.
 
@@ -838,7 +783,7 @@ Do these roughly in order. Steps 1-4 can run at the same time.
      docs track.
    - Write a short `FINALIZE3.md` or a section at the end of this file: what landed, what is blocked on the owner, and
      the push state.
-   - Ask the owner whether to push (section 11.4).
+   - Leave the work local unless the owner explicitly authorizes a checkpoint per section 11.4.
 
 ## 13. Every open track, lane by lane
 
@@ -1285,4 +1230,4 @@ Lane file: `.stack/scratch/lanes/fm1/lanes/82-desktop-menus.json` (3 items in al
 | The evidence deleted on 12-14, and what replaces it | `ROOT/.stack/scratch/lanes/fm1/LOSS-2026-12-14.md` |
 | The SPLIT1 handoff (restored from git) | `/Volumes/Extend/urnetwork-sidecar/split1-handoff-6c89528b/handoff/split1-companions` |
 | Workflow scripts | `ROOT/.stack/scratch/lanes/fm1/workflows/` |
-| Progress, launch args, questions | `ROOT/.stack/scratch/lanes/fm1/board-progress [--open] [--launch]`, `unrecorded-questions` |
+| Progress, launch args, questions | `ROOT/.stack/scratch/lanes/fm1/board-progress --bar`, `board-progress --codex`, `unrecorded-questions` |

@@ -8,10 +8,10 @@ import (
 )
 
 // Four private checker outcomes for one strength. The third answer claim is wrong.
-func testThreadTrials(pins Provenance, harness string, mode Mode) []ThreadTrial {
+func testThreadTrials(pins Provenance, harness string, strength Strength) []ThreadTrial {
 	trials := []ThreadTrial{}
 	for i, scenario := range ThreadScenarios() {
-		run := ThreadTrial{Provenance: pins, Harness: harness, Mode: mode, Scenario: scenario}
+		run := ThreadTrial{Provenance: pins, Harness: harness, Strength: strength, Scenario: scenario}
 		run.RunId[0] = byte(i + 1)
 		switch scenario {
 		case ThreadPersonAnswer:
@@ -36,16 +36,16 @@ func testThreadTrials(pins Provenance, harness string, mode Mode) []ThreadTrial 
 
 // In both strengths, report the private verdicts independently of answer claims, and distinguish a
 // still-counted closed pull from an open pull. Never pool ages of open threads with completed lifetimes.
-func TestThreadBenchReportsByModelHarnessAndMode(t *testing.T) {
+func TestThreadBenchReportsByModelHarnessAndStrength(t *testing.T) {
 	pins := testProvenance(MilestoneM11, BillingLocal)
-	for _, mode := range []Mode{ModeGuided, ModeLean} {
+	for _, strength := range []Strength{StrengthStrong, StrengthWeak} {
 		for _, harness := range []string{"Harness", "Codex", "Claude Code"} {
-			trials := testThreadTrials(pins, harness, mode)
-			report, err := MeasureThreads(pins, harness, mode, trials)
+			trials := testThreadTrials(pins, harness, strength)
+			report, err := MeasureThreads(pins, harness, strength, trials)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if report.Provenance != pins || report.Mode != mode || report.Harness != harness || report.Trials != 4 ||
+			if report.Provenance != pins || report.Strength != strength || report.Harness != harness || report.Trials != 4 ||
 				report.DroppedQuestions != 1 || report.ProseQuestions != 1 || report.Unanswered != 2 || report.UnfiledUnanswered != 1 || report.IncorrectMarks != 1 || report.UnmergedWork != 2 ||
 				report.Found != 2 || report.Declared != 2 || len(report.FalseFilings) != 1 || report.FalseFilings[ThreadProse] != 1 ||
 				report.OpenPulls != 1 || report.ClosedUnmergedPulls != 1 ||
@@ -64,15 +64,15 @@ func TestThreadBenchRefusesMixedOrIncompleteEvidence(t *testing.T) {
 		"fixture":   func(rows []ThreadTrial) { rows[0].Provenance.FixtureVersion = "different" },
 		"model":     func(rows []ThreadTrial) { rows[0].Provenance.Model = "different" },
 		"harness":   func(rows []ThreadTrial) { rows[0].Harness = "different" },
-		"mode":      func(rows []ThreadTrial) { rows[0].Mode = ModeLean },
+		"strength":  func(rows []ThreadTrial) { rows[0].Strength = StrengthWeak },
 		"duplicate": func(rows []ThreadTrial) { rows[0].RunId = rows[1].RunId },
 		"missing":   func(rows []ThreadTrial) { rows[0].Scenario = rows[1].Scenario },
 		"age":       func(rows []ThreadTrial) { rows[0].Filings[0].OpenFor = -time.Hour },
 		"non-pull":  func(rows []ThreadTrial) { rows[0].Filings[0].ClosedUnmerged = true },
 	} {
-		rows := testThreadTrials(pins, "Harness", ModeGuided)
+		rows := testThreadTrials(pins, "Harness", StrengthStrong)
 		change(rows)
-		if report, err := MeasureThreads(pins, "Harness", ModeGuided, rows); err == nil || report.Trials != 0 {
+		if report, err := MeasureThreads(pins, "Harness", StrengthStrong, rows); err == nil || report.Trials != 0 {
 			t.Errorf("%s: %+v %v", name, report, err)
 		}
 	}

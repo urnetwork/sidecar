@@ -472,3 +472,27 @@ func TestProgramRunRefusesWhatCannotStart(t *testing.T) {
 		t.Fatalf("the start line: %q", prompt)
 	}
 }
+
+// Replaying a prompt must preserve the recorded trust of the original definition.
+func TestProgramRunStartingPromptKeepsOriginalTrust(t *testing.T) {
+	for _, trusted := range []bool{true, false} {
+		program := testRunProgram(trusted)
+		program.Kind, program.Inputs, program.Agents[0].Spec.Instructions = ProgramKindPrompt, nil, ""
+		program.startingPrompt = "Prepare the summary.\nInclude every date."
+		world := newTestProgramRunWorld(t, program, nil)
+		world.router.script(harnessTextCall("Drafted."))
+		result := world.start(t, nil)
+		agent := world.idle(t, result.Agent)
+		if result.Tainted == trusted || agent.Run().Tainted() == trusted {
+			t.Fatal("replay changed trust")
+		}
+		calls := world.router.made()
+		if len(calls) != 1 || len(calls[0].Messages) < 2 {
+			t.Fatal("expected one call with an entry prompt")
+		}
+		prompt := calls[0].Messages[len(calls[0].Messages)-1]
+		if prompt.Role != InferRoleUser || prompt.Text() != program.startingPrompt {
+			t.Fatal("the entry did not receive the signed starting prompt")
+		}
+	}
+}

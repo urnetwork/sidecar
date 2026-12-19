@@ -5,8 +5,10 @@
 // What each table holds, and the row of §2.8's list each sits under (I-18; sidecartest's schema guard reads them):
 //
 //	compute_account           a network's settled balance, state, floor, first charge day and version (compute-3);
-//	                          with compute-plan-money-schema-gaps' indexer reserve and search-cap override (QD-1252),
-//	                          and when it entered its state, which §9.9's grace age reads (BAL-M12-12; a later step)
+//	                          with compute-plan-money-schema-gaps' search-cap override (QD-1252), and when it entered
+//	                          its state, which §9.9's grace age reads (BAL-M12-12; a later step); its indexer reserve
+//	                          is gone, compute_reserve's enclave months replacing it (DESIGN-SECOND-PASS.md §48.13;
+//	                          tier-month-reserve-shapes), which MG-C1, not yet registered (§19.7), may still change
 //	compute_lot               each credit and what is left of it, unique by (market, market_ref) so a replayed
 //	                          webhook credits once; a Play subscription's reference is its order id, never its
 //	                          purchase token; with a self-serve refund's amount (QD-1252) (compute-2)
@@ -92,9 +94,9 @@ func ComputeChargePartitionStatement(day time.Time) string {
 
 // MG-C1's ledger part, in order: what CSRV's group registration takes (CONTRACTS C-30). The direct-call mismatch
 // record's steps (QD-1476), compute_charge's overrun column (QD-1713), entries 23's and 25's steps, then entry 23's
-// credit expiry (tier-credit-expiry) close it.
+// credit expiry, the x402 top-up index and the two storage warning columns close it.
 func ComputeLedgerMigrations() []*operator.Migration {
-	return append([]*operator.Migration{
+	steps := []*operator.Migration{
 		{
 			Id: "compute_account",
 			Sql: `
@@ -104,7 +106,6 @@ func ComputeLedgerMigrations() []*operator.Migration {
 					state smallint NOT NULL,
 					negative_floor_nano_usd bigint NOT NULL,
 					first_charge_day date,
-					indexer_reserve_nano_usd bigint NOT NULL DEFAULT 0,
 					search_cap_override bigint,
 					version bigint NOT NULL,
 					update_time timestamptz NOT NULL,
@@ -531,8 +532,17 @@ func ComputeLedgerMigrations() []*operator.Migration {
 				ALTER TABLE compute_op ADD COLUMN costliest_nano_usd bigint
 			`,
 		},
-	}, append(append(append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...), computeTierLedgerMigrations()...),
-		computeCreditExpiryMigrations()...)...)
+	}
+	steps = append(steps, ComputeDirectMismatchMigrations()...)
+	steps = append(steps, computeChargeOverrunMigrations()...)
+	steps = append(steps, computeTierLedgerMigrations()...)
+	steps = append(steps, computeCreditExpiryMigrations()...)
+	steps = append(steps, &operator.Migration{
+		Id:  "compute_op_x402_topup",
+		Sql: "CREATE INDEX compute_op_x402_topup ON compute_op (network_id, start_time) WHERE kind = 8",
+	})
+	steps = append(steps, computeStorageSuspendMigrations()...)
+	return append(steps, computePaygoMigrations()...)
 }
 
 // The overrun column (Q-BAL-16 by the owner, QD-1678; QD-1713), after the mismatch record's steps: what of a direct
@@ -667,6 +677,29 @@ func computeCreditExpiryMigrations() []*operator.Migration {
 			Id: "compute_account_credit_expire",
 			Sql: `
 				ALTER TABLE compute_account ADD COLUMN credit_expire_time timestamptz
+			`,
+		},
+	}
+}
+
+// §48.11's "When the balance runs out" (DESIGN-SECOND-PASS.md, D-TIER-25, Q-TIER-22; tier-storage-suspend-warnings),
+// after entry 23's steps: the warnings a suspended network's hosted storage is owed before its deletion, sent from the
+// longest lead down, so the account holds the shortest lead sent so far and when it went out, for the suspension that
+// state_time dates. Both NULL until the first warning, and set NULL again whenever the account's state changes, so a
+// top-up forgets them and a later suspension warns afresh. A reading: §48.17 names no column for them, and compute-3's
+// row names the account and its state (§9.9), of which these are the notices owed.
+func computeStorageSuspendMigrations() []*operator.Migration {
+	return []*operator.Migration{
+		{
+			Id: "compute_account_storage_warned_lead_days",
+			Sql: `
+				ALTER TABLE compute_account ADD COLUMN storage_warned_lead_days integer
+			`,
+		},
+		{
+			Id: "compute_account_storage_warned_time",
+			Sql: `
+				ALTER TABLE compute_account ADD COLUMN storage_warned_time timestamptz
 			`,
 		},
 	}

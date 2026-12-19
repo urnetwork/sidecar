@@ -164,10 +164,8 @@ func fs17Seal(world *fs17World, name string, cause sidecar.HeadStopCause) *Step 
 
 // Waits until the Net's clock holds a timer for at, which a goroutine of HeadCheck's arms when it reaches
 // its wait, so a step that moves the clock past at never moves it before the wait is set. A timer shows
-// that wait only at an instant nothing else of the Net waits for: HeadCheckTimeout past the instant a
-// step moved the clock to, which only HeadCheck's own fetch try or call is timed from, never a mark of
-// another loop's interval, such as each sidecar's seal keeper's every 5 minutes from the clock's start
-// (DeviceSealSettings.SyncInterval).
+// that wait only at an instant nothing else on the Net waits for. The proof request needs the more
+// specific check in fs17CallTimesOut because another timeout may fall at the same instant.
 func fs17AwaitTimer(ctx context.Context, net *Net, at time.Time) error {
 	for {
 		pending, added := net.Clock().WatchTimers()
@@ -188,9 +186,8 @@ func fs17AwaitTimer(ctx context.Context, net *Net, at time.Time) error {
 // times its fetch HeadCheckTimeout from the halfway: timers at the halfway and the deadline show nothing,
 // since each sidecar's seal keeper syncs on those 5-minute marks. A move on one of those before the try
 // started would run the try at the deadline, its fetch timed to the instant the claimant's proof request
-// then waits for (fs17CallTimesOut), and the request would wait past every move the schedule makes. Once
-// the try has started, the deadline's judgment, which asks the claimant, runs at the deadline in any
-// order, since a wait for it set after this move fires at once.
+// then waits for (fs17CallTimesOut). Once the try starts, the deadline can come in either order.
+// A wait armed after the move to the deadline fires at once.
 func fs17FetchTimesOut(actor string) *Step {
 	return &Step{Actor: actor, Action: func(ctx context.Context, net *Net) error {
 		start := net.Clock().Now()
@@ -204,17 +201,15 @@ func fs17FetchTimesOut(actor string) *Step {
 	}}
 }
 
-// A step: a call's wait for its answer, armed at the clock's now, ends unanswered: the clock moves past
-// HeadCheckTimeout once that wait is set. That instant is the call's alone. The step before moved the
-// clock here only once the halfway try had started (fs17FetchTimesOut), so no try of HeadCheck's is timed
-// from here, and each sidecar's seal keeper waits only on its 5-minute grid, never 5 minutes past the
-// try's own timeout, which a keeper slow to finish a sync would once have set as the move fired it. The
-// call times its wait, its Hello's first while no Hello stands, from its own reading of the clock.
+// The unanswered proof request times out at its own deadline. Its Hello, or
+// the call itself if a Hello stands, uses AfterAt in awaitPending. A fetch's
+// relative timeout at the same instant does not mean that call has started.
+// If the clock moves on that timer, the call can start one timeout too late.
 func fs17CallTimesOut(actor string) *Step {
 	return &Step{Actor: actor, Action: func(ctx context.Context, net *Net) error {
 		at := net.Clock().Now().Add(fs17Settings.HeadCheckTimeout)
-		if err := fs17AwaitTimer(ctx, net, at); err != nil {
-			return err
+		if err := net.Clock().AwaitDeadline(ctx, at); err != nil {
+			return fmt.Errorf("no proof request deadline at %s: %w", at, err)
 		}
 		net.Clock().Advance(fs17Settings.HeadCheckTimeout)
 		return nil

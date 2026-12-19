@@ -70,9 +70,9 @@ func (self *Harness) inForeground() bool {
 func (self *Harness) workspaceArgs() *harnessWorkspaceArgs {
 	host := self.appHost()
 	if host == nil {
-		return &harnessWorkspaceArgs{Parent: self.workspaceParent, CapByteCount: self.workspaceCap}
+		return &harnessWorkspaceArgs{Clock: self.clock, Parent: self.workspaceParent, CapByteCount: self.workspaceCap}
 	}
-	args := &harnessWorkspaceArgs{Parent: host.WorkspaceDirectory(), CapByteCount: harnessLegWorkspaceByteCount(self.settings)}
+	args := &harnessWorkspaceArgs{Clock: self.clock, Parent: host.WorkspaceDirectory(), CapByteCount: harnessLegWorkspaceByteCount(self.settings)}
 	if args.Parent == "" {
 		args.Parent = self.workspaceParent
 	}
@@ -125,6 +125,14 @@ func HarnessAgentModel(agent HarnessAgent) string {
 		return ""
 	}
 	return inner.currentModel()
+}
+
+// The strength the run started with, or empty for an agent from another host.
+func HarnessAgentStrength(agent HarnessAgent) HarnessStrength {
+	if inner, ok := agent.(*harnessAgent); ok {
+		return inner.contextStrength()
+	}
+	return ""
 }
 
 // The tokens agent's context holds now, estimated as Pi does, and its model's window: what an app's session pill and

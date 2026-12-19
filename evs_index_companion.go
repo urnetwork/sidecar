@@ -64,6 +64,7 @@ type indexCompanionArgs struct {
 	repoId        Id
 	indexRefId    Id
 	repoKind      protocol.RepoKind
+	groupInbox    bool
 	writer        Id
 	isAdmin       func(file *indexFileVersion) bool
 	tables        indexTables
@@ -219,7 +220,7 @@ func (self *IndexCompanion) attempt(ctx context.Context) (bool, error) {
 	signedTime := args.clock.Now()
 	// 2: ur/index at its head
 	view, err := indexLoadView(ctx, &indexViewArgs{
-		store: args.store, repoId: args.repoId, refId: args.indexRefId, repoKind: args.repoKind, companion: true,
+		store: args.store, repoId: args.repoId, refId: args.indexRefId, repoKind: args.repoKind, groupInbox: args.groupInbox, companion: true,
 		isAdmin: args.isAdmin, settings: args.format,
 	})
 	if errors.Is(err, errIndexCollected) {
@@ -325,6 +326,7 @@ func (self *IndexCompanion) attempt(ctx context.Context) (bool, error) {
 			}
 		}
 	}
+	nameChanges := []*indexNameChange{}
 	pending := []*indexPendingDocument{}
 	keys := [][indexIdByteCount]byte{}
 	for key := range newest {
@@ -345,6 +347,9 @@ func (self *IndexCompanion) attempt(ctx context.Context) (bool, error) {
 		if state.version != document.version || state.removed != document.remove {
 			// superseded at the pin: the newer version is its own committer's, or a backfill's
 			continue
+		}
+		if document.chunk == 0 && args.repoKind == protocol.RepoKind_REPO_KIND_GENERAL && indexNameAllowed(document.name) {
+			nameChanges = append(nameChanges, &indexNameChange{ref: ref, unit: unit, name: document.name, state: state})
 		}
 		pendingDocument, err := self.pendingOf(ctx, unit, document, state, normalizer)
 		if err != nil {
@@ -391,6 +396,18 @@ func (self *IndexCompanion) attempt(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, indexRerunCollected(err)
 		}
+	}
+	if args.padKey != nil && args.repoKind == protocol.RepoKind_REPO_KIND_GENERAL && (len(nameChanges) > 0 || len(refTombstones) > 0) {
+		padKey, err := args.padKey(ctx)
+		if err != nil {
+			return false, err
+		}
+		names, removed, err := view.companionNames(ctx, args, nameChanges, refTombstones, normalizer, padKey)
+		if err != nil {
+			return false, indexRerunCollected(err)
+		}
+		files = append(files, names...)
+		removals = append(removals, removed...)
 	}
 	testHookBarrier("evs.index.companion.built", self.barrierKey())
 	// 6: sent within the push's life, its units sent until the outcome is known
@@ -467,7 +484,7 @@ func (self *IndexCompanion) pendingOf(ctx context.Context, unit *indexJournalUni
 		return nil, nil
 	}
 	var found *indexPendingDocument
-	kind := indexExtractorKind(indexPlace{repoKind: self.args.repoKind, path: document.name})
+	kind := indexExtractorKind(indexPlace{repoKind: self.args.repoKind, groupInbox: self.args.groupInbox, path: document.name})
 	streamArgs := &indexStreamArgs{
 		template:   &IndexDocument{Kind: kind, Name: []byte(document.name), Version: document.version, Tainted: state.tainted, Outside: state.outside},
 		byteCount:  state.byteCount,

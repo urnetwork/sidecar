@@ -27,18 +27,18 @@ const MtaStsModeEnforce = "enforce"
 type MtaStsSettings struct {
 	// §15.5's enforce.
 	Mode string
-	// Seconds a sender caches the policy (RFC 8461 §3.2 max_age): a week, which RFC 8461 §3.2 suggests as weeks or
+	// Seconds a sender caches the policy (RFC 8461 §3.2 max_age): two weeks, which RFC 8461 §3.2 suggests as weeks or
 	// more, and well under its 31557600 bound. Must be positive.
 	MaxAgeSeconds int
 	// How many hex digits of the policy's SHA-256 its id takes: 32, RFC 8461 §3.1's longest id.
 	IdDigitCount int
 }
 
-// §15.5's policy: enforce, cached a week, its id 32 hex digits.
+// §15.5's policy: enforce, cached two weeks, its id 32 hex digits.
 func DefaultMtaStsSettings() *MtaStsSettings {
 	return &MtaStsSettings{
 		Mode:          MtaStsModeEnforce,
-		MaxAgeSeconds: 7 * 24 * 3600,
+		MaxAgeSeconds: 14 * 24 * 3600,
 		IdDigitCount:  32,
 	}
 }

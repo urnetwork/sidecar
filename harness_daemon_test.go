@@ -653,11 +653,15 @@ func TestHarnessDaemonWorkClearKeepsMeasuredActivity(t *testing.T) {
 			_, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Message: "Proceed?"})
 			return &HarnessToolResult{Text: "Answered.", Trust: HarnessToolTrusted}, err
 		}}
+	// Keep this dialog in the foreground so the run waits for its answer.
+	settings := DefaultHarnessSettings()
+	settings.ParkCalls = false
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
 		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
-		readName:          harnessTestSpec(read, false, HarnessProfileLocal),
-		askName:           harnessTestSpec(ask, false, HarnessProfileLocal),
-	}, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		// This fake read waits only on the test barrier and touches no shared key.
+		readName: harnessTestSpec(&harnessLoopIndependentTool{HarnessTool: read}, false, HarnessProfileLocal),
+		askName:  harnessTestSpec(ask, false, HarnessProfileLocal),
+	}, &HarnessArgs{Settings: settings, Observer: func(_ Id, event *HarnessEvent) {
 		switch event.Type {
 		case HarnessEventUiRequest:
 			requests <- event.UiRequest()

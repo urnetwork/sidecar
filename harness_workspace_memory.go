@@ -40,6 +40,8 @@ type harnessMemoryEntry struct {
 
 // One agent's workspace in memory.
 type harnessMemoryWorkspace struct {
+	clock        Clock
+	names        workspaceNames
 	capByteCount int64
 
 	stateLock sync.Mutex
@@ -52,10 +54,11 @@ type harnessMemoryWorkspace struct {
 	pathLocks map[string]*sync.Mutex
 }
 
-// A fresh, empty workspace holding at most capByteCount.
-func newHarnessMemoryWorkspace(capByteCount int64) *harnessMemoryWorkspace {
+// A fresh, empty workspace using the Harness clock and memory cap.
+func newHarnessMemoryWorkspace(args *harnessWorkspaceArgs) *harnessMemoryWorkspace {
 	return &harnessMemoryWorkspace{
-		capByteCount: capByteCount,
+		clock:        clockOrReal(args.Clock),
+		capByteCount: args.CapByteCount,
 		entries:      map[string]*harnessMemoryEntry{".": {directory: true}},
 		pathLocks:    map[string]*sync.Mutex{},
 	}
@@ -212,6 +215,15 @@ func (self *harnessMemoryWorkspace) WriteFile(name string, data []byte) (string,
 
 // Writes held with its mutation lock held: its missing parents made, its bytes replaced whole.
 func (self *harnessMemoryWorkspace) writeWithMutation(held string, data []byte) error {
+	if err := self.replaceFile(held, data); err != nil {
+		return err
+	}
+	self.names.put(held, data, self.clock.Now())
+	return nil
+}
+
+// Replace bytes and account for parents before publishing the new name.
+func (self *harnessMemoryWorkspace) replaceFile(held string, data []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.removed {

@@ -394,9 +394,10 @@ func (x *SocketTicket) GetDirectOnly() bool {
 
 type SignedSocketTicket struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	KeyId         string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"` // a service key; fixes the algorithm (Ed25519)
+	KeyId         string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"` // the service key of signature, Ed25519: evidence alone
 	Ticket        []byte                 `protobuf:"bytes,2,opt,name=ticket,proto3" json:"ticket,omitempty"`            // SocketTicket
 	Signature     []byte                 `protobuf:"bytes,3,opt,name=signature,proto3" json:"signature,omitempty"`
+	Mac           []byte                 `protobuf:"bytes,4,opt,name=mac,proto3" json:"mac,omitempty"` // what admits (owner decision 821; D-SOCK-23): HMAC-SHA256(ticket_key,
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -452,6 +453,13 @@ func (x *SignedSocketTicket) GetSignature() []byte {
 	return nil
 }
 
+func (x *SignedSocketTicket) GetMac() []byte {
+	if x != nil {
+		return x.Mac
+	}
+	return nil
+}
+
 var File_protocol_socket_proto protoreflect.FileDescriptor
 
 const file_protocol_socket_proto_rawDesc = "" +
@@ -491,11 +499,12 @@ const file_protocol_socket_proto_rawDesc = "" +
 	"name_token\x18\x0e \x01(\fR\tnameToken\x12*\n" +
 	"\x11dialer_sidecar_id\x18\x10 \x01(\fR\x0fdialerSidecarId\x12\x1f\n" +
 	"\vdirect_only\x18\x11 \x01(\bR\n" +
-	"directOnlyJ\x04\b\x0f\x10\x10\"a\n" +
+	"directOnlyJ\x04\b\x0f\x10\x10\"s\n" +
 	"\x12SignedSocketTicket\x12\x15\n" +
 	"\x06key_id\x18\x01 \x01(\tR\x05keyId\x12\x16\n" +
 	"\x06ticket\x18\x02 \x01(\fR\x06ticket\x12\x1c\n" +
-	"\tsignature\x18\x03 \x01(\fR\tsignature*b\n" +
+	"\tsignature\x18\x03 \x01(\fR\tsignature\x12\x10\n" +
+	"\x03mac\x18\x04 \x01(\fR\x03mac*b\n" +
 	"\x0eSocketHintKind\x12 \n" +
 	"\x1cSOCKET_HINT_KIND_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13SOCKET_HINT_REVOKED\x10\x01\x12\x15\n" +

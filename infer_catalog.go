@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // What serves an entry (§6.3).
@@ -46,42 +47,91 @@ const (
 	InferCatalogKindTee InferCatalogKind = "tee"
 	// A provider without a TEE, called from the device with the broker's per-request signature (§6.6).
 	InferCatalogKindDirect InferCatalogKind = "direct"
+	// A person's own connected subscription. No broker or price applies.
+	InferCatalogKindPlan InferCatalogKind = "plan"
 	// A search endpoint, not a model (§21).
 	InferCatalogKindSearch InferCatalogKind = "search"
 )
 
 // How the Harness runs a model (§7.4), as measured by the Harness bench.
-type HarnessMode string
+type HarnessStrength string
 
 const (
-	HarnessModeGuided HarnessMode = "guided"
-	HarnessModeLean   HarnessMode = "lean"
+	HarnessStrengthStrong HarnessStrength = "strong"
+	HarnessStrengthWeak   HarnessStrength = "weak"
 )
 
-// Whether the value names a mode.
-func (self HarnessMode) valid() bool {
-	return self == HarnessModeGuided || self == HarnessModeLean
-}
+// The two old spellings are confined to old signed rows and journal entries.
+type legacyHarnessStrength string
 
-// The mode a model runs, with guided as the default.
-func (self HarnessMode) effective() HarnessMode {
-	if self == HarnessModeLean {
-		return self
-	}
-	return HarnessModeGuided
-}
-
-// A present mode must name one of the two values. An omitted field keeps its zero value for encoding.
-func (self *HarnessMode) UnmarshalJSON(data []byte) error {
+// Refuse an empty or unknown value even when the legacy field is present only once.
+func (self *legacyHarnessStrength) UnmarshalJSON(data []byte) error {
 	var text string
 	if err := json.Unmarshal(data, &text); err != nil {
 		return err
 	}
-	mode := HarnessMode(text)
-	if !mode.valid() {
-		return errors.New("the harness mode must be guided or lean")
+	if text != "guided" && text != "lean" {
+		return errors.New("unknown legacy harness strength")
 	}
-	*self = mode
+	*self = legacyHarnessStrength(text)
+	return nil
+}
+
+// A legacy row always named a measurement. New rows can omit the default, but cannot claim a different
+// strength without a measurement. A local release has no frontier mark.
+func inferHarnessStrength(strength HarnessStrength, measured bool, measuredOn string, frontier bool, legacy legacyHarnessStrength) (HarnessStrength, bool, bool) {
+	if legacy != "" {
+		if strength != "" || measured || measuredOn != "" || frontier {
+			return "", false, false
+		}
+		switch legacy {
+		case "lean":
+			return HarnessStrengthWeak, true, true
+		case "guided":
+			return HarnessStrengthStrong, true, true
+		default:
+			return "", false, false
+		}
+	}
+	if measured {
+		if measuredOn != "" {
+			if _, err := time.Parse(time.DateOnly, measuredOn); err != nil {
+				return "", false, false
+			}
+		}
+		return strength, true, strength.valid()
+	}
+	initial := HarnessStrengthStrong
+	if frontier {
+		initial = HarnessStrengthWeak
+	}
+	return initial, false, measuredOn == "" && (strength == "" || strength == initial)
+}
+
+// Whether the value names a strength.
+func (self HarnessStrength) valid() bool {
+	return self == HarnessStrengthStrong || self == HarnessStrengthWeak
+}
+
+// The strength a model runs, with strong as the default.
+func (self HarnessStrength) effective() HarnessStrength {
+	if self == HarnessStrengthWeak {
+		return self
+	}
+	return HarnessStrengthStrong
+}
+
+// A present strength must name one of the two values. An omitted field keeps its zero value for encoding.
+func (self *HarnessStrength) UnmarshalJSON(data []byte) error {
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return err
+	}
+	strength := HarnessStrength(text)
+	if !strength.valid() {
+		return errors.New("the harness strength must be strong or weak")
+	}
+	*self = strength
 	return nil
 }
 
@@ -179,6 +229,7 @@ func (self *InferLocalModel) clone() *InferLocalModel {
 // provider's own id for the model, the network's three prices, and for a TEE label the policy profiles it may run on
 // and whether the TEE's evidence leaves the provider's serving code unmeasured (§4.5).
 type InferRemoteModel struct {
+	FirstTokenP95 *InferFirstTokenTimes `json:"first_token_p95_ms,omitempty"`
 	// The provider's own id for the model, as the policy pins it (Chutes: its chute_id's model).
 	ProviderModelId string `json:"provider_model_id"`
 	// The network's prices per million tokens, in nano-USD (model.NanoCents' unit, §9.6).
@@ -200,6 +251,10 @@ func (self *InferRemoteModel) clone() *InferRemoteModel {
 	clone := *self
 	clone.Profiles = slices.Clone(self.Profiles)
 	clone.Cache = self.Cache.clone()
+	if self.FirstTokenP95 != nil {
+		times := *self.FirstTokenP95
+		clone.FirstTokenP95 = &times
+	}
 	return &clone
 }
 
@@ -219,12 +274,19 @@ type inferCatalogPolicyModel struct {
 	kind            InferCatalogKind
 	label           ComputeLabel
 	providerModelId string
-	harnessMode     HarnessMode
+	harnessStrength HarnessStrength
+	measured        bool
+	measuredOn      string
+	frontier        bool
 	benchCache      []InferBenchCache
 }
 
 // One entry of §6.3's catalog: a model, or a search endpoint.
 type InferCatalogEntry struct {
+	// Only the owner's plan source can attach a login to an entry.
+	plan       *planSelection
+	PlanName   string `json:"plan_name,omitempty"`
+	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
 	// The provider's slug: local for this device's models, a remote provider's, or a search endpoint's engine.
 	Provider string `json:"provider"`
 	// The model part of its names; empty for a search endpoint.
@@ -246,8 +308,13 @@ type InferCatalogEntry struct {
 	// The tokens a request's tool schemas and the skill may take (§7.4): its window over the settings'
 	// ToolBudgetWindowDivisor, a quarter. The catalog sets it from the window, whatever an entry given to it held.
 	ToolBudget int64 `json:"tool_budget,omitempty"`
-	// The effective Harness mode from the release manifest or verified compute policy. Empty for a search endpoint.
-	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
+	// The effective Harness strength from the release manifest or verified compute policy. Empty for a search endpoint.
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	Measured   bool   `json:"measured,omitempty"`
+	MeasuredOn string `json:"measured_on,omitempty"`
+	// Only the signed policy can mark a closed, top-tier model.
+	Frontier bool `json:"frontier,omitempty"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// Whether it gives structured output.
@@ -292,10 +359,21 @@ func (self *InferCatalogEntry) matchesPolicyModel() bool {
 	signed := self.policyModel
 	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
 		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
-		self.HarnessMode == signed.harnessMode && slices.Equal(self.BenchCache, signed.benchCache)
+		self.HarnessStrength == signed.harnessStrength && self.Measured == signed.measured &&
+		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && slices.Equal(self.BenchCache, signed.benchCache)
 }
 
-// Whether a remote entry's pin and mode must be resolved again under the current policy.
+// Discard every unverified claim, including the source of the strength.
+func (self *InferCatalogEntry) clearHarnessStrength() {
+	self.HarnessStrength = HarnessStrengthStrong
+	self.Measured = false
+	self.MeasuredOn = ""
+	self.Frontier = false
+	self.BenchCache = nil
+	self.policyModel = nil
+}
+
+// Whether a remote entry's pin and strength must be resolved again under the current policy.
 func (self *InferCatalogEntry) policyChanged(policy *ComputePolicy) bool {
 	signed := self.policyModel
 	if signed == nil || signed.policy == policy {
@@ -351,6 +429,9 @@ func (self *InferCatalogEntry) SearchId() string {
 // The id of the disclosure whose summary line shows beside it (§2.8): inference:<provider> for a model, local's
 // among them, and search:<engine> for a search endpoint. CTRUST renders the text from the signed policy.
 func (self *InferCatalogEntry) DisclosureId() string {
+	if self.Kind == InferCatalogKindPlan {
+		return PlanDisclosureId(self.Provider)
+	}
 	if self.Kind == InferCatalogKindSearch {
 		return searchDisclosurePrefix + self.Provider
 	}
@@ -361,7 +442,7 @@ func (self *InferCatalogEntry) DisclosureId() string {
 // the grammar.
 func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	if self.Kind == InferCatalogKindSearch {
-		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessMode != "" {
+		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessStrength != "" || self.Measured || self.MeasuredOn != "" || self.Frontier {
 			return "a search entry with other than a search's fields"
 		}
 		id := self.SearchId()
@@ -390,6 +471,10 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 			self.Remote != nil || self.Search != nil {
 			return "the local entry " + name + " without the local provider, label and fields alone"
 		}
+	case InferCatalogKindPlan:
+		if !planLoginIdKnown(self.Provider) || self.plan == nil || self.Label != ComputeLabelNone || self.Local != nil || self.Remote != nil || self.Search != nil || inferDropTeeMarks(self.Model) != self.Model {
+			return "an invalid personal plan model"
+		}
 	case InferCatalogKindTee, InferCatalogKindDirect:
 		labelFits := (self.Kind == InferCatalogKindTee && self.Label.Tee()) ||
 			(self.Kind == InferCatalogKindDirect && self.Label == ComputeLabelNone)
@@ -414,8 +499,8 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	default:
 		return "the entry " + name + " of an unknown kind"
 	}
-	if self.HarnessMode != "" && !self.HarnessMode.valid() {
-		return "the entry " + name + " with an unknown harness mode"
+	if self.HarnessStrength != "" && !self.HarnessStrength.valid() {
+		return "the entry " + name + " with an unknown harness strength"
 	}
 	if len(self.Efforts) == 0 {
 		return "the entry " + name + " with no effort"
@@ -475,6 +560,9 @@ func NewInferCatalog(entries []*InferCatalogEntry, settings *InferSettings) (*In
 // ErrInferCatalogInvalid where an entry given from outside the release manifest calls itself local.
 func inferRefuseLocalEntries(entries []*InferCatalogEntry) error {
 	for _, entry := range entries {
+		if entry != nil && (entry.Kind == InferCatalogKindPlan || planLoginIdKnown(entry.Provider) || entry.plan != nil || entry.PlanName != "" || entry.ModelsAtMs != 0) {
+			return fmt.Errorf("%w: a plan model outside the person's login", ErrInferCatalogInvalid)
+		}
 		if entry != nil && (entry.Kind == InferCatalogKindLocal || entry.Label == ComputeLabelLocal ||
 			entry.Provider == computeLocalProvider) {
 			return fmt.Errorf("%w: an entry from outside the release manifest calls itself local", ErrInferCatalogInvalid)
@@ -517,11 +605,9 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 			catalog.entries = append(catalog.entries, entry)
 			continue
 		}
-		entry.HarnessMode = entry.HarnessMode.effective()
+		entry.HarnessStrength = entry.HarnessStrength.effective()
 		if entry.remote() && !entry.matchesPolicyModel() {
-			entry.HarnessMode = HarnessModeGuided
-			entry.BenchCache = nil
-			entry.policyModel = nil
+			entry.clearHarnessStrength()
 		}
 		entry.ToolBudget = 0
 		if 0 < settings.ToolBudgetWindowDivisor {
@@ -606,18 +692,19 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		case !runnable:
 			unavailable = "no build of it runs on this device's accelerators"
 		}
+		strength, measured, _ := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, false, model.LegacyHarness)
 		// newInferCatalog copies each entry, so the catalog shares none of the manifest's slices
 		entries = append(entries, &InferCatalogEntry{
-			Provider:         computeLocalProvider,
-			Model:            model.Model,
-			Kind:             InferCatalogKindLocal,
-			Label:            ComputeLabelLocal,
-			Efforts:          model.Efforts,
-			DefaultEffort:    model.DefaultEffort,
-			ContextWindow:    model.ContextWindow,
-			MaxOutput:        model.MaxOutput,
-			Tools:            model.Tools,
-			HarnessMode:      model.HarnessMode,
+			Provider:        computeLocalProvider,
+			Model:           model.Model,
+			Kind:            InferCatalogKindLocal,
+			Label:           ComputeLabelLocal,
+			Efforts:         model.Efforts,
+			DefaultEffort:   model.DefaultEffort,
+			ContextWindow:   model.ContextWindow,
+			MaxOutput:       model.MaxOutput,
+			Tools:           model.Tools,
+			HarnessStrength: strength, Measured: measured, MeasuredOn: model.MeasuredOn,
 			StructuredOutput: model.StructuredOutput,
 			Modalities:       model.Modalities,
 			License:          model.License,
@@ -777,7 +864,7 @@ type InferCatalogFilter struct {
 
 // Whether the entry is a remote model.
 func (self *InferCatalogEntry) remote() bool {
-	return self.Kind == InferCatalogKindTee || self.Kind == InferCatalogKindDirect
+	return self.Kind == InferCatalogKindTee || self.Kind == InferCatalogKindDirect || self.Kind == InferCatalogKindPlan
 }
 
 // The entries filter shows, the catalog's device and local view with them. Where the catalog held a remote entry and

@@ -22,7 +22,6 @@ package sidecar
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -53,6 +52,33 @@ type SearchDisplay struct {
 	// 200 B (§15.7).
 	Address string
 	Snippet string
+	// The independently masked text for matching. Display remains subject to the caller's sign-in switch.
+	matchSnippet string
+	matchAddress string
+}
+
+// The reader only has the retained fields. A code in any of them can appear in an earlier field too.
+func searchRetainedMailMask(subject string, code string, snippet string) *indexMailMask {
+	settings := DefaultIndexFormatSettings()
+	codes := &indexMailCodes{}
+	probe := indexMailCodeProbe([]byte(subject), settings, codes)
+	probe.write([]byte(snippet))
+	probe.finish()
+	mask := newIndexMailMask([]byte(subject), settings)
+	mask.remember([]byte(subject), codes)
+	mask.rememberCode(code)
+	return mask
+}
+
+// A device confirming from a retained entry or scanning without an index must use the same secret-free text as
+// the writer. An authorized read keeps its own original snippet.
+func searchMailDisplay(subject string, code string, address string, snippet string) *SearchDisplay {
+	mask := searchRetainedMailMask(subject, code, snippet)
+	var text strings.Builder
+	mask.output = &text
+	mask.write([]byte(snippet))
+	mask.finish()
+	return &SearchDisplay{Address: address, Snippet: snippet, matchSnippet: text.String(), matchAddress: string(mask.header([]byte(address)))}
 }
 
 // A host's display fields beyond the row. Implementations are safe for concurrent use.
@@ -132,14 +158,11 @@ func (self *SearchMailDisplay) SearchDisplay(ctx context.Context, request *Searc
 	if view == nil {
 		return nil, false, nil
 	}
-	entry, err := view.Entry(ctx, month, messageId)
-	switch {
-	case errors.Is(err, ErrMailViewEntryAbsent):
+	entry := view.retainedEntry(request.RepoId, month, messageId)
+	if entry == nil {
 		return nil, false, nil
-	case err != nil:
-		return nil, false, err
 	}
-	return &SearchDisplay{Address: entry.Entry.GetAddress(), Snippet: entry.Entry.GetSnippet()}, true, nil
+	return searchMailDisplay(entry.GetSubject(), entry.GetOneTimeCode(), entry.GetAddress(), entry.GetSnippet()), true, nil
 }
 
 // The month and message id an m/ path names: m/<yyyymm>/<h>/<id>, exactly as MailMessagePath spells it, or false.

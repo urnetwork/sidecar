@@ -275,7 +275,7 @@ sealed_files:
   protocol/harness.proto: "peer to peer in a session of the bundled SSH, over a Required overlay connection between a member's sidecar and its enclave, so only sizes and timing show (DESIGN-COMPUTE §7.10, §12.5, IC-2; HARN-M14-01)"
   protocol/listeners.proto: "a device's list as JSON inside its versionless s/<sidecar_id> in the network's listeners repo, which evs seals as any file, and the live ask peer to peer over a Required session on the control class, so only sizes and timing show (DESIGN-COMPUTE §26.6, §26.8, §26.11; LSTN-M13-01)"
   protocol/mail.proto: "only MailIngress and MailHint pass through a server, and the rest is sealed under §11 (§15.5, §15.7, §15.8)"
-  protocol/program.proto: "program records are sealed in the member's vault and generic device actions never take a server path (DESIGN-COMPUTE §29.13, QD-1516, QD-1675)"
+  protocol/program.proto: "program records, including kind 58's redacted starting_prompt, are sealed in the member's vault and generic device actions never take a server path (DESIGN-COMPUTE §29.13, QD-1516, QD-1675, QD-1841, QD-2047)"
   protocol/record.proto: "each RecordEntry is a sealed file in its writer's stream (§16.8); the roots above are what a gate reads"
   protocol/search.proto: "peer to peer over a Required session, so only sizes show (§11.14, connect-5)"
   protocol/storage.proto: "what only devices and a holder's keyless storage service read, on the person's own device or cloud account: a local store's status, an export's manifest among the person's own files, a held store's migrate/ record, and §9.9's stream header, end to end over evs/store; no hosted store serves or keeps one (§11.13.1; owner decisions 816, 817)"
@@ -322,6 +322,7 @@ fields:
   SignedSocketTicket.key_id: sock-2
   SignedSocketTicket.ticket: sock-2
   SignedSocketTicket.signature: sock-2
+  SignedSocketTicket.mac: sock-2
   # protocol/tls.proto
   TlsEdgeOpen.client_ip: tls-2
   TlsEdgeOpen.client_port: tls-2
@@ -916,6 +917,7 @@ not_keys:
   "ur/": "the first segment of a ur/<service> platform socket name (§9.4), by which the sockets engine reads the service a name is of (SOCK-M9-01's namespace_ur.go): no stored key"
   "state/<>/<>": "a compute billing notice's key, state/<network>/<version>, which the account message outbox keeps only as the SHA-256 of it and its template's name (DESIGN-COMPUTE §9.9; BAL-M12-12): no stored key"
   "monthly/<>/<>": "a compute billing notice's key, monthly/<network>/<invoice>, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.8; BAL-M12-11): no stored key"
+  "off/<>": "the previous setup id marked disabled in Stripe Checkout metadata so an older checkout cannot restore metered billing (DESIGN-COMPUTE §48.9)"
   "closed/<>": "a compute billing notice's key, closed/<network>, a deleted network's closure notice, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.12; BAL-M12-14): no stored key"
   "btauth/1": "btauth/1's protocol line, the first of the eight lines K_P signs for a direct call (DESIGN-COMPUTE §6.6; INFER-M12-04's computeBtauthMessage): no stored key"
 

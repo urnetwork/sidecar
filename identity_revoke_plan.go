@@ -84,6 +84,7 @@ const (
 	DeviceRevokeKindConfirmation = "confirmation"
 	DeviceRevokeKindRevocation   = "revocation"
 	DeviceRevokeKindCloudAccess  = "cloud_access"
+	DeviceRevokeKindCloudSignIn  = "cloud_sign_in"
 )
 
 const deviceRevokePlanIdLabel = "urnetwork-sidecar-v1/revoke-plan"
@@ -180,8 +181,12 @@ type sidecarRevokePlans struct {
 	// oldest first
 	previews []*sidecarRevokePreview
 	// what a landed revocation hands on (identity_revoke_device.go)
-	effects               SidecarRevokeEffects
-	effectsVersion        uint64
+	effects           SidecarRevokeEffects
+	effectsVersion    uint64
+	localInstallation uint64
+	// The enrolled host supplies only cloud effects, independently of an installed local handler.
+	cloudHost             deviceCloudRevokeEffects
+	hostEnrollment        deviceCloudEnrollment
 	cloudEffectEnrollment deviceCloudEnrollment
 	// Removing an effect leaves cloud access unconfirmed in the same enrollment.
 	cloudKnownEnrollment deviceCloudEnrollment

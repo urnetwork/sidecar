@@ -226,7 +226,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	slices.Sort(words)
-	if !slices.Equal(words, []string{"export", "favorite", "import", "ls", "notify", "run", "share", "show", "stop", "trust", "unshare"}) {
+	if !slices.Equal(words, []string{"export", "favorite", "import", "ls", "new", "notify", "run", "share", "show", "stop", "templates", "trust", "unshare", "update"}) {
 		t.Fatalf("ur program subcommands = %v", words)
 	}
 	func() {
@@ -239,7 +239,8 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 	}()
 	for _, method := range []string{sidecar.DaemonMethodProgramList, sidecar.DaemonMethodProgramShow,
 		sidecar.DaemonMethodProgramFavorite, sidecar.DaemonMethodProgramStop, sidecar.DaemonMethodProgramRun,
-		sidecar.DaemonMethodProgramNotify, sidecar.DaemonMethodProgramFinishes} {
+		sidecar.DaemonMethodProgramNotify, sidecar.DaemonMethodProgramFinishes,
+		sidecar.DaemonMethodProgramTemplatePreview, sidecar.DaemonMethodProgramTemplateInstall} {
 		if slices.Contains(nativeHostRelayedMethods, method) {
 			t.Fatalf("native-host relays %s", method)
 		}
@@ -384,6 +385,7 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 	text := stdout.String()
 	for _, want := range []string{
 		"Status: ● Working  [########--] 1 of 2 steps finished  needs you (1)  running go test\n",
+		"needs you (1) · oldest approval since 2026-12-15 12:00Z",
 		"Reported by the program · Migrate the repos\n  [Done] Scan\n",
 		"  [Doing] Migrate · 2 of 3 items finished · 1 failed\n      [Failed] search-ui · tests time out\n",
 	} {

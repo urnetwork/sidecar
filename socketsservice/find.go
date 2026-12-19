@@ -247,6 +247,18 @@ func (self *SocketsService) find(r *http.Request) (*sidecar.SocketFindResult, *s
 		}
 		return nil, socketRefusalOf(sidecar.SocketErrorCodeNoListener, 0)
 	}
+	// a lease that holds no ticket_key takes no ticket (D-SOCK-23): one written before keys were kept, which its next
+	// heartbeat gives one
+	keyed := make([]*socketTicketedListener, 0, len(ticketed))
+	for _, passed := range ticketed {
+		if socketLeaseKeyed(passed.listener) {
+			keyed = append(keyed, passed)
+		}
+	}
+	if len(keyed) == 0 {
+		return nil, socketRefusalOf(sidecar.SocketErrorCodeUnavailable, self.settings.BehindRetryAfter)
+	}
+	ticketed = keyed
 
 	// 8
 	dialerClientIdOf := func(listener *SocketStoreListener) connect.Id {

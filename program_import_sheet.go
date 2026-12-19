@@ -96,6 +96,7 @@ type ProgramImportHistory struct {
 
 // The review sheet (T17): what Import writes, with the person's model choices. It carries no instruction text.
 type ProgramImportReview struct {
+	TemplateOrigin string `json:"template_origin,omitempty"`
 	// Random and single use; it acts on this sheet alone, until Expires.
 	ReviewId string `json:"review_id"`
 	// The file's SHA-256, lowercase hex: the imported program's Source.
@@ -195,7 +196,7 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 		return nil, nil, err
 	}
 	sheet := &ProgramImportReview{
-		Sha256: hex.EncodeToString(archive.sourceSha256[:]), FileKind: definition.Kind, Name: definition.Name,
+		TemplateOrigin: definition.templateProvenance(), Sha256: hex.EncodeToString(archive.sourceSha256[:]), FileKind: definition.Kind, Name: definition.Name,
 		Description: definition.Description, Entry: definition.Entry, Agents: []ProgramImportSheetAgent{}, Models: []string{},
 		History: ProgramImportHistory{Untrusted: true},
 	}
@@ -230,11 +231,14 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 			Name: spec.Name, Role: agent.Role, Model: spec.Model, FileProfile: cmp.Or(spec.Profile, HarnessProfileLocal),
 			Profile: HarnessProfileLocal, Tools: []string{}, DroppedTools: []string{},
 		}
-		spec.Profile = HarnessProfileLocal
+		if program.Template != nil {
+			row.Profile = HarnessProfileEnclave
+		}
+		spec.Profile = row.Profile
 		spec.Parent, spec.Program = nil, nil
 		if len(spec.Tools) == 0 {
 			row.ProfileTools = true
-			row.Tools = append(row.Tools, harness.tools.Names(HarnessProfileLocal)...)
+			row.Tools = append(row.Tools, harness.tools.Names(row.Profile)...)
 			if err := text.take(row.Tools...); err != nil {
 				return nil, nil, err
 			}
@@ -244,7 +248,14 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 				if err := text.take(name); err != nil {
 					return nil, nil, err
 				}
-				if _, _, ok := harness.tools.Tool(name, HarnessProfileLocal); ok && !slices.Contains(kept, name) {
+				_, _, ok := harness.tools.Tool(name, row.Profile)
+				// The phone cannot build the Linux container's file tools. An
+				// exact release still carries their reviewed names. The runner
+				// checks its own enclave registry before it starts the agent.
+				if program.Template != nil && (name == "read" || name == "write" || name == "bash") {
+					ok = true
+				}
+				if ok && !slices.Contains(kept, name) {
 					kept = append(kept, name)
 				} else if !ok {
 					row.DroppedTools = append(row.DroppedTools, name)
@@ -261,7 +272,12 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 		}
 		checked := *spec
 		checked.Tools = slices.Clone(spec.Tools)
-		if err := harness.programAgentCheck(ctx, &checked); err != nil {
+		if program.Template != nil {
+			if err := harness.router.Check(ctx, &InferRequest{Model: spec.Model}); err != nil {
+				row.ModelRefused, refused = true, true
+				row.Check = ProgramRunRefusedModel
+			}
+		} else if err := harness.programAgentCheck(ctx, &checked); err != nil {
 			refusal := &ProgramRunRefusedError{}
 			if !errors.As(err, &refusal) {
 				return nil, nil, err

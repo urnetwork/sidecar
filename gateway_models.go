@@ -78,11 +78,16 @@ func (self *GatewayFronts) callerCatalog(ctx context.Context, caller *GatewayCal
 	if err != nil {
 		return nil, gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "the network's router is not available now")
 	}
-	catalog, err := router.Catalog(ctx)
+	catalog, err := router.Catalog(context.WithValue(ctx, planCatalogGrantKey{}, caller.allowsPlan))
 	if err != nil {
 		return nil, gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "the catalog does not read now")
 	}
-	return catalog, nil
+	return catalog.derive(func(entry *InferCatalogEntry) *InferCatalogEntry {
+		if entry.Kind == InferCatalogKindPlan && !caller.allowsPlan(entry.Provider) {
+			return nil
+		}
+		return entry
+	}), nil
 }
 
 // Writes value as a 200 JSON answer.

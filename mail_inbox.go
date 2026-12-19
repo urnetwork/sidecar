@@ -252,6 +252,8 @@ type MailInboxRead struct {
 	// From, Sender, Reply-To, To, Cc, Subject, Date, Message-ID, In-Reply-To, References and
 	// Authentication-Results, in that order, each one line (MailClient.Read).
 	Headers []*MailInboxHeader `json:"headers"`
+	// A list field was present. Unsubscribe still validates the message independently at the tap.
+	ListMail bool `json:"list_mail,omitempty"`
 	// The first text part's text, decoded: no HTML part, so no remote content.
 	Text        string                 `json:"text"`
 	Attachments []*MailInboxAttachment `json:"attachments"`
@@ -279,6 +281,9 @@ type MailInboxUnreadBurner struct {
 
 // The unread messages of the Inbox folder, as Unread counts them.
 type MailInboxUnread struct {
+	// The origin of this read on the local daemon (QD-1995). True for a live read,
+	// false for the sealed offline cache and absent on older daemons and on the paired wire.
+	Fresh *bool `json:"fresh,omitempty"`
 	// Each address but a burner's with unread mail, by address; one with none is not listed.
 	Addresses []*MailInboxUnreadAddress `json:"addresses"`
 	// Each burner with unread mail, by label.
@@ -295,8 +300,9 @@ type MailInboxUnread struct {
 
 // What SetMessageFlags changes of each message it names; nil keeps what a message holds.
 type MailInboxFlags struct {
-	Seen    *bool `json:"seen,omitempty"`
-	Flagged *bool `json:"flagged,omitempty"`
+	fromBlock bool
+	Seen      *bool `json:"seen,omitempty"`
+	Flagged   *bool `json:"flagged,omitempty"`
 	// Into Trash, or out of it.
 	Trash *bool `json:"trash,omitempty"`
 	// Into the Archive folder, setting the archive label, or back out of it to the Inbox folder (QD-1477).
@@ -594,6 +600,7 @@ func (self *MailClient) ReadMessage(ctx context.Context, ref MailMessageRef) (*M
 	result := &MailInboxRead{
 		MailInboxMessage: *message,
 		Headers:          []*MailInboxHeader{},
+		ListMail:         read.listMail,
 		Text:             read.Text,
 		Attachments:      []*MailInboxAttachment{},
 		TlsStatement:     read.LabelStatement,
@@ -674,7 +681,8 @@ func (self *MailClient) Unread(ctx context.Context) (*MailInboxUnread, error) {
 	addressCounts := map[string]int{}
 	addressSpellings := map[string]string{}
 	burnerCounts := map[string]int{}
-	result := &MailInboxUnread{Addresses: []*MailInboxUnreadAddress{}, Burners: []*MailInboxUnreadBurner{}, Complete: true}
+	fresh := true
+	result := &MailInboxUnread{Fresh: &fresh, Addresses: []*MailInboxUnreadAddress{}, Burners: []*MailInboxUnreadBurner{}, Complete: true}
 	// the Inbox folder newest first, until its end or the scan's bound
 	scan := func() error {
 		args := &MailListArgs{Folder: MailFolderInbox, Limit: settings.ScanPageEntryCount}
@@ -814,6 +822,7 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 	for _, month := range months {
 		self.invalidateMonth(mailboxId, month)
 	}
+	self.noteBlockMoves(mailboxId, entries, flags)
 	result := &MailInboxFlagsResult{}
 	if flags.Verdict == "" {
 		return result, nil
@@ -872,7 +881,7 @@ func (self *mailRemoteCall) readInboxMessage(ctx context.Context, ref MailMessag
 
 // The Inbox folder's unread counts, through the receiver.
 func (self *mailRemoteCall) unread(ctx context.Context) (*MailInboxUnread, error) {
-	reply, err := self.read(ctx, MailRemoteCallUnread, struct{}{}, "")
+	reply, fresh, err := self.readWithFreshness(ctx, MailRemoteCallUnread, struct{}{}, "")
 	if err != nil {
 		return nil, err
 	}
@@ -880,6 +889,8 @@ func (self *mailRemoteCall) unread(ctx context.Context) (*MailInboxUnread, error
 	if err := mailRemoteReplyInto(reply, unread); err != nil {
 		return nil, err
 	}
+	// Only this reader knows whether its call reached the receiver.
+	unread.Fresh = &fresh
 	return unread, nil
 }
 

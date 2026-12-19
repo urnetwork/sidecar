@@ -7,7 +7,8 @@ export const meta = {
 const root = '/Users/builder/urnetwork-sidecar'
 const fm = root + '/.stack/scratch/lanes/fm1'
 const lane = args.lane
-if (!/^[a-z0-9][a-z0-9-]+$/.test(lane) || (args.laneFile && args.laneFile !== fm + '/lanes/' + lane + '.json')) {
+if (typeof lane !== 'string' || !/^[a-z0-9][a-z0-9-]+$/.test(lane) ||
+    (args.laneFile && args.laneFile !== fm + '/lanes/' + lane + '.json')) {
   throw Error('Use the lane id and file from board-progress --launch')
 }
 const strings = {type: 'array', items: {type: 'string'}}
@@ -23,21 +24,33 @@ const outcome = record({
   questionFiles: strings, ownerHolds: strings, moreWork: strings,
 })
 const proof = record({status: string, evidence: string})
-const worker = {model: args.model ?? 'opus', effort: args.effort ?? 'xhigh'}
-const observer = {model: 'sonnet', effort: 'low'}
 const results = []
 const stalled = []
 const reported = new Map()
 const settings = {emptyLimit: args.emptyLimit ?? 3, waitMinutes: args.waitMinutes ?? 9}
 let empty = 0
+let pending
+
+// Board output can be cut off or corrupted in transit. Reject it before dispatching any writer.
+function validTrack(value) {
+  return typeof value === 'string' && value !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(value)
+}
+
+function hasDetails(entries) {
+  return Array.isArray(entries) && entries.length > 0 && entries.every(s => typeof s === 'string' && s.trim())
+}
 
 // A missing write reply needs a fresh receipt. A missing read can be repeated.
 function usable(result, schema) {
   if (!result) return false
   if (schema === snapshot) {
-    return typeof result.id === 'string' && Number.isSafeInteger(result.count) &&
-      Array.isArray(result.items) && result.items.every(item =>
-        Array.isArray(item?.tracks) && item.tracks.length && Array.isArray(item.waitFor))
+    if (typeof result.id !== 'string' || !Number.isSafeInteger(result.count) ||
+        result.count < 0 || !Array.isArray(result.items)) return false
+    const tracks = result.items.flatMap(item => item?.tracks)
+    return tracks.every(validTrack) && new Set(tracks).size === tracks.length &&
+      result.items.every(item => Number.isSafeInteger(item?.index) && item.index >= 0 &&
+        item.index < result.count && validTrack(item.track) && validTrack(item.kind) &&
+        hasDetails(item.tracks) && Array.isArray(item.waitFor))
   }
   return typeof result.status === 'string' &&
     (schema !== proof || (typeof result.evidence === 'string' && result.evidence.trim()))
@@ -48,7 +61,7 @@ async function ask(prompt, options) {
     const resume = empty ? '\nRecover the interrupted call from its actual status, handoff and working tree. Preserve its evidence.' : ''
     let result
     try {
-      result = await agent(prompt + resume, {...options, label: options.label + (empty ? ' recovery ' + empty : '')})
+      result = await agent(prompt + resume, {...options, effort: 'xhigh', label: options.label + (empty ? ' recovery ' + empty : '')})
     } catch (error) {
       if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
     }
@@ -65,10 +78,11 @@ async function ask(prompt, options) {
 
 phase('Load')
 let after = ''
+let lastWait = ''
 let sequence = 0
 while (true) {
   const state = await ask(`Run ${fm}/board-progress --lane ${lane}${after} and return the JSON exactly. Read only.`,
-    {...observer, phase: 'Load', label: lane + ' board ' + sequence++, schema: snapshot})
+    {phase: 'Load', label: lane + ' board ' + sequence++, schema: snapshot})
   if (!state) break
   if (state.id !== lane || args.expectItems != null && args.expectItems !== state.count) {
     throw Error('Board identity or item count changed. Refresh board-progress --launch.')
@@ -90,16 +104,19 @@ while (true) {
   if (!state.items.length) break
   if (!ready.length) {
     if (stalled.length) return {lane, results, stalled, waiting: state.items}
-    log(lane + ' waiting for ' + [...new Set(state.items.flatMap(item => item.waitFor))].join(', '))
+    const blockers = [...new Set(state.items.flatMap(item => item.waitFor))].sort()
+    const message = lane + ' waiting for ' + blockers.join(', ')
+    if (message !== lastWait) log(message)
+    lastWait = message
     if (!settings.waitMinutes) return {lane, results, stalled, waiting: state.items}
     after = ' --wait-minutes ' + settings.waitMinutes
     continue
   }
   after = ''
+  lastWait = ''
   // Resume from actual member status, even if startAt or the group's first member is stale.
   for (const item of ready) {
     for (const track of item.tracks) {
-      if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track)) throw Error('Invalid track')
       const label = lane + ' ' + track
       let prior = reported.has(track)
         ? 'The board still lists this member. Reconcile its queue, recorded outcome and verification before continuing.'
@@ -111,22 +128,28 @@ while (true) {
 Finish ${track} in lane ${lane}, item ${item.index} (${item.kind}). Check this member's live status, dependencies and existing work first. Its brief is in ${fm}/lanes/${lane}.json. Read ${fm}/LANES.md, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Use python3 -I ${fm}/item.py ${track} for the records.
 
 Deliverables
-Implement the item through its real entry points and tests. Repair failed checks and verify again. Preserve useful work across interruptions. Record the evidence and status for this member. Reuse any already queued or delivered result.
+Implement the item through its real entry points and tests. Repair failed checks and verify again. Preserve useful work across interruptions. Record the evidence and status for this member. Reuse any already queued or delivered result. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
 
 Acceptance
 Meet the item's requirements and the applicable checks in LANES.md. Hand off committed work for batch landing, or prove it is already present. Identify concrete dependencies and external holds. Continue all independently actionable work before returning.
-${prior}`, {...worker, phase: 'Deliver', label, schema: outcome})
+${prior}`, {phase: 'Deliver', label, schema: outcome})
         if (!report) break
         phase('Verify')
         const receipt = await ask(`Verify the actual state of ${track} with ${fm}/board-progress --verify ${track}. Check the recorded status, handoff, commits, evidence of relevant passing checks and acceptance of the lane's objective. Report status queued, claimed, landed or verified only with corresponding evidence. Otherwise return the exact unresolved status and missing evidence. Read only.`,
-          {...observer, phase: 'Verify', label: label + ' verify', schema: proof})
-        if (!receipt) break
+          {phase: 'Verify', label: label + ' verify', schema: proof})
+        if (!receipt) {
+          pending = {track, report}
+          break
+        }
         results.push({track, report, receipt})
         if (['verified', 'landed', 'queued', 'claimed'].includes(receipt.status) && receipt.evidence.trim()) {
           reported.set(track, {receipt, repeated: reported.has(track)})
           break
         }
-        if (['waiting', 'blocked'].includes(report.status) && receipt.status === report.status) {
+        if (receipt.status === report.status && (
+          report.status === 'waiting' && hasDetails(report.waitingOn) ||
+          report.status === 'blocked' && hasDetails(report.ownerHolds)
+        )) {
           stalled.push({track, dependencies: report.waitingOn, holds: report.ownerHolds})
           break
         }
@@ -144,4 +167,4 @@ ${prior}`, {...worker, phase: 'Deliver', label, schema: outcome})
   }
   if (empty >= settings.emptyLimit) break
 }
-return {lane, results, stalled, interrupted: empty >= settings.emptyLimit}
+return {lane, results, stalled, pending, interrupted: empty >= settings.emptyLimit}

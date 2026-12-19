@@ -79,6 +79,46 @@ type metadataListAddition struct {
 // words, which CARCH-M12-01 published, with the seventeenth fold's (v75). Each entry here waits for the next fold.
 var metadataListAdditions = []metadataListAddition{
 	{
+		question: "CO-86", // §15.9.1, including CO-87 and CO-88
+		block:    "e customer's CNAME (§13.8's delegated DNS-01); SCIM changes awa",
+		list:     "e customer's CNAME (§13.8's delegated DNS-01), its mail delegation's state (none, copied or through Domain Connect) and time, its DNS host's Domain Connect provider id, read from the public _domainconnect record, and its DMARC management under Manage for me (off, managed or leaving), with the policy it started from, its step and since when (§15.9.1); SCIM changes awa",
+	},
+	{
+		question: "CO-86", // §15.9.1, including CO-87 and CO-88
+		block:    "_restore_incident, dns_canary_verdict, dns_ns; Redis {dns}serial:",
+		list:     "_restore_incident, dns_canary_verdict, dns_ns, mail_dns_check; Redis {dns}serial:",
+	},
+	{
+		question: "CO-86", // §15.9.1, including CO-87 and CO-88
+		block:    "on 79; §12.7), each Team network's delegated _domainkey.<domain> apexes (§14.6; owner decision 623), challenge TXT values, strong-mode probes' CAA canaries (the customer's pin plus a nonce; §12.8), custom-host maps with each custom host's state (pending, active, or withheld while a downgrade keeps a web host out of the map; §20.7, QD-840), CAA mode (strong or weak), full-chain check result, map version and readiness (§12.8); the map's versions and digests, and each lb interface's reported version, digest and nginx master and its route probes' results (§13.4); the sending lb addresses, listed in _spf.<root> and named in their reverse zones by PTRs under bringyour.com (owner decision 124); zone suspensions (network, reason, until) and host suspensions (network, host, creation time; §12.9), each record's creation time, an expiring record's expiry and a withheld record's withheld time; the journal of diffs; serials; each user or key write also as an admin event (api-8); after a restore, the RRsets (network_id, owner, type) that differ between an edge's replaced snapshot and the restored zone, and the custom hosts W1's regeneration adds or drops (§12.6), and each reclaimable name's CT leaf SHA-256; each lb interface's public addresses, router flag and the health an edge derives from its probes; each connect block's host and block names, the NS it answers behind, its served serial, whether its host's signer answers, and its probe verdict on each lb interface (owner decisions 808 to 810); each monitor source's canary verdict (source, serial, ok, time), overwritten in place; each NS's state, stopped time and reason; each network's report token, public in _dmarc",
+		list:     "on 79; §12.7), each Team network's delegated ur._domainkey.<domain> apexes, or a _domainkey.<domain> one delegated before §15.9.1 (§14.6; owner decision 623), challenge TXT values, strong-mode probes' CAA canaries (the customer's pin plus a nonce; §12.8), custom-host maps with each custom host's state (pending, active, or withheld while a downgrade keeps a web host out of the map; §20.7, QD-840), CAA mode (strong or weak), full-chain check result, map version and readiness (§12.8); the map's versions and digests, and each lb interface's reported version, digest and nginx master and its route probes' results (§13.4); the sending lb addresses, listed in _spf.<root> and named in their reverse zones by PTRs under bringyour.com (owner decision 124); zone suspensions (network, reason, until) and host suspensions (network, host, creation time; §12.9), each record's creation time, an expiring record's expiry and a withheld record's withheld time; the journal of diffs; serials; each user or key write also as an admin event (api-8); after a restore, the RRsets (network_id, owner, type) that differ between an edge's replaced snapshot and the restored zone, and the custom hosts W1's regeneration adds or drops (§12.6), and each reclaimable name's CT leaf SHA-256; each lb interface's public addresses, router flag and the health an edge derives from its probes; each connect block's host and block names, the NS it answers behind, its served serial, whether its host's signer answers, and its probe verdict on each lb interface (owner decisions 808 to 810); each monitor source's canary verdict (source, serial, ok, time), overwritten in place; each NS's state, stopped time and reason; each network's report token, public in _dmarc; for each record of each mail domain's set, a URnetwork zone's or a Team custom domain's (§15.9.1), the mail records check's state, a reason code, the first failure, the last check and pass, the failure count, and the last fix with its time and who made it (server, device or person), public DNS facts, a replying burner's label only as the zone already holds it; and each Team domain's managed DMARC record under Manage for me, at <acme_token>._dmarc.<net>.<root> (§15.9.1)",
+	},
+	{
+		question: "CO-86", // §15.9.1, including CO-87 and CO-88
+		block:    "port tokens with their network_dns_zone row; {dns}edges: each b",
+		list:     "port tokens with their network_dns_zone row; mail_dns_check rows while their domain is the network's, and a departed custom domain's for 90 days; a managed DMARC record while managed, then until the check finds the CNAME gone, at most 90 days; {dns}edges: each b",
+	},
+	{
+		question: "CO-86", // §15.9.1, including CO-87 and CO-88
+		block:    "plaint (with sealed_report), smtp_dmarc_daily",
+		list:     "plaint (with sealed_report), smtp_dmarc_daily, smtp_dmarc_source",
+	},
+	{
+		question: "CO-86", // §15.9.1, including CO-87 and CO-88
+		block:    "whose counts are split by header_from's label",
+		list:     "whose counts are split by header_from's label; for a Team domain under Manage for me, each aggregate row's source as its /24 or /48, with its message count, its DMARC, DKIM and SPF results and alignment, and the reporter's override reason, which its ramp reads (§15.9.1)",
+	},
+	{
+		question: "CO-86", // §15.9.1, including CO-87 and CO-88
+		block:    "other third-party IPs and bodies never stored",
+		list:     "other third-party IPs and bodies never stored, but a managed Team domain's report sources, as /24s or /48s, 60 d (§15.9.1)",
+	},
+	{
+		question: "CO-86", // §15.9.1, including CO-87 and CO-88
+		block:    "T /network/dns, by api's own lookup of <sel>._domainkey.<domain>, whether a Team custom domain answers each of its published selectors, which the read lists as owed CNAMEs until it does and never stores (owner decision 656)",
+		list:     "T /network/dns, by api's own lookup of <sel>.ur._domainkey.<domain>, or of <sel>._domainkey.<domain> under a delegation made before §15.9.1, whether a Team custom domain answers each of its published selectors, which the read lists as owed CNAMEs until it does (owner decision 656), the mail records check keeping each selector's state since the second pass (dns-1's mail_dns_check; §15.9.1)",
+	},
+	{
 		// tls-signin-plan-metadata-rows (QD-1504): what sign-in at the TLS edge stores beyond §2.8's api-11 and tls-5 (owner
 		// decisions 811 to 813; the plan's section 7), ahead of the columns tls-signin-issuer and tls-signin-charge-api create
 		// (I-18): api-11's store gains the authorization code's two columns
@@ -301,22 +341,42 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "ttl: \"life + 90 days; a reserve 400 days; the lease while its orchestrator renews it\"",
 	},
 	{
+		// The web setup replaces the threshold route (QD-1948).
+		question: "tier-paygo-team-meter-evidence",
+		block:    "api (the auto-renew and budget raise routes)",
+		list:     "api (the pay as you go and budget raise routes)",
+	},
+	{
 		// compute-6 stores compute_tier and compute_paygo, MG-C1's (§48.17, §48.19).
 		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
 		block:    "store: compute_auto_renew and compute_budget_raise (MG-C1);",
-		list:     "store: compute_auto_renew, compute_budget_raise, compute_tier and compute_paygo (MG-C1);",
+		list:     "store: compute_auto_renew, compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup and compute_paygo_usage (MG-C1);",
 	},
 	{
 		// compute-6 sees the tier and pay as you go (entry 23 item 40); auto-renew settings stay while compute_auto_renew does.
 		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
 		block:    "sees: \"auto-renew settings and budget amounts by subject id (from the projection),",
-		list:     "sees: \"auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); budget amounts by subject id (from the projection),",
+		list:     "sees: \"auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection),",
 	},
 	{
 		// compute-6's why: the compute tiers and pay as you go.
 		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
 		block:    "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8)",
 		list:     "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9)",
+	},
+	{
+		// tls-signin-br5-atomic-refile-action (QD-1867): api-7's sees gains what a version-7 tls_publish activation shows, the
+		// predecessor grant it retires in the same fold and the publication's 16-byte nonce (CanonicalAction's
+		// predecessor_grant_id and publish_generation, 122 and 123)
+		question: "tls-signin-br5-atomic-refile-action",
+		block:    "the fields §16.8's server row lists, a requested dial",
+		list:     "the fields §16.8's server row lists, a TLS re-file's also naming the predecessor grant's id and a 16-byte random nonce for the one live local publication (QD-1867), a requested dial",
+	},
+	{
+		// api-10's sees: a server gate's ApprovalDecision for a TLS re-file shows the same two values api-7 shows (QD-1867)
+		question: "tls-signin-br5-atomic-refile-action",
+		block:    "and a dns action's name, type, value and ttl), a requested dial",
+		list:     "and a dns action's name, type, value and ttl, and for a TLS re-file its already-known predecessor grant id and opaque publication nonce as api-7 shows them, QD-1867), a requested dial",
 	},
 }
 

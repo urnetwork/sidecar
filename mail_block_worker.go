@@ -1,0 +1,389 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The holder grants one device a ten-minute claim. A lost claim cannot
+// replace another device's result. An approved POST is an idempotent job,
+// and one automatic reply has one effect key across devices and retries.
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"strings"
+	"time"
+)
+
+// A stable outbox identity across retries and claim transfers.
+func (self *mailBlockDecision) effectKey() []byte {
+	hash := sha256.New()
+	hash.Write([]byte("mail-unsubscribe\x00"))
+	hash.Write(self.Batch[:])
+	hash.Write([]byte(self.Card.Key))
+	return hash.Sum(nil)
+}
+
+// The final attempt time, measured from approval's first POST or Done for a reply.
+func (self *mailBlockDecision) deadline() time.Time {
+	if self.Card.Unsubscribe == "mailto" {
+		return time.UnixMilli(self.Finished).Add(self.schedule().ReplyTimeout)
+	}
+	if self.FirstAttempt == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(self.FirstAttempt).Add(self.schedule().PostTimeout)
+}
+
+// Whether a device can claim this job now, including an abandoned claim.
+func (self *mailBlockDecision) due(now time.Time) bool {
+	if self.Finished == 0 || self.Unblocked != 0 || (self.Card.Decision != "unsubscribe_block" && self.Card.Decision != "unsubscribe") || (self.State != "pending" && self.State != "queued" && self.State != "approval") {
+		return false
+	}
+	return self.ClaimUntil <= now.UnixMilli() && self.NextTry <= now.UnixMilli()
+}
+
+// Reserves the job at the authoritative holder for ten minutes.
+func (self *mailBlockBook) claim(ctx context.Context, record *mailBlockDecision, now time.Time) (*mailBlockDecision, error) {
+	if !record.due(now) {
+		return nil, ErrMailBlockChoice
+	}
+	next := *record
+	next.Claim = self.vault.sidecarId
+	next.ClaimUntil = now.Add(self.vault.settings.blockSettings().ClaimTimeout).UnixMilli()
+	if err := self.save(ctx, []*mailBlockDecision{&next}, true); err != nil {
+		return nil, err
+	}
+	return &next, nil
+}
+
+// Records one terminal outcome without retaining response text or a server address.
+func (self *mailBlockDecision) fail(reason string) {
+	self.State = "failed"
+	self.Failure = reason
+	self.NextTry = 0
+}
+
+// Schedules another check without extending the retry window.
+func (self *mailBlockDecision) next(now time.Time, wait time.Duration) {
+	deadline := self.deadline()
+	self.NextTry = now.Add(wait).UnixMilli()
+	if deadline.IsZero() {
+		return
+	}
+	self.NextTry = min(self.NextTry, deadline.UnixMilli())
+	if !now.Before(deadline) {
+		self.fail("timeout")
+	}
+}
+
+// A redirect or permanent refusal stops here. A temporary failure uses D-BW-8's delays.
+func (self *mailBlockDecision) postResult(now time.Time, status int) {
+	self.Attempts++
+	self.NextTry = 0
+	switch {
+	case 200 <= status && status < 300:
+		self.State = "unsubscribed"
+	case 300 <= status && status < 500 && status != 408 && status != 429:
+		self.fail("refused")
+	default:
+		self.State = "pending"
+		delays := self.schedule().PostRetryIntervals
+		self.next(now, delays[min(self.Attempts-1, len(delays)-1)])
+	}
+}
+
+// A new session that reports a different provider before any request can leave.
+func (self *mailBlockDecision) differentExit(open FetchSessionOpener) FetchSessionOpener {
+	return func(ctx context.Context) (FetchSession, error) {
+		for range self.schedule().ExitAttemptMaxCount {
+			session, err := open(ctx)
+			if err != nil {
+				return nil, err
+			}
+			route, ok := session.(interface{ Exit() (Id, string) })
+			if ok {
+				id, _ := route.Exit()
+				if id != (Id{}) && id != self.LastExit {
+					self.LastExit = id
+					return session, nil
+				}
+			}
+			session.Close()
+		}
+		return nil, ErrMailUnsubscribeEgress
+	}
+}
+
+// Follows an existing delivery or queues one plain-text reply under the decision key.
+func (self *MailClient) blockReply(ctx context.Context, record *mailBlockDecision, now time.Time) error {
+	key := record.effectKey()
+	mailbox, _, err := self.sendMailbox()
+	if err != nil {
+		return err
+	}
+	_, outcomes, err := mailbox.ReadSendOutcomes(ctx, key)
+	if err != nil && !errors.Is(err, ErrSmtpMailboxNotFound) {
+		return err
+	}
+	for _, outcome := range outcomes {
+		switch outcome.Outcome {
+		case SmtpOutcomeSent:
+			record.State = "sent"
+			return nil
+		case SmtpOutcomeRefused, SmtpOutcomeFailed, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused:
+			record.fail("delivery")
+			return nil
+		}
+	}
+	if !now.Before(record.deadline()) {
+		if err := mailbox.RemoveOutbox(ctx, key); err != nil && !errors.Is(err, ErrSmtpMailboxNotFound) {
+			return err
+		}
+		record.fail("timeout")
+		return nil
+	}
+	if record.State == "queued" {
+		record.next(now, self.settings.Vault.blockSettings().RetryInterval)
+		return nil
+	}
+	args, err := mailBlockReply(record.Target)
+	if err != nil {
+		return err
+	}
+	args.From = record.Inbox
+	kind := self.inboxAddressKinds(ctx)[strings.ToLower(args.From)]
+	if kind != "admin" && kind != "id" {
+		return ErrMailBlockChoice
+	}
+	plan, err := self.planSend(ctx, args)
+	if err != nil {
+		return err
+	}
+	if len(plan.outsideRecipients()) != 1 || self.mailWaits() {
+		return ErrMailUnsubscribeEgress
+	}
+	// Done approved this single reply. Deliver through the ordinary sender
+	// and its outbox, without granting a future spend to the recipient.
+	result, err := self.deliverSend(ctx, plan, &mailSendContent{draft: args, replyDeadline: record.deadline()}, key, "")
+	if err != nil {
+		return err
+	}
+	if len(result.EffectKey) == 0 {
+		return ErrMailUnsubscribeEgress
+	}
+	record.State = "queued"
+	record.next(now, self.settings.Vault.blockSettings().RetryInterval)
+	return nil
+}
+
+// Advances a claim without permitting an older owner to replace the outcome.
+func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, record *mailBlockDecision, now time.Time) error {
+	current, err := book.claim(ctx, record, now)
+	if err != nil {
+		return err
+	}
+	switch current.Card.Unsubscribe {
+	case "mailto":
+		err = self.blockReply(ctx, current, now)
+	case "post":
+		if current.FirstAttempt != 0 && !now.Before(current.deadline()) || len(current.Refs) == 0 {
+			current.fail("timeout")
+			break
+		}
+		var ref MailMessageRef
+		ref, err = ParseMailMessageRef(current.Refs[0])
+		if err == nil {
+			_, err = self.requestUnsubscribe(ctx, ref, &MailUnsubscribeArgs{Confirmed: true}, book, current)
+		}
+		// The effect persisted this attempt under the claim, including an
+		// interrupted response. No second approval is spent on its retries.
+		if current.Claim == (Id{}) {
+			return err
+		}
+	default:
+		err = ErrMailBlockChoice
+	}
+	if err != nil {
+		var pending *ApprovalPendingError
+		switch {
+		case errors.As(err, &pending):
+			current.State = "approval"
+			current.next(now, self.settings.Vault.blockSettings().RetryInterval)
+		case errors.Is(err, ErrApprovalDenied), errors.Is(err, ErrApprovalExpired), errors.Is(err, ErrApprovalCancelled),
+			errors.Is(err, ErrApprovalRefused), errors.Is(err, ErrSidecarActionPolicy):
+			current.fail("approval")
+		case errors.Is(err, ErrMailBlockChoice), errors.Is(err, ErrMailUnsubscribeSignature),
+			errors.Is(err, ErrMailUnsubscribeTarget), errors.Is(err, ErrMailUnsubscribeScope), errors.Is(err, ErrMailUnsubscribeHeader):
+			current.fail("ineligible")
+		default:
+			current.next(now, self.settings.Vault.blockSettings().RetryInterval)
+		}
+	}
+	current.Claim = Id{}
+	current.ClaimUntil = 0
+	return book.save(ctx, []*mailBlockDecision{current}, true)
+}
+
+// Applies only explicit verdicts to at most the twenty references saved with the card.
+func (self *MailClient) trainBlock(ctx context.Context, book *mailBlockBook, record *mailBlockDecision) error {
+	if record.Trained || record.Finished == 0 || record.Unblocked != 0 {
+		return nil
+	}
+	verdict := ""
+	switch {
+	case record.Card.Decision == "keep":
+		verdict = MailInboxVerdictNotSpam
+	case record.Card.Decision == "block" && record.Card.Kind == "spam":
+		verdict = MailInboxVerdictSpam
+	default:
+		return nil
+	}
+	for _, text := range record.Refs {
+		ref, err := ParseMailMessageRef(text)
+		if err != nil {
+			return err
+		}
+		if _, err := self.SetMessageFlags(ctx, []MailMessageRef{ref}, &MailInboxFlags{Verdict: verdict, fromBlock: true}); err != nil {
+			return err
+		}
+	}
+	next := *record
+	next.Trained = true
+	return book.save(ctx, []*mailBlockDecision{&next}, true)
+}
+
+// Refreshes receiver state and processes due jobs, returning the next wake interval.
+func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
+	if self.sidecar == nil {
+		return 0
+	}
+	_, _, state, err := self.state()
+	if err != nil {
+		return 0
+	}
+	if run.receiver != nil {
+		self.loadMailBlocks(run.ctx, state)
+	}
+	book, err := self.blockBook(run.ctx)
+	if err != nil || len(book.decisions) == 0 {
+		return 0
+	}
+	if err := self.publishMailBlocks(run.ctx, book); err != nil {
+		return self.settings.Vault.blockSettings().RetryInterval
+	}
+	now := self.clock.Now()
+	var wait time.Duration
+	for key, record := range book.decisions {
+		if run.ctx.Err() != nil {
+			return 0
+		}
+		if record.State == "sent" && record.Card.Unsubscribe == "mailto" && now.Before(record.deadline()) {
+			// A late bounce revises history without another queue or claim.
+			mailbox, _, err := self.sendMailbox()
+			if err == nil {
+				_, outcomes, err := mailbox.ReadSendOutcomes(run.ctx, record.effectKey())
+				if err == nil && mailBlockBounced(outcomes) {
+					failed := *record
+					failed.fail("bounce")
+					_ = book.save(run.ctx, []*mailBlockDecision{&failed}, true)
+				}
+			}
+		}
+		if err := self.trainBlock(run.ctx, book, record); err != nil {
+			continue
+		}
+		if record.due(now) {
+			_ = self.blockWork(run.ctx, book, record, now)
+		}
+		next := book.decisions[key]
+		if next.State == "pending" || next.State == "queued" || next.State == "approval" {
+			remaining := time.UnixMilli(max(next.NextTry, next.ClaimUntil)).Sub(now)
+			if remaining <= 0 {
+				remaining = self.settings.Vault.blockSettings().RetryInterval
+			}
+			if wait == 0 || remaining < wait {
+				wait = remaining
+			}
+		}
+	}
+	return wait
+}
+
+// B19 and the wizard apply the same score-independent proof. Show the
+// action only on the latest delivery and never on spam or a group copy.
+func (self *MailClient) checkUnsubscribeCard(ctx context.Context, ref MailMessageRef, method, target string) error {
+	messages, own, selected, err := self.scanBlockMessages(ctx, ref.Id)
+	if err != nil {
+		return err
+	}
+	if selected != ref.String() {
+		return ErrMailUnsubscribeScope
+	}
+	candidates := mailBlockCandidates(self.settings.Vault.blockSettings(), self.clock.Now(), messages, nil, own, selected)
+	if len(candidates) != 1 || candidates[0].card.Unsubscribe != method {
+		return ErrMailUnsubscribeScope
+	}
+	latest := candidates[0].messages[0]
+	if latest.target != target {
+		return ErrMailUnsubscribeTarget
+	}
+	for _, message := range candidates[0].messages {
+		if message.ref == selected && message.received.Equal(latest.received) {
+			return nil
+		}
+	}
+	return ErrMailUnsubscribeScope
+}
+
+// A confirmed, signed mailto request queues one message. It creates no
+// block and authorizes no further sends. Repeated taps on one message
+// refer to the same job.
+func (self *MailClient) queueUnsubscribeReply(ctx context.Context, ref MailMessageRef, item *mailBlockMessage) (*MailUnsubscribeResult, error) {
+	book, err := self.blockBook(ctx)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256([]byte(ref.String() + "\x00" + item.target))
+	sender := mailBlockSender{Kind: "request", Value: mailBinaryName(digest[:])}
+	if record := book.decisions[sender.key()]; record != nil {
+		state := MailUnsubscribeStateQueued
+		if record.State == "sent" {
+			state = MailUnsubscribeStateSent
+		}
+		if record.State == "failed" {
+			state = MailUnsubscribeStateRefused
+		}
+		return &MailUnsubscribeResult{State: state}, nil
+	}
+	now := self.clock.Now()
+	record := &mailBlockDecision{
+		Sender: sender, Device: self.sidecarId, Batch: NewId(), Created: now.UnixMilli(), Finished: now.UnixMilli(),
+		Card: MailBlockCard{Key: sender.key(), Decision: "unsubscribe", Unsubscribe: "mailto"},
+		Refs: []string{ref.String()}, State: "pending", Target: item.target, Inbox: item.inbox,
+	}
+	if err := book.save(ctx, []*mailBlockDecision{record}, true); err != nil {
+		return nil, err
+	}
+	self.changedMailBlocks()
+	return &MailUnsubscribeResult{State: MailUnsubscribeStateQueued}, nil
+}
+
+// A temporary deferral can still deliver. Only a permanent failure can
+// replace the apparent success of an automatic reply.
+func mailBlockBounced(outcomes []*SmtpDomainOutcome) bool {
+	for _, outcome := range outcomes {
+		switch outcome.Outcome {
+		case SmtpOutcomeRefused, SmtpOutcomeFailed, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused:
+			return true
+		}
+	}
+	return false
+}
+
+// Jobs loaded by a mailbox use that mailbox's schedule. A standalone
+// decision has no owner until it is saved.
+func (self *mailBlockDecision) schedule() *MailBlockSettings {
+	if self.settings == nil {
+		return DefaultMailBlockSettings()
+	}
+	return self.settings
+}

@@ -374,7 +374,13 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
-	defer closeFileSystem()
+	var activity *gitFileActivity
+	var succeeded bool
+	defer func() {
+		if err := closeFileSystem(); err == nil && succeeded && activity != nil {
+			activity.publish(call)
+		}
+	}()
 	run := call.Run()
 	if gitWorktreeUntrusted(fileSystem) {
 		// what an untrusted push brought into this worktree is read in a tainted run alone
@@ -383,6 +389,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		}
 	}
 	connect := func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+		if expected, ok := ctx.Value(harnessBranchRemote{}).(string); ok && expected != remote.String() {
+			return nil, errGitToolRepoUnlisted
+		}
 		client, err := self.evsOf(ctx, call, remote)
 		if err != nil {
 			return nil, err
@@ -403,11 +412,23 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		committer = &GitCommitter{ClientId: *clientId, Name: name}
 	}
 	agentId := call.AgentId()
+	if (parsed.Command == "mv" || parsed.Command == "rm") && callId != "" && call.ToolCallId() == callId {
+		activity = &gitFileActivity{GitFileSystem: fileSystem, workspace: workspace, dir: worktree, agentId: agentId}
+		fileSystem = activity
+	}
 	result := GitRun(ctx, &GitRunArgs{
 		FileSystem: fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Connect: connect,
 		CreateRepo: func(ctx context.Context, network string) (Id, error) { return Id{}, errGitToolInitNew },
 		Committer:  committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})
+	if self.harness != nil && result.ExitCode == 0 && (parsed.Command == "merge" || parsed.Command == "pull" || parsed.Command == "commit") {
+		if active, ok := self.harness.Agent(agentId); ok {
+			if agent, ok := active.(*harnessAgent); ok && agent.run == run {
+				details, _ := result.Details.(*GitMergeDetails)
+				agent.checkChildMerge(ctx, callId, worktree, fileSystem, self.settings, details)
+			}
+		}
+	}
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount)
 	text := stdout + stderr
 	if result.ExitCode != 0 {
@@ -417,5 +438,6 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
+	succeeded = result.ExitCode == 0
 	return &HarnessToolResult{Text: text, Details: details, Trust: HarnessToolTrusted}, nil
 }

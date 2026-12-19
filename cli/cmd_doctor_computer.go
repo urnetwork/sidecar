@@ -166,11 +166,12 @@ func (self *urDoctor) updates(ctx context.Context) []urDoctorFinding {
 	if !disabled && !state.CheckedAt.IsZero() && now.Sub(state.CheckedAt) > self.settings.updateAge {
 		found = append(found, urDoctorFailure(fmt.Sprintf("Updates: the last good check was %d days ago. Run ur update --check.", int(now.Sub(state.CheckedAt).Hours()/24))))
 	}
-	if !state.Expires.IsZero() && !now.Before(state.Expires) {
+	clock := u.releaseClock(ctx, state.Signed)
+	if !state.Expires.IsZero() && !clock.now.Before(state.Expires) {
 		found = append(found, urDoctorFailure("The release statement expired. Run ur update --check."))
 	}
-	if now.Before(state.Signed) {
-		found = append(found, urDoctorFailure("The clock is behind the newest signed statement. Check the clock and run ur update --check."))
+	if clock.beforeSigned {
+		found = append(found, urDoctorFailure("The clock is behind the newest signed statement. Check system time settings and run ur update --check."))
 	}
 	if resolved, err := filepath.EvalSymlinks(self.executable); err == nil {
 		if current, ok := u.scriptRelease(resolved); ok {
@@ -195,9 +196,13 @@ func (self *urDoctor) clock(ctx context.Context) []urDoctorFinding {
 	if !known {
 		return []urDoctorFinding{urDoctorNote("No recent API time. Check the system clock.")}
 	}
-	distance := self.updater.host.now().Sub(api).Abs()
-	if distance > self.settings.clockTolerance {
-		return []urDoctorFinding{urDoctorFailure("The clock is " + urUpdateDistance(distance) + " off the API's. Check system time settings.")}
+	skew := self.updater.host.now().Sub(api)
+	if skew.Abs() > self.settings.clockTolerance {
+		direction := "ahead of"
+		if skew < 0 {
+			direction = "behind"
+		}
+		return []urDoctorFinding{urDoctorFailure("The clock is " + urUpdateDistance(skew.Abs()) + " " + direction + " the API's time. Check system time settings.")}
 	}
 	return nil
 }

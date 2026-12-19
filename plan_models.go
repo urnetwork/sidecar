@@ -1,0 +1,239 @@
+//go:build !ios_extension && !sidecar_http
+
+// A personal catalog beside the broker's (§30.7). The last usable answer
+// lives with the login, so another account never inherits its models.
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"regexp"
+	"slices"
+	"time"
+)
+
+// Only names and capabilities survive parsing a company's untrusted list.
+type planListedModel struct {
+	Id            string        `json:"id"`
+	Visible       bool          `json:"visible"`
+	ContextWindow int64         `json:"context_window"`
+	MaxOutput     int64         `json:"max_output,omitempty"`
+	Efforts       []InferEffort `json:"efforts,omitempty"`
+}
+
+// An authenticated gateway list can read only the plans its grant covers.
+type planCatalogGrantKey struct{}
+
+// The private binding of a catalog row. Neither a wire catalog nor a
+// deserialized list can grant access to the person's login.
+type planSelection struct {
+	path    *planPath
+	repoId  Id
+	version uint64
+	modelId string
+}
+
+// Company identifiers arrive without any trust. Strip no instructions from
+// them: refuse the list before converting an id outside this alphabet.
+var planModelIdPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
+
+// The company's spelling belongs on the wire. The catalog carries only the
+// name normalized for display and comparison under §6.3.
+func (self *InferCatalogEntry) planModelId() string {
+	if self.plan != nil {
+		return self.plan.modelId
+	}
+	return self.Model
+}
+
+// Convert only visible, well-formed models. Missing effort and output limits
+// mean no requested reasoning and at most the context window, respectively.
+func (self *planPath) entries(selection *planSelection, definition *PlanDefinition, login *PlanLogin) []*InferCatalogEntry {
+	entries := []*InferCatalogEntry{}
+	if login.ModelsAtMs <= 0 || len(login.Models) > self.infer.ProviderModelIdMaxCount {
+		return nil
+	}
+	visible := []planListedModel{}
+	ids := []*InferProviderModel{}
+	for _, model := range login.Models {
+		if !model.Visible {
+			continue
+		}
+		if !planModelIdPattern.MatchString(model.Id) {
+			return nil
+		}
+		ids = append(ids, &InferProviderModel{Id: model.Id, Label: ComputeLabelNone})
+		visible = append(visible, model)
+	}
+	names, err := InferNormalizeModelId(definition.Id, ids, self.infer)
+	if err != nil {
+		return nil
+	}
+	for i, model := range visible {
+		if names[i].Refused != "" || names[i].Collides {
+			return nil
+		}
+		binding := *selection
+		binding.modelId = model.Id
+		efforts := slices.Clone(model.Efforts)
+		if len(efforts) == 0 {
+			efforts = []InferEffort{InferEffortOff}
+		}
+		output := model.MaxOutput
+		if output == 0 {
+			output = model.ContextWindow
+		}
+		entry := &InferCatalogEntry{
+			Kind: InferCatalogKindPlan, Provider: definition.Id, Model: names[i].Model, Label: ComputeLabelNone,
+			Efforts: efforts, DefaultEffort: efforts[0], ContextWindow: model.ContextWindow, MaxOutput: output,
+			Tools: true, Modalities: []InferModality{InferModalityText}, HarnessStrength: HarnessStrengthStrong,
+			PlanName: "your " + definition.Name + " plan", ModelsAtMs: login.ModelsAtMs, plan: &binding,
+		}
+		if entry.fault(self.infer) == "" {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
+}
+
+// A direct selection never contacts the broker. A catalog refresh may ask
+// the provider. Resolving a call reads only its already admitted list.
+func (self *planPath) join(ctx context.Context, base *InferCatalog, provider string) *InferCatalog {
+	if !self.settings.SignInOn {
+		return base
+	}
+	store, err := self.store()
+	if err != nil {
+		return base
+	}
+	for _, id := range []string{PlanIdChatGpt, PlanIdGrok} {
+		if grant, ok := ctx.Value(planCatalogGrantKey{}).(func(string) bool); ok && !grant(id) {
+			continue
+		}
+		if provider != "" && provider != id {
+			continue
+		}
+		definition, version, err := store.Definition(id)
+		if err != nil {
+			continue
+		}
+		entry, err := store.Get(ctx, id)
+		if err != nil || (entry.Connection.State != ConnectionStateActive && entry.Connection.State != ConnectionStateLimited) {
+			continue
+		}
+		selection := &planSelection{path: self, repoId: entry.RepoId, version: version}
+		if provider == "" && entry.Connection.State == ConnectionStateActive {
+			self.refresh(ctx, store, definition, selection, entry.Connection.Plan, false)
+			entry, err = store.Get(ctx, id)
+			if err != nil || entry.RepoId != selection.repoId {
+				continue
+			}
+			if _, current, err := store.Definition(id); err != nil || current != version {
+				continue
+			}
+		}
+		rows := self.entries(selection, definition, entry.Connection.Plan)
+		if len(rows) == 0 {
+			continue
+		}
+		joined, err := newInferCatalog(slices.Concat(base.entries, rows), base.device, base.localUnavailable, base.settings)
+		if err == nil {
+			base = joined
+		}
+	}
+	return base
+}
+
+// One refresh at a time per plan. Concurrent readers keep their cached view.
+// Never overwrite a newer answer or let a failed list end a valid sign-in.
+func (self *planPath) refresh(ctx context.Context, store *PlanStore, definition *PlanDefinition, selection *planSelection, login *PlanLogin, force bool) {
+	now := self.clock.Now()
+	if !self.settings.SignInOn || self.settings.ModelListInterval <= 0 || !force && login.ModelsAtMs > 0 && now.Before(time.UnixMilli(login.ModelsAtMs).Add(self.settings.ModelListInterval)) {
+		return
+	}
+	slot := &self.chatGptList
+	if definition.Id == PlanIdGrok {
+		slot = &self.grokList
+	}
+	if !slot.CompareAndSwap(false, true) {
+		return
+	}
+	defer slot.Store(false)
+	if self.checker == nil || self.checker.sources.Acknowledgments == nil || self.checker.sources.Policy == nil {
+		return
+	}
+	policy, err := self.checker.sources.Policy.PolicyCurrent()
+	if err != nil || policy == nil || policy.Version != selection.version {
+		return
+	}
+	if err := self.checker.checkDisclosureOf(inferCheckWithoutAsking(ctx), &InferCall{Name: definition.Name}, policy, definition.Disclosure); err != nil {
+		return
+	}
+	var models struct {
+		Object string            `json:"object"`
+		Data   []planListedModel `json:"data"`
+	}
+	err = self.request(ctx, selection, definition.Id, nil, nil, func(reader io.Reader) error {
+		raw, err := io.ReadAll(reader)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, &models)
+	})
+	if err != nil || models.Object != "list" || models.Data == nil || len(models.Data) > self.infer.ProviderModelIdMaxCount {
+		return
+	}
+	updated := &PlanLogin{ModelsAtMs: now.UnixMilli(), Models: models.Data}
+	rows := self.entries(selection, definition, updated)
+	if _, err := newInferCatalog(rows, nil, "", self.infer); err != nil {
+		return
+	}
+	visible := []planListedModel{}
+	for _, model := range models.Data {
+		if model.Visible {
+			visible = append(visible, model)
+		}
+	}
+	if len(visible) != len(rows) {
+		return
+	}
+	_, _ = store.Update(ctx, selection.repoId, func(connection *Connection) (*Connection, error) {
+		if connection.State != ConnectionStateActive || connection.Plan.Id != definition.Id || connection.Plan.ModelsAtMs != login.ModelsAtMs {
+			return nil, nil
+		}
+		connection.Plan.ModelsAtMs = now.UnixMilli()
+		connection.Plan.Models = visible
+		return connection, nil
+	})
+}
+
+// Fetch only after the saved login can be reopened for its own device.
+func (self *Sidecar) planSignedIn(ctx context.Context, entry *ConnectionEntry) {
+	router, err := self.InferRouter()
+	if err != nil {
+		return
+	}
+	core, ok := router.(*inferRouter)
+	if !ok {
+		return
+	}
+	path, _ := core.remotePaths.paths[InferCatalogKindPlan].(*planPath)
+	if path == nil || !path.settings.SignInOn {
+		return
+	}
+	path.signedIn(ctx, entry)
+}
+
+// Refresh the just-saved login after the connection store commits it.
+func (self *planPath) signedIn(ctx context.Context, entry *ConnectionEntry) {
+	store, err := self.store()
+	if err != nil {
+		return
+	}
+	definition, version, err := store.Definition(entry.Connection.Plan.Id)
+	if err != nil {
+		return
+	}
+	self.refresh(ctx, store, definition, &planSelection{path: self, repoId: entry.RepoId, version: version}, entry.Connection.Plan, true)
+}

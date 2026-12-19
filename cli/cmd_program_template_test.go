@@ -1,0 +1,81 @@
+// Terminal coverage for template preview, update and install.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// The gallery works without a daemon and carries only verified release metadata.
+func TestUrProgramTemplates(t *testing.T) {
+	cli, stdout, stderr := newTestUrCli("")
+	if code := cli.main(t.Context(), []string{"ur", "program", "templates", "--json"}); code != urExitOk {
+		t.Fatalf("%d %s", code, stderr.String())
+	}
+	var rows []sidecar.ProgramTemplateRow
+	if err := json.Unmarshal(stdout.Bytes(), &rows); err != nil || len(rows) != 6 || rows[0].Id != "guardrails" || rows[1].Version == "" {
+		t.Fatalf("%s %v", stdout.String(), err)
+	}
+}
+
+// A dry run never takes a tty and a no never calls Install. A yes sends exactly the preview digest.
+func TestUrProgramTemplateInstall(t *testing.T) {
+	installs := 0
+	previews := 0
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []string{sidecar.DaemonMethodProgramTemplatePreview, sidecar.DaemonMethodProgramTemplateInstall} {
+			err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: method, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				var request sidecar.ProgramTemplateRequest
+				if json.Unmarshal(call.Params, &request) != nil || request.Template != "guardrails" || !request.Update && request.Repository != "acme/service" {
+					return nil, sidecar.ErrProgramInvalid
+				}
+				if method == sidecar.DaemonMethodProgramTemplatePreview {
+					previews++
+					if call.Confirmed || request.PreviewSha256 != "" {
+						return nil, sidecar.ErrProgramInvalid
+					}
+					return &sidecar.ProgramTemplatePreview{PreviewSha256: "synthetic-preview", CanInstall: true, Repository: "acme/service", Name: "Guardrails", Version: "1.0", Files: []sidecar.ProgramTemplateChange{{Path: ".golangci.yml", Action: "merge", Before: "old", After: "new\u202e"}}}, nil
+				}
+				if !call.Confirmed || request.PreviewSha256 != "synthetic-preview" {
+					return nil, sidecar.ErrProgramInvalid
+				}
+				installs++
+				return &sidecar.ProgramTemplateResult{Pending: "pending"}, nil
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	args := []string{"ur", "program", "new", "--template", "guardrails", "--repo", "acme/service"}
+	tty := &testTty{lines: []string{"n", "y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	for _, dry := range [][]string{append(args, "--dry-run"), {"ur", "program", "update", "guardrails", "--dry-run"}} {
+		if code := cli.main(t.Context(), dry); code != urExitOk || !strings.Contains(stdout.String(), "- old") || strings.ContainsRune(stdout.String(), '\u202e') || tty.written.Len() != 0 || installs != 0 {
+			t.Fatalf("%d stdout %q stderr %q", code, stdout.String(), stderr.String())
+		}
+		stdout.Reset()
+	}
+	for _, want := range []int{0, 1} {
+		if code := cli.main(t.Context(), args); code != urExitOk || installs != want || !strings.Contains(tty.written.String(), ".golangci.yml") {
+			t.Fatalf("exit %d installs %d tty %q stderr %q", code, installs, tty.written.String(), stderr.String())
+		}
+	}
+	if previews != 4 || !strings.Contains(stdout.String(), "pending") {
+		t.Fatal("approval receipt", stdout.String())
+	}
+}
+
+// The file supplies its name. The review service supplies its separate provenance.
+func TestUrProgramTemplateImportLabel(t *testing.T) {
+	sheet := &sidecar.ProgramImportReview{FileKind: sidecar.ProgramKindTemplate, Name: "Guardrails", TemplateOrigin: "changed from Guardrails 1.0\u202e"}
+	label := urProgramImportSheetText(sheet)
+	if !strings.Contains(label, "changed from Guardrails 1.0") || strings.ContainsRune(label, '\u202e') {
+		t.Errorf("unsafe import label %q", label)
+	}
+}

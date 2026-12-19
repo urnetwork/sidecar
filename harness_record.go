@@ -130,7 +130,7 @@ func (self *harnessSessionJournal) sessionNodeOf(store harnessSessionStore, node
 		return nil, nil, fmt.Errorf("%w: the continued run's node is not journaled here", ErrSessionNodeRefused)
 	}
 	// the root is the continuation's own: its parent named by the other run's node, never by its key in this run
-	root := &HarnessJournalNode{RunId: node.RunId, AgentId: node.AgentId, Entry: harnessSessionRootEntry(node.Entry), Tainted: node.Tainted,
+	root := &HarnessJournalNode{names: node.names, RunId: node.RunId, AgentId: node.AgentId, Entry: harnessSessionRootEntry(node.Entry), Tainted: node.Tainted,
 		Marks: node.Marks, Untrusted: node.Untrusted, Sender: node.Sender, Tool: node.Tool,
 		ProgramId: node.ProgramId}
 	run, sessionNode, err := SessionNodeOfHarness(root, tool)
@@ -259,7 +259,7 @@ func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJou
 	return nil
 }
 
-// A model change takes effect at its entry, or at the named tail of its system patch chain for a mode transition.
+// A model change takes effect at its entry, or at the named tail of its system patch chain for a strength transition.
 func harnessModelChangeAfterAppend(run *harnessSessionRun, entry *HarnessPiEntry) *HarnessPiEntry {
 	if entry.Type() != HarnessPiEntryModelChange && !sessionHarnessIsSystem(entry) {
 		return nil
@@ -272,7 +272,7 @@ func harnessModelChangeAfterAppend(run *harnessSessionRun, entry *HarnessPiEntry
 		return nil
 	}
 	if entry.Type() == HarnessPiEntryModelChange {
-		if _, transition := harnessModeTransitionTail(parentOf(entry)); transition {
+		if _, transition := harnessStrengthTransitionTail(parentOf(entry)); transition {
 			return nil
 		}
 		return entry
@@ -282,7 +282,7 @@ func harnessModelChangeAfterAppend(run *harnessSessionRun, entry *HarnessPiEntry
 		parent = parentOf(parent)
 	}
 	if parent != nil && parent.Type() == HarnessPiEntryModelChange {
-		if tailId, transition := harnessModeTransitionTail(parentOf(parent)); transition && tailId == entry.Id() {
+		if tailId, transition := harnessStrengthTransitionTail(parentOf(parent)); transition && tailId == entry.Id() {
 			return parent
 		}
 	}
@@ -324,8 +324,8 @@ func (self *harnessSessionJournal) pathWithLock(runId Id, inputKey string) ([]*h
 	return path, nil
 }
 
-// Whether a held continuation parent sits on a path whose mode transition did not complete.
-func (self *harnessSessionJournal) hasInterruptedModeTransition(runId Id, inputKey string) bool {
+// Whether a held continuation parent sits on a path whose strength transition did not complete.
+func (self *harnessSessionJournal) hasInterruptedStrengthTransition(runId Id, inputKey string) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if run := self.runs[runId]; run == nil || run.keyNodes[inputKey] == nil {
@@ -339,7 +339,7 @@ func (self *harnessSessionJournal) hasInterruptedModeTransition(runId Id, inputK
 	for _, node := range path {
 		nodes = append(nodes, node.node)
 	}
-	return len(harnessCompleteModePath(nodes)) < len(nodes)
+	return len(harnessCompleteStrengthPath(nodes)) < len(nodes)
 }
 
 // A path's nodes as a render takes them: live, the entries as the loop journaled them, each with its trust, for the
@@ -913,6 +913,7 @@ func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournal
 func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *HarnessJournalNode, run *harnessRecordRun, message *HarnessPiMessage, journaled *SessionJournaled) {
 	toolCallId := message.ToolCallId()
 	body := &protocol.ToolCallBody{ToolName: message.ToolName(), ToolUseId: toolCallId, EndedMillis: self.args.Clock.Now().UnixMilli()}
+	body.Links, body.Paths = self.fileActivity(node, run.agentId, toolCallId, self.args.Clock.Now())
 	if started, ok := run.toolStarted[toolCallId]; ok {
 		body.StartedMillis = started.UnixMilli()
 		delete(run.toolStarted, toolCallId)
@@ -1064,7 +1065,9 @@ func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId
 			// Usage survives a missing receipt or attestation; this body is used only for the cost aggregate.
 			cost := &protocol.ModelCallBody{Model: selected.name, InputTokens: usage.InputTokens,
 				OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CachedTokens, CacheWriteTokens: usage.CacheWriteTokens}
-			if selected.entry.Kind != InferCatalogKindLocal {
+			if selected.entry.Kind == InferCatalogKindPlan {
+				cost.Route = RecordModelCallRoutePlan
+			} else if selected.entry.Kind != InferCatalogKindLocal {
 				cost.ReportedMicroUsd = inferMicroUsd(usage.ChargeNanoUsd)
 			}
 			run.cost.AddCall(cost, self.args.Cost)
@@ -1306,7 +1309,8 @@ func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*Harness
 			return nil, err
 		}
 		archive := &SessionJournaled{
-			Key: node.Entry.Id(), NodeId: Id(read.Body.GetNodeId()),
+			links: sessionFileLinks(read.Body),
+			Key:   node.Entry.Id(), NodeId: Id(read.Body.GetNodeId()),
 			ItemSha256: [sha256.Size]byte(read.Body.GetItemSha256()), ChainSha256: [sha256.Size]byte(read.Body.GetChainSha256()),
 			Item: held.Body.GetItem(), Parts: held.Body.GetParts(), Redactions: int(read.Body.GetRedactions()), Stubs: int(read.Body.GetStubs()),
 		}

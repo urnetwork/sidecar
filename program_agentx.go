@@ -58,6 +58,7 @@ type agentxWrittenManifest struct {
 	Entry       string            `json:"entry"`
 	Inputs      []ProgramInput    `json:"inputs"`
 	Files       map[string]string `json:"files"`
+	Template    jsontext.Value    `json:"template,omitzero"`
 	Work        jsontext.Value    `json:"work,omitzero"`
 }
 
@@ -269,6 +270,12 @@ func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers
 		return 0, 0, agentxRefusal("archive entry count")
 	}
 	memberCount := 2 + 2*len(program.Agents)
+	if program.Template != nil {
+		if settings.EntryMaxCount-memberCount < len(program.Template.Install) {
+			return 0, 0, agentxRefusal("archive entry count")
+		}
+		memberCount += len(program.Template.Install)
+	}
 	if prepared.schedule != nil {
 		if memberCount == settings.EntryMaxCount {
 			return 0, 0, agentxRefusal("archive entry count")
@@ -305,6 +312,15 @@ func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers
 			return 0, 0, agentxRefusal("expanded archive bytes")
 		}
 		remaining -= int64(len(spec.Instructions))
+		if spec.Name == program.Entry && program.startingPrompt != "" {
+			if spec.Instructions != "" {
+				remaining -= int64(len("\n\n"))
+			}
+			if remaining < int64(len(program.startingPrompt)) {
+				return 0, 0, agentxRefusal("expanded archive bytes")
+			}
+			remaining -= int64(len(program.startingPrompt))
+		}
 		if err := agentxCountQuotedText(&remaining, spec.Name, spec.Model, string(spec.Profile), agent.Role); err != nil {
 			return 0, 0, err
 		}
@@ -371,6 +387,18 @@ func encodeAgentxPreparedDefinition(program *Program, created time.Time, prepare
 	return archive.Bytes(), nil
 }
 
+// The archive carries the redacted task as ordinary entry instructions. Imports never
+// gain a trusted capture or an additional input from it.
+func (self *Program) archiveInstructions(spec *HarnessAgentSpec) string {
+	if spec.Name != self.Entry || self.startingPrompt == "" {
+		return spec.Instructions
+	}
+	if spec.Instructions == "" {
+		return self.startingPrompt
+	}
+	return spec.Instructions + "\n\n" + self.startingPrompt
+}
+
 // Encodes through the common tar and gzip writer. The destination is private staging until this succeeds.
 func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, created time.Time, prepared *agentxPreparedMembers,
 	settings *ProgramSettings, stage *agentxStaging) error {
@@ -419,13 +447,14 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 		spec := agent.Spec
 		path := "agents/" + spec.Name
 		specMember, err := writer.jsonMember(path+".json", agentxAgentSpec{
-			Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
+			Hedge: spec.Hedge, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
 			Budget: spec.Budget, Role: agent.Role,
 		})
 		if err != nil {
 			return err
 		}
-		instructions, err := writer.member(path+".md", strings.NewReader(spec.Instructions), int64(len(spec.Instructions)))
+		text := program.archiveInstructions(&spec)
+		instructions, err := writer.member(path+".md", strings.NewReader(text), int64(len(text)))
 		if err != nil {
 			return err
 		}
@@ -455,6 +484,21 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 		Format: 1, Id: program.Id.String(), Kind: program.Kind, Name: program.Name,
 		Description: program.Description, Created: string(createdText), Source: program.Source,
 		Entry: program.Entry, Inputs: program.Inputs, Files: make(map[string]string, len(members)-1), Work: work,
+	}
+	if program.Template != nil {
+		metadata := program.Template.clone()
+		for i, file := range metadata.Install {
+			member, err := writer.member("install/"+file.Path, strings.NewReader(file.Content), int64(len(file.Content)))
+			if err != nil {
+				return err
+			}
+			members = append(members, member)
+			metadata.Install[i].Content = ""
+		}
+		manifest.Template, err = programCanonicalJson(metadata)
+		if err != nil {
+			return agentxRefusal("archive template")
+		}
 	}
 	if program.Parent != nil {
 		parent := program.Parent.String()

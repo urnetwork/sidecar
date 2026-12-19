@@ -333,15 +333,17 @@ type StoredApprovalRequest struct {
 	Action *StoredCanonicalAction
 }
 
-// ApprovalRequest's versions: 1, §16.8's, and 2, which adds uses and always sets it (QD-1010).
+// ApprovalRequest's versions: 1, §16.8's, 2 adding uses (QD-1010), and 3 opting a person's one-use mail into
+// completion on approval with the same fields (QD-2011).
 const (
 	approvalRequestVersion1 uint32 = 1
 	approvalRequestVersion2 uint32 = 2
+	approvalRequestVersion3 uint32 = 3
 )
 
 // ApprovalRequest versions this build knows.
 func approvalRequestVersionKnown(version uint32) bool {
-	return version == approvalRequestVersion1 || version == approvalRequestVersion2
+	return version == approvalRequestVersion1 || version == approvalRequestVersion2 || version == approvalRequestVersion3
 }
 
 // Parses an ApprovalRequest as stored, for the approver's device and the spender: a version this build knows and no
@@ -359,6 +361,11 @@ func ParseStoredApprovalRequest(stored []byte) (*StoredApprovalRequest, error) {
 // ParseStoredApprovalRequest, given which CanonicalAction versions are known: CanonicalActionVersionKnown outside
 // tests, where a build that predates a version is one whose known set lacks it.
 func parseStoredApprovalRequest(stored []byte, known func(version uint32) bool) (*StoredApprovalRequest, error) {
+	return parseApprovalVersions(stored, known, approvalRequestVersionKnown)
+}
+
+// Both version sets are closed. An older approver refuses the whole request before displaying any fields.
+func parseApprovalVersions(stored []byte, actionKnown func(uint32) bool, requestKnown func(uint32) bool) (*StoredApprovalRequest, error) {
 	request := &protocol.ApprovalRequest{}
 	if err := proto.Unmarshal(stored, request); err != nil {
 		return nil, fmt.Errorf("%w: approval request: %v", ErrRecordStoredInvalid, err)
@@ -366,7 +373,7 @@ func parseStoredApprovalRequest(stored []byte, known func(version uint32) bool) 
 	if len(request.ProtoReflect().GetUnknown()) != 0 {
 		return nil, fmt.Errorf("%w: approval request carries a field this build cannot name", ErrRecordStoredInvalid)
 	}
-	if !approvalRequestVersionKnown(request.GetVersion()) {
+	if !requestKnown(request.GetVersion()) {
 		return nil, fmt.Errorf("%w: approval request version %d", ErrApprovalVersionUnknown, request.GetVersion())
 	}
 	checks := []error{
@@ -391,7 +398,7 @@ func parseStoredApprovalRequest(stored []byte, known func(version uint32) bool) 
 	if request.GetNotAfterMillis() <= 0 {
 		return nil, fmt.Errorf("%w: no expiry", ErrRecordStoredInvalid)
 	}
-	action, err := parseStoredCanonicalAction(request.GetCanonicalAction(), known)
+	action, err := parseStoredCanonicalAction(request.GetCanonicalAction(), actionKnown)
 	if err != nil {
 		return nil, err
 	}
@@ -405,6 +412,14 @@ func parseStoredApprovalRequest(stored []byte, known func(version uint32) bool) 
 	}
 	if err := approvalRequestDetailCheck(request, action); err != nil {
 		return nil, err
+	}
+	if request.GetVersion() == approvalRequestVersion3 {
+		kind := SidecarActionKind(action.Action.GetKind())
+		if (kind != SidecarActionMail && kind != SidecarActionAliasCreate) || action.Action.GetAliasGroup() != "" ||
+			action.Action.GetScope() || request.GetUses() != 1 || request.GetTainted() ||
+			len(request.GetRunId()) != 0 || len(request.GetAgentId()) != 0 || request.GetSummary() != "" {
+			return nil, fmt.Errorf("%w: completion requires a person's one-use mail or address", ErrRecordStoredInvalid)
+		}
 	}
 	if err := approvalRequestUsesCheck(request, action); err != nil {
 		return nil, err

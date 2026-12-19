@@ -1,0 +1,138 @@
+{
+  "format": 1,
+  "kind": "template",
+  "id": "00000002-0000-0000-0000-000000000000",
+  "created": "2026-12-08T00:00:00Z",
+  "parent": null,
+  "source": "",
+  "name": "CI gate and fast test loop",
+  "description": "Give each change one reliable gate and a fast test loop.",
+  "entry": "fixer",
+  "inputs": [],
+  "template": {
+    "id": "ci-gate",
+    "version": "1.0",
+    "sha256": "",
+    "goal": "Give each change one reliable gate and a fast test loop.",
+    "why": "A skipped job can look green and a retry can conceal a real failure.",
+    "done": "Every gate job succeeds. No flaky pass, missing test, unapproved skip or empty suite. Changed tests pass five shuffled runs. The fast loop p90 is under ten minutes.",
+    "task": "ops",
+    "trigger": "weekly mon 06:00",
+    "prefix": "ur/ci-gate/",
+    "run_nano_usd": 2000000000,
+    "month_nano_usd": 20000000000,
+    "checks": [
+      {
+        "language": "Go",
+        "tool": "Go",
+        "version": "1.27.5",
+        "licence": "BSD-3-Clause",
+        "command": [
+          "go",
+          "test",
+          "-json",
+          "-shuffle=on",
+          "-count=1",
+          "./..."
+        ],
+        "reader": "test2json",
+        "config": [],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "Vitest",
+        "version": "5.1.2",
+        "licence": "MIT",
+        "command": [
+          "vitest",
+          "run",
+          "--reporter=json",
+          "--retry=0"
+        ],
+        "reader": "vitest",
+        "config": [],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Python",
+        "tool": "pytest",
+        "version": "9.2.0",
+        "licence": "MIT",
+        "command": [
+          "uv",
+          "run",
+          "--locked",
+          "pytest",
+          "--junitxml=tests.xml"
+        ],
+        "reader": "junit",
+        "config": [
+          "pytest.toml"
+        ],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Rust",
+        "tool": "cargo-nextest",
+        "version": "0.9.152",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "cargo",
+          "nextest",
+          "run",
+          "--profile",
+          "ci",
+          "--locked"
+        ],
+        "reader": "junit",
+        "config": [
+          ".config/nextest.toml"
+        ],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      }
+    ],
+    "install": [
+      {
+        "language": "Rust",
+        "path": ".config/nextest.toml",
+        "strategy": "beside",
+        "content": "[profile.ci]\nflaky-result = \"fail\"\n[profile.ci.junit]\npath = \"junit.xml\"\n"
+      },
+      {
+        "language": "Python",
+        "path": "pytest.toml",
+        "strategy": "beside",
+        "content": "[pytest]\nstrict = true\n"
+      },
+      {
+        "language": "Any",
+        "path": ".ur/ci-gate/quarantine.json",
+        "strategy": "adopt",
+        "content": "[]\n"
+      },
+      {
+        "language": "Any",
+        "path": ".ur/ci-gate/env",
+        "strategy": "adopt",
+        "content": "DO_NOT_TRACK=1\nCI=true\nGOTOOLCHAIN=local\nGOTELEMETRY=off\nCARGO_NET_OFFLINE=true\nUV_OFFLINE=1\nNEXT_TELEMETRY_DISABLED=1\n"
+      },
+      {
+        "language": "Any",
+        "path": ".ur/ci-gate/pins.json",
+        "strategy": "adopt",
+        "content": "{\n  \"Go\": \"1.27.5\",\n  \"Vitest\": \"5.1.2\",\n  \"pytest\": \"9.2.0\",\n  \"cargo-nextest\": \"0.9.152\"\n}\n"
+      }
+    ],
+    "evals": []
+  },
+  "checks": "Go, Vitest, pytest, cargo-nextest."
+}

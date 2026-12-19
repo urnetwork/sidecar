@@ -908,9 +908,10 @@ func (self *CloudWizard) SignInEnd(ctx context.Context, signInId Id, answer stri
 	if !ok {
 		return nil, cloudRefusal(CloudCodeNotOffered, "the cloud's adapter has no sign-in on this device")
 	}
+	start.recordDevice = self.recordCloudDevice
 	credential, err := signIn.EndSignIn(ctx, start, answer)
 	if err != nil {
-		return nil, err
+		return nil, cloudReauthorizationError(err)
 	}
 	if credential == nil || credential.Cloud != start.Cloud || (start.stackId != (Id{}) && credential.StackId != start.stackId) {
 		return nil, fmt.Errorf("%w: the adapter answered another stack's credential", ErrCloud)
@@ -920,9 +921,13 @@ func (self *CloudWizard) SignInEnd(ctx context.Context, signInId Id, answer stri
 	if credential.StackId == (Id{}) {
 		return credential, nil
 	}
+	if err := self.recordCloudDevice(ctx, credential); err != nil {
+		return nil, err
+	}
 	if err := self.args.Credentials.Put(credential); err != nil {
 		return nil, err
 	}
+	self.clearCloudRefusals()
 	return credential, nil
 }
 
@@ -1023,6 +1028,16 @@ type CloudWizardHostArgs struct {
 // The network's wizard on this Sidecar: stack records in the member's vault, keys and credentials in the core keychain
 // namespace, the cloud settings of the Sidecar's.
 func (self *Sidecar) NewCloudWizardOn(host *CloudWizardHostArgs) (*CloudWizard, error) {
+	enrollment := self.cloudRevokeEnrollment()
+	wizard, err := self.newEnrolledCloudWizard(host)
+	if err == nil && host != nil && host.Adapters != nil {
+		self.installCloudRevokeHost(wizard, enrollment, false)
+	}
+	return wizard, err
+}
+
+// Opens the enrolled services with the host's key store. No cloud call or sign-in is made here.
+func (self *Sidecar) newEnrolledCloudWizard(host *CloudWizardHostArgs) (*CloudWizard, error) {
 	if host == nil {
 		host = &CloudWizardHostArgs{}
 	}

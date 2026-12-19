@@ -299,10 +299,10 @@ func (self *ConnectionClient) revokeEntry(ctx context.Context, store *Connection
 	return connectRevokePost(ctx, session, endpoint, form, self.settings, self.clock)
 }
 
-// POSTs form to endpoint through session (RFC 7009 section 2.1): nil where the provider ended the token or no longer knows
-// it, a 2xx or invalid_token; a *connectTokenRefusal where it refused; else errConnectTokenLost, the token standing for all
-// the answer says.
-func connectRevokePost(ctx context.Context, session *ServiceEgressSession, endpoint string, form url.Values, settings *OauthSettings, clock Clock) error {
+// POSTs form to endpoint through session, a connection's egress session or a plan's client over its exit (plan_end.go)
+// (RFC 7009 section 2.1): nil where the provider ended the token or no longer knows it, a 2xx or invalid_token; a
+// *connectTokenRefusal where it refused; else errConnectTokenLost, the token standing for all the answer says.
+func connectRevokePost(ctx context.Context, session connectHttpDoer, endpoint string, form url.Values, settings *OauthSettings, clock Clock) error {
 	requestCtx, timedOut, end := connectRequestContext(ctx, settings, clock)
 	defer end()
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))

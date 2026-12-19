@@ -17,6 +17,7 @@ const programManifestFormat = 1
 
 // The execution fields stored for a program agent and covered by its standing approval.
 type programAgentSpec struct {
+	Hedge        HarnessHedge   `json:"hedge,omitempty"`
 	Name         string         `json:"name"`
 	Model        string         `json:"model"`
 	Profile      HarnessProfile `json:"profile"`
@@ -33,24 +34,31 @@ type programManifestAgent struct {
 
 // Takes the declared fields and rejects runtime state outside the standing approval.
 func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
+	switch spec.Hedge {
+	case "", HarnessHedgeAuto, HarnessHedgeOn, HarnessHedgeOff:
+	default:
+		return programAgentSpec{}, fmt.Errorf("%w: invalid hedge choice", ErrProgramInvalid)
+	}
 	if spec.Parent != nil || spec.MaxTurnCount != 0 || spec.Program != nil {
 		return programAgentSpec{}, fmt.Errorf("%w: a program agent carries per-run settings", ErrProgramInvalid)
 	}
 	return programAgentSpec{
-		Name: spec.Name, Model: spec.Model, Profile: spec.Profile, Tools: append([]string{}, spec.Tools...),
+		Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: spec.Profile, Tools: append([]string{}, spec.Tools...),
 		Budget: spec.Budget, Instructions: spec.Instructions,
 	}, nil
 }
 
 // The canonical JSON definition covered by a standing approval.
 type programManifest struct {
-	Format int                    `json:"format"`
-	Kind   ProgramKind            `json:"kind"`
-	Entry  string                 `json:"entry"`
-	Inputs []ProgramInput         `json:"inputs"`
-	Agents []programManifestAgent `json:"agents"`
-	Edges  []ProgramEdge          `json:"edges"`
-	Work   json.RawMessage        `json:"work,omitempty"`
+	Format         int                    `json:"format"`
+	Kind           ProgramKind            `json:"kind"`
+	Entry          string                 `json:"entry"`
+	Inputs         []ProgramInput         `json:"inputs"`
+	Agents         []programManifestAgent `json:"agents"`
+	Edges          []ProgramEdge          `json:"edges"`
+	Work           json.RawMessage        `json:"work,omitempty"`
+	StartingPrompt string                 `json:"starting_prompt,omitempty"`
+	Template       *ProgramTemplate       `json:"template,omitempty"`
 }
 
 // Freezes the declared work as the bytes shared by the body, the archive and the execution manifest. Nil settings
@@ -61,6 +69,9 @@ func programWorkBytes(program *Program, settings *ProgramSettings) ([]byte, erro
 	}
 	if settings == nil {
 		settings = DefaultProgramSettings()
+	}
+	if !program.startingPromptValid(settings) {
+		return nil, ErrProgramInvalid
 	}
 	return encodeProgramDeclaredWork(program.DeclaredWork, settings.declaredWorkSettings())
 }
@@ -81,12 +92,14 @@ func programManifestSha256WithWork(program *Program, work []byte) ([sha256.Size]
 		return [sha256.Size]byte{}, fmt.Errorf("%w: no manifest", ErrProgramInvalid)
 	}
 	manifest := programManifest{
-		Format: programManifestFormat,
-		Kind:   program.Kind,
-		Entry:  program.Entry,
-		Inputs: append([]ProgramInput{}, program.Inputs...),
-		Agents: make([]programManifestAgent, 0, len(program.Agents)),
-		Edges:  append([]ProgramEdge{}, program.Edges...),
+		Format:         programManifestFormat,
+		Kind:           program.Kind,
+		Entry:          program.Entry,
+		StartingPrompt: program.startingPrompt,
+		Inputs:         append([]ProgramInput{}, program.Inputs...),
+		Agents:         make([]programManifestAgent, 0, len(program.Agents)),
+		Edges:          append([]ProgramEdge{}, program.Edges...),
+		Template:       program.Template,
 	}
 	if len(work) != 0 {
 		manifest.Work = work

@@ -83,8 +83,10 @@ type MailReadResult struct {
 	Flags  *MailFlags
 	Spam   bool
 	// The first text part's text, decoded, at most the parse's bound.
-	Text        string
-	Headers     []*MailReadHeader
+	Text    string
+	Headers []*MailReadHeader
+	// Only the app learns whether to show the unsubscribe control. Never expose its target.
+	listMail    bool
 	Attachments []*MailReadAttachment
 	// More attachments than Attachments lists.
 	AttachmentCount int
@@ -234,7 +236,7 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 		return nil, err
 	}
 	headerReader := content.Reader()
-	headers, err := mailReadHeaders(headerReader, parseSettings.HeaderMaxByteCount, self.settings.ReadHeaderMaxCount, self.settings.ReadHeaderValueMaxByteCount)
+	headers, listMail, err := mailReadHeaders(headerReader, parseSettings.HeaderMaxByteCount, self.settings.ReadHeaderMaxCount, self.settings.ReadHeaderValueMaxByteCount)
 	headerReader.Close()
 	if err != nil {
 		return nil, err
@@ -247,6 +249,7 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 		Spam:            viewEntry.Spam,
 		Text:            parsed.Text,
 		Headers:         headers,
+		listMail:        listMail,
 		AttachmentCount: parsed.AttachmentCount,
 		Trust:           MailTrustMember,
 	}
@@ -279,20 +282,21 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 // its decoded value held to maxByteCount bytes of valid UTF-8. The header section is read as far as the parse reads
 // it, headerMaxByteCount (MailParseSettings), and one that does not parse or passes that gives what parsed before it.
 // Only message's own error, a store failing mid-read, is an error.
-func mailReadHeaders(message io.Reader, headerMaxByteCount int, maxCount int, maxByteCount int) ([]*MailReadHeader, error) {
+func mailReadHeaders(message io.Reader, headerMaxByteCount int, maxCount int, maxByteCount int) ([]*MailReadHeader, bool, error) {
 	source := &mailParseSource{reader: message}
 	source.limit(headerMaxByteCount, 1)
 	reader := textproto.NewReader(bufio.NewReaderSize(source, mailParseBufferByteCount))
 	header, _ := reader.ReadMIMEHeader()
 	if source.err != nil {
-		return nil, source.err
+		return nil, false, source.err
 	}
+	listMail := len(header.Values("List-Id")) > 0 || len(header.Values("List-Unsubscribe")) > 0
 	decoder := &mime.WordDecoder{}
 	headers := []*MailReadHeader{}
 	for _, name := range mailReadHeaderNames {
 		for _, value := range header.Values(name) {
 			if maxCount <= len(headers) {
-				return headers, nil
+				return headers, listMail, nil
 			}
 			decoded, err := decoder.DecodeHeader(value)
 			if err != nil {
@@ -301,7 +305,7 @@ func mailReadHeaders(message io.Reader, headerMaxByteCount int, maxCount int, ma
 			headers = append(headers, &MailReadHeader{Name: name, Value: mailReadHeaderValue(decoded, maxByteCount)})
 		}
 	}
-	return headers, nil
+	return headers, listMail, nil
 }
 
 // value as one line: CR, LF and other controls as spaces, runs of space as one, invalid UTF-8 replaced, and at most

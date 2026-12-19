@@ -105,6 +105,29 @@ func TestComputePurchaseCheckRefusesWithoutSecrets(t *testing.T) {
 	}
 }
 
+// A purchase with no chargeback names no payer (§48.8): a crypto or x402 check naming one is refused before the
+// database is asked; card, store and the two markets with no chargeback are told apart.
+func TestComputePurchaseCheckRefusesAPayerWithoutChargeback(t *testing.T) {
+	env := newTestLedgerEnv()
+	for _, market := range []model.ComputeMarket{model.ComputeMarketCrypto, model.ComputeMarketX402} {
+		request := &ComputePurchaseRequest{NetworkId: testComputeLotNetworkId, AmountNanoUsd: 10 * model.ComputeCreditNanoUsd, Market: market, PayerHash: []byte{1}}
+		if _, err := ComputePurchaseCheck(env, t.Context(), model.DefaultComputeLedgerSettings(), newTestLedgerSecrets(), request); !errors.Is(err, ErrComputeLedgerArgs) {
+			t.Errorf("%s with a payer: %v", market, err)
+		}
+		if !ComputeMarketWithoutChargeback(market) {
+			t.Errorf("%s has a chargeback", market)
+		}
+	}
+	for _, market := range []model.ComputeMarket{0, model.ComputeMarketStripe, model.ComputeMarketAppStore, model.ComputeMarketGooglePlay, model.ComputeMarketManual, model.ComputeMarketPromotion} {
+		if ComputeMarketWithoutChargeback(market) {
+			t.Errorf("%s has no chargeback", market)
+		}
+	}
+	if env.db.callCount != 0 {
+		t.Fatal("the database was asked")
+	}
+}
+
 // The host's secrets register once; a second registration and a nil one panic.
 func TestComputeLedgerSecretsRegisterOnce(t *testing.T) {
 	computeLedgerSecretsLock.Lock()
@@ -140,7 +163,8 @@ func TestComputeLedgerSecretsRegisterOnce(t *testing.T) {
 }
 
 // A credit the ledger cannot take is refused before the database is asked: a promotion off its market or without
-// its lapse, a payer on a promotion, a store purchase on Stripe.
+// its lapse, a payer on a promotion, a store purchase on Stripe, and a crypto or x402 lot that names a payer or is no
+// purchase (§48.8).
 func TestComputeCreditRefusesMalformedLots(t *testing.T) {
 	env := newTestLedgerEnv()
 	settings := model.DefaultComputeLedgerSettings()
@@ -154,6 +178,10 @@ func TestComputeCreditRefusesMalformedLots(t *testing.T) {
 		"a purchase that lapses":        {NetworkId: testComputeLotNetworkId, Kind: model.ComputeLotKindPurchase, Market: model.ComputeMarketStripe, MarketRef: "pi_1", AmountNanoUsd: usd, ExpireTime: &expire},
 		"a payer on a promotion":        {NetworkId: testComputeLotNetworkId, Kind: model.ComputeLotKindPromotion, Market: model.ComputeMarketPromotion, MarketRef: "r", AmountNanoUsd: usd, ExpireTime: &expire, PayerHash: []byte{1}},
 		"a store purchase on Stripe":    {NetworkId: testComputeLotNetworkId, Kind: model.ComputeLotKindPurchase, Market: model.ComputeMarketStripe, MarketRef: "pi_1", AmountNanoUsd: usd, Store: true},
+		"a crypto lot naming a payer":   {NetworkId: testComputeLotNetworkId, Kind: model.ComputeLotKindPurchase, Market: model.ComputeMarketCrypto, MarketRef: "i", AmountNanoUsd: usd, PayerHash: []byte{1}},
+		"a crypto grant":                {NetworkId: testComputeLotNetworkId, Kind: model.ComputeLotKindSubscription, Market: model.ComputeMarketCrypto, MarketRef: "i", AmountNanoUsd: usd},
+		"an x402 lot naming a payer":    {NetworkId: testComputeLotNetworkId, Kind: model.ComputeLotKindPurchase, Market: model.ComputeMarketX402, MarketRef: "0x1", AmountNanoUsd: usd, PayerHash: []byte{1}},
+		"a crypto lot as a store's":     {NetworkId: testComputeLotNetworkId, Kind: model.ComputeLotKindPurchase, Market: model.ComputeMarketCrypto, MarketRef: "i", AmountNanoUsd: usd, Store: true},
 	} {
 		if _, err := ComputeCreditLot(env, t.Context(), settings, request); !errors.Is(err, ErrComputeLedgerArgs) {
 			t.Errorf("%s: %v", label, err)

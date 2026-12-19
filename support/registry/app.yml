@@ -1,5 +1,5 @@
 # app owns identifiers 3000–3999. Bump version when adding definitions.
-version: 2
+version: 3
 
 codes:
   - {code: started, number: 9, severity: info, fields: [release]}
@@ -8,3 +8,18 @@ codes:
   - {code: page_approval_post_pending, number: 3001, severity: degraded, fields: []}
   - {code: page_approval_refused, number: 3002, severity: degraded, fields: []}
   - {code: page_approval_failed, number: 3003, severity: failed, fields: []}
+  - {code: opened, number: 3004, severity: info}
+  - {code: locked, number: 3005, severity: degraded}
+  - {code: failed, number: 3006, severity: failed, fields: [app_failure]}
+  - {code: key_unlocked, number: 3007, severity: info}
+  - {code: key_refused, number: 3008, severity: degraded, fields: [app_failure]}
+  - {code: wake_taken, number: 3009, severity: info, fields: [count]}
+  - {code: wake_dropped, number: 3010, severity: degraded, fields: [count]}
+  - {code: daemon_reached, number: 3011, severity: info}
+  - {code: daemon_unreachable, number: 3012, severity: degraded}
+
+enums:
+  app_failure: {3024: locked, 3025: key_store, 3026: key_lost, 3027: instance, 3028: startup}
+
+fields:
+  - {name: app_failure, number: 3019, type: enum, enum: app_failure}

@@ -45,6 +45,7 @@ func TestStorageGraceStatusFillsTheFields(t *testing.T) {
 		warning  time.Time
 	}{
 		{kind: "lapse", wantKind: "lapse", end: start.Add(90 * testGraceDay), warning: start.Add(60 * testGraceDay)},
+		{kind: "change", wantKind: "change", end: start.Add(90 * testGraceDay), warning: start.Add(60 * testGraceDay)},
 		// a kind not known yet reads as a lapse (QD-1549)
 		{kind: "", wantKind: "lapse", end: start.Add(90 * testGraceDay), warning: start.Add(60 * testGraceDay)},
 		{kind: "chosen", wantKind: "chosen", end: start.Add(30 * testGraceDay), warning: start.Add(23 * testGraceDay)},
@@ -77,6 +78,7 @@ func TestStorageGraceStatusWarnsOncePerLead(t *testing.T) {
 		leads []time.Duration
 	}{
 		{kind: "lapse", grace: 90 * testGraceDay, leads: []time.Duration{30 * testGraceDay, 7 * testGraceDay, testGraceDay}},
+		{kind: "change", grace: 90 * testGraceDay, leads: []time.Duration{30 * testGraceDay, 7 * testGraceDay, testGraceDay}},
 		{kind: "chosen", grace: 30 * testGraceDay, leads: []time.Duration{7 * testGraceDay, testGraceDay}},
 	} {
 		start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)

@@ -1,0 +1,28 @@
+request 29292929-2929-2929-2929-292929292929: program_schedule. Give program Guardrails standing approval: it runs weekly mon 06:00 in time zone Europe/Lisbon on build1 with no one asked, its agents held to the tools, outward scope and budgets below, until the program changes. The action, as this daemon built it:
+  device_action.tool: program.schedule
+  device_action.target: cf112804-5d4b-896e-e717-8994f4d3df77
+  device_action.title: Schedule program Guardrails
+  device_action.lines[0]: Program Guardrails (cf112804-5d4b-896e-e717-8994f4d3df77) at version bc9a5855-da6c-12ab-83f4-6af240483ff5, manifest SHA-256 ac602567517c65092e11f229327a73aa1c5321fd195814c4a67bde6cdfbcbd94
+  device_action.lines[1]: Runs weekly mon 06:00 in time zone Europe/Lisbon, schedule 535e7493-cbd4-292d-a790-739575d38a2f
+  device_action.lines[2]: Runner build1 (f2a5b42f-11c9-220a-37e7-0a01bd63507d)
+  device_action.lines[3]: Catch-up window 30 minutes, pause limit 1440 minutes
+  device_action.lines[4]: Update template guardrails 1.0, SHA-256 a4d451ec23463726f72c43d64c710968f6b602cd653b4de8adee1b556240a829
+  device_action.lines[5]: Repository acme/service, own pull requests under ur/guardrails/ only, never the default branch
+  device_action.lines[6]: First run in the enclave, preview SHA-256 5975cf1bba432391c94667f5886225f69377c0aa8b9fa21fddfb21c89bcf9092
+  device_action.lines[7]: File .golangci.yml
+  device_action.lines[8]: File .ur/guardrails/baseline.json
+  device_action.lines[9]: Agent fixer: model example/model-a, label A1
+  device_action.lines[10]: Tools: bash, read, write
+  device_action.lines[11]: Mail to: none
+  device_action.lines[12]: Mail to any address at: none
+  device_action.lines[13]: Calendars: none
+  device_action.lines[14]: Connections: none
+  device_action.lines[15]: Fetch from hosts: none
+  device_action.lines[16]: Budget $1.00 a run and $10.00 a month
+  device_action.body_sha256: 9275e38e8f89e5aca6cd984940bae4a2aba7e4c29937c96d43fdb3da4b100be2
+  device_action.body, the whole action body, untrusted text, each line after a bar:
+    | {"agents":[{"label":"A1","model":"example/model-a","name":"fixer"}],"format":1,"month_budget":{"amount":10000000000,"period":2},"run_budget":{"amount":1000000000,"period":3},"schedule":{"catch_up_minutes":30,"manifest_sha256":"ac602567517c65092e11f229327a73aa1c5321fd195814c4a67bde6cdfbcbd94","name":"Guardrails","pause_limit_minutes":1440,"program_entry_id":"bc9a5855-da6c-12ab-83f4-6af240483ff5","program_id":"cf112804-5d4b-896e-e717-8994f4d3df77","runner_name":"build1","runner_sidecar_id":"f2a5b42f-11c9-220a-37e7-0a01bd63507d","schedule_id":"535e7493-cbd4-292d-a790-739575d38a2f","trigger":"weekly mon 06:00","zone":"Europe/Lisbon"},"scope":{"calendars":[],"connections":[],"fetch_hosts":[],"mail_domains":[],"mail_recipients":[]},"template":{"files":[".golangci.yml",".ur/guardrails/baseline.json"],"id":"guardrails","prefix":"ur/guardrails/","preview_sha256":"5975cf1bba432391c94667f5886225f69377c0aa8b9fa21fddfb21c89bcf9092","repository":"acme/service","sha256":"a4d451ec23463726f72c43d64c710968f6b602cd653b4de8adee1b556240a829","update":true,"version":"1.0"},"tools":["bash","read","write"]}
+asked by sidecar 55555555-5555-5555-5555-555555555555
+expires 2025-11-06T00:00:00Z
+untrusted text the agent wrote, which is not the action:
+  summary: Schedule program Morning digest

@@ -487,7 +487,7 @@ func TestPolicyBuilderBytesAreCanonical(t *testing.T) {
 	if bytes.Contains(first.Document, []byte(`"search"`)) || bytes.Contains(first.Document, []byte(`"services"`)) {
 		t.Error("a raw line the policy does not carry is written")
 	}
-	if bytes.Contains(first.Document, []byte(`"harness_mode"`)) {
+	if bytes.Contains(first.Document, []byte(`"harness"`)) {
 		t.Error("an unmeasured model changes the canonical policy bytes")
 	}
 	for _, row := range []struct {
@@ -518,19 +518,19 @@ func TestPolicyBuilderBytesAreCanonical(t *testing.T) {
 	}
 }
 
-// A present harness mode must be one of the two enum values in either signed model row.
-func TestComputePolicyHarnessModeRefusesMalformedValues(t *testing.T) {
+// A present harness strength must be one of the two enum values in either signed model row.
+func TestComputePolicyHarnessStrengthRefusesMalformedValues(t *testing.T) {
 	for _, field := range []string{`"provider_model_id": "chute-test-0001"`, `"provider_model_id": "test/model-35b"`} {
-		for _, value := range []string{`""`, `"Lean"`, `"auto"`, `null`, `true`, `"guided", "harness_mode": "lean"`} {
-			document := testAttestPolicyEdit(t, field, field+`, "harness_mode": `+value)
-			testAttestWantFormatRefusal(t, field+" with harness mode "+value, document)
+		for _, value := range []string{`""`, `"Weak"`, `"auto"`, `null`, `true`, `"strong", "harness": "weak", "measured": true`} {
+			document := testAttestPolicyEdit(t, field, field+`, "harness": `+value)
+			testAttestWantFormatRefusal(t, field+" with harness strength "+value, document)
 		}
 	}
 }
 
-// Cached broker rows take their modes from the current verified policy on every join. A new pin needs its own
-// measurement, and an older catalog snapshot keeps the modes it resolved. A TEE row outside the policy is absent.
-func TestRemoteCatalogHarnessModeUsesCurrentVerifiedPolicy(t *testing.T) {
+// Cached broker rows take their strengths from the current verified policy on every join. A new pin needs its own
+// measurement, and an older catalog snapshot keeps the strengths it resolved. A TEE row outside the policy is absent.
+func TestRemoteCatalogHarnessStrengthUsesCurrentVerifiedPolicy(t *testing.T) {
 	world := newTestAttestGateWorld(t, false)
 	settings := DefaultInferSettings()
 	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{
@@ -551,25 +551,25 @@ func TestRemoteCatalogHarnessModeUsesCurrentVerifiedPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkModes := func(catalog *InferCatalog, teeMode HarnessMode, directMode HarnessMode) {
+	checkStrengths := func(catalog *InferCatalog, teeStrength HarnessStrength, directStrength HarnessStrength) {
 		t.Helper()
 		for _, model := range []struct {
-			name string
-			mode HarnessMode
+			name     string
+			strength HarnessStrength
 		}{
-			{name: "teetest-test-model-27b-high", mode: teeMode},
-			{name: "directtest-test-model-35b", mode: directMode},
+			{name: "teetest-test-model-27b-high", strength: teeStrength},
+			{name: "directtest-test-model-35b", strength: directStrength},
 		} {
 			resolved, err := catalog.Resolve(model.name, "")
-			if err != nil || resolved.Entry.HarnessMode != model.mode {
-				t.Fatalf("%s should resolve in %s mode, got %+v, %v", model.name, model.mode, resolved, err)
+			if err != nil || resolved.Entry.HarnessStrength != model.strength {
+				t.Fatalf("%s should resolve at strength %s, got %+v, %v", model.name, model.strength, resolved, err)
 			}
 		}
 		if _, err := catalog.Resolve("teetest-uncovered-model-high", ""); !errors.Is(err, ErrInferModelUnknown) {
 			t.Fatalf("an uncovered TEE model was present: %v", err)
 		}
 	}
-	snapshot := func(teeMode HarnessMode, directMode HarnessMode) *InferCatalog {
+	snapshot := func(teeStrength HarnessStrength, directStrength HarnessStrength) *InferCatalog {
 		t.Helper()
 		entries, err := catalog.Entries(t.Context())
 		if err != nil {
@@ -579,36 +579,36 @@ func TestRemoteCatalogHarnessModeUsesCurrentVerifiedPolicy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkModes(joined, teeMode, directMode)
+		checkStrengths(joined, teeStrength, directStrength)
 		return joined
 	}
-	snapshot(HarnessModeGuided, HarnessModeGuided)
+	snapshot(HarnessStrengthStrong, HarnessStrengthStrong)
 
 	legacy, legacySignature := world.policy(t, 4)
 	measured := bytes.Replace(legacy, []byte(`"provider_model_id": "chute-test-0001"`),
-		[]byte(`"provider_model_id": "chute-test-0001", "harness_mode": "lean"`), 1)
+		[]byte(`"provider_model_id": "chute-test-0001", "harness": "weak", "measured": true`), 1)
 	measured = bytes.Replace(measured, []byte(`"provider_model_id": "test/model-35b"`),
-		[]byte(`"provider_model_id": "test/model-35b", "harness_mode": "guided"`), 1)
+		[]byte(`"provider_model_id": "test/model-35b", "harness": "strong", "measured": true`), 1)
 	if _, err := world.policyStore.Offer(measured, legacySignature); !errors.Is(err, errComputePolicySignature) {
 		t.Fatalf("an edit outside the signature was accepted: %v", err)
 	}
-	snapshot(HarnessModeGuided, HarnessModeGuided)
+	snapshot(HarnessStrengthStrong, HarnessStrengthStrong)
 	active, err := world.policyStore.Offer(measured, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, measured))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(active.Document(), measured) || active.DirectProvider("directtest").Model("test-model-35b").HarnessMode != HarnessModeGuided {
-		t.Fatal("the verified policy did not retain the signed bytes and explicit guided mode")
+	if !bytes.Equal(active.Document(), measured) || active.DirectProvider("directtest").Model("test-model-35b").HarnessStrength != HarnessStrengthStrong {
+		t.Fatal("the verified policy did not retain the signed bytes and explicit strong harness")
 	}
-	measuredSnapshot := snapshot(HarnessModeLean, HarnessModeGuided)
+	measuredSnapshot := snapshot(HarnessStrengthWeak, HarnessStrengthStrong)
 	world.reopen(t)
-	snapshot(HarnessModeLean, HarnessModeGuided)
+	snapshot(HarnessStrengthWeak, HarnessStrengthStrong)
 
 	direct, err := computePolicyJsonCopy(&active.Direct)
 	if err != nil {
 		t.Fatal(err)
 	}
-	direct.Providers[0].Model("test-model-35b").HarnessMode = HarnessModeLean
+	direct.Providers[0].Model("test-model-35b").HarnessStrength = HarnessStrengthWeak
 	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: world.clock})
 	next, err := builder.Build(&ComputePolicyBuildArgs{Previous: active, Changes: &ComputePolicyChangeSet{
 		Models: []*ComputePolicyModelChange{{Provider: "teetest", Model: "test-model-27b", ProviderModelId: "chute-test-0002"}},
@@ -620,8 +620,8 @@ func TestRemoteCatalogHarnessModeUsesCurrentVerifiedPolicy(t *testing.T) {
 	if _, err := world.policyStore.Offer(next.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, next.Document)); err != nil {
 		t.Fatal(err)
 	}
-	snapshot(HarnessModeGuided, HarnessModeLean)
-	checkModes(measuredSnapshot, HarnessModeLean, HarnessModeGuided)
+	snapshot(HarnessStrengthStrong, HarnessStrengthWeak)
+	checkStrengths(measuredSnapshot, HarnessStrengthWeak, HarnessStrengthStrong)
 	fetcher.stateLock.Lock()
 	fetches := fetcher.fetches
 	fetcher.stateLock.Unlock()
@@ -1192,5 +1192,50 @@ func TestComputePolicySupportLineFromTheStore(t *testing.T) {
 	line, err := store.SupportLine()
 	if err != nil || line.Host != "feedback.test.example" {
 		t.Fatalf("past its not_after: %+v, %v", line, err)
+	}
+}
+
+// Cache and strength are independent measurements on one provider pin. Replacing the pin
+// must drop both, even when only the model's provider id was supplied.
+func TestPolicyBuilderStrengthAndCacheFollowTheSignedPin(t *testing.T) {
+	builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
+	changes := testAttestFirstChanges()
+	model := changes.Providers[0].Models[0]
+	model.HarnessStrength, model.Measured = HarnessStrengthWeak, true
+	model.MeasuredOn = "2026-12-14"
+	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := &ComputePolicyModelChange{
+		Provider: "teetest", Model: model.Model, ProviderModelId: model.ProviderModelId,
+		BenchCache: []InferBenchCache{{TaskType: "code", Strength: "weak", InputTokens: 10, CachedTokens: 8}},
+	}
+	rebuild := func(previous *ComputePolicyBuild) *ComputePolicyBuild {
+		t.Helper()
+		built, err := builder.Build(&ComputePolicyBuildArgs{Previous: previous.Policy, Changes: &ComputePolicyChangeSet{
+			Models: []*ComputePolicyModelChange{update},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return built
+	}
+	cached := rebuild(first)
+	held := cached.Policy.Provider("teetest").Models[0]
+	if held.HarnessStrength != HarnessStrengthWeak || !held.Measured || held.MeasuredOn != model.MeasuredOn || len(held.BenchCache) != 1 {
+		t.Fatalf("cache update lost the signed strength: %+v", held)
+	}
+	update.BenchCache = nil
+	update.HarnessStrength, update.Measured = HarnessStrengthStrong, true
+	next := rebuild(cached)
+	held = next.Policy.Provider("teetest").Models[0]
+	if held.HarnessStrength != HarnessStrengthStrong || !held.Measured || len(held.BenchCache) != 1 {
+		t.Fatalf("strength update lost the signed cache counts: %+v", held)
+	}
+	update.ProviderModelId, update.HarnessStrength, update.Measured = "chute-test-0002", "", false
+	held = rebuild(next).Policy.Provider("teetest").Models[0]
+	if held.HarnessStrength != "" || held.Measured || held.MeasuredOn != "" || held.LegacyHarness != "" || len(held.BenchCache) != 0 {
+		t.Fatalf("new provider pin inherited measurements: %+v", held)
 	}
 }

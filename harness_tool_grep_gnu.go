@@ -27,6 +27,12 @@ const (
 
 // Parses a GNU-only envelope and shares the workspace's traversal, file, and result limits.
 func harnessExecuteGnuGrep(ctx context.Context, input []byte, settings *HarnessSettings, search harnessRgSettings, gnu rgGnuSettings) (*HarnessToolResult, error) {
+	return (&harnessRgTool{settings: settings, search: search}).grep(ctx, input, gnu)
+}
+
+// The alias uses GNU parsing, matching and printing and the shared ref reader.
+func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSettings) (*HarnessToolResult, error) {
+	settings, search := self.settings, self.search
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -52,6 +58,22 @@ func harnessExecuteGnuGrep(ctx context.Context, input []byte, settings *HarnessS
 	if gnu.MaxFilePatternCount <= 0 || gnu.MaxIntervalCount <= 0 || gnu.MaxClassNameByteCount <= 1 || gnu.MinFillByteCount <= 0 {
 		return nil, errors.New("grep needs positive GNU grep limits")
 	}
+	var access *RgAccess
+	if self.access != nil || self.harness != nil && self.harness.network != nil {
+		for _, name := range args.Paths {
+			if strings.HasPrefix(name, "ur://") {
+				ctx, access, err = self.boundAccess(ctx)
+				if err != nil {
+					return nil, err
+				}
+				search.readByteCount, err = rgEvsReadBudget(&rgArgs{})
+				if err != nil {
+					return nil, err
+				}
+				break
+			}
+		}
+	}
 	readRemaining := search.readByteCount
 	if requested := args.MaxReadByteCount; requested != 0 {
 		if requested > math.MaxInt64 || (requested-1)/4 >= uint64(search.readByteCount) {
@@ -64,7 +86,24 @@ func harnessExecuteGnuGrep(ctx context.Context, input []byte, settings *HarnessS
 		return nil, err
 	}
 	fileLimit := min(settings.GrepFileByteCount, workspace.CapByteCount())
-	patterns, err := harnessResolveGrepPatterns(ctx, args, search.walk, gnu, fileLimit, &readRemaining)
+	patternArgs := *args
+	if access != nil {
+		// The shared resolver accepts local pattern files. The plan holds the
+		// original operands to their authority before any result can escape.
+		patternArgs.IncludeUntrusted = false
+		patternArgs.Paths = nil
+		for _, name := range args.Paths {
+			if strings.HasPrefix(name, "ur://") {
+				if _, _, err := access.operand(name); err != nil {
+					return nil, err
+				}
+				patternArgs.Paths = append(patternArgs.Paths, ".")
+			} else {
+				patternArgs.Paths = append(patternArgs.Paths, name)
+			}
+		}
+	}
+	patterns, err := harnessResolveGrepPatterns(ctx, &patternArgs, search.walk, gnu, fileLimit, &readRemaining)
 	if err != nil {
 		if errors.Is(err, errHarnessGrepAggregateReadLimit) {
 			if err := ctx.Err(); err != nil {
@@ -91,6 +130,23 @@ func harnessExecuteGnuGrep(ctx context.Context, input []byte, settings *HarnessS
 	if err != nil {
 		return harnessGnuGrepFailure(ctx, output, err)
 	}
+	var plan *rgWalkPlan
+	if access != nil {
+		normalizer, err := indexNewNormalizer(indexLinkedTables())
+		if err != nil {
+			return nil, err
+		}
+		query, err := rgIndexQuery(normalizer, &rgCompiledPatterns{expression: compiled.expression, program: compiled, invertMatch: args.InvertMatch})
+		if err != nil {
+			return nil, err
+		}
+		plan = &rgWalkPlan{}
+		defer plan.close()
+		if _, err = self.bindRoots(ctx, plan, access, rgWalkOptions{}, &args.rgArgs, query, output); err != nil {
+			return nil, err
+		}
+	}
+	pipe := &output.harnessRgPipeOutput
 	printer := newRgPrintGnuOutput(ctx, args, patterns, compiled, harnessGnuGrepContextRequested(argv), gnu,
 		func(record rgPrintGnuRecord) rgPrintLineDecision {
 			count := record.byteCount()
@@ -102,17 +158,27 @@ func harnessExecuteGnuGrep(ctx context.Context, input []byte, settings *HarnessS
 			if !output.take(count) {
 				return rgPrintLineReject
 			}
-			output.stdout = record.appendTo(output.stdout)
+			pipe.stdout = record.appendTo(pipe.stdout)
 			if output.stop != "" {
 				return rgPrintLineAcceptAndStop
 			}
 			return rgPrintLineAccept
 		})
-	err = harnessGnuGrepWalk(ctx, workspace, args, search.walk, fileLimit, readRemaining, filter, printer, output)
+	err = harnessGnuGrepWalk(ctx, workspace, args, search.walk, fileLimit, readRemaining, filter, printer, output, plan, &pipe)
 	if err != nil {
 		return nil, err
 	}
-	return harnessGnuGrepResult(output, printer.exitCode(output.failed), args.Quiet), nil
+	if plan != nil {
+		if err := plan.usable(ctx); err != nil {
+			return nil, err
+		}
+		output.refNotices(*plan)
+	}
+	result := harnessGnuGrepResult(output, printer.exitCode(output.failed), args.Quiet)
+	if access != nil && access.Secret != nil && access.Secret([]byte(result.Text)) {
+		return nil, errHarnessDesignSecret
+	}
+	return result, nil
 }
 
 // Keeps invocation errors distinct from context and workspace revocation, which withhold the result.
@@ -178,7 +244,7 @@ func harnessGnuGrepContextRequested(argv []string) bool {
 // Charges raw bytes inside each authorized file lease. Pattern files have already spent from readRemaining.
 // Effective -L -m0 checks an open through the same lease without admitting a file body.
 func harnessGnuGrepWalk(ctx context.Context, workspace *harnessWorkspace, args *rgGnuArgs, walk rgWalkSettings,
-	fileLimit int64, readRemaining int64, cliFilter func(rgWalkCandidate) bool, printer *rgPrintGnuOutput, output *harnessRgOutput,
+	fileLimit int64, readRemaining int64, cliFilter func(rgWalkCandidate) bool, printer *rgPrintGnuOutput, output *harnessRgOutput, plan *rgWalkPlan, pipe **harnessRgPipeOutput,
 ) error {
 	namesOnly := args.MaxCount != nil && *args.MaxCount == 0
 	if !namesOnly && readRemaining == 0 {
@@ -215,7 +281,39 @@ func harnessGnuGrepWalk(ctx context.Context, workspace *harnessWorkspace, args *
 		var content []byte
 		var err error
 		limit := min(fileLimit, readRemaining)
-		if namesOnly {
+		*pipe = &output.harnessRgPipeOutput
+		var directory *rgEvsDirectory
+		if plan != nil {
+			directory, _ = plan.roots[file.source].(*rgEvsDirectory)
+		}
+		if directory != nil {
+			if args.Mode != rgArgsModeFilesWithoutMatch && args.Mode != rgArgsModeCount {
+				if _, skipped := directory.ref.candidates.excludes(ctx, file.Path, false); skipped {
+					return true
+				}
+			}
+			read, readErr := file.readCounted(readRemaining)
+			if !read.cached {
+				readRemaining -= read.byteCount
+			}
+			if errors.Is(readErr, errRgWalkWithheld) {
+				return output.afterRead(readRemaining)
+			}
+			if errors.Is(readErr, errRgWalkReadLimit) {
+				output.stop = harnessRgReadLimit
+				return false
+			}
+			if readErr != nil {
+				terminal = readErr
+				return false
+			}
+			if directory.ref.names[file.Path].untrusted {
+				*pipe = &output.untrusted
+			}
+			if !namesOnly {
+				content = read.content
+			}
+		} else if namesOnly {
 			err = file.probe()
 		} else {
 			content, err = file.read(limit)
@@ -270,7 +368,17 @@ func harnessGnuGrepWalk(ctx context.Context, workspace *harnessWorkspace, args *
 			options.LinkMode = rgWalkLinksAll
 		}
 	}
-	result, err := rgWalkWorkspace(ctx, workspace, args.Paths, options, walk, visit, visitIssue)
+	var result rgWalkResult
+	var err error
+	if plan == nil {
+		result, err = rgWalkWorkspace(ctx, workspace, args.Paths, options, walk, visit, visitIssue)
+	} else {
+		// Remote names never follow links and never probe local descriptors.
+		options.LinkMode = rgWalkLinksNone
+		options.ProbeDirectoryOperands = false
+		options.ProbeExcludedDirectoryOperands = false
+		result, err = plan.walk(ctx, options, walk, visit, visitIssue)
+	}
 	if err != nil {
 		return err
 	}
@@ -337,6 +445,10 @@ func harnessGnuGrepWalkIssue(output *harnessRgOutput, noMessages bool, issue rgW
 // Delivers GNU stdout, then diagnostics and the Harness's bounded result trailer.
 func harnessGnuGrepResult(output *harnessRgOutput, status int, quiet bool) *HarnessToolResult {
 	text := append(output.stdout, output.stderr...)
+	foreign := string(output.untrusted.stdout) + string(output.untrusted.stderr)
+	if foreign != "" {
+		text = append(text, HarnessUntrustedText("evs", foreign)+"\n"...)
+	}
 	if output.stop != "" {
 		text = append(text, harnessGnuGrepStopPrefix+output.stop+harnessRgStopSuffix...)
 	}
@@ -344,6 +456,9 @@ func harnessGnuGrepResult(output *harnessRgOutput, status int, quiet bool) *Harn
 		text = append(text, harnessGnuGrepQuietSuccess...)
 	}
 	result := harnessRgResult(string(text), status, output.stop)
+	if foreign != "" {
+		result.Trust = HarnessToolUntrusted
+	}
 	if status == 1 && output.failed {
 		result.Text = strings.TrimSuffix(result.Text, harnessRgNoMatch) + "exit 1\n"
 	}

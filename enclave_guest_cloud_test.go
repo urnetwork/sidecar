@@ -14,6 +14,7 @@ import (
 	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -638,6 +639,7 @@ type testEnclaveGuestCloudWorld struct {
 	metadata       *testEnclaveCloudMetadata
 	firewallSystem *testEnclaveFirewallSystem
 	quoter         *testEnclaveGuestQuoter
+	vtpm           *testEnclaveGuestVtpm
 	guest          *EnclaveGuestCloud
 	served         chan *EnclaveSettingsServer
 
@@ -655,11 +657,13 @@ func newTestEnclaveGuestCloudWorld(t *testing.T, bootstrap []byte, metadataOf fu
 	values, nonce := testEnclaveCloudLaunchValues(t, bootstrap, genesis[:])
 	world := &testEnclaveGuestCloudWorld{
 		bootstrap: bootstrap, genesis: genesis[:], nonce: nonce, metadata: metadataOf(values),
+		vtpm:           &testEnclaveGuestVtpm{},
 		firewallSystem: &testEnclaveFirewallSystem{}, quoter: &testEnclaveGuestQuoter{}, served: make(chan *EnclaveSettingsServer, 1),
 	}
 	guest, err := NewEnclaveGuestCloud(&EnclaveGuestCloudArgs{
 		Launch:       &EnclaveCloudMetadata{Cloud: cloud, Client: &http.Client{Transport: world.metadata}},
 		Quoter:       world.quoter,
+		GcpVtpm:      world.vtpm,
 		Firewall:     NewEnclaveHostFirewall(&EnclaveHostFirewallArgs{System: world.firewallSystem}),
 		TunInterface: "ur-ur",
 		Console: func(framed []byte) error {
@@ -799,6 +803,17 @@ func TestEnclaveGuestCloudBootsToJoin(t *testing.T) {
 		if asked := world.quoter.asked(); len(asked) != 1 || asked[0] != want || !bytes.HasSuffix(answer.GetEvidence(), want[:]) {
 			t.Errorf("%s: the quote's report data is not ur-enclave-v1's over the metadata's nonce, B and H", cloud)
 		}
+		// A subsequent challenge must never extend a second time.
+		if _, err := world.guest.Evidence(context.Background(), bytes.Repeat([]byte{0x9a}, len(world.nonce))); err != nil {
+			t.Fatal(err)
+		}
+		if cloud == EnclaveProviderGcp {
+			if world.vtpm.commands != 1 || world.vtpm.digest != sha256.Sum256(keysSha256[:]) {
+				t.Fatalf("Google SEV-SNP binding after two quotes: %+v", world.vtpm)
+			}
+		} else if world.vtpm.commands != 0 {
+			t.Fatal("AWS touched the Shielded VM PCR")
+		}
 		world.stateLock.Lock()
 		credential, attested := world.credential, world.attested
 		world.stateLock.Unlock()
@@ -904,5 +919,63 @@ func TestEnclaveGuestCloudRefusesOtherLaunch(t *testing.T) {
 	defer world.stateLock.Unlock()
 	if world.joined != nil || world.mounted != nil {
 		t.Errorf("the guest joined on settings it did not take")
+	}
+}
+
+// A Shielded VM vTPM transport accepting one specific TPM2_PCR_Extend command and recording the digest it received.
+// The tests inspect it only once Boot has returned or sent the settings server to the test.
+type testEnclaveGuestVtpm struct {
+	commands int
+	digest   [sha256.Size]byte
+	err      error
+}
+
+// Check the wire request independently of the code issuing it. The header names PCR 15, an empty password session
+// and one SHA-256 digest. Success carries no parameters and one continued password session.
+func (self *testEnclaveGuestVtpm) Send(command []byte) ([]byte, error) {
+	self.commands += 1
+	header, err := hex.DecodeString("800200000041000001820000000f0000000940000009000000000000000001000b")
+	if err != nil || len(command) != len(header)+sha256.Size || !bytes.HasPrefix(command, header) {
+		return nil, errors.New("expected one SHA-256 bank extend on PCR 15")
+	}
+	copy(self.digest[:], command[len(header):])
+	if self.err != nil {
+		return nil, self.err
+	}
+	return hex.DecodeString("80020000001300000000000000000000010000")
+}
+
+// Nothing reaches the console or enrollment without the extension on Google SEV-SNP. A command with an unknown
+// outcome may have run, so even a second boot call must leave the command count at one. TDX needs no vTPM.
+func TestEnclaveGuestCloudGcpBindingBeforeEnrollment(t *testing.T) {
+	bootstrap := testEnclaveCloudBootstrap(t, EnclaveProviderGcp, testConfigId("binding maker"))
+	newWorld := func() *testEnclaveGuestCloudWorld {
+		return newTestEnclaveGuestCloudWorld(t, bootstrap, testEnclaveCloudGcpMetadata, EnclaveProviderGcp)
+	}
+	for _, missing := range []bool{true, false} {
+		world := newWorld()
+		wantCount := 1
+		if missing {
+			world.guest.args.GcpVtpm = nil
+			wantCount = 0
+		} else {
+			world.vtpm.err = errors.New("the vTPM connection broke")
+		}
+		if err := world.guest.Boot(context.Background()); !errors.Is(err, ErrEnclaveGuestQuote) {
+			t.Fatalf("missing %t: %v", missing, err)
+		}
+		if err := world.guest.Boot(context.Background()); !errors.Is(err, ErrEnclaveBootFailed) {
+			t.Fatalf("second boot: %v", err)
+		}
+		if len(world.console) != 0 || world.credential != nil || world.vtpm.commands != wantCount {
+			t.Fatalf("missing %t: commands %d, console %d, enrolled %t", missing, world.vtpm.commands, len(world.console), world.credential != nil)
+		}
+	}
+	world := newWorld()
+	world.guest.guest.args.Quoter = &testEnclaveGuestTableQuoter{provider: "tdx_guest"}
+	stop := errors.New("stop at the console")
+	world.guest.args.Console = func(framed []byte) error { return stop }
+	if err := world.guest.Boot(context.Background()); !errors.Is(err, stop) || world.vtpm.commands != 0 {
+		t.Fatalf("Google TDX: %v, commands %d", err, world.vtpm.commands)
 	}
 }

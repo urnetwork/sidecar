@@ -110,6 +110,7 @@ type inferRouterArgs struct {
 
 // §6.4's router.
 type inferRouter struct {
+	tokenTimes       harnessTokenTimes
 	settings         *InferSettings
 	log              Logger
 	manifest         *InferManifest
@@ -142,6 +143,9 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 	remotePaths := args.RemotePaths
 	if remotePaths == nil {
 		remotePaths = newInferRemotePaths(nil, args.Settings, nil)
+	}
+	if plans, ok := remotePaths.paths[InferCatalogKindPlan].(*planPath); ok {
+		plans.checker, _ = args.Checker.(*inferSourceChecker)
 	}
 	manifest, manifestErr := args.Manifest, args.ManifestErr
 	if manifest == nil && manifestErr == nil {
@@ -223,7 +227,7 @@ func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 
 // The catalog before the checks: the local view, joined with the remote catalog's entries where there is one. A remote
 // catalog that fails or is refused leaves the local view, saying why no remote entry is offered.
-func (self *inferRouter) base(ctx context.Context) *InferCatalog {
+func (self *inferRouter) brokerCatalog(ctx context.Context) *InferCatalog {
 	local := self.local(ctx)
 	switch {
 	case self.remoteCatalogErr != nil:
@@ -248,7 +252,19 @@ func (self *inferRouter) baseForModel(ctx context.Context, model string) *InferC
 	if strings.HasPrefix(model, computeLocalProvider+"-") {
 		return self.local(ctx)
 	}
-	return self.base(ctx)
+	provider, _, _ := strings.Cut(model, "-")
+	if model != "" && !planLoginIdKnown(provider) {
+		return self.brokerCatalog(ctx)
+	}
+	base := self.local(ctx)
+	if model == "" {
+		base = self.brokerCatalog(ctx)
+	}
+	plans, _ := self.remotePaths.paths[InferCatalogKindPlan].(*planPath)
+	if plans == nil {
+		return base
+	}
+	return plans.join(ctx, base, provider)
 }
 
 // catalog, its entries shared, saying why it offers no remote entry.
@@ -370,7 +386,15 @@ func (self *inferRouter) prepare(ctx context.Context, request *InferRequest, exp
 		return nil, &InferError{Code: InferErrorModelRefused, Model: request.Model, Message: "a negative maximum output"}
 	}
 	catalog := self.baseForModel(ctx, request.Model)
-	resolution, err := catalog.Resolve(request.Model, request.Reasoning)
+	name := request.Model
+	if route := request.alternate; route != nil {
+		if _, err := inferAlternateCall(catalog, name, route.name); err != nil {
+			return nil, self.refusal(catalog, name, err)
+		}
+		name = route.name
+		ctx = inferCheckWithoutAsking(ctx)
+	}
+	resolution, err := catalog.Resolve(name, request.Reasoning)
 	if err != nil {
 		return nil, self.refusal(catalog, request.Model, err)
 	}
@@ -404,9 +428,13 @@ func inferModelSelectionMatches(expected *InferCatalogResolution, resolved *Infe
 	want, got := expected.Entry, resolved.Entry
 	if want == nil || expected.Name != resolved.Name || expected.Effort != resolved.Effort ||
 		want.Provider != got.Provider || want.Model != got.Model || want.Kind != got.Kind || want.Label != got.Label ||
-		want.HarnessMode != got.HarnessMode || want.ContextWindow != got.ContextWindow || want.MaxOutput != got.MaxOutput ||
+		want.HarnessStrength != got.HarnessStrength || want.Frontier != got.Frontier ||
+		want.Measured != got.Measured || want.MeasuredOn != got.MeasuredOn || want.ContextWindow != got.ContextWindow || want.MaxOutput != got.MaxOutput ||
 		want.Tools != got.Tools || want.ToolBudget != got.ToolBudget {
 		return false
+	}
+	if got.Kind == InferCatalogKindPlan {
+		return want.plan != nil && got.plan != nil && *want.plan == *got.plan
 	}
 	if got.Kind == InferCatalogKindLocal {
 		// Admission binds the release file set. The host chooses its accelerator and file within that set.
@@ -453,7 +481,7 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 			return nil, refused(newInferError(InferErrorModelRefused, "no local engine runs on this host"))
 		}
 		return engine.Generate, nil
-	case InferCatalogKindTee, InferCatalogKindDirect:
+	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan:
 		path, inferError := self.remotePaths.path(call.Entry.Kind)
 		if inferError != nil {
 			return nil, refused(inferError)
@@ -477,10 +505,19 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		return nil, refused
 	}
 	emit := stream.emit
-	if self.usage != nil {
+	var charge *inferTurnCharge
+	if call.Request != nil {
+		charge = call.Request.turnCharge
+	}
+	if self.usage != nil || charge != nil {
 		emit = func(event *InferEvent) {
 			if event != nil && event.Kind == InferEventUsage && event.Usage != nil {
-				self.usage(call, event.Usage)
+				if charge != nil {
+					charge.record(event.Usage)
+				}
+				if self.usage != nil {
+					self.usage(call, event.Usage)
+				}
 			}
 			stream.emit(event)
 		}
@@ -489,6 +526,9 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		defer tracked()
 		defer cancelCall()
 		err := source(callCtx, call, emit)
+		if charge != nil {
+			charge.finish()
+		}
 		stream.finish(err)
 	}()
 	go stream.run(ctx)

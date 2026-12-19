@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// Rebuild the tool declarations of a projected lean turn from its verified session path.
+// Rebuild the tool declarations of a projected weak turn from its verified session path.
 // Reject stale proposals before activation or on recovery.
 // Publication still needs the turn owner's settled execution and an atomic branch decision.
 
@@ -17,7 +17,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-var errHarnessToolLoadRender = errors.New("the lean tool catalog does not match the recorded turn")
+var errHarnessToolLoadRender = errors.New("the weak tool catalog does not match the recorded turn")
 
 // The static tool role must still agree at recovery. Per-call dynamic tiers and approval
 // decisions continue through the ordinary dispatcher.
@@ -99,11 +99,11 @@ func (self *harnessToolLoadProjection) render(view *SessionRunView, call *protoc
 			SessionNodeCheck(child.Body, &SessionNodeCheckArgs{ParentChainSha256: body.GetChainSha256()}) != nil {
 			return nil, errHarnessToolLoadRender
 		}
-		if _, transition := harnessModeTransitionTail(entry); transition {
+		if _, transition := harnessStrengthTransitionTail(entry); transition {
 			return nil, errHarnessToolLoadRender
 		}
 		if entry.Type() == HarnessPiEntryModelChange && !modelChecked {
-			if harnessModelChangeMode(entry) != HarnessModeLean || entry.object.str("modelId") != patch.selection.Name ||
+			if harnessModelChangeStrength(entry) != HarnessStrengthWeak || entry.object.str("modelId") != patch.selection.Name ||
 				entry.object.str("provider") != patch.selection.Entry.Provider {
 				return nil, errHarnessToolLoadRender
 			}
@@ -177,7 +177,7 @@ func (self *harnessToolLoadPatch) rebind(ctx context.Context, settings *HarnessS
 	if self == nil || self.next == nil || self.next.declarations == nil || projection == nil || registry == nil ||
 		settings == nil || self.profile != profile || !slices.Equal(self.ceiling, ceiling) ||
 		selection == nil || selection.Entry == nil || selection.Name == "" || selection.Entry.Unavailable != "" || !selection.Entry.Tools ||
-		selection.Entry.HarnessMode != HarnessModeLean || self.selection.Alias != selection.Alias ||
+		selection.Entry.HarnessStrength != HarnessStrengthWeak || self.selection.Alias != selection.Alias ||
 		(selection.Entry.Kind == InferCatalogKindLocal && (selection.Entry.Local == nil || len(selection.Entry.Local.Files) == 0 || slices.Contains(selection.Entry.Local.Files, nil))) ||
 		!inferModelSelectionMatches(&self.selection, selection) {
 		return nil, errHarnessToolLoadSnapshot

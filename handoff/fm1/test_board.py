@@ -1,6 +1,7 @@
 """Exercise dispatch, receipt checks and overlapping writers with isolated state."""
 import json
 import runpy
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -35,6 +36,74 @@ class BoardTest(unittest.TestCase):
     def lane(self, lid, items):
         """Write a lane using the live board schema."""
         (self.lanes / (lid + ".json")).write_text(json.dumps(dict(id=lid, items=items)))
+
+    def dispatch(self, *options):
+        """Run the same selector the coordinator uses on a fresh receipt snapshot."""
+        return subprocess.check_output([str(directory / "board-progress"), "--root",
+                                        str(self.root), *options], text=True)
+
+    def test_codex_assignments(self):
+        """Hand off only current, ready members under the requested Codex profile."""
+        [first] = json.loads(self.dispatch("--codex"))
+        self.assertEqual(first["task_name"], "fm1_02_active")
+        self.assertEqual(first["model"], "gpt-6.3-astra")
+        self.assertEqual(first["reasoning_effort"], "xhigh")
+        self.assertEqual(first["fork_turns"], "none")
+        for phrase in ("02-active", "child", "BRIEF.md", "LANES.md", "connect/CODESTYLE.md",
+                       "Objective", "Deliverables", "Acceptance", "--verify"):
+            self.assertIn(phrase, first["message"])
+        self.assertNotIn("01-old", first["message"])
+        self.assertEqual(json.loads(self.dispatch("--codex", "--lane", "01-old")), [])
+        record(self.status, "child", "queued", "handoff")
+        self.assertEqual(json.loads(self.dispatch("--codex")), [])
+        record(self.status, "child", "verified", "present")
+        [next_task] = json.loads(self.dispatch("--codex", "--lane", "02-active"))
+        self.assertIn("move", next_task["message"])
+
+    def test_legacy_launch_inherits_model(self):
+        """Legacy scripts use the host model and never downgrade evidence reviews."""
+        [launch] = [json.loads(line.split(": ", 1)[1])
+                    for line in self.dispatch("--launch").splitlines() if "open items)" in line]
+        self.assertNotIn("model", launch)
+        self.assertEqual(launch["effort"], "xhigh")
+        self.assertEqual(launch["lane"], "02-active")
+
+    def test_codex_special_roles(self):
+        """The same model and common instructions reach every dedicated role."""
+        for role in ("lander", "fold", "server", "android", "tip-0640", "tip-0710", "tip-1200"):
+            [task] = json.loads(self.dispatch("--codex", "--role", role))
+            self.assertEqual(task["model"], "gpt-6.3-astra")
+            self.assertEqual(task["reasoning_effort"], "xhigh")
+            self.assertIn("BRIEF.md", task["message"])
+            self.assertIn("LANES.md", task["message"])
+            self.assertIn("connect/CODESTYLE.md", task["message"])
+            self.assertIn("workflows/", task["message"])
+
+    def test_reporting_in_every_assignment(self):
+        """Every Codex role keeps private evidence and relays material changes."""
+        for role in ("", "lander", "fold", "server", "android", "tip-0640", "tip-0710", "tip-1200"):
+            options = ["--role", role] if role else []
+            [task] = json.loads(self.dispatch("--codex", *options))
+            for phrase in ("long interruptible waits", "changed blockers", "full evidence on disk"):
+                self.assertIn(phrase, task["message"])
+
+    def test_installation_includes_legacy_aliases(self):
+        """A stale alias or a lost executable bit must fail the installation check."""
+        check = runpy.run_path(str(directory / "check_workflows.py"))
+        files = check["manifest"]()
+        stack = self.root / ".stack"
+        for relative, expected in files.items():
+            (stack / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(expected, stack / relative)
+        self.assertEqual(list(check["discrepancies"](stack, files)), [])
+        fm = self.lanes.parent
+        (fm / "fm1-lane.js").write_text("retired")
+        (fm / "fm1-lane-v2.js").unlink()
+        (fm / "workflows/unreviewed.js").write_text("")
+        (fm / "board-progress").chmod(0o600)
+        errors = list(check["discrepancies"](stack, files))
+        self.assertCountEqual([e.split("/")[-1] for e in errors],
+                              ["fm1-lane.js", "fm1-lane-v2.js", "unreviewed.js", "board-progress"])
 
     def test_pipeline_is_a_partition(self):
         """A saved revision cannot advance the completed count or hide a wait."""

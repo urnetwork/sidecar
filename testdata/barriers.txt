@@ -219,8 +219,6 @@ barrier compute.tunnel.upgrade.after computeservice/tunnel.go
 barrier compute.tunnel.upgrade.before computeservice/tunnel.go
 barrier compute_abuse_hold.commit.after controller/compute_abuse_hold.go
 barrier compute_abuse_hold.commit.before controller/compute_abuse_hold.go
-barrier compute_auto_renew.charge.after controller/compute_auto_renew.go
-barrier compute_auto_renew.charge.before controller/compute_auto_renew.go
 barrier compute_book.commit.after controller/compute_book.go
 barrier compute_book.commit.before controller/compute_book.go
 barrier compute_book.drop.after controller/compute_book.go
@@ -701,6 +699,7 @@ barrier identity.revoke.cloud.after identity_revoke_cloud.go
 barrier identity.revoke.cloud.before identity_revoke_cloud.go
 barrier identity.revoke.cloud.binding.before identity_revoke_cloud.go
 barrier identity.revoke.cloud.follower.before identity_revoke_cloud_follower.go
+barrier identity.revoke.cloud.state.wait identity_revoke_cloud.go
 barrier identity.revoke.cosign.after identity_revoke_cosign.go
 barrier identity.revoke.cosign.before identity_revoke_cosign.go
 barrier identity.revoke.effects.after identity_revoke_device.go
@@ -870,6 +869,8 @@ barrier mail.vault.reverse_alias_key.after mail_vault.go
 barrier mail.vault.reverse_alias_key.before mail_vault.go
 barrier mail.vault.write.after mail_vault.go
 barrier mail.vault.write.before mail_vault.go
+barrier mail_remote_wake.send.after mail_remote_wake.go
+barrier mail_remote_wake.send.before mail_remote_wake.go
 barrier mxedge.closed_handshake_read.after mxedgeservice/closed_handshake.go
 barrier mxedge.closed_handshake_read.before mxedgeservice/closed_handshake.go
 barrier mxedge.closed_handshake_write.after mxedgeservice/closed_handshake.go
@@ -1363,6 +1364,8 @@ secret connect_access_token oauth_flow.go
 secret connect_access_token oauth_here.go
 secret connect_code cloud_gcp_signin.go
 secret connect_code oauth_flow.go
+secret connect_code plan_signin_chatgpt.go
+secret connect_code plan_signin_grok.go
 secret connect_identity_seed identity_connect.go
 secret connect_identity_seed sidecar_new_connect.go
 secret connect_pkce_verifier oauth_flow.go
@@ -1371,6 +1374,7 @@ secret connect_sequence_tls_key sidecar_new_connect.go
 secret connection_credential oauth_flow.go
 secret connection_credential oauth_revoke.go
 secret connection_credential oauth_store.go
+secret connection_credential plan_signin.go
 secret connection_credential plan_store.go
 secret delegation_reader_seed config_authkey.go
 secret delegation_reader_seed identity_admission.go
@@ -1462,6 +1466,7 @@ secret service_token api_routes_core.go
 secret share_secret socket_share.go
 secret smtp_x_ur_ref_key smtpedgeservice/attribution.go
 secret smtp_x_ur_ref_key smtpedgeservice/issue.go
+secret socket_ticket_lease_key socketsservice/registrations.go
 secret socket_ticket_seed socketsservice/ticket_keys.go
 secret spool_private_key record_spool.go
 secret spool_private_key record_spool_locked.go

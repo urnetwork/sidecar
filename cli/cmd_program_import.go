@@ -160,6 +160,9 @@ func urProgramImportSheetText(sheet *sidecar.ProgramImportReview) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "Import of %s (a %s program where it came from)\n", sidecar.HarnessSanitizeLine(sheet.Name),
 		sidecar.HarnessSanitizeLine(string(sheet.FileKind)))
+	if sheet.TemplateOrigin != "" {
+		fmt.Fprintf(&text, "  %s\n", sidecar.HarnessSanitizeLine(sheet.TemplateOrigin))
+	}
 	if sheet.Description != "" {
 		fmt.Fprintf(&text, "  %s\n", sidecar.HarnessSanitizeLine(sheet.Description))
 	}

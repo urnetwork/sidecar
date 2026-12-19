@@ -44,10 +44,18 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "harness continue --enclave", owner: "CTXH-M14-01"},
 	// the catalog, local models and the person's models key (§6.3, §6.5, §16.4)
 	{form: "models --local --tee --provider", owner: "INFER-M11-08"},
+	{form: "models show", owner: "HSTR-2"},
 	{form: "models pull", owner: "INFER-M11-08"},
 	{form: "models settings", owner: "INFER-M11-08"},
 	{form: "models set --default --tee-only --sign-in-mail --allow --harness --tier", owner: "INFER-M11-08"},
 	{form: "infer --model", owner: "INFER-M11-08"},
+	// Personal plans, their exits and the desktop gateway (§30)
+	{form: "plan ls --json", owner: "PLAN-M12-15"},
+	{form: "plan connect", owner: "PLAN-M12-15"},
+	{form: "plan disconnect", owner: "PLAN-M12-15"},
+	{form: "plan replace", owner: "PLAN-M12-15"},
+	{form: "plan gateway --harness", owner: "PLAN-M12-17"},
+	{form: "models set --egress --provider", owner: "PLAN-M12-15"},
 	// disclosures (§2.8)
 	{form: "disclosures --json", owner: "CTRUST-M11-01"},
 	{form: "disclosures ack", owner: "CTRUST-M12-01"},
@@ -383,7 +391,7 @@ func TestComputeCommandsFailAPlantedGap(t *testing.T) {
 
 // The families of the daemon's compute methods, by the prefix each area's methods take.
 var testComputeDaemonMethodPrefixes = []string{
-	"harness.", "compute.", "models.", "infer.", "gateway.", "enclave.", "enclaves.", "ssh.", "git.", "agents.",
+	"harness.", "plan.", "compute.", "models.", "infer.", "gateway.", "enclave.", "enclaves.", "ssh.", "git.", "agents.",
 	"websearch.", "web_search.", "fetch.", "listeners.", "calendar.", "connections.", "connect.", "safety.", "support.",
 }
 

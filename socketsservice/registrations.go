@@ -28,8 +28,12 @@
 //  9. pairs (QD-656): an accepted tls/ or smtp/ entry renews the client's pairs, at most once an
 //     EdgePairTouchInterval in this process; a call after which the client's set holds no tls/ or smtp/ name,
 //     having removed one, removes its pairs at S's position, leaving a floor
-//  10. the answer: statuses, the stored set_version, server_time, ticket keys, the urnetwork-edge network,
-//     and whether §20 has stopped the network's new streams
+//  10. the answer: statuses, each ok entry's lease ticket_key (D-SOCK-23), the stored set_version, server_time,
+//     the evidence keys, the urnetwork-edge network, and whether §20 has stopped the network's new streams
+//
+// Lease keys (owner decision 821, D-SOCK-23). Step 6 draws a fresh ticket_key for each allowed entry, and the store
+// keeps the one a live lease of the same listen_id holds already, so the listener hears the same key at each
+// heartbeat and a fresh one once its lease was lost. The answer goes over TLS with no X25519 fallback (§6.9).
 //
 // Every verdict is the gate's, on the state it verified (X3); the store's positions only refuse writes. No
 // SocketHint is sent: the caller holds its answer. Nothing here logs a name (I-13). Safe for concurrent use.
@@ -38,6 +42,7 @@ package socketsservice
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -84,6 +89,18 @@ type socketPageEntry struct {
 	// The registration with §9.5's defaults applied, for an allowed entry.
 	stored *sidecar.SocketRegistration
 	status sidecar.SocketRegistrationStatus
+	// An ok entry's lease ticket_key, as the store kept it (D-SOCK-23).
+	ticketKey []byte
+}
+
+// A fresh lease ticket_key (§9.6, D-SOCK-23): sidecar.SocketTicketKeyByteCount random bytes.
+func newSocketLeaseTicketKey() ([]byte, error) {
+	ticketKey := make([]byte, sidecar.SocketTicketKeyByteCount)
+	if _, err := rand.Read(ticketKey); err != nil {
+		return nil, err
+	}
+	testHookSecret("socket_ticket_lease_key", ticketKey)
+	return ticketKey, nil
 }
 
 // Handles POST /socket/registrations.
@@ -103,6 +120,7 @@ func (self *SocketsService) serveRegistrations(w http.ResponseWriter, r *http.Re
 			result = self.registrationAnswer(nil)
 		}
 		result.Statuses = nil
+		result.LeaseTicketKeys = nil
 		result.Error = refusal.socketError()
 		self.countRegistrationCall(socketRegistrationResultOf(refusal.code))
 	default:
@@ -212,6 +230,7 @@ func (self *SocketsService) registrations(r *http.Request) (*sidecar.SocketRegis
 		KeyStart:         args.KeyStart,
 		KeyEnd:           args.KeyEnd,
 		Registrations:    []*sidecar.SocketRegistration{},
+		TicketKeys:       [][]byte{},
 		RefusedNameKeys:  [][]byte{},
 	}
 	allowedEntries := []*socketPageEntry{}
@@ -219,7 +238,12 @@ func (self *SocketsService) registrations(r *http.Request) (*sidecar.SocketRegis
 	for _, entry := range entries {
 		switch entry.verdict {
 		case socketEntryAllowed:
+			ticketKey, err := newSocketLeaseTicketKey()
+			if err != nil {
+				return answer, socketRefusalOf(sidecar.SocketErrorCodeUnavailable, self.settings.MaxRetryAfter)
+			}
 			page.Registrations = append(page.Registrations, entry.stored)
+			page.TicketKeys = append(page.TicketKeys, ticketKey)
 			allowedEntries = append(allowedEntries, entry)
 		case socketEntryRefused:
 			page.RefusedNameKeys = append(page.RefusedNameKeys, entry.name.nameKey())
@@ -269,6 +293,7 @@ func (self *SocketsService) registrations(r *http.Request) (*sidecar.SocketRegis
 			entry.status = sidecar.SocketRegistrationStatusTaken
 		default:
 			entry.status = sidecar.SocketRegistrationStatusOk
+			entry.ticketKey = outcome.TicketKey
 			if position < outcome.PriorPolicyVersion {
 				self.gate.Observe(networkId, outcome.PriorPolicyVersion)
 			}
@@ -302,8 +327,13 @@ func (self *SocketsService) registrations(r *http.Request) (*sidecar.SocketRegis
 		return answer, socketRefusalOf(sidecar.SocketErrorCodeUnavailable, self.settings.FencedRetryAfter)
 	}
 	answer.Statuses = make([]sidecar.SocketRegistrationStatus, len(entries))
+	answer.LeaseTicketKeys = make([][]byte, len(entries))
 	for index, entry := range entries {
 		answer.Statuses[index] = entry.status
+		answer.LeaseTicketKeys[index] = []byte{}
+		if entry.status == sidecar.SocketRegistrationStatusOk && len(entry.ticketKey) == sidecar.SocketTicketKeyByteCount {
+			answer.LeaseTicketKeys[index] = bytes.Clone(entry.ticketKey)
+		}
 	}
 	return answer, nil
 }

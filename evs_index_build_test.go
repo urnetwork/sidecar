@@ -172,8 +172,12 @@ func TestIndexBuildTwoBuildersWriteEqualPlaintext(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(ref.names) != 3 {
+			t.Fatalf("the first build collected %d of three file names", len(ref.names))
+		}
 		plan, err := indexPlanBuild(context.Background(), &indexBuildPlanArgs{
 			view: view, root: view.writeRoot(), listing: listing, entries: entries,
+			names:   ref.names,
 			rows:    []*protocol.IndexCoverage{{RefId: ref.refId.Bytes(), Version: ref.horizon, Horizon: true}},
 			builder: builder, signedTimeMs: world.now.UnixMilli(), padKey: testPadKey(t, 2), tables: testHeadTables,
 		})

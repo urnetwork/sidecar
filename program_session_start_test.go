@@ -476,3 +476,56 @@ func TestNewSessionStartsPromptProgram(t *testing.T) {
 		t.Fatalf("the vault holds %d versions of the program", len(versions))
 	}
 }
+
+// Check that a new run receives only the redacted first turn through the daemon.
+func TestPromptProgramRedactedFirstTurnThroughDaemonAndRunAgain(t *testing.T) {
+	host := newTestProgramHost(t)
+	host.router.answers = []string{"Prepared.", "Updated.", "Repeated."}
+	agent, _ := host.newSession("report")
+	id := *sidecar.HarnessAgentProgramForTest(agent)
+	secret := "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+	first := "Prepare the report\n\tRotate " + secret + " before sending."
+	later := "Do not replay this later turn."
+	want, _ := host.redactor.RedactKind(sidecar.RecordKindProgram, []byte(first))
+	if bytes.Contains(want, []byte(secret)) {
+		t.Fatal("redaction fixture did not match")
+	}
+	host.prompt(agent, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, first)
+	host.prompt(agent, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, later)
+	versions := host.versionsOf(id)
+	body := &protocol.ProgramBody{}
+	if len(versions) != 1 || proto.Unmarshal(versions[0].Body, body) != nil ||
+		body.GetStartingPrompt() != string(want) || bytes.Contains(versions[0].Body, []byte(secret)) ||
+		bytes.Contains(versions[0].Body, []byte(later)) {
+		t.Fatal("the vault did not preserve only the redacted first prompt")
+	}
+	view, err := json.Marshal(host.programVersion(id))
+	if err != nil || bytes.Contains(view, []byte("before sending")) {
+		t.Fatal("the program view exposed the task")
+	}
+	agent.Close()
+	run, err := sidecar.NewProgramRun(&sidecar.ProgramRunSources{Program: host.store.Get,
+		Harness: func() (*sidecar.Harness, error) { return host.harness, nil }}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := run.Start(t.Context(), &sidecar.ProgramRunArgs{Program: id, Confirmed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, ok := host.harness.Agent(result.Agent)
+	if !ok || result.Run == agent.Run().Id() {
+		t.Fatal("Run again did not start a new entry")
+	}
+	host.idle(repeated)
+	calls := host.router.made()
+	if len(calls) != 3 || len(calls[2].Messages) < 2 ||
+		calls[2].Messages[len(calls[2].Messages)-1].Text() != string(want) {
+		t.Fatal("Run again did not deliver exactly the redacted first prompt")
+	}
+	for _, message := range calls[2].Messages {
+		if bytes.Contains([]byte(message.Text()), []byte(secret)) || bytes.Contains([]byte(message.Text()), []byte(later)) {
+			t.Fatal("the new entry received history or an original credential")
+		}
+	}
+}

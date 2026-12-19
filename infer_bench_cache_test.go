@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Follow measured cache rates from a signed policy through provider selection.
 package sidecar
 
 import (

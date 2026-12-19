@@ -20,12 +20,11 @@ import (
 
 // The config and its immutable ACL at one point in time.
 type configRecordAuth struct {
-	state          *ConfigState
-	acl            *AclState
-	at             time.Time
-	logsOnce       sync.Once
-	logs           RecordLogIds
-	memberVaultIds map[Id]Id
+	state    *ConfigState
+	acl      *AclState
+	at       time.Time
+	logsOnce sync.Once
+	logs     RecordLogIds
 }
 
 // The record's authorization against a published snapshot. An absent snapshot or unusable ACL grants nothing.
@@ -210,7 +209,6 @@ func (self *configRecordAuth) loadLogs() {
 	self.logsOnce.Do(func() {
 		team := self.state.TeamSettings()
 		self.logs = RecordLogIds{Team: team.Team, TeamCost: team.RecordCost}
-		self.memberVaultIds = map[Id]Id{}
 		earlier := func(repo *protocol.AclRepo, current Id) bool {
 			return current == (Id{}) || directoryRepoCreatedAt(repo) < directoryRepoCreatedAt(self.acl.Repo(current))
 		}
@@ -220,10 +218,6 @@ func (self *configRecordAuth) loadLogs() {
 				continue
 			}
 			switch repo.GetKind() {
-			case protocol.RepoKind_REPO_KIND_VAULT:
-				if owner, err := IdFromBytes(repo.GetOwnerMemberId()); err == nil && earlier(repo, self.memberVaultIds[owner]) {
-					self.memberVaultIds[owner] = id
-				}
 			case protocol.RepoKind_REPO_KIND_DIRECTORY:
 				if self.logs.DirectoryId == nil || earlier(repo, *self.logs.DirectoryId) {
 					self.logs.DirectoryId = &id
@@ -257,8 +251,7 @@ func (self *configRecordAuth) Logs() *RecordLogIds {
 
 // The member's live vault with the earliest creation.
 func (self *configRecordAuth) Vault(memberId Id) (Id, bool) {
-	self.loadLogs()
-	id, ok := self.memberVaultIds[memberId]
+	id, ok := self.acl.memberVaultIds[memberId]
 	return id, ok
 }
 

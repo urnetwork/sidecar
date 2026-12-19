@@ -206,7 +206,7 @@ func TestQuotaLimitsJsonRoundTrip(t *testing.T) {
 }
 
 // GET /sidecar/limits's grace fields (§20.7; owner decision 816): a lapse's or a chosen downgrade's kind and end are
-// read; a kind outside "", lapse and chosen, an end with no kind, or a negative hosted count is not the route's answer.
+// read; an unknown kind, an end with no kind, or a negative hosted count is not the route's answer.
 func TestSidecarApiLimitsGrace(t *testing.T) {
 	for _, c := range []struct {
 		body  string
@@ -216,6 +216,7 @@ func TestSidecarApiLimitsGrace(t *testing.T) {
 	}{
 		{body: `{"tier":"free","limits":{},"grace_kind":"lapse","grace_end_time":"2027-03-06T12:00:00Z","stored_byte_count":5}`, kind: "lapse", end: "2027-03-06T12:00:00Z", valid: true},
 		{body: `{"tier":"free","limits":{},"grace_kind":"chosen","grace_end_time":"2027-01-05T00:00:00Z"}`, kind: "chosen", end: "2027-01-05T00:00:00Z", valid: true},
+		{body: `{"tier":"pro","limits":{"storage":0},"grace_kind":"change","grace_end_time":"2027-03-06T12:00:00Z"}`, kind: "change", end: "2027-03-06T12:00:00Z", valid: true},
 		{body: `{"tier":"pro","limits":{}}`, valid: true},
 		{body: `{"tier":"free","limits":{},"grace_kind":"paid","grace_end_time":"2027-03-06T12:00:00Z"}`},
 		{body: `{"tier":"free","limits":{},"grace_kind":"Lapse"}`},

@@ -67,9 +67,17 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 			t.Errorf("the step %s does not follow %s", id, order[i-1])
 		}
 	}
-	// entry 23's 2026-12-16 amendment follows it (tier-credit-expiry)
-	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] || index["compute_account_credit_expire"] != len(steps)-1 {
-		t.Errorf("compute_paygo and then credit expiry's column are not BAL's last steps")
+	// Keep the already linked credit, lookup and suspension steps in order before metered billing.
+	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] ||
+		index["compute_account_credit_expire"]+1 != index["compute_op_x402_topup"] ||
+		index["compute_op_x402_topup"]+1 != index["compute_account_storage_warned_lead_days"] ||
+		index["compute_account_storage_warned_lead_days"]+1 != index["compute_account_storage_warned_time"] ||
+		index["compute_account_storage_warned_time"]+1 != index["compute_paygo_setup"] ||
+		index["compute_paygo_setup"]+1 != index["compute_paygo_usage"] ||
+		index["compute_paygo_usage"]+1 != index["compute_paygo_usage_period"] ||
+		index["compute_paygo_usage_period"]+1 != index["compute_paygo_sub"] ||
+		index["compute_paygo_sub"] != len(steps)-1 {
+		t.Errorf("expected paygo, credit expiry, x402, storage warnings and metered billing at the end of the ledger")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)
 	for table, printed := range testComputePrintedTables {
@@ -145,7 +153,7 @@ func TestComputeTierLedgerIdentifiers(t *testing.T) {
 	}
 	span := []int16{0, 1, 2, 3, 4, 5, 6, 7, 8}
 	check("charge kind", collect(span, func(n int16) (string, bool) { return ComputeChargeKind(n).String(), ComputeChargeKind(n).Valid() }),
-		map[int16]string{1: "inference", 2: "enclave_run", 3: "enclave_disk", 4: "enclave_host_egress", 5: "adjustment", 6: "web_search", 7: "storage"})
+		map[int16]string{1: "inference", 2: "enclave_run", 3: "enclave_disk", 4: "enclave_host_egress", 5: "adjustment", 6: "web_search", 7: "storage", 8: "x402_topup"})
 	check("lot kind", collect(span, func(n int16) (string, bool) { return ComputeLotKind(n).String(), ComputeLotKind(n).Valid() }),
 		map[int16]string{1: "purchase", 2: "subscription", 3: "promotion", 4: "adjustment", 5: "paygo_block"})
 	check("market", collect(span, func(n int16) (string, bool) { return ComputeMarket(n).String(), ComputeMarket(n).Valid() }),
@@ -161,11 +169,11 @@ func TestComputeTierLedgerIdentifiers(t *testing.T) {
 	}), map[int16]string{1: "person", 2: "tier_renewal", 3: "balance_renewal", 4: "hourly_recompute"})
 	check("paygo state", collect(span, func(n int16) (string, bool) { return ComputePaygoState(n).String(), ComputePaygoState(n).Valid() }),
 		map[int16]string{1: "on", 2: "suspended", 3: "off"})
-	// storage is written at launch, is no enclave's kind, and is the last of §9.6's kinds
+	// storage is written at launch, is no enclave's kind
 	if !ComputeChargeKindStorage.Written() || ComputeChargeKindStorage.Enclave() {
 		t.Error("storage is not a written, non-enclave kind")
 	}
-	if kinds := ComputeChargeKinds(); kinds[len(kinds)-1] != ComputeChargeKindStorage {
+	if kinds := ComputeChargeKinds(); kinds[len(kinds)-2] != ComputeChargeKindStorage || kinds[len(kinds)-1] != ComputeChargeKindX402Topup || ComputeChargeKindX402Topup.Written() {
 		t.Errorf("the kinds end with %s", kinds[len(kinds)-1])
 	}
 }
@@ -266,16 +274,20 @@ func TestComputeTierLedgerSettingsDefaults(t *testing.T) {
 		{"StorageChargeInterval", settings.StorageChargeInterval, time.Hour},
 		{"StorageRetentionTime", settings.StorageRetentionTime, 720 * time.Hour},
 		{"ReserveEstimateAboveNanoUsd", settings.ReserveEstimateAboveNanoUsd, usd(1)},
+		// §48.11's "When the balance runs out" (Q-TIER-22): deleted 30 days after suspension
+		{name: "StorageSuspendDeleteAfter", got: settings.StorageSuspendDeleteAfter, want: 30 * day},
 		// §48.13 and §48.17
 		{"MonthReserveTime", settings.MonthReserveTime, 30 * day},
 		{"MonthReserveWarning", settings.MonthReserveWarning, 3 * day},
 		{"ReserveRetention", settings.ReserveRetention, 400 * day},
-		// kept until tier-month-reserve-shapes replaces it at M14
-		{"IndexerReserveTime", settings.IndexerReserveTime, 7 * day},
 	} {
 		if f.got != f.want {
 			t.Errorf("%s defaults to %v, want %v", f.name, f.got, f.want)
 		}
+	}
+	// §48.11: warnings at 14, 7 and 1 days before the deletion (Q-TIER-22)
+	if !slices.Equal(settings.StorageSuspendWarningLeadDays, []int{14, 7, 1}) {
+		t.Errorf("the storage deletion's warnings default to %v", settings.StorageSuspendWarningLeadDays)
 	}
 	// §48.4's order, each tier's price and grant (CO-121, Q-TIER-1, Q-TIER-12)
 	want := []ComputeTierPlanSettings{

@@ -8,6 +8,10 @@
 //	               every renewal, each renewal a new order id (GPA.…..0, ..1, …), the plan's latestSuccessfulOrderId
 //	               moving with it; a replacement plan a new token whose linkedPurchaseToken names the old, which
 //	               expires
+//	billing retry  FailRenewal puts a subscription in its grace period, or on hold, its renewal unbilled
+//	               (SUBSCRIPTION_IN_GRACE_PERIOD, SUBSCRIPTION_ON_HOLD); RecoverRenewal bills it at last, a new order id
+//	               and SUBSCRIPTION_RECOVERED; the compute tiers replace Pro's subscription, and one another, by
+//	               Replace, which Play prorates (§48.6)
 //	voids          purchases.voidedpurchases list, and orders' refund (revoke=true) for a gone network's purchase
 //	notifications  real-time developer notifications as Pub/Sub pushes them: {"message": {"data": base64 of the
 //	               DeveloperNotification, "messageId", "publishTime"}, "subscription"}, under an Authorization bearer
@@ -81,7 +85,10 @@ const FakePlayIdTokenIssuer = "https://accounts.google.com"
 // Play's notification types the fake sends (RTDN's): identifiers.
 const (
 	FakePlayOneTimePurchased       = 1
+	FakePlaySubscriptionRecovered  = 1
 	FakePlaySubscriptionRenewed    = 2
+	FakePlaySubscriptionOnHold     = 5
+	FakePlaySubscriptionInGrace    = 6
 	FakePlaySubscriptionPurchased  = 4
 	FakePlaySubscriptionExpired    = 13
 	FakePlaySubscriptionRevoked    = 12
@@ -119,6 +126,8 @@ type fakePlaySubscription struct {
 	linkedPurchaseToken string
 	autoRenew           bool
 	test                bool
+	// in Play's billing retry, the last renewal unbilled
+	retrying bool
 }
 
 // One voided purchase, as voidedpurchases lists it.
@@ -549,6 +558,49 @@ func (self *FakePlay) Replace(token string, purchase *FakePlayPurchase) (string,
 		replacement.ObfuscatedAccountId = old.obfuscatedAccountId
 	}
 	return self.subscribeWithLock(&replacement, old.token)
+}
+
+// The subscription's renewal fails to bill: Play's billing retry, the subscription in its grace period, or on hold where
+// onHold says, SUBSCRIPTION_IN_GRACE_PERIOD or SUBSCRIPTION_ON_HOLD queued; no order is made.
+func (self *FakePlay) FailRenewal(token string, onHold bool) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	subscription := self.subscriptionWithLock(token)
+	if subscription == nil {
+		return ErrFakeStoreUnknown
+	}
+	if subscription.state != "SUBSCRIPTION_STATE_ACTIVE" && subscription.state != "SUBSCRIPTION_STATE_IN_GRACE_PERIOD" {
+		return fmt.Errorf("%w: the subscription is %s", ErrFakeStoreState, subscription.state)
+	}
+	subscription.state, subscription.retrying = "SUBSCRIPTION_STATE_IN_GRACE_PERIOD", true
+	notificationType := FakePlaySubscriptionInGrace
+	if onHold {
+		subscription.state, notificationType = "SUBSCRIPTION_STATE_ON_HOLD", FakePlaySubscriptionOnHold
+	}
+	return self.pushWithLock("subscriptionNotification", notificationType, map[string]any{
+		"subscriptionNotification": map[string]any{"version": "1.0", "notificationType": notificationType, "purchaseToken": subscription.token, "subscriptionId": subscription.productId},
+	})
+}
+
+// The billing retry succeeds: the renewal FailRenewal left unbilled is billed at last, a new order id, the expiry a
+// period on, the subscription active, and SUBSCRIPTION_RECOVERED queued. Answers the new order id.
+func (self *FakePlay) RecoverRenewal(token string) (string, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	subscription := self.subscriptionWithLock(token)
+	if subscription == nil {
+		return "", ErrFakeStoreUnknown
+	}
+	if !subscription.retrying {
+		return "", fmt.Errorf("%w: no billing retry runs", ErrFakeStoreState)
+	}
+	subscription.state, subscription.retrying = "SUBSCRIPTION_STATE_ACTIVE", false
+	subscription.latestOrderId = fmt.Sprintf("%s..%d", subscription.baseOrderId, subscription.renewalCount)
+	subscription.renewalCount += 1
+	subscription.expiryTime = subscription.expiryTime.AddDate(0, self.play.SubscriptionPeriodMonths, 0)
+	return subscription.latestOrderId, self.pushWithLock("subscriptionNotification", FakePlaySubscriptionRecovered, map[string]any{
+		"subscriptionNotification": map[string]any{"version": "1.0", "notificationType": FakePlaySubscriptionRecovered, "purchaseToken": subscription.token, "subscriptionId": subscription.productId},
+	})
 }
 
 // The subscription's newest order id, empty for none.

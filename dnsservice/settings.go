@@ -50,6 +50,9 @@ var ErrDnsSettingsRefused = errors.New("dns.yml refused")
 
 // §12.6's sketch, field for field. Safe to read concurrently once loaded, and never changed after.
 type DnsSettings struct {
+	// The site's and the outside monitor's validating resolvers on the
+	// private network. Leave empty until both are provisioned.
+	MailValidators []string `yaml:"mail_validators"`
 	// Every root served, canonical once loaded: lowercase, fully qualified. A list, so changing the
 	// root needs no code (D-DNS-1). None may sit inside another, since each is one zone with no cut.
 	Roots []string `yaml:"roots"`

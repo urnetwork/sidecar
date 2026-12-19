@@ -188,11 +188,28 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	// 1: the run's taint, now
 	tainted := action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
 
+	// Validate the live opt-in even when a standing grant may make a decision unnecessary.
+	completion := mailCompletionOf(ctx)
+	if completion != nil {
+		if completion.gate != self || completion.action != nil || decision != nil || template != nil || tainted || action.RunId != nil || action.AgentId != nil {
+			return ErrApprovalRefused
+		}
+		if err := completion.current(ctx, action); err != nil {
+			return err
+		}
+		completion.action = action
+	}
+
 	// 2: a standing grant, in an untainted run alone, for an action that is no template
 	if !tainted && !isTemplate && self.standingCovers(action, stored, now) {
 		effectRef, runErr := action.Effect.Run(ctx, nil)
 		action.Outcome = approvalOutcomeOfRun(effectRef, runErr, false)
 		return nil
+	}
+
+	// A person's opt-in waits only on its own new request, never on a matching old action or harness.
+	if completion != nil {
+		return completion.authorize(ctx, self, action, stored)
 	}
 
 	// 3: the decisions
@@ -206,6 +223,9 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 		approvalId, err = self.inbox.Receive(ctx, storedSigned)
 		if err != nil {
 			return err
+		}
+		if self.inbox.completionOnly(approvalId) {
+			return ErrApprovalRefused
 		}
 		found = true
 	} else {
@@ -469,27 +489,7 @@ func (self *Sidecar) installApprovalGate(sources *ApprovalGateSources, onlyIfAbs
 			return nil, nil, nil
 		}
 	}
-	if sources == nil {
-		sources = &ApprovalGateSources{}
-	}
-	args, err := self.ApprovalArgs(sources.States)
-	if err != nil {
-		return nil, nil, err
-	}
-	inbox, err := NewApprovalInbox(args)
-	if err != nil {
-		return nil, nil, err
-	}
-	router, err := NewApprovalRouter(args, inbox)
-	if err != nil {
-		return nil, nil, err
-	}
-	gate, err := NewApprovalGate(args, inbox, router, &ApprovalGateArgs{
-		Grants:  sources.Grants,
-		Harness: sources.Harness,
-		Auto:    sources.Auto,
-		Lookups: self.effectLookup,
-	})
+	gate, err := self.newApprovalGate(sources)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -498,6 +498,36 @@ func (self *Sidecar) installApprovalGate(sources *ApprovalGateSources, onlyIfAbs
 		return nil, nil, nil
 	}
 	return gate, remove, nil
+}
+
+// Constructs the same gate for a host installation and the native SDK's private single-action route.
+// Construction alone grants no caller access and never changes the host's gate.
+func (self *Sidecar) newApprovalGate(sources *ApprovalGateSources) (*ApprovalGate, error) {
+	if sources == nil {
+		sources = &ApprovalGateSources{}
+	}
+	args, err := self.ApprovalArgs(sources.States)
+	if err != nil {
+		return nil, err
+	}
+	inbox, err := NewApprovalInbox(args)
+	if err != nil {
+		return nil, err
+	}
+	router, err := NewApprovalRouter(args, inbox)
+	if err != nil {
+		return nil, err
+	}
+	gate, err := NewApprovalGate(args, inbox, router, &ApprovalGateArgs{
+		Grants:  sources.Grants,
+		Harness: sources.Harness,
+		Auto:    sources.Auto,
+		Lookups: self.effectLookup,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gate, nil
 }
 
 // The installed §16.6 gate, or ErrApprovalNoState where another gate, or none, stands.

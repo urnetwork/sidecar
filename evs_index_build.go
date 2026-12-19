@@ -26,9 +26,9 @@
 // builder's own head differs, by its writer. One build runs at a time a root, by the lock's CAS.
 //
 // "on" after an admin turned the index on, the build that ends a migration to format 2 (FirstBuild, EVS2-M10-30's
-// clause), `ur evs index rebuild` and a site-loss rebuild from the text all run Build: each writes the root whole. A
-// rebuild under a new normalizer or format writes .ur-index/i2 beside i1 and then removes i1; this build has one
-// normalizer and one format, so it rebuilds the root it reads in place, and the i2 form waits for a second.
+// clause), `ur evs index rebuild` and a site-loss rebuild from the text all run Build. Each writes the current
+// root whole. Mailboxes and group inboxes write i2 beside any legacy i1 root so a rebuild never makes old sign-in
+// postings searchable. Other classes still use i1.
 //
 // Refusals: a 409 on a path or INDEX_EPOCH, a collected input or the life passing reruns from the read with the lock
 // held, renewed at LockRenewAfter; a 409 on the lock stops the build (errIndexLockLost). A 429 and a quota refusal come
@@ -49,7 +49,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"io"
 	"slices"
 	"strings"
 	"time"
@@ -156,6 +155,8 @@ const (
 
 // What one content ref gave a build.
 type indexBuildRef struct {
+	// File and git names travel beside the content entries, outside all buckets.
+	names []*indexLayoutEntry
 	refId Id
 	// The pin p_R, and the horizon the build raises the ref to: the pin, or one below a record log's first blocked
 	// card.
@@ -186,10 +187,10 @@ func (self *IndexBuilder) barrierKey() string {
 // The ref's index at its head.
 func (self *IndexBuilder) loadView(ctx context.Context) (*indexView, error) {
 	return indexLoadView(ctx, &indexViewArgs{
-		store:     self.args.store,
-		repoId:    self.args.repoId,
-		refId:     self.args.refId,
-		repoKind:  self.args.repoKind,
+		store:    self.args.store,
+		repoId:   self.args.repoId,
+		refId:    self.args.refId,
+		repoKind: self.args.repoKind, groupInbox: self.args.groupInbox,
 		companion: self.args.companion,
 		isAdmin:   self.args.isAdmin,
 		settings:  self.args.format,
@@ -293,6 +294,7 @@ func (self *IndexBuilder) attempt(ctx context.Context, outcome *indexBuildOutcom
 
 	// 3 and 4: each content ref's pin, read after the index, and its documents there
 	outcome.refs = nil
+	names := []*indexLayoutEntry{}
 	entries := []*indexEntry{}
 	rows := []*protocol.IndexCoverage{}
 	for _, content := range self.args.contents {
@@ -305,6 +307,7 @@ func (self *IndexBuilder) attempt(ctx context.Context, outcome *indexBuildOutcom
 		}
 		outcome.refs = append(outcome.refs, ref)
 		entries = append(entries, refEntries...)
+		names = append(names, ref.names...)
 		if 0 < ref.horizon {
 			rows = append(rows, &protocol.IndexCoverage{RefId: ref.refId.Bytes(), Version: ref.horizon, Horizon: true})
 		}
@@ -327,6 +330,7 @@ func (self *IndexBuilder) attempt(ctx context.Context, outcome *indexBuildOutcom
 		root:         root,
 		listing:      listing,
 		entries:      entries,
+		names:        names,
 		rows:         rows,
 		builder:      self.args.builder,
 		signedTimeMs: signedTime.UnixMilli(),
@@ -389,9 +393,18 @@ func (self *IndexBuilder) collect(ctx context.Context, view *indexView, normaliz
 	if err != nil {
 		return nil, nil, err
 	}
+	var oldNames map[[indexIdByteCount]byte]*FileName
+	if view.repoKind == protocol.RepoKind_REPO_KIND_GENERAL && !self.args.groupInbox {
+		_, oldNames, err = view.readNames(ctx, self.args.refKey)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	versionWriter := map[uint64]Id{}
 	versionTimeMs := map[uint64]int64{}
 	for _, push := range pushes {
 		versionTimeMs[push.version] = push.signedTimeMs
+		versionWriter[push.version] = push.signer
 	}
 	paths := []string{}
 	err = content.Paths(ctx, ref.pin, func(path string, byteCount uint64) error {
@@ -426,6 +439,32 @@ func (self *IndexBuilder) collect(ctx context.Context, view *indexView, normaliz
 		if !ok {
 			// a version whose push the reader did not give takes the build's own time, which places it no older
 			timeMs = signedTime.UnixMilli()
+		}
+		if signer := versionWriter[state.commitVersion]; oldNames != nil && signer != (Id{}) && indexNameAllowed(path) && state.content != nil {
+			key := indexNameKey(self.args.refKey, refId, path)
+			if !view.erased(key, state.version) {
+				file := &FileName{Path: path, Kind: "file", WriterId: signer, Version: state.version, ChangedSeconds: int64(indexEntrySeconds(timeMs)), Size: state.byteCount, Tainted: state.tainted, Outside: state.outside, Hidden: strings.Contains("/"+path, "/.")}
+				if old := oldNames[key]; old != nil {
+					file.FileId = old.FileId
+					file.Kind = old.Kind
+					file.Ignored = old.Ignored
+				} else {
+					file.FileId = initialIndexFileIdentity(self.args.refKey, refId, path, state.version, state.commitVersion)
+				}
+				prefix := make([]byte, min(uint64(view.settings.SniffByteCount), state.byteCount))
+				if len(prefix) > 0 {
+					if _, err := state.content.ReadAt(prefix, 0); err != nil {
+						return nil, nil, err
+					}
+				}
+				_, text := indexSniff(prefix, view.settings)
+				file.Binary = !text
+				document, err := file.document(normalizer, self.args.refKey, refId, view.companion)
+				if err != nil {
+					return nil, nil, err
+				}
+				ref.names = append(ref.names, &indexLayoutEntry{document: document})
+			}
 		}
 		if err := extractor.extract(path, state, timeMs); err != nil {
 			return nil, nil, err
@@ -532,21 +571,7 @@ func (self *indexBuildExtractor) extract(path string, state *indexContentState, 
 		},
 	}
 	if kind == IndexDocMail {
-		stream := indexExtractMailStream(streamArgs)
-		block := make([]byte, settings.ExtractReadByteCount)
-		for offset := int64(0); offset < int64(state.byteCount); {
-			byteCount, err := state.content.ReadAt(block[:min(int64(len(block)), int64(state.byteCount)-offset)], offset)
-			if 0 < byteCount {
-				if _, err := stream.Write(block[:byteCount]); err != nil {
-					return err
-				}
-				offset += int64(byteCount)
-			}
-			if err != nil && !(errors.Is(err, io.EOF) && offset == int64(state.byteCount)) {
-				return err
-			}
-		}
-		return stream.Close()
+		return indexExtractMailAt(streamArgs, state.content)
 	}
 	// a binary gives nothing, which on a root written whole is its removal
 	_, err := indexExtractFileStream(streamArgs, state.content)
@@ -564,7 +589,9 @@ func (self *indexBuildExtractor) registered(document *IndexDocument, timeMs int6
 
 // What one build writes, all of it at the build's base.
 type indexBuildPlanArgs struct {
-	view *indexView
+	// Unbucketed names for the general refs in this build.
+	names []*indexLayoutEntry
+	view  *indexView
 	// The root the build writes, as the base holds it.
 	root *indexViewRoot
 	// Every file the ref lists at the base, which the build replaces or removes under its root.
@@ -590,8 +617,8 @@ type indexBuildPlan struct {
 	allCount     int
 }
 
-// The files the build writes but its own head and the lock: its buckets' shards and manifests and all's shards and
-// a/m, which two builders of one pin write alike.
+// Two builders at one pin write identical bucket, all and names files.
+// Only their own heads and the lock are excluded from this comparison.
 func (self *indexBuildPlan) contentFiles(builder Id, companion bool) []*indexPushFile {
 	files := []*indexPushFile{}
 	for _, file := range self.files {
@@ -708,6 +735,27 @@ func indexPlanBuild(ctx context.Context, args *indexBuildPlanArgs) (*indexBuildP
 		return nil, err
 	}
 	files = append(files, &indexPushFile{path: fresh.paths.allManifest(), plaintext: allManifest})
+
+	if len(args.names) > 0 || root.namesManifestFile != nil {
+		slices.SortFunc(args.names, indexCompareLayoutEntries)
+		names, err := indexLayout(&indexLayoutArgs{
+			root: fresh, names: true, fileType: indexFileAllShard, appended: args.names,
+			keepDocument:  func(_ *indexShardDocument) bool { return true },
+			keepTombstone: func(_ *indexShardTombstone) bool { return false },
+			padKey:        args.padKey, tables: args.tables, companion: view.companion, settings: settings,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range names.files {
+			files = append(files, &indexPushFile{path: file.path.String(), plaintext: file.file})
+		}
+		manifest, err := indexEncodeManifest(&protocol.IndexManifest{Shards: names.manifestShards}, true)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, &indexPushFile{path: fresh.paths.namesManifest(), plaintext: manifest})
+	}
 
 	// the builder's head in the bucket of t, carrying the horizon rows
 	head, err := indexPlanHead(ctx, &indexHeadPlanArgs{

@@ -10,19 +10,39 @@ const schema = {type: 'object', properties: {
   status: {type: 'string', enum: ['folded', 'blocked', 'partial']},
   commit: {type: 'string'}, evidence: {type: 'string'}, outstanding: {type: 'array', items: {type: 'string'}},
 }, required: ['status', 'commit', 'evidence', 'outstanding']}
-const common = `Use ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§3.6,12. Follow QD-1838 and QD-1958. Preserve owner wording, designer numbering, existing work and all prior evidence. Resolve incoming updates by merge. Return a repo@commit reference and the path to the supporting evidence. Report a genuine hold as blocked.`
+const common = `Use ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§3.6,12. Follow QD-1838 and QD-1958. Preserve owner wording, designer numbering, existing work and all prior evidence. Resolve incoming updates by merge. Return a repo@commit reference and the path to the supporting evidence. Report a genuine hold as blocked. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.`
 
 // Require a real outcome at each boundary. Never advance on an empty agent response.
 async function complete(phaseName, label, prompt) {
+  const seen = new Set()
   let correction = ''
+  let reading = false
   while (true) {
-    const reply = await agent(prompt + correction, {
-      label, phase: phaseName, schema, model: args.model ?? 'opus', effort: args.effort ?? 'xhigh',
-    })
-    if (reply?.status === 'folded' && reply.commit?.trim() && reply.evidence?.trim() &&
-        reply.outstanding?.length === 0) return {ok: true, report: reply}
+    let reply
+    const request = reading
+      ? 'Read only. A response was lost. Verify the actual receipts, logs, live jobs and ancestry against the following task. Return folded only with complete evidence. Report any concrete gaps as partial and any active writer or check as blocked. Make no changes.\n' + prompt
+      : prompt + correction
+    try {
+      reply = await agent(request, {
+        label: label + (reading ? ' inspect' : ''), phase: phaseName, schema, effort: 'xhigh',
+      })
+    } catch (error) {
+      if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
+    }
+    if (reply?.status === 'folded' && typeof reply.commit === 'string' &&
+        /^sidecar@[0-9a-f]{7,40}$/.test(reply.commit) && typeof reply.evidence === 'string' && reply.evidence.trim() &&
+        Array.isArray(reply.outstanding) && reply.outstanding.length === 0) return {ok: true, report: reply}
+    if (reply?.status === 'blocked') return {ok: false, report: reply}
+    if (reply?.status !== 'partial' || !Array.isArray(reply.outstanding) ||
+        !reply.outstanding.some(s => typeof s === 'string' && s.trim())) {
+      if (reading) return {ok: false, report: reply, interrupted: true}
+      reading = true
+      continue
+    }
+    reading = false
     const next = '\nResume from this result. Reconcile actual commits and address every gap. ' + JSON.stringify(reply)
-    if (reply?.status === 'blocked' || next === correction) return {ok: false, report: reply}
+    if (seen.has(next)) return {ok: false, report: reply}
+    seen.add(next)
     correction = next
   }
 }

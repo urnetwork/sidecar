@@ -314,6 +314,9 @@ func inferRefused(call *InferCall, rule string, format string, a ...any) *InferE
 
 // See inferChecker.
 func (self *inferSourceChecker) check(ctx context.Context, call *InferCall, selectionBound bool) error {
+	if call.Entry.Kind == InferCatalogKindPlan {
+		return self.checkPlan(ctx, call)
+	}
 	local := call.Entry.Kind == InferCatalogKindLocal
 	facts := self.read(ctx, !local)
 	if local {
@@ -503,14 +506,28 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	if facts.keyErr != nil {
 		return "", "", nil, inferRefused(call, string(ComputeModelRuleAllow), "the models key does not read: %s", facts.keyErr)
 	}
+	if refused := inferAlternateRefusal(call, facts.key, self.settings); refused != nil {
+		return "", "", nil, refused
+	}
 	gate := NewComputeModelGate(facts.network, facts.key, self.settings)
 	if refused := inferModelGateRefusal(call, gate.Allows(call.Name, label)); refused != nil {
 		return "", "", nil, refused
 	}
-	// A persisted route must wait for route-aware dispatch (PLAN-M12-12).
-	if facts.key != nil && facts.key.Key.modelEgressOverride(call.Entry.Provider) != "" {
+	var key *HarnessModelsKey
+	if facts.key != nil {
+		key = facts.key.Key
+	}
+	choice := key.ModelEgressFor(call.Entry.Provider, false)
+	if facts.network != nil && facts.network.Egress != "" && !facts.network.Egress.allows(choice) {
+		return "", "", nil, inferRefused(call, inferRefusedRuleModelEgress, "the network does not allow the selected exit")
+	}
+	if call.Entry.Kind != InferCatalogKindDirect && (key.modelEgressOverride(call.Entry.Provider) != "" || (facts.network != nil && facts.network.Egress != "" && facts.network.Egress != AclComputeModelEgressAny)) {
 		return "", "", nil, inferRefused(call, inferRefusedRuleModelEgress, "%s", ErrModelEgressUnwired)
 	}
+	if call.Egress != "" && call.Egress != choice {
+		return "", "", nil, inferRefused(call, inferRefusedRuleModelEgress, "the selected route changed during admission")
+	}
+	call.Egress = choice
 	return label, operation, gate, nil
 }
 
@@ -601,7 +618,16 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		}
 		call := &InferCall{Entry: entry, Effort: entry.DefaultEffort, Name: entry.Name(entry.DefaultEffort)}
 		var refused *InferError
-		if entry.Kind == InferCatalogKindLocal {
+		if entry.Kind == InferCatalogKindPlan {
+			if err := self.checkPlan(inferCheckWithoutAsking(ctx), call); err != nil {
+				refused = inferErrorOf(err)
+				// Keep the selector usable so the caller gets plan_limit with
+				// its deadline, or can acknowledge the current disclosure.
+				if refused.Code == InferErrorPlanLimit || refused.Code == InferErrorDisclosureRequired {
+					refused = nil
+				}
+			}
+		} else if entry.Kind == InferCatalogKindLocal {
 			refused = self.localRefusal(call, facts)
 		} else {
 			_, _, _, refused = self.remoteRefusal(call, facts, false)
@@ -629,7 +655,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 			return entry
 		}
 		current := entry.clone()
-		current.HarnessMode = HarnessModeGuided
+		current.clearHarnessStrength()
 		return current
 	})
 }

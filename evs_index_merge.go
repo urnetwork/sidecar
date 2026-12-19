@@ -472,6 +472,7 @@ type indexLayoutArgs struct {
 	root *indexViewRoot
 	// indexFileBucketShard with its bucket's window, or indexFileAllShard.
 	fileType uint32
+	names    bool
 	window   indexBucketWindow
 	// The partition's shards by ascending n, as its base holds them.
 	shards []*indexLayoutShard
@@ -499,7 +500,7 @@ type indexLayoutResult struct {
 
 // The header a laid-out shard takes, its pad's generation named, as build sets it.
 func (self *indexLayoutArgs) header() *protocol.IndexFileHeader {
-	header := indexNewFileHeader(self.fileType, self.tables)
+	header := self.root.newFileHeader(self.fileType, self.tables)
 	if self.fileType == indexFileBucketShard {
 		header.BucketStartDay = self.window.startDay
 		header.BucketDays = self.window.days
@@ -511,6 +512,9 @@ func (self *indexLayoutArgs) header() *protocol.IndexFileHeader {
 // The path of shard n.
 func (self *indexLayoutArgs) path(n uint32) indexPath {
 	text := self.root.paths.allShard(n)
+	if self.names {
+		text = self.root.paths.namesShard(n)
+	}
 	if self.fileType == indexFileBucketShard {
 		text = self.root.paths.bucketShard(self.window.startDay, n)
 	}

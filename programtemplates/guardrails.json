@@ -1,0 +1,540 @@
+{
+  "format": 1,
+  "kind": "template",
+  "id": "00000001-0000-0000-0000-000000000000",
+  "created": "2026-12-08T00:00:00Z",
+  "parent": null,
+  "source": "",
+  "name": "Guardrails",
+  "description": "Keep every change formatted, linted and inside its import boundaries.",
+  "entry": "fixer",
+  "inputs": [],
+  "template": {
+    "id": "guardrails",
+    "version": "1.0",
+    "sha256": "",
+    "goal": "Keep every change formatted, linted and inside its import boundaries.",
+    "why": "A formatter settles style. Findings on a change are easier to fix while it is fresh.",
+    "done": "No formatting changes, new lint findings, unused suppressions or stale boundary violations. Baselines only shrink. Each suppression names its rule and reason.",
+    "task": "quick_fix",
+    "trigger": "weekly mon 06:00",
+    "prefix": "ur/guardrails/",
+    "run_nano_usd": 1000000000,
+    "month_nano_usd": 10000000000,
+    "checks": [
+      {
+        "language": "Go",
+        "tool": "gofumpt",
+        "version": "0.12.0",
+        "licence": "BSD-3-Clause",
+        "command": [
+          "gofumpt",
+          "-l",
+          "."
+        ],
+        "reader": "paths",
+        "config": [
+          ".golangci.yml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Go",
+        "tool": "golangci-lint",
+        "version": "2.15.0",
+        "licence": "GPL-3.0",
+        "command": [
+          "golangci-lint",
+          "run",
+          "--max-issues-per-linter=0",
+          "--max-same-issues=0",
+          "--output.json.path=stdout"
+        ],
+        "reader": "golangci",
+        "config": [
+          ".golangci.yml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Go",
+        "tool": "staticcheck",
+        "version": "2026.2.2",
+        "licence": "MIT",
+        "command": [
+          "staticcheck",
+          "-f",
+          "json",
+          "./..."
+        ],
+        "reader": "json-lines",
+        "config": [
+          ".golangci.yml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Go",
+        "tool": "nolintlint",
+        "version": "2.15.0",
+        "licence": "GPL-3.0",
+        "command": [
+          "golangci-lint",
+          "run",
+          "--enable-only=nolintlint",
+          "--output.json.path=stdout"
+        ],
+        "reader": "golangci",
+        "config": [
+          ".golangci.yml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Go",
+        "tool": "depguard",
+        "version": "2.15.0",
+        "licence": "GPL-3.0",
+        "command": [
+          "golangci-lint",
+          "run",
+          "--enable-only=depguard",
+          "--output.json.path=stdout"
+        ],
+        "reader": "golangci",
+        "config": [
+          ".golangci.yml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "Biome",
+        "version": "2.6.10",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "biome",
+          "check",
+          "--max-diagnostics=none",
+          "--reporter=json",
+          "."
+        ],
+        "reader": "biome",
+        "config": [
+          "biome.json",
+          ".dependency-cruiser.cjs"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "biome-check"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "Biome",
+        "version": "2.6.10",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "biome",
+          "format",
+          "--max-diagnostics=none",
+          "--reporter=json",
+          "."
+        ],
+        "reader": "biome",
+        "config": [
+          "biome.json",
+          ".dependency-cruiser.cjs"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "biome-format"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "Biome",
+        "version": "2.6.10",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "biome",
+          "lint",
+          "--max-diagnostics=none",
+          "--reporter=json",
+          "."
+        ],
+        "reader": "biome",
+        "config": [
+          "biome.json",
+          ".dependency-cruiser.cjs"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "biome-lint"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "Prettier",
+        "version": "3.10.2",
+        "licence": "MIT",
+        "command": [
+          "prettier",
+          "--list-different",
+          "."
+        ],
+        "reader": "format-diff",
+        "config": [
+          ".prettierrc"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "prettier"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "ESLint",
+        "version": "10.16.0",
+        "licence": "MIT",
+        "command": [
+          "eslint",
+          "--format",
+          "json",
+          "--report-unused-disable-directives-severity",
+          "error",
+          "--suppressions-location",
+          "eslint-suppressions.json",
+          "."
+        ],
+        "reader": "eslint",
+        "config": [
+          "eslint.config.mjs",
+          "eslint-suppressions.json"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "eslint"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "typescript-eslint",
+        "version": "8.75.0",
+        "licence": "MIT",
+        "command": [
+          "eslint",
+          "--format",
+          "json",
+          "--config",
+          ".ur/guardrails/typescript-eslint.mjs",
+          "."
+        ],
+        "reader": "eslint",
+        "config": [
+          ".ur/guardrails/typescript-eslint.mjs"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "eslint"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "TypeScript",
+        "version": "7.0.2",
+        "licence": "Apache-2.0",
+        "command": [
+          "tsc",
+          "--noEmit",
+          "--pretty",
+          "false"
+        ],
+        "reader": "paths",
+        "config": [
+          "biome.json",
+          ".dependency-cruiser.cjs"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "dependency-cruiser",
+        "version": "18.9.1",
+        "licence": "MIT",
+        "command": [
+          "depcruise",
+          "--output-type",
+          "json",
+          "."
+        ],
+        "reader": "violations",
+        "config": [
+          "biome.json",
+          ".dependency-cruiser.cjs"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Python",
+        "tool": "Ruff",
+        "version": "0.17.6",
+        "licence": "MIT",
+        "command": [
+          "ruff",
+          "check",
+          "--output-format=json",
+          "."
+        ],
+        "reader": "json",
+        "config": [
+          "ruff.toml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Python",
+        "tool": "Black",
+        "version": "26.12.0",
+        "licence": "MIT",
+        "command": [
+          "black",
+          "--check",
+          "--diff",
+          "."
+        ],
+        "reader": "format-diff",
+        "config": [
+          "pyproject.toml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "black"
+      },
+      {
+        "language": "Python",
+        "tool": "Ruff",
+        "version": "0.17.6",
+        "licence": "MIT",
+        "command": [
+          "ruff",
+          "format",
+          "--check",
+          "--diff",
+          "."
+        ],
+        "reader": "format-diff",
+        "config": [
+          "ruff.toml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "ruff-format"
+      },
+      {
+        "language": "Python",
+        "tool": "mypy",
+        "version": "2.4.1",
+        "licence": "MIT",
+        "command": [
+          "mypy",
+          "--output",
+          "json",
+          "."
+        ],
+        "reader": "json-lines",
+        "config": [
+          "mypy.ini",
+          "pyproject.toml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "mypy"
+      },
+      {
+        "language": "Python",
+        "tool": "basedpyright",
+        "version": "1.40.2",
+        "licence": "MIT",
+        "command": [
+          "basedpyright",
+          "--outputjson"
+        ],
+        "reader": "pyright",
+        "config": [
+          "ruff.toml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true,
+        "when": "basedpyright"
+      },
+      {
+        "language": "Python",
+        "tool": "import-linter",
+        "version": "2.17",
+        "licence": "BSD-2-Clause",
+        "command": [
+          "lint-imports"
+        ],
+        "reader": "paths",
+        "config": [
+          "ruff.toml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Rust",
+        "tool": "rustfmt",
+        "version": "1.100.1",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "cargo",
+          "fmt",
+          "--check"
+        ],
+        "reader": "paths",
+        "config": [
+          "clippy.toml",
+          "deny.toml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Rust",
+        "tool": "Clippy",
+        "version": "1.100.1",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "--message-format=json",
+          "--",
+          "-W",
+          "clippy::allow_attributes_without_reason"
+        ],
+        "reader": "cargo",
+        "config": [
+          "clippy.toml",
+          "deny.toml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Rust",
+        "tool": "cargo-deny",
+        "version": "0.22.3",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "cargo",
+          "deny",
+          "--format",
+          "json",
+          "check",
+          "bans"
+        ],
+        "reader": "json-lines",
+        "config": [
+          "clippy.toml",
+          "deny.toml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": true
+      }
+    ],
+    "install": [
+      {
+        "language": "Go",
+        "path": ".golangci.yml",
+        "strategy": "merge",
+        "content": "version: \"2\"\nlinters:\n  default: standard\n  enable:\n    - staticcheck\n    - nolintlint\n    - depguard\n  settings:\n    nolintlint:\n      require-explanation: true\n      require-specific: true\nformatters:\n  enable:\n    - gofumpt\nissues:\n  max-issues-per-linter: 0\n  max-same-issues: 0\n"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "path": "biome.json",
+        "strategy": "beside",
+        "content": "{\"formatter\":{\"enabled\":true},\"linter\":{\"enabled\":true,\"rules\":{\"recommended\":true}}}\n",
+        "when": "biome"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "path": ".dependency-cruiser.cjs",
+        "strategy": "beside",
+        "content": "module.exports = { forbidden: [{ name: \"no-circular\", severity: \"error\", from: {}, to: { circular: true } }] };\n"
+      },
+      {
+        "language": "Python",
+        "path": "ruff.toml",
+        "strategy": "beside",
+        "content": "[lint]\nextend-select = [\"RUF100\", \"PGH004\"]\n"
+      },
+      {
+        "language": "Rust",
+        "path": "clippy.toml",
+        "strategy": "adopt",
+        "content": "avoid-breaking-exported-api = true\n"
+      },
+      {
+        "language": "Rust",
+        "path": "deny.toml",
+        "strategy": "beside",
+        "content": "[bans]\nwildcards = \"deny\"\n"
+      },
+      {
+        "language": "Any",
+        "path": ".ur/guardrails/env",
+        "strategy": "adopt",
+        "content": "DO_NOT_TRACK=1\nCI=true\nGOTOOLCHAIN=local\nGOTELEMETRY=off\nCARGO_NET_OFFLINE=true\nUV_OFFLINE=1\nNEXT_TELEMETRY_DISABLED=1\n"
+      },
+      {
+        "language": "Any",
+        "path": ".ur/guardrails/pins.json",
+        "strategy": "adopt",
+        "content": "{\n  \"gofumpt\": \"0.12.0\",\n  \"golangci-lint\": \"2.15.0\",\n  \"staticcheck\": \"2026.2.2\",\n  \"nolintlint\": \"2.15.0\",\n  \"depguard\": \"2.15.0\",\n  \"Biome\": \"2.6.10\",\n  \"Prettier\": \"3.10.2\",\n  \"ESLint\": \"10.16.0\",\n  \"typescript-eslint\": \"8.75.0\",\n  \"TypeScript\": \"7.0.2\",\n  \"dependency-cruiser\": \"18.9.1\",\n  \"Ruff\": \"0.17.6\",\n  \"Black\": \"26.12.0\",\n  \"mypy\": \"2.4.1\",\n  \"basedpyright\": \"1.40.2\",\n  \"import-linter\": \"2.17\",\n  \"rustfmt\": \"1.100.1\",\n  \"Clippy\": \"1.100.1\",\n  \"cargo-deny\": \"0.22.3\"\n}\n"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "path": ".ur/guardrails/typescript-eslint.mjs",
+        "content": "import tseslint from \"typescript-eslint\";\nexport default [...tseslint.configs.recommended, { linterOptions: { reportUnusedDisableDirectives: \"error\" } }];\n",
+        "strategy": "beside",
+        "when": "eslint"
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "path": "eslint-suppressions.json",
+        "content": "{}\n",
+        "strategy": "adopt",
+        "when": "eslint"
+      }
+    ],
+    "evals": []
+  },
+  "checks": "gofumpt, golangci-lint, staticcheck, nolintlint, depguard, Biome, TypeScript, dependency-cruiser, Ruff, Ruff, basedpyright, import-linter, rustfmt, Clippy, cargo-deny."
+}

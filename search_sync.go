@@ -34,8 +34,8 @@
 // round a Search.NonWriterSyncInterval (§16.10's receipts).
 //
 // What a round ignores, alarming (FI-17): any path under the index prefix that is not §11.14's own, and every index
-// file of a config, mailcfg or secret repo, which this engine never follows. The highest root this build reads is
-// followed, so through a rebuild it serves i1 until i2 replaces it; a ref whose only root is newer has no snapshot
+// file of a config, mailcfg or secret repo, which this engine never follows. The root follows the verified repo class.
+// Mailboxes and group inboxes refuse legacy postings even during a rebuild. A newer-only ref has no snapshot
 // and reads status update. A newer root's files are another build's and raise nothing.
 //
 // A cache drop (SearchEngine.DropCache, which Sidecar.DropSearchCache reaches) runs through dropAndReset (QD-1025): it
@@ -201,9 +201,10 @@ type searchSyncBudget interface {
 
 // One ref the engine follows.
 type searchSyncRefArgs struct {
-	repoId   Id
-	refId    Id
-	repoKind protocol.RepoKind
+	repoId     Id
+	refId      Id
+	repoKind   protocol.RepoKind
+	groupInbox bool
 	// The index rides ur/index, whose rows carry their ref_id; else the ref's own .ur-index/.
 	companion bool
 	source    searchSyncSource
@@ -860,6 +861,12 @@ func (self *SearchSync) roundOnce(ctx context.Context, ref *searchSyncRef, more 
 			}
 		}
 	}
+	// A new root has independent version runs. Replay used the old signed pin above, but no bucket, shard,
+	// staged run or roll-up from the previous extractor may enter this root's manifest.
+	if manifest != nil && manifest.Root != target.root {
+		manifest = nil
+		next.Rolled = nil
+	}
 	if err := self.openTable(ref, target.root); err != nil {
 		return false, err
 	}
@@ -1050,9 +1057,10 @@ func (self *SearchSync) byListing(ctx context.Context, ref *searchSyncRef) (*sea
 	return self.settleTarget(ref, target, listing)
 }
 
-// Picks the root this build follows from a target's listing: the highest it reads. A ref whose files sit only under
-// newer roots is newer; one with no root at all follows this build's own, empty.
+// Follow the current root of the verified repo class. A legacy-only mail ref has no usable postings. Never
+// fall back to its root while the new one is being rebuilt (QD-2016).
 func (self *SearchSync) settleTarget(ref *searchSyncRef, target *searchSyncTarget, listing []*SearchSyncWanted) (*searchSyncTarget, error) {
+	current := indexRepoRoot(ref.args.repoKind, ref.args.groupInbox)
 	readable := uint32(0)
 	newer := false
 	for _, listed := range listing {
@@ -1060,18 +1068,20 @@ func (self *SearchSync) settleTarget(ref *searchSyncRef, target *searchSyncTarge
 		if parsed.kind == indexPathErasureSet {
 			continue
 		}
-		if indexRootNumber < parsed.rootNumber {
+		if current < parsed.rootNumber {
 			newer = true
 			continue
 		}
-		readable = max(readable, parsed.rootNumber)
+		if parsed.rootNumber == current {
+			readable = current
+		}
 	}
 	if readable == 0 {
 		if newer {
 			target.newer = true
 			return target, nil
 		}
-		readable = indexRootNumber
+		readable = current
 	}
 	target.root = indexNewPaths(ref.args.companion, readable).root
 	slices.SortFunc(listing, func(a *SearchSyncWanted, b *SearchSyncWanted) int {
@@ -1175,7 +1185,7 @@ func (self *SearchSync) Snapshot(repoId Id, refId Id) (*SearchSyncSnapshot, erro
 	// so a swap after it keeps every file and run the snapshot names until it is released (retire reads the open set)
 	self.stateLock.Lock()
 	manifest, table := ref.manifest, ref.table
-	if manifest == nil {
+	if manifest == nil || !manifest.readyForRoot(indexRepoRoot(ref.args.repoKind, ref.args.groupInbox)) {
 		self.stateLock.Unlock()
 		return nil, ErrSidecarStoreAbsent
 	}

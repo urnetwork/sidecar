@@ -558,9 +558,10 @@ func (self *Sidecar) Indexers() ([]ConfigIndexer, error) {
 }
 
 // The network's store indexer at the newest verified state (ConfigState.StoreIndexer), for `ur indexer ls`: false for
-// none, before the state stands, and on Pro and Team, whose readers ignore IndexerSet.store (owner decision 816).
+// none, before the state stands, and where the store is hosted, a compute plan's or a Team's, whose readers ignore
+// IndexerSet.store (owner decision 816; §48.11).
 func (self *Sidecar) StoreIndexer() (Id, bool) {
-	if limits, ok := self.StorageLimits(); ok && limits.Tier != storageTierCommunity {
+	if limits, ok := self.StorageLimits(); ok && storageLimitsStoreTier(limits) != storageTierCommunity {
 		return Id{}, false
 	}
 	state, err := self.verifiedConfigState()
@@ -882,7 +883,7 @@ func (self *Sidecar) indexerStoreTier(ctx context.Context) error {
 	switch {
 	case !ok:
 		return indexerStoreRefused(indexerStoreRefusedTierOpen)
-	case limits.Tier != storageTierCommunity:
+	case storageLimitsStoreTier(limits) != storageTierCommunity:
 		return indexerStoreRefused(indexerStoreRefusedTier)
 	}
 	return nil
@@ -933,7 +934,7 @@ func (self *Sidecar) RetireIndexerScope(ctx context.Context, scope protocol.Inde
 	// a retire here would leave Community's store with no holder
 	if state, err := self.verifiedConfigState(); err == nil && scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
 		limits, known := self.StorageLimits()
-		if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId == identity.SidecarId && (!known || limits.Tier == storageTierCommunity) {
+		if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId == identity.SidecarId && (!known || storageLimitsStoreTier(limits) == storageTierCommunity) {
 			return indexerStoreRefused(indexerStoreRefusedRetire)
 		}
 	}

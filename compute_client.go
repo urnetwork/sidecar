@@ -8,11 +8,11 @@
 //
 //	Balance       the network's balance as the caller may see it; a person's surface's, never an agent's (§7.5's
 //	              compute_balance reads AccountState: the state alone)
-//	Packs         §9.5's Stripe packs and §9.8's monthly plans, and the stores' compute.* products as
-//	              ComputeStoreProducts registers them (BAL-M12-09), each store's with its product id
-//	Checkout      a Stripe Checkout url for a pack or the monthly plan, with the auto-renew mode its payer turns on
+//	Packs         §9.5's Stripe packs, and the compute tiers every store and Stripe sell as compute_products.go
+//	              registers them (§48.5), each with its product id
+//	Checkout      a Stripe Checkout for one credit purchase or a compute tier (§48.6)
 //	Redeem        a promotion code; a Confirm method in the daemon (D-CORE-13)
-//	AutoRenew     §9.8's modes, and SetAutoRenew's change of one, a Confirm method in the daemon
+//	AutoRenew     the legacy renewal status in the balance, read only
 //	Charges, Statement, Spend
 //	              the read routes' answers, every id named on the device (compute_labels.go)
 //	Refund        a Stripe lot's unspent part (§9.12)
@@ -273,21 +273,27 @@ func (self *ComputeClient) AccountState(ctx context.Context) (ComputeAccountStat
 	return balance.State, nil
 }
 
-// One product a market sells for compute credit (§9.5): Stripe's packs and monthly plans, and the stores' compute.*
-// products, each with its product id.
+// One product a market sells for compute (§9.5, §48.5): Stripe's packs of credits, and the compute tiers every store
+// and Stripe sell, each tier with its product id.
 type ComputePack struct {
 	Market ComputeMarket `json:"market"`
-	// A subscription granting Credits each month (§9.8's monthly plan); else a pack bought once.
-	Monthly bool  `json:"monthly"`
+	// A compute tier, an auto-renewing monthly subscription that includes Pro; else a pack of credits bought once.
+	Monthly bool `json:"monthly"`
+	// A pack's credits; a tier's compute credits, which its month's grant adds to the mail enclave's month (§48.5).
 	Credits int64 `json:"credits"`
-	// The store's product id; empty for Stripe's, which Checkout sells by credits.
+	// A tier's product id, the same in every store and on Stripe; empty for a pack, which Checkout sells by credits.
 	ProductId string `json:"product_id,omitempty"`
+	// A tier's number and its one price a month, in nano-USD before tax; zero for a pack.
+	Tier         ComputeTier `json:"tier,omitempty"`
+	PriceNanoUsd int64       `json:"price_nano_usd,omitempty"`
+	// A tier includes Pro (D-TIER-2).
+	IncludesPro bool `json:"includes_pro,omitempty"`
 }
 
-// The store products' source, which ComputeStoreProducts (BAL-M12-09) registers; nil until then.
+// The tiers' source, which compute_products.go registers; nil until then.
 var computeStoreProductsSource func(market ComputeMarket) []*ComputePack
 
-// Registers the stores' compute.* products from an init function in their own file (BAL-M12-09). A second
+// Registers the compute tiers' products from an init function in their own file (compute_products.go). A second
 // registration, or a nil one, is a build error, which panics.
 func registerComputeStoreProducts(products func(market ComputeMarket) []*ComputePack) {
 	if products == nil || computeStoreProductsSource != nil {
@@ -296,9 +302,10 @@ func registerComputeStoreProducts(products func(market ComputeMarket) []*Compute
 	computeStoreProductsSource = products
 }
 
-// What market sells (§9.5, §9.8): Stripe's packs and monthly plans from the settings; a store's products as
-// ComputeStoreProducts names them, ErrComputeStoreProductsUnavailable until it registers. Whether the caller may buy,
-// and whether sales are open, is Balance's to say (Q-BAL-13); a surface offers these only where both hold.
+// What market sells (§9.5, §48.5, §48.7): on Stripe, the settings' packs of credits and the compute tiers; in a store,
+// the compute tiers alone, since no store sells credits (D-TIER-13); the tiers as compute_products.go names them,
+// ErrComputeStoreProductsUnavailable from a store until it registers. Whether the caller may buy, and whether sales
+// are open, is Balance's to say (Q-BAL-13); a surface offers these only where both hold.
 func (self *ComputeClient) Packs(market ComputeMarket) ([]*ComputePack, error) {
 	switch market {
 	case ComputeMarketStripe:
@@ -306,24 +313,29 @@ func (self *ComputeClient) Packs(market ComputeMarket) ([]*ComputePack, error) {
 		for _, credits := range self.settings.StripePackCredits {
 			packs = append(packs, &ComputePack{Market: market, Credits: credits})
 		}
-		for _, credits := range self.settings.MonthlyPlanCredits {
-			packs = append(packs, &ComputePack{Market: market, Monthly: true, Credits: credits})
-		}
-		return packs, nil
+		return append(packs, computeTierPacks(market)...), nil
 	case ComputeMarketAppStore, ComputeMarketGooglePlay:
 		if computeStoreProductsSource == nil {
 			return nil, ErrComputeStoreProductsUnavailable
 		}
-		packs := []*ComputePack{}
-		for _, pack := range computeStoreProductsSource(market) {
-			if pack != nil && pack.Market == market {
-				copied := *pack
-				packs = append(packs, &copied)
-			}
-		}
-		return packs, nil
+		return computeTierPacks(market), nil
 	}
 	return nil, fmt.Errorf("%w: not a market that sells compute credit", ErrSidecarApiArgs)
+}
+
+// The tiers market sells, copies of the registered source's; none while nothing registered it.
+func computeTierPacks(market ComputeMarket) []*ComputePack {
+	packs := []*ComputePack{}
+	if computeStoreProductsSource == nil {
+		return packs
+	}
+	for _, pack := range computeStoreProductsSource(market) {
+		if pack != nil && pack.Market == market {
+			copied := *pack
+			packs = append(packs, &copied)
+		}
+	}
+	return packs
 }
 
 // A Stripe Checkout url for args (§9.5), which the surface opens in the person's browser; the person pays there.
@@ -365,17 +377,9 @@ func (self *ComputeClient) AutoRenew(ctx context.Context) (*ComputeAutoRenew, er
 	return api.ComputeAutoRenew(ctx)
 }
 
-// Changes one mode (§9.8): the person's own act, which the daemon takes only confirmed (D-CORE-13). A mode turned on
-// names a card the person turning it on saved for it, else api answers card_required and the person checks out a
-// pack with the mode on.
+// Refuse legacy changes before opening a client or contacting a broker.
 func (self *ComputeClient) SetAutoRenew(ctx context.Context, change *ComputeAutoRenewChange) (*ComputeAutoRenew, error) {
-	api, err := self.api()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := self.bounded(ctx)
-	defer cancel()
-	return api.ComputeSetAutoRenew(ctx, change)
+	return nil, computeRenewalUnavailable()
 }
 
 // A labeler over one read of the client's sources.
@@ -457,11 +461,13 @@ func (self *ComputeClient) SpendRecentJSON(ctx context.Context, by ComputeSpendB
 
 // Reads the recent window for the daemon or app with its original enrollment scope.
 func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, encode func(*ComputeSpendView, error) error) (*ComputeSpendView, error) {
-	return self.readRecentSpend(ctx, by, computeSpendReadOptions{encode: encode})
+	return self.readRecentSpend(ctx, by, computeSpendReadOptions{encode: encode, personal: true})
 }
 
 // Optional consent checks and response handling for one scoped Spend read.
 type computeSpendReadOptions struct {
+	// Only the app or a person's control session may add local account usage.
+	personal     bool
 	consent      *computeSpendPermission
 	hostConsent  func() error
 	encode       func(*ComputeSpendView, error) error
@@ -662,6 +668,9 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 	var view *ComputeSpendView
 	if err == nil {
 		view = self.labeler(ctx).SpendView(spend)
+		if options.personal && core != nil && view != nil {
+			view.Plans = core.personalPlanUsage(ctx, identity.SidecarId, self.clock.Now())
+		}
 	}
 	if options.encode != nil {
 		err = options.encode(view, err)

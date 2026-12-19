@@ -32,6 +32,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -123,6 +124,12 @@ type RecordBodySettings struct {
 	BlobByteCount int
 	// The paths a tool call names: 256.
 	ToolPathCount int
+	// File links per session node or tool call. Zero permits none.
+	FileLinkCount int
+	// File links in a transcript chunk. Zero permits none.
+	TranscriptLinkCount int
+	// Bytes each spelling in a file link may take. Zero permits no text.
+	FileLinkPathByteCount int
 	// DESIGN-COMPUTE §28.12's support_message: a message's or a reply's text, in bytes: 64 KiB, the most of one event
 	// the support client reads (SupportSettings.EventMaxByteCount), past a message's 16 KiB and room for a reply support
 	// wrote.
@@ -207,6 +214,9 @@ func DefaultRecordBodySettings() *RecordBodySettings {
 		CaptureByteCount:          1024 * 1024,
 		BlobByteCount:             8 * 1024 * 1024,
 		ToolPathCount:             256,
+		FileLinkCount:             256,
+		TranscriptLinkCount:       1024,
+		FileLinkPathByteCount:     512,
 
 		SupportTextByteCount:       64 * 1024,
 		SupportAgentLabelByteCount: 192,
@@ -446,10 +456,11 @@ func RecordBodyValidate(kind RecordKind, body proto.Message) error {
 	case *protocol.CopyBody:
 		return recordBodyRule(len(typed.GetEntries()) <= settings.CopyEntryCount, "%d copied entries", len(typed.GetEntries()))
 	case *protocol.TranscriptBody:
-		return recordBodyRule(len(typed.GetLines()) <= settings.CaptureByteCount, "transcript lines of %d bytes", len(typed.GetLines()))
+		return errors.Join(recordBodyRule(len(typed.GetLines()) <= settings.CaptureByteCount, "transcript lines of %d bytes", len(typed.GetLines())), recordValidateLinks(typed.GetLinks(), settings.TranscriptLinkCount, settings))
 	case *protocol.ToolCallBody:
 		return errors.Join(
 			recordBodyRule(len(typed.GetInput())+len(typed.GetOutput()) <= settings.CaptureByteCount, "tool input and output of %d bytes", len(typed.GetInput())+len(typed.GetOutput())),
+			recordValidateLinks(typed.GetLinks(), settings.FileLinkCount, settings),
 			recordBodyRule(len(typed.GetPaths()) <= settings.ToolPathCount, "%d tool paths", len(typed.GetPaths())),
 			recordBodyRule(typed.GetToolClass() <= 5, "tool_class %d", typed.GetToolClass()),
 		)
@@ -474,13 +485,44 @@ func RecordBodyValidate(kind RecordKind, body proto.Message) error {
 	case *protocol.SupportMessageBody:
 		return recordSupportMessageValidate(typed)
 	case *protocol.SessionEntryBody:
-		return recordSessionEntryValidate(typed)
+		return errors.Join(recordSessionEntryValidate(typed), recordValidateLinks(typed.GetLinks(), settings.FileLinkCount, settings))
 	case *protocol.SessionBlobBody:
 		return recordSessionBlobValidate(typed)
 	case *protocol.EnclaveEntryBody:
 		return recordEnclaveEntryValidate(settings, typed)
 	case *protocol.ReachReceipt:
 		return recordReachSshValidate(settings, typed)
+	}
+	return nil
+}
+
+// A link holds one actor, one address and a bounded byte span. Zero
+// length denotes call activity and cannot carry a text offset.
+func recordFileLinkValid(link *protocol.FileLink, settings *RecordBodySettings) bool {
+	if link == nil || link.Kind < 1 || link.Kind > 8 || link.Who < 1 || link.Who > 3 || link.Where < 1 || link.Where > 4 ||
+		len(link.FileId) != recordIdByteCount || len(link.Written) > settings.FileLinkPathByteCount ||
+		len(link.Path) > settings.FileLinkPathByteCount || !recordBodyLength(link.Sha256, recordHashByteCount, true) ||
+		link.Length == 0 && link.Start != 0 || link.Start+uint64(link.Length) < link.Start {
+		return false
+	}
+	if link.Who == 2 && len(link.AgentId) != recordIdByteCount || link.Who != 2 && len(link.AgentId) != 0 {
+		return false
+	}
+	if link.Where == 1 {
+		return len(link.RepoId) == recordIdByteCount && len(link.RefId) == recordIdByteCount && len(link.SidecarId) == 0
+	}
+	return len(link.RepoId) == 0 && len(link.RefId) == 0 && len(link.SidecarId) == recordIdByteCount
+}
+
+// Check the count before touching the nested rows.
+func recordValidateLinks(links []*protocol.FileLink, limit int, settings *RecordBodySettings) error {
+	if len(links) > limit {
+		return recordBodyRule(false, "%d file links", len(links))
+	}
+	for i, link := range links {
+		if !recordFileLinkValid(link, settings) {
+			return recordBodyRule(false, "invalid file link %d", i)
+		}
 	}
 	return nil
 }
@@ -702,15 +744,36 @@ func recordModelManifestValidate(body *protocol.ModelManifest, writer bool) erro
 	return errors.Join(checks...)
 }
 
+// A device, an automatic exit optionally scoped to a country, a named
+// exit or an enclave. No empty name, nested selection or control byte.
+func modelExitSyntax(value string) bool {
+	kind, target, hasTarget := strings.Cut(value, ":")
+	if !hasTarget {
+		return value == "device" || value == "auto"
+	}
+	switch kind {
+	case "auto":
+		return len(target) == 2 && 'a' <= target[0] && target[0] <= 'z' && 'a' <= target[1] && target[1] <= 'z'
+	case "exit":
+		return aclComputeSlug(target)
+	case "enclave":
+		return target != "" && strings.TrimSpace(target) == target && strings.IndexFunc(target, func(c rune) bool {
+			return c == ':' || !unicode.IsGraphic(c) || c == unicode.ReplacementChar
+		}) < 0
+	}
+	return false
+}
+
 // ModelCallBody.route (DESIGN-COMPUTE §6.8): where a call ran. A hook's or a harness's own model_call has none.
 const (
 	RecordModelCallRouteLocal  = "local"
 	RecordModelCallRouteTee    = "tee"
 	RecordModelCallRouteDirect = "direct"
+	RecordModelCallRoutePlan   = "plan"
 )
 
 // model_call (RECORD.md section 12, DESIGN-COMPUTE §6.8, D-INFER-4): model, provider and request id within their bytes;
-// a route, where there is one, of local, tee or direct; an attestation only on the TEE route; and the platform field at
+// a route, where there is one, of local, tee, direct or plan; an attestation only on the TEE route; and the platform field at
 // evidence 4, attested, only on the TEE route with the attestation set and naming the profile it verified, else at
 // declared or reported. No other field of the body carries evidence, so nothing claims more than what is behind it:
 // weaker evidence is never presented as attested (D-RECORD-11). A writer holds a body to it before it seals, and a
@@ -722,8 +785,10 @@ func recordModelCallValidate(body *protocol.ModelCallBody) error {
 		recordBodyRule(len(body.GetModel()) <= settings.ModelCallFieldByteCount, "model of %d bytes", len(body.GetModel())),
 		recordBodyRule(len(body.GetProvider()) <= settings.ModelCallFieldByteCount, "provider of %d bytes", len(body.GetProvider())),
 		recordBodyRule(len(body.GetRequestId()) <= settings.ModelCallFieldByteCount, "request_id of %d bytes", len(body.GetRequestId())),
-		recordBodyRule(route == "" || route == RecordModelCallRouteLocal || route == RecordModelCallRouteTee || route == RecordModelCallRouteDirect,
-			"a route of %d bytes that is not local, tee or direct", len(route)),
+		recordBodyRule(route == "" || route == RecordModelCallRouteLocal || route == RecordModelCallRouteTee || route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan,
+			"unknown model route of %d bytes", len(route)),
+		recordBodyRule(route != RecordModelCallRoutePlan || ((body.GetProvider() == "chatgpt" || body.GetProvider() == "grok") && body.GetReportedMicroUsd() == 0 && body.GetCatalogVersion() == 0), "a plan call names a non-plan provider, broker catalog or charge"),
+		recordBodyRule(body.GetExit() == "" || ((route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan) && len(body.GetExit()) <= settings.ModelCallFieldByteCount && modelExitSyntax(body.GetExit())), "an invalid model exit or one on another route"),
 		recordBodyRule(body.GetAttestation() == nil || route == RecordModelCallRouteTee, "an attestation off the tee route"),
 	}
 	if context := body.GetContext(); context != nil {

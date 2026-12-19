@@ -1,0 +1,56 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+// Template methods are reachable from a control session only. An ancestor check is
+// mandatory even on the confirmed call. The caller cannot supply repository data.
+
+package sidecar
+
+import "context"
+
+const (
+	DaemonMethodProgramTemplatePreview = "program.template.preview"
+	DaemonMethodProgramTemplateInstall = "program.template.install"
+)
+
+// Registers the person's preview and install on a local daemon.
+func ProgramTemplateDaemonMethods(daemon *Daemon) []*DaemonMethod {
+	if daemon == nil {
+		return nil
+	}
+	return programTemplateDaemonMethods(programDaemonUnderHarness(daemon), func(call *DaemonCall, network string) (*ProgramStanding, error) {
+		id, err := daemon.ResolveNetwork(call.Hello, network)
+		if err != nil {
+			return nil, err
+		}
+		member, ok := daemon.SidecarForNetwork(id)
+		if !ok {
+			return nil, &DaemonNetworkError{Reason: "unknown", Networks: daemon.hostedNetworkNames()}
+		}
+		return member.ProgramStanding()
+	})
+}
+
+// Both steps verify the control session and the caller independently.
+func programTemplateDaemonMethods(underHarness func(context.Context, *DaemonCall) bool, open func(*DaemonCall, string) (*ProgramStanding, error)) []*DaemonMethod {
+	var methods []*DaemonMethod
+	for _, name := range []string{DaemonMethodProgramTemplatePreview, DaemonMethodProgramTemplateInstall} {
+		methods = append(methods, &DaemonMethod{Name: name, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			request := &ProgramTemplateRequest{}
+			if err := programDaemonParams(call, name, request); err != nil {
+				return nil, err
+			}
+			if underHarness == nil || underHarness(ctx, call) {
+				return nil, ErrProgramPersonAct
+			}
+			service, err := open(call, request.Network)
+			if err != nil {
+				return nil, err
+			}
+			if name == DaemonMethodProgramTemplatePreview {
+				return service.PreviewTemplate(ctx, request)
+			}
+			return service.InstallTemplate(ctx, request, call.Confirmed)
+		}})
+	}
+	return methods
+}

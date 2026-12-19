@@ -50,6 +50,7 @@ func TestEvidenceMessageTypesLocked(t *testing.T) {
 		{enum: "urnetwork.sidecar.MessageType", name: "EVIDENCE_RESULT", number: 0x1407, generated: int32(MessageType_EVIDENCE_RESULT)},
 		{enum: "urnetwork.sidecar.MessageType", name: "ENCLAVE_SETTINGS", number: 0x1408, generated: int32(MessageType_ENCLAVE_SETTINGS)},
 		{enum: "urnetwork.sidecar.MessageType", name: "ENCLAVE_SETTINGS_RESULT", number: 0x1409, generated: int32(MessageType_ENCLAVE_SETTINGS_RESULT)},
+		{enum: "urnetwork.sidecar.MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, generated: int32(MessageType_ENCLAVE_MODEL_OPEN)},
 		{enum: "urnetwork.sidecar.SignedType", name: "SIGNED_ATTACH_ORIGIN", number: 0x1808, generated: int32(bridge.SignedType_SIGNED_ATTACH_ORIGIN)},
 		{enum: "urnetwork.sidecar.SignedType", name: "SIGNED_ENCLAVE_SETUP", number: 0x180A, generated: int32(bridge.SignedType_SIGNED_ENCLAVE_SETUP)},
 	}

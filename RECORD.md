@@ -259,6 +259,14 @@ elsewhere          the tool action_id (section 4.4); sealed_body's aad (section 
                    5.3); the log key's id (section 10.2)
 ```
 
+**Private input authorization (QD-2000, §6.9, §6.11, DESIGN-COMPUTE.md 37.15).** Local `SIGNED_HUMAN_INPUT = 0x180C`, purpose `human-input`, has a 65-byte `Signed.body` of `0x01 || network_id[16] || member_id[16] || SHA-256(HumanInputRequest.Approval(uses))`. Leave 0x1807 unused and 0x180B withdrawn. Use a fresh unpredictable request ID for the exact stand-in call the person sees. The digest covers compact Go `encoding/json.Marshal` of the ordered struct `human_input, uses`, with dashed ID strings from `Id.MarshalJSON`.
+
+- Write the request in order as `request_id, device_id, run_id, agent_id, tool, task, call, destination, tainted, fields, not_after_ms`.
+- Write the destination in order as `origin, connection_id, enclave_id, incarnation_id, provider, label, egress, warning`, omitting each empty string among the last four.
+- Write fields in display order with `kind, label, saved`, omitting false `saved`. Write one reuse string per field in the same order, `""`, `"run"` or `"save"`. Codes and saved references take only `""`.
+
+Never include an entered value or its hash. The device's identity double signature and single-statement presence countersignature authorize one use in the original live session only. Keep the proof ephemeral and local, out of records, snapshots, daemon replies, prompts, logs, jobs and model inputs and outputs. Keep only the ordinary redacted audit of stand-ins (DESIGN-COMPUTE.md 37.17).
+
 ### 5.2 Sealing
 
 ```text
@@ -551,7 +559,7 @@ CanonicalAction.kind        1 publish, 2 listen, 3 forward, 4 expose, 5 egress_c
                             18 mail_tls_unauthenticated, 19 enclave_create, 20 enclave_egress_direct,
                             21 compute_budget_raise, 22 enclave_delete, 23 fetch_unlisted_url, 24 tainted_send,
                             25 calendar_write, 26 service_write, 27 support_send, 28 program_share,
-                            29 program_schedule (SidecarActionKind, in §5.4's order;
+                            29 program_schedule, 30 mail_unsubscribe (SidecarActionKind, in §5.4's order;
                             new kinds append)
 ApprovalRequest.risk        1 normal, 2 high (SidecarRisk; numeric order is the max §5.4 takes)
 ApprovalDecision.decision   1 approve, 2 deny (ApprovalVerdict)
@@ -633,6 +641,8 @@ Source `approver` means a person's act at a device: a decision, or a command con
 
 Use `protocol/program.proto` for the body field order. `ProgramBody` holds id, prior entry, kind (prompt, imported or derived), name, description, parent, source, entry, agents with canonical spec and role, edges, inputs, trust, favorite and manifest hash. `ProgramScheduleBody` holds schedule and program ids, prior entry, trigger, zone, runner, catch-up and pause limits, approval id, manifest hash, state (active, paused or off), off reason and last run id, outcome and time. `ProgramShareBody` holds share and program ids, prior entry, host, piece, history choice, file hash and size, blob entry ids, description, creation and revocation times.
 
+**Starting prompt (QD-1841, QD-2047).** Field 18 of `ProgramBody`, `string starting_prompt`, is optional for kind 1 with no declared inputs. A session captures the whole first admitted prompt under kind 58's secret and PII redaction before deriving its name. Store the exact redacted UTF-8, bounded by `ProgramSettings.RunInputMaxByteCount`. Refuse duplicate fields, explicit empty values, invalid text and other kinds. Only the first version can use the observed source. Edits still require the person's approval. Format 1 includes the string as `starting_prompt` in the RFC 8785 manifest when present. Changing it requires fresh standing approval. Legacy versions omit it and retain their original hashes. Replay and scheduling use the verified manifest alone. The reviewed archive writes the scanned text into `agents/<entry>.md`, after the entry's instructions and a blank line if there are instructions. Its import treats the combined text as untrusted instructions. The sealed prompt creates no server metadata field.
+
 A frozen file uses up to eight kind-55 `session_blob` pieces of at most 8 MiB each, 64 MiB total by default, with the file hash in `part_sha256`. A pruned piece makes the share unavailable and its download returns 404. Only the root `SessionEntryBody` of an agent’s run sets `program_id` at 13 and, when scheduled, `schedule_id` at 14. Its agent card shows `program` as 32 hex digits or the empty string. Older readers skip the addition.
 
 The stored bytes of each message below are the whole body. DESIGN.md holds the first ten. DESIGN-COMPUTE.md gives the support, session and automatic verdict messages. DESIGN-COMPUTE.md 29.13 gives the three program kinds declared in `protocol/program.proto`.
@@ -660,7 +670,7 @@ program_schedule     ProgramScheduleBody (§16.8, the schedule and standing appr
 program_share        ProgramShareBody (§16.8, the frozen share of DESIGN-COMPUTE.md 29.13)
 ```
 
-`ApprovalRequest` takes section 6.1's version rule as `CanonicalAction` does, since an approver renders only fields it can name and refuses a version it does not know. Its version 2 (QD-1010, owner decision 574), a format change after M3's freeze, adds `uses = 18`: how many distinct actions the agent asks the approval to cover, 2 or more for a template (`scope = true`) and 1 for any other action, never 0, daemon-built, under `request_sha256`, and rendered among the request's daemon-built fields after `socket_name`, `local_port`, `weight` and `alpn`. The approver signs that count as `ApprovalDecision.uses`, or for a template a smaller count of 2 or more, never a larger one, and the requester keeps no decision for more uses than its request names. A requester files every request at version 2. A version-1 request sets no `uses`: it asks for 1, and a version-1 template names no count, so its approver gives one, 2 or more, and an app, whose `Decide` carries none (§18.5), lists it with deny alone. An approver that knows only version 1 refuses a version-2 request whole, as it refuses any version it does not know: the closed direction.
+`ApprovalRequest` takes section 6.1's version rule as `CanonicalAction` does, since an approver renders only fields it can name and refuses a version it does not know. Its version 2 (QD-1010, owner decision 574), a format change after M3's freeze, adds `uses = 18`: how many distinct actions the agent asks the approval to cover, 2 or more for a template (`scope = true`) and 1 for any other action, never 0, daemon-built, under `request_sha256`, and rendered among the request's daemon-built fields after `socket_name`, `local_port`, `weight` and `alpn`. The approver signs that count as `ApprovalDecision.uses`, or for a template a smaller count of 2 or more, never a larger one, and the requester keeps no decision for more uses than its request names. A requester files at version 2 by default. The sole exception is version 3 (QD-2011), with no new fields, for a person's explicit choice to complete one mail send or create one personal address on approval. It requires `uses = 1`, no group, template, run, agent, taint or agent summary, and no other action kind qualifies. The trusted display says before approval that approving sends this message or creates this address. Only the live action on the requesting device can spend that exact device or presence decision, once. An approver limited to versions 1 and 2 refuses version 3 whole. A version-1 request sets no `uses`: it asks for 1, and a version-1 template names no count, so its approver gives one, 2 or more, and an app, whose `Decide` carries none (§18.5), lists it with deny alone. An approver that knows only version 1 refuses a version-2 request whole, as it refuses any version it does not know: the closed direction.
 
 `Coverage.first_seq` and `last_seq` are the writer's chain in the log that holds the entry, so the V and T entries of one run differ there, and with several runs on a sidecar the range brackets the run without being exclusive to it. `sources` are `mcp`, `hooks`, `transcript`, `scan`, `telemetry`, `file_events`, `harness`, the Harness recording a run natively, and `gateway`, the gateway recording its model calls (DESIGN-COMPUTE.md 24.5, 24.8). `gaps` are `code` or `code:count` strings, codes `hook_failure`, `missed_event`, `config_changed`, `downtime`, `truncation`, `oversize`, `bypass_mode`, `redaction`, `no_tool_id`, `no_vault`, `run_file_missing`, `spool_drop` and `context_partial`, a model call a hook or telemetry reported whose request the gateway never saw (DESIGN-COMPUTE.md 24.8), with no path or text in them, so T's entry holds the same lists as V's. `bodies_dropped`, field 8, repeated `SeqRange{first, last}` (§16.8's fence), names the writer's seqs in this log whose session bodies its spool dropped, from 1, ascending and apart, in a coverage entry it files for the run at the drop beside gap `spool_drop`, so readers show those bodies dropped (section 5.5's `bodies` row; DESIGN-COMPUTE.md 24.10).
 
@@ -1419,7 +1429,7 @@ message AttestationBody {                   // attestation (M6), by a person's d
 
 ## 12. Model receipts
 
-**Plan exits (QD-1737, QD-1740, QD-1775).** Record the plan route as `plan`. For a remote call retain the chosen exit as `device`, `auto`, `auto:<country>`, `exit:<name>` or `enclave:<name>`. Local calls and hooks leave it empty. QD-1737 originally proposed field 16. DESIGN-COMPUTE §6.8 assigns `ModelCallBody.tier` to 16 and `seller_choice` to 17. Under QD-1947, keep the exit on the usage entry until C-26 declares `string exit = 18` on `ModelCallBody`. Only then add the field to the fence.
+**Plan exits (QD-1737, QD-1740, QD-1775, QD-1947).** A plan call records route `plan`. Direct and plan calls keep their chosen exit on the receipt. A local call and a hook leave it empty. DESIGN-COMPUTE.md 6.8 defines the extension fields 11 through 17, including `tier` at 16 and `seller_choice` at 17. A reader of an older receipt treats the absent exit as unknown.
 
 D-CTX-5 keeps per-request signing out of scope, because it needs an HTTP proxy that PLAN.md lacks, and this document adds no proxy. So a model receipt is not a signature on each request. It is three records that need no proxy, joined by run, grant and time, so product copy says per grant and 5-minute window, with calls recorded per request from the harness at `hook` strength (Q-RECORD-5; QD-581):
 
@@ -1450,6 +1460,8 @@ message ModelCallBody {                     // model_call (M6)
   uint64 cache_read_tokens = 6; uint64 cache_write_tokens = 7;
   uint64 reported_micro_usd = 8;            // the harness's own amount, else 0
   int64 started_millis = 9; uint32 duration_millis = 10;
+  // Fields 11 through 17 are in DESIGN-COMPUTE.md 6.8.
+  string exit = 18;                         // device, auto, auto:<country>, exit:<name> or enclave:<name>
 }
 ```
 

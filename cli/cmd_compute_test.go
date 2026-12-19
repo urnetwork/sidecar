@@ -145,34 +145,16 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 		{args: []string{"status", "--network=net-a"}, methods: []string{sidecar.DaemonMethodComputeBalance}, params: map[string]any{"network": "net-a"}},
 		{
 			args:    []string{"buy", "25"},
-			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputePacks, sidecar.DaemonMethodComputeCheckout},
-			params:  map[string]any{"pack_credits": float64(25)},
-		},
-		{
-			args:    []string{"buy", "10", "--auto-renew=threshold"},
-			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputePacks, sidecar.DaemonMethodComputeCheckout},
-			params:  map[string]any{"pack_credits": float64(10), "auto_renew": "threshold"},
-		},
-		{
-			args:    []string{"buy", "--monthly=50"},
 			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
-			params:  map[string]any{"auto_renew": "monthly", "monthly_credits": float64(50)},
+			params:  map[string]any{"credits": float64(25)},
+		},
+		{
+			args:    []string{"buy", "--tier=pro"},
+			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
+			params:  map[string]any{"tier": float64(sidecar.ComputeTierPro)},
 		},
 		{args: []string{"redeem", "Spring2026Code"}, methods: []string{sidecar.DaemonMethodComputeRedeem}, confirmed: true, params: map[string]any{"code": "Spring2026Code"}},
 		{args: []string{"auto-renew"}, methods: []string{sidecar.DaemonMethodComputeAutoRenew}, params: map[string]any{}},
-		{
-			args:    []string{"auto-renew", "threshold", "--below=5", "--pack=20", "--month-limit=200.50"},
-			methods: []string{sidecar.DaemonMethodComputeAutoRenewSet}, confirmed: true,
-			params: map[string]any{"mode": "threshold", "on": true, "below_nano_usd": float64(5 * urComputeNanoUsdPerUsd), "pack_credits": float64(20), "month_limit_nano_usd": float64(200_500_000_000)},
-		},
-		{
-			args: []string{"auto-renew", "monthly", "25"}, methods: []string{sidecar.DaemonMethodComputeAutoRenewSet}, confirmed: true,
-			params: map[string]any{"mode": "monthly", "on": true, "credits": float64(25)},
-		},
-		{
-			args: []string{"auto-renew", "off", "threshold"}, methods: []string{sidecar.DaemonMethodComputeAutoRenewSet}, confirmed: true,
-			params: map[string]any{"mode": "threshold", "on": false},
-		},
 		{args: []string{"charges", "--cursor=page-2"}, methods: []string{sidecar.DaemonMethodComputeCharges}, params: map[string]any{"cursor": "page-2"}},
 		{args: []string{"statement", "--month=2026-11"}, methods: []string{sidecar.DaemonMethodComputeStatement}, params: map[string]any{"month": "2026-11"}},
 		{args: []string{"refund", lotId.String()}, methods: []string{sidecar.DaemonMethodComputeRefund}, confirmed: true, params: map[string]any{"lot_id": lotId.String()}},
@@ -213,13 +195,43 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 	}
 }
 
-// Words outside a row's form refuse as they parse, before anything is sent: a pack that is no count, an amount past
+// Older daemons still accept confirmed changes and renewal at checkout.
+// Every old change spelling must fail before the CLI sends any request.
+func TestUrComputeRefusesLegacyRenewalBeforeDispatch(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeAutoRenewSet] = []any{&sidecar.ComputeAutoRenew{}}
+	cli, output := testUrComputeCli(t, stand)
+	for _, args := range [][]string{
+		{"buy", "10", "--auto-renew=threshold"},
+		{"buy", "25", "--auto-renew=monthly"},
+		{"auto-renew", "threshold", "--below=5", "--pack=20", "--month-limit=200.50"},
+		{"auto-renew", "monthly", "25"},
+		{"auto-renew", "off", "threshold"},
+		{"auto-renew", "off", "monthly"},
+	} {
+		stand.reset()
+		if code := cli.main(context.Background(), append([]string{"ur", "compute"}, args...)); code == urExitOk {
+			t.Errorf("accepted %v", args)
+		}
+		if calls, _, _ := stand.recorded(); len(calls) != 0 || len(output.opened) != 0 {
+			t.Errorf("%v sent %v or opened checkout", args, calls)
+		}
+	}
+}
+
+// Words outside a row's form refuse as they parse, before anything is sent: credits that are no count or off §48.7's $5
+// steps (TIER-5's $12, $0 and $505), an amount past
 // the cent, a period missing from a raise, an unknown dimension.
 func TestUrComputeRefusesBadArgumentsBeforeSending(t *testing.T) {
 	stand := newTestUrComputeStand()
 	cli, _ := testUrComputeCli(t, stand)
 	for _, args := range [][]string{
 		{"buy", "ten"},
+		{"buy", "12"},
+		{"buy", "0"},
+		{"buy", "505"},
+		{"buy", "--monthly=50"},
+		{"buy", "--tier=unknown"},
 		{"buy", "25", "--auto-renew=monthly"},
 		{"auto-renew", "threshold", "--below=5.001"},
 		{"auto-renew", "monthly", "0"},
@@ -574,5 +586,21 @@ func TestUrDaemonServesTheComputeMethodsOnce(t *testing.T) {
 	}
 	if len(urComputeMethods(&testUrDaemonTarget{})) != 0 {
 		t.Error("a target with no Sidecars serves the compute methods")
+	}
+}
+
+// The ordinary charge line keeps its amount. Personal usage is separate.
+func TestSpendViewShowsPlanRowsUnpriced(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{&sidecar.ComputeSpendView{By: sidecar.ComputeSpendByModel,
+		AllTotal: &sidecar.ComputeSpendFigures{AmountNanoUsd: urComputeNanoUsdPerUsd},
+		Plans:    []*sidecar.PlanUsage{{Plan: "grok", Model: "grok-x", SevenDays: sidecar.PlanUsageCount{Calls: 1, Tokens: 11}, AllTime: sidecar.PlanUsageCount{Calls: 3, Tokens: 39}}}}}
+	cli, out := testUrComputeCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "compute", "spend", "--by=model"}); code != urExitOk {
+		t.Fatalf("%d %s", code, out.stderr)
+	}
+	charges, plans, ok := strings.Cut(out.stdout.String(), "Personal plans")
+	if !ok || !strings.Contains(charges, "$1.00") || strings.Contains(plans, "$") || !strings.Contains(plans, "grok-x  last 7 days 1 call, 11 tokens  all time 3 calls, 39 tokens") {
+		t.Fatalf("spend %q", out.stdout)
 	}
 }

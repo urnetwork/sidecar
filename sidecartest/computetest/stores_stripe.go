@@ -19,9 +19,10 @@
 // (WebhookSecret): t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<body>">, timestamped by the signature clock at delivery, as
 // Stripe signs each attempt afresh.
 //
-// Not built (the draft's gaps): subscriptions and invoices (the monthly plan's Checkout in subscription mode, and
-// /v1/subscriptions), Stripe Tax's amounts (no tax is added), and the Radar and 3-D Secure outcomes beyond a card's own
-// behavior. A request for what it does not build answers 501 computetest_not_built, never a 404 BAL's code would read
+// Subscriptions and invoices, a compute tier's Checkout in subscription mode among them, are stores_stripe_subscriptions.go's.
+//
+// Not built (the draft's gaps): Checkout in setup mode, metered prices and their usage, Stripe Tax's amounts (no tax is
+// added), and the Radar and 3-D Secure outcomes beyond a card's own behavior. A request for what it does not build answers 501 computetest_not_built, never a 404 BAL's code would read
 // as the object gone, and is kept in NotBuiltRequests (FakeStoreNotBuiltCode).
 //
 // Safe for concurrent use: one lock guards the state; deliveries and the server's I/O run outside it.
@@ -130,6 +131,9 @@ type fakeStripeSession struct {
 	paymentMethodTypes    []string
 	automaticTaxEnabled   bool
 	customerUpdateAddress string
+	// subscription mode's subscription_data[metadata], and the subscription its payment made
+	subscriptionMetadata map[string]string
+	subscription         string
 }
 
 // A payment method: a test card's.
@@ -230,6 +234,9 @@ type FakeStripe struct {
 	charges          []*fakeStripeCharge
 	refunds          []*fakeStripeRefund
 	disputes         []*fakeStripeDispute
+	subscriptions    []*fakeStripeSubscription
+	paygo            *fakeStripePaygo
+	invoices         []*fakeStripeInvoice
 	keyIdempotents   map[string]*fakeStripeIdempotent
 	requestPathCount map[string]int
 }
@@ -250,6 +257,10 @@ func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Cloc
 	}
 	mux := http.NewServeMux()
 	routes := map[string]func(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any){
+		"POST /v1/subscriptions":                    self.servePaygoOnly,
+		"POST /v1/billing/meter_events":             self.servePaygoOnly,
+		"GET /v1/setup_intents/{id}":                self.servePaygoOnly,
+		"GET /v1/prices/{id}":                       self.servePaygoOnly,
 		"POST /v1/customers":                        self.serveCustomerCreate,
 		"GET /v1/customers/search":                  self.serveCustomerSearch,
 		"GET /v1/customers/{id}":                    self.serveCustomerGet,
@@ -265,6 +276,12 @@ func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Cloc
 		"POST /v1/payment_methods/{id}/detach":      self.servePaymentMethodDetach,
 		"POST /v1/refunds":                          self.serveRefundCreate,
 		"GET /v1/refunds":                           self.serveRefundList,
+		"GET /v1/subscriptions/search":              self.serveSubscriptionSearch,
+		"GET /v1/subscriptions/{id}":                self.serveSubscriptionGet,
+		"POST /v1/subscriptions/{id}":               self.serveSubscriptionUpdate,
+		"DELETE /v1/subscriptions/{id}":             self.serveSubscriptionCancel,
+		"GET /v1/invoices/{id}":                     self.serveInvoiceGet,
+		"GET /v1/invoice_payments":                  self.serveInvoicePayments,
 	}
 	for pattern, serve := range routes {
 		mux.HandleFunc(pattern, self.wrap(pattern, serve))
@@ -421,7 +438,10 @@ func (self *FakeStripe) wrap(pattern string, serve func(writer http.ResponseWrit
 				return
 			}
 		}
-		status, answer := serve(writer, request, form)
+		status, answer := self.servePaygo(request, form)
+		if status == 0 {
+			status, answer = serve(writer, request, form)
+		}
 		if notBuilt, ok := answer.(*fakeStripeNotBuiltAnswer); ok {
 			self.writeNotBuilt(writer, request, notBuilt.detail)
 			return
@@ -625,8 +645,12 @@ func (self *FakeStripe) renderSession(session *fakeStripeSession) map[string]any
 		"payment_intent":      nil,
 		"url":                 nil,
 	}
-	if session.paymentIntent != "" {
+	if session.paymentIntent != "" && session.mode != fakeStripeModeSubscription {
+		// a subscription's payment is its first invoice's, as Stripe leaves the session's null
 		rendered["payment_intent"] = session.paymentIntent
+	}
+	if session.subscription != "" {
+		rendered["subscription"] = session.subscription
 	}
 	if session.status == "open" {
 		rendered["url"] = self.stripe.CheckoutUrlBase + session.id
@@ -636,9 +660,12 @@ func (self *FakeStripe) renderSession(session *fakeStripeSession) map[string]any
 
 func (self *FakeStripe) serveSessionCreate(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	mode := form.Get("mode")
-	if mode != "payment" {
-		// subscription and setup modes are not built (see the file header), which is no fault of the request
+	if mode != "payment" && mode != fakeStripeModeSubscription {
+		// setup mode is not built (see the file header), which is no fault of the request
 		return http.StatusNotImplemented, &fakeStripeNotBuiltAnswer{detail: "mode " + mode}
+	}
+	if mode == fakeStripeModeSubscription && form.Get("line_items[0][price_data][recurring][interval]") != fakeStripeIntervalMonth {
+		return fakeStripeInvalid("The fake's subscriptions are monthly.")
 	}
 	unitAmount, ok := fakeStripeInt(form, "line_items[0][price_data][unit_amount]")
 	quantity, quantityOk := fakeStripeInt(form, "line_items[0][quantity]")
@@ -681,6 +708,7 @@ func (self *FakeStripe) serveSessionCreate(writer http.ResponseWriter, request *
 		requestThreeDSecure:   form.Get("payment_method_options[card][request_three_d_secure]"),
 		automaticTaxEnabled:   form.Get("automatic_tax[enabled]") == "true",
 		customerUpdateAddress: form.Get("customer_update[address]"),
+		subscriptionMetadata:  fakeStripeMetadata(form, "subscription_data[metadata]"),
 	}
 	for key, values := range form {
 		if strings.HasPrefix(key, "payment_method_types[") {
@@ -987,7 +1015,8 @@ func (self *FakeStripe) CompleteCheckout(sessionId string, card *FakeStripeCard)
 		fingerprint: self.fingerprint(card),
 		last4:       self.last4(card),
 	}
-	if session.setupFutureUsage != "" {
+	if session.setupFutureUsage != "" || session.mode == fakeStripeModeSubscription {
+		// a subscription keeps the card as its default
 		method.customer = session.customer
 	}
 	self.paymentMethods = append(self.paymentMethods, method)
@@ -1018,6 +1047,12 @@ func (self *FakeStripe) CompleteCheckout(sessionId string, card *FakeStripeCard)
 	session.status = "complete"
 	if intent.status == "succeeded" {
 		session.paymentStatus = "paid"
+	}
+	if session.mode == fakeStripeModeSubscription {
+		subscription := self.subscribeWithLock(session, method, intent)
+		self.emitWithLock("checkout.session.completed", self.renderSession(session))
+		self.emitWithLock("invoice.paid", self.renderInvoiceWithLock(self.invoiceWithLock(self.subscriptionInvoicesWithLock(subscription.id)[0])))
+		return intent.id, nil
 	}
 	self.emitWithLock("checkout.session.completed", self.renderSession(session))
 	return intent.id, nil

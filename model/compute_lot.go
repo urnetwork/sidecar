@@ -34,9 +34,9 @@ import (
 // A lot the ledger cannot take: an amount out of range, a kind and market that do not go together, no reference.
 var ErrComputeLotArgs = errors.New("compute lot: arguments refused")
 
-// The kinds that were bought with money (§9.11's "paid lot"): a purchase and a subscription grant.
+// The kinds that were bought with money (§9.11's "paid lot"): a purchase, a subscription grant and a metered block.
 func (self ComputeLotKind) Paid() bool {
-	return self == ComputeLotKindPurchase || self == ComputeLotKindSubscription
+	return self == ComputeLotKindPurchase || self == ComputeLotKindSubscription || self == ComputeLotKindPaygoBlock
 }
 
 // The lot's state as the statement takes and returns it.
@@ -105,15 +105,32 @@ func ComputeAccountInTx(env operator.Env, ctx context.Context, tx operator.DbTx,
 	return accounts[0], nil
 }
 
-// networkId's account in tx, locked FOR UPDATE; a network with none gets one first, active with no floor and nothing
-// settled, as its first credit or booking makes it.
-func ComputeAccountForUpdateInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeAccount, error) {
-	_, err := tx.Exec(ctx, `
+// Create an account under the network's fence. A late booking or reversal after the last prune still needs a
+// ledger row, but must never bring a deleted network back to active. A fresh credit rolls back a closed row.
+func computeEnsureAccountInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) error {
+	result, err := tx.Exec(ctx, `
 		INSERT INTO compute_account (network_id, settled_nano_usd, state, negative_floor_nano_usd, first_charge_day, version, update_time)
 		VALUES ($1, 0, $2, 0, NULL, 0, $3)
 		ON CONFLICT (network_id) DO NOTHING
 	`, networkId, int16(ComputeAccountStateActive), now.UTC())
-	if err != nil {
+	if err != nil || result.RowsAffected == 0 {
+		return err
+	}
+	retention, ok := tx.(operator.ComputeRetentionTx)
+	if !ok {
+		return &operator.NotGrantedError{Service: "ComputeRetentionTx"}
+	}
+	deleted, err := retention.ComputeNetworkDeleted(ctx, networkId)
+	if err != nil || !deleted {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE compute_account SET state = $2 WHERE network_id = $1`, networkId, int16(ComputeAccountStateClosed))
+	return err
+}
+
+// Lock the account for update, creating it first if needed. A deleted network's account is always closed.
+func ComputeAccountForUpdateInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeAccount, error) {
+	if err := computeEnsureAccountInTx(ctx, tx, networkId, now); err != nil {
 		return nil, err
 	}
 	accounts, err := computeAccountQuery(ctx, tx, `SELECT `+computeAccountColumns+` FROM compute_account WHERE network_id = $1 FOR UPDATE`, networkId)
@@ -127,7 +144,9 @@ func ComputeAccountForUpdateInTx(env operator.Env, ctx context.Context, tx opera
 }
 
 // Moves networkId's settled balance by settledDelta in tx, raises its version by one and sets update_time; state, where
-// given, becomes its state. first_charge_day is the booking's alone. The account as it stands after.
+// given, becomes its state, and where that changes the state, its state_time is now and its hosted storage's warnings
+// are forgotten, as ComputeAccountStateSetInTx does, so a chargeback's suspension dates its hosted storage's deletion
+// from itself. first_charge_day is the booking's alone. The account as it stands after.
 func ComputeAccountMoveInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, settledDelta int64, state *ComputeAccountState, now time.Time) (*ComputeAccount, error) {
 	var stateArg *int16
 	if state != nil {
@@ -142,6 +161,9 @@ func ComputeAccountMoveInTx(env operator.Env, ctx context.Context, tx operator.D
 			settled_nano_usd = settled_nano_usd + $2,
 			version = version + 1,
 			update_time = $3,
+			state_time = CASE WHEN $4::smallint IS NULL OR state = $4::smallint THEN state_time ELSE $3 END,
+			storage_warned_lead_days = CASE WHEN $4::smallint IS NULL OR state = $4::smallint THEN storage_warned_lead_days END,
+			storage_warned_time = CASE WHEN $4::smallint IS NULL OR state = $4::smallint THEN storage_warned_time END,
 			state = coalesce($4::smallint, state)
 		WHERE network_id = $1
 		RETURNING `+computeAccountColumns,
@@ -313,12 +335,12 @@ func ComputeNetworkLoadsInTx(env operator.Env, ctx context.Context, tx operator.
 	loads := &ComputeNetworkLoads{}
 	rows, err := tx.Query(ctx, `
 		SELECT
-			coalesce(sum(amount_nano_usd) FILTER (WHERE kind IN ($2, $3, $4) AND create_time >= $5 AND create_time < $6), 0)::bigint,
-			coalesce(sum(amount_nano_usd) FILTER (WHERE kind IN ($2, $3) AND create_time >= $5 AND create_time < $6), 0)::bigint,
-			min(create_time) FILTER (WHERE kind IN ($2, $3))
+			coalesce(sum(amount_nano_usd) FILTER (WHERE kind IN ($2, $3, $4, $7) AND create_time >= $5 AND create_time < $6), 0)::bigint,
+			coalesce(sum(amount_nano_usd) FILTER (WHERE kind IN ($2, $3, $7) AND create_time >= $5 AND create_time < $6), 0)::bigint,
+			min(create_time) FILTER (WHERE kind IN ($2, $3, $7))
 		FROM compute_lot
 		WHERE network_id = $1
-	`, networkId, int16(ComputeLotKindPurchase), int16(ComputeLotKindSubscription), int16(ComputeLotKindPromotion), day, day.AddDate(0, 0, 1))
+	`, networkId, int16(ComputeLotKindPurchase), int16(ComputeLotKindSubscription), int16(ComputeLotKindPromotion), day, day.AddDate(0, 0, 1), int16(ComputeLotKindPaygoBlock))
 	if err != nil {
 		return nil, err
 	}
@@ -340,8 +362,8 @@ func ComputeNetworkLoadsInTx(env operator.Env, ctx context.Context, tx operator.
 	start := ComputeUtcDay(first)
 	rows, err = tx.Query(ctx, `
 		SELECT coalesce(sum(amount_nano_usd), 0)::bigint FROM compute_lot
-		WHERE network_id = $1 AND kind IN ($2, $3) AND create_time >= $4 AND create_time < $5
-	`, networkId, int16(ComputeLotKindPurchase), int16(ComputeLotKindSubscription), start, start.Add(window))
+		WHERE network_id = $1 AND kind IN ($2, $3, $6) AND create_time >= $4 AND create_time < $5
+	`, networkId, int16(ComputeLotKindPurchase), int16(ComputeLotKindSubscription), start, start.Add(window), int16(ComputeLotKindPaygoBlock))
 	if err != nil {
 		return nil, err
 	}

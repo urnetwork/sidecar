@@ -11,6 +11,15 @@ from pathlib import Path
 
 DONE = {"landed", "verified"}
 HELD = {"blocked", "deferred", "queued", "claimed"}
+ROLES = {
+    "lander": ("fm1-batch-lander", "Own batch integration and verification under FINALIZE2 §7. Resume claims before new work."),
+    "fold": ("design-second-pass-fold", "Resume the ordered fold, reconciliation and verification under QD-1958."),
+    "server": ("main-merge-1216", "Complete the pinned server merge and verify each repository."),
+    "android": ("land-android-merge", "Verify the server prerequisite and finish Android and localizations together."),
+    "tip-0640": ("tip-fix-0640", "Resolve the iOS extension closure and verify its delivery."),
+    "tip-0710": ("tip-fix-0710", "Resolve the SDK and connect failures and verify generated clients."),
+    "tip-1200": ("tip-fix-1200", "Repair the four listed tip failures and verify each delivery."),
+}
 STATES = DONE | HELD | {"not-started", "waiting", "committed-not-landed"}
 
 
@@ -179,6 +188,46 @@ class Board:
             groups[stage].append(track)
         return groups
 
+    def codex(self, lane=None, role=None):
+        """Produce candidate Codex assignments without launching workers or changing board state."""
+        def assignment(key, objective):
+            """Keep the same model, ownership and evidence requirements for every role."""
+            message = f"""Objective
+{objective}
+Work locally in {self.root} with Astra 6.3 xhigh. Read {self.root}/.stack/BRIEF.md,
+{self.fm}/LANES.md, {self.root}/connect/CODESTYLE.md and {self.root}/sidecar/FINALIZE2.md §§1,5,7,9,11.
+Use the current instructions over old restart, model, timing and approval notes.
+
+Deliverables
+Check ownership, dependencies, live jobs, receipts and existing work before writing.
+Finish the assigned behavior, tests, evidence and delivery records. Keep moving through
+independent work. Apply recommendations and relay decisions for the ledger and design.
+
+Acceptance
+Inspect actual results, diagnose failures, correct the cause and recheck. Confirm
+the handoff or delivery with {self.fm}/board-progress --verify <track> and check
+the underlying logs. Report remaining work, real holds and exact evidence paths.
+Use long interruptible waits when idle. Relay concise results and changed blockers
+to the coordinator. Keep full evidence on disk."""
+            return dict(task_name="fm1_" + key.replace("-", "_"), fork_turns="none",
+                        model="gpt-6.3-astra", reasoning_effort="xhigh", message=message)
+
+        if role:
+            script, objective = ROLES[role]
+            return [assignment(role, f"{objective} Use {self.fm}/workflows/{script}.js "
+                               "as the role brief. Carry out its steps directly in Codex.")]
+        tasks = []
+        for lid in ([lane] if lane else sorted(self.items)):
+            if lid not in self.lanes:
+                raise ValueError(f"unknown lane {lid}")
+            ready = [track for item in self.work(lid) if not item["waitFor"] for track in item["tracks"]]
+            if ready:
+                tasks.append(assignment(lid, f"Deliver lane {lid}. Ready at dispatch: {', '.join(ready)}. "
+                                        f"Refresh {self.fm}/board-progress --lane {lid} after each item. "
+                                        f"Read {self.fm}/lanes/{lid}.json for scope, membership and checks. "
+                                        "Queue each new handoff for the sole lander."))
+        return tasks
+
     def render(self, args):
         """Keep the existing summary and launch formats available alongside structured output."""
         left = self.total - self.done
@@ -218,7 +267,7 @@ class Board:
                             print(lid + " ready: " + " ".join(row["tracks"]))
                 if args.launch and rows:
                     launch = dict(lane=lid, laneFile=str(self.fm / "lanes" / (lid + ".json")),
-                                  model="opus", effort="xhigh", expectItems=len(self.lanes[lid]["items"]),
+                                  effort="xhigh", expectItems=len(self.lanes[lid]["items"]),
                                   startAt=rows[0]["index"])
                     print(f"{lid} ({len(rows)} open items): " + json.dumps(launch))
 
@@ -229,6 +278,9 @@ def main():
     cli.add_argument("--root", type=Path, default=Path("/Users/builder/urnetwork-sidecar"))
     for flag in ("bar", "open", "launch", "ready", "json", "audit"):
         cli.add_argument("--" + flag, action="store_true")
+    cli.add_argument("--codex", action="store_true",
+                     help="print a JSON array of candidate worker assignments for ready lanes")
+    cli.add_argument("--role", choices=ROLES, help="print an explicit dedicated assignment with --codex")
     cli.add_argument("--pipeline", action="store_true",
                      help="group remaining tracks by receipt and queue evidence")
     cli.add_argument("--lane", help="show outstanding items for one workflow")
@@ -236,6 +288,14 @@ def main():
     cli.add_argument("--watch", type=int, metavar="SECONDS", help="refresh periodically")
     cli.add_argument("--wait-minutes", type=int, default=0, help="wait for ready work within --lane")
     args = cli.parse_args()
+    if args.role and (not args.codex or args.lane):
+        cli.error("--role requires --codex and is separate from --lane")
+    if args.codex:
+        if any((args.audit, args.verify, args.launch, args.open, args.ready, args.pipeline,
+                args.watch, args.wait_minutes, args.bar)):
+            cli.error("--codex takes only --root, --lane or --role")
+        print(json.dumps(Board(args.root).codex(args.lane, args.role)))
+        return
     if args.wait_minutes < 0 or (args.wait_minutes and not args.lane):
         cli.error("--wait-minutes requires --lane and a nonnegative value")
     deadline = time.monotonic() + 60 * args.wait_minutes
