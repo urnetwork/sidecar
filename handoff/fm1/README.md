@@ -44,6 +44,14 @@ Use Astra 6.3 xhigh throughout this run. `board-progress --codex` prints a JSON 
 3. For a dedicated assignment select `--codex --role` with `lander`, `fold`, `server`, `android`, `tip-0640`, `tip-0710` or `tip-1200`. This explicit selection returns its brief even when the original work is complete. Use the named script as the procedure for the worker. Check existing receipt evidence and continue any pending verification without repeating a delivery.
 4. The coordinator checks questions, unresolved receipts, shard failures and live resource limits, and assigns newly released work. After a lost reply, inspect the worktree, receipts and live jobs before any further writes. Correct failures, repeat the affected checks and return to previously blocked items as evidence changes.
 
+The lane workflow keeps waiting for delivery after implementation finishes. A prepared item can still
+appear ready for implementation. To avoid repeating it, the workflow passes the last lane response’s
+`cursor` to `board-progress --lane ID --wait-minutes 9 --after-lane CURSOR`. The board returns when
+membership or dependencies change, the lane empties or the interval expires. On an unchanged response,
+the workflow renews the wait quietly. It resumes each prepared item when its delivery dependencies clear.
+A stalled item cannot prevent a sibling from resuming. Explicit holds and repeated discrepancies go to
+the coordinator. Set the workflow argument `waitMinutes` to zero for a single readiness check.
+
 ### Implementation before delivery
 
 QD-2121 keeps the two decisions separate. Each lane item retains all delivery dependencies in `waitFor`. The board reports inputs still needed for implementation in `implementationWaitFor`. By default, a pending predecessor with its own substantive branch changes can supply an isolated projection. Check the interface, exact source and ownership before using it. Unknown prerequisites, missing commit ancestry and holds stay blocked. An owner can specify an explicit subset of the delivery dependencies in the lane item when an interface is already available or an input must land first. Keep all original checks and refresh the board before delivery.

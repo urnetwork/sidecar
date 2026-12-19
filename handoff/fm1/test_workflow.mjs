@@ -38,7 +38,7 @@ async function run(file, args, replies) {
 
 const args = {lane: '67-plans', expectItems: 1}
 const item = {index: 0, track: 'delivered', kind: 'component', tracks: ['child'], waitFor: []}
-const ready = {id: args.lane, count: 1, items: [item]}
+const ready = {id: args.lane, cursor: '0'.repeat(64), count: 1, items: [item]}
 const done = {...ready, items: []}
 const lane = 'fm1-lane-v2.js'
 const report = {status: 'queued', commits: ['example@1234567'], moreWork: []}
@@ -428,6 +428,55 @@ test('implementation resumes delivery when all original dependencies clear', asy
   assert.match(work[1].prompt, /Finish child in lane/)
   assert.equal(result.stalled.length, 0)
   assert.equal(result.results.length, 2)
+})
+
+test('prepared work waits for delivery without repeating implementation or returning early', async () => {
+  const state = {...ready, cursor: 'a'.repeat(64), items: [
+    {...item, waitFor: ['sdk', 'server'], implementationWaitFor: []},
+  ]}
+  const partial = {...state, cursor: 'b'.repeat(64), items: [{...state.items[0], waitFor: ['sdk']}]}
+  const wait = {status: 'waiting', waitingOn: ['sdk', 'server'], ownerHolds: []}
+  const {calls, result, events} = await run(lane, args, [
+    state, wait, missing, state, state, partial, ready, report, receipt, done,
+  ])
+  assert.deepEqual(events, ['67-plans waiting for sdk, server', '67-plans waiting for sdk'])
+  assert.equal(calls.filter(c => c.phase === 'Deliver').length, 2)
+  assert.ok(calls[4].prompt.includes('--wait-minutes 9 --after-lane ' + state.cursor))
+  assert.ok(calls[6].prompt.includes('--after-lane ' + partial.cursor))
+  assert.deepEqual(result.stalled, [])
+})
+
+test('an unchanged failure does not strand another item behind a dependency', async () => {
+  const second = {...item, tracks: ['second'], waitFor: ['sdk']}
+  const initial = {...ready, cursor: 'd'.repeat(64), items: [item, second]}
+  const unlocked = {...ready, items: [item, {...second, waitFor: []}]}
+  const {calls, result} = await run(lane, args, [
+    initial, report, missing, report, missing, initial, unlocked, report, receipt, ready,
+  ])
+  assert.ok(calls[6].prompt.includes('--after-lane ' + initial.cursor))
+  assert.equal(result.results.at(-1).track, 'second')
+  assert.deepEqual(result.stalled.map(row => row.track), ['child'])
+})
+
+test('a prepared track delivered elsewhere leaves no outstanding wait', async () => {
+  const state = {...ready, cursor: 'c'.repeat(64), items: [
+    {...item, waitFor: ['sdk'], implementationWaitFor: []},
+  ]}
+  const wait = {status: 'waiting', waitingOn: ['sdk'], ownerHolds: []}
+  const {calls, result} = await run(lane, args, [state, wait, missing, state, done])
+  assert.equal(calls.filter(c => c.phase === 'Deliver').length, 1)
+  assert.deepEqual(result.stalled, [])
+})
+
+test('delivery waits reject a malformed board cursor and invalid minute values', async () => {
+  const {calls} = await run(lane, args, [
+    {...ready, cursor: ready.cursor + ' --watch 1'}, done,
+  ])
+  assert.deepEqual(calls.map(call => call.phase), ['Load', 'Load'])
+  assert.doesNotMatch(calls[1].prompt, /--watch/)
+  for (const waitMinutes of [-1, 0.1, '9 --watch 1']) {
+    await assert.rejects(run(lane, {...args, waitMinutes}, []), /whole number/)
+  }
 })
 
 test('only the coordinator and lander can approve an early handoff, still outstanding', async () => {
