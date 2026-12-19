@@ -94,7 +94,7 @@ func (self PickerCombination) Id() string {
 	if self.Role == "" && self.Mentor == "" {
 		return self.Worker
 	}
-	if (self.Role != "review" && self.Role != "fallback") || self.Mentor == "" || self.Mentor == self.Worker {
+	if (self.Role != "mentor" && self.Role != "fallback") || self.Mentor == "" || self.Mentor == self.Worker {
 		return ""
 	}
 	return self.Worker + "+" + self.Role + ":" + self.Mentor
@@ -149,7 +149,7 @@ func PickerCandidates(task PickerTask, models []PickerModel, success map[string]
 			if !pickerAllowedPair(worker, mentor) || success[mentor.Id] <= workerRate {
 				continue
 			}
-			for _, role := range []string{"review", "fallback"} {
+			for _, role := range []string{"mentor", "fallback"} {
 				result = append(result, PickerCombination{Worker: worker.Id, Mentor: mentor.Id, Role: role})
 			}
 		}

@@ -518,7 +518,7 @@ func TestProgramPickerVersionAndRole(t *testing.T) {
 	source.Trusted = false
 	list := world.list(t)
 	list.sources.ValidatePick = func(ctx context.Context, change *InferModelsChange) error {
-		if change.Picks["files"] == "worker+review:expert" && !change.AcknowledgePair {
+		if change.Picks["files"] == "worker+mentor:expert" && !change.AcknowledgePair {
 			return ErrModelsKeyInvalid
 		}
 		if change.Picks["files"] == "lost" {
@@ -530,7 +530,7 @@ func TestProgramPickerVersionAndRole(t *testing.T) {
 	if err != nil || page.Pick == nil || page.Pick.Id != "example-model" || page.Pick.Version != world.versions[0].EntryId {
 		t.Fatalf("page %+v, %v", page, err)
 	}
-	pick := &ProgramPick{Task: "files", Id: "worker+review:expert", Version: page.Pick.Version}
+	pick := &ProgramPick{Task: "files", Id: "worker+mentor:expert", Version: page.Pick.Version}
 	apply := func(acknowledged, confirmed bool) error {
 		return list.SetPick(t.Context(), source.Id, pick, acknowledged, confirmed)
 	}
@@ -555,7 +555,7 @@ func TestProgramPickerVersionAndRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, id := range []string{"worker+review:expert", "worker+fallback:backup", "worker"} {
+	for i, id := range []string{"worker+mentor:expert", "worker+fallback:backup", "worker"} {
 		previous := world.versions[0].EntryId
 		pick.Version = previous
 		pick.Id = id

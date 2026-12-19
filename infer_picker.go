@@ -186,8 +186,8 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 		row.Acknowledge = true
 	}
 	if mentor != nil {
-		if pair.Role == "review" {
-			row.Name += ", reviewed by " + pair.Mentor
+		if pair.Role == "mentor" {
+			row.Name += ", mentored by " + pair.Mentor
 		} else {
 			row.Name += " with " + pair.Mentor + " as backup"
 		}
@@ -201,7 +201,7 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 		row.Price += " + " + strings.TrimPrefix(cost, "On ")
 		if worker.Label != mentor.Label || worker.Provider != mentor.Provider {
 			row.Acknowledge = true
-			if pair.Role == "review" {
+			if pair.Role == "mentor" {
 				permission = strings.ReplaceAll(permission, " sees it", " sees what it reviews")
 			}
 			row.Privacy += " · " + permission
@@ -213,7 +213,7 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 	return row
 }
 
-// Rank only eligible review pairs. Test language requires measurements
+// Rank only eligible mentor pairs. Test language requires measurements
 // of both configurations on the same current benchmark.
 func (self *InferPicker) suggestMentors(ranked []*InferPickerRow) {
 	if self.Task == PickerChat {
@@ -222,7 +222,7 @@ func (self *InferPicker) suggestMentors(ranked []*InferPickerRow) {
 	best := map[string]*InferPickerRow{}
 	for _, paired := range ranked {
 		pair, ok := ParsePickerCombination(paired.Id)
-		if ok && pair.Role == "review" && best[pair.Worker] == nil {
+		if ok && pair.Role == "mentor" && best[pair.Worker] == nil {
 			best[pair.Worker] = paired
 		}
 	}
@@ -237,7 +237,7 @@ func (self *InferPicker) suggestMentors(ranked []*InferPickerRow) {
 			continue
 		}
 		suggestion.Combination = paired.Id
-		suggestion.Reason = "A mentor can review the work before delivery."
+		suggestion.Reason = "A mentor can advise the worker when it needs help."
 		with, alone := paired.Tag, worker.Tag
 		if with.Measured == "" || alone.Measured == "" || with.Stale || alone.Stale || with.Source != alone.Source || alone.Worker.NanoUsdPerPass <= 0 {
 			continue
@@ -507,7 +507,7 @@ func inferTaskSpec(spec *HarnessAgentSpec, settings *InferModelsSettings, listin
 		out.pickWarning = row.pickWarning()
 		out.Model = pair.Worker
 		if out.Mentor == "" && out.Fallback == "" {
-			if pair.Role == "review" {
+			if pair.Role == "mentor" {
 				out.Mentor = pair.Mentor
 				out.MentorLabelAcknowledged = true
 			}

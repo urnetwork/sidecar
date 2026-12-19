@@ -28,7 +28,7 @@ func programPickOf(version *ProgramVersion) *ProgramPick {
 		}
 		pair := PickerCombination{Worker: spec.Model}
 		if spec.Mentor != "" {
-			pair.Role, pair.Mentor = "review", spec.Mentor
+			pair.Role, pair.Mentor = "mentor", spec.Mentor
 		} else if spec.Fallback != "" {
 			pair.Role, pair.Mentor = "fallback", spec.Fallback
 		}
@@ -80,7 +80,7 @@ func (self *ProgramList) SetPick(ctx context.Context, programId Id, pick *Progra
 		}
 		mentor, fallback := "", ""
 		switch pair.Role {
-		case "review":
+		case "mentor":
 			mentor = pair.Mentor
 		case "fallback":
 			fallback = pair.Mentor

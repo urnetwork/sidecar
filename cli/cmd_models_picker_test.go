@@ -60,7 +60,7 @@ func TestUrHarnessPickerCombination(t *testing.T) {
 	listing := testUrModelsListing()
 	worker, mentor := listing.Entries[0], listing.Entries[1]
 	listing.Picker = &sidecar.InferPicker{Task: sidecar.PickerFiles}
-	for _, role := range []string{"review", "fallback"} {
+	for _, role := range []string{"mentor", "fallback"} {
 		id := worker.Name + "+" + role + ":" + mentor.Name
 		listing.Picker.Rows = append(listing.Picker.Rows, &sidecar.InferPickerRow{
 			Id: id, Name: id, Worker: worker, Mentor: mentor, Role: role, Acknowledge: true,
@@ -81,7 +81,7 @@ func TestUrHarnessPickerCombination(t *testing.T) {
 		}
 		args := &sidecar.HarnessAgentParams{Model: row.Id}
 		choice.apply(args)
-		if args.Model != worker.Name || (row.Role == "review") != args.MentorLabelAcknowledged || (args.Mentor == mentor.Name) != (row.Role == "review") || (args.Fallback == mentor.Name) != (row.Role == "fallback") {
+		if args.Model != worker.Name || (row.Role == "mentor") != args.MentorLabelAcknowledged || (args.Mentor == mentor.Name) != (row.Role == "mentor") || (args.Fallback == mentor.Name) != (row.Role == "fallback") {
 			t.Fatalf("wrong worker or companion %+v", args)
 		}
 	}

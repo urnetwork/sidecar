@@ -170,13 +170,13 @@ func (self *urCli) harnessCombination(ctx context.Context, network string, task 
 	return &urHarnessCombination{pair: pair, acknowledged: row.Acknowledge}, nil
 }
 
-// A review and a fallback have different permissions. Never populate both.
+// A mentor and a fallback have different permissions. Never populate both.
 func (self *urHarnessCombination) apply(params *sidecar.HarnessAgentParams) {
 	if self == nil {
 		return
 	}
 	params.Model = self.pair.Worker
-	if self.pair.Role == "review" {
+	if self.pair.Role == "mentor" {
 		params.Mentor = self.pair.Mentor
 		params.MentorLabelAcknowledged = self.acknowledged
 	} else {

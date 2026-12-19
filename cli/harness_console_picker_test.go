@@ -56,7 +56,7 @@ func TestUrHarnessConsolePicker(t *testing.T) {
 // Confirmation is specific to the current row and a view large enough to
 // present both disclosures. It reveals no saved draft.
 func TestUrHarnessConsolePickerDisclosure(t *testing.T) {
-	row := &sidecar.InferPickerRow{Id: "worker+review:expert", Name: "worker, reviewed by expert", Acknowledge: true,
+	row := &sidecar.InferPickerRow{Id: "worker+mentor:expert", Name: "worker, mentored by expert", Acknowledge: true,
 		Worker: &sidecar.InferModelsEntry{Name: "worker", Signed: true, DisclosureLine: "Worker privacy"},
 		Mentor: &sidecar.InferModelsEntry{Name: "expert", Signed: true, DisclosureLine: "Mentor privacy"}}
 	view := &sidecar.InferPicker{Task: sidecar.PickerFiles, Rows: []*sidecar.InferPickerRow{row}}

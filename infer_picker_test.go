@@ -14,7 +14,7 @@ import (
 // independently of default, agent and harness preferences.
 func TestInferPickerModelPicks(t *testing.T) {
 	settings, infer := DefaultModelsKeySettings(), DefaultInferSettings()
-	raw := json.RawMessage(`{"default":"local-gemma-4-e4b-off","picks":{"files":"local-gemma-4-e4b-off+review:chutes-qwen3.8-27b-tee-high","chat":"local-gemma-4-e4b-off"}}`)
+	raw := json.RawMessage(`{"default":"local-gemma-4-e4b-off","picks":{"files":"local-gemma-4-e4b-off+mentor:chutes-qwen3.8-27b-tee-high","chat":"local-gemma-4-e4b-off"}}`)
 	key, warnings, err := ParseHarnessModelsKey(raw, true, settings, infer)
 	if err != nil || len(warnings) != 0 {
 		t.Fatalf("parse %v %v", warnings, err)
@@ -30,7 +30,7 @@ func TestInferPickerModelPicks(t *testing.T) {
 	if err != nil || read.Picks["files"] != key.Picks["files"] {
 		t.Fatalf("round-trip %+v, %v", read, err)
 	}
-	for _, input := range []string{`{"picks":{"chat":"a+b"}}`, `{"picks":{"chat":"local-gemma-4-e4b-off+review:chutes-qwen3.8-27b-tee-high"}}`, `{"picks":{"other":"local-gemma-4-e4b-off"}}`, `{"picks":null}`} {
+	for _, input := range []string{`{"picks":{"chat":"a+b"}}`, `{"picks":{"chat":"local-gemma-4-e4b-off+mentor:chutes-qwen3.8-27b-tee-high"}}`, `{"picks":{"other":"local-gemma-4-e4b-off"}}`, `{"picks":null}`} {
 		if _, _, err := ParseHarnessModelsKey([]byte(input), true, settings, infer); err == nil {
 			t.Fatalf("accepted %s", input)
 		}
@@ -41,7 +41,7 @@ func TestInferPickerModelPicks(t *testing.T) {
 // valid sibling preference. Emptying a known task preserves alternates.
 func TestInferPickerBatchPreflight(t *testing.T) {
 	const id = "local-gemma-4-e4b-off"
-	for task, choice := range map[string]string{"": id, "unknown": "", "chat": id + "+review:engy-worker-high", "files": "worker+"} {
+	for task, choice := range map[string]string{"": id, "unknown": "", "chat": id + "+mentor:engy-worker-high", "files": "worker+"} {
 		change := &InferModelsChange{Picks: map[string]string{"ops": id, task: choice}}
 		if _, err := (&Sidecar{}).InferSetModels(t.Context(), change); !errors.Is(err, ErrModelsKeyInvalid) {
 			t.Fatalf("task %q preflight: %v", task, err)
@@ -164,7 +164,7 @@ func testPickerTable(t *testing.T, worker string, mentor string) *PickerTable {
 	project(baseline, 900000, false)
 	project(worker, 700000, false)
 	project(mentor, 900000, false)
-	for _, role := range []string{"review", "fallback"} {
+	for _, role := range []string{"mentor", "fallback"} {
 		project(worker+"+"+role+":"+mentor, 920000, true)
 	}
 	table, err := NewPickerTable(release, nil)
@@ -183,7 +183,7 @@ func TestInferPickerAgentModelList(t *testing.T) {
 	tool, ctx := testInferModelsListTool(world, NewId())
 	tool.table = func() (*PickerTable, error) { return table, nil }
 	answer, result := testInferModelsList(t, tool, ctx, "")
-	if len(answer.Models) == 0 || !answer.Models[0].Free || !answer.Models[0].Local || strings.Contains(result.Text, "picks") || strings.Contains(result.Text, "+review:") {
+	if len(answer.Models) == 0 || !answer.Models[0].Free || !answer.Models[0].Local || strings.Contains(result.Text, "picks") || strings.Contains(result.Text, "+mentor:") {
 		t.Fatalf("wrong view %s", result.Text)
 	}
 	for _, model := range answer.Models {
@@ -279,15 +279,15 @@ func TestInferPickerPlanPair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, role := range []string{"review", "fallback"} {
+	for _, role := range []string{"mentor", "fallback"} {
 		id := worker + "+" + role + ":" + mentor
 		row := listing.Picker.Entry(id)
 		if row == nil || !row.Acknowledge || row.Group != "Your plans" || row.Price != "per token + your ChatGPT plan" || row.Tag.Worker.NanoUsd != 20000 ||
-			role == "review" && !strings.Contains(row.Privacy, "OpenAI sees what it reviews") {
+			role == "mentor" && !strings.Contains(row.Privacy, "OpenAI sees what it reviews") {
 			t.Fatalf("missing disclosure or list price %+v", row)
 		}
 		spec, err := inferTaskSpec(&HarnessAgentSpec{Task: "files"}, &InferModelsSettings{Picks: map[string]string{"files": id}}, listing)
-		if err != nil || spec.Model != worker || (spec.Mentor == mentor) != (role == "review") || (spec.Fallback == mentor) != (role == "fallback") {
+		if err != nil || spec.Model != worker || (spec.Mentor == mentor) != (role == "mentor") || (spec.Fallback == mentor) != (role == "fallback") {
 			t.Fatalf("incomplete pair %+v %v", spec, err)
 		}
 	}
@@ -361,7 +361,7 @@ func TestInferPickerPricesAndRanks(t *testing.T) {
 // fallback or stale observation cannot be called a test result.
 func TestInferPickerMentorSuggestion(t *testing.T) {
 	worker := &InferPickerRow{Id: "worker", Worker: &InferModelsEntry{Signed: true, Kind: InferCatalogKindLocal}, Tag: PickerTag{Source: "bench", Measured: "2026-12-17", Worker: PickerMetrics{Success: 0.83, NanoUsdPerPass: 100}}}
-	mentor := &InferPickerRow{Id: "worker+review:expert", Mentor: &InferModelsEntry{}, Tag: PickerTag{Source: "bench", Projected: true, Display: "19× · projected", Worker: PickerMetrics{Success: 0.85, NanoUsdPerPass: 110}}}
+	mentor := &InferPickerRow{Id: "worker+mentor:expert", Mentor: &InferModelsEntry{}, Tag: PickerTag{Source: "bench", Projected: true, Display: "19× · projected", Worker: PickerMetrics{Success: 0.85, NanoUsdPerPass: 110}}}
 	fallback := &InferPickerRow{Id: "worker+fallback:expert", Mentor: mentor.Mentor}
 	view := &InferPicker{Task: PickerFiles, Rows: []*InferPickerRow{worker, mentor, fallback}}
 	ranked := []*InferPickerRow{fallback, mentor}

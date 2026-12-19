@@ -122,7 +122,7 @@ func TestPickerCandidates(t *testing.T) {
 			t.Fatalf("ambiguous %q", pair.Id())
 		}
 	}
-	for _, id := range []string{"", "a+review:a", "a+other:b", "a+review:b+review:c"} {
+	for _, id := range []string{"", "a+review:b", "a+reviewer:b", "a+mentor:b+review:c", "a+mentor:a", "a+other:b", "a+mentor:b+mentor:c"} {
 		if _, ok := ParsePickerCombination(id); ok {
 			t.Fatalf("accepted ambiguous %q", id)
 		}
