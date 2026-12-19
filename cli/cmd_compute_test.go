@@ -92,7 +92,7 @@ func newTestUrComputeStand() *testUrComputeStand {
 		}},
 		sidecar.DaemonMethodComputeTiers:    {&sidecar.ComputeTiers{NetworkId: &network, Plans: plans, MayBuy: true, SalesOpen: true, NetworkPlan: "team", PriceList: json.RawMessage(`{"catalog_version":42,"models":[{"model":"test","context_window":262144,"max_output":131072}]}`)}},
 		sidecar.DaemonMethodComputePaygo:    {&sidecar.ComputePaygo{State: "on", BlockNanoUsd: 5_000_000_000, PeriodBlocksNanoUsd: 15_000_000_000}},
-		sidecar.DaemonMethodComputeInvoice:  {&sidecar.ComputeInvoice{Asset: "btc", Address: "example", Amount: "0.01", ExpiresAt: time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)}},
+		sidecar.DaemonMethodComputeInvoice:  {&sidecar.ComputeInvoice{Asset: "btc", Quantity: 2, IntentId: "synthetic", Network: "Bitcoin", NetworkWarning: "Bitcoin only", Address: "example", Amount: "0.01", ExpiresAt: time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)}},
 		sidecar.DaemonMethodComputeCheckout: {&sidecar.ComputeCheckout{Url: "https://checkout.example/c/test", ExpireTime: time.Date(2026, 11, 25, 13, 0, 0, 0, time.UTC)}},
 		sidecar.DaemonMethodComputeRedeem:   {&sidecar.ComputeRedemption{LotId: lotId, CreditNanoUsd: 5 * urComputeNanoUsdPerUsd, ExpireTime: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}},
 		sidecar.DaemonMethodComputeRefund:   {&sidecar.ComputeRefund{LotId: lotId, RefundedNanoUsd: 7 * urComputeNanoUsdPerUsd}},
@@ -194,6 +194,9 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 				t.Errorf("%v sent %s %v, want %v (all %v)", r.args, key, sent[key], value, sent)
 			}
 		}
+	}
+	if !strings.Contains(output.stdout.String(), "10 compute credits") || !strings.Contains(output.stdout.String(), "Bitcoin only") {
+		t.Error("missing the reviewed credit amount or transfer warning")
 	}
 	// buy printed and opened Checkout's url
 	if !slices.Contains(output.opened, "https://checkout.example/c/test") || !strings.Contains(output.stdout.String(), "checkout   https://checkout.example/c/test") {
@@ -575,5 +578,19 @@ func TestUrDaemonServesTheComputeMethodsOnce(t *testing.T) {
 	}
 	if len(urComputeMethods(&testUrDaemonTarget{})) != 0 {
 		t.Error("a target with no Sidecars serves the compute methods")
+	}
+}
+
+// A paired daemon can never change the reviewed quantity or attach
+// private payment credentials to a printable invoice.
+func TestUrComputeInvoiceRequiresReviewedQuote(t *testing.T) {
+	for _, extra := range []string{`"quantity":1`, `"quantity":2,"refund_code":"private"`, `"quantity":2,"status_token":"private"`} {
+		stand := newTestUrComputeStand()
+		stand.replies[sidecar.DaemonMethodComputeInvoice] = []any{json.RawMessage(`{"intent_id":"synthetic","asset":"btc","network":"Bitcoin","network_warning":"Bitcoin only","amount":"0.01","address":"example","expires_at":"2027-01-15T00:00:00Z",` + extra + "}")}
+		cli, output := testUrComputeCli(t, stand)
+		code := cli.main(t.Context(), []string{"ur", "compute", "buy", "10", "--crypto", "btc"})
+		if code == urExitOk || strings.Contains(output.stdout.String(), "example") || strings.Contains(output.stdout.String()+output.stderr.String(), "private") || len(output.opened) != 0 {
+			t.Fatal("accepted or printed an unreviewed invoice")
+		}
 	}
 }

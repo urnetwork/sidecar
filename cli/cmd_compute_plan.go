@@ -227,14 +227,24 @@ func runUrComputePaygo(ctx context.Context, cli *urCli, options docopt.Opts) err
 // A crypto invoice shows only how and when to pay. The wallet remains
 // under the person's control.
 func urComputeBuyInvoice(ctx context.Context, cli *urCli, network string, usd int64, asset string) error {
-	row := &sidecar.ComputeInvoice{}
-	args := &sidecar.DaemonComputeInvoiceParams{Network: network, Usd: usd, Asset: asset}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeInvoice, args, false, row); err != nil {
+	quantity, err := sidecar.ComputeInvoiceQuantity(sidecar.DefaultComputeClientSettings(), usd, asset)
+	if err != nil {
 		return err
 	}
-	if row.Asset != asset || row.Address == "" || row.Amount == "" || row.ExpiresAt.IsZero() {
-		return errors.New("incomplete invoice")
+	args := &sidecar.DaemonComputeInvoiceParams{Network: network, Usd: usd, Asset: asset}
+	var body json.RawMessage
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodComputeInvoice, args, false, &body); err != nil {
+		return err
 	}
+	row, err := sidecar.ReadComputeInvoice(body, asset, quantity)
+	if err != nil {
+		var refused *sidecar.SidecarApiError
+		if errors.As(err, &refused) && refused.Code != "" {
+			return &urComputeRefusalError{code: refused.Code, retryAfterMs: refused.RetryAfterMs}
+		}
+		return err
+	}
+	cli.printf("%d compute credits\n", usd)
 	cli.printf("Send %s %s on %s to %s\n", row.Amount, row.Asset, row.Network, row.Address)
 	if row.Memo != "" {
 		cli.printf("Memo  %s\n", row.Memo)
