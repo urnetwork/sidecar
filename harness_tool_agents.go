@@ -231,19 +231,36 @@ func harnessNanoUsdOf(usd float64) uint64 {
 	return uint64(math.Floor(usd * 1e9))
 }
 
+// Omission inherits the parent limit. A supplied deadline must name a real instant.
+type harnessLaunchDeadline time.Time
+
+// Decode the same timestamp admitted by the offered schema even on direct tool calls.
+func (self *harnessLaunchDeadline) UnmarshalJSON(raw []byte) error {
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return errHarnessAgentArguments
+	}
+	at, ok := harnessToolDateTime(text)
+	if !ok {
+		return errHarnessAgentArguments
+	}
+	*self = harnessLaunchDeadline(at)
+	return nil
+}
+
 // agent_launch's arguments.
 type harnessAgentLaunchIn struct {
-	AnswerSchema json.RawMessage `json:"answer_schema,omitempty"`
-	Intent       json.RawMessage `json:"intent,omitempty"`
-	Deadline     time.Time       `json:"deadline,omitzero"`
-	Paths        []string        `json:"paths,omitempty"`
-	Workspace    string          `json:"workspace,omitempty"`
-	Hedge        HarnessHedge    `json:"hedge,omitempty"`
-	Name         string          `json:"name"`
-	Model        string          `json:"model"`
-	Instructions string          `json:"instructions"`
-	Tools        []string        `json:"tools,omitempty"`
-	Where        string          `json:"where,omitempty"`
+	AnswerSchema json.RawMessage       `json:"answer_schema,omitempty"`
+	Intent       json.RawMessage       `json:"intent,omitempty"`
+	Deadline     harnessLaunchDeadline `json:"deadline,omitzero"`
+	Paths        []string              `json:"paths,omitempty"`
+	Workspace    string                `json:"workspace,omitempty"`
+	Hedge        HarnessHedge          `json:"hedge,omitempty"`
+	Name         string                `json:"name"`
+	Model        string                `json:"model"`
+	Instructions string                `json:"instructions"`
+	Tools        []string              `json:"tools,omitempty"`
+	Where        string                `json:"where,omitempty"`
 	Budget       *struct {
 		Day   float64 `json:"day,omitempty"`
 		Month float64 `json:"month,omitempty"`
@@ -275,7 +292,7 @@ func harnessAgentLaunchCall(ctx context.Context, tool *harnessAgentTool, call *H
 	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, errHarnessAgentArguments
 	}
-	spec := &HarnessLaunchSpec{Deadline: in.Deadline, AnswerSchema: in.AnswerSchema, Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
+	spec := &HarnessLaunchSpec{Deadline: time.Time(in.Deadline), AnswerSchema: in.AnswerSchema, Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
 	if in.Budget != nil {
 		spec.Budget = &HarnessBudget{DayNanoUsd: harnessNanoUsdOf(in.Budget.Day), MonthNanoUsd: harnessNanoUsdOf(in.Budget.Month),
 			RunNanoUsd: harnessNanoUsdOf(in.Budget.Run)}
