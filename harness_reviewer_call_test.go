@@ -125,7 +125,8 @@ func TestHarnessReviewLedger(t *testing.T) {
 		{name: "no headroom", cap: 2 * worst, replies: []string{"malformed"}, err: ErrBudgetExceeded},
 		{name: "twice malformed", cap: 2*worst + charge, replies: []string{"malformed", "also malformed"}, err: ErrHarnessReviewInvalid},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Log(tc.name)
+		func() {
 			world := newHarnessTestWorld(t, nil, nil, nil)
 			agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: tc.cap, DayNanoUsd: 2*worst - 1}}).(*harnessAgent)
 			ledger := world.runBudgets
@@ -191,6 +192,6 @@ func TestHarnessReviewLedger(t *testing.T) {
 			if ledger.holds() != 0 || ledger.room(agent.run.Id(), tc.cap) != tc.cap-spent || agent.runCharge() != spent {
 				t.Fatal("unreleased or double-counted review charge")
 			}
-		})
+		}()
 	}
 }
