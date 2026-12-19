@@ -450,6 +450,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-14",
 				why:   "the pattern the image's snapshot.conf must match: §11.5 builds ur-enclave from pinned snapshot.debian.org timestamps, which the release pipeline fetches; the test reads the file and dials nothing",
 			},
+			"enclave_stream_rpc_test.go ur.io": {
+				since: "2026-12-19",
+				why:   "QD-2165 (D-TEE-15) fixes the SSH request names origin@ur.io and origin-shaped-v1@ur.io for ordinary and verified enclave connections. The suffix identifies the request type and is never dialed.",
+			},
 			"mxedgeservice/caps_test.go 203.0.114.1": {
 				since: "2026-11-09",
 				why:   "routable, one /24 past 203.0.113.0/24: MAIL's owner moves it into 203.0.113.0/24",
