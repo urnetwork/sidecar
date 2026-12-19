@@ -718,23 +718,23 @@ Each test links to its definition in INTEGRATION.md §10.10 or, until folded, to
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [ATTACH-1](DESIGN-SECOND-PASS.md#attach-1) | Installation and delivery require separate evidence | **P0** | second pass, on M3 | stack (synthetic manifests and adapter fixtures) |
-| [ATTACH-2](DESIGN-SECOND-PASS.md#attach-2) | A support skill loads only for the task | P1 | second pass, on M11 | stack (test catalog and Harness prompt recorder) |
-| [ATTACH-3](DESIGN-SECOND-PASS.md#attach-3) | A gateway retry and uninstall preserve the original session | **P0** | second pass, on M13b | stack (fake streaming endpoint and temporary install) |
-| [ATTACH-4](DESIGN-SECOND-PASS.md#attach-4) | The apex redirect and release paths move together | P1 | second pass, on M3 | stack (local HTTP routing and release tree) |
-| [ATTACH-5](DESIGN-SECOND-PASS.md#attach-5) | An offer identifies a session on the correct network | **P0** | second pass, on M11 | stack (two networks and an MCP relay) |
-| [ATTACH-6](DESIGN-SECOND-PASS.md#attach-6) | Tainted and restricted senders cannot silently start work | **P0** | second pass, on M11 | stack (fake attached sessions and an enclave socket) |
-| [ATTACH-7](DESIGN-SECOND-PASS.md#attach-7) | A run thread accepts only the operation being sent | **P0** | second pass, on M11 | stack (local thread recorder) |
-| [ATTACH-8](DESIGN-SECOND-PASS.md#attach-8) | A relayed answer stays with its prompt | **P0** | second pass, on M11 | stack (two scripted devices and a clock) |
-| [ATTACH-9](DESIGN-SECOND-PASS.md#attach-9) | A plugin install and run context disclose only their intended data | P1 | second pass, on M11 | stack (temporary plugin tree and two ledgers) |
-| [ATTACH-10](DESIGN-SECOND-PASS.md#attach-10) | A goal export ends at a reviewed proposal | **P0** | second pass, on M13a | stack (scripted editor and local program vault) |
-| [ATTACH-11](DESIGN-SECOND-PASS.md#attach-11) | Only changes to program behavior invalidate a schedule hash | P1 | second pass, on M13a | stack (canonical JSON fixtures) |
-| [ATTACH-12](DESIGN-SECOND-PASS.md#attach-12) | Calendar retries retain the original event identity | **P0** | second pass, on M13a | stack (fake calendar services and mail search) |
-| [ATTACH-13](DESIGN-SECOND-PASS.md#attach-13) | Unsupported issuers and invalid client declarations fail early | **P0** | second pass, on M13b | stack (local issuer, mint and quota fixtures) |
-| [ATTACH-14](DESIGN-SECOND-PASS.md#attach-14) | Narrowing listeners closes only affected flows | **P0** | second pass, on M13a | stack (test bridge and a controlled store) |
-| [ATTACH-15](DESIGN-SECOND-PASS.md#attach-15) | Model pulls and manual compaction end cleanly | P1 | second pass, on M11 | stack (controlled local daemon and session fixtures) |
-| [ATTACH-16](DESIGN-SECOND-PASS.md#attach-16) | A room takes its launch data and egress from the approved sources | **P0** | second pass, on M14 | stack (test policy, broker and guest) |
-| [ATTACH-17](DESIGN-SECOND-PASS.md#attach-17) | Verifier inputs and Worker size checks remain independent | P1 | second pass, on M14 | stack (synthetic reports and local build metadata) |
+| [ATTACH-1](INTEGRATION.md#attach-1) | Installation and delivery require separate evidence | **P0** | second pass, on M3 | stack (synthetic manifests and adapter fixtures) |
+| [ATTACH-2](INTEGRATION.md#attach-2) | A support skill loads only for the task | P1 | second pass, on M11 | stack (test catalog and Harness prompt recorder) |
+| [ATTACH-3](INTEGRATION.md#attach-3) | A gateway retry and uninstall preserve the original session | **P0** | second pass, on M13b | stack (fake streaming endpoint and temporary install) |
+| [ATTACH-4](INTEGRATION.md#attach-4) | The apex redirect and release paths move together | P1 | second pass, on M3 | stack (local HTTP routing and release tree) |
+| [ATTACH-5](INTEGRATION.md#attach-5) | An offer identifies a session on the correct network | **P0** | second pass, on M11 | stack (two networks and an MCP relay) |
+| [ATTACH-6](INTEGRATION.md#attach-6) | Tainted and restricted senders cannot silently start work | **P0** | second pass, on M11 | stack (fake attached sessions and an enclave socket) |
+| [ATTACH-7](INTEGRATION.md#attach-7) | A run thread accepts only the operation being sent | **P0** | second pass, on M11 | stack (local thread recorder) |
+| [ATTACH-8](INTEGRATION.md#attach-8) | A relayed answer stays with its prompt | **P0** | second pass, on M11 | stack (two scripted devices and a clock) |
+| [ATTACH-9](INTEGRATION.md#attach-9) | A plugin install and run context disclose only their intended data | P1 | second pass, on M11 | stack (temporary plugin tree and two ledgers) |
+| [ATTACH-10](INTEGRATION.md#attach-10) | A goal export ends at a reviewed proposal | **P0** | second pass, on M13a | stack (scripted editor and local program vault) |
+| [ATTACH-11](INTEGRATION.md#attach-11) | Only changes to program behavior invalidate a schedule hash | P1 | second pass, on M13a | stack (canonical JSON fixtures) |
+| [ATTACH-12](INTEGRATION.md#attach-12) | Calendar retries retain the original event identity | **P0** | second pass, on M13a | stack (fake calendar services and mail search) |
+| [ATTACH-13](INTEGRATION.md#attach-13) | Unsupported issuers and invalid client declarations fail early | **P0** | second pass, on M13b | stack (local issuer, mint and quota fixtures) |
+| [ATTACH-14](INTEGRATION.md#attach-14) | Narrowing listeners closes only affected flows | **P0** | second pass, on M13a | stack (test bridge and a controlled store) |
+| [ATTACH-15](INTEGRATION.md#attach-15) | Model pulls and manual compaction end cleanly | P1 | second pass, on M11 | stack (controlled local daemon and session fixtures) |
+| [ATTACH-16](INTEGRATION.md#attach-16) | A room takes its launch data and egress from the approved sources | **P0** | second pass, on M14 | stack (test policy, broker and guest) |
+| [ATTACH-17](INTEGRATION.md#attach-17) | Verifier inputs and Worker size checks remain independent | P1 | second pass, on M14 | stack (synthetic reports and local build metadata) |
 
 ### Entry 30. Launch disclosures, team accounts and Android mail
 

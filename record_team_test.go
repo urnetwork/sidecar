@@ -244,6 +244,73 @@ func TestRecordTeamProjectionHoldsNoRunText(t *testing.T) {
 	}
 }
 
+// A receiving session stores its requesting thread in its vault. The writer checks a supplied projection
+// as well as its own, and rejects duplicate run fields before a protobuf decoder can merge them.
+func TestRecordTeamAttachedRunStaysInTheVault(t *testing.T) {
+	world := newTestTeamWorld(t)
+	device := world.memberDevice(true)
+	admin := world.adminDevice()
+	record := device.open()
+	runId := sidecar.NewId()
+	world.runs.StartRun(runId)
+	body := &protocol.ContextBody{
+		Stage:   2,
+		Harness: "test-host",
+		Run: &protocol.AttachedRun{
+			ThreadId:  sidecar.NewId().Bytes(),
+			SidecarId: sidecar.NewId().Bytes(),
+			MemberId:  sidecar.NewId().Bytes(),
+			Agent:     "asking-agent",
+			Tainted:   true,
+		},
+	}
+	stored, err := proto.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := &sidecar.RecordDraft{
+		Kind:       sidecar.RecordKindContext,
+		Source:     sidecar.RecordSourceHook,
+		RunId:      &runId,
+		StoredBody: stored,
+		Projection: body,
+	}
+	if _, err := record.Writer().Append(draft); !errors.Is(err, sidecar.ErrRecordDraftInvalid) {
+		t.Errorf("projection with attached run: %v", err)
+	}
+	draft.Projection = nil
+	draft.StoredBody = bytes.Repeat(stored, 2)
+	if _, err := record.Writer().Append(draft); !errors.Is(err, sidecar.ErrRecordDraftInvalid) {
+		t.Errorf("two attached runs: %v", err)
+	}
+	draft.StoredBody = stored
+	refs, err := record.Writer().Append(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 3 || refs[0].LogId != world.vaultId || refs[1].LogId != world.teamRecordId || refs[2].LogId != world.vaultId {
+		t.Fatal("expected the vault entry, team projection and vault copy")
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	vault := world.storedEntries(device.sidecarId)
+	if len(vault) != 2 || !bytes.Equal(vault[0].body, stored) {
+		t.Fatal("vault did not keep the original context and a copy")
+	}
+	deposits := world.teamDeposits(device.sidecarId, admin.sidecarId)
+	if len(deposits) != 1 {
+		t.Fatalf("%d team deposits, want one", len(deposits))
+	}
+	projected := &protocol.ContextBody{}
+	if err := proto.Unmarshal(deposits[0].body, projected); err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(projected, &protocol.ContextBody{Stage: 2, Harness: body.Harness}) {
+		t.Fatal("team context exposed the asking identity or lost session metadata")
+	}
+}
+
 // A run's totals by model, as RecordRunCost.Body makes them.
 func testTeamCostBody(inputTokens uint64) *protocol.RunCostBody {
 	return &protocol.RunCostBody{

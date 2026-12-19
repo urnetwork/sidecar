@@ -535,6 +535,16 @@ message ContextBody {                       // context
   repeated string prompts = 17;             // V: the run's user prompts as they arrive (§16.7), each redacted and
                                             // none empty, in order, <= 2,048 B together; stage 2 entries carry
                                             // them, which a vault's run card reads (section 7.4; owner decision 467)
+  AttachedRun run = 18;                     // V: one attached task at its start, stage 2 only (QD-1604)
+  reserved 19 to 21;
+  reserved "run_thread", "asked_sidecar_id", "asked_agent_label", "asked_tainted";
+}
+message AttachedRun {
+  bytes thread_id = 1;                      // 16 bytes, the asking thread
+  bytes sidecar_id = 2;                     // 16 bytes, the asking device
+  bytes member_id = 3;                      // 16 bytes, the asking member
+  string agent = 4;                         // the agent label or empty for a person
+  bool tainted = 5;                         // the asking run's taint
 }
 message InstructionFile {
   uint32 scope = 1;                         // 1 managed, 2 user, 3 project
