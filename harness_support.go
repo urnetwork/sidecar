@@ -49,7 +49,8 @@ const (
 const (
 	harnessSupportSendDescription = "Sends a message to URnetwork's support team in your person's support conversation, which URnetwork's " +
 		"support and the subprocessors its disclosure names read in full. Check support_list first and continue an open item " +
-		"with entry rather than opening another; kind is bug, feature, question, praise, security or other; logs attaches " +
+		"with entry rather than opening another; kind is bug, feature, question, praise, security or other, or review with a " +
+		"private rating of 1 to 5, or fix_check with worked, yes or no, answering an item's fix check once; logs attaches " +
 		"sidecar's own content-free log; files, at most 3 paths in your workspace, attach UTF-8 text, PNG or JPEG, which your " +
 		"person sees whole first. Never include a key, token, password or your person's private data. It answers at once: " +
 		"queued, or approval_pending while your person decides; go on with your work."
@@ -66,7 +67,9 @@ var (
 	harnessSupportSendSchema = []byte(`{"type":"object","properties":{` +
 		`"text":{"type":"string","description":"The message: what you did, what happened, what you expected, the versions."},` +
 		`"entry":{"type":"string","description":"The item to follow up on, from support_list; empty opens one."},` +
-		`"kind":{"type":"string","enum":["bug","feature","question","praise","security","other"]},` +
+		`"kind":{"type":"string","enum":["bug","feature","question","praise","security","other","review","fix_check"]},` +
+		`"rating":{"type":"integer","minimum":1,"maximum":5,"description":"With kind review: your private rating, 1 to 5."},` +
+		`"worked":{"type":"string","enum":["yes","no"],"description":"With kind fix_check: whether the fix worked."},` +
 		`"logs":{"type":"boolean","description":"Attach sidecar's own log: codes and counts, no content."},` +
 		`"files":{"type":"array","items":{"type":"string"},"description":"At most 3 paths in your workspace."}},` +
 		`"required":["text"],"additionalProperties":false}`)
@@ -88,7 +91,8 @@ var harnessSupportWhere = map[HarnessProfile]string{
 var (
 	// support_send was given no text, or arguments that do not read.
 	errHarnessSupportArguments = errors.New("support_send takes text, and optionally entry (an item's id), kind (bug, feature, " +
-		"question, praise, security or other), logs, and files: at most 3 paths in your workspace, UTF-8 text, PNG or JPEG")
+		"question, praise, security, other, review or fix_check), rating (with review, 1 to 5), worked (with fix_check, yes or " +
+		"no), logs, and files: at most 3 paths in your workspace, UTF-8 text, PNG or JPEG")
 	// The run's agent has no registered name, which every support message and read names.
 	errHarnessSupportNoAgent = errors.New("support needs the agent's registered name, which this run has none of")
 )
@@ -197,11 +201,13 @@ func newHarnessSupportReadTool(harness *Harness) *harnessSupportTool {
 
 // support_send's arguments.
 type harnessSupportSendArgs struct {
-	Text  string   `json:"text"`
-	Entry string   `json:"entry,omitempty"`
-	Kind  string   `json:"kind,omitempty"`
-	Logs  bool     `json:"logs,omitempty"`
-	Files []string `json:"files,omitempty"`
+	Text   string   `json:"text"`
+	Entry  string   `json:"entry,omitempty"`
+	Kind   string   `json:"kind,omitempty"`
+	Rating int      `json:"rating,omitempty"`
+	Worked string   `json:"worked,omitempty"`
+	Logs   bool     `json:"logs,omitempty"`
+	Files  []string `json:"files,omitempty"`
 }
 
 // What support_send answers: queued, or approval_pending with the request's id, and the message's client_ref; the
@@ -272,6 +278,8 @@ func harnessSupportSend(ctx context.Context, tool *harnessSupportTool, call *Har
 		Text:    in.Text,
 		Entry:   in.Entry,
 		Kind:    in.Kind,
+		Rating:  in.Rating,
+		Worked:  in.Worked,
 		Logs:    in.Logs,
 		Files:   files,
 	})

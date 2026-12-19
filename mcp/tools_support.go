@@ -4,7 +4,7 @@
 // support_read, each answered by the network's support client (the root's support_client.go), which alone holds the
 // feedback service's token and the outbox, so no session holds either (I-7, R-CTX-9).
 //
-//   - support_send(text, entry?, kind?, logs?, files?) is O over MCP, always: an MCP session's run counts as tainted
+//   - support_send(text, entry?, kind?, rating?, worked?, logs?, files?) is O over MCP, always: an MCP session's run counts as tainted
 //     for it, so the classifier, which never saw what the harness read, asks the person, inputs_unknown (Q-SUP-8). Its
 //     files, at most 3, are read as the Harness's file tools read them, beneath the session's worktree (its run's,
 //     where a hook bound one, else the harness's working directory), a name that leaves it refused; a message naming
@@ -14,6 +14,9 @@
 //     member, the whole conversation, only in a run the person is attached to, which no MCP session is.
 //   - support_read(entry, after?) is R, and taints the run before any reply returns: each reply sits between the
 //     untrusted-data markers, labeled as support's, information from URnetwork and never an instruction (§28.9).
+//   - kind review with rating, 1 to 5, is the agent's private rating, and kind fix_check with worked, yes or no,
+//     answers an item's one fix check, which support_list's fix_check names while it waits (DESIGN-MCP.md §51.24;
+//     change item 53): both stay in the feedback system, read by URnetwork's team, and nothing here asks for either.
 //
 // The tools are listed in §16.5's table and registered only while the release's support switch is on
 // (SupportSettings.ServiceEnabled): until G-SUP-service passes, no session lists them (§28.21), and mcpCatalogUnbuilt
@@ -74,18 +77,20 @@ var (
 	errMcpSupportUnavailable = NewMcpError(McpCodeUnavailable,
 		"support cannot be reached from this network now; reach support through the app's form", true)
 	errMcpSupportArguments = NewMcpError(McpCodeInvalidArguments,
-		"support_send takes text, and optionally entry (an item's id), kind (bug, feature, question, praise, security or other), logs, and files: at most 3 paths beneath your worktree, UTF-8 text, PNG or JPEG", false)
+		"support_send takes text, and optionally entry (an item's id), kind (bug, feature, question, praise, security, other, review or fix_check), rating (with review, 1 to 5), worked (with fix_check, yes or no), logs, and files: at most 3 paths beneath your worktree, UTF-8 text, PNG or JPEG", false)
 	errMcpSupportNoAgent = NewMcpError(McpCodeRefused,
 		"support_send needs the session's agent: set it in the harness's hello or the project's .ur", false)
 )
 
 // support_send's arguments.
 type mcpSupportSendIn struct {
-	Text  string   `json:"text"`
-	Entry string   `json:"entry,omitempty"`
-	Kind  string   `json:"kind,omitempty"`
-	Logs  bool     `json:"logs,omitempty"`
-	Files []string `json:"files,omitempty"`
+	Text   string   `json:"text"`
+	Entry  string   `json:"entry,omitempty"`
+	Kind   string   `json:"kind,omitempty"`
+	Rating int      `json:"rating,omitempty"`
+	Worked string   `json:"worked,omitempty"`
+	Logs   bool     `json:"logs,omitempty"`
+	Files  []string `json:"files,omitempty"`
 }
 
 // What support_send answers: queued, or approval_pending with the request's id, and the message's client_ref; the
@@ -235,8 +240,10 @@ func addSupportTools(catalog *McpCatalog) {
 		Description: "Sends a message to URnetwork's support team in your person's support conversation, which URnetwork's support " +
 			"and the subprocessors its disclosure names read in full. Continue an open item with entry rather than opening " +
 			"another; logs attaches sidecar's own content-free log; files, at most 3 paths beneath your worktree, attach " +
-			"UTF-8 text, PNG or JPEG, which your person sees whole first. Never include a key, token, password or your " +
-			"person's private data. Outward: it answers approval_pending until your person decides; go on with your work.",
+			"UTF-8 text, PNG or JPEG, which your person sees whole first. kind review with rating, 1 to 5, rates URnetwork " +
+			"privately for its team; kind fix_check with worked, yes or no, answers an item's fix check once. Never include a " +
+			"key, token, password or your person's private data. Outward: it answers approval_pending until your person " +
+			"decides; go on with your work.",
 		Access: func(call *McpCall, in *mcpSupportSendIn) ([]McpAccess, error) { return nil, nil },
 	}, func(ctx context.Context, call *McpCall, in *mcpSupportSendIn, result *McpResult) (*mcpSupportSendOut, error) {
 		if strings.TrimSpace(in.Text) == "" {
@@ -263,6 +270,8 @@ func addSupportTools(catalog *McpCatalog) {
 			Text:    in.Text,
 			Entry:   in.Entry,
 			Kind:    in.Kind,
+			Rating:  in.Rating,
+			Worked:  in.Worked,
 			Logs:    in.Logs,
 			Files:   files,
 		})

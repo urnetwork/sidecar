@@ -104,8 +104,12 @@ type SupportSendArgs struct {
 	Text string
 	// The item it continues; empty opens one.
 	Entry string
-	// FB section 4's hint: bug, feature, question, praise, security, other or empty.
+	// FB section 4's hint: bug, feature, question, praise, security, other, review, fix_check or empty.
 	Kind string
+	// kind review's rating, 1 to 5; 0 for any other kind (§51.24).
+	Rating int
+	// kind fix_check's answer, yes or no; empty for any other kind (§51.24).
+	Worked string
 	// Attach the support log's bundle.
 	Logs  bool
 	Files []*SupportFile
@@ -139,6 +143,9 @@ const (
 
 // What changed in the member's conversation, as every notice carries it: enumerated values only, never a reply's text,
 // so taking one taints nothing (§28.9, D-SUP-6).
+// The notice type of an item's one fix check, "did the fix work?", sent when support first marks it fixed (§51.24).
+const SupportUpdateFixCheck = "fix_check"
+
 type SupportUpdate struct {
 	Product string `json:"product"`
 	Entry   string `json:"entry"`
@@ -494,6 +501,9 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	if !ok {
 		return nil, self.refuse(args, supportRefused(SupportRefusalNotText))
 	}
+	if refusal := supportRatingRefusal(args); refusal != "" {
+		return nil, self.refuse(args, supportRefused(refusal))
+	}
 	if args.Entry != "" && !supportEntryPattern.MatchString(args.Entry) {
 		return nil, self.refuse(args, supportRefused(SupportRefusalNotFound))
 	}
@@ -587,6 +597,12 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	if refusal := self.limitRefusal(state, agentName, args.Logs); refusal != nil {
 		return nil, self.refuse(args, refusal)
 	}
+	if args.Kind == SupportKindFixCheck {
+		// the item's one fix check, waiting: answered once, whatever the answer (§51.24)
+		if item := state.item(args.Entry); item == nil || item.FixCheck != supportFixCheckAsked {
+			return nil, self.refuse(args, supportRefused(SupportRefusalFixCheck))
+		}
+	}
 
 	// the message
 	var clientRef []byte
@@ -628,6 +644,8 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		Text:       text,
 		Sender:     sender,
 		Disclosure: disclosureVersion,
+		Rating:     args.Rating,
+		Worked:     args.Worked,
 	}
 	if bundle != nil {
 		body.Bundle = &SupportBodyAttachment{Sha256: hex.EncodeToString(bundle.Manifest.Sha256), Bytes: bundle.Manifest.ByteCount}
@@ -690,6 +708,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 			return nil, self.refusedOr(args, err)
 		}
 		self.logQueued(args, item, SupportLogDeciderNone)
+		self.answerFixCheck(ctx, owner, args)
 		return result, nil
 	}
 
@@ -734,7 +753,44 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		result.ApprovalId = approvalId
 	}
 	self.logQueued(args, item, SupportLogDeciderPerson)
+	self.answerFixCheck(ctx, owner, args)
 	return result, nil
+}
+
+// Why a message's rating or worked is refused (§51.24), "" for none: a review takes a rating from 1 to 5, a fix check
+// worked, yes or no, and an item to answer; no other kind takes either.
+func supportRatingRefusal(args *SupportSendArgs) SupportRefusal {
+	switch args.Kind {
+	case SupportKindReview:
+		if args.Rating < SupportRatingMin || SupportRatingMax < args.Rating || args.Worked != "" {
+			return SupportRefusalRating
+		}
+	case SupportKindFixCheck:
+		if args.Rating != 0 || (args.Worked != SupportWorkedYes && args.Worked != SupportWorkedNo) {
+			return SupportRefusalRating
+		}
+		if args.Entry == "" {
+			return SupportRefusalFixCheck
+		}
+	default:
+		if args.Rating != 0 || args.Worked != "" {
+			return SupportRefusalRating
+		}
+	}
+	return ""
+}
+
+// A fix_check message accepted: its item's one fix check is answered, never asked again (§51.24).
+func (self *SupportClient) answerFixCheck(ctx context.Context, owner supportWriteOwner, args *SupportSendArgs) {
+	if args.Kind != SupportKindFixCheck {
+		return
+	}
+	self.changeStateFor(ctx, owner, func(state *supportState) error {
+		if item := state.item(args.Entry); item != nil && item.FixCheck == supportFixCheckAsked {
+			item.FixCheck = supportFixCheckAnswered
+		}
+		return nil
+	})
 }
 
 // The files a person's message reads from storage, each checked beneath args.FileRoot in the message's order after
@@ -1422,9 +1478,10 @@ func (self *SupportClient) readEvents(owner supportWriteOwner) error {
 // the vault records it; the listeners hear its enumerated fields.
 func (self *SupportClient) receive(owner supportWriteOwner, records RecordWriter, event *SupportServiceEvent) error {
 	var item *supportItem
-	fresh := false
+	fresh, fixCheck := false, false
 	err := self.changeStateFor(self.ctx, owner, func(state *supportState) error {
 		item, fresh = state.apply(event, self.clock.Now(), self.settings.ConversationMaxItemCount)
+		fixCheck = fresh && item.askFixCheck()
 		return nil
 	})
 	if err != nil || !fresh {
@@ -1442,6 +1499,13 @@ func (self *SupportClient) receive(owner supportWriteOwner, records RecordWriter
 		Product: SupportProductUrnetwork, Entry: event.Entry, Seq: event.Seq, Type: event.Type, Status: item.Status,
 		FixedIn: item.FixedIn, Final: item.Final,
 	}, item)
+	if fixCheck {
+		// "did the fix work?", once per item: an enumerated notice, which taints nothing (§28.9; §51.24)
+		self.noteItem(&SupportUpdate{
+			Product: SupportProductUrnetwork, Entry: event.Entry, Seq: event.Seq, Type: SupportUpdateFixCheck, Status: item.Status,
+			FixedIn: item.FixedIn, Final: item.Final,
+		}, item)
+	}
 	return nil
 }
 
@@ -1659,11 +1723,13 @@ type SupportListArgs struct {
 
 // One item as a stub (§28.4): never text.
 type SupportItemStub struct {
-	Entry   string   `json:"entry"`
-	Status  string   `json:"status"`
-	FixedIn string   `json:"fixed_in,omitempty"`
-	Final   bool     `json:"final"`
-	Senders []string `json:"senders"`
+	Entry   string `json:"entry"`
+	Status  string `json:"status"`
+	FixedIn string `json:"fixed_in,omitempty"`
+	Final   bool   `json:"final"`
+	// the item's one fix check: asked while it waits for kind fix_check's answer, answered after (§51.24)
+	FixCheck string   `json:"fix_check,omitempty"`
+	Senders  []string `json:"senders"`
 	// messages and replies, and replies the caller has not read
 	Messages      int   `json:"messages"`
 	Replies       int   `json:"replies"`
