@@ -934,6 +934,9 @@ enum SearchReportAnswer {
 }
 message SearchSignerAnswer { bytes ticket = 1; SearchReportAnswer answer = 2; }
 message SearchSignerAnswers { repeated SearchSignerAnswer answers = 1; }
+// QD-2004. Both directions must distinguish no decision from revision zero.
+message SearchSignerOperatorStop { optional int64 revision = 1; }
+message SearchSignerOperatorAnswer { optional int64 revision = 1; bool automatic_stop = 2; }
 message SearchSignerDayRequest { int64 day_s = 1; }
 message SearchSignerDay {
   int64 day_s = 1; uint64 issued_count = 2; uint64 issued_value = 3; uint64 settled_count = 4; uint64 settled_value = 5;

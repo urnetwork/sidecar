@@ -133,6 +133,7 @@ type testFenceField struct {
 	number   int32
 	typeName string
 	repeated bool
+	optional bool
 	// a DESIGN-COMPUTE.md fence adds it to a message another document writes, so it is unbuilt until declared
 	extension bool
 	// compute's wire in a declaration that is not (testMarkComputeWire): an extension's field, or one of
@@ -306,8 +307,12 @@ func testParseFenceSource(
 					continue
 				}
 				field := testFenceField{}
-				if tokens[0] == "repeated" {
+				switch tokens[0] {
+				case "repeated":
 					field.repeated = true
+					tokens = tokens[1:]
+				case "optional":
+					field.optional = true
 					tokens = tokens[1:]
 				}
 				field.typeName = tokens[0]
@@ -879,9 +884,9 @@ func testSorted(numbers []int32) []int32 {
 
 // How files differ from fences, in both directions, over every file of the package, so nothing a file adds goes
 // unread. A declaration matches its fence in the file that holds it, each field's number, name, type and cardinality,
-// each enum value and each reservation. Beyond that it may hold no option, optional field, oneof, nested declaration
-// or extension, because no fence writes one and each can change an encoding or add to the wire without touching a
-// number; a map field's entry message is the one nesting allowed. A file holds no service, no extension, and no
+// each enum value and each reservation. The only oneofs are the synthetic presence markers of fields explicitly
+// fenced as optional. A map entry is the only permitted nested declaration. The comparison still rejects options
+// and extensions, which can change an encoding without touching a number. A file holds no service, no extension and no
 // option but go_package, which a release rewrites. Comments, declaration order, imports and JSON names are not
 // compared: none reaches the wire. SignedType's fence is its zero value and a comment, because owners add values with
 // their formats (§6.11), so its values need only be contained, and signed_registry_test.go holds the rest. These are
@@ -972,7 +977,12 @@ func testWireReport(
 			if field.IsList() != want.repeated {
 				report(compute, "%s.%s repeated is %t, and its fence writes %t", name, want.name, field.IsList(), want.repeated)
 			}
-			if field.HasOptionalKeyword() {
+			if want.optional {
+				marker := field.ContainingOneof()
+				if !field.HasOptionalKeyword() || !field.HasPresence() || marker == nil || !marker.IsSynthetic() {
+					report(compute, "%s.%s lost its optional presence", name, want.name)
+				}
+			} else if field.HasOptionalKeyword() {
 				report(compute, "%s.%s is optional, which changes its encoding", name, want.name)
 			}
 			if proto.Size(field.Options()) != 0 {
@@ -991,8 +1001,13 @@ func testWireReport(
 		if proto.Size(message.Options()) != 0 {
 			report(fence.computeWire, "%s sets options: %v", name, message.Options())
 		}
-		if message.Oneofs().Len() != 0 {
-			report(fence.computeWire, "%s holds a oneof", name)
+		for i := range message.Oneofs().Len() {
+			oneof := message.Oneofs().Get(i)
+			if !oneof.IsSynthetic() || oneof.Fields().Len() != 1 || !slices.ContainsFunc(fence.fields, func(field testFenceField) bool {
+				return field.optional && field.name == string(oneof.Fields().Get(0).Name())
+			}) {
+				report(fence.computeWire, "%s holds a oneof", name)
+			}
 		}
 		nested := message.Messages()
 		for i := range nested.Len() {
