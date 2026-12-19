@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Native sessions and their member-scoped list (§7.10 and §15.3).
 // Reading a roster uses local observations only. It performs no probe
@@ -99,7 +99,8 @@ func (self *RemoteHarnessListEntry) available() bool {
 // Pin discovery and opening to the same member, caller and target. The
 // transport has to check the exact grant again before each operation.
 func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHarnessHost, target RemoteHarnessTarget, sessionId Id) (*HarnessRemoteSession, error) {
-	if host == nil || target.scope == nil || !target.scope.Current() {
+	target.scopeLock = new(sync.Mutex)
+	if host == nil || ctx.Err() != nil || !target.currentScope() {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
@@ -124,20 +125,12 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 	options := *args
 	options.targetName, options.sessionId = target.Name, sessionId
 	authorize := options.Authorize
-	// Polls, replies and the subscription run concurrently. Serialize
-	// this session's scope checks so its own readers do not contend on
-	// the nonblocking enrollment guard. An actual change still refuses.
-	var scopeLock sync.Mutex
-	current := func() bool {
-		scopeLock.Lock()
-		defer scopeLock.Unlock()
-		return component.current() == host && target.scope.Current()
-	}
 	options.Authorize = func(ctx context.Context, link HarnessAttachLink, caller Id) error {
 		if caller != target.CallerId || authorize == nil {
 			return ErrHarnessRpcRefused
 		}
-		if ctx.Err() != nil || !current() || sshJoinedRun(link) != (Id{}) && !sshJoinTargetMatches(link, target) {
+		if ctx.Err() != nil || component.current() != host || !target.currentScope() ||
+			sshJoinedRun(link) != (Id{}) && !sshJoinTargetMatches(link, target) {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, caller)

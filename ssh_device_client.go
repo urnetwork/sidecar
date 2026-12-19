@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The calling end of a native device attach. Dial the selected device
 // through the overlay, check its registered key before sending a signed
@@ -182,14 +182,10 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		if launchOnly || joinOnly == (Id{}) || joinOnly != sessionId || len(grant.requested) != 0 || grant.verify() != nil {
 			return nil, ErrHarnessRpcRefused
 		}
-		proof, err := sshJoinProof(binding, sessionId, sign)
+		command, err = grant.requestJoin(channel, binding, sessionId, sign)
 		if err != nil {
 			return nil, err
 		}
-		if accepted, err := channel.SendRequest(sshJoinRequest, true, proof); err != nil || !accepted || grant.verify() != nil {
-			return nil, ErrHarnessAttachOriginRefused
-		}
-		command = sshJoinCommand(sessionId)
 	} else if launchOnly {
 		if !sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || grant.verify() != nil {
 			return nil, ErrHarnessRpcRefused

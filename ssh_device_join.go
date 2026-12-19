@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 
+	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -18,6 +19,20 @@ import (
 )
 
 const sshJoinRequest = "join@ur.io"
+
+// Only the native client carries the independent signature or sends
+// this request. Recheck authority before starting the selected session.
+func (self *sshDeviceGrant) requestJoin(channel ssh.Channel, binding *HarnessAttachOriginArgs, sessionId Id,
+	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) (string, error) {
+	proof, err := sshJoinProof(binding, sessionId, sign)
+	if err != nil {
+		return "", err
+	}
+	if accepted, err := channel.SendRequest(sshJoinRequest, true, proof); err != nil || !accepted || self.verify() != nil {
+		return "", ErrHarnessAttachOriginRefused
+	}
+	return sshJoinCommand(sessionId), nil
+}
 
 // The only exec accepted on a Join link. Compare the entire byte string.
 func sshJoinCommand(sessionId Id) string {
@@ -137,15 +152,6 @@ func (self *harnessAgent) joinedPrompt(ctx context.Context, sessionId Id, comman
 		return nil, err
 	}
 	return NewHarnessRpcSuccess(command.Id, command.Type, nil)
-}
-
-// Distinguish the permanently restricted channel independently of the
-// current validity of its grant. Invalidating Join cannot promote it.
-func sshJoinedRun(link HarnessAttachLink) Id {
-	if native, ok := link.(*sshDeviceLink); ok && native != nil {
-		return native.joinOnly
-	}
-	return Id{}
 }
 
 // Checks that the transport was admitted for the selected session, never

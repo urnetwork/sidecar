@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && js
+//go:build !ios_extension && !sidecar_http && js && !sidecar_page
 
 // A page's read-only inventory. Connection and approval channels are
 // not capabilities of this controller.

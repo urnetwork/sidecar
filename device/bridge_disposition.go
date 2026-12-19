@@ -115,6 +115,24 @@ func (self *bridgePolicyState) admission(profile BridgePolicyProfile, at time.Ti
 			hostedAddrs = append(hostedAddrs, addr)
 		}
 	}
+	if profile == BridgePolicyProfileHost {
+		for client, subject := range self.harnessByClientId {
+			if self.harnessBySidecarId[subject.sidecarId] != subject || !subject.hasIdentity || !subject.admitted {
+				continue
+			}
+			row := subject.allowDial(bridgeProtocolTcp, BridgeDeviceSshPort, at)
+			if row == nil {
+				continue
+			}
+			for _, addr := range hostedAddrs {
+				if !self.block.Contains(addr) {
+					continue
+				}
+				ruleId := bridgeHostedRuleId(addr)
+				admission.add(BridgeRuleTag(subject.sidecarId, ruleId[:]), row.atom("harness"), fmt.Sprintf("direct:%x:%x:%x", client, subject.memberId, subject.identityKeySha256))
+			}
+		}
+	}
 	servesExit := self.servesExit(at)
 	for _, subject := range subjects {
 		if !subject.admitted || (!sdk && !subject.hasIdentity) {

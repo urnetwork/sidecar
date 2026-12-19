@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A person's UI and terminal share one authorized management connection
 // per remote Harness. The independently authenticated run-only channels

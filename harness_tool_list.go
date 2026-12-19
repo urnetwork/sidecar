@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The agent's bounded view of the person's own remote Harnesses.
 // The ordinary list uses local evidence only. A live listing requires

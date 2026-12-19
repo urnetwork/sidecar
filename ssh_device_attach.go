@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The device endpoint's common checks (QD-1417, QD-1418, QD-2006).
 // A device has no attestation. Its SSH host key must be live in the
@@ -19,6 +19,15 @@ import (
 
 	"golang.org/x/crypto/ssh"
 )
+
+// Distinguish a permanently restricted channel even after its grant
+// expires. Invalidating Join must never promote a session.
+func sshJoinedRun(link HarnessAttachLink) Id {
+	if native, ok := link.(*sshDeviceLink); ok && native != nil {
+		return native.joinOnly
+	}
+	return Id{}
+}
 
 // Local identity and non-exporting signer bound to the enrollment at open.
 type sshDeviceIdentity struct {

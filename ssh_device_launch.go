@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // One native child may run on the sponsor's device or enclave. Its channel has a
 // second proof for this exchange and cannot serve as a QD-2036 roster link.
