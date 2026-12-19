@@ -379,6 +379,22 @@ func (self *McpServer) DaemonMethods() []*sidecar.DaemonMethod {
 				if jsonv2.Unmarshal(call.Params, params, jsonv2.RejectUnknownMembers(true)) != nil || !params.validTask() {
 					return nil, hookPayloadError("attached")
 				}
+				if params.Attached.Sidecar {
+					// A version 1 reader refuses version 2 before it can poll.
+					// Keep even an explicit false wait or empty payload out.
+					var app struct {
+						Attached struct {
+							Version uint32 `json:"version"`
+							Sidecar bool   `json:"sidecar"`
+							Session string `json:"session,omitempty"`
+						} `json:"attached"`
+						ByteCount int64 `json:"byte_count"`
+					}
+					if jsonv2.Unmarshal(call.Params, &app, jsonv2.RejectUnknownMembers(true)) != nil || call.Hello == nil || call.Hello.Harness != "agy" {
+						return nil, hookPayloadError("attached")
+					}
+					return self.waitTask(ctx, call, params.Attached)
+				}
 				if params.Attached.Wait {
 					return self.waitTask(ctx, call, params.Attached)
 				}
@@ -418,7 +434,7 @@ func (self *McpServer) HandleHook(ctx context.Context, hello *sidecar.DaemonHell
 	}
 	self.noteHookStatus(network, hello, adapter, event)
 	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload)
-	if params.Attached != nil && params.validTask() && !params.Attached.Wait {
+	if params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar {
 		params.reply = self.taskAtHook(ctx, hello, networkId, event, params.Payload)
 	}
 	return nil

@@ -81,7 +81,7 @@ func TestSkillSetFollowsItsSwitches(t *testing.T) {
 	}
 	// the release's default carries every built skill (QD-1869), support's behind its switch
 	beforeSupport := []string{SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName,
-		SkillPublishName, SkillMailName, SkillSearchName, SkillCalendarName, SkillProgramsName, SkillConnectionsName}
+		SkillPublishName, SkillMailName, SkillSearchName, SkillModelsName, SkillCalendarName, SkillProgramsName, SkillConnectionsName}
 	switchedOff := append(slices.Clone(beforeSupport), SkillEnclavesName)
 	expect(t, nil, switchedOff...)
 	settings := DefaultSidecarSettings()
@@ -152,6 +152,7 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 			"- Read `sidecar-publish` for publishing a local web service on the TLS edge and its sign-in.\n" +
 			"- Read `sidecar-mail` for inbox summaries, reading messages, and mail approvals.\n" +
 			"- Read `sidecar-search` for index and web search, and reading web pages.\n" +
+			"- Read `sidecar-models` for models and attached runs.\n" +
 			"- Read `sidecar-calendar` for listing and changing calendar events.\n" +
 			"- Read `sidecar-programs` for the program list and pages, and the actions that are the person's.\n" +
 			"- Read `sidecar-connections` for connected service accounts, features, and approvals.\n" +
@@ -164,7 +165,7 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 		if err != nil || strings.Contains(withoutAreas, "`sidecar-git`") || strings.Contains(withoutAreas, "`sidecar-approvals`") ||
 			strings.Contains(withoutAreas, "`sidecar-network`") || strings.Contains(withoutAreas, "`sidecar-sharing`") ||
 			strings.Contains(withoutAreas, "`sidecar-publish`") || strings.Contains(withoutAreas, "`sidecar-mail`") ||
-			strings.Contains(withoutAreas, "`sidecar-search`") || strings.Contains(withoutAreas, "`sidecar-calendar`") ||
+			strings.Contains(withoutAreas, "`sidecar-models`") || strings.Contains(withoutAreas, "`sidecar-search`") || strings.Contains(withoutAreas, "`sidecar-calendar`") ||
 			strings.Contains(withoutAreas, "`sidecar-programs`") || strings.Contains(withoutAreas, "`sidecar-connections`") ||
 			strings.Contains(withoutAreas, "`sidecar-support`") || strings.Contains(withoutAreas, "`sidecar-enclaves`") {
 			t.Errorf("%s: core rendered an unavailable skill (%v)", profile, err)
@@ -231,5 +232,17 @@ func TestSkillsNamedKeepTheReleaseOrder(t *testing.T) {
 	}
 	if got := SkillsNamed(nil); len(got) != 0 {
 		t.Fatalf("no names selected %v", names(got))
+	}
+}
+
+// Removing any one reviewed task tool must withhold the instructions.
+func TestSidecarModelsInstalledOnlyWithRunTools(t *testing.T) {
+	if !skillRunToolsPresent(HarnessToolRegistered) || !slices.Contains(testSkillNames(SkillSet(nil)), SkillModelsName) {
+		t.Fatal("attached operations missing from this release")
+	}
+	for _, spec := range AttachedTaskSpecs() {
+		if skillRunToolsPresent(func(name string) bool { return name != spec.Name && HarnessToolRegistered(name) }) {
+			t.Fatal("accepted a missing tool", spec.Name)
+		}
 	}
 }

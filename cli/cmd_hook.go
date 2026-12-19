@@ -37,7 +37,7 @@ import (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "hook",
-		usage:   "  ur hook <harness> [--required]\n  ur hook <harness> --wait [--session=<id>] [--follow]",
+		usage:   "  ur hook <harness> [--required]\n  ur hook <harness> --wait [--session=<id>] [--follow]\n  ur hook <harness> --sidecar",
 		summary: "pass a harness hook's payload to the daemon: " + strings.Join(mcp.HookHarnesses(), ", "),
 		run:     runUrHook,
 	})
@@ -59,13 +59,19 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	ingest := cli.ingest
 	start := time.Now()
 	deadline := start.Add(ingest.HookExitTimeout)
+	if urOptionBool(options, "--sidecar") && harness != "agy" {
+		return errors.New("only the Antigravity App can start its background companion")
+	}
 	adapter, ok := mcp.HookAdapterFor(harness)
 	if !ok {
 		fmt.Fprintf(cli.stderr, "ur hook: no harness %q: one of %s\n", harness, strings.Join(mcp.HookHarnesses(), ", "))
 		return nil
 	}
+	if urOptionBool(options, "--sidecar") {
+		return runUrHookWait(ctx, cli, harness, "", true, true)
+	}
 	if urOptionBool(options, "--wait") {
-		return runUrHookWait(ctx, cli, harness, urOptionString(options, "--session"), urOptionBool(options, "--follow"))
+		return runUrHookWait(ctx, cli, harness, urOptionString(options, "--session"), urOptionBool(options, "--follow"), false)
 	}
 	var taskEvent *mcp.HookEvent
 	payload, byteCount, oversize, err := readUrHookPayload(cli.stdin, ingest.PayloadByteCount, time.Until(start.Add(ingest.HookPathTimeout)))
@@ -180,7 +186,7 @@ func readUrHookPayload(stdin io.Reader, maxByteCount int64, timeout time.Duratio
 
 // A watcher holds one hook-mode connection. It never spawns a daemon,
 // follows another process or starts a second session after a disconnect.
-func runUrHookWait(ctx context.Context, cli *urCli, harness, session string, follow bool) error {
+func runUrHookWait(ctx context.Context, cli *urCli, harness, session string, follow, app bool) error {
 	path, err := cli.socketPath(cli.instance)
 	if err != nil {
 		return err
@@ -197,15 +203,29 @@ func runUrHookWait(ctx context.Context, cli *urCli, harness, session string, fol
 	settings := sidecar.DefaultAttachedHarnessSettings()
 	for {
 		request := &mcp.HookEventParams{Attached: &mcp.HookTaskRequest{Version: 1, Wait: true, Session: session}}
+		if app {
+			request.Attached = &mcp.HookTaskRequest{Version: 2, Sidecar: true, Session: session}
+		}
 		call, stop := context.WithTimeout(ctx, settings.WatchTimeout+cli.ingest.HookExitTimeout)
 		var reply *mcp.HookTaskReply
 		err := client.Call(call, mcp.McpHookMethod, request, false, &reply)
 		stop()
-		if err != nil || reply == nil || reply.Version != 1 || reply.Session == "" || session != "" && reply.Session != session ||
+		if err != nil || reply == nil || reply.Version != request.Attached.Version || reply.Session == "" || session != "" && reply.Session != session ||
 			int64(len(reply.Text)) > cli.ingest.PayloadByteCount || reply.Decision != "" {
 			return errors.New("the attached session is no longer available")
 		}
 		session = reply.Session
+		// QD-2155. A companion never relays or displays the reviewed body.
+		// Any failure or unexpected reply ends this connection immediately.
+		if app {
+			if reply.Text != "" || reply.Kind != "submitted" && reply.Kind != "timeout" {
+				return errors.New("invalid background companion reply")
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			continue
+		}
 		switch reply.Kind {
 		case "wake":
 			return nil

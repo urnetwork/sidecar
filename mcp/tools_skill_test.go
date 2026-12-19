@@ -82,7 +82,7 @@ func TestSkillReadMcp(t *testing.T) {
 			t.Errorf("%s: the body differs from its installed rendering", skill.Name)
 		}
 	}
-	for _, name := range []string{sidecar.SupportSkillName, "sidecar-models", "../sidecar-git/SKILL.md", "SIDECAR-GIT"} {
+	for _, name := range []string{sidecar.SupportSkillName, "sidecar-not-installed", "../sidecar-git/SKILL.md", "SIDECAR-GIT"} {
 		wantMcpError(t, env.callTool(conn, "2025-06-18", mcpToolSkillRead, map[string]any{"name": name}),
 			McpCodeInvalidArguments, "no skill of that name in this release's set")
 	}
@@ -114,6 +114,7 @@ func TestSkillReadMcp(t *testing.T) {
 	release := newTestMcpSkillEnv(t, &McpServerSettings{Skill: trimmed})
 	releaseConn := release.conn("2025-06-18")
 	testMcpSkillRead(t, release, releaseConn, sidecar.SkillGitName)
+	wantMcpError(t, release.callTool(releaseConn, "2025-06-18", mcpToolSkillRead, map[string]any{"name": sidecar.SkillModelsName}), McpCodeInvalidArguments, "no skill of that name")
 	wantMcpError(t, release.callTool(releaseConn, "2025-06-18", mcpToolSkillRead, map[string]any{"name": sidecar.SkillMailName}),
 		McpCodeInvalidArguments, "no skill of that name")
 }

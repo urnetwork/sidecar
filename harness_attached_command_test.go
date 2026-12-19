@@ -69,3 +69,61 @@ func TestAttachedSessionCommands(t *testing.T) {
 		}
 	}
 }
+
+// The App's trusted process is synthetic. Only the pinned conversation
+// receives the reviewed message, and no part is returned to a waiter.
+func TestAttachedAppWatch(t *testing.T) {
+	ctx := t.Context()
+	row := testAttachedSession()
+	row.Harness, row.Version = "agy", "1.5.24"
+	row.Models = []*attachedModel{{Id: "current", Name: "current", By: "current", Efforts: []string{"current"}}}
+	d := testAttachedDispatchFor(t, row)
+	d.session.registration = testConfigId("app registration")
+	d.relay.Process = ProcessIdentity{Pid: 3, StartMillis: 15}
+	if err := d.local.publish(ctx, "laptop", []*attachedSession{row}); err != nil {
+		t.Fatal(err)
+	}
+	owner := &testAttachedCommand{process: d.relay.Process, path: "/synthetic/agentapi"}
+	if _, err := d.host.BeginAppWatch(ctx, d.relay, "", owner); err == nil {
+		t.Fatal("open release admitted")
+	}
+	for _, pin := range d.local.paths.Paths {
+		if pin.Binary == "agy" && pin.Version == row.Version && pin.Path == "sidecar" {
+			pin.State = "pass"
+		}
+	}
+	if _, err := d.host.BeginAppWatch(ctx, d.relay, "", nil); err == nil {
+		t.Fatal("no process owner")
+	}
+	watch, err := d.host.BeginAppWatch(ctx, d.relay, "", owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task, err := watch.Next(ctx); err == nil || task != nil {
+		t.Fatal("companion leaked task text")
+	}
+	owner.path = "/replacement/agentapi"
+	if ok, err := watch.Submit(ctx); err == nil || ok || len(d.origins) != 0 {
+		t.Fatal("executable changed")
+	}
+	if err := watch.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := watch.Renew(ctx); err == nil || len(owner.sent) != 0 {
+		t.Fatal("new executable inherited the earlier registration")
+	}
+	other, err := d.host.BeginAppWatch(ctx, d.relay, "", owner)
+	if err != nil || other.SameRegistration(watch) {
+		t.Fatal("old watcher inherited", err)
+	}
+	if ok, err := other.Submit(ctx); err != nil || !ok || len(owner.sent) != 1 ||
+		!slices.Equal(owner.sent[0], []string{"send-message", "session", "--", "read the project"}) {
+		t.Fatal("unexpected submission", err, owner.sent)
+	}
+	if ok, _ := other.Submit(ctx); ok || len(owner.sent) != 1 {
+		t.Fatal("duplicate submission")
+	}
+	if err := other.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

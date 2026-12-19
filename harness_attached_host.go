@@ -59,28 +59,32 @@ type AttachedHarnessHook struct {
 
 // The host projection kept until the associated relay closes.
 type attachedHostSession struct {
-	watch     *AttachedHarnessWatch
-	wakeUntil time.Time
-	tasks     map[AgentThreadId]*attachedReservation
-	relay     *AttachedHarnessRelay
-	hook      AttachedHarnessHook
-	session   *attachedSession
+	registration Id
+	watch        *AttachedHarnessWatch
+	wakeUntil    time.Time
+	tasks        map[AgentThreadId]*attachedReservation
+	relay        *AttachedHarnessRelay
+	hook         AttachedHarnessHook
+	session      *attachedSession
 }
 
 // A single writer. The lock serializes publications with closure, including
 // an in-progress periodic write, so a stale snapshot cannot resurrect a session.
 type AttachedHarnessHost struct {
-	pollStop  func() bool
-	queue     *HarnessSessionQueue
-	consent   func(context.Context, string) error
-	stateLock sync.Mutex
-	sessions  map[string]*attachedHostSession
-	clock     Clock
-	vault     func() (*attachedVault, error)
-	register  func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay, hook *AttachedHarnessHook) (AgentName, error)
-	eligible  func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error
-	next      time.Time
-	stop      func() bool
+	finishObserver attachedFinishObserver
+	inspections    map[*attachedFinishReservation]struct{}
+	finishing      map[Id]*attachedFinishReservation
+	pollStop       func() bool
+	queue          *HarnessSessionQueue
+	consent        func(context.Context, string) error
+	stateLock      sync.Mutex
+	sessions       map[string]*attachedHostSession
+	clock          Clock
+	vault          func() (*attachedVault, error)
+	register       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay, hook *AttachedHarnessHook) (AgentName, error)
+	eligible       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error
+	next           time.Time
+	stop           func() bool
 }
 
 // No gateway grant or active run handle may offer models as the person's
@@ -253,7 +257,15 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		return errAttachedSession
 	}
 	current := &attachedHostSession{relay: relay, hook: hook, session: session}
+	if previous == nil || event.Start {
+		current.registration = NewId()
+	} else {
+		current.registration = previous.registration
+	}
 	if previous != nil {
+		if event.Start {
+			self.forgetFinish(event.Session)
+		}
 		current.tasks = previous.tasks
 		if !event.Start {
 			current.watch = previous.watch

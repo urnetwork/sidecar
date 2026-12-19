@@ -88,6 +88,7 @@ func (self *AttachedHarnessHost) forget(name string) {
 	if session == nil {
 		return
 	}
+	self.forgetFinish(name)
 	for id := range session.tasks {
 		self.release(session, id)
 	}
@@ -380,6 +381,12 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 	session := self.sessions[name]
 	if session == nil || self.queue == nil || session.relay != relay || session.session.Path != path || ready && session.watch != watch {
 		return nil, errAttachedStale
+	}
+	// Inspection alone never competes with the ordinary task queue.
+	for _, run := range self.finishing {
+		if run.proof.Session == name {
+			return nil, nil
+		}
 	}
 	vault, err := self.vault()
 	if err != nil {

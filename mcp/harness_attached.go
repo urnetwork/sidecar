@@ -25,6 +25,9 @@ type mcpAttachedKey struct {
 // Only the daemon holds these bindings. A relay can end before its hooks
 // do and SessionStart can precede initialization of its MCP client.
 type mcpAttachedBindings struct {
+	// No process adapter is installed without verified release evidence.
+	appOwner  sidecar.AttachedSessionCommand
+	watchers  map[<-chan struct{}]*attachedWatchConnection
 	queue     *sidecar.HarnessSessionQueue
 	stateLock sync.Mutex
 	hosts     map[sidecar.Id]*sidecar.AttachedHarnessHost

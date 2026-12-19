@@ -18,6 +18,7 @@ import (
 // to a session. An event uses the session observed by ingest.
 type HookTaskRequest struct {
 	Version uint32 `json:"version"`
+	Sidecar bool   `json:"sidecar,omitempty"`
 	Wait    bool   `json:"wait,omitempty"`
 	Session string `json:"session,omitempty"`
 }
@@ -39,6 +40,9 @@ func (self *HookEventParams) validTask() bool {
 	request := self.Attached
 	if request == nil {
 		return true
+	}
+	if request.Sidecar {
+		return request.Version == 2 && !request.Wait && !self.Oversize && self.ByteCount == 0 && len(self.Payload) == 0 && !strings.ContainsAny(request.Session, "/\r\n\x00")
 	}
 	if request.Version != 1 || self.Oversize {
 		return false
@@ -89,7 +93,7 @@ func (self *McpServer) taskPeer(hello *sidecar.DaemonHello, network sidecar.Id) 
 
 // A single bounded poll on an authenticated watcher. The client must
 // renew it and the same process and relay must still be present.
-func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, request *HookTaskRequest) (*HookTaskReply, error) {
+func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, request *HookTaskRequest) (reply *HookTaskReply, resultErr error) {
 	host, relay, err := self.taskPeer(call.Hello, call.NetworkId)
 	if err != nil {
 		return nil, err
@@ -101,11 +105,35 @@ func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, r
 	if settings.Attached.WatchTimeout <= 0 || settings.WatchPassMinInterval <= 0 {
 		return nil, errHookTaskUnavailable
 	}
-	watch, err := host.BeginWatch(ctx, relay, request.Session)
+	connection, err := self.attached.claimWatch(call.SessionDone, relay, request)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-call.SessionDone:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	var watch *sidecar.AttachedHarnessWatch
+	defer func() { self.attached.finishWatch(connection, watch, reply) }()
+	if connection.watch != nil {
+		watch, err = connection.watch.Renew(ctx)
+	} else if request.Sidecar {
+		watch, err = host.BeginAppWatch(ctx, relay, request.Session, self.attached.appOwner)
+	} else {
+		watch, err = host.BeginWatch(ctx, relay, request.Session)
+	}
 	if err != nil {
 		return nil, errHookTaskUnavailable
 	}
 	defer watch.Close(context.WithoutCancel(ctx))
+	if connection.watch != nil && !watch.SameRegistration(connection.watch) {
+		return nil, errHookTaskUnavailable
+	}
 	deadline := self.clock.Now().Add(settings.Attached.WatchTimeout)
 	session := request.Session
 	for {
@@ -127,7 +155,24 @@ func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, r
 		}
 		session = route.Session
 		switch route.Path {
-		case "monitor", "pull":
+		case "sidecar":
+			if !request.Sidecar {
+				return nil, errHookTaskUnavailable
+			}
+			limit := deadline.Sub(self.clock.Now())
+			if limit <= 0 {
+				return &HookTaskReply{Version: 2, Session: session, Kind: "timeout"}, nil
+			}
+			attempt, stop := context.WithTimeout(ctx, limit)
+			submitted, err := watch.Submit(attempt)
+			stop()
+			if err != nil {
+				return nil, errHookTaskUnavailable
+			}
+			if submitted {
+				return &HookTaskReply{Version: 2, Session: session, Kind: "submitted"}, nil
+			}
+		case "monitor", "pull", "mod":
 			task, err := watch.Next(ctx)
 			if err != nil {
 				return nil, errHookTaskUnavailable
@@ -144,7 +189,7 @@ func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, r
 		}
 		wait := min(deadline.Sub(self.clock.Now()), settings.WatchPassMinInterval)
 		if wait <= 0 {
-			return &HookTaskReply{Version: 1, Session: session, Kind: "timeout"}, nil
+			return &HookTaskReply{Version: request.Version, Session: session, Kind: "timeout"}, nil
 		}
 		select {
 		case <-ctx.Done():

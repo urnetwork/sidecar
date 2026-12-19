@@ -73,7 +73,7 @@ func TestSkillSurface(t *testing.T) {
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Skill.Installed = append(settings.Skill.Installed,
 		sidecar.SkillApprovalsName, sidecar.SkillNetworkName, sidecar.SkillSharingName, sidecar.SkillPublishName,
-		sidecar.SkillMailName, sidecar.SkillSearchName, sidecar.SkillCalendarName, sidecar.SkillProgramsName,
+		sidecar.SkillMailName, sidecar.SkillSearchName, sidecar.SkillModelsName, sidecar.SkillCalendarName, sidecar.SkillProgramsName,
 		sidecar.SkillConnectionsName, sidecar.SupportSkillName, sidecar.SkillEnclavesName,
 	)
 	settings.Support.ServiceEnabled = true
@@ -177,5 +177,30 @@ func TestSkillConnectionsMatchesTheMcpCatalog(t *testing.T) {
 	}
 	if !sidecar.HarnessToolRegistered(sidecar.ServiceToolConnectionRequest) {
 		t.Errorf("the Harness does not register %s", sidecar.ServiceToolConnectionRequest)
+	}
+}
+
+// Keep the attached instruction surface exact. Each registered
+// method must be one of the reviewed five commands.
+func TestSkillModelsMatchTheMcpCatalog(t *testing.T) {
+	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(sidecar.DefaultSidecarSettings(), ""))
+	names := mcp.NewDaemonMcpCatalog(server, nil).Names()
+	models := sidecar.SkillsNamed([]string{sidecar.SkillModelsName})
+	if len(models) != 1 {
+		t.Fatal("missing models skill")
+	}
+	text, err := models[0].Text(sidecar.SkillProfileInstalled, models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"harness_models", "harness_run", "harness_run_wait", "harness_run_steer", "harness_run_stop"} {
+		if !strings.Contains(text, "`"+name+"`") || !slices.Contains(names, name) || !sidecar.HarnessToolRegistered(name) {
+			t.Fatal("missing attached command", name)
+		}
+	}
+	for _, name := range []string{"models_list", "harness_models_list", "infer", "harness_run_answer"} {
+		if slices.Contains(names, name) || strings.Contains(text, "`"+name+"`") {
+			t.Fatal("unreviewed instruction", name)
+		}
 	}
 }

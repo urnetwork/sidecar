@@ -244,7 +244,7 @@ func DefaultSkillSettings() *SkillSettings {
 		"sidecar-publish":     400,
 		"sidecar-mail":        500,
 		"sidecar-search":      500,
-		"sidecar-models":      400,
+		SkillModelsName:       400,
 		"sidecar-calendar":    400,
 		SkillProgramsName:     400,
 		"sidecar-connections": 400,
@@ -271,7 +271,7 @@ func DefaultSkillSettings() *SkillSettings {
 
 		Installed: []string{
 			SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName, SkillPublishName, SkillMailName,
-			SkillSearchName, SkillCalendarName, SkillProgramsName, SkillConnectionsName, SupportSkillName, SkillEnclavesName,
+			SkillSearchName, SkillModelsName, SkillCalendarName, SkillProgramsName, SkillConnectionsName, SupportSkillName, SkillEnclavesName,
 		},
 		Tiers:                tiers,
 		WordCounts:           wordCounts,
