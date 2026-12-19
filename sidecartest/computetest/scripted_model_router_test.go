@@ -289,7 +289,8 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 		t.Fatalf("the reply was %q", reply)
 	}
 	contextTokens := uint64(20)
-	wantMeter := &sidecar.HarnessTurnMeter{Turn: 1, ContextTokens: &contextTokens, ContextWindow: 32 * 1024,
+	wantMeter := &sidecar.HarnessTurnMeter{PromptTurn: 1, TurnCap: 100, Turn: 1, ContextTokens: &contextTokens,
+		ContextWindow:  32 * 1024,
 		RunInputTokens: 20, RunOutputTokens: 5, Billing: "local"}
 	if !reflect.DeepEqual(resultMeter, wantMeter) || !reflect.DeepEqual(usageMeter, wantMeter) {
 		t.Fatalf("unexpected settled tool and usage meters: %+v, %+v", resultMeter, usageMeter)
