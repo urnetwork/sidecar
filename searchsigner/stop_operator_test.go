@@ -4,6 +4,7 @@ package searchsigner
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -95,5 +96,26 @@ func TestSearchSignerWatcherStopsLiveReplica(t *testing.T) {
 	}
 	if err := watcher.signer.Restart(watcher.ctx); err != nil || other.signer.Stopped() {
 		t.Fatalf("the watcher's authorized restart did not clear its incident: %v", err)
+	}
+}
+
+// QD-2147. The last field of a repeated scalar must not silently override
+// an earlier stop. No malformed command may advance the durable revision.
+func TestSearchSignerOperatorWireRefusesAmbiguousUpdates(t *testing.T) {
+	world := newTestSearchSignerWorld(t, nil)
+	if answer, err := world.signer.OperatorStop(t.Context(), 1); err != nil || answer.GetRevision() != 1 {
+		t.Fatal("could not set the initial stop")
+	}
+	negative := int64(-1)
+	for _, body := range [][]byte{nil, {8}, {8, 2, 8, 4}, {8, 2, 16, 1}, testSearchSignerMarshal(t, &protocol.SearchSignerOperatorStop{Revision: &negative})} {
+		recorder := world.serve(http.MethodPost, SearchSignerOperatorStopPath, body)
+		if recorder.Code != http.StatusBadRequest || !world.signer.Stopped() {
+			t.Fatalf("command %x returned %d or reopened payment", body, recorder.Code)
+		}
+	}
+	// A delayed explicit initial revision must return the actual stored stop.
+	recorder := world.serve(http.MethodPost, SearchSignerOperatorStopPath, []byte{8, 0})
+	if recorder.Code != http.StatusOK || !slices.Equal(recorder.Body.Bytes(), []byte{8, 1}) || !world.signer.Stopped() {
+		t.Fatal("the delayed initial decision advanced the isolated revision")
 	}
 }

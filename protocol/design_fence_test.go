@@ -141,6 +141,13 @@ type testFenceField struct {
 	computeWire bool
 }
 
+// QD-2147 reserves exactly the two synthetic markers for the authenticated
+// signer decision. A new optional declaration elsewhere still fails.
+func testFenceSignerPresence(path string, message string, field testFenceField) bool {
+	return path == "protocol/websearch.proto" && (message == "SearchSignerOperatorStop" || message == "SearchSignerOperatorAnswer") &&
+		field.name == "revision" && field.number == 1 && field.typeName == "int64" && !field.repeated
+}
+
 // A message as a fence writes it, with the file that fence places it in.
 type testFenceMessage struct {
 	path            string
@@ -977,7 +984,11 @@ func testWireReport(
 			if field.IsList() != want.repeated {
 				report(compute, "%s.%s repeated is %t, and its fence writes %t", name, want.name, field.IsList(), want.repeated)
 			}
-			if want.optional {
+			presence := testFenceSignerPresence(fence.path, name, want)
+			if want.optional != presence {
+				report(compute, "%s.%s has an unauthorized optional declaration or lost a required one", name, want.name)
+			}
+			if presence {
 				marker := field.ContainingOneof()
 				if !field.HasOptionalKeyword() || !field.HasPresence() || marker == nil || !marker.IsSynthetic() {
 					report(compute, "%s.%s lost its optional presence", name, want.name)
@@ -1004,7 +1015,7 @@ func testWireReport(
 		for i := range message.Oneofs().Len() {
 			oneof := message.Oneofs().Get(i)
 			if !oneof.IsSynthetic() || oneof.Fields().Len() != 1 || !slices.ContainsFunc(fence.fields, func(field testFenceField) bool {
-				return field.optional && field.name == string(oneof.Fields().Get(0).Name())
+				return field.optional && testFenceSignerPresence(fence.path, name, field) && field.name == string(oneof.Fields().Get(0).Name())
 			}) {
 				report(fence.computeWire, "%s holds a oneof", name)
 			}

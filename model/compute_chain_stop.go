@@ -10,7 +10,7 @@ import (
 )
 
 // Even revisions are running. A set or a second clear advances the revision, a first clear never does.
-// The signer can acknowledge older work, but it cannot advance or undo the platform's decision.
+// Only an answer matching the current revision advances its acknowledgment. The signer never clears a stop.
 type ComputeChainStopState struct {
 	Revision       int64
 	IncidentId     string

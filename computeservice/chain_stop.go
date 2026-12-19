@@ -70,6 +70,11 @@ func (self *ComputeChainStop) Acknowledge(ctx context.Context, revision int64) e
 		if revision <= state.SignerRevision {
 			return false, nil
 		}
+		// A matching reply in flight can become stale while the primary
+		// advances. Leave the latest revision pending for a fresh delivery.
+		if revision != state.Revision {
+			return false, errors.New("signer acknowledgment is stale")
+		}
 		state.SignerRevision = revision
 		return true, nil
 	})

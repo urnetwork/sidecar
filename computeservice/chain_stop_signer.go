@@ -26,14 +26,10 @@ func computeSyncSignerStop(ctx context.Context, stop computeChainStopControl, cl
 	}
 	for {
 		revision := current.Revision
-		answer, err := client.OperatorStop(ctx, revision)
-		if err != nil {
-			return err
-		}
-		if answer == nil || answer.Revision == nil || answer.GetRevision() != revision {
-			return errors.New("signer did not acknowledge the pending operator revision")
-		}
-		if answer.GetAutomaticStop() && revision%2 == 0 {
+		answer, deliveryErr := client.OperatorStop(ctx, revision)
+		// The watcher's incident survives a concurrent operator clear or a
+		// delayed answer. Set is idempotent while the primary is stopped.
+		if answer != nil && answer.Revision != nil && answer.GetRevision() >= 0 && answer.GetAutomaticStop() {
 			current, err = stop.Set(ctx, "searchsigner", "search payer watcher raised an independent stop")
 			if err != nil {
 				return err
@@ -41,6 +37,14 @@ func computeSyncSignerStop(ctx context.Context, stop computeChainStopControl, cl
 			if current.Revision%2 == 0 {
 				return errors.New("the search payer incident did not stop new payments")
 			}
+		}
+		if deliveryErr != nil {
+			return deliveryErr
+		}
+		if answer == nil || answer.Revision == nil || answer.GetRevision() != revision {
+			return errors.New("signer did not acknowledge the pending operator revision")
+		}
+		if current.Revision != revision {
 			continue
 		}
 		if current.SignerRevision == revision {

@@ -17,6 +17,7 @@
 package searchsigner
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"net/http"
@@ -90,6 +91,13 @@ func (self *SearchSigner) serveHttp(w http.ResponseWriter, r *http.Request) {
 	case SearchSignerOperatorStopPath:
 		request := &protocol.SearchSignerOperatorStop{}
 		if proto.Unmarshal(body, request) != nil || request.Revision == nil || request.GetRevision() < 0 || len(request.ProtoReflect().GetUnknown()) != 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		// QD-2147. Protobuf alone takes the last occurrence of a scalar.
+		// Reject ambiguous updates before touching the isolated primary.
+		canonical, encodeErr := (proto.MarshalOptions{Deterministic: true}).Marshal(request)
+		if encodeErr != nil || !bytes.Equal(canonical, body) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}

@@ -80,7 +80,7 @@ func testWebSearchFieldLine(field protoreflect.FieldDescriptor) string {
 	return testFieldLine(field)
 }
 
-// §21.5 and QD-2004 specify the names, numbers, types and presence. Only
+// §21.5, QD-2004 and QD-2147 specify the names, numbers, types and presence. Only
 // the two revision fields have synthetic optional markers.
 func TestWebSearchProtoAsDesigned(t *testing.T) {
 	file := testFile(t, testWebSearchProtoPath)
@@ -144,6 +144,28 @@ func TestWebSearchProtoAsDesigned(t *testing.T) {
 
 func testWebSearchValueLine(value protoreflect.EnumValueDescriptor) string {
 	return strconv.Itoa(int(value.Number())) + " " + string(value.Name())
+}
+
+// Check the exact declaration boundaries even if a future edit tries to
+// relax both the descriptor and the design fence at once.
+func TestWebSearchOperatorFenceOnlyRevisions(t *testing.T) {
+	field := testFenceField{name: "revision", typeName: "int64", number: 1, optional: true}
+	if testFenceSignerPresence("protocol/compute.proto", "SearchSignerOperatorStop", field) ||
+		testFenceSignerPresence(testWebSearchProtoPath, "SearchSignerDay", field) {
+		t.Fatal("an unrelated message gained a presence marker")
+	}
+	for _, change := range []func(*testFenceField){
+		func(field *testFenceField) { field.name = "automatic_stop" },
+		func(field *testFenceField) { field.number = 2 },
+		func(field *testFenceField) { field.typeName = "uint64" },
+		func(field *testFenceField) { field.repeated = true },
+	} {
+		candidate := field
+		change(&candidate)
+		if testFenceSignerPresence(testWebSearchProtoPath, "SearchSignerOperatorAnswer", candidate) {
+			t.Fatalf("accepted a changed revision field: %+v", candidate)
+		}
+	}
 }
 
 // Missing revisions are unsafe for either party. An explicit initial
