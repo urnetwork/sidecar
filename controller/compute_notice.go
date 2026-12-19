@@ -10,8 +10,9 @@
 //	RegisterComputeNotifier  the host's registration, once a process
 //
 // A notice names its kind and figures, never a charge's content: amounts, a count, a time, opaque enclave ids. Where no
-// notifier is registered, as in a process that holds no outbox, a notice is owed to no one and its alarm counts it: a
-// notice never holds back the change that owes it, since a state change is what refuses spending.
+// notifier is registered, as in a process that holds no outbox, a notice is owed to no one and its alarm counts it.
+// The personal meter webhook installs the notifier before binding an invoice. An enqueue error rolls back that
+// binding for redelivery. Existing spending refusals retain their independent handling.
 
 package controller
 
@@ -39,6 +40,8 @@ const (
 	ComputeNoticeCardDetached ComputeNoticeKind = "card_detached"
 	// A monthly plan's invoice was not paid: Stripe's billing retry follows (§9.8).
 	ComputeNoticeMonthlyFailed ComputeNoticeKind = "monthly_failed"
+	// A personal pay-as-you-go invoice failed during collection (§9.8, QD-2221).
+	ComputeNoticePaygoFailed ComputeNoticeKind = "paygo_failed"
 	// §9.9's states, each change into one of them.
 	ComputeNoticeLow       ComputeNoticeKind = "low"
 	ComputeNoticeGrace     ComputeNoticeKind = "grace"
@@ -61,7 +64,8 @@ const (
 // Every kind, in this file's order.
 var computeNoticeKinds = []ComputeNoticeKind{
 	ComputeNoticeTopUpFailed, ComputeNoticeTopUpOff, ComputeNoticeAuthenticationRequired, ComputeNoticeCardDetached,
-	ComputeNoticeMonthlyFailed, ComputeNoticeLow, ComputeNoticeGrace, ComputeNoticeSuspended, ComputeNoticeClosed,
+	ComputeNoticeMonthlyFailed, ComputeNoticePaygoFailed,
+	ComputeNoticeLow, ComputeNoticeGrace, ComputeNoticeSuspended, ComputeNoticeClosed,
 	ComputeNoticeMonthReserveDue,
 	ComputeNoticeStorageDelete,
 	ComputeNoticeCreditExpiring,

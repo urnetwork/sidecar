@@ -225,6 +225,13 @@ type ComputePaygoInvoice struct {
 // the same set. Paid and finally failed are terminal. A final retry returns
 // the same lot references in case a previous reversal was interrupted.
 func ComputePaygoInvoiceInTx(ctx context.Context, tx operator.DbTx, invoice *ComputePaygoInvoice) ([]string, bool, error) {
+	reverse, paid, _, err := ComputePaygoBindInvoiceInTx(ctx, tx, invoice)
+	return reverse, paid, err
+}
+
+// Report the first binding from the same snapshot that chooses the usage.
+// An invoice remains bound even after its billing mail leaves the outbox.
+func ComputePaygoBindInvoiceInTx(ctx context.Context, tx operator.DbTx, invoice *ComputePaygoInvoice) (reverse []string, paid bool, first bool, err error) {
 	rows, err := tx.Query(ctx, `
         WITH matched AS (
             SELECT reference FROM compute_paygo_usage
@@ -240,20 +247,18 @@ func ComputePaygoInvoiceInTx(ctx context.Context, tx operator.DbTx, invoice *Com
             failed=NOT (paid OR ($7 AND NOT final_failure)),
             final_failure=final_failure OR ($8 AND NOT paid)
         WHERE reference IN (SELECT reference FROM matched UNION ALL SELECT reference FROM eligible)
-        RETURNING reference,paid,final_failure
+        RETURNING reference,paid,final_failure,NOT EXISTS (SELECT 1 FROM matched)
     `, invoice.NetworkId, invoice.StripeSub, invoice.InvoiceId, invoice.Start.UTC(), invoice.End.UTC(), invoice.Blocks, invoice.Paid, invoice.Final)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	defer rows.Close()
 	var count int64
-	var paid bool
-	var reverse []string
 	for rows.Next() {
 		var reference string
 		var final bool
-		if err := rows.Scan(&reference, &paid, &final); err != nil {
-			return nil, false, err
+		if err := rows.Scan(&reference, &paid, &final, &first); err != nil {
+			return nil, false, false, err
 		}
 		if final {
 			reverse = append(reverse, reference)
@@ -261,12 +266,12 @@ func ComputePaygoInvoiceInTx(ctx context.Context, tx operator.DbTx, invoice *Com
 		count++
 	}
 	if err := rows.Err(); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	if count != invoice.Blocks {
-		return nil, false, ErrComputePaygoInvoice
+		return nil, false, false, ErrComputePaygoInvoice
 	}
-	return reverse, paid, nil
+	return reverse, paid, first, nil
 }
 
 // Any unpaid failed invoice freezes new purchases, even across month ends.

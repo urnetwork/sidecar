@@ -357,8 +357,8 @@ func ComputePaygoApplyInvoice(env operator.Env, ctx context.Context, settings *m
 		if row == nil || row.StripeSub != invoice.StripeSub || row.ItemId != invoice.ItemId {
 			return model.ErrComputePaygoInvoice
 		}
-		var paid bool
-		reverse, paid, err = model.ComputePaygoInvoiceInTx(ctx, tx, invoice)
+		var paid, first bool
+		reverse, paid, first, err = model.ComputePaygoBindInvoiceInTx(ctx, tx, invoice)
 		if err != nil {
 			return err
 		}
@@ -373,7 +373,18 @@ func ComputePaygoApplyInvoice(env operator.Env, ctx context.Context, settings *m
 				row.State = model.ComputePaygoStateSuspended
 			}
 		}
-		return model.ComputePaygoPutInTx(ctx, tx, settings, row, clock.Now())
+		if err := model.ComputePaygoPutInTx(ctx, tx, settings, row, clock.Now()); err != nil {
+			return err
+		}
+		// Team invoices use Team dunning. A terminal loss has no retry to announce.
+		if first && !row.Team && !invoice.Paid && !invoice.Final {
+			return computeNoticeInTx(env, ctx, tx, &ComputeNotice{
+				NetworkId: row.NetworkId,
+				Kind:      ComputeNoticePaygoFailed,
+				Key:       "paygo/" + row.NetworkId.String() + "/" + invoice.InvoiceId,
+			})
+		}
+		return nil
 	})
 	if err != nil {
 		return err
