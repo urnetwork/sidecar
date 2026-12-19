@@ -1,0 +1,115 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// Drive the live decoder against a private control socket. The fake daemon verifies the typed
+// selection before answering and rejects any apply missing the exact earlier preview.
+func TestUrHarnessConsoleThreadKeys(t *testing.T) {
+	ctx := t.Context()
+	id := strings.Repeat("1", 32)
+	var previews, applies atomic.Int64
+	review := &sidecar.ThreadReview{Cursor: "open", Work: 1, Amber: true, Groups: []sidecar.ThreadReviewGroup{
+		{Kind: "repository", Name: "app", Rows: []*sidecar.ThreadReviewRow{{HarnessThreadView: sidecar.HarnessThreadView{
+			Id: id, State: "open", Kind: "work", Title: "Fix the view\n/abort", Repository: "app",
+		}}}},
+	}}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(d *sidecar.Daemon) {
+		for _, name := range []string{sidecar.ThreadDaemonList, sidecar.ThreadDaemonPreview, sidecar.ThreadDaemonApply} {
+			err := d.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				var p sidecar.ThreadDaemonParams
+				if err := json.Unmarshal(call.Params, &p); err != nil {
+					return nil, err
+				}
+				if name == sidecar.ThreadDaemonList && !call.Confirmed {
+					return review, nil
+				}
+				if p.Choice == nil || p.Choice.Id != id || p.Choice.Verb != sidecar.ThreadFinish {
+					return nil, sidecar.ErrThreadInvalid
+				}
+				if name == sidecar.ThreadDaemonPreview && !call.Confirmed && p.Digest == "" {
+					previews.Add(1)
+					return &sidecar.ThreadPreview{Title: "Finish reviewed work", Lines: []string{"Exact merge"}, Digest: "approved"}, nil
+				}
+				if name == sidecar.ThreadDaemonApply && p.Digest == "approved" && call.Confirmed {
+					applies.Add(1)
+					return nil, nil
+				}
+				return nil, sidecar.ErrThreadInvalid
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	transcript := &urHarnessConsoleTranscript{data: make([]byte, 0, 4096)}
+	renderer := sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: sidecar.DefaultHarnessSettings(), Out: transcript})
+	screen := &urHarnessLiveScreen{view: &urHarnessView{cli: cli, person: true, renderer: renderer, agent: &sidecar.HarnessAgentReply{Run: "run"}}, settings: defaultUrHarnessConsoleSettings(), transcript: transcript}
+	decoder := newUrHarnessConsoleDecoder(screen.settings.draftBytes)
+	defer decoder.close()
+	screen.input.lifetime = decoder.lifetime
+	screen.refreshPills(ctx)
+	screen.threadSnapshot(review)
+	size := urHarnessConsoleSize{columns: 100, rows: 24}
+	show := func(text string) {
+		t.Helper()
+		body := screen.layout(size).screen()
+		if !strings.Contains(body, text) {
+			t.Fatalf("missing %q in %q", text, body)
+		}
+	}
+	send := func(text string) {
+		decoder.feed([]byte(text), func(event *urHarnessConsoleInputEvent) { screen.receive(ctx, event) })
+	}
+	const down = "\x1b[B"
+	show("0 questions · 1 unmerged")
+	show("\x1b[38;5;214m")
+	send("/threads\r")
+	show("Fix the view /abort")
+	send(down + "\r")
+	show("Finish")
+	show("Drop")
+	send(down + "\r")
+	show("Exact merge")
+	show("Confirm finish")
+	if previews.Load() != 1 || applies.Load() != 0 {
+		t.Fatal("effect before confirmation")
+	}
+	decoder.emit(func(event *urHarnessConsoleInputEvent) { screen.receive(ctx, event) }, urHarnessKeyEscape, "")
+	if screen.input.focus != urHarnessFocusPrompt || applies.Load() != 0 {
+		t.Fatal("escape changed work")
+	}
+	send("/threads\r" + down + "\r" + down + "\r" + down + "\r")
+	if applies.Load() != 1 || previews.Load() != 2 {
+		t.Fatalf("previews %d, applies %d", previews.Load(), applies.Load())
+	}
+	screen.threadSnapshot(&sidecar.ThreadReview{Cursor: "next"})
+	if screen.input.focus != urHarnessFocusPrompt {
+		t.Fatal("selection survived a new review")
+	}
+}
+
+// Empty and missing reviews are different states, and transient needs remain a separate pill.
+func TestUrHarnessConsoleThreadIndicator(t *testing.T) {
+	frame := urHarnessConsoleFrame{threadShown: true, threads: &sidecar.ThreadReview{}, needsYouCount: 1}
+	labels := func(width int) string { rows, _, _ := frame.footer(width); return strings.Join(rows, " ") }
+	if text := labels(100); !strings.Contains(text, "[Needs you 1]") || !strings.HasSuffix(text, "[Nothing left behind]") {
+		t.Fatal(text)
+	}
+	frame.threads = &sidecar.ThreadReview{Work: 3, Questions: 2}
+	if !strings.Contains(labels(34), "5 open") || !strings.Contains(labels(100), "2 questions · 3 unmerged") {
+		t.Fatal("wrong count")
+	}
+	frame.threads = nil
+	if strings.Contains(labels(100), "Nothing left behind") {
+		t.Fatal("failed read counted as zero")
+	}
+}

@@ -13,6 +13,12 @@ import (
 // Read a fresh view on every open. Do not retain choices across a failed refresh.
 func (self *urHarnessLiveScreen) open(ctx context.Context, pill urHarnessConsoleChoiceId) {
 	input := &self.input
+	if pill.choice == urHarnessThreadsPill {
+		if err := self.threadOpen(ctx); err != nil {
+			input.frame.hint = err.Error()
+		}
+		return
+	}
 	input.focus = urHarnessFocusTakeover
 	input.activePill = pill
 	self.title = pill.choice
@@ -131,6 +137,9 @@ func (self *urHarnessLiveScreen) choose(ctx context.Context, target urHarnessCon
 	pill := input.activePill
 	if target.subject != pill.subject {
 		return nil
+	}
+	if pill.choice == urHarnessThreadsPill {
+		return self.threadChoose(ctx, target.choice)
 	}
 	input.prompt()
 	switch pill.choice {
