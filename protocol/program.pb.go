@@ -44,6 +44,7 @@ type ProgramBody struct {
 	StartingPrompt      string                 `protobuf:"bytes,18,opt,name=starting_prompt,json=startingPrompt,proto3" json:"starting_prompt,omitempty"`                   // prompt kind only, after whole-text record redaction (QD-1841, QD-2047)
 	DeadlineSeconds     uint64                 `protobuf:"varint,19,opt,name=deadline_seconds,json=deadlineSeconds,proto3" json:"deadline_seconds,omitempty"`               // QD-2046, from a program run's start
 	ItemDeadlineSeconds uint64                 `protobuf:"varint,20,opt,name=item_deadline_seconds,json=itemDeadlineSeconds,proto3" json:"item_deadline_seconds,omitempty"` // QD-2046, per item of an open-ended program
+	TemplateHealthJson  []byte                 `protobuf:"bytes,21,opt,name=template_health_json,json=templateHealthJson,proto3" json:"template_health_json,omitempty"`     // QD-2093, sealed check history for kind 4 alone
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -216,6 +217,13 @@ func (x *ProgramBody) GetItemDeadlineSeconds() uint64 {
 		return x.ItemDeadlineSeconds
 	}
 	return 0
+}
+
+func (x *ProgramBody) GetTemplateHealthJson() []byte {
+	if x != nil {
+		return x.TemplateHealthJson
+	}
+	return nil
 }
 
 type ProgramAgentBody struct {
@@ -794,7 +802,7 @@ var File_protocol_program_proto protoreflect.FileDescriptor
 
 const file_protocol_program_proto_rawDesc = "" +
 	"\n" +
-	"\x16protocol/program.proto\x12\x11urnetwork.sidecar\"\xd6\x05\n" +
+	"\x16protocol/program.proto\x12\x11urnetwork.sidecar\"\x88\x06\n" +
 	"\vProgramBody\x12\x1d\n" +
 	"\n" +
 	"program_id\x18\x01 \x01(\fR\tprogramId\x12\x1a\n" +
@@ -818,7 +826,8 @@ const file_protocol_program_proto_rawDesc = "" +
 	"importJson\x12'\n" +
 	"\x0fstarting_prompt\x18\x12 \x01(\tR\x0estartingPrompt\x12)\n" +
 	"\x10deadline_seconds\x18\x13 \x01(\x04R\x0fdeadlineSeconds\x122\n" +
-	"\x15item_deadline_seconds\x18\x14 \x01(\x04R\x13itemDeadlineSeconds\"o\n" +
+	"\x15item_deadline_seconds\x18\x14 \x01(\x04R\x13itemDeadlineSeconds\x120\n" +
+	"\x14template_health_json\x18\x15 \x01(\fR\x12templateHealthJson\"o\n" +
 	"\x10ProgramAgentBody\x12\x1b\n" +
 	"\tspec_json\x18\x01 \x01(\fR\bspecJson\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\x12*\n" +
