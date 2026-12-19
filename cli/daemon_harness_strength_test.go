@@ -296,7 +296,7 @@ func newDaemonHarnessStrengthWorldWith(t *testing.T, change func(harness *sideca
 // landing while a new weak agent's first call is admitted reaches no provider: the call is sent once, on the new pin,
 // at the replacement pin, keeping the weak prompt.
 // Every call is checked against the tools its turn offered and their schemas first (DESIGN-COMPUTE §31.5): the weak
-// agent's call to find before the load is told to load it, and a strong agent's write with no content and call to no
+// agent's call to agent_wait before the load is told to load it, and a strong agent's write with no content and call to no
 // tool never run, each answered with what was wrong and the valid choices in at most 1 KiB.
 func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	if sidecar.DefaultHarnessSettings().MaxTurnCount != 100 {
@@ -613,10 +613,9 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	run("strong-agent", testHarnessStrengthStrongName, testHarnessStrengthStrongPin, sidecar.HarnessStrengthStrong,
 		systemOf(testHarnessStrengthThreads+"\n\n"+skillText, strongTools), strongTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
 
-	// a weak agent loads a tool at the terminal (HARNESS-MODES's runtime contracts): its model calls tools_load for
-	// find, a strong-set tool the weak set leaves out, and find in the same batch, which is not declared yet; the next
-	// request declares find after the weak set, and the call to it there runs
-	const loadPrompt = "Find the notes."
+	// The weak agent already has find. It loads agent_wait and checks the previous agent's completed run.
+	// The call alongside tools_load must be refused until the next turn declares agent_wait.
+	const loadPrompt = "Check whether strong-agent finished."
 	resultOf := func(call *computetest.ScriptedCall, callId string) string {
 		t.Helper()
 		for _, message := range call.Request.Messages {
@@ -627,39 +626,45 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 		t.Fatalf("the request carries no result for %s", callId)
 		return ""
 	}
-	if slices.Contains(weakTools, "find") || !slices.Contains(strongTools, "find") {
-		t.Fatalf("find is not a tool only the strong set declares: weak %v", weakTools)
+	if !slices.Contains(weakTools, "find") || !slices.Contains(strongTools, "find") ||
+		!slices.Contains(weakTools, "rg") || !slices.Contains(strongTools, "rg") {
+		t.Fatalf("search missing from the starting tools: weak %v, strong %v", weakTools, strongTools)
+	}
+	if slices.Contains(weakTools, "agent_wait") || !slices.Contains(strongTools, "agent_wait") {
+		t.Fatalf("agent_wait availability: weak %v, strong %v", weakTools, strongTools)
 	}
 	loadFrom := script(
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName, UserText: loadPrompt},
-			ToolCalls: []*computetest.ScriptedToolCall{{Id: "load-1", Name: "tools_load", Arguments: `{"names":["find"]}`},
-				{Id: "early-find", Name: "find", Arguments: `{"pattern":"*"}`}}, Usage: usage()},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "load-1", Name: "tools_load", Arguments: `{"names":["agent_wait"]}`},
+				{Id: "early-wait", Name: "agent_wait", Arguments: `{"agent":"strong-agent"}`}}, Usage: usage()},
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName},
-			ToolCalls: []*computetest.ScriptedToolCall{{Id: "find-1", Name: "find", Arguments: `{"pattern":"*"}`}}, Usage: usage()},
-		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName}, Text: []string{"Found them."}, Usage: usage()})
-	if printed := view("loading-agent", testHarnessStrengthWeakName, "--plain", loadPrompt); !strings.Contains(printed, "Found them.") {
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "wait-1", Name: "agent_wait", Arguments: `{"agent":"strong-agent"}`}}, Usage: usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName}, Text: []string{"The run finished."}, Usage: usage()})
+	if printed := view("loading-agent", testHarnessStrengthWeakName, "--plain", loadPrompt); !strings.Contains(printed, "The run finished.") {
 		t.Fatalf("the view did not show the answer:\n%s", printed)
 	}
 	loads := played(loadFrom, 3)
 	if _, sent := received(loads[0]); !slices.Equal(sent, weakTools) {
 		t.Fatalf("the loading agent's first tools: %v, want %v", sent, weakTools)
 	}
-	if loaded := resultOf(loads[1], "load-1"); !strings.Contains(loaded, "Loaded find") {
+	if loaded := resultOf(loads[1], "load-1"); !strings.Contains(loaded, "Loaded agent_wait") {
 		t.Fatalf("tools_load answered %q", loaded)
 	}
-	// the batch was admitted against the tools its turn offered, which did not hold find yet (§31.5); the daemon's
+	// the batch was admitted against the tools its turn offered, which did not hold agent_wait yet (§31.5); the daemon's
 	// results end with the run's status line
-	if early := resultOf(loads[1], "early-find"); !strings.HasPrefix(early, `Use tools_load to load "find" before calling it.`+"\n") {
-		t.Fatalf("the same batch's find answered %q", early)
+	if early := resultOf(loads[1], "early-wait"); !strings.HasPrefix(early, `Use tools_load to load "agent_wait" before calling it.`+"\n") {
+		t.Fatalf("the same batch's agent_wait answered %q", early)
 	}
 	for i, call := range loads[1:] {
-		if _, sent := received(call); !slices.Equal(sent, append(slices.Clone(weakTools), "find")) {
-			t.Fatalf("the loading agent's call %d tools: %v, want the weak set then find", i+2, sent)
+		if _, sent := received(call); !slices.Equal(sent, append(slices.Clone(weakTools), "agent_wait")) {
+			t.Fatalf("the loading agent's call %d tools: %v, want the weak set then agent_wait", i+2, sent)
 		}
 	}
-	// find's own answer on the new agent's empty workspace
-	if found := resultOf(loads[2], "find-1"); !strings.HasPrefix(found, "No files found matching pattern\n") {
-		t.Fatalf("the next turn's find answered %q", found)
+	// The completed run reports the same turn cap observed at the terminal.
+	waited := resultOf(loads[2], "wait-1")
+	if !strings.Contains(waited, `"name":"strong-agent"`) || !strings.Contains(waited, `"status":"settled"`) ||
+		!strings.Contains(waited, `"stop_reason":"max_turns"`) {
+		t.Fatalf("the next turn's agent_wait answered %q", waited)
 	}
 	for _, call := range path.dispatched()[len(path.dispatched())-3:] {
 		if call != (testHarnessStrengthDispatch{name: testHarnessStrengthWeakName, pin: testHarnessStrengthWeakPin, strength: sidecar.HarnessStrengthWeak}) {

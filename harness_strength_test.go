@@ -176,7 +176,9 @@ func newHarnessStrengthTestWorldWith(t *testing.T, settings *HarnessSettings, ex
 		HarnessContextJournal: newHarnessSessionJournal(func() (harnessSessionStore, error) { return sessions, nil }),
 	}
 	tools := map[string]*HarnessToolSpec{}
-	for _, name := range []string{"read", "ls", "grep", "find", AgentToolWorkPlan} {
+	// Find is part of the small set. Keep one strong-only tool to check
+	// which declarations the recorded strength permits after a repin.
+	for _, name := range []string{"read", "ls", "grep", "find", AgentToolWorkPlan, HarnessToolAgentWait} {
 		spec, ok := harnessToolSpecs[name]
 		if !ok {
 			t.Fatalf("no %s tool is registered", name)
@@ -339,14 +341,15 @@ func TestHarnessStrengthStartsFromTheSignedRecord(t *testing.T) {
 	if want := weak.saltLine + "\n" + harnessWeakPrompt + "\n\n" + harnessStrengthTestSkillText; weakSystem != want {
 		t.Fatalf("the weak prompt:\n%s", weakSystem)
 	}
-	if want := []string{"read", "ls", "grep", AgentToolWorkPlan}; !slices.Equal(weakTools, want) {
+	if want := []string{"read", "ls", "find", "grep", AgentToolWorkPlan}; !slices.Equal(weakTools, want) {
 		t.Fatalf("the weak tools: %v", weakTools)
 	}
 	strongSystem, strongTools := harnessStrengthTestRequest(t, harnessStrengthTestRender(t, strong, "Name a color.").request)
 	if want := strong.saltLine + "\n" + harnessStrengthTestSkillText; strongSystem != want || strings.Contains(strongSystem, "tools_load") {
 		t.Fatalf("the strong prompt:\n%s", strongSystem)
 	}
-	if !slices.Contains(strongTools, "find") || !slices.Contains(strongTools, AgentToolWorkPlan) || len(strongTools) != 5 {
+	if !slices.Contains(strongTools, "find") || !slices.Contains(strongTools, AgentToolWorkPlan) ||
+		!slices.Contains(strongTools, HarnessToolAgentWait) || len(strongTools) != 6 {
 		t.Fatalf("the strong tools: %v", strongTools)
 	}
 	if weak.canRemindWorkPlan() || !strong.canRemindWorkPlan() {
@@ -488,7 +491,7 @@ func TestHarnessStrengthRepinBeforeAdmissionSendsNothing(t *testing.T) {
 	if want := agent.saltLine + "\n" + harnessWeakPrompt + "\n\n" + harnessStrengthTestSkillText; system != want {
 		t.Fatalf("the retry's prompt:\n%s", system)
 	}
-	if !slices.Equal(tools, []string{"read", "ls", "grep", AgentToolWorkPlan}) {
+	if !slices.Equal(tools, []string{"read", "ls", "find", "grep", AgentToolWorkPlan}) {
 		t.Fatalf("the retry's tools: %v", tools)
 	}
 	changes := world.journal.entries(agent.run.Id(), HarnessPiEntryModelChange)
@@ -516,7 +519,7 @@ func TestHarnessStrengthSetModelKeepsTheRunStrength(t *testing.T) {
 	if want := agent.saltLine + "\n" + harnessStrengthTestSkillText; system != want {
 		t.Fatalf("the strong prompt after the change:\n%s", system)
 	}
-	if !slices.Contains(tools, "find") || !slices.Contains(tools, AgentToolWorkPlan) {
+	if !slices.Contains(tools, "find") || !slices.Contains(tools, AgentToolWorkPlan) || !slices.Contains(tools, HarnessToolAgentWait) {
 		t.Fatalf("the declared tools after the change: %v", tools)
 	}
 	changes := world.journal.entries(agent.run.Id(), HarnessPiEntryModelChange)
@@ -699,12 +702,12 @@ func TestHarnessStrengthThroughTheDaemonMethods(t *testing.T) {
 	weak := open("weak-agent", harnessStrengthTestWeakModel)
 	strong := open("strong-agent", harnessStrengthTestStrongModel)
 	weakPrompt := weak.saltLine + "\n" + harnessWeakPrompt + "\n\n" + harnessStrengthTestSkillText
-	weakTools := []string{"read", "ls", "grep", AgentToolWorkPlan}
+	weakTools := []string{"read", "ls", "find", "grep", AgentToolWorkPlan}
 	if skill, tools := journaledSystem(weak); skill != weakPrompt || !slices.Equal(tools, weakTools) {
 		t.Fatalf("the weak agent's system message:\n%s\n%v", skill, tools)
 	}
 	if skill, tools := journaledSystem(strong); skill != strong.saltLine+"\n"+harnessStrengthTestSkillText ||
-		len(tools) != 5 || !slices.Contains(tools, "find") {
+		len(tools) != 6 || !slices.Contains(tools, "find") || !slices.Contains(tools, HarnessToolAgentWait) {
 		t.Fatalf("the strong agent's system message:\n%s\n%v", skill, tools)
 	}
 	settings := DefaultHarnessSettings()
@@ -768,7 +771,7 @@ func TestHarnessStrengthReopenTakesTheRecordedStrength(t *testing.T) {
 	if again.Run().Id() != agent.Run().Id() || !again.weakHarness() || again.canRemindWorkPlan() {
 		t.Fatal("the reopened run did not take its recorded weak harness")
 	}
-	if want := []string{"read", "ls", "grep", AgentToolWorkPlan}; !slices.Equal(again.toolSet.names, want) {
+	if want := []string{"read", "ls", "find", "grep", AgentToolWorkPlan}; !slices.Equal(again.toolSet.names, want) {
 		t.Fatalf("the reopened weak tools: %v", again.toolSet.names)
 	}
 	world.prompt(t, again, "Name a shape.")
@@ -998,7 +1001,7 @@ func TestHarnessStrengthSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
 
 	// a weak run moved to the strong model adds the strong set's other tools in the strength's patch and the messages after it
 	weak := world.agent(t, harnessStrengthTestWeakModel)
-	weakTools := []string{"read", "ls", "grep", AgentToolWorkPlan}
+	weakTools := []string{"read", "ls", "find", "grep", AgentToolWorkPlan}
 	if started := world.systems(weak); len(started) != 1 || !slices.Equal(harnessStrengthTestDeclared(t, settings, started), weakTools) {
 		t.Fatalf("the weak start's %d system messages", len(started))
 	}
@@ -1083,7 +1086,7 @@ func TestHarnessStrengthChangeRefusesAnUnrecordableDeclarationWhole(t *testing.T
 	}
 
 	weak := world.agent(t, harnessStrengthTestWeakModel)
-	weakTools := []string{"read", "ls", "grep", AgentToolWorkPlan}
+	weakTools := []string{"read", "ls", "find", "grep", AgentToolWorkPlan}
 	started := world.systems(weak)
 	if len(started) != 1 || !slices.Equal(harnessStrengthTestDeclared(t, settings, started), weakTools) {
 		t.Fatalf("the weak start's %d system messages", len(started))
