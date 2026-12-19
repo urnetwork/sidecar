@@ -59,11 +59,17 @@ type HarnessRemoteSession struct {
 
 // Check the fixed header as well as the host's current admission.
 func (self *HarnessRemoteSession) allowed(ctx context.Context) bool {
+	return self.allowedInMode(ctx, self.codec.Mode())
+}
+
+// Before Hello only the proposed mode is known. Once it succeeds,
+// every authorization check uses the actual negotiated mode.
+func (self *HarnessRemoteSession) allowedInMode(ctx context.Context, mode HarnessRpcMode) bool {
 	header := self.codec.Header()
 	return ctx.Err() == nil && self.codec.endedErr() == nil && self.peer != (Id{}) &&
 		header.SidecarId == self.peer && header.Mode == HarnessAttachModeCarried &&
 		harnessOriginCheck(header.Origin) == nil &&
-		self.validOrigin(header.Origin) &&
+		self.validOrigin(header.Origin, mode) &&
 		self.authorize(ctx, self.codec.link, self.peer) == nil && ctx.Err() == nil && self.codec.endedErr() == nil
 }
 
@@ -88,7 +94,7 @@ func newHarnessRemoteEndpoint(ctx context.Context, args *HarnessRemoteSessionArg
 	session.stateLock.Lock()
 	session.stop = context.AfterFunc(ctx, func() { session.Close() })
 	session.stateLock.Unlock()
-	if args.Authorize == nil || !session.allowed(ctx) {
+	if args.Authorize == nil || !session.allowedInMode(ctx, mode) {
 		session.Close()
 		return nil, ErrHarnessRpcRefused
 	}
@@ -263,8 +269,8 @@ func (self *HarnessRemoteSession) fileSessionGuest() Id { return self.fileGuest 
 
 // A person has no run-only mode. A carried run can use exactly one
 // verified management capability on this connection.
-func (self *HarnessRemoteSession) validOrigin(origin *HarnessOrigin) bool {
-	if origin == nil || self.runHosts && self.runLaunch || self.runList && (self.runHosts || self.runLaunch) {
+func (self *HarnessRemoteSession) validOrigin(origin *HarnessOrigin, mode HarnessRpcMode) bool {
+	if mode != HarnessRpcModeManage && mode != HarnessRpcModeSession || origin == nil || self.runHosts && self.runLaunch || self.runList && (self.runHosts || self.runLaunch) {
 		return false
 	}
 	if origin.Kind == HarnessOriginPerson {
@@ -273,7 +279,7 @@ func (self *HarnessRemoteSession) validOrigin(origin *HarnessOrigin) bool {
 		}
 		return !self.runHosts && !self.runLaunch && !self.runList
 	}
-	if self.codec.Mode() != HarnessRpcModeManage || self.enclaveEntry {
+	if mode != HarnessRpcModeManage || self.enclaveEntry {
 		return false
 	}
 	return self.runHosts && sshDeviceRunHosts(self.codec.link, origin) ||
