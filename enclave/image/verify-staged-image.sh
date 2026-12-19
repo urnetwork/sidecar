@@ -34,8 +34,21 @@ ExecStartPre=/usr/sbin/nft list table inet ur_enclave
 ExecStartPre=/usr/bin/install -d -m 0700 /run/ur-enclave/launch
 ExecStartPre=/usr/bin/mount -o ro,nodev,nosuid,noexec /dev/disk/by-label/ur-launch /run/ur-enclave/launch
 ExecStart=/usr/bin/ur enclave boot'
+    if test -e "$recipe/cloud-launch"; then
+        test -f "$recipe/cloud-launch" && test ! -L "$recipe/cloud-launch" || refuse "invalid measured cloud"
+        launch=$(cat "$recipe/cloud-launch")
+        case "$launch" in
+            cloud:gcp|cloud:aws) ;;
+            *) refuse "invalid measured cloud" ;;
+        esac
+        expected_start="ExecStartPre=/usr/bin/test -f /run/initramfs/ur-enclave-firewall.ready
+ExecStartPre=/usr/sbin/nft list table inet ur_enclave
+ExecStart=/usr/bin/ur enclave boot --launch=$launch"
+        grep -Fxq 'RuntimeDirectoryPreserve=yes' "$boot" || refuse "the mounted store requires a persistent runtime directory"
+        if grep -Eq '^ExecStop|/ur-enclave/launch' "$boot"; then refuse "broker launch in a measured cloud image"; fi
+    fi
     actual_start=$(sed -n '/^ExecStart/p' "$boot")
-    test "$actual_start" = "$expected_start" || refuse "boot must check the early firewall before mounting launch input and running ur"
+    test "$actual_start" = "$expected_start" || refuse "boot must check the early firewall before the selected launch and ur"
     cmp -s "$recipe/ur-enclave-boot.service" "$boot" || refuse "the measured boot service differs from the recipe"
     # The approved early rule set admits only loopback and DHCPv4.
     expected='table inet ur_enclave {

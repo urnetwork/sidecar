@@ -41,7 +41,7 @@ func init() {
 // runUrEnclaveDaemon takes over after enrollment and keeps everything under the private, volatile runtime directory.
 func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootState, joined *sidecar.EnclaveGuestJoined) error {
 	defer clear(joined.SshHostKey)
-	if boot.AuthorityContext == nil || boot.ReleaseAuthority == nil || boot.OwnerOperated == (boot.Lifecycle != nil) {
+	if boot.Guest == nil || boot.AuthorityContext == nil || boot.ReleaseAuthority == nil || boot.OwnerOperated == (boot.Lifecycle != nil) {
 		return fmt.Errorf("%w: no authenticated lifecycle for this launch", sidecar.ErrEnclaveDaemonUnavailable)
 	}
 	running := boot.Sidecar
@@ -87,26 +87,22 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 
 	// This follower uses the bundle's enrollment anchor. The normal daemon starts additional host roles that the
 	// measured process does not have, including a genesis bootstrap, a SCIM signer and its platform sockets.
-	gkm, err := urNetworkGkmClient(running)
-	if err != nil {
-		return err
+	follower := boot.Follower
+	if boot.OwnerOperated {
+		if !sidecar.EnclaveCloudKnown(bootstrap.GetCloud()) || follower == nil || running.ConfigFollower() != follower ||
+			running.CheckEnclaveCloudAdmission(ctx, bootstrap, joined.SidecarId) != nil {
+			return sidecar.ErrEnclaveDaemonUnavailable
+		}
+	} else {
+		if follower != nil || bootstrap.GetCloud() != "" {
+			return sidecar.ErrEnclaveDaemonUnavailable
+		}
+		follower, err = followUrEnclaveConfig(running)
+		if err != nil {
+			return err
+		}
+		defer follower.Close()
 	}
-	followerSettings := urConfigFollowerSettings()
-	followerSettings.TrustFirstUse = false
-	follower, err := running.FollowConfig(&sidecar.SidecarConfigFollowerArgs{
-		Gkm: gkm, Heads: urNetworkConfigHeadReader(running), Settings: followerSettings,
-		RecordEvs: func() (*sidecar.EvsClient, error) {
-			clients, err := urNetworkClientsOf(running)
-			if err != nil {
-				return nil, err
-			}
-			return clients.evsClient()
-		},
-	})
-	if err != nil {
-		return err
-	}
-	defer follower.Close()
 
 	bridgeArgs := urBridgeDaemonArgsOf(cli.instance, boot.Settings.Log)
 	bridgeArgs.Build = func(ctx context.Context, networkId sidecar.Id, running *sidecar.Sidecar) (*urBridgeNetwork, error) {

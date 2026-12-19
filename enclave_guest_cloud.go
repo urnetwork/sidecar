@@ -22,13 +22,12 @@
 //	enroll     with the invite and the keys the evidence bound, under a sidecar id this guest draws, since no device
 //	           drew one; the caller's enrollment writes the boot line the device matches it by (D-CORE-26)
 //	join       once the settings are taken, which must anchor to the invite's genesis at or past its head, the data
-//	           disk mounted on the store directory (EnclaveDataDisk, D-ENC-19), then the join
+//	           disk mounted for an indexer only (EnclaveDataDisk, D-ENC-19), then the join
 //
 // cloud-boot's reader (cli/cloud_boot_metadata.go) reads a cloud indexer's invite alone and lives in package main, so
-// this file reads the enclave's three names itself. Held, each failing closed: extending H into a vTPM PCR on Google's
-// SEV-SNP (cloud-attest's Google path, without which the device's policy lists no gcp profile), and `ur enclave boot`'s
-// cloud mode (cli/cmd_enclave_boot.go), which builds EnclaveGuestCloud over the serial console, the daemon's Sidecar
-// and the data disk.
+// this file reads the enclave's three names itself. The measured cloud command binds the serial console,
+// memory enrollment, follower and exact indexer disk (QD-2183 and QD-2184). Google's SEV-SNP path still requires
+// extending H into a vTPM PCR before the device's policy can list that profile.
 
 package sidecar
 
@@ -79,6 +78,7 @@ type EnclaveSettingsServer struct {
 	makerId   Id
 	sidecarId Id
 	formats   EnclaveFormatSettings
+	current   func(context.Context) error
 	open      func(sealed []byte) (*protocol.EnclaveProvisionBundle, error)
 	take      func(ctx context.Context, bundle *protocol.EnclaveProvisionBundle) error
 	closed    atomic.Bool
@@ -148,6 +148,9 @@ func (self *EnclaveSettingsServer) handle(ctx context.Context, request *Subproto
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}
 	}
 	if request == nil || request.Peer == nil || request.Peer.Admission == nil || request.Peer.SidecarId != self.makerId {
+		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
+	}
+	if self.current != nil && self.current(ctx) != nil {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
 	}
 	settingsRequest := &protocol.EnclaveSettingsRequest{}
@@ -595,6 +598,8 @@ type EnclaveGuestCloudArgs struct {
 	Enroll func(ctx context.Context, credential *SidecarEnrollCredential) error
 	// Attaches the settings server to the enrolled Sidecar, so its maker's ENCLAVE_SETTINGS reaches it over the overlay.
 	Serve func(ctx context.Context, server *EnclaveSettingsServer) error
+	// The measured host's live admission and enrolled follower check. A synthetic guest may supply its own Serve.
+	Current func(context.Context) error
 	// Mounts the VM's persistent data disk on the store directory of B's network (EnclaveDataDisk; D-ENC-19) before the
 	// join opens anything there.
 	MountDataDisk func(ctx context.Context, bootstrap *protocol.EnclaveBootstrap) error
@@ -767,6 +772,7 @@ func (self *EnclaveGuestCloud) Boot(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrEnclaveBootFailed, err)
 	}
+	server.current = self.args.Current
 	if err := self.args.Serve(ctx, server); err != nil {
 		server.Close()
 		return fmt.Errorf("%w: the settings server: %w", ErrEnclaveBootFailed, err)

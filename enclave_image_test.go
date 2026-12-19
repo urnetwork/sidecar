@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Verify the local measured image recipe and its negative controls.
 package sidecar
 
 import (
@@ -170,8 +171,17 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 		mask      string
 		alias     string
 		bootAlias bool
+		cloud     string
 	}{
 		{name: "measured guest"},
+		{name: "GCP guest", cloud: "gcp"},
+		{name: "AWS guest", cloud: "aws"},
+		{name: "cross-cloud command", cloud: "aws", file: unitPath, change: func(input []byte) []byte {
+			return bytes.ReplaceAll(input, []byte("cloud:aws"), []byte("cloud:gcp"))
+		}, refusal: "boot must check the early firewall"},
+		{name: "broker volume on cloud", cloud: "gcp", file: unitPath, change: func(input []byte) []byte {
+			return append(input, []byte("\nExecStopPost=-/usr/bin/umount /run/ur-enclave/launch\n")...)
+		}, refusal: "broker launch in a measured cloud image"},
 		{
 			name: "enabled provider service", file: "usr/lib/systemd/system/multi-user.target.wants/provider.service",
 			content: "[Service]\nExecStart=/usr/bin/provider\n", refusal: "outside the enabled unit policy",
@@ -267,6 +277,9 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if path == unitPath && example.cloud != "" {
+				content = testMeasuredCloudUnit(t, recipe, example.cloud)
+			}
 			if path == example.file && example.change != nil {
 				content = example.change(content)
 			}
@@ -305,7 +318,25 @@ func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
 		if err := os.Symlink("../ur-enclave-boot.service", filepath.Join(wants, "ur-enclave-boot.service")); err != nil {
 			t.Fatal(err)
 		}
-		command := exec.CommandContext(t.Context(), "sh", filepath.Join(recipe, "verify-staged-image.sh"), "guest", root)
+		verifier := recipe
+		if example.cloud != "" {
+			verifier = t.TempDir()
+			for _, file := range []string{"verify-staged-image.sh", "verify-staged-units.py"} {
+				data, err := os.ReadFile(filepath.Join(recipe, file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(verifier, file), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for file, data := range map[string][]byte{"cloud-launch": []byte("cloud:" + example.cloud + "\n"), "ur-enclave-boot.service": testMeasuredCloudUnit(t, recipe, example.cloud)} {
+				if err := os.WriteFile(filepath.Join(verifier, file), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		command := exec.CommandContext(t.Context(), "sh", filepath.Join(verifier, "verify-staged-image.sh"), "guest", root)
 		output, err := command.CombinedOutput()
 		if example.refusal == "" {
 			if err != nil {
