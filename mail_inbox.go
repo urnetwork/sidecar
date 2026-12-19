@@ -279,6 +279,9 @@ type MailInboxUnreadBurner struct {
 
 // The unread messages of the Inbox folder, as Unread counts them.
 type MailInboxUnread struct {
+	// The origin of this read on the local daemon (QD-1995). True for a live read,
+	// false for the sealed offline cache and absent on older daemons and on the paired wire.
+	Fresh *bool `json:"fresh,omitempty"`
 	// Each address but a burner's with unread mail, by address; one with none is not listed.
 	Addresses []*MailInboxUnreadAddress `json:"addresses"`
 	// Each burner with unread mail, by label.
@@ -674,7 +677,8 @@ func (self *MailClient) Unread(ctx context.Context) (*MailInboxUnread, error) {
 	addressCounts := map[string]int{}
 	addressSpellings := map[string]string{}
 	burnerCounts := map[string]int{}
-	result := &MailInboxUnread{Addresses: []*MailInboxUnreadAddress{}, Burners: []*MailInboxUnreadBurner{}, Complete: true}
+	fresh := true
+	result := &MailInboxUnread{Fresh: &fresh, Addresses: []*MailInboxUnreadAddress{}, Burners: []*MailInboxUnreadBurner{}, Complete: true}
 	// the Inbox folder newest first, until its end or the scan's bound
 	scan := func() error {
 		args := &MailListArgs{Folder: MailFolderInbox, Limit: settings.ScanPageEntryCount}
@@ -872,7 +876,7 @@ func (self *mailRemoteCall) readInboxMessage(ctx context.Context, ref MailMessag
 
 // The Inbox folder's unread counts, through the receiver.
 func (self *mailRemoteCall) unread(ctx context.Context) (*MailInboxUnread, error) {
-	reply, err := self.read(ctx, MailRemoteCallUnread, struct{}{}, "")
+	reply, fresh, err := self.readWithFreshness(ctx, MailRemoteCallUnread, struct{}{}, "")
 	if err != nil {
 		return nil, err
 	}
@@ -880,6 +884,8 @@ func (self *mailRemoteCall) unread(ctx context.Context) (*MailInboxUnread, error
 	if err := mailRemoteReplyInto(reply, unread); err != nil {
 		return nil, err
 	}
+	// Only this reader knows whether its call reached the receiver.
+	unread.Fresh = &fresh
 	return unread, nil
 }
 

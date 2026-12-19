@@ -833,3 +833,21 @@ func TestUrMailInboxSettingsRequireConfirmedControl(t *testing.T) {
 		t.Fatalf("confirmed update: %+v", change)
 	}
 }
+
+// A wake needs the provenance of the exact unread result. Even an explicit false
+// must cross the daemon control connection, while older results omit the field.
+func TestUrMailUnreadPreservesFreshnessForWake(t *testing.T) {
+	live, cached := true, false
+	for _, fresh := range []*bool{&live, &cached, nil} {
+		client := &testUrMailInboxClient{unread: &sidecar.MailInboxUnread{Inboxes: 3, Fresh: fresh}}
+		daemon := startTestControlDaemon(t, &testUrMailInboxTarget{client: client}, nil)
+		control := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeControl)
+		var reply sidecar.MailInboxUnread
+		if err := control.Call(t.Context(), urMethodMailUnread, nil, false, &reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.Inboxes != 3 || (reply.Fresh == nil) != (fresh == nil) || fresh != nil && *reply.Fresh != *fresh {
+			t.Fatalf("freshness %v changed in transit: %+v", fresh, reply)
+		}
+	}
+}

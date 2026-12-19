@@ -49,6 +49,9 @@ type MailSettings struct {
 	Remote *MailRemoteSettings
 	// Community's one receiver and its readers' re-list (mail_receiver_community.go).
 	Community *MailCommunitySettings
+	// The receiver's wakes for the closed apps of the devices paired with it (mail_remote_wake.go); nil takes
+	// DefaultMailRemoteWakeSettings.
+	RemoteWake *MailRemoteWakeSettings
 	// The host this runs on, which says when it receives and whether it may be a mail indexer (mail_host.go): a daemon
 	// unless ApplyMobileMailSettings names an app, as the phone legs' DefaultMailSettings does.
 	Profile MailHostProfile
@@ -99,6 +102,7 @@ func DefaultMailSettings() *MailSettings {
 		Inbox:                       DefaultMailInboxSettings(),
 		Remote:                      DefaultMailRemoteSettings(),
 		Community:                   DefaultMailCommunitySettings(),
+		RemoteWake:                  DefaultMailRemoteWakeSettings(),
 		Profile:                     MailHostProfileDaemon,
 		ReadMaxByteCount:            int(ingest.DepositMaxByteCount),
 		ReadHeaderValueMaxByteCount: 4 * 1024,
@@ -123,7 +127,7 @@ func (self *MailSettings) valid() bool {
 	return self != nil && self.Config != nil && self.Ingest != nil && self.Store != nil && self.Receive != nil && self.Imap != nil &&
 		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Codes.valid() && self.Burner.valid() &&
 		(self.Inbox == nil || self.Inbox.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
-		(self.Remote == nil || self.Remote.valid()) &&
+		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
 		0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
 		0 < self.IndexerKeyTimeout
@@ -249,4 +253,33 @@ func DefaultMailForwardSettings() *MailForwardSettings {
 // Whether every value is in range: a code of 4 to 9 digits, which a uint32 holds.
 func (self *MailForwardSettings) valid() bool {
 	return self != nil && 4 <= self.CodeDigitCount && self.CodeDigitCount <= 9 && 0 < self.CodeLifetime && 0 < self.CodeAttemptMaxCount
+}
+
+// The receiver's wakes for the closed apps of the devices paired with it (mail_remote_wake.go; QD-1684). Every value
+// must be positive.
+type MailRemoteWakeSettings struct {
+	// The least time between two wakes of one paired device: 5 minutes. The first new mail after it wakes the device at
+	// once, and new mail within it waits, folded into one wake at its end.
+	Interval time.Duration
+	// How long after a paired device's last remote mail call its mail view counts as open, so no wake goes to it: 60 s,
+	// two of the view's polls every 30 s (§15.4). New mail that its next call does not cover wakes it once this has
+	// passed.
+	PollQuietInterval time.Duration
+	// The most paired devices whose wakes and calls are kept: 64. Past it the device named longest ago is forgotten,
+	// and with it any wake it was waiting for.
+	DeviceMaxCount int
+}
+
+// The one default.
+func DefaultMailRemoteWakeSettings() *MailRemoteWakeSettings {
+	return &MailRemoteWakeSettings{
+		Interval:          5 * time.Minute,
+		PollQuietInterval: time.Minute,
+		DeviceMaxCount:    64,
+	}
+}
+
+// Whether every value is in range.
+func (self *MailRemoteWakeSettings) valid() bool {
+	return self != nil && 0 < self.Interval && 0 < self.PollQuietInterval && 0 < self.DeviceMaxCount
 }
