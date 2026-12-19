@@ -215,6 +215,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 
 	// §16.3's kinds, appended to DESIGN's 1 to 18 in their order
 	wantKinds := map[int32]string{
+		0:  "SIDECAR_ACTION_KIND_UNSPECIFIED",
 		19: "SIDECAR_ACTION_KIND_ENCLAVE_CREATE",
 		20: "SIDECAR_ACTION_KIND_ENCLAVE_EGRESS_DIRECT",
 		21: "SIDECAR_ACTION_KIND_COMPUTE_BUDGET_RAISE",
@@ -235,7 +236,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 			t.Errorf("kind %d is %q", number, SidecarActionKind_name[number])
 		}
 	}
-	if len(SidecarActionKind_name) != 32 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
+	if len(SidecarActionKind_name) != 33 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
 		t.Errorf("SidecarActionKind holds %d values", len(SidecarActionKind_name))
 	}
 }
