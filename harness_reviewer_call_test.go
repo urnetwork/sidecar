@@ -9,14 +9,6 @@ import (
 	"testing"
 )
 
-// Synthetic catalog with distinct model families. No provider is contacted.
-func testHarnessReviewModel(name, family string, kind InferCatalogKind) *InferCatalogResolution {
-	entry := testInferRemoteEntry("example", name, ComputeLabelA1, InferEffortHigh)
-	entry.Family = family
-	entry.Kind = kind
-	return &InferCatalogResolution{Entry: entry, Name: entry.Name(InferEffortHigh), Effort: InferEffortHigh}
-}
-
 // Auto considers only the task's permitted offers and never trusts a
 // different spelling of the same family. A named selection still needs
 // approval for a lower privacy level and cannot defeat the network floor.
@@ -58,6 +50,37 @@ func TestHarnessReviewSelection(t *testing.T) {
 	check("auto", sibling, false, nil)
 	offers[len(offers)-1].disclosed = true
 	check("auto", remote, false, nil)
+}
+
+// An available device model must survive the picker filter, including
+// when it is the only eligible local fallback under the privacy ceiling.
+func TestHarnessReviewDeviceModel(t *testing.T) {
+	model := &InferModelsEntry{Name: "local-gemma-4-e4b-off", Kind: InferCatalogKindLocal, Label: ComputeLabelLocal, Signed: true}
+	listing := &InferModelsListing{Entries: []*InferModelsEntry{model}, deviceModel: model.Name}
+	view, err := BuildInferPicker(listing, nil, PickerChat, true, "")
+	if err != nil || len(view.Rows) != 1 {
+		t.Fatalf("device picker: %v", err)
+	}
+	device := view.Rows[0]
+	if !device.Own || !harnessReviewCandidate(device, PickerChat) || harnessReviewCandidate(device, PickerHardBug) {
+		t.Fatal("device preference displaced the current task")
+	}
+	for _, refuse := range []func(*InferPickerRow){
+		func(row *InferPickerRow) { row.Worker.Signed = false },
+		func(row *InferPickerRow) { row.Worker.Unavailable = "not allowed" },
+		func(row *InferPickerRow) { row.Disabled = "policy" },
+		func(row *InferPickerRow) { row.Tag.Disabled = true },
+		func(row *InferPickerRow) { row.Mentor = model },
+		func(row *InferPickerRow) { row.WholeTask = true },
+		func(row *InferPickerRow) { row.Worker.Kind = "harness" },
+	} {
+		row, entry := *device, *model
+		row.Worker = &entry
+		refuse(&row)
+		if harnessReviewCandidate(&row, PickerChat) {
+			t.Fatal("device preference bypassed independent eligibility")
+		}
+	}
 }
 
 // The member's choice wins for an owned program. A launch does not let

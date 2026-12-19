@@ -19,16 +19,35 @@ type harnessReviewBudget struct {
 	checks  int
 	calls   int
 	cost    uint64
+	closed  bool
 }
 
 // Reserve the model's maximum input and output cost twice, also enforcing
 // the agent's approved day and month limits. If one hold fails, unwind both.
 func (self *harnessAgent) reserveReview(selection *InferCatalogResolution) (*harnessReviewBudget, error) {
+	return self.reserveReviewAfter(selection, nil)
+}
+
+// A resumed prompt may have consumed one or both checks already. Only
+// reserve the unspent checks, using the live budget and current price.
+func (self *harnessAgent) reserveReviewAfter(selection *InferCatalogResolution, previous *harnessReviewBudget) (*harnessReviewBudget, error) {
 	if harnessReviewPrivacy(selection) == 0 {
 		return nil, ErrHarnessReviewUnavailable
 	}
 	reserve := &harnessReviewBudget{}
+	if previous != nil {
+		if !previous.closed || previous.checks < 0 || previous.checks > 2 {
+			return nil, ErrHarnessReviewUnavailable
+		}
+		reserve.checks, reserve.calls, reserve.cost = previous.checks, previous.calls, previous.cost
+		if reserve.checks == 2 {
+			return reserve, nil
+		}
+	}
 	if !harnessRunBudgetBinds(selection.Entry) {
+		if approved := self.reviewStart.standing; approved != nil && approved.card.WorstCaseNanoUsd != 0 {
+			return nil, ErrHarnessReviewUnavailable
+		}
 		return reserve, nil
 	}
 	source := self.harness.runBudgets
@@ -39,10 +58,16 @@ func (self *harnessAgent) reserveReview(selection *InferCatalogResolution) (*har
 	if !ok || worst > math.MaxUint64/2 {
 		return nil, ErrHarnessReviewUnavailable
 	}
+	if approved := self.reviewStart.standing; approved != nil && approved.card.WorstCaseNanoUsd != worst {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	if previous != nil && previous.worst != worst {
+		return nil, ErrHarnessReviewUnavailable
+	}
 	reserve.worst = worst
 	reserve.budgets = self.runBudgetChain()
 	if limits := self.spec.Budget; limits != nil {
-		if limits.RunNanoUsd > 0 && limits.RunNanoUsd-min(self.runCharge(), limits.RunNanoUsd) < 2*worst {
+		if limits.RunNanoUsd > 0 && limits.RunNanoUsd-min(self.runCharge(), limits.RunNanoUsd) < uint64(2-reserve.checks)*worst {
 			return nil, ErrBudgetExceeded
 		}
 		add := func(period ComputeBudgetPeriod, capNanoUsd uint64) {
@@ -60,7 +85,8 @@ func (self *harnessAgent) reserveReview(selection *InferCatalogResolution) (*har
 	if err != nil || ledger == nil {
 		return nil, ErrHarnessReviewUnavailable
 	}
-	for _, slot := range []**harnessRunBudgetHold{&reserve.initial, &reserve.revised} {
+	slots := []**harnessRunBudgetHold{&reserve.initial, &reserve.revised}
+	for _, slot := range slots[reserve.checks:] {
 		hold := &harnessRunBudgetHold{ledger: ledger, log: self.harness.log, callId: NewId(), worstCase: worst}
 		if err := ledger.Hold(hold.callId, reserve.budgets, worst); err != nil {
 			reserve.close()
@@ -73,6 +99,7 @@ func (self *harnessAgent) reserveReview(selection *InferCatalogResolution) (*har
 
 // Return unconsumed checks when a run ends, including cancellation.
 func (self *harnessReviewBudget) close() {
+	self.closed = true
 	self.initial.release()
 	self.revised.release()
 	self.initial = nil
@@ -89,6 +116,9 @@ type harnessReviewCharge struct {
 
 // A third delivery cannot consume a reservation the person never approved.
 func (self *harnessReviewBudget) start() (*harnessReviewCharge, error) {
+	if self == nil || self.closed {
+		return nil, ErrHarnessReviewUnavailable
+	}
 	charge := &harnessReviewCharge{budget: self}
 	switch self.checks {
 	case 0:

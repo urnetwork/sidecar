@@ -206,6 +206,8 @@ type inferTeeRelayedAnswer struct {
 
 // The broker's charge for one TEE call.
 type inferTeeCharge struct {
+	// True only for the relay's exact final usage and unclamped charge.
+	exact bool
 	// The call's operation key, the charge's charge_id; zero where the broker gave none.
 	ChargeId Id
 	// The usage the charge was made from, the provider's clear usage, with the charge.
@@ -699,6 +701,8 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	if 0 < call.Request.MaxOutput && int64(call.Request.MaxOutput) < call.Entry.MaxOutput {
 		invoke.MaxOutputTokens = inferDirectTokens(int64(call.Request.MaxOutput))
 	}
+	capture := inferTeeWaitCaptureOf(ctx)
+	capture.begin(call, plan)
 	relayed, err := self.broker.Invoke(ctx, invoke)
 	if err != nil {
 		return inferTeeBrokerRefusal(ctx, call, SupportLogTeeRefusalInvoke, err, plan.verifier.clock.Now())
@@ -779,7 +783,10 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 				newInferError(InferErrorTeeUnverified, "the provider's answer sealed no usage"))
 		}
 	} else {
-		self.finish(call, plan, relayed, end.Usage, emit)
+		charge := self.finish(call, plan, relayed, end.Usage, emit)
+		if end.Complete && end.ServedModelId == scope.providerModelId && ctx.Err() == nil {
+			capture.end(call, plan, charge, end.Usage)
+		}
 	}
 	if !end.Complete {
 		return inferTeeRefuse(SupportLogTeeRefusalAnswerParse, newInferError(InferErrorEngineFailed, "the provider's stream closed before its end"))
@@ -788,7 +795,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 }
 
 // Shows the provider's sealed usage with the broker's charge and compares their counts (§6.7).
-func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *inferTeeRelayedAnswer, sealed *InferUsage, emit InferEmit) {
+func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *inferTeeRelayedAnswer, sealed *InferUsage, emit InferEmit) *inferTeeCharge {
 	var charge *inferTeeCharge
 	if relayed.Charge != nil {
 		charge = relayed.Charge()
@@ -808,16 +815,24 @@ func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *i
 	if charge == nil {
 		self.log.Infof("[infer]the broker gave no charge for %s to check against the usage inside its ciphertext", call.Name)
 		self.supportLog.Event(SupportLogCodeInferTeeChargeUnchecked, SupportLogFieldTeeCharge(SupportLogTeeChargeNoCharge))
-		return
+		return nil
 	}
 	if self.charges == nil {
 		self.log.Infof("[infer]no charge check on this device, so the charge for %s goes unchecked", call.Name)
 		self.supportLog.Event(SupportLogCodeInferTeeChargeUnchecked, SupportLogFieldTeeCharge(SupportLogTeeChargeNoWatch))
-		return
+		return nil
 	}
 	device := shown
 	device.ChargeNanoUsd, device.ProviderChargeNanoUsd, device.CoveredNanoUsd = 0, 0, 0
+	if watch, ok := self.charges.(*inferSidecarTeeCharges); ok {
+		checked, mismatch := watch.check(plan.requestId, call.Name, call.Entry.Provider, charge.ChargeId, &device, charge.Usage)
+		if checked && !mismatch {
+			return charge
+		}
+		return nil
+	}
 	self.charges.CheckCharge(plan.requestId, call.Name, call.Entry.Provider, charge.ChargeId, &device, charge.Usage)
+	return nil
 }
 
 // The opened answer as the half reads it, keeping the envelope's first failure: an error other than the end is the
@@ -912,11 +927,18 @@ type inferSidecarTeeCharges struct {
 
 // See inferTeeChargeCheck: false where the Sidecar has no watch, which logs.
 func (self *inferSidecarTeeCharges) CheckCharge(requestId Id, name string, provider string, chargeId Id, device *InferUsage, charged *InferUsage) bool {
+	_, mismatch := self.check(requestId, name, provider, chargeId, device, charged)
+	return mismatch
+}
+
+// No watch and a successful check used to give the same answer.
+// Only a completed independent charge check may support a saving.
+func (self *inferSidecarTeeCharges) check(requestId Id, name string, provider string, chargeId Id, device *InferUsage, charged *InferUsage) (bool, bool) {
 	watch, err := self.sidecar.InferChargeWatch()
 	if err != nil {
 		self.sidecar.log.Infof("[infer]no charge watch, so the charge for %s goes unchecked: %s", name, err)
 		self.supportLog.Event(SupportLogCodeInferTeeChargeUnchecked, SupportLogFieldTeeCharge(SupportLogTeeChargeNoWatch))
-		return false
+		return false, false
 	}
-	return watch.CheckCharge(requestId, name, provider, chargeId, device, charged)
+	return true, watch.CheckCharge(requestId, name, provider, chargeId, device, charged)
 }

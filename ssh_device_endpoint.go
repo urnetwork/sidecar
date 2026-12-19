@@ -36,6 +36,8 @@ type SshDeviceEndpoint struct {
 	editor   remoteHarnessFileReceiver
 	writer   RecordWriter
 	clock    Clock
+	// Pacing measures intervals independently of the registry and receipts.
+	pacing Clock
 
 	stateLock sync.Mutex
 	total     int
@@ -215,7 +217,7 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		return ErrHarnessRpcRefused
 	}
 	signed := &bridge.Signed{}
-	if request.Type != "origin@ur.io" || !request.WantReply || proto.Unmarshal(request.Payload, signed) != nil {
+	if request.Type != enclaveStreamOrigin(self.enclave != nil) || !request.WantReply || proto.Unmarshal(request.Payload, signed) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessAttachOriginRefused
 	}
@@ -231,6 +233,13 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		self.checkFlow(ctx, link.conn, grant) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessAttachOriginRefused
+	}
+	if self.enclave != nil {
+		output := newEnclaveStreamWriter(ctx, self.pacing, link.channel,
+			func() bool { return self.checkFlow(ctx, link.conn, grant) == nil },
+			func() { _ = link.Close() })
+		defer output.cancel()
+		link.transmit = output
 	}
 	link.header = *header
 	if err := request.Reply(true, nil); err != nil {

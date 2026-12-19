@@ -23,6 +23,8 @@ import (
 type ComputeClientSettings struct {
 	// The same rate and reserve threshold the ledger uses.
 	StoragePrice ComputeStoragePrice
+	// At most 10,000 local, final scheduled savings per live generation.
+	WaitSavingMaxCount int
 	// How often the client reads the balance while no client generation holds the compute push topic, the path
 	// compute-plan-compute-low-delivery settles (QD-1238): 1 hour. While a generation holds it, each hint and resync
 	// prompts a read instead, so a device online with push never polls. Non-positive turns the poll off, leaving
@@ -98,6 +100,7 @@ func DefaultComputeClientSettings() *ComputeClientSettings {
 	spend := protocol.DefaultComputeSpendSettings()
 	return &ComputeClientSettings{
 		StoragePrice:                  DefaultComputeStoragePrice(),
+		WaitSavingMaxCount:            10_000,
 		BalancePollInterval:           1 * time.Hour,
 		BalanceReadMinInterval:        5 * time.Second,
 		BalanceRetryFirstInterval:     30 * time.Second,

@@ -94,6 +94,25 @@ func (self *sshCommandClient) copy(stream io.Reader, stderr bool, live func() bo
 	}
 }
 
+// Keep stdout and stderr distinct at the callback. The authenticated
+// channel orders their records. The same per-stream clipping and grant
+// checks apply as on an ordinary command.
+func (self *sshCommandClient) copyShaped(link *sshDeviceLink, live func() bool) error {
+	for {
+		data, stderr, err := link.receive.next(true)
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil || !live() {
+			return ErrSshCommandRefused
+		}
+		link.received(len(data))
+		if err := self.copy(bytes.NewReader(data), stderr, live); err != nil {
+			return err
+		}
+	}
+}
+
 // A private dial is bound both to the exact peer and to the same
 // authority used at the last dispatch check.
 func (self *sshCommandClient) dial(ctx context.Context, target Id) context.Context {
@@ -144,8 +163,29 @@ func (self *sshCommandClient) serve(link *sshDeviceLink, requests <-chan *ssh.Re
 		}
 		drained <- err
 	}
-	go read(link, false)
-	go read(link.channel.Stderr(), true)
+	if link.receive == nil {
+		go read(link, false)
+		go read(link.channel.Stderr(), true)
+	} else {
+		// This version multiplexes both outputs on one channel. Never
+		// forward an unframed extended-data packet, even on a live grant.
+		go func() {
+			var probe [1]byte
+			if n, err := link.channel.Stderr().Read(probe[:]); n != 0 || err != io.EOF {
+				_ = link.Close()
+				drained <- ErrSshCommandRefused
+				return
+			}
+			drained <- nil
+		}()
+		go func() {
+			err := self.copyShaped(link, live)
+			if err != nil {
+				_ = link.Close()
+			}
+			drained <- err
+		}()
+	}
 	if self.op.operation == "shell" {
 		self.onOpen(&sshInteractive{link: link, current: live})
 	}

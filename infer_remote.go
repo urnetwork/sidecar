@@ -32,7 +32,9 @@ type InferEmit func(event *InferEvent)
 // One call the router resolved and checked, as an engine or a path receives it.
 type InferCall struct {
 	// The chosen offer, withheld on a call without a seller comparison.
-	offer     *inferTeeOffer
+	offer *inferTeeOffer
+	// Only a verified delayed choice has an independent due-time price.
+	dueOffer  *inferTeeOffer
 	anySeller bool
 	// The denied destinations and marks at admission, checked again at sealing.
 	placement       inferTeePlacement
@@ -59,6 +61,7 @@ type InferCall struct {
 	recheckRemoteAdmission *inferRemoteAdmission
 	// The head retention which paid for this call. Zero means shortest.
 	cacheRetention time.Duration
+	cacheStart     time.Time
 }
 
 // A pending remote admission check. Its pointer keeps InferCall comparable.

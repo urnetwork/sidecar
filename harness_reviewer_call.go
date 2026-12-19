@@ -19,6 +19,35 @@ type harnessReviewFile struct {
 	Content string `json:"content"`
 }
 
+// Keep only the local digest of each file that went into the verdict.
+// Each pending action keeps its original immutable snapshot even when
+// the worker has started a later pass.
+type harnessReviewedFiles map[string][sha256.Size]byte
+
+// A changed file is a different result. The content the worker claimed
+// it wrote is never a substitute for a fresh read from the workspace.
+func (self harnessReviewedFiles) matches(workspace *harnessWorkspace) bool {
+	for name, expected := range self {
+		if workspace == nil {
+			return false
+		}
+		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
+		if err != nil || sha256.Sum256(data) != expected {
+			return false
+		}
+	}
+	return true
+}
+
+// Snapshot a successful check. The input's contents need not be kept.
+func (self *harnessReviewInput) reviewedFiles() harnessReviewedFiles {
+	files := harnessReviewedFiles{}
+	for _, file := range self.Result.Files {
+		files[file.Name] = sha256.Sum256([]byte(file.Content))
+	}
+	return files
+}
+
 // A command run by the Harness or a cited source the Harness fetched again.
 type harnessReviewEvidence struct {
 	Command string `json:"command,omitempty"`
@@ -156,6 +185,9 @@ func (self *harnessReviewResponse) receive(event *InferEvent) {
 // The run's private state. No retry of an unavailable reviewer, and no
 // previous answer added to a replacement request.
 type harnessDeliveryReviewer struct {
+	delivered   bool
+	files       harnessReviewedFiles
+	task        harnessReviewInput
 	agent       *harnessAgent
 	model       *InferCatalogResolution
 	budget      *harnessReviewBudget
@@ -214,6 +246,7 @@ func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessRev
 		if err == nil && !response.invalid {
 			self.last = &HarnessReview{Model: self.model.Name, Verdict: *verdict, Cost: charge.cost}
 			self.fingerprint = fingerprint
+			self.files = input.reviewedFiles()
 			self.blocked = false
 			return self.last, nil
 		}

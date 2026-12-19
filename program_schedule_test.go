@@ -26,6 +26,7 @@ func (self *testStandingWorld) scheduleLimit(limit int) {
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	sidecar.StandingReviewersForTest(standing)
 	self.standing = standing
 }
 

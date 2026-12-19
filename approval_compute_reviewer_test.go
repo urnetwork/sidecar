@@ -30,10 +30,15 @@ func TestHarnessReviewSchedule(t *testing.T) {
 		t.Fatalf("quote lost %v", err)
 	}
 	lines := strings.Join(checked.Lines(), " ")
-	for _, want := range []string{"Independent review before delivery is off", "example-worker-high", "Same family", "$1.40"} {
+	for _, want := range []string{"Independent review: off", "example-worker-high", "Same family as the worker: no other is allowed here", "$1.40"} {
 		if !strings.Contains(lines, want) {
 			t.Fatalf("missing %q in %s", want, lines)
 		}
+	}
+	named := reviewer
+	named.Choice = "named"
+	if line := named.line(); !strings.Contains(line, named.Model) || strings.Contains(line, "no other is allowed") {
+		t.Fatalf("a personal selection claimed there were no alternatives: %s", line)
 	}
 	for _, bad := range []ProgramStandingReviewer{
 		{Choice: "named", Model: "other-model-high", Label: "none"},

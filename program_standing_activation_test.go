@@ -135,6 +135,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sidecar.StandingReviewersForTest(standing)
 	review, err := standing.Review(ctx, &sidecar.ProgramStandingRequest{
 		ProgramId: program.Id, Trigger: "weekly mon,tue,wed,thu,fri 07:00", Zone: "UTC",
 		RunnerSidecarId: laptop.sidecarId, RunnerName: "Fixture laptop",
@@ -430,6 +431,7 @@ func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRec
 	if err != nil {
 		t.Fatal(err)
 	}
+	sidecar.StandingReviewersForTest(standing)
 	if next, err := standing.Check(ctx, approvalId, request.Action.Bytes, body); err != nil || next == nil || next.Verdict != sidecar.ProgramStandingProceed {
 		t.Fatalf("check the approved version: %+v, %v", next, err)
 	}

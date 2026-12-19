@@ -41,6 +41,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -673,6 +674,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						reply := &HarnessEventsReply{Events: events, Next: read.next, Gap: read.gap, Closed: read.closed, Work: work}
 						if agent, ok := harness.Agent(agentId); ok {
 							reply.Pending = harness.UiBroker().Pending(agent.Run().Id())
+							if !personView {
+								reply.Pending = slices.DeleteFunc(reply.Pending, privateHarnessReviewRequest)
+							}
 							if personView {
 								reply.Questions = harness.PendingQuestions(agent.Id(), agent.Run().Id())
 								activity, hasPlan := harnessDaemonWorkActivity(harness, agent)

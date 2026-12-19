@@ -23916,6 +23916,18 @@ func (self *SidecarCloudSetup) Projects(callback SidecarBytesCallback) // CL2 (Q
 	// the adapter. Return neither a redirect nor a credential.
 func (self *SidecarCloudSetup) SignInProject(signInId *Id, project string, callback SidecarResultCallback)
 	// Complete that unexpired sign-in only for a project offered on it.
+func (self *SidecarCloudSetup) EnclaveOffers(spec *SidecarCloudSpec, callback SidecarBytesCallback)
+	// T3 (QD-2195). The enrolled device compares only kind, exact shape and disk against its current connected
+	// accounts. A row gives cloud, claimed region, shape, label, holder, disclosure and verified hourly price.
+	// No account or stack identifier, provider request, timing or plan. Missing proof gives no row.
+	// Order these with the current brokered offers by price. Selecting a cloud opens CL1 only.
+func (self *SidecarCloudSetup) Regions(spec *SidecarCloudSpec, callback SidecarBytesCallback)
+	// CL5 (QD-2178). An explicit read on the enrolled local device after the person chooses the cloud, enclave
+	// kind, size and disk, and sees that the cloud will see a connection. No plan or account ID. Each regional
+	// row gives the checked hourly list price, local TCP round trip, holder, label and disclosure. Suggest the
+	// cheapest within 50 ms. AWS can compare its published table before sign-in. GCP also needs a live Billing
+	// Catalog match for the exact SKU and a regional endpoint. CLOUD_NOT_OFFERED for missing or stale proof or
+	// a remote backend. No change to Clouds, Plan, Create, the personal approvals or the release checks.
 func (self *SidecarCloudSetup) Plan(spec *SidecarCloudSpec, callback SidecarCloudPlanCallback) // what Create would
 	// make and the cloud's list-price estimate for its shape, disk and egress; CLOUD_NOT_OFFERED for a kind, size,
 	// region or confidential type the tier or the cloud lacks, CLOUD_SIGN_IN on gcp with no live sign-in

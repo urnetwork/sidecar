@@ -64,6 +64,9 @@ func (self *sshCheckedOutput) Write(data []byte) (int, error) {
 	if !self.current() {
 		return 0, ErrSshCommandRefused
 	}
+	if self.link.transmit != nil {
+		return self.link.sendShaped(&enclaveStreamWrite{data: data, stderr: self.stderr, open: "command", current: self.current})
+	}
 	if !self.stderr {
 		return self.link.Write(data)
 	}
@@ -239,6 +242,9 @@ func (self *SshDeviceEndpoint) runCommand(ctx context.Context, link *sshDeviceLi
 		link.read.Add(uint64(len(op.exec.Stdin)))
 	}
 	code, err := self.commands.run(life, op, streams)
+	if err == nil && live() && link.transmit != nil {
+		err = link.transmit.finish()
+	}
 	if err == nil && live() && link.channel.CloseWrite() == nil {
 		// Exit status describes completion, never the lookup of a claim.
 		var accepted bool

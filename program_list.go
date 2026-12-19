@@ -397,6 +397,8 @@ type ProgramStopResult struct {
 
 // The person's program list over its sources.
 type ProgramList struct {
+	// Only the local enrolled constructor can supply the app's extra projections.
+	app      *Sidecar
 	sources  ProgramListSources
 	settings ProgramSettings
 	log      SupportLogWriter
@@ -829,6 +831,12 @@ func programActions(program *Program, tagged bool) []string {
 // A program's page (T14): its row, its graph with each agent's live state, its runs with their spend, its schedule
 // and shares, and the actions its trust allows. ErrProgramNotFound for an id the member has no definition of.
 func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) {
+	return self.showVersion(ctx, id, nil)
+}
+
+// Supply the selected definition to a local reader without adding its
+// entry id or instructions to the shared page.
+func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **ProgramVersion) (*ProgramPage, error) {
 	read, err := self.read(ctx, true)
 	if err != nil {
 		return nil, err
@@ -836,6 +844,9 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 	version := programVersionIn(read.versions, id)
 	if version == nil {
 		return nil, ErrProgramNotFound
+	}
+	if selected != nil {
+		*selected = version
 	}
 	program := version.Program
 	agents := self.liveAgents(read)
@@ -1146,7 +1157,12 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 		Now:           self.settings.ClockOrReal().Now,
 		SupportLog:    self.settings.SupportLog,
 	}
-	return NewProgramList(sources, self.settings.Program)
+	list, err := NewProgramList(sources, self.settings.Program)
+	if err != nil {
+		return nil, err
+	}
+	list.app = self
+	return list, nil
 }
 
 // Every card of the member's agents repo with its status, as a person's view reads them.

@@ -84,6 +84,12 @@ func (self *HarnessEvent) WorkUpdate() *HarnessWorkUpdate {
 // Withholds work payloads for an event view without the person's authorization.
 // It preserves event sequences and other tool calls in mixed messages.
 func (self *HarnessEvent) WithholdWork() *HarnessEvent {
+	if self.privateReview() {
+		event := self.Clone()
+		event.fields = harnessPiObject{}
+		event.fields.set("withheld", true)
+		return event
+	}
 	switch self.Type {
 	case HarnessEventWait, HarnessEventCallParked, HarnessEventCallResumed, HarnessEventJobStart, HarnessEventJobUpdate, HarnessEventJobEnd:
 		event := self.Clone()

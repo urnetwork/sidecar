@@ -1,0 +1,350 @@
+//go:build !ios_extension && !sidecar_http
+
+// Delivery of a run that has its own reviewer (§49.4–§49.11).
+// Select before the first worker call and keep that choice fixed.
+package sidecar
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+// Trusted setup, copied at the command or manifest boundary before the
+// Harness gives a new prompt program its own id. A generated id must not
+// silently turn chat into a schedule.
+type harnessReviewStart struct {
+	standing *harnessReviewAppointment
+	program  bool
+	goal     string
+	schedule string
+	workers  []string
+}
+
+// Both switches come from the same verified read of the current member's config.
+func (self *Sidecar) deliveryReviewSettings(ctx context.Context) (*harnessReviewSettings, error) {
+	read, err := self.ModelsKey(ctx)
+	if err != nil || read == nil || read.Unreadable {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	return harnessReviewersFromConfig(read.Config)
+}
+
+// Resolve the personal preference from the current member, never from
+// the branch being resumed, a plan's advice or a child's launch request.
+func (self *harnessAgent) reviewChoice(ctx context.Context) (*harnessReviewChoice, error) {
+	if appointment := self.reviewStart.standing; appointment != nil {
+		return appointment.choice(ctx)
+	}
+	if self.reviewStart.schedule != "" {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	spec := self.spec
+	choice := spec.Reviewer
+	disclosure := spec.ReviewerDisclosure
+	setup := harnessReviewSetup{program: self.reviewStart.program, schedule: self.reviewStart.schedule != "", launched: spec.Parent != nil}
+	if preferences := self.harness.reviewSettings; preferences != nil {
+		config, err := preferences(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if config == nil {
+			return nil, ErrHarnessReviewUnavailable
+		}
+		if saved, found := config.agents[spec.Name]; found && choice == nil && !setup.launched && !setup.program {
+			choice = &saved.Reviewer
+			disclosure = saved.Disclosure
+		}
+		if setup.launched || choice == nil && !setup.program {
+			setup.defaultChoice = &config.defaultChoice.Reviewer
+			disclosure = config.defaultChoice.Disclosure
+		}
+	}
+	setup.choice = choice
+	resolved := setup.reviewer()
+	if !resolved.On {
+		return nil, nil
+	}
+	if !harnessReviewChoiceValid(&resolved, disclosure) {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	return &harnessReviewChoice{Reviewer: resolved, Disclosure: disclosure.clone()}, nil
+}
+
+// Named approval binds the same person, model, label and currently
+// published disclosure. Automatic direct review can only reuse a worker
+// disclosure already carried by the run's setup.
+func harnessReviewDisclosed(sidecar *Sidecar, selection *InferCatalogResolution, receipt *HarnessReviewDisclosure) bool {
+	if receipt == nil || receipt.Model != selection.Name || receipt.Label != string(selection.Entry.Label) || receipt.Id != selection.Entry.DisclosureId() {
+		return false
+	}
+	registry, err := sidecar.ComputeDisclosureRegistry()
+	if err != nil {
+		return false
+	}
+	current, err := registry.Disclosure(receipt.Id)
+	return err == nil && current != nil && current.Version() != 0 && current.Version() == receipt.Version && current.Label == selection.Entry.Label
+}
+
+// Use the same resolution for the active run as for the program's setup.
+// The run's own current model and grants remain authoritative.
+func (self *harnessAgent) selectReviewer(ctx context.Context, choice *harnessReviewChoice) (*harnessReviewPick, error) {
+	names := append(slices.Clone(self.reviewStart.workers), self.currentModel())
+	pick, err := self.harness.selectDeliveryReviewer(ctx, self.spec, names, self.run, choice, self.reviewStart.standing)
+	if err != nil {
+		return nil, err
+	}
+	if appointment := self.reviewStart.standing; appointment != nil && appointment.card.SameFamily != pick.sameFamily {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	return pick, nil
+}
+
+// The device's recommended local worker can also qualify. Its display
+// preference supplies no evidence for the task, signature or live route.
+func harnessReviewCandidate(row *InferPickerRow, task PickerTask) bool {
+	return row != nil && row.Worker != nil && row.Worker.pickerBenchMember() && row.Worker.Unavailable == "" &&
+		row.Mentor == nil && row.Disabled == "" && !row.WholeTask && !row.Tag.Disabled && row.Tag.Task == task
+}
+
+// Read the live single-worker rows. A pair's success includes its
+// mentor, which this model will not have while grading the delivery.
+func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAgentSpec, names []string, run *HarnessRun, choice *harnessReviewChoice,
+	appointment *harnessReviewAppointment) (*harnessReviewPick, error) {
+	member, ok := self.network.(*harnessSidecarNetwork)
+	if !ok || member.sidecar == nil || self.router == nil || spec == nil || choice == nil || !choice.Reviewer.On {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	task := spec.Task
+	if task == "" {
+		task = string(PickerChat)
+	}
+	listing, err := member.sidecar.InferModels(ctx, &InferModelsFilter{Task: task, All: true}, nil)
+	if err != nil || listing == nil || listing.Picker == nil {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	workers := []*InferCatalogResolution{}
+	for _, name := range names {
+		worker, err := self.modelEntry(ctx, name)
+		if err != nil || harnessReviewPrivacy(worker) == 0 {
+			return nil, ErrHarnessReviewUnavailable
+		}
+		workers = append(workers, worker)
+	}
+	var mentor *InferCatalogResolution
+	if spec.Mentor != "" {
+		mentor, err = self.modelEntry(ctx, spec.Mentor)
+		if err != nil {
+			return nil, err
+		}
+	}
+	offers := []harnessReviewOffer{}
+	for _, row := range listing.Picker.Rows {
+		if !harnessReviewCandidate(row, PickerTask(task)) {
+			continue
+		}
+		name := row.Worker.Name
+		if choice.Reviewer.Model != "auto" {
+			name = choice.Reviewer.Model
+			if name != row.Worker.Name && !slices.Contains(row.Worker.Names, name) {
+				continue
+			}
+		}
+		selection, err := self.modelEntry(ctx, name)
+		if err != nil || harnessReviewPrivacy(selection) == 0 {
+			continue
+		}
+		check := &InferRequest{Model: selection.Name}
+		if run != nil {
+			run.bindInferRequest(check)
+		}
+		admitted, err := appointment.checked(ctx, self, selection)
+		if err != nil {
+			continue
+		}
+		if err := self.router.Check(admitted, check); err != nil {
+			continue
+		}
+		disclosed := slices.ContainsFunc(workers, func(worker *InferCatalogResolution) bool {
+			return worker.Entry.DisclosureId() != "" && selection.Entry.DisclosureId() == worker.Entry.DisclosureId() && selection.Entry.Label == worker.Entry.Label
+		})
+		offers = append(offers, harnessReviewOffer{selection: selection, success: row.Tag.Worker.Success, disclosed: disclosed, acknowledged: harnessReviewDisclosed(member.sidecar, selection, choice.Disclosure)})
+	}
+	return harnessPickReviewer(choice.Reviewer.Model, workers, mentor, offers)
+}
+
+// Use the same live redaction, output masking and work observer as a
+// normal selected turn. A generic router cannot bind the reviewed pin.
+func (self *harnessAgent) reviewDispatch(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+	_, checked := self.harness.router.(harnessSelectionRouter)
+	if !checked || self.harness.liveCheck == nil || request == nil || expected == nil || expected.Entry == nil ||
+		request.Model != expected.Name || expected.Name == "" || request.ToolChoice != "none" || len(request.Tools) != 0 {
+		return ErrHarnessReviewUnavailable
+	}
+	ctx, err := self.reviewStart.standing.checked(ctx, self.harness, expected)
+	if err != nil {
+		return err
+	}
+	self.run.bindInferRequest(request)
+	request.affinity = nil
+	return self.inferWithObservedWork(ctx, request, expected, "reviewing the result", "K-6", receive, nil)
+}
+
+// A missing or unaffordable reviewer blocks a run that requires it.
+func (self *harnessAgent) beginDeliveryReview(ctx context.Context, request string) error {
+	self.closeDeliveryReview()
+	self.reviewer = nil
+	choice, err := self.reviewChoice(ctx)
+	if err != nil || choice == nil {
+		return err
+	}
+	pick, err := self.selectReviewer(ctx, choice)
+	if err != nil {
+		return err
+	}
+	budget, err := self.reserveReview(pick.selection)
+	if err != nil {
+		return err
+	}
+	state := &harnessDeliveryReviewer{agent: self, model: pick.selection, budget: budget, dispatch: self.reviewDispatch}
+	state.task.Task.Request = request
+	state.task.Task.Goal = self.reviewStart.goal
+	state.task.Task.Schedule = self.reviewStart.schedule
+	self.reviewer = state
+	return nil
+}
+
+// A paused run never keeps an idle spend hold. The task and prior
+// verdict survive only on this agent for the same prompt.
+func (self *harnessAgent) closeDeliveryReview() {
+	if current := self.reviewer; current != nil && current.budget != nil {
+		current.budget.close()
+	}
+}
+
+// A recovered prompt with no private review state cannot complete a
+// required review from its transcript. A changed choice or pin must
+// not silently replace what this prompt was approved to use.
+func (self *harnessAgent) resumeDeliveryReview(ctx context.Context) error {
+	prior := self.reviewer
+	choice, err := self.reviewChoice(ctx)
+	if err != nil {
+		return err
+	}
+	if prior == nil && choice == nil {
+		return nil
+	}
+	if prior == nil || choice == nil || prior.blocked || prior.budget == nil {
+		return ErrHarnessReviewUnavailable
+	}
+	pick, err := self.selectReviewer(ctx, choice)
+	if err != nil || pick == nil || pick.selection == nil || pick.selection.Entry == nil || !inferModelSelectionMatches(prior.model, pick.selection) {
+		return ErrHarnessReviewUnavailable
+	}
+	reserve, err := self.reserveReviewAfter(pick.selection, prior.budget)
+	if err != nil {
+		return err
+	}
+	prior.model, prior.budget = pick.selection, reserve
+	return nil
+}
+
+// Read from the owning turn only. A parked call may independently check
+// the immutable snapshot it kept without reading the active turn's map.
+func (self *harnessDeliveryReviewer) sameFiles() bool {
+	names := self.agent.amplifier.files
+	if len(names) != len(self.files) {
+		return false
+	}
+	for name := range names {
+		if _, ok := self.files[name]; !ok {
+			return false
+		}
+	}
+	return self.files.matches(self.agent.workspace)
+}
+
+// Deterministic checks record which paths the Harness actually changed.
+// Read them again through the same workspace ceiling in a fixed order.
+func (self *harnessDeliveryReviewer) input(answer string, previews []string) (harnessReviewInput, error) {
+	input := self.task
+	input.Result.Answer = answer
+	guard := &self.agent.amplifier
+	names := make([]string, 0, len(guard.files))
+	for name := range guard.files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if self.agent.workspace == nil {
+			return harnessReviewInput{}, ErrHarnessReviewUnavailable
+		}
+		data, _, err := self.agent.workspace.ReadFile(name, self.agent.workspace.CapByteCount())
+		if err != nil || !utf8.Valid(data) {
+			return harnessReviewInput{}, ErrHarnessReviewUnavailable
+		}
+		input.Result.Files = append(input.Result.Files, harnessReviewFile{Name: name, Content: string(data)})
+	}
+	input.Evidence.Previews = slices.Clone(previews)
+	if detail := strings.TrimSpace(guard.checks.detail); detail != "" {
+		input.Evidence.Checks = append(input.Evidence.Checks, harnessReviewEvidence{Command: self.agent.spec.Test, Output: detail})
+	}
+	return input, nil
+}
+
+// A review failure has at most one work retry and uses one of the same
+// attempts as the worker's own checks. A malformed or unavailable result
+// never authorizes a retry, an override or an outward action.
+func (self *harnessDeliveryReviewer) delivery(ctx context.Context, answer string, previews []string, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
+	agent := self.agent
+	guard := &agent.amplifier
+	input, err := self.input(answer, previews)
+	if err != nil {
+		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
+	}
+	previous := self.last
+	review, err := self.check(ctx, input, guard.attempts)
+	if err == nil && review != previous {
+		if err = self.record(ctx, review); err != nil {
+			self.blocked = true
+		}
+	}
+	if ctx.Err() != nil {
+		return false, agent.aborted()
+	}
+	if err != nil {
+		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
+	}
+	if review.Verdict.Pass {
+		return false, nil
+	}
+	if len(previews) > 0 && agent.harness.ui.Attached(agent.run.Id()) {
+		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: "Didn't pass review"}
+	}
+	return self.retry(ctx, review, messages)
+}
+
+// At most one repair after a valid delivery failure. Declining, dismissing
+// or exhausting the attempt limit cannot consume another attempt.
+func (self *harnessDeliveryReviewer) retry(ctx context.Context, review *HarnessReview, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
+	agent := self.agent
+	guard := &agent.amplifier
+	if self.retried || guard.attempts >= agent.harness.settings.CheckAttemptCount {
+		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: "Didn't pass review"}
+	}
+	self.retried = true
+	guard.attempts++
+	guard.repairing = false
+	guard.calls = nil
+	guard.detections = 0
+	guard.firstLoop = nil
+	text := "The independent reviewer found issues. Recheck the task and evidence before delivering.\n" + review.retryText()
+	if evidence := guard.checks.detail; evidence != "" {
+		text += "\n" + HarnessUntrustedText("check evidence", evidence)
+	}
+	if err := agent.steerAmplifier(ctx, guard.start, text, messages); err != nil {
+		return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+	}
+	return true, nil
+}

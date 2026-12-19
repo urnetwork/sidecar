@@ -106,7 +106,7 @@ func urMailIndexerQuestion(plan *sidecar.EnclaveMailboxPlan) string {
 	if plan.Revoke {
 		return fmt.Sprintf("Withdraw your saved grant for %s on network %s? New grants stop immediately. Existing access may remain until the mailbox changes generation. Existing copies may remain.", reader, plan.NetworkId)
 	}
-	protection := "Trust label " + sidecar.HarnessSanitizeLine(plan.Consent.Label)
+	protection := "Trust label " + sidecar.HarnessSanitizeLine(plan.Consent.Label) + " · " + sidecar.EnclaveHolderNotice(plan.Consent.Provider, "", "indexer")
 	if plan.Consent.Provider == sidecar.EnclaveProviderCathedral {
 		protection = sidecar.EnclaveCathedralBadge + ". URnetwork and Cathedral can read stored mail, including password reset messages."
 	}

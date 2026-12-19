@@ -59,7 +59,7 @@ func TestEnclaveToolCreateTakesNoRole(t *testing.T) {
 		}
 	}
 	test := newTestEnclaveLaunch(t, false)
-	spec := EnclaveToolCreate{Name: "studio", Shape: "cpu-1"}.spec()
+	spec := EnclaveToolCreate{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1"}.spec()
 	request, err := test.launch.toolLaunch(t.Context(), spec, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestEnclaveToolsRefuseIndexer(t *testing.T) {
 		t.Fatal("stale role admitted")
 	}
 	test := newTestEnclaveLaunch(t, true)
-	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1", Role: "indexer"}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1", Role: "indexer"}
 	if _, err := test.launch.toolLaunch(t.Context(), spec, nil); err == nil || test.request != nil || test.done != nil {
 		t.Fatal("launched indexer")
 	}
@@ -166,7 +166,7 @@ func TestEnclaveToolPendingInvocation(t *testing.T) {
 	ctx := t.Context()
 	world := newTestApprovalWorld(t)
 	fixture := newTestEnclaveLaunch(t, false)
-	spec := EnclaveToolCreate{Name: "studio", Shape: "cpu-1"}.spec()
+	spec := EnclaveToolCreate{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1"}.spec()
 	build := func() (*enclaveToolInvocation, *SidecarAction, *StoredCanonicalAction) {
 		req, err := fixture.launch.toolLaunch(ctx, spec, nil)
 		if err != nil {

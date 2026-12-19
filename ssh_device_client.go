@@ -179,7 +179,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	if err != nil {
 		return nil, err
 	}
-	if accepted, err := channel.SendRequest("origin@ur.io", true, body); err != nil || !accepted {
+	if accepted, err := channel.SendRequest(enclaveStreamOrigin(enclave != nil), true, body); err != nil || !accepted {
 		return nil, ErrHarnessAttachOriginRefused
 	}
 	if probe {
@@ -191,6 +191,9 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		}
 		link := &sshDeviceLink{exchange: append([]byte(nil), client.SessionID()...), channel: channel, conn: conn, stop: stop, idle: idle, grant: grant,
 			header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: origin}}
+		if enclave != nil {
+			link.receive = &enclaveStreamReader{source: channel}
+		}
 		return nil, command.serve(link, requests, binding, sign)
 	}
 	rpcCommand := "ur harness rpc --manage"
@@ -237,6 +240,9 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	link := &sshDeviceLink{exchange: append([]byte(nil), client.SessionID()...),
 		channel: channel, conn: conn, stop: stop, idle: idle, hostsOnly: hostsOnly, launchOnly: launchOnly, grant: grant,
 		header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: origin},
+	}
+	if enclave != nil {
+		link.receive = &enclaveStreamReader{source: channel}
 	}
 	keep = true
 	args := link.sessionArgs(grant)

@@ -434,6 +434,8 @@ type programPageRequest struct {
 // What the person picked on ur.io's schedule sheet (§29.10), which the standing review completes from the program's
 // current version.
 type ProgramPageScheduleRequest struct {
+	// Only native requests can ask for this reviewed timing choice.
+	CheapestBy bool `json:"cheapest_by,omitempty"`
 	// The schedule this approval is for; empty for a new one.
 	ScheduleId string `json:"schedule_id,omitempty"`
 	Trigger    string `json:"trigger"`
@@ -969,7 +971,7 @@ func (self *ProgramPageScheduleRequest) standingRequest(programId Id) (*ProgramS
 	if err != nil || runnerId == (Id{}) {
 		return nil, fmt.Errorf("%w: not a runner's id", errProgramPageRequest)
 	}
-	standing := &ProgramStandingRequest{ProgramId: programId, Trigger: self.Trigger, Zone: self.Zone,
+	standing := &ProgramStandingRequest{ProgramId: programId, CheapestBy: self.CheapestBy, Trigger: self.Trigger, Zone: self.Zone,
 		RunnerSidecarId: runnerId, RunnerName: self.RunnerName, Tools: self.Tools,
 		RunBudgetNanoUsd: self.RunBudgetNanoUsd, MonthBudgetNanoUsd: self.MonthBudgetNanoUsd}
 	if self.ScheduleId != "" {
@@ -994,6 +996,9 @@ func (self *ProgramPageScheduleRequest) standingRequest(programId Id) (*ProgramS
 // program_schedule_review: the leg's runner refusals first, then the standing review, held here by a random id.
 func (self *ProgramPageHost) scheduleReview(ctx context.Context, request *programPageRequest) (*ProgramPageScheduleReview, error) {
 	picked := request.Schedule
+	if picked != nil && picked.CheapestBy {
+		return nil, errProgramPageRequest
+	}
 	if picked == nil {
 		return nil, fmt.Errorf("%w: schedule is required", errProgramPageRequest)
 	}

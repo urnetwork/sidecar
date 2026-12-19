@@ -523,6 +523,11 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		}
 		if enclave.GetProvider() == EnclaveProviderCathedral && enclave.GetLabel() == "" {
 			meaning += ". " + EnclaveCathedralBadge
+		} else if enclave.GetRegion() == "" && enclave.GetLabel() != "" {
+			meaning += ". " + strings.TrimSuffix("anonymous holder · "+enclaveAnonymousHolderWarning, ".")
+			if detail.GetRole() == approvalComputeDetailRoleIndexer {
+				meaning += ". " + strings.TrimSuffix(enclaveAnonymousIndexerWarning, ".")
+			}
 		}
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
 			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"

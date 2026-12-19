@@ -342,6 +342,7 @@ func (self *inferRouter) infer(ctx context.Context, request *InferRequest, expec
 
 // The selected identity and logical request hash from one checked dispatch.
 type inferDispatchedCall struct {
+	warmHead      *harnessCacheHead
 	name          string
 	entry         *InferCatalogEntry
 	requestSha256 [sha256.Size]byte
@@ -376,11 +377,21 @@ func (self *inferRouter) dispatchChecked(ctx context.Context, request *InferRequ
 		observation = inferDispatchedCall{name: call.Name, entry: call.Entry.clone(),
 			requestSha256: hash, requestHashed: err == nil}
 	}
+	if observed != nil && self.fanout != nil && request.cacheWait != nil {
+		observation.warmHead = self.fanout.candidate(call)
+	}
 	events, err := self.dispatch(ctx, call, source, gpu)
 	if err != nil {
 		return call, nil, err
 	}
 	if observed != nil {
+		if observation.warmHead != nil {
+			if call.cacheRetention > 0 {
+				observation.warmHead = nil
+			} else {
+				observation.warmHead.start = call.cacheStart
+			}
+		}
 		*observed = observation
 	}
 	return call, events, nil
@@ -533,7 +544,19 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		tracked()
 		return nil, inferErrorOf(err)
 	}
-	call.cacheRetention = self.fanout.retention(call, self.cacheLonger, callCtx)
+	if call.Request != nil && call.Request.cachePing != nil {
+		ping := call.Request.cachePing
+		if !ping.admitted(callCtx, self, call) {
+			if release != nil {
+				release()
+			}
+			cancelCall()
+			tracked()
+			return nil, inferSelectionRefused(call)
+		}
+	} else {
+		call.cacheRetention = self.fanout.retention(call, self.cacheLonger, callCtx)
+	}
 	if refused := call.confirmRemoteAdmission(callCtx); refused != nil {
 		if release != nil {
 			release()
@@ -541,6 +564,9 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		cancelCall()
 		tracked()
 		return nil, refused
+	}
+	if self.fanout != nil && call.Request != nil && call.Request.cacheWait != nil {
+		call.cacheStart = self.fanout.clock.Now()
 	}
 	emit := stream.emit
 	var charge *inferTurnCharge
@@ -582,7 +608,14 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 				downstream(event)
 			}
 		}
-		err := source(callCtx, call, emit)
+		// Final admission can wait on policy or an approval. A renewal
+		// whose head expired while waiting is no longer a paid read.
+		var err error
+		if call.Request != nil && call.Request.cachePing != nil && !call.Request.cachePing.admitted(callCtx, self, call) {
+			err = inferSelectionRefused(call)
+		} else {
+			err = source(callCtx, call, emit)
+		}
 		if charge != nil {
 			charge.finish()
 		}

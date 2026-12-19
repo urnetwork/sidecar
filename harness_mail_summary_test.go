@@ -188,10 +188,14 @@ func TestHarnessMailMarkReadPersonOnly(t *testing.T) {
 		t.Fatalf("after marking read, unread: %v", got)
 	}
 
-	// no Harness tool writes a flag: the only mail tools are the two readers
-	for name := range harnessToolSpecs {
-		if strings.HasPrefix(name, "mail_") && name != HarnessToolMailList && name != HarnessToolMailRead {
-			t.Errorf("a Harness mail tool %s", name)
+	// Only the readers and the explicitly granted local draft tool
+	// are registered. None can change a message flag.
+	for name, spec := range harnessToolSpecs {
+		if !strings.HasPrefix(name, "mail_") || name == HarnessToolMailList || name == HarnessToolMailRead {
+			continue
+		}
+		if name != harnessMailSendName || spec == nil || !spec.BuiltIn || !slices.Equal(spec.Profiles, []HarnessProfile{HarnessProfileLocal}) {
+			t.Errorf("unexpected Harness mail tool %s", name)
 		}
 	}
 }

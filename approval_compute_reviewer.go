@@ -58,14 +58,14 @@ func (self ProgramStandingReviewer) line() string {
 	case "":
 		return ""
 	case "none":
-		return "Independent review before delivery is off."
+		return "Independent review: off."
 	}
 	line := fmt.Sprintf("Independent review before delivery uses %s (%s, %s). Up to %s a check. Two checks hold %s.", self.Model, self.Choice, self.Label, approvalComputeUsd(self.WorstCaseNanoUsd), approvalComputeUsd(2*self.WorstCaseNanoUsd))
 	if self.DisclosureId != "" {
 		line += fmt.Sprintf(" This acknowledges disclosure %s version %d for these runs alone.", self.DisclosureId, self.DisclosureVersion)
 	}
-	if self.SameFamily {
-		line += " Same family as the worker."
+	if self.Choice == "auto" && self.SameFamily {
+		line += " Same family as the worker: no other is allowed here."
 	}
 	return line
 }

@@ -496,10 +496,12 @@ type Harness struct {
 	subscribers     *harnessSubscribers
 	support         func() (*SupportClient, error)
 	network         harnessDesignNetwork
-	openRuns        HarnessOpenRuns
-	runReader       HarnessRunReader
-	untaken         HarnessUntaken
-	programs        HarnessPrograms
+	// Member preference for unattended runs, read again at every start and resume.
+	reviewSettings func(context.Context) (*harnessReviewSettings, error)
+	openRuns       HarnessOpenRuns
+	runReader      HarnessRunReader
+	untaken        HarnessUntaken
+	programs       HarnessPrograms
 	// Installed only by the agents' daemon outside the container. Protected by stateLock.
 	programEntry func(context.Context, Id, *HarnessRpcCommand, func(context.Context) error) (*HarnessRpcResponse, error)
 	// the person's open threads, nil for none (harness_thread.go)
@@ -606,6 +608,9 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{harness: harness, Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
 	harness.parked = newHarnessParkedCalls(harness)
+	if member, ok := harness.network.(*harnessSidecarNetwork); ok && member != nil && member.sidecar != nil {
+		harness.reviewSettings = member.sidecar.deliveryReviewSettings
+	}
 	harness.threads = newHarnessThreads(harness, args.Threads)
 	if harness.threads != nil {
 		harness.threads.work.runner = args.ThreadRunner
@@ -676,9 +681,9 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 	return true
 }
 
-// The harness alone owns questions, wait records and the state of a parked action.
+// The harness alone owns delivery reviews, questions, waits and parked calls.
 func harnessOwnsRunEvent(event *HarnessEvent) bool {
-	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventWait ||
+	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventReview || event.Type == HarnessEventWait ||
 		event.Type == HarnessEventHosts || event.Type == HarnessEventSkeleton || event.Type == HarnessEventPlanCut || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
 		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
 }
@@ -701,7 +706,7 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 	}
 	protected := harnessOwnsRunEvent(published)
 	if protected && !allowRunEvent {
-		return 0, fmt.Errorf("%w: question, wait and parked call events are emitted by the Harness", ErrHarnessEventInvalid)
+		return 0, fmt.Errorf("%w: review, question, wait and parked call events are emitted by the Harness", ErrHarnessEventInvalid)
 	}
 	calendarNotice := calendar != nil
 	if !calendarNotice && published.Type == harnessEventCalendarProposal {

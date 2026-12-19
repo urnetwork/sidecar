@@ -194,6 +194,7 @@ type InferRequest struct {
 	cacheFirstTokenP95 time.Duration
 	// A hedge already waited on this prefix. A Harness follower records K-140.
 	cacheBypassFanout bool
+	cachePing         *harnessCacheHead
 	cacheWait         func(context.Context, time.Time, <-chan struct{}, func()) error
 	// Local program and template identity for start-to-start prediction.
 	cacheProgramId Id

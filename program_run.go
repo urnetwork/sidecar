@@ -316,6 +316,10 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 			return nil, err
 		}
 	}
+	start.review.goal = program.Description
+	for _, worker := range program.Agents {
+		start.review.workers = append(start.review.workers, worker.Spec.Model)
+	}
 	if !program.Trusted {
 		// written ahead when the run opens, before its first node or any prompt reaches the model
 		start.taintReasons = []RunTaintReason{RunTaintUntrustedProgram}

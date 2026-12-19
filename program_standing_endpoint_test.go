@@ -58,6 +58,10 @@ func TestProgramStandingRegisteredEnrolledReview(t *testing.T) {
 		RunnerSidecarId: device.sidecarId, RunnerName: "Fixture laptop",
 		RunBudgetNanoUsd: 2_000_000_000, MonthBudgetNanoUsd: 40_000_000_000,
 	}
+	if allowed, err := standing.Review(ctx, request); err == nil || allowed != nil {
+		t.Fatal("approved a reviewer without a current offer")
+	}
+	sidecar.StandingReviewersForTest(standing)
 	review, err := standing.Review(ctx, request)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +97,7 @@ func TestProgramStandingRegisteredEnrolledReview(t *testing.T) {
 		t.Fatal("the action lost its schedule, manifest, program version or runner")
 	}
 	want := sidecar.ProgramStandingAgent{
-		Name: "entry", Model: model, Label: "none", DisclosureId: "inference:directtest", DisclosureVersion: 2,
+		Reviewer: sidecar.ProgramStandingReviewer{Choice: "auto", Model: "fixture/reviewer", Label: "A1"}, Name: "entry", Model: model, Label: "none", DisclosureId: "inference:directtest", DisclosureVersion: 2,
 	}
 	if len(approval.Agents) != 1 || *approval.Agents[0] != want {
 		t.Fatal("the one agent did not bind the signed policy's direct-provider disclosure")

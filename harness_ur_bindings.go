@@ -28,6 +28,8 @@ type inferModelsListTag struct {
 
 // One model as models_list gives it.
 type inferModelsListEntry struct {
+	// Keep seller claims outside the model context. Only the fixed anonymous holder text is offered here.
+	Holder string `json:"holder,omitempty"`
 	// Session display names are marked and taint the read. Use harness_run for these rows.
 	Session         string                            `json:"session,omitempty"`
 	PlanName        string                            `json:"plan_name,omitempty"`

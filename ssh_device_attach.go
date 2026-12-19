@@ -159,6 +159,8 @@ func sshDeviceSession(command string) (Id, bool) {
 // One SSH channel carries one duplex codec. Closing interrupts the
 // underlying connection, including a caller blocked on a pending write.
 type sshDeviceLink struct {
+	receive    *enclaveStreamReader
+	transmit   enclaveStreamOutput
 	exchange   []byte
 	hostsOnly  bool
 	launchOnly bool
@@ -194,22 +196,55 @@ func (self *sshDeviceLink) Header() *HarnessAttachHeader {
 // Count only channel data. SSH setup, keepalives and flags are no
 // evidence of activity in an otherwise idle session.
 func (self *sshDeviceLink) Read(p []byte) (int, error) {
-	n, err := self.channel.Read(p)
+	var count int
+	var err error
+	if self.receive != nil {
+		count, err = self.receive.Read(p)
+	} else {
+		count, err = self.channel.Read(p)
+	}
+	self.received(count)
+	return count, err
+}
+
+// Padding is neither activity nor payload. The command path may use
+// the same counter after decoding a multiplexed stderr record.
+func (self *sshDeviceLink) received(n int) {
 	if n > 0 {
 		self.read.Add(uint64(n))
 		self.conn.SetDeadline(time.Now().Add(self.idle))
 	}
-	return n, err
 }
 
 // Keep a separate count for replies.
 func (self *sshDeviceLink) Write(p []byte) (int, error) {
+	return self.writeHarnessEvent(p, nil)
+}
+
+// Only the internal authenticated link sees this event. Ordinary callers
+// still send the original wire bytes to their peer.
+func (self *sshDeviceLink) writeHarnessEvent(p []byte, event *HarnessEvent) (int, error) {
+	if self.transmit != nil {
+		return self.sendShaped(enclaveStreamEvent(p, event))
+	}
 	n, err := self.channel.Write(p)
+	self.sent(n)
+	return n, err
+}
+
+// Count the logical payload after its final checked record.
+func (self *sshDeviceLink) sendShaped(request *enclaveStreamWrite) (int, error) {
+	n, err := self.transmit.write(request)
+	self.sent(n)
+	return n, err
+}
+
+// Only a successful application write renews the original idle deadline.
+func (self *sshDeviceLink) sent(n int) {
 	if n > 0 {
 		self.written.Add(uint64(n))
 		self.conn.SetDeadline(time.Now().Add(self.idle))
 	}
-	return n, err
 }
 
 // End both directions exactly once.

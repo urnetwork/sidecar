@@ -60,7 +60,7 @@ func TestEnclaveLaunchIndexerShape(t *testing.T) {
 	if err != nil || shape != "cpu-1" {
 		t.Fatal("small network", shape, err)
 	}
-	spec := EnclaveLaunchSpec{Name: "studio", Role: "indexer", Shape: shape}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Role: "indexer", Shape: shape}
 	review, err := test.launch.Plan(ctx, spec)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +184,7 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 // shown before the person confirmed. No Cathedral trust label is invented.
 func TestEnclaveLaunchBindsPriceReserveAndRole(t *testing.T) {
 	test := newTestEnclaveLaunch(t, true)
-	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1", Role: "indexer"}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1", Role: "indexer"}
 	review, err := test.launch.Plan(t.Context(), spec)
 	if err != nil || review.ReserveNanoUsd != 4_320_000_000 || !review.ReserveMonth || review.Incarnation != 1 {
 		t.Fatal("review", review, err)
@@ -217,7 +217,7 @@ func TestEnclaveLaunchBindsPriceReserveAndRole(t *testing.T) {
 // version's grace and an offer claiming a TEE both fail before any decision.
 func TestEnclaveCathedralAsOfferedNeedsItsDisclosure(t *testing.T) {
 	test := newTestEnclaveLaunch(t, false)
-	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1"}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1"}
 	test.verdict.Version, test.verdict.Acknowledged = 1, 1
 	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrDisclosureRequired) {
 		t.Fatal("old policy", err)
@@ -246,7 +246,7 @@ func TestEnclaveCathedralAsOfferedNeedsItsDisclosure(t *testing.T) {
 // changed price can reach a provider. Recheck even after the approval returned.
 func TestEnclaveLaunchRechecksActorAndPrice(t *testing.T) {
 	test := newTestEnclaveLaunch(t, false)
-	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1", Role: "indexer"}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1", Role: "indexer"}
 	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveIndexerAdmin) {
 		t.Fatal("ordinary member chose indexer", err)
 	}
@@ -319,7 +319,7 @@ func TestEnclaveLaunchRefusesItAdminIndexer(t *testing.T) {
 	if !net.log.State().IsConfigWriter(net.sponsorDevice.sidecarId) {
 		t.Fatal("expected an IT admin config writer")
 	}
-	spec := EnclaveLaunchSpec{Name: "indexer", Shape: "cpu-1", Role: "indexer"}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "indexer", Shape: "cpu-1", Role: "indexer"}
 	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveIndexerAdmin) || test.request != nil {
 		t.Fatal("an IT admin reached indexer approval", err)
 	}
@@ -429,7 +429,7 @@ func TestEnclaveLaunchNoPolicyProof(t *testing.T) {
 		}
 	}
 	f := newTestEnclaveLaunch(t, true)
-	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1"}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1"}
 	plan, err := f.launch.Plan(t.Context(), spec)
 	if err != nil {
 		t.Fatal(err)

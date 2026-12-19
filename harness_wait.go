@@ -315,11 +315,11 @@ func (self harnessWaitRow) allows(holds HarnessWaitHolds) bool {
 	switch self.row {
 	case "K-1":
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
-	case "K-13":
+	case "K-13", "K-137":
 		return holds == HarnessWaitHoldsRun
 	case "K-5", "K-24", "K-6", "K-7", "K-8", "K-17", "K-18", "K-25", "K-32", "K-33", "K-92":
 		return holds == HarnessWaitHoldsAgent
-	case "K-19", "K-20", "K-21", "K-22", "K-23", "K-26", "K-29", "K-30", "K-54", "K-56", "K-57", "K-58", "K-59", "K-65", "K-74", "K-81", "K-91", "K-102":
+	case "K-19", "K-20", "K-21", "K-22", "K-23", "K-26", "K-29", "K-30", "K-54", "K-56", "K-57", "K-58", "K-59", "K-65", "K-74", "K-81", "K-91", "K-102", "K-138", "K-139", "K-140":
 		return holds == HarnessWaitHoldsCall
 	case "K-55", "K-97", "K-98":
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
@@ -382,10 +382,10 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		CallId: checked.CallId, Started: started}
 	// Keep this exact entry through close, even if its agent is retired.
 	var activity *agentWorkActivity
-	// A run limit also interrupts an in-flight session refresh. The
+	// A run limit interrupts a session refresh or cache renewal. The
 	// row's own deadline still returns its registered progress default.
 	observe, interrupt := ctx, func(error) {}
-	if checked.sessionPoll != nil {
+	if checked.sessionPoll != nil || checked.RunId != (Id{}) && checked.AgentId != (Id{}) {
 		observe, interrupt = context.WithCancelCause(ctx)
 		defer interrupt(nil)
 	}
@@ -413,6 +413,7 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		deadline = fired
 	}
 	ended, answer := HarnessWaitDone, error(nil)
+	finishCache := self.renewWhileWaiting(observe, checked)
 	// A session check can observe a still-open request. Keep the
 	// original timer and meter entry while waiting for its next pass.
 	for {
@@ -466,6 +467,9 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	}
 	stop()
 	timer.close()
+	if finishCache != nil {
+		finishCache(ended == HarnessWaitDone && observe.Err() == nil)
+	}
 
 	end := *record
 	end.Phase = HarnessWaitPhaseEnd

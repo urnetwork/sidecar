@@ -21,12 +21,14 @@ func TestTeePlacementSchedule(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	var trace []string
-	step := &inferTeeScheduleStep{clock: clock, notify: func(row string, until time.Time) func() {
+	admitted := make(chan struct{}, 1)
+	step := &inferTeeScheduleStep{eligible: func(context.Context, inferTeeOffer) bool { return true }, clock: clock, notify: func(row string, until time.Time) func() {
 		trace = append(trace, row)
 		return func() { trace = append(trace, "closed") }
 	}, dispatch: func(ctx context.Context, sale inferTeeOffer) error {
 		trace = append(trace, sale.tier.Name)
 		if sale.tier.Name == inferTierBatch {
+			admitted <- struct{}{}
 			<-ctx.Done()
 			trace = append(trace, "canceled")
 			return ctx.Err()
@@ -34,10 +36,17 @@ func TestTeePlacementSchedule(t *testing.T) {
 		return nil
 	}}
 	done := make(chan error, 1)
-	go func() { done <- step.run(ctx, offer, picked, clock.Now().Add(90*time.Minute)) }()
+	go func() { done <- step.runClock(ctx, offer, picked, clock.Now().Add(90*time.Minute)) }()
 	for _, delay := range []time.Duration{time.Hour, 30 * time.Minute} {
 		if err := clock.AwaitTimers(ctx, 1); err != nil {
 			t.Fatal(err)
+		}
+		if delay == 30*time.Minute {
+			select {
+			case <-admitted:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
 		}
 		clock.Advance(delay)
 	}
@@ -48,7 +57,7 @@ func TestTeePlacementSchedule(t *testing.T) {
 		t.Fatalf("waits %v", trace)
 	}
 	trace = nil
-	if err := step.run(ctx, offer, picked, clock.Now()); err != nil || !slices.Equal(trace, []string{"interactive"}) {
+	if err := step.runClock(ctx, offer, picked, clock.Now()); err != nil || !slices.Equal(trace, []string{"interactive"}) {
 		t.Fatalf("behind pace %v %v", trace, err)
 	}
 }

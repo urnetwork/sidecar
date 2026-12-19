@@ -24,6 +24,8 @@ type programScheduledExecution struct {
 	agents       []*harnessAgent
 	pending      int
 	pauseExpired bool
+	// A held personal decision cannot convert a failed result into done.
+	reviewFailed bool
 	changed      chan struct{}
 	outcome      error
 }
@@ -34,6 +36,7 @@ func (self *programScheduledRun) begin(start *ProgramScheduledStart, settings *P
 	if self == nil || start == nil || settings == nil || start.Approval == nil || start.Version == nil ||
 		self.approval == (Id{}) || self.approval != start.ApprovalId || self.root == (Id{}) || self.root != start.RunId ||
 		self.program != start.Approval.Schedule.ProgramId || self.schedule != start.Approval.Schedule.ScheduleId ||
+		self.cheapestBy != start.Approval.Schedule.CheapestBy || self.cheapestBy && self.deadline.IsZero() ||
 		self.version != start.Version.EntryId || !self.deadline.Equal(start.Deadline) ||
 		self.pauseLimit < settings.PauseLimitMin || self.pauseLimit > settings.PauseLimitMax {
 		return ErrProgramScheduleRefused
@@ -143,6 +146,8 @@ func (self *programScheduledRun) wait(ctx context.Context) error {
 			}
 			if life.outcome == nil && life.pauseExpired {
 				life.outcome = ErrProgramSchedulePausedTimeout
+			} else if life.outcome == nil && life.reviewFailed {
+				life.outcome = ErrProgramScheduledStopped
 			}
 			life.closed = true
 			return true, life.outcome

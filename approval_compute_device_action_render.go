@@ -175,6 +175,9 @@ type ProgramStandingSchedule struct {
 	// Minutes: a due run's catch-up window, and how long a paused run waits for a person.
 	CatchUpMinutes    uint32 `json:"catch_up_minutes"`
 	PauseLimitMinutes uint32 `json:"pause_limit_minutes"`
+	// QD-2181. The exact reviewed schedule may wait for a verified
+	// discount inside its signed deadline. On time omits this field.
+	CheapestBy bool `json:"cheapest_by,omitempty"`
 	// The schedule's own id, which its kind-59 versions carry.
 	ScheduleId Id `json:"schedule_id"`
 }
@@ -447,8 +450,8 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 			return err
 		}
 	}
-	if _, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours,
-		settings.TriggerEveryMaxHours); err != nil {
+	timing, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours, settings.TriggerEveryMaxHours)
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrProgramActionInvalid, err)
 	}
 	if template := self.Template; template != nil {
@@ -475,6 +478,9 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 		}); err != nil {
 			return err
 		}
+	}
+	if schedule.CheapestBy && timing.window <= 0 {
+		return fmt.Errorf("%w: Cheapest by requires a signed deadline", ErrProgramActionInvalid)
 	}
 	reviewRoom := self.RunBudget.Amount
 	for i, agent := range self.Agents {
@@ -652,6 +658,9 @@ func (self *ProgramStandingApproval) Lines() []string {
 	}
 	settings := DefaultProgramActionSettings()
 	if trigger, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours, settings.TriggerEveryMaxHours); err == nil && trigger.window > 0 {
+		if schedule.CheapestBy {
+			lines = append(lines, "Cheapest by the deadline. A verified discount can delay independent work.")
+		}
 		lines = append(lines, fmt.Sprintf("Each run is due %d minutes after it starts", trigger.window/time.Minute))
 	}
 	if template := self.Template; template != nil {
