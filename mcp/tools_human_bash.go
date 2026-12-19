@@ -16,40 +16,37 @@ type mcpHumanBashNetwork interface {
 	HumanBash(context.Context, *sidecar.HumanBashParams, sidecar.Id, sidecar.Id) (*sidecar.HumanBashResult, error)
 }
 
-// One command in the selected or default enclave.
-type mcpHumanBashIn struct {
-	Enclave string `json:"enclave,omitempty" jsonschema:"the name of your enclave, or omit for the agents' enclave"`
-	Command string `json:"command" jsonschema:"a command, using human-only stand-ins for private values"`
-}
-
-// Refusals are constant text. Both output channels are untrusted.
-func init() {
-	registerMcpTools(func(catalog *McpCatalog, server *McpServer) {
-		AddTool(catalog, &McpToolSpec[mcpHumanBashIn]{
-			Name:        "enclave_exec",
-			Tier:        McpTierWrite,
-			MayAct:      true,
-			Description: "Run one command in your verified enclave. Use ⟦ask:password:Label⟧ as a file descriptor path. Never ask for private values in chat.",
-			Access:      func(*McpCall, *mcpHumanBashIn) ([]McpAccess, error) { return nil, nil },
-		}, func(ctx context.Context, call *McpCall, in *mcpHumanBashIn, result *McpResult) (*sidecar.HumanBashResult, error) {
-			network, ok := call.Network.(mcpHumanBashNetwork)
-			if !ok || call.RunId == (sidecar.Id{}) {
-				return nil, NewMcpError(McpCodeUnavailable, sidecar.ErrHumanInputEnclave.Error(), false)
-			}
-			if err := result.Untrusted(ctx); err != nil {
-				return nil, err
-			}
-			agentId := sidecar.Id{}
-			if agent := mcpCallAgentId(call); agent != nil {
-				agentId = *agent
-			}
-			out, err := network.HumanBash(ctx, &sidecar.HumanBashParams{Enclave: in.Enclave, Command: in.Command}, call.RunId, agentId)
-			if err != nil || out == nil {
-				return nil, NewMcpError(McpCodeUnavailable, "the enclave call was declined or is unavailable", false)
-			}
-			out.Stdout = result.Fence(out.Stdout)
-			out.Stderr = result.Fence(out.Stderr)
-			return out, nil
-		})
-	})
+// Taint before sending to the isolated host. The host verifies the
+// incarnation, authorizes the marked command and masks output before
+// either stream can return. No failure retries on the SSH path.
+func mcpHumanBash(ctx context.Context, call *McpCall, in *mcpEnclaveCommand, result *McpResult) (*mcpEnclaveCommandResult, error) {
+	if call == nil || call.Session == nil || call.Session.server == nil || call.Session.server.binder == nil || result == nil {
+		return nil, errMcpNoCall
+	}
+	network, ok := call.Network.(mcpHumanBashNetwork)
+	if !ok || call.RunId == (sidecar.Id{}) {
+		return nil, NewMcpError(McpCodeUnavailable, sidecar.ErrHumanInputEnclave.Error(), false)
+	}
+	agent := sidecar.Id{}
+	if id := mcpCallAgentId(call); id != nil {
+		agent = *id
+	}
+	live := mcpEnclaveCaller(call, agent)
+	declined := NewMcpError(McpCodeUnavailable, "the enclave call was declined or is unavailable", false)
+	if !live(ctx) {
+		return nil, declined
+	}
+	if err := result.Untrusted(ctx); err != nil {
+		return nil, err
+	}
+	if !live(ctx) {
+		return nil, declined
+	}
+	out, err := network.HumanBash(ctx, &sidecar.HumanBashParams{Enclave: in.Enclave, Command: in.Command}, call.RunId, agent)
+	if err != nil || out == nil || !live(ctx) {
+		return nil, declined
+	}
+	return &mcpEnclaveCommandResult{
+		Stdout: result.Fence(out.Stdout), Stderr: result.Fence(out.Stderr), ExitCode: int64(out.ExitCode),
+	}, nil
 }

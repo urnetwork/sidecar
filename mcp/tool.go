@@ -171,13 +171,17 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 				"until it is approved; omitted or 1, this call alone",
 		}
 	}
-	inResolved, err := inSchema.Resolve(nil)
-	if err != nil {
-		panic(fmt.Sprintf("mcp.AddTool %q: input schema: %v", spec.Name, err))
-	}
 	outSchema, err := jsonschema.For[Out](nil)
 	if err != nil {
 		panic(fmt.Sprintf("mcp.AddTool %q: output schema: %v", spec.Name, err))
+	}
+	// Resolve the same disjoint command forms that the catalog exposes.
+	if _, ok := any(new(In)).(*mcpEnclaveCommand); ok {
+		mcpEnclaveCommandSchemas(inSchema, outSchema)
+	}
+	inResolved, err := inSchema.Resolve(nil)
+	if err != nil {
+		panic(fmt.Sprintf("mcp.AddTool %q: input schema: %v", spec.Name, err))
 	}
 
 	openWorld := spec.Tier == McpTierOutward || spec.MayAct
@@ -388,6 +392,14 @@ func mcpRunTool[In, Out any](
 
 	if err := sidecar.CheckHumanInput(spec.Name, arguments); err != nil {
 		return nil, nil, false, errMcpInvalidArguments
+	}
+	if spec.Name == "enclave_exec" {
+		// Reject duplicate selectors before map decoding can collapse
+		// them. The wrapper already checked the raw JSON for evidence.
+		name, digest, ok := mcpToolArgumentsOf(ctx)
+		if !ok || name != spec.Name || len(digest) == 0 {
+			return nil, nil, false, errMcpInvalidArguments
+		}
 	}
 	if call.Session != nil && (spec.Name == "enclave_exec" || spec.Name == "service_call") {
 		call.Session.stateLock.Lock()
