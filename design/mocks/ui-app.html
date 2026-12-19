@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><a href="#accounts-devices-closed">Android · Closed</a><span>Connect · Account · Leaderboard · Support</span><a href="#accounts-devices-open">Open</a><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#storage">Storage and moves</a><a href="#pairing">Pairing and local mail</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#storage">Storage and moves</a><a href="#pairing">Pairing and local mail</a><a href="#cloud">In your own cloud</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -13565,6 +13565,729 @@ scan → brief · message</code>
 </div>
 </div>
 <figcaption><small>D2 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-tray-title">Desktop paired mark</strong>Only a current unambiguous identity with a standing pairing gets a mark. Omit it for ambiguous, stale or absent bindings. The label itself grants no access.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="cloud">
+<header>
+<h2>In your own cloud</h2>
+<p>Follow either cloud setup from your own device. The machines, accounts, prices, regions and measurements are illustrative. These drawings never request credentials, create a machine or approve access.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="In your own cloud">
+<a href="#cloud-b10"><b>B10</b>Set up an indexer</a>
+<a href="#cloud-st6"><b>ST6</b>Store indexer</a>
+<a href="#cloud-t3"><b>T3</b>Remote harness</a>
+<a href="#cloud-t2-manage"><b>T2</b>Remote harness</a>
+<a href="#cloud-b11-manage"><b>B11</b>Indexer status</a>
+<a href="#cloud-br2-manage"><b>BR2</b>A device in Bridge</a>
+<a href="#cloud-st6-manage"><b>ST6</b>Current holder</a>
+<a href="#cloud-choose"><b>CL1</b>Choose a cloud</a>
+<a href="#cloud-google"><b>CL2</b>Google · Access needed</a>
+<a href="#cloud-project"><b>CL2</b>Google · Project and billing</a>
+<a href="#cloud-blocked"><b>CL2</b>Google · Access unavailable</a>
+<a href="#cloud-account"><b>CL3</b>AWS · Review in the console</a>
+<a href="#cloud-stack"><b>CL3</b>AWS · Return</a>
+<a href="#cloud-gcp-kind"><b>CL4</b>Google Cloud · Machine type</a>
+<a href="#cloud-gcp-price"><b>CL5</b>Google Cloud · Region and price</a>
+<a href="#cloud-gcp-create"><b>CL6</b>Google Cloud · Progress</a>
+<a href="#cloud-gcp-failure"><b>CL6</b>Google Cloud · Start failed</a>
+<a href="#cloud-gcp-approve"><b>CL7</b>Google Cloud · Verified machine</a>
+<a href="#cloud-gcp-fail"><b>CL7</b>Google Cloud · Evidence failed</a>
+<a href="#cloud-gcp-use"><b>CL8</b>Google Cloud · Designate</a>
+<a href="#cloud-gcp-done"><b>CL9</b>Google Cloud · Finished</a>
+<a href="#cloud-gcp-manage"><b>CL10</b>Google Cloud · Manage</a>
+<a href="#cloud-gcp-signin"><b>CL10</b>Google Cloud · Another device</a>
+<a href="#cloud-aws-kind"><b>CL4</b>AWS · Machine type</a>
+<a href="#cloud-aws-price"><b>CL5</b>AWS · Region and price</a>
+<a href="#cloud-aws-create"><b>CL6</b>AWS · Progress</a>
+<a href="#cloud-aws-failure"><b>CL6</b>AWS · Start failed</a>
+<a href="#cloud-aws-approve"><b>CL7</b>AWS · Verified machine</a>
+<a href="#cloud-aws-fail"><b>CL7</b>AWS · Evidence failed</a>
+<a href="#cloud-aws-use"><b>CL8</b>AWS · Designate</a>
+<a href="#cloud-aws-done"><b>CL9</b>AWS · Finished</a>
+<a href="#cloud-aws-manage"><b>CL10</b>AWS · Manage</a>
+<a href="#cloud-aws-signin"><b>CL10</b>AWS · Another device</a>
+<a href="#cloud-older"><b>CL7</b>Older approver</a>
+<a href="#cloud-agent"><b>CL10</b>Agents’ enclave</a>
+<a href="#cloud-remove"><b>CL10</b>After revocation</a>
+<a href="#cloud-delete"><b>CL10</b>Delete a holder</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="cloud-b10" aria-labelledby="cloud-b10-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Set up an indexer</h3>
+<h4>In your own cloud</h4>
+<p>Mail, mirrors and search · Holds the store when this local network has no indexer</p>
+<div class="ex-row"><span>Google Cloud<small>Your project</small></span></div>
+<div class="ex-row"><span>AWS<small>Your account</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-choose">Choose a cloud</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B10 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-b10-title">Set up an indexer</strong>The app shows these cloud paths on every plan. Broker offerings are separate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-st6" aria-labelledby="cloud-st6-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Store indexer</h3>
+<h4>In your own cloud</h4>
+<p>Hold your network’s sealed storage on a persistent disk</p>
+<div class="ex-row"><span>Google Cloud<small>Your project</small></span></div>
+<div class="ex-row"><span>AWS<small>Your account</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-choose">Choose a cloud</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST6 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-st6-title">Store indexer</strong>The app shows these cloud paths on every plan. Broker offerings are separate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-t3" aria-labelledby="cloud-t3-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Remote harness</h3>
+<h4>In your own cloud</h4>
+<p>An agents’ enclave for just your account</p>
+<div class="ex-row"><span>Google Cloud<small>Your project</small></span></div>
+<div class="ex-row"><span>AWS<small>Your account</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-choose">Choose a cloud</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T3 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-t3-title">Remote harness</strong>The app shows these cloud paths on every plan. Broker offerings are separate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-t2-manage" aria-labelledby="cloud-t2-manage-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>ravenwood-agents</h3>
+<div class="ex-row"><span>Agents’ enclave · Studio<small>Google Cloud · sam-home</small></span><b>Running</b></div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-agent">Manage</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T2 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-t2-manage-title">Remote harness</strong>Open the existing machine’s details by cloud account and device identity.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-b11-manage" aria-labelledby="cloud-b11-manage-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>ravenwood-store</h3>
+<div class="ex-row"><span>Mail and search · Last mail 2 min ago<small>Google Cloud · sam-home</small></span><b>Running</b></div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-gcp-manage">Manage</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B11 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-b11-manage-title">Indexer status</strong>Open the existing machine’s details by cloud account and device identity.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-br2-manage" aria-labelledby="cloud-br2-manage-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>ravenwood-store</h3>
+<div class="ex-row"><span>Store indexer · Holds storage<small>Google Cloud · sam-home</small></span><b>Running</b></div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-gcp-manage">Manage</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>BR2 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-br2-manage-title">A device in Bridge</strong>Open the existing machine’s details by cloud account and device identity.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-st6-manage" aria-labelledby="cloud-st6-manage-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>ravenwood-store</h3>
+<div class="ex-row"><span>Store indexer · 41 GB in use<small>Google Cloud · sam-home</small></span><b>Running</b></div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-gcp-manage">Manage</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST6 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-st6-manage-title">Current holder</strong>Open the existing machine’s details by cloud account and device identity.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-choose" aria-labelledby="cloud-choose-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>In your own cloud</h3>
+<h4>Google Cloud</h4>
+<p>An indexer, a confidential indexer or your own agents’ enclave.</p>
+<div class="ex-chunk">
+<p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-google">Google Cloud</a></div>
+<h4>AWS</h4>
+<p>An indexer or a confidential VM. Enclaves are available in US East (Ohio) and Europe (Ireland) only.</p>
+<div class="ex-chunk">
+<p>AWS bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Sign in only in the AWS console on this device. URnetwork never sees your sign-in.</p>
+</div>
+<div class="ex-ops"><a href="#cloud-aws-kind">AWS</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL1 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-choose-title">Choose a cloud</strong>AWS waits until you have chosen the machine and region before opening the console.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-google" aria-labelledby="cloud-google-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Sign in to Google Cloud</h3>
+<p>Google will ask to let this app manage your Google Cloud. It uses that only on this device, only until setup ends, and keeps none of it. Afterwards the app holds only a narrow key to start, stop, resize or delete what it set up.</p>
+<p>Full cloud-platform access is needed to make the machine, network and device key.</p>
+<div class="ex-chunk">
+<p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-project">Continue</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL2 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-google-title">Google · Access needed</strong>Until verification, show this path only to approved test accounts. Keep the temporary authorization in memory.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-project" aria-labelledby="cloud-project-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Choose a project</h3>
+<div class="ex-row"><span>Project<small>sam-home</small></span><b>Selected</b></div>
+<div class="ex-row"><span>Billing account<small>Home lab · ending 0084</small></span></div>
+<p>This device’s keychain will hold a key for this machine. It can manage the machine, read startup messages and add or remove access. It can’t create another machine.</p>
+<div class="ex-chunk">
+<p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-gcp-kind">Continue</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL2 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-project-title">Google · Project and billing</strong>Make the billing destination clear before anyone agrees to create a VM.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-blocked" aria-labelledby="cloud-blocked-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Setup unavailable</h3>
+<p>This Google Cloud setup is available to approved test accounts only.</p>
+<div class="ex-chunk">
+<p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
+</div>
+<div class="ex-ops"><a href="#cloud-choose">Choose another cloud</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL2 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-blocked-title">Google · Access unavailable</strong>Keep setup closed until verification or an eligible test sign-in.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-account" aria-labelledby="cloud-account-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Open in AWS</h3>
+<div class="ex-row"><span>Quick-create stack<small>ravenwood-store · Ohio</small></span></div>
+<p>Sign in in your system browser. Review the VM, disk, network and role for this stack. AWS asks you to acknowledge creation of the role.</p>
+<p>Only authorized devices can use this narrow role. A one-time invite is included for this machine.</p>
+<div class="ex-chunk">
+<p>AWS bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Sign in only in the AWS console on this device. URnetwork never sees your sign-in.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-stack">Open in AWS</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL3 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-account-title">AWS · Review in the console</strong>No AWS sign-in or resource creation happens before the person chooses Create.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-stack" aria-labelledby="cloud-stack-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Waiting for your stack</h3>
+<p>In the stack’s Outputs choose Return to the app. This device receives the account number, region and resource names.</p>
+<div class="ex-row"><span>Or enter your 12-digit account number<small>0000 0000 0000</small></span></div>
+<div class="ex-chunk">
+<p>AWS bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Sign in only in the AWS console on this device. URnetwork never sees your sign-in.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-aws-create">Check access</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL3 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-stack-title">AWS · Return</strong>Check account and resource identifiers with this device’s first use of its key. An unexpected account blocks the next step.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-gcp-kind" aria-labelledby="cloud-gcp-kind-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google Cloud</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>What to make</h3>
+<div class="ex-chunk">
+<h4>Indexer</h4>
+<p>A standard VM. Like any server you rent, Google Cloud can read its memory, where its keys for your mail and search live. Its disk holds only sealed data.</p>
+</div>
+<div class="ex-chunk">
+<h4>Indexer enclave</h4>
+<p>A confidential VM. Its memory is encrypted, and your devices check its chip’s evidence before they let it in. Its disk holds only sealed data.</p>
+<span class="ex-tag ex-ok">Selected</span>
+</div>
+<div class="ex-row"><span>Agents’ enclave<small>A confidential VM for my own agents.</small></span></div>
+<p>This network has no store indexer. Your new indexer will keep the store.</p>
+<div class="ex-ops"><a class="ex-main" href="#cloud-gcp-price">Choose a region</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL4 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-gcp-kind-title">Google Cloud · Machine type</strong>The two indexers belong to the network. An agents’ enclave belongs to the member.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-gcp-price" aria-labelledby="cloud-gcp-price-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google Cloud</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Where and how big</h3>
+<div class="ex-row"><span>us-central1<small>38 ms · Intel TDX · selected</small></span><b>$31/mo</b></div>
+<div class="ex-row"><span>us-east1<small>45 ms · AMD SEV-SNP</small></span><b>$37/mo</b></div>
+<small>AP · Your devices check its chip’s report and its firmware. Google vouches for the rest of what it boots.</small>
+<div class="ex-chunk">
+<h4>Intel TDX · A1</h4>
+<div class="ex-row"><span>Custodian<small>Google Cloud</small></span></div>
+<p>Your devices check everything it boots.</p>
+</div>
+<div class="ex-row"><span>Size<small>4 vCPU · 16 GiB</small></span></div>
+<div class="ex-row"><span>Persistent disk<small>41 GB to move</small></span><b>100 GB</b></div>
+<p>About $31 a month at Google Cloud’s list prices, billed by Google Cloud to project sam-home.</p>
+<p>Machine, disk and egress included.</p>
+<div class="ex-chunk">
+<p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-gcp-create">Create</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL5 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-gcp-price-title">Google Cloud · Region and price</strong>Select the cheapest eligible region within 50 ms. Fit the disk to the data that will move. A price is an estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-gcp-create" aria-labelledby="cloud-gcp-create-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google Cloud</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Creating ravenwood-store</h3>
+<div class="ex-row"><span>Network, disk and VM<small>project sam-home</small></span><b>Done</b></div>
+<div class="ex-row"><span>Start published image<small>us-central1</small></span><b>Done</b></div>
+<div class="ex-row"><span>Join Studio<small>One-time invite</small></span><b>Working</b></div>
+<div class="ex-row"><span>Match device<small>Check startup messages</small></span><b>Next</b></div>
+<div class="ex-row"><span>Inbound ports<small>None opened</small></span></div>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="active"></i><i class="pending"></i><i class="pending"></i></div>
+<div class="ex-ops"><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL6 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-gcp-create-title">Google Cloud · Progress</strong>Refresh an expired short-lived invite for slow startup. Verify the joining identity against this machine before approval.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-gcp-failure" aria-labelledby="cloud-gcp-failure-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google Cloud</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Couldn’t start the image</h3>
+<div class="ex-row"><span>Network and disk<small>project sam-home</small></span><b>Created</b></div>
+<div class="ex-row"><span>Machine<small>Boot failed</small></span><b>Check setup</b></div>
+<p>Resources can keep costing money until they’re deleted.</p>
+<div class="ex-ops"><span class="ex-main">Try again</span><span>Delete what was made</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL6 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-gcp-failure-title">Google Cloud · Start failed</strong>A failed step names what it created. After an interrupted attempt, start setup again on this device. Never claim that another device can resume it.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-gcp-approve" aria-labelledby="cloud-gcp-approve-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google Cloud</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Approve ravenwood-store?</h3>
+<div class="ex-row"><span>Network<small>Studio</small></span></div>
+<div class="ex-row"><span>Cloud<small>project sam-home</small></span></div>
+<div class="ex-row"><span>Region<small>us-central1</small></span></div>
+<div class="ex-row"><span>Size<small>4 vCPU · 16 GiB</small></span></div>
+<div class="ex-row"><span>Evidence<small>Intel TDX · A1</small></span><b>Checked</b></div>
+<p>Checked: it runs URnetwork’s enclave image 2026.12.1</p>
+<p>Your devices check everything it boots.</p>
+<div class="ex-row"><span>Disk survives restarts<small>100 GB · persistent</small></span></div>
+<p>About $31 a month at Google Cloud’s list prices, billed by Google Cloud to project sam-home.</p>
+<div class="ex-chunk">
+<p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-gcp-use">Approve</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL7 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-gcp-approve-title">Google Cloud · Verified machine</strong>The signed request includes the region and what was reviewed. Check the report against the published measurement before signing on this device.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-gcp-fail" aria-labelledby="cloud-gcp-fail-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google Cloud</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Image check failed</h3>
+<p>The reported image didn’t match the signed release.</p>
+<div class="ex-row"><span>ravenwood-store<small>us-central1</small></span><b>Deleted</b></div>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL7 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-gcp-fail-title">Google Cloud · Evidence failed</strong>Refuse admission. Show Deleted only on confirmed cleanup. Keep a failed cleanup visible for retry.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-gcp-use" aria-labelledby="cloud-gcp-use-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google Cloud</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Use ravenwood-store</h3>
+<div class="ex-row"><span>Store indexer<small>First holder for Studio</small></span><b>Selected</b></div>
+<p>Move this device’s copy first. Other devices will offer to move theirs. Then this machine can receive the network’s mail.</p>
+<div class="ex-ops"><a class="ex-main" href="#cloud-gcp-done">Use as store indexer</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL8 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-gcp-use-title">Google Cloud · Designate</strong>The Owner designates on this device. With an existing holder, choose mirrors and search or review a storage move. An agents’ enclave goes to T2.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-gcp-done" aria-labelledby="cloud-gcp-done-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google Cloud</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>ravenwood-store is ready</h3>
+<div class="ex-row"><span>project sam-home<small>us-central1</small></span></div>
+<div class="ex-row"><span>Indexer enclave<small>4 vCPU · 16 GiB</small></span><b>Intel TDX · A1</b></div>
+<div class="ex-row"><span>Storage from this device<small>12 GB of 41 GB</small></span><b>Moving</b></div>
+<p>About $31 a month at Google Cloud’s list prices, billed by Google Cloud to project sam-home.</p>
+<div class="ex-chunk">
+<p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
+</div>
+<p>Only this device holds its management key. The key can’t create a new machine.</p>
+<div class="ex-ops"><a class="ex-main" href="#cloud-gcp-manage">Manage</a><a href="#storage-transfer">View progress</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL9 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-gcp-done-title">Google Cloud · Finished</strong>Keep storage progress separate from successful provisioning.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-gcp-manage" aria-labelledby="cloud-gcp-manage-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google Cloud</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>ravenwood-store</h3>
+<span class="ex-tag ex-ok">Running</span>
+<div class="ex-row"><span>Indexer enclave<small>Intel TDX · A1</small></span></div>
+<div class="ex-row"><span>project sam-home<small>us-central1</small></span></div>
+<div class="ex-row"><span>4 vCPU · 16 GiB<small>Persistent disk</small></span><b>100 GB</b></div>
+<p>About $31 a month at Google Cloud’s list prices, billed by Google Cloud to project sam-home.</p>
+<div class="ex-chunk">
+<p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
+</div>
+<div class="ex-ops"><span>Stop</span><span>Resize</span><a href="#cloud-delete">Delete</a></div>
+<div class="ex-row"><span>Image update<small>Review a planned move with a new Google sign-in.</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL10 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-gcp-manage-title">Google Cloud · Manage</strong>Start replaces Stop when the machine is off. Only manage resources created for this machine.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-gcp-signin" aria-labelledby="cloud-gcp-signin-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Google Cloud</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Manage on this device</h3>
+<div class="ex-row"><span>ravenwood-store<small>project sam-home</small></span></div>
+<p>This device has no access yet. Use your own cloud account to give this device its own narrow key.</p>
+<div class="ex-chunk">
+<p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
+</div>
+<div class="ex-ops"><span class="ex-main">Sign in here</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL10 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-gcp-signin-title">Google Cloud · Another device</strong>A managing device signs in independently. It never receives another device’s credential.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-aws-kind" aria-labelledby="cloud-aws-kind-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  AWS</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>What to make</h3>
+<div class="ex-chunk">
+<h4>Indexer</h4>
+<p>A standard VM. Like any server you rent, AWS can read its memory, where its keys for your mail and search live. Its disk holds only sealed data.</p>
+</div>
+<div class="ex-chunk">
+<h4>Indexer enclave</h4>
+<p>A confidential VM. Its memory is encrypted, and your devices check its chip’s evidence before they let it in. Its disk holds only sealed data.</p>
+<span class="ex-tag ex-ok">Selected</span>
+</div>
+<div class="ex-row"><span>Agents’ enclave<small>A confidential VM for my own agents.</small></span></div>
+<p>This network has no store indexer. Your new indexer will keep the store.</p>
+<div class="ex-ops"><a class="ex-main" href="#cloud-aws-price">Choose a region</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL4 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-aws-kind-title">AWS · Machine type</strong>The two indexers belong to the network. An agents’ enclave belongs to the member.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-aws-price" aria-labelledby="cloud-aws-price-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  AWS</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Where and how big</h3>
+<div class="ex-row"><span>US East (Ohio)<small>42 ms · AMD SEV-SNP · selected</small></span><b>$42/mo</b></div>
+<div class="ex-row"><span>Europe (Ireland)<small>102 ms · AMD SEV-SNP</small></span><b>$38/mo</b></div>
+<div class="ex-chunk">
+<h4>AMD SEV-SNP · AP</h4>
+<div class="ex-row"><span>Custodian<small>AWS</small></span></div>
+<p>AWS, and whoever holds this AWS account, could change what it boots without your devices seeing.</p>
+</div>
+<div class="ex-row"><span>Size<small>4 vCPU · 16 GiB</small></span></div>
+<div class="ex-row"><span>Persistent disk<small>41 GB to move</small></span><b>100 GB</b></div>
+<p>About $42 a month at AWS’s list prices, billed by AWS to AWS account ending 0096.</p>
+<p>Machine, disk and egress included, including the SEV-SNP charge.</p>
+<div class="ex-chunk">
+<p>AWS bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Sign in only in the AWS console on this device. URnetwork never sees your sign-in.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-account">Create</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL5 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-aws-price-title">AWS · Region and price</strong>Select the cheapest eligible region within 50 ms. Fit the disk to the data that will move. A price is an estimate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-aws-create" aria-labelledby="cloud-aws-create-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  AWS</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Creating ravenwood-store</h3>
+<div class="ex-row"><span>Network, disk and VM<small>AWS account ending 0096</small></span><b>Done</b></div>
+<div class="ex-row"><span>Start published image<small>US East (Ohio)</small></span><b>Done</b></div>
+<div class="ex-row"><span>Join Studio<small>One-time invite</small></span><b>Working</b></div>
+<div class="ex-row"><span>Match device<small>Check startup messages</small></span><b>Next</b></div>
+<div class="ex-row"><span>Inbound ports<small>None opened</small></span></div>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="active"></i><i class="pending"></i><i class="pending"></i></div>
+<div class="ex-ops"><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL6 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-aws-create-title">AWS · Progress</strong>Refresh an expired short-lived invite for slow startup. Verify the joining identity against this machine before approval.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-aws-failure" aria-labelledby="cloud-aws-failure-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  AWS</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Couldn’t start the image</h3>
+<div class="ex-row"><span>Network and disk<small>AWS account ending 0096</small></span><b>Created</b></div>
+<div class="ex-row"><span>Machine<small>Boot failed</small></span><b>Check setup</b></div>
+<p>Resources can keep costing money until they’re deleted.</p>
+<div class="ex-ops"><span class="ex-main">Try again</span><span>Delete what was made</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL6 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-aws-failure-title">AWS · Start failed</strong>A failed step names what it created. After an interrupted attempt, start setup again on this device. Never claim that another device can resume it.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-aws-approve" aria-labelledby="cloud-aws-approve-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  AWS</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Approve ravenwood-store?</h3>
+<div class="ex-row"><span>Network<small>Studio</small></span></div>
+<div class="ex-row"><span>Cloud<small>AWS account ending 0096</small></span></div>
+<div class="ex-row"><span>Region<small>US East (Ohio)</small></span></div>
+<div class="ex-row"><span>Size<small>4 vCPU · 16 GiB</small></span></div>
+<div class="ex-row"><span>Evidence<small>AMD SEV-SNP · AP</small></span><b>Checked</b></div>
+<p>Checked: it runs URnetwork’s enclave image 2026.12.1</p>
+<p>AWS, and whoever holds this AWS account, could change what it boots without your devices seeing.</p>
+<div class="ex-row"><span>Disk survives restarts<small>100 GB · persistent</small></span></div>
+<p>About $42 a month at AWS’s list prices, billed by AWS to AWS account ending 0096.</p>
+<div class="ex-chunk">
+<p>AWS bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Sign in only in the AWS console on this device. URnetwork never sees your sign-in.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#cloud-aws-use">Approve</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL7 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-aws-approve-title">AWS · Verified machine</strong>The signed request includes the region and what was reviewed. Check the report against the published measurement before signing on this device.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-aws-fail" aria-labelledby="cloud-aws-fail-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  AWS</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Image check failed</h3>
+<p>The reported image didn’t match the signed release.</p>
+<div class="ex-row"><span>ravenwood-store<small>US East (Ohio)</small></span><b>Deleted</b></div>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL7 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-aws-fail-title">AWS · Evidence failed</strong>Refuse admission. Show Deleted only on confirmed cleanup. Keep a failed cleanup visible for retry.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-aws-use" aria-labelledby="cloud-aws-use-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  AWS</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Use ravenwood-store</h3>
+<div class="ex-row"><span>Store indexer<small>First holder for Studio</small></span><b>Selected</b></div>
+<p>Move this device’s copy first. Other devices will offer to move theirs. Then this machine can receive the network’s mail.</p>
+<div class="ex-ops"><a class="ex-main" href="#cloud-aws-done">Use as store indexer</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL8 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-aws-use-title">AWS · Designate</strong>The Owner designates on this device. With an existing holder, choose mirrors and search or review a storage move. An agents’ enclave goes to T2.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-aws-done" aria-labelledby="cloud-aws-done-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  AWS</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>ravenwood-store is ready</h3>
+<div class="ex-row"><span>AWS account ending 0096<small>US East (Ohio)</small></span></div>
+<div class="ex-row"><span>Indexer enclave<small>4 vCPU · 16 GiB</small></span><b>AMD SEV-SNP · AP</b></div>
+<div class="ex-row"><span>Storage from this device<small>12 GB of 41 GB</small></span><b>Moving</b></div>
+<p>About $42 a month at AWS’s list prices, billed by AWS to AWS account ending 0096.</p>
+<div class="ex-chunk">
+<p>AWS bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Sign in only in the AWS console on this device. URnetwork never sees your sign-in.</p>
+</div>
+<p>Only this device holds its management key. The key can’t create a new machine.</p>
+<div class="ex-ops"><a class="ex-main" href="#cloud-aws-manage">Manage</a><a href="#storage-transfer">View progress</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL9 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-aws-done-title">AWS · Finished</strong>Keep storage progress separate from successful provisioning.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-aws-manage" aria-labelledby="cloud-aws-manage-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  AWS</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>ravenwood-store</h3>
+<span class="ex-tag ex-ok">Running</span>
+<div class="ex-row"><span>Indexer enclave<small>AMD SEV-SNP · AP</small></span></div>
+<div class="ex-row"><span>AWS account ending 0096<small>US East (Ohio)</small></span></div>
+<div class="ex-row"><span>4 vCPU · 16 GiB<small>Persistent disk</small></span><b>100 GB</b></div>
+<p>About $42 a month at AWS’s list prices, billed by AWS to AWS account ending 0096.</p>
+<div class="ex-chunk">
+<p>AWS bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Sign in only in the AWS console on this device. URnetwork never sees your sign-in.</p>
+</div>
+<div class="ex-ops"><span>Stop</span><span>Resize</span><a href="#cloud-delete">Delete</a></div>
+<div class="ex-row"><span>Image update<small>Review a planned move with an AWS stack update.</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL10 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-aws-manage-title">AWS · Manage</strong>Start replaces Stop when the machine is off. Only manage resources created for this machine.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-aws-signin" aria-labelledby="cloud-aws-signin-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  AWS</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Manage on this device</h3>
+<div class="ex-row"><span>ravenwood-store<small>AWS account ending 0096</small></span></div>
+<p>This device has no access yet. Use your own cloud account to give this device its own narrow key.</p>
+<div class="ex-chunk">
+<p>AWS bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Sign in only in the AWS console on this device. URnetwork never sees your sign-in.</p>
+</div>
+<div class="ex-ops"><span class="ex-main">Sign in here</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL10 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-aws-signin-title">AWS · Another device</strong>A managing device signs in independently. It never receives another device’s credential.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-older" aria-labelledby="cloud-older-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Update the app to approve</h3>
+<p>This version can’t display all the requested settings. Review this machine on an updated device.</p>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL7 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-older-title">Older approver</strong>Do not offer partial approval when the signed region, reserve or amount is unknown to this version.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-agent" aria-labelledby="cloud-agent-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>ravenwood-agents</h3>
+<span class="ex-tag ex-hold">Stopped</span>
+<div class="ex-row"><span>Google Cloud · sam-home<small>us-central1 · Intel TDX</small></span><b>A1</b></div>
+<div class="ex-row"><span>4 vCPU · 16 GiB<small>Persistent disk</small></span><b>64 GB</b></div>
+<p>About $28 a month at the illustrated list price while running. Disk charges can continue while stopped.</p>
+<div class="ex-chunk">
+<p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
+</div>
+<div class="ex-ops"><span class="ex-main">Start</span><span>Resize</span><span>Delete</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL10 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-agent-title">Agents’ enclave</strong>An agents’ enclave is a personal harness. It cannot silently become the network’s store.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-remove" aria-labelledby="cloud-remove-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Cloud access open for sam-laptop</h3>
+<p>sam-laptop was removed from your network. Waiting for the cloud to confirm the device’s access is closed.</p>
+<div class="ex-ops"><span class="ex-main">Check again</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL10 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-remove-title">After revocation</strong>Keep the warning visible if the cloud is unavailable.</figcaption>
+</figure>
+<figure class="ex-sheet" id="cloud-delete" aria-labelledby="cloud-delete-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Cloud setup</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Move your storage first</h3>
+<div class="ex-row"><span>ravenwood-store<small>Holds Studio storage</small></span><b>41 GB</b></div>
+<div class="ex-ops"><a class="ex-main" href="#storage-remove">Move storage</a><a href="#storage-export">Export</a></div>
+<p>Deleting this store also deletes the data on its disk.</p>
+<div class="ex-row"><span>Delete the store too<small>Requires separate confirmation</small></span><b>Off</b></div>
+<div class="ex-ops"><span class="ex-off">Delete machine</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL10 · UI-25 · COMPUTE §§4.4, 11.3 and 11.7</small><strong id="cloud-delete-title">Delete a holder</strong>Deleting a machine never silently deletes the store. Offer an explicit choice and require confirmation.</figcaption>
 </figure>
 </div>
 </div>
