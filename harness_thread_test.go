@@ -28,6 +28,7 @@ type harnessThreadTestWorld struct {
 	clone  string
 }
 
+// Give one agent a thread store and a scripted model in the requested mode.
 func newHarnessThreadTestWorld(t *testing.T, lean bool) *harnessThreadTestWorld {
 	t.Helper()
 	// the catalog's entry names the mode, as the verified record would
@@ -104,6 +105,7 @@ func harnessThreadTestRequestHolds(request *InferRequest, text string) bool {
 	return err == nil && strings.Contains(string(encoded), text)
 }
 
+// A guided run gets one reminder before the harness files any remaining work.
 func TestThreadEndCheckGuidedSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, false)
 	filing := `{"threads":[{"kind":"work","title":"fix-cache: 1 commit not pushed","why":"the task asked for the fix, not the push","next":"push fix-cache","where":{"repository":"app","branch":"fix-cache"}}]}`
@@ -156,6 +158,7 @@ func TestThreadEndCheckGuidedSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	}
 }
 
+// A lean run records open work without another model turn.
 func TestThreadEndCheckLeanFilesItselfWithoutAFollowUp(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, true)
 	world.router.script(harnessTextCall("Done. Want me to push it?"))
@@ -193,6 +196,7 @@ func TestThreadEndCheckLeanFilesItselfWithoutAFollowUp(t *testing.T) {
 	}
 }
 
+// Keep the canceled question and its default choice when a run stops.
 func TestThreadEndCheckFilesAStoppedRunsQuestion(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, true)
 	native := world.agent.(*harnessAgent)
@@ -217,6 +221,7 @@ func TestThreadEndCheckFilesAStoppedRunsQuestion(t *testing.T) {
 	}
 }
 
+// Reject invalid filings before they can change the thread store.
 func TestThreadFileToolHoldsItsBounds(t *testing.T) {
 	settings := DefaultThreadSettings()
 	many := []string{}
@@ -253,6 +258,7 @@ func TestThreadFileToolHoldsItsBounds(t *testing.T) {
 	}
 }
 
+// The default list retains a dropped entry and marks its state alongside the title.
 func TestThreadsListShowsDroppedAndFlagsUntrustedTitles(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, true)
 	native := world.agent.(*harnessAgent)
@@ -284,6 +290,7 @@ func TestThreadsListShowsDroppedAndFlagsUntrustedTitles(t *testing.T) {
 	}
 }
 
+// Extract unanswered closing questions while ignoring quotations and code.
 func TestThreadProseCheckIsPrecise(t *testing.T) {
 	settings := DefaultThreadSettings()
 	for text, want := range map[string][]string{
@@ -306,6 +313,7 @@ func TestThreadProseCheckIsPrecise(t *testing.T) {
 	}
 }
 
+// Expose the instructions only in guided mode with a working store.
 func TestThreadsTaughtOnlyInTheStrongHarness(t *testing.T) {
 	store, _ := newThreadTestStore(nil)
 	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
