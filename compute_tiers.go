@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // Compute plans and the decision shared by every client (§48.15).
 package sidecar
@@ -62,12 +62,11 @@ type ComputeTiers struct {
 	Requests    []*ComputePlanRequest `json:"requests,omitempty"`
 }
 
-// The only kinds of work a device may name in a compute request.
+// The device's request actions, alongside the storage action named by EVS.
 const (
 	ComputeActionModel   = "model"
 	ComputeActionEnclave = "enclave"
 	ComputeActionSearch  = "search"
-	ComputeActionStorage = "storage"
 )
 
 // The facts about a particular refusal that affect the choice of sheet.

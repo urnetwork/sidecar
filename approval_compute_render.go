@@ -45,6 +45,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Every Cathedral card shows the owner's badge in place of a TEE label
+// (Q-CATH-8), including approvals read on a vault-only device.
+const EnclaveCathedralBadge = "Cathedral: URnetwork and Cathedral can run commands inside"
+
 // The version-5 render's bounds (QD-702). The package-level render reads DefaultApprovalComputeRenderSettings(), as
 // the action rules read DefaultCanonicalActionSettings(); threading each device's own instance through is the review
 // phase's settings sweep (QD-706).

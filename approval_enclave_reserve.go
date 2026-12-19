@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // QD-1961, QD-1962. Freeze the launch's reserve before signing. The
 // broker must never resolve a role or keeper default a second time.

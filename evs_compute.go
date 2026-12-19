@@ -13,6 +13,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A hosted write can report a storage refusal on any EVS transport.
+// Only a device with a compute client can show the offer.
+const ComputeActionStorage = "storage"
+
 // Held by legs with the network compute client.
 type evsComputeHost interface {
 	checkHostedStorage(ctx context.Context, addedBytes int64) error
