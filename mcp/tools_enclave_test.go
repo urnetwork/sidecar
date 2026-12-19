@@ -15,6 +15,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // The actual MCP call path refuses before resolving a target. A
@@ -91,8 +92,11 @@ func TestMcpEnclaveExecKind24WhenEgressNotNone(t *testing.T) {
 // One live connection, one pending id and one current argument set.
 // A missing, concurrent or disconnected wait never becomes a create.
 func TestMcpEnclavePendingLaunch(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	server := newTestMcpServer(newFakeMcpDaemon(), clock)
+	server.settings.Mcp.SessionCallCount = 1
 	start := func() *McpSession {
-		return &McpSession{limits: &mcpSessionLimits{slots: make(chan struct{}, 1)}}
+		return server.newSession(&sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp})
 	}
 	id, network, run := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	s := start()
