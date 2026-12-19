@@ -282,6 +282,14 @@
         {"number":17,"name":"seller_choice","kind":"string"},
         {"number":18,"name":"exit","kind":"string"}
       ]
+    },
+    {
+      "name": "urnetwork.sidecar.ProgramAgentBody",
+      "fields": [
+        {"number":1,"name":"spec_json","kind":"bytes"},
+        {"number":2,"name":"role","kind":"string"},
+        {"number":3,"name":"plan_model_picked","kind":"bool"}
+      ]
     }
   ],
   "enums": [
@@ -461,6 +469,7 @@
         {"number":6152,"name":"SIGNED_ATTACH_ORIGIN"},
         {"number":6153,"name":"SIGNED_DISCLOSURE_ACK"},
         {"number":6154,"name":"SIGNED_ENCLAVE_SETUP"},
+        {"number":6156,"name":"SIGNED_HUMAN_INPUT"},
         {"number":6401,"name":"SIGNED_BRIDGE_BLOCK"},
         {"number":6402,"name":"SIGNED_BRIDGE_ADDRESS"},
         {"number":6403,"name":"SIGNED_BRIDGE_ROUTE"},

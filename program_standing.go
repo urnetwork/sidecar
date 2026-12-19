@@ -120,9 +120,15 @@ func (self *programStandingRegistryModels) StandingModel(model string) (*Program
 		return nil, err
 	}
 	id := inferDisclosurePrefix + name.Provider
+	if ProgramPlanModel(model) {
+		id = PlanDisclosureId(name.Provider)
+	}
 	disclosure, err := registry.Disclosure(id)
 	if err != nil {
 		return nil, err
+	}
+	if ProgramPlanModel(model) {
+		return &ProgramStandingModel{Label: ComputeLabelNone, DisclosureId: id, DisclosureVersion: disclosure.Version()}, nil
 	}
 	if disclosure.Label == "" {
 		return nil, fmt.Errorf("%w: the policy names no label for the model's provider", ErrProgramStandingInvalid)
@@ -555,6 +561,9 @@ func (self *ProgramStanding) build(version *ProgramVersion, request *ProgramStan
 	}
 	pauseLimitMinutes, err := programStandingMinutes("the pause limit", pauseLimit, self.program.PauseLimitMin, self.program.PauseLimitMax)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkProgramPlans(program); err != nil {
 		return nil, err
 	}
 	agents := []*ProgramStandingAgent{}

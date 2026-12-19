@@ -342,6 +342,9 @@ func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result
 	if err != nil {
 		return nil, err
 	}
+	if err := checkProgramPlans(start.Version.Program); err != nil {
+		return nil, err
+	}
 	scheduled := &ProgramScheduledStart{RunId: result.RunId, ApprovalId: approvalId, Due: result.Due, Version: start.Version, Approval: start.Scope}
 	if window := trigger.Window(); window != 0 {
 		scheduled.Deadline = clockOrReal(self.Clock).Now().Add(window)

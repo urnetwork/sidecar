@@ -68,6 +68,8 @@ var testWireLockMessages = []protoreflect.FullName{
 	"urnetwork.sidecar.WebAuthnEvidence",
 	// C-26 freezes the receipt including placement fields 16 and 17 and exit 18.
 	"urnetwork.sidecar.ModelCallBody",
+	// QD-2035 reserves field 3 for an explicit personal plan choice.
+	"urnetwork.sidecar.ProgramAgentBody",
 }
 
 // The registries and codes whose numbers are permanent once released (§6.11).

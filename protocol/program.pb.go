@@ -203,11 +203,12 @@ func (x *ProgramBody) GetStartingPrompt() string {
 }
 
 type ProgramAgentBody struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SpecJson      []byte                 `protobuf:"bytes,1,opt,name=spec_json,json=specJson,proto3" json:"spec_json,omitempty"` // §7.4's HarnessAgentSpec in RFC 8785 canonical JSON
-	Role          string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	SpecJson        []byte                 `protobuf:"bytes,1,opt,name=spec_json,json=specJson,proto3" json:"spec_json,omitempty"` // §7.4's HarnessAgentSpec in RFC 8785 canonical JSON
+	Role            string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
+	PlanModelPicked bool                   `protobuf:"varint,3,opt,name=plan_model_picked,json=planModelPicked,proto3" json:"plan_model_picked,omitempty"` // personal selection for this program, agent and model (QD-2035)
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ProgramAgentBody) Reset() {
@@ -252,6 +253,13 @@ func (x *ProgramAgentBody) GetRole() string {
 		return x.Role
 	}
 	return ""
+}
+
+func (x *ProgramAgentBody) GetPlanModelPicked() bool {
+	if x != nil {
+		return x.PlanModelPicked
+	}
+	return false
 }
 
 type ProgramEdgeBody struct {
@@ -792,10 +800,11 @@ const file_protocol_program_proto_rawDesc = "" +
 	"\rtemplate_json\x18\x10 \x01(\fR\ftemplateJson\x12\x1f\n" +
 	"\vimport_json\x18\x11 \x01(\fR\n" +
 	"importJson\x12'\n" +
-	"\x0fstarting_prompt\x18\x12 \x01(\tR\x0estartingPrompt\"C\n" +
+	"\x0fstarting_prompt\x18\x12 \x01(\tR\x0estartingPrompt\"o\n" +
 	"\x10ProgramAgentBody\x12\x1b\n" +
 	"\tspec_json\x18\x01 \x01(\fR\bspecJson\x12\x12\n" +
-	"\x04role\x18\x02 \x01(\tR\x04role\"I\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\x12*\n" +
+	"\x11plan_model_picked\x18\x03 \x01(\bR\x0fplanModelPicked\"I\n" +
 	"\x0fProgramEdgeBody\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x12\n" +
