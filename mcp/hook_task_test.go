@@ -19,50 +19,48 @@ import (
 func TestAttachedHookEndOfTurn(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
 	for _, harness := range []string{"codex", "claude", "gemini", "grok", "agy", "copilot"} {
-		t.Run(harness, func(t *testing.T) {
-			var trace struct {
-				Event  json.RawMessage   `json:"event"`
-				Answer map[string]string `json:"answer"`
+		var trace struct {
+			Event  json.RawMessage   `json:"event"`
+			Answer map[string]string `json:"answer"`
+		}
+		data, err := os.ReadFile(filepath.Join("..", "testdata", "harness", "attached", harness, "fake-turn.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &trace); err != nil {
+			t.Fatal(err)
+		}
+		adapter, ok := HookAdapterFor(harness)
+		if !ok {
+			t.Fatal("unregistered hook")
+		}
+		event, err := adapter.Parse(trace.Event, ingest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := &HookTaskReply{Version: 1, Session: "fake-session", Kind: "task", Text: "local synthetic task"}
+		expected, _ := json.Marshal(trace.Answer)
+		if got := reply.Answer(event, ingest.PayloadByteCount); string(got) != string(expected) {
+			t.Fatalf("event %+v, got %q, want %q", event, got, expected)
+		}
+		for _, change := range []func(*HookEvent, *HookTaskReply){
+			func(event *HookEvent, _ *HookTaskReply) { event.Drifted = true },
+			func(event *HookEvent, _ *HookTaskReply) { event.Unknown = true },
+			func(event *HookEvent, _ *HookTaskReply) { event.HarnessEvent = "SubagentStop" },
+			func(event *HookEvent, _ *HookTaskReply) { event.Kind = HookEventUserPrompt },
+			func(_ *HookEvent, reply *HookTaskReply) { reply.Version = 2 },
+			func(_ *HookEvent, reply *HookTaskReply) { reply.Session = "another" },
+			func(_ *HookEvent, reply *HookTaskReply) { reply.Decision = "allow" },
+		} {
+			e, r := *event, *reply
+			change(&e, &r)
+			if got := r.Answer(&e, ingest.PayloadByteCount); got != nil {
+				t.Fatalf("changed reply %s", got)
 			}
-			data, err := os.ReadFile(filepath.Join("..", "testdata", "harness", "attached", harness, "fake-turn.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal(data, &trace); err != nil {
-				t.Fatal(err)
-			}
-			adapter, ok := HookAdapterFor(harness)
-			if !ok {
-				t.Fatal("unregistered hook")
-			}
-			event, err := adapter.Parse(trace.Event, ingest)
-			if err != nil {
-				t.Fatal(err)
-			}
-			reply := &HookTaskReply{Version: 1, Session: "fake-session", Kind: "task", Text: "local synthetic task"}
-			expected, _ := json.Marshal(trace.Answer)
-			if got := reply.Answer(event, ingest.PayloadByteCount); string(got) != string(expected) {
-				t.Fatalf("event %+v, got %q, want %q", event, got, expected)
-			}
-			for _, change := range []func(*HookEvent, *HookTaskReply){
-				func(event *HookEvent, _ *HookTaskReply) { event.Drifted = true },
-				func(event *HookEvent, _ *HookTaskReply) { event.Unknown = true },
-				func(event *HookEvent, _ *HookTaskReply) { event.HarnessEvent = "SubagentStop" },
-				func(event *HookEvent, _ *HookTaskReply) { event.Kind = HookEventUserPrompt },
-				func(_ *HookEvent, reply *HookTaskReply) { reply.Version = 2 },
-				func(_ *HookEvent, reply *HookTaskReply) { reply.Session = "another" },
-				func(_ *HookEvent, reply *HookTaskReply) { reply.Decision = "allow" },
-			} {
-				e, r := *event, *reply
-				change(&e, &r)
-				if got := r.Answer(&e, ingest.PayloadByteCount); got != nil {
-					t.Fatalf("changed reply %s", got)
-				}
-			}
-			if got := reply.Answer(event, int64(len(expected)-1)); got != nil {
-				t.Fatal("truncated reply")
-			}
-		})
+		}
+		if got := reply.Answer(event, int64(len(expected)-1)); got != nil {
+			t.Fatal("truncated reply")
+		}
 	}
 }
 

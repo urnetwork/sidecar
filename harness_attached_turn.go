@@ -129,14 +129,14 @@ func (self *AttachedHarnessHost) Complete(ctx context.Context, relay *AttachedHa
 
 // An adapter may report a single permission without supplying any answer.
 // The requesting device receives only the session's actual prompt.
-func (self *AttachedHarnessHost) prompt(ctx context.Context, relay *AttachedHarnessRelay, name, path, tool, text string, canRelay bool) (*attachedReservation, AgentMessageId, time.Time, error) {
+func (self *AttachedHarnessHost) prompt(ctx context.Context, relay *AttachedHarnessRelay, name, path string, task AgentThreadId, tool, text string, canRelay bool) (*attachedReservation, AgentMessageId, time.Time, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	vault, session, held, card, _, err := self.active(ctx, relay, name, path)
 	if err != nil {
 		return nil, AgentMessageId{}, time.Time{}, err
 	}
-	if held == nil || card.withdrawing || int(card.latest) >= vault.agents.settings.Attached.ProgressMaxCount-2 {
+	if held == nil || task == (AgentThreadId{}) || held.opening.Message.Thread != task || card.withdrawing || int(card.latest) >= vault.agents.settings.Attached.ProgressMaxCount-2 {
 		return nil, AgentMessageId{}, time.Time{}, errAttachedStale
 	}
 	if err := self.checkTask(ctx, vault, session, card); err != nil {
@@ -190,8 +190,8 @@ func (self *AttachedHarnessHost) decision(ctx context.Context, relay *AttachedHa
 
 // Only allow or deny for this one live prompt may be returned. No answer,
 // timeout, disconnection or read failure leaves it at the session's own UI.
-func (self *AttachedHarnessHost) Permission(ctx context.Context, relay *AttachedHarnessRelay, name, path, tool, text string, canRelay bool) (string, error) {
-	held, id, deadline, err := self.prompt(ctx, relay, name, path, tool, text, canRelay)
+func (self *AttachedHarnessHost) PermissionFor(ctx context.Context, relay *AttachedHarnessRelay, name, path string, task AgentThreadId, tool, text string, canRelay bool) (string, error) {
+	held, id, deadline, err := self.prompt(ctx, relay, name, path, task, tool, text, canRelay)
 	if err != nil || held == nil {
 		return "", err
 	}
@@ -234,7 +234,7 @@ func (self *AttachedHarnessHost) arm() {
 		self.stateLock.Unlock()
 		for _, session := range collected {
 			ctx := context.Background()
-			self.Next(ctx, session.relay, session.session.Session, session.session.Path, false)
+			self.pollDelivery(ctx, session)
 			self.Working(ctx, session.relay, session.session.Session, session.session.Path)
 		}
 		self.stateLock.Lock()

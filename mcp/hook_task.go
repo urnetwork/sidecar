@@ -174,14 +174,14 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 		if json.Unmarshal(payload, &request) != nil || request.Tool == "" || len(request.Input) == 0 {
 			return nil
 		}
-		answer, err := host.Permission(ctx, relay, route.Session, route.Path, request.Tool, request.Tool+"\n"+string(request.Input), true)
+		answer, err := host.PermissionFor(ctx, relay, route.Session, route.Path, route.Active, request.Tool, request.Tool+"\n"+string(request.Input), true)
 		if err != nil || answer != "allow" && answer != "deny" {
 			return nil
 		}
 		reply.Kind, reply.Decision = "permission", answer
 		return reply
 	}
-	if route.Path != "hook" {
+	if route.Path != "hook" && !(active && route.Path != "app-server" && event.Kind == HookEventStop) {
 		return nil
 	}
 	switch event.Kind {
@@ -218,6 +218,9 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 				reply.Kind = "stop"
 				return reply
 			}
+		}
+		if route.Path != "hook" {
+			return nil
 		}
 		next, err := host.Next(ctx, relay, route.Session, route.Path, true)
 		if err != nil || next == nil {
