@@ -305,6 +305,22 @@ func TestSessionEnclaveLossIsIndependentOfRevocation(t *testing.T) {
 			t.Fatal("missing or conflicting loss accepted")
 		}
 	}
+	for _, change := range []func(*RecordReadEntry){
+		func(entry *RecordReadEntry) { entry.Body = nil },
+		func(entry *RecordReadEntry) { entry.BodyInvalid = true },
+		func(entry *RecordReadEntry) { entry.BodyGeneric = true },
+		func(entry *RecordReadEntry) { entry.Flagged = true },
+		func(entry *RecordReadEntry) { entry.EntryId = NewId() },
+		func(entry *RecordReadEntry) { entry.Header.Header.Source = uint32(RecordSourceAgent) },
+	} {
+		uncertain := event(enclaveRecordLost, enclaveRecordLoss)
+		change(uncertain)
+		for _, entries := range [][]*RecordReadEntry{{loss, uncertain}, {uncertain, loss}} {
+			if _, ok := pair.observedLoss(entries, vault, writer); ok {
+				t.Fatal("a valid loss hid an uncertain observation")
+			}
+		}
+	}
 	loss.Header.Header.WriterSidecarId = NewId().Bytes()
 	if _, ok := pair.observedLoss([]*RecordReadEntry{loss}, vault, writer); ok {
 		t.Fatal("wrong signer accepted")

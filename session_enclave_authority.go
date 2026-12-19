@@ -68,18 +68,45 @@ func (self sessionEnclaveAdmissionPair) admissions(old, current *bridge.SidecarR
 		})
 }
 
-// A verified record may have an absent or erased body. Only a live,
-// observed and unambiguous loss of this exact machine is sufficient.
+// Copy the observations with the completeness bit under the same lock.
+// A stream still waiting on a pin might contain a conflicting stop.
+func (self *RecordReader) enclaveObservations(vault Id) []*RecordReadEntry {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[vault]
+	if log == nil || !log.complete {
+		return nil
+	}
+	var entries []*RecordReadEntry
+	for _, entry := range log.ordered {
+		if entry.matchesKind([]RecordKind{RecordKindEnclave}) {
+			entries = append(entries, entry.clone())
+		}
+	}
+	return entries
+}
+
+// Independent sponsor devices can observe the same loss before either
+// revokes the machine. Verify all witnesses, then compare the least
+// signed ID on each read. No observation grants a second lease.
 func (self sessionEnclaveAdmissionPair) observedLoss(entries []*RecordReadEntry, vault Id, writer func(Id) bool) (Id, bool) {
+	expected := &protocol.EnclaveEntryBody{
+		EnclaveId: self.Previous.EnclaveId.Bytes(), Incarnation: self.Previous.Incarnation,
+		SidecarId: self.Previous.SidecarId.Bytes(), Role: uint32(protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS),
+		Provider: self.Provider, Event: enclaveRecordLost, Cause: enclaveRecordLoss,
+	}
+	witnesses := make(map[Id]Id)
 	var loss Id
 	for _, entry := range entries {
 		if !entry.matchesKind([]RecordKind{RecordKindEnclave}) || entry.LogId != vault ||
-			entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric || len(entry.Body) == 0 {
-			continue
+			entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric || len(entry.Body) == 0 || entry.Flagged {
+			return Id{}, false
 		}
 		var body protocol.EnclaveEntryBody
-		if proto.Unmarshal(entry.Body, &body) != nil || !bytes.Equal(body.EnclaveId, self.Previous.EnclaveId.Bytes()) ||
-			body.Incarnation != self.Previous.Incarnation {
+		if proto.Unmarshal(entry.Body, &body) != nil || RecordBodyValidate(RecordKindEnclave, &body) != nil {
+			return Id{}, false
+		}
+		if !bytes.Equal(body.EnclaveId, expected.EnclaveId) || body.Incarnation != expected.Incarnation {
 			continue
 		}
 		if body.Event == enclaveRecordStop {
@@ -90,15 +117,18 @@ func (self sessionEnclaveAdmissionPair) observedLoss(entries []*RecordReadEntry,
 		}
 		header := entry.Header.Header
 		device, err := IdFromBytes(header.GetWriterSidecarId())
-		if err != nil || !writer(device) || entry.EntryId == (Id{}) || loss != (Id{}) && loss != entry.EntryId ||
+		if err != nil || device == (Id{}) || !writer(device) || entry.EntryId == (Id{}) ||
 			!bytes.Equal(header.GetLogId(), vault.Bytes()) || RecordSource(header.GetSource()) != RecordSourceObserved ||
-			entry.Flagged || RecordBodyValidate(RecordKindEnclave, &body) != nil ||
-			body.Cause != enclaveRecordLoss || body.Provider != self.Provider ||
-			body.Role != uint32(protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS) ||
-			!bytes.Equal(body.SidecarId, self.Previous.SidecarId.Bytes()) {
+			!bytes.Equal(header.GetEntryId(), entry.EntryId.Bytes()) || !proto.Equal(&body, expected) {
 			return Id{}, false
 		}
-		loss = entry.EntryId
+		if prior, ok := witnesses[entry.EntryId]; ok && prior != device {
+			return Id{}, false
+		}
+		witnesses[entry.EntryId] = device
+		if loss == (Id{}) || entry.EntryId.Cmp(loss) < 0 {
+			loss = entry.EntryId
+		}
 	}
 	return loss, loss != (Id{})
 }
@@ -147,7 +177,7 @@ func (self *sessionEnclaveSuccessor) admission(ctx context.Context) (sessionEncl
 	}); err != nil {
 		return none, err
 	}
-	entries, _ := reader.EntriesOfKinds(view.read.vaultId, 0, RecordKindEnclave)
+	entries := reader.enclaveObservations(view.read.vaultId)
 	state, err := self.owner.verifiedConfigState()
 	if err != nil || state == nil || state.NetworkId() != vault.repo.Client().NetworkId() ||
 		!pair.admissions(state.SidecarRow(pair.Previous.SidecarId), state.SidecarRow(target.SidecarId)) ||

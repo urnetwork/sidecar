@@ -9,7 +9,92 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
+
+// Two independently signed reports can corroborate one loss. Every
+// authority read must still check both signers, even after finding the
+// least entry ID. A stop signed later invalidates both orders.
+func TestSessionEnclaveSignedLossCorroboration(t *testing.T) {
+	ctx := t.Context()
+	world := newTestRecordWorld(t)
+	one, two, observer := world.device(true), world.device(true), world.device(true)
+	first, second := one.open(), two.open()
+	reader := observer.open().Reader()
+	target := sidecar.EnclaveLifecycleTarget{EnclaveId: sidecar.NewId(), Incarnation: 1, SidecarId: sidecar.NewId()}
+	provider := sidecar.EnclaveProviderCathedral
+	appendEvent := func(record *sidecar.SidecarRecord, event, cause uint32) sidecar.Id {
+		t.Helper()
+		ref := testRecordAppend(t, record, &sidecar.RecordDraft{
+			Kind: sidecar.RecordKindEnclave, Source: sidecar.RecordSourceObserved, NoSession: true,
+			Body: &protocol.EnclaveEntryBody{
+				EnclaveId: target.EnclaveId.Bytes(), Incarnation: target.Incarnation,
+				SidecarId: target.SidecarId.Bytes(), Role: uint32(protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS),
+				Provider: provider, Event: event, Cause: cause,
+			},
+		})
+		if err := record.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return ref.EntryId
+	}
+	read := func() {
+		t.Helper()
+		if err := reader.Sync(ctx, world.vaultId); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reader.FetchBodies(ctx, world.vaultId, func(entry *sidecar.RecordReadEntry) bool {
+			return entry.Kind() == sidecar.RecordKindEnclave
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Kind 57 event 6 and cause 4 are a provider loss (§11.12).
+	a, b := appendEvent(first, 6, 4), appendEvent(second, 6, 4)
+	if a == b {
+		t.Fatal("the two signed observations must be distinct")
+	}
+	least := a
+	if b.Cmp(a) < 0 {
+		least = b
+	}
+	read()
+	var revoked sidecar.Id
+	current := func(id sidecar.Id) bool {
+		return id != revoked && (id == one.sidecarId || id == two.sidecarId)
+	}
+	for _, reverse := range []bool{false, true} {
+		check := func(subject sidecar.EnclaveLifecycleTarget, code string, want bool) {
+			t.Helper()
+			id, ok := reader.EnclaveLossForTest(world.vaultId, subject, code, reverse, current)
+			if ok != want || ok && id != least || !ok && id != (sidecar.Id{}) {
+				t.Fatalf("observation order reversed=%v: witness %v, accepted=%v, want %v", reverse, id, ok, want)
+			}
+		}
+		check(target, provider, true)
+		for _, device := range []sidecar.Id{one.sidecarId, two.sidecarId} {
+			revoked = device
+			check(target, provider, false)
+			revoked = sidecar.Id{}
+			check(target, provider, true)
+		}
+		stale := target
+		stale.SidecarId = sidecar.NewId()
+		check(stale, provider, false)
+		stale = target
+		stale.Incarnation++
+		check(stale, provider, false)
+		check(target, "other", false)
+	}
+	// Event 3 with cause 1 is a person's stop of that same incarnation.
+	appendEvent(second, 3, 1)
+	read()
+	for _, reverse := range []bool{false, true} {
+		if _, ok := reader.EnclaveLossForTest(world.vaultId, target, provider, reverse, current); ok {
+			t.Fatal("the corroboration overrode a conflicting stop")
+		}
+	}
+}
 
 // A new continuation may neither discard prior marks nor choose another
 // agent, writer, program or ancestor. The preview never dispatches work.
