@@ -194,72 +194,78 @@ func TestAttachedSubagentWithdraw(t *testing.T) {
 		"changed image", "changed session", "changed login", "cancelled", "other model", "stale snapshot",
 		"unsealed full id", "unknown alias", "duplicate id", "duplicate effort", "unsupported effort", "missing effort",
 	} {
-		t.Run(reason, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			observation, source := testSubagentObservation(t, "claude", "2.1.334", "hook")
-			commands, relay, hook := observation.commands, observation.relay, observation.hook
-			hook.Models = []sidecar.AttachedHarnessModel{{Id: "stale"}}
-			hook.ModelsCurrent = func(context.Context) bool { return true }
-			hook.RestoreModel = true
-			expectedReads := 0
-			switch reason {
-			case "release":
-				commands.releases = nil
-			case "pin":
-				commands.pin = sidecar.AttachedDeliveryPin
-			case "duplicate":
-				commands.releases = append(commands.releases, commands.releases[0])
-			case "install":
-				commands.binder.server.settings.Ingest.InstallHarnesses = nil
-			case "seal":
-				commands.binder.configCheck = func(context.Context, string, string) (bool, error) { return true, nil }
-			case "agent":
-				relay.Agent = "different"
-			case "network":
-				hook.NetworkId = sidecar.NewId()
-			case "session":
-				hook.Session = "other"
-			case "path":
-				hook.ModelPath = "channel"
-			case "process":
-				commands.processes.(*testClaimProcessTable).process.Identity.StartMillis++
-			case "closed":
-				relay.Current = func() bool { return false }
-			default:
-				expectedReads = 1
-				switch reason {
-				case "changed image":
-					source.onRead = func() { source.identity.sha256[0]++ }
-				case "changed session":
-					source.onRead = func() { source.identity.session = "changed" }
-				case "changed login":
-					source.onRead = func() { source.identity.generation = sidecar.NewId() }
-				case "cancelled":
-					source.onRead = cancel
-				case "other model":
-					source.claude.session.model = "other"
-				case "stale snapshot":
-					source.claude.session.identity.path = "channel"
-				case "unsealed full id":
-					source.claude.models[2].fileSha256 = [sha256.Size]byte{}
-				case "unknown alias":
-					source.claude.models[1].id = "default"
-				case "duplicate id":
-					source.claude.models[1].id = "opus"
-				case "duplicate effort":
-					source.claude.models[1].efforts = []string{"low", "low"}
-				case "unsupported effort":
-					source.claude.models[1].efforts = []string{"ultra"}
-				case "missing effort":
-					source.claude.models[1].efforts = nil
-				}
-			}
-			commands.bindSubagentModels(ctx, relay, hook, "hook")
-			if source.reads != expectedReads || hook.Model != "claude-sonnet-5" || hook.Models == nil ||
-				len(hook.Models) != 0 || hook.RestoreModel || hook.ModelsCurrent != nil {
-				t.Fatalf("account reads %d, offered %+v", source.reads, hook.Models)
-			}
-		})
+		testAttachedSubagentWithdraw(t, reason)
+	}
+}
+
+// Give each refusal its own registration and cancel the lookup before
+// moving to the next case, including when a refusal check fails.
+func testAttachedSubagentWithdraw(t *testing.T, reason string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	observation, source := testSubagentObservation(t, "claude", "2.1.334", "hook")
+	commands, relay, hook := observation.commands, observation.relay, observation.hook
+	hook.Models = []sidecar.AttachedHarnessModel{{Id: "stale"}}
+	hook.ModelsCurrent = func(context.Context) bool { return true }
+	hook.RestoreModel = true
+	expectedReads := 0
+	switch reason {
+	case "release":
+		commands.releases = nil
+	case "pin":
+		commands.pin = sidecar.AttachedDeliveryPin
+	case "duplicate":
+		commands.releases = append(commands.releases, commands.releases[0])
+	case "install":
+		commands.binder.server.settings.Ingest.InstallHarnesses = nil
+	case "seal":
+		commands.binder.configCheck = func(context.Context, string, string) (bool, error) { return true, nil }
+	case "agent":
+		relay.Agent = "different"
+	case "network":
+		hook.NetworkId = sidecar.NewId()
+	case "session":
+		hook.Session = "other"
+	case "path":
+		hook.ModelPath = "channel"
+	case "process":
+		commands.processes.(*testClaimProcessTable).process.Identity.StartMillis++
+	case "closed":
+		relay.Current = func() bool { return false }
+	default:
+		expectedReads = 1
+		switch reason {
+		case "changed image":
+			source.onRead = func() { source.identity.sha256[0]++ }
+		case "changed session":
+			source.onRead = func() { source.identity.session = "changed" }
+		case "changed login":
+			source.onRead = func() { source.identity.generation = sidecar.NewId() }
+		case "cancelled":
+			source.onRead = cancel
+		case "other model":
+			source.claude.session.model = "other"
+		case "stale snapshot":
+			source.claude.session.identity.path = "channel"
+		case "unsealed full id":
+			source.claude.models[2].fileSha256 = [sha256.Size]byte{}
+		case "unknown alias":
+			source.claude.models[1].id = "default"
+		case "duplicate id":
+			source.claude.models[1].id = "opus"
+		case "duplicate effort":
+			source.claude.models[1].efforts = []string{"low", "low"}
+		case "unsupported effort":
+			source.claude.models[1].efforts = []string{"ultra"}
+		case "missing effort":
+			source.claude.models[1].efforts = nil
+		}
+	}
+	commands.bindSubagentModels(ctx, relay, hook, "hook")
+	if source.reads != expectedReads || hook.Model != "claude-sonnet-5" || hook.Models == nil ||
+		len(hook.Models) != 0 || hook.RestoreModel || hook.ModelsCurrent != nil {
+		t.Errorf("%s: account reads %d, want %d, model %q, offers %#v, restore %t, current proof %t",
+			reason, source.reads, expectedReads, hook.Model, hook.Models, hook.RestoreModel, hook.ModelsCurrent != nil)
 	}
 }
