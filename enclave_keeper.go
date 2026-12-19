@@ -70,6 +70,7 @@ type EnclaveKeeperCard struct {
 	Replace         bool
 	AskPerson       bool
 	MakeBeforeBreak bool
+	replacement     EnclaveProfileReplacement
 }
 
 // A pass uses the verified store's authority and settings. A failed read
@@ -81,6 +82,12 @@ type EnclaveKeeper struct {
 	Observe    func(context.Context, EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error)
 	RevokeLost func(context.Context, EnclaveLifecycleTarget) error
 	StartNext  func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error
+	// A trusted replacement host must verify the fresh image and placement,
+	// unchanged authority, rates and reserve, normal limits and notifications.
+	// Reserve one independent effect for this profile. StartNext must compare
+	// that reservation at dispatch and retain both charges until the verified
+	// indexer handoff has actually drained and stopped the old incarnation.
+	AuthorizeReplacement func(context.Context, EnclaveProfileReplacement) error
 }
 
 // The keeper acts only after the admitted incarnation reached step 9.
@@ -159,8 +166,16 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		}
 		card.Expiring = true
 		card.Expired = !now.Before(facts.Expires)
-		card.Replace = (canStart || (file.Keeper == nil && authority)) && placed && !facts.CatalogOut
+		card.Replace = canStart && placed && !card.Expired && !facts.CatalogOut && !facts.ProviderLost && !facts.Revoked &&
+			self.AuthorizeReplacement != nil && self.StartNext != nil && read.Version != 0 && len(read.PassedOver) == 0 &&
+			read.WriterSidecarId != (Id{}) && (EnclaveCloudKnown(file.Provider) || view.GetPricePerHour() > 0)
 		card.MakeBeforeBreak = card.Replace && indexer
+		if card.Replace {
+			card.replacement = EnclaveProfileReplacement{Target: target, Keeper: place.sidecarId, Member: place.memberId,
+				Writer: read.WriterSidecarId, Version: read.Version, Vault: place.vaultId, BootstrapSha256: hash,
+				ExpiresMs: facts.Expires.UnixMilli(), Provider: file.Provider, Label: file.Label,
+				Shape: file.Shape, Role: file.Role, Egress: file.Egress, HourNanoUsd: view.GetPricePerHour(), MakeBeforeBreak: indexer}
+		}
 		card.AskPerson = !card.Replace
 		return card, nil
 	case protocol.EnclaveState_ENCLAVE_STATE_FAILED:
@@ -188,9 +203,15 @@ func (self *EnclaveKeeper) Housekeep(ctx context.Context, enclaveId Id) (*Enclav
 	if err != nil {
 		return nil, err
 	}
+	if !enclaveHousekeepCurrent(ctx) {
+		return card, ErrSidecarGateDenied
+	}
 	if card.RevokeLost {
 		if self.RevokeLost == nil {
 			return card, ErrEnclaveSettingsUnavailable
+		}
+		if !enclaveHousekeepClaim(ctx, card.Target, true) {
+			return card, ErrEnclaveLaunchPending
 		}
 		if err := self.RevokeLost(ctx, card.Target); err != nil {
 			return card, err
@@ -200,16 +221,22 @@ func (self *EnclaveKeeper) Housekeep(ctx context.Context, enclaveId Id) (*Enclav
 		if err != nil {
 			return nil, err
 		}
-		if card.Target != original {
+		if card.Target != original || !enclaveHousekeepCurrent(ctx) {
 			return nil, ErrEnclaveSettingsConflict
 		}
 	}
-	if card.Restart || card.Replace {
+	if card.Replace {
+		return card, self.replaceProfile(ctx, card.replacement)
+	}
+	if card.Restart {
 		if self.StartNext == nil {
 			return card, ErrEnclaveSettingsUnavailable
 		}
 		if err := ctx.Err(); err != nil {
 			return card, err
+		}
+		if !enclaveHousekeepClaim(ctx, card.Target, false) {
+			return card, ErrEnclaveLaunchPending
 		}
 		return card, self.StartNext(ctx, card.Target, card.MakeBeforeBreak)
 	}

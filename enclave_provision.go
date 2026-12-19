@@ -94,35 +94,7 @@ func (self *Sidecar) InstallEnclaveProvisioner(source EnclaveProvisionSource, co
 	host := &EnclaveProvisioner{EnclaveProvisionSource: source, device: self, client: client, store: store, verifier: verifier,
 		admitter: admitter, recorder: record, gate: gate, lifecycle: &lifecycle}
 	lifecycle.RecordStop = record.Stop
-	lifecycle.RequestStart = func(ctx context.Context, target EnclaveLifecycleTarget) (EnclaveLifecycleTarget, error) {
-		return host.restart(ctx, target, EnclaveStartPerson)
-	}
-	keeper := *controls.Keeper
-	keeper.StartNext = func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error {
-		if makeBeforeBreak {
-			return ErrSidecarGateDenied
-		}
-		_, err := host.restart(ctx, target, EnclaveStartKeeper)
-		return err
-	}
-	lifecycle.Keeper = &keeper
-	lifecycle.RequestStop = func(ctx context.Context, target EnclaveLifecycleTarget) error {
-		view, err := client.endRoom(ctx, target.EnclaveId, target.Incarnation, false)
-		if err != nil {
-			return err
-		}
-		if view.State != protocol.EnclaveState_ENCLAVE_STATE_STOPPED && view.State != protocol.EnclaveState_ENCLAVE_STATE_STOPPING {
-			return ErrEnclaveLaunchChanged
-		}
-		return nil
-	}
-	lifecycle.Destroy = func(ctx context.Context, target EnclaveLifecycleTarget, key []byte) error {
-		if len(key) != sha256.Size {
-			return ErrSidecarGateDenied
-		}
-		_, err := client.endRoom(ctx, target.EnclaveId, target.Incarnation, true)
-		return err
-	}
+	host.bindLifecycle()
 	return self.InstallEnclaveLaunchHost(host)
 }
 
@@ -147,6 +119,9 @@ type enclaveAttempt struct {
 // Revalidate the sponsor and freshness ticket on every sensitive step.
 // An older acknowledged disclosure under grace never admits a new room.
 func (self *enclaveAttempt) current(ctx context.Context) error {
+	if !enclaveHousekeepCurrent(ctx) {
+		return ErrSidecarGateDenied
+	}
 	p := self.host
 	review := self.review
 	if review.Provider != EnclaveProviderCathedral || review.Label != "" || review.NeedsDisclosure || review.DisclosureVersion < 2 {
@@ -161,6 +136,9 @@ func (self *enclaveAttempt) current(ctx context.Context) error {
 	}
 	if review != self.review {
 		return ErrEnclaveLaunchChanged
+	}
+	if err := launcher.cathedralPolicy(&review); err != nil {
+		return err
 	}
 	disclosure := "enclave:" + review.Provider
 	v, err := launcher.check(ctx, disclosure)
@@ -728,6 +706,9 @@ func (self *EnclaveProvisioner) restart(ctx context.Context, target EnclaveLifec
 	if err != nil {
 		return none, err
 	}
+	if !enclaveHousekeepCurrent(ctx) {
+		return none, ErrSidecarGateDenied
+	}
 	if err = source.AuthorizeEnclaveStart(ctx, target, *review, mode, key); err != nil {
 		return none, err
 	}
@@ -735,7 +716,7 @@ func (self *EnclaveProvisioner) restart(ctx context.Context, target EnclaveLifec
 		return none, err
 	}
 	fresh, err := self.lifecycle.Keeper.Card(ctx, target.EnclaveId)
-	if err != nil || fresh == nil || fresh.Target != target || !fresh.CanStart || mode == EnclaveStartKeeper && !fresh.Restart {
+	if err != nil || fresh == nil || !enclaveHousekeepCurrent(ctx) || fresh.Target != target || !fresh.CanStart || mode == EnclaveStartKeeper && !fresh.Restart {
 		return none, ErrSidecarGateDenied
 	}
 	attempt.state.EffectKey = enclaveWireKey(key[:])

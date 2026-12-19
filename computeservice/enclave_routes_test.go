@@ -77,7 +77,7 @@ func testEnclaveBrokerFixture(t *testing.T, broker *EnclaveBroker) *computeFixtu
 	t.Helper()
 	return newComputeFixture(t, &computeFixtureOptions{
 		handlers: computeRouteHandlers,
-		editDeps: func(deps *ComputeEngineDeps) { deps.Enclaves = broker },
+		editDeps: func(deps *ComputeEngineDeps) { deps.enclaves = broker },
 	})
 }
 
@@ -166,6 +166,13 @@ func TestEnclaveBrokerPersonalStartAndRelay(t *testing.T) {
 	if r := start(raw + raw); r.Code == http.StatusOK || provider.createCount != 0 || holds.holds != 0 {
 		t.Fatal("an unverified start reached the provider")
 	}
+	reader := rooms.chainStop
+	rooms.chainStop = nil
+	requireComputeRefusal(t, start(raw), http.StatusServiceUnavailable, ComputeRefusalPaused)
+	if holds.holds != 0 || provider.createCount != 0 {
+		t.Fatal("paused admission reached a hold or provider")
+	}
+	rooms.chainStop = reader
 	for i := 0; i < 2; i++ {
 		if r := start(raw); r.Code != http.StatusOK {
 			t.Fatalf("start %d returned %d (%s)", i, r.Code, computeRefusalCodeOf(r))

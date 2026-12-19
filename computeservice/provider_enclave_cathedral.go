@@ -201,7 +201,11 @@ func (self *CathedralEnclaveProviderSettings) check() error {
 // Registers Cathedral's adapter.
 func init() {
 	registerComputeProvider(ComputeProviderIdCathedral, func(args *ComputeProviderArgs) (ComputeProvider, error) {
-		return newCathedralEnclaveProvider(args, DefaultCathedralEnclaveProviderSettings())
+		settings := args.cathedral
+		if settings == nil {
+			settings = DefaultCathedralEnclaveProviderSettings()
+		}
+		return newCathedralEnclaveProvider(args, settings)
 	})
 }
 

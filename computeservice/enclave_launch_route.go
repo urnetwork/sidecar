@@ -4,10 +4,13 @@ package computeservice
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -64,7 +67,7 @@ func (self *EnclaveBroker) launch(req *ComputeRequest, id sidecar.Id) {
 		return
 	}
 	check.EffectKey = [sha256.Size]byte(key)
-	if self.authority.AuthorizeEnclave(req.Ctx, c, check) != nil {
+	if !self.rooms.installation.permits(req.Ctx, c, check) || self.authority.AuthorizeEnclave(req.Ctx, c, check) != nil {
 		req.RefuseCode(ComputeRefusalScope)
 		return
 	}
@@ -80,6 +83,9 @@ func (self *EnclaveBroker) launch(req *ComputeRequest, id sidecar.Id) {
 	if !enclaveAuthorizeLaunch(req, check, offer, launch) {
 		req.RefuseCode(ComputeRefusalScope)
 		return
+	}
+	if self.rooms.installation != nil {
+		launch.recheck = self.recheckLaunch(req, check, offer, launch)
 	}
 	self.dispatch(req, launch, start)
 }
@@ -125,7 +131,7 @@ func enclaveAuthorizeLaunch(req *ComputeRequest, check EnclaveBrokerCheck, offer
 		return false
 	}
 	spend, err := sidecar.SpendableSet(decisions, &sidecar.SpendInput{Action: action, Spender: req.Caller.SidecarId, Now: req.Now()}, state, &sidecar.SpendSettings{DecisionSkew: 0})
-	if err != nil || spend == nil || spend.Uses == 0 || check.EffectKey != sidecar.ApprovalEffectKey(spend.ApprovalId, action.ActionId(spend.ApprovalId)) {
+	if err != nil || spend == nil || spend.Uses != 1 || check.EffectKey != sidecar.ApprovalEffectKey(spend.ApprovalId, action.ActionId(spend.ApprovalId)) {
 		return false
 	}
 	launch.Authorization = &EnclaveAuthorization{ApprovalId: spend.ApprovalId, EffectKey: check.EffectKey}
@@ -166,6 +172,10 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 	row, err := run(req.Ctx, launch)
 	if err != nil || row == nil || row.Ref != ref || !bytes.Equal(row.BootstrapSha256[:], launch.Spec.BootstrapSha256) {
 		self.relay.close(ref)
+		if errors.Is(err, ErrEnclavePaused) {
+			req.Refuse(&ComputeRefusal{Code: ComputeRefusalPaused, RetryAfter: req.engine.settings.PausedRetryAfter})
+			return
+		}
 		req.Unavailable()
 		return
 	}
@@ -175,4 +185,62 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 // Replay never mixes approval and personal or keeper authority.
 func enclaveApprovalMatches(a, b *EnclaveAuthorization) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+
+// The first approval never turns into a standing grant during a wait.
+// Revalidate the operation-specific authority and every offer field
+// outside the lifecycle transaction, preserving the original decision.
+func (self *EnclaveBroker) recheckLaunch(req *ComputeRequest, check EnclaveBrokerCheck, offer *EnclaveBrokerOffer, launch *EnclaveLaunchRequest) func(context.Context) error {
+	first := *offer
+	shape := *offer.Shape
+	launch.Shape = &shape
+	original := *launch
+	body := proto.Clone(check.Launch).(*protocol.EnclaveCreateRequest)
+	return func(ctx context.Context) error {
+		caller := req.currentEnclaveManager(ctx, body.Role)
+		if caller == nil || !proto.Equal(check.Launch, body) || !self.rooms.installation.permits(ctx, caller, check) ||
+			self.authority.AuthorizeEnclave(ctx, caller, check) != nil {
+			return ErrEnclaveInvalid
+		}
+		current, err := self.authority.EnclaveOffer(ctx, caller, check)
+		if err != nil || current == nil || current.Shape == nil || *current.Shape != shape || current.PricePerHourNanoUsd != first.PricePerHourNanoUsd ||
+			current.Tier != first.Tier || current.AccountCpuMaxCount != first.AccountCpuMaxCount || current.Egress != first.Egress ||
+			current.Kept != first.Kept || current.KeeperMachineAllowed != first.KeeperMachineAllowed || current.SuspensionRecovered != first.SuspensionRecovered ||
+			!proto.Equal(check.Launch, body) {
+			return ErrEnclaveInvalid
+		}
+		proof := original
+		proof.Authorization = nil
+		proof.ApprovedAction = nil
+		read := &ComputeRequest{engine: req.engine, Caller: caller, Ctx: ctx}
+		if !enclaveAuthorizeLaunch(read, check, current, &proof) || !enclaveApprovalMatches(original.Authorization, proof.Authorization) ||
+			!bytes.Equal(original.ApprovedAction, proof.ApprovedAction) {
+			return ErrEnclaveInvalid
+		}
+		return nil
+	}
+}
+
+// Resolve the principal again after a wait without emitting another
+// HTTP response. The new snapshot must still identify the same actor.
+func (req *ComputeRequest) currentEnclaveManager(ctx context.Context, role protocol.EnclaveRole) *ComputeCaller {
+	if ctx.Err() != nil || req == nil || req.engine == nil || req.Principal == nil || req.Caller == nil || !req.Now().Before(req.Principal.ExpiresAt) {
+		return nil
+	}
+	auth := req.engine.deps.AuthState
+	if auth == nil || auth.CheckRevocation(ctx, req.Principal) != nil {
+		return nil
+	}
+	gate := req.engine.host.GatesOrClosed().Service(sidecar.ServiceGateCompute)
+	if !gate.Admits(req.Principal.NetworkId) || !gate.Writes() {
+		return nil
+	}
+	caller, features, answer := computeCallerAndFeatures(ctx, auth, req.Principal)
+	was := req.Caller
+	if answer != ComputeAuthAllowed || computeFeaturesLacking(features) != 0 || !enclaveManager(caller, role) ||
+		caller.NetworkId != was.NetworkId || caller.MemberId != was.MemberId || caller.SidecarId != was.SidecarId ||
+		caller.ClientId != was.ClientId || caller.Role != was.Role || caller.Community != was.Community {
+		return nil
+	}
+	return caller
 }

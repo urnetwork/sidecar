@@ -99,7 +99,7 @@ func init() {
 // Guard the caller here and again at use. The signed action is checked
 // against the exact request in launch, including on a conditional start.
 func enclaveAdmit(req *ComputeRequest) *ComputeRefusal {
-	if req.engine.deps.Enclaves == nil {
+	if req.engine.deps.enclaves == nil {
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
 	if !enclaveDevice(req.Caller) {
@@ -160,7 +160,7 @@ func enclaveOwnState(c *ComputeCaller, id sidecar.Id) bool {
 // Resolve authority before any effect. Caller credentials and operations
 // are unrelated to a room's bearer and its own evidence poll.
 func enclaveHandle(req *ComputeRequest) {
-	broker := req.engine.deps.Enclaves
+	broker := req.engine.deps.enclaves
 	if broker == nil || broker.authority == nil || broker.rooms == nil || broker.records == nil {
 		req.Unavailable()
 		return
@@ -252,8 +252,10 @@ func enclaveManager(c *ComputeCaller, role protocol.EnclaveRole) bool {
 
 // A write must also stay within the verified membership and operation.
 func (self *EnclaveBroker) permit(req *ComputeRequest, row *EnclaveRecord, ready *protocol.EnclaveReadyReport) bool {
+	check := EnclaveBrokerCheck{Route: req.route.Name, Current: row, Ready: ready}
 	return row != nil && row.Ref.valid() && enclaveManager(req.Caller, row.Role) && row.Ref.NetworkId == req.Caller.NetworkId &&
-		self.authority.AuthorizeEnclave(req.Ctx, req.Caller, EnclaveBrokerCheck{Route: req.route.Name, Current: row, Ready: ready}) == nil
+		self.rooms.installation.permits(req.Ctx, req.Caller, check) &&
+		self.authority.AuthorizeEnclave(req.Ctx, req.Caller, check) == nil
 }
 
 // The management view excludes the VM id, cause, effect and credentials.
