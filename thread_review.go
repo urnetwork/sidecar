@@ -39,6 +39,9 @@ type ThreadReviewGroup struct {
 // The revision, not the displayed label, identifies the content a person reviewed. Live requests own their
 // answers. A redaction question opens Privacy and can never be resolved by a generic thread operation.
 type ThreadReviewRow struct {
+	// T29 navigation matches a current observed run, never an id parsed from a display label.
+	SourceRunId   string `json:"sourceRunId,omitempty"`
+	SourceAgentId string `json:"sourceAgentId,omitempty"`
 	HarnessThreadView
 	Revision           string                  `json:"revision"`
 	Source             string                  `json:"source"`
@@ -86,6 +89,11 @@ func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *
 	row := &ThreadReviewRow{
 		HarnessThreadView: *harnessThreadViewRuns(v, threadReviewId), Revision: threadReviewId(v.EntryId),
 		Source: threadReviewSource(t.Source), AgeMillis: t.Age(now).Milliseconds(), Amber: t.Amber(now, settings),
+	}
+	if t.Kind == ThreadKindWork && t.Found && !t.Unverified && !v.Forked && !v.Flagged && !v.Pending && t.State.Counted() &&
+		t.Source.Kind == ThreadSourceRun && t.Source.RunId != nil && *t.Source.RunId != (Id{}) && t.Source.AgentId != nil && *t.Source.AgentId != (Id{}) {
+		row.SourceRunId = t.Source.RunId.String()
+		row.SourceAgentId = t.Source.AgentId.String()
 	}
 	if t.Source.SidecarId != nil {
 		row.Device = threadReviewId(*t.Source.SidecarId)
