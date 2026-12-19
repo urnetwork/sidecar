@@ -4028,8 +4028,11 @@ type ContextBody struct {
 	ContinuesRunId   []byte                 `protobuf:"bytes,15,opt,name=continues_run_id,json=continuesRunId,proto3" json:"continues_run_id,omitempty"`
 	ContinuesEntryId []byte                 `protobuf:"bytes,16,opt,name=continues_entry_id,json=continuesEntryId,proto3" json:"continues_entry_id,omitempty"`
 	Prompts          []string               `protobuf:"bytes,17,rep,name=prompts,proto3" json:"prompts,omitempty"` // V: the run's user prompts as they arrive (§16.7), each redacted and
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// none empty, in order, <= 2,048 B together; stage 2 entries carry
+	// them, which a vault's run card reads (section 7.4; owner decision 467)
+	Run           *AttachedRun `protobuf:"bytes,18,opt,name=run,proto3" json:"run,omitempty"` // V: one attached task at its start, stage 2 only (QD-1604)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ContextBody) Reset() {
@@ -4181,6 +4184,89 @@ func (x *ContextBody) GetPrompts() []string {
 	return nil
 }
 
+func (x *ContextBody) GetRun() *AttachedRun {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+type AttachedRun struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ThreadId      []byte                 `protobuf:"bytes,1,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`    // 16 bytes, the asking thread
+	SidecarId     []byte                 `protobuf:"bytes,2,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"` // 16 bytes, the asking device
+	MemberId      []byte                 `protobuf:"bytes,3,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`    // 16 bytes, the asking member
+	Agent         string                 `protobuf:"bytes,4,opt,name=agent,proto3" json:"agent,omitempty"`                          // the agent label or empty for a person
+	Tainted       bool                   `protobuf:"varint,5,opt,name=tainted,proto3" json:"tainted,omitempty"`                     // the asking run's taint
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttachedRun) Reset() {
+	*x = AttachedRun{}
+	mi := &file_protocol_record_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttachedRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttachedRun) ProtoMessage() {}
+
+func (x *AttachedRun) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_record_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttachedRun.ProtoReflect.Descriptor instead.
+func (*AttachedRun) Descriptor() ([]byte, []int) {
+	return file_protocol_record_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *AttachedRun) GetThreadId() []byte {
+	if x != nil {
+		return x.ThreadId
+	}
+	return nil
+}
+
+func (x *AttachedRun) GetSidecarId() []byte {
+	if x != nil {
+		return x.SidecarId
+	}
+	return nil
+}
+
+func (x *AttachedRun) GetMemberId() []byte {
+	if x != nil {
+		return x.MemberId
+	}
+	return nil
+}
+
+func (x *AttachedRun) GetAgent() string {
+	if x != nil {
+		return x.Agent
+	}
+	return ""
+}
+
+func (x *AttachedRun) GetTainted() bool {
+	if x != nil {
+		return x.Tainted
+	}
+	return false
+}
+
 type InstructionFile struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Scope         uint32                 `protobuf:"varint,1,opt,name=scope,proto3" json:"scope,omitempty"` // 1 managed, 2 user, 3 project
@@ -4193,7 +4279,7 @@ type InstructionFile struct {
 
 func (x *InstructionFile) Reset() {
 	*x = InstructionFile{}
-	mi := &file_protocol_record_proto_msgTypes[32]
+	mi := &file_protocol_record_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4205,7 +4291,7 @@ func (x *InstructionFile) String() string {
 func (*InstructionFile) ProtoMessage() {}
 
 func (x *InstructionFile) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[32]
+	mi := &file_protocol_record_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4218,7 +4304,7 @@ func (x *InstructionFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstructionFile.ProtoReflect.Descriptor instead.
 func (*InstructionFile) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{32}
+	return file_protocol_record_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *InstructionFile) GetScope() uint32 {
@@ -4267,7 +4353,7 @@ type ChangeBody struct {
 
 func (x *ChangeBody) Reset() {
 	*x = ChangeBody{}
-	mi := &file_protocol_record_proto_msgTypes[33]
+	mi := &file_protocol_record_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4279,7 +4365,7 @@ func (x *ChangeBody) String() string {
 func (*ChangeBody) ProtoMessage() {}
 
 func (x *ChangeBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[33]
+	mi := &file_protocol_record_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4292,7 +4378,7 @@ func (x *ChangeBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeBody.ProtoReflect.Descriptor instead.
 func (*ChangeBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{33}
+	return file_protocol_record_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ChangeBody) GetRepoId() []byte {
@@ -4379,7 +4465,7 @@ type ChangedPath struct {
 
 func (x *ChangedPath) Reset() {
 	*x = ChangedPath{}
-	mi := &file_protocol_record_proto_msgTypes[34]
+	mi := &file_protocol_record_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4391,7 +4477,7 @@ func (x *ChangedPath) String() string {
 func (*ChangedPath) ProtoMessage() {}
 
 func (x *ChangedPath) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[34]
+	mi := &file_protocol_record_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4404,7 +4490,7 @@ func (x *ChangedPath) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangedPath.ProtoReflect.Descriptor instead.
 func (*ChangedPath) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{34}
+	return file_protocol_record_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ChangedPath) GetPath() string {
@@ -4463,7 +4549,7 @@ type PermissionBody struct {
 
 func (x *PermissionBody) Reset() {
 	*x = PermissionBody{}
-	mi := &file_protocol_record_proto_msgTypes[35]
+	mi := &file_protocol_record_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4475,7 +4561,7 @@ func (x *PermissionBody) String() string {
 func (*PermissionBody) ProtoMessage() {}
 
 func (x *PermissionBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[35]
+	mi := &file_protocol_record_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4488,7 +4574,7 @@ func (x *PermissionBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PermissionBody.ProtoReflect.Descriptor instead.
 func (*PermissionBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{35}
+	return file_protocol_record_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *PermissionBody) GetDecision() uint32 {
@@ -4549,7 +4635,7 @@ type ApprovalUseBody struct {
 
 func (x *ApprovalUseBody) Reset() {
 	*x = ApprovalUseBody{}
-	mi := &file_protocol_record_proto_msgTypes[36]
+	mi := &file_protocol_record_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4561,7 +4647,7 @@ func (x *ApprovalUseBody) String() string {
 func (*ApprovalUseBody) ProtoMessage() {}
 
 func (x *ApprovalUseBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[36]
+	mi := &file_protocol_record_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4574,7 +4660,7 @@ func (x *ApprovalUseBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApprovalUseBody.ProtoReflect.Descriptor instead.
 func (*ApprovalUseBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{36}
+	return file_protocol_record_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ApprovalUseBody) GetApprovalId() []byte {
@@ -4650,7 +4736,7 @@ type RouteBody struct {
 
 func (x *RouteBody) Reset() {
 	*x = RouteBody{}
-	mi := &file_protocol_record_proto_msgTypes[37]
+	mi := &file_protocol_record_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4662,7 +4748,7 @@ func (x *RouteBody) String() string {
 func (*RouteBody) ProtoMessage() {}
 
 func (x *RouteBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[37]
+	mi := &file_protocol_record_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4675,7 +4761,7 @@ func (x *RouteBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteBody.ProtoReflect.Descriptor instead.
 func (*RouteBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{37}
+	return file_protocol_record_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *RouteBody) GetEvent() uint32 {
@@ -4757,7 +4843,7 @@ type PublishBody struct {
 
 func (x *PublishBody) Reset() {
 	*x = PublishBody{}
-	mi := &file_protocol_record_proto_msgTypes[38]
+	mi := &file_protocol_record_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4769,7 +4855,7 @@ func (x *PublishBody) String() string {
 func (*PublishBody) ProtoMessage() {}
 
 func (x *PublishBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[38]
+	mi := &file_protocol_record_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4782,7 +4868,7 @@ func (x *PublishBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishBody.ProtoReflect.Descriptor instead.
 func (*PublishBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{38}
+	return file_protocol_record_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *PublishBody) GetEvent() uint32 {
@@ -4855,7 +4941,7 @@ type RestoreBody struct {
 
 func (x *RestoreBody) Reset() {
 	*x = RestoreBody{}
-	mi := &file_protocol_record_proto_msgTypes[39]
+	mi := &file_protocol_record_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4867,7 +4953,7 @@ func (x *RestoreBody) String() string {
 func (*RestoreBody) ProtoMessage() {}
 
 func (x *RestoreBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[39]
+	mi := &file_protocol_record_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4880,7 +4966,7 @@ func (x *RestoreBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreBody.ProtoReflect.Descriptor instead.
 func (*RestoreBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{39}
+	return file_protocol_record_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *RestoreBody) GetRestoredRunId() []byte {
@@ -4936,7 +5022,7 @@ type RestoredPath struct {
 
 func (x *RestoredPath) Reset() {
 	*x = RestoredPath{}
-	mi := &file_protocol_record_proto_msgTypes[40]
+	mi := &file_protocol_record_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4948,7 +5034,7 @@ func (x *RestoredPath) String() string {
 func (*RestoredPath) ProtoMessage() {}
 
 func (x *RestoredPath) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[40]
+	mi := &file_protocol_record_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4961,7 +5047,7 @@ func (x *RestoredPath) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoredPath.ProtoReflect.Descriptor instead.
 func (*RestoredPath) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{40}
+	return file_protocol_record_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *RestoredPath) GetPath() string {
@@ -5004,7 +5090,7 @@ type MembershipBody struct {
 
 func (x *MembershipBody) Reset() {
 	*x = MembershipBody{}
-	mi := &file_protocol_record_proto_msgTypes[41]
+	mi := &file_protocol_record_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5016,7 +5102,7 @@ func (x *MembershipBody) String() string {
 func (*MembershipBody) ProtoMessage() {}
 
 func (x *MembershipBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[41]
+	mi := &file_protocol_record_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5029,7 +5115,7 @@ func (x *MembershipBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MembershipBody.ProtoReflect.Descriptor instead.
 func (*MembershipBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{41}
+	return file_protocol_record_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *MembershipBody) GetEvent() uint32 {
@@ -5118,7 +5204,7 @@ type KeyBody struct {
 
 func (x *KeyBody) Reset() {
 	*x = KeyBody{}
-	mi := &file_protocol_record_proto_msgTypes[42]
+	mi := &file_protocol_record_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5130,7 +5216,7 @@ func (x *KeyBody) String() string {
 func (*KeyBody) ProtoMessage() {}
 
 func (x *KeyBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[42]
+	mi := &file_protocol_record_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5143,7 +5229,7 @@ func (x *KeyBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeyBody.ProtoReflect.Descriptor instead.
 func (*KeyBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{42}
+	return file_protocol_record_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *KeyBody) GetEvent() uint32 {
@@ -5213,7 +5299,7 @@ type ReadBody struct {
 
 func (x *ReadBody) Reset() {
 	*x = ReadBody{}
-	mi := &file_protocol_record_proto_msgTypes[43]
+	mi := &file_protocol_record_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5225,7 +5311,7 @@ func (x *ReadBody) String() string {
 func (*ReadBody) ProtoMessage() {}
 
 func (x *ReadBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[43]
+	mi := &file_protocol_record_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5238,7 +5324,7 @@ func (x *ReadBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadBody.ProtoReflect.Descriptor instead.
 func (*ReadBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{43}
+	return file_protocol_record_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ReadBody) GetObjectIds() [][]byte {
@@ -5275,7 +5361,7 @@ type ErasureBody struct {
 
 func (x *ErasureBody) Reset() {
 	*x = ErasureBody{}
-	mi := &file_protocol_record_proto_msgTypes[44]
+	mi := &file_protocol_record_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5287,7 +5373,7 @@ func (x *ErasureBody) String() string {
 func (*ErasureBody) ProtoMessage() {}
 
 func (x *ErasureBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[44]
+	mi := &file_protocol_record_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5300,7 +5386,7 @@ func (x *ErasureBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasureBody.ProtoReflect.Descriptor instead.
 func (*ErasureBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{44}
+	return file_protocol_record_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ErasureBody) GetErasureId() []byte {
@@ -5350,7 +5436,7 @@ type InventoryBody struct {
 
 func (x *InventoryBody) Reset() {
 	*x = InventoryBody{}
-	mi := &file_protocol_record_proto_msgTypes[45]
+	mi := &file_protocol_record_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5362,7 +5448,7 @@ func (x *InventoryBody) String() string {
 func (*InventoryBody) ProtoMessage() {}
 
 func (x *InventoryBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[45]
+	mi := &file_protocol_record_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5375,7 +5461,7 @@ func (x *InventoryBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InventoryBody.ProtoReflect.Descriptor instead.
 func (*InventoryBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{45}
+	return file_protocol_record_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *InventoryBody) GetSponsorMemberId() []byte {
@@ -5424,7 +5510,7 @@ type InventoryAgent struct {
 
 func (x *InventoryAgent) Reset() {
 	*x = InventoryAgent{}
-	mi := &file_protocol_record_proto_msgTypes[46]
+	mi := &file_protocol_record_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5436,7 +5522,7 @@ func (x *InventoryAgent) String() string {
 func (*InventoryAgent) ProtoMessage() {}
 
 func (x *InventoryAgent) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[46]
+	mi := &file_protocol_record_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5449,7 +5535,7 @@ func (x *InventoryAgent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InventoryAgent.ProtoReflect.Descriptor instead.
 func (*InventoryAgent) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{46}
+	return file_protocol_record_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *InventoryAgent) GetAgentId() []byte {
@@ -5535,7 +5621,7 @@ type AgentSignedBody struct {
 
 func (x *AgentSignedBody) Reset() {
 	*x = AgentSignedBody{}
-	mi := &file_protocol_record_proto_msgTypes[47]
+	mi := &file_protocol_record_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5547,7 +5633,7 @@ func (x *AgentSignedBody) String() string {
 func (*AgentSignedBody) ProtoMessage() {}
 
 func (x *AgentSignedBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[47]
+	mi := &file_protocol_record_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5560,7 +5646,7 @@ func (x *AgentSignedBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentSignedBody.ProtoReflect.Descriptor instead.
 func (*AgentSignedBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{47}
+	return file_protocol_record_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *AgentSignedBody) GetBody() []byte {
@@ -5610,7 +5696,7 @@ type Opening struct {
 
 func (x *Opening) Reset() {
 	*x = Opening{}
-	mi := &file_protocol_record_proto_msgTypes[48]
+	mi := &file_protocol_record_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5622,7 +5708,7 @@ func (x *Opening) String() string {
 func (*Opening) ProtoMessage() {}
 
 func (x *Opening) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[48]
+	mi := &file_protocol_record_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5635,7 +5721,7 @@ func (x *Opening) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Opening.ProtoReflect.Descriptor instead.
 func (*Opening) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{48}
+	return file_protocol_record_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *Opening) GetHeader() []byte {
@@ -5675,7 +5761,7 @@ type CopyBody struct {
 
 func (x *CopyBody) Reset() {
 	*x = CopyBody{}
-	mi := &file_protocol_record_proto_msgTypes[49]
+	mi := &file_protocol_record_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5687,7 +5773,7 @@ func (x *CopyBody) String() string {
 func (*CopyBody) ProtoMessage() {}
 
 func (x *CopyBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[49]
+	mi := &file_protocol_record_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5700,7 +5786,7 @@ func (x *CopyBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyBody.ProtoReflect.Descriptor instead.
 func (*CopyBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{49}
+	return file_protocol_record_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *CopyBody) GetEntries() []*Opening {
@@ -5724,7 +5810,7 @@ type TranscriptBody struct {
 
 func (x *TranscriptBody) Reset() {
 	*x = TranscriptBody{}
-	mi := &file_protocol_record_proto_msgTypes[50]
+	mi := &file_protocol_record_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5736,7 +5822,7 @@ func (x *TranscriptBody) String() string {
 func (*TranscriptBody) ProtoMessage() {}
 
 func (x *TranscriptBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[50]
+	mi := &file_protocol_record_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5749,7 +5835,7 @@ func (x *TranscriptBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptBody.ProtoReflect.Descriptor instead.
 func (*TranscriptBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{50}
+	return file_protocol_record_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *TranscriptBody) GetFirstLine() uint64 {
@@ -5806,7 +5892,7 @@ type ToolCallBody struct {
 
 func (x *ToolCallBody) Reset() {
 	*x = ToolCallBody{}
-	mi := &file_protocol_record_proto_msgTypes[51]
+	mi := &file_protocol_record_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5818,7 +5904,7 @@ func (x *ToolCallBody) String() string {
 func (*ToolCallBody) ProtoMessage() {}
 
 func (x *ToolCallBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[51]
+	mi := &file_protocol_record_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5831,7 +5917,7 @@ func (x *ToolCallBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallBody.ProtoReflect.Descriptor instead.
 func (*ToolCallBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{51}
+	return file_protocol_record_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ToolCallBody) GetToolName() string {
@@ -5934,7 +6020,7 @@ type FileLink struct {
 
 func (x *FileLink) Reset() {
 	*x = FileLink{}
-	mi := &file_protocol_record_proto_msgTypes[52]
+	mi := &file_protocol_record_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5946,7 +6032,7 @@ func (x *FileLink) String() string {
 func (*FileLink) ProtoMessage() {}
 
 func (x *FileLink) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[52]
+	mi := &file_protocol_record_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5959,7 +6045,7 @@ func (x *FileLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileLink.ProtoReflect.Descriptor instead.
 func (*FileLink) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{52}
+	return file_protocol_record_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *FileLink) GetKind() uint32 {
@@ -6071,7 +6157,7 @@ type HookEventBody struct {
 
 func (x *HookEventBody) Reset() {
 	*x = HookEventBody{}
-	mi := &file_protocol_record_proto_msgTypes[53]
+	mi := &file_protocol_record_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6083,7 +6169,7 @@ func (x *HookEventBody) String() string {
 func (*HookEventBody) ProtoMessage() {}
 
 func (x *HookEventBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[53]
+	mi := &file_protocol_record_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6096,7 +6182,7 @@ func (x *HookEventBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HookEventBody.ProtoReflect.Descriptor instead.
 func (*HookEventBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{53}
+	return file_protocol_record_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *HookEventBody) GetEvent() string {
@@ -6132,7 +6218,7 @@ type FileEventBody struct {
 
 func (x *FileEventBody) Reset() {
 	*x = FileEventBody{}
-	mi := &file_protocol_record_proto_msgTypes[54]
+	mi := &file_protocol_record_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6144,7 +6230,7 @@ func (x *FileEventBody) String() string {
 func (*FileEventBody) ProtoMessage() {}
 
 func (x *FileEventBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[54]
+	mi := &file_protocol_record_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6157,7 +6243,7 @@ func (x *FileEventBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileEventBody.ProtoReflect.Descriptor instead.
 func (*FileEventBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{54}
+	return file_protocol_record_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *FileEventBody) GetPath() string {
@@ -6201,7 +6287,7 @@ type BlobBody struct {
 
 func (x *BlobBody) Reset() {
 	*x = BlobBody{}
-	mi := &file_protocol_record_proto_msgTypes[55]
+	mi := &file_protocol_record_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6213,7 +6299,7 @@ func (x *BlobBody) String() string {
 func (*BlobBody) ProtoMessage() {}
 
 func (x *BlobBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[55]
+	mi := &file_protocol_record_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6226,7 +6312,7 @@ func (x *BlobBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlobBody.ProtoReflect.Descriptor instead.
 func (*BlobBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{55}
+	return file_protocol_record_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *BlobBody) GetPath() string {
@@ -6276,7 +6362,7 @@ type LedgerScopeBody struct {
 
 func (x *LedgerScopeBody) Reset() {
 	*x = LedgerScopeBody{}
-	mi := &file_protocol_record_proto_msgTypes[56]
+	mi := &file_protocol_record_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6288,7 +6374,7 @@ func (x *LedgerScopeBody) String() string {
 func (*LedgerScopeBody) ProtoMessage() {}
 
 func (x *LedgerScopeBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[56]
+	mi := &file_protocol_record_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6301,7 +6387,7 @@ func (x *LedgerScopeBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LedgerScopeBody.ProtoReflect.Descriptor instead.
 func (*LedgerScopeBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{56}
+	return file_protocol_record_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *LedgerScopeBody) GetRepoIds() [][]byte {
@@ -6341,7 +6427,7 @@ type LogSettingsBody struct {
 
 func (x *LogSettingsBody) Reset() {
 	*x = LogSettingsBody{}
-	mi := &file_protocol_record_proto_msgTypes[57]
+	mi := &file_protocol_record_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6353,7 +6439,7 @@ func (x *LogSettingsBody) String() string {
 func (*LogSettingsBody) ProtoMessage() {}
 
 func (x *LogSettingsBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[57]
+	mi := &file_protocol_record_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6366,7 +6452,7 @@ func (x *LogSettingsBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogSettingsBody.ProtoReflect.Descriptor instead.
 func (*LogSettingsBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{57}
+	return file_protocol_record_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *LogSettingsBody) GetOrigin() string {
@@ -6429,7 +6515,7 @@ type LogWitness struct {
 
 func (x *LogWitness) Reset() {
 	*x = LogWitness{}
-	mi := &file_protocol_record_proto_msgTypes[58]
+	mi := &file_protocol_record_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6441,7 +6527,7 @@ func (x *LogWitness) String() string {
 func (*LogWitness) ProtoMessage() {}
 
 func (x *LogWitness) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[58]
+	mi := &file_protocol_record_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6454,7 +6540,7 @@ func (x *LogWitness) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogWitness.ProtoReflect.Descriptor instead.
 func (*LogWitness) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{58}
+	return file_protocol_record_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *LogWitness) GetName() string {
@@ -6492,7 +6578,7 @@ type LogCheckpointBody struct {
 
 func (x *LogCheckpointBody) Reset() {
 	*x = LogCheckpointBody{}
-	mi := &file_protocol_record_proto_msgTypes[59]
+	mi := &file_protocol_record_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6504,7 +6590,7 @@ func (x *LogCheckpointBody) String() string {
 func (*LogCheckpointBody) ProtoMessage() {}
 
 func (x *LogCheckpointBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[59]
+	mi := &file_protocol_record_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6517,7 +6603,7 @@ func (x *LogCheckpointBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogCheckpointBody.ProtoReflect.Descriptor instead.
 func (*LogCheckpointBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{59}
+	return file_protocol_record_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *LogCheckpointBody) GetBatch() uint64 {
@@ -6573,7 +6659,7 @@ type LogFrontier struct {
 
 func (x *LogFrontier) Reset() {
 	*x = LogFrontier{}
-	mi := &file_protocol_record_proto_msgTypes[60]
+	mi := &file_protocol_record_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6585,7 +6671,7 @@ func (x *LogFrontier) String() string {
 func (*LogFrontier) ProtoMessage() {}
 
 func (x *LogFrontier) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[60]
+	mi := &file_protocol_record_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6598,7 +6684,7 @@ func (x *LogFrontier) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogFrontier.ProtoReflect.Descriptor instead.
 func (*LogFrontier) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{60}
+	return file_protocol_record_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *LogFrontier) GetRefId() []byte {
@@ -6632,7 +6718,7 @@ type LogCosigned struct {
 
 func (x *LogCosigned) Reset() {
 	*x = LogCosigned{}
-	mi := &file_protocol_record_proto_msgTypes[61]
+	mi := &file_protocol_record_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6644,7 +6730,7 @@ func (x *LogCosigned) String() string {
 func (*LogCosigned) ProtoMessage() {}
 
 func (x *LogCosigned) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[61]
+	mi := &file_protocol_record_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6657,7 +6743,7 @@ func (x *LogCosigned) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogCosigned.ProtoReflect.Descriptor instead.
 func (*LogCosigned) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{61}
+	return file_protocol_record_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *LogCosigned) GetBatch() uint64 {
@@ -6691,7 +6777,7 @@ type DisclosurePacket struct {
 
 func (x *DisclosurePacket) Reset() {
 	*x = DisclosurePacket{}
-	mi := &file_protocol_record_proto_msgTypes[62]
+	mi := &file_protocol_record_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6703,7 +6789,7 @@ func (x *DisclosurePacket) String() string {
 func (*DisclosurePacket) ProtoMessage() {}
 
 func (x *DisclosurePacket) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[62]
+	mi := &file_protocol_record_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6716,7 +6802,7 @@ func (x *DisclosurePacket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisclosurePacket.ProtoReflect.Descriptor instead.
 func (*DisclosurePacket) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{62}
+	return file_protocol_record_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *DisclosurePacket) GetVersion() uint32 {
@@ -6788,7 +6874,7 @@ type DisclosedEntry struct {
 
 func (x *DisclosedEntry) Reset() {
 	*x = DisclosedEntry{}
-	mi := &file_protocol_record_proto_msgTypes[63]
+	mi := &file_protocol_record_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6800,7 +6886,7 @@ func (x *DisclosedEntry) String() string {
 func (*DisclosedEntry) ProtoMessage() {}
 
 func (x *DisclosedEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[63]
+	mi := &file_protocol_record_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6813,7 +6899,7 @@ func (x *DisclosedEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisclosedEntry.ProtoReflect.Descriptor instead.
 func (*DisclosedEntry) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{63}
+	return file_protocol_record_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *DisclosedEntry) GetOpening() *Opening {
@@ -6864,7 +6950,7 @@ type DisclosedKey struct {
 
 func (x *DisclosedKey) Reset() {
 	*x = DisclosedKey{}
-	mi := &file_protocol_record_proto_msgTypes[64]
+	mi := &file_protocol_record_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6876,7 +6962,7 @@ func (x *DisclosedKey) String() string {
 func (*DisclosedKey) ProtoMessage() {}
 
 func (x *DisclosedKey) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[64]
+	mi := &file_protocol_record_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6889,7 +6975,7 @@ func (x *DisclosedKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisclosedKey.ProtoReflect.Descriptor instead.
 func (*DisclosedKey) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{64}
+	return file_protocol_record_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *DisclosedKey) GetKeyId() []byte {
@@ -6946,7 +7032,7 @@ type DisclosureBody struct {
 
 func (x *DisclosureBody) Reset() {
 	*x = DisclosureBody{}
-	mi := &file_protocol_record_proto_msgTypes[65]
+	mi := &file_protocol_record_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6958,7 +7044,7 @@ func (x *DisclosureBody) String() string {
 func (*DisclosureBody) ProtoMessage() {}
 
 func (x *DisclosureBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[65]
+	mi := &file_protocol_record_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6971,7 +7057,7 @@ func (x *DisclosureBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisclosureBody.ProtoReflect.Descriptor instead.
 func (*DisclosureBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{65}
+	return file_protocol_record_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *DisclosureBody) GetAct() uint32 {
@@ -7065,7 +7151,7 @@ type AttestationBody struct {
 
 func (x *AttestationBody) Reset() {
 	*x = AttestationBody{}
-	mi := &file_protocol_record_proto_msgTypes[66]
+	mi := &file_protocol_record_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7077,7 +7163,7 @@ func (x *AttestationBody) String() string {
 func (*AttestationBody) ProtoMessage() {}
 
 func (x *AttestationBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[66]
+	mi := &file_protocol_record_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7090,7 +7176,7 @@ func (x *AttestationBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttestationBody.ProtoReflect.Descriptor instead.
 func (*AttestationBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{66}
+	return file_protocol_record_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *AttestationBody) GetStatement() uint32 {
@@ -7144,7 +7230,7 @@ type ModelManifest struct {
 
 func (x *ModelManifest) Reset() {
 	*x = ModelManifest{}
-	mi := &file_protocol_record_proto_msgTypes[67]
+	mi := &file_protocol_record_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7156,7 +7242,7 @@ func (x *ModelManifest) String() string {
 func (*ModelManifest) ProtoMessage() {}
 
 func (x *ModelManifest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[67]
+	mi := &file_protocol_record_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7169,7 +7255,7 @@ func (x *ModelManifest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelManifest.ProtoReflect.Descriptor instead.
 func (*ModelManifest) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{67}
+	return file_protocol_record_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *ModelManifest) GetPort() uint32 {
@@ -7231,7 +7317,7 @@ type ModelField struct {
 
 func (x *ModelField) Reset() {
 	*x = ModelField{}
-	mi := &file_protocol_record_proto_msgTypes[68]
+	mi := &file_protocol_record_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7243,7 +7329,7 @@ func (x *ModelField) String() string {
 func (*ModelField) ProtoMessage() {}
 
 func (x *ModelField) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[68]
+	mi := &file_protocol_record_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7256,7 +7342,7 @@ func (x *ModelField) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelField.ProtoReflect.Descriptor instead.
 func (*ModelField) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{68}
+	return file_protocol_record_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ModelField) GetValue() string {
@@ -7298,7 +7384,7 @@ type ModelCallBody struct {
 
 func (x *ModelCallBody) Reset() {
 	*x = ModelCallBody{}
-	mi := &file_protocol_record_proto_msgTypes[69]
+	mi := &file_protocol_record_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7310,7 +7396,7 @@ func (x *ModelCallBody) String() string {
 func (*ModelCallBody) ProtoMessage() {}
 
 func (x *ModelCallBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[69]
+	mi := &file_protocol_record_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7323,7 +7409,7 @@ func (x *ModelCallBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelCallBody.ProtoReflect.Descriptor instead.
 func (*ModelCallBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{69}
+	return file_protocol_record_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ModelCallBody) GetModel() string {
@@ -7474,7 +7560,7 @@ type SessionEntryBody struct {
 
 func (x *SessionEntryBody) Reset() {
 	*x = SessionEntryBody{}
-	mi := &file_protocol_record_proto_msgTypes[70]
+	mi := &file_protocol_record_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7486,7 +7572,7 @@ func (x *SessionEntryBody) String() string {
 func (*SessionEntryBody) ProtoMessage() {}
 
 func (x *SessionEntryBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[70]
+	mi := &file_protocol_record_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7499,7 +7585,7 @@ func (x *SessionEntryBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionEntryBody.ProtoReflect.Descriptor instead.
 func (*SessionEntryBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{70}
+	return file_protocol_record_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *SessionEntryBody) GetNodeId() []byte {
@@ -7621,7 +7707,7 @@ type SessionPart struct {
 
 func (x *SessionPart) Reset() {
 	*x = SessionPart{}
-	mi := &file_protocol_record_proto_msgTypes[71]
+	mi := &file_protocol_record_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7633,7 +7719,7 @@ func (x *SessionPart) String() string {
 func (*SessionPart) ProtoMessage() {}
 
 func (x *SessionPart) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[71]
+	mi := &file_protocol_record_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7646,7 +7732,7 @@ func (x *SessionPart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionPart.ProtoReflect.Descriptor instead.
 func (*SessionPart) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{71}
+	return file_protocol_record_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *SessionPart) GetPointer() string {
@@ -7703,7 +7789,7 @@ type SessionBlobBody struct {
 
 func (x *SessionBlobBody) Reset() {
 	*x = SessionBlobBody{}
-	mi := &file_protocol_record_proto_msgTypes[72]
+	mi := &file_protocol_record_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7715,7 +7801,7 @@ func (x *SessionBlobBody) String() string {
 func (*SessionBlobBody) ProtoMessage() {}
 
 func (x *SessionBlobBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[72]
+	mi := &file_protocol_record_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7728,7 +7814,7 @@ func (x *SessionBlobBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionBlobBody.ProtoReflect.Descriptor instead.
 func (*SessionBlobBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{72}
+	return file_protocol_record_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *SessionBlobBody) GetPartSha256() []byte {
@@ -7777,7 +7863,7 @@ type CallContext struct {
 
 func (x *CallContext) Reset() {
 	*x = CallContext{}
-	mi := &file_protocol_record_proto_msgTypes[73]
+	mi := &file_protocol_record_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7789,7 +7875,7 @@ func (x *CallContext) String() string {
 func (*CallContext) ProtoMessage() {}
 
 func (x *CallContext) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[73]
+	mi := &file_protocol_record_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7802,7 +7888,7 @@ func (x *CallContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallContext.ProtoReflect.Descriptor instead.
 func (*CallContext) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{73}
+	return file_protocol_record_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *CallContext) GetInputNodeId() []byte {
@@ -7879,7 +7965,7 @@ type ApprovalNotice struct {
 
 func (x *ApprovalNotice) Reset() {
 	*x = ApprovalNotice{}
-	mi := &file_protocol_record_proto_msgTypes[74]
+	mi := &file_protocol_record_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7891,7 +7977,7 @@ func (x *ApprovalNotice) String() string {
 func (*ApprovalNotice) ProtoMessage() {}
 
 func (x *ApprovalNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[74]
+	mi := &file_protocol_record_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7904,7 +7990,7 @@ func (x *ApprovalNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApprovalNotice.ProtoReflect.Descriptor instead.
 func (*ApprovalNotice) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{74}
+	return file_protocol_record_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ApprovalNotice) GetApprovalId() []byte {
@@ -7976,7 +8062,7 @@ type AutoVerdictBody struct {
 
 func (x *AutoVerdictBody) Reset() {
 	*x = AutoVerdictBody{}
-	mi := &file_protocol_record_proto_msgTypes[75]
+	mi := &file_protocol_record_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7988,7 +8074,7 @@ func (x *AutoVerdictBody) String() string {
 func (*AutoVerdictBody) ProtoMessage() {}
 
 func (x *AutoVerdictBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[75]
+	mi := &file_protocol_record_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8001,7 +8087,7 @@ func (x *AutoVerdictBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AutoVerdictBody.ProtoReflect.Descriptor instead.
 func (*AutoVerdictBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{75}
+	return file_protocol_record_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *AutoVerdictBody) GetApprovalId() []byte {
@@ -8126,7 +8212,7 @@ type AutoInput struct {
 
 func (x *AutoInput) Reset() {
 	*x = AutoInput{}
-	mi := &file_protocol_record_proto_msgTypes[76]
+	mi := &file_protocol_record_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8138,7 +8224,7 @@ func (x *AutoInput) String() string {
 func (*AutoInput) ProtoMessage() {}
 
 func (x *AutoInput) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[76]
+	mi := &file_protocol_record_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8151,7 +8237,7 @@ func (x *AutoInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AutoInput.ProtoReflect.Descriptor instead.
 func (*AutoInput) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{76}
+	return file_protocol_record_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *AutoInput) GetEntryId() []byte {
@@ -8241,7 +8327,7 @@ type EnclaveEntryBody struct {
 
 func (x *EnclaveEntryBody) Reset() {
 	*x = EnclaveEntryBody{}
-	mi := &file_protocol_record_proto_msgTypes[77]
+	mi := &file_protocol_record_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8253,7 +8339,7 @@ func (x *EnclaveEntryBody) String() string {
 func (*EnclaveEntryBody) ProtoMessage() {}
 
 func (x *EnclaveEntryBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[77]
+	mi := &file_protocol_record_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8266,7 +8352,7 @@ func (x *EnclaveEntryBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnclaveEntryBody.ProtoReflect.Descriptor instead.
 func (*EnclaveEntryBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{77}
+	return file_protocol_record_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *EnclaveEntryBody) GetEnclaveId() []byte {
@@ -8364,7 +8450,7 @@ type RunCostBody struct {
 
 func (x *RunCostBody) Reset() {
 	*x = RunCostBody{}
-	mi := &file_protocol_record_proto_msgTypes[78]
+	mi := &file_protocol_record_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8376,7 +8462,7 @@ func (x *RunCostBody) String() string {
 func (*RunCostBody) ProtoMessage() {}
 
 func (x *RunCostBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[78]
+	mi := &file_protocol_record_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8389,7 +8475,7 @@ func (x *RunCostBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunCostBody.ProtoReflect.Descriptor instead.
 func (*RunCostBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{78}
+	return file_protocol_record_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *RunCostBody) GetUsage() []*ModelUsage {
@@ -8422,7 +8508,7 @@ type ModelUsage struct {
 
 func (x *ModelUsage) Reset() {
 	*x = ModelUsage{}
-	mi := &file_protocol_record_proto_msgTypes[79]
+	mi := &file_protocol_record_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8434,7 +8520,7 @@ func (x *ModelUsage) String() string {
 func (*ModelUsage) ProtoMessage() {}
 
 func (x *ModelUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[79]
+	mi := &file_protocol_record_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8447,7 +8533,7 @@ func (x *ModelUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelUsage.ProtoReflect.Descriptor instead.
 func (*ModelUsage) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{79}
+	return file_protocol_record_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *ModelUsage) GetModel() string {
@@ -8533,7 +8619,7 @@ type SupportMessageBody struct {
 
 func (x *SupportMessageBody) Reset() {
 	*x = SupportMessageBody{}
-	mi := &file_protocol_record_proto_msgTypes[80]
+	mi := &file_protocol_record_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8545,7 +8631,7 @@ func (x *SupportMessageBody) String() string {
 func (*SupportMessageBody) ProtoMessage() {}
 
 func (x *SupportMessageBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[80]
+	mi := &file_protocol_record_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8558,7 +8644,7 @@ func (x *SupportMessageBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SupportMessageBody.ProtoReflect.Descriptor instead.
 func (*SupportMessageBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{80}
+	return file_protocol_record_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *SupportMessageBody) GetDirection() uint32 {
@@ -8711,7 +8797,7 @@ type ThreadBody struct {
 
 func (x *ThreadBody) Reset() {
 	*x = ThreadBody{}
-	mi := &file_protocol_record_proto_msgTypes[81]
+	mi := &file_protocol_record_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8723,7 +8809,7 @@ func (x *ThreadBody) String() string {
 func (*ThreadBody) ProtoMessage() {}
 
 func (x *ThreadBody) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[81]
+	mi := &file_protocol_record_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8736,7 +8822,7 @@ func (x *ThreadBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThreadBody.ProtoReflect.Descriptor instead.
 func (*ThreadBody) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{81}
+	return file_protocol_record_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *ThreadBody) GetThreadId() []byte {
@@ -8881,7 +8967,7 @@ type ThreadSource struct {
 
 func (x *ThreadSource) Reset() {
 	*x = ThreadSource{}
-	mi := &file_protocol_record_proto_msgTypes[82]
+	mi := &file_protocol_record_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8893,7 +8979,7 @@ func (x *ThreadSource) String() string {
 func (*ThreadSource) ProtoMessage() {}
 
 func (x *ThreadSource) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[82]
+	mi := &file_protocol_record_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8906,7 +8992,7 @@ func (x *ThreadSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThreadSource.ProtoReflect.Descriptor instead.
 func (*ThreadSource) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{82}
+	return file_protocol_record_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *ThreadSource) GetKind() uint32 {
@@ -8984,7 +9070,7 @@ type ThreadWhere struct {
 
 func (x *ThreadWhere) Reset() {
 	*x = ThreadWhere{}
-	mi := &file_protocol_record_proto_msgTypes[83]
+	mi := &file_protocol_record_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8996,7 +9082,7 @@ func (x *ThreadWhere) String() string {
 func (*ThreadWhere) ProtoMessage() {}
 
 func (x *ThreadWhere) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[83]
+	mi := &file_protocol_record_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9009,7 +9095,7 @@ func (x *ThreadWhere) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThreadWhere.ProtoReflect.Descriptor instead.
 func (*ThreadWhere) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{83}
+	return file_protocol_record_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *ThreadWhere) GetRepository() string {
@@ -9102,7 +9188,7 @@ type ThreadClose struct {
 
 func (x *ThreadClose) Reset() {
 	*x = ThreadClose{}
-	mi := &file_protocol_record_proto_msgTypes[84]
+	mi := &file_protocol_record_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9114,7 +9200,7 @@ func (x *ThreadClose) String() string {
 func (*ThreadClose) ProtoMessage() {}
 
 func (x *ThreadClose) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_record_proto_msgTypes[84]
+	mi := &file_protocol_record_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9127,7 +9213,7 @@ func (x *ThreadClose) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThreadClose.ProtoReflect.Descriptor instead.
 func (*ThreadClose) Descriptor() ([]byte, []int) {
-	return file_protocol_record_proto_rawDescGZIP(), []int{84}
+	return file_protocol_record_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *ThreadClose) GetBy() uint32 {
@@ -9528,7 +9614,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\bclaim_id\x18\x04 \x01(\fR\aclaimId\x12\x1f\n" +
 	"\vclaim_state\x18\x05 \x01(\rR\n" +
 	"claimState\x12\x16\n" +
-	"\x06result\x18\x06 \x01(\rR\x06result\"\xd2\x04\n" +
+	"\x06result\x18\x06 \x01(\rR\x06result\"\xca\x05\n" +
 	"\vContextBody\x12\x14\n" +
 	"\x05stage\x18\x01 \x01(\rR\x05stage\x12\x18\n" +
 	"\aharness\x18\x02 \x01(\tR\aharness\x12'\n" +
@@ -9549,7 +9635,16 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\rconfig_sha256\x18\x0e \x01(\fR\fconfigSha256\x12(\n" +
 	"\x10continues_run_id\x18\x0f \x01(\fR\x0econtinuesRunId\x12,\n" +
 	"\x12continues_entry_id\x18\x10 \x01(\fR\x10continuesEntryId\x12\x18\n" +
-	"\aprompts\x18\x11 \x03(\tR\aprompts\"g\n" +
+	"\aprompts\x18\x11 \x03(\tR\aprompts\x120\n" +
+	"\x03run\x18\x12 \x01(\v2\x1e.urnetwork.sidecar.AttachedRunR\x03runJ\x04\b\x13\x10\x16R\n" +
+	"run_threadR\x10asked_sidecar_idR\x11asked_agent_labelR\rasked_tainted\"\x96\x01\n" +
+	"\vAttachedRun\x12\x1b\n" +
+	"\tthread_id\x18\x01 \x01(\fR\bthreadId\x12\x1d\n" +
+	"\n" +
+	"sidecar_id\x18\x02 \x01(\fR\tsidecarId\x12\x1b\n" +
+	"\tmember_id\x18\x03 \x01(\fR\bmemberId\x12\x14\n" +
+	"\x05agent\x18\x04 \x01(\tR\x05agent\x12\x18\n" +
+	"\atainted\x18\x05 \x01(\bR\atainted\"g\n" +
 	"\x0fInstructionFile\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\rR\x05scope\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -10159,7 +10254,7 @@ func file_protocol_record_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_record_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_protocol_record_proto_msgTypes = make([]protoimpl.MessageInfo, 85)
+var file_protocol_record_proto_msgTypes = make([]protoimpl.MessageInfo, 86)
 var file_protocol_record_proto_goTypes = []any{
 	(SidecarActionKind)(0),         // 0: urnetwork.sidecar.SidecarActionKind
 	(SidecarRisk)(0),               // 1: urnetwork.sidecar.SidecarRisk
@@ -10199,67 +10294,68 @@ var file_protocol_record_proto_goTypes = []any{
 	(*RecordDeposit)(nil),          // 35: urnetwork.sidecar.RecordDeposit
 	(*CoordinationBody)(nil),       // 36: urnetwork.sidecar.CoordinationBody
 	(*ContextBody)(nil),            // 37: urnetwork.sidecar.ContextBody
-	(*InstructionFile)(nil),        // 38: urnetwork.sidecar.InstructionFile
-	(*ChangeBody)(nil),             // 39: urnetwork.sidecar.ChangeBody
-	(*ChangedPath)(nil),            // 40: urnetwork.sidecar.ChangedPath
-	(*PermissionBody)(nil),         // 41: urnetwork.sidecar.PermissionBody
-	(*ApprovalUseBody)(nil),        // 42: urnetwork.sidecar.ApprovalUseBody
-	(*RouteBody)(nil),              // 43: urnetwork.sidecar.RouteBody
-	(*PublishBody)(nil),            // 44: urnetwork.sidecar.PublishBody
-	(*RestoreBody)(nil),            // 45: urnetwork.sidecar.RestoreBody
-	(*RestoredPath)(nil),           // 46: urnetwork.sidecar.RestoredPath
-	(*MembershipBody)(nil),         // 47: urnetwork.sidecar.MembershipBody
-	(*KeyBody)(nil),                // 48: urnetwork.sidecar.KeyBody
-	(*ReadBody)(nil),               // 49: urnetwork.sidecar.ReadBody
-	(*ErasureBody)(nil),            // 50: urnetwork.sidecar.ErasureBody
-	(*InventoryBody)(nil),          // 51: urnetwork.sidecar.InventoryBody
-	(*InventoryAgent)(nil),         // 52: urnetwork.sidecar.InventoryAgent
-	(*AgentSignedBody)(nil),        // 53: urnetwork.sidecar.AgentSignedBody
-	(*Opening)(nil),                // 54: urnetwork.sidecar.Opening
-	(*CopyBody)(nil),               // 55: urnetwork.sidecar.CopyBody
-	(*TranscriptBody)(nil),         // 56: urnetwork.sidecar.TranscriptBody
-	(*ToolCallBody)(nil),           // 57: urnetwork.sidecar.ToolCallBody
-	(*FileLink)(nil),               // 58: urnetwork.sidecar.FileLink
-	(*HookEventBody)(nil),          // 59: urnetwork.sidecar.HookEventBody
-	(*FileEventBody)(nil),          // 60: urnetwork.sidecar.FileEventBody
-	(*BlobBody)(nil),               // 61: urnetwork.sidecar.BlobBody
-	(*LedgerScopeBody)(nil),        // 62: urnetwork.sidecar.LedgerScopeBody
-	(*LogSettingsBody)(nil),        // 63: urnetwork.sidecar.LogSettingsBody
-	(*LogWitness)(nil),             // 64: urnetwork.sidecar.LogWitness
-	(*LogCheckpointBody)(nil),      // 65: urnetwork.sidecar.LogCheckpointBody
-	(*LogFrontier)(nil),            // 66: urnetwork.sidecar.LogFrontier
-	(*LogCosigned)(nil),            // 67: urnetwork.sidecar.LogCosigned
-	(*DisclosurePacket)(nil),       // 68: urnetwork.sidecar.DisclosurePacket
-	(*DisclosedEntry)(nil),         // 69: urnetwork.sidecar.DisclosedEntry
-	(*DisclosedKey)(nil),           // 70: urnetwork.sidecar.DisclosedKey
-	(*DisclosureBody)(nil),         // 71: urnetwork.sidecar.DisclosureBody
-	(*AttestationBody)(nil),        // 72: urnetwork.sidecar.AttestationBody
-	(*ModelManifest)(nil),          // 73: urnetwork.sidecar.ModelManifest
-	(*ModelField)(nil),             // 74: urnetwork.sidecar.ModelField
-	(*ModelCallBody)(nil),          // 75: urnetwork.sidecar.ModelCallBody
-	(*SessionEntryBody)(nil),       // 76: urnetwork.sidecar.SessionEntryBody
-	(*SessionPart)(nil),            // 77: urnetwork.sidecar.SessionPart
-	(*SessionBlobBody)(nil),        // 78: urnetwork.sidecar.SessionBlobBody
-	(*CallContext)(nil),            // 79: urnetwork.sidecar.CallContext
-	(*ApprovalNotice)(nil),         // 80: urnetwork.sidecar.ApprovalNotice
-	(*AutoVerdictBody)(nil),        // 81: urnetwork.sidecar.AutoVerdictBody
-	(*AutoInput)(nil),              // 82: urnetwork.sidecar.AutoInput
-	(*EnclaveEntryBody)(nil),       // 83: urnetwork.sidecar.EnclaveEntryBody
-	(*RunCostBody)(nil),            // 84: urnetwork.sidecar.RunCostBody
-	(*ModelUsage)(nil),             // 85: urnetwork.sidecar.ModelUsage
-	(*SupportMessageBody)(nil),     // 86: urnetwork.sidecar.SupportMessageBody
-	(*ThreadBody)(nil),             // 87: urnetwork.sidecar.ThreadBody
-	(*ThreadSource)(nil),           // 88: urnetwork.sidecar.ThreadSource
-	(*ThreadWhere)(nil),            // 89: urnetwork.sidecar.ThreadWhere
-	(*ThreadClose)(nil),            // 90: urnetwork.sidecar.ThreadClose
-	(*bridge.Signed)(nil),          // 91: urnetwork.sidecar.Signed
-	(*DeviceActionFields)(nil),     // 92: urnetwork.sidecar.DeviceActionFields
-	(*bridge.AuthPin)(nil),         // 93: urnetwork.sidecar.AuthPin
-	(*AttestationResult)(nil),      // 94: urnetwork.sidecar.AttestationResult
+	(*AttachedRun)(nil),            // 38: urnetwork.sidecar.AttachedRun
+	(*InstructionFile)(nil),        // 39: urnetwork.sidecar.InstructionFile
+	(*ChangeBody)(nil),             // 40: urnetwork.sidecar.ChangeBody
+	(*ChangedPath)(nil),            // 41: urnetwork.sidecar.ChangedPath
+	(*PermissionBody)(nil),         // 42: urnetwork.sidecar.PermissionBody
+	(*ApprovalUseBody)(nil),        // 43: urnetwork.sidecar.ApprovalUseBody
+	(*RouteBody)(nil),              // 44: urnetwork.sidecar.RouteBody
+	(*PublishBody)(nil),            // 45: urnetwork.sidecar.PublishBody
+	(*RestoreBody)(nil),            // 46: urnetwork.sidecar.RestoreBody
+	(*RestoredPath)(nil),           // 47: urnetwork.sidecar.RestoredPath
+	(*MembershipBody)(nil),         // 48: urnetwork.sidecar.MembershipBody
+	(*KeyBody)(nil),                // 49: urnetwork.sidecar.KeyBody
+	(*ReadBody)(nil),               // 50: urnetwork.sidecar.ReadBody
+	(*ErasureBody)(nil),            // 51: urnetwork.sidecar.ErasureBody
+	(*InventoryBody)(nil),          // 52: urnetwork.sidecar.InventoryBody
+	(*InventoryAgent)(nil),         // 53: urnetwork.sidecar.InventoryAgent
+	(*AgentSignedBody)(nil),        // 54: urnetwork.sidecar.AgentSignedBody
+	(*Opening)(nil),                // 55: urnetwork.sidecar.Opening
+	(*CopyBody)(nil),               // 56: urnetwork.sidecar.CopyBody
+	(*TranscriptBody)(nil),         // 57: urnetwork.sidecar.TranscriptBody
+	(*ToolCallBody)(nil),           // 58: urnetwork.sidecar.ToolCallBody
+	(*FileLink)(nil),               // 59: urnetwork.sidecar.FileLink
+	(*HookEventBody)(nil),          // 60: urnetwork.sidecar.HookEventBody
+	(*FileEventBody)(nil),          // 61: urnetwork.sidecar.FileEventBody
+	(*BlobBody)(nil),               // 62: urnetwork.sidecar.BlobBody
+	(*LedgerScopeBody)(nil),        // 63: urnetwork.sidecar.LedgerScopeBody
+	(*LogSettingsBody)(nil),        // 64: urnetwork.sidecar.LogSettingsBody
+	(*LogWitness)(nil),             // 65: urnetwork.sidecar.LogWitness
+	(*LogCheckpointBody)(nil),      // 66: urnetwork.sidecar.LogCheckpointBody
+	(*LogFrontier)(nil),            // 67: urnetwork.sidecar.LogFrontier
+	(*LogCosigned)(nil),            // 68: urnetwork.sidecar.LogCosigned
+	(*DisclosurePacket)(nil),       // 69: urnetwork.sidecar.DisclosurePacket
+	(*DisclosedEntry)(nil),         // 70: urnetwork.sidecar.DisclosedEntry
+	(*DisclosedKey)(nil),           // 71: urnetwork.sidecar.DisclosedKey
+	(*DisclosureBody)(nil),         // 72: urnetwork.sidecar.DisclosureBody
+	(*AttestationBody)(nil),        // 73: urnetwork.sidecar.AttestationBody
+	(*ModelManifest)(nil),          // 74: urnetwork.sidecar.ModelManifest
+	(*ModelField)(nil),             // 75: urnetwork.sidecar.ModelField
+	(*ModelCallBody)(nil),          // 76: urnetwork.sidecar.ModelCallBody
+	(*SessionEntryBody)(nil),       // 77: urnetwork.sidecar.SessionEntryBody
+	(*SessionPart)(nil),            // 78: urnetwork.sidecar.SessionPart
+	(*SessionBlobBody)(nil),        // 79: urnetwork.sidecar.SessionBlobBody
+	(*CallContext)(nil),            // 80: urnetwork.sidecar.CallContext
+	(*ApprovalNotice)(nil),         // 81: urnetwork.sidecar.ApprovalNotice
+	(*AutoVerdictBody)(nil),        // 82: urnetwork.sidecar.AutoVerdictBody
+	(*AutoInput)(nil),              // 83: urnetwork.sidecar.AutoInput
+	(*EnclaveEntryBody)(nil),       // 84: urnetwork.sidecar.EnclaveEntryBody
+	(*RunCostBody)(nil),            // 85: urnetwork.sidecar.RunCostBody
+	(*ModelUsage)(nil),             // 86: urnetwork.sidecar.ModelUsage
+	(*SupportMessageBody)(nil),     // 87: urnetwork.sidecar.SupportMessageBody
+	(*ThreadBody)(nil),             // 88: urnetwork.sidecar.ThreadBody
+	(*ThreadSource)(nil),           // 89: urnetwork.sidecar.ThreadSource
+	(*ThreadWhere)(nil),            // 90: urnetwork.sidecar.ThreadWhere
+	(*ThreadClose)(nil),            // 91: urnetwork.sidecar.ThreadClose
+	(*bridge.Signed)(nil),          // 92: urnetwork.sidecar.Signed
+	(*DeviceActionFields)(nil),     // 93: urnetwork.sidecar.DeviceActionFields
+	(*bridge.AuthPin)(nil),         // 94: urnetwork.sidecar.AuthPin
+	(*AttestationResult)(nil),      // 95: urnetwork.sidecar.AttestationResult
 }
 var file_protocol_record_proto_depIdxs = []int32{
 	7,  // 0: urnetwork.sidecar.RecordHeader.content:type_name -> urnetwork.sidecar.ContentRef
-	91, // 1: urnetwork.sidecar.RecordEntry.header:type_name -> urnetwork.sidecar.Signed
+	92, // 1: urnetwork.sidecar.RecordEntry.header:type_name -> urnetwork.sidecar.Signed
 	10, // 2: urnetwork.sidecar.CanonicalAction.enclave:type_name -> urnetwork.sidecar.EnclaveFields
 	11, // 3: urnetwork.sidecar.CanonicalAction.budget:type_name -> urnetwork.sidecar.BudgetFields
 	12, // 4: urnetwork.sidecar.CanonicalAction.send:type_name -> urnetwork.sidecar.SendFields
@@ -10268,56 +10364,57 @@ var file_protocol_record_proto_depIdxs = []int32{
 	17, // 7: urnetwork.sidecar.CanonicalAction.service_call:type_name -> urnetwork.sidecar.ServiceCallFields
 	18, // 8: urnetwork.sidecar.CanonicalAction.auto:type_name -> urnetwork.sidecar.AutoFields
 	19, // 9: urnetwork.sidecar.CanonicalAction.support:type_name -> urnetwork.sidecar.SupportFields
-	92, // 10: urnetwork.sidecar.CanonicalAction.device_action:type_name -> urnetwork.sidecar.DeviceActionFields
+	93, // 10: urnetwork.sidecar.CanonicalAction.device_action:type_name -> urnetwork.sidecar.DeviceActionFields
 	13, // 11: urnetwork.sidecar.SendFields.refs:type_name -> urnetwork.sidecar.RefFields
 	11, // 12: urnetwork.sidecar.SendFields.budget:type_name -> urnetwork.sidecar.BudgetFields
 	16, // 13: urnetwork.sidecar.CalendarEventAction.before:type_name -> urnetwork.sidecar.CalendarEventFields
 	20, // 14: urnetwork.sidecar.SupportFields.bundle:type_name -> urnetwork.sidecar.BundleManifest
 	22, // 15: urnetwork.sidecar.SupportFields.files:type_name -> urnetwork.sidecar.FileFields
 	21, // 16: urnetwork.sidecar.BundleManifest.codes:type_name -> urnetwork.sidecar.BundleCodeCount
-	93, // 17: urnetwork.sidecar.ApprovalDecision.auth_pin:type_name -> urnetwork.sidecar.AuthPin
+	94, // 17: urnetwork.sidecar.ApprovalDecision.auth_pin:type_name -> urnetwork.sidecar.AuthPin
 	28, // 18: urnetwork.sidecar.ApprovalDecision.auto_verdict:type_name -> urnetwork.sidecar.AutoVerdict
 	27, // 19: urnetwork.sidecar.ApprovalDecision.basis:type_name -> urnetwork.sidecar.StandingBasis
 	32, // 20: urnetwork.sidecar.Coverage.bodies_dropped:type_name -> urnetwork.sidecar.SeqRange
 	35, // 21: urnetwork.sidecar.RecordDepositBatch.entries:type_name -> urnetwork.sidecar.RecordDeposit
-	38, // 22: urnetwork.sidecar.ContextBody.instruction_files:type_name -> urnetwork.sidecar.InstructionFile
-	40, // 23: urnetwork.sidecar.ChangeBody.paths:type_name -> urnetwork.sidecar.ChangedPath
-	46, // 24: urnetwork.sidecar.RestoreBody.paths:type_name -> urnetwork.sidecar.RestoredPath
-	52, // 25: urnetwork.sidecar.InventoryBody.agents:type_name -> urnetwork.sidecar.InventoryAgent
-	54, // 26: urnetwork.sidecar.CopyBody.entries:type_name -> urnetwork.sidecar.Opening
-	58, // 27: urnetwork.sidecar.TranscriptBody.links:type_name -> urnetwork.sidecar.FileLink
-	58, // 28: urnetwork.sidecar.ToolCallBody.links:type_name -> urnetwork.sidecar.FileLink
-	64, // 29: urnetwork.sidecar.LogSettingsBody.witnesses:type_name -> urnetwork.sidecar.LogWitness
-	66, // 30: urnetwork.sidecar.LogCheckpointBody.frontier:type_name -> urnetwork.sidecar.LogFrontier
-	67, // 31: urnetwork.sidecar.LogCheckpointBody.cosigned:type_name -> urnetwork.sidecar.LogCosigned
-	69, // 32: urnetwork.sidecar.DisclosurePacket.entries:type_name -> urnetwork.sidecar.DisclosedEntry
-	70, // 33: urnetwork.sidecar.DisclosurePacket.keys:type_name -> urnetwork.sidecar.DisclosedKey
-	54, // 34: urnetwork.sidecar.DisclosedEntry.opening:type_name -> urnetwork.sidecar.Opening
-	54, // 35: urnetwork.sidecar.DisclosedEntry.content:type_name -> urnetwork.sidecar.Opening
-	74, // 36: urnetwork.sidecar.ModelManifest.served_name:type_name -> urnetwork.sidecar.ModelField
-	74, // 37: urnetwork.sidecar.ModelManifest.engine:type_name -> urnetwork.sidecar.ModelField
-	74, // 38: urnetwork.sidecar.ModelManifest.engine_version:type_name -> urnetwork.sidecar.ModelField
-	74, // 39: urnetwork.sidecar.ModelManifest.quantization:type_name -> urnetwork.sidecar.ModelField
-	74, // 40: urnetwork.sidecar.ModelManifest.weights_digest:type_name -> urnetwork.sidecar.ModelField
-	94, // 41: urnetwork.sidecar.ModelCallBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
-	74, // 42: urnetwork.sidecar.ModelCallBody.platform:type_name -> urnetwork.sidecar.ModelField
-	79, // 43: urnetwork.sidecar.ModelCallBody.context:type_name -> urnetwork.sidecar.CallContext
-	77, // 44: urnetwork.sidecar.SessionEntryBody.parts:type_name -> urnetwork.sidecar.SessionPart
-	58, // 45: urnetwork.sidecar.SessionEntryBody.links:type_name -> urnetwork.sidecar.FileLink
-	82, // 46: urnetwork.sidecar.AutoVerdictBody.inputs:type_name -> urnetwork.sidecar.AutoInput
-	82, // 47: urnetwork.sidecar.AutoVerdictBody.payload:type_name -> urnetwork.sidecar.AutoInput
-	94, // 48: urnetwork.sidecar.EnclaveEntryBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
-	85, // 49: urnetwork.sidecar.RunCostBody.usage:type_name -> urnetwork.sidecar.ModelUsage
-	20, // 50: urnetwork.sidecar.SupportMessageBody.bundle:type_name -> urnetwork.sidecar.BundleManifest
-	22, // 51: urnetwork.sidecar.SupportMessageBody.files:type_name -> urnetwork.sidecar.FileFields
-	88, // 52: urnetwork.sidecar.ThreadBody.source:type_name -> urnetwork.sidecar.ThreadSource
-	89, // 53: urnetwork.sidecar.ThreadBody.where:type_name -> urnetwork.sidecar.ThreadWhere
-	90, // 54: urnetwork.sidecar.ThreadBody.close:type_name -> urnetwork.sidecar.ThreadClose
-	55, // [55:55] is the sub-list for method output_type
-	55, // [55:55] is the sub-list for method input_type
-	55, // [55:55] is the sub-list for extension type_name
-	55, // [55:55] is the sub-list for extension extendee
-	0,  // [0:55] is the sub-list for field type_name
+	39, // 22: urnetwork.sidecar.ContextBody.instruction_files:type_name -> urnetwork.sidecar.InstructionFile
+	38, // 23: urnetwork.sidecar.ContextBody.run:type_name -> urnetwork.sidecar.AttachedRun
+	41, // 24: urnetwork.sidecar.ChangeBody.paths:type_name -> urnetwork.sidecar.ChangedPath
+	47, // 25: urnetwork.sidecar.RestoreBody.paths:type_name -> urnetwork.sidecar.RestoredPath
+	53, // 26: urnetwork.sidecar.InventoryBody.agents:type_name -> urnetwork.sidecar.InventoryAgent
+	55, // 27: urnetwork.sidecar.CopyBody.entries:type_name -> urnetwork.sidecar.Opening
+	59, // 28: urnetwork.sidecar.TranscriptBody.links:type_name -> urnetwork.sidecar.FileLink
+	59, // 29: urnetwork.sidecar.ToolCallBody.links:type_name -> urnetwork.sidecar.FileLink
+	65, // 30: urnetwork.sidecar.LogSettingsBody.witnesses:type_name -> urnetwork.sidecar.LogWitness
+	67, // 31: urnetwork.sidecar.LogCheckpointBody.frontier:type_name -> urnetwork.sidecar.LogFrontier
+	68, // 32: urnetwork.sidecar.LogCheckpointBody.cosigned:type_name -> urnetwork.sidecar.LogCosigned
+	70, // 33: urnetwork.sidecar.DisclosurePacket.entries:type_name -> urnetwork.sidecar.DisclosedEntry
+	71, // 34: urnetwork.sidecar.DisclosurePacket.keys:type_name -> urnetwork.sidecar.DisclosedKey
+	55, // 35: urnetwork.sidecar.DisclosedEntry.opening:type_name -> urnetwork.sidecar.Opening
+	55, // 36: urnetwork.sidecar.DisclosedEntry.content:type_name -> urnetwork.sidecar.Opening
+	75, // 37: urnetwork.sidecar.ModelManifest.served_name:type_name -> urnetwork.sidecar.ModelField
+	75, // 38: urnetwork.sidecar.ModelManifest.engine:type_name -> urnetwork.sidecar.ModelField
+	75, // 39: urnetwork.sidecar.ModelManifest.engine_version:type_name -> urnetwork.sidecar.ModelField
+	75, // 40: urnetwork.sidecar.ModelManifest.quantization:type_name -> urnetwork.sidecar.ModelField
+	75, // 41: urnetwork.sidecar.ModelManifest.weights_digest:type_name -> urnetwork.sidecar.ModelField
+	95, // 42: urnetwork.sidecar.ModelCallBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
+	75, // 43: urnetwork.sidecar.ModelCallBody.platform:type_name -> urnetwork.sidecar.ModelField
+	80, // 44: urnetwork.sidecar.ModelCallBody.context:type_name -> urnetwork.sidecar.CallContext
+	78, // 45: urnetwork.sidecar.SessionEntryBody.parts:type_name -> urnetwork.sidecar.SessionPart
+	59, // 46: urnetwork.sidecar.SessionEntryBody.links:type_name -> urnetwork.sidecar.FileLink
+	83, // 47: urnetwork.sidecar.AutoVerdictBody.inputs:type_name -> urnetwork.sidecar.AutoInput
+	83, // 48: urnetwork.sidecar.AutoVerdictBody.payload:type_name -> urnetwork.sidecar.AutoInput
+	95, // 49: urnetwork.sidecar.EnclaveEntryBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
+	86, // 50: urnetwork.sidecar.RunCostBody.usage:type_name -> urnetwork.sidecar.ModelUsage
+	20, // 51: urnetwork.sidecar.SupportMessageBody.bundle:type_name -> urnetwork.sidecar.BundleManifest
+	22, // 52: urnetwork.sidecar.SupportMessageBody.files:type_name -> urnetwork.sidecar.FileFields
+	89, // 53: urnetwork.sidecar.ThreadBody.source:type_name -> urnetwork.sidecar.ThreadSource
+	90, // 54: urnetwork.sidecar.ThreadBody.where:type_name -> urnetwork.sidecar.ThreadWhere
+	91, // 55: urnetwork.sidecar.ThreadBody.close:type_name -> urnetwork.sidecar.ThreadClose
+	56, // [56:56] is the sub-list for method output_type
+	56, // [56:56] is the sub-list for method input_type
+	56, // [56:56] is the sub-list for extension type_name
+	56, // [56:56] is the sub-list for extension extendee
+	0,  // [0:56] is the sub-list for field type_name
 }
 
 func init() { file_protocol_record_proto_init() }
@@ -10333,7 +10430,7 @@ func file_protocol_record_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_record_proto_rawDesc), len(file_protocol_record_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   85,
+			NumMessages:   86,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
