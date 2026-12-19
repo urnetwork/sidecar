@@ -105,7 +105,7 @@ func TestComputeAutoRenewCursorRoundTrips(t *testing.T) {
 }
 
 // A change §9.8 does not take is refused before any store is asked: no mode, one mode's figures on the other, a
-// monthly plan not sold, a negative figure.
+// monthly plan that is no compute tier's credits, a negative figure.
 func TestComputeSetAutoRenewRefusesBeforeAnyStore(t *testing.T) {
 	env := newTestLedgerEnv()
 	settings := model.DefaultComputeLedgerSettings()
@@ -113,7 +113,7 @@ func TestComputeSetAutoRenewRefusesBeforeAnyStore(t *testing.T) {
 	for name, change := range map[string]*ComputeAutoRenewChange{
 		"no network":                    {Mode: model.ComputeAutoRenewModeThreshold, On: true},
 		"no mode":                       {NetworkId: networkId, On: true},
-		"a plan on threshold":           {NetworkId: networkId, Mode: model.ComputeAutoRenewModeThreshold, On: true, Credits: 25},
+		"a plan on threshold":           {NetworkId: networkId, Mode: model.ComputeAutoRenewModeThreshold, On: true, Credits: 15},
 		"threshold's figures on a plan": {NetworkId: networkId, Mode: model.ComputeAutoRenewModeMonthly, On: true, PackCredits: 20},
 		"a plan not sold":               {NetworkId: networkId, Mode: model.ComputeAutoRenewModeMonthly, On: true, Credits: 30},
 		"a negative T":                  {NetworkId: networkId, Mode: model.ComputeAutoRenewModeThreshold, On: true, BelowNanoUsd: -1},
@@ -144,25 +144,50 @@ func TestComputeAutoRenewRecordsRefuseWhatTheyCannotTake(t *testing.T) {
 		}
 	}
 	for name, subscription := range map[string]*ComputeMonthlySubscription{
-		"no subscription": {NetworkId: networkId, PayerMemberId: memberId, Credits: 25, StripeCustomerId: "cus_x"},
-		"a plan not sold": {NetworkId: networkId, PayerMemberId: memberId, Credits: 30, StripeCustomerId: "cus_x", StripeSubscriptionId: "sub_x"},
+		"no subscription": {NetworkId: networkId, PayerMemberId: memberId, Tier: sidecar.ComputeTierMini, StripeCustomerId: "cus_x"},
+		"a tier not sold": {NetworkId: networkId, PayerMemberId: memberId, Tier: 4, StripeCustomerId: "cus_x", StripeSubscriptionId: "sub_x"},
 	} {
 		if err := ComputeMonthlySubscribed(env, context.Background(), settings, subscription); !errors.Is(err, ErrComputeAutoRenewArgs) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := ComputeMonthlyGrant(env, context.Background(), settings, &ComputeMonthlyGrantRequest{NetworkId: networkId, PaymentIntentId: "pi_x", Credits: 30}); !errors.Is(err, ErrComputeAutoRenewArgs) {
-		t.Errorf("a grant of a plan not sold: %v", err)
+	if _, _, err := ComputeMonthlyGrant(env, context.Background(), settings, &ComputeMonthlyGrantRequest{NetworkId: networkId, PaymentIntentId: "pi_x", Tier: 4}); !errors.Is(err, ErrComputeAutoRenewArgs) {
+		t.Errorf("a grant of a tier not sold: %v", err)
+	}
+	if _, _, err := ComputeMonthlyGrant(env, context.Background(), settings, &ComputeMonthlyGrantRequest{NetworkId: networkId, PaymentIntentId: "pi_x", Tier: sidecar.ComputeTierPro, AmountNanoUsd: -1}); !errors.Is(err, ErrComputeAutoRenewArgs) {
+		t.Errorf("a grant of a negative amount: %v", err)
+	}
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for name, request := range map[string]*ComputeMonthlyGrantRequest{
+		"a period with no subscription": {NetworkId: networkId, PaymentIntentId: "pi_x", Tier: sidecar.ComputeTierPro, PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0)},
+		"a subscription with no period": {NetworkId: networkId, PaymentIntentId: "pi_x", Tier: sidecar.ComputeTierPro, SubscriptionId: "sub_x"},
+		"a period ending at its start":  {NetworkId: networkId, PaymentIntentId: "pi_x", Tier: sidecar.ComputeTierPro, SubscriptionId: "sub_x", PeriodStart: start, PeriodEnd: start},
+	} {
+		if _, _, err := ComputeMonthlyGrant(env, context.Background(), settings, request); !errors.Is(err, ErrComputeAutoRenewArgs) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 	long := strings.Repeat("t", settings.StoreSubscriptionRefMaxByteCount+1)
 	for name, report := range map[string]*ComputeStoreSubscriptionReport{
-		"no network":          {Market: model.ComputeMarketGooglePlay, StoreRef: "token", Credits: 25, Renews: true},
-		"Stripe's":            {NetworkId: networkId, Market: model.ComputeMarketStripe, StoreRef: "sub_x", Credits: 25, Renews: true},
-		"no subscription":     {NetworkId: networkId, Market: model.ComputeMarketAppStore, Credits: 25, Renews: true},
+		"no network":          {Market: model.ComputeMarketGooglePlay, StoreRef: "token", NextTier: sidecar.ComputeTierMini, Renews: true},
+		"Stripe's":            {NetworkId: networkId, Market: model.ComputeMarketStripe, StoreRef: "sub_x", NextTier: sidecar.ComputeTierMini, Renews: true},
+		"no subscription":     {NetworkId: networkId, Market: model.ComputeMarketAppStore, NextTier: sidecar.ComputeTierMini, Renews: true},
 		"no plan":             {NetworkId: networkId, Market: model.ComputeMarketAppStore, StoreRef: "1000", Renews: true},
-		"a token past bounds": {NetworkId: networkId, Market: model.ComputeMarketGooglePlay, StoreRef: long, Credits: 25, Renews: true},
+		"a plan not sold":     {NetworkId: networkId, Market: model.ComputeMarketAppStore, StoreRef: "1000", NextTier: 4, Renews: true},
+		"a token past bounds": {NetworkId: networkId, Market: model.ComputeMarketGooglePlay, StoreRef: long, NextTier: sidecar.ComputeTierMini, Renews: true},
 		"a replaced token past bounds": {
-			NetworkId: networkId, Market: model.ComputeMarketGooglePlay, StoreRef: "token", ReplacesStoreRef: long, Credits: 25, Renews: true,
+			NetworkId: networkId, Market: model.ComputeMarketGooglePlay, StoreRef: "token", ReplacesStoreRef: long, NextTier: sidecar.ComputeTierMini, Renews: true,
+		},
+		"a period of no tier": {
+			NetworkId: networkId, Market: model.ComputeMarketAppStore, StoreRef: "1000", NextTier: sidecar.ComputeTierMini, Renews: true,
+			PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0),
+		},
+		"a period ending before it starts": {
+			NetworkId: networkId, Market: model.ComputeMarketAppStore, StoreRef: "1000", NextTier: sidecar.ComputeTierMini, Renews: true,
+			Tier: sidecar.ComputeTierMini, PeriodStart: start, PeriodEnd: start.AddDate(0, 0, -1),
+		},
+		"a state §48.17 does not name": {
+			NetworkId: networkId, Market: model.ComputeMarketAppStore, StoreRef: "1000", NextTier: sidecar.ComputeTierMini, Renews: true, State: 5,
 		},
 	} {
 		if _, err := ComputeMonthlyStoreReport(env, context.Background(), settings, report); !errors.Is(err, ErrComputeAutoRenewArgs) {
@@ -202,8 +227,13 @@ func TestComputeStoreReportKeepsOnePlanAndPrefersPlayOverTheAppStore(t *testing.
 		copied.Enabled = enabled
 		return &copied
 	}
+	// each report's plan, the credits of the tier that renews next, which ComputeMonthlyStoreReport reads from its
+	// NextTier
+	plans := map[*ComputeStoreSubscriptionReport]int64{}
 	report := func(market model.ComputeMarket, storeRef string, replaces string, plan int64, renews bool) *ComputeStoreSubscriptionReport {
-		return &ComputeStoreSubscriptionReport{NetworkId: networkId, Market: market, StoreRef: storeRef, ReplacesStoreRef: replaces, Credits: plan, Renews: renews}
+		made := &ComputeStoreSubscriptionReport{NetworkId: networkId, Market: market, StoreRef: storeRef, ReplacesStoreRef: replaces, Renews: renews}
+		plans[made] = plan
+		return made
 	}
 	type want struct {
 		recorded   bool
@@ -244,7 +274,7 @@ func TestComputeStoreReportKeepsOnePlanAndPrefersPlayOverTheAppStore(t *testing.
 		if c.monthly != nil {
 			monthly = clone(c.monthly, c.monthly.Enabled)
 		}
-		row, answer := computeStoreReportRow(monthly, c.report)
+		row, answer := computeStoreReportRow(monthly, c.report, plans[c.report])
 		if answer.Recorded != c.want.recorded || answer.Concurrent != c.want.concurrent || answer.Closed {
 			t.Errorf("%s: %+v", name, answer)
 			continue
@@ -266,16 +296,39 @@ func TestComputeStoreReportKeepsOnePlanAndPrefersPlayOverTheAppStore(t *testing.
 	}
 }
 
-// With no Stripe for auto-renew registered, the monthly plan's checkout refuses before anything is read.
-func TestComputeMonthlyCheckoutRefusesWithoutStripe(t *testing.T) {
+// With no Stripe for auto-renew registered, a tier's checkout refuses before anything is read.
+func TestComputeTierCheckoutRefusesWithoutStripe(t *testing.T) {
 	if ComputeRegisteredStripeRenew() != nil {
 		t.Skip("this test binary registered a Stripe for auto-renew")
 	}
 	env := newTestLedgerEnv()
-	_, err := (computeMonthlyCheckoutTaker{}).MonthlyCheckout(env, context.Background(), model.DefaultComputeLedgerSettings(), &ComputeCheckoutRequest{
-		NetworkId: sidecar.NewId(), MemberId: sidecar.NewId(), AutoRenew: model.ComputeAutoRenewModeMonthly, MonthlyCredits: 25,
+	_, err := (computeTierCheckoutTaker{}).TierCheckout(env, context.Background(), model.DefaultComputeLedgerSettings(), &ComputeCheckoutRequest{
+		NetworkId: sidecar.NewId(), MemberId: sidecar.NewId(), Tier: sidecar.ComputeTierMini,
 	})
 	if !errors.Is(err, ErrComputeStripeUnavailable) || env.db.callCount != 0 {
 		t.Fatalf("no Stripe: %v, %d calls", err, env.db.callCount)
+	}
+}
+
+// A checkout naming the monthly mode is refused as the tiers it became, as is a tier with credits or threshold beside it
+// or one §48.5 does not name; a tier alone passes the shape check (§48.6).
+func TestComputeCheckoutTiersReplaceTheMonthlyPlan(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	networkId, memberId := sidecar.NewId(), sidecar.NewId()
+	for name, request := range map[string]*ComputeCheckoutRequest{
+		"the monthly mode":      {NetworkId: networkId, MemberId: memberId, AutoRenew: model.ComputeAutoRenewModeMonthly},
+		"a tier with credits":   {NetworkId: networkId, MemberId: memberId, Tier: sidecar.ComputeTierMini, Credits: 25},
+		"a tier with threshold": {NetworkId: networkId, MemberId: memberId, Tier: sidecar.ComputeTierPro, AutoRenew: model.ComputeAutoRenewModeThreshold},
+		"a tier with a T":       {NetworkId: networkId, MemberId: memberId, Tier: sidecar.ComputeTierUltra, BelowNanoUsd: 1},
+		"a tier not sold":       {NetworkId: networkId, MemberId: memberId, Tier: 4},
+	} {
+		if err := computeCheckoutCheck(settings, request); !errors.Is(err, ErrComputeCheckoutArgs) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, tier := range []sidecar.ComputeTier{sidecar.ComputeTierMini, sidecar.ComputeTierPro, sidecar.ComputeTierUltra} {
+		if err := computeCheckoutCheck(settings, &ComputeCheckoutRequest{NetworkId: networkId, MemberId: memberId, Tier: tier}); err != nil {
+			t.Errorf("%s alone: %v", tier.Name(), err)
+		}
 	}
 }

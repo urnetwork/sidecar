@@ -509,6 +509,10 @@ func (self *EvsClient) retryRefusingNothingExcept(ctx context.Context, call func
 			return err
 		}
 		err := call()
+		if refusal, ok := EvsErrorOf(err); ok && refusal.computeBalance() {
+			evsStorageCheckOf(ctx).notice(self.hostedCompute(), refusal)
+			return err
+		}
 		if err == nil || ctx.Err() != nil || errors.Is(err, ErrEvsUnauthorized) || errors.Is(err, ErrEvsReplyInvalid) ||
 			errors.Is(err, errEvsRawBodyUnread) || errors.Is(err, ErrEvsHolderOffline) ||
 			errors.Is(err, errEvsQueueStoreChanged) {

@@ -28,6 +28,8 @@ type ComputeEngineSettings struct {
 	// loaded or an auth state that could not answer: 1 s, as D-BAL-13's lost cache asks devices to wait. Values under
 	// a second round up to one.
 	UnavailableRetryAfter time.Duration
+	// A paid admission retries only after the operator's pause interval.
+	PausedRetryAfter time.Duration
 	// How often a long request rereads rev/ for its token (RecheckRevocation): 60 s, §11.8's stream rule, which the
 	// compute routes take as evs's streams do.
 	RevocationStreamInterval time.Duration
@@ -73,6 +75,7 @@ func DefaultComputeEngineSettings() *ComputeEngineSettings {
 		DrainTimeout:             45 * time.Second,
 		DrainEndTimeout:          5 * time.Second,
 		UnavailableRetryAfter:    1 * time.Second,
+		PausedRetryAfter:         15 * time.Minute,
 		RevocationStreamInterval: 60 * time.Second,
 		RouteBodyMaxByteCounts: map[string]int64{
 			// ComputeInferHeader and the sealed envelope: a long context with its images, compressed (§6.6)
@@ -107,6 +110,9 @@ func (self *ComputeEngineSettings) bodyMaxByteCount(route string) int64 {
 // design, or providers', the broker's, the abuse controls', web search's, the tunnel's, the collateral cache's or the
 // TEE broker's settings that do not validate.
 func (self *ComputeEngineSettings) Validate() error {
+	if self.PausedRetryAfter <= 0 {
+		return fmt.Errorf("compute engine: the payment pause interval must be positive")
+	}
 	if self.RequestBodyMaxByteCount <= 0 {
 		return fmt.Errorf("compute engine: the request body bound %d is not positive", self.RequestBodyMaxByteCount)
 	}

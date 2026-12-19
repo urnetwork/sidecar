@@ -581,6 +581,9 @@ func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWri
 		if _, err := self.client.writeIdentity(ctx, sealed.Plan.writerIdentity); err != nil {
 			return pushId, nil, err
 		}
+		if err := evsStorageCheckOf(ctx).beforeUpload(ctx, self.client.hostedCompute(), sealed); err != nil {
+			return pushId, nil, err
+		}
 		if err := self.uploadSegments(ctx, sealed, pushId); err != nil {
 			return pushId, nil, err
 		}

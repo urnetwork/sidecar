@@ -115,8 +115,8 @@ func computePaymentCheck(payment *ComputePayment, textMaxByteCount int) error {
 		return fmt.Errorf("%w: no method %d", ErrComputePaymentArgs, int16(payment.Method))
 	case payment.AmountNanoUsd <= 0:
 		return fmt.Errorf("%w: a payment pays more than nothing", ErrComputePaymentArgs)
-	case !computeTreasuryTextValid(payment.Reference, textMaxByteCount) || !computeTreasuryTextValid(payment.RecordedBy, textMaxByteCount) ||
-		!computeTreasuryTextValid(payment.Reason, textMaxByteCount):
+	case !ComputeTreasuryTextValid(payment.Reference, textMaxByteCount) || !ComputeTreasuryTextValid(payment.RecordedBy, textMaxByteCount) ||
+		!ComputeTreasuryTextValid(payment.Reason, textMaxByteCount):
 		return fmt.Errorf("%w: a payment's reference, operator and reason are each words of at most %d bytes", ErrComputePaymentArgs, textMaxByteCount)
 	case payment.CreditedTime != nil || payment.CreditedNanoUsd != nil:
 		return fmt.Errorf("%w: a payment is recorded uncredited", ErrComputePaymentArgs)

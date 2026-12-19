@@ -322,6 +322,8 @@ func (self *urStorageWizard) start(ctx context.Context, migration *sidecar.Daemo
 	destination := sidecar.DaemonStorageDestinationHosted
 	if chosen.HolderId != nil {
 		destination = chosen.HolderId.String()
+	} else if err := urComputeStorageCheck(ctx, self.cli, self.network, migration.ByteCount); err != nil {
+		return nil, err
 	}
 	return self.ask(ctx, fmt.Sprintf("Move it from %s to %s? Nothing is freed until the destination has checked every object.",
 		urStorageStoreText(migration.Source), urStorageStoreText(chosen)), sidecar.DaemonMethodStorageMigrate,

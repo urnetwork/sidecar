@@ -397,6 +397,10 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		request.Refuse(refusal)
 		return
 	}
+	if refusal := engine.paymentPause(request.Ctx); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
 	// 2: the policy, read once for the request
 	var policy *sidecar.ComputePolicy
 	if engine.deps.Policy != nil {
@@ -537,6 +541,10 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedMismatch})
 		return
 	}
+	if refusal := engine.paymentPause(request.Ctx); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
 	held, err := self.ledger().Hold(request.Ctx, &ComputeDirectHoldRequest{
 		NetworkId:          caller.NetworkId,
 		RequestId:          call.requestId,
@@ -596,6 +604,12 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 	var signature []byte
 	if err == nil {
 		testHookBarrier(BarrierComputeDirectSignBefore, barrierKey)
+		if refusal := engine.paymentPause(request.Ctx); refusal != nil {
+			release()
+			flights.forget(context.WithoutCancel(request.Ctx), call.nonce, caller.NetworkId, call.requestId)
+			request.Refuse(refusal)
+			return
+		}
 		signature, err = signer.SignBtauth(request.Ctx, providerId, message)
 		testHookBarrier(BarrierComputeDirectSignAfter, barrierKey)
 	}

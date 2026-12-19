@@ -219,8 +219,6 @@ barrier compute.tunnel.upgrade.after computeservice/tunnel.go
 barrier compute.tunnel.upgrade.before computeservice/tunnel.go
 barrier compute_abuse_hold.commit.after controller/compute_abuse_hold.go
 barrier compute_abuse_hold.commit.before controller/compute_abuse_hold.go
-barrier compute_auto_renew.charge.after controller/compute_auto_renew.go
-barrier compute_auto_renew.charge.before controller/compute_auto_renew.go
 barrier compute_book.commit.after controller/compute_book.go
 barrier compute_book.commit.before controller/compute_book.go
 barrier compute_book.drop.after controller/compute_book.go
@@ -1355,6 +1353,7 @@ secret cloud_invite cloud_invite.go
 secret commit_secret mls_treekem.go
 secret compute_payer_hash_key controller/compute_payer.go
 secret compute_promo_hash_key controller/compute_payer.go
+secret computeservice.provider_credentials computeservice/provider_chutes.go
 secret computeservice.provider_credentials computeservice/provider_enclave_cathedral.go
 secret computeservice.provider_credentials computeservice/provider_registry.go
 secret computeservice.settlement_epoch_key computeservice/broker_btauth.go

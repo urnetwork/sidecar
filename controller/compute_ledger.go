@@ -134,6 +134,10 @@ type ComputeHoldRequest struct {
 	Capacity ComputeProviderCapacity
 	// Set by ComputeHoldInterval from the committed incarnation state.
 	intervalMode model.ComputeIntervalHoldMode
+	// Set by ComputeHoldInterval: what the enclave's month has left for this interval beyond its other unbooked
+	// intervals, and at suspension, the network's indexer enclave's grace past the floor (compute_enclave_reserve.go).
+	intervalReserveNanoUsd int64
+	intervalGraceNanoUsd   int64
 }
 
 // What an admission came to.
@@ -248,15 +252,17 @@ func computeHoldCheck(settings *model.ComputeLedgerSettings, request *ComputeHol
 func computeHoldScript(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeHoldRequest, opKey operator.Id, shortfallMax int64) (*model.ComputeHoldResult, error) {
 	testHookBarrier("compute_ledger.hold.before", opKey.String())
 	result, err := model.ComputeProjectionHold(env, ctx, settings, &model.ComputeHoldRequest{
-		NetworkId:           request.NetworkId,
-		OpKey:               opKey,
-		Kind:                request.Kind,
-		Path:                request.Path,
-		HoldNanoUsd:         request.HoldNanoUsd,
-		ReserveNanoUsd:      request.ReserveNanoUsd,
-		Lines:               request.Lines,
-		ShortfallMaxNanoUsd: shortfallMax,
-		IntervalMode:        request.intervalMode,
+		NetworkId:              request.NetworkId,
+		OpKey:                  opKey,
+		Kind:                   request.Kind,
+		Path:                   request.Path,
+		HoldNanoUsd:            request.HoldNanoUsd,
+		ReserveNanoUsd:         request.ReserveNanoUsd,
+		Lines:                  request.Lines,
+		ShortfallMaxNanoUsd:    shortfallMax,
+		IntervalMode:           request.intervalMode,
+		IntervalReserveNanoUsd: request.intervalReserveNanoUsd,
+		IntervalGraceNanoUsd:   request.intervalGraceNanoUsd,
 	})
 	testHookBarrier("compute_ledger.hold.after", opKey.String())
 	return result, err
@@ -426,7 +432,7 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 				return nil, err
 			}
 		}
-		return computeIntervalConfirm(env, ctx, settings, request.intervalMode, row, false, rowPending), nil
+		return computeIntervalConfirm(env, ctx, settings, request.intervalMode, row, false, rowPending, request.intervalReserveNanoUsd), nil
 	}
 	if !rowPending && !inserted {
 		// a derived key's repeat: the first admission's row stands

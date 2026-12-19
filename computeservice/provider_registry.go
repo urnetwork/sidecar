@@ -55,6 +55,8 @@ var ErrComputeProviderDisabled = errors.New("compute provider disabled")
 // What an adapter's constructor takes. Nothing is read at construction: the policy, the credentials and the network
 // are reached at each call, so a constructor does no I/O.
 type ComputeProviderArgs struct {
+	// Authenticated TEE billing lookups, where installed.
+	TeeAuthority ComputeTeeAuthority
 	// The provider being built.
 	Id ComputeProviderId
 	// The providers' settings, read only: the adapter's payment (Settings.Payment) and its bounds.
@@ -107,6 +109,8 @@ type computeProviderStatusSource interface {
 
 // What a registry is built from.
 type ComputeProviderRegistryArgs struct {
+	// The deployment's TEE account authorities.
+	Tee *ComputeTeeInstallation
 	// The providers' settings, validated here. nil: DefaultComputeProviderSettings.
 	Settings *ComputeProviderSettings
 	// The database compute_provider is read from, asked at each read: the process's Env's. nil refuses every
@@ -208,10 +212,15 @@ func NewComputeProviderRegistry(args *ComputeProviderRegistryArgs) (*ComputeProv
 		if !settings.Enabled(id) {
 			continue
 		}
+		var authority ComputeTeeAuthority
+		if id == ComputeProviderIdChutes && args.Tee != nil {
+			authority = args.Tee.Authority
+		}
 		adapter, err := registration.construct(&ComputeProviderArgs{
-			Id:       id,
-			Settings: settings,
-			Policy:   policy,
+			TeeAuthority: authority,
+			Id:           id,
+			Settings:     settings,
+			Policy:       policy,
 			Credentials: func() ([]byte, error) {
 				return computeProviderCredentials(args.SecretFile, settings, id)
 			},
@@ -399,6 +408,7 @@ func computeProviderCredentials(secretFile func(name string) ([]byte, error), se
 // The engine's registry, over its settings' Providers, its Env's database, its policy, its secret files and its clock.
 func newComputeEngineProviderRegistry(engine *ComputeEngine) (*ComputeProviderRegistry, error) {
 	return NewComputeProviderRegistry(&ComputeProviderRegistryArgs{
+		Tee:      engine.deps.Tee,
 		Settings: engine.settings.Providers,
 		Db: func() (operator.Db, error) {
 			return engine.Env().Db()

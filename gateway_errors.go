@@ -178,7 +178,7 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 		}
 		if inferError.Reason == InferQuotaReasonBalance {
 			// Messages' word for an empty balance (D-GW-4)
-			quota.Message = "the network's compute balance cannot pay: " + message
+			quota.Message = "Your compute balance ran out. Compute Pro adds 15 compute credits each month: open sidecar, or run `ur compute plan`."
 		}
 		return quota
 	case InferErrorContextLength:
@@ -215,11 +215,11 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 			MessagesType: gatewayErrorTypePermission,
 			Message:      message,
 		}
-	case InferErrorCapacity:
+	case InferErrorCapacity, InferErrorPaused:
 		capacity := &gatewayError{
 			Status:       http.StatusServiceUnavailable,
 			Type:         gatewayErrorTypeServer,
-			Code:         string(InferErrorCapacity),
+			Code:         string(inferError.Code),
 			MessagesType: gatewayErrorTypeOverloaded,
 			Message:      message,
 		}

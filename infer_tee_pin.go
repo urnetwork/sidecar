@@ -103,8 +103,10 @@ type inferTeePin struct {
 type inferTeeAhead struct {
 	// The signed selection it was admitted under, which the next call's must equal.
 	scope *inferTeeScope
-	// The request id prepare was asked under, which the invoke names.
-	requestId Id
+	// The request, catalog and billing agent the grant belongs to.
+	requestId      Id
+	catalogVersion uint64
+	agentId        *Id
 	// The verified selection, its first the instance prepare's order gave.
 	invocation *inferTeeVerifiedInvocation
 }
@@ -302,10 +304,15 @@ func (self *inferTeePath) fetchAhead(key inferTeePinKey, call *InferCall) {
 	if ticket == nil {
 		return
 	}
-	// Capture just the signed selection. Never retain a prompt past the caller's lifetime.
+	// Capture just the selection and the paying agent, never the prompt or a
+	// pointer into the caller's request.
 	selection := &InferCall{
 		Request: &InferRequest{}, Entry: call.Entry.clone(), Effort: call.Effort,
 		Name: call.Name, Policy: call.Policy, Floor: call.Floor,
+	}
+	if agent := call.Request.agentForBilling(); agent != nil {
+		agentId := *agent
+		selection.Request.AgentId = &agentId
 	}
 	self.ahead(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), self.teeSettings.AheadTimeout)
@@ -338,14 +345,8 @@ func (self *inferTeePath) admitAhead(ctx context.Context, call *InferCall) (*inf
 		return nil, err
 	}
 	scope := admission.scope
-	answer, err := self.broker.Prepare(ctx, &inferTeePrepareRequest{
-		Name:            scope.name,
-		RequestId:       requestId,
-		PolicyVersion:   scope.policy.Version,
-		Provider:        scope.provider,
-		ProviderModelId: scope.providerModelId,
-		InstanceList:    scope.instanceList,
-	})
+	agentId := call.Request.agentForBilling()
+	answer, err := self.prepare(ctx, scope, requestId, agentId)
 	if err != nil {
 		admission.spend()
 		return nil, err
@@ -354,5 +355,8 @@ func (self *inferTeePath) admitAhead(ctx context.Context, call *InferCall) (*inf
 	if err != nil {
 		return nil, err
 	}
-	return &inferTeeAhead{scope: scope, requestId: requestId, invocation: invocation}, nil
+	return &inferTeeAhead{
+		scope: scope, requestId: requestId, invocation: invocation,
+		catalogVersion: answer.CatalogVersion, agentId: agentId,
+	}, nil
 }
