@@ -169,6 +169,8 @@ func computePolicyBuildSettingsOrDefault(settings *ComputePolicyBuildSettings) *
 // revocations added. A key put twice, or both removed and put, is refused, as is a removal of what is not there and a
 // revocation already in force.
 type ComputePolicyChangeSet struct {
+	// New cumulative measurements may replace older ones, never drop a measured combination.
+	Tags *PickerResults `json:"tags,omitempty"`
 	// The vendor roots, replaced whole.
 	Roots *ComputePolicyRoots `json:"roots,omitempty"`
 	// The TCB rules, replaced whole.
@@ -509,6 +511,13 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 	if changes.Roots != nil {
 		policy.Roots = *changes.Roots
 		note("roots replaced")
+	}
+	if changes.Tags != nil {
+		if policy.Tags != nil && !changes.Tags.Retains(*policy.Tags) {
+			return nil, computePolicyBuildError(errComputePolicyBuildChange, "the tags line drops or predates measured results")
+		}
+		policy.Tags = changes.Tags
+		note("tags replaced with %d measured cells", len(changes.Tags.Cells))
 	}
 	if changes.Tcb != nil {
 		policy.Tcb = *changes.Tcb
