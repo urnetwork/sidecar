@@ -19,6 +19,9 @@ import (
 // Choose the exact grant at login. Never switch grants or authority
 // classes on a live link, even after a simultaneous policy change.
 func (self *sshDeviceGrant) authorized(acl *AclState, now time.Time) bool {
+	if self.login != "" {
+		return self.loginAllowed(acl, now)
+	}
 	dst := AclSidecarSubject(self.target)
 	if self.requested == nil {
 		implicit := false

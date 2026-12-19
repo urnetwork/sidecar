@@ -45,10 +45,20 @@ func (self *bridgeCompiler) harnessReach(caller, target Id) *bridge.BridgeRuleRe
 	if limit := self.state.SidecarRow(caller).GetNotAfter(); limit != 0 {
 		expires = min(expires, limit)
 	}
-	if self.hasDocument {
-		if len(grant) == 0 {
+	if self.hasDocument && len(grant) == 0 {
+		// A private user rule may reach this same endpoint, never its
+		// management handler. The server checks the exact user anew.
+		rule := self.acl.enclaveLoginRule(self.aclLocal, source, destination, "agent", self.now)
+		if rule == nil {
+			rule = self.acl.enclaveLoginRule(self.aclLocal, source, destination, "root", self.now)
+		}
+		if rule == nil {
 			return nil
 		}
+		if rule.expiresMs > 0 {
+			expires = min(expires, rule.expiresMs)
+		}
+	} else if self.hasDocument {
 		limit := int64(0)
 		for _, active := range self.acl.rules {
 			if bytes.Equal(active.row.GetRuleId(), grant) {

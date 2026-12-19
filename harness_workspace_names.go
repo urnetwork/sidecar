@@ -22,7 +22,6 @@ import (
 // Shared by find, rg --files and the journal. No callback holds stateLock.
 type workspaceNames struct {
 	enclave   bool
-	calls     map[string]*protocol.FileLink
 	remotes   map[string]*fileCandidate
 	stateLock sync.Mutex
 	paths     map[string]*fileCandidate

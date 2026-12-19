@@ -398,6 +398,10 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		stop()
 		return nil, err
 	}
+	if err := binding.InstallCommands(container, markTaintedInput); err != nil {
+		stop()
+		return nil, err
+	}
 	service, err = harness.Serve(ctx, address)
 	if err != nil || service == nil || service.Done == nil || service.Close == nil {
 		stop()

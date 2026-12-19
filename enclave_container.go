@@ -619,6 +619,8 @@ func (self *EnclaveContainerPlan) mountAt(target string) *EnclaveContainerMount 
 
 // One process to run inside a running container (Exec): HARN's tool processes, SSH.md's sessions' programs.
 type EnclaveContainerExec struct {
+	// Only a person’s SSH session may acquire a controlling terminal.
+	terminal bool
 	// The user inside the container: "root", or "<uid>:<gid>" in the container's own ids. Agents run as root
 	// (§11.10).
 	User string
@@ -668,6 +670,8 @@ func (self *EnclaveContainerExec) environment(searchPath string) ([]string, erro
 
 // One command the system runs outside a container: the runtime's supervisor, or an Exec's shim.
 type EnclaveContainerCommand struct {
+	// Only a person’s SSH session may acquire a controlling terminal.
+	terminal bool
 	// The program's path and its arguments.
 	Argv []string
 	// argv[0] as the process sees it, when it differs from Argv[0]: the seccomp shim's name. Empty is Argv[0].

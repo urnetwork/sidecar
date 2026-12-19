@@ -30,6 +30,9 @@ func sshLaunchRun(origin *HarnessOrigin) bool {
 func sshLaunchAllowed(ctx context.Context, target, session Id, origin *HarnessOrigin, probe bool) bool {
 	_, launch := ctx.Value(sshLaunchTarget{}).(Id)
 	_, hosts := ctx.Value(sshSchedulerTarget{}).(Id)
+	if command, ok := ctx.Value(sshCommandDialKey{}).(*sshCommandDial); ok {
+		return command != nil && !hosts && !launch && command.allowed(ctx, target, session, origin, probe)
+	}
 	if hosts {
 		return !launch && !probe && session == (Id{}) && sshSameHostRun(origin, sshSchedulerOrigin(ctx, target))
 	}

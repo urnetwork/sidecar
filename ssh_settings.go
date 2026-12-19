@@ -14,11 +14,17 @@ type SshSettings struct {
 	EnclaveSessionMaxCount int
 	// A session idle for this long closes.
 	SessionIdleTimeout time.Duration
+	// How often to recheck the authority of a silent command.
+	CommandRecheckInterval time.Duration
 	// QD-1416 bounds the origin-only handshake on a roster read.
 	RemoteHarnessProbeInterval time.Duration
 	// The bytes retained per stream and the default deadline for ssh_exec.
 	ExecStreamMaxByteCount int
-	ExecTimeout            time.Duration
+	// Maximum command, working directory and standard input lengths in bytes.
+	ExecCommandMaxByteCount int
+	ExecPathMaxByteCount    int
+	ExecInputMaxByteCount   int
+	ExecTimeout             time.Duration
 	// The default time for which an SSH login's approval satisfies a check rule.
 	CheckPeriod time.Duration
 	// The limit on waiting for a session's evidence answer.
@@ -32,9 +38,13 @@ func DefaultSshSettings() *SshSettings {
 	return &SshSettings{
 		ClientSessionMaxCount:      16,
 		EnclaveSessionMaxCount:     64,
+		CommandRecheckInterval:     time.Second,
 		SessionIdleTimeout:         12 * time.Hour,
 		RemoteHarnessProbeInterval: time.Minute,
 		ExecStreamMaxByteCount:     256 * 1024,
+		ExecCommandMaxByteCount:    32 * 1024,
+		ExecPathMaxByteCount:       4096,
+		ExecInputMaxByteCount:      32 * 1024,
 		ExecTimeout:                30 * time.Second,
 		CheckPeriod:                12 * time.Hour,
 		EvidenceTimeout:            30 * time.Second,
