@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -11082,6 +11082,224 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>T15 · Entry 28 · B19, B10, T3, CL10 and T17</small><strong id="launch-choices-goal-title">Smaller export from an attached run</strong>Resolve model policy on the ordinary route. Keep an attached session’s permissions separate.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="attached-work">
+<header>
+<h2>Attached sessions</h2>
+<p>These examples are conditional on a supported harness, its installed version and a verified delivery path. Offer only the person’s open sessions on the selected network.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Attached sessions">
+<a href="#attached-work-scope"><b>T4</b>No selected network</a>
+<a href="#attached-work-offers"><b>T4</b>Eligible sessions</a>
+<a href="#attached-work-gateway"><b>T4</b>Local gateway</a>
+<a href="#attached-work-disabled"><b>T4</b>Unsupported path</a>
+<a href="#attached-work-which"><b>T20</b>Same name, two sessions</a>
+<a href="#attached-work-review"><b>T19</b>Review an outward request</a>
+<a href="#attached-work-queued"><b>T19</b>Waiting at a turn boundary</a>
+<a href="#attached-work-relay"><b>T21</b>Only a person can answer</a>
+<a href="#attached-work-timed"><b>T21</b>Prompt expired</a>
+<a href="#attached-work-limit"><b>T23</b>A plan limit</a>
+<a href="#attached-work-exit"><b>T24</b>Where the call leaves</a>
+<a href="#attached-work-web"><b>T24</b>Browser handoff</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="attached-work-scope" aria-labelledby="attached-work-scope-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>In your harnesses</h3>
+<span class="ex-tag ex-hold">No sessions offered</span>
+<p>This folder has no network selected. Choose one before using attached sessions.</p>
+<pre class="ex-term">ur status
+No network selected for this folder.
+Choose a network to offer a session.</pre>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-scope-title">No selected network</strong>Use the directory’s network, or the sole hosted network when there is exactly one. Never combine sessions from two networks.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-offers" aria-labelledby="attached-work-offers-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>In your harnesses</h3>
+<h4>Studio · Your sessions</h4>
+<div class="ex-row"><span>Claude Code<small>sidecar on dana-laptop · High effort</small></span><b>Idle</b></div>
+<div class="ex-row"><span>Codex<small>docs on dana-laptop · Ask</small></span><b>Busy</b></div>
+<p>Only models these sessions can run are shown. Check what each company reads before sending a first task.</p>
+<div class="ex-ops"><a class="ex-main" href="#attached-work-which">Open choices</a><a href="#readers-claude">Disclosure</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-offers-title">Eligible sessions</strong>At M11 the possible harnesses are Claude Code, Codex, Grok Build and Antigravity, each subject to its own conformance. A managed Antigravity plan is a separate route.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-gateway" aria-labelledby="attached-work-gateway-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>No attached offer</h3>
+<div class="ex-row"><span>Claude Code<small>sidecar on dana-laptop</small></span></div>
+<p>This session already uses a local gateway. Choose another open session on your plan.</p>
+<div class="ex-ops"><a href="#attached-work-which">Choose a different session</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-gateway-title">Local gateway</strong>A local grant or run handle rules the offer out. Never label a compute-billed route as the member’s own plan.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-disabled" aria-labelledby="attached-work-disabled-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Session unavailable</h3>
+<div class="ex-row"><span>Attached session<small>This version has no verified path for this operation.</small></span></div>
+<p>Open the original session to continue.</p>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-disabled-title">Unsupported path</strong>An installed adapter alone is insufficient. Refuse a mismatched harness identity or unconfirmed path, preserving unrelated MCP use.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-which" aria-labelledby="attached-work-which-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Which session?</h3>
+<div class="ex-row"><span>Studio · sidecar · dana-laptop<small>Claude Code · High · Ask · idle</small></span><b>Session 14</b></div>
+<div class="ex-row"><span>Studio · sidecar · dana-laptop<small>Claude Code · High · Ask · busy</small></span><b>Session 29</b></div>
+<p>Both use your own Anthropic plan.</p>
+<div class="ex-ops"><a class="ex-main" href="#attached-work-review">Choose session 14</a><a href="#parallel-busy-continue">Choose session 29</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T20 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-which-title">Same name, two sessions</strong>Use the exact paired device and session IDs. A shared agent label or inbox cannot disambiguate these offers.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-review" aria-labelledby="attached-work-review-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Send this task?</h3>
+<div class="ex-row"><span>Harness<small>Claude Code · dana-laptop</small></span></div>
+<div class="ex-row"><span>Session<small>Studio · sidecar · 14</small></span></div>
+<div class="ex-row"><span>Target agent<small>release-check</small></span></div>
+<div class="ex-row"><span>Model<small>harness/claude/opus</small></span></div>
+<div class="ex-row"><span>Effort<small>High</small></span></div>
+<div class="ex-row"><span>Mode<small>Request</small></span></div>
+<div class="ex-chunk">
+<h4>Whole task</h4>
+<p>Compare today’s release notes with tag v0.4.2 and list missing changes. Do not publish.</p>
+</div>
+<p>The request includes work from outside your conversation. Review before sending.</p>
+<div class="ex-ops"><span class="ex-main">Send to session</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-review-title">Review an outward request</strong>Use the actual offer’s complete model and effort. Review a steer or follow-up with its own mode, destination and complete text. Never use an excerpt for approval.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-queued" aria-labelledby="attached-work-queued-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Queued on dana-laptop</h3>
+<div class="ex-row"><span>sidecar · Session 14<small>Starts when this session next finishes a turn.</small></span></div>
+<p>Queued because it would write in the same folder.</p>
+<div class="ex-ops"><span class="ex-main">Withdraw</span><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-queued-title">Waiting at a turn boundary</strong>Show the actual fallback only when the path permits it. Before start, withdrawal removes the queued request.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-relay" aria-labelledby="attached-work-relay-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review this prompt</h3>
+<div class="ex-row"><span>Claude Code<small>sidecar · dana-laptop · 14</small></span></div>
+<code>Allow reading the release notes?</code>
+<p>Waiting here for your answer. Other devices have a notification.</p>
+<div class="ex-ops"><span class="ex-main">Allow</span><span>Deny</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T21 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-relay-title">Only a person can answer</strong>Answer this exact prompt only. The default relay timeout is 70 seconds. A separate outward action still needs its own approval.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-timed" aria-labelledby="attached-work-timed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>The prompt has expired</h3>
+<p>No permission was granted. Open the session on dana-laptop and check what it needs now.</p>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T21 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-timed-title">Prompt expired</strong>Never reuse that answer on a later prompt or put it into the evidence history.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-limit" aria-labelledby="attached-work-limit-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your ChatGPT plan reached its limit</h3>
+<div class="ex-row"><span>Resets at 14:00<small>Two agents waiting</small></span></div>
+<p>Other agents continue. Nothing switches or incurs another charge until you choose.</p>
+<div class="ex-chunk">
+<div class="ex-row"><span>Wait<small>Resume when the plan resets</small></span></div>
+<div class="ex-row"><span>Local model<small>Already installed</small></span></div>
+<div class="ex-row"><span>Paid model<small>Illustrative price per million tokens</small></span><b>$0.03 in · $1.25 out</b></div>
+</div>
+<div class="ex-row"><span>Always wait</span><b>Off</b></div>
+<div class="ex-ops"><span>Choose how to continue</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T23 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-limit-title">A plan limit</strong>Keep all choices explicit. Display only an actual reset time supplied by the harness.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-exit" aria-labelledby="attached-work-exit-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Leaves from</h3>
+<div class="ex-row"><span>This device<small>The provider sees this device’s public address</small></span></div>
+<div class="ex-row"><span>URnetwork · United States<small>The provider sees an exit address</small></span></div>
+<div class="ex-row"><span>Studio · nas<small>Your Team policy blocks this exit</small></span><b>Unavailable</b></div>
+<div class="ex-row"><span>My enclave<small>The provider sees its outgoing address</small></span></div>
+<div class="ex-row"><span>Use for<small>Only this provider</small></span></div>
+<div class="ex-ops"><span class="ex-main">Save</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T24 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-exit-title">Where the call leaves</strong>Apply the route to the chosen provider or all models. Explain each policy refusal.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-web" aria-labelledby="attached-work-web-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Leaves from</h3>
+<p>The web app can’t use this device as an exit. Pick a permitted route.</p>
+<div class="ex-row"><span>URnetwork<small>United States</small></span></div>
+<div class="ex-row"><span>Studio<small>nas · unavailable</small></span></div>
+<div class="ex-ops"><span class="ex-main">Review route</span><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T24 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-web-title">Browser handoff</strong>A browser never claims to run the attached session. Opening a phone web destination directs the person to the apps.</figcaption>
 </figure>
 </div>
 </div>
