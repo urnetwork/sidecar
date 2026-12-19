@@ -29,7 +29,7 @@ type mcpHarness struct {
 	hookAnswer func(*HookEvent) []byte
 	// Its install, nil for a harness ur install does not write into.
 	install harnessInstallAdapter
-	// The models it calls by itself, as the install's mail line names them (S-REACH-4).
+	// The models it calls by itself. The install names companies, not these: §2.8's words, its install's (harnessWords).
 	ownModels string
 	// What else the install says of the harness, one line, "" for nothing.
 	installNote string
@@ -120,8 +120,8 @@ func HarnessDisplayName(harness string) string {
 	return harness
 }
 
-// The harness's name as a person reads it and the models it calls by itself, for the install's mail line; "" and ""
-// for a harness ur does not install into.
+// The harness's name as a person reads it and the models it calls by itself; "" and "" for a harness ur does not
+// install into.
 func HarnessOwnModels(harness string) (name string, provider string) {
 	entry, ok := mcpHarnesses[harness]
 	if !ok || entry.install == nil {

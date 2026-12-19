@@ -26,7 +26,7 @@ import (
 // Antigravity is registered but not in this release (QD-1589): `ur install agy`, with --agent and with --project, is
 // refused, naming why, before a daemon or the terminal is asked and with nothing written. On a list that holds agy, as
 // a live conformance run's build does, `ur install agy` shows the diffs of ~/.gemini/config/mcp_config.json and
-// hooks.json with the one-install line and the mail line naming the models Google serves it, a no writes nothing, and
+// hooks.json with the one-install line, then Google's who-reads line above its question (FL-7), a no writes nothing, and
 // --project is refused, naming the user form (QD-1594).
 func TestAgyUnreleased(t *testing.T) {
 	for _, args := range [][]string{{"install", "agy"}, {"install", "agy", "--agent=example-agent"}, {"install", "agy", "--project"}} {
@@ -63,10 +63,11 @@ func TestAgyUnreleased(t *testing.T) {
 	config := filepath.ToSlash(filepath.Join(home, ".gemini", "config"))
 	if !strings.Contains(log, "+++ b"+config+"/mcp_config.json") || !strings.Contains(log, "+++ b"+config+"/hooks.json") ||
 		!strings.Contains(log, "+++ b"+config+"/skills/sidecar/SKILL.md") || !strings.Contains(log, "CLI, App and IDE") ||
-		!strings.Contains(log, "Antigravity reads the mail") || !strings.Contains(log, "the models Google serves it") ||
 		!strings.Contains(log, `"PreToolUse"`) || strings.Contains(log, ".gemini/settings.json") {
 		t.Errorf("on the list, the install's log:\n%s", log)
 	}
+	// Google's line, naming another company for another company's model, after the diff and above the question (FL-7)
+	testInstallWhoReadsOrder(t, "agy", log)
 	if _, err := os.Stat(filepath.Join(home, ".gemini")); !os.IsNotExist(err) {
 		t.Errorf("a no wrote the config: %v", err)
 	}
