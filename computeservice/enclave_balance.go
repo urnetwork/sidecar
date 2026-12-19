@@ -364,32 +364,3 @@ func (self *EnclaveOrchestrator) checkKeeperHold(ctx context.Context, lease *enc
 	})
 	return err
 }
-
-// Keep the predecessor locked through provider dispatch. A revoked claim
-// has no room and takes the same release path as a provisioning refusal.
-func (self *EnclaveOrchestrator) dispatchLaunch(ctx context.Context, lease *enclaveLease, keeper bool, dispatch func(*EnclaveRecord) error) (*EnclaveRecord, error) {
-	if !keeper {
-		return self.store.change(ctx, lease, dispatch)
-	}
-	store, ok := self.store.(*EnclaveStore)
-	if !ok {
-		return nil, ErrEnclaveInvalid
-	}
-	return store.changeInTx(ctx, lease, func(tx operator.DbTx, current *EnclaveRecord) error {
-		if current.State != enclaveCreating || current.VmId != "" {
-			return ErrEnclaveConflict
-		}
-		approvalErr := store.checkKeeperPredecessor(ctx, tx, current.Ref)
-		if err := lease.check(ctx); err != nil {
-			return err
-		}
-		if approvalErr != nil {
-			if !errors.Is(approvalErr, ErrEnclaveConflict) && !errors.Is(approvalErr, ErrEnclaveInvalid) {
-				return approvalErr
-			}
-			current.VmGone = true
-			return self.move(current, enclaveFailed, EnclaveCauseProvisioningRefused)
-		}
-		return dispatch(current)
-	})
-}

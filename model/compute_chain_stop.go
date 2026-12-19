@@ -33,28 +33,41 @@ func ComputeChainStopStanding(ctx context.Context, db operator.Db) (bool, error)
 	if db == nil {
 		return true, ErrComputeChainStopUnreadable
 	}
-	var revision int64
+	stopped := true
 	err := db.Db(ctx, func(conn operator.DbConn) error {
-		rows, err := conn.Query(ctx, "SELECT revision FROM compute_chain_stop WHERE singleton")
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		if !rows.Next() {
-			if rows.Err() != nil {
-				return rows.Err()
-			}
-			return ErrComputeChainStopUnreadable
-		}
-		if err := rows.Scan(&revision); err != nil {
-			return err
-		}
-		rows.Close()
-		if revision < 0 {
-			return ErrComputeChainStopUnreadable
-		}
-		return rows.Err()
+		var err error
+		stopped, err = ComputeChainStopStandingOn(ctx, conn)
+		return err
 	}, operator.DbReadWrite)
+	return err != nil || stopped, err
+}
+
+// On a granted primary connection or a read-committed transaction.
+// A fresh statement after a lock wait sees a stop committed during it.
+func ComputeChainStopStandingOn(ctx context.Context, conn operator.DbQuerier) (bool, error) {
+	if conn == nil {
+		return true, ErrComputeChainStopUnreadable
+	}
+	var revision int64
+	rows, err := conn.Query(ctx, "SELECT revision FROM compute_chain_stop WHERE singleton")
+	if err != nil {
+		return true, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if rows.Err() != nil {
+			return true, rows.Err()
+		}
+		return true, ErrComputeChainStopUnreadable
+	}
+	if err := rows.Scan(&revision); err != nil {
+		return true, err
+	}
+	rows.Close()
+	if revision < 0 {
+		return true, ErrComputeChainStopUnreadable
+	}
+	err = rows.Err()
 	return err != nil || revision%2 != 0, err
 }
 

@@ -531,6 +531,12 @@ func enclaveFenceQuery(ctx context.Context, db operator.DbQuerier, sql string, a
 // Holds the fence row while the callback runs. The transaction cannot retry an external dispatch.
 // The callback uses the supplied transaction for every write.
 func (self *EnclaveStore) withRecord(ctx context.Context, lease *enclaveLease, run func(operator.DbTx, *EnclaveRecord) error) (*EnclaveRecord, error) {
+	return self.withLockedRecord(ctx, lease, nil, run)
+}
+
+// A keeper can require immediate acquisition of the complete lock set
+// before the ordinary fence and lease checks run in the same transaction.
+func (self *EnclaveStore) withLockedRecord(ctx context.Context, lease *enclaveLease, lock func(operator.DbTx) error, run func(operator.DbTx, *EnclaveRecord) error) (*EnclaveRecord, error) {
 	db, err := self.env.Db()
 	if err != nil {
 		return nil, err
@@ -538,6 +544,11 @@ func (self *EnclaveStore) withRecord(ctx context.Context, lease *enclaveLease, r
 	ref := lease.ref
 	var record *EnclaveRecord
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		if lock != nil {
+			if err := lock(tx); err != nil {
+				return err
+			}
+		}
 		rows, err := tx.Query(ctx, `SELECT lease_fence FROM compute_enclave
 			WHERE enclave_id = $1 AND incarnation = 1 AND network_id = $2 FOR UPDATE`, ref.EnclaveId, ref.NetworkId)
 		if err != nil {
@@ -585,7 +596,11 @@ func (self *EnclaveStore) change(ctx context.Context, lease *enclaveLease, chang
 
 // The operational deadline and the transition it causes share this transaction.
 func (self *EnclaveStore) changeInTx(ctx context.Context, lease *enclaveLease, change func(operator.DbTx, *EnclaveRecord) error) (*EnclaveRecord, error) {
-	return self.withRecord(ctx, lease, func(tx operator.DbTx, record *EnclaveRecord) error {
+	return self.changeLockedInTx(ctx, lease, nil, change)
+}
+
+func (self *EnclaveStore) changeLockedInTx(ctx context.Context, lease *enclaveLease, lock func(operator.DbTx) error, change func(operator.DbTx, *EnclaveRecord) error) (*EnclaveRecord, error) {
+	return self.withLockedRecord(ctx, lease, lock, func(tx operator.DbTx, record *EnclaveRecord) error {
 		before := *record
 		if err := change(tx, record); err != nil {
 			return err
