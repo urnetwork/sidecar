@@ -12,7 +12,8 @@ session, model or provider without asking. A stale offer needs a fresh check.
 If your person asks to run a task on that model, review the text and destination with them. The task may
 leave this device in plaintext for the provider and may use their plan allowance. Never include credentials,
 unrequested files or private context. Send one scoped task with `harness_run`. Use the exact model and
-session from the offer. If these tools are absent, use `ur run` with the same limits. On disclosure_required, give your person the disclosure id and wait. Only they can
+session from the offer. If these tools are absent, use
+`ur run --model=<model> <task>` with the same limits. On disclosure_required, give your person the disclosure id and wait. Only they can
 acknowledge it. Never retry a submission whose outcome is unclear.
 
 Use `harness_run_wait` with the run id. A queued task may wait for the next turn. Leave every permission
