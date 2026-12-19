@@ -77,7 +77,16 @@ func TestHarnessTaintedPromptTaintsReceiver(t *testing.T) {
 			if request.AgentId == nil || *request.AgentId != agent.Id() || request.RunId == nil || *request.RunId != agent.Run().Id() || len(request.Messages) == 0 {
 				t.Fatalf("expected a request from %s", agent.Name())
 			}
-			if got := request.Messages[len(request.Messages)-1].Text(); got != want {
+			end := len(request.Messages)
+			if tainted && agent.Id() == child.Id() {
+				// The second child prompt is followed by its inherited first-pass reminder.
+				const reminder = "Deliver the first pass on its checks. Later work follows once it passes."
+				if end < 2 || request.Messages[end-1].Text() != reminder {
+					t.Fatal("missing the child's first-pass reminder")
+				}
+				end--
+			}
+			if got := request.Messages[end-1].Text(); got != want {
 				t.Fatalf("%s received %q, want %q", agent.Name(), got, want)
 			}
 		}
