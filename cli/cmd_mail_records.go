@@ -121,7 +121,11 @@ func runUrMailRecords(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	var replacements []*sidecar.MailRecord
 	for _, domain := range result.Domains {
 		if !fix {
-			cli.printf("%s  %s\n", sidecar.HarnessSanitizeLine(domain.Domain), sidecar.HarnessSanitizeLine(domain.Prompt))
+			prompt := sidecar.HarnessSanitizeLine(domain.Prompt)
+			if domain.Prompt == "another_device" && domain.Device != "" {
+				prompt += "  " + sidecar.HarnessSanitizeLine(domain.Device)
+			}
+			cli.printf("%s  %s\n", sidecar.HarnessSanitizeLine(domain.Domain), prompt)
 		}
 		for _, row := range domain.Records {
 			if row.Replacement != "" {

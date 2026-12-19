@@ -371,25 +371,18 @@ func (self *MailClient) Active() bool {
 
 // After a restore check both signing and receiving keys on the owning desktop.
 func (self *MailClient) Reregister(ctx context.Context) error {
-	if self.settings.Profile.MayIndex() {
-		dkim, receiver := self.mailRecordWorkers()
-		if dkim != nil || receiver != nil && receiver.recordLookup != nil {
-			if _, err := self.mailRecordKeys(ctx, true, ""); err != nil {
-				return err
-			}
-			if receiver == nil || receiver.recordLookup != nil && receiver.Status().Serving {
-				return nil
-			}
+	if !self.settings.Profile.MayIndex() {
+		return nil
+	}
+	dkim, receiver := self.mailRecordWorkers()
+	if dkim != nil || receiver != nil && receiver.recordLookup != nil {
+		if _, err := self.mailRecordKeys(ctx, &mailRecordRepair{}); err != nil {
+			return err
+		}
+		if receiver == nil || receiver.recordLookup != nil && receiver.Status().Serving {
+			return nil
 		}
 	}
-	receiver := func() *MailReceiver {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if run, ok := self.componentRun.(*mailComponentRun); ok {
-			return run.receiver
-		}
-		return nil
-	}()
 	if receiver == nil {
 		return nil
 	}
@@ -456,7 +449,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 			}
 			if self.settings.Profile.MayIndex() && run.ctx.Err() == nil && (nextRecords.IsZero() || self.settings.RecordsCheckInterval > 0 && !self.clock.Now().Before(nextRecords)) {
 				if dkim, receiver := self.mailRecordWorkers(); dkim != nil || receiver != nil {
-					if _, err := self.mailRecordKeys(run.ctx, true, ""); err == nil {
+					if _, err := self.mailRecordKeys(run.ctx, &mailRecordRepair{}); err == nil {
 						nextRecords = self.clock.Now().Add(self.settings.RecordsCheckInterval)
 					}
 				}

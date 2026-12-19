@@ -121,7 +121,7 @@ func (self *SmtpDkimKeys) answerWithPublishLock(ctx context.Context, records map
 	testHookBarrier("smtp.dkim_answer.before", record.Selector)
 	var answered bool
 	if answers.authority != nil {
-		_, _, err := self.checkWithPublishLock(ctx, record, false, "")
+		_, _, err := self.checkWithPublishLock(ctx, record, nil)
 		answered = err == nil
 	} else {
 		answered = smtpDkimLookupAnswer(ctx, answers.Doh, self.clock, self.settings.DkimAnswerLookupTimeout, record)

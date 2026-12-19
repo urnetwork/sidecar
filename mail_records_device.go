@@ -49,17 +49,70 @@ func (self *MailClient) mailRecordWorkers() (*SmtpDkimKeys, *MailReceiver) {
 	return nil, nil
 }
 
+// Automatic recovery can restore a missing key only. An explicit request
+// also carries a check that must still pass after each DNS or lock wait.
+type mailRecordRepair struct {
+	approval string
+	allowed  func() bool
+}
+
+// The background restore and first signing check never authorize substitution.
+func (self *mailRecordRepair) authorized() bool {
+	if self == nil {
+		return false
+	}
+	if self.allowed == nil {
+		return self.approval == ""
+	}
+	return self.allowed()
+}
+
+// Pin the verified role and the device that started this read. A client
+// can outlive its enrollment, config follower or current mail binding.
+func (self *MailClient) mailRecordAuthority(binding *MailBinding) func() bool {
+	state := binding.Engine.State()
+	var identity *SidecarIdentity
+	var follower *SidecarConfigFollower
+	if self.sidecar != nil {
+		identity = self.sidecar.Identity()
+		follower = self.sidecar.ConfigFollower()
+	}
+	return func() bool {
+		if state == nil || binding.Engine.sidecarId != self.sidecarId {
+			return false
+		}
+		if self.sidecar != nil {
+			current := self.sidecar.Identity()
+			if identity == nil || current == nil || current.NetworkId != self.networkId || current.SidecarId != self.sidecarId ||
+				current.ClientId != identity.ClientId || current.Generation != identity.Generation ||
+				follower == nil || self.sidecar.ConfigFollower() != follower {
+				return false
+			}
+			if engine, _ := follower.StandingPolicy(); engine != binding.Engine {
+				return false
+			}
+		}
+		device := state.sidecarState(self.sidecarId)
+		if device == nil || device.hardDeny(self.clock.Now().UnixMilli()) != 0 || device.tagged || device.readOnly || !state.memberAdmin(device.memberId) {
+			return false
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return !self.closed && self.binding == binding && binding.Engine.State() == state
+	}
+}
+
 // Current public key findings on this desktop. Repair never supplies a key
 // or domain from the API. Only previously consented local workers can post.
-func (self *MailClient) mailRecordKeys(ctx context.Context, repair bool, approval string) ([]*MailRecord, error) {
-	if self.settings.Profile.ForegroundOnly() {
+func (self *MailClient) mailRecordKeys(ctx context.Context, repair *mailRecordRepair) ([]*MailRecord, error) {
+	if !self.settings.Profile.MayIndex() {
 		return nil, nil
 	}
 	dkim, receiver := self.mailRecordWorkers()
 	var keys []*MailRecord
 	if dkim != nil {
 		var err error
-		keys, err = dkim.checkRecords(ctx, repair, approval)
+		keys, err = dkim.checkRecords(ctx, repair)
 		if err != nil {
 			return nil, err
 		}
@@ -97,8 +150,8 @@ func (self *MailClient) mailRecordKeys(ctx context.Context, repair bool, approva
 			self.sidecar.emitEvent(SidecarEvent{Kind: SidecarEventDnsAlarm, DnsAlarm: SidecarDnsAlarmZoneMismatch})
 		}
 	}
-	if repair && row.Replacement == approval {
-		if err := receiver.postServedMailKey(ctx, status.SpkiSha256); err != nil {
+	if repair != nil && row.Replacement == repair.approval {
+		if err := receiver.postServedMailKey(ctx, status.SpkiSha256, repair); err != nil {
 			return keys, err
 		}
 		row.State, row.Reason = "propagating", "waiting_for_dns"
@@ -108,7 +161,7 @@ func (self *MailClient) mailRecordKeys(ctx context.Context, repair bool, approva
 
 // Post exactly the served key that the approval named. A rotation, a
 // withdrawn registration or a Community move invalidates the observation.
-func (self *MailReceiver) postServedMailKey(ctx context.Context, expected []byte) error {
+func (self *MailReceiver) postServedMailKey(ctx context.Context, expected []byte, repair *mailRecordRepair) error {
 	self.passLock.Lock()
 	defer self.passLock.Unlock()
 	served := func() *mailReceiverServedKey {
@@ -119,7 +172,7 @@ func (self *MailReceiver) postServedMailKey(ctx context.Context, expected []byte
 		}
 		return self.served
 	}()
-	if served == nil {
+	if served == nil || !repair.authorized() {
 		return ErrMailRecordsApproval
 	}
 	if err := ctx.Err(); err != nil {
@@ -141,7 +194,7 @@ func (self *MailClient) mailRecordApproval(preview string) string {
 // Match only local observations and explicit server copy proposals. A
 // restored server may have no row for a still-held selector. Show the
 // discrepancy on this device without granting any other device a fix.
-func (self *MailClient) withMailRecordKeys(result *MailRecords, keys []*MailRecord) {
+func (self *MailClient) withMailRecordKeys(result *MailRecords, keys []*MailRecord, canFix bool) {
 	network := self.networkRow()
 	zone := network.Label + "." + network.Root
 	for _, key := range keys {
@@ -178,16 +231,25 @@ func (self *MailClient) withMailRecordKeys(result *MailRecords, keys []*MailReco
 		}
 		// A conflicting key requires local intervention even if the server
 		// last saw a good key. Ignore a transient absence while DNS settles.
-		if key.Replacement != "" && match.Prompt != "ask_admin" && match.Prompt != "ours" {
-			match.Prompt = "fix"
-			key.Replacement = self.mailRecordApproval(key.Replacement)
-		} else {
-			key.Replacement = ""
+		if key.Replacement != "" && (match.Prompt == "hidden" || match.Prompt == "fix") {
+			if canFix {
+				match.Prompt = "fix"
+				key.Replacement = self.mailRecordApproval(key.Replacement)
+				continue
+			}
+			match.Prompt = "ask_admin"
 		}
+		key.Replacement = ""
 	}
 	fixes := []string{}
 	for _, domain := range result.Domains {
+		if !canFix && (domain.Prompt == "fix" || domain.Prompt == "another_device") {
+			domain.Prompt = "ask_admin"
+		}
 		if domain.Prompt != "fix" {
+			if domain.Prompt != "another_device" {
+				domain.Device = ""
+			}
 			continue
 		}
 		owned, other := false, false
@@ -216,6 +278,8 @@ func (self *MailClient) withMailRecordKeys(result *MailRecords, keys []*MailReco
 		}
 		if !owned && other {
 			domain.Prompt = "another_device"
+		} else {
+			domain.Device = ""
 		}
 	}
 	result.Fixes = fixes
@@ -242,6 +306,9 @@ func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsReq
 		(request.Preview != "") != (request.Action == "apply" || request.Action == "replace") {
 		return nil, ErrMailRecordsApproval
 	}
+	if request.Action == "replace" && !self.settings.Profile.MayIndex() {
+		return nil, ErrMailRecordsApproval
+	}
 	binding, _, err := self.bound()
 	if err != nil {
 		return nil, err
@@ -250,6 +317,7 @@ func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsReq
 	if !ok {
 		return nil, ErrMailUnbound
 	}
+	allowed := self.mailRecordAuthority(binding)
 	var result *MailRecords
 	if request.Action == "check" {
 		result, err = api.CheckMailRecords(ctx)
@@ -262,15 +330,18 @@ func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsReq
 	if result == nil {
 		return nil, ErrSidecarApiReply
 	}
-	keys, err := self.mailRecordKeys(ctx, false, "")
+	keys, err := self.mailRecordKeys(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	self.withMailRecordKeys(result, keys)
+	// A current server denial applies to this network, including selectors
+	// recovered on this device that the server snapshot does not yet list.
+	denied := slices.ContainsFunc(result.Domains, func(domain *MailDomain) bool { return domain.Prompt == "ask_admin" })
+	self.withMailRecordKeys(result, keys, !denied && allowed())
 	approval := ""
 	switch request.Action {
 	case "apply":
-		if result.Preview != request.Preview {
+		if result.Preview != request.Preview || !allowed() {
 			return nil, ErrMailRecordsApproval
 		}
 		if _, err := api.RepairMailRecords(ctx); err != nil {
@@ -292,7 +363,10 @@ func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsReq
 	default:
 		return result, nil
 	}
-	changed, err := self.mailRecordKeys(ctx, true, approval)
+	if !allowed() {
+		return nil, ErrMailRecordsApproval
+	}
+	changed, err := self.mailRecordKeys(ctx, &mailRecordRepair{approval: approval, allowed: allowed})
 	if err != nil {
 		return nil, err
 	}
@@ -308,6 +382,7 @@ func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsReq
 		for _, row := range domain.Records {
 			if row.Replacement == self.mailRecordApproval(approval) && (approval != "" || row.State == "missing" || domain.Kind == "custom") {
 				domain.Prompt = "checking"
+				row.Replacement = ""
 				break
 			}
 		}
