@@ -20,16 +20,19 @@ type EnclaveOrchestratorSettings struct {
 	// Retain the events of a removed enclave for 90 days. Sweep at most 128 enclaves in one pass.
 	RemovedRetention time.Duration
 	SweepMaxCount    int
+	// Poll the private primary for due stop intents, also following a broker restart.
+	BalanceStopInterval time.Duration
 }
 
 // Defaults for the broker, with the device settings' state and quota bounds.
 func DefaultEnclaveOrchestratorSettings() *EnclaveOrchestratorSettings {
 	return &EnclaveOrchestratorSettings{
-		Enclave:            sidecar.DefaultEnclaveSettings(),
-		LeaseRenewInterval: 10 * time.Second,
-		LeaseLifetime:      30 * time.Second,
-		ProviderTimeout:    30 * time.Second,
-		RemovedRetention:   90 * 24 * time.Hour,
-		SweepMaxCount:      128,
+		Enclave:             sidecar.DefaultEnclaveSettings(),
+		LeaseRenewInterval:  10 * time.Second,
+		LeaseLifetime:       30 * time.Second,
+		ProviderTimeout:     30 * time.Second,
+		RemovedRetention:    90 * 24 * time.Hour,
+		SweepMaxCount:       128,
+		BalanceStopInterval: time.Second,
 	}
 }

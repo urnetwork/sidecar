@@ -90,6 +90,8 @@ type EnclaveChainStop interface {
 // A create or start prepared by a caller that checked the request's device, disclosure, approval,
 // catalog and account allowance. The raw bootstrap and token stay in the call.
 type EnclaveLaunchRequest struct {
+	// Derived solely from a verified start, independent of the month reserve choice.
+	keeperRestart bool
 	// An authenticated route can narrow admission again after a wait.
 	recheck             func(context.Context) error
 	NetworkId           sidecar.Id
@@ -139,17 +141,18 @@ type enclaveLifecycleStore interface {
 type EnclaveOrchestrator struct {
 	// Only an explicitly installed broker consults the deployment
 	// registry. Resolution happens outside lifecycle transactions.
-	installation *enclaveBrokerInstallation
-	store        enclaveLifecycleStore
-	retention    *EnclaveStore
-	sweepCursor  *atomic.Pointer[enclaveSweepCandidate]
-	redis        sidecar.Redis
-	provider     ComputeProvider
-	firstHold    EnclaveFirstHold
-	chainStop    EnclaveChainStop
-	monthly      EnclaveMonthReserve
-	clock        sidecar.Clock
-	settings     *EnclaveOrchestratorSettings
+	installation  *enclaveBrokerInstallation
+	store         enclaveLifecycleStore
+	retention     *EnclaveStore
+	sweepCursor   *atomic.Pointer[enclaveSweepCandidate]
+	balanceCursor *atomic.Pointer[EnclaveIncarnation]
+	redis         sidecar.Redis
+	provider      ComputeProvider
+	firstHold     EnclaveFirstHold
+	chainStop     EnclaveChainStop
+	monthly       EnclaveMonthReserve
+	clock         sidecar.Clock
+	settings      *EnclaveOrchestratorSettings
 }
 
 // Constructs the Cathedral orchestrator. Creation requires a first-hold implementation.
@@ -166,7 +169,7 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		settings.Enclave.Tiers.Community == nil || settings.Enclave.Tiers.Pro == nil || settings.Enclave.Tiers.Team == nil ||
 		settings.Enclave.TryMaxCount <= 0 || settings.LeaseRenewInterval <= 0 ||
 		settings.LeaseLifetime <= settings.LeaseRenewInterval || settings.ProviderTimeout <= 0 ||
-		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 {
+		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 || settings.BalanceStopInterval <= 0 {
 		return nil, ErrEnclaveInvalid
 	}
 	clock := args.Clock
@@ -188,9 +191,13 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		chainStop = computePaymentStop{env: args.Env}
 	}
 	store := NewEnclaveStore(args.Env)
+	if accounting, ok := args.FirstHold.(*EnclaveFirstIntervalAccounting); ok && accounting != nil {
+		store.balanceSettings = accounting.settings
+	}
 	return &EnclaveOrchestrator{
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
-		redis: args.Redis, provider: args.Provider,
+		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]),
+		redis:         args.Redis, provider: args.Provider,
 		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, clock: clock, settings: settings,
 	}, nil
 }
@@ -298,7 +305,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	}
 	record, err := self.store.accept(ctx, requested, start, enclaveLaunchLimits{
 		tier: self.settings.Enclave.Tiers.For(request.Tier), accountMax: request.AccountCpuMaxCount,
-		tryMaxCount: self.settings.Enclave.TryMaxCount,
+		tryMaxCount: self.settings.Enclave.TryMaxCount, keeperRestart: request.keeperRestart,
 	})
 	if err != nil || record.State != enclaveRequested {
 		return record, err

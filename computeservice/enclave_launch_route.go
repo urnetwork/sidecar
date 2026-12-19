@@ -98,6 +98,7 @@ func enclaveAuthorizeLaunch(req *ComputeRequest, check EnclaveBrokerCheck, offer
 	if body.StartAuthority != sidecar.EnclaveStartApproved {
 		key, err := sidecar.EnclaveStartEffectKey(body.StartAuthority, body.Bootstrap)
 		prev := check.Current
+		launch.keeperRestart = body.StartAuthority == sidecar.EnclaveStartKeeper
 		return err == nil && key == check.EffectKey && check.Route == ComputeRouteEnclaveStart && prev != nil &&
 			len(body.Decisions) == 0 && len(body.Action) == 0 && prev.ShapeId == body.Shape && prev.Provider == ComputeProviderIdCathedral &&
 			prev.Egress == offer.Egress && prev.Role == body.Role && prev.PricePerHourNanoUsd == offer.PricePerHourNanoUsd &&

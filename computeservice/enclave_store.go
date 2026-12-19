@@ -75,6 +75,9 @@ type EnclaveRunWindow struct {
 // The Postgres store over the broker's granted Env. Safe for concurrent use.
 type EnclaveStore struct {
 	env operator.Env
+	// The actual first-hold ledger determines whether a stopped room
+	// may resume. A store with no such ledger grants no keeper start.
+	balanceSettings *model.ComputeLedgerSettings
 }
 
 // Constructs the store over the same Env as the rest of the broker.
@@ -322,6 +325,13 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 			if err := enclaveCheckStart(requested, latest, limits.tryMaxCount); err != nil {
 				return err
 			}
+			// The device checked placement and standing authority before dispatch.
+			// Compare the current cause again under the same fence as admission.
+			if limits.keeperRestart && latest.State == enclaveStopped {
+				if err := self.checkBalanceRestart(ctx, tx, latest.Ref); err != nil {
+					return err
+				}
+			}
 		}
 		if err := enclaveCheckLimits(ctx, tx, requested, limits); err != nil {
 			return err
@@ -561,9 +571,16 @@ func (self *EnclaveStore) withRecord(ctx context.Context, lease *enclaveLease, r
 
 // Updates one fenced incarnation. A state change appends its event in the same transaction.
 func (self *EnclaveStore) change(ctx context.Context, lease *enclaveLease, change func(*EnclaveRecord) error) (*EnclaveRecord, error) {
+	return self.changeInTx(ctx, lease, func(_ operator.DbTx, row *EnclaveRecord) error {
+		return change(row)
+	})
+}
+
+// The operational deadline and the transition it causes share this transaction.
+func (self *EnclaveStore) changeInTx(ctx context.Context, lease *enclaveLease, change func(operator.DbTx, *EnclaveRecord) error) (*EnclaveRecord, error) {
 	return self.withRecord(ctx, lease, func(tx operator.DbTx, record *EnclaveRecord) error {
 		before := *record
-		if err := change(record); err != nil {
+		if err := change(tx, record); err != nil {
 			return err
 		}
 		if before == *record {
