@@ -166,6 +166,7 @@ func TestPromptProgramReadsAgentsFromItsRuns(t *testing.T) {
 	}
 }
 
+// An unavailable store or a changed scope must prevent a pending capture from writing a version.
 func TestPromptProgramRejectsUnavailableCaptureOrChangedScope(t *testing.T) {
 	host := newTestProgramHost(t)
 	unavailable, err := sidecar.NewProgramSession(&sidecar.ProgramSessionArgs{
@@ -203,6 +204,7 @@ func TestPromptProgramRejectsUnavailableCaptureOrChangedScope(t *testing.T) {
 	}
 }
 
+// Once the first turn is unusable, a later message cannot become the saved prompt.
 func TestPromptProgramNoReplacementAfterUnusableFirstTurn(t *testing.T) {
 	host := newTestProgramHost(t)
 	host.router.answers = []string{"Waiting.", "Answered."}
