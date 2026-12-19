@@ -63,14 +63,14 @@ type ProgramImportSheetAgent struct {
 	// The tools the file names that the profile lacks, dropped.
 	DroppedTools []string `json:"dropped_tools"`
 	// The file's budget, and what Import writes: each period capped by the person's ceilings. Nil for none.
-	FileBudget *ProgramImportBudget `json:"file_budget,omitempty"`
-	Budget     *ProgramImportBudget `json:"budget,omitempty"`
+	FileBudget *ProgramImportSheetBudget `json:"file_budget,omitempty"`
+	Budget     *ProgramImportSheetBudget `json:"budget,omitempty"`
 	// The ceilings lowered a period of the file's budget, or, not reading, dropped it.
 	BudgetCapped bool `json:"budget_capped"`
 }
 
 // An agent's budget on the sheet, in nano-USD; 0 for none on that period.
-type ProgramImportBudget struct {
+type ProgramImportSheetBudget struct {
 	DayNanoUsd   uint64 `json:"day_nano_usd"`
 	MonthNanoUsd uint64 `json:"month_nano_usd"`
 	RunNanoUsd   uint64 `json:"run_nano_usd"`
@@ -378,7 +378,7 @@ func (self *ProgramImport) capBudget(ctx context.Context, spec *HarnessAgentSpec
 	if asked == nil || asked.DayNanoUsd == 0 && asked.MonthNanoUsd == 0 && asked.RunNanoUsd == 0 {
 		return nil
 	}
-	row.FileBudget = &ProgramImportBudget{DayNanoUsd: asked.DayNanoUsd, MonthNanoUsd: asked.MonthNanoUsd, RunNanoUsd: asked.RunNanoUsd}
+	row.FileBudget = &ProgramImportSheetBudget{DayNanoUsd: asked.DayNanoUsd, MonthNanoUsd: asked.MonthNanoUsd, RunNanoUsd: asked.RunNanoUsd}
 	limit := ceilings.get(ctx)
 	if err := ctx.Err(); err != nil {
 		return err
@@ -393,7 +393,7 @@ func (self *ProgramImport) capBudget(ctx context.Context, spec *HarnessAgentSpec
 		}
 		return value
 	}
-	capped := &ProgramImportBudget{
+	capped := &ProgramImportSheetBudget{
 		DayNanoUsd:   capTo(asked.DayNanoUsd, limit.DayNanoUsd),
 		MonthNanoUsd: capTo(asked.MonthNanoUsd, limit.MonthNanoUsd),
 		RunNanoUsd:   capTo(asked.RunNanoUsd, limit.DayNanoUsd),

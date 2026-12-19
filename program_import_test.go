@@ -379,8 +379,8 @@ func TestProgramImportBudgetsCapped(t *testing.T) {
 	world := newTestProgramImportWorld(t, nil)
 	sheet := world.review(t, testImportFile(t, testImportProgram(), nil))
 	lead := sheet.Agents[0]
-	if lead.FileBudget == nil || *lead.FileBudget != (ProgramImportBudget{DayNanoUsd: 6_000_000_000, MonthNanoUsd: 40_000_000_000,
-		RunNanoUsd: 7_000_000_000}) || lead.Budget == nil || *lead.Budget != (ProgramImportBudget{DayNanoUsd: 5_000_000_000,
+	if lead.FileBudget == nil || *lead.FileBudget != (ProgramImportSheetBudget{DayNanoUsd: 6_000_000_000, MonthNanoUsd: 40_000_000_000,
+		RunNanoUsd: 7_000_000_000}) || lead.Budget == nil || *lead.Budget != (ProgramImportSheetBudget{DayNanoUsd: 5_000_000_000,
 		MonthNanoUsd: 40_000_000_000, RunNanoUsd: 5_000_000_000}) || !lead.BudgetCapped {
 		t.Fatalf("the lead's budget: %+v", lead)
 	}
