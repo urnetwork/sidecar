@@ -255,7 +255,8 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 	if err != nil {
 		return err
 	}
-	lease, err := parent.localLease(ctx, harnessHostWork{kind: "workspace copy", writer: true, bytes: size, on: HarnessWait{Holds: HarnessWaitHoldsAgent}})
+	lease, err := parent.localLease(ctx, harnessHostWork{kind: "workspace copy", writer: true, bytes: size,
+		on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "workspace copy"}})
 	if err != nil {
 		return err
 	}
