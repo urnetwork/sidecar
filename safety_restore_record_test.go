@@ -37,6 +37,12 @@ func testSafetyVaultRecord(t *testing.T, record *sidecar.SidecarRecord) *sidecar
 
 // Restoring a run cannot silently reach past an ambiguous rule and reuse the previous verdict's inputs.
 func TestSafetyVaultRecordRejectsAmbiguousTarget(t *testing.T) {
+	t.Run("harness", func(t *testing.T) { testSafetyVaultRecordRejectsAmbiguousTarget(t, 17) })
+	t.Run("floor", func(t *testing.T) { testSafetyVaultRecordRejectsAmbiguousTarget(t, 18) })
+}
+
+func testSafetyVaultRecordRejectsAmbiguousTarget(t *testing.T, rule uint32) {
+	t.Helper()
 	world := newTestRecordWorld(t)
 	record := world.device(true).open()
 	vault := testSafetyVaultRecord(t, record)
@@ -56,11 +62,12 @@ func TestSafetyVaultRecordRejectsAmbiguousTarget(t *testing.T) {
 		t.Fatalf("missing earlier inputs: %v", err)
 	}
 	entry.Body.Verdict, entry.Body.Reason = uint32(sidecar.SafetyVerdictAsk), uint32(sidecar.SafetyReasonRule)
-	entry.Body.Rules = []uint32{17, 19}
+	entry.Body.Rules = []uint32{rule, 19}
 	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(entry.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
+	entry.Bytes, entry.Sha256 = data, sha256.Sum256(data)
 	testRecordAppend(t, record, &sidecar.RecordDraft{
 		Kind: sidecar.RecordKindAutoVerdict, Source: sidecar.RecordSourceObserved, RunId: &runId,
 		ActionId: action[:], StoredBody: data,
