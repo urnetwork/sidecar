@@ -102,6 +102,8 @@ type Sidecar struct {
 	search atomic.Value
 	// Enrolled device's attached folders (§39.5). Other legs do not index host paths.
 	fileFolders atomic.Value
+	// File editors are held on enrolled devices only.
+	fileEditors atomic.Value
 	// Forwarding's setup for the app's VPN component, which a host installs (bridge_setup_forward.go). Held as any, as
 	// search is: the forwarding leg sets up nothing.
 	forwardingSetup atomic.Value

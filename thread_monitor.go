@@ -201,6 +201,13 @@ func threadMonitorFolder(folder string) (string, error) {
 	return resolved, nil
 }
 
+// A local desktop updates its names index only for a committed choice.
+func (self *ThreadMonitor) fileFolder(folder string, added bool) {
+	if host, ok := self.local.(interface{ threadFileFolder(string, bool) }); ok {
+		host.threadFileFolder(folder, added)
+	}
+}
+
 // Register the person's chosen directory, starting the stability window with its first observation.
 func (self *ThreadMonitor) AddFolder(ctx context.Context, folder string) error {
 	path, err := threadMonitorFolder(folder)
@@ -219,6 +226,7 @@ func (self *ThreadMonitor) AddFolder(ctx context.Context, folder string) error {
 			delete(self.folders, path)
 			return err
 		}
+		self.fileFolder(path, true)
 		if self.nextFolder.IsZero() {
 			self.nextFolder = self.clock.Now().Add(self.store.Settings().FolderInterval)
 		}
@@ -248,6 +256,7 @@ func (self *ThreadMonitor) RemoveFolder(ctx context.Context, folder string) erro
 			self.folders[path] = held
 			return err
 		}
+		self.fileFolder(path, false)
 		if len(self.folders) == 0 {
 			self.nextFolder = time.Time{}
 		}

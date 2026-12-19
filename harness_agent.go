@@ -130,7 +130,10 @@ type harnessContextNode struct {
 // One agent.
 type harnessAgent struct {
 	// Exact personal choices, inherited by a program’s children.
-	programPlans  map[string]string
+	programPlans map[string]string
+	// Pending person edits, guarded by stateLock.
+	fileNotices map[fileIdentity]*fileAgentNotice
+	// The workspace outlives watchers that may run an approved action on it.
 	parkedWorkers sync.WaitGroup
 	paths         []string
 	harness       *Harness

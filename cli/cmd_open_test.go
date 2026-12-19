@@ -1,0 +1,303 @@
+// Terminal gestures and private-copy behavior use synthetic content.
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/synctest"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// Paths never become shell fragments and no editor is hardcoded.
+func TestUrOpenSelection(t *testing.T) {
+	env := map[string]string{"EDITOR": "e --wait", "VISUAL": "v --wait"}
+	get := func(name string) string { return env[name] }
+	look := func(name string) (string, error) {
+		if name == "editor" {
+			return "/bin/editor", nil
+		}
+		return "", os.ErrNotExist
+	}
+	if urFileCommand(get, look) != "v --wait" {
+		t.Fatal("VISUAL lost")
+	}
+	delete(env, "VISUAL")
+	if urFileCommand(get, look) != "e --wait" {
+		t.Fatal("EDITOR lost")
+	}
+	delete(env, "EDITOR")
+	if urFileCommand(get, look) != "editor" {
+		t.Fatal("system editor lost")
+	}
+	if urFileCommand(get, func(string) (string, error) { return "", os.ErrNotExist }) != "" {
+		t.Fatal("expected built-in editor")
+	}
+}
+
+// A number is a rune offset, even before and after a wide glyph.
+func TestUrOpenText(t *testing.T) {
+	view := &urFileView{text: []rune("猫一\nabc\n猫二\n"), cursor: 1}
+	if !view.edit(1, 0, []rune("🙂")) || view.cursor != 2 {
+		t.Fatal("insert")
+	}
+	view.move(1)
+	if view.text[view.cursor] != 'c' {
+		t.Fatal("vertical move")
+	}
+	if !view.history(false) || string(view.text) != "猫一\nabc\n猫二\n" {
+		t.Fatal("undo")
+	}
+	if !view.history(true) || string(view.text) != "猫🙂一\nabc\n猫二\n" {
+		t.Fatal("redo")
+	}
+	view.query = []rune("猫")
+	view.locate(true)
+	if view.matches != 2 || view.cursor != 8 {
+		t.Fatalf("second match at %d", view.cursor)
+	}
+	view.locate(true)
+	if view.cursor != 0 {
+		t.Fatal("find did not wrap")
+	}
+	view.readOnly = "read only"
+	if view.edit(0, 1, nil) || view.history(false) {
+		t.Fatal("read-only edit")
+	}
+}
+
+// No file text can clear the screen or execute a save as pasted keys.
+func TestUrOpenFrameAndPaste(t *testing.T) {
+	text := "a\x1b[37m\x13\x04\n日本語\t"
+	view := &urFileView{text: []rune(text)}
+	frame := view.frame(32, 7, "notes\x1b[37m")
+	if strings.Contains(frame, "\x1b[37m") || strings.ContainsAny(frame, "\x13\x04") {
+		t.Fatal("terminal controls reached frame")
+	}
+	reader := bufio.NewReader(strings.NewReader(text + urHarnessPasteEnd + "Z"))
+	paste, err := urFilePaste(reader, len(text))
+	if err != nil || string(paste) != text {
+		t.Fatalf("paste %q %v", paste, err)
+	}
+	if b, err := reader.ReadByte(); err != nil || b != 'Z' {
+		t.Fatal("consumed next gesture")
+	}
+}
+
+// Only the latest selected copy may be exported. An unwanted copy is
+// never overwritten, even if it moved between the prompt and the write.
+func TestUrOpenExportAndPrivateCopy(t *testing.T) {
+	dir := t.TempDir()
+	name := "a file; $USER.md"
+	target := filepath.Join(dir, name)
+	if err := urFileWriteExport(target, []byte("a\r\nb\r"), nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := urReadEditorCopy(dir, name, 6)
+	if err != nil || got != "a\nb\n" {
+		t.Fatalf("copy %q %v", got, err)
+	}
+	if _, err := urReadEditorCopy(dir, name, 3); err == nil {
+		t.Fatal("oversize copy")
+	}
+	if err := urFileWriteExport(target, []byte("other"), nil); err == nil {
+		t.Fatal("overwrote without consent")
+	}
+	before, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(target, target+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("new file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := urFileWriteExport(target, []byte("ours"), before); !errors.Is(err, sidecar.ErrFileVersionChanged) {
+		t.Fatal("replaced crossing file")
+	}
+	got, err = urReadEditorCopy(dir, name, 32)
+	if err != nil || got != "new file" {
+		t.Fatalf("crossing file %q %v", got, err)
+	}
+}
+
+// A detach immediately after typing still seals the final text. No
+// background draft operation may invoke Save.
+func TestUrOpenInterruptedDraft(t *testing.T) {
+	var last string
+	observed := 0
+	editor := &urFileEditor{opened: &sidecar.FileEditorResult{SessionId: "editor"}, call: func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		if method != "files.draft" || args.SessionId != "editor" || ctx.Err() != nil {
+			return nil, errors.New("wrong operation")
+		}
+		last = args.Text
+		observed++
+		return &sidecar.FileEditorAnswer{}, nil
+	}}
+	ctx, cancel := context.WithCancel(t.Context())
+	queue := editor.checkpoints(ctx)
+	queue.updates <- "final text"
+	cancel()
+	close(queue.updates)
+	if err := <-queue.done; err != nil || observed != 1 || last != "final text" {
+		t.Fatalf("checkpoint %d %q %v", observed, last, err)
+	}
+}
+
+// Oversized input must not leak its trailing keys into the prompt.
+func TestUrOpenPasteConsumesRejectedInput(t *testing.T) {
+	reader := bufio.NewReaderSize(strings.NewReader(strings.Repeat("x", 500)+"\x13\x04/open other\n"+urHarnessPasteEnd+"Y"), 16)
+	if _, err := urFilePaste(reader, 3); !errors.Is(err, sidecar.ErrFileEditorReadOnly) {
+		t.Fatalf("oversize paste %v", err)
+	}
+	if next, err := reader.ReadByte(); err != nil || next != 'Y' {
+		t.Fatalf("paste consumed the wrong interval %q %v", next, err)
+	}
+}
+
+// A clean viewer tracks new versions, retaining its cursor. Unsaved
+// edits and a waiting agent must never trigger a second open.
+func TestUrOpenRefresh(t *testing.T) {
+	selection := sidecar.FileOpenArgs{AgentId: "agent", Path: "notes.md"}
+	editor := &urFileEditor{selection: selection, opened: &sidecar.FileEditorResult{SessionId: "old", Path: "notes.md", Version: "one", State: "opened"}}
+	view := &urFileView{text: []rune("first"), cursor: 2}
+	opens := 0
+	left := ""
+	editor.call = func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		answer := &sidecar.FileEditorAnswer{}
+		switch method {
+		case "files.status":
+			answer.Editor = &sidecar.FileEditorResult{SessionId: args.SessionId, Path: "notes.md", State: "changed", Waiter: "agent"}
+		case "files.open":
+			if args.FileOpenArgs != selection {
+				t.Fatal("changed scope")
+			}
+			opens++
+			answer.Editor = &sidecar.FileEditorResult{SessionId: "second", Path: "notes.md", Version: "two", State: "opened", Text: "second"}
+		case "files.leave":
+			left = args.SessionId
+		default:
+			t.Fatalf("unexpected %s", method)
+		}
+		return answer, nil
+	}
+	editor.refresh(t.Context(), view)
+	if left != "old" || opens != 1 || string(view.text) != "second" || view.cursor != 2 || editor.opened.SessionId != "second" {
+		t.Fatal("clean change failed")
+	}
+	view.edited = true
+	view.text = []rune("mine")
+	editor.refresh(t.Context(), view)
+	if opens != 1 || string(view.text) != "mine" || !strings.Contains(view.frame(80, 8, "notes.md"), "agent wants to change this file") {
+		t.Fatal("lost draft or waiter")
+	}
+}
+
+// The agent hold starts on the first edit, before the periodic checkpoint.
+func TestUrOpenImmediateHold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls []string
+		editor := &urFileEditor{opened: &sidecar.FileEditorResult{SessionId: "id"}, call: func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+			if method != "files.draft" || args.SessionId != "id" {
+				return nil, errors.New("unexpected method")
+			}
+			calls = append(calls, args.Text)
+			return &sidecar.FileEditorAnswer{}, nil
+		}}
+		checkpoints := editor.checkpoints(t.Context())
+		checkpoints.updates <- "first"
+		synctest.Wait()
+		if len(calls) != 1 || calls[0] != "first" {
+			t.Errorf("first edit did not establish hold: %v", calls)
+		}
+		checkpoints.updates <- "second"
+		close(checkpoints.updates)
+		if err := <-checkpoints.done; err != nil || len(calls) != 2 || calls[1] != "second" {
+			t.Fatalf("lost final text %v %v", calls, err)
+		}
+	})
+}
+
+// Script only the prompt for an independent attached version.
+type testUrDisplacedTty struct {
+	urTty
+	output  strings.Builder
+	choice  string
+	prompts int
+}
+
+// Capture terminal output without executing an editor.
+func (self *testUrDisplacedTty) Write(data []byte) (int, error) {
+	return self.output.Write(data)
+}
+
+// Count each explicit consent request.
+func (self *testUrDisplacedTty) readLine() (string, error) {
+	self.prompts++
+	return self.choice, nil
+}
+
+// Absolute mounted files and relative agent workspaces are eligible in
+// place. A draft, remote host or changed path must never launch there.
+func TestUrOpenInPlace(t *testing.T) {
+	name := filepath.ToSlash(filepath.Join(t.TempDir(), "notes", "one.md"))
+	editor := &urFileEditor{opened: &sidecar.FileEditorResult{State: "opened", Path: name}}
+	if !editor.inPlace("") || !editor.inPlace(name) || editor.inPlace(name+".else") {
+		t.Fatal("mounted path selection")
+	}
+	editor.opened.Path = "notes/one.md"
+	if editor.inPlace("") {
+		t.Fatal("unscoped relative path")
+	}
+	editor.selection.AgentId = "writer"
+	if !editor.inPlace("") || !editor.inPlace(name) || editor.inPlace(name+".else") || editor.inPlace("notes/one.md") {
+		t.Fatal("workspace path selection")
+	}
+	editor.host = "remote"
+	if editor.inPlace(name) {
+		t.Fatal("remote selected in place")
+	}
+	editor.host = ""
+	editor.opened.State = "draft"
+	if editor.inPlace(name) {
+		t.Fatal("draft selected in place")
+	}
+	editor.opened.State = "opened"
+	editor.opened.Path = "notes/../one.md"
+	if editor.inPlace("") {
+		t.Fatal("unclean path")
+	}
+}
+
+// The default leaves the saved file alone. Only the explicit draft
+// gesture dispatches a command, never for an incomplete version.
+func TestUrOpenDisplaced(t *testing.T) {
+	tty := &testUrDisplacedTty{}
+	editor := &urFileEditor{tty: tty, opened: &sidecar.FileEditorResult{SessionId: "one"}}
+	calls := 0
+	editor.call = func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		calls++
+		if method != "files.draft" || args.SessionId != "one" || args.Text != "attached" {
+			t.Fatal("unexpected recovery action")
+		}
+		return &sidecar.FileEditorAnswer{}, nil
+	}
+	result := &sidecar.FileEditorResult{State: "external_conflict", Text: "attached"}
+	if err := editor.displaced(t.Context(), result); err != nil || calls != 0 || tty.prompts != 1 {
+		t.Fatal("default made a draft")
+	}
+	tty.choice = "d"
+	if err := editor.displaced(t.Context(), result); err != nil || calls != 1 || tty.prompts != 2 {
+		t.Fatal("explicit draft was lost")
+	}
+	result.ReadOnly, result.Text = "See file history", "withheld"
+	if err := editor.displaced(t.Context(), result); err != nil || calls != 1 || tty.prompts != 2 || strings.Contains(tty.output.String(), "withheld") {
+		t.Fatal("unsafe recovery")
+	}
+}

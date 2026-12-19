@@ -73,6 +73,7 @@ type testHookDaemon struct {
 
 // One hook.event call as the daemon took it.
 type testHookCall struct {
+	reply   *mcp.HookFileReply
 	hello   *sidecar.DaemonHello
 	params  *mcp.HookEventParams
 	release chan struct{}
@@ -104,6 +105,9 @@ func startTestHookDaemon(t *testing.T, directory string) *testHookDaemon {
 			hookDaemon.calls <- taken
 			select {
 			case <-taken.release:
+				if taken.reply != nil {
+					return taken.reply, nil
+				}
 			case <-ctx.Done():
 			}
 			return nil, nil
@@ -460,6 +464,43 @@ func TestHookGeminiAsksWithoutDaemon(t *testing.T) {
 		}
 		if stdout.String() != fixture.stdout {
 			t.Errorf("%v wrote stdout %q, want %q", fixture.args, stdout.String(), fixture.stdout)
+		}
+	}
+}
+
+// Only UserPromptSubmit may use the typed acknowledgment. A daemon
+// replying to other events or emitting an invalid path cannot add text.
+func TestUrOpenHookPrompt(t *testing.T) {
+	directory := shortTestDirectory(t)
+	daemon := startTestHookDaemon(t, directory)
+	cases := []struct {
+		event string
+		name  string
+		want  bool
+	}{
+		{event: "UserPromptSubmit", name: "notes/one two.md", want: true},
+		{event: "SessionStart", name: "notes/one.md"},
+		{event: "UserPromptSubmit", name: "notes/one\nnew line.md"},
+		{event: "UserPromptSubmit", name: ""},
+	}
+	for _, item := range cases {
+		cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
+		payload := `{"session_id":"s1","cwd":"/tmp/sidecartest/project","hook_event_name":"` + item.event + `"}`
+		finished := runTestHook(t.Context(), cli, payload, "claude")
+		call := daemon.next(t, finished)
+		if item.name != "" {
+			call.reply = &mcp.HookFileReply{Saves: []sidecar.FilePromptSave{{Path: item.name, Hour: 14, Minute: 5, Version: 2, Added: 2, Removed: 1}}}
+		}
+		close(call.release)
+		if code := awaitTestHook(t, finished); code != urExitOk || stderr.Len() != 0 {
+			t.Fatalf("exit %d %q", code, stderr.String())
+		}
+		expected := ""
+		if item.want {
+			expected = "[sidecar] The person saved notes/one%20two.md at 14:05 (version 2): +2 −1 lines. Don't undo it unless they ask.\n"
+		}
+		if stdout.String() != expected {
+			t.Fatalf("%s stdout %q", item.event, stdout.String())
 		}
 	}
 }

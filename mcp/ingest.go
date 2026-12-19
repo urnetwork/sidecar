@@ -290,6 +290,9 @@ type ingestRun struct {
 	// The verified folder may be larger than the transcript checkpoint.
 	fileIds      map[string]sidecar.Id
 	fileIdsDirty bool
+	// Prompt notices require an access made by the same live process.
+	fileCaller sidecar.ProcessIdentity
+	fileReads  map[sidecar.Id]uint64
 	// the card's cadence (ingest_runcard.go): the moved due's timer, when the last due was, whether a source entry
 	// came since, and the dues waiting for the lock to be released
 	cardStop      func() bool
@@ -581,6 +584,9 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	}
 	run.dirty = true
 	reopened := state.Covered
+	if reopened || event.Kind == HookEventSessionStart || event.Kind == HookEventSessionEnd {
+		run.fileReads = nil
+	}
 	state.Covered = false
 	if !slices.Contains(state.Sources, sidecar.RecordCoverageSourceHooks) {
 		state.Sources = append(state.Sources, sidecar.RecordCoverageSourceHooks)
@@ -622,6 +628,9 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	}
 	if event.Kind == HookEventUserPrompt {
 		self.capturePromptWithLock(ctx, run, redactor, event, payload)
+		if len(captured.EventLeaf) != 0 && ctx.Err() == nil {
+			self.filePromptWithLock(run, event, redactor)
+		}
 	}
 	self.captureScanWithLock(ctx, run, redactor, event, payload)
 	switch event.Kind {

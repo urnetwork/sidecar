@@ -360,6 +360,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		}
 		ctx = harnessCallContext(ctx, call)
 	}
+	if err := call.waitForFileEdit(ctx, tool, args); err != nil {
+		return nil, err
+	}
 	ctx, done := harnessObserveToolWork(ctx, call)
 	defer done()
 	if tier == HarnessToolTierOutward {

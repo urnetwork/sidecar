@@ -658,6 +658,9 @@ type harnessTurnCall struct {
 
 // Resolves the current model and renders one request from the turn's journaled context.
 func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall, *InferError, error) {
+	if err := self.deliverFileNotices(ctx); err != nil {
+		return nil, nil, err
+	}
 	model := self.currentModel()
 	resolution, err := self.harness.turnModelEntry(ctx, model)
 	if err != nil {

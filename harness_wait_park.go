@@ -69,6 +69,7 @@ const harnessParkedNotice = "This hasn't happened yet. Go on with work that does
 // The before-hook's answer where the loop parks the call: the action waits for this person's approval.
 type harnessParkedError struct {
 	HumanId    Id
+	File       *fileHoldWait
 	Dialog     *HarnessUiRequest
 	ApprovalId Id
 	Kind       SidecarActionKind
@@ -80,6 +81,9 @@ type harnessParkedError struct {
 func (self *harnessParkedError) Error() string {
 	if self.HumanId != (Id{}) {
 		return harnessHumanWaitingOn
+	}
+	if self.File != nil {
+		return self.File.reason
 	}
 	if self.Dialog != nil {
 		return "the call is parked on a " + string(self.Dialog.Method)
@@ -177,6 +181,7 @@ func (self *HarnessRun) ParkUnderFor(row string, limit time.Duration) error {
 // One parked call and what remaking it needs.
 type harnessParkedCall struct {
 	background bool
+	file       *fileHoldWait
 	// Drop cancels only this watch. The registry lock protects thread and execution ownership.
 	pending   context.Context
 	cancel    context.CancelFunc
@@ -288,6 +293,9 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	if parked.HumanId != (Id{}) {
 		row = "K-100"
 		waitingOn = harnessHumanWaitingOn
+	} else if parked.File != nil {
+		row = "K-102"
+		waitingOn = parked.File.reason
 	} else if parked.Dialog != nil {
 		row = parked.Dialog.waitRow
 		waitingOn = parked.Dialog.waitingOn()
@@ -295,13 +303,14 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		waitingOn = harnessParkedWaitingOn(self.harness, parked.ApprovalId, toolCall.Name)
 	}
 	if policy := call.run.parkPolicy.Load(); policy != nil {
-		if parked.Dialog == nil && parked.HumanId == (Id{}) {
+		if parked.Dialog == nil && parked.HumanId == (Id{}) && parked.File == nil {
 			row = policy.row
 		}
 		expires = policy.expiresAt(now, expires)
 	}
 	pending, cancel := context.WithCancel(agent.lifeCtx)
 	entry := &harnessParkedCall{
+		file:       parked.File,
 		background: call.job != nil && call.job.background,
 		pending:    pending, cancel: cancel,
 		view: HarnessParkedCall{Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
@@ -346,9 +355,13 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 	defer entry.agent.run.schedule.leave(nil)
 	defer entry.cancel()
 	defer self.forget(entry)
-	for entry.dialog != nil || entry.human != nil {
+	for entry.human != nil || entry.file != nil || entry.dialog != nil {
 		if entry.human != nil {
 			if self.watchHuman(ctx, entry) {
+				return
+			}
+		} else if entry.file != nil {
+			if self.watchFile(ctx, entry) {
 				return
 			}
 		} else if self.watchDialog(ctx, entry) {
@@ -379,6 +392,13 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 	for {
 		if entry.human != nil {
 			if self.watchHuman(ctx, entry) {
+				return
+			}
+			seen = nil
+			continue
+		}
+		if entry.file != nil {
+			if self.watchFile(ctx, entry) {
 				return
 			}
 			seen = nil
@@ -456,6 +476,15 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 // Makes entry's call again now its approval moved. Answers true once the call is settled: it ran, or was refused at
 // its check; false where it parked again, on the same approval (a decision the gate did not count) or a new one.
 func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParkedCall) bool {
+	expired := "its approval expired before the call could run"
+	refused := "it was approved, and refused at its check: "
+	succeeded := "it was approved and ran: "
+	if entry.view.Row == "K-102" {
+		expired = "in_use: the edit wait expired before the call could run"
+		refused = "the editor released the file, but the write was refused: "
+		succeeded = "the editor released the file and the checked write ran: "
+	}
+
 	claim := entry.agent.workspaceRef.keyQueue.reserve(harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
 	release := func() { entry.agent.workspaceRef.keyQueue.release(claim) }
 	transferred := false
@@ -466,12 +495,12 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	}()
 	if err := claim.acquireUntil(ctx, entry.agent, entry.view.Expires); err != nil {
 		if ctx.Err() == nil {
-			self.settle(ctx, entry, HarnessParkedExpired, "its approval expired before the call could run")
+			self.settle(ctx, entry, HarnessParkedExpired, expired)
 		}
 		return true
 	}
 	if !self.harness.clock.Now().Before(entry.view.Expires) {
-		self.settle(ctx, entry, HarnessParkedExpired, "its approval expired before the call could run")
+		self.settle(ctx, entry, HarnessParkedExpired, expired)
 		return true
 	}
 	if !self.beginRemake(entry) {
@@ -545,6 +574,9 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		self.stateLock.Unlock()
 		self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallParked, &view))
 		return false
+	case errors.As(err, &parked) && parked.File != nil:
+		self.parkFileAgain(entry, parked)
+		return false
 	case errors.As(err, &parked) && parked.Dialog != nil:
 		self.stateLock.Lock()
 		entry.dialog = parked.Dialog
@@ -587,14 +619,14 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			view.WaitingOn))
 		return false
 	case err != nil:
-		self.settle(ctx, entry, HarnessParkedRefused, "it was approved, and refused at its check: "+err.Error())
+		self.settle(ctx, entry, HarnessParkedRefused, refused+err.Error())
 		return true
 	}
 	text := ""
 	if answer.keep {
 		text = answer.text
 	}
-	self.settle(ctx, entry, HarnessParkedRan, "it was approved and ran: "+harnessParkedResultText(text,
+	self.settle(ctx, entry, HarnessParkedRan, succeeded+harnessParkedResultText(text,
 		self.harness.settings.ParkedResultByteCount))
 	return true
 }

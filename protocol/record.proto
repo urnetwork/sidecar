@@ -553,7 +553,7 @@ message ChangedPath {                       // in T a row keeps its hashes, as �
   string path = 1;                          // V: relative to the worktree
   bytes before_sha256 = 2; bytes after_sha256 = 3;  // after redaction (section 5's file hashes); empty when absent or unknown
   uint32 mode = 4;                          // git's file mode
-  uint32 attribution = 5;                   // 1 edit, 2 shell, 3 foreign (§16.7)
+  uint32 attribution = 5;                   // 1 edit, 2 shell, 3 foreign (§16.7), 4 person (§39.17)
   bytes blob_entry_id = 6;                  // V: the blob with the after bytes; empty past §16.7's 8 MiB
 }
 message PermissionBody {                    // permission: a harness's own step, never an I-8 decision
@@ -758,7 +758,8 @@ message DisclosedKey {
   string label = 5;                         // the person or device, as the team states it
 }
 message DisclosureBody {                    // disclosure: the log's own record of the act
-  uint32 act = 1;                           // 1 packet, 2 opening, 3 export
+  uint32 act = 1;                           // 1 packet, 2 opening, 3 export, 4 file: the person shared or
+                                            // exported a file (DESIGN-COMPUTE.md 39.19)
   bytes packet_sha256 = 2;                  // acts 1, 2: the file's SHA-256
   repeated bytes entry_ids = 3;             // acts 1, 2: <= 1,024
   string recipient = 4;                     // <= 128 B (prose), as typed
@@ -768,6 +769,11 @@ message DisclosureBody {                    // disclosure: the log's own record 
   bool bodies = 9;                          // act 3: bodies left the log
   repeated uint32 kinds = 10;               // act 3: --kind's list, empty for all
   bytes run_id = 11;                        // act 3: --run, else empty
+  uint32 destination = 12;                  // act 4: 1 a share sheet, 2 a file or folder on this device,
+                                            // 3 a download
+  string target = 13;                       // act 4: what the platform reports, such as Mail or AirDrop, or
+                                            // the folder's name, <= 64 B; never the content
+  FileLink file = 14;                       // act 4: the file, with its version and hash
 }
 
 // RECORD.md section 11: a person's statement about commits (M6).
@@ -815,7 +821,8 @@ message SessionEntryBody {                  // session_entry: one message of a r
   bytes parent_node_id = 2;                 // empty at a root; may name another run's node (24.7)
   bytes parent_run_id = 3;                  // set when the parent is another run's
   uint32 type = 4;                          // 1 message, 2 model_change, 3 thinking_level_change, 4 usage,
-                                            // 5 compaction, 6 branch_summary, 7 custom, 8 custom_message, 9 link
+                                            // 5 compaction, 6 branch_summary, 7 custom, 8 custom_message, 9 link,
+                                            // 10 file_edit, the person's save through open (§39.17)
   bytes item = 5;                           // the Harness's Pi v3 entry, or the gateway's API item, RFC 8785 JSON,
                                             // after redaction and stubs (24.9); <= 16 KiB, larger parts in blobs
   repeated SessionPart parts = 6;           // <= 64

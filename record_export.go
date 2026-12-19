@@ -374,6 +374,9 @@ func recordExportBodyFields(kind RecordKind, body []byte) map[string]any {
 		typed.Links = nil
 	case *protocol.ToolCallBody:
 		typed.Links = nil
+	case *protocol.DisclosureBody:
+		typed.File = nil
+		typed.Target = ""
 	}
 	return recordExportFields(message.ProtoReflect())
 }
