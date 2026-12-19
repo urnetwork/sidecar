@@ -167,13 +167,11 @@ func TestHarnessToolsLoadThroughTheLeanLoop(t *testing.T) {
 	if early := harnessToolsLoadResult(t, world, agent, "c2"); !early.IsError() || early.Text() != `Use tools_load to load "report" before calling it.` {
 		t.Fatalf("the same batch's call answered %q", early.Text())
 	}
-	canonical, err := CanonicalJson(report.schema)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The model sees the tool's two fields and the loop's optional job flag.
+	const canonical = `{"properties":{"a":{"type":"string"},"b":{"type":"string"},"background":{"type":"boolean"}},"type":"object"}`
 	for _, call := range calls[1:] {
 		declared := harnessToolsLoadDeclared(call.Request, "report")
-		if declared == nil || declared.Description != report.description || string(declared.Schema) != string(canonical) {
+		if declared == nil || declared.Description != report.description || string(declared.Schema) != canonical {
 			t.Fatalf("the next request declared report as %+v", declared)
 		}
 	}
