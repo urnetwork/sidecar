@@ -154,7 +154,7 @@ func TestAttachedLiveReleasePins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := attachedReleaseCheck{target: AttachedPath{"codex", "0.172.0", "app-server"}}
+	check := attachedReleaseCheck{target: AttachedPath{Binary: "codex", Version: "0.172.0", Path: "app-server"}}
 	if check.run(t.Context(), directory).Result != LiveResultOpen {
 		t.Fatal("unconfigured release passed")
 	}

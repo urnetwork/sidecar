@@ -10,7 +10,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 )
 
-// ComputeBookedEnclaveIntervals looks up exact (operation, UTC grid start)
+// Look up exact (operation, UTC grid start)
 // pairs using the same evidence check as projection recovery.
 func ComputeBookedEnclaveIntervals(env operator.Env, ctx context.Context, networkId operator.Id, slots map[operator.Id]time.Time) (map[operator.Id]bool, error) {
 	db, err := env.Db()

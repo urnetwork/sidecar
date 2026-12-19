@@ -26,10 +26,12 @@ func TestCalendarFlowCf17(t *testing.T) {
 	testCalendarFlowCf17(t, false, false)
 }
 
+// Keep the approved event choices in the same turn as the summary.
 func TestCalendarFlowCf17Inline(t *testing.T) {
 	testCalendarFlowCf17(t, true, false)
 }
 
+// A denied calendar request must leave the proposed events unwritten.
 func TestCalendarFlowCf17Denied(t *testing.T) {
 	testCalendarFlowCf17(t, false, true)
 }

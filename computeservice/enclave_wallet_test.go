@@ -1,3 +1,4 @@
+// Verify how wallet grace periods and funded deadlines bound a running room.
 package computeservice
 
 import (

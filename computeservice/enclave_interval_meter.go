@@ -31,13 +31,14 @@ type EnclaveIntervalMeterArgs struct {
 	ReconcileBalanceStops func(context.Context) error
 }
 
-// EnclaveIntervalMeter uses the first hold's ledger and immutable
+// Use the first hold's ledger and immutable
 // attribution for every later slot, including after removal.
 type EnclaveIntervalMeter struct {
 	args  EnclaveIntervalMeterArgs
 	first *EnclaveFirstIntervalAccounting
 }
 
+// Require the lifecycle witnesses and the original reservation ledger.
 func NewEnclaveIntervalMeter(args *EnclaveIntervalMeterArgs) (*EnclaveIntervalMeter, error) {
 	if args == nil || args.Rooms == nil || args.PinnedRates == nil || args.Budgets == nil ||
 		args.BalanceStopTime == nil || args.ScheduleBalanceStop == nil || args.ReconcileBalanceStops == nil {
@@ -57,7 +58,7 @@ func NewEnclaveIntervalMeter(args *EnclaveIntervalMeterArgs) (*EnclaveIntervalMe
 	return &EnclaveIntervalMeter{args: *args, first: first}, nil
 }
 
-// Run fixes a cutoff for this pass. An empty page may have a successor.
+// Fix a cutoff for this pass. An empty page may have a successor.
 // A busy incarnation cannot starve the next one. Reconcile once outside
 // the leases even when a later page or a different wallet needs a retry.
 func (self *EnclaveIntervalMeter) Run(ctx context.Context) error {
@@ -125,6 +126,7 @@ type enclaveMeterRun struct {
 	check   func() error
 }
 
+// Verify the pinned offer and the recorded run window before billing.
 func (self *EnclaveIntervalMeter) meterWindow(ctx context.Context, record *EnclaveRecord, window *EnclaveRunWindow, now time.Time, check func() error) error {
 	if record == nil || window == nil || record.Ref != window.Ref || !record.CreatedTime.Equal(window.CreatedTime) ||
 		record.ShapeId != window.ShapeId || record.Provider != window.Provider || window.RunningFrom.IsZero() ||
@@ -173,6 +175,7 @@ type enclaveMeterSlot struct {
 	first bool
 }
 
+// Enumerate the UTC intervals intersecting the recovery window.
 func enclaveMeterSlots(settings *model.ComputeLedgerSettings, window *EnclaveRunWindow, now, cut time.Time) ([]enclaveMeterSlot, error) {
 	if !cut.IsZero() && cut.Before(window.RunningFrom) ||
 		!window.RunningUntil.IsZero() && window.RunningUntil.Before(window.RunningFrom) {

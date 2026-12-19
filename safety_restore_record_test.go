@@ -40,6 +40,7 @@ func TestSafetyVaultRecordRejectsAmbiguousTarget(t *testing.T) {
 	testSafetyVaultRecordRejectsAmbiguousTarget(t, 17)
 }
 
+// An ambiguous floor verdict must block restoration of earlier inputs.
 func TestSafetyVaultRecordRejectsAmbiguousTargetFloor(t *testing.T) {
 	testSafetyVaultRecordRejectsAmbiguousTarget(t, 18)
 }

@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Exercise taint propagation between agents through prompts, answers and stops.
 package sidecar
 
 import (

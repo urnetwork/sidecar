@@ -39,34 +39,42 @@ func (self *threadTestPull) Run(ctx context.Context, key []byte) ([]byte, error)
 	return key, nil
 }
 
+// A separately confirmed close may write once through the reviewed connection.
 func TestThreadPullCloseAsksSeparatelyAndNeverFollowsAnUnverifiedConnection(t *testing.T) {
 	checkThreadPullClose(t, "confirmed")
 }
 
+// The default action leaves the remote pull request open.
 func TestThreadPullCloseRequiresExplicitAction(t *testing.T) {
 	checkThreadPullClose(t, "default")
 }
 
+// Refuse a remote write when the connection is offline.
 func TestThreadPullCloseOffline(t *testing.T) {
 	checkThreadPullClose(t, "offline")
 }
 
+// A different member cannot close the pull request.
 func TestThreadPullCloseWrongMember(t *testing.T) {
 	checkThreadPullClose(t, "wrong member")
 }
 
+// Refuse a write against an outdated revision.
 func TestThreadPullCloseStaleRevision(t *testing.T) {
 	checkThreadPullClose(t, "stale")
 }
 
+// Refusing the service write leaves the pull request open.
 func TestThreadPullCloseDenied(t *testing.T) {
 	checkThreadPullClose(t, "denied")
 }
 
+// Recheck the connection when authority is withdrawn after approval.
 func TestThreadPullCloseRevoked(t *testing.T) {
 	checkThreadPullClose(t, "revoked")
 }
 
+// Count approval requests and remote writes for one connection state.
 func checkThreadPullClose(t *testing.T, scenario string) {
 	t.Helper()
 	h, store, evs := threadDropFixture(t, t.TempDir())

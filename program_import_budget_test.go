@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Check imported program budgets before accepting a version.
 package sidecar
 
 import (

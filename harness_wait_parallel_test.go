@@ -850,14 +850,15 @@ func TestHarnessForegroundAfterCanceledKeyWait(t *testing.T) {
 	testHarnessForegroundAfterKeyWait(t, "cancel")
 }
 
+// Recheck foreground status after the shared tool key becomes available.
 func testHarnessForegroundAfterKeyWait(t *testing.T, mode string) {
 	t.Helper()
 	foreground := &harnessTestForeground{foreground: true}
-	var lock sync.Mutex
+	var stateLock sync.Mutex
 	var effects []string
 	calls := func() []string {
-		lock.Lock()
-		defer lock.Unlock()
+		stateLock.Lock()
+		defer stateLock.Unlock()
 		return slices.Clone(effects)
 	}
 	name := "write"
@@ -866,8 +867,8 @@ func testHarnessForegroundAfterKeyWait(t *testing.T, mode string) {
 	}
 	tool := harnessLoopTool(name, "", HarnessToolTierWrite, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
 		call, _ := HarnessCallFromContext(ctx)
-		lock.Lock()
-		defer lock.Unlock()
+		stateLock.Lock()
+		defer stateLock.Unlock()
 		effects = append(effects, call.ToolCallId())
 		return &HarnessToolResult{Text: call.ToolCallId(), Trust: HarnessToolTrusted}, nil
 	})

@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Bind folder coverage to the current holder, member and vault.
 package sidecar
 
 import (
@@ -39,26 +40,32 @@ func TestThreadFolderCoverageOwner(t *testing.T) {
 	checkThreadFolderCoverageOwner(t, "unsupported")
 }
 
+// A denied owner lookup must disclose no folder paths.
 func TestThreadFolderCoverageOwnerDenied(t *testing.T) {
 	checkThreadFolderCoverageOwner(t, "denied")
 }
 
+// Discard the snapshot when ownership moves to another holder.
 func TestThreadFolderCoverageOwnerChangedHolder(t *testing.T) {
 	checkThreadFolderCoverageOwner(t, "holder")
 }
 
+// Do not release a prior member's folder registrations.
 func TestThreadFolderCoverageOwnerChangedMember(t *testing.T) {
 	checkThreadFolderCoverageOwner(t, "member")
 }
 
+// A vault change invalidates the entire snapshot.
 func TestThreadFolderCoverageOwnerChangedVault(t *testing.T) {
 	checkThreadFolderCoverageOwner(t, "vault")
 }
 
+// Require an identified member before exposing folder coverage.
 func TestThreadFolderCoverageOwnerAnonymous(t *testing.T) {
 	checkThreadFolderCoverageOwner(t, "anonymous")
 }
 
+// Recheck the same owner after reading the registered folders.
 func checkThreadFolderCoverageOwner(t *testing.T, name string) {
 	t.Helper()
 	place := threadArchivePlace{Member: NewId(), Vault: NewId(), Holder: NewId()}

@@ -13,7 +13,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// ScheduleBalanceStop shortens the current room's funded interval. A later
+// Shorten the current room's funded interval. A later
 // top-up cannot extend a clipped hold. A replay can also cut a retained
 // billing window without restoring restart eligibility.
 func (self *EnclaveStore) ScheduleBalanceStop(ctx context.Context, ref EnclaveIncarnation, stopAt time.Time) error {
@@ -59,7 +59,7 @@ func scheduleEnclaveBalanceStop(ctx context.Context, tx operator.DbTx, ref Encla
 	return nil
 }
 
-// BalanceStopTime returns the earlier committed deadline to the trusted meter,
+// Return the earlier committed deadline to the trusted meter,
 // including after removal, while that exact incarnation is retained. A zero
 // time means the existing row has no funded cutoff.
 func (self *EnclaveStore) BalanceStopTime(ctx context.Context, ref EnclaveIncarnation) (time.Time, error) {
@@ -241,7 +241,7 @@ func (self *EnclaveOrchestrator) stopAtBalance(ctx context.Context, ref EnclaveI
 	return err
 }
 
-// ReconcileBalanceStops drains a bounded page of funded deadlines. Keep
+// Drain a bounded page of funded deadlines. Keep
 // trying other rooms if one provider is unavailable. A pending delete
 // continues to require positive confirmation from the provider.
 func (self *EnclaveOrchestrator) ReconcileBalanceStops(ctx context.Context) error {

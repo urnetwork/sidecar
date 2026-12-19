@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Guard the native launch path for a template reserved for the vault.
 package sidecar
 
 import (

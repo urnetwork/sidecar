@@ -12,6 +12,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
+// Clip the billing grid at the earliest stop and respect the recovery horizon.
 func TestEnclaveIntervalMeterGridAndDeadline(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	step := settings.EnclaveInterval
@@ -70,6 +71,7 @@ func TestEnclaveIntervalMeterGridAndDeadline(t *testing.T) {
 	}
 }
 
+// Accept a funding deadline only from a matching reservation.
 func TestEnclaveIntervalMeterOnlyConfirmedCuts(t *testing.T) {
 	step := model.DefaultComputeLedgerSettings().EnclaveInterval
 	slot := enclaveMeterSlot{start: time.Unix(1_800_000_000, 0).UTC()}
@@ -114,6 +116,7 @@ func TestEnclaveIntervalMeterOnlyConfirmedCuts(t *testing.T) {
 	}
 }
 
+// Require the offer recorded for this incarnation before settling its usage.
 func TestEnclaveIntervalMeterNeedsPinnedOffer(t *testing.T) {
 	fixture := newTestEnclaveFirstInterval(t)
 	joining := fixture.joining(t)

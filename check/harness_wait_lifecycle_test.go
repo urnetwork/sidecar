@@ -1,5 +1,6 @@
 //go:build sidecar_check
 
+// Check transport waits and teardown order against the registered lifecycle.
 package check
 
 import (

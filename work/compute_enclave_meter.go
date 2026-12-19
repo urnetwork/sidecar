@@ -9,11 +9,12 @@ import (
 	"sync/atomic"
 )
 
+// Run one trusted billing pass with only the worker's cancellation context.
 type ComputeEnclaveMeterRun func(context.Context) error
 
 var computeEnclaveMeterRun atomic.Pointer[ComputeEnclaveMeterRun]
 
-// InstallComputeEnclaveMeter binds the process's trusted meter. Removing
+// Bind the process's trusted meter. Removing
 // an old installation cannot withdraw the next owner's worker.
 func InstallComputeEnclaveMeter(run ComputeEnclaveMeterRun) func() {
 	installed := &run
@@ -23,10 +24,12 @@ func InstallComputeEnclaveMeter(run ComputeEnclaveMeterRun) func() {
 	}
 }
 
+// Register the job independently of the lifecycle owner's installation.
 func init() {
 	RegisterJob(&Job{Name: ComputeJobEnclaveMeter, Run: runComputeEnclaveMeter})
 }
 
+// Reject caller-supplied arguments and require a currently installed worker.
 func runComputeEnclaveMeter(ctx context.Context, args []byte) ([]byte, error) {
 	if len(args) != 0 {
 		return nil, fmt.Errorf("%w: compute_enclave_meter takes no arguments", ErrComputeJobArgs)

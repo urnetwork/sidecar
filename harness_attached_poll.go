@@ -1,5 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// Poll for attached tasks while the host still owns the session.
 package sidecar
 
 import (
