@@ -3,11 +3,9 @@
 // then prints what the Go heap holds as JSON on stdout. check/page_leg_spike_test.go builds it GOOS=js -tags
 // sidecar_page and runs it in Node, which reports the wasm module's linear memory once it exits.
 //
-// The model is scripted, so the turn spends nothing and dials nothing; the journal keeps nodes in memory and renders a
-// request of the model's name alone, which a scripted model never reads; the run store is a map; the tool answers a
-// note of turnNoteByteCount bytes. The browser's workspace is HARN-M13-04's, so the spike builds this with an overlay of
-// harness_workspace_js.go that makes an empty one in place of its refusal, the one change to the root it needs. It is
-// under testdata, so no ./... pattern builds it, and it ships nowhere.
+// The model is scripted, so the turn spends nothing and dials nothing. Its journal projects the tool offered by the
+// run's system message. The tool answers with turnNoteByteCount bytes in the browser's in-memory workspace. This
+// program lives under testdata and ships nowhere.
 package main
 
 import (
@@ -88,7 +86,7 @@ func (self *turnRouter) Infer(ctx context.Context, request *sidecar.InferRequest
 	return out, nil
 }
 
-// The journal: nodes in memory, and a request that names the model alone.
+// Hold the journal in memory and render the tools the run actually offered.
 type turnJournal struct {
 	stateLock sync.Mutex
 	nodes     []*sidecar.HarnessJournalNode
@@ -102,7 +100,28 @@ func (self *turnJournal) Journal(ctx context.Context, node *sidecar.HarnessJourn
 }
 
 func (self *turnJournal) Render(ctx context.Context, args *sidecar.HarnessRenderArgs) (*sidecar.InferRequest, error) {
-	return &sidecar.InferRequest{Model: args.Model, MaxOutput: args.MaxOutput}, nil
+	request := &sidecar.InferRequest{Model: args.Model, MaxOutput: args.MaxOutput}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, node := range self.nodes {
+		if node.RunId != args.RunId || node.Entry.Type() != sidecar.HarnessPiEntryMessage {
+			continue
+		}
+		message := node.Entry.Message()
+		if message.Role() != sidecar.HarnessPiRoleSystem {
+			continue
+		}
+		if data := message.Field("toolsAdded"); data != nil {
+			var tools []*sidecar.HarnessPiTool
+			if err := json.Unmarshal(data, &tools); err != nil {
+				return nil, err
+			}
+			for _, tool := range tools {
+				request.Tools = append(request.Tools, &sidecar.InferTool{Name: tool.Name, Description: tool.Description, Schema: tool.Parameters})
+			}
+		}
+	}
+	return request, nil
 }
 
 func (self *turnJournal) TurnEnd(ctx context.Context, runId sidecar.Id) error {
@@ -195,7 +214,7 @@ func (self *turnTool) Execute(ctx context.Context, callId string, args []byte, u
 	self.stateLock.Lock()
 	self.calls += 1
 	self.stateLock.Unlock()
-	return &sidecar.HarnessToolResult{Text: strings.Repeat("note ", turnNoteByteCount/5), Trust: "trusted"}, nil
+	return &sidecar.HarnessToolResult{Text: strings.Repeat("ink ", turnNoteByteCount/4), Trust: "trusted"}, nil
 }
 
 func main() {
@@ -251,7 +270,7 @@ func run() error {
 		return err
 	}
 	defer harness.Close()
-	agent, err := harness.NewAgent(ctx, &sidecar.HarnessAgentSpec{Model: turnModel})
+	agent, err := harness.NewAgent(ctx, &sidecar.HarnessAgentSpec{Model: turnModel, Tools: []string{turnToolName}})
 	if err != nil {
 		return err
 	}
