@@ -68,7 +68,7 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 		_, keep := harnessCompactionThresholds(self.harness.settings, selection.Entry.ContextWindow)
 		cut := harnessCompactionCut(nodes, keep)
 		lead := harnessCompactionLeadOf(self.harness.settings, nodes, threshold)
-		if cut <= lead.pinned || self.contextMode() != self.harness.selectionMode(selection) {
+		if cut <= lead.pinned || self.contextStrength() != self.harness.selectionStrength(selection) {
 			return nil
 		}
 		branch := self.planCompactionBranch(nodes, lead, cut, leaf, system, "") == nil
