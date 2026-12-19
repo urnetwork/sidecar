@@ -473,6 +473,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			result.isError = true
 			result.text = err.Error()
 		} else if ran != nil && ran.result != nil {
+			result.taintJob = ran.taintJob
 			result.files = ran.files
 			result.text = ran.result.Text
 			result.keep = ran.keep

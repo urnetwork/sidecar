@@ -32,6 +32,8 @@ import (
 
 // What one call came to.
 type harnessCallResult struct {
+	// Only a successfully marked native result has this execution witness.
+	taintJob    *harnessJob
 	files       *fileCallActivity
 	resumeError error
 	toolCall    *HarnessPiToolCall
@@ -146,6 +148,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		result.isError = true
 		return result
 	}
+	result.taintJob = ran.taintJob
 	result.files = ran.files
 	result.text = ran.result.Text
 	result.details = ran.result.Details

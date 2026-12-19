@@ -313,8 +313,10 @@ func harnessToolDetails(spec *HarnessToolSpec, details []byte) ([]byte, bool) {
 
 // What one call came to: the result as the model reads it, whether its details are kept, and whether it failed.
 type harnessToolCallResult struct {
-	files  *fileCallActivity
-	result *HarnessToolResult
+	// The exact job whose run accepted this result’s untrusted read.
+	taintJob *harnessJob
+	files    *fileCallActivity
+	result   *HarnessToolResult
 	// false for a built-in's keep: false details, which are held in memory only
 	keep bool
 }
@@ -386,6 +388,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if result == nil {
 		result = &HarnessToolResult{}
 	}
+	var taintJob *harnessJob
 	if result.Trust != HarnessToolTrusted {
 		// untrusted, or a trust this build does not read: the run is tainted before the result returns
 		if call.run == nil {
@@ -395,10 +398,13 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 			return nil, fmt.Errorf("the run's taint did not persist, so the result is withheld: %w", err)
 		}
 		result.Trust = HarnessToolUntrusted
+		if call.job != nil && call.job.agent != nil && call.job.agent.run == call.run {
+			taintJob = call.job
+		}
 	}
 	details, keep := harnessToolDetails(spec, result.Details)
 	result.Details = details
-	return &harnessToolCallResult{result: result, keep: keep, files: call.files.Swap(nil)}, nil
+	return &harnessToolCallResult{taintJob: taintJob, result: result, keep: keep, files: call.files.Swap(nil)}, nil
 }
 
 // args decoded into v, refusing what does not decode, for a tool's Execute.
