@@ -33,7 +33,7 @@ type harnessReaderSchema struct {
 
 // Check names before decoding into maps, including escaped names in
 // nested schema objects. Keep the number tokens for exact bounds.
-func readHarnessReaderJSON(raw []byte) (any, bool) {
+func readHarnessReaderJson(raw []byte) (any, bool) {
 	if !jsontext.Value(raw).IsValid() {
 		return nil, false
 	}
@@ -46,7 +46,7 @@ func harnessCompileReader(raw json.RawMessage, limit int) (*harnessReaderSchema,
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	input, ok := readHarnessReaderJSON(raw)
+	input, ok := readHarnessReaderJson(raw)
 	root, object := input.(map[string]any)
 	if !ok || !object || limit <= 0 {
 		return nil, errHarnessReaderSchema
@@ -119,7 +119,7 @@ func harnessCompileReader(raw json.RawMessage, limit int) (*harnessReaderSchema,
 // Re-encode only checked values. A duplicate field, whitespace or another
 // token cannot be carried to the parent in a free-form response envelope.
 func (self *harnessReaderSchema) answer(raw string) (string, []string, error) {
-	value, ok := readHarnessReaderJSON([]byte(raw))
+	value, ok := readHarnessReaderJson([]byte(raw))
 	if !ok || self.shape.check(value, "answer", 0) != "" {
 		return "", nil, errHarnessReaderAnswer
 	}
