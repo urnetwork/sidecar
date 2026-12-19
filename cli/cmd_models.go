@@ -272,7 +272,7 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	// Keep the unqualified JSON catalog consumable by existing readers. Its
 	// picker field adds Chat rankings without replacing entries or search.
 	rawCatalog := jsonOut && params.Task == "" && !params.All
-	if params.Task == "" && (params.All || (!params.Local && !params.Tee && params.Provider == "")) {
+	if params.Task == "" && (params.All || (!params.Local && !params.Tee && !params.Harness && params.Provider == "")) {
 		params.Task = string(sidecar.PickerChat)
 	}
 	if params.Task != "" && sidecar.PickerTask(params.Task).Label() == "" {
