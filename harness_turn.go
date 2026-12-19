@@ -964,7 +964,8 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			}
 			stream.take(event)
 			if event.Kind == InferEventToolCallEnd && failure == nil {
-				stream.startReadyReads(ctx, toolAdmission)
+				readCtx := context.WithValue(ctx, harnessTeacherPackKey{}, toolAdmission.taught)
+				stream.startReadyReads(readCtx, toolAdmission)
 				stream.waitForResponseEnd(ctx)
 			}
 		}
@@ -987,11 +988,13 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			model = resolution.Name
 			stream.model, stream.provider = model, resolution.Entry.Provider
 		}
+		toolAdmission.taught = self.taughtPack(resolution)
 		winner.relay(ctx, self, first, receive)
 		if winner.hedge {
 			self.noteHedge(stream.actualUsage, false)
 		}
 	} else {
+		toolAdmission.taught = self.taughtPack(resolution)
 		callErr = self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", "K-6", receive, observed)
 	}
 	if stream.responseEnd != nil {

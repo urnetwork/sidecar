@@ -51,14 +51,18 @@ func (self *HarnessTeacherContent) prompt() string {
 
 // Give the handler a comparable snapshot. A provider change cannot slip in a body under a line
 // that described another pack, or make a strong-only pack available at weak strength.
-func (self *harnessAgent) taughtPack() HarnessTeacherPack {
-	if self.controls.TeacherPack.enabled(!self.weakHarness()) && self.taught == self.amplifier.policy.TeacherPack {
-		if content := self.taught.content(); content != nil && content.Effort == self.amplifier.effort {
+func (self *harnessAgent) taughtPack(selection *InferCatalogResolution) HarnessTeacherPack {
+	if self.controls.TeacherPack.enabled(!self.weakHarness()) && self.taught == selection.Entry.Amplifiers.TeacherPack {
+		if content := self.taught.content(); content != nil && content.Effort == selection.Effort {
 			return self.taught
 		}
 	}
 	return HarnessTeacherPack{}
 }
+
+// Carry the admitted snapshot through early reads and delayed workers.
+// Neither may consult a previous turn's verdict or a later turn's selection.
+type harnessTeacherPackKey struct{}
 
 // Consult only the signed, immutable content. Unknown names stay with the release reader.
 func (self HarnessTeacherPack) skill(name string) (string, bool) {
