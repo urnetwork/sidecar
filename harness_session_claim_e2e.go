@@ -38,7 +38,7 @@ func NewSessionClaimFixture(owner *Sidecar, clock Clock, vault, run Id) (*Sessio
 	return &SessionClaimFixture{owner: owner, vault: vault, run: run, claims: claims}, nil
 }
 
-// Acquire exactly this run through the same device view as a new agent.
+// Use the same device view as a new agent to claim exactly this run.
 func (self *SessionClaimFixture) Acquire(ctx context.Context) error {
 	if self.held != nil {
 		return ErrSessionClaimUnavailable
