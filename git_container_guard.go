@@ -14,11 +14,13 @@ import (
 
 // Per-command proof. No value here comes from the worker's .git files.
 type gitContainerGuard struct {
-	repo      *EvsRepo
-	hold      *HarnessHold
-	view      *HarnessHoldView
-	authorize func(ctx context.Context, write bool) error
-	refs      map[Id]*gitContainerRef
+	importWrites *ProgramImportWrites
+	execution    ProgramImportExecution
+	repo         *EvsRepo
+	hold         *HarnessHold
+	view         *HarnessHoldView
+	authorize    func(ctx context.Context, write bool) error
+	refs         map[Id]*gitContainerRef
 }
 
 // The exact head and set of verified statements approved for this call.
@@ -105,6 +107,13 @@ func (self *gitContainerGuard) permits(provenance *EvsPushProvenance) bool {
 
 // A revoked grant or changed reach invalidates the complete call.
 func (self *gitContainerGuard) current(ctx context.Context, write bool) error {
+	if self.importWrites != nil {
+		current, err := self.importWrites.current(ctx)
+		if err != nil || current != self.execution || self.view == nil ||
+			current.EnclaveId != self.view.EnclaveId || current.Incarnation != self.view.Incarnation || current.MemberId != self.view.SponsorId {
+			return ErrProgramImportHeld
+		}
+	}
 	view, err := self.hold.view(ctx)
 	if err != nil || !self.view.matches(view) || self.authorize == nil || self.authorize(ctx, write) != nil {
 		return ErrHarnessHoldUnavailable
@@ -160,4 +169,82 @@ func (self *gitContainerGuard) checkPush(ctx context.Context, id Id, states map[
 		return ErrHarnessHoldUnavailable
 	}
 	return self.checkHead(ctx, latest)
+}
+
+// Decide before a segment leaves the device. Both the branch and tag
+// paths recheck the verified head before recording every attempt.
+func (self *gitContainerGuard) publication(ctx context.Context, refId Id, states map[Id]*EvsGitReplayState, args *EvsGitPublishArgs, journal *gitPushJournal) (context.Context, error) {
+	publishCtx := ctx
+	var review *gitImportReview
+	if self != nil && self.importWrites != nil {
+		var err error
+		review, err = self.reviewImport(ctx, refId, args)
+		if err != nil {
+			return nil, err
+		}
+		publishCtx = context.WithValue(ctx, evsExecutionCheckKey{}, review.check)
+	}
+	args.OnAttempt = func(attempt *EvsGitPublishAttempt) error {
+		if err := self.checkPush(ctx, refId, states); err != nil {
+			return err
+		}
+		if review != nil {
+			if err := review.attempt(attempt); err != nil {
+				return err
+			}
+		}
+		return journal.record(refId, args.RefName, attempt)
+	}
+	return publishCtx, nil
+}
+
+// One reviewed update. Rebuilt statements can have a fresh push id but
+// cannot change either tip, the verified predecessor or the acting run.
+type gitImportReview struct {
+	old     *EvsGitOid
+	next    EvsGitOid
+	version uint64
+	chain   ProgramSha256
+	check   func() error
+}
+
+// Require the exact execution seen before the worker opened the clone.
+// A new branch's first statement starts with its derived chain root.
+func (self *gitContainerGuard) reviewImport(ctx context.Context, refId Id, args *EvsGitPublishArgs) (*gitImportReview, error) {
+	if args == nil || args.Repo == nil || self.repo == nil || self.repo.repoId != args.Repo.repoId ||
+		!args.RunTainted || args.AgentId == nil || *args.AgentId != self.execution.AgentId ||
+		args.New == nil || args.Import || refId == (Id{}) {
+		return nil, ErrProgramImportHeld
+	}
+	review := &gitImportReview{next: *args.New, version: args.BaseVersion, chain: args.BaseChain}
+	if args.Old != nil {
+		old := *args.Old
+		review.old = &old
+	}
+	if review.version == 0 {
+		if review.old != nil || args.Deleted {
+			return nil, ErrProgramImportHeld
+		}
+		review.chain = EvsChainStart(args.Repo.repoId, refId)
+	}
+	check, err := self.importWrites.pushFor(ctx, self.execution, args.Repo.repoId, string(args.RefName), review.old, review.next, review.version, review.chain)
+	if err != nil {
+		return nil, err
+	}
+	review.check = func() error {
+		if err := self.current(ctx, true); err != nil {
+			return err
+		}
+		return check()
+	}
+	return review, review.check()
+}
+
+// No journal entry and no post on a stale or substituted attempt.
+func (self *gitImportReview) attempt(attempt *EvsGitPublishAttempt) error {
+	if attempt == nil || attempt.New == nil || *attempt.New != self.next ||
+		!gitOidEqual(attempt.Old, self.old) || attempt.BaseVersion != self.version || attempt.BaseChain != self.chain {
+		return ErrProgramImportHeld
+	}
+	return self.check()
 }
