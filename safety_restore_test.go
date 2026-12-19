@@ -363,9 +363,25 @@ func TestSafetyReproducible(t *testing.T) {
 	pageInput := &protocol.AutoInput{EntryId: pageEntry.Bytes(), Pointer: "/content/0", Sha256: testSafetyHash(page), Size: uint64(len(page)), Held: uint32(SafetyInputHeldWhole), Windows: 1}
 	stubInput := &protocol.AutoInput{Pointer: "/results", Sha256: testSafetyHash("results"), Size: 7, Held: uint32(SafetyInputHeldStub), Windows: 1}
 	entryOf := func(inputs ...*protocol.AutoInput) *SafetyVerdictEntry {
-		return &SafetyVerdictEntry{Body: &protocol.AutoVerdictBody{Inputs: inputs}}
+		t.Helper()
+		entry, err := safetyVerdictEntryOf(&protocol.AutoVerdictBody{
+			ApprovalId: NewId().Bytes(), ActionId: testSafetyHash("action"),
+			Verdict: uint32(SafetyVerdictAsk), Reason: uint32(SafetyReasonRule),
+			Rules:   []uint32{uint32(SafetyRuleUntrustedTarget)},
+			Inputs:  inputs,
+			Payload: &protocol.AutoInput{Sha256: testSafetyHash("action"), Size: 6, Held: uint32(SafetyInputHeldWhole)},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
 	}
 
+	missing := entryOf(pageInput)
+	missing.Bytes = nil
+	if shown, err := SafetyReproducible(t.Context(), record, runId, missing); shown != nil || !errors.Is(err, ErrSafetyVerdictInvalid) {
+		t.Fatalf("restored without stored proof: %v", err)
+	}
 	reproduction, err := SafetyReproducible(t.Context(), record, runId, entryOf(pageInput))
 	if err != nil || !reproduction.Reproducible || len(reproduction.Inputs) != 1 || !reproduction.Inputs[0].Shown || reproduction.Inputs[0].Text != page {
 		t.Errorf("held whole: %+v, %v", reproduction, err)
