@@ -36,13 +36,13 @@ func attachedModelRows(choices []*AttachedModelChoice, provider string, allowed 
 		for _, effort := range choice.model.Efforts {
 			entry.Efforts = append(entry.Efforts, InferEffort(effort))
 		}
-		if choice.Closed {
-			entry.Unavailable = "session closed"
-		} else if err := allowed(choice.Binary); err != nil {
+		if err := allowed(choice.Binary); err != nil {
 			entry.Unavailable = "model_refused"
 			if refusal, ok := errors.AsType[*ComputeModelRefusedError](err); ok {
 				entry.RefusedBy = refusal.Rule
 			}
+		} else if choice.Closed {
+			entry.Unavailable = "session closed"
 		} else if choice.Disclosure == nil {
 			entry.Unavailable = "disclosure_required"
 		}

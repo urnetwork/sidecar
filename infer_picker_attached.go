@@ -19,7 +19,7 @@ func (self *InferPicker) addAttached(entry *InferModelsEntry, all bool) {
 		return
 	}
 	disabled := entry.attachedReason()
-	if !all && disabled != "" && !choice.Closed {
+	if !all && (entry.attachedRefused() || disabled != "" && !choice.Closed) {
 		return
 	}
 	id := "attached+" + choice.Id
@@ -30,13 +30,15 @@ func (self *InferPicker) addAttached(entry *InferModelsEntry, all bool) {
 	})
 }
 
+// Policy still applies when a session has also gone offline.
+func (self *InferModelsEntry) attachedRefused() bool {
+	return self.Unavailable == "model_refused" || self.RefusedBy != ""
+}
+
 // Use the exact policy result that produced the refusal. A stale offer or missing evidence cannot be selected.
 func (self *InferModelsEntry) attachedReason() string {
 	choice := self.Attached
-	if choice.Closed || self.Unavailable == "session closed" {
-		return "Session closed"
-	}
-	if self.Unavailable == "model_refused" || self.RefusedBy != "" {
+	if self.attachedRefused() {
 		switch self.RefusedBy {
 		case ComputeModelRuleFloor:
 			return "Your team allows models in a TEE or on your device"
@@ -49,6 +51,9 @@ func (self *InferModelsEntry) attachedReason() string {
 		default:
 			return "Model unavailable"
 		}
+	}
+	if choice.Closed || self.Unavailable == "session closed" {
+		return "Session closed"
 	}
 	notice := choice.Disclosure
 	if self.Unavailable != "" || notice == nil || notice.Id != self.Provider || notice.Version == 0 || notice.Text == "" {

@@ -62,6 +62,24 @@ func TestAttachedModelListing(t *testing.T) {
 		}
 	}
 	offer.stale = true
+	refused := rows("", true)
+	if refused[0].Unavailable != "model_refused" {
+		t.Fatal("a closed session hid a policy refusal")
+	}
+	if hidden := testAttachedView(t, false, refused...); len(hidden.Rows) != 0 {
+		t.Fatal("a closed session bypassed the policy filter")
+	}
+	closedChoices, err := attachedChoices(vault, testConfigId("network"), 1, []*attachedOffer{offer}, notices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := DefaultComputeNetworkModels()
+	network.Floor = ComputeLabelAp
+	gate := NewComputeModelGate(network, &HarnessModelsKeyRead{Key: &HarnessModelsKey{TeeOnly: true}}, nil)
+	refused = attachedModelRows(closedChoices, "", gate.allowsAttached)
+	if full := testAttachedView(t, true, refused...); len(full.Rows) != 1 || full.Rows[0].Disabled != "Your team allows models in a TEE or on your device" {
+		t.Fatal("a closed session hid the team floor under Show all")
+	}
 	closed := rows("", false)
 	if closed[0].Unavailable != "session closed" {
 		t.Fatal("revived stale offer")
