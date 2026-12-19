@@ -18,6 +18,8 @@ import (
 // Facts from the verified handshake and the daemon's own process table.
 // The agent label is the registered card base, not a routing instruction.
 type AttachedHarnessRelay struct {
+	// The verified stream, present only after a compatible legacy handshake.
+	Channel   func(string) error
 	NetworkId Id
 	Binary    string
 	Agent     string
@@ -29,6 +31,9 @@ type AttachedHarnessRelay struct {
 // A hook event on the same process, resolved network and session. A missing
 // model on a later status event leaves the current model unchanged.
 type AttachedHarnessHook struct {
+	// Reported on the verified local adapter. No choice from a caller can add to this list.
+	Models       []AttachedHarnessModel
+	RestoreModel bool
 	// Verified working directory and actual permission ceiling.
 	Directory string
 	ReadOnly  bool
@@ -171,6 +176,15 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	}
 	hook := *event
 	hook.Paths = slices.Clone(event.Paths)
+	if hook.Models != nil {
+		hook.Models = slices.Clone(hook.Models)
+		for i := range hook.Models {
+			hook.Models[i].Efforts = slices.Clone(hook.Models[i].Efforts)
+		}
+	}
+	if hook.Start && relay.Binary == "claude" && relay.Channel != nil {
+		hook.Paths = append(hook.Paths, "channel")
+	}
 	var name AgentName
 	if previous != nil {
 		name = previous.session.Agent
@@ -180,6 +194,10 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		}
 		if hook.Model == "" {
 			hook.Model = previous.hook.Model
+		}
+		if hook.Models == nil && hook.Model == previous.hook.Model {
+			hook.Models = previous.hook.Models
+			hook.RestoreModel = previous.hook.RestoreModel
 		}
 		if hook.Effort == "" {
 			hook.Effort = previous.hook.Effort
@@ -221,13 +239,9 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	if !description.binds(vault.place, verified) {
 		return errAttachedSession
 	}
-	effort := hook.Effort
-	if effort == "" {
-		effort = "current"
-	}
+
 	session := &attachedSession{Session: hook.Session, Harness: hook.Binary, Version: relay.Version, Label: hook.Project, Agent: name,
-		Idle: hook.Idle, Permissions: hook.Permission, Path: path, Models: []*attachedModel{{Id: hook.Model, Name: hook.Model,
-			Efforts: []string{effort}, By: "current"}}}
+		Idle: hook.Idle, Permissions: hook.Permission, Path: path, Models: attachedDeliveryModels(relay, &hook, path)}
 	if previous != nil {
 		session.Queued = previous.session.Queued
 	}

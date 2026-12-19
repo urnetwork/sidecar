@@ -53,7 +53,7 @@ func attachedClientInfo(method string, request gomcp.Request) (string, string) {
 
 // Pin the ordinary MCP handshake to the caller read from the peer. A
 // missing word on an old installation preserves its ordinary tools only.
-func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession, method string, request gomcp.Request) {
+func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession, method string, request gomcp.Request, answer gomcp.Result) {
 	hello := &session.hello
 	if hello.Harness == "" || hello.Agent == "" || session.agentErr != nil || session.agent == nil || session.agent.Label != hello.Agent ||
 		!session.caller.harness.Known() || session.caller.harness.StartMillis <= 0 {
@@ -121,6 +121,9 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 	}
 	relay := &sidecar.AttachedHarnessRelay{NetworkId: networkId, Binary: key.binary, Agent: hello.Agent,
 		Client: name, Version: version, Process: key.process}
+	if method == "initialize" {
+		relay.Channel = self.claudeNotifier(session, request, answer, relay)
+	}
 	bindings.relays[session] = relay
 	if event := bindings.starts[key]; event != nil {
 		delete(bindings.starts, key)

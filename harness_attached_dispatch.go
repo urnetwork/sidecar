@@ -363,7 +363,7 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 	if origin.Tainted {
 		text = HarnessUntrustedText(string(origin.Agent), text)
 	}
-	return &AttachedDelivery{Thread: id, Op: "request", Model: task.Model, Effort: task.Effort, Text: text, ReadOnly: task.ReadOnly, NewSession: decision.NewSession}, nil
+	return &AttachedDelivery{Thread: id, Op: "request", Model: task.Model, Effort: task.Effort, Text: attachedDeliveryText(session.session, task, text), ReadOnly: task.ReadOnly, NewSession: decision.NewSession}, nil
 }
 
 // The only pick-up point for an idle adapter. The identity of the relay

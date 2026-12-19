@@ -24,9 +24,18 @@ type testAttachedDispatch struct {
 
 func newTestAttachedDispatch(t *testing.T) *testAttachedDispatch {
 	t.Helper()
+	return testAttachedDispatchFor(t, testAttachedSession())
+}
+
+func testAttachedDispatchFor(t *testing.T, row *attachedSession) *testAttachedDispatch {
+	t.Helper()
 	env := newTestAgentThreadEnv(t)
 	d := &testAttachedDispatch{local: testAttachedVault(t, env.laptop), sender: testAttachedVault(t, env.phone), allowed: true}
-	row := testAttachedSession()
+	for _, path := range d.local.paths.Paths {
+		if path.Binary == row.Harness && path.Version == row.Version && path.Path == row.Path {
+			path.State = "pass"
+		}
+	}
 	d.relay = &AttachedHarnessRelay{Binary: row.Harness, NetworkId: testConfigId("network"), Version: row.Version}
 	d.session = &attachedHostSession{session: row, relay: d.relay, hook: AttachedHarnessHook{RecordStart: func(ctx context.Context, origin AttachedTaskOrigin) error {
 		d.origins = append(d.origins, origin)
@@ -46,7 +55,7 @@ func newTestAttachedDispatch(t *testing.T) *testAttachedDispatch {
 		t.Fatal(err)
 	}
 	request := &AgentAttachedRun{Op: "request", Offer: agentCardIdText(env.world.laptop) + "/session",
-		Model: "harness/claude/claude-opus-5-5", Effort: "max", Task: "read the project", WhenBusy: "queue"}
+		Model: "harness/" + row.Harness + "/" + row.Models[0].Id, Effort: row.Models[0].Efforts[len(row.Models[0].Efforts)-1], Task: "read the project", WhenBusy: "queue"}
 	sent, err := d.sender.postPerson(t.Context(), "fix", nil, request)
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +130,7 @@ func TestAttachedDispatchReceipt(t *testing.T) {
 	}
 	d = newTestAttachedDispatch(t)
 	task := d.next(t, true)
-	if task == nil || task.Text != "read the project" || task.Thread != d.sent.Message.Thread || d.card(t).State != "started" {
+	if task == nil || task.Text != "Use the Agent tool to run this task with claude-opus-5-5 at max effort in a subagent.\n\nread the project" || task.Thread != d.sent.Message.Thread || d.card(t).State != "started" {
 		t.Fatal(task)
 	}
 	if d.next(t, true) != nil || len(d.origins) != 1 || d.origins[0].SidecarId != d.sender.place.sidecarId || d.origins[0].ThreadId != task.Thread || d.origins[0].Agent != "" {
@@ -143,11 +152,11 @@ func TestAttachedRelayPromptOnce(t *testing.T) {
 	if d.next(t, true) == nil {
 		t.Fatal("missing delivery")
 	}
-	held, old, deadline, err := d.host.prompt(ctx, d.relay, "session", "hook", "read", "one", true)
+	held, old, deadline, err := d.host.prompt(ctx, d.relay, "session", "hook", d.sent.Message.Thread, "read", "one", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, id, expires, err := d.host.prompt(ctx, d.relay, "session", "hook", "read", "two", true)
+	current, id, expires, err := d.host.prompt(ctx, d.relay, "session", "hook", d.sent.Message.Thread, "read", "two", true)
 	if err != nil || held != current || id == old {
 		t.Fatal(err)
 	}

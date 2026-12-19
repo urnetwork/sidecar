@@ -48,6 +48,7 @@ type McpSession struct {
 	server *McpServer
 	// Guarded by the server’s attached bindings lock.
 	attachedClosed bool
+	attachedWriter *mcpStreamWriter
 	// the relay's hello, PeerPid the daemon's own reading
 	hello sidecar.DaemonHello
 	// nil for none

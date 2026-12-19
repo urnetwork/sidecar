@@ -374,28 +374,27 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 	if command.raw != nil {
 		return command.raw(ctx, self, args[1:])
 	}
+	display, usage := command.usage, command.usage
+	if command.name == "models" {
+		// docopt assigns a single arity to each option. The bare
+		// --harness filter exists only in the first (listing) form.
+		// All settings forms retain --harness=<h> in the registry.
+		display = urModelsUsage
+		if slices.Contains(args[1:], "--harness") {
+			usage, _, _ = strings.Cut(display, "\n")
+		}
+	}
 	if slices.Contains(args[1:], "-h") || slices.Contains(args[1:], "--help") {
-		fmt.Fprintf(self.stdout, "Usage:\n%s\n", command.usage)
+		fmt.Fprintf(self.stdout, "Usage:\n%s\n", display)
 		return urExitOk
 	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
-	usage := command.usage
-	parsed := append([]string{}, args...)
-	if command.name == "models" {
-		// docopt gives an option a single arity. Only the list form takes
-		// a bare flag, whereas set continues to require its harness name.
-		usage = strings.Replace(usage, " | --harness]", " | --attached-sessions]", 1)
-		if len(parsed) > 1 && strings.HasPrefix(parsed[1], "-") {
-			for i, arg := range parsed {
-				if arg == "--harness" {
-					parsed[i] = "--attached-sessions"
-				}
-			}
-		}
+	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
+	if err != nil && usage != command.usage {
+		options, err = parser.ParseArgs("Usage:\n"+command.usage+"\n", args, "")
 	}
-	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", parsed, "")
 	if err != nil {
-		fmt.Fprintf(self.stderr, "Usage:\n%s\n", command.usage)
+		fmt.Fprintf(self.stderr, "Usage:\n%s\n", display)
 		return urExitUsage
 	}
 	return self.commandExit(command.name, command.run(ctx, self, options))

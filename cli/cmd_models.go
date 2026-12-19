@@ -73,7 +73,7 @@ var errUrModelsEgressNetwork = errors.New("the daemon did not identify the reque
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "models",
-		usage:   urModelsUsage,
+		usage:   strings.Replace(urModelsUsage, " | --harness]", "]", 1),
 		summary: "the models this device may use, local model pulls and the person's models key",
 		run:     runUrModels,
 	})
@@ -263,7 +263,7 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrModelsSet(ctx, cli, network, options, cli.callDaemon)
 	}
 	params := &sidecar.DaemonModelsListParams{Network: network}
-	params.Harness = urOptionBool(options, "--attached-sessions")
+	params.Harness = urOptionBool(options, "--harness")
 	params.Local = urOptionBool(options, "--local")
 	params.Tee = urOptionBool(options, "--tee")
 	params.Provider, _ = options.String("--provider")
