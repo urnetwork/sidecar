@@ -575,6 +575,8 @@ type AgentMessageRead struct {
 	teamOwnPerson bool
 	// A direct signed push with no imported or limited-use provenance.
 	attachedOrigin bool
+	// The first authenticated push supplied this bit, not the task body.
+	attachedTaint bool
 }
 
 // Whether this member's person authored the message, including Team delivery where the verified
@@ -639,6 +641,7 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 		SignerSidecarId: first.version.SignerSidecarId, Time: first.version.Time,
 	}
 	if provenance := first.provenance; provenance != nil {
+		read.attachedTaint = provenance.Tainted
 		read.attachedOrigin = !provenance.Imported && !provenance.Refused && !provenance.LimitedUse &&
 			(provenance.State == EvsProvenanceVerified && provenance.AgentId != nil ||
 				provenance.State == EvsProvenanceUnattributed && provenance.AgentId == nil && !provenance.Tainted)
@@ -716,7 +719,11 @@ func (self *AgentsClient) readThread(ctx context.Context, place *agentsPlace, re
 	})
 	for _, message := range read.Messages {
 		read.HighestSeq = max(read.HighestSeq, message.Message.Seq)
-		read.Closed = read.Closed || message.Message.Kind == AgentMessageKindClose
+		read.Closed = read.Closed || message.Message.Kind == AgentMessageKindClose ||
+			message.Message.Kind == AgentMessageKindRun && message.Message.Run != nil && (message.Message.Run.Op == "result" || message.Message.Run.Op == "refused") &&
+				len(read.Messages) > 0 && read.Messages[0].Message.Kind == AgentMessageKindRun &&
+				read.Messages[0].Message.To != nil && read.Messages[0].Message.To.Name == message.Message.From.Name &&
+				!message.Message.From.Person && place.attachedSender(message, false)
 	}
 	return read, nil
 }

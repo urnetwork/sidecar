@@ -374,14 +374,27 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 	if command.raw != nil {
 		return command.raw(ctx, self, args[1:])
 	}
+	display, usage := command.usage, command.usage
+	if command.name == "models" {
+		// docopt assigns a single arity to each option. The bare
+		// --harness filter exists only in the first (listing) form.
+		// All settings forms retain --harness=<h> in the registry.
+		display = urModelsUsage
+		if slices.Contains(args[1:], "--harness") {
+			usage, _, _ = strings.Cut(display, "\n")
+		}
+	}
 	if slices.Contains(args[1:], "-h") || slices.Contains(args[1:], "--help") {
-		fmt.Fprintf(self.stdout, "Usage:\n%s\n", command.usage)
+		fmt.Fprintf(self.stdout, "Usage:\n%s\n", display)
 		return urExitOk
 	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
-	options, err := parser.ParseArgs("Usage:\n"+command.usage+"\n", append([]string{}, args...), "")
+	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
+	if err != nil && usage != command.usage {
+		options, err = parser.ParseArgs("Usage:\n"+command.usage+"\n", args, "")
+	}
 	if err != nil {
-		fmt.Fprintf(self.stderr, "Usage:\n%s\n", command.usage)
+		fmt.Fprintf(self.stderr, "Usage:\n%s\n", display)
 		return urExitUsage
 	}
 	return self.commandExit(command.name, command.run(ctx, self, options))

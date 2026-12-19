@@ -253,6 +253,11 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 	{name: "enclave_exec", tier: McpTierWrite, mayAct: true, owner: "ENC-M14-29", compute: true},
 	// §20.10's tiers; skill_read reads only the release's text and resolves no network (tools_skill.go)
 	{name: "skill_read", tier: McpTierRead, owner: "harness-skill-read", compute: true},
+	{name: "harness_models", tier: McpTierRead, owner: "HARN-M11-19", compute: true},
+	{name: "harness_run", tier: McpTierWrite, mayAct: true, owner: "HARN-M11-19", compute: true},
+	{name: "harness_run_wait", tier: McpTierRead, owner: "HARN-M11-19", compute: true},
+	{name: "harness_run_steer", tier: McpTierWrite, mayAct: true, owner: "HARN-M11-19", compute: true},
+	{name: "harness_run_stop", tier: McpTierWrite, owner: "HARN-M11-19", compute: true},
 	{name: "agent_register", tier: McpTierWrite, owner: "SKILL-M11-07", compute: true},
 	{name: "agent_summary", tier: McpTierWrite, owner: "SKILL-M11-07", compute: true},
 	{name: "threads_list", tier: McpTierRead, owner: "AU-62", compute: true},
@@ -283,6 +288,8 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 // in the change that registers them, and none of those is left. DESIGN-COMPUTE §15.2's stay here, registered or not,
 // until the review phase prunes them (CONTRACTS C-29).
 var mcpCatalogUnbuilt = []string{
+	// The five registered task tools await the separate C-29 review.
+	"harness_models", "harness_run", "harness_run_wait", "harness_run_steer", "harness_run_stop",
 	"enclave_list", "enclave_status", "enclave_create", "enclave_stop", "enclave_start", "enclave_delete", "enclave_exec",
 	"connections_list", "service_call",
 	// registered by harness-skill-read-defaults (QD-1869), unreviewed until the review phase prunes the list

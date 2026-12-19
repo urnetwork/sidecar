@@ -31,6 +31,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -598,4 +599,61 @@ func (self *Ingest) budgetWithLock(ctx context.Context, run *ingestRun, byteCoun
 	state.HourByteCount += byteCount
 	run.dirty = true
 	return true
+}
+
+// A private record target for exactly one authenticated hook session.
+// No tool input can supply this object or choose the destination run.
+type attachedRecordTarget struct {
+	ingest  *Ingest
+	run     *ingestRun
+	harness string
+	session string
+	taint   func(context.Context) error
+}
+
+var errAttachedRecord = errors.New("no current session record for the attached task")
+
+// At dispatch write one stage-2 identity entry to the ordinary record
+// writer. Do not retain task text even as a title, prompt or instruction.
+// An uncertain write consumes this attempt without executing the task.
+func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.AttachedTaskOrigin) error {
+	if self == nil || self.ingest == nil || self.run == nil || self.taint == nil || self.session == "" ||
+		origin.ThreadId == (sidecar.AgentThreadId{}) || origin.SidecarId == (sidecar.Id{}) || origin.MemberId == (sidecar.Id{}) {
+		return errAttachedRecord
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if origin.Tainted {
+		if err := self.taint(ctx); err != nil {
+			return err
+		}
+	}
+	run := self.run
+	run.runLock.Lock()
+	defer run.runLock.Unlock()
+	state := run.state
+	if state == nil || !state.Started || state.Covered || state.Bypass || state.Harness != self.harness ||
+		state.SessionId != self.session || run.attached[origin.ThreadId] {
+		return errAttachedRecord
+	}
+	body := &protocol.ContextBody{Stage: 2, Harness: state.Harness, Run: &protocol.AttachedRun{
+		ThreadId: slices.Clone(origin.ThreadId[:]), SidecarId: origin.SidecarId.Bytes(), MemberId: origin.MemberId.Bytes(),
+		Agent: string(origin.Agent), Tainted: origin.Tainted,
+	}}
+	if err := sidecar.RecordBodyValidate(sidecar.RecordKindContext, body); err != nil {
+		return err
+	}
+	if run.attached == nil {
+		run.attached = map[sidecar.AgentThreadId]bool{}
+	}
+	run.attached[origin.ThreadId] = true
+	defer self.ingest.saveRunWithLock(run)
+	ref, ok := self.ingest.appendEntryWithLock(ctx, run, &ingestEntry{
+		kind: sidecar.RecordKindContext, source: sidecar.RecordSourceHook, body: body, coverageSource: sidecar.RecordCoverageSourceHooks,
+	})
+	if !ok || ref == nil {
+		return errAttachedRecord
+	}
+	return nil
 }

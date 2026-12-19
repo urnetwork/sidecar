@@ -239,6 +239,7 @@ func mcpAgentsFenceEntry(result *McpResult, entry *sidecar.AgentListEntry) {
 // Registers the tools on catalog.
 func addAgentsTools(catalog *McpCatalog) {
 	sessions := newMcpAgentsSessions()
+	addAttachedTools(catalog, sessions)
 	mayAct := func(name string) bool {
 		row, _ := mcpAgentsDesignRow(name)
 		return row.mayAct

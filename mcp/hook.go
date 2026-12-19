@@ -93,8 +93,10 @@ const (
 type HookEvent struct {
 	// Local only. The binder verifies the kernel-reported process and
 	// its earlier binding independently of the payload (QD-2031).
-	fileCaller     sidecar.ProcessIdentity
-	fileReply      *HookFileReply
+	fileCaller sidecar.ProcessIdentity
+	fileReply  *HookFileReply
+	// Only the local ingest can produce this binding, after a verified hook.
+	attached       *attachedRecordTarget
 	Harness        string
 	AdapterVersion int
 	// The harness's own name for the event.
