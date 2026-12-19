@@ -161,7 +161,7 @@ Each milestone's exit adds its AGENT tests passing. M14's exit adds the end-to-e
   - a funded payer wallet for one real mainnet settlement per x402 route;
   - the paid accounts and verified organizations each store asks for;
   - approval, word for word, of every line on `/mcp` but the four approved, the agent versions' drafts, the footer selector's labels and the listings' copy (G13).
-- **The second pass's merge.** The four tracks' branches merge forward onto the new main after it, with the owner's OK. The support skill's ratings and the run tools wait on it.
+- **Nothing waits on the second pass's merge any more** (CO-179, 2026-12-19: "Keep building DESIGN-MCP.md against the sidecar branches. The sidecar branches are mostly landed."). The parts that waited on it are built on branches cut from each repository's `sidecar` branch (sidecar's own from main, which holds it): tracks E, H and P, named in DESIGN-MCP.md §51.29. The parts on server main ahead of M4 stay on main-based branches. Nothing merges into a `sidecar` branch or main without the owner's OK.
 
 ## What's open
 
@@ -188,6 +188,7 @@ AGENT-1 to AGENT-40 (twenty-seven P0, thirteen P1) gate v1, on fakes: AGENT-38 a
 
 ## Rules that are easy to miss
 
+- **The claim's gate** (DESIGN-MCP.md §51.29; CO-176, CO-178). Until `ur-enclave` builds reproducibly and each release's measurement is in a public append-only log, both after launch, nothing user-facing says an MCP enclave's privacy can be verified, or cites the Cure53 audit for it. Copy describes the enclave by what it is: where it runs, and on Cathedral that URnetwork and Cathedral can run commands inside. Agent-only networks are sold as egress plus wallet sign-up (CO-177).
 - **No traffic logs.** Never record the sites visited, what is sent or DNS queries. Usage is counts only: bytes, hours, calls, searches and purchases per key per day.
 - **The server never stores a user's IP.** The front sees the client's address while the connection is open and logs none; tlsedge's record keeps its keyed /24 or /48 hash only. No agent key locks to a caller's address unless the Owner turns that existing option on.
 - **The plain front keeps nothing.** It reads fronted sessions in memory, writes only Wording A's service logs, refuses a birth and a recovery code, and ships only after counsel. Content tools never run on `mcp.bringyour.com`.
