@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // Choosing the default precedes signing. Every verifier checks the
 // signed 30-day quote in approval_compute_kinds.go.

@@ -12,7 +12,8 @@ import (
 	"testing"
 )
 
-// The page and ordinary js builds keep the pricing and top-up helpers. Neither extension needs them.
+// The page and ordinary js builds include payments and enclave launch.
+// The HTTP Worker only shares the approval text and EVS refusal action.
 func TestComputePaymentsKeepToTheirLegs(t *testing.T) {
 	worker := sidecarHttpBuildContext()
 	page := worker
@@ -24,12 +25,17 @@ func TestComputePaymentsKeepToTheirLegs(t *testing.T) {
 	extension.GOARCH = "arm64"
 	extension.CgoEnabled = true
 	extension.BuildTags = []string{"sdk_mobile_bind", "ios_extension", "ios"}
-	for _, file := range []string{"compute_products.go", "compute_x402.go"} {
+	for _, file := range []string{
+		"compute_products.go", "compute_x402.go", "compute_tiers.go",
+		"compute_invoice.go", "compute_storage_price.go", "compute_enclave_month.go",
+		"compute_enclave_price.go", "approval_enclave_reserve.go", "enclave_cathedral.go",
+		"evs_compute.go", "approval_compute_render.go",
+	} {
 		for _, leg := range []struct {
 			context build.Context
 			want    bool
 		}{
-			{context: worker, want: false},
+			{context: worker, want: file == "evs_compute.go" || file == "approval_compute_render.go"},
 			{context: extension, want: false},
 			{context: page, want: true},
 			{context: js, want: true},

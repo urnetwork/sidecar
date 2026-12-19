@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // The hosted storage rate (§48.11) is shared by the ledger and devices.
 // A forecast changes no account. The hourly sample sets the real target.
