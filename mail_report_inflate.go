@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // Shared bounded decompression for authenticated aggregate attachments.
 package sidecar
 
