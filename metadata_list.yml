@@ -1170,8 +1170,8 @@ compute-12:
   ttl: while a supported release's manifest names the file
   owner: DESIGN-COMPUTE §14.6 (§6.5, §14.5)
 support-1:
-  service: the feedback service and the triage workspace, FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1), under FB's G4, which may narrow this row
-  store: FB's entries, their events and attachments (FB section 10.4)
+  service: the feedback service, its own process in the server repo deployed by warp (QD-1690), its triage routes and sidecarctl support over them (QD-1691), FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1), under FB's G4, which may narrow this row
+  store: FB's entries, their events and attachments (FB section 10.4) in server's Postgres under a migration group of its own, MG-F1, as feedback_entry, feedback_event, feedback_thread, feedback_attachment, feedback_coalesced_ref and feedback_blob_cleanup, the attachments' bytes in the minio bucket ops names; Redis {fbread_<client_id>}, a token's reads in a minute, and {fbstream_<sidecar_id>}, the one event stream a sidecar holds
   sees: "per item and event: network, submitter (the member, or an agent's registered name and where it runs), product, surface, tier, kind hint, the client's version, OS and harness from enumerated fields, times, the support:urnetwork version, the client_ref, status, fixed_in, board links; every body, file, bundle and reply in plaintext, the support conversation being meant to be fully read by the platform (owner decision 784); never a secret, which the device's scan refuses, or content in a log, which the support log cannot hold"
   why: the support conversation, which a person or their agents choose to send to URnetwork's support and which its support team and tools read and answer (DESIGN-COMPUTE §28.5, §28.10)
   ttl: "FB section 10.4: bodies and files 180 days after the item is final, bundles 7 days, a client_ref 7 days; a subprocessor support:urnetwork names keeps what triage gives it within the retention that version states"
@@ -1185,7 +1185,7 @@ support-2:
   owner: DESIGN-COMPUTE §28.15 (§28.9)
 support-3:
   service: the feedback service
-  store: a rate counter per salted bucket of source addresses
+  store: a rate counter per salted bucket of source addresses, Redis {fbsrc_<bucket>}, the bucket an HMAC of the address's /24 or /48 under {fbsalt}, a random salt that lives as long as a counter
   sees: "per salted bucket of source addresses: a rate counter, never on an item"
   why: FB section 11's limits on submissions (DESIGN-COMPUTE §28.14)
   ttl: 24 hours

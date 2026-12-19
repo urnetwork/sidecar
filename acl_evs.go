@@ -99,13 +99,16 @@ func (self AclEvsRights) Has(rights AclEvsRights) bool {
 	return self&rights == rights
 }
 
-// Which service a token is for. Only the config tells them apart: member devices but read_only ones get
-// gkm rw on its group, while evs rw stays with config writers (§7.9's commit row, §10.6).
+// Which service a token is for. Only the config tells evs and gkm apart: member devices but read_only ones get
+// gkm rw on its group, while evs rw stays with config writers (§7.9's commit row, §10.6). The feedback service's
+// audience takes no repo scope: its scopes are AclFeedbackScopes' (acl_exchange.go; DESIGN-COMPUTE §28.10, §28.11).
 type AclTokenAudience int
 
 const (
 	AclTokenAudienceEvs AclTokenAudience = iota + 1
 	AclTokenAudienceGkm
+	// URnetwork's feedback service, the support conversation's (SUP-M13-08): no repo scope, at no gate of evs or gkm.
+	AclTokenAudienceFeedback
 )
 
 // One EvsAccess answer: the rights, and what gave the strongest of them or why there are none.
