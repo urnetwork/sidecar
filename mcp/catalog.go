@@ -263,6 +263,14 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 	{name: "support_send", tier: McpTierOutward, owner: "support-skill", compute: true},
 	{name: "support_list", tier: McpTierRead, owner: "support-skill", compute: true},
 	{name: "support_read", tier: McpTierRead, owner: "support-skill", compute: true},
+	// §15.2's run tools (DESIGN-SECOND-PASS.md entry 29 items 6 and 7; DESIGN-MCP.md §51.11's subagent and hand-off),
+	// registered by tools_harness_run.go: harness_run and harness_run_steer W, O by kind 24 in a tainted session or off
+	// this device, so they may act; harness_models and harness_run_wait R; harness_run_stop W
+	{name: "harness_models", tier: McpTierRead, owner: "HARN-M11-19", compute: true},
+	{name: "harness_run", tier: McpTierWrite, mayAct: true, owner: "HARN-M11-19", compute: true},
+	{name: "harness_run_wait", tier: McpTierRead, owner: "HARN-M11-19", compute: true},
+	{name: "harness_run_steer", tier: McpTierWrite, mayAct: true, owner: "HARN-M11-19", compute: true},
+	{name: "harness_run_stop", tier: McpTierWrite, owner: "HARN-M11-19", compute: true},
 }
 
 // The design names whose owners have not landed their tools: every one, at MCP-M3-12. A §16.5 owner removes its names
@@ -273,6 +281,8 @@ var mcpCatalogUnbuilt = []string{
 	"connections_list", "service_call",
 	// registered only once the release's support switch is on, at G-SUP-service (DESIGN-COMPUTE §28.21)
 	"support_send", "support_list", "support_read",
+	// registered, and listed until the C-29 review prunes them
+	"harness_models", "harness_run", "harness_run_wait", "harness_run_steer", "harness_run_stop",
 }
 
 // Whether a §16.5 tool is an evs or a search tool, the classes §16.6's refused table names: each reports what a call

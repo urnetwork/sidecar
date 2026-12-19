@@ -18,10 +18,9 @@
 //	tier      W on the session's own device, since the run itself carries the taint; O, outward kind 24, on another
 //	          device or the enclave (entry 29 item 6)
 //
-// The run tools themselves, and the Harness's run start, are DESIGN-SECOND-PASS.md entry 29's and entry 22's, which
-// land with the second pass: harness_run's handler calls AdmitMcpSubagent for harness: "ur" and starts the admitted run
-// through McpSubagentRuns, its record naming the asking session's agent and harness (McpSubagentStart.Asker). Until
-// then this file is the admission alone, behind these interfaces.
+// harness_run's handler (tools_harness_run.go) calls AdmitMcpSubagent for harness: "ur" and starts the admitted run on
+// this device's Harness (the root's Harness.StartSubagent), its record naming the asking session's agent and harness,
+// or through the McpSubagentTarget that reaches another device's Harness or the MCP enclave's.
 
 package mcp
 
@@ -30,6 +29,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // The Harness named by harness_run's harness for sidecar's own (§51.11).
@@ -83,12 +84,10 @@ type McpSubagentStart struct {
 	Tier McpTier
 	// McpSubagentOutwardKind when Tier is O, else 0
 	OutwardKind int
-}
-
-// Starts an admitted run in sidecar's Harness, where it is targeted, answering its id at once; the progress, prompts
-// and result come back through harness_run_wait. The second pass's run start implements it.
-type McpSubagentRuns interface {
-	Start(ctx context.Context, start *McpSubagentStart) (runId string, err error)
+	// What the run's record names of the asking session: its agent and durable id, harness, run and the run's depth.
+	Record *sidecar.RunAsker
+	// Files the run's kind 24 through the network's gate, bound to the asking call's run and agent, when Tier is O.
+	Authorize func(ctx context.Context, request *sidecar.HarnessAuthorizeRequest) (*sidecar.SidecarOutcome, error)
 }
 
 // Why a subagent run is refused before it starts.
@@ -130,7 +129,7 @@ func AdmitMcpSubagent(
 		return nil, fmt.Errorf("%w: %d", ErrMcpSubagentTooDeep, depthMax)
 	}
 	if err := models.Usable(ctx, request.Model, request.LimitedUse); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrMcpSubagentModelUnusable, err)
+		return nil, fmt.Errorf("%w: %w", ErrMcpSubagentModelUnusable, err)
 	}
 	start := &McpSubagentStart{
 		Request: *request,

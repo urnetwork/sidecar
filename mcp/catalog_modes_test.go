@@ -156,19 +156,19 @@ func TestMcpCatalogAgentRowsAreNew(t *testing.T) {
 	}
 	saved := mcpCatalogDesign
 	defer func() { mcpCatalogDesign = saved }()
-	mcpCatalogDesign = append(slices.Clone(saved), mcpCatalogDesignTool{name: "harness_run", tier: McpTierWrite, mayAct: true, owner: "HARN-M11-99", compute: true})
+	mcpCatalogDesign = append(slices.Clone(saved), mcpCatalogDesignTool{name: "evs_rg", tier: McpTierRead, owner: "EVS-M11-99", compute: true})
 	document := McpCatalogDocumentOf(nil)
 	count := 0
 	for _, entry := range document.Tools {
-		if entry.Name == "harness_run" {
+		if entry.Name == "evs_rg" {
 			count++
-			if entry.Milestone != "M11" || entry.Group != "harness" {
-				t.Errorf("harness_run from the design row: %+v", entry)
+			if entry.Milestone != "M11" || entry.Group != "storage" {
+				t.Errorf("evs_rg from the design row: %+v", entry)
 			}
 		}
 	}
 	if count != 1 {
-		t.Errorf("harness_run %d times", count)
+		t.Errorf("evs_rg %d times", count)
 	}
 }
 
@@ -236,8 +236,8 @@ func TestMcpCatalogPlaceholdersListAndAnswer(t *testing.T) {
 		data.NextTool != "enclave_create" || data.Install != McpCatalogInstallUrl {
 		t.Errorf("ur answers %+v", data)
 	}
-	if data := answerOf("harness_run", map[string]any{}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M11" {
-		t.Errorf("harness_run answers %+v", data)
+	if data := answerOf("thread_file", map[string]any{}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M11" {
+		t.Errorf("thread_file answers %+v", data)
 	}
 	if sunk := env.sink.sunk(); len(sunk) != 0 {
 		t.Errorf("a placeholder recorded %d calls", len(sunk))

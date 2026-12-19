@@ -236,6 +236,8 @@ func TestMcpCatalogNamesAreReviewed(t *testing.T) {
 		"calendar_list", "calendar_add", "calendar_update", "calendar_delete",
 		"connections_list", "service_call",
 		"support_send", "support_list", "support_read",
+		// a run's models, start, wait, steer and stop: a task for a harness, never storage, pairing or a cloud's
+		"harness_models", "harness_run", "harness_run_wait", "harness_run_steer", "harness_run_stop",
 	}
 
 	designed := false

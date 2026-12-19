@@ -271,12 +271,8 @@ var mcpCatalogAgentRows = []*mcpCatalogAgentRow{
 // §15.2's rows that DESIGN-SECOND-PASS.md's entries register (entry 29's run tools and threads, entry 25's evs_rg and
 // evs_find), at §15.2's tiers. Each leaves this list once mcpCatalogDesign holds it; until then it is listed as
 // not_available_yet with a schema of network alone, and its registration's schema replaces that one.
+// The run tools left it once catalog.go's table held them (tools_harness_run.go).
 var mcpCatalogSecondPassRows = []*mcpCatalogAgentRow{
-	{name: "harness_models", tier: McpTierRead, group: "harness", milestone: "M11"},
-	{name: "harness_run", tier: McpTierWrite, mayAct: true, group: "harness", milestone: "M11"},
-	{name: "harness_run_wait", tier: McpTierRead, group: "harness", milestone: "M11"},
-	{name: "harness_run_steer", tier: McpTierWrite, mayAct: true, group: "harness", milestone: "M11"},
-	{name: "harness_run_stop", tier: McpTierWrite, group: "harness", milestone: "M11"},
 	{name: "evs_rg", tier: McpTierRead, group: "storage", milestone: "M11"},
 	{name: "evs_find", tier: McpTierRead, group: "storage", milestone: "M11"},
 	{name: "threads_list", tier: McpTierRead, group: "threads", milestone: "M11"},

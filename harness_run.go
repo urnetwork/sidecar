@@ -123,6 +123,8 @@ type HarnessRunArgs struct {
 	TaintReasons []RunTaintReason
 	// Marks a run starts with (§7.9, §24.7).
 	Marks HarnessMark
+	// The connected harness's session a subagent's run was asked by, which its run file names (harness_subagent.go).
+	Asker *RunAsker
 }
 
 // One agent's run.
@@ -156,7 +158,7 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 		autoVerdicts:   args.AutoVerdicts,
 		emit:           args.Emit,
 	}
-	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true})
+	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Asker: args.Asker})
 	if err != nil && !errors.Is(err, ErrRunExists) {
 		return nil, err
 	}

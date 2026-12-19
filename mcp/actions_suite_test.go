@@ -285,6 +285,10 @@ var actionsToolKinds = map[string]sidecar.SidecarActionKind{
 	"calendar_update": sidecar.SidecarActionCalendarWrite,
 	"calendar_delete": sidecar.SidecarActionCalendarWrite,
 	"service_call":    sidecar.SidecarActionServiceWrite,
+	// a run's request and steer from a tainted session, or a subagent's off the session's device, are kind 24 (entry 29
+	// item 6; DESIGN-MCP.md §51.11)
+	"harness_run":       sidecar.SidecarActionTaintedSend,
+	"harness_run_steer": sidecar.SidecarActionTaintedSend,
 }
 
 // What a field's name may not hold: a key, a secret or anything that opens one.

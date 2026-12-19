@@ -189,6 +189,9 @@ type HarnessSettings struct {
 	// what a person would wait for an answer. Non-positive answers at once.
 	AgentWaitTimeout    time.Duration
 	AgentWaitMaxTimeout time.Duration
+	// How deep sidecar's Harness nests as a connected harness's subagent (DESIGN-MCP.md §51.11; D-AG-24): a subagent's
+	// own subagents are allowed to this depth, 2 by default, and refused past it. Non-positive takes the default.
+	SubagentDepthMax int
 
 	// §7.10's attach link (HARN-M14). The longest JSON line either end reads: 16 MiB, room for a prompt's images in
 	// base64. A line past it ends the session. A protocol limit both ends read from these settings. Non-positive ends
@@ -319,6 +322,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		AgentDepthCount:      4,
 		AgentWaitTimeout:     5 * time.Minute,
 		AgentWaitMaxTimeout:  30 * time.Minute,
+		SubagentDepthMax:     2,
 
 		RpcLineByteCount:        16 * 1024 * 1024,
 		RpcReplayEventCount:     4096,
