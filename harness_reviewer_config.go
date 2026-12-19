@@ -59,7 +59,7 @@ func harnessReviewChoiceValid(choice *HarnessReviewer, disclosure *HarnessReview
 		return disclosure == nil
 	}
 	name, err := InferParseModelName(choice.Model, DefaultInferSettings())
-	if err != nil || name.String() != choice.Model {
+	if err != nil || name.String() != choice.Model || ProgramPlanModel(choice.Model) {
 		return false
 	}
 	return disclosure == nil || choice.On && disclosure.Model == choice.Model && disclosure.Id == inferDisclosurePrefix+name.Provider &&
@@ -91,8 +91,9 @@ type HarnessReviewerParams struct {
 
 // One verified preference with the named provider's acknowledgment.
 type harnessReviewChoice struct {
-	Reviewer   HarnessReviewer          `json:"reviewer"`
-	Disclosure *HarnessReviewDisclosure `json:"disclosure,omitempty"`
+	PlanBinding string                   `json:"plan_binding,omitempty"`
+	Reviewer    HarnessReviewer          `json:"reviewer"`
+	Disclosure  *HarnessReviewDisclosure `json:"disclosure,omitempty"`
 }
 
 // A member's settings snapshot. A malformed present key blocks review
@@ -131,7 +132,7 @@ func harnessReviewersFromConfig(config *MemberHarnessConfigRead) (*harnessReview
 		return err == nil && string(got) == string(want)
 	}
 	if raw, ok := config.Key(harnessDefaultReviewerKey); ok {
-		if !decode(raw, &settings.defaultChoice) || !harnessReviewChoiceValid(&settings.defaultChoice.Reviewer, settings.defaultChoice.Disclosure) {
+		if !decode(raw, &settings.defaultChoice) || !settings.defaultChoice.valid() {
 			return nil, ErrHarnessConfigUnreadable
 		}
 	}
@@ -140,7 +141,7 @@ func harnessReviewersFromConfig(config *MemberHarnessConfigRead) (*harnessReview
 			return nil, ErrHarnessConfigUnreadable
 		}
 		for name, choice := range settings.agents {
-			if _, err := ParseAgentName(name, DefaultSkillSettings()); err != nil || !harnessReviewChoiceValid(&choice.Reviewer, choice.Disclosure) {
+			if _, err := ParseAgentName(name, DefaultSkillSettings()); err != nil || !choice.valid() {
 				return nil, ErrHarnessConfigUnreadable
 			}
 		}
@@ -162,11 +163,16 @@ func (self *Sidecar) HarnessReviewers(ctx context.Context) (*HarnessReviewers, e
 	if err != nil {
 		return nil, err
 	}
-	view := &HarnessReviewers{Default: settings.defaultChoice.Reviewer, Agents: map[string]HarnessReviewer{}}
-	for name, choice := range settings.agents {
+	return settings.view(), nil
+}
+
+// The login proof stays inside the member's settings.
+func (self *harnessReviewSettings) view() *HarnessReviewers {
+	view := &HarnessReviewers{Default: self.defaultChoice.Reviewer, Agents: map[string]HarnessReviewer{}}
+	for name, choice := range self.agents {
 		view.Agents[name] = choice.Reviewer
 	}
-	return view, nil
+	return view
 }
 
 // The rendered cost and current disclosure belong to this one edit. A
@@ -287,6 +293,18 @@ func (self *Sidecar) reviewerEdit(ctx context.Context, params *HarnessReviewerPa
 				return nil, ErrHarnessReviewUnavailable
 			}
 			view.Choice.Model = model.Name
+			if model.Entry.Kind == InferCatalogKindPlan {
+				if harness.router == nil || model.Alias || params.Template || params.Program != "" || !planLoginIdKnown(model.Entry.Provider) {
+					return nil, ErrHarnessReviewUnavailable
+				}
+				_, edit.Serving = model.Entry.planReviewFamily(self.inferCurrentPolicy())
+				if edit.Serving == "" {
+					return nil, ErrHarnessReviewUnavailable
+				}
+				if err := harness.router.Check(inferCheckWithoutAsking(ctx), &InferRequest{Model: model.Name}); err != nil {
+					return nil, err
+				}
+			}
 			if model.Entry.Remote != nil {
 				edit.Serving = model.Entry.Remote.ProviderModelId
 			}
@@ -323,13 +341,23 @@ func (self *Sidecar) reviewerEdit(ctx context.Context, params *HarnessReviewerPa
 			view.Summary += " " + disclosure
 		}
 	}
-	raw, err := json.Marshal(edit)
+	quote, err := edit.quote()
 	if err != nil {
 		return nil, err
 	}
-	hash := sha256.Sum256(raw)
-	view.Quote = hex.EncodeToString(hash[:])
+	view.Quote = quote
 	return edit, nil
+}
+
+// Bind the private serving identity without returning it to the caller.
+func (self harnessReviewerEdit) quote() (string, error) {
+	self.View.Quote = ""
+	raw, err := json.Marshal(self)
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.Sum256(raw)
+	return hex.EncodeToString(hash[:]), nil
 }
 
 // Return a quote only. The daemon and local callers both recheck it.
@@ -389,7 +417,14 @@ func (self *Sidecar) SetHarnessReviewer(ctx context.Context, params *HarnessRevi
 		if params.Agent != "" {
 			path = []string{harnessAgentReviewersKey, params.Agent}
 		}
-		data, err := json.Marshal(harnessReviewChoice{Reviewer: edit.View.Choice, Disclosure: edit.View.Disclosure})
+		choice := harnessReviewChoice{Reviewer: edit.View.Choice, Disclosure: edit.View.Disclosure}
+		if ProgramPlanModel(choice.Reviewer.Model) {
+			choice.PlanBinding = edit.Serving
+		}
+		if !choice.valid() {
+			return nil, ErrHarnessReviewUnavailable
+		}
+		data, err := json.Marshal(choice)
 		if err != nil {
 			return nil, err
 		}

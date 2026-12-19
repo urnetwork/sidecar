@@ -53,6 +53,7 @@ func (self *harnessReviewSetup) reviewer() HarnessReviewer {
 // The score is the task's bench success or its projection, never price or
 // cache hit rate. Acknowledgment binds the exact named offer at setup.
 type harnessReviewOffer struct {
+	planFamily   string
 	selection    *InferCatalogResolution
 	success      float64
 	disclosed    bool
@@ -117,6 +118,9 @@ func harnessPickReviewer(model string, workers []*InferCatalogResolution, mentor
 			continue
 		}
 		family := candidate.Entry.Family
+		if candidate.Entry.Kind == InferCatalogKindPlan && offer.planFamily != "" {
+			family = offer.planFamily
+		}
 		overlap := families[""] || family == "" || families[family]
 		if model != "auto" {
 			if model != candidate.Name {
