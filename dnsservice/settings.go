@@ -10,6 +10,7 @@ package dnsservice
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -141,6 +142,45 @@ type DnsSettings struct {
 	// The SOA timers every zone here publishes, roots and the unsigned reverse and delegated zones
 	// alike. Not in the sketch.
 	Soa DnsSoaSettings `yaml:"soa"`
+	// Every network zone's mcp.<label>.<root>, the MCP enclave's name (DESIGN-MCP.md §51.10, §51.22; R-AG-19,
+	// D-AG-25): its HTTPS record, part of the zone's system set from the zone's creation, before any enclave. Not in
+	// §12's sketch, which publishes no HTTPS record (§12.7 as DESIGN-MCP.md's change item 34 amends it).
+	McpEnclave DnsMcpEnclaveSettings `yaml:"mcp_enclave"`
+}
+
+// What mcp.<label>.<root>'s HTTPS record carries. With no config list, the default, no zone publishes the record:
+// G-ECH-enclave is closed until the owner makes and checks the enclave key set and lists it here.
+type DnsMcpEnclaveSettings struct {
+	// The enclave key set's ECH config list (connect/ECH.md's echctl, public name mcp.bringyour.com), standard
+	// base64, "" for none.
+	EchConfigList string `yaml:"ech_config_list"`
+	// The record's alpn, h2 then http/1.1.
+	Alpn []string `yaml:"alpn"`
+}
+
+// The record's SVCB presentation, priority 1 and target ., or "" when the settings publish none.
+func (self *DnsMcpEnclaveSettings) HttpsRdata() string {
+	if self.EchConfigList == "" {
+		return ""
+	}
+	return fmt.Sprintf(`1 . alpn="%s" ech="%s"`, strings.Join(self.Alpn, ","), self.EchConfigList)
+}
+
+// The settings' own rules: a config list in standard base64 that parses as a record, with an alpn.
+func (self *DnsMcpEnclaveSettings) Validate() error {
+	if self.EchConfigList == "" {
+		return nil
+	}
+	if _, err := base64.StdEncoding.DecodeString(self.EchConfigList); err != nil {
+		return fmt.Errorf("mcp_enclave.ech_config_list is not base64: %w", err)
+	}
+	if len(self.Alpn) == 0 {
+		return errors.New("mcp_enclave.alpn is empty")
+	}
+	if _, err := dns.NewRR("mcp.example. 60 IN HTTPS " + self.HttpsRdata()); err != nil {
+		return fmt.Errorf("mcp_enclave's record does not parse: %w", err)
+	}
+	return nil
 }
 
 // An SOA's REFRESH, RETRY and EXPIRE, in seconds. No zone here is transferred (§12.6), so no secondary
@@ -735,6 +775,9 @@ func DefaultDnsSettings() *DnsSettings {
 			MapWaitSeconds:  20 * 60,
 		},
 		UserRecords: *DefaultDnsUserRecordSettings(),
+		McpEnclave: DnsMcpEnclaveSettings{
+			Alpn: []string{"h2", "http/1.1"},
+		},
 		CaaCanary: DnsCaaCanarySettings{
 			RecordMaxCount:      16,
 			RequestMaxByteCount: 16 * 1024,
@@ -802,6 +845,9 @@ func (self *DnsSettings) Validate() error {
 	}
 	if self.SignaturesPerSecond <= 0 {
 		return refuse("signatures_per_second is unset")
+	}
+	if err := self.McpEnclave.Validate(); err != nil {
+		return refuse("%v", err)
 	}
 	if self.Tcp.ConnectionsPerSource <= 0 {
 		return refuse("tcp.connections_per_source is unset")
