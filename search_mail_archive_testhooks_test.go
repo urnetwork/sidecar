@@ -1,5 +1,6 @@
 //go:build sidecar_testhooks && !ios_extension && !js
 
+// Check the archive’s document keys and dates, including the empty batch.
 package sidecar
 
 import (

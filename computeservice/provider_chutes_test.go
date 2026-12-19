@@ -68,11 +68,15 @@ func TestComputeChutesProviderDoesNotBuildOnTheDefaults(t *testing.T) {
 		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) { args.Policy = nil },
 		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) { args.Credentials = nil },
 		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) { args.Settings = nil },
-		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) { settings.Attest.ChutesEvidenceTimeout = 0 },
+		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) {
+			settings.Attest.ChutesEvidenceTimeout = 0
+		},
 		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) {
 			settings.Attest.ChutesEvidenceMaxByteCount = 0
 		},
-		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) { settings.Broker.PrepareTimeout = 0 },
+		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) {
+			settings.Broker.PrepareTimeout = 0
+		},
 		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) { settings.Tee = nil },
 	} {
 		changedArgs := *args

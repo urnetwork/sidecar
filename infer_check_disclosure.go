@@ -124,11 +124,13 @@ func (self *inferSourceChecker) checkDisclosureOf(ctx context.Context, call *Inf
 		return inferRefused(call, InferRefusedRuleDisclosure, "the policy carries no disclosure %s, which a model labeled none waits for", id)
 	}
 	if run, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun); run != nil {
-		if !planDisclosurePersonal(id) {
-			if run.coversInference(ctx, call, disclosure) {
-				return nil
-			}
+		// A plan needs both the exact scheduled terms and the person's
+		// acknowledgment. Only the latter has ordinary grace (QD-2169).
+		if !run.coversInference(ctx, call, disclosure) {
 			return inferDisclosureRequired(call, disclosure, InferAcknowledgmentPerson, InferDisclosureReasonUnacknowledged)
+		}
+		if !planDisclosurePersonal(id) {
+			return nil
 		}
 		ctx = inferCheckWithoutAsking(ctx)
 	}

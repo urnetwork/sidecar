@@ -306,7 +306,9 @@ func TestComputeChutesTeeAdapterRefusesAListThatIsNotWhole(t *testing.T) {
 			io.WriteString(writer, `{"instances":[`+strings.Repeat(`{"instance_id":"i","e2e_pubkey":"Aw==","nonces":["n"]},`, 256)+
 				`{"instance_id":"j","e2e_pubkey":"Aw==","nonces":["n"]}]}`)
 		},
-		func(writer http.ResponseWriter) { io.WriteString(writer, `{"instances":[],"pad":"`+strings.Repeat("x", 1024*1024)+`"}`) },
+		func(writer http.ResponseWriter) {
+			io.WriteString(writer, `{"instances":[],"pad":"`+strings.Repeat("x", 1024*1024)+`"}`)
+		},
 	}
 	for i, answer := range answers {
 		w, api, _ := newTestChutesTeeWorld(t)
@@ -365,7 +367,9 @@ func TestComputeChutesTeeAdapterSendsNothingOffItsRoute(t *testing.T) {
 	dispatch := computeTeeDispatch{route: route, instance: "first", nonceHash: testChutesTeeNonceHash("same")}
 	for i, change := range []func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time){
 		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) { dispatch.route = other },
-		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) { call.ModelId = "chute-other" },
+		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) {
+			call.ModelId = "chute-other"
+		},
 		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) { call.InstanceId = "other" },
 		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) { call.E2eNonce = "second" },
 		func(dispatch *computeTeeDispatch, call *ComputeInvoke, until *time.Time) { call.Envelope = nil },

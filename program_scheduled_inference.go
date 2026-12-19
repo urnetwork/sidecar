@@ -42,7 +42,8 @@ func (self *programScheduledRun) coversInference(ctx context.Context, call *Infe
 	if self == nil || self.program == (Id{}) || self.schedule == (Id{}) || self.approval == (Id{}) ||
 		self.root == (Id{}) || self.version == (Id{}) || ctx.Err() != nil || call == nil || call.Entry == nil ||
 		call.Request == nil || call.Request.Binding != nil || disclosure == nil || disclosure.Version == 0 ||
-		disclosure.Id != call.Entry.DisclosureId() || call.Entry.Kind != InferCatalogKindDirect {
+		disclosure.Id != call.Entry.DisclosureId() ||
+		call.Entry.Kind != InferCatalogKindDirect && call.Entry.Kind != InferCatalogKindPlan {
 		return false
 	}
 	model, _ := ctx.Value(programScheduledModelKey{}).(string)

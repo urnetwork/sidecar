@@ -64,11 +64,11 @@ func TestScheduledAgentKeepsModelAndTools(t *testing.T) {
 		t.Fatal("expanded empty selection")
 	}
 	settings := DefaultHarnessSettings()
-	budget := harnessEstimateTokens(settings, len(harnessModeSkillText(HarnessModeLean, "", "")))
-	if _, err := run.toolSet(settings, nil, HarnessModeLean, HarnessProfileLocal, empty, "", budget-1); !errors.Is(err, ErrHarnessToolBudget) {
+	budget := harnessEstimateTokens(settings, len(harnessStrengthSkillText(HarnessStrengthWeak, "")))
+	if _, err := run.toolSet(settings, nil, HarnessStrengthWeak, HarnessProfileLocal, empty, "", budget-1); !errors.Is(err, ErrHarnessToolBudget) {
 		t.Fatalf("empty selection skipped the prompt budget: %v", err)
 	}
-	set, err := run.toolSet(settings, nil, HarnessModeLean, HarnessProfileLocal, empty, "", budget)
+	set, err := run.toolSet(settings, nil, HarnessStrengthWeak, HarnessProfileLocal, empty, "", budget)
 	if err != nil || len(set.names) != 0 {
 		t.Fatalf("empty approval gave default tools %+v, %v", set, err)
 	}
@@ -138,5 +138,35 @@ func TestScheduledJournalRootOnly(t *testing.T) {
 	node.FromHarness = true
 	if err := node.check(); !errors.Is(err, ErrSessionNodeRefused) {
 		t.Fatalf("external origin = %v", err)
+	}
+}
+
+// Even with no allowed tools, the scheduler budgets the instructions
+// the agent will actually receive at this strength.
+func TestScheduledPromptBudgetAtEachStrength(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	run := testScheduledOrigin().origin()
+	ceiling := run.ceiling([]string{"outside"})
+	if len(ceiling) != 0 {
+		t.Fatal("expected an empty intersection")
+	}
+	harness := &Harness{threads: &harnessThreads{}}
+	const skill = "local skill"
+	for _, tc := range []struct {
+		strength HarnessStrength
+		prompt   string
+	}{
+		{strength: HarnessStrengthStrong, prompt: harnessThreadsTaught + "\n\n" + skill},
+		{strength: HarnessStrengthWeak, prompt: harnessWeakPrompt + "\n\n" + skill},
+	} {
+		text := harness.withThreadGuidance(tc.strength, skill)
+		budget := harnessEstimateTokens(settings, len(tc.prompt))
+		if _, err := run.toolSet(settings, nil, tc.strength, HarnessProfileLocal, ceiling, text, budget-1); !errors.Is(err, ErrHarnessToolBudget) {
+			t.Fatalf("one token short, got %v", err)
+		}
+		set, err := run.toolSet(settings, nil, tc.strength, HarnessProfileLocal, ceiling, text, budget)
+		if err != nil || len(set.names) != 0 {
+			t.Fatalf("exact budget expanded approval: %+v, %v", set, err)
+		}
 	}
 }

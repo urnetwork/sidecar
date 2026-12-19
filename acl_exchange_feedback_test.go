@@ -42,6 +42,7 @@ func testFeedbackCheck(t *testing.T, name string, grant *AclFeedbackGrant, err e
 	}
 }
 
+// Only the scopes permitted to the current device may follow its feedback grant.
 func TestFeedbackAudienceScopesByDevice(t *testing.T) {
 	net := newTestEnclaveNet(t)
 	notTheTables := []string{"feedback:triage", "repo:x:r"}

@@ -35,6 +35,7 @@ type testSupportExchange struct {
 	forgotten []string
 }
 
+// Each exchange starts with an empty cache and its own scope policy.
 func newTestSupportExchange(grant func(scopes []string) []string) *testSupportExchange {
 	return &testSupportExchange{grant: grant, kept: map[string]string{}, resources: map[string]string{}, scopes: map[string][]string{}}
 }
@@ -46,6 +47,7 @@ func testSupportExchangeKey(resource string, scopes []string) string {
 	return resource + "|" + strings.Join(sorted, " ")
 }
 
+// Cache a grant only when the resource and every requested scope match.
 func (self *testSupportExchange) GrantedServiceToken(ctx context.Context, resource string, scopes []string) (string, []string, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -65,6 +67,7 @@ func (self *testSupportExchange) GrantedServiceToken(ctx context.Context, resour
 	return token, slices.Clone(granted), nil
 }
 
+// Record which grant the client discarded after a refusal.
 func (self *testSupportExchange) ForgetServiceToken(resource string, scopes []string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -99,6 +102,7 @@ type testSupportTokenWorld struct {
 	seen []string
 }
 
+// Put the exchange and a recording service behind a single test clock.
 func newTestSupportTokenWorld(t *testing.T, exchange *testSupportExchange) *testSupportTokenWorld {
 	clock := newSupportLogTestClock()
 	settings := DefaultSupportSettings()
@@ -172,6 +176,7 @@ func (self *testSupportTokenWorld) bearers() []string {
 	return slices.Clone(self.seen)
 }
 
+// After a refusal the next request must obtain a fresh grant.
 func TestSupportTokenSourceForgetsARefusedToken(t *testing.T) {
 	exchange := newTestSupportExchange(testSupportGrantAll)
 	world := newTestSupportTokenWorld(t, exchange)
@@ -208,6 +213,7 @@ func TestSupportTokenSourceForgetsARefusedToken(t *testing.T) {
 	}
 }
 
+// The service records the bearer used to send a report.
 func TestSupportClientPostsWithTheToken(t *testing.T) {
 	exchange := newTestSupportExchange(testSupportGrantAll)
 	world := newTestSupportTokenWorld(t, exchange)

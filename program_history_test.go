@@ -127,32 +127,36 @@ func TestProgramHistorySelection(t *testing.T) {
 // A time-of-review change to text, taint, scope or the ability to record must stop delivery.
 func TestProgramHistoryReleaseRechecks(t *testing.T) {
 	for _, change := range []string{"removed", "words", "taint", "version", "receipt", "expiry"} {
-		t.Run(change, func(t *testing.T) {
-			world := newTestProgramEditor(t)
-			args := &ProgramExportArgs{ProgramId: world.args.ProgramId, History: true}
-			sheet, err := world.controller.Review(t.Context(), args, true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			switch change {
-			case "removed":
-				world.history.nodes = world.history.nodes[1:]
-			case "words":
-				world.history.nodes[0].word.Text = "changed"
-			case "taint":
-				world.history.nodes[0].word.Untrusted = false
-			case "version":
-				world.versions[args.ProgramId].version = NewId()
-			case "receipt":
-				world.history.disclose = nil
-			case "expiry":
-				world.fixture.clock.Advance(world.fixture.host.settings.Program.ReviewTtl)
-			}
-			var out bytes.Buffer
-			if result, err := world.controller.Export(t.Context(), sheet.ReviewId, &out, true); result != nil || err == nil || out.Len() != 0 || len(world.receipts) != 0 {
-				t.Fatalf("published after %s", change)
-			}
-		})
+		testProgramHistoryReleaseChange(t, change)
+	}
+}
+
+// Review a fresh history, then change one input before the writer sees the release.
+func testProgramHistoryReleaseChange(t *testing.T, change string) {
+	t.Helper()
+	world := newTestProgramEditor(t)
+	args := &ProgramExportArgs{ProgramId: world.args.ProgramId, History: true}
+	sheet, err := world.controller.Review(t.Context(), args, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch change {
+	case "removed":
+		world.history.nodes = world.history.nodes[1:]
+	case "words":
+		world.history.nodes[0].word.Text = "changed"
+	case "taint":
+		world.history.nodes[0].word.Untrusted = false
+	case "version":
+		world.versions[args.ProgramId].version = NewId()
+	case "receipt":
+		world.history.disclose = nil
+	case "expiry":
+		world.fixture.clock.Advance(world.fixture.host.settings.Program.ReviewTtl)
+	}
+	var out bytes.Buffer
+	if result, err := world.controller.Export(t.Context(), sheet.ReviewId, &out, true); result != nil || err == nil || out.Len() != 0 || len(world.receipts) != 0 {
+		t.Fatalf("published after %s", change)
 	}
 }
 

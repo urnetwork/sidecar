@@ -81,6 +81,7 @@ func TestPlanConnectRefusedUnderHarness(t *testing.T) {
 		sidecar.DaemonMethodPlanWait:       true,
 		sidecar.DaemonMethodPlanConfirm:    true,
 		sidecar.DaemonMethodPlanGateway:    true,
+		sidecar.DaemonMethodPlanEnclave:    true,
 	}
 	for _, method := range urPlanGatewayMethods(&urDaemonNetwork{}) {
 		if !method.Confirm {
