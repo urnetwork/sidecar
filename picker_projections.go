@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Compare only like evidence, using the release prices frozen in the signed manifest.
 package sidecar
 

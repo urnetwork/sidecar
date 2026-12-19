@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Time-token and behavioral goodput, shared by the bench and devices.
 package sidecar
 
