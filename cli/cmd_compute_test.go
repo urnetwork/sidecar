@@ -149,30 +149,12 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 			params:  map[string]any{"credits": float64(25)},
 		},
 		{
-			args:    []string{"buy", "10", "--auto-renew=threshold"},
-			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
-			params:  map[string]any{"credits": float64(10), "auto_renew": "threshold"},
-		},
-		{
 			args:    []string{"buy", "--tier=pro"},
 			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
 			params:  map[string]any{"tier": float64(sidecar.ComputeTierPro)},
 		},
 		{args: []string{"redeem", "Spring2026Code"}, methods: []string{sidecar.DaemonMethodComputeRedeem}, confirmed: true, params: map[string]any{"code": "Spring2026Code"}},
 		{args: []string{"auto-renew"}, methods: []string{sidecar.DaemonMethodComputeAutoRenew}, params: map[string]any{}},
-		{
-			args:    []string{"auto-renew", "threshold", "--below=5", "--pack=20", "--month-limit=200.50"},
-			methods: []string{sidecar.DaemonMethodComputeAutoRenewSet}, confirmed: true,
-			params: map[string]any{"mode": "threshold", "on": true, "below_nano_usd": float64(5 * urComputeNanoUsdPerUsd), "pack_credits": float64(20), "month_limit_nano_usd": float64(200_500_000_000)},
-		},
-		{
-			args: []string{"auto-renew", "monthly", "25"}, methods: []string{sidecar.DaemonMethodComputeAutoRenewSet}, confirmed: true,
-			params: map[string]any{"mode": "monthly", "on": true, "credits": float64(25)},
-		},
-		{
-			args: []string{"auto-renew", "off", "threshold"}, methods: []string{sidecar.DaemonMethodComputeAutoRenewSet}, confirmed: true,
-			params: map[string]any{"mode": "threshold", "on": false},
-		},
 		{args: []string{"charges", "--cursor=page-2"}, methods: []string{sidecar.DaemonMethodComputeCharges}, params: map[string]any{"cursor": "page-2"}},
 		{args: []string{"statement", "--month=2026-11"}, methods: []string{sidecar.DaemonMethodComputeStatement}, params: map[string]any{"month": "2026-11"}},
 		{args: []string{"refund", lotId.String()}, methods: []string{sidecar.DaemonMethodComputeRefund}, confirmed: true, params: map[string]any{"lot_id": lotId.String()}},
@@ -210,6 +192,30 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 	// status said why threshold is off
 	if !strings.Contains(output.stdout.String(), "three top-ups failed in a row") || !strings.Contains(output.stdout.String(), "balance    $12.35") {
 		t.Errorf("status printed:\n%s", output.stdout.String())
+	}
+}
+
+// Older daemons still accept confirmed changes and renewal at checkout.
+// Every old change spelling must fail before the CLI sends any request.
+func TestUrComputeRefusesLegacyRenewalBeforeDispatch(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeAutoRenewSet] = []any{&sidecar.ComputeAutoRenew{}}
+	cli, output := testUrComputeCli(t, stand)
+	for _, args := range [][]string{
+		{"buy", "10", "--auto-renew=threshold"},
+		{"buy", "25", "--auto-renew=monthly"},
+		{"auto-renew", "threshold", "--below=5", "--pack=20", "--month-limit=200.50"},
+		{"auto-renew", "monthly", "25"},
+		{"auto-renew", "off", "threshold"},
+		{"auto-renew", "off", "monthly"},
+	} {
+		stand.reset()
+		if code := cli.main(context.Background(), append([]string{"ur", "compute"}, args...)); code == urExitOk {
+			t.Errorf("accepted %v", args)
+		}
+		if calls, _, _ := stand.recorded(); len(calls) != 0 || len(output.opened) != 0 {
+			t.Errorf("%v sent %v or opened checkout", args, calls)
+		}
 	}
 }
 

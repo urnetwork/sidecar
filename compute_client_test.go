@@ -935,18 +935,25 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 		t.Errorf("state %s, %v", state, err)
 	}
 
-	checkout, err := client.Checkout(ctx, &ComputeCheckoutArgs{Credits: 25, AutoRenew: ComputeAutoRenewThreshold, BelowNanoUsd: 5000000000})
+	checkout, err := client.Checkout(ctx, &ComputeCheckoutArgs{Credits: 25})
 	if err != nil || checkout.Url != "https://"+testComputeCheckoutHost+"/c/pay/cs_test_synthetic" || !checkout.ExpireTime.Equal(time.UnixMilli(1795003600000)) {
 		t.Errorf("checkout %+v, %v", checkout, err)
 	}
 	autoRenew, err := client.AutoRenew(ctx)
-	if err != nil || !autoRenew.Threshold.On || autoRenew.Threshold.PayerMemberId == nil || *autoRenew.Threshold.PayerMemberId != memberId ||
-		autoRenew.Threshold.TopUpsToday != 1 || autoRenew.Monthly.On {
-		t.Errorf("auto-renew %+v, %v", autoRenew, err)
+	if err != nil || autoRenew.Threshold.On || autoRenew.Threshold.OffReason != ComputeAutoRenewOffFailed ||
+		!autoRenew.Monthly.On || autoRenew.Monthly.Credits != 25 || autoRenew.Monthly.Market != ComputeMarketAppStore {
+		t.Errorf("the balance's renewal status: %+v, %v", autoRenew, err)
 	}
-	changed, err := client.SetAutoRenew(ctx, &ComputeAutoRenewChange{Mode: ComputeAutoRenewMonthly, On: true, Credits: 15})
-	if err != nil || !changed.Monthly.On || changed.Monthly.Credits != 15 || changed.Threshold.On {
-		t.Errorf("changed %+v, %v", changed, err)
+	for _, mode := range []ComputeAutoRenewMode{ComputeAutoRenewThreshold, ComputeAutoRenewMonthly} {
+		for _, on := range []bool{true, false} {
+			change := &ComputeAutoRenewChange{Mode: mode, On: on}
+			if answer, err := client.SetAutoRenew(ctx, change); answer != nil || !errors.Is(err, ErrSidecarApiArgs) {
+				t.Errorf("the client did not refuse a renewal change: %+v, %v", answer, err)
+			}
+			if answer, err := host.computeApi().ComputeSetAutoRenew(ctx, change); answer != nil || !errors.Is(err, ErrSidecarApiArgs) {
+				t.Errorf("the API did not refuse a renewal change: %+v, %v", answer, err)
+			}
+		}
 	}
 	charges, err := client.Charges(ctx, "")
 	if err != nil || len(charges.Charges) != 1 || charges.NextCursor != "page-2" {
@@ -984,15 +991,18 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 	stateLock.Lock()
 	defer stateLock.Unlock()
 	wantBodies := map[string]string{
-		"balance":        "",
-		"checkout":       `{"credits":25,"auto_renew":"threshold","below_nano_usd":5000000000}`,
-		"auto_renew":     "",
-		"set_auto_renew": `{"mode":"monthly","on":true,"credits":15}`,
-		"charges":        "",
-		"statement":      "",
-		"spend":          "",
-		"refund":         fmt.Sprintf(`{"lot_id":%q}`, lotId),
-		"redeem":         `{"code":"SPRINGPROMO2026"}`,
+		"balance":   "",
+		"checkout":  `{"credits":25}`,
+		"charges":   "",
+		"statement": "",
+		"spend":     "",
+		"refund":    fmt.Sprintf(`{"lot_id":%q}`, lotId),
+		"redeem":    `{"code":"SPRINGPROMO2026"}`,
+	}
+	for _, route := range []string{"auto_renew", "set_auto_renew"} {
+		if _, ok := bodies[route]; ok {
+			t.Errorf("an old broker received the retired %s call", route)
+		}
 	}
 	for route, want := range wantBodies {
 		if got, ok := bodies[route]; !ok || got != want {
@@ -1030,6 +1040,10 @@ func TestComputeClientRefusesArgumentsUnsent(t *testing.T) {
 		{AutoRenew: ComputeAutoRenewThreshold},
 		{Credits: 25, Tier: ComputeTierMini},
 		{Credits: 25, BelowNanoUsd: 1},
+		{Credits: 25, TopUpPackCredits: 25},
+		{Credits: 25, MonthLimitNanoUsd: 1},
+		{Credits: 25, AutoRenew: ComputeAutoRenewThreshold},
+		{Credits: 25, AutoRenew: ComputeAutoRenewThreshold, BelowNanoUsd: 5000000000},
 		{AutoRenew: ComputeAutoRenewMonthly},
 		{AutoRenew: ComputeAutoRenewMonthly, Credits: 25},
 		{Tier: 4},

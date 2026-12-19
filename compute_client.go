@@ -10,10 +10,9 @@
 //	              compute_balance reads AccountState: the state alone)
 //	Packs         §9.5's Stripe packs, and the compute tiers every store and Stripe sell as compute_products.go
 //	              registers them (§48.5), each with its product id
-//	Checkout      a Stripe Checkout url for a pack, with the auto-renew mode its payer turns on, or for a compute tier
-//	              (§48.6), which replaces the network's Pro subscription on Stripe
+//	Checkout      a Stripe Checkout for one credit purchase or a compute tier (§48.6)
 //	Redeem        a promotion code; a Confirm method in the daemon (D-CORE-13)
-//	AutoRenew     §9.8's modes, and SetAutoRenew's change of one, a Confirm method in the daemon
+//	AutoRenew     the legacy renewal status in the balance, read only
 //	Charges, Statement, Spend
 //	              the read routes' answers, every id named on the device (compute_labels.go)
 //	Refund        a Stripe lot's unspent part (§9.12)
@@ -378,17 +377,9 @@ func (self *ComputeClient) AutoRenew(ctx context.Context) (*ComputeAutoRenew, er
 	return api.ComputeAutoRenew(ctx)
 }
 
-// Changes one mode (§9.8): the person's own act, which the daemon takes only confirmed (D-CORE-13). A mode turned on
-// names a card the person turning it on saved for it, else api answers card_required and the person checks out a
-// pack with the mode on.
+// SetAutoRenew refuses all legacy changes without opening a client or contacting a broker.
 func (self *ComputeClient) SetAutoRenew(ctx context.Context, change *ComputeAutoRenewChange) (*ComputeAutoRenew, error) {
-	api, err := self.api()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := self.bounded(ctx)
-	defer cancel()
-	return api.ComputeSetAutoRenew(ctx, change)
+	return nil, computeRenewalUnavailable()
 }
 
 // A labeler over one read of the client's sources.
