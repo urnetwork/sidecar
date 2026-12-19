@@ -90,6 +90,8 @@ var (
 	// A profile takes its firmware measurement from a launch endorsement while CloudEndorsementSignable is off: a
 	// release from before the endorsement's reader refuses the whole policy (QD-1538, with QD-1794's rule).
 	errComputePolicyBuildCloudEndorsement = errors.New("cloud endorsement signing is disabled")
+	// Releases predating §43.14's policy line reject the entire document.
+	errComputePolicyBuildFeaturedDelistings = errors.New("featured withdrawals signing is disabled")
 	// The signing certificate or what came back from signing is not what the pipeline signs with.
 	errComputePolicyBuildSigner = errors.New("its signer is not the certified key it must be")
 	// A ticket batch outside §5.4's bounds, or one with no ticket.
@@ -134,20 +136,24 @@ type ComputePolicyBuildSettings struct {
 	// the release that reads it is the oldest one in use, as QD-1794 rules for the transport. It holds staging and
 	// production alike.
 	CloudEndorsementSignable bool
+	// Off for staging and production until every supported release reads
+	// featured_delistings. An empty line still requires the new reader.
+	FeaturedDelistingsSignable bool
 }
 
 // The pipeline's defaults, the only place one is set.
 func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 	return &ComputePolicyBuildSettings{
-		Attest:                   DefaultAttestSettings(),
-		Plan:                     DefaultPlanSettings(),
-		PolicyMaxLifetime:        90 * 24 * time.Hour,
-		PolicyExpiryWarning:      14 * 24 * time.Hour,
-		TicketHorizonWarning:     7 * 24 * time.Hour,
-		TeeTransportSignable:     false,
-		SellerPolicySignable:     false,
-		CacheSignable:            false,
-		CloudEndorsementSignable: false,
+		Attest:                     DefaultAttestSettings(),
+		Plan:                       DefaultPlanSettings(),
+		PolicyMaxLifetime:          90 * 24 * time.Hour,
+		PolicyExpiryWarning:        14 * 24 * time.Hour,
+		TicketHorizonWarning:       7 * 24 * time.Hour,
+		TeeTransportSignable:       false,
+		SellerPolicySignable:       false,
+		CacheSignable:              false,
+		CloudEndorsementSignable:   false,
+		FeaturedDelistingsSignable: false,
 	}
 }
 
@@ -193,10 +199,11 @@ type ComputePolicyChangeSet struct {
 	Cache *ComputePolicyCache `json:"cache,omitempty"`
 	// The raw lines, each replaced whole by the JSON its owner decodes (§21.5, §25.4, §28.10, §30.4).
 	// A gated one, search and a services definition, enters the staging policy first (§4.7, §19.2).
-	Search   json.RawMessage `json:"search,omitempty"`
-	Services json.RawMessage `json:"services,omitempty"`
-	Plans    json.RawMessage `json:"plans,omitempty"`
-	Support  json.RawMessage `json:"support,omitempty"`
+	Search             json.RawMessage `json:"search,omitempty"`
+	Services           json.RawMessage `json:"services,omitempty"`
+	Plans              json.RawMessage `json:"plans,omitempty"`
+	Support            json.RawMessage `json:"support,omitempty"`
+	FeaturedDelistings json.RawMessage `json:"featured_delistings,omitempty"`
 	// Disclosure texts, each put by its id at a new version or a new revision.
 	Disclosures []*ComputePolicyDisclosureChange `json:"disclosures,omitempty"`
 	// Custody registries, each put whole by its provider.
@@ -277,10 +284,11 @@ type ComputePolicyRemovals struct {
 	// Custody entries by provider.
 	Custody []string `json:"custody,omitempty"`
 	// The raw lines, each where set.
-	Search   bool `json:"search,omitempty"`
-	Services bool `json:"services,omitempty"`
-	Plans    bool `json:"plans,omitempty"`
-	Support  bool `json:"support,omitempty"`
+	Search             bool `json:"search,omitempty"`
+	Services           bool `json:"services,omitempty"`
+	Plans              bool `json:"plans,omitempty"`
+	Support            bool `json:"support,omitempty"`
+	FeaturedDelistings bool `json:"featured_delistings,omitempty"`
 	// Revocations withdrawn, which widens what passes: the holders' review says why.
 	Revoked *ComputePolicyRevoked `json:"revoked,omitempty"`
 }
@@ -492,6 +500,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err := self.checkCloudEndorsement(parsed); err != nil {
 		return nil, err
 	}
+	if err := self.checkFeaturedReaders(parsed); err != nil {
+		return nil, err
+	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
 }
 
@@ -594,6 +605,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "services", raw: changes.Services, field: &policy.Services},
 		{name: "plans", raw: changes.Plans, field: &policy.Plans},
 		{name: "support", raw: changes.Support, field: &policy.Support},
+		{name: "featured_delistings", raw: changes.FeaturedDelistings, field: &policy.FeaturedDelistings},
 	} {
 		if len(line.raw) == 0 {
 			continue
@@ -676,6 +688,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "services", remove: removals.Services, field: &policy.Services},
 		{name: "plans", remove: removals.Plans, field: &policy.Plans},
 		{name: "support", remove: removals.Support, field: &policy.Support},
+		{name: "featured_delistings", remove: removals.FeaturedDelistings, field: &policy.FeaturedDelistings},
 	} {
 		if !line.remove {
 			continue
@@ -1076,6 +1089,7 @@ func computePolicyChangeKeysOnce(changes *ComputePolicyChangeSet, removals *Comp
 		{name: "services", put: 0 < len(changes.Services), remove: removals.Services},
 		{name: "plans", put: 0 < len(changes.Plans), remove: removals.Plans},
 		{name: "support", put: 0 < len(changes.Support), remove: removals.Support},
+		{name: "featured_delistings", put: 0 < len(changes.FeaturedDelistings), remove: removals.FeaturedDelistings},
 	} {
 		if line.put && line.remove {
 			checks = append(checks, computePolicyBuildError(errComputePolicyBuildChange, "the %s line is both put and removed", line.name))
@@ -1187,6 +1201,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 		return nil, err
 	}
 	if err := self.checkCloudEndorsement(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkFeaturedReaders(policy); err != nil {
 		return nil, err
 	}
 	now := self.clock.Now()
@@ -1554,4 +1571,13 @@ func ComputePolicyReleaseCopyNames(staging bool) (document string, signature str
 		return computePolicyStagingCopyName, computePolicyStagingCopyName + computePolicySignatureSuffix
 	}
 	return computePolicyProductionCopyName, computePolicyProductionCopyName + computePolicySignatureSuffix
+}
+
+// Check the whole candidate at each entry to the signing pipeline. This
+// includes a reissue that inherited its withdrawals from an earlier version.
+func (self *ComputePolicyBuilder) checkFeaturedReaders(policy *ComputePolicy) error {
+	if policy.FeaturedDelistings != nil && !self.settings.FeaturedDelistingsSignable {
+		return computePolicyBuildError(errComputePolicyBuildFeaturedDelistings, "every supported release must read featured_delistings before signing")
+	}
+	return nil
 }

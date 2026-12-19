@@ -338,6 +338,17 @@ func mcpRunTool[In, Out any](
 			return nil, nil, false, errMcpNotAllowed
 		}
 	}
+	// Import tools retain the ordinary policy, target and hard guards.
+	// A covering grant below cannot waive the person's exact write review.
+	if hosted, ok := network.(interface {
+		ProgramImportWrites() *sidecar.ProgramImportWrites
+	}); ok {
+		if scope := hosted.ProgramImportWrites(); scope != nil {
+			if !call.Tainted() || scope.Tool(ctx, call.NetworkId, call.RunId, call.Session.AgentId(call.NetworkId), spec.Name, arguments, spec.Tier != McpTierRead || spec.MayAct) != nil {
+				return nil, nil, false, newMcpError(McpCodeRefused, "the import cannot make this call without its current personal authorization", false)
+			}
+		}
+	}
 	covering := &mcpCovering{}
 	if spec.Covering != nil {
 		access, err := spec.Covering(call, in)

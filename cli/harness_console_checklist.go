@@ -14,6 +14,7 @@ import (
 // The caller owns the row labels. Changes here remain in memory until a separate preview and approval.
 type urHarnessChoice struct {
 	binary, label string
+	section       string
 	checked       bool
 }
 
@@ -30,6 +31,9 @@ func (self *urInstallChecklist) draw(plain bool) string {
 	var out strings.Builder
 	fmt.Fprintln(&out, self.title)
 	for i, row := range self.rows {
+		if row.section != "" {
+			fmt.Fprintln(&out, row.section)
+		}
 		lead := "  "
 		if plain {
 			lead = fmt.Sprintf("%d ", i+1)

@@ -28,6 +28,8 @@ type ProgramSettings struct {
 	EvalDraftByteCount int
 	// Member's public reader, pricing, gate and verified enclave. Nil leaves imports unavailable.
 	ImportHost ProgramImportHost `json:"-"`
+	// Set only on a dedicated, verified import runtime.
+	importWrites *ProgramImportWrites
 	// Name characters. Zero allows no name.
 	NameMaxCharCount int
 	// Description characters. Zero requires an empty description.

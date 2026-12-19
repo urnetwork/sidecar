@@ -190,9 +190,16 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		return err
 	}
 
+	skills := &urInstallSkills{network: urOptionString(options, "--network")}
 	if !single {
-		names, err = urInstallSelect(ctx, cli, options, names, home, stateDirectory)
-		if err != nil || len(names) == 0 {
+		if len(names) == 0 && !yes && !dryRun && !urOptionBool(options, "--all") {
+			skills.available, err = sidecar.ProgramFeaturedSources()
+			if err != nil {
+				return err
+			}
+		}
+		names, err = urInstallSelect(ctx, cli, options, names, home, stateDirectory, skills)
+		if err != nil || len(names) == 0 && len(skills.selected) == 0 {
 			return err
 		}
 	}
@@ -211,7 +218,7 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		teamRequired, requiredNote, readRule = urInstallHarnessTeamRequired(ctx, cli)
 	}
 	if !single {
-		return urInstallBatch(ctx, cli, options, prepare, names, home, stateDirectory, urPath, teamRequired, requiredNote, readRule)
+		return urInstallBatch(ctx, cli, options, prepare, names, home, stateDirectory, urPath, teamRequired, requiredNote, readRule, skills)
 	}
 	harness := names[0]
 	if dryRun && urOptionBool(options, "--gateway") {
