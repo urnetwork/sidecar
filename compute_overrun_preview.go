@@ -165,7 +165,7 @@ func (self *Sidecar) computeProviderPreviews(ctx context.Context, view *ComputeO
 	if err != nil || version == 0 {
 		return
 	}
-	catalog := router.base(ctx)
+	catalog := router.brokerCatalog(ctx)
 	facts := checker.read(ctx, true)
 	if catalog.RemoteUnavailable() != "" || facts.policyErr != nil || facts.policy == nil || len(facts.policy.signature) == 0 ||
 		facts.networkErr != nil || facts.network == nil || facts.keyErr != nil || facts.key == nil || facts.key.Unreadable || facts.key.Key == nil {
