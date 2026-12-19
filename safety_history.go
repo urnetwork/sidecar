@@ -152,7 +152,7 @@ func ReadSafetyHistory(ctx context.Context, vault *SafetyVault, args *SafetyHist
 			}
 		case RecordKindAutoVerdict:
 			body := &protocol.AutoVerdictBody{}
-			if proto.Unmarshal(entry.Body, body) == nil && len(body.GetApprovalId()) == recordIdByteCount {
+			if proto.Unmarshal(entry.Body, body) == nil && len(body.GetApprovalId()) == recordIdByteCount && !safetyAmbiguousVerdict(body) {
 				approvalId := recordIdOf(body.GetApprovalId())
 				verdicts[approvalId] = append(verdicts[approvalId], &safetyHistoryVerdict{body: body, sha256: sha256.Sum256(entry.Body)})
 			}
@@ -342,8 +342,14 @@ func safetyAskReasonIn(vault *SafetyVault, sidecarId Id, approvalId Id) (uint32,
 			continue
 		}
 		body := &protocol.AutoVerdictBody{}
-		if proto.Unmarshal(entry.Body, body) != nil || recordIdOf(body.GetApprovalId()) != approvalId ||
-			body.GetVerdict() != uint32(SafetyVerdictAsk) {
+		if proto.Unmarshal(entry.Body, body) != nil || recordIdOf(body.GetApprovalId()) != approvalId {
+			continue
+		}
+		if safetyAmbiguousVerdict(body) {
+			reason, found = 0, false
+			continue
+		}
+		if body.GetVerdict() != uint32(SafetyVerdictAsk) {
 			continue
 		}
 		reason, found = body.GetReason(), true
