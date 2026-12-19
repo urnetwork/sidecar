@@ -86,6 +86,7 @@ func importChangeArea(name string) string {
 	return "file"
 }
 
+// Include the executable bit so a mode change is visible in the review.
 func importFileDigest(file importFile, ok bool) string {
 	if !ok {
 		return ""
@@ -98,6 +99,7 @@ func importFileDigest(file importFile, ok bool) string {
 	return mode + " " + hex.EncodeToString(sum[:])
 }
 
+// List every changed path in deterministic order, including removals.
 func importChanges(before, after importTree) []ProgramImportFileChange {
 	paths := map[string]bool{}
 	for name := range before {
@@ -129,6 +131,7 @@ func importChanges(before, after importTree) []ProgramImportFileChange {
 	return changes
 }
 
+// Compare licences folder by folder across the two reviewed trees.
 func importLicenceChanges(before, after []*protocol.ImportLicence) []ProgramImportLicenceChange {
 	index := map[string]ProgramImportLicenceChange{}
 	for _, entry := range before {
@@ -346,6 +349,7 @@ func (self *ProgramSettings) ReviewPackUpdate(ctx context.Context, name string, 
 	return self.packUpdate(ctx, name, keep, nil)
 }
 
+// Reopen the installed version and compare the proposed pin and retained files.
 func (self *ProgramSettings) packUpdate(ctx context.Context, name string, keep []string, file *ProgramImportFilePreview) (*ProgramImportUpdate, error) {
 	if self == nil || name == "" {
 		return nil, ErrProgramImportUnavailable

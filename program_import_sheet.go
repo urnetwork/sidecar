@@ -96,10 +96,14 @@ type ProgramImportHistory struct {
 	Untrusted bool `json:"untrusted"`
 }
 
-// The review sheet (T17): what Import writes, with the person's model choices. It carries no instruction text.
+// The review sheet (T17) carries no instruction text. An ordinary sheet
+// offers model choices. A shared import goes to its own review (T56).
 type ProgramImportReview struct {
+	// A shared enclave import opens the verified T56 review. No ordinary
+	// review id is issued and only the recipient's separate Get can install it.
+	*ProgramPackReview
 	TemplateOrigin string `json:"template_origin,omitempty"`
-	// Random and single use; it acts on this sheet alone, until Expires.
+	// Random and single use until Expires. Empty for a pack review.
 	ReviewId string `json:"review_id"`
 	// The file's SHA-256, lowercase hex: the imported program's Source.
 	Sha256 string `json:"sha256"`

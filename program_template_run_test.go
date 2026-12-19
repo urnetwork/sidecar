@@ -19,7 +19,7 @@ import (
 // Record the situation note, failures and limits shown on each attempt.
 type templateTestRunWork struct {
 	mode     string
-	requests []templateFixRequest
+	requests []ProgramTemplateFixRequest
 	checks   int
 	revoked  bool
 }
@@ -60,7 +60,7 @@ func (self *templateTestRunWork) CheckTree(ctx context.Context, tree map[string]
 }
 
 // The fixer never receives configuration authority or a delivery method.
-func (self *templateTestRunWork) Fix(ctx context.Context, request templateFixRequest) (map[string]string, error) {
+func (self *templateTestRunWork) Fix(ctx context.Context, request ProgramTemplateFixRequest) (map[string]string, error) {
 	self.requests = append(self.requests, request)
 	tree := map[string]string{"api/user.go": "fixed", ".golangci.yml": "errcheck: on"}
 	switch self.mode {
@@ -180,6 +180,6 @@ func TestProgramTemplateEditLimit(t *testing.T) {
 }
 
 // The Guardrails fixture has no extra completion evidence.
-func (self *templateTestRunWork) FinishEvidence(ctx context.Context, base, candidate map[string]string) (templateFinishEvidence, error) {
-	return templateFinishEvidence{}, nil
+func (self *templateTestRunWork) FinishEvidence(ctx context.Context, base, candidate map[string]string) (ProgramTemplateFinishEvidence, error) {
+	return ProgramTemplateFinishEvidence{}, nil
 }

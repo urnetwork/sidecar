@@ -88,7 +88,8 @@ func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *Pro
 		return nil, ErrProgramImportChanged
 	}
 	settings := *self
-	settings.importWrites = &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, clock: clock, host: host}
+	scope := &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, clock: clock, host: host}
+	settings.importWrites = func() *ProgramImportWrites { return scope }
 	// A running import cannot install other programs or use the person's
 	// release registry, even when its sponsor can.
 	settings.importStore = nil
@@ -100,12 +101,13 @@ func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *Pro
 // A normal Sidecar has no import scope. A dedicated instance keeps it
 // even when the runtime host can no longer supply a current decision.
 func (self *Sidecar) ProgramImportWrites() *ProgramImportWrites {
-	if self == nil || self.settings == nil || self.settings.Program == nil {
+	if self == nil || self.settings == nil || self.settings.Program == nil || self.settings.Program.importWrites == nil {
 		return nil
 	}
-	return self.settings.Program.importWrites
+	return self.settings.Program.importWrites()
 }
 
+// Verify the run on the enrolled incarnation immediately before a write.
 func (self *ProgramImportWrites) current(ctx context.Context) (ProgramImportExecution, error) {
 	if self == nil || self.host == nil || self.clock == nil || self.entryId == (Id{}) || self.enclaveId == (Id{}) || self.programId == (Id{}) ||
 		self.networkId == (Id{}) || !isDnsLowerLdhLabel(self.name) {

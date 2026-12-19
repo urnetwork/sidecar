@@ -16,6 +16,7 @@ import (
 // The provider checks the same limits atomically at Start. A wake opens no new
 // scope. A run's request first goes through the separate kind 19 approval.
 type ProgramImportRuntime interface {
+	ProgramImportMeter
 	Capacity(ctx context.Context, id Id) (*ProgramImportCapacity, error)
 	ApproveWake(ctx context.Context, id Id) error
 	Start(ctx context.Context, id Id) error
@@ -34,15 +35,18 @@ type ProgramImportCapacity struct {
 // One attached runtime. All methods may overlap. A transition claims its phase
 // before the provider call. A competing message can never observe a partial restore.
 type ProgramImportSession struct {
-	stateLock sync.Mutex
-	id        Id
-	runtime   ProgramImportRuntime
-	clock     Clock
-	limits    *EnclaveTierLimits
-	snapshot  ProgramSha256
-	idle      time.Duration
-	last      time.Time
-	phase     string
+	stateLock  sync.Mutex
+	subject    programImportSubject
+	approved   uint64
+	generation uint64
+	id         Id
+	runtime    ProgramImportRuntime
+	clock      Clock
+	limits     *EnclaveTierLimits
+	snapshot   ProgramSha256
+	idle       time.Duration
+	last       time.Time
+	phase      string
 }
 
 // Opens a finished setup. A restart from a stopped record never implies a running VM.
@@ -59,7 +63,7 @@ func NewProgramImportSession(reference *ProgramImportReference, runtime ProgramI
 	if stopped {
 		phase = "stopped"
 	}
-	return &ProgramImportSession{id: id, runtime: runtime, clock: clock, limits: DefaultEnclaveTierLimits(), snapshot: digest, idle: time.Duration(reference.Fields.IdleStop) * time.Minute, last: clock.Now(), phase: phase}, nil
+	return &ProgramImportSession{id: id, approved: reference.Fields.BudgetMonth, runtime: runtime, clock: clock, limits: DefaultEnclaveTierLimits(), snapshot: digest, idle: time.Duration(reference.Fields.IdleStop) * time.Minute, last: clock.Now(), phase: phase}, nil
 }
 
 // The current lifecycle state, independent of any model output.
@@ -107,14 +111,24 @@ func (self *ProgramImportSession) Begin(ctx context.Context, person bool) error 
 		phase := self.phase
 		switch phase {
 		case "ready":
-			self.phase = "running"
+			self.phase = "checking"
 		case "stopped":
+			self.generation++
 			self.phase = "waking"
 		}
 		return phase
 	}()
 	switch previous {
 	case "ready":
+		err := self.checkBudget(ctx)
+		self.stateLock.Lock()
+		if err != nil {
+			self.phase = "stopping"
+			self.stateLock.Unlock()
+			return self.stopForBudget(ctx, err)
+		}
+		self.phase = "running"
+		self.stateLock.Unlock()
 		return nil
 	case "stopped":
 	default:
@@ -151,6 +165,9 @@ func (self *ProgramImportSession) Begin(ctx context.Context, person bool) error 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := self.checkBudget(ctx); err != nil {
+		return err
+	}
 	if err := self.runtime.Start(ctx, self.id); err != nil {
 		return err
 	}
@@ -163,6 +180,9 @@ func (self *ProgramImportSession) Begin(ctx context.Context, person bool) error 
 		}
 		if err == nil {
 			err = ctx.Err()
+		}
+		if err == nil {
+			err = self.checkBudget(ctx)
 		}
 	}
 	if err != nil {

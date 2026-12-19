@@ -136,5 +136,8 @@ func (self *ProgramList) trustVersion(ctx context.Context, id Id) (*ProgramVersi
 	if version == nil || version.Program == nil {
 		return nil, ErrProgramNotFound
 	}
+	if version.Program.Kind == ProgramKindImport {
+		return nil, ErrProgramInvalid
+	}
 	return version, nil
 }

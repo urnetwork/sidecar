@@ -71,14 +71,14 @@ func TestProgramTemplateChecksFastLoop(t *testing.T) {
 		original[i] *= time.Second
 	}
 	samples := slices.Clone(original)
-	evidence := templateCiEvidence{fastLimit: 9 * time.Second, fastDurations: samples}
+	evidence := ProgramTemplateCiEvidence{FastLimit: 9 * time.Second, FastDurations: samples}
 	tests := map[string]time.Duration{"second": 4 * time.Second, "third": 3 * time.Second, "first": 4 * time.Second}
 	view, err := evidence.timings(tests)
 	if err != nil || view.WithinBudget || view.P90Millis != 9000 || view.BudgetMillis != 9000 || len(view.Slowest) != 3 ||
 		view.Slowest[0].Test != "first" || view.Slowest[2].Test != "third" || !slices.Equal(original, samples) {
 		t.Fatalf("timings %+v %v", view, err)
 	}
-	evidence.fastLimit++
+	evidence.FastLimit++
 	view, err = evidence.timings(tests)
 	if err != nil || !view.WithinBudget {
 		t.Fatal("rounded before comparing")

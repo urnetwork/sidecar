@@ -23,6 +23,8 @@ import (
 
 // Accepted input for manifest-only review. The archive id is still the original file's id.
 type agentxArchive struct {
+	// Only the personal import reader accepts a reference in place of a graph.
+	reference        *ProgramImportReference
 	definition       *Program
 	graph            agentxGraph
 	manifest         []byte
@@ -595,6 +597,9 @@ func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings
 // Admits a parsed manifest only when the inventory, graph and definition agree.
 func agentxCheckedDefinition(manifest *agentxManifest, members map[string]agentxMember, settings *ProgramSettings) (*agentxArchive, error) {
 	archive := &agentxArchive{memberSha256: map[string][sha256.Size]byte{}}
+	if manifest.Kind == ProgramKindImport {
+		return nil, agentxRefusal("import reference")
+	}
 	if manifest.Format != 1 {
 		return nil, agentxRefusal("archive format")
 	}
@@ -739,6 +744,12 @@ func readAgentxArchive(input io.Reader, settings *ProgramSettings) (*agentxArchi
 
 // Returns the checked definition and original archive digest, staging members when requested.
 func readAgentxStagedArchive(input io.Reader, settings *ProgramSettings, stage *agentxStaging) (*agentxArchive, error) {
+	return readAgentxForReview(input, settings, stage, false)
+}
+
+// The work preview and release reader require an ordinary definition.
+// Only the personal review may receive a single sealed-program reference.
+func readAgentxForReview(input io.Reader, settings *ProgramSettings, stage *agentxStaging, acceptReference bool) (*agentxArchive, error) {
 	if settings == nil {
 		settings = DefaultProgramSettings()
 	}
@@ -746,6 +757,19 @@ func readAgentxStagedArchive(input io.Reader, settings *ProgramSettings, stage *
 	members, digest, err := readAgentxStagedMembersAndDigest(input, &limits, stage)
 	if err != nil {
 		return nil, err
+	}
+	if acceptReference && len(members) == 1 {
+		member := members["agentx.json"]
+		var header struct {
+			Kind ProgramKind `json:"kind"`
+		}
+		if member.kind == agentxManifestMember && member.decodeJson(&header) == nil && header.Kind == ProgramKindImport {
+			reference, err := readImportReferenceMembers(members)
+			if err != nil {
+				return nil, agentxRefusal("import reference")
+			}
+			return &agentxArchive{reference: reference, sourceSha256: digest}, nil
+		}
 	}
 	archive, err := agentxDefinition(members, &limits)
 	if err != nil {

@@ -8,6 +8,16 @@ import "time"
 
 // Limits for a program's definition, archive, schedules and reviews (DESIGN-COMPUTE §29).
 type ProgramSettings struct {
+	// Member's public reader, pricing, gate and verified enclave. Nil leaves imports unavailable.
+	ImportHost ProgramImportHost `json:"-"`
+	// Installed by ProgramPacks for a single authenticated member.
+	importStore programImportStore
+	// Eval-suite runs per arm and task (§41.19), at least three.
+	EvalRunCount int
+	// Smallest paired benefit required for a draft, expressed as a fraction.
+	EvalMargin float64
+	// Maximum bytes in one rule, model reply or quoted trajectory.
+	EvalDraftByteCount int
 	// Verified repository and enclave access supplied by the host. Nil leaves the gallery available.
 	TemplateHost ProgramTemplateHost `json:"-"`
 	// Maximum output bytes read for each check. Zero refuses all machine output.
@@ -20,16 +30,8 @@ type ProgramSettings struct {
 	TemplateGoalMaxCharCount int
 	// Maximum characters in the completion criteria. Zero refuses templates.
 	TemplateDoneMaxCharCount int
-	// Eval-suite runs per arm and task (§41.19), at least three.
-	EvalRunCount int
-	// Smallest paired benefit required for a draft, expressed as a fraction.
-	EvalMargin float64
-	// Maximum bytes in one rule, model reply or quoted trajectory.
-	EvalDraftByteCount int
-	// Member's public reader, pricing, gate and verified enclave. Nil leaves imports unavailable.
-	ImportHost ProgramImportHost `json:"-"`
 	// Set only on a dedicated, verified import runtime.
-	importWrites *ProgramImportWrites
+	importWrites func() *ProgramImportWrites
 	// Name characters. Zero allows no name.
 	NameMaxCharCount int
 	// Description characters. Zero requires an empty description.
@@ -152,14 +154,14 @@ type ProgramSettings struct {
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
+		EvalRunCount:               3,
+		EvalMargin:                 0.02,
+		EvalDraftByteCount:         64 * 1024,
 		TemplateOutputMaxByteCount: 8 * 1024 * 1024,
 		TemplateToolMaxByteCount:   512 * 1024 * 1024,
 		TemplateMaxByteCount:       1024 * 1024,
 		TemplateGoalMaxCharCount:   1000,
 		TemplateDoneMaxCharCount:   2000,
-		EvalRunCount:               3,
-		EvalMargin:                 0.02,
-		EvalDraftByteCount:         64 * 1024,
 		NameMaxCharCount:           80,
 		DescriptionMaxCharCount:    2000,
 		RoleMaxCharCount:           200,

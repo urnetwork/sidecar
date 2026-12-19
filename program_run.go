@@ -238,6 +238,14 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		return nil, ErrProgramNotFound
 	}
 	program := version.Program
+	if program.Kind == ProgramKindImport {
+		return nil, ErrProgramRunNotBuilt
+	}
+	if program.Kind == ProgramKindTemplate || program.Template != nil {
+		// A template uses the checked worktree and a fresh signed runner
+		// claim. Never send its instructions through an ordinary prompt.
+		return nil, ErrProgramTemplateUnavailable
+	}
 	if err := checkProgramPlans(program); err != nil {
 		return nil, err
 	}

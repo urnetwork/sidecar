@@ -30,6 +30,7 @@ type urHarnessLiveScreen struct {
 	answer         urHarnessConsoleFrame
 	threadPage     urHarnessThreadPage
 	templates      *urTemplateConsole
+	skills         *urSkillConsole
 	templateClosed bool
 }
 
@@ -72,7 +73,8 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 	if pending != self.pending {
 		self.pending = pending
 		if pending != "" {
-			if self.templates != nil {
+			if self.templates != nil || self.skills != nil {
+				self.skills = nil
 				self.templates = nil
 				self.templateClosed = true
 			}
@@ -104,6 +106,14 @@ func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessCo
 		return
 	}
 	if self.templateClosed && event.key != urHarnessKeyDetach {
+		return
+	}
+	if self.skills != nil {
+		if !self.skills.receive(ctx, self.view, event) {
+			self.skills = nil
+			self.templateClosed = true
+			input.prompt()
+		}
 		return
 	}
 	if self.templates != nil {
@@ -219,6 +229,16 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 	switch {
 	case line == "":
 		return nil
+	case line == "/skills":
+		gallery, err := openUrSkillConsole(ctx, view)
+		if err != nil {
+			return err
+		}
+		self.skills = gallery
+		return nil
+	case strings.HasPrefix(line, "/skills "):
+		view.notice("Use /skills to review the featured list.")
+		return nil
 	case line == "/open":
 		return fmt.Errorf("Use /open <path or words>")
 	case strings.HasPrefix(line, "/open "):
@@ -237,7 +257,7 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 		_, err := self.transcript.WriteString("\n" + urHarnessConsoleFullGuide)
 		return err
 	case line == "/help":
-		view.notice("/guide · /redact · /threads · /templates · /model <name> · /follow <text> · /open <path or words> · /read · ↓ pills · Ctrl-D leave")
+		view.notice("/guide · /redact · /threads · /templates · /skills · /model <name> · /follow <text> · /open <path or words> · /read · ↓ pills · Ctrl-D leave")
 		return nil
 	case line == "/read":
 		return view.markRead(ctx)
@@ -302,7 +322,7 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 	var candidates []string
 	switch {
 	case token == before && strings.HasPrefix(token, "/") && !strings.Contains(token[1:], "/"):
-		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/open ", "/read", "/redact", "/threads", "/templates"}
+		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/open ", "/read", "/redact", "/threads", "/templates", "/skills"}
 	case strings.HasPrefix(token, "@"):
 		var list sidecar.AgentList
 		if self.view.call(ctx, sidecar.DaemonMethodAgentsList, &sidecar.DaemonAgentsListParams{Network: self.view.network}, &list) != nil {
@@ -343,6 +363,9 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 // Paint a bounded transcript or just the selected slice of an open takeover.
 func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessConsoleLayout {
 	self.templateClosed = false
+	if self.skills != nil {
+		return self.skills.layout(size)
+	}
 	if self.templates != nil {
 		return self.templates.layout(size)
 	}

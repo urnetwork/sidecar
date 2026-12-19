@@ -53,7 +53,7 @@ func readTemplateRelease(files fs.FS) []*Program {
 			continue
 		}
 		template := archive.definition.Template
-		if template == nil || template.Id != entry.Id || template.Version != entry.Version || template.Selection != nil || template.Sha256 != "" {
+		if archive.definition.hasReviewerChoice() || template == nil || template.Id != entry.Id || template.Version != entry.Version || template.Selection != nil || template.Sha256 != "" {
 			continue
 		}
 		template.Sha256 = fmt.Sprintf("%x", sha256.Sum256(archive.manifest))
@@ -98,12 +98,19 @@ func (self *Program) matchesTemplateRelease(current *Program) bool {
 		return false
 	}
 	if choice := self.Template.Selection; choice != nil {
-		if !self.matchesTemplateOrigin() {
+		if !self.matchesTemplateOrigin() || len(self.Agents) != len(current.Agents) || current.hasReviewerChoice() {
+			return false
+		}
+		if self.hasReviewerChoice() && current.inheritTemplateReviewers(self) != nil {
 			return false
 		}
 		current.Template.Selection = choice
 		for i := range current.Agents {
 			current.Agents[i].Spec.Model = choice.Model
+			// Older approved installations lacked a separate picker task.
+			if self.Agents[i].Spec.Task != "" {
+				current.Agents[i].Spec.Task = current.Template.Task
+			}
 		}
 	}
 	return self.Name == current.Name && self.Description == current.Description && self.Entry == current.Entry &&
@@ -179,4 +186,14 @@ func (self *Program) templateUpdate(entryId Id) *ProgramTemplateUpdate {
 	}
 	return &ProgramTemplateUpdate{EntryId: entryId, InstalledVersion: selected.Version, Template: selected.Id, Version: latest.Template.Version, Repository: selected.Selection.Repository,
 		Proposal: !self.Trusted || self.Source != "" || !self.matchesTemplateOrigin()}
+}
+
+// An older, authenticated install matches its own saved digest, even though
+// the current release has different files. Do not claim a match to this
+// release or present an intact prior version as a personal edit.
+func (self *Program) templateListProvenance(entryId Id) string {
+	if update := self.templateUpdate(entryId); update != nil && !update.Proposal {
+		return self.Name + " " + update.InstalledVersion
+	}
+	return self.templateProvenance()
 }

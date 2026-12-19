@@ -30,6 +30,7 @@ type HarnessRemoteParams struct {
 // Remote output contains a view reference, registered agents, their
 // events or an authorized roster. Never return credentials or the grant.
 type HarnessRemoteReply struct {
+	PackTarget   string                   `json:"pack_target,omitempty"`
 	SshReview    *SshReview               `json:"ssh_review,omitempty"`
 	SshEvent     *SshTerminalEvent        `json:"ssh_event,omitempty"`
 	Joined       bool                     `json:"joined,omitempty"`
@@ -85,6 +86,7 @@ type harnessRemoteControlView struct {
 	session   *HarnessRemoteSession
 	attached  Id
 	joined    bool
+	pack      *programImportAttachment
 	stop      context.CancelFunc
 	lock      sync.Mutex
 	closed    bool
@@ -264,7 +266,19 @@ func (self *HarnessRemoteControl) open(ctx context.Context, p *HarnessRemotePara
 	}
 	var session Id
 	joining := p.Operation == "join"
-	if p.Operation == "attach" || joining {
+	var pack *programImportAttachment
+	if p.Operation == "talk_pack" {
+		var request ProgramImportTalk
+		if !harnessRemoteBody(p.Body, &request) || p.Harness != "import:"+request.Input {
+			return nil, ErrHarnessRpcRefused
+		}
+		var err error
+		pack, err = self.core.importTalkTarget(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		session = pack.session
+	} else if p.Operation == "attach" || joining {
 		var args struct {
 			Session string `json:"session"`
 		}
@@ -281,19 +295,25 @@ func (self *HarnessRemoteControl) open(ctx context.Context, p *HarnessRemotePara
 	}
 	life, cancel := context.WithCancel(self.owner)
 	interrupted := context.AfterFunc(ctx, cancel)
+	name := p.Harness
 	var link *HarnessManagement
 	var err error
 	if joining {
 		life = context.WithValue(life, sshJoinTarget{}, session)
 	} else {
-		link, err = self.core.OpenHarnessManagement(life, p.Harness)
+		if pack != nil {
+			name = pack.target.Name
+			link, err = pack.acquire(life)
+		} else {
+			link, err = self.core.OpenHarnessManagement(life, p.Harness)
+		}
 		if err != nil {
 			interrupted()
 			cancel()
 			return nil, err
 		}
 	}
-	view := &harnessRemoteControlView{control: self, id: NewId(), name: p.Harness, link: link, joined: joining, stop: cancel, dialogs: map[string]*harnessRemoteDialog{}}
+	view := &harnessRemoteControlView{control: self, id: NewId(), name: name, pack: pack, link: link, joined: joining, stop: cancel, dialogs: map[string]*harnessRemoteDialog{}}
 	keep := false
 	defer func() {
 		if !keep {
@@ -303,7 +323,12 @@ func (self *HarnessRemoteControl) open(ctx context.Context, p *HarnessRemotePara
 	}()
 	result := &HarnessRemoteReply{View: view.id.String(), Joined: joining}
 	if session != (Id{}) {
-		view.session, err = self.core.AttachRemoteHarness(life, p.Harness, session)
+		if pack != nil {
+			result.PackTarget = name
+			view.session, err = self.core.openRemoteHarnessChecked(life, pack.source, pack.target, session, pack.current)
+		} else {
+			view.session, err = self.core.AttachRemoteHarness(life, p.Harness, session)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -311,7 +336,7 @@ func (self *HarnessRemoteControl) open(ctx context.Context, p *HarnessRemotePara
 			return nil, ErrHarnessRpcRefused
 		}
 		row, err := view.session.SessionAgent(ctx)
-		if err != nil || row.Run != session {
+		if err != nil || row == nil || row.Run != session || pack != nil && (!pack.matches(*row) || pack.current(ctx) != nil) {
 			return nil, ErrHarnessRpcRefused
 		}
 		view.attached = row.Id
@@ -385,7 +410,7 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 			return nil, err
 		}
 		return &HarnessRemoteReply{List: list}, nil
-	case "manage", "attach", "join":
+	case "manage", "attach", "join", "talk_pack":
 		if p.View == "" {
 			return self.open(ctx, p)
 		}
@@ -411,6 +436,9 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		return &HarnessRemoteReply{}, nil
 	}
 	self.lock.Unlock()
+	if view.pack != nil && (p.Operation == "manage" || p.Operation == "launch" || p.Operation == "attach" || p.Operation == "join" || p.Operation == "talk_pack") {
+		return nil, ErrHarnessRpcRefused
+	}
 	if view.joined {
 		return view.joinedCall(ctx, p)
 	}

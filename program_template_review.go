@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"reflect"
 )
 
 // Read the authenticated result from the same member vault as the program.
@@ -15,29 +16,112 @@ import (
 type templateReviewHost interface {
 	readChecks(context.Context, *ProgramStore, *ProgramVersion) (*templateCheckSnapshot, error)
 	readReport(context.Context, *ProgramStore, *ProgramVersion) (*templateEvalSnapshot, error)
-	replaceHealth(context.Context, *ProgramStore, *ProgramTemplateCheckRequest, bool, []byte) error
+}
+
+// The member's own sealed rule window is available on a second device
+// even if the private run details are only on the runner. It contains no
+// measured report, last-run costs, findings text or authority to edit.
+type templateVaultReview struct {
+	checks ProgramTemplateCheckReader
+	report ProgramTemplateReportReader
+}
+
+// Read only one verified, unambiguous tip. A personal store cannot be
+// substituted by the sponsor view provided to an enrolled runner.
+func (self *ProgramStore) templateSummaryVersion(ctx context.Context, id Id) (*ProgramVersion, error) {
+	if self == nil || self.record == nil || self.scheduleReader != (Id{}) {
+		return nil, ErrProgramTemplateUnavailable
+	}
+	scope, err := self.readableVaultScope()
+	if err != nil {
+		return nil, err
+	}
+	version, err := self.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	view := &programDefinitionView{}
+	history, complete, err := self.readProgramHistory(ctx, scope.vaultId, nil, view)
+	if err != nil {
+		return nil, err
+	}
+	entry := history.entries[version.EntryId]
+	if !complete || view.log == nil || !history.currentHealthVersion(entry) || entry.version.Program.Id != id ||
+		!reflect.DeepEqual(entry.version.health, version.health) {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
+	if err := self.checkReadVault(ctx, scope.vaultId); err != nil {
+		return nil, err
+	}
+	return entry.version, nil
+}
+
+// Missing private details leave only the sealed, read-only summary.
+func (self templateVaultReview) readChecks(ctx context.Context, store *ProgramStore, version *ProgramVersion) (*templateCheckSnapshot, error) {
+	scope, err := store.templateReadScope(version)
+	if err != nil {
+		return nil, err
+	}
+	if self.checks == nil {
+		return &templateCheckSnapshot{program: version.Program.Id, entry: version.EntryId, health: version.health}, ctx.Err()
+	}
+	detail, err := self.checks.ReadTemplateChecks(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.checkTemplateRead(ctx, scope, version); err != nil {
+		return nil, err
+	}
+	edit := store.templatePersonalWrite(programVaultScope{memberId: scope.MemberId, vaultId: scope.VaultId})
+	return detail.snapshot(scope, version, edit)
+}
+
+// The bounded signed window cannot stand in for a private evaluation.
+func (self templateVaultReview) readReport(ctx context.Context, store *ProgramStore, version *ProgramVersion) (*templateEvalSnapshot, error) {
+	if self.report == nil || version.Program.Template.Id != "evals" {
+		return nil, ErrProgramTemplateUnavailable
+	}
+	scope, err := store.templateReadScope(version)
+	if err != nil {
+		return nil, err
+	}
+	report, err := self.report.ReadTemplateReport(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.checkTemplateRead(ctx, scope, version); err != nil {
+		return nil, err
+	}
+	return report.snapshot(scope)
 }
 
 // Keep the verified store and opened member together for the whole read.
 type templateReview struct {
-	store *ProgramStore
-	host  templateReviewHost
-	get   func(context.Context, Id) (*ProgramVersion, error)
-	limit int
+	replace func(context.Context, *ProgramTemplateCheckRequest, bool, []byte) error
+	store   *ProgramStore
+	host    templateReviewHost
+	get     func(context.Context, Id) (*ProgramVersion, error)
+	limit   int
 }
 
 // The app supplies a program id only. No fallback to another member or a
 // public release benchmark is permitted when the private view is unavailable.
 func (self *ProgramStanding) openTemplateReview() (*templateReview, error) {
-	host, ok := self.program.TemplateHost.(templateReviewHost)
-	if !ok {
+	if self == nil || self.record == nil {
 		return nil, ErrProgramTemplateUnavailable
 	}
 	_, store, err := self.open()
 	if err != nil {
 		return nil, err
 	}
-	return &templateReview{store: store, host: host, get: store.Get, limit: self.program.TemplateMaxByteCount}, nil
+	checks, _ := self.program.TemplateHost.(ProgramTemplateCheckReader)
+	reports, _ := self.program.TemplateHost.(ProgramTemplateReportReader)
+	host := templateVaultReview{checks: checks, report: reports}
+	review := &templateReview{store: store, host: host, get: store.templateSummaryVersion, limit: self.program.TemplateMaxByteCount}
+	if checks != nil {
+		review.replace = store.replaceTemplateHealth
+	}
+	return review, nil
 }
 
 // A concurrent edit, key loss or cancelled read invalidates the result.
@@ -77,6 +161,9 @@ func (self *templateReview) checks(ctx context.Context, id Id) (*ProgramTemplate
 	snapshot, err := self.host.readChecks(ctx, self.store, version)
 	if err != nil {
 		return nil, err
+	}
+	if snapshot == nil || !reflect.DeepEqual(snapshot.health, version.health) {
+		return nil, ErrProgramStandingHistoryUnproved
 	}
 	view, err := snapshot.view(version, self.limit)
 	if err != nil {
@@ -155,10 +242,20 @@ func (self *templateReview) change(ctx context.Context, request *ProgramTemplate
 	if err != nil {
 		return err
 	}
-	if snapshot == nil || !snapshot.canEdit || snapshot.program != request.ProgramId || snapshot.entry != request.EntryId {
+	if snapshot == nil || self.replace == nil || !snapshot.canEdit || snapshot.program != request.ProgramId || snapshot.entry != request.EntryId {
 		return ErrProgramPersonAct
 	}
-	next, err := request.change(version, snapshot.health, resume, true, self.limit)
+	if !reflect.DeepEqual(snapshot.health, version.health) {
+		return ErrProgramStandingHistoryUnproved
+	}
+	shown, err := snapshot.view(version, self.limit)
+	if err != nil {
+		return err
+	}
+	if !shown.offers(request, resume) {
+		return ErrProgramPersonAct
+	}
+	next, err := request.change(version, version.health, resume, true, self.limit)
 	if err != nil {
 		return err
 	}
@@ -172,5 +269,23 @@ func (self *templateReview) change(ctx context.Context, request *ProgramTemplate
 	if _, err := self.current(ctx, request.ProgramId, request.EntryId); err != nil {
 		return err
 	}
-	return self.host.replaceHealth(ctx, self.store, request, resume, raw)
+	return self.replace(ctx, request, resume, raw)
+}
+
+// Only a button present on this verified page can change the sealed window.
+func (self *ProgramTemplateChecksView) offers(request *ProgramTemplateCheckRequest, resume bool) bool {
+	for _, row := range self.Rows {
+		if row.Health.Rule != request.Rule {
+			continue
+		}
+		if resume {
+			return row.CanResume
+		}
+		for _, finding := range row.Findings {
+			if request.FindingId != nil && finding.Id == *request.FindingId {
+				return finding.CanMark
+			}
+		}
+	}
+	return false
 }

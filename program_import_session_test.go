@@ -21,12 +21,23 @@ import (
 
 // One imported pack, with an independently verified VM for each incarnation.
 type importProviderFixture struct {
-	world    *testEnclaveRouteWorld
-	snapshot sidecar.ProgramSha256
-	capacity sidecar.ProgramImportCapacity
-	current  string
-	approved bool
-	asks     int
+	world                         *testEnclaveRouteWorld
+	snapshot                      sidecar.ProgramSha256
+	capacity                      sidecar.ProgramImportCapacity
+	current                       string
+	approved                      bool
+	asks                          int
+	member, program, billingAgent sidecar.Id
+	machine, model                uint64
+}
+
+// Reading this meter never increments a charge or confers an extra start.
+func (self *importProviderFixture) ImportCharges(ctx context.Context, id sidecar.Id, snapshot sidecar.ProgramSha256) (*sidecar.ProgramImportCharges, error) {
+	return &sidecar.ProgramImportCharges{
+		MemberId: self.member, ProgramId: self.program, BillingAgentId: self.billingAgent,
+		EnclaveId: id, Snapshot: snapshot, Period: self.world.clock.Now().UTC().Format("2006-01"),
+		RunningNanoUsd: &self.machine, ModelNanoUsd: &self.model, Community: self.capacity.Tier == "community",
+	}, ctx.Err()
 }
 
 // The fixture changes plan or usage between wake attempts.
@@ -91,7 +102,7 @@ func (self *importProviderFixture) Stop(ctx context.Context, id sidecar.Id) erro
 // A running turn keeps its VM. Idle stop and a damaged snapshot leave no running VM.
 func TestProgramImportSessionOnFakeProvider(t *testing.T) {
 	world := newTestEnclaveRouteWorld(t, sidecar.ComputePolicyCpuTdx, true)
-	runtime := &importProviderFixture{world: world, snapshot: sha256.Sum256([]byte("fixture snapshot"))}
+	runtime := &importProviderFixture{world: world, member: sidecar.NewId(), program: sidecar.NewId(), billingAgent: sidecar.NewId(), snapshot: sha256.Sum256([]byte("fixture snapshot"))}
 	runtime.capacity.Reset = world.clock.Now().Add(24 * time.Hour)
 	reference := &sidecar.ProgramImportReference{
 		Name: "folding", Task: "build", Enclave: world.enclaveId.String(), Snapshot: runtime.snapshot.String(),

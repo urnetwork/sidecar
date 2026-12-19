@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"reflect"
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -85,15 +86,15 @@ func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId,
 		return nil, ErrProgramStandingNotCovered
 	}
 	selected := program.Template.Selection
-	if selected.ScheduleId != scheduleId || selected.Schedule != grant.Schedule.Trigger || selected.Zone != grant.Schedule.Zone {
+	if selected.DraftChange || grant.Template.DraftChange || selected.ScheduleId != scheduleId || selected.Schedule != grant.Schedule.Trigger || selected.Zone != grant.Schedule.Zone {
 		return nil, ErrProgramStandingNotCovered
 	}
-	request := &ProgramTemplateRequest{Template: grant.Template.Id, Repository: selected.Repository, Trigger: selected.Schedule, Zone: selected.Zone, Update: selected.Update, PreviewSha256: selected.PreviewSha256}
-	preview, err := self.PreviewTemplate(ctx, request)
+	request := &ProgramTemplateRequest{DraftModel: selected.DraftModel, Template: grant.Template.Id, Repository: selected.Repository, Trigger: selected.Schedule, Zone: selected.Zone, Update: selected.Update, PreviewSha256: selected.PreviewSha256}
+	preview, _, _, err := self.planTemplate(ctx, request, start)
 	if err != nil {
 		return nil, err
 	}
-	if !preview.CanInstall || preview.Sha256 != grant.Template.Sha256.String() || preview.Version != grant.Template.Version ||
+	if !preview.matchesReviewers(grant) || !reflect.DeepEqual(preview.Drafts, grant.Template.Drafts) || !preview.CanInstall || preview.Sha256 != grant.Template.Sha256.String() || preview.Version != grant.Template.Version ||
 		!slices.Equal(preview.installPaths(), grant.Template.Files) || preview.PreviewSha256 != selected.PreviewSha256 || preview.Base != selected.Base ||
 		preview.RunnerId != runnerId || preview.Runner != grant.Schedule.RunnerName || preview.Prefix != grant.Template.Prefix ||
 		preview.RunNanoUsd != grant.RunBudget.Amount || preview.MonthNanoUsd != grant.MonthBudget.Amount || preview.Model != selected.Model {

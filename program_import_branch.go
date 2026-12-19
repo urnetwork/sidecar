@@ -98,6 +98,7 @@ func importStripAttribution(text string, models []string) (string, error) {
 // object reader has no capability to fetch missing objects from a remote.
 type importGitReader struct{ source EvsGitObjectSource }
 
+// Read only the exact EVS tree or commit named by the approved reference.
 func (self importGitReader) ReadGitObject(ctx context.Context, id EvsGitOid) (string, []byte, error) {
 	kind, raw, err := self.source.ReadGitObject(ctx, id)
 	if err != nil {
@@ -109,6 +110,7 @@ func (self importGitReader) ReadGitObject(ctx context.Context, id EvsGitOid) (st
 	return kind, raw, nil
 }
 
+// A tree id cannot stand in for an authenticated commit.
 func (self importGitReader) commit(ctx context.Context, id EvsGitOid) (*EvsGitCommit, error) {
 	kind, raw, err := self.ReadGitObject(ctx, id)
 	if err != nil {

@@ -32,6 +32,7 @@ func TestProgramProtoFields(t *testing.T) {
 		{message: &ProgramBody{}, name: "starting_prompt", number: 18},
 		{message: &ProgramBody{}, name: "deadline_seconds", number: 19},
 		{message: &ProgramBody{}, name: "item_deadline_seconds", number: 20},
+		{message: &ProgramBody{}, name: "template_health_json", number: 21},
 		{message: &ProgramAgentBody{}, name: "plan_model_picked", number: 3},
 		{message: &ProgramScheduleBody{}, name: "last_time_millis", number: 15},
 		{message: &ProgramScheduleBody{}, name: "narrowed_scope_json", number: 16},
@@ -152,7 +153,7 @@ func TestProgramWorkDescriptorAndPreviousReader(t *testing.T) {
 	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
 	for _, message := range prior.GetMessageType() {
 		if message.GetName() == "ProgramBody" {
-			if len(message.GetField()) != 20 {
+			if len(message.GetField()) != 21 {
 				t.Fatal("unexpected ProgramBody field count")
 			}
 			for index, field := range message.GetField() {
@@ -260,6 +261,113 @@ func TestProgramDeadlinePreviousReader(t *testing.T) {
 		reopened := &ProgramBody{}
 		if err != nil || proto.Unmarshal(kept, reopened) != nil || !proto.Equal(reopened, current) {
 			t.Fatalf("forwarded deadline changed %+v", reopened)
+		}
+	}
+}
+
+// Exercise the prior 15-field reader, including the previous nested agent.
+// This is a wire round trip. A reader that drops unknown fields cannot rely
+// on its resulting bytes to approve or replace a newer sealed manifest.
+func TestProgramVersionPreviousReader(t *testing.T) {
+	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
+	for _, message := range prior.GetMessageType() {
+		switch message.GetName() {
+		case "ProgramBody":
+			message.Field = message.Field[:15]
+		case "ProgramAgentBody":
+			message.Field = message.Field[:2]
+		}
+	}
+	file, err := protodesc.NewFile(prior, protoregistry.GlobalFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := proto.MarshalOptions{Deterministic: true}
+	for _, current := range []*ProgramBody{
+		{Kind: 1, StartingPrompt: "draft", DeadlineSeconds: 1800, Agents: []*ProgramAgentBody{{Role: "entry", PlanModelPicked: true}}},
+		{Kind: 4, TemplateJson: []byte("{}"), ItemDeadlineSeconds: 7200},
+		{Kind: 5, ImportJson: []byte("{}")},
+	} {
+		want := proto.Clone(current).(*ProgramBody)
+		want.StartingPrompt = ""
+		want.TemplateJson = nil
+		want.ImportJson = nil
+		want.DeadlineSeconds = 0
+		want.ItemDeadlineSeconds = 0
+		for _, agent := range want.Agents {
+			agent.PlanModelPicked = false
+		}
+		wire, err := encode.Marshal(current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, discard := range []bool{false, true} {
+			old := dynamicpb.NewMessage(file.Messages().ByName("ProgramBody"))
+			decode := proto.UnmarshalOptions{DiscardUnknown: discard}
+			if err := decode.Unmarshal(wire, old); err != nil {
+				t.Fatal(err)
+			}
+			expected := current
+			if discard {
+				expected = want
+			}
+			kept, err := encode.Marshal(old)
+			reopened := &ProgramBody{}
+			if err != nil || proto.Unmarshal(kept, reopened) != nil || !proto.Equal(reopened, expected) {
+				t.Fatalf("prior reader changed kind %d with discard=%t", current.Kind, discard)
+			}
+		}
+	}
+}
+
+// Field 21 must survive a legacy transport. A projection that has lost
+// the private health data cannot be reused as an execution approval.
+func TestProgramHealthPreviousReader(t *testing.T) {
+	current := &ProgramBody{Kind: 4, TemplateJson: []byte("{}")}
+	field := current.ProtoReflect().Descriptor().Fields().ByNumber(21)
+	if field == nil || field.Kind() != protoreflect.BytesKind || field.IsList() || field.HasPresence() || field.ContainingOneof() != nil {
+		t.Fatal("expected one implicit bytes field for private health")
+	}
+	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
+	for _, message := range prior.GetMessageType() {
+		if message.GetName() == "ProgramBody" {
+			if len(message.GetField()) != 21 || message.GetField()[20].GetNumber() != 21 {
+				t.Fatal("unexpected ProgramBody field order")
+			}
+			message.Field = message.Field[:20]
+		}
+	}
+	file, err := protodesc.NewFile(prior, protoregistry.GlobalFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := proto.MarshalOptions{Deterministic: true}
+	legacy, err := encode.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.TemplateHealthJson = []byte(`{"rules":[]}`)
+	wire, err := encode.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := append([]byte{0xaa, 0x01, byte(len(current.TemplateHealthJson))}, current.TemplateHealthJson...)
+	if !bytes.Equal(wire, append(bytes.Clone(legacy), extra...)) {
+		t.Fatal("private health did not append field 21")
+	}
+	for _, discard := range []bool{false, true} {
+		old := dynamicpb.NewMessage(file.Messages().ByName("ProgramBody"))
+		decode := proto.UnmarshalOptions{DiscardUnknown: discard}
+		if err := decode.Unmarshal(wire, old); err != nil {
+			t.Fatal(err)
+		}
+		expected, unknown := wire, extra
+		if discard {
+			expected, unknown = legacy, nil
+		}
+		kept, err := encode.Marshal(old)
+		if err != nil || !bytes.Equal(old.GetUnknown(), unknown) || !bytes.Equal(kept, expected) {
+			t.Fatalf("legacy health behavior changed with discard=%t", discard)
 		}
 	}
 }

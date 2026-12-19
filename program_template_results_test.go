@@ -92,17 +92,17 @@ func TestProgramTemplateReaderVerdicts(t *testing.T) {
 // Weekly mutation scores are ratios. Coverage is shown but it does not
 // replace five passes, an assertion or a failed run against the mutant.
 func TestProgramTemplateMutationGate(t *testing.T) {
-	test := templateMutantTest{Built: true, Passes: [5]bool{true, true, true, true, true}, FailedOnMutant: true, Asserts: true}
+	test := ProgramTemplateMutantTest{Built: true, Passes: [5]bool{true, true, true, true, true}, FailedOnMutant: true, Asserts: true}
 	if !test.accepted() {
 		t.Fatal("valid test refused")
 	}
-	for _, change := range []func(*templateMutantTest){
-		func(test *templateMutantTest) { test.Passes[3] = false },
-		func(test *templateMutantTest) { test.Built = false },
-		func(test *templateMutantTest) { test.FailedOnMutant = false },
-		func(test *templateMutantTest) { test.Asserts = false },
-		func(test *templateMutantTest) { test.Duplicate = true },
-		func(test *templateMutantTest) { test.Equivalent = true },
+	for _, change := range []func(*ProgramTemplateMutantTest){
+		func(test *ProgramTemplateMutantTest) { test.Passes[3] = false },
+		func(test *ProgramTemplateMutantTest) { test.Built = false },
+		func(test *ProgramTemplateMutantTest) { test.FailedOnMutant = false },
+		func(test *ProgramTemplateMutantTest) { test.Asserts = false },
+		func(test *ProgramTemplateMutantTest) { test.Duplicate = true },
+		func(test *ProgramTemplateMutantTest) { test.Equivalent = true },
 	} {
 		candidate := test
 		change(&candidate)
@@ -110,8 +110,8 @@ func TestProgramTemplateMutationGate(t *testing.T) {
 			t.Fatal("unsafe mutant test")
 		}
 	}
-	previous := templateMutationScore{Killed: 71, Covered: 100}
-	if !(templateMutationScore{Killed: 142, Covered: 200}).keeps(previous) || (templateMutationScore{Killed: 141, Covered: 200}).keeps(previous) || (templateMutationScore{}).keeps(previous) {
+	previous := ProgramTemplateMutationScore{Killed: 71, Covered: 100}
+	if !(ProgramTemplateMutationScore{Killed: 142, Covered: 200}).keeps(previous) || (ProgramTemplateMutationScore{Killed: 141, Covered: 200}).keeps(previous) || (ProgramTemplateMutationScore{}).keeps(previous) {
 		t.Fatal("mutation regression")
 	}
 }

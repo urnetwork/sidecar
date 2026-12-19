@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// Personal reviews carry the offer the person saw. The release and the
-// link cannot choose it. It never becomes part of a shared import reference.
+// An offer is private to the enrolled network. The machine and the model
+// are both charged against this import, never against a shared reference.
 package sidecar
 
 import (
@@ -10,18 +10,77 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The public values of the signed enclave offer, in nano-USD per running hour.
+// The machine price is per running hour, in nano-USD. Stopped time is free.
 type ProgramImportOffer struct {
-	Provider     string `json:"provider"`
-	Label        string `json:"label"`
-	PricePerHour uint64 `json:"price_per_hour"`
+	Provider     string                  `json:"provider"`
+	Label        string                  `json:"label"`
+	PricePerHour uint64                  `json:"price_per_hour"`
+	ModelPrice   ProgramImportModelPrice `json:"model_price"`
 }
 
-// A review is useful only while the quoted shape is available from this network.
+// The network's current signed prices for the specific gateway model.
+type ProgramImportModelPrice struct {
+	Model                        string `json:"model"`
+	InputNanoUsdPerMillion       int64  `json:"input_nano_usd_per_million"`
+	OutputNanoUsdPerMillion      int64  `json:"output_nano_usd_per_million"`
+	CachedInputNanoUsdPerMillion int64  `json:"cached_input_nano_usd_per_million"`
+}
+
+// The same enrolled member supplies both the machine and the gateway offer.
+type ProgramImportPriceReader interface {
+	ImportModelPrice(ctx context.Context, model string) (ProgramImportModelPrice, error)
+}
+
+// Use the actual catalog and the canonical gateway name that the review
+// approved. A login, a plan, a local model or an alias cannot stand in.
+func (self *Sidecar) ImportModelPrice(ctx context.Context, model string) (ProgramImportModelPrice, error) {
+	router, err := self.InferRouter()
+	if err != nil || router == nil {
+		return ProgramImportModelPrice{}, ErrProgramImportUnavailable
+	}
+	catalog, err := router.Catalog(ctx)
+	if err != nil || catalog == nil {
+		return ProgramImportModelPrice{}, ErrProgramImportUnavailable
+	}
+	resolved, err := catalog.Resolve(model, "")
+	if err != nil || resolved == nil || resolved.Entry == nil || resolved.Alias || resolved.Name != model {
+		return ProgramImportModelPrice{}, ErrProgramImportChanged
+	}
+	entry := resolved.Entry
+	if entry.Remote == nil || entry.Kind != InferCatalogKindTee && entry.Kind != InferCatalogKindDirect {
+		return ProgramImportModelPrice{}, ErrProgramImportChanged
+	}
+	return ProgramImportModelPrice{
+		Model:                        model,
+		InputNanoUsdPerMillion:       entry.Remote.InputNanoUsdPerMillion,
+		OutputNanoUsdPerMillion:      entry.Remote.OutputNanoUsdPerMillion,
+		CachedInputNanoUsdPerMillion: entry.Remote.CachedInputNanoUsdPerMillion,
+	}, nil
+}
+
+// Refuse missing prices before displaying a machine-only quote.
+func importModelPrice(ctx context.Context, gate ProgramImportGate, model string) (ProgramImportModelPrice, error) {
+	reader, ok := gate.(ProgramImportPriceReader)
+	if !ok || model == "" {
+		return ProgramImportModelPrice{}, ErrProgramImportUnavailable
+	}
+	price, err := reader.ImportModelPrice(ctx, model)
+	if err != nil {
+		return ProgramImportModelPrice{}, err
+	}
+	if price.Model != model || price.InputNanoUsdPerMillion <= 0 || price.OutputNanoUsdPerMillion <= 0 ||
+		price.CachedInputNanoUsdPerMillion < 0 || price.CachedInputNanoUsdPerMillion > price.InputNanoUsdPerMillion {
+		return ProgramImportModelPrice{}, ErrProgramImportChanged
+	}
+	return price, nil
+}
+
+// A review is useful only while both quoted prices are available from this network.
 func (self *ProgramPackReview) quote(ctx context.Context, gate ProgramImportGate) error {
 	if self == nil || self.Reference == nil || self.Reference.Fields == nil || gate == nil {
 		return ErrProgramImportUnavailable
 	}
+	self.Offer = nil
 	action, err := gate.EnclaveOffer(ctx, self.Reference.Fields.Size)
 	if err != nil {
 		return err
@@ -30,28 +89,46 @@ func (self *ProgramPackReview) quote(ctx context.Context, gate ProgramImportGate
 		approvalComputeEnclaveCheck(SidecarActionEnclaveCreate, action.Enclave) != nil || action.Enclave.PricePerHour == 0 {
 		return ErrProgramImportChanged
 	}
-	self.Offer = importOffer(action.Enclave)
+	price, err := importModelPrice(ctx, gate, self.Reference.Fields.Model)
+	if err != nil {
+		return err
+	}
+	self.Offer = importOffer(action.Enclave, price)
 	return nil
 }
 
-func importOffer(enclave *protocol.EnclaveFields) *ProgramImportOffer {
-	return &ProgramImportOffer{Provider: enclave.Provider, Label: enclave.Label, PricePerHour: enclave.PricePerHour}
+// A review displays the same per-hour and per-token rates that Get checks.
+func importOffer(enclave *protocol.EnclaveFields, price ProgramImportModelPrice) *ProgramImportOffer {
+	return &ProgramImportOffer{Provider: enclave.Provider, Label: enclave.Label, PricePerHour: enclave.PricePerHour, ModelPrice: price}
 }
 
-// Recheck the offer actually sent for approval, including a provider change
-// between detection and Get. No earlier availability check can authorize it.
+// The kind 19 offer and pinned model must match the displayed review.
 type reviewedImportGate struct {
 	ProgramImportGate
 	shown ProgramImportOffer
 }
 
+// Recheck both rates before presenting the create action for approval.
 func (self *reviewedImportGate) EnclaveOffer(ctx context.Context, size string) (*protocol.CanonicalAction, error) {
 	action, err := self.ProgramImportGate.EnclaveOffer(ctx, size)
 	if err != nil {
 		return nil, err
 	}
-	if action == nil || action.Enclave == nil || *importOffer(action.Enclave) != self.shown {
+	price, err := importModelPrice(ctx, self.ProgramImportGate, self.shown.ModelPrice.Model)
+	if err != nil || action == nil || action.Enclave == nil || *importOffer(action.Enclave, price) != self.shown {
 		return nil, ErrProgramImportChanged
 	}
 	return action, nil
+}
+
+// The person may have waited on a different device for approval. Check
+// the same model rate again before a setup command can run.
+func (self *reviewedImportGate) CreateImport(ctx context.Context, action *StoredCanonicalAction, run func(context.Context, Id, *StoredCanonicalAction, ProgramImportEnclave) error) error {
+	return self.ProgramImportGate.CreateImport(ctx, action, func(ctx context.Context, id Id, approved *StoredCanonicalAction, enclave ProgramImportEnclave) error {
+		price, err := importModelPrice(ctx, self.ProgramImportGate, self.shown.ModelPrice.Model)
+		if err != nil || price != self.shown.ModelPrice {
+			return ErrProgramImportChanged
+		}
+		return run(ctx, id, approved, enclave)
+	})
 }

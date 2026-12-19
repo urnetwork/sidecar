@@ -347,7 +347,8 @@ type ProgramPageRun struct {
 // A program's page (T14). It carries no agent's instructions.
 type ProgramPage struct {
 	// A signed upgrade the person may preview. No update is automatic.
-	TemplateUpdate *ProgramTemplateUpdate `json:"template_update,omitempty"`
+	TemplateDrafts *ProgramTemplateDraftSettings `json:"template_drafts,omitempty"`
+	TemplateUpdate *ProgramTemplateUpdate        `json:"template_update,omitempty"`
 	// Always present on an authoritative page. An older daemon that
 	// omitted this property gives no evidence of a finite run.
 	OpenEnded *bool `json:"open_ended,omitempty"`
@@ -617,7 +618,7 @@ func (self *ProgramList) placeOf(sidecarId Id, host string, enclave bool) Progra
 func (self *ProgramList) row(read *programListRead, version *ProgramVersion, agents []*programLiveAgent) *ProgramListRow {
 	program := version.Program
 	row := &ProgramListRow{
-		TemplateOrigin: program.templateProvenance(),
+		TemplateOrigin: program.templateListProvenance(version.EntryId),
 		Id:             program.Id, Name: program.Name, Kind: program.Kind, Source: program.Source, Parent: program.Parent,
 		Favorite: program.Favorite, Trusted: program.Trusted, Places: []ProgramListPlace{},
 		Schedule: read.schedules[program.Id], ProblemCount: read.problemCounts[program.Id.String()],
@@ -870,6 +871,9 @@ func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **Prog
 	}
 	if !self.tagged() {
 		page.TemplateUpdate = program.templateUpdate(version.EntryId)
+		if schedule := page.Schedule; schedule != nil && schedule.ProgramId == program.Id && !schedule.Paused && schedule.WaitsOn == "" && templateDraftIdle(schedule.LastOutcome) && program.canChangeTemplateDrafts() {
+			page.TemplateDrafts = &ProgramTemplateDraftSettings{ProgramId: program.Id, EntryId: version.EntryId, Repository: program.Template.Selection.Repository, Version: program.Template.Version, DraftModel: program.Template.Selection.DraftModel}
+		}
 	}
 	if self.sources.ValidatePick != nil && self.sources.Put != nil && !self.tagged() {
 		page.Pick = programPickOf(version)

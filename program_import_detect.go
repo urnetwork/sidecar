@@ -328,6 +328,12 @@ func (tree importTree) licence(folder string) string {
 				return "MIT"
 			case "SPDX-License-Identifier: Apache-2.0":
 				return "Apache-2.0"
+			case "SPDX-License-Identifier: CC-BY-4.0":
+				return "CC-BY-4.0"
+			case "SPDX-License-Identifier: CC-BY-SA-4.0":
+				return "CC-BY-SA-4.0"
+			case "SPDX-License-Identifier: MPL-2.0":
+				return "MPL-2.0"
 			case "SPDX-License-Identifier: BSD-3-Clause":
 				return "BSD-3-Clause"
 			}

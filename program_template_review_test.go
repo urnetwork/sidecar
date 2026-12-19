@@ -42,7 +42,7 @@ func (self *testTemplateReviewHost) readReport(context.Context, *ProgramStore, *
 }
 
 // Capture the exact prospective field, without manufacturing any credentials.
-func (self *testTemplateReviewHost) replaceHealth(ctx context.Context, store *ProgramStore, request *ProgramTemplateCheckRequest, resume bool, raw []byte) error {
+func (self *testTemplateReviewHost) replaceHealth(ctx context.Context, request *ProgramTemplateCheckRequest, resume bool, raw []byte) error {
 	if request.EntryId != self.version.EntryId || !resume || request.FindingId != nil || self.written != nil {
 		return ErrProgramInvalid
 	}
@@ -53,10 +53,10 @@ func (self *testTemplateReviewHost) replaceHealth(ctx context.Context, store *Pr
 // Exercise the full read and edit path, including the second vault lookup.
 func TestProgramTemplateReviewPrivate(t *testing.T) {
 	run, _ := testTemplatePausedRun(t)
-	version := &ProgramVersion{EntryId: NewId(), Program: &Program{Kind: ProgramKindTemplate, Id: NewId(), Template: run.template}}
+	version := &ProgramVersion{health: run.health, EntryId: NewId(), Program: &Program{Kind: ProgramKindTemplate, Id: NewId(), Template: run.template}}
 	id := version.Program.Id
 	host := &testTemplateReviewHost{version: version, snapshot: &templateCheckSnapshot{program: id, entry: version.EntryId, health: run.health}}
-	service := &templateReview{host: host, get: host.get, limit: run.settings.TemplateMaxByteCount}
+	service := &templateReview{host: host, get: host.get, replace: host.replaceHealth, limit: run.settings.TemplateMaxByteCount}
 	request := &ProgramTemplateCheckRequest{ProgramId: id, EntryId: version.EntryId, Rule: "Go/lint"}
 	standing := &ProgramStanding{}
 	if err := standing.ResumeTemplateCheck(t.Context(), request, false); !errors.Is(err, ErrProgramConfirmationRequired) {
@@ -75,6 +75,14 @@ func TestProgramTemplateReviewPrivate(t *testing.T) {
 		t.Fatal("read-only viewer", err)
 	}
 	host.snapshot.canEdit = true
+	host.snapshot.health = nil
+	if _, err := service.checks(t.Context(), id); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
+		t.Fatal("missing sealed health was displayed", err)
+	}
+	if err := service.change(t.Context(), request, true); !errors.Is(err, ErrProgramStandingHistoryUnproved) || host.written != nil {
+		t.Fatal("missing sealed health allowed a tap", err)
+	}
+	host.snapshot.health = run.health
 	host.reject = host.reads + 2
 	if _, err := service.checks(t.Context(), id); !errors.Is(err, ErrProgramVersionConflict) {
 		t.Fatal("stale review", err)

@@ -14,32 +14,34 @@ import (
 // The approval's immutable limits. The host may inspect its copy of the
 // approval without changing this record or enlarging a child's authority.
 type programScheduledRun struct {
-	threads       programScheduledThreads
-	cheapestBy    bool
-	runner        *Sidecar
-	runnerId      Id
-	refresh       func(context.Context) (*ProgramScheduledStart, error)
-	life          programScheduledExecution
-	review        func(context.Context, *HarnessCall) (*programStandingDecision, error)
-	fetchHosts    []string
-	clock         Clock
-	deadline      time.Time
-	pauseLimit    time.Duration
-	program       Id
-	approval      Id
-	schedule      Id
-	root          Id
-	models        map[string]string
-	disclosures   map[string]ProgramStandingAgent
-	reviewers     map[string]ProgramStandingReviewer
-	reviewGoal    string
-	reviewTasks   map[string]string
-	reviewWorkers []string
-	manifest      ProgramSha256
-	version       Id
-	tools         []string
-	runNanoUsd    uint64
-	monthNanoUsd  uint64
+	// Bound only by a verified template claim, never by a caller of Start.
+	templateScheduler *ProgramScheduler
+	threads           programScheduledThreads
+	cheapestBy        bool
+	runner            *Sidecar
+	runnerId          Id
+	refresh           func(context.Context) (*ProgramScheduledStart, error)
+	life              programScheduledExecution
+	review            func(context.Context, *HarnessCall) (*programStandingDecision, error)
+	fetchHosts        []string
+	clock             Clock
+	deadline          time.Time
+	pauseLimit        time.Duration
+	program           Id
+	approval          Id
+	schedule          Id
+	root              Id
+	models            map[string]string
+	disclosures       map[string]ProgramStandingAgent
+	reviewers         map[string]ProgramStandingReviewer
+	reviewGoal        string
+	reviewTasks       map[string]string
+	reviewWorkers     []string
+	manifest          ProgramSha256
+	version           Id
+	tools             []string
+	runNanoUsd        uint64
+	monthNanoUsd      uint64
 }
 
 // Copy the checked terms before invoking the host. An approval by itself

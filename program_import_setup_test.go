@@ -37,6 +37,14 @@ type importRunnerFixture struct {
 	saved         []*ProgramImportProgress
 }
 
+// The enrolled gateway supplies all three per-million prices.
+func (self *importRunnerFixture) ImportModelPrice(ctx context.Context, model string) (ProgramImportModelPrice, error) {
+	if model != "fixture-model" {
+		return ProgramImportModelPrice{}, ErrProgramImportChanged
+	}
+	return ProgramImportModelPrice{Model: model, InputNanoUsdPerMillion: 1_000_000, OutputNanoUsdPerMillion: 3_000_000, CachedInputNanoUsdPerMillion: 200_000}, nil
+}
+
 // No source, commit or values are needed to obtain a signed price.
 func (self *importRunnerFixture) EnclaveOffer(ctx context.Context, size string) (*protocol.CanonicalAction, error) {
 	action := testComputeActions(self.t)[SidecarActionEnclaveCreate]

@@ -81,6 +81,7 @@ type programManifest struct {
 	Work           json.RawMessage        `json:"work,omitempty"`
 	StartingPrompt string                 `json:"starting_prompt,omitempty"`
 	Template       *ProgramTemplate       `json:"template,omitempty"`
+	Import         json.RawMessage        `json:"import,omitempty"`
 }
 
 // Freezes the declared work as the bytes shared by the body, the archive and the execution manifest. Nil settings
@@ -113,6 +114,10 @@ func programManifestSha256WithWork(program *Program, work []byte) ([sha256.Size]
 	if program == nil {
 		return [sha256.Size]byte{}, fmt.Errorf("%w: no manifest", ErrProgramInvalid)
 	}
+	importBytes, err := program.importBytes()
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
 	if err := program.checkDeadlines(); err != nil {
 		return [sha256.Size]byte{}, err
 	}
@@ -127,6 +132,7 @@ func programManifestSha256WithWork(program *Program, work []byte) ([sha256.Size]
 		Agents:         make([]programManifestAgent, 0, len(program.Agents)),
 		Edges:          append([]ProgramEdge{}, program.Edges...),
 		Template:       program.Template,
+		Import:         importBytes,
 	}
 	if len(work) != 0 {
 		manifest.Work = work

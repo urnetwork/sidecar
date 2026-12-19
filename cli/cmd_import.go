@@ -17,8 +17,13 @@ import (
 // Registers the command and its local control operations. No MCP method installs an import.
 func init() {
 	registerUrCommand(&urCommand{name: "import", summary: "review a public skill pack and run it in its own enclave", usage: `  ur import list [--json] [--network=<net>]
+  ur import featured [--category=<category>] [--json] [--network=<net>]
+  ur import update <import> [--keep=<item>]... [--dry-run] [--json] [--network=<net>]
+  ur import remove <import> [--network=<net>]
+  ur import keep <import> [--network=<net>]
   ur import show <import> [--json] [--network=<net>]
-  ur import <source> [--harness=<h>] [--model=<model>] [--ref=<ref>] [--name=<name>] [--size=<shape>] [--egress=<mode>] [--repo=<repo> | --no-repo] [--on=<item>]... [--off=<item>]... [--env=<pair>]... [--idle=<minutes>] [--budget=<usd>] [--dry-run] [--json] [--network=<net>]`, run: runUrImport})
+  ur import <source> [--harness=<h>] [--model=<model>] [--ref=<ref>] [--name=<name>] [--size=<shape>] [--egress=<mode>] [--repo=<repo> | --no-repo] [--on=<item>]... [--off=<item>]... [--env=<pair>]... [--idle=<minutes>] [--budget=<usd>] [--dry-run] [--json] [--network=<net>]
+  ur import [--network=<net>]`, run: runUrImport})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, func(target urDaemonTarget) []*sidecar.DaemonMethod {
 		if network, ok := target.(*urDaemonNetwork); ok {
 			return sidecar.ProgramPackDaemonMethods(network.daemon)
@@ -85,6 +90,10 @@ func urImportText(review *sidecar.ProgramPackReview) string {
 	fmt.Fprintf(&text, "%s  %s\n%s  %s\nCommit %s\nTree %x\n", ref.Name, strings.Join(fields.Formats, ", "), fields.Source, fields.Ref, fields.Commit, fields.TreeSha256)
 	if review.Offer != nil {
 		fmt.Fprintf(&text, "%s  %s  %s per running hour\n", review.Offer.Provider, review.Offer.Label, urProgramBudgetUsd(review.Offer.PricePerHour))
+		price := review.Offer.ModelPrice
+		if price.Model != "" && price.Model == fields.Model && price.InputNanoUsdPerMillion > 0 && price.OutputNanoUsdPerMillion > 0 && price.CachedInputNanoUsdPerMillion >= 0 {
+			fmt.Fprintf(&text, "Per million tokens %s input, %s cached input, %s output\n", urProgramBudgetUsd(uint64(price.InputNanoUsdPerMillion)), urProgramBudgetUsd(uint64(price.CachedInputNanoUsdPerMillion)), urProgramBudgetUsd(uint64(price.OutputNanoUsdPerMillion)))
+		}
 	}
 	fmt.Fprintf(&text, "%s on %s  %s\nIdle stop %d minutes, %s a month, nothing while stopped\n", fields.Harness, fields.Model, fields.Size, fields.IdleStop, urProgramBudgetUsd(fields.BudgetMonth))
 	for _, item := range review.Items {
@@ -116,6 +125,9 @@ func urImportText(review *sidecar.ProgramPackReview) string {
 
 // Shows installed states or requests a read-only preview, then takes the person's answer from the tty.
 func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if urOptionBool(options, "featured") || urOptionBool(options, "update") || urOptionBool(options, "remove") || urOptionBool(options, "keep") {
+		return runUrPackChange(ctx, cli, options)
+	}
 	asJson := urOptionBool(options, "--json")
 	if urOptionBool(options, "list") || urOptionBool(options, "show") {
 		request := &sidecar.ProgramPackRequest{Network: urOptionString(options, "--network"), Input: urOptionString(options, "<import>")}
@@ -131,12 +143,25 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				return sidecar.ErrProgramImportTree
 			}
 			ref := row.Reference
+			if ref.Fields.Featured != nil {
+				var notice *sidecar.ProgramImportNotice
+				lookup := &sidecar.ProgramPackChange{Network: request.Network, Input: ref.Name}
+				if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackWarning, lookup, false, &notice); err != nil {
+					return err
+				}
+				if notice != nil {
+					cli.printf("%s\n", sidecar.HarnessSanitizeLine("Warning for "+ref.Name+"  "+notice.Withdrawal.Reason+"  "+notice.Withdrawal.Advice))
+				}
+			}
 			cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s  %s  %s  %s this month", ref.Name, row.Phase, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit, urProgramBudgetUsd(row.MonthSpentNanoUsd))))
 			if request.Input != "" {
 				cli.printf("%s", urImportText(&sidecar.ProgramPackReview{Reference: ref}))
 			}
 		}
 		return nil
+	}
+	if urOptionString(options, "<source>") == "" {
+		return cli.chooseSkill(ctx, urOptionString(options, "--network"))
 	}
 	request, err := urImportRequest(options)
 	if err != nil {
@@ -156,7 +181,13 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("%s", urImportText(review))
 		return nil
 	}
-	if err := urImportNotices(ctx, cli, request.Network, review.Offer); err != nil {
+	return confirmUrImport(ctx, cli, request.Network, review, asJson)
+}
+
+// Both a public link and a received reference use the same private
+// disclosures, displayed offer, terminal question and pinned Get.
+func confirmUrImport(ctx context.Context, cli *urCli, network string, review *sidecar.ProgramPackReview, asJson bool) error {
+	if err := urImportNotices(ctx, cli, network, review.Offer); err != nil {
 		return err
 	}
 	tty, err := cli.openTty()
@@ -173,7 +204,7 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	state := &sidecar.ProgramImportProgress{}
-	exact := &sidecar.ProgramPackRequest{Network: request.Network, Reference: review.Reference, Offer: review.Offer}
+	exact := &sidecar.ProgramPackRequest{Network: network, Reference: review.Reference, Offer: review.Offer}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackGet, exact, true, state); err != nil {
 		return err
 	}

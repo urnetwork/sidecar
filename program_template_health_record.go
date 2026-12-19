@@ -17,7 +17,10 @@ import (
 // Only checks with observations consume vault space. The canonical rule order
 // and bounded window make reordered, duplicated and truncated state detectable.
 type templateHealthRecord struct {
-	Rules []templateRuleHealth `json:"rules"`
+	// Only a sealed observation names the originating signed run. A later
+	// personal edit carries the reference, but can never issue a new one.
+	Observed *templateHealthOrigin `json:"observed,omitempty"`
+	Rules    []templateRuleHealth  `json:"rules"`
 }
 
 // A language can select different invocations of the same tool. Keep those
@@ -68,6 +71,9 @@ func (self *templateHealthRecord) encode(template *ProgramTemplate, limit int) (
 	}
 	revisions, err := templateCheckRevisions(template)
 	if err != nil || len(self.Rules) == 0 || len(self.Rules) > len(revisions) {
+		return nil, ErrProgramInvalid
+	}
+	if self.Observed != nil && !self.Observed.valid() {
 		return nil, ErrProgramInvalid
 	}
 	seen := map[Id]bool{}

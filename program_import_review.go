@@ -142,6 +142,12 @@ func (self *ProgramSettings) DetectProgramImport(ctx context.Context, reader Pro
 
 // Chooses a known harness, checks the member's gateway and ceilings, then binds all enabled folders.
 func (self *importCheckout) review(ctx context.Context, source *importSource, policy ProgramImportPolicy, options ProgramImportOptions) (*ProgramPackReview, error) {
+	return self.reviewEntry(ctx, source, policy, options, nil)
+}
+
+// A featured review can only narrow to the skill folders in the pinned
+// release. Ordinary links keep their choices and cannot use a reserved name.
+func (self *importCheckout) reviewEntry(ctx context.Context, source *importSource, policy ProgramImportPolicy, options ProgramImportOptions, entry *featuredReview) (*ProgramPackReview, error) {
 	if policy == nil {
 		return nil, ErrProgramImportTree
 	}
@@ -149,6 +155,11 @@ func (self *importCheckout) review(ctx context.Context, source *importSource, po
 	found, err := self.tree.detect(policy.ImageSkills(ctx))
 	if err != nil {
 		return nil, err
+	}
+	if entry != nil {
+		if err := entry.configure(found, self, &options); err != nil {
+			return nil, err
+		}
 	}
 	harness := cmp.Or(options.Harness, found.harness)
 	if !slices.Contains([]string{"codex", "claude"}, harness) {
@@ -169,6 +180,24 @@ func (self *importCheckout) review(ctx context.Context, source *importSource, po
 	}
 	name := cmp.Or(options.Name, settings.importName(source.name))
 	review := &ProgramPackReview{Reference: &ProgramImportReference{Name: name, Task: "build", Fields: fields}, Items: found.items, Hosts: self.setupHosts()}
+	if entry == nil {
+		near, err := featuredNameReview(name)
+		if err != nil {
+			return nil, err
+		}
+		if near != "" {
+			review.Notices = append(review.Notices, "This isn't the featured "+near+". It comes from "+source.address+".")
+		}
+	} else {
+		fields.Featured, err = entry.reference()
+		if err != nil {
+			return nil, err
+		}
+		review.Hosts = maps.Clone(self.hosts)
+		for _, host := range entry.Pin.Hosts {
+			review.Hosts[host] = "reviewed package source"
+		}
+	}
 	if options.SetupHosts != nil {
 		hosts := map[string]string{}
 		for _, host := range options.SetupHosts {
@@ -230,6 +259,11 @@ func (self *importCheckout) review(ctx context.Context, source *importSource, po
 		review.Notices = append(review.Notices, "The network's internet can still carry telemetry or update checks without a known switch.")
 	}
 	review.Notices = append(review.Notices, importReach(fields.Egress))
+	if entry != nil {
+		if len(fields.Licences) != len(entry.Pin.Folders) || entry.verifyCheckout(self, fields) != nil {
+			return nil, errFeaturedInvalid
+		}
+	}
 	if err := CheckCanonicalActionDetail5(nil, review.Reference.detail()); err != nil {
 		return nil, err
 	}
@@ -270,8 +304,12 @@ func (self *ProgramSettings) ReviewSharedImport(ctx context.Context, reader Prog
 
 // Fetches the exact reviewed commit and rechecks every digest and licence before placing anything.
 func (self *ProgramSettings) verifyImport(ctx context.Context, reader ProgramImportReader, policy ProgramImportPolicy, reference *ProgramImportReference) (*importCheckout, *ProgramPackReview, error) {
-	if CheckCanonicalActionDetail5(nil, reference.detail()) != nil || reference.Task != "build" || reference.Fields.Featured != nil || reference.Removed {
+	if CheckCanonicalActionDetail5(nil, reference.detail()) != nil || reference.Task != "build" || reference.Removed {
 		return nil, nil, ErrProgramImportChanged
+	}
+	entry, err := featuredImportReview(policy, reference)
+	if err != nil {
+		return nil, nil, err
 	}
 	source, err := parseImportSource(reference.Fields.Source)
 	if err != nil {
@@ -282,7 +320,7 @@ func (self *ProgramSettings) verifyImport(ctx context.Context, reader ProgramImp
 	if err != nil || !bytes.Equal(reference.Fields.TreeSha256, checkout.digest[:]) {
 		return nil, nil, ErrProgramImportChanged
 	}
-	review, err := checkout.review(ctx, source, policy, reference.options())
+	review, err := checkout.reviewEntry(ctx, source, policy, reference.options(), entry)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -368,7 +406,16 @@ func (self *ProgramSettings) ExportImportReference(reference *ProgramImportRefer
 // No graph, history, supplementary bytes or unknown fields can travel with a shared reference.
 func (self *ProgramSettings) ReadImportReference(data []byte) (*ProgramImportReference, error) {
 	members, _, err := readAgentxStagedMembersAndDigest(bytes.NewReader(data), self, nil)
-	if err != nil || len(members) != 1 || members["agentx.json"].kind != agentxManifestMember {
+	if err != nil {
+		return nil, ErrProgramImportTree
+	}
+	return readImportReferenceMembers(members)
+}
+
+// Verify the original manifest bytes before releasing bounded staging.
+// A graph, directory, history or other extra member invalidates a reference.
+func readImportReferenceMembers(members map[string]agentxMember) (*ProgramImportReference, error) {
+	if len(members) != 1 || members["agentx.json"].kind != agentxManifestMember {
 		return nil, ErrProgramImportTree
 	}
 	raw, err := members["agentx.json"].contents()

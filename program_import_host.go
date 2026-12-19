@@ -33,6 +33,7 @@ const (
 
 // Parameters shared by the person's CLI and SDK. Get accepts a pinned preview only.
 type ProgramPackRequest struct {
+	Copy      *ProgramImportReference `json:"copy,omitempty"`
 	Offer     *ProgramImportOffer     `json:"offer,omitempty"`
 	Network   string                  `json:"network,omitempty"`
 	Input     string                  `json:"input,omitempty"`
@@ -60,6 +61,12 @@ func (self *ProgramSettings) detectPack(ctx context.Context, request *ProgramPac
 	}
 	if request == nil || request.Reference != nil || request.Offer != nil {
 		return nil, ErrProgramImportTree
+	}
+	if request.Copy != nil {
+		return self.reviewPackCopy(ctx, request)
+	}
+	if _, reserved := featuredIdentities[request.Input]; reserved {
+		return self.previewFeaturedRequest(ctx, request)
 	}
 	source, err := parseImportSource(request.Input)
 	if err != nil {
@@ -91,16 +98,30 @@ func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImpo
 	if self == nil || self.ImportHost == nil {
 		return nil, ErrProgramImportUnavailable
 	}
-	review, err := self.ReviewSharedImport(ctx, self.ImportHost, self.ImportHost, reference)
+	if reference == nil || reference.Fields == nil || reference.Enclave != "" || reference.Snapshot != "" || reference.Fields.UpdateOf != "" {
+		return nil, ErrProgramImportTree
+	}
+	var review *ProgramPackReview
+	var err error
+	if reference.Fields.Featured == nil {
+		review, err = self.ReviewSharedImport(ctx, self.ImportHost, self.ImportHost, reference)
+	} else {
+		_, review, err = self.verifyImport(ctx, self.ImportHost, self.ImportHost, reference)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if !proto.Equal(review.Reference.detail(), reference.detail()) {
+	if offer.ModelPrice.Model != reference.Fields.Model || !proto.Equal(review.Reference.detail(), reference.detail()) {
 		return nil, ErrProgramImportChanged
 	}
 	state, err := self.GetProgramImport(ctx, &reviewedImportGate{ProgramImportGate: self.ImportHost, shown: offer}, self.ImportHost, review.Reference)
 	if err != nil {
 		return state, err
+	}
+	if self.importStore != nil {
+		if err := self.importStore.saveNewImport(ctx, state); err != nil {
+			return state, err
+		}
 	}
 	if err := self.ImportHost.SaveImport(ctx, state); err != nil {
 		return nil, err
@@ -110,6 +131,32 @@ func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImpo
 
 // The installed list, optionally narrowed to one name, never reads from another member's network.
 func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
+	items, err := self.savedPacks(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	host, ok := self.ImportHost.(programImportLiveHost)
+	for i, item := range items {
+		if ok {
+			live, _, err := self.livePack(ctx, host, item)
+			if err != nil {
+				return nil, err
+			}
+			items[i] = live
+		} else {
+			// The old, read-only service cannot vouch for current controls.
+			row := *item
+			row.Reference = item.Reference.clone()
+			row.Usage = slices.Clone(item.Usage)
+			row.Live = nil
+			items[i] = &row
+		}
+	}
+	return items, nil
+}
+
+// Look up at most one installation when the person names a pack.
+func (self *ProgramSettings) savedPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	if self == nil || self.ImportHost == nil {
 		return nil, ErrProgramImportUnavailable
 	}

@@ -123,7 +123,7 @@ func templateMutantFindings(reader string, data []byte) ([]string, error) {
 
 // An independently executed candidate regression test. Coverage change is
 // reported even when it is zero. No equivalent mutant may acquire a test.
-type templateMutantTest struct {
+type ProgramTemplateMutantTest struct {
 	Built          bool
 	Passes         [5]bool
 	FailedOnMutant bool
@@ -134,18 +134,18 @@ type templateMutantTest struct {
 }
 
 // All five unchanged runs must pass, not merely the last one.
-func (self templateMutantTest) accepted() bool {
+func (self ProgramTemplateMutantTest) accepted() bool {
 	return self.Built && !slices.Contains(self.Passes[:], false) && self.FailedOnMutant && self.Asserts && !self.Duplicate && !self.Equivalent
 }
 
 // Keep the exact weekly score as counts to avoid rounding down a regression.
-type templateMutationScore struct {
+type ProgramTemplateMutationScore struct {
 	Killed  uint32
 	Covered uint32
 }
 
 // A comparison requires at least one covered mutant in each run.
-func (self templateMutationScore) keeps(previous templateMutationScore) bool {
+func (self ProgramTemplateMutationScore) keeps(previous ProgramTemplateMutationScore) bool {
 	return self.Covered != 0 && previous.Covered != 0 && self.Killed <= self.Covered && previous.Killed <= previous.Covered &&
 		uint64(self.Killed)*uint64(previous.Covered) >= uint64(previous.Killed)*uint64(self.Covered)
 }

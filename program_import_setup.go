@@ -61,6 +61,8 @@ type ProgramImportInstall struct {
 
 // A failed phase stays visible and is never reported ready.
 type ProgramImportProgress struct {
+	Live              *ProgramImportLive `json:"live,omitempty"`
+	programId         Id
 	MonthSpentNanoUsd uint64                  `json:"month_spent_nano_usd"`
 	Phase             string                  `json:"phase"`
 	Usage             []ProgramImportUsage    `json:"usage,omitempty"`
@@ -81,6 +83,12 @@ type ProgramImportGate interface {
 
 // A person's Get requires both notices before even submitting the sealed action.
 func (self *ProgramSettings) GetProgramImport(ctx context.Context, gate ProgramImportGate, policy ProgramImportPolicy, reference *ProgramImportReference) (*ProgramImportProgress, error) {
+	return self.getProgramImport(ctx, gate, policy, reference, nil)
+}
+
+// Only the reviewed replacement path supplies a prior reference. Never
+// place a new setup in the current enclave, even if the gate returns it.
+func (self *ProgramSettings) getProgramImport(ctx context.Context, gate ProgramImportGate, policy ProgramImportPolicy, reference, previous *ProgramImportReference) (*ProgramImportProgress, error) {
 	if gate == nil || policy == nil || reference == nil || reference.Enclave != "" || reference.Snapshot != "" || reference.Removed || reference.Task != "build" {
 		return nil, ErrProgramImportTree
 	}
@@ -89,7 +97,12 @@ func (self *ProgramSettings) GetProgramImport(ctx context.Context, gate ProgramI
 		return nil, err
 	}
 	fields := detail.Import
-	if fields.Featured != nil || fields.UpdateOf != "" {
+	if _, err := featuredImportReview(policy, reference); err != nil {
+		return nil, err
+	}
+	if previous == nil && fields.UpdateOf != "" || previous != nil && (previous.Fields == nil ||
+		previous.Name != reference.Name || previous.Fields.Source != fields.Source || fields.UpdateOf != previous.Fields.Commit ||
+		fields.Commit == previous.Fields.Commit || previous.Enclave == "" || previous.Snapshot == "" || previous.Removed) {
 		return nil, ErrProgramImportTree
 	}
 	if err := policy.AllowProgram(ctx, detail.Name, fields.Repo, fields.BudgetMonth); err != nil {
@@ -107,6 +120,12 @@ func (self *ProgramSettings) GetProgramImport(ctx context.Context, gate ProgramI
 		return nil, ErrProgramImportTree
 	}
 	enclaveId := bytes.Clone(offer.Enclave.EnclaveId)
+	if previous != nil && len(enclaveId) != 0 {
+		id, err := IdFromBytes(enclaveId)
+		if err != nil || id.String() == previous.Enclave {
+			return nil, ErrProgramImportChanged
+		}
+	}
 	for _, notice := range []string{"import:enclave", "enclave:" + offer.Enclave.Provider} {
 		if err := gate.RequireDisclosure(ctx, notice); err != nil {
 			return nil, err
@@ -122,7 +141,7 @@ func (self *ProgramSettings) GetProgramImport(ctx context.Context, gate ProgramI
 	expected := bytes.Clone(action.Bytes)
 	state := &ProgramImportProgress{Phase: "approval"}
 	err = gate.CreateImport(ctx, action, func(ctx context.Context, id Id, approved *StoredCanonicalAction, enclave ProgramImportEnclave) error {
-		if id == (Id{}) || len(enclaveId) > 0 && !bytes.Equal(enclaveId, id.Bytes()) ||
+		if id == (Id{}) || previous != nil && id.String() == previous.Enclave || len(enclaveId) > 0 && !bytes.Equal(enclaveId, id.Bytes()) ||
 			approved == nil || approved.Action == nil || !bytes.Equal(approved.Bytes, expected) || enclave == nil || state.Phase != "approval" {
 			return ErrProgramImportChanged
 		}
@@ -181,7 +200,15 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 	}
 	state.Phase = "setup"
 	setupCtx, cancel := context.WithTimeout(ctx, DefaultProgramImportSettings().SetupTimeout)
-	err = enclave.Setup(setupCtx, request)
+	if fields.Featured != nil {
+		var entry *featuredReview
+		entry, err = featuredImportReview(policy, reference)
+		if err == nil {
+			err = entry.installTools(setupCtx, enclave, request)
+		}
+	} else {
+		err = enclave.Setup(setupCtx, request)
+	}
 	state.Usage = network.close()
 	if err == nil {
 		err = setupCtx.Err()
@@ -219,6 +246,7 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 	if snapshot == (ProgramSha256{}) {
 		return ErrProgramImportChanged
 	}
+	state.programId = NewId()
 	state.Reference = review.Reference
 	state.Reference.Enclave = id.String()
 	state.Reference.Snapshot = snapshot.String()

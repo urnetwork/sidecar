@@ -5,6 +5,8 @@
 // They never turn a valid change into permission to append or execute.
 package sidecar
 
+import "reflect"
+
 // A personal replacement can mark one current finding or resume one check.
 // Rebuild the exact successor so other edits, omissions and reorders fail
 // even if each rule in the supplied history is individually well formed.
@@ -80,5 +82,11 @@ func (self *templateHealthRecord) checkObservedReplay(template *ProgramTemplate,
 	if err != nil {
 		return err
 	}
+	// The schedule prefix proves this reference separately. Changing it alone
+	// cannot turn an unchanged or re-encoded health window into an observation.
+	if self != nil && reflect.DeepEqual(self.Rules, expected.Rules) {
+		return ErrProgramInvalid
+	}
+	expected.Observed = next.Observed
 	return self.checkReplacement(template, expected, raw, limit)
 }

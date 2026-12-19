@@ -11,6 +11,14 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// The personal service binds these operations to the enrolled member.
+// No store is present in ordinary settings or in a running import.
+type programImportStore interface {
+	DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error)
+	saveNewImport(ctx context.Context, state *ProgramImportProgress) error
+	replaceImport(ctx context.Context, previous *ProgramVersion, state *ProgramImportProgress) error
+}
+
 // A snapshot can be shared by two devices. The signed program, source and
 // exact setup identity must still match the member's current version.
 func (self *ProgramSettings) importVersion(ctx context.Context, ref *ProgramImportReference) (*ProgramVersion, error) {
@@ -26,8 +34,14 @@ func (self *ProgramSettings) importVersion(ctx context.Context, ref *ProgramImpo
 	if err != nil {
 		return nil, err
 	}
+	if view == nil {
+		return nil, ErrProgramImportChanged
+	}
 	var result *ProgramVersion
 	for _, version := range view.Versions {
+		if version == nil || version.Program == nil {
+			return nil, ErrProgramImportChanged
+		}
 		p := version.Program
 		if p.Kind != ProgramKindImport || p.Name != ref.Name || p.Import == nil || p.Import.Removed {
 			continue

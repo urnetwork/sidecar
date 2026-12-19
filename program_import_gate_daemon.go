@@ -21,10 +21,7 @@ func ProgramPackDaemonMethods(daemon *Daemon) []*DaemonMethod {
 		if !ok {
 			return nil, &DaemonNetworkError{Reason: "unknown", Networks: daemon.hostedNetworkNames()}
 		}
-		if member.settings == nil || member.settings.Program == nil {
-			return nil, ErrProgramImportUnavailable
-		}
-		return member.settings.Program, nil
+		return member.ProgramPacks()
 	})
 }
 
@@ -40,6 +37,9 @@ func programPackDaemonMethods(underHarness func(context.Context, *DaemonCall) bo
 			if underHarness == nil || underHarness(ctx, call) {
 				return nil, ErrProgramPersonAct
 			}
+			if request.Copy != nil && name != DaemonMethodPackDetect {
+				return nil, ErrProgramImportTree
+			}
 			settings, err := open(call, request.Network)
 			if err != nil {
 				return nil, err
@@ -54,5 +54,22 @@ func programPackDaemonMethods(underHarness func(context.Context, *DaemonCall) bo
 			}
 		}})
 	}
-	return methods
+	methods = append(methods, &DaemonMethod{Name: DaemonMethodPackControl, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		request := &ProgramPackControl{}
+		if err := programDaemonParams(call, DaemonMethodPackControl, request); err != nil {
+			return nil, err
+		}
+		if underHarness == nil || underHarness(ctx, call) {
+			return nil, ErrProgramPersonAct
+		}
+		if !call.Confirmed {
+			return nil, ErrProgramConfirmationRequired
+		}
+		settings, err := open(call, request.Network)
+		if err != nil {
+			return nil, err
+		}
+		return settings.ControlPack(ctx, request, call.Confirmed)
+	}})
+	return append(methods, programPackChangeMethods(underHarness, open)...)
 }

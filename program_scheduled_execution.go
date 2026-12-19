@@ -217,6 +217,13 @@ func (self *ProgramRun) StartScheduled(ctx context.Context, start *ProgramSchedu
 	if err := origin.checkWindow(ctx); err != nil {
 		return err
 	}
+	if origin.templateScheduler != nil || start.Approval.Template != nil ||
+		start.Version.Program != nil && start.Version.Program.Kind == ProgramKindTemplate {
+		if origin.templateScheduler == nil {
+			return ErrProgramScheduleRefused
+		}
+		return origin.templateScheduler.runTemplateChecks(ctx, start)
+	}
 	result, err := self.Start(ctx, &ProgramRunArgs{Program: origin.program, Confirmed: true})
 	if err != nil {
 		return err

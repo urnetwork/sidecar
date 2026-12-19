@@ -86,7 +86,7 @@ type templateCheckSnapshot struct {
 	entry   Id
 	health  *templateHealthRecord
 	checks  map[string]templateRunCheck
-	fast    *templateCiEvidence
+	fast    *ProgramTemplateCiEvidence
 	tests   map[string]time.Duration
 	open    *ProgramTemplatePullStatus
 	changes *ProgramTemplatePullStatus
@@ -197,12 +197,12 @@ func (self templateRunCheck) populate(row *ProgramTemplateCheckView, history []t
 
 // Use the nearest rank of all fast-loop samples and retain the exact comparison
 // even if rounding to milliseconds makes a boundary look equal.
-func (self *templateCiEvidence) timings(tests map[string]time.Duration) (*ProgramTemplateFastLoop, error) {
+func (self *ProgramTemplateCiEvidence) timings(tests map[string]time.Duration) (*ProgramTemplateFastLoop, error) {
 	measured, ok := self.percentile()
 	if !ok || len(tests) == 0 {
 		return nil, ErrProgramInvalid
 	}
-	view := &ProgramTemplateFastLoop{P90Millis: measured.Milliseconds(), BudgetMillis: self.fastLimit.Milliseconds(), WithinBudget: measured < self.fastLimit}
+	view := &ProgramTemplateFastLoop{P90Millis: measured.Milliseconds(), BudgetMillis: self.FastLimit.Milliseconds(), WithinBudget: measured < self.FastLimit}
 	for name, duration := range tests {
 		if name == "" || duration <= 0 {
 			return nil, ErrProgramInvalid

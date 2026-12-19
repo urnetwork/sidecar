@@ -17,17 +17,17 @@ import (
 
 // The runner, outside the agents' container, verifies these bytes before
 // allowing any tool invocation. The isolated checker sees a scratch tree only.
-type templateRunWorkspace interface {
-	FinishEvidence(ctx context.Context, base, candidate map[string]string) (templateFinishEvidence, error)
+type ProgramTemplateRunChecks interface {
+	FinishEvidence(ctx context.Context, base, candidate map[string]string) (ProgramTemplateFinishEvidence, error)
 	Tool(ctx context.Context, tool, version string) (io.ReadCloser, ProgramSha256, error)
 	CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error)
-	Fix(ctx context.Context, request templateFixRequest) (map[string]string, error)
+	Fix(ctx context.Context, request ProgramTemplateFixRequest) (map[string]string, error)
 	RegressionFailures(ctx context.Context, base, candidate map[string]string) (map[string]bool, error)
 }
 
 // Only the instructions selected by the measured cell, ordinary task evidence
 // and the real remaining limits go to the fixer. No credentials travel here.
-type templateFixRequest struct {
+type ProgramTemplateFixRequest struct {
 	Goal             string
 	Why              string
 	Done             string
@@ -47,7 +47,7 @@ type templateRun struct {
 	approval     *ProgramStandingApproval
 	template     *ProgramTemplate
 	health       *templateHealthRecord
-	work         templateRunWorkspace
+	work         ProgramTemplateRunChecks
 	guard        templateGuard
 	checks       []ProgramTemplateCheck
 	pins         map[string]ProgramSha256
@@ -58,13 +58,15 @@ type templateRun struct {
 
 // The candidate stays private until its separate delivery review.
 type templateRunResult struct {
-	tree     map[string]string
-	paused   []string
-	attempts int
-	failures []string
-	refusals []string
-	fixed    int
-	left     int
+	// Stable per finding across local retries. No diagnostic text enters field 21.
+	observations []templateObservation
+	tree         map[string]string
+	paused       []string
+	attempts     int
+	failures     []string
+	refusals     []string
+	fixed        int
+	left         int
 }
 
 // The approved schedule alone cannot raise the runner's live budget.
@@ -234,13 +236,14 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 		for _, finding := range report.findings {
 			findings = append(findings, self.checks[i].Tool+" "+finding)
+			result.observations = append(result.observations, templateObservation{Rule: templateCheckName(self.checks[i]), FindingId: NewId()})
 		}
 	}
 	if len(findings) == 0 {
 		return result, nil
 	}
 	deadline, _ := ctx.Deadline()
-	request := templateFixRequest{Goal: self.template.Goal, Why: self.template.Why, Done: self.template.Done, Instructions: self.template.Goal, Deadline: deadline,
+	request := ProgramTemplateFixRequest{Goal: self.template.Goal, Why: self.template.Why, Done: self.template.Done, Instructions: self.template.Goal, Deadline: deadline,
 		Failure: strings.Join(findings[:min(len(findings), 20)], "\n")}
 	if evidence := self.evidence; evidence != nil && evidence.Cell == self.cell && evidence.Cell.Template == self.template.Id && evidence.Cell.Manifest == self.template.Sha256 &&
 		evidence.Cell.Model == self.template.Selection.Model && evidence.InstructionsAllowed() {
@@ -277,6 +280,9 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 			continue
 		}
+		if _, _, err := self.meter(ctx); err != nil {
+			return result, err
+		}
 		witness, err := self.work.RegressionFailures(ctx, maps.Clone(self.guard.base), maps.Clone(tree))
 		if err != nil {
 			return result, err
@@ -300,6 +306,9 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			failures = append(failures, "fix between one and twenty findings")
 		}
 		if len(failures) == 0 {
+			if _, _, err := self.meter(ctx); err != nil {
+				return result, err
+			}
 			evidence, err := self.work.FinishEvidence(ctx, maps.Clone(self.guard.base), maps.Clone(tree))
 			if err != nil {
 				return result, err
@@ -315,6 +324,9 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 		if _, _, err := self.meter(ctx); err != nil {
 			return result, err
+		}
+		if err := result.markFixed(self.checks, base, candidate, paused); err != nil {
+			return nil, err
 		}
 		result.tree = tree
 		result.fixed = len(findings) - left
