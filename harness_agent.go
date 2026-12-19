@@ -292,7 +292,8 @@ type harnessAgent struct {
 	lastCheckPassed bool
 	lastTypedPassed bool
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
-	promptProgram *harnessPromptProgram
+	promptProgram  *harnessPromptProgram
+	ordinaryPrompt bool
 }
 
 // Starts an agent on spec: registered, its run opened, its workspace made, its tools picked within the tool budget and
@@ -546,6 +547,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		}
 	}
 	if newPromptProgram {
+		agent.ordinaryPrompt = true
 		agent.promptProgram = &harnessPromptProgram{}
 	}
 	close(agent.idle)

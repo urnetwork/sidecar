@@ -260,19 +260,20 @@ func TestHarnessHostsPromptGroup(t *testing.T) {
 	if parent.remotePromptGroup() {
 		t.Fatal("accepted a selected program")
 	}
-	parent.promptProgram = &harnessPromptProgram{trusted: true}
+	parent.ordinaryPrompt = true
+	parent.promptProgram = &harnessPromptProgram{}
 	if parent.remotePromptGroup() {
 		t.Fatal("unpublished program escaped")
 	}
-	parent.promptProgram.recorded = true
+	parent.promptProgram = nil
 	if !parent.remotePromptGroup() {
 		t.Fatal("ordinary recorded prompt rejected")
 	}
-	parent.promptProgram.trusted = false
+	parent.ordinaryPrompt = false
 	if parent.remotePromptGroup() {
-		t.Fatal("untrusted prompt admitted")
+		t.Fatal("unproven prompt admitted")
 	}
-	parent.promptProgram.trusted = true
+	parent.ordinaryPrompt = true
 	parent.spec.programStart = true
 	if parent.remotePromptGroup() {
 		t.Fatal("standing entry admitted")
@@ -286,5 +287,34 @@ func TestHarnessHostsPromptGroup(t *testing.T) {
 	parent.restrictedProgram = true
 	if parent.remotePromptGroup() {
 		t.Fatal("restricted parent admitted")
+	}
+}
+
+// A terminal refusal and a successful write both clear retry state. Only
+// the trusted write for the ordinary first version can retain its group.
+func TestHarnessHostsGroupPublication(t *testing.T) {
+	group, run := NewId(), NewId()
+	for _, kind := range []string{"refused", "untrusted", "other-program", "other-run", "replaced", "selected", "verified"} {
+		start := &ProgramPromptStart{ProgramId: group, RunId: run, Trusted: true}
+		agent := &harnessAgent{harness: &Harness{}, run: &HarnessRun{runId: run}, spec: &HarnessAgentSpec{Program: &group}, ordinaryPrompt: true, promptProgram: &harnessPromptProgram{start: start}}
+		switch kind {
+		case "refused":
+			start = nil
+		case "untrusted":
+			start.Trusted = false
+		case "other-program":
+			start.ProgramId = NewId()
+		case "other-run":
+			start.RunId = NewId()
+		case "replaced":
+			copied := *start
+			start = &copied
+		case "selected":
+			agent.ordinaryPrompt = false
+		}
+		agent.finishPromptProgram(start)
+		if agent.promptProgram != nil || agent.remotePromptGroup() != (kind == "verified") {
+			t.Fatalf("publication %s", kind)
+		}
 	}
 }

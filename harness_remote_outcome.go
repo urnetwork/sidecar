@@ -58,8 +58,7 @@ func (self *harnessAgent) remotePromptGroup() bool {
 	if spec.Program == nil {
 		return true
 	}
-	return self.parent == nil && spec.Parent == nil && *spec.Program != (Id{}) && self.promptProgram != nil &&
-		self.promptProgram.recorded && self.promptProgram.trusted
+	return self.parent == nil && spec.Parent == nil && *spec.Program != (Id{}) && self.ordinaryPrompt && self.promptProgram == nil
 }
 
 // Reject expired grants and program-bound callers. A live undated prompt
