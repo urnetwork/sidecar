@@ -21,6 +21,12 @@
 // before carrying anything, that the room has no attestation of its own and that URnetwork and Cathedral can run
 // commands inside (§51.7, §51.9).
 //
+// Before the enclave runs (§51.22; D-AG-25; AGENT-31), the front's bootstrap answers the network's name itself, under a
+// certificate whose key no evidence binds, with 402 and the x402 terms for the start, 202 or 503 starting with
+// Retry-After, or 421 once the enclave took the name. The bridge knows it by those answers: to it, it sends only the
+// payment the 402 asks for (StartPayer), on a request with no body and no token, then waits, at most StartWait (K-141),
+// and checks the enclave as above once the evidence answers. It pins nothing the bootstrap presents.
+//
 // The resolver, the verifier and the token source are interfaces: the MCP enclave's evidence and its address come
 // with the enclave work, and the agent key's client_credentials token with the account work. The bridge carries
 // what a stateless streamable HTTP server answers to a POST; it opens no standalone GET stream for server-initiated
@@ -42,6 +48,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -108,6 +115,43 @@ var (
 const NoEchNotice = "ur mcp --enclave: ECH isn't available for this enclave yet, so the network's name is visible " +
 	"on the path; commands and results stay encrypted to the enclave."
 
+// Pays the start the front's bootstrap asks for (§51.22): x402 terms in, the payment header's name and value out.
+// Nothing of the session goes with it. The agent's x402 client, within its key's payment cap.
+type StartPayer interface {
+	Pay(ctx context.Context, terms []byte, paymentRequired string) (headerName string, headerValue string, err error)
+}
+
+// Why a start at the bootstrap ended the bridge before anything was carried.
+var (
+	ErrStartNeedsPayment = errors.New("the network's MCP enclave isn't running, and starting it needs a payment this bridge has no payer for")
+	ErrStartRefused      = errors.New("the front's bootstrap refused the payment for the start")
+	ErrStartTimeout      = errors.New("the network's MCP enclave did not start in time")
+)
+
+// The bridge's tunables for a start at the bootstrap (§51.22, K-141).
+type BridgeSettings struct {
+	// The longest the bridge waits for the enclave to start: K-141's 3 minutes.
+	StartWait time.Duration
+	// The least and most it waits between tries, whatever Retry-After says: 1 and 30 seconds.
+	RetryAfterMin time.Duration
+	RetryAfterMax time.Duration
+	// The most 421 answers it follows in one check: 8, past which the front is answering wrongly.
+	MisdirectedMaxCount int
+	// The most of a 402's terms it reads: 64 KiB.
+	TermsMaxByteCount int64
+}
+
+// The bridge's defaults, the only place one is set.
+func DefaultBridgeSettings() *BridgeSettings {
+	return &BridgeSettings{
+		StartWait:           3 * time.Minute,
+		RetryAfterMin:       1 * time.Second,
+		RetryAfterMax:       30 * time.Second,
+		MisdirectedMaxCount: 8,
+		TermsMaxByteCount:   64 * 1024,
+	}
+}
+
 // The bridge's settings.
 type Bridge struct {
 	Network  string
@@ -122,6 +166,14 @@ type Bridge struct {
 	Dial func(ctx context.Context, network string, address string) (net.Conn, error)
 	// Each request's bound; 0 for 5 minutes.
 	RequestTimeout time.Duration
+	// Pays a start the bootstrap asks for; nil answers ErrStartNeedsPayment.
+	Payer StartPayer
+	// Nil takes DefaultBridgeSettings.
+	Settings *BridgeSettings
+	// Waits between tries; nil waits on ctx and real time.
+	Sleep func(ctx context.Context, wait time.Duration) error
+	// The clock StartWait is read on; nil reads real time.
+	Now func() time.Time
 }
 
 // The bridge's TLS: ECH when the endpoint has a config list, and, once pinned, only the evidence's key.
@@ -269,27 +321,12 @@ func (self *Bridge) Check(ctx context.Context, stderr io.Writer) (*Carrier, erro
 	}
 
 	evidenceUrl := &url.URL{Scheme: "https", Host: endpointUrl.Host, Path: AttestationPath}
-	evidenceRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, evidenceUrl.String(), nil)
+	evidence, err := self.fetchEvidence(ctx, client, evidenceUrl.String(), stderr)
 	if err != nil {
-		return nil, ErrEvidenceFetch
+		return nil, err
 	}
-	response, err := client.Do(evidenceRequest)
-	if err != nil {
-		var echErr *tls.ECHRejectionError
-		switch {
-		case errors.Is(err, ErrEchNotAccepted), errors.As(err, &echErr):
-			return nil, ErrEchNotAccepted
-		case errors.Is(err, ErrPeerNoCertificate):
-			return nil, ErrPeerNoCertificate
-		}
-		return nil, fmt.Errorf("%w: %v", ErrEvidenceFetch, err)
-	}
-	evidence, readErr := io.ReadAll(io.LimitReader(response.Body, maxEvidenceBytes))
-	response.Body.Close()
-	if readErr != nil || response.StatusCode != http.StatusOK || response.TLS == nil || len(response.TLS.PeerCertificates) == 0 {
-		return nil, ErrEvidenceFetch
-	}
-	verified, err := self.Verifier.VerifyEvidence(ctx, bridgeTls.serverName, evidence)
+	response := evidence.response
+	verified, err := self.Verifier.VerifyEvidence(ctx, bridgeTls.serverName, evidence.body)
 	if err != nil || verified == nil {
 		return nil, fmt.Errorf("%w: %v", ErrEvidence, err)
 	}
@@ -309,6 +346,127 @@ func (self *Bridge) Check(ctx context.Context, stderr io.Writer) (*Carrier, erro
 		tokens:   self.Tokens,
 		timeout:  timeout,
 	}, nil
+}
+
+// The evidence as the enclave answered it, and the answer, whose connection's certificate is compared.
+type fetchedEvidence struct {
+	body     []byte
+	response *http.Response
+}
+
+// GETs the evidence, and while the front's bootstrap answers in the enclave's place, pays the start it asks for and
+// waits for it (the file header). Every request carries no body and no token; the one after a 402 carries the payment.
+func (self *Bridge) fetchEvidence(ctx context.Context, client *http.Client, evidenceUrl string, stderr io.Writer) (*fetchedEvidence, error) {
+	settings := self.Settings
+	if settings == nil {
+		settings = DefaultBridgeSettings()
+	}
+	sleep := self.Sleep
+	if sleep == nil {
+		sleep = func(ctx context.Context, wait time.Duration) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(wait):
+				return nil
+			}
+		}
+	}
+	now := self.Now
+	if now == nil {
+		now = time.Now
+	}
+	deadline := now().Add(settings.StartWait)
+	var paymentName, paymentValue string
+	paid := false
+	misdirected := 0
+	starting := false
+	for {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, evidenceUrl, nil)
+		if err != nil {
+			return nil, ErrEvidenceFetch
+		}
+		if paymentName != "" {
+			request.Header.Set(paymentName, paymentValue)
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			var echErr *tls.ECHRejectionError
+			switch {
+			case errors.Is(err, ErrEchNotAccepted), errors.As(err, &echErr):
+				return nil, ErrEchNotAccepted
+			case errors.Is(err, ErrPeerNoCertificate):
+				return nil, ErrPeerNoCertificate
+			}
+			return nil, fmt.Errorf("%w: %v", ErrEvidenceFetch, err)
+		}
+		switch response.StatusCode {
+		case http.StatusOK:
+			body, readErr := io.ReadAll(io.LimitReader(response.Body, maxEvidenceBytes))
+			response.Body.Close()
+			if readErr != nil || response.TLS == nil || len(response.TLS.PeerCertificates) == 0 {
+				return nil, ErrEvidenceFetch
+			}
+			return &fetchedEvidence{body: body, response: response}, nil
+		case http.StatusPaymentRequired:
+			terms, _ := io.ReadAll(io.LimitReader(response.Body, settings.TermsMaxByteCount))
+			response.Body.Close()
+			if paid {
+				return nil, ErrStartRefused
+			}
+			if self.Payer == nil {
+				return nil, ErrStartNeedsPayment
+			}
+			paymentName, paymentValue, err = self.Payer.Pay(ctx, terms, response.Header.Get("PAYMENT-REQUIRED"))
+			if err != nil || paymentName == "" {
+				return nil, fmt.Errorf("%w: %v", ErrStartRefused, err)
+			}
+			paid = true
+			// the payment goes on a fresh connection, as the next try does
+			client.CloseIdleConnections()
+			continue
+		case http.StatusAccepted, http.StatusServiceUnavailable:
+			response.Body.Close()
+			// a settled payment is sent once
+			paymentName, paymentValue = "", ""
+			if !starting {
+				starting = true
+				fmt.Fprintln(stderr, StartingNotice)
+			}
+			wait := retryAfterOf(response.Header.Get("Retry-After"), settings)
+			if deadline.Before(now().Add(wait)) {
+				return nil, ErrStartTimeout
+			}
+			client.CloseIdleConnections()
+			if err := sleep(ctx, wait); err != nil {
+				return nil, err
+			}
+		case http.StatusMisdirectedRequest:
+			response.Body.Close()
+			// the enclave took the name: the next connection is split to it
+			misdirected++
+			if settings.MisdirectedMaxCount < misdirected {
+				return nil, ErrEvidenceFetch
+			}
+			client.CloseIdleConnections()
+		default:
+			response.Body.Close()
+			return nil, ErrEvidenceFetch
+		}
+	}
+}
+
+// The text said while the bridge waits for the enclave to start.
+const StartingNotice = "ur mcp --enclave: the network's MCP enclave is starting; nothing is carried until it runs " +
+	"and its keys check."
+
+// Retry-After in seconds, held to the settings' bounds.
+func retryAfterOf(header string, settings *BridgeSettings) time.Duration {
+	wait := settings.RetryAfterMin
+	if seconds, err := strconv.Atoi(strings.TrimSpace(header)); err == nil && 0 < seconds {
+		wait = time.Duration(seconds) * time.Second
+	}
+	return min(max(wait, settings.RetryAfterMin), settings.RetryAfterMax)
 }
 
 // One JSON-RPC message's id and method, and an initialize result's protocol version.

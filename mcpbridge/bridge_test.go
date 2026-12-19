@@ -159,6 +159,11 @@ type testEnclave struct {
 	// what the evidence says
 	evidence testEvidence
 
+	// answers the evidence path in the enclave's place while set, true when it answered
+	bootstrap atomic.Pointer[func(w http.ResponseWriter, r *http.Request) bool]
+	// served at the evidence path in place of the fake evidence while set: an attestation document
+	document atomic.Pointer[[]byte]
+
 	mcpRequests   atomic.Int64
 	authorization atomic.Value
 	helloLock     sync.Mutex
@@ -213,6 +218,14 @@ func newTestEnclave(t *testing.T, withEch bool) *testEnclave {
 		&gomcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+AttestationPath, func(w http.ResponseWriter, r *http.Request) {
+		// the front's bootstrap answers in the enclave's place while one is set (bootstrap_test.go)
+		if bootstrap := enclave.bootstrap.Load(); bootstrap != nil && (*bootstrap)(w, r) {
+			return
+		}
+		if document := enclave.document.Load(); document != nil {
+			w.Write(*document)
+			return
+		}
 		json.NewEncoder(w).Encode(&enclave.evidence)
 	})
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
