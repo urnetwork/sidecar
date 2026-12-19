@@ -31,7 +31,9 @@ func testSearchDelivery(t *testing.T) (*SearchHit, *SearchToolResult) {
 func TestSearchMcpDocumentOrigin(t *testing.T) {
 	view, page := testSearchDelivery(t)
 	hit := page.Hits[0]
-	if !searchMcpConfirmed(view, hit, page.Coverage) {
+	pin := SearchSyncPin{Version: 1}
+	pin.Chain[0] = 1
+	if !searchMcpConfirmed(view, hit, page.Coverage, pin) {
 		t.Fatal("missing match to local coverage")
 	}
 	for _, edit := range []func(*SearchHit){
@@ -49,16 +51,86 @@ func TestSearchMcpDocumentOrigin(t *testing.T) {
 	} {
 		changed := *view
 		edit(&changed)
-		if searchMcpConfirmed(&changed, hit, page.Coverage) {
+		if searchMcpConfirmed(&changed, hit, page.Coverage, pin) {
 			t.Fatal("accepted a substituted or unverified view")
 		}
 	}
-	if searchMcpConfirmed(view, hit, nil) {
+	if searchMcpConfirmed(view, hit, nil, pin) {
 		t.Fatal("accepted absent coverage")
 	}
 	page.Coverage[0].State = "excluded"
-	if searchMcpConfirmed(view, hit, page.Coverage) {
+	if searchMcpConfirmed(view, hit, page.Coverage, pin) {
 		t.Fatal("accepted an excluded ref")
+	}
+	page.Coverage[0].State = "searched"
+	newer := pin
+	newer.Version++
+	changed := pin
+	changed.Chain[0]++
+	document := searchMcpDocument{pin: pin, ref: SearchHitRef{Version: 1}}
+	if searchMcpConfirmed(view, hit, page.Coverage, newer) || searchMcpConfirmed(view, hit, page.Coverage, SearchSyncPin{}) ||
+		document.covers(changed, 1) || document.covers(newer, 2) || document.covers(pin, 0) ||
+		searchMcpConfirmed(view, hit, append(page.Coverage, page.Coverage[0]), pin) {
+		t.Fatal("accepted partial, ambiguous or stale coverage")
+	}
+	hit.Source = "content"
+	if searchMcpConfirmed(view, hit, page.Coverage, pin) {
+		t.Fatal("accepted a content scan")
+	}
+	hit.Source = "index"
+	hit.Indexer = "remote"
+	if searchMcpConfirmed(view, hit, page.Coverage, pin) {
+		t.Fatal("accepted a substituted indexer")
+	}
+}
+
+// Exercise the ordinary disk-backed version probe. A newer or retired document is no longer the reviewed hit.
+func TestSearchMcpDocumentPinnedVersion(t *testing.T) {
+	world := newVersionTableTestWorld(t, 0)
+	run := world.merge(t, SearchVersionSlot{Kind: SearchVersionShards, StartDay: 20400}, SearchVersionRecordsSource{
+		versionTestRecord("doc", 1, 2, false, "b/20400/0"),
+		versionTestRecord("doc", 2, 2, true, "b/20400/0"),
+		versionTestRecord("doc", 4, 2, false, "b/20400/0"),
+	})
+	erased := world.merge(t, SearchVersionSlot{Kind: SearchVersionErased}, SearchVersionRecordsSource{
+		{Key: versionTestKey("doc", 4), Version: SearchVersionErasedAll},
+	})
+	versions, err := world.table.Snapshot([]SearchVersionRunId{run, erased})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer versions.Close()
+	pin := SearchSyncPin{Version: 4}
+	pin.Chain[0] = 1
+	content := &SearchManifestContent{RefId: world.refId, IndexedThrough: 4}
+	snapshot := &SearchSyncSnapshot{manifest: &SearchManifest{Pin: pin, Content: []*SearchManifestContent{content}}, versions: versions, ended: make(chan struct{})}
+	doc := searchMcpDocument{pin: pin, ref: SearchHitRef{RepoId: world.repoId, RefId: world.refId, DocKey: versionTestKey("doc", 1), Version: 2}}
+	if !doc.inSnapshot(snapshot) {
+		t.Fatal("missing held current version")
+	}
+	for _, edit := range []func(*searchMcpDocument){
+		func(doc *searchMcpDocument) { doc.ref.Version-- },
+		func(doc *searchMcpDocument) { doc.ref.Version++ },
+		func(doc *searchMcpDocument) { doc.ref.RefId = NewId() },
+		func(doc *searchMcpDocument) { doc.ref.DocKey = versionTestKey("doc", 2) },
+		func(doc *searchMcpDocument) { doc.ref.DocKey = versionTestKey("doc", 3) },
+		func(doc *searchMcpDocument) { doc.ref.DocKey = versionTestKey("doc", 4) },
+		func(doc *searchMcpDocument) { doc.pin.Chain[0]++ },
+	} {
+		stale := doc
+		edit(&stale)
+		if stale.inSnapshot(snapshot) {
+			t.Fatal("accepted a stale, substituted or tombstoned hit")
+		}
+	}
+	content.IndexedThrough--
+	if doc.inSnapshot(snapshot) {
+		t.Fatal("accepted only partial coverage of this pin")
+	}
+	content.IndexedThrough++
+	close(snapshot.ended)
+	if doc.inSnapshot(snapshot) {
+		t.Fatal("accepted an ended snapshot")
 	}
 }
 

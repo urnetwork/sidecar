@@ -26,6 +26,60 @@ type searchMcpDelivery struct {
 type searchMcpDocument struct {
 	hitId string
 	ref   SearchHitRef
+	pin   SearchSyncPin
+}
+
+// A content ref's own snapshot proves complete signed coverage up to its pin. An independent companion ref's
+// version space cannot prove that. In either case never compare a path version alone to a commit counter.
+func (self *searchMcpDocument) covers(pin SearchSyncPin, through uint64) bool {
+	return pin == self.pin && pin.Chain != ([sha256.Size]byte{}) && pin.Version > 0 && pin.Version == through &&
+		self.ref.Version > 0 && self.ref.Version <= through
+}
+
+// Reopen held local snapshots once per repo and ref. The index can have advanced between the signed query
+// and result delivery. Use the version table's erasure and tombstone rules for this exact key.
+func searchMcpCurrent(syncer *SearchSync, documents []searchMcpDocument) bool {
+	snapshots := map[[2]Id]*SearchSyncSnapshot{}
+	defer func() {
+		for _, snapshot := range snapshots {
+			snapshot.Release()
+		}
+	}()
+	for _, document := range documents {
+		ref := document.ref
+		key := [2]Id{ref.RepoId, ref.RefId}
+		snapshot := snapshots[key]
+		if snapshot == nil {
+			var err error
+			snapshot, err = syncer.Snapshot(ref.RepoId, ref.RefId)
+			if err != nil || snapshot == nil {
+				return false
+			}
+			snapshots[key] = snapshot
+		}
+		if !document.inSnapshot(snapshot) {
+			return false
+		}
+	}
+	return len(documents) > 0
+}
+
+// Require the authenticated document key at its own current path version in the very same in-ref index.
+func (self *searchMcpDocument) inSnapshot(snapshot *SearchSyncSnapshot) bool {
+	if snapshot == nil || !snapshot.Whole() || !self.covers(snapshot.Pin(), snapshot.IndexedThrough(self.ref.RefId)) ||
+		snapshot.Versions() == nil {
+		return false
+	}
+	probe, err := snapshot.Versions().Probe(self.ref.DocKey, nil)
+	if err != nil || !probe.Current(self.ref.Version) {
+		return false
+	}
+	select {
+	case <-snapshot.Ended():
+		return false
+	default:
+		return true
+	}
 }
 
 // Only the member's actual local search engine can attach proof. A replacement, a scan of an unindexed ref,
@@ -42,16 +96,28 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 	running := source.host.running
 	sessionId := env.Session
 	admit := env.Admit
+	pins := map[[2]Id]SearchSyncPin{}
+	for _, ref := range stream.refs {
+		if ref.snap == nil || ref.scoped.ref.Companion || ref.scoped.ref.indexId() != ref.refId {
+			continue
+		}
+		key := [2]Id{ref.repoId, ref.refId}
+		if _, duplicate := pins[key]; duplicate {
+			return nil
+		}
+		pins[key] = ref.snap.Pin()
+	}
 	documents := make([]searchMcpDocument, 0, len(views))
 	for index := range views {
 		view := &views[index]
 		hit := result.Hits[index]
-		if !searchMcpConfirmed(view, hit, result.Coverage) || hit.Network != self.networkId.String() ||
+		pin := pins[[2]Id{view.Repo, view.Ref}]
+		if !searchMcpConfirmed(view, hit, result.Coverage, pin) || hit.Network != self.networkId.String() ||
 			hit.HitId != self.engine.cursors.hitId(sessionId, view) {
 			return nil
 		}
 		documents = append(documents, searchMcpDocument{
-			hitId: hit.HitId, ref: SearchHitRef{RepoId: view.Repo, RefId: view.Ref, RefName: view.refName, Path: view.Path,
+			hitId: hit.HitId, pin: pin, ref: SearchHitRef{RepoId: view.Repo, RefId: view.Ref, RefName: view.refName, Path: view.Path,
 				Version: view.Version, DocKey: view.DocKey, DocKind: view.DocKind},
 		})
 	}
@@ -79,13 +145,13 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 				return false
 			}
 		}
-		return !stream.scopeEnded()
+		return searchMcpCurrent(source.syncer, documents) && !stream.scopeEnded()
 	}
 	return searchMcpBind(result, running, self.networkId, sessionId, current)
 }
 
 // The source comes from the verified search view. No field in the result is evidence on its own.
-func searchMcpConfirmed(view *SearchHit, hit *SearchToolHit, coverage []*SearchToolCoverage) bool {
+func searchMcpConfirmed(view *SearchHit, hit *SearchToolHit, coverage []*SearchToolCoverage, pin SearchSyncPin) bool {
 	if hit == nil || view.Repo == (Id{}) || view.Ref == (Id{}) || view.Version == 0 || view.DocKey == ([16]byte{}) ||
 		view.Withheld || !view.Trust.shown() || view.Tainted || view.Outside || view.By != "" || view.PartitionName == "" ||
 		view.State != SearchVerified && view.State != SearchConfirmed || hit.Stub || hit.Match != "confirmed" ||
@@ -93,12 +159,17 @@ func searchMcpConfirmed(view *SearchHit, hit *SearchToolHit, coverage []*SearchT
 		hit.Version != view.Version || hit.Doc.Key != hex.EncodeToString(view.DocKey[:]) {
 		return false
 	}
+	document := searchMcpDocument{ref: SearchHitRef{Version: view.Version}, pin: pin}
+	covered := false
 	for _, row := range coverage {
-		if row != nil && row.State == "searched" && row.RepoId == hit.RepoId && row.RefId == hit.Ref && row.IndexedThrough != 0 {
-			return true
+		if row != nil && row.RepoId == hit.RepoId && row.RefId == hit.Ref {
+			if covered || row.State != "searched" || !document.covers(pin, row.IndexedThrough) {
+				return false
+			}
+			covered = true
 		}
 	}
-	return false
+	return covered
 }
 
 // Walk the canonical hits array in order, locating the typed document object in its own hit. Require an exact
