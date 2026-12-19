@@ -295,10 +295,11 @@ func (self *SocketPlatformListener) accept(ctx context.Context, client *socketPl
 	}
 	admissionState := client.registrar.admission()
 	verdict := client.admission.admit(ctx, request, &socketAdmissionInputs{
-		admission: admissionState,
-		clientId:  client.clientId,
-		inflight:  inflight,
-		serving:   serving,
+		admission:        admissionState,
+		listenTicketKeys: client.registrar.listenTicketKeys(client.admission.listenId, client.admission.clock.Now()),
+		clientId:         client.clientId,
+		inflight:         inflight,
+		serving:          serving,
 	})
 	if verdict.code != protocol.StreamRejectCode_SR_UNSPECIFIED {
 		return &StreamRejectError{Code: verdict.code}

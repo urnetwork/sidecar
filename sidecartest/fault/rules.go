@@ -47,9 +47,10 @@ import (
 // twin, the untainted run keeping its grant, passes none either. FS-133's clash resolutions and FS-134's
 // key deliveries handle restarts inside their steps. The migration callbacks give the explorer no barrier
 // to order. FS-136's evs clauses (gate_m2_out.go) step the fake Quota and evs's gate the same way.
-// FS-27's case and FS-44's case and other clauses pass barriers and run every seed.
+// FS-150's readers, lease admission and token checks run synchronously. Its Hello and configuration
+// schedules pass barriers on T2 and run every seed, as do FS-27's case and FS-44's other clauses.
 func exploreOneOrderCases() []string {
-	return []string{"FS-27", "FS-44", "FS-45", "FS-47", "FS-61", "FS-116", "FS-117", "FS-118", "FS-133", "FS-134", "FS-136"}
+	return []string{"FS-27", "FS-44", "FS-45", "FS-47", "FS-61", "FS-116", "FS-117", "FS-118", "FS-133", "FS-134", "FS-136", "FS-150", "FS-150's tokens"}
 }
 
 // What CheckRow ran for one case.

@@ -344,7 +344,7 @@ func defaultCurveUses() map[string]curveUse {
 		},
 		"socket_ticket.go ed25519": {
 			row: "socket-tickets",
-			why: "the sockets service's Ed25519 ticket signature, kept as evidence beside the lease key's MAC (D-SOCK-23); until sig-tickets builds the MAC it still admits",
+			why: "the sockets service's Ed25519 ticket signature, kept as evidence beside the lease key's MAC (D-SOCK-23), which admits",
 		},
 		"socketsservice/service.go ed25519": {
 			row: "socket-tickets",

@@ -89,6 +89,7 @@ func testSocketApiBodies() []any {
 			SetVersion:       7,
 			ServerTimeMillis: 1,
 			TicketKeys:       []*SocketTicketKey{key},
+			LeaseTicketKeys:  [][]byte{bytes.Repeat([]byte{0x06}, SocketTicketKeyByteCount), {}},
 			UrnetworkEdge:    &testSocketApiOtherId,
 			StreamsStopped:   true,
 			Error:            failure,
@@ -225,7 +226,8 @@ func TestSocketRouteBodyNames(t *testing.T) {
 		{
 			body: &SocketRegistrationsResult{Error: &SocketError{}},
 			keys: []string{
-				"error", "server_time", "set_version", "statuses", "streams_stopped", "ticket_keys", "urnetwork_edge",
+				"error", "lease_ticket_keys", "server_time", "set_version", "statuses", "streams_stopped", "ticket_keys",
+				"urnetwork_edge",
 			},
 		},
 		{body: &SocketTicketKey{}, keys: []string{"expire_time_millis", "key_id", "public_key"}},
