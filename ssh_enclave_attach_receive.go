@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"net"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
@@ -18,7 +17,7 @@ func (self *SshDeviceEndpoint) sessionEvidence(ctx context.Context, conn net.Con
 	requests <-chan *ssh.Request, channels <-chan ssh.NewChannel, grant *sshDeviceGrant) error {
 	settings := self.local.settings
 	if self.quote == nil || len(exchange) == 0 || settings.EvidenceTimeout <= 0 ||
-		conn.SetDeadline(time.Now().Add(settings.EvidenceTimeout)) != nil {
+		conn.SetDeadline(sshTransportDeadline(settings.EvidenceTimeout)) != nil {
 		return ErrEnclaveEvidenceInvalid
 	}
 	verify, cancel := context.WithTimeout(ctx, settings.EvidenceTimeout)
@@ -45,5 +44,5 @@ func (self *SshDeviceEndpoint) sessionEvidence(ctx context.Context, conn net.Con
 			return ErrEnclaveEvidenceInvalid
 		}
 	}
-	return conn.SetDeadline(time.Now().Add(settings.SessionIdleTimeout))
+	return conn.SetDeadline(sshTransportDeadline(settings.SessionIdleTimeout))
 }
