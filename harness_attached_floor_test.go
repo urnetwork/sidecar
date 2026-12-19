@@ -1,0 +1,70 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// A phone has submitted a request through a real signed thread. The laptop
+// changes policy independently before the daemon can hand off any text.
+func TestAttachedQueuedFloorChange(t *testing.T) {
+	for _, first := range []string{"ready", "refresh", "route", "older device"} {
+		for _, rule := range []ComputeModelRule{ComputeModelRuleTeeOnly, ComputeModelRuleFloor, ComputeModelRuleProvider, ComputeModelRuleAllow} {
+			t.Run(first+"/"+string(rule), func(t *testing.T) {
+				d := newTestAttachedDispatch(t)
+				network := DefaultComputeNetworkModels()
+				key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}
+				d.host.eligible = func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error {
+					return NewComputeModelGate(network, key, nil).allowsAttached(relay.Binary)
+				}
+				if first != "older device" {
+					if d.next(t, false) != nil || d.card(t).Position != 1 {
+						t.Fatal("the allowed request did not reach the queue")
+					}
+				}
+				var explanation string
+				switch rule {
+				case ComputeModelRuleTeeOnly:
+					key.Key.TeeOnly = true
+					explanation = "TEE only is on"
+				case ComputeModelRuleFloor:
+					key.Key.TeeOnly = true
+					network.Floor = ComputeLabelAp
+					explanation = "Your team allows models in a TEE or on your device"
+				case ComputeModelRuleProvider:
+					network.Providers = []string{"harness:codex"}
+					explanation = "Your team doesn't allow Claude Code"
+				case ComputeModelRuleAllow:
+					key.Key.Allow = []string{}
+					explanation = "Check your allowed models"
+				}
+				switch first {
+				case "refresh":
+					if err := d.host.publish(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				case "route":
+					if route, err := d.host.Route(t.Context(), d.relay, "session"); route != nil || !errors.Is(err, ErrComputeModelRefused) {
+						t.Fatalf("incorrect withdrawal at route lookup: %v, %v", route, err)
+					}
+				default:
+					if d.next(t, true) != nil {
+						t.Fatal("the session took a blocked task")
+					}
+				}
+				if len(d.origins) != 0 || len(d.session.tasks) != 0 {
+					t.Fatal("a refused task crossed into the session or retained its reservation")
+				}
+				card := d.card(t)
+				if card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: ") ||
+					!strings.Contains(card.Reason, explanation) || strings.Contains(card.Reason, "read the project") {
+					t.Fatalf("incorrect terminal refusal %q (%s)", card.Reason, card.State)
+				}
+			})
+		}
+	}
+}

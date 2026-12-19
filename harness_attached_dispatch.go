@@ -138,7 +138,7 @@ func (self *AttachedHarnessHost) checkTask(ctx context.Context, vault *attachedV
 	task := msg.Run
 	if card.hostId != vault.place.sidecarId || !vault.place.attachedWriter(card.hostId, false) ||
 		task.Offer != agentCardIdText(card.hostId)+"/"+row.Session || row.Agent != msg.To.Name || session.hook.RecordStart == nil ||
-		!vault.paths.enabled(row.Harness, row.Version, row.Path) || !self.eligible(ctx, vault, session.relay) || self.consent == nil {
+		!vault.paths.enabled(row.Harness, row.Version, row.Path) || self.eligible(ctx, vault, session.relay) != nil || self.consent == nil {
 		return errAttachedStale
 	}
 	if _, err := vault.taskOrigin(card.opening); err != nil {

@@ -35,7 +35,7 @@ func (self *AttachedHarnessHost) Route(ctx context.Context, relay *AttachedHarne
 		return nil, errAttachedSession
 	}
 	vault, err := self.vault()
-	if err != nil || !self.eligible(ctx, vault, relay) {
+	if err != nil || self.eligible(ctx, vault, relay) != nil {
 		return nil, errAttachedSession
 	}
 	offers, err := vault.offers(ctx)
