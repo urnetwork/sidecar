@@ -15,3 +15,7 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `local-guided` 54d95906f4acb657b61d50c4d3910b8701a630c2853a9a92f631d01ab4e8a10c: Declare the thread tools and the requests tracked by work_plan. Each run on this head rewrites its cache once.
 - `local-lean` 74d1386e5716203f8194f86127a2c4789b4e0b47458ab05023aa9f05b7dcc376: Declare the thread tools and the requests tracked by work_plan. Each run on this head rewrites its cache once.
 - `local-guided` a11d0320c0631be8f01f161ad5c43dee5cd59af427bcdf30078a6e5c0a2e1887: Expose file search by name and session history in the find tool. Each run on this head rewrites its cache once.
+- `enclave-guided` e8aa77466afee7bcc5fe8185a0eb9eaf4e66fd90b6feaafe4f999a0dbe552573: Include the inherited background job controls, work plan details and agent dispatch options. Each run on this head rewrites its cache once.
+- `enclave-lean` ab012bfd59488ebeff6bf86ecb683ef044b45400fb5320c0d60eba49fdc633c7: Include the inherited background job controls, work plan details and agent dispatch options. Each run on this head rewrites its cache once.
+- `local-guided` 7cee4326d02e0aec93e3a0cd5aab32fb98d090a8334912c3649206f2897e6c51: Include the inherited background job controls, work plan details and agent dispatch options. Each run on this head rewrites its cache once.
+- `local-lean` 9296ff3a07318b220145842694e4569865f6fee38a40a77e9411324d6a782fc2: Include the inherited background job controls, work plan details and agent dispatch options. Each run on this head rewrites its cache once.
