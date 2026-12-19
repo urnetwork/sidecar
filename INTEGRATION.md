@@ -213,8 +213,8 @@ the map of the code. Since this document's first version:
   is in flight (4.5). On 2026-12-16 the owner allowed two P-256 uses as named exceptions in DESIGN.md §2.6's
   algorithms table: a device's key for a stack in the person's own cloud, and passkeys the vault makes for outside
   sites.
-- **TLS sign-in** (decisions 811 to 813): `tls-signin-sdk` landed. BR5 (`tls-signin-br5`) waited on two questions,
-  answered on 2026-12-16; it continues on lane 42.
+- **TLS sign-in** (decisions 811 to 813): `tls-signin-sdk` and BR5 (`tls-signin-br5`) landed.
+  QD-1867 binds a live re-file to its predecessor. QD-1868 puts charge revocation at api.
 - **Go 1.27.5** since 2026-12-14 (QD-1800).
 
 The owed review-phase items of 2026-11-27 (QD-706's sweep of constants into settings objects, QD-1086's KEYS rework,
@@ -3746,6 +3746,19 @@ A person without hosted storage receives mail on one computer and reads and send
   sam-laptop" and offers pairing.
 - A deposit from another of sam's sidecars waits for the holder. Mail from another URnetwork network arrives as
   internet mail.
+- In v1, close the paired app before another deposit. A wake carries no message details. Repeated arrivals
+  coalesce. A live hint stream, a recent successful poll or an unpairing before dispatch prevents the wake.
+  The app polls once and notifies only on a fresh count. A cached count followed by an online status and an
+  older daemon's reply without freshness publish nothing. Ordinary offline reads and the next fresh wake
+  still work (QD-1684, QD-1995).
+- With the phone receiving, a paired desktop proves its own sends and the phone files the copies. No outbox
+  waits for the phone. A paired device can join an existing group but cannot create one (QD-1683, QD-1891).
+- With a store indexer temporarily away, the desktop sees its verified directory plus queued changes.
+  Change the sent copy's segment from another device before delivery. The conflicting push commits neither
+  the copy nor the outbox entry. Retry online and verify a single committed copy, entry and outcome for
+  that effect key, including across a restart (QD-1885, QD-1886, QD-1897). Only a prover claiming work
+  sets the heartbeat. With both local and internet recipients, take the holder offline before the copy
+  commits. No recipient gets mail, the caller keeps the draft and retry is safe (QD-2010).
 
 **Also:** The receiver moves with the mail. Two devices register at once: one wins, the other says why, and
 `ur socket listeners` names the winner on both. The phone sends while the receiver is off: the draft waits.
@@ -4142,12 +4155,18 @@ visitors can pay for their own traffic.
   unchanged.
 - Only bytes the edge carried on Vic's connections are charged, to Vic, from the first request with the session until
   the page closes. Wes sees the top-up page.
-- After the revoke the session ends and the grant is gone.
+- After Vic revokes, the session ends and remembered consent clears.
+- Change a live publication on its publisher and replay the approved tail. One transition replaces the
+  exact grant without extending it. A stale generation, changed policy, second effective grant or old
+  approver refuses the change. The listener keeps serving while approval waits (QD-1867).
+- Turn Visitors pay off with a bind in flight. Drop the api reply, restart and retry. Off remains pending
+  until all endpoint marks stand. Ask falls back to site payment and Required resets within the revocation
+  bound. The site keeps serving, other endpoints are untouched and Vic’s consent survives (QD-1868).
 
 **Also:** Vic's address changes: the charge binding ends. Two visitors share one address. The route table changes
 while sessions are open.
 
-*Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur bridge public-tls`; services: tlsedge, sockets, api, auth, quota.
+*Uses* sdk: `GetApprovals`, `GetSockets`, `TlsSignIn().SetSignIn`; CLI: `ur bridge public-tls`; services: tlsedge, sockets, api, auth, quota.
 
 *In* `user_web_test.go`, `TestE2eUserWeb2`. *Builds on* S5's audiences, owner decisions 811 to 813.
 
@@ -4321,7 +4340,13 @@ A person signs up to a site with a fresh address, a strong password and a passke
 - Only Sam's consented devices open the vault entries. An agent sees none of it, and a sign-in code is never copied by
   one.
 
-**Also:** The phone is offline at sign-up: the label is picked and lands later. Two devices make a category for the
+- On a Community island, try the paired fill with and without current consent. Cancel during selection.
+  A lost grant, absent receiver or cancellation releases no credential and creates no substitute address.
+- Open the authenticated app separately. Challenge the paired daemon. Refuse a phone, wrong peer or
+  nonce, unavailable service, changed identity and stale admission. Recheck the Owner and target at
+  confirmation. Verify Pair, approval and migration stay separate (QD-2037, QD-2039).
+
+**Also:** With writable local storage the phone is offline at sign-up: the label is picked and lands later. Two devices make a category for the
 same site at once.
 
 *Uses* sdk: `GetMail` (burner, vault and one-time-code methods), `GetSearch`; services: mxedge, sockets, evs, gkm;
@@ -6380,22 +6405,37 @@ bills them directly.
 
 1. Sam picks a cloud, signs in or opens the quick-create page, sees the price, creates, and approves the machine once
    it matches its serial console. Sam makes it the store indexer.
-2. Sam stops, starts and resizes it, gives the laptop its own key, revokes the phone, and deletes the machine.
+2. Sam stops, starts and resizes it, signs in on the laptop, revokes the phone, and deletes the machine.
 3. The cloud stops it for a billing problem, and quota refuses a second one.
 
 **Holds**
 
 - The sign-in and keys reach only that cloud and the device's own keychain: no server of URnetwork's, log or startup
   data holds one.
+- Run local and daemon setup on fake clouds. Projects lists billing and exposes no redirect or token.
+  Reject a project outside that sign-in and a selection after expiry. Neither leaves a stack credential.
+  Keep the first Create callback’s ResourceId. Close and reopen the app while a step is blocked. Resume
+  watches the running create and continues a stopped one by that id, only on its confirmed creator device.
+  Two requests produce one stack. The one-use plan stays spent. Other stacks remain visible if a VM read
+  fails or a record was deleted (QD-1857 to QD-1859, QD-2013).
+- Neither device can give the other a credential. A confirmed `cloud.share` returns `CLOUD_NOT_SHARED`.
+  On a laptop without a credential, use Sign in here with the existing stack id. Try local and control
+  calls. Read the member’s record, never VM status, before sign-in. Reject a stale or missing record, a
+  different member’s stack or a mismatched region before opening the browser. After sign-in Resource can
+  read the VM. Revoking the phone leaves the laptop’s access intact (QD-1670, QD-2042).
 - The kept key starts, stops, resizes and deletes what the wizard made, and the cloud refuses it anything else.
   Nothing is made or billed before Create. No agent has a tool that reaches the wizard or that key.
 - The machine joins by a one-use invite, opens no inbound port, and is admitted only after a member's device matches
   it.
+- Request the default cloud invite with a synthetic client and VM. Check the 300 and 900 second bounds,
+  one enrollment and separate admission. Refuse other durations, another owner’s id, tags, preapproval,
+  revoked or stale bindings, replay and reuse. Cancel before confirmation and check no key is minted.
+  No bearer reaches an app reply, daemon response or log (QD-2030).
 - A failed run finds what it made and makes only what is missing. Deleting a holder asks for the move first.
 
 **Also:** The app is killed at each step. The first image is slow to boot: a new invite is written.
 
-*Uses* sdk: `CloudSetup` (Clouds, SignIn, Plan, Create, Status, Start, Stop, Resize, Delete, Share),
+*Uses* sdk: `CloudSetup` (Clouds, SignIn, SignInTo, Projects, SignInProject, Plan, Create, Resume, Resource, Status, Start, Stop, Resize, Delete),
 `Storage.SetStoreIndexer`, `GetApprovals`, `GetDevices`; services: api, sockets, connect; outside: the cloud fakes.
 
 *In* `user_enclave_test.go`, `TestE2eUserEnc5`. *Builds on* FS-143, FS-144.
@@ -6419,6 +6459,9 @@ safely.
 - The right label shows: A1 on TDX, AP on SEV-SNP. A wrong measurement, another machine's report or a rewritten boot
   disk is refused, and the machine deleted.
 - The update is a planned move that keeps the store on its disk and loses no push.
+- On both clouds the guest rejects missing or repeated launch values and unknown user-data keys. The
+  owner-operated image uses no broker reader. The bit-3 admission, tag, indexer and SSH-key rules agree
+  at api, gates, evs and mxedge before admission is enabled (QD-1840, QD-1890).
 - A store holder is deleted only after the move, or with an export offered and "delete the store too" said out loud.
 
 **Also:** The region has none. The report's collateral is old. The disk is attached to a second machine.
@@ -21910,7 +21953,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 | [WEB-6](#web-6) Names in the network's own zone | P1 | partial (written) | MCP dns_records, dns_set, dns_delete; sdk GetApprovals; dns, dnsedge, certs services | World, sdk fixture, Pebble | harness: live runner; owner: a delegated test domain |
 
 - WEB-1: `TestE2eUserWeb1` in `user_web_test.go`. Smoke case. Open: browser credential entry, the audience stages, port 8883 client-certificate case, CT-log alarm. Community publish must end within 7 days.
-- WEB-2: `TestE2eUserWeb2` in `user_web_visitor_test.go`. Set routes and visitors-pay at publish time through the CLI. Changing sign-in on a live publish waits on BR5. Ledger open: visitor charges, per-path rules, Connected Apps revoke.
+- WEB-2: `TestE2eUserWeb2` in `user_web_visitor_test.go`. Set routes and visitors-pay at publish time through the CLI. For BR5 pair `TestTlsRefileReplacesThePublicationsGrantInOneTransition` with `TestAclTlsPublishRefileRefusesAnAdditionalEffectiveGrant`, `TestTlsChargeBindFenceWithholdsAnEarlierBind` and sdk's `TestSidecarTlsSignInOffEndsTheChargesAtApi`. Confirm an approval replaces only the current HTTP grant, fences pending binds and reports Off only after api confirms revocation. Ledger open: visitor charges, per-path rules, Connected Apps revoke.
 - WEB-3: `TestE2eUserWeb3` in `user_web_blog_test.go`. Ledger open: publisher crash, one server's wrong clock, a stale cache at lease lapse, exact transfer settlement.
 - WEB-4: `TestE2eUserWeb4` in `user_web_workers_test.go`. Ledger open: Redis lost and back, cross-network workers, abrupt process loss.
 - WEB-5: `TestE2eUserWeb5` in `user_web_share_test.go`. Ledger open: accounting for unique plaintext offsets across an interrupted transfer.

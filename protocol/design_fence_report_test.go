@@ -418,7 +418,7 @@ func TestComputeDifferencesAreReportedAndTheRestFail(t *testing.T) {
 		},
 		{
 			name: "a listed addition, renumbered", compute: true,
-			want: "IndexerSet.enclave_id is 17, and its fence writes 7", mutate: renumber("protocol/config.proto", "IndexerSet", "enclave_id", 17),
+			want: "SessionEntryBody.program_id is 23, and its fence writes 13", mutate: renumber(record, "SessionEntryBody", "program_id", 23),
 		},
 		{
 			name: "a listed value addition, renumbered", compute: true,
@@ -456,11 +456,15 @@ func TestComputeDifferencesAreReportedAndTheRestFail(t *testing.T) {
 			mutate: renumber("protocol/bridge/bridge.proto", "BridgeRuleSubject", "dial", 15),
 		},
 		{
-			name: "the fenced field beside a listed addition",
+			name: "the enclave field folded into the design fence",
+			want: "IndexerSet.enclave_id is 17, and its fence writes 7", mutate: renumber("protocol/config.proto", "IndexerSet", "enclave_id", 17),
+		},
+		{
+			name: "the existing field beside the folded field",
 			want: "IndexerSet.retire is 14, and its fence writes 4", mutate: renumber("protocol/config.proto", "IndexerSet", "retire", 14),
 		},
 		{
-			name:   "an unlisted value addition",
+			name:   "a folded audience value",
 			want:   "AclAudience.ACL_AUDIENCE_ACCOUNTS is 9, and its fence writes 5",
 			mutate: renumberValue("protocol/acl.proto", "AclAudience", "ACL_AUDIENCE_ACCOUNTS", 9),
 		},
