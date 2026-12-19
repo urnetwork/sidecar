@@ -16,7 +16,9 @@ import (
 	"github.com/urnetwork/sidecar/computeservice"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A broker on T2 with network a holding member alice and her consented laptop, stopped at the test's end.
@@ -223,11 +225,38 @@ func TestBrokerRefusesAnUnadmittedSidecar(t *testing.T) {
 	}
 }
 
+// Adds a present projection with an empty compute block on just one
+// synthetic network. Callers exercise the normal admission guard.
+func testBrokerPlacementSnapshot(t testing.TB, broker *Broker, network *BrokerNetwork) {
+	t.Helper()
+	state := broker.AuthState()
+	view := sidecartest.NewFakeAclView()
+	acl, err := sidecar.NewAclState(&protocol.AclRows{}, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.stateLock.Lock()
+	state.networks[network.NetworkId].snapshot = &sidecar.AclGateSnapshot{Pin: view.Pin(), Config: &sidecar.ConfigState{}, Acl: acl}
+	state.stateLock.Unlock()
+}
+
 // Every design route no linked area has built answers 503 not_built to a consented member device, after the whole
 // guard, and is listed unbuilt; a route a group names answers 503 unavailable once that group is unlinked, before it
 // could answer not_built, so the group's step runs first (§14.3, CSRV-M12-01's seam).
 func TestBrokerAnswersNotBuiltForAnUnregisteredRoute(t *testing.T) {
 	world := newTestBrokerWorld(t, nil)
+	// Even unbuilt placement routes first require a present projection.
+	// Check its absence before installing this network's empty block.
+	for _, route := range testBrokerPlainRoutes(world.broker) {
+		if route.Name == computeservice.ComputeRouteEnclaveProvision {
+			response, err := world.laptop.Do(t.Context(), route.Method, testBrokerPath(route), nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireBrokerRefusal(t, route.Name, response, http.StatusServiceUnavailable, computeservice.ComputeRefusalUnavailable)
+		}
+	}
+	testBrokerPlacementSnapshot(t, world.broker, world.network)
 	ctx := context.Background()
 	unbuilt := world.broker.UnbuiltRoutes()
 	answered := 0

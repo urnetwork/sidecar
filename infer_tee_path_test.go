@@ -1112,10 +1112,12 @@ func (self *testTeePathWorld) catalogEntries() []*InferCatalogEntry {
 
 // The account and network facts for test calls under policy.
 func testTeeCheckSources(policy InferPolicySource) *InferCheckSources {
+	network := DefaultComputeNetworkModels()
+	network.outsideEuAndUk = true
 	return &InferCheckSources{
 		Policy:          policy,
 		ModelsKey:       &testInferModelsKey{read: &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}},
-		ComputeBlock:    &testInferComputeBlock{network: DefaultComputeNetworkModels()},
+		ComputeBlock:    &testInferComputeBlock{network: network},
 		Budgets:         &testInferBudgets{},
 		Acknowledgments: &testInferAcknowledgments{scope: InferAcknowledgmentPerson, versions: map[string]uint32{}},
 		Marks:           &testInferMarks{runs: map[Id][]string{}, bindings: map[string][]string{}},
@@ -2394,5 +2396,32 @@ func testTeePathSupportLogCanary(t *testing.T, log *SupportLog) {
 		}
 		testInferDrain(t, events)
 		world.watch.Wait()
+	}
+}
+
+// Withdraw a current billing outcome or Owner authorization after the
+// draw. A previously valid anonymous dispatch cannot seal or invoke.
+func TestTeePathRechecksAnonymousAtSend(t *testing.T) {
+	for _, viaOwner := range []bool{false, true} {
+		world := newTestTeePathWorld(t, nil)
+		source := world.router.checker.(*inferSourceChecker).sources.ComputeBlock.(*testInferComputeBlock)
+		network := source.network
+		network.outsideEuAndUk = !viaOwner
+		network.AnonymousEu = viaOwner
+		network.ownerApprovedAnonymousEu = viaOwner
+		world.pathGate.onAsk = func(asked int) {
+			if asked == 2 {
+				next := *network
+				next.ownerApprovedAnonymousEu = false
+				next.outsideEuAndUk = false
+				source.network = &next
+			}
+		}
+		events, err := world.infer(t, "teeone")
+		refused := testInferErrorOf(t, err, InferErrorTeeUnverified)
+		if !strings.Contains(refused.Message, "anonymous_eu") || source.network == network {
+			t.Fatalf("wrong send refusal %q", refused.Message)
+		}
+		world.requireNothingSent(t, events)
 	}
 }

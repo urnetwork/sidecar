@@ -618,11 +618,20 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	if err := scope.checkPolicy(plan.verifier); err != nil {
 		return err
 	}
+	current, err := call.placementNow(ctx)
+	if err != nil {
+		return inferTeeRefuse(SupportLogTeeRefusalSelection, err)
+	}
+	// Reading the policy and vault may have taken time. Revalidate the
+	// signed pin and sample the clock only after those reads.
+	if err := scope.checkPolicy(plan.verifier); err != nil {
+		return err
+	}
 	now := plan.verifier.clock.Now()
 	if !now.Before(invocation.expires) || invocation.selection == nil || !invocation.selection.covered(now) {
 		return inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the TEE selection expired before sealing"))
 	}
-	if err := call.placementAllows(ctx, invocation, now); err != nil {
+	if err := call.allowsVerifiedPlacement(current, invocation, now); err != nil {
 		return inferTeeRefuse(SupportLogTeeRefusalSelection, err)
 	}
 	if invocation.attestation != nil && call.Entry.Remote != nil {

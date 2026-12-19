@@ -114,6 +114,7 @@ func TestBrokerAdmissionsReadTheirStores(t *testing.T) {
 	world := newTestBrokerWorld(t, &BrokerArgs{Handlers: map[string]computeservice.ComputeHandler{
 		computeservice.ComputeRouteInfer: handler.serve,
 	}})
+	testBrokerPlacementSnapshot(t, world.broker, world.network)
 	ctx := context.Background()
 	response, err := world.laptop.Do(ctx, http.MethodPost, "/v1/infer", nil, nil)
 	if err != nil {

@@ -155,6 +155,9 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 	}
 	models.Egress = self.block.ModelEgress
 	models.Residency = self.block.Residency
+	// An ordinary policy edit can be an Admin's. There is no separate
+	// Owner attestation or billing eligibility producer on this version.
+	models.AnonymousEu = self.block.AnonymousEu != nil && *self.block.AnonymousEu
 	models.AnonymousPrivate = self.block.AnonymousPrivate != nil && *self.block.AnonymousPrivate
 	models.Floor = computePolicyLabel(self.block.AssuranceFloor, models.Floor)
 	if self.block.Providers != nil {

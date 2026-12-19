@@ -381,6 +381,13 @@ func (self *FakeTeeEvidence) Roots() *FakeTeeRoots {
 // maximum ages where it names none: the edit that makes a test policy trust this fake's evidence. NVIDIA's lines are
 // left as they were.
 func (self *FakeTeeEvidence) ApplyPolicy(policy *sidecar.ComputePolicy) {
+	// Apply the synthetic microcode floors only to this test issuer.
+	// A generic policy still has the legacy representation.
+	for _, minimum := range policy.Tcb.Snp.MinFirmware {
+		if tcb, ok := self.settings.SnpTcbs[minimum.Family]; ok {
+			minimum.Microcode = uint32(tcb.UcodeSpl)
+		}
+	}
 	roots := self.roots.PolicyRoots()
 	policy.Roots.IntelSgx = roots.IntelSgx
 	policy.Roots.AmdArks = roots.AmdArks

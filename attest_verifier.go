@@ -215,6 +215,9 @@ type AttestGpuClaims struct {
 	// Its driver's and VBIOS's versions, as the verifier read them.
 	DriverVersion string
 	VbiosVersion  string
+	// A topology measured independently of the provider. No current
+	// NRAS claim can establish a multi-GPU topology on its own.
+	topology string
 }
 
 // What a GPU verifier checks one machine's GPUs against.
@@ -358,6 +361,9 @@ type attestBinding struct {
 	oneUse bool
 	// The nonce GPU evidence answers, nil where the scheme derives none.
 	gpuNonce []byte
+	// Only a scheme whose CPU report data commits to every SPDM report can
+	// supply these digests. Chutes v1 has no such field.
+	gpuReports [][sha256.Size]byte
 	// The provider model id the policy pins for the model, empty for an enclave.
 	providerModelId string
 }
@@ -511,6 +517,10 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 			refusal.add(AttestCheckGpu, err)
 			return nil, refusal
 		}
+		if err := binding.verifyGpuPlacement(profile, self.settings, evidence.Gpus, gpus); err != nil {
+			refusal.add(AttestCheckGpu, err)
+			return nil, refusal
+		}
 		pass.Gpus = gpus
 		for _, gpu := range gpus {
 			gpuModels = append(gpuModels, gpu.Model)
@@ -553,7 +563,10 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 		refusal.add(AttestTeeCheckPolicy, errors.New("Milan requires verified custody"))
 		return nil, refusal
 	}
-	self.passes.Put(pass)
+	for _, gpu := range pass.Gpus {
+		pass.Result.GpuIds = append(pass.Result.GpuIds, gpu.Serial)
+	}
+	self.passes.keep(pass, true)
 	return pass, nil
 }
 

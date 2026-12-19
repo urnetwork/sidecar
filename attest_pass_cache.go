@@ -44,6 +44,9 @@ type AttestPass struct {
 	Snp *AttestSnpClaims
 	// Each GPU's claims, where the profile names GPUs (ATTEST-M15-01).
 	Gpus []*AttestGpuClaims
+	// Local diagnostic, populated only on a newly verified pass before
+	// publication. No serial leaves with a record.
+	GpuSeenOnOtherChip bool
 	// SHA-256 of the key bound: the E2E key, H, the exchange hash or the installed SSH keys' hash, by scheme.
 	KeySha256 [sha256.Size]byte
 	// When it was verified, by the verifier's clock, and when it stops passing.
@@ -55,7 +58,10 @@ type AttestPass struct {
 
 // The result, a copy a caller may keep.
 func (self *AttestPass) ResultCopy() *protocol.AttestationResult {
-	return proto.Clone(self.Result).(*protocol.AttestationResult)
+	result := proto.Clone(self.Result).(*protocol.AttestationResult)
+	// Hardware identifiers stay beside the chip id on this device.
+	result.GpuIds = nil
+	return result
 }
 
 // A pass's place: one per provider and instance or VM.
@@ -88,6 +94,12 @@ func NewAttestPassCache(settings *AttestSettings, clock Clock) *AttestPassCache 
 // Keeps pass as the one of its provider and instance, replacing any other, the one with another key included. A pass
 // with no instance, or one already expired, is not kept.
 func (self *AttestPassCache) Put(pass *AttestPass) {
+	self.keep(pass, false)
+}
+
+// A new pass from the verifier is still private until insertion. A pass
+// from a caller can be shared already, so keep it read-only.
+func (self *AttestPassCache) keep(pass *AttestPass, fresh bool) {
 	if pass == nil || pass.Result == nil || pass.Result.GetInstanceId() == "" {
 		return
 	}
@@ -100,6 +112,9 @@ func (self *AttestPassCache) Put(pass *AttestPass) {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if fresh {
+			pass.GpuSeenOnOtherChip = self.gpuOnAnotherChipWithLock(pass, now)
+		}
 		self.passes[key] = pass
 		self.pruneWithLock(now)
 	}()

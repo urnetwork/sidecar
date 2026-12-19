@@ -103,7 +103,7 @@ func TestTeePlacementRules(t *testing.T) {
 	if err := (&InferCall{Floor: ComputeLabelA2}).placementAllows(t.Context(), noProof, now); err == nil {
 		t.Fatal("an anonymous holder met A2")
 	}
-	check := inferTeePlacement{private: true, billedEuOrUk: true}
+	check := inferTeePlacement{private: true}
 	if !strings.Contains(check.refusal(nil), "anonymous_private") {
 		t.Fatal("private work sent to an anonymous holder")
 	}
@@ -140,5 +140,42 @@ func TestTeePlacementMemberPolicy(t *testing.T) {
 	gate = NewComputeModelGate(network, nil, nil)
 	if err := gate.Allows("teetest-helper-high", ComputeLabelAp); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Unknown billing, an unsigned preference, and an unapproved Admin edit
+// each keep the anonymous exception closed. Both positive paths are
+// independent of what the seller and the member claim.
+func TestTeePlacementAnonymousBilling(t *testing.T) {
+	on := true
+	admin := NewComputePolicyView(&AclComputeBlock{AnonymousEu: &on}, true).NetworkModels()
+	for _, network := range []*ComputeNetworkModels{nil, DefaultComputeNetworkModels(), admin} {
+		if reason := inferTeePlacementOf(network, nil).refusal(nil); !strings.Contains(reason, "anonymous_eu") {
+			t.Fatalf("missing affirmative outcome: %s", reason)
+		}
+	}
+	if !admin.AnonymousEu {
+		t.Fatal("signed preference lost")
+	}
+	admin.ownerApprovedAnonymousEu = true
+	if reason := inferTeePlacementOf(admin, nil).refusal(nil); reason != "" {
+		t.Fatal(reason)
+	}
+	admin.AnonymousEu = false
+	if inferTeePlacementOf(admin, nil).refusal(nil) == "" {
+		t.Fatal("stale waiver after policy cleared")
+	}
+	admin.outsideEuAndUk = true
+	if reason := inferTeePlacementOf(admin, nil).refusal(nil); reason != "" {
+		t.Fatal(reason)
+	}
+	private := inferTeePlacementOf(admin, nil)
+	private.private = true
+	if !strings.Contains(private.refusal(nil), "anonymous_private") {
+		t.Fatal("billing outcome overrode a private mark")
+	}
+	admin.Residency = `"custodian"`
+	if !strings.Contains(inferTeePlacementOf(admin, nil).refusal(nil), "residency") {
+		t.Fatal("billing outcome overrode residency")
 	}
 }

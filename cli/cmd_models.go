@@ -549,6 +549,10 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 		}
 	}
 	if value, err := options.String("--any-seller"); err == nil && value != "" {
+		model, err := sidecar.InferParseModelName(value, sidecar.DefaultInferSettings())
+		if err != nil || model.Effort == "" || model.Provider == "local" {
+			return nil, errors.New("--any-seller requires the full remote model name including effort")
+		}
 		params.AddSeller = value
 	}
 	if value, err := options.String("--tee-only"); err == nil && value != "" {

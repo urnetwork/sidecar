@@ -323,6 +323,10 @@ type ComputePolicyProfile struct {
 	// The GPU model and count every instance has, or empty and 0 for a CPU profile.
 	GpuModel string `json:"gpu_model"`
 	GpuCount uint32 `json:"gpu_count"`
+	// D-TEE-14. Older documents remain readable but cannot attest a GPU.
+	GpuTopology      string                          `json:"gpu_topology,omitempty"`
+	GpuDriverMin     string                          `json:"gpu_driver_min,omitempty"`
+	GpuVbiosReleases []*ComputePolicyGpuVbiosRelease `json:"gpu_vbios_releases,omitempty"`
 	// For an enclave image, the payload root hash B must carry (§11.7's step 6), 32 bytes in hex; else empty.
 	PayloadRootSha256 string `json:"payload_root_sha256"`
 	// When the profile stops passing.
@@ -1131,6 +1135,9 @@ func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile
 	}
 	if (profile.GpuCount == 0) != (profile.GpuModel == "") || (profile.GpuModel != "" && !self.word(profile.GpuModel, settings)) {
 		return computePolicyFormatError("profile %s names a GPU model without a count, or the reverse", profile.Id)
+	}
+	if profile.hasGpuFloor() && !profile.validGpuFloor(settings) {
+		return computePolicyFormatError("profile %s has an invalid GPU topology, driver floor or VBIOS release table", profile.Id)
 	}
 	if profile.PayloadRootSha256 != "" && !computePolicyHex(profile.PayloadRootSha256, 32) {
 		return computePolicyFormatError("profile %s's payload root hash is not a SHA-256 in lowercase hex", profile.Id)

@@ -65,8 +65,12 @@ func (self *ComputeModelRefusedError) Unwrap() error {
 type ComputeNetworkModels struct {
 	Residency        ComputeResidency
 	AnonymousPrivate bool
-	BilledEuOrUk     bool
-	AnonymousEu      bool
+	// The signed policy's request alone grants no exception. Both
+	// proofs are device-local and supplied only by the trusted source
+	// for the current auth pin. Missing proof keeps the rule in force.
+	AnonymousEu              bool
+	outsideEuAndUk           bool
+	ownerApprovedAnonymousEu bool
 	// True only when the signed projection is enforced by a current
 	// compatible broker, or no broker projection applies to the path.
 	ResidencyEnforced bool

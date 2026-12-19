@@ -17,6 +17,15 @@ func TestUrModelsSetAnySeller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"ptest-model", "local-model-high", "ptest-*", "ptest-model-HIGH"} {
+		bad, err := parser.ParseArgs("Usage:\n"+urCommands["models"].usage+"\n", []string{"models", "set", "--any-seller", name}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := urModelsSetParams("lab", bad); err == nil {
+			t.Fatalf("accepted %q", name)
+		}
+	}
 	params, err := urModelsSetParams("lab", opts)
 	if err != nil || params.AddSeller != "ptest-model-high" {
 		t.Fatalf("seller choice %v %v", params, err)

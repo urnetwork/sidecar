@@ -175,7 +175,7 @@ func (self *harnessModelsLimits) checkAnySeller(names []string) error {
 	}
 	for index, name := range names {
 		parsed, err := InferParseModelName(name, self.infer)
-		if err != nil || parsed.Provider == "local" || slices.Contains(names[:index], name) {
+		if err != nil || parsed.Effort == "" || parsed.Provider == "local" || slices.Contains(names[:index], name) {
 			return ErrModelsKeyInvalid
 		}
 	}
@@ -192,7 +192,7 @@ func (self *ComputePolicyBuilder) checkSellerPublication(policy *ComputePolicy) 
 			}
 		}
 		for _, provider := range policy.Providers {
-			if slices.ContainsFunc(provider.Profiles, func(p *ComputePolicyProfile) bool { return p.ServiceTd != "" }) || provider.Holder != "" || provider.PriceList != nil || provider.PriceKey != "" || slices.ContainsFunc(provider.Models, func(model *ComputePolicyModel) bool {
+			if slices.ContainsFunc(provider.Profiles, func(p *ComputePolicyProfile) bool { return p.ServiceTd != "" || p.hasGpuFloor() }) || provider.Holder != "" || provider.PriceList != nil || provider.PriceKey != "" || slices.ContainsFunc(provider.Models, func(model *ComputePolicyModel) bool {
 				return model.Weights != "" || model.BenchTasks != "" || model.BenchScore != nil
 			}) {
 				return computePolicyBuildError(errComputePolicyBuildFormat, "seller policy before every release can read it (SellerPolicySignable)")
