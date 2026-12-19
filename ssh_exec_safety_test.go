@@ -13,10 +13,20 @@ import (
 // No command reaches a machine. Only the test effect can be counted.
 func testSshExecSafety(t *testing.T) (*testSafetyWorkflow, *SshExecTool, *SecretMatcher) {
 	t.Helper()
-	env := newTestSafetyWorkflow(t, "ab", SafetyInputHeldWhole)
+	world := newTestSafetyDecisionWorld(t)
 	_, _, cmd := testSshExecRequest(t)
-	cmd.reach.sponsor = env.spend.member
-	cmd.run.RunId, cmd.run.Harness, cmd.run.NativeHarness = env.runId, HarnessRunHarnessName, true
+	cmd.reach.sponsor = world.spend.member
+	world.runId = cmd.run.RunId
+	cmd.run.Harness, cmd.run.NativeHarness = HarnessRunHarnessName, true
+	if err := world.runs.Create(t.Context(), cmd.run); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := world.runs.Get(world.runId)
+	if err != nil || !safetyNativeEnclaveRun(stored, world.runId) {
+		t.Fatal("native run was not recorded", err)
+	}
+	cmd.run = stored
+	env := testSafetyWorkflowOn(t, world, "ab", SafetyInputHeldWhole)
 	cmd.native = &HarnessRun{runId: env.runId, agentId: env.agentId, runs: env.runs}
 	cmd.tools = &EnclaveTools{run: env.runId, agent: env.agentId, place: &enclaveSettingsPlace{memberId: env.spend.member}}
 	cmd.op.exec.Command = "ab"
@@ -85,6 +95,12 @@ func TestSshExecSafetyRestricted(t *testing.T) {
 	cmd.run.NativeHarness = false
 	require()
 	cmd.run.NativeHarness = true
+	cmd.run.Gaps = []string{"missing"}
+	require()
+	cmd.run.Gaps = nil
+	cmd.op.user = "root"
+	require()
+	cmd.op.user = "agent"
 	cmd.run.Marks = []string{"private"}
 	require()
 	cmd.run.Marks = nil

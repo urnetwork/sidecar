@@ -28,7 +28,12 @@ type testSafetyWorkflow struct {
 // Give a read made by the approval fixture its session entry and score.
 func newTestSafetyWorkflow(t *testing.T, text string, held SafetyInputHeld) *testSafetyWorkflow {
 	t.Helper()
-	world := newTestSafetyDecisionWorld(t)
+	return testSafetyWorkflowOn(t, newTestSafetyDecisionWorld(t), text, held)
+}
+
+// Score the read only after the fixture has durably created its run.
+func testSafetyWorkflowOn(t *testing.T, world *testSafetyDecisionWorld, text string, held SafetyInputHeld) *testSafetyWorkflow {
+	t.Helper()
 	settings := DefaultSafetySettings()
 	scoring, _ := newTestSafetyScoring(t, settings)
 	scoring.Set.ModelSha256 = strings.Repeat("86", sha256.Size)

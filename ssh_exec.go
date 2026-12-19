@@ -128,7 +128,7 @@ func (self *SshExecTool) nativeCommand() bool {
 	run, tools, file := self.native, self.tools, self.run
 	if run == nil || run.runs == nil || run.schedule != nil || run.scheduleRestricted ||
 		file == nil || !file.NativeHarness || file.Harness != HarnessRunHarnessName || file.Scheduled || !file.Tainted ||
-		len(file.Marks) != 0 || file.RunId == (Id{}) || file.RunId != run.Id() || !run.Tainted() ||
+		len(file.Marks) != 0 || len(file.Gaps) != 0 || file.RunId == (Id{}) || file.RunId != run.Id() || !run.Tainted() ||
 		self.tool != "ssh_exec" || self.op.operation != "exec" || self.op.user != "agent" ||
 		tools == nil || tools.place == nil || tools.run != file.RunId || tools.agent == (Id{}) || tools.agent != run.AgentId() ||
 		!self.reach.valid() || tools.place.memberId != self.reach.sponsor {
@@ -256,7 +256,7 @@ func (self *SshExecTool) current(ctx context.Context) bool {
 	defer self.lock.Unlock()
 	file := self.tools.current(ctx)
 	if file == nil || file.Tainted != self.run.Tainted || file.Scheduled != self.run.Scheduled || !slices.Equal(file.TaintReasons, self.run.TaintReasons) ||
-		file.NativeHarness != self.run.NativeHarness || file.Harness != self.run.Harness || !slices.Equal(file.Marks, self.run.Marks) ||
+		file.NativeHarness != self.run.NativeHarness || file.Harness != self.run.Harness || !slices.Equal(file.Marks, self.run.Marks) || !slices.Equal(file.Gaps, self.run.Gaps) ||
 		self.tools.commandMatcher(&self.op) == nil {
 		return false
 	}
