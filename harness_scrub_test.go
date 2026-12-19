@@ -206,38 +206,36 @@ func TestScrubStreamEncodedAndMandatory(t *testing.T) {
 		"mandatory-base64": base64.StdEncoding.EncodeToString([]byte("x=" + key)),
 		"pem":              pem,
 	} {
-		t.Run(name, func(t *testing.T) {
-			active := list
-			if strings.HasPrefix(name, "mandatory") || name == "pem" {
-				active = nil
+		active := list
+		if strings.HasPrefix(name, "mandatory") || name == "pem" {
+			active = nil
+		}
+		check, err := NewScrubLiveCheck(func() *RedactionList { return active }, nil, rand.Reader)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		text := "echo " + spelling + " done"
+		want := check.RedactText(text, nil, nil, nil)
+		if !strings.Contains(want, "[REDACTED:") {
+			t.Fatal(name, "test spelling has no match")
+		}
+		for _, kind := range []InferEventKind{InferEventText, InferEventReasoning} {
+			for split := 1; split < len(text); split++ {
+				var out strings.Builder
+				stream := &harnessScrubStream{check: check, receive: func(event *InferEvent) {
+					if event.Kind == InferEventEnd && out.String() != want {
+						t.Fatalf("%s event %v unsafe at split %d of %d", name, kind, split, len(text))
+					}
+					if event.Kind != kind && event.Kind != InferEventEnd {
+						t.Fatal(name, "wrong event kind")
+					}
+					out.WriteString(event.Text)
+				}}
+				stream.accept(&InferEvent{Kind: kind, Text: text[:split]})
+				stream.accept(&InferEvent{Kind: kind, Text: text[split:]})
+				stream.accept(&InferEvent{Kind: InferEventEnd})
 			}
-			check, err := NewScrubLiveCheck(func() *RedactionList { return active }, nil, rand.Reader)
-			if err != nil {
-				t.Fatal(err)
-			}
-			text := "echo " + spelling + " done"
-			want := check.RedactText(text, nil, nil, nil)
-			if !strings.Contains(want, "[REDACTED:") {
-				t.Fatal("test spelling has no match")
-			}
-			for _, kind := range []InferEventKind{InferEventText, InferEventReasoning} {
-				for split := 1; split < len(text); split++ {
-					var out strings.Builder
-					stream := &harnessScrubStream{check: check, receive: func(event *InferEvent) {
-						if event.Kind == InferEventEnd && out.String() != want {
-							t.Fatalf("unsafe stream at split %d of %d", split, len(text))
-						}
-						if event.Kind != kind && event.Kind != InferEventEnd {
-							t.Fatal("wrong event kind")
-						}
-						out.WriteString(event.Text)
-					}}
-					stream.accept(&InferEvent{Kind: kind, Text: text[:split]})
-					stream.accept(&InferEvent{Kind: kind, Text: text[split:]})
-					stream.accept(&InferEvent{Kind: InferEventEnd})
-				}
-			}
-		})
+		}
 	}
 }
 
