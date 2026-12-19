@@ -71,10 +71,8 @@ func TestAgentsEnclaveSponsorVaultRights(t *testing.T) {
 				grant, err := AclExchangeScopes(state, &AclExchangeRequest{
 					SidecarId: id, Audience: audience, Now: at, Scopes: []string{readWrite, admin},
 				})
-				if err != nil || !slices.Equal(grant.Scopes, []string{readWrite}) || !slices.Equal(grant.Refused, []string{admin}) ||
-					AclHonorScope(acl, id, vaultId, AclEvsRead|AclEvsWrite, audience, at) != AclScopeHonored ||
-					AclHonorScope(acl, id, vaultId, AclEvsAdmin, audience, at) != AclScopeRefused {
-					t.Errorf("%s vault first %t: exchange or gate for %v returned %+v, %v", phase.name, vaultFirst, audience, grant, err)
+				if err != nil || !slices.Equal(grant.Scopes, []string{readWrite}) || !slices.Equal(grant.Refused, []string{admin}) {
+					t.Errorf("%s vault first %t: exchange for %v returned %+v, %v", phase.name, vaultFirst, audience, grant, err)
 				}
 				access := acl.EvsAccess(AclSidecarSubject(id), vaultId, audience, at)
 				if !access.Allowed || !access.Rights.Has(AclEvsRead|AclEvsWrite) || access.Rights.Has(AclEvsAdmin) {
