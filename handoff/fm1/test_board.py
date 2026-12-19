@@ -87,6 +87,13 @@ class BoardTest(unittest.TestCase):
             for phrase in ("long interruptible waits", "changed blockers", "full evidence on disk"):
                 self.assertIn(phrase, task["message"])
 
+    def test_scoped_assignment(self):
+        """Every generated assignment preserves the protected search boundary."""
+        for role in ("", *runpy.run_path(str(directory / "board-progress"))["ROLES"]):
+            [task] = json.loads(self.dispatch("--codex", *(["--role", role] if role else [])))
+            for phrase in ("explicit nonempty scoped paths", "resolved aliases", "no cwd fallback"):
+                self.assertIn(phrase, task["message"])
+
     def test_installation_includes_legacy_aliases(self):
         """A stale alias or a lost executable bit must fail the installation check."""
         check = runpy.run_path(str(directory / "check_workflows.py"))

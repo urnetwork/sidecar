@@ -2,6 +2,10 @@
 
 The objective is working, tested behavior on the local sidecar branches. ROOT is the parent of sidecar. Let S=ROOT/.stack, F=$S/scratch/lanes/fm1 and T=$S/tools. Use $S/BRIEF.md for product requirements, decisions and operating boundaries. Use FINALIZE2.md §§2, 5, 7–12 for tool details and the takeover sequence. This guide replaces the older scheduling, retry and agent instructions.
 
+## Search safely (QD-2207)
+
+Pass explicit nonempty scoped paths to every workspace search. Check all operands and every resolved link before searching. Reject ROOT/vault, ROOT/.tests.yml and aliases into either. Never search a workspace root, follow nested links or let an empty glob, array or pipeline fall back to the working directory. If there are no operands, skip the search.
+
 ## Pick up work
 
 1. Check each covered track in $S/state/fm1/status and $S/state/fm1/landq. Avoid duplicate deliveries. Follow up outstanding tests and repairs even after queueing or landing. Respect moved, deferred and owner-blocked work. For a group, continue with remaining members even if its first member is done. One writer per track. For delivery require landing, verification or demonstrated ancestry on the receiving branch.

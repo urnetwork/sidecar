@@ -37,7 +37,9 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
 3. **Merge, never rebase.** No `git rebase`, no `git cherry-pick` of history that was merged elsewhere, and no
    `git push --force`. Resolve conflicts by keeping both sides' intent.
 4. **Never read `ROOT/vault` or `ROOT/.tests.yml`.** They hold secrets. Do not `cat`, `grep`, `ls` or copy them, and do
-   not point a tool at them.
+   not point a tool at them. For every workspace search validate explicit nonempty scoped paths and their
+   resolved targets before starting. Stop on empty expansion, broad roots or protected aliases. Never
+   fall back to the working directory or follow nested links (QD-2207).
 5. **No outside downloads** without the owner's OK. These are allowed:
    - Go modules through `lowgo`'s proxy settings (proxy.golang.org, QD-025), only for modules a `go.mod` names.
    - Advisory reads by the existing govulncheck (QD-1934).

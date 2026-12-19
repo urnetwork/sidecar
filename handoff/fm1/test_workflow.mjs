@@ -21,6 +21,9 @@ async function run(file, args, replies) {
   const events = []
   const calls = []
   const agent = async (prompt, options) => {
+    assert.match(prompt, /explicit nonempty scoped paths/)
+    assert.match(prompt, /resolved aliases/)
+    assert.match(prompt, /no cwd fallback/)
     calls.push({prompt, ...options})
     assert.ok(replies.length, 'unexpected request: ' + options.label)
     const reply = replies.shift()

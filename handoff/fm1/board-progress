@@ -529,6 +529,7 @@ class Board:
 Work locally in {self.root} with Astra 6.3 xhigh. Read {self.root}/.stack/BRIEF.md,
 {self.fm}/LANES.md, {self.root}/connect/CODESTYLE.md and {self.root}/sidecar/FINALIZE2.md §§1,5,7,9,11.
 Use the current instructions over old restart, model, timing and approval notes.
+Search only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.
 
 Deliverables
 Check ownership, dependencies, live jobs, receipts and existing work before writing.

@@ -43,6 +43,16 @@ QD-2121 keeps the two decisions separate. Each lane item retains all delivery de
 
 Both Codex and the lane adapters identify provisional work. Start implementation and focused tests during unrelated verification. Save the source, pins, results and outstanding inputs. Retain the full [lane checks](LANES.md#acceptance-checks) for acceptance and promptly queue prepared work. Pending delivery normally means waiting. Only the coordinator and sole lander can jointly confirm a [provisional ordinary handoff](LANES.md#provisional-ordinary-handoffs-qd-2167).
 
+### Search a scoped workspace path
+
+Use explicit nonempty paths for every search (QD-2207). An empty path expansion must stop before the command can default to its working directory. Validate every path and link target first. For a read-only text search, the checkout helper accepts a pattern and one or more repository, directory or file paths.
+
+```sh
+"$ROOT/sidecar/handoff/fm1/scoped-search" -- 'acceptanceWaitFor' "$ROOT/sidecar/handoff/fm1"
+```
+
+It rejects workspace roots, blank or missing operands, protected components and aliases, including links through worktrees. It passes resolved paths to ripgrep without following nested links, loading external configuration or using ignore files. Keep the scope narrow. The helper stays in the checkout and leaves shell and host settings unchanged.
+
 ### Verify local deliveries separately
 
 Apply [QD-2204 and QD-2205](LANES.md#local-landing-and-acceptance-qd-2204-and-qd-2205) to every prepared queue entry. Use `board-progress --bar --verification` for the live counts and `--json --verification` for named records. Board members and supplemental deliveries appear separately. Review each reconciliation warning and incomplete attempt. This read-only report leaves the queue, current statuses and delivery totals unchanged. A local landing releases ordinary source dependencies after checking receiving ancestry.

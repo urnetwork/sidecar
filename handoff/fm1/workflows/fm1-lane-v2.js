@@ -63,7 +63,7 @@ async function ask(prompt, options) {
     const resume = empty ? '\nRecover the interrupted call from its actual status, handoff and working tree. Preserve its evidence.' : ''
     let result
     try {
-      result = await agent(prompt + resume, {...options, effort: 'xhigh', label: options.label + (empty ? ' recovery ' + empty : '')})
+      result = await agent(prompt + resume + '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {...options, effort: 'xhigh', label: options.label + (empty ? ' recovery ' + empty : '')})
     } catch (error) {
       if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
     }

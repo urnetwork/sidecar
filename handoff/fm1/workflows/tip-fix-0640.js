@@ -30,7 +30,7 @@ async function deliver(tracks, stage) {
   // A lost write is always followed by an independent read.
   async function request(prompt, options) {
     try {
-      return await agent(prompt, {...options, effort: 'xhigh'})
+      return await agent(prompt + '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {...options, effort: 'xhigh'})
     } catch (error) {
       if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
     }

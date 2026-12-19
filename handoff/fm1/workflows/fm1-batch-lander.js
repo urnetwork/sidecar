@@ -21,7 +21,7 @@ const settings = {maxIdle: args.maxIdle ?? Infinity, recoveries: args.recoveries
 let sequence = 0
 async function request(prompt, options) {
   try {
-    return await agent(prompt, {...options, effort: 'xhigh'})
+    return await agent(prompt + '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {...options, effort: 'xhigh'})
   } catch (error) {
     if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
     return null
