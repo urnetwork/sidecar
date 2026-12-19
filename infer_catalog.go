@@ -273,6 +273,14 @@ func (self *InferLocalModel) clone() *InferLocalModel {
 // and whether the TEE's evidence leaves the provider's serving code unmeasured (§4.5).
 type InferRemoteModel struct {
 	FirstTokenP95 *InferFirstTokenTimes `json:"first_token_p95_ms,omitempty"`
+	// Only the current verified policy supplies this identity.
+	Weights string `json:"weights,omitempty"`
+	// Published offers. Before steering, the device checks the seller's own price.
+	Tiers []InferOfferTier `json:"tiers,omitempty"`
+	// The holder shown before this call's evidence is checked.
+	Holder string `json:"holder,omitempty"`
+	// The seller's region claim, never proof of residence.
+	RegionClaim string `json:"region_claim,omitempty"`
 	// The provider's own id for the model, as the policy pins it (Chutes: its chute_id's model).
 	ProviderModelId string `json:"provider_model_id"`
 	// The network's prices per million tokens, in nano-USD (model.NanoCents' unit, §9.6).
@@ -293,6 +301,7 @@ type InferRemoteModel struct {
 func (self *InferRemoteModel) clone() *InferRemoteModel {
 	clone := *self
 	clone.Profiles = slices.Clone(self.Profiles)
+	clone.Tiers = slices.Clone(self.Tiers)
 	clone.Cache = self.Cache.clone()
 	if self.FirstTokenP95 != nil {
 		times := *self.FirstTokenP95
@@ -312,6 +321,7 @@ type InferSearchEndpoint struct {
 // The exact signed selection behind a joined remote entry. Immutable and shared by the entry's copies.
 type inferCatalogPolicyModel struct {
 	family          string
+	weights         string
 	policy          *ComputePolicy
 	provider        string
 	model           string
@@ -415,7 +425,7 @@ func (self *InferCatalogEntry) matchesPolicyModel() bool {
 	signed := self.policyModel
 	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
 		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
-		self.Family == signed.family && self.HarnessStrength == signed.harnessStrength && self.Measured == signed.measured &&
+		self.Remote.Weights == signed.weights && self.Family == signed.family && self.HarnessStrength == signed.harnessStrength && self.Measured == signed.measured &&
 		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && self.HarnessSettings.same(signed.harnessSettings) && self.DefaultEffort == signed.defaultEffort && self.Amplifiers == signed.amplifiers && slices.Equal(self.BenchCache, signed.benchCache)
 }
 

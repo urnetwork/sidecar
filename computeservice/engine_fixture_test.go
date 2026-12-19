@@ -25,6 +25,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -372,7 +373,11 @@ func newComputeFixture(t testing.TB, options *computeFixtureOptions) *computeFix
 			memberId:  testComputeId("member-a"),
 		}
 		self.authState.load(self.networkId, 0)
+		// A projected network with no compute block still has a verified snapshot.
+		gate := newTestComputeGate()
+		gate.install(t, self.networkId, &protocol.AclRows{}, sidecartest.NewFakeAclView())
 		self.authState.admit(&ComputeCaller{
+			Snapshot:  gate.snapshots[self.networkId],
 			NetworkId: self.networkId,
 			ClientId:  self.clientId,
 			SidecarId: self.sidecarId,

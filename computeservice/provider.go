@@ -260,6 +260,15 @@ type ComputeProviderCatalog struct {
 	Shapes []*ComputeProviderShape
 }
 
+// An optional seller offer read with this exact model. A nil price means the seller did not
+// supply it. An explicit zero is distinct from a missing price.
+type ComputeProviderBatch struct {
+	WindowSeconds                  int64
+	InputNanoGammaPerMillion       *int64
+	OutputNanoGammaPerMillion      *int64
+	CachedInputNanoGammaPerMillion *int64
+}
+
 // One model of a provider's catalog. Prices are in nano-gamma, 10^-9 gamma, per million tokens.
 type ComputeProviderModel struct {
 	// The provider's own id for it, which the catalog normalizes into its canonical model part (§6.3).
@@ -278,6 +287,13 @@ type ComputeProviderModel struct {
 	Modalities []sidecar.InferModality
 	// Its license, as the provider names it; empty where it names none.
 	License string
+	// Optional TEE seller claims (§6.6.1). Weights includes quantization. None of these fields
+	// proves custody, place, price or eligibility, and the broker never requests them separately.
+	Weights   string
+	Holder    string
+	Custodian string
+	Region    string
+	Batch     *ComputeProviderBatch
 	// Prices per million tokens.
 	InputNanoGammaPerMillion       int64
 	OutputNanoGammaPerMillion      int64

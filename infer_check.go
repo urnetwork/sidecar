@@ -546,6 +546,11 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 			return refused
 		}
 	}
+	if call.Entry.Kind == InferCatalogKindTee && call.Entry.Remote != nil {
+		if reason := inferTeePlaceRefusal(call.Entry.Remote.RegionClaim); reason != "" {
+			return inferRefused(call, InferRefusedRulePolicy, "%s", reason)
+		}
+	}
 	if err := self.sources.Budgets.Admit(ctx, call); err != nil {
 		var inferError *InferError
 		if errors.As(err, &inferError) {
@@ -559,6 +564,10 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 			Reason:  InferQuotaReasonBudget,
 			Message: fmt.Sprintf("the device's budgets do not read: %s", err),
 		}
+	}
+	if call.Entry.Kind == InferCatalogKindTee {
+		call.placement = inferTeePlacementOf(facts.network, facts.key)
+		call.placementSource = self
 	}
 	if err := self.checkMarks(ctx, call, facts.policy); err != nil {
 		return err

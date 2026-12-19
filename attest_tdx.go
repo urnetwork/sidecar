@@ -248,11 +248,18 @@ func attestVerifyTdx(ctx context.Context, args *attestTdxArgs) (*AttestTdxClaims
 	if attributes&attestTdxAttributeDebug != 0 {
 		return nil, refuse(AttestTeeCheckDebug, "TD_ATTRIBUTES' DEBUG bit is set")
 	}
+	// Permit no guest debugging, profiling or migration attribute.
+	if attributes&(0xffff|(uint64(1)<<29)|(uint64(1)<<63)) != 0 {
+		return nil, refuse(AttestTeeCheckTdAttributes, "TUD, TUP, MIGRATABLE or PERFMON enabled")
+	}
 	if attributes&attestTdxAttributeSeptVeDisable == 0 {
 		return nil, refuse(AttestTeeCheckTdAttributes, "TD_ATTRIBUTES' SEPT_VE_DISABLE bit is unset")
 	}
 	rtmrs := body.GetRtmrs()
 	profileCheck := func(profile *ComputePolicyProfile) error {
+		if err := attestServiceTd(body, profile.ServiceTd); err != nil {
+			return refuse(AttestTeeCheckMeasurement, "%s", err)
+		}
 		if profile.Xfam != "" && profile.Xfam != hex.EncodeToString(body.GetXfam()) {
 			return refuse(AttestTeeCheckXfam, "XFAM is not profile %s's", profile.Id)
 		}

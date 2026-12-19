@@ -135,7 +135,7 @@ func TestVerifierDispatchesByPolicyEntry(t *testing.T) {
 		t.Fatalf("TDX evidence verified as %+v", pass.Result)
 	}
 
-	snpWorld := newTestSnpWorld(t)
+	snpWorld := newTestSnpKeyHoldingWorld(t)
 	snpEnclave := newTestAttestEnclave(t, "snp", []byte("a test enclave's bootstrap bundle"))
 	snpReportData := snpEnclave.reportData(nil)
 	snpWorld.report.ReportData = slices.Clone(snpReportData[:])
@@ -384,7 +384,7 @@ func TestVerifierLaunchRegisters(t *testing.T) {
 	requireAttestChecks(t, verify(enclave.expected()), AttestTeeCheckBinding)
 
 	// SEV-SNP's HOST_DATA
-	snpWorld := newTestSnpWorld(t)
+	snpWorld := newTestSnpKeyHoldingWorld(t)
 	snpEnclave := newTestAttestEnclave(t, "snp", []byte("a test enclave's bootstrap bundle"))
 	snpReportData := snpEnclave.reportData(nil)
 	snpWorld.report.ReportData = slices.Clone(snpReportData[:])

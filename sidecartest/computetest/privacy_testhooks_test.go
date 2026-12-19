@@ -123,6 +123,7 @@ func TestComputeEnvelopeBytesAreInNoLog(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	testBrokerPlacementSnapshot(t, broker, network)
 	envelope, _ := testPrivacyEnvelope(t, privacy)
 	privacy.ForbidKept("compute envelope", envelope)
 	privacy.Forbid("compute envelope in transit", envelope)

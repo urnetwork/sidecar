@@ -30,6 +30,12 @@ type InferEmit func(event *InferEvent)
 
 // One call the router resolved and checked, as an engine or a path receives it.
 type InferCall struct {
+	// The chosen offer, withheld on a call without a seller comparison.
+	offer     *inferTeeOffer
+	anySeller bool
+	// The denied destinations and marks at admission, checked again at sealing.
+	placement       inferTeePlacement
+	placementSource *inferSourceChecker
 	// The route checked for this call. Empty on a local call.
 	Egress ModelEgress
 	// The request as its caller gave it: read, never changed.

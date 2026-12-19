@@ -124,6 +124,8 @@ type ComputePolicyBuildSettings struct {
 	// deliberately, once the release that reads the descriptor is the oldest one in use (QD-1794). It holds staging
 	// and production alike.
 	TeeTransportSignable bool
+	// Whether all releases in use can read the new provider and model fields (QD-2130).
+	SellerPolicySignable bool
 	// Whether Build and CheckSignable take a profile whose firmware measurement comes from a launch endorsement (its
 	// endorsement member, QD-1538; STORAGE-814 T70): false, so both refuse one, naming the profile, for the same reason
 	// as TeeTransportSignable, a release from before the reader refusing the whole policy. A sitting turns it on once
@@ -141,6 +143,7 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		PolicyExpiryWarning:      14 * 24 * time.Hour,
 		TicketHorizonWarning:     7 * 24 * time.Hour,
 		TeeTransportSignable:     false,
+		SellerPolicySignable:     false,
 		CloudEndorsementSignable: false,
 	}
 }
@@ -209,6 +212,11 @@ type ComputePolicyProfileChange struct {
 
 // One catalog model's provider id put under a TEE provider (Chutes: a chute_id).
 type ComputePolicyModelChange struct {
+	// The same bench tasks must have been used at both sellers. Zero is a measured score.
+	BenchTasks string `json:"bench_tasks,omitempty"`
+	BenchScore *int32 `json:"bench_score,omitempty"`
+	// The policy's identity for the exact weights and quantization (§6.6.1).
+	Weights string `json:"weights,omitempty"`
 	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
 	Family          string          `json:"family,omitempty"`
 	Provider        string          `json:"provider"`
@@ -465,6 +473,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
 	}
 	if err := self.checkPlans(parsed); err != nil {
+		return nil, err
+	}
+	if err := self.checkSellerPublication(parsed); err != nil {
 		return nil, err
 	}
 	if err := self.checkTeeTransport(parsed); err != nil {
@@ -745,7 +756,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		if provider == nil {
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
-		entry := &ComputePolicyModel{Family: change.Family, Model: change.Model, ProviderModelId: change.ProviderModelId,
+		entry := &ComputePolicyModel{BenchTasks: change.BenchTasks, BenchScore: change.BenchScore, Weights: change.Weights, Family: change.Family, Model: change.Model, ProviderModelId: change.ProviderModelId,
 			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
 		if change.Amplifiers != nil {
 			entry.Amplifiers = *change.Amplifiers
@@ -759,7 +770,11 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		}
 		if index := slices.IndexFunc(provider.Models, func(held *ComputePolicyModel) bool { return held.Model == change.Model }); 0 <= index {
 			note("model %s of %s: its provider id %s, was %s", change.Model, provider.Id, change.ProviderModelId, provider.Models[index].ProviderModelId)
-			if provider.Models[index].ProviderModelId == change.ProviderModelId {
+			if provider.Models[index].ProviderModelId == change.ProviderModelId && (change.Weights == "" || change.Weights == provider.Models[index].Weights) {
+				if change.BenchTasks == "" && change.BenchScore == nil {
+					entry.BenchTasks = provider.Models[index].BenchTasks
+					entry.BenchScore = provider.Models[index].BenchScore
+				}
 				// A cache-only update on the same provider pin preserves the signed strength.
 				if change.HarnessStrength == "" && !change.Measured && change.MeasuredOn == "" && !change.Frontier {
 					held := provider.Models[index]
@@ -775,6 +790,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 				}
 				if entry.Family == "" {
 					entry.Family = provider.Models[index].Family
+				}
+				if change.Weights == "" {
+					entry.Weights = provider.Models[index].Weights
 				}
 				if change.BenchCache == nil {
 					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)
@@ -1145,6 +1163,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 		return nil, err
 	}
 	if err := self.checkPlans(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkSellerPublication(policy); err != nil {
 		return nil, err
 	}
 	if err := self.checkTeeTransport(policy); err != nil {

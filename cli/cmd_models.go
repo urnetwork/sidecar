@@ -59,12 +59,12 @@ const urModelsUsage = "  ur models [--local | --tee | --provider=<p> | --harness
 	"  ur models pull <name> [--network=<net>]\n" +
 	"  ur models remove <name> [--network=<net>]\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
-	"  ur models set [--default=<name>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--alternate=<model_entries>] [--network=<net>]\n" +
+	"  ur models set [--default=<name>] [--any-seller=<name>] [--residency=<rule>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--alternate=<model_entries>] [--network=<net>]\n" +
 	"  ur models set --harness=<h> --tier=<t> <name> [--network=<net>]\n" +
 	"  ur models set --egress=<choice> [--provider=<p>] [--network=<net>]"
 
 // A model set changes nothing.
-var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --mcp-mail, --allow, --alternate, --egress or a harness's tier")
+var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --any-seller, --residency, --tee-only, --sign-in-mail, --mcp-mail, --allow, --alternate, --egress or a harness's tier")
 
 // The daemon could not identify the network to show and use for an egress change.
 var errUrModelsEgressNetwork = errors.New("the daemon did not identify the requested network for this model egress change")
@@ -436,6 +436,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 				lines = append(lines, "    "+line)
 			}
 		}
+		if entry.Kind == sidecar.InferCatalogKindTee {
+			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(sidecar.InferCatalogHolderLine(entry.Label, entry.Remote)))
+		}
 		if entry.DisclosureLine != "" {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(entry.DisclosureLine))
 		}
@@ -537,6 +540,12 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 		lines = append(lines, "allow: no model")
 	default:
 		lines = append(lines, "allow: "+sidecar.HarnessSanitizeLine(strings.Join(settings.Allow, " ")))
+	}
+	if len(settings.AnySeller) > 0 {
+		lines = append(lines, "Any verified seller for "+sidecar.HarnessSanitizeLine(strings.Join(settings.AnySeller, " ")))
+	}
+	if len(settings.Residency) > 0 {
+		lines = append(lines, "Residency "+sidecar.HarnessSanitizeLine(string(settings.Residency)))
 	}
 	teeOnly := "off"
 	if settings.TeeOnly {
@@ -645,6 +654,24 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 	if value, err := options.String("--default"); err == nil && value != "" {
 		params.Default = &value
 	}
+	if value, err := options.String("--residency"); err == nil && value != "" {
+		switch value {
+		case "anywhere", "custodian":
+			params.Residency, _ = json.Marshal(value)
+		default:
+			params.Residency = json.RawMessage(value)
+		}
+		if err := params.Apply(&sidecar.HarnessModelsKey{}); err != nil {
+			return nil, errors.New(`--residency takes anywhere, custodian or a country list such as {"allow":["EU/EEA","US"]} or {"deny":["US"]}`)
+		}
+	}
+	if value, err := options.String("--any-seller"); err == nil && value != "" {
+		model, err := sidecar.InferParseModelName(value, sidecar.DefaultInferSettings())
+		if err != nil || model.Effort == "" || model.Provider == "local" {
+			return nil, errors.New("--any-seller requires the full remote model name including effort")
+		}
+		params.AddSeller = value
+	}
 	if value, err := options.String("--tee-only"); err == nil && value != "" {
 		on := false
 		switch value {
@@ -733,6 +760,16 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 	for _, name := range slices.Sorted(maps.Keys(params.Alternates)) {
 		change("alternates "+sidecar.HarnessSanitizeLine(name), strings.Join(now.Alternates[name], ", "), strings.Join(params.Alternates[name], ", "))
 	}
+	if params.Residency != nil {
+		from := string(now.Residency)
+		if from == "" {
+			from = `"anywhere"`
+		}
+		change("Where models may run", from, string(params.Residency))
+	}
+	if params.AddSeller != "" {
+		change("Any verified seller for "+sidecar.HarnessSanitizeLine(params.AddSeller), onOff(slices.Contains(now.AnySeller, params.AddSeller)), "on")
+	}
 	if params.TeeOnly != nil {
 		change("tee_only", onOff(now.TeeOnly), onOff(*params.TeeOnly))
 	}
@@ -776,6 +813,9 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	now := &sidecar.DaemonModelsEgressPreview{}
 	if err := callDaemon(ctx, sidecar.DaemonMethodModelsSettings, read, false, now); err != nil {
 		return err
+	}
+	if (params.Residency != nil || params.AddSeller != "") && !now.Placement {
+		return errors.New("the daemon did not report a readable placement policy")
 	}
 	if params.Egress != nil {
 		if now.NetworkId == (sidecar.Id{}) {
@@ -826,6 +866,9 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	written := &sidecar.InferModelsSettings{}
 	if err := callDaemon(ctx, sidecar.DaemonMethodModelsSet, params, true, written); err != nil {
 		return err
+	}
+	if err := params.CheckPlacementReply(written); err != nil {
+		return fmt.Errorf("the daemon did not confirm placement: %w", err)
 	}
 	for _, line := range urModelsSettingsLines(written) {
 		cli.printf("%s\n", line)

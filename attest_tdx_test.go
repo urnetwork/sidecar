@@ -996,3 +996,20 @@ func TestTdxSampleQuoteRefusedOnlyAtItsTcbLevel(t *testing.T) {
 		t.Fatalf("refused at the TCB for another reason: %v", err)
 	}
 }
+
+// Reject profiling, migration and a pinned service TD absent from the
+// quote after the same genuine synthetic signing and collateral checks.
+func TestTdxPlacementAttributes(t *testing.T) {
+	for _, bit := range []uint{1, 8, 29, 63} {
+		world := newTestTdxWorld(t)
+		world.body.tdAttributes |= uint64(1) << bit
+		_, err := world.verify(5)
+		requireTeeCheck(t, err, AttestTeeCheckTdAttributes)
+	}
+	world := newTestTdxWorld(t)
+	world.profile.ServiceTd = strings.Repeat("ab", 48)
+	for _, version := range []uint32{4, 5} {
+		_, err := world.verify(version)
+		requireTeeCheck(t, err, AttestTeeCheckMeasurement)
+	}
+}

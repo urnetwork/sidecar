@@ -198,6 +198,11 @@ type inferTeeVerifiedCandidate struct {
 // still needs to enforce the provider nonce's replay and lifetime rules.
 // The wire sender must recheck the policy and the deadline before sending.
 type inferTeeVerifiedInvocation struct {
+	custody *inferTeeCustody
+	// The verified hardware identity's local digest and a proved custodian only.
+	chip        [sha256.Size]byte
+	holder      string
+	firstToken  time.Duration
 	scope       *inferTeeScope
 	instanceId  string
 	nonce       string
@@ -209,8 +214,7 @@ type inferTeeVerifiedInvocation struct {
 	// the selection's other verified instances in a random order, each with its own key, nonce and expiry: where the
 	// chosen instance answers at capacity, the call moves to the next of them and never past them (§6.6)
 	alternates []*inferTeeVerifiedInvocation
-	// the provider's load figure for the instance as prepare relayed it, higher meaning busier, which nothing signs:
-	// the TEE path weights its choice by it within its settings' bound (§5.5)
+	// Untrusted transport telemetry. The placement draw never reads it.
 	loadHint float64
 }
 
@@ -389,9 +393,14 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 	invocations := make([]*inferTeeVerifiedInvocation, len(order))
 	for i, candidate := range order {
 		invocations[i] = &inferTeeVerifiedInvocation{
+			chip:  sha256.Sum256([]byte(candidate.pass.ChipKind + ":" + candidate.pass.ChipId)),
 			scope: scope, instanceId: candidate.instance.InstanceId, nonce: candidate.instance.Nonces[0],
 			publicKey: candidate.instance.E2ePublicKey, attestation: candidate.pass.ResultCopy(), expires: candidate.expires,
 			selection: selection, loadHint: candidate.instance.LoadHint,
+		}
+		if proof := candidate.pass.custody; proof.valid(candidate.pass, scope.policy, state.verifier.clock.Now()) {
+			invocations[i].custody = proof
+			invocations[i].holder = proof.name
 		}
 	}
 	invocation := invocations[0]
@@ -430,11 +439,8 @@ func inferTeeCurrentCandidates(candidates []inferTeeVerifiedCandidate, now time.
 	})
 }
 
-// Orders the current verified instances uniformly at random: the first is the
-// call's, the rest where it moves at capacity. The broker's load hints have no
-// signed bounds that preserve a chance of picking each instance, so a taker
-// that weights the order by them bounds the weights itself (the TEE path's
-// inferTeeWeightedOrder).
+// Give independent verified candidates a random order before grouping
+// aliases of the same attested chip and drawing a pair on the device.
 func inferTeeOrderCandidates(candidates []inferTeeVerifiedCandidate) ([]inferTeeVerifiedCandidate, error) {
 	if len(candidates) == 0 {
 		return nil, newInferError(InferErrorTeeUnverified, "no verified TEE instance to order")

@@ -487,6 +487,10 @@ func (self *ComputeEngine) guard(route *ComputeRoute) http.HandlerFunc {
 			request.RefuseCode(ComputeRefusalIdempotencyKeyRequired)
 			return
 		}
+		if refusal := computePlacementRefusal(route.Name, request.Caller); refusal != nil {
+			request.Refuse(refusal)
+			return
+		}
 		if route.Admission {
 			for _, check := range self.admissionChecks {
 				if refusal := check(request); refusal != nil {

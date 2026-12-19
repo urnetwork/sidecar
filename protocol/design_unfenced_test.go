@@ -762,15 +762,6 @@ message InferCatalogAnswer {
   uint64 version = 1; int64 published_ms = 2; int64 broker_time_ms = 3; repeated InferCatalogModel models = 4;
   repeated InferCatalogSection sections = 5;
 }
-message InferCatalogModel {
-  string provider = 1; string model = 2; InferCatalogModelKind kind = 3; string label = 4; repeated string efforts = 5;
-  string default_effort = 6; int64 context_window = 7; int64 max_output = 8; bool tools = 9;
-  bool structured_output = 10; repeated string modalities = 11; string license = 12; string provider_model_id = 13;
-  int64 input_nano_usd_per_million = 14; int64 output_nano_usd_per_million = 15;
-  int64 cached_input_nano_usd_per_million = 16; bool price_varies = 17; bool serving_code_unmeasured = 18;
-  string host = 19; string receiver_hotkey = 20; repeated InferCatalogTarget targets = 21; InferCatalogCache cache = 22;
-  InferCatalogCachedPriceCheck cached_price_check = 23;
-}
 message InferCatalogTarget { string method = 1; string path = 2; }
 message InferCatalogSection { string name = 1; bytes body = 2; }
 // DESIGN-SECOND-PASS.md entry 25 §50.11's catalog cache (D-CACHE-16, Q-CACHE-12), which the entry gives as a list
