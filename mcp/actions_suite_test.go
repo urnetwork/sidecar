@@ -285,6 +285,9 @@ var actionsToolKinds = map[string]sidecar.SidecarActionKind{
 	"calendar_update": sidecar.SidecarActionCalendarWrite,
 	"calendar_delete": sidecar.SidecarActionCalendarWrite,
 	"service_call":    sidecar.SidecarActionServiceWrite,
+	// MCP requests and steers are tainted device actions under §7.12 and rule 17.
+	"harness_run":       sidecar.SidecarActionTaintedSend,
+	"harness_run_steer": sidecar.SidecarActionTaintedSend,
 }
 
 // What a field's name may not hold: a key, a secret or anything that opens one.

@@ -21,6 +21,7 @@ import (
 // The compute registrations that have passed the C-29 review.
 var testReviewedComputeMcpNames = []string{
 	mcpToolComputeBalance, mcpToolComputeSpend,
+	sidecar.HarnessToolThreadsList, sidecar.HarnessToolThreadFile,
 	sidecar.AgentToolRegister, sidecar.AgentToolSummary, sidecar.AgentToolList, sidecar.AgentToolFind,
 	sidecar.AgentToolSend, sidecar.AgentToolBroadcast, sidecar.AgentToolInbox, sidecar.AgentToolClose,
 	mcpToolWebSearch, sidecar.ListenersToolName,
@@ -82,8 +83,8 @@ func TestComputeRowsTakeNoUsesAndStayListed(t *testing.T) {
 			t.Errorf("%s should be listed unbuilt: %t", design.name, wantUnbuilt)
 		}
 	}
-	// §15.2's thirty tools, §28.4's three support tools it lists beside them, and §20.10's skill_read
-	if computeCount != 34 {
+	// §15.2's thirty-two tools include both open-thread tools, alongside support's three and skill_read.
+	if computeCount != 36 {
 		t.Errorf("%d compute rows", computeCount)
 	}
 	for _, name := range []string{"evs_write", "mail_send", "search", "directory_request", "run_restore"} {
