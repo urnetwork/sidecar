@@ -1110,7 +1110,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
   <h1>ur.io: the new<br>sections</h1>
   <p>The site's header becomes Products, Install, CLI, Burner and Bot, and Agents moves to the footer (UI-1 in DESIGN-UI.md). Below: the three new pages, each in a laptop-width window with the new header; the footer; the web app's Burner and Bot sections, where the pages' buttons lead on a computer; and on a phone, the Burner page, the menu and the web app, which refers people to the apps (UI-7). Products shows the new plans (Q-UI-19) and links to Services, which now leads with deployments for teams, sold by contract (UI-18; mmm/outbound/PLAN.md Q-SVC-8); Install keeps its page (Q-UI-20).</p>
   <p class="meta">Sample data. Companion: ui-app.html (the apps' five tabs and the questions). Each page must also be checked at a phone, a 13-inch laptop and a 24-inch monitor (mmm/DESIGNSTYLE.md "Supported form factors"); these frames show the laptop width.</p>
-  <nav class="toc" aria-label="Sections"><a href="#w-products">Products page</a><a href="#w-services">Services page</a><a href="#w-cli">CLI page</a><a href="#w-install">Install guide</a><a href="#w-burner">Burner page</a><a href="#w-bot">Bot page</a><a href="#w-footer">Footer</a><a href="#w-app-burner">Web app: Burner</a><a href="#w-app-bot">Web app: Bot</a><a href="#w-names">Network names</a><a href="#w-mobile">On a phone</a></nav>
+  <nav class="toc" aria-label="Sections"><a href="#w-products">Products page</a><a href="#w-services">Services page</a><a href="#w-cli">CLI page</a><a href="#w-install">Install guide</a><a href="#w-burner">Burner page</a><a href="#w-bot">Bot page</a><a href="#w-footer">Footer</a><a href="#w-app-burner">Web app: Burner</a><a href="#w-app-bot">Web app: Bot</a><a href="#w-consent">Site sign-in</a><a href="#w-shared">Shared program</a><a href="#w-names">Network names</a><a href="#w-mobile">On a phone</a></nav>
 </div>
 <!-- ============================== PRODUCTS PAGE ============================== -->
 <section class="gal" id="w-products">
@@ -1754,6 +1754,145 @@ FAIL  3 of 20 runs</pre></div>
   #w-names .s-nav{flex-wrap:wrap}
 }
 </style>
+<style>
+#w-consent .sc-grid,#w-shared .sc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr));gap:24px;padding:40px 0}
+#w-consent .sc-case,#w-shared .sc-case{background:#141414;border:1px solid #404040;border-radius:18px;padding:clamp(16px,3vw,32px);overflow-wrap:anywhere;min-width:0;scroll-margin-top:12px}
+.sc-case h3,.sc-case h4{color:var(--s-white);line-height:1.16;margin:8px 0 14px}
+.sc-case h3{font-size:28px;letter-spacing:-.025em}
+#w-consent h3{font-size:clamp(20px,4.8vw,24px);line-height:1.25}
+#w-consent .s-kick{height:auto;line-height:1.5;letter-spacing:.12em;padding-block:6px}
+#w-consent button.s-btn{border:0;font-family:inherit;cursor:pointer}
+#w-consent .sc-cancel{background:transparent;color:inherit;border:0;min-height:44px;cursor:pointer;font:inherit}
+#w-consent button:disabled{opacity:.65;cursor:not-allowed}
+#w-consent .sc-case output{display:block;margin-top:12px;line-height:1.5}
+.sc-case p,.sc-case label{margin:12px 0;font-size:16px;line-height:1.5}
+.sc-case a:not(.s-btn){text-decoration:underline;text-underline-offset:3px}
+.sc-case label{display:flex;gap:10px;align-items:baseline;cursor:pointer}
+.sc-case input{height:18px;width:18px;flex:none;accent-color:#eee}
+.sc-case details{border-top:1px solid #414141;padding:14px 0}
+.sc-case summary{cursor:pointer;color:var(--s-white);font-weight:600}
+.sc-case .s-btn{margin:8px 12px 10px 0;height:auto;white-space:normal;min-height:44px;line-height:1.22}
+.sc-case :focus-visible{outline:3px solid #75defa;outline-offset:3px}
+.sc-case .sc-note{font-size:14px;line-height:1.45;color:#b8bcc4}
+.sc-edge{display:flex;flex-direction:column;gap:8px;margin:16px 0;font-size:14px}
+.sc-edge span{display:block;border:1px solid #404040;padding:12px;border-radius:10px}
+.sc-edge b{color:#eee}
+</style>
+<section class="gal" id="w-consent">
+<header><h2>Sign in with URnetwork</h2><p>Compare the choices for a public name. These examples stay on this page. Change the checkboxes and choose Sign in to preview who pays. No account is opened or charged.</p></header>
+<div class="browser">
+<div class="bar"><i></i><i></i><i></i><span class="url"><svg class="i"><use href="#i-lock"/></svg>ur.io</span><span class="sp"></span></div>
+<div class="site"><div class="s-wrap">
+<div class="sc-grid">
+  <article class="sc-case" id="w-consent-ask">
+    <span class="s-kick blue">Studio · Visitors pay if they choose</span>
+    <h3>Sign in to docs.<wbr>studio.<wbr>ur.network</h3>
+    <p>Studio changed hands 26 days ago. Check that you recognize the network before continuing.</p>
+    <p>The site will learn your account, network ID and name, and which client you use to sign in.</p>
+    <label><input type="checkbox"><span>Pay for your own data on docs.<wbr>studio.<wbr>ur.network</span></label>
+    <p class="sc-note">If you agree, your data balance pays for traffic to and from this site while you’re connected. Closing the page stops charges. Revoke permission in Connected apps. If you decline or your balance runs out, the site pays.</p>
+    <button type="button" class="s-btn">Sign in</button> <button class="sc-cancel" type="button">Cancel</button>
+    <output>Studio pays for your traffic.</output>
+    <p><a href="ui-app.html#n6">Report this name</a></p>
+  </article>
+  <article class="sc-case" id="w-consent-required">
+    <span class="s-kick blue">Studio · Visitors pay</span>
+    <h3>Sign in to media.<wbr>studio.<wbr>ur.network</h3>
+    <p>This site receives your account, network ID and name, and the client signing in.</p>
+    <label><input type="checkbox"><span>Pay for your own data on media.<wbr>studio.<wbr>ur.network · Required</span></label>
+    <p class="sc-note">Your data balance pays for traffic in both directions while connected. Close the page to stop charges. Revoke permission in Connected apps. You need to agree to enter.</p>
+    <button type="button" class="s-btn" disabled>Sign in and pay for my data</button> <button class="sc-cancel" type="button">Cancel</button>
+    <output data-consent-state>Agree to pay to continue.</output>
+    <details><summary>When your balance is empty</summary><p>Add data before entering this site.</p><span class="s-btn">Top up</span></details>
+    <p><a href="ui-app.html#n6">Report this name</a></p>
+  </article>
+  <article class="sc-case" id="w-consent-off">
+    <span class="s-kick blue">Studio · Site pays</span>
+    <h3>Sign in to forum.<wbr>studio.<wbr>ur.network</h3>
+    <p>The site will receive your account, network ID and name, and which client you sign in with. Studio pays for your traffic.</p>
+    <button type="button" class="s-btn">Sign in</button> <button class="sc-cancel" type="button">Cancel</button>
+    <output>Studio pays for your traffic.</output>
+    <p><a href="ui-app.html#n6">Report this name</a></p>
+    <details><summary>Account not invited</summary><p>This account can’t open the site. Use an invited account or contact Studio.</p></details>
+    <details><summary>Offline</summary><p>Reconnect and try again. No permission was granted.</p></details>
+  </article>
+</div>
+</div></div>
+</div>
+<script>
+(() => {
+  for (const card of document.querySelectorAll('#w-consent .sc-case')) {
+    const box = card.querySelector('input');
+    const button = card.querySelector('button');
+    const result = card.querySelector('output');
+    const required = card.id === 'w-consent-required';
+    const choice = () => {
+      button.disabled = required && !box.checked;
+      result.textContent = button.disabled ? 'Agree to pay to continue.' :
+        box?.checked ? 'Sign in and pay for my data' : 'Studio pays for your traffic.';
+    };
+    choice();
+    box?.addEventListener('change', choice);
+    card.querySelector('.sc-cancel').addEventListener('click', () => {
+      if (box) box.checked = false;
+      choice();
+      result.textContent = 'Cancelled. No permission was granted.';
+    });
+    button.addEventListener('click', () => {
+      result.textContent = box?.checked
+        ? 'Preview only. You would pay while connected.'
+        : 'Preview only. Studio would pay for your traffic.';
+    });
+  }
+})();
+</script>
+</section>
+<section class="gal" id="w-shared">
+<header><h2>A shared program</h2><p>Compare the public description with an authorized view. The sharer’s own devices serve this frozen copy. No example signs in or downloads anything.</p></header>
+<div class="browser">
+<div class="bar"><i></i><i></i><i></i><span class="url"><svg class="i"><use href="#i-lock"/></svg>programs-jwfsvc2a.studio.ur.network</span><span class="sp"></span></div>
+<div class="site"><div class="s-wrap">
+<div class="sc-grid">
+  <article class="sc-case" id="w-share-public">
+    <span class="s-kick blue">Shared by Studio</span>
+    <h3>Morning brief</h3>
+    <p>Compare our public releases each morning.</p>
+    <p class="sc-note">3 agents · Shared 09 Dec at 08:05</p>
+    <h4>Sign in to see how it works</h4>
+    <span class="s-btn">Sign in with URnetwork</span>
+    <p><a href="ui-app.html#n6">Report this name</a></p>
+    <details><summary>Members only</summary><p>This Team restricts access. Sign in with a Studio member account.</p></details>
+  </article>
+  <article class="sc-case" id="w-share-authorized">
+    <span class="s-kick blue">Signed in · Studio</span>
+    <h3>Morning brief</h3>
+    <div class="sc-edge">
+      <span><b>brief</b> · Editor · Qwen3.8 27B</span>
+      ↓ Launches
+      <span><b>scan</b> · Researcher · Gemma 4 31B<br>↩ Messages brief with each release</span>
+      <span><b>format</b> · Writer · Qwen3.8 27B</span>
+    </div>
+    <h4>Declared steps</h4>
+    <p>1. Collect notes<br>2. Compare releases<br>3. Draft a summary<br>4. Deliver</p>
+    <p>Review agents and instructions in your app. History stays in the file and the schedule stays off.</p>
+    <a class="s-btn" href="ui-app.html#programs-import">Import</a> Download .agentx
+  </article>
+  <article class="sc-case" id="w-share-skill">
+    <span class="s-kick blue">Signed in · Shared skill reference</span>
+    <h3>Forum scan</h3>
+    <p>Scan public release announcements.</p>
+    <p>Source · acme/scan<br>Commit · 53be727</p>
+    <p>Your app checks the pinned files before showing them. A mismatch stops the import.</p>
+    <a class="s-btn" href="ui-app.html#imports-review">Import</a>
+    <details><summary>When no device is online</summary><p>The browser can’t connect. Try again when a device serving this copy returns.</p></details>
+    <details><summary>Unknown or revoked link</summary><p>404 · Page not found</p></details>
+  </article>
+</div>
+</div></div>
+</div>
+</section>
+
+
 <section class="gal" id="w-names">
 <header>
   <h2>Network names</h2>
