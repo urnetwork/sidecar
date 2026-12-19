@@ -72,6 +72,8 @@ const (
 
 // What the engine takes beyond its host and settings. A nil seam fails closed.
 type ComputeEngineDeps struct {
+	// K-112 account and billing authorities, absent until the deployment verifies both bindings.
+	Tee *ComputeTeeInstallation
 	// The newest verified authorization state (auth_state.go's over the process's AclGateCache). nil answers every
 	// sidecar route 503: nothing is honored without it.
 	AuthState ComputeAuthState
@@ -105,6 +107,8 @@ type ComputeEngineDeps struct {
 	// direct authorization capacity; and BAL's direct calls, nil taking the ledger over Env (broker_authorize.go).
 	HotkeySigner ComputeHotkeySigner
 	DirectLedger ComputeDirectLedger
+	// The optional directly paid account and stop reader. Nil keeps it disabled.
+	DirectUsd *ComputeDirectUsdInstallation
 	// The dispute route's (INFER-M12-06): BAL's disputes, nil taking controller.ComputeDispute over Env
 	// (broker_dispute.go).
 	DisputeLedger ComputeDisputeLedger
@@ -147,7 +151,7 @@ type ComputeEngineDeps struct {
 	// A test's direct settlement seams (broker_direct_settle.go).
 	testDirectSettle *computeDirectSettleTestDeps
 	// A test's TEE broker over synthetic authorities, adapter and operation store, which the TEE routes serve through
-	// (broker_tee_routes.go); no deployment installs one yet.
+	// (broker_tee_routes.go) in place of the deployment's installation.
 	testTee *computeTeeBroker
 }
 
@@ -251,6 +255,9 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	}
 	self.providers = providers
 	self.catalog = newComputeCatalogCache(self)
+	if deps.Tee != nil {
+		self.SetCatalogTeeEligibility(self.ChutesUsdcGateUntil)
+	}
 	self.search = newComputeSearchAdmission(self)
 	self.direct = newComputeDirectAuthorize(self)
 	self.tunnel = newComputeTunnel(self)

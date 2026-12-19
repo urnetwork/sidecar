@@ -23,9 +23,8 @@
 //
 // What production lacks (K-112, the owner's and Chutes'): the approved account and technical authorities, the account
 // and its unit, the funding rail and rules, the price and billing contract that puts a call's worst case and its usage
-// in the account's unit, and a durable store. No engine installs any of them yet (ComputeEngine.chutesUsdcAccount), so
-// every Chutes call is refused capacity, reason provider, nothing is reserved, and the gate's answer to a catalog
-// boundary (ComputeEngine.ChutesUsdcGateUntil) passes no Chutes line.
+// in the account's unit. ComputeEngine.chutesUsdcAccount binds the primary store to an explicit installation.
+// Without it no Chutes line passes the catalog boundary or reserves any account balance.
 //
 // An account is safe for concurrent use: it holds nothing that changes, and its sources, verifiers and store must be
 // safe.
@@ -280,15 +279,22 @@ func (self *computeChutesUsdcAccount) observeBalance(ctx context.Context, balanc
 	return self.store.observeBalance(ctx, balance, reflectedRequestIds)
 }
 
-// The engine's Chutes account, which the TEE path's admission and settlement of a Chutes call ask: the engine's clock
-// and newest verified policy, and nothing else. No deployment installs K-112's authorities, an account or a durable
-// store yet, and ComputeEngineDeps carries none, so the account refuses every call, capacity, reason provider (see the
-// file header). An error is settings that do not validate, which the defaults always do.
+// Bind both independent K-112 checks and the primary account store, or leave the gate closed.
 func (self *ComputeEngine) chutesUsdcAccount() (*computeChutesUsdcAccount, error) {
-	return newComputeChutesUsdcAccount(&computeChutesUsdcAccountArgs{
-		now:    self.clock.Now,
-		policy: self.deps.Policy,
-	})
+	args := &computeChutesUsdcAccountArgs{now: self.clock.Now, policy: self.deps.Policy}
+	if installation := self.deps.Tee; installation != nil && installation.Authority != nil && installation.Account != nil && self.deps.Env != nil {
+		args.settings = installation.Account
+		args.store = &computeChutesUsdcPostgresStore{env: self.deps.Env, now: self.clock.Now}
+		args.verifyAccount = func(ctx context.Context, _ computeUsdcAccountRef, at time.Time) (computeChutesUsdcEvidence, error) {
+			result, err := installation.Authority.CheckAccount(ctx, at)
+			return result.evidence(), err
+		}
+		args.verifyTechnicalGate = func(ctx context.Context, _ computeUsdcAccountRef, line *sidecar.ComputePolicyProvider, at time.Time) (computeChutesUsdcEvidence, error) {
+			result, err := installation.Authority.CheckTechnical(ctx, line, at)
+			return result.evidence(), err
+		}
+	}
+	return newComputeChutesUsdcAccount(args)
 }
 
 // Until when Chutes' production gate (K-112) passes for the line policy pins, for the compute host to install where a

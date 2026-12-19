@@ -21,23 +21,24 @@
 //  1. the body read whole under the route's bound before anything is answered (readComputeInferRequest), which also
 //     refuses a host writer that cannot bound a frame's write and flush (unavailable);
 //  2. the call's ComputeInferHeader from its one Ur-Compute-Infer request header, unpadded base64url of the header's
-//     deterministic encoding within HeaderMaxByteCount, asking for a stream with prepare's fields, and the
-//     InferInvokeRequest body with a non-empty envelope within EnvelopeMaxByteCount (invalid, reason request): a
-//     missing, repeated, padded, non-canonical or oversized header refuses before it is decoded, and an oversized
-//     envelope before the stream opens; only the streaming codec has a bounded relay;
+//     deterministic encoding within HeaderMaxByteCount, with prepare's fields, and the InferInvokeRequest body with a
+//     non-empty envelope within EnvelopeMaxByteCount (invalid, reason request): a missing, repeated, padded,
+//     non-canonical or oversized header refuses before it is decoded, and an oversized envelope before the stream
+//     opens;
 //  3. the caller's admission of the header's exact selection, asked once before the stream opens, so a refusal is an
 //     ordinary answer (capacity);
 //  4. the stream: computeTeeBroker.invoke spends the one grant the header names, holds, sends the envelope unread to the
-//     signed invoke route alone, relays the provider's frames byte for byte and settles from the provider's
-//     authenticated usage; then, and only then, the one ur_usage event with the booked charge (computeInferUsageData).
+//     signed invoke route alone, relays the provider's answer (a streamed call's frames byte for byte; a buffered
+//     call's answer read whole within AnswerMaxByteCount as one e2e_buffered event of its unpadded base64url, QD-1832)
+//     and settles from the provider's authenticated usage; then, and only then, the one ur_usage event with the
+//     booked charge (computeInferUsageData).
 //
 // A failure once the stream is open ends it with no ur_usage: invoke has released the call where nothing was sent, or
 // left its operation for reconciliation (§9.7), and the device's sealed answer decides what the person sees, with no
 // charge shown. No failure sends the call to another instance, route, model or provider (R-INFER-3).
 //
-// Until a deployment installs the broker's dependencies (the billing authority, the provider adapter and the durable
-// operation store), which none does yet, both routes answer 503 not_built, as they did unregistered: nothing is
-// granted, held or sent. The service log line carries the call's operation key once invoke booked one, and nothing the
+// A deployment without a TEE installation answers 503 not_built on both routes. An incomplete
+// installation refuses before any provider send. The service log line carries the call's operation key once invoke booked one, and nothing the
 // header or the envelope holds (compute-1, IC-13).
 //
 // Safe for concurrent use, as the broker is.
@@ -77,16 +78,6 @@ func init() {
 		ComputeRouteInferPrepare: serveComputeInferPrepare,
 		ComputeRouteInfer:        serveComputeInferTee,
 	})
-}
-
-// The TEE broker the routes serve through: a test's, whose every dependency is installed; nil while a deployment
-// installs none, as none does yet.
-func (self *ComputeEngine) teeRouteBroker() *computeTeeBroker {
-	broker := self.deps.testTee
-	if broker == nil || !broker.ready() {
-		return nil
-	}
-	return broker
 }
 
 // The selection the caller names, its identity from its token: false for a name that is not canonical, a zero catalog
@@ -130,8 +121,8 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 		request.Unavailable()
 		return
 	}
-	broker := request.Engine().teeRouteBroker()
-	if broker == nil {
+	engine := request.Engine()
+	if engine.deps.Tee == nil && engine.deps.testTee == nil {
 		request.RefuseCode(ComputeRefusalNotBuilt)
 		return
 	}
@@ -145,6 +136,11 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 		return
 	}
 	stale := &ComputeRefusal{Code: ComputeRefusalCatalogStale, Reason: ComputeTeeStalePolicy}
+	broker := engine.teeRouteBroker(request.Ctx, caller, tee)
+	if broker == nil {
+		request.RefuseCode(ComputeRefusalCapacity)
+		return
+	}
 	if !broker.policyIs(parsed.GetPolicyVersion()) {
 		request.Refuse(stale)
 		return
@@ -198,8 +194,8 @@ func serveComputeInferTee(request *ComputeRequest) {
 		request.Unavailable()
 		return
 	}
-	broker := request.Engine().teeRouteBroker()
-	if broker == nil {
+	engine := request.Engine()
+	if engine.deps.Tee == nil && engine.deps.testTee == nil {
 		request.RefuseCode(ComputeRefusalNotBuilt)
 		return
 	}
@@ -208,16 +204,25 @@ func serveComputeInferTee(request *ComputeRequest) {
 		return
 	}
 	invalid := &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeTeeInvalidRequest}
-	header, ok := computeInferHeaderOf(request.Http.Header, broker.settings.HeaderMaxByteCount)
+	settings := engine.teeBrokerSettings()
+	if test := engine.deps.testTee; test != nil {
+		settings = &test.settings
+	}
+	header, ok := computeInferHeaderOf(request.Http.Header, settings.HeaderMaxByteCount)
 	parsed := &protocol.InferInvokeRequest{}
-	if !ok || proto.Unmarshal(body, parsed) != nil || !header.GetStream() || len(parsed.GetEnvelope()) == 0 ||
-		broker.settings.EnvelopeMaxByteCount < len(parsed.GetEnvelope()) {
+	if !ok || proto.Unmarshal(body, parsed) != nil || len(parsed.GetEnvelope()) == 0 ||
+		settings.EnvelopeMaxByteCount < len(parsed.GetEnvelope()) {
 		request.Refuse(invalid)
 		return
 	}
 	tee, ok := computeTeeRequestOf(caller, header.GetModel(), header.GetCatalogVersion(), header.GetRequestId(), header.GetAgentId())
 	if !ok || !tee.matches(header) {
 		request.Refuse(invalid)
+		return
+	}
+	broker := engine.teeRouteBroker(request.Ctx, caller, tee)
+	if broker == nil {
+		request.RefuseCode(ComputeRefusalCapacity)
 		return
 	}
 	if _, ok := broker.authorized(request.Ctx, tee); !ok {

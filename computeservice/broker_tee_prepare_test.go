@@ -277,7 +277,7 @@ func (self *testTeeRelay) invoke(ctx context.Context, dispatch computeTeeDispatc
 		until.After(self.checks.technicalExpires) || until.After(self.checks.accountExpires) ||
 		!self.now.Before(until) || call.ModelId != dispatch.route.modelId ||
 		call.InstanceId != dispatch.instance || sha256.Sum256([]byte(call.E2eNonce)) != dispatch.nonceHash ||
-		!call.Stream || !slices.Equal(call.Envelope, []byte{255, 0, 1}) {
+		call.Stream != self.header.Stream || !slices.Equal(call.Envelope, []byte{255, 0, 1}) {
 		return nil, computeTeeDispatch{}, errTestTeeUnavailable
 	}
 	self.submitted = dispatch

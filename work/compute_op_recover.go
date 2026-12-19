@@ -7,6 +7,7 @@ package work
 
 import (
 	"context"
+	"errors"
 
 	operator "github.com/urnetwork/operator-core"
 
@@ -16,6 +17,10 @@ import (
 
 // One run of compute_op_recover, on the process's Env.
 func ComputeOpRecoverTask(ctx context.Context, settings *model.ComputeLedgerSettings) error {
+	var teeErr error
+	if deps := computeJobDeps.Load(); deps != nil && deps.TeeRecoverRun != nil {
+		teeErr = deps.TeeRecoverRun(ctx)
+	}
 	_, err := controller.ComputeRecover(operator.GlobalEnv(), ctx, settings)
-	return err
+	return errors.Join(teeErr, err)
 }

@@ -1,0 +1,257 @@
+// The host's TEE broker bindings (QD-1966). The guard supplies the caller. The broker reads
+// prices from the published catalog and endpoints only from the current verified policy.
+// No provider credential, prompt, network or sidecar id reaches the billing lookup.
+package computeservice
+
+import (
+	"context"
+	"crypto/sha256"
+	"math"
+	"slices"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The account and exclusive expiry established by either of K-112's independent checks.
+type ComputeTeeEligibility struct {
+	AccountId string
+	UnitId    string
+	Until     time.Time
+}
+
+// A stable quote under the provider contract. One account unit has the same meaning throughout
+// the lifetime of UnitId. Until is the exclusive grant deadline, unchanged on a repeat read.
+type ComputeTeeQuote struct {
+	ContractId     string
+	BillingScope   string
+	Until          time.Time
+	ReserveUnits   int64
+	NanoUsdPerUnit int64
+}
+
+// What a provider's billing authority must be able to look up before the first send.
+type ComputeTeeLookup struct {
+	OpKey        sidecar.Id
+	LookupId     string
+	AccountId    string
+	UnitId       string
+	BillingScope string
+	ModelId      string
+	InstanceId   string
+	NonceDigest  [sha256.Size]byte
+	KeyDigest    [sha256.Size]byte
+}
+
+// An independently authenticated result. Unserved requires positive evidence of non-execution.
+// A missing, pending or ambiguous lookup is an error and leaves the operation open.
+type ComputeTeeBill struct {
+	Lookup   ComputeTeeLookup
+	Unserved bool
+	Usage    ComputeUsage
+	Units    int64
+}
+
+// K-112 authorities supplied by the deployment. A test supplies synthetic answers under the
+// same checks. The account and technical checks authenticate their own account bindings.
+// Quote checks the provider contract for the signed model and catalog version. The other
+// methods bind and read the pre-dispatch identity, and price its usage independently.
+type ComputeTeeAuthority interface {
+	CheckAccount(context.Context, time.Time) (ComputeTeeEligibility, error)
+	CheckTechnical(context.Context, *sidecar.ComputePolicyProvider, time.Time) (ComputeTeeEligibility, error)
+	Quote(context.Context, string, uint64) (ComputeTeeQuote, error)
+	Bind(context.Context, ComputeTeeLookup) (ComputeTeeLookup, error)
+	Lookup(context.Context, ComputeTeeLookup) (ComputeTeeBill, error)
+	Price(context.Context, string, ComputeUsage) (int64, error)
+	Usage(context.Context, string) (*ComputeUsage, error)
+}
+
+// The optional installation. The deployment leaves this nil pending K-112. Configuration
+// alone enables no adapter, which still needs its deployment switch and a gated provider row.
+type ComputeTeeInstallation struct {
+	Account   *ComputeChutesUsdcSettings
+	Authority ComputeTeeAuthority
+	Ledger    *model.ComputeLedgerSettings
+}
+
+// Bind each verifier to the identity it actually checked.
+func (self ComputeTeeEligibility) evidence() computeChutesUsdcEvidence {
+	return computeChutesUsdcEvidence{
+		account:   computeUsdcAccountRef{provider: ComputeProviderIdChutes, accountId: self.AccountId, unitId: self.UnitId},
+		expiresAt: self.Until,
+	}
+}
+
+// The installation for one guarded request. Re-read the catalog, gate and policy on admission
+// so a policy change between prepare and invoke cannot redirect a prepared call.
+type computeTeeAdmission struct {
+	engine       *ComputeEngine
+	caller       *ComputeCaller
+	installation *ComputeTeeInstallation
+	account      *computeChutesUsdcAccount
+	policy       *sidecar.ComputePolicy
+	route        computeTeeRoute
+}
+
+// Build the broker for this signed model only. Never select an adapter by a caller's URL.
+func (self *ComputeEngine) teeRouteBroker(ctx context.Context, caller *ComputeCaller, request computeTeeRequest) *computeTeeBroker {
+	if test := self.deps.testTee; test != nil {
+		if test.ready() {
+			return test
+		}
+		return nil
+	}
+	install := self.deps.Tee
+	if install == nil || install.Authority == nil || install.Account == nil || self.deps.Policy == nil || self.deps.Env == nil || self.providers == nil {
+		return nil
+	}
+	policy := computeCatalogVerifiedPolicy(self.deps.Policy())
+	name, err := sidecar.InferParseModelName(request.model, sidecar.DefaultInferSettings())
+	if err != nil || policy == nil || name.IsAlias() || name.Provider != string(ComputeProviderIdChutes) {
+		return nil
+	}
+	line := policy.Provider(name.Provider)
+	if line == nil {
+		return nil
+	}
+	route, ok := computeTeeRouteOf(line, line.ProviderModelId(name.Model))
+	if !ok {
+		return nil
+	}
+	provider, err := self.providers.Enabled(ctx, ComputeProviderIdChutes)
+	chutes, ok := provider.(*chutesProvider)
+	if err != nil || !ok {
+		return nil
+	}
+	adapter, err := chutes.teeAdapter(route)
+	if err != nil {
+		return nil
+	}
+	db, err := self.deps.Env.Db()
+	if err != nil {
+		return nil
+	}
+	admission := &computeTeeAdmission{engine: self, caller: caller, installation: install, policy: policy, route: route}
+	broker, err := self.teeBroker(admission, adapter, newComputeTeeOperations(self, db, install))
+	if err != nil || !broker.account.account().valid() {
+		return nil
+	}
+	admission.account = broker.account
+	return broker
+}
+
+// Revalidate the exact guarded caller's model, limits, provider and price version. Refuse
+// unsupported cache-write prices rather than admitting a hold that does not cover them.
+func (self *computeTeeAdmission) authorize(ctx context.Context, request computeTeeRequest) (computeTeeTerms, error) {
+	var refused computeTeeTerms
+	caller := self.caller
+	engine := self.engine
+	if caller == nil || caller.NetworkId != request.networkId || caller.SidecarId != request.sidecarId || request.catalogVersion > math.MaxInt64 {
+		return refused, errComputeTeeRefused
+	}
+	name, err := sidecar.InferParseModelName(request.model, sidecar.DefaultInferSettings())
+	if err != nil || name.IsAlias() || name.Provider != string(ComputeProviderIdChutes) {
+		return refused, errComputeTeeRefused
+	}
+	if _, err := engine.providers.Enabled(ctx, ComputeProviderIdChutes); err != nil {
+		return refused, errComputeTeeRefused
+	}
+	rows, ok := engine.direct.rows(caller)
+	if !ok {
+		return refused, errComputeTeeRefused
+	}
+	version, refusal := engine.computeCatalogAt(ctx, request.catalogVersion)
+	if refusal != nil || version == nil || version.Version != request.catalogVersion {
+		return refused, errComputeTeeRefused
+	}
+	var entry *protocol.InferCatalogModel
+	for _, candidate := range version.Answer.GetModels() {
+		if candidate.GetProvider() != name.Provider || candidate.GetModel() != name.Model {
+			continue
+		}
+		if entry != nil || candidate.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE ||
+			candidate.GetProviderModelId() != self.route.modelId || !slices.Contains(candidate.GetEfforts(), string(name.Effort)) {
+			return refused, errComputeTeeRefused
+		}
+		entry = candidate
+	}
+	// Re-read the signed policy after checking both K-112 results. The route we
+	// resolved and the catalog pin must still have the same production signer and bytes.
+	view := computeCatalogReadPolicyView(ctx, engine.deps.Policy, engine.catalog.teeEligibility(), engine.clock.Now)
+	if entry == nil || !view.production || !computeCatalogSamePolicy(self.policy, view.verified) || view.refusal(entry) != "" {
+		return refused, errComputeTeeRefused
+	}
+	short, long := computeCatalogWritePrices(entry)
+	if short != entry.InputNanoUsdPerMillion || long != entry.InputNanoUsdPerMillion {
+		return refused, errComputeTeeRefused
+	}
+	label, err := sidecar.ParseComputeLabel(entry.GetLabel())
+	if err != nil || label == sidecar.ComputeLabelNone ||
+		sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, sidecar.DefaultInferSettings()).Allows(request.model, label) != nil {
+		return refused, errComputeTeeRefused
+	}
+	quote, err := self.installation.Authority.Quote(ctx, self.route.modelId, version.Version)
+	if err != nil || quote.Until.IsZero() || quote.NanoUsdPerUnit <= 0 || quote.ReserveUnits <= 0 ||
+		quote.ReserveUnits > math.MaxInt64/quote.NanoUsdPerUnit {
+		return refused, errComputeTeeRefused
+	}
+	until := view.eligibleUntils[name.Provider]
+	if quote.Until.Before(until) {
+		until = quote.Until
+	}
+	return computeTeeTerms{
+		request: request, policyVersion: self.policy.Version, route: self.route, account: self.account.account(),
+		contractId: quote.ContractId, billingScope: quote.BillingScope, until: until.UTC(),
+		contextWindow: entry.ContextWindow, maxOutput: entry.MaxOutput, inputPrice: entry.InputNanoUsdPerMillion,
+		cachedPrice: entry.CachedInputNanoUsdPerMillion, outputPrice: entry.OutputNanoUsdPerMillion,
+		reserveUnits: computeUsdcUnits(quote.ReserveUnits), nanoUsdPerUnit: quote.NanoUsdPerUnit,
+		priceRead: version.PublishedTime.UnixMilli(), memberId: caller.MemberId, tagged: caller.Tagged(),
+		policyNamesBudgets: len(rows.GetBudgets()) > 0,
+	}, nil
+}
+
+// Only opaque operation and provider identifiers are required to recover a dispatch.
+func (self computeTeeOperation) lookup() ComputeTeeLookup {
+	d := self.dispatch()
+	return ComputeTeeLookup{OpKey: d.opKey, LookupId: d.lookupId, AccountId: d.account.accountId, UnitId: d.account.unitId,
+		BillingScope: d.billingScope, ModelId: d.route.modelId, InstanceId: d.instance, NonceDigest: d.nonceHash, KeyDigest: d.keyHash}
+}
+
+// The provider authority must confirm that the exact submitted operation is recoverable.
+func (self *computeTeeAdmission) canRecover(ctx context.Context, op computeTeeOperation) (computeTeeDispatch, error) {
+	lookup := op.lookup()
+	confirmed, err := self.installation.Authority.Bind(ctx, lookup)
+	if err != nil || confirmed != lookup {
+		return computeTeeDispatch{}, errComputeTeeRefused
+	}
+	return op.dispatch(), nil
+}
+
+// Never turn a provider reply header alone into a charge or a release.
+func (self *computeTeeAdmission) authenticate(ctx context.Context, op computeTeeOperation) (computeTeeRecord, error) {
+	lookup := op.lookup()
+	bill, err := self.installation.Authority.Lookup(ctx, lookup)
+	if err != nil || bill.Lookup != lookup || bill.Units < 0 {
+		return computeTeeRecord{}, errComputeTeePending
+	}
+	record := computeTeeRecord{operation: op, unserved: bill.Unserved, usage: bill.Usage}
+	if bill.Unserved {
+		if bill.Units != 0 || bill.Usage != (ComputeUsage{}) {
+			return computeTeeRecord{}, errComputeTeePending
+		}
+		return record, nil
+	}
+	record.billing = computeUsdcRequestUsage{
+		key:   computeUsdcRequestRef{account: op.grant.pick.terms.account, railId: lookup.BillingScope, requestId: lookup.OpKey, providerRequestId: bill.Usage.RequestId},
+		state: bill.Usage.State, units: computeUsdcUnits(bill.Units),
+	}
+	return record, nil
+}
+
+// Price the authenticated counts again under the admitted provider contract.
+func (self *computeTeeAdmission) priceUnits(ctx context.Context, terms computeTeeTerms, usage ComputeUsage) (computeUsdcUnits, error) {
+	units, err := self.installation.Authority.Price(ctx, terms.contractId, usage)
+	return computeUsdcUnits(units), err
+}
