@@ -858,7 +858,7 @@ func (self *SidecarApi) computeCheckoutSend(ctx context.Context, settings *Compu
 	return &ComputeCheckout{Url: *answer.Url, ExpireTime: computeTimeOf(*answer.ExpireTimeMs)}, nil
 }
 
-// ComputeAutoRenew reads the legacy status from the supported balance route.
+// Read the legacy renewal status through the balance route.
 func (self *SidecarApi) ComputeAutoRenew(ctx context.Context) (*ComputeAutoRenew, error) {
 	balance, err := self.ComputeBalance(ctx)
 	if err != nil {
@@ -867,7 +867,7 @@ func (self *SidecarApi) ComputeAutoRenew(ctx context.Context) (*ComputeAutoRenew
 	return balance.AutoRenew, nil
 }
 
-// ComputeSetAutoRenew is retained for older callers. Even an off request
+// Older callers cannot change a renewal. Even an off request
 // requires current plan data before it can be acknowledged.
 func (self *SidecarApi) ComputeSetAutoRenew(ctx context.Context, change *ComputeAutoRenewChange) (*ComputeAutoRenew, error) {
 	return nil, computeRenewalUnavailable()

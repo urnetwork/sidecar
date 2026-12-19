@@ -377,7 +377,7 @@ func (self *ComputeClient) AutoRenew(ctx context.Context) (*ComputeAutoRenew, er
 	return api.ComputeAutoRenew(ctx)
 }
 
-// SetAutoRenew refuses all legacy changes without opening a client or contacting a broker.
+// Refuse legacy changes before opening a client or contacting a broker.
 func (self *ComputeClient) SetAutoRenew(ctx context.Context, change *ComputeAutoRenewChange) (*ComputeAutoRenew, error) {
 	return nil, computeRenewalUnavailable()
 }
