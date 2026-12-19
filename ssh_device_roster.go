@@ -29,7 +29,7 @@ func sshDeviceOriginAllowed(origin *HarnessOrigin, session Id) bool {
 // links and person sessions cannot become agent channels.
 func sshDeviceRunList(link HarnessAttachLink, origin *HarnessOrigin) bool {
 	device, ok := link.(*sshDeviceLink)
-	if !ok || device == nil || device.hostsOnly || device.launchOnly || !sshDeviceOriginAllowed(origin, Id{}) || origin.Kind != HarnessOriginRun {
+	if !ok || device == nil || device.joinOnly != (Id{}) || device.hostsOnly || device.launchOnly || !sshDeviceOriginAllowed(origin, Id{}) || origin.Kind != HarnessOriginRun {
 		return false
 	}
 	header := device.Header()

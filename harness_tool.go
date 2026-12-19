@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"slices"
 	"sync/atomic"
+	"time"
 )
 
 // §7.5's tool.
@@ -117,6 +118,14 @@ type HarnessCall struct {
 	// with its own before-hook only. A parked call gets a fresh binding.
 	commandUpdate func(*HarnessToolUpdate)
 	commandResult func(context.Context, *SidecarOutcome) (*HarnessToolResult, error)
+	// A parked mail action keeps its exact host scope and ordinary gate.
+	mailOrigin  harnessMailOrigin
+	mailPending bool
+	mailResult  *MailSendResult
+	// The original parked call may expire before the independent review.
+	reviewUntil    time.Time
+	reviewRequired bool
+	review         *harnessReviewBinding
 	// Only the exact successful tool execution transfers these links.
 	files atomic.Pointer[fileCallActivity]
 	// Only a native remake sets this id. The model may reuse its own call id.
@@ -435,7 +444,17 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		if call.commandResult != nil {
 			ctx = harnessCallContext(ctx, call)
 		}
-		outcome, err := call.run.authorize(ctx, request, call)
+		if err := call.releaseDelivery(ctx, request); err != nil {
+			return nil, err
+		}
+		var outcome *SidecarOutcome
+		if draft, ok := tool.(harnessMailGate); ok {
+			// Delivery review is independent of the sender's ordinary
+			// W authority. Only the native draft tool can claim it.
+			outcome, err = draft.authorizeMail(ctx, call, request)
+		} else {
+			outcome, err = call.run.authorize(ctx, request, call)
+		}
 		if err != nil {
 			return nil, err
 		}

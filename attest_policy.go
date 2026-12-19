@@ -122,6 +122,8 @@ var (
 
 // §5.4's policy, as verified. The JSON names are the format's; Document and Signature give the verified bytes.
 type ComputePolicy struct {
+	// The signed program reuse window and fallback cache measurements.
+	Cache *ComputePolicyCache `json:"cache,omitempty"`
 	// A counter: a device takes only a higher one, and never one older than its release's copy.
 	Version uint64 `json:"version"`
 	// 90 days after signing (§5.4). A policy past it stays the newest but answers not current, and the gate refuses
@@ -215,6 +217,10 @@ type ComputePolicySnpTcb struct {
 
 // One family's least SNP firmware.
 type ComputePolicySnpFirmware struct {
+	// A positive certified minimum is required before accepting a report.
+	Microcode uint32 `json:"microcode,omitempty"`
+	// The additional mitigations this family needs. The §5.3 minima always apply.
+	Mitigations uint64 `json:"mitigations,omitempty"`
 	// milan, genoa or turin.
 	Family string `json:"family"`
 	// The least SNP firmware security patch level, TCB[SNP], that a chip's VCEK or VLEK may certify, such as 0x1F: 0 to
@@ -235,6 +241,11 @@ type ComputePolicyMaxAge struct {
 
 // One TEE provider (§5.4's providers line).
 type ComputePolicyProvider struct {
+	// A provider declaration cannot grant custody to any chip.
+	Holder string `json:"holder,omitempty"`
+	// A seller price is read through the tunnel or signed under the named key.
+	PriceList *ComputePolicyTeeEndpoint `json:"price_list,omitempty"`
+	PriceKey  string                    `json:"price_key,omitempty"`
 	// The provider's slug, as canonical model names carry it (§6.3).
 	Id string `json:"id"`
 	// tdx, snp or both.
@@ -267,8 +278,15 @@ type ComputePolicyProviderRoot struct {
 
 // One catalog model of a TEE provider.
 type ComputePolicyModel struct {
+	// The same bench tasks must have been used at both sellers. Zero is a measured score.
+	BenchTasks string `json:"bench_tasks,omitempty"`
+	BenchScore *int32 `json:"bench_score,omitempty"`
+	// The policy's identity for the exact weights and quantization (§6.6.1).
+	Weights string `json:"weights,omitempty"`
 	// The model part of its canonical names, <provider>-<model>-<effort> (§6.3).
 	Model string `json:"model"`
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
 	ProviderModelId string `json:"provider_model_id"`
 	// The Harness bench's strength for the pinned model (§42.6).
@@ -306,6 +324,8 @@ type ComputePolicyProfile struct {
 	Rtmr3 string `json:"rtmr3"`
 	// TDX: the XFAM the profile expects, 8 bytes in hex, or empty for any (§5.3).
 	Xfam string `json:"xfam"`
+	// A pinned service TD measurement. Omission admits only zero.
+	ServiceTd string `json:"service_td,omitempty"`
 	// SNP: MEASUREMENT, 48 bytes in hex; empty where Endorsement is set.
 	Measurement string `json:"measurement"`
 	// The launch endorsement whose firmware measurements stand in for MRTD (tdx) or MEASUREMENT (snp), which the profile
@@ -320,6 +340,10 @@ type ComputePolicyProfile struct {
 	// The GPU model and count every instance has, or empty and 0 for a CPU profile.
 	GpuModel string `json:"gpu_model"`
 	GpuCount uint32 `json:"gpu_count"`
+	// D-TEE-14. Older documents remain readable but cannot attest a GPU.
+	GpuTopology      string                          `json:"gpu_topology,omitempty"`
+	GpuDriverMin     string                          `json:"gpu_driver_min,omitempty"`
+	GpuVbiosReleases []*ComputePolicyGpuVbiosRelease `json:"gpu_vbios_releases,omitempty"`
 	// For an enclave image, the payload root hash B must carry (§11.7's step 6), 32 bytes in hex; else empty.
 	PayloadRootSha256 string `json:"payload_root_sha256"`
 	// When the profile stops passing.
@@ -378,6 +402,8 @@ type ComputePolicyDirectTarget struct {
 type ComputePolicyDirectModel struct {
 	// The model part of its canonical names.
 	Model string `json:"model"`
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
 	// The id the provider knows it by.
 	ProviderModelId string `json:"provider_model_id"`
 	// The Harness bench's strength for the pinned model (§42.6).
@@ -895,6 +921,9 @@ func (self *ComputePolicy) word(text string, settings *AttestSettings) bool {
 
 // Each line's own rules, after the strict parse.
 func (self *ComputePolicy) check(settings *AttestSettings) error {
+	if !self.Cache.valid() {
+		return computePolicyFormatError("invalid cache policy")
+	}
 	if self.Version == 0 {
 		return computePolicyFormatError("version is 0")
 	}
@@ -968,8 +997,8 @@ func (self *ComputePolicy) checkTcb(settings *AttestSettings) error {
 	}
 	families := []string{}
 	for _, firmware := range self.Tcb.Snp.MinFirmware {
-		if !slices.Contains(computePolicyAmdFamilies, firmware.Family) || 0xff < firmware.Build {
-			return computePolicyFormatError("tcb.snp.min_firmware holds an unknown family or a build past 255")
+		if !slices.Contains(computePolicyAmdFamilies, firmware.Family) || 0xff < firmware.Build || firmware.Microcode > 0xff {
+			return computePolicyFormatError("tcb.snp.min_firmware holds an unknown family or a build or microcode floor past 255")
 		}
 		families = append(families, firmware.Family)
 	}
@@ -1001,6 +1030,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		if !inferValidProvider(provider.Id) || settings.PolicyMaxIdByteCount < len(provider.Id) || provider.Id == computeLocalProvider {
 			return computePolicyFormatError("providers holds an id that is not a provider slug")
 		}
+		if err := provider.checkSeller(settings); err != nil {
+			return err
+		}
 		providerIds = append(providerIds, provider.Id)
 		if len(provider.Cpus) == 0 || len(provider.Schemes) == 0 {
 			return computePolicyFormatError("providers.%s names no CPU type or no scheme", provider.Id)
@@ -1030,6 +1062,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if model != nil && model.Family != "" && (inferModelPartFault(model.Family) != "" || len(model.Family) > settings.PolicyMaxIdByteCount) {
+				return computePolicyFormatError("invalid model family")
+			}
 			if model == nil || !inferBenchCacheValid(model.BenchCache) {
 				return computePolicyFormatError("invalid or repeated model cache measurement")
 			}
@@ -1039,6 +1074,12 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
 				return computePolicyFormatError("providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Id)
+			}
+			if (model.BenchTasks != "") != (model.BenchScore != nil) || model.BenchScore != nil && (*model.BenchScore < 0 || *model.BenchScore > 100 || model.Weights == "" || !self.word(model.BenchTasks, settings)) {
+				return computePolicyFormatError("invalid bench tasks or score")
+			}
+			if model.Weights != "" && !self.word(model.Weights, settings) {
+				return computePolicyFormatError("invalid weights identity")
 			}
 			models = append(models, model.Model)
 		}
@@ -1118,6 +1159,9 @@ func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile
 		if !computePolicyHex(profile.Rtmr3, 48) && !(profile.Rtmr3 == "" && slices.Contains(replayed, "rtmr3")) {
 			return computePolicyFormatError("profile %s lacks RTMR3, neither given nor replayed", profile.Id)
 		}
+		if profile.ServiceTd != "" && !computePolicyHex(profile.ServiceTd, 48) {
+			return computePolicyFormatError("invalid service TD measurement")
+		}
 		if profile.Xfam != "" && !computePolicyHex(profile.Xfam, 8) {
 			return computePolicyFormatError("profile %s's xfam is not 8 bytes in lowercase hex", profile.Id)
 		}
@@ -1133,7 +1177,7 @@ func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile
 		if !computePolicyHex(profile.Measurement, 48) && profile.Endorsement == "" {
 			return computePolicyFormatError("profile %s lacks MEASUREMENT as 48 bytes in lowercase hex", profile.Id)
 		}
-		if profile.Mrtd != "" || profile.Rtmr0 != "" || profile.Rtmr1 != "" || profile.Rtmr2 != "" || profile.Rtmr3 != "" || profile.Xfam != "" {
+		if profile.Mrtd != "" || profile.Rtmr0 != "" || profile.Rtmr1 != "" || profile.Rtmr2 != "" || profile.Rtmr3 != "" || profile.Xfam != "" || profile.ServiceTd != "" {
 			return computePolicyFormatError("profile %s is snp and carries TDX's fields", profile.Id)
 		}
 		for _, register := range replayed {
@@ -1144,6 +1188,9 @@ func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile
 	}
 	if (profile.GpuCount == 0) != (profile.GpuModel == "") || (profile.GpuModel != "" && !self.word(profile.GpuModel, settings)) {
 		return computePolicyFormatError("profile %s names a GPU model without a count, or the reverse", profile.Id)
+	}
+	if profile.hasGpuFloor() && !profile.validGpuFloor(settings) {
+		return computePolicyFormatError("profile %s has an invalid GPU topology, driver floor or VBIOS release table", profile.Id)
 	}
 	if profile.PayloadRootSha256 != "" && !computePolicyHex(profile.PayloadRootSha256, 32) {
 		return computePolicyFormatError("profile %s's payload root hash is not a SHA-256 in lowercase hex", profile.Id)
@@ -1197,6 +1244,9 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 		}
 		models := []string{}
 		for _, model := range provider.Models {
+			if model != nil && model.Family != "" && (inferModelPartFault(model.Family) != "" || len(model.Family) > settings.PolicyMaxIdByteCount) {
+				return computePolicyFormatError("invalid model family")
+			}
 			if model == nil || !inferBenchCacheValid(model.BenchCache) {
 				return computePolicyFormatError("invalid or repeated model cache measurement")
 			}

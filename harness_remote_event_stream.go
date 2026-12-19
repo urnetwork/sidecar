@@ -38,7 +38,7 @@ func (self *HarnessRemoteSession) Watch(ctx context.Context, options *HarnessWat
 // A session command never names an agent: the authenticated agent is
 // read back from the fixed session before enabling replay.
 func (self *HarnessRemoteSession) WatchSession(ctx context.Context, after uint64, deliver func(*HarnessEvent)) error {
-	if self == nil || self.codec.Mode() != HarnessRpcModeSession || !sshAgentManagement(self.codec.link) ||
+	if self == nil || self.codec.Mode() != HarnessRpcModeSession || (!sshAgentManagement(self.codec.link) && !sshJoinLink(self.codec.link, self.sessionId)) ||
 		sshRequestedManagement(self.codec.link) || deliver == nil {
 		return ErrHarnessRpcRefused
 	}
@@ -57,7 +57,7 @@ func (self *HarnessRemoteSession) WatchSession(ctx context.Context, after uint64
 // Resolve the concrete agent chosen by the receiving session, not the
 // caller's session id. Never use this identity after grant withdrawal.
 func (self *HarnessRemoteSession) SessionAgent(ctx context.Context) (*HarnessManageAgent, error) {
-	if self == nil || self.codec.Mode() != HarnessRpcModeSession || !sshAgentManagement(self.codec.link) || sshRequestedManagement(self.codec.link) {
+	if self == nil || self.codec.Mode() != HarnessRpcModeSession || (!sshAgentManagement(self.codec.link) && !sshJoinLink(self.codec.link, self.sessionId)) || sshRequestedManagement(self.codec.link) {
 		return nil, ErrHarnessRpcRefused
 	}
 	cmd := NewHarnessRpcCommand(self.codec.newId(), HarnessRpcGetState)

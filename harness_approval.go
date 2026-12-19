@@ -62,6 +62,7 @@ type HarnessAutoVerdicts interface {
 // What a tool's before-hook asks the gate for: the action the daemon built (NewCanonicalAction, never the agent's
 // words), its risks, what binds it on this device, and its effect, which the gate runs once its use is reserved.
 type HarnessAuthorizeRequest struct {
+	mailOrigin harnessMailOrigin
 	// The kind the tool means to take, which the action must be.
 	Kind   SidecarActionKind
 	Action *StoredCanonicalAction
@@ -129,6 +130,10 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 // *harnessParkedError once the action waits for a person, rather than holding its agent (§34.6, D-PAR-2).
 func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorizeRequest, loopCall *HarnessCall) (*SidecarOutcome, error) {
 	if call, ok := HarnessCallFromContext(ctx); ok {
+		// A tool cannot bypass its reviewed preview by authorizing a second action from Execute.
+		if call.reviewRequired && loopCall == nil {
+			return nil, ErrHarnessReviewBlocked
+		}
 		// a tool's own Authorize from its Execute: the call's result records an approval's outcome (harness_context_edit.go)
 		call.gated.Store(true)
 	}
@@ -241,7 +246,8 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		}
 		setWaiting(true)
 		for moved := false; !moved; {
-			wait := &HarnessWait{Row: harnessParkedRowOf(request.Kind), Cause: HarnessWaitApproval,
+			row := harnessParkedRowOf(request.Kind)
+			wait := &HarnessWait{Row: row, Cause: harnessParkedCause(row),
 				Holds: HarnessWaitHoldsCall, On: "your approval " + approvalId.String(), Deadline: status.NotAfter,
 				RunId: runId, AgentId: agentId}
 			if loopCall != nil {
@@ -334,6 +340,9 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 	if self.approvals != nil {
 		if render, err := self.approvals.Render(approvalId); err == nil {
 			pending.Kind = render.KindName
+			if render.Kind == SidecarActionDeliveryReview {
+				pending.Evidence = []string{"device", "presence"}
+			}
 			pending.Text = render.Text()
 			pending.Tainted = render.Tainted
 		}

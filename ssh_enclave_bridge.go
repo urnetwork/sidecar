@@ -135,7 +135,7 @@ func (self *EnclaveSshBinding) Enable() error {
 	}
 	self.bridge.endpoint = &SshDeviceEndpoint{
 		local: self.local, flow: self.bridge.flow, target: target, editor: owner, commands: self.commands,
-		writer: record.Writer(), clock: clockOrReal(owner.clock), enclave: self.host, quote: self.guest.quoteEvidence,
+		writer: record.Writer(), clock: clockOrReal(owner.clock), pacing: owner.clock, enclave: self.host, quote: self.guest.quoteEvidence,
 	}
 	return nil
 }

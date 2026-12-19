@@ -315,6 +315,7 @@ type sidecarHarness struct {
 	finishes               *ProgramFinishNotifier
 	unwatchFinishes        func()
 	unregisterContinuation func()
+	removeDeliveryLookup   func()
 }
 
 // Set only by the native kind 24 continuation host.
@@ -388,6 +389,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	}
 	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness},
 		unwatchFinishes: func() {}}
+	component.removeDeliveryLookup = sidecar.registerEffectLookup(SidecarActionDeliveryReview, harnessReviewLookup, true)
 	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
 		sidecar.log.Warningf("[harness]program finish notices are off: %v", err)
 	} else {
@@ -410,6 +412,9 @@ func (self *sidecarHarness) close() {
 		self.finishes.close()
 	}
 	self.harness.Close()
+	if self.removeDeliveryLookup != nil {
+		self.removeDeliveryLookup()
+	}
 }
 
 // This Sidecar's Harness, its component added to the Sidecar at first use so an open run keeps the daemon up; an

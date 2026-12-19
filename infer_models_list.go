@@ -170,6 +170,9 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 			Measured:               entry.Measured,
 			DisclosureAcknowledged: true,
 		}
+		if entry.Kind == InferCatalogKindTee {
+			listed.Holder = inferTeeAnonymous
+		}
 		for _, effort := range entry.Efforts {
 			check := request
 			check.Model = entry.Name(effort)

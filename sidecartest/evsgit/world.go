@@ -213,7 +213,7 @@ func (self *worldAuthState) Repo(principal *sidecar.Principal, repoId sidecar.Id
 	if repoId != world.repoId {
 		return nil, evsservice.EvsAuthDenied
 	}
-	return &evsservice.EvsRepoFacts{Kind: protocol.RepoKind_REPO_KIND_GENERAL, NetworkId: world.networkId}, evsservice.EvsAuthAllowed
+	return &evsservice.EvsRepoFacts{Kind: world.settings.repoKind(), NetworkId: world.networkId}, evsservice.EvsAuthAllowed
 }
 
 func (self *worldAuthState) View(networkId sidecar.Id) (sidecar.GkmAuthView, evsservice.EvsAuthAnswer) {
@@ -251,6 +251,23 @@ func WorldGates(networkId sidecar.Id, format2 bool) string {
 
 // A world with no device yet: its repo placed on the cluster, its group held by no one until the first device.
 func NewWorld(t testing.TB, settings *WorldSettings) *World {
+	return NewMemberWorld(t, settings, sidecar.NewId(), sidecar.NewId())
+}
+
+// Share the synthetic enrollment of a signed record or schedule fixture.
+// The repository, GKM authority and transport are still isolated to this test.
+func NewMemberWorld(t testing.TB, settings *WorldSettings, network, member sidecar.Id) *World {
+	t.Helper()
+	return NewMemberRepoWorld(t, settings, network, member, sidecar.NewId())
+}
+
+// Use the designated synthetic vault for the enrolled session claim.
+// Each world still runs its own transport and GKM.
+func NewMemberRepoWorld(t testing.TB, settings *WorldSettings, network, member, repo sidecar.Id) *World {
+	if network == (sidecar.Id{}) || member == (sidecar.Id{}) || repo == (sidecar.Id{}) {
+		t.Fatal("missing fixture enrollment")
+	}
+
 	t.Helper()
 	if settings == nil || len(settings.HookCommand) == 0 {
 		t.Fatal("an evs git world needs the hook command its test binary serves")
@@ -265,8 +282,8 @@ func NewWorld(t testing.TB, settings *WorldSettings) *World {
 		clock = settings.Clock.Fake()
 	}
 	world := &World{
-		t: t, ctx: ctx, settings: settings, clock: clock, networkId: sidecar.NewId(), memberId: sidecar.NewId(),
-		repoId: sidecar.NewId(), authLog: sidecartest.NewFakeGkmAuthLog(), gitPath: gitPath,
+		t: t, ctx: ctx, settings: settings, clock: clock, networkId: network, memberId: member,
+		repoId: repo, authLog: sidecartest.NewFakeGkmAuthLog(), gitPath: gitPath,
 		signers: map[sidecar.Id]*sidecartest.FakeGkmSigner{}, gkmClients: map[sidecar.Id]sidecar.GkmClient{},
 		otherMembers: map[sidecar.Id]sidecar.Id{}, tagged: map[sidecar.Id]bool{},
 	}
@@ -559,11 +576,27 @@ func (self *World) Device(label string, settings *DeviceSettings) *Device {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer := &sidecartest.FakeGkmSigner{SidecarId: sidecarId, PrivateKey: privateKey}
+	return self.MemberDevice(label, settings, sidecar.NewId(), &sidecartest.FakeGkmSigner{SidecarId: sidecarId, PrivateKey: privateKey})
+}
+
+// Share one newly generated test signer and its client with the in-memory record transport.
+func (self *World) MemberDevice(label string, settings *DeviceSettings, clientId sidecar.Id, signer *sidecartest.FakeGkmSigner) *Device {
+	t := self.t
+	t.Helper()
+	if settings == nil {
+		settings = &DeviceSettings{}
+	}
+	if clientId == (sidecar.Id{}) || signer == nil || signer.SidecarId == (sidecar.Id{}) || len(signer.PrivateKey) != ed25519.PrivateKeySize {
+		t.Fatal("invalid fixture signer")
+	}
+	sidecarId := signer.SidecarId
 	first := false
 	gkmClient := func() sidecar.GkmClient {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.signers[sidecarId] != nil {
+			t.Fatal("fixture signer already registered")
+		}
 		first = len(self.signers) == 0
 		self.signers[sidecarId] = signer
 		if settings.OtherMember {
@@ -581,7 +614,7 @@ func (self *World) Device(label string, settings *DeviceSettings) *Device {
 		self.publishWithLock()
 		return gkmClient
 	}()
-	device := &Device{world: self, Label: label, SidecarId: sidecarId, ClientId: sidecar.NewId()}
+	device := &Device{world: self, Label: label, SidecarId: sidecarId, ClientId: clientId}
 	identity := &sidecar.SidecarIdentity{NetworkId: self.networkId, SidecarId: sidecarId, ClientId: device.ClientId, Generation: 1, IdentityPublicKey: signer.PublicKey()}
 	clientSettings := settings.Client
 	if clientSettings == nil {

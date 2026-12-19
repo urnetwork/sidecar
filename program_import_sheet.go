@@ -218,6 +218,12 @@ func (self *ProgramImport) sheet(ctx context.Context, archive *agentxArchive) (*
 		}
 	}
 	program := definition.clone()
+	// A shared manifest is untrusted. Only the member may change review on
+	// this device, and no prior device's disclosure comes with a file.
+	for i := range program.Agents {
+		program.Agents[i].Spec.Reviewer = nil
+		program.Agents[i].Spec.ReviewerDisclosure = nil
+	}
 	ceilings := &programImportCeilings{read: self.sources.ceilings}
 	refused := false
 	for i := range program.Agents {

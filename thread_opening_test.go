@@ -86,6 +86,33 @@ func TestThreadSessionHereScopesAndMarksContext(t *testing.T) {
 	}
 }
 
+// Changing the minimum age must leave the amber threshold and the weekly schedule independent.
+func TestThreadDigestMinimumAge(t *testing.T) {
+	settings := DefaultThreadSettings()
+	if settings.DigestAfter != 24*time.Hour {
+		t.Fatal("unexpected default digest age")
+	}
+	opened := time.UnixMilli(1000)
+	row := &Thread{Id: NewId(), State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson,
+		OpenedMillis: opened.UnixMilli(), ActivityMillis: opened.UnixMilli()}
+	versions := []*ThreadVersion{{Thread: row}}
+	for _, age := range []time.Duration{settings.DigestAfter, 6 * time.Hour} {
+		settings.DigestAfter = age
+		due := opened.Add(age)
+		before := due.Add(-time.Millisecond)
+		if threadDigestChanges(versions, settings, opened, before) != nil {
+			t.Fatal("included a new thread too early", age)
+		}
+		digest := threadDigestChanges(versions, settings, before, due)
+		if digest == nil || !slices.Equal(digest.New, []string{threadReviewId(row.Id)}) || len(digest.Amber) != 0 {
+			t.Fatal("missed the configured boundary", age)
+		}
+		if threadDigestChanges(versions, settings, due, due.Add(time.Millisecond)) != nil {
+			t.Fatal("repeated a new thread", age)
+		}
+	}
+}
+
 func TestThreadDigestOffByDefaultAndOnlyChanges(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

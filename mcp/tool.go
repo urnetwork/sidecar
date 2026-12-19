@@ -273,7 +273,7 @@ func mcpRunTool[In, Out any](
 	request *gomcp.CallToolRequest,
 	arguments []byte,
 	result *McpResult,
-) (*gomcp.CallToolResult, []byte, bool, error) {
+) (answer *gomcp.CallToolResult, body []byte, granted bool, callErr error) {
 	if call == nil {
 		return nil, nil, false, errMcpNoCall
 	}
@@ -288,6 +288,17 @@ func mcpRunTool[In, Out any](
 	// a call whose network has no policy installed is refused, whatever it would touch
 	if network.Identity() == nil || !network.PolicyInstalled() {
 		return nil, nil, false, errMcpNoPolicy
+	}
+	if spec.Tier == McpTierRead {
+		binding, err := mcpReadFloor(ctx, call)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		defer func() {
+			if err := binding.recheck(ctx, call); err != nil {
+				answer, body, granted, callErr = nil, nil, false, err
+			}
+		}()
 	}
 
 	if err := sidecar.CheckHumanInput(spec.Name, arguments); err != nil {
@@ -365,7 +376,8 @@ func mcpRunTool[In, Out any](
 	if err != nil {
 		return nil, nil, covering.covered, errMcpMatcher
 	}
-	if matcher.Matches(data) || matcher.Matches([]byte(envelope.Source)) {
+	if matcher.Matches(data) && !mcpSearchDocumentKeys(ctx, call, spec.Name, out, data, matcher) ||
+		matcher.Matches([]byte(envelope.Source)) {
 		return nil, nil, covering.covered, errMcpResultSecret
 	}
 	resource := result.resourceUri()

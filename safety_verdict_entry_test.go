@@ -167,7 +167,7 @@ func TestSafetyVerdictEntryUntrustedTarget(t *testing.T) {
 		if len(rules) != 2 || rules[0] != uint32(first) || rules[1] != 19 || protocol.AutoRule(rules[1]).String() != "AUTO_RULE_UNTRUSTED_TARGET" {
 			t.Fatalf("stored rules %v for %s", rules, first)
 		}
-		for _, altered := range [][]uint32{{17}, {17, 19}, {19, 19}, {19, uint32(first)}, {20}} {
+		for _, altered := range [][]uint32{{17}, {17, 19}, {18}, {18, 19}, {19, 19}, {19, uint32(first)}, {20}} {
 			stored.Body.Rules = altered
 			data, err := proto.MarshalOptions{Deterministic: true}.Marshal(stored.Body)
 			if err != nil {
@@ -234,6 +234,12 @@ func TestSafetyVerdictEntryRefusals(t *testing.T) {
 // The verdict is journaled in the requester's vault, in the request's log, kind 56, and the retry path finds it there,
 // the same bytes, where no decision came; another approval's finds none.
 func TestSafetyVerdictEntryFoundByTheRetryPath(t *testing.T) {
+	t.Run("harness", func(t *testing.T) { testSafetyVerdictEntryFoundByTheRetryPath(t, 17) })
+	t.Run("floor", func(t *testing.T) { testSafetyVerdictEntryFoundByTheRetryPath(t, 18) })
+}
+
+func testSafetyVerdictEntryFoundByTheRetryPath(t *testing.T, rule uint32) {
+	t.Helper()
 	world := newTestRecordWorld(t)
 	requester := world.device(true)
 	requesterRecord := requester.open()
@@ -281,12 +287,14 @@ func TestSafetyVerdictEntryFoundByTheRetryPath(t *testing.T) {
 	// A planted private record for the same approval cannot revive the older allow on retry.
 	body := proto.Clone(entry.Body).(*protocol.AutoVerdictBody)
 	body.Verdict, body.Reason = uint32(sidecar.SafetyVerdictAsk), uint32(sidecar.SafetyReasonRule)
-	body.Rules = []uint32{17}
+	body.Rules = []uint32{rule}
 	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	planted := &sidecar.SafetyVerdictEntry{Body: body, Bytes: data}
+	planted := &sidecar.SafetyVerdictEntry{
+		Body: body, Bytes: data, Sha256: sha256.Sum256(data), InputsSha256: entry.InputsSha256,
+	}
 	if _, err := requesterRecord.Approvals().FileVerdict(planted, nil); !errors.Is(err, sidecar.ErrRecordDraftInvalid) {
 		t.Fatalf("journaled a new ambiguous verdict: %v", err)
 	}

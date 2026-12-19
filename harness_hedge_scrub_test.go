@@ -54,11 +54,25 @@ func testHarnessHedgeLiveCheck(t *testing.T, path string) {
 	detach := route.agent.harness.ui.AttachPerson(route.agent.run.Id())
 	defer detach()
 	requests := make(chan *InferCall, 2)
+	primary := make(chan struct{})
 	world.direct.script = func(ctx context.Context, call *InferCall, emit InferEmit) error {
 		select {
 		case requests <- call:
 		case <-ctx.Done():
 			return ctx.Err()
+		}
+		// The fake clock fires immediately. Make both admitted requests
+		// observable before the winning token cancels the primary.
+		if path == "hedge" {
+			if call.Name == testAlternatePrimary {
+				close(primary)
+			} else {
+				select {
+				case <-primary:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
 		}
 		if call.Name == testAlternatePrimary && path == "capacity" {
 			return newInferError(InferErrorCapacity, "rate limited")

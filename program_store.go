@@ -149,7 +149,7 @@ func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review 
 			return nil, ErrProgramConfirmationRequired
 		}
 	case RecordSourceObserved:
-		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil || program.Deadline != 0 || program.ItemDeadline != 0 {
+		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil || program.Deadline != 0 || program.ItemDeadline != 0 || program.hasReviewerChoice() {
 			return nil, ErrProgramConfirmationRequired
 		}
 		if program.Name == "" {
@@ -1084,6 +1084,9 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 	if err != nil {
 		return nil, err
 	}
+	if source == RecordSourceObserved && program.hasReviewerChoice() {
+		return nil, ErrProgramInvalid
+	}
 	version := &ProgramVersion{
 		Program: program, EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()),
 		Seq: header.GetSeq(), PushTimeMillis: entry.PushTimeMillis, Source: source,
@@ -1156,7 +1159,7 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 		spec := HarnessAgentSpec{
 			Hedge: definition.Hedge, Name: definition.Name, Model: definition.Model, Profile: definition.Profile,
 			Task: definition.Task, SingleAttempt: definition.SingleAttempt, PlanFirst: definition.PlanFirst, Mentor: definition.Mentor, Fallback: definition.Fallback, Test: definition.Test, MentorLabelAcknowledged: definition.MentorLabelAcknowledged,
-			Tools: definition.Tools, Budget: definition.Budget, Instructions: definition.Instructions,
+			Tools: definition.Tools, Budget: definition.Budget, Instructions: definition.Instructions, Reviewer: definition.Reviewer, ReviewerDisclosure: definition.ReviewerDisclosure,
 		}
 		if agent.GetPlanModelPicked() && !ProgramPlanModel(spec.Model) {
 			return nil, ErrProgramInvalid

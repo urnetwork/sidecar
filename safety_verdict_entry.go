@@ -171,8 +171,10 @@ func ParseSafetyVerdictEntry(stored []byte, settings *SafetySettings) (*SafetyVe
 
 // Two private builds gave rule 17 different names. Only an authenticated kind-24 action can establish
 // harness_run. Its field 70 stops auto_ok before AutoMode and therefore before a verdict can be journaled.
+// Rule 18 requires a kind-27 floor action and a fresh person decision. Both rules stop before AutoMode.
 func safetyAmbiguousVerdict(body *protocol.AutoVerdictBody) bool {
-	return slices.Contains(body.GetRules(), uint32(protocol.AutoRule_AUTO_RULE_HARNESS_RUN))
+	return slices.Contains(body.GetRules(), uint32(protocol.AutoRule_AUTO_RULE_HARNESS_RUN)) ||
+		slices.Contains(body.GetRules(), uint32(protocol.AutoRule_AUTO_RULE_FLOOR))
 }
 
 // When reading a rejected record, distinguish an ambiguous verdict for this lookup from an unrelated entry.
@@ -192,7 +194,7 @@ func safetyVerdictBodyCheck(body *protocol.AutoVerdictBody, settings *SafetySett
 	reason := SafetyReason(body.GetReason())
 	switch {
 	case safetyAmbiguousVerdict(body):
-		return fault("ambiguous verdict rule 17")
+		return fault("verdict contains a person-only rule")
 	case len(body.GetApprovalId()) != recordIdByteCount || len(body.GetActionId()) != recordHashByteCount:
 		return fault("ids of %d and %d bytes", len(body.GetApprovalId()), len(body.GetActionId()))
 	case verdict != SafetyVerdictAllow && verdict != SafetyVerdictAsk:

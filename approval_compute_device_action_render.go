@@ -175,6 +175,9 @@ type ProgramStandingSchedule struct {
 	// Minutes: a due run's catch-up window, and how long a paused run waits for a person.
 	CatchUpMinutes    uint32 `json:"catch_up_minutes"`
 	PauseLimitMinutes uint32 `json:"pause_limit_minutes"`
+	// QD-2181. The exact reviewed schedule may wait for a verified
+	// discount inside its signed deadline. On time omits this field.
+	CheapestBy bool `json:"cheapest_by,omitempty"`
 	// The schedule's own id, which its kind-59 versions carry.
 	ScheduleId Id `json:"schedule_id"`
 }
@@ -182,8 +185,9 @@ type ProgramStandingSchedule struct {
 // One agent (QD-1511's ProgramAgentFields): its model and label, and for a `none`-labeled provider the disclosure
 // this approval acknowledges for these runs alone (§2.8).
 type ProgramStandingAgent struct {
-	Name  string `json:"name"`
-	Model string `json:"model"`
+	Reviewer ProgramStandingReviewer `json:"reviewer,omitzero"`
+	Name     string                  `json:"name"`
+	Model    string                  `json:"model"`
 	// none, AP, A1, A2 or local (§6.3's labels).
 	Label             string `json:"label"`
 	DisclosureId      string `json:"disclosure_id,omitempty"`
@@ -446,8 +450,8 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 			return err
 		}
 	}
-	if _, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours,
-		settings.TriggerEveryMaxHours); err != nil {
+	timing, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours, settings.TriggerEveryMaxHours)
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrProgramActionInvalid, err)
 	}
 	if template := self.Template; template != nil {
@@ -475,6 +479,10 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 			return err
 		}
 	}
+	if schedule.CheapestBy && timing.window <= 0 {
+		return fmt.Errorf("%w: Cheapest by requires a signed deadline", ErrProgramActionInvalid)
+	}
+	reviewRoom := self.RunBudget.Amount
 	for i, agent := range self.Agents {
 		if agent == nil {
 			return fmt.Errorf("%w: an empty agent", ErrProgramActionInvalid)
@@ -495,6 +503,13 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 		case (agent.DisclosureId != "") != (agent.DisclosureVersion != 0):
 			return fmt.Errorf("%w: a disclosure without its version", ErrProgramActionInvalid)
 		}
+		if err := agent.Reviewer.check(settings); err != nil {
+			return err
+		}
+		if agent.Reviewer.WorstCaseNanoUsd > reviewRoom/2 {
+			return fmt.Errorf("%w: the two independent checks do not fit in this run", ErrProgramActionInvalid)
+		}
+		reviewRoom -= 2 * agent.Reviewer.WorstCaseNanoUsd
 		if err := programActionText("a disclosure id", agent.DisclosureId, settings, true, false); err != nil {
 			return err
 		}
@@ -643,6 +658,9 @@ func (self *ProgramStandingApproval) Lines() []string {
 	}
 	settings := DefaultProgramActionSettings()
 	if trigger, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours, settings.TriggerEveryMaxHours); err == nil && trigger.window > 0 {
+		if schedule.CheapestBy {
+			lines = append(lines, "Cheapest by the deadline. A verified discount can delay independent work.")
+		}
 		lines = append(lines, fmt.Sprintf("Each run is due %d minutes after it starts", trigger.window/time.Minute))
 	}
 	if template := self.Template; template != nil {
@@ -666,6 +684,9 @@ func (self *ProgramStandingApproval) Lines() []string {
 			line += fmt.Sprintf(", acknowledging disclosure %s version %d for these runs alone", agent.DisclosureId, agent.DisclosureVersion)
 		}
 		lines = append(lines, line)
+		if review := agent.Reviewer.line(); review != "" {
+			lines = append(lines, review)
+		}
 	}
 	calendars := []string{}
 	for _, calendar := range self.Scope.Calendars {
@@ -935,23 +956,26 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 // policy's text the approval acknowledges for these runs. One that does not render takes no approval.
 func (self *approvalComputeRenderer) deviceActionDisclosures(approval *ProgramStandingApproval, disclosures ApprovalComputeDisclosureLines) {
 	seen := map[string]bool{}
-	for _, agent := range approval.Agents {
-		id := agent.DisclosureId
+	render := func(id string, version uint32) {
 		if id == "" || seen[id] {
-			continue
+			return
 		}
 		seen[id] = true
 		if disclosures == nil {
 			self.withhold("the disclosures this approval acknowledges do not render on this device")
-			continue
+			return
 		}
 		line, err := disclosures.ApprovalDisclosureLine(id)
 		if err != nil || line == "" {
 			self.withhold("disclosure %s, which this approval acknowledges, does not render on this device", self.text("disclosure", id))
-			continue
+			return
 		}
 		name := fmt.Sprintf("disclosure[%d]", len(seen)-1)
-		self.field(name, fmt.Sprintf("%s version %d: %s", self.text(name, id), agent.DisclosureVersion, self.text(name, line)))
+		self.field(name, fmt.Sprintf("%s version %d: %s", self.text(name, id), version, self.text(name, line)))
+	}
+	for _, agent := range approval.Agents {
+		render(agent.DisclosureId, agent.DisclosureVersion)
+		render(agent.Reviewer.DisclosureId, agent.Reviewer.DisclosureVersion)
 	}
 }
 

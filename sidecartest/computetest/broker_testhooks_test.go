@@ -114,6 +114,7 @@ func TestBrokerAdmissionsReadTheirStores(t *testing.T) {
 	world := newTestBrokerWorld(t, &BrokerArgs{Handlers: map[string]computeservice.ComputeHandler{
 		computeservice.ComputeRouteInfer: handler.serve,
 	}})
+	testBrokerPlacementSnapshot(t, world.broker, world.network)
 	ctx := context.Background()
 	response, err := world.laptop.Do(ctx, http.MethodPost, "/v1/infer", nil, nil)
 	if err != nil {
@@ -145,6 +146,12 @@ func TestBrokerAdmissionsReadTheirStores(t *testing.T) {
 		HoldStaffId: sidecar.NewId(),
 		HoldTime:    world.broker.Clock().Now(),
 	})
+	response, err = davePhone.Do(ctx, http.MethodPost, "/v1/infer", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireBrokerRefusal(t, "a missing placement snapshot before the hold check", response, http.StatusServiceUnavailable, computeservice.ComputeRefusalUnavailable)
+	testBrokerPlacementSnapshot(t, world.broker, held)
 	response, err = davePhone.Do(ctx, http.MethodPost, "/v1/infer", nil, nil)
 	if err != nil {
 		t.Fatal(err)

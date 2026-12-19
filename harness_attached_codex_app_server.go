@@ -47,7 +47,7 @@ func (self *AttachedHarnessHost) CodexThread(ctx context.Context, relay *Attache
 		return nil, errAttachedSession
 	}
 	vault, err := self.vault()
-	if err != nil || !self.eligible(ctx, vault, relay) || !vault.paths.enabled("codex", relay.Version, "app-server") {
+	if err != nil || self.eligible(ctx, vault, relay) != nil || !vault.paths.enabled("codex", relay.Version, "app-server") {
 		return nil, errAttachedSession
 	}
 	self.stateLock.Lock()

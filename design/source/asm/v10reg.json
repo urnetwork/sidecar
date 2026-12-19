@@ -39,7 +39,41 @@
   "D-TEAM-33": "A sidecar alone signs its forwarding Delegation: no admissions, config-only reach, no not_after, superseded by a newer one.",
   "D-REPO-2": "Root: client code, MLS; engines in `<svc>service`; forwarding's packet side in `device/`; test peers in `mlsinterop/`; nested cli/, smtpproof/.",
   "D-REPO-3": "Engines live in sidecar over operator-core's Env, which server/core implements; sidecar owns its SQL (owner decisions 19, 251).",
-  "D-SDK-19": "The page Worker builds the root with `-tags sidecar_http`, excluding connect-facing and `host_*.go` files; connect comes only through operator-core."
+  "D-SDK-19": "The page Worker builds the root with `-tags sidecar_http`, excluding connect-facing and `host_*.go` files; connect comes only through operator-core.",
+  "D-MAILDNS-1": "Burners, a network's other addresses and custom domains on every plan get the full email-security set, checked and fixed with a tap.",
+  "D-MAILDNS-2": "Wildcard and `mx` SPF `-all`, `psd=n`, `b`'s `~all`, TLS-RPT on mail enable, DKIM's form and TTL, MTA-STS policy; backfilled once.",
+  "D-MAILDNS-3": "Burner mail meets one strict policy under RFC 7489's fallback and RFC 9989's tree walk; alignment stays strict.",
+  "D-MAILDNS-4": "The root's and platform's names are the operators': `_spf` addresses only, HELO SPF, the root's DMARC at reject; hourly, paged.",
+  "D-MAILDNS-5": "A custom domain delegates `ur._domainkey`, `_mta-sts`, `_smtp._tls` and its policy host once; its MX and DMARC stay guided.",
+  "D-MAILDNS-6": "The server checks every mail domain at the source, each name server and own validating resolvers; devices check their keys.",
+  "D-MAILDNS-7": "Checked after writes, daily, on open, at Check now, after fixes every 30 s, on failure backoff and signals.",
+  "D-MAILDNS-8": "Prompts need two failures an hour apart past the TTL or negative TTL; propagation and a lone resolver never prompt.",
+  "D-MAILDNS-9": "Reports, bounce codes and a canary on URnetwork's own test mail trigger checks, never prompts; nothing reads mail.",
+  "D-MAILDNS-10": "`mail_dns_check` keeps each record's state; `mail_records` events, `MailHint{RECORDS}`, admin events and alarms.",
+  "D-MAILDNS-11": "URnetwork repairs its own records at once behind a breaker; devices post their keys; replacing a key needs approval.",
+  "D-MAILDNS-12": "After a restore, senders sign only under served selectors, and a hint and the refresh post lost keys again.",
+  "D-MAILDNS-13": "A custom domain's fix: a one-time delegation by Domain Connect or copy, verified at its servers; no stored credential.",
+  "D-MAILDNS-14": "The prompt in Burner settings and the network's domain settings, six states, Owners and Admins fixing, one action.",
+  "D-MAILDNS-15": "`ur mail records` and its fix, one preview and approval; `ur status` and `ur doctor` point there; no agent fixes.",
+  "D-MAILDNS-16": "No fix points a name at another network; a departed domain keeps safe answers and is watched 90 days.",
+  "D-MAILDNS-17": "Manage for me: `_dmarc` CNAMEd once; steps to reject on 30 clean days each; holds on failing sources; floor kept.",
+  "D-MAILDNS-18": "Leaving freezes the step for the Team to host; a removed CNAME ends it or prompts; reports keep sources only.",
+  "D-BW-1": "Block Wizard: started by the person, 12 senders a batch, four actions, effect at Done, a history.",
+  "D-BW-2": "The receiver refuses blocks in the session, `550 5.7.1` at RCPT or the last byte; never accept-then-bounce.",
+  "D-BW-3": "Keys: a List-Id, an exact address, or for spam a domain under limits; never display names or unaligned `d=`.",
+  "D-BW-4": "One mailbox per transaction while any holds a block set (`452 4.5.3`); group inboxes take no member's block.",
+  "D-BW-5": "Decisions in `bw/`; receivers get keyed tags in a member's `secret` repo, shared and sealed to them.",
+  "D-BW-6": "Mail accepted before a receiver holds a block goes to Trash, labelled Blocked; never bounced after acceptance.",
+  "D-BW-7": "Unsubscribe only list mail received before, not spam, under an aligned DKIM signature covering one header.",
+  "D-BW-8": "One-click: a `POST` through an exit, no cookies or redirects, public addresses, retried 48 hours.",
+  "D-BW-9": "Mail: a plain-text automatic reply from the exact address, to the URI's address only, never From or Reply-To.",
+  "D-BW-10": "Decisions are the detector's layer per sender; Keep trains not spam, a Spam card's Block spam; no self-training.",
+  "D-BW-11": "Wrong blocks and misses counted apart, on the person's devices only.",
+  "D-BW-12": "Protected mail never on a card; cards from inboxes' last 60 days, not categories or groups.",
+  "D-BW-13": "A person's block is refused as any block is, and B26 says the sender is told.",
+  "D-BW-14": "No MCP tool or agent blocks or unsubscribes; MCP's evs tools refuse `bw/`.",
+  "D-BW-15": "Unblock at once, with the note that lists drop addresses that bounced and the list's subscribe link.",
+  "D-BW-16": "Choices wait open in `bw/`; Done writes the block set; any device sends unsubscribes under a lapsing claim."
  },
  "Q": {
   "Q-EVS-24": [
@@ -72,7 +106,167 @@
   ],
   "Q-REPO-6": [
    "How do Linux users update ur, now that v1 ships no apt or yum repository?",
-   "(a) re-run install.sh or fetch the next package; repositories decided at v1's exit."
+   "(c): `ur` checks the signed `SHA256SUMS` and updates itself (DESIGN-COMPUTE.md §45)."
+  ],
+  "Q-MAILDNS-1": [
+   "Does 15.9.1 cover only burner addresses, or Team custom-domain mail too?",
+   "(b) Team custom domains too."
+  ],
+  "Q-MAILDNS-2": [
+   "Does URnetwork fix its own records at once when the check finds them wrong, or wait for the person's tap?",
+   "(a) at once, recorded; the prompt only when a fix needs the person."
+  ],
+  "Q-MAILDNS-3": [
+   "Where does the prompt show?",
+   "(a) Burner settings, and a line at the top of Burner's home."
+  ],
+  "Q-MAILDNS-4": [
+   "A Team domain has no DMARC record: what does its fix propose?",
+   "(a) `p=none` with reports, then admin-approved steps; Manage for me beside it (CO-88)."
+  ],
+  "Q-MAILDNS-5": [
+   "Where does the check's view of the world come from?",
+   "(a) name servers, own validating resolvers, devices' zone watch; no third party."
+  ],
+  "Q-MAILDNS-6": [
+   "Does the wildcard get an SPF record?",
+   "(a) `*` TXT `v=spf1 -all`."
+  ],
+  "Q-MAILDNS-7": [
+   "How does `b`'s SPF record end?",
+   "(a) `~all`."
+  ],
+  "Q-MAILDNS-8": [
+   "Does each network's `_dmarc` carry `psd=n` before the PSL listing?",
+   "(a) yes, at labels and aliases."
+  ],
+  "Q-MAILDNS-9": [
+   "Where does a Team domain delegate its DKIM?",
+   "(a) `ur._domainkey.<domain>` by NS, else a CNAME per selector."
+  ],
+  "Q-MAILDNS-10": [
+   "Do Team custom domains get MTA-STS?",
+   "(a) yes, through a policy host the receivers serve."
+  ],
+  "Q-MAILDNS-11": [
+   "Does the server keep the check's results?",
+   "(a) yes, public DNS facts, a row per record."
+  ],
+  "Q-MAILDNS-12": [
+   "What stops a fault in the writers from repairing many zones wrongly?",
+   "(a) a breaker past 50 networks or 1%."
+  ],
+  "Q-MAILDNS-13": [
+   "How does a fix reach DNS hosted elsewhere?",
+   "(a) Domain Connect's synchronous flow, else records to copy."
+  ],
+  "Q-MAILDNS-14": [
+   "Is there a canary message?",
+   "(a) URnetwork's own test network, daily, reading only its own mail."
+  ],
+  "Q-MAILDNS-15": [
+   "Who may fix?",
+   "(a) Owners and Admins on a Team; the owner on a personal network."
+  ],
+  "Q-MAILDNS-16": [
+   "What happens to a custom domain that leaves?",
+   "(a) safe answers, `mode: none` a day, watched 90 days."
+  ],
+  "Q-MAILDNS-17": [
+   "What are the check's numbers?",
+   "(a) TTL-aware window, two failures an hour apart, 6 h unreachable."
+  ],
+  "Q-MAILDNS-18": [
+   "How does Manage for me take a Team domain's DMARC policy?",
+   "(a) a one-time CNAME to a record under the network's label."
+  ],
+  "Q-MAILDNS-19": [
+   "When does a managed ramp step up?",
+   "(a) 30 days a step, enough reports, no failing source."
+  ],
+  "Q-MAILDNS-20": [
+   "What does a managed ramp do when a source starts failing after a step?",
+   "(a) hold the step; never step back."
+  ],
+  "Q-MAILDNS-21": [
+   "What happens when the CNAME is removed without Stop managing?",
+   "(a) ends as leaving, or prompts; the record answers 90 days."
+  ],
+  "Q-MAILDNS-22": [
+   "What does URnetwork keep from a managed domain's reports, and where does the ramp run?",
+   "(a) servers, sources as /24 or /48 with counts, 60 days."
+  ],
+  "Q-BW-1": [
+   "When the person blocks a person, not a list, a company or spam, does that sender's mail bounce?",
+   "(b) yes: every block bounces, a person's included."
+  ],
+  "Q-BW-2": [
+   "Where is a block enforced?",
+   "(a) by the receiver, in the SMTP session."
+  ],
+  "Q-BW-3": [
+   "How does one person's header block avoid refusing another mailbox's copy?",
+   "(a) one mailbox per transaction while any holds a block set."
+  ],
+  "Q-BW-4": [
+   "Where does the block list live?",
+   "(a) decisions in the mailbox; receivers get keyed tags only."
+  ],
+  "Q-BW-5": [
+   "Which keys may a block name?",
+   "(a) List-Id, exact address, or for spam a limited domain."
+  ],
+  "Q-BW-6": [
+   "What does a refusal say?",
+   "(a) `550 5.7.1 Delivery not authorized, message refused`, always."
+  ],
+  "Q-BW-7": [
+   "When do decisions take effect?",
+   "(a) at the batch's Done, changeable until then."
+  ],
+  "Q-BW-8": [
+   "Which senders get an unsubscribe?",
+   "(a) list mail received before, not spam, header under aligned DKIM."
+  ],
+  "Q-BW-9": [
+   "How does a one-click unsubscribe leave?",
+   "(a) from the device, through an exit."
+  ],
+  "Q-BW-10": [
+   "How does an unsubscribe by `mailto:` go?",
+   "(a) a plain-text automatic reply from the exact address."
+  ],
+  "Q-BW-11": [
+   "Does spam ever get an unsubscribe?",
+   "(a) no, Block only."
+  ],
+  "Q-BW-12": [
+   "How long is a one-click unsubscribe retried?",
+   "(a) 48 hours, each try through another exit."
+  ],
+  "Q-BW-13": [
+   "What does the spam detector learn from a decision?",
+   "(a) a layer per sender; list blocks train nothing."
+  ],
+  "Q-BW-14": [
+   "Does anything leave the person's devices to train a shared model?",
+   "(a) nothing."
+  ],
+  "Q-BW-15": [
+   "Which mail shows on cards, and in what order?",
+   "(a) inboxes' list mail and spam, 60 days, biggest first."
+  ],
+  "Q-BW-16": [
+   "Does the terminal get a wizard?",
+   "(a) no, the apps only."
+  ],
+  "Q-BW-17": [
+   "Do group inboxes get blocks?",
+   "(a) not from a member's block."
+  ],
+  "Q-BW-18": [
+   "What happens to mail accepted before a receiver holds a new block?",
+   "(a) Trash, labelled Blocked, unnotified."
   ]
  }
 }

@@ -241,6 +241,12 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 			}})
 		}
 	}
+	if _, joining := ctx.Value(sshJoinTarget{}).(Id); joining {
+		selected, err = sshJoinHarnessName(selected, targets)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	if host == nil || host.Observe == nil {
 		list.NotBuilt = append(list.NotBuilt, "probe", "reach", "agents")
 	} else {
@@ -347,6 +353,33 @@ func (self *Sidecar) WatchRemoteHarnesses(changed func()) func() {
 			detach()
 		}
 	})
+}
+
+// QD-2098. Only the native Join caller supplies this context marker. The
+// SSH client proves the same exact run on the verified target channel.
+type sshJoinTarget struct{}
+
+// The vault names the actual signer. A current enclave has its own
+// writer, bound to the signed member, tag and incarnation by the roster.
+// Resolve the selected id exactly once, before probing any endpoint.
+func sshJoinHarnessName(selected string, targets map[string]RemoteHarnessTarget) (string, error) {
+	var found string
+	for name, target := range targets {
+		if target.writer == (Id{}) || "device:"+target.writer.String() != selected {
+			continue
+		}
+		device := target.DeviceId == target.writer && name == selected && target.EnclaveId == (Id{}) && target.Incarnation == 0
+		enclave := target.DeviceId == (Id{}) && target.EnclaveId != (Id{}) && target.Incarnation != 0 && strings.HasPrefix(name, "enclave:") && name != "enclave:"
+		if found != "" || target.Name != name || (!device && !enclave) {
+			return "", ErrRemoteHarnessUnavailable
+		}
+		found = name
+	}
+	_, alias := targets[selected]
+	if found == "" || (found != selected && alias) {
+		return "", ErrRemoteHarnessUnavailable
+	}
+	return found, nil
 }
 
 // Serialize checks on one live target. Its scope uses a nonblocking

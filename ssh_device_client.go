@@ -179,7 +179,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	if err != nil {
 		return nil, err
 	}
-	if accepted, err := channel.SendRequest("origin@ur.io", true, body); err != nil || !accepted {
+	if accepted, err := channel.SendRequest(enclaveStreamOrigin(enclave != nil), true, body); err != nil || !accepted {
 		return nil, ErrHarnessAttachOriginRefused
 	}
 	if probe {
@@ -191,6 +191,9 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		}
 		link := &sshDeviceLink{exchange: append([]byte(nil), client.SessionID()...), channel: channel, conn: conn, stop: stop, idle: idle, grant: grant,
 			header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: origin}}
+		if enclave != nil {
+			link.receive = &enclaveStreamReader{source: channel}
+		}
 		return nil, command.serve(link, requests, binding, sign)
 	}
 	rpcCommand := "ur harness rpc --manage"
@@ -199,7 +202,16 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	if launchOnly && hostsOnly || (launchOnly || hostsOnly) && len(grant.requested) != 0 {
 		return nil, ErrHarnessRpcRefused
 	}
-	if hostsOnly {
+	joinOnly, joining := ctx.Value(sshJoinTarget{}).(Id)
+	if joining {
+		if launchOnly || hostsOnly || joinOnly == (Id{}) || joinOnly != sessionId || len(grant.requested) != 0 || grant.verify() != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+		rpcCommand, err = grant.requestJoin(channel, binding, sessionId, sign)
+		if err != nil {
+			return nil, err
+		}
+	} else if hostsOnly {
 		if sessionId != (Id{}) || !sshSameHostRun(origin, sshSchedulerOrigin(ctx, deviceId)) || grant.verify() != nil {
 			return nil, ErrHarnessRpcRefused
 		}
@@ -235,8 +247,11 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		return nil, err
 	}
 	link := &sshDeviceLink{exchange: append([]byte(nil), client.SessionID()...),
-		channel: channel, conn: conn, stop: stop, idle: idle, hostsOnly: hostsOnly, launchOnly: launchOnly, grant: grant,
+		channel: channel, conn: conn, stop: stop, idle: idle, hostsOnly: hostsOnly, launchOnly: launchOnly, joinOnly: joinOnly, grant: grant,
 		header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: origin},
+	}
+	if enclave != nil {
+		link.receive = &enclaveStreamReader{source: channel}
 	}
 	keep = true
 	args := link.sessionArgs(grant)

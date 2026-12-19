@@ -566,7 +566,7 @@
  ],
  "Q-DNS-3": [
   "decided",
- "decided (owner decisions 15, 108); amended (owner decision 931, 2026-11-27); amended (owner decisions 818, 820, 2026-12-01)",
+  "decided (owner decisions 15, 108); amended (owner decision 931, 2026-11-27); amended (owner decisions 818, 820, 2026-12-01)",
   "owner"
  ],
  "Q-DNS-4": [
@@ -901,7 +901,7 @@
  ],
  "Q-QUOTA-1": [
   "decided",
-  "decided (owner decision 27; owner decision 122, 2026-11-04); amended (owner decision 911, 2026-11-25); amended (owner decisions 922, 929, 930, 2026-11-26)",
+  "decided (owner decision 27; owner decision 122, 2026-11-04); amended (owner decision 911, 2026-11-25); amended (owner decisions 922, 929, 930, 2026-11-26); amended (CO-125, CO-129, CO-138 and CO-139)",
   "owner"
  ],
  "Q-QUOTA-2": [
@@ -1065,8 +1065,8 @@
   "owner"
  ],
  "Q-REPO-6": [
-  "open",
-  "open",
+  "decided",
+  "decided (CO-105, 2026-12-09)",
   "owner"
  ],
  "Q-BRIDGE-9": [
@@ -1083,5 +1083,205 @@
   "decided",
   "decided (owner decision 778, 2026-11-24)",
   "owner"
+ ],
+ "Q-MAILDNS-1": [
+  "decided",
+  "decided (CO-87, 2026-12-08)",
+  "owner"
+ ],
+ "Q-MAILDNS-2": [
+  "decided",
+  "decided (CO-87, 2026-12-08)",
+  "owner"
+ ],
+ "Q-MAILDNS-3": [
+  "decided",
+  "decided (CO-87, 2026-12-08)",
+  "owner"
+ ],
+ "Q-MAILDNS-4": [
+  "decided",
+  "decided (CO-87, 2026-12-08)",
+  "owner"
+ ],
+ "Q-MAILDNS-5": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-6": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-7": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-8": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-9": [
+  "answered",
+  "answered by entry 11's design; its change to owner decision 623 accepted (CO-87)",
+  "peer review"
+ ],
+ "Q-MAILDNS-10": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-11": [
+  "answered",
+  "answered by entry 11's design; its change to owner decision 656 accepted (CO-87)",
+  "peer review"
+ ],
+ "Q-MAILDNS-12": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-13": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-14": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-15": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-16": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-17": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-18": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-19": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-20": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-21": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-MAILDNS-22": [
+  "answered",
+  "answered by entry 11's design",
+  "peer review"
+ ],
+ "Q-BW-1": [
+  "decided",
+  "decided (CO-111, 2026-12-10)",
+  "owner"
+ ],
+ "Q-BW-2": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-3": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-4": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-5": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-6": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-7": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-8": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-9": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-10": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-11": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-12": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-13": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-14": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-15": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-16": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-17": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
+ ],
+ "Q-BW-18": [
+  "answered",
+  "answered by entry 19's design",
+  "peer review"
  ]
 }

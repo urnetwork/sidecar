@@ -308,13 +308,17 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	programId := program.Id
 	spec.Program = &programId
 	// The authenticated entry's original tools precede any caller or child selection (QD-2024).
-	start := &harnessAgentStart{programPlans: programPlanModels(program), restrictedProgram: program.Trusted && version.EntryId != (Id{}) &&
+	start := &harnessAgentStart{programVersion: version.EntryId, programPlans: programPlanModels(program), restrictedProgram: program.Trusted && version.EntryId != (Id{}) &&
 		version.WriterSidecarId != (Id{}) && len(entry.Spec.Tools) > 0 && !slices.Contains(entry.Spec.Tools, AgentToolWorkPlan)}
 	if self.sources.refinement != nil {
 		start.refinement, err = self.sources.refinement(ctx, program.Id, harness)
 		if err != nil {
 			return nil, err
 		}
+	}
+	start.review.goal = program.Description
+	for _, worker := range program.Agents {
+		start.review.workers = append(start.review.workers, worker.Spec.Model)
 	}
 	if !program.Trusted {
 		// written ahead when the run opens, before its first node or any prompt reaches the model

@@ -10,6 +10,7 @@ from whole entries as well as headings, and every item a 2026-11-04 entry names 
 generated text (front matter and appendices) grepped for open-question and withdrawn-figure phrasing.
 """
 import json, re, runpy, sys, pathlib, collections
+from urllib.parse import unquote
 
 design = pathlib.Path(sys.argv[1]); asm = pathlib.Path(sys.argv[2])
 doc_path = pathlib.Path(sys.argv[3]); research_dir = pathlib.Path(sys.argv[4])
@@ -29,6 +30,8 @@ for f in sorted((design / 'sections').glob('*.md')):
     for k, l in enumerate(sl):
         if m[k]:
             continue
+        if f.name == '12-DNS.md' and l.startswith('**D-DNS-2 and Git (QD-1758).** '):
+            continue
         mm = re.match(r'^\*\*([DQ]-[A-Z]+-\d+)[^*]*\*\*', l)
         if mm:
             defs[mm.group(1)].append(f"{f.name}:{k+1}")
@@ -41,15 +44,25 @@ for f in sorted((design / 'sections').glob('*.md')):
 dups = {k: v for k, v in defs.items() if len(v) > 1}
 fam = collections.Counter(k.split('-')[0] for k in defs)
 # own-section check: D-/Q-/R- CODE matches the file's CODE
-wrong_sec = [(k, v) for k, v in defs.items() if k[0] in 'DQR' and k.split('-')[1] not in v[0].split(':')[0]]
+# MAILDNS and BW are the two additional §15 families in How to review.
+def owning_section(code):
+    return '15-MAIL.md' if code in ('MAILDNS', 'BW') else code
+
+
+wrong_sec = [(k, v) for k, v in defs.items() if k[0] in 'DQR' and owning_section(k.split('-')[1]) not in v[0].split(':')[0]]
 inv = sorted(int(k.split('-')[1]) for k in defs if k.startswith('I-'))
 # references to undefined ids anywhere in the doc (outside code)
+# Only actual definitions in the two companion documents resolve their own identifiers.
+companion_ids = set(re.findall(r'^\| (Q-UI-\d+) \|', (design.parent.parent / 'DESIGN-UI.md').read_text(), re.M))
+compute_doc = (design.parent.parent / 'DESIGN-COMPUTE.md').read_text()
+companion_ids.update(re.findall(r'^\*\*(D-ENC-\d+|Q-PROG-\d+)[ .]', compute_doc, re.M))
+program_refs = set(re.findall(r'^#{2,4} (29(?:\.\d+)*)[. ]', compute_doc, re.M))
 undefined = collections.Counter()
 for k, l in enumerate(lines):
     if mask[k]:
         continue
     for m in re.finditer(r'(?<![\w-])([DQR]-[A-Z]+-\d+|I-\d+)(?![\w])', l):
-        if m.group(1) not in defs:
+        if m.group(1) not in defs and m.group(1) not in companion_ids:
             undefined[m.group(1)] += 1
 out['ids'] = {'counts': dict(fam), 'duplicates': dups, 'defined_outside_own_section': wrong_sec,
               'invariants': f"I-{inv[0]}..I-{inv[-1]}, {len(inv)} defined" if inv else 'none',
@@ -74,7 +87,10 @@ for k, l in enumerate(lines):
         pre = l[max(0, m.start() - 40):m.start()]
         # On a line that names DESIGN-COMPUTE.md, a § this document does not hold is that document's (the eighth late
         # fold, which takes DESIGN-COMPUTE.md's Appendix D and §2.8's compute rows).
-        if EXTERNAL.search(pre) or 'DESIGN-COMPUTE' in l:
+        if (EXTERNAL.search(pre) or 'DESIGN-COMPUTE' in l
+                or (m[1] in program_refs and l.startswith(('| CO-50 |', '| CO-51 |')))
+                or (m[1] == '7.4.9' and 'RFC 5246 §6.3, ' in l[:m.start()])
+                or (m[1] == '4.4.1' and 'RFC 9989 §11.4' in l[:m.start()])):
             external[re.sub(r'.*?([A-Za-z.\]]+\S*)\s*$', r'\1', pre)[-24:]] += 1
             continue
         # the RFC 9420 feature table in §10.4 and similar rows cite RFC sections by number only
@@ -135,7 +151,7 @@ out['anchors'] = {'toc_links': len(toc_links), 'toc_missing': [a for a in toc_li
 want = [sl2 for (k, lvl, t) in C['headings'](doc) for sl2 in [t] if lvl in (2, 3) and (re.match(r'^\d+\.', t) or t.startswith('Appendix'))]
 out['anchors']['sections_and_appendices'] = sum(1 for (k, lvl, t) in C['headings'](doc) if lvl == 2 and (re.match(r'^\d+\.', t) or t.startswith('Appendix')))
 rel = [m for m in re.findall(r'\]\(((?!#|https?:)[^)]+)\)', doc)]
-out['anchors']['relative_links_missing'] = sorted(set(r for r in rel if not (doc_path.parent / r.split('#')[0]).exists()))
+out['anchors']['relative_links_missing'] = sorted(set(r for r in rel if not (doc_path.parent / unquote(r.split('#')[0])).exists()))
 
 # ---------------------------------------------------------------- 6. owner decisions cited
 cites = json.loads((V7 / 'cites.json').read_text())
@@ -199,7 +215,10 @@ yrows, cur = collections.OrderedDict(), None
 for l in yaml.split('\n'):
     m = re.match(r'^([a-z]+-\d+):\s*$', l)
     if m:
-        cur = m.group(1); yrows[cur] = False; continue
+        cur = m.group(1)
+        assert cur not in yrows, ('duplicate row', cur)
+        yrows[cur] = False
+        continue
     if re.match(r'^\s+withdrawn:', l) and cur:
         yrows[cur] = True
 hdr = re.search(r'metadata_list\.yml (v\d+), updated (\d{4}-\d\d-\d\d)', yaml)
@@ -209,6 +228,14 @@ if not hdr:
 g0 = doc.index('## Appendix G.'); g1 = doc.index('## Appendix H.')
 gtext = doc[g0:g1]
 gmis = []
+families = collections.defaultdict(list)
+for rid in yrows:
+    family, number = rid.split('-')
+    assert str(int(number)) == number, ('noncanonical row', rid)
+    families[family].append(int(number))
+spans = [C['metadata_span'](p, ns, yaml, design) for p, ns in families.items()]
+if ', '.join(spans[:-1]) + ' and ' + spans[-1] + ';' not in gtext:
+    gmis.append('row ranges differ from §2.8')
 if hdr.group(1) not in gtext or hdr.group(2) not in gtext:
     gmis.append('version or date differs from §2.8')
 if f"has {len(yrows)} rows, {sum(yrows.values())} of them withdrawn" not in gtext:
@@ -246,6 +273,8 @@ PEERC = '**Closed by peer review 2026-11-04:**'
 
 
 def qst(it):
+    if folded := C['folded_answer'](it):
+        return folded[0]
     lab, t = it['label'], it['text']
     if 'withdrawn' in lab:
         return 'withdrawn'

@@ -182,6 +182,7 @@ type urDaemonNetwork struct {
 	noSidecar    string
 	tlsSettings  *sidecar.TlsCustomSettings
 	searchBudget *sidecar.SidecarRemoteBudget
+	mcpServer    *mcp.McpServer
 	// local model work, shared across the instance's networks
 	localInference *urLocalInference
 	// each network's zone watch (daemon_dns.go)
@@ -978,6 +979,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// §16's MCP, whatever the networks' states: a call on a Locked or Unenrolled one names what the person runs
 	mcpServer := mcp.NewMcpServer(mcp.DaemonOf(daemon), mcp.NewMcpServerSettings(settings, sidecar.Version))
+	network.mcpServer = mcpServer
 	if settings.Directory.SearchInstructions {
 		// §16.11's instructions from M10: search_agents as their tool, and a personal network's text
 		mcpServer.SetClaimsInstructions(mcp.DirectoryInstructionsSearch)

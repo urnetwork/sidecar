@@ -114,6 +114,12 @@ type RedactMatch struct {
 // inside a marker already there are left out. work counts the bytes the rules' regexes were handed, which is the
 // redactor's cost: at most one pass of the text per rule.
 func findRedactMatches(text []byte, withPii bool) (matches []RedactMatch, work int) {
+	return redactMatchesIn(text, withPii, nil)
+}
+
+// Only the local search delivery check supplies public document identifiers (QD-2160).
+// Test exact ranges before combining spans so a second or overlapping rule still refuses.
+func redactMatchesIn(text []byte, withPii bool, publicDocumentKeys map[[2]int]bool) (matches []RedactMatch, work int) {
 	lowered := bytes.ToLower(text)
 	// markers do not overlap and come in order, so the first that ends past start is the only one that can meet it
 	markers := redactMarkerPattern.FindAllIndex(text, -1)
@@ -161,6 +167,9 @@ func findRedactMatches(text []byte, withPii bool) (matches []RedactMatch, work i
 				continue
 			}
 			if insideMarker(start, end) {
+				continue
+			}
+			if compiled.rule == redactEntropyRule && publicDocumentKeys[[2]int{start, end}] {
 				continue
 			}
 			class := scrubRuleClass(compiled.rule)

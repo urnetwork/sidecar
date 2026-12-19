@@ -178,6 +178,7 @@ var approvalComputeValueNames = map[string]map[uint64]string{
 	"AutoFields.basis":              {1: "taint", 2: "always"},
 	"CanonicalActionDetail5.role":   {1: "agents", 2: "indexer"},
 	"SupportFields.kind":            {1: "bug", 2: "feature", 3: "question", 4: "praise", 5: "security", 6: "other"},
+	"SupportFields.readers":         {supportReaderPerson: "a person", supportReaderTriage: "a person and authorized AI triage"},
 	"FileFields.type":               {1: "text", 2: "png", 3: "jpeg"},
 }
 
@@ -461,6 +462,10 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 		if 0 < len(action.GetSupport().GetFiles()) {
 			self.withhold("a message's files are shown whole only by the support conversation's card")
 		}
+	case SidecarActionDeliveryReview:
+		if _, err := parseDeliveryReviewAction(action.GetDeviceAction()); err != nil {
+			self.withhold("the delivery preview does not match the failed review")
+		}
 	case SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish:
 		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
 		self.renderDeviceActionCard(disclosures)
@@ -519,6 +524,11 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		}
 		if enclave.GetProvider() == EnclaveProviderCathedral && enclave.GetLabel() == "" {
 			meaning += ". " + EnclaveCathedralBadge
+		} else if enclave.GetRegion() == "" && enclave.GetLabel() != "" {
+			meaning += ". " + strings.TrimSuffix("anonymous holder · "+enclaveAnonymousHolderWarning, ".")
+			if detail.GetRole() == approvalComputeDetailRoleIndexer {
+				meaning += ". " + strings.TrimSuffix(enclaveAnonymousIndexerWarning, ".")
+			}
 		}
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
 			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"
@@ -580,6 +590,9 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			self.named("service_call.account", ""), effect)
 	case SidecarActionSupportSend:
 		meaning := "Send this message to URnetwork's support: URnetwork's support, and the subprocessors its disclosure names, will read it"
+		if notice := supportReaderNotice(action.GetSupport().GetReaders()); notice != "" {
+			meaning = notice + " Send this message to support"
+		}
 		if entry := action.GetSupport().GetEntry(); entry != "" {
 			meaning += ", continuing item " + self.named("support.entry", "")
 		}
@@ -589,6 +602,8 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			return meaning
 		}
 		return "Share a program"
+	case SidecarActionDeliveryReview:
+		return "Send this action despite the failed review, subject to its usual approvals"
 	case SidecarActionThreadsFinish:
 		return "Finish open work as shown in this plan"
 	case SidecarActionProgramSchedule:

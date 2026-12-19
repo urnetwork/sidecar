@@ -172,6 +172,19 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 		return false, self.aborted()
 	}
 	if guard.checks.status != "failed" {
+		if self.reviewer != nil {
+			if self.reviewer.delivered {
+				if self.reviewer.last == nil || !self.reviewer.last.Verdict.Pass {
+					return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: "Didn't pass review", delivery: self.reviewer.last}
+				}
+				// A delivery receipt needs no new check. A later pass
+				// changing the files needs one within the original hold.
+				if self.reviewer.sameFiles() {
+					return false, nil
+				}
+			}
+			return self.reviewer.delivery(ctx, message.Text(), nil, messages)
+		}
 		if evidence := self.rubricEvidence(message.Text()); evidence != "" {
 			guard.checks = self.judge(ctx, message.Text(), evidence)
 			if ctx.Err() != nil {

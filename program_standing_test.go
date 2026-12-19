@@ -334,6 +334,7 @@ func (self *testStandingWorld) open() {
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	sidecar.StandingReviewersForTest(standing)
 	self.record = record
 	self.store = testOpenProgramStore(self.t, record)
 	self.standing = standing
@@ -502,8 +503,8 @@ func TestStandingApprovalCardFields(t *testing.T) {
 		t.Errorf("the schedule %+v", approval.Schedule)
 	}
 	wantAgents := []sidecar.ProgramStandingAgent{
-		{Name: "entry", Model: "example-model", Label: "A1"},
-		{Name: "helper", Model: "none-model", Label: "none", DisclosureId: "inference:example", DisclosureVersion: 3},
+		{Reviewer: sidecar.ProgramStandingReviewer{Choice: "auto", Model: "fixture/reviewer", Label: "A1"}, Name: "entry", Model: "example-model", Label: "A1"},
+		{Reviewer: sidecar.ProgramStandingReviewer{Choice: "auto", Model: "fixture/reviewer", Label: "A1"}, Name: "helper", Model: "none-model", Label: "none", DisclosureId: "inference:example", DisclosureVersion: 3},
 	}
 	if len(approval.Agents) != len(wantAgents) {
 		t.Fatalf("%d agents", len(approval.Agents))
@@ -691,6 +692,7 @@ func TestStandingApprovalRechecksTriggerLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sidecar.StandingReviewersForTest(runner)
 	if fresh, err := runner.Review(ctx, request); fresh != nil || !errors.Is(err, sidecar.ErrProgramTriggerInvalid) {
 		t.Fatalf("review outside the runner's bounds: %v", err)
 	}
@@ -1139,6 +1141,7 @@ func TestStandingApprovalThroughTheGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sidecar.StandingReviewersForTest(standing)
 	review, err := standing.Review(ctx, world.request())
 	if err != nil {
 		t.Fatal(err)

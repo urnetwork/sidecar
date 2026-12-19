@@ -144,6 +144,9 @@ type EnclaveShape struct {
 	ShapeId  string `json:"shape_id"`
 	Cpu      string `json:"cpu,omitempty"`
 	Label    string `json:"label,omitempty"`
+	// Zero means an older catalog gave no rate. A claimed region is never placement evidence.
+	HourNanoUsd int64  `json:"hour_nano_usd,omitempty"`
+	RegionClaim string `json:"region_claim,omitempty"`
 }
 
 // What says which enclave shapes the newest catalog offers (the file header).

@@ -39,6 +39,11 @@ import (
 
 // §7.4's spec of an agent.
 type HarnessAgentSpec struct {
+	// A person's explicit delivery check. Nil inherits the member default
+	// for a program or unattended run, and leaves an attended agent off.
+	Reviewer *HarnessReviewer
+	// A person's acknowledgment of the exact named reviewer's disclosure.
+	ReviewerDisclosure *HarnessReviewDisclosure
 	// Inherited from a later step by the native launch path only.
 	laterStep bool
 	// Signed duration from the program manifest. Only the entry agent
@@ -157,7 +162,11 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
-	lease *harnessSessionLease
+	cacheBurst *harnessCacheBurst
+	lease      *harnessSessionLease
+	// A verified short-lived head, retired by another call or the end of this run.
+	warmHead   *harnessCacheHead
+	cacheWaits map[HarnessWaitCause][]time.Duration
 	// Accessed only by the serialized turn loop.
 	pickWarningShown bool
 	// Exact personal choices, inherited by a program’s children.
@@ -239,7 +248,9 @@ type harnessAgent struct {
 	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
 	workPlanReminder agentWorkPlanReminder
 	// Owned by the active prompt, including while it is parked.
-	amplifier harnessAmplifier
+	reviewStart harnessReviewStart
+	reviewer    *harnessDeliveryReviewer
+	amplifier   harnessAmplifier
 	// The immutable teacher pack whose lines this prompt actually advertised.
 	taught   HarnessTeacherPack
 	guidance harnessRepositoryGuidance
@@ -290,6 +301,8 @@ type harnessAgent struct {
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
+	// A scheduled failed delivery remains failed while the person decides.
+	failedDelivery *HarnessReview
 	// The completed prompt's independent check. Never read another agent's live amplifier.
 	lastCheckPassed bool
 	lastTypedPassed bool
@@ -350,8 +363,11 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
-	remoteParent AgentName
-	remoteGroup  *Id
+	review         harnessReviewStart
+	programVersion Id
+	cacheBurst     *harnessCacheBurst
+	remoteParent   AgentName
+	remoteGroup    *Id
 	// Present only on a program’s checked entry.
 	programPlans map[string]string
 	// Set by the program runner only after checking consent against the live catalog.
@@ -502,6 +518,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 			lease.release()
 		}
 	}()
+	if start.programVersion != (Id{}) && spec.Program != nil && continuation == nil && start.parentHead == nil {
+		start.cacheBurst = self.cacheBursts.begin(self.clock.Now(), *spec.Program, start.programVersion, runId, resolution)
+	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent}
 	name, err := self.skill.Register(ctx, registration)
@@ -530,13 +549,16 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy := *spec
 	specCopy.Tools = toolCeiling
 	specCopy.Program = program
+	start.review.program = spec.Program != nil && spec.Parent == nil
 	lifeCtx, lifeCancel := lease.lifetime()
 	lifeCtx = scheduled.modelContext(lifeCtx, spec.Model)
 	agent := &harnessAgent{
 		refinement:   start.refinement,
+		reviewStart:  start.review,
 		reader:       start.reader,
 		enclaveDir:   spec.attemptDir,
 		lease:        lease,
+		cacheBurst:   start.cacheBurst,
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
@@ -598,6 +620,12 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	agent.closeOnLeaseLoss()
+	if scheduled != nil {
+		if err := agent.openProgramThreads(ctx, resolution); err != nil {
+			agent.Close()
+			return nil, err
+		}
+	}
 	// support_update reaches its agents once the client can be reached (harness_support.go)
 	self.listenSupport()
 	return agent, nil
@@ -614,11 +642,17 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	if start.parentHead != nil {
 		parentSaltLine = start.parentHead.saltLine
 	}
+	if start.cacheBurst != nil {
+		parentSaltLine = start.cacheBurst.salt
+	}
 	saltLine, err := harnessCacheSaltLine(continuation, parentSaltLine)
 	if err != nil {
 		return err
 	}
 	self.saltLine = saltLine
+	if self.cacheBurst != nil {
+		self.cacheBurst.salt = saltLine
+	}
 	// the skill's section renders first, so the salt is the system text's first line; then the skills the head's
 	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
 	// continuation's system message patches the original, so its person's section is always written: an empty one
@@ -1012,6 +1046,8 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 		return nil, ErrSessionClaimUnavailable
 	case self.running:
 		return nil, ErrHarnessAgentRunning
+	case self.failedDelivery != nil:
+		return nil, ErrProgramScheduledStopped
 	}
 	if self.run != nil {
 		if err := self.run.schedule.enter(); err != nil {
@@ -1029,6 +1065,7 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 // Marks the agent idle once its run settled.
 func (self *harnessAgent) endRun() {
 	self.stateLock.Lock()
+	self.clearCacheHeadWithLock()
 	if self.cancelRun != nil {
 		self.cancelRun()
 		self.cancelRun = nil
@@ -1036,7 +1073,7 @@ func (self *harnessAgent) endRun() {
 	self.running = false
 	self.workEntryAgent().workActivity.setRunning(self.id, self.paused != nil)
 	close(self.idle)
-	stopped := self.lastStopReason
+	stopped, failed := self.lastStopReason, self.failedDelivery
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
 	self.stateLock.Unlock()
@@ -1045,7 +1082,9 @@ func (self *harnessAgent) endRun() {
 	}
 	if self.run != nil && self.run.schedule != nil {
 		var outcome error
-		if stopped != HarnessStopEnded {
+		if stopped == HarnessStopCheckFailed && failed != nil {
+			outcome = self.run.schedule.failedDelivery(self, failed)
+		} else if stopped != HarnessStopEnded {
 			outcome = ErrProgramScheduledStopped
 		}
 		self.run.schedule.leave(outcome)

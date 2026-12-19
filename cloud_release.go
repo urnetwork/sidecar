@@ -515,6 +515,7 @@ func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceA
 			Snp: &attestSnpArgs{
 				Report:           answer.GetEvidence(),
 				CertificateTable: answer.GetCertificateTable(),
+				Enclave:          true,
 				Policy:           args.Policy,
 				Provider:         provider,
 				Binding:          args.SnpBinding,
@@ -538,6 +539,7 @@ func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceA
 	default:
 		claims, err := attestVerifySnp(ctx, &attestSnpArgs{
 			Report:           args.Report,
+			Enclave:          true,
 			CertificateTable: args.CertificateTable,
 			Policy:           args.Policy,
 			Provider:         provider,

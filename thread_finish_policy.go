@@ -131,6 +131,9 @@ func (self *threadFinishPolicies) practice(ctx context.Context, repo string) (st
 
 // Match the exact repository, destination, target and practice each time.
 func (self *threadFinishPolicies) standing(step ThreadFinishStep) (bool, error) {
+	if step.After != "" {
+		return false, nil
+	}
 	if self.resolve != nil {
 		if _, _, err := self.resolve(); err != nil {
 			return false, err

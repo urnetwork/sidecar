@@ -118,6 +118,12 @@ func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry
 			}
 			continue
 		}
+		if _, explicit := tool.(harnessMailGate); explicit && !slices.Contains(selection.ceiling, name) {
+			if selection.requireRegistered {
+				return nil, 0, errHarnessToolOutsideCeiling
+			}
+			continue
+		}
 		if spec.WeakOnly && !selection.weak {
 			// strong never declares a weak-only tool, even one its ceiling names: the ceiling serves both strengths
 			continue
@@ -158,7 +164,7 @@ func harnessToolSetWithinBudget(set *harnessToolSet, tokens, budget int64) (*har
 func newHarnessToolSet(settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile, named []string, skillText string, budget int64) (*harnessToolSet, error) {
 	ctx := context.Background()
 	if 0 < len(named) {
-		set, tokens, err := selectHarnessTools(ctx, settings, registry, profile, named, skillText, harnessToolSelection{requireRegistered: true})
+		set, tokens, err := selectHarnessTools(ctx, settings, registry, profile, named, skillText, harnessToolSelection{ceiling: named, requireRegistered: true})
 		if err != nil {
 			return nil, err
 		}

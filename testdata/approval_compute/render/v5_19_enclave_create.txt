@@ -1,4 +1,4 @@
-request 22222222-2222-2222-2222-222222222222: enclave_create. Create enclave builder on hippius (label AP), shape cpu-2, at $0.12 an hour, its default egress 1 (auto). The action, as this daemon built it:
+request 22222222-2222-2222-2222-222222222222: enclave_create. Create enclave builder on hippius (label AP), shape cpu-2, at $0.12 an hour, its default egress 1 (auto). anonymous holder · Whoever holds this machine could read everything your devices hold, by an attack no check can detect. The action, as this daemon built it:
   disclosure enclave:hippius: Hippius's machines run your enclave; the provider sees its traffic's size and timing. (ur disclosures shows its text)
   egress_mode: 1 (auto)
   enclave.enclave_id: 51515151515151515151515151515151

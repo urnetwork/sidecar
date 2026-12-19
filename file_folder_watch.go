@@ -133,7 +133,7 @@ func (self *Sidecar) watchFilePaths(folder, home, canonical string, expected fs.
 		return errHarnessDesignNotAllowed
 	}
 	registry := self.folderSet()
-	index := &fileFolder{root: root, anchor: anchor, deviceId: identity.SidecarId, names: &workspaceNames{deviceId: identity.SidecarId}, warning: "Indexing folder"}
+	index := &fileFolder{root: root, anchor: anchor, deviceId: identity.SidecarId, names: &workspaceNames{deviceId: identity.SidecarId}, warning: "Indexing folder", indexing: true}
 	ctx, cancel := context.WithCancel(self.ctx)
 	index.cancel = cancel
 	previous, err := registry.register(filepath.ToSlash(folder), index)
@@ -240,12 +240,27 @@ func (self *Sidecar) UnwatchFileFolder(folder string) {
 // Return ids only for a currently watched worktree, so that ingest and
 // local search agree after an in-place rename or a resumed session.
 func (self *Sidecar) FileFolderIds(folder string) map[string]Id {
+	snap := self.fileFolderSnapshot(folder, nil)
+	if snap == nil {
+		return nil
+	}
+	ids := map[string]Id{}
+	for name, row := range snap.paths {
+		if row.file.Kind == "file" && (row.info == nil || row.info.Mode().IsRegular()) {
+			ids[name] = row.file.FileId
+		}
+	}
+	return ids
+}
+
+// File ids and coverage consume one immutable snapshot under the same registration checks.
+func (self *Sidecar) fileFolderSnapshot(folder string, expected *fileFolder) *workspaceSnapshot {
 	identity := self.Identity()
 	if identity == nil {
 		return nil
 	}
 	index := self.folderSet().registered(folder)
-	if index == nil || index.deviceId != identity.SidecarId {
+	if index == nil || index.names == nil || index.deviceId != identity.SidecarId || expected != nil && index != expected {
 		return nil
 	}
 	root, info, err := fileFolderDirectory(folder)
@@ -255,13 +270,13 @@ func (self *Sidecar) FileFolderIds(folder string) map[string]Id {
 	if ready, _ := index.coverage(); !ready {
 		return nil
 	}
-	ids := map[string]Id{}
-	for name, row := range index.names.snapshot().paths {
-		if row.file.Kind == "file" && (row.info == nil || row.info.Mode().IsRegular()) {
-			ids[name] = row.file.FileId
-		}
+	snap := index.names.snapshot()
+	checked := self.Identity()
+	if checked == nil || checked.SidecarId != identity.SidecarId || checked.NetworkId != identity.NetworkId ||
+		self.folderSet().registered(folder) != index {
+		return nil
 	}
-	return ids
+	return snap
 }
 
 // One batch has at most one directory to rescan, the common ancestor of
@@ -350,6 +365,7 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 		if err != nil || !os.SameFile(before, live) {
 			return
 		}
+		self.scanning()
 		workspace := &harnessWorkspace{root: root}
 		snapshot := self.names.snapshot()
 		workspace.names.paths = maps.Clone(snapshot.paths)

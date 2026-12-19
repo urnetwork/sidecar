@@ -652,6 +652,52 @@ func (self *GatewayGrantStore) Authenticate(hash [sha256.Size]byte) (*GatewayGra
 	return nil, nil, ErrGatewayGrantUnknown
 }
 
+// The current gateway grant for a tool caller's harness process on the network hosting the call.
+func (self *Sidecar) McpReadGrant(process ProcessIdentity, harness string) (Id, error) {
+	store, err := self.GatewayGrants()
+	if err != nil {
+		return Id{}, err
+	}
+	if store == nil {
+		return Id{}, ErrGatewayGrantUnknown
+	}
+	return store.ReadGrant(process, harness)
+}
+
+// The one standing grant whose live token names this exact process as its run handle (§47.6).
+// An ancestor, a reused pid, an unbound token and two grants naming the same process prove no unique route.
+func (self *GatewayGrantStore) ReadGrant(process ProcessIdentity, harness string) (Id, error) {
+	if !process.Known() || process.StartMillis <= 0 {
+		return Id{}, ErrGatewayTokenUnknown
+	}
+	if err := self.ensureLoaded(); err != nil {
+		return Id{}, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	now := self.clock.Now()
+	var found Id
+	for _, record := range self.hashTokens {
+		if record.Handle == nil || record.Handle.Process != process || record.ExpiresMillis <= now.UnixMilli() {
+			continue
+		}
+		for _, grant := range self.grants {
+			if grant.GrantId != record.GrantId || !grant.standsAt(now) {
+				continue
+			}
+			if grant.GrantId == (Id{}) || grant.Harness == "" || (harness != "" && grant.Harness != harness) ||
+				(found != (Id{}) && grant.GrantId != found) {
+				return Id{}, ErrGatewayGrantUnknown
+			}
+			found = grant.GrantId
+		}
+	}
+	if found == (Id{}) {
+		return Id{}, ErrGatewayTokenUnknown
+	}
+	return found, nil
+}
+
 // The distinct run handles of grantId's live tokens, the newest mint's first.
 func (self *GatewayGrantStore) Handles(grantId Id) ([]*GatewayRunHandle, error) {
 	if err := self.ensureLoaded(); err != nil {

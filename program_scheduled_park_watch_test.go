@@ -28,7 +28,7 @@ func TestScheduledPauseSettlesAfterPark(t *testing.T) {
 	// real test ledger. No unpriced fixture bypasses a scheduled budget.
 	start.Approval.RunBudget.Amount = 2 * harnessRunBudgetTestWorstCase
 	start.Approval.MonthBudget.Amount = start.Approval.RunBudget.Amount
-	origin := start.origin()
+	origin := testScheduledSingleWorker(start)
 	origin.clock = world.clock
 	if err := origin.begin(start, DefaultProgramSettings()); err != nil {
 		t.Fatal(err)

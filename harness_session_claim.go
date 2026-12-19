@@ -64,6 +64,9 @@ type sessionClaimVault struct {
 	// Only a verified external session uses the attached namespace. The
 	// binding is rechecked independently of this vault's own authority.
 	attached func(context.Context) bool
+	// Starting or renewing requires full model permission. A current
+	// registration by itself can only report a refusal to the sender.
+	attachedAdmit func(context.Context) bool
 }
 
 // Never let an adapter collide with a native run having the same 16 bytes.
@@ -160,7 +163,8 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 	ctx, _ = self.repo.Client().http.withQueueEndpoint(ctx)
 	data, err := json.Marshal(&claim)
 	if err != nil || len(data) > settings.SessionClaimByteCount || !self.current(true) ||
-		claim.Holder != self.device || !claim.Released && self.attached != nil && !self.attached(ctx) || ctx.Err() != nil {
+		claim.Holder != self.device || !claim.Released && self.attached != nil &&
+		(self.attachedAdmit == nil || !self.attachedAdmit(ctx)) || ctx.Err() != nil {
 		return 0, ErrSessionClaimUnavailable
 	}
 	versioning := EvsVersioningKeepSetting

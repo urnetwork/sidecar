@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"strings"
 	"unicode/utf8"
 )
@@ -96,10 +97,22 @@ func (self *AttachedHarnessHost) claimSession(ctx context.Context, vault *attach
 	}
 	// Do not change the native reader, even when both hosts share a client.
 	bound := *source
-	bound.attached = func(ctx context.Context) bool {
+	currentGate := func(ctx context.Context) error {
 		current, err := self.vault()
-		return err == nil && claim.matches(current, relay) && self.eligible(ctx, current, relay)
+		if err != nil || !claim.matches(current, relay) || self.eligible == nil {
+			return errAttachedStale
+		}
+		return self.eligible(ctx, current, relay)
 	}
+	// The policy refusal follows the authenticated grant and process
+	// checks. It permits closing an exact waiting thread, never a write
+	// to the lease or receipt of a new task.
+	bound.attached = func(ctx context.Context) bool {
+		err := currentGate(ctx)
+		refusal, blocked := errors.AsType[*AttachedModelRefusal](err)
+		return err == nil || blocked && refusal.binary == claim.harness
+	}
+	bound.attachedAdmit = func(ctx context.Context) bool { return currentGate(ctx) == nil }
 	lease, err := self.claims.acquireIn(ctx, id, &bound)
 	if err != nil {
 		return nil, err
@@ -110,7 +123,7 @@ func (self *AttachedHarnessHost) claimSession(ctx context.Context, vault *attach
 
 // Use the observed registration and a fresh signed version even if a
 // sleep kept the local renewal timer from advancing.
-func (self *AttachedHarnessHost) holdsSession(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {
+func (self *AttachedHarnessHost) holdsRegistration(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {
 	if row == nil || row.session == nil || vault == nil || ctx.Err() != nil {
 		return false
 	}
@@ -121,6 +134,12 @@ func (self *AttachedHarnessHost) holdsSession(ctx context.Context, vault *attach
 	return row.registration == claim.registration && row.session.Session == claim.session &&
 		row.session.Harness == claim.harness && row.session.Version == claim.version &&
 		claim.matches(vault, row.relay) && claim.lease.verify(ctx)
+}
+
+// Reading any task, reusing a checkout or issuing a delivery requires the
+// full current gate, even when the registration still permits a refusal.
+func (self *AttachedHarnessHost) holdsSession(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {
+	return self.holdsRegistration(ctx, vault, row) && self.eligible != nil && self.eligible(ctx, vault, row.relay) == nil
 }
 
 // End only the exact current registration. A delayed cancellation from a

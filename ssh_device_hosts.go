@@ -25,7 +25,7 @@ type sshSchedulerTarget struct{}
 // Match the live run, agent and signer target immediately before every
 // dispatch. A tainted or closed run cannot borrow personal credentials.
 func sshSchedulerOrigin(ctx context.Context, target Id) *HarnessOrigin {
-	if runtime.GOOS == "js" || ctx.Value(sshCommandDialKey{}) != nil {
+	if runtime.GOOS == "js" || ctx.Value(sshJoinTarget{}) != nil || ctx.Value(sshCommandDialKey{}) != nil {
 		return nil
 	}
 	if _, ok := ctx.Value(sshLaunchTarget{}).(Id); ok {
@@ -102,7 +102,7 @@ func sshHostsSession(command string, proof bool) (Id, bool) {
 // second exchange proof. Copying the origin into an arbitrary link fails.
 func sshDeviceRunHosts(link HarnessAttachLink, origin *HarnessOrigin) bool {
 	device, ok := link.(*sshDeviceLink)
-	if runtime.GOOS == "js" || !ok || device == nil || !device.hostsOnly || device.launchOnly || sshRequestedManagement(link) {
+	if runtime.GOOS == "js" || !ok || device == nil || device.joinOnly != (Id{}) || !device.hostsOnly || device.launchOnly || sshRequestedManagement(link) {
 		return false
 	}
 	header := device.Header()

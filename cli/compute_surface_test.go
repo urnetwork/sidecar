@@ -90,6 +90,8 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	// enclaves and the indexer enclave (§11, §11.10), attaching and their SSH (§7.10, §12)
 	{form: "enclave create --shape --egress", owner: "ENC-M14-27"},
 	{form: "enclave create --role", owner: "ENC-M14-27"},
+	{form: "enclave create --shape --provider", owner: "QD-2177"},
+	{form: "enclave create --role --provider", owner: "QD-2177"},
 	{form: "mail indexer grant", owner: "ENC-M14-27"},
 	{form: "mail indexer revoke", owner: "ENC-M14-27"},
 	{form: "enclave ls", owner: "ENC-M14-27"},

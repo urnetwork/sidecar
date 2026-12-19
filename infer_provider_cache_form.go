@@ -126,6 +126,14 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 			member = inferCacheBreakpointMember
 			value = json.RawMessage(`{"ttl":"30m"}`)
 		}
+		if !gateway && index == head {
+			switch {
+			case self.Api == InferApiMessages && args.Call.cacheRetention == time.Hour:
+				value = json.RawMessage(`{"type":"ephemeral","ttl":"1h"}`)
+			case self.Api == InferApiResponses && args.Call.cacheRetention == 12*time.Hour:
+				value = json.RawMessage(`{"ttl":"12h"}`)
+			}
+		}
 		if gateway && self.Api == request.gatewayForm {
 			value = json.RawMessage(block.marker)
 		}
@@ -199,6 +207,9 @@ func (self *InferCacheForm) BuildRequest(args *InferProviderRequestArgs) (*Infer
 			body["prompt_cache_options"] = map[string]string{"mode": "explicit", "ttl": "30m"}
 		} else {
 			body["prompt_cache_retention"] = "in_memory"
+			if args.Call.cacheRetention == 24*time.Hour && request.Binding == nil && request.gatewayForm == "" {
+				body["prompt_cache_retention"] = "24h"
+			}
 		}
 		if effort != "" {
 			body["reasoning"] = map[string]string{"effort": effort}
@@ -408,6 +419,9 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 	if salt != "" {
 		add(headRole, map[string]any{"type": kind, "text": salt}, "", true)
 	}
+	// Fixed program instructions keep their user role. A variable input,
+	// summary or tool call closes this span for the rest of the conversation.
+	opening := request.cacheProgramId != (Id{})
 	changes := request.cacheEfforts
 	for index := start; index <= len(request.Messages); index += 1 {
 		for len(changes) > 0 && changes[0].afterMessages <= index {
@@ -481,6 +495,10 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 				}
 				add(role, value, part.cacheMarker, false)
 			}
+		}
+		opening = opening && message.Role == InferRoleUser && message.cacheOpening
+		if opening {
+			head = len(blocks) - 1
 		}
 		if message.cacheSummary {
 			summary = len(blocks) - 1

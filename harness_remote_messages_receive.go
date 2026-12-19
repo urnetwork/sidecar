@@ -52,7 +52,7 @@ func harnessRemoteText(message *HarnessPiMessage, redactor *Redactor, secrets *S
 // Even on a continuation, other runs' contexts are not returned.
 func (self *harnessAgent) remoteMessages(ctx context.Context, link HarnessAttachLink, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
 	native, ok := link.(*sshDeviceLink)
-	if !ok || !harnessSponsorPerson(link) || command == nil || command.Type != HarnessRpcGetMessages || command.Origin == nil || command.Origin.Kind != HarnessOriginPerson {
+	if !ok || native == nil || native.grant == nil || native.grant.local == nil || command == nil || command.Type != HarnessRpcGetMessages || command.Origin == nil || command.Origin.Kind != HarnessOriginPerson {
 		return nil, ErrHarnessRpcRefused
 	}
 	grant := native.grant
@@ -61,7 +61,7 @@ func (self *harnessAgent) remoteMessages(ctx context.Context, link HarnessAttach
 		return nil, ErrHarnessRpcRefused
 	}
 	row, open := self.manageListRow()
-	if !open || row.Run == (Id{}) {
+	if !open || row.Run == (Id{}) || !harnessSponsorPerson(link) && !sshJoinHolder(link, self, row.Run) {
 		return nil, ErrHarnessRpcRefused
 	}
 	keys, live := self.remoteMessageKeys(row.Run)

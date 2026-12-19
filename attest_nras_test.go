@@ -560,8 +560,9 @@ func TestNrasClientThroughTunnel(t *testing.T) {
 	}
 }
 
-// A Chutes instance whose profile names a GPU verifies end to end: the wrapper, the quote, and the GPU through NRAS,
-// asked with the nonce derived from the device's nonce and the instance's key; NRAS's refusal refuses the instance.
+// The wrapper, quote and NRAS verifier each run, using the nonce from
+// the device and the key. Even a good NRAS token cannot add the missing
+// GPU report binding to an existing Chutes v1 CPU report.
 func TestChutesGpuInstanceVerifiesThroughNras(t *testing.T) {
 	world := newTestChutesWorld(t)
 	world.tdx.profile.GpuModel, world.tdx.profile.GpuCount = "b200", 1
@@ -578,12 +579,14 @@ func TestChutesGpuInstanceVerifiesThroughNras(t *testing.T) {
 		evidence := world.evidence()
 		return world.verifier(client).Verify(context.Background(), &AttestEvidence{Provider: "chutes", InstanceId: world.instanceId, Chutes: evidence}, AttestSchemeChutesE2e, world.expected())
 	}
+	profile := world.tdx.profile
+	profile.GpuTopology = "single"
+	profile.GpuDriverMin = "570.86.15"
+	profile.GpuVbiosReleases = []*ComputePolicyGpuVbiosRelease{{Version: "97.00.88.00.0f", Release: "1.2.1"}}
 	pass, err := verify()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(pass.Result.GetGpus(), []string{"b200"}) || pass.Result.GetVerifier() != "ur test / nras" || len(pass.Gpus) != 1 || pass.Gpus[0].Serial != "1650035000000" {
-		t.Fatalf("the pass %+v", pass.Result)
+	requireAttestChecks(t, err, AttestCheckGpu)
+	if pass != nil || !strings.Contains(err.Error(), "CPU report") {
+		t.Fatalf("missing binding: %+v %v", pass, err)
 	}
 	gpuNonce := attestChutesGpuNonce(world.nonce, world.e2eKey)
 	requested, _ := server.seen()

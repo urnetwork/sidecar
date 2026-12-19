@@ -136,7 +136,9 @@ type testRecordEnumerationAddition struct {
 }
 
 // Remove each temporary value once section 6.2 names it.
-var testRecordEnumerationAdditions = []testRecordEnumerationAddition{}
+var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
+	{key: "CanonicalAction.kind", number: 31, name: "delivery_review", source: "DESIGN-COMPUTE §49.8 (QD-1675, QD-1923)"},
+}
 
 // One kind DESIGN-COMPUTE.md adds to section 6.3 ahead of a design-records fold, with the section that writes it, and
 // where it gives the body, that body's message, which section 6.4 takes at the fold.
@@ -552,6 +554,7 @@ func TestSidecarActionKindsTakeTheProtoNumbers(t *testing.T) {
 		{kind: SidecarActionProgramShare, name: "SIDECAR_ACTION_KIND_PROGRAM_SHARE"},
 		{kind: SidecarActionProgramSchedule, name: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE"},
 		{kind: SidecarActionMailUnsubscribe, name: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE"},
+		{kind: SidecarActionDeliveryReview, name: "SIDECAR_ACTION_KIND_DELIVERY_REVIEW"},
 		{kind: SidecarActionThreadsFinish, name: "SIDECAR_ACTION_KIND_THREADS_FINISH"},
 	}
 	for _, c := range kindCases {

@@ -56,7 +56,11 @@ type SidecarStandingRuleEffect interface {
 // fields, or for an exposure whose effect names the rule it files, that rule held to the action and judged by the
 // standing-grants source. No source covers nothing.
 func (self *ApprovalGate) standingCovers(action *SidecarAction, stored *StoredCanonicalAction, now time.Time) bool {
-	if self.grants == nil {
+	if action.Kind == SidecarActionSupportSend && stored.Action.GetSupport().GetReaders() != 0 {
+		// QD-2108 requires a fresh personal decision even for an otherwise clean run.
+		return false
+	}
+	if action.Kind == SidecarActionDeliveryReview || self.grants == nil {
 		return false
 	}
 	if self.grants.ActiveGrant(stored, self.args.SidecarId, now) {

@@ -41,6 +41,11 @@ func ServeHarnessRemoteSession(ctx context.Context, args *HarnessRemoteSessionAr
 			cmd.Field("agent") != nil || !session.allowed(ctx) {
 			return ErrHarnessRpcRefused
 		}
+		if joined := sshJoinedRun(args.Link); joined != (Id{}) {
+			if !sshJoinHolder(args.Link, args.receivingAgent, joined) || !sshJoinCommandAllowed(cmd) || cmd.Type != HarnessRpcPrompt && !args.receivingAgent.sessionHeld(ctx) {
+				return ErrHarnessRpcRefused
+			}
+		}
 		if cmd.Type == HarnessRpcUiResponse && sender != nil {
 			if err := sender.answer(ctx, cmd); err != nil {
 				return err

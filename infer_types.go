@@ -14,8 +14,10 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"math/bits"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -61,6 +63,8 @@ type InferMessage struct {
 	cacheMarker string
 	// A compaction entry, set by the journal renderer rather than inferred from a user's text.
 	cacheSummary bool
+	// A journaled instruction before a program’s variable inputs.
+	cacheOpening bool
 	// The positions of deferred tools loaded in a Messages result.
 	cacheToolReferences []inferCacheToolReference
 	Role                InferRole `json:"role"`
@@ -181,6 +185,21 @@ type InferRequest struct {
 	cacheEfforts []inferCacheEffort
 	// The caller knows this call ends the conversation (classifier, reviewer or title).
 	cacheOneShot bool
+	// A local observation only. The hedge gets fresh evidence and a new invocation.
+	teeRace       *inferTeeRace
+	teeHedge      *inferTeeHedge
+	teeFirstToken time.Duration
+	// Catalog or measured first-token p95 for this model and prompt band.
+	// Never taken from a caller's JSON or persisted into a session.
+	cacheFirstTokenP95 time.Duration
+	// A hedge already waited on this prefix. A Harness follower records K-140.
+	cacheBypassFanout bool
+	cachePing         *harnessCacheHead
+	cacheWait         func(context.Context, time.Time, <-chan struct{}, func()) error
+	// Local program and template identity for start-to-start prediction.
+	cacheProgramId Id
+	cacheTaskType  string
+	cacheBurst     *harnessCacheBurst
 }
 
 // Marks a final call for the provider's write policy. This dispatch hint never enters the journal.

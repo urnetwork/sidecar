@@ -70,7 +70,7 @@ func TestEnclaveFirstFormTdxBindsBootstrapNonceAndKeys(t *testing.T) {
 // A test-root SNP report uses the image measurement and zero HOST_DATA.
 func TestEnclaveFirstFormSnpBindsBootstrapNonceAndKeys(t *testing.T) {
 	fixture := newTestEnclaveFirstForm(t)
-	world := newTestSnpWorld(t)
+	world := newTestSnpKeyHoldingWorld(t)
 	world.report.HostData = make([]byte, attestHostDataByteCount)
 	world.report.ReportData = fixture.reportData[:]
 	world.serve()

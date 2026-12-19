@@ -12,7 +12,7 @@
 // provider.
 //
 // A report: version 3 (or 4, 5), the guest policy and platform info §5.3 passes (PAGE_SWAP_DISABLE and
-// ALIAS_CHECK_COMPLETE set, SMT allowed and on, SINGLE_SOCKET where asked), the chip's TCB as current, reported,
+// ALIAS_CHECK_COMPLETE set, SMT off, SINGLE_SOCKET where asked), the chip's TCB as current, reported,
 // committed and launch TCB, and MEASUREMENT, HOST_DATA, REPORT_DATA and VMPL as the caller sets them; signed ECDSA P-384
 // over SHA-384 by the chip's VCEK or the family's VLEK. The extended report's certificate table carries the chain and
 // the signer's certificate, so a VLEK-signed report has its VLEK (KDS serves one to the cloud provider alone).
@@ -251,10 +251,10 @@ func (self *FakeTeeEvidence) snpChip(name string, family string) (*fakeSnpChip, 
 	return chip, nil
 }
 
-// A new chip of name and family, empty for milan, kept by no one yet.
+// A new chip of name and family, empty for Genoa, kept by no one yet.
 func (self *FakeTeeEvidence) newSnpChip(name string, family string) (*fakeSnpChip, error) {
 	if family == "" {
-		family = sidecar.ComputePolicyAmdMilan
+		family = sidecar.ComputePolicyAmdGenoa
 	}
 	pki := self.amd[family]
 	if pki == nil || family == sidecar.ComputePolicyAmdTurin {
@@ -342,7 +342,7 @@ func (self *FakeTeeEvidence) SnpProfile(id string, measurement [sevabi.Measureme
 type FakeSnpReportArgs struct {
 	// The chip, by name, each its own CHIP_ID and VCEK; empty is "default".
 	Chip string
-	// The chip's family, milan or genoa, read on its first use; empty is milan, or the family the chip has.
+	// The chip's family, milan or genoa, read on its first use; empty is Genoa, or the family the chip has.
 	Family string
 	// 3, 4 or 5; 0 takes 3.
 	Version uint32
@@ -463,13 +463,19 @@ func (self *FakeTeeEvidence) snpEncode(chip *fakeSnpChip, version uint32, signer
 		table.AskCert = pki.asvk.Raw
 		table.VlekCert = vlek.Raw
 	}
+	mitigations := uint64(1<<6 | 1<<12)
+	if chip.family == sidecar.ComputePolicyAmdMilan {
+		mitigations = 1 << 8
+	}
 	raw, err := sevabi.ReportToAbiBytes(&sevpb.Report{
-		Version:  version,
-		GuestSvn: 1,
+		CurrentMitVector: mitigations,
+		LaunchMitVector:  mitigations,
+		Version:          version,
+		GuestSvn:         1,
 		Policy: sevabi.SnpPolicyToBytes(sevabi.SnpPolicy{
 			ABIMajor:        1,
 			ABIMinor:        55,
-			SMT:             true,
+			SMT:             false,
 			PageSwapDisable: true,
 			SingleSocket:    args.SingleSocket,
 			Debug:           fakeTeeHasFault(args.Faults, FakeTeeFaultDebug),
@@ -479,8 +485,8 @@ func (self *FakeTeeEvidence) snpEncode(chip *fakeSnpChip, version uint32, signer
 		Vmpl:          args.Vmpl,
 		SignatureAlgo: sevabi.SignEcdsaP384Sha384,
 		CurrentTcb:    claimed.Uint64(),
-		// SMT on, and ALIAS_CHECK_COMPLETE
-		PlatformInfo:    1<<0 | 1<<5,
+		// SMT off, and ALIAS_CHECK_COMPLETE
+		PlatformInfo:    1 << 5,
 		SignerInfo:      sevabi.ComposeSignerInfo(signerInfo),
 		ReportData:      reportData[:],
 		Measurement:     measurement[:],

@@ -111,7 +111,7 @@ func newTestEnclaveVerifyWorldOf(t *testing.T, cpu string, bootstrap []byte) *te
 		world.policy, world.provider, world.profile = world.tdx.policy, world.tdx.provider, world.tdx.profile
 		collateral, settings, clock = world.tdx.client, world.tdx.settings, world.tdx.clock
 	case ComputePolicyCpuSnp:
-		world.snp = newTestSnpWorld(t)
+		world.snp = newTestSnpKeyHoldingWorld(t)
 		world.snp.report.HostData = make([]byte, attestHostDataByteCount)
 		world.snp.serve()
 		world.policy, world.provider, world.profile = world.snp.policy, world.snp.provider, world.snp.profile

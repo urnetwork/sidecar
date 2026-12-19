@@ -2,7 +2,10 @@
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // A server-local description of a single live binding. There is no
 // receipt, permission, or user-supplied route in this type.
@@ -35,8 +38,12 @@ func (self *AttachedHarnessHost) Route(ctx context.Context, relay *AttachedHarne
 		return nil, errAttachedSession
 	}
 	vault, err := self.vault()
-	if err != nil || !self.holdsSession(ctx, vault, row) || !self.eligible(ctx, vault, relay) {
+	if err != nil || !self.holdsRegistration(ctx, vault, row) {
 		return nil, errAttachedSession
+	}
+	if err := self.eligible(ctx, vault, relay); err != nil {
+		retired := self.retireIneligible(ctx, vault, row, err)
+		return nil, errors.Join(err, retired, self.publish(ctx))
 	}
 	offers, err := vault.offers(ctx)
 	if err != nil {

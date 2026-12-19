@@ -232,6 +232,17 @@ func TestScheduledKinds19To22Pause(t *testing.T) {
 	}
 }
 
+// The arrival, spend and park tests exercise one worker. Their synthetic
+// approval names the writer's explicit Off choice. A fresh read of those
+// same terms is mandatory even when the worker has no reviewer.
+func testScheduledSingleWorker(start *ProgramScheduledStart) *programScheduledRun {
+	start.Approval.Schedule.RunnerSidecarId = NewId()
+	start.Approval.Agents[0].Reviewer = ProgramStandingReviewer{Choice: "none"}
+	origin := start.origin()
+	origin.refresh = func(context.Context) (*ProgramScheduledStart, error) { return start, nil }
+	return origin
+}
+
 // Start a native occurrence with only the specified tools. Its prompts,
 // ledger and K-86 settlement use the same scheduler as the daemon.
 func testScheduledExitAgent(t *testing.T, world *harnessTestWorld, amount uint64, tools ...string) (*programScheduledRun, HarnessAgent) {
@@ -241,7 +252,7 @@ func testScheduledExitAgent(t *testing.T, world *harnessTestWorld, amount uint64
 	start.Approval.Tools = tools
 	start.Approval.RunBudget.Amount = amount
 	start.Approval.MonthBudget.Amount = 2 * amount
-	run := start.origin()
+	run := testScheduledSingleWorker(start)
 	run.clock = world.clock
 	if err := run.begin(start, DefaultProgramSettings()); err != nil {
 		t.Fatal(err)
@@ -253,6 +264,30 @@ func testScheduledExitAgent(t *testing.T, world *harnessTestWorld, amount uint64
 		t.Fatal(err)
 	}
 	return run, agent
+}
+
+// A missed refresh cannot inherit an explicit Off on a replaced grant.
+func TestScheduledExitRequiresMatchingReview(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	run, agent := testScheduledExitAgent(t, world, harnessRunBudgetTestWorstCase)
+	before := run.refresh
+	run.refresh = func(ctx context.Context) (*ProgramScheduledStart, error) {
+		current, err := before(ctx)
+		if err != nil {
+			return nil, err
+		}
+		current.Approval.Agents[0].Reviewer = ProgramStandingReviewer{}
+		return current, nil
+	}
+	log := harnessCollect(t, agent)
+	world.router.script(harnessTextCall("not allowed"))
+	if err := agent.PromptAs(run.bind(t.Context()), &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: run}, "report", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitHarnessTurnStop(t, agent, log, HarnessStopCheckFailed)
+	if len(world.router.made()) != 0 || world.runBudgets.holds() != 0 {
+		t.Fatal("a changed grant authorized an unreviewed run")
+	}
 }
 
 // A charged first call consumes the entire allowance. The next prompt

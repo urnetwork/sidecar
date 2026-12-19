@@ -36,6 +36,8 @@ type SshDeviceEndpoint struct {
 	editor   remoteHarnessFileReceiver
 	writer   RecordWriter
 	clock    Clock
+	// Pacing measures intervals independently of the registry and receipts.
+	pacing Clock
 
 	stateLock sync.Mutex
 	total     int
@@ -215,7 +217,7 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		return ErrHarnessRpcRefused
 	}
 	signed := &bridge.Signed{}
-	if request.Type != "origin@ur.io" || !request.WantReply || proto.Unmarshal(request.Payload, signed) != nil {
+	if request.Type != enclaveStreamOrigin(self.enclave != nil) || !request.WantReply || proto.Unmarshal(request.Payload, signed) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessAttachOriginRefused
 	}
@@ -231,6 +233,13 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		self.checkFlow(ctx, link.conn, grant) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessAttachOriginRefused
+	}
+	if self.enclave != nil {
+		output := newEnclaveStreamWriter(ctx, self.pacing, link.channel,
+			func() bool { return self.checkFlow(ctx, link.conn, grant) == nil },
+			func() { _ = link.Close() })
+		defer output.cancel()
+		link.transmit = output
 	}
 	link.header = *header
 	if err := request.Reply(true, nil); err != nil {
@@ -254,7 +263,21 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		}
 		return ErrSshCommandRefused
 	}
-	if request.Type == sshHostsRequest || request.Type == sshLaunchRequest {
+	if request.Type == sshJoinRequest {
+		id, valid := sshVerifyJoinProof(request.Payload, grant.identity, expect, header)
+		if !request.WantReply || len(grant.requested) != 0 || !valid || self.checkFlow(ctx, link.conn, grant) != nil {
+			request.Reply(false, nil)
+			return ErrHarnessAttachOriginRefused
+		}
+		link.joinOnly = id
+		if err := request.Reply(true, nil); err != nil {
+			return err
+		}
+		request, ok = <-requests
+		if !ok {
+			return ErrHarnessRpcRefused
+		}
+	} else if request.Type == sshHostsRequest || request.Type == sshLaunchRequest {
 		hosts := request.Type == sshHostsRequest
 		if len(grant.requested) != 0 || !request.WantReply || hosts && !sshVerifyHostsProof(request.Payload, grant.identity, expect, header) ||
 			!hosts && !sshVerifyLaunchProof(request.Payload, grant.identity, expect, header) ||
@@ -277,15 +300,19 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		return ErrHarnessRpcRefused
 	}
 	sessionId, allowed := sshVerifiedSession(exec.Command, link)
+	if link.joinOnly != (Id{}) {
+		sessionId, allowed = link.joinOnly, exec.Command == sshJoinCommand(link.joinOnly) && sshJoinLink(link, link.joinOnly)
+	}
 	if len(grant.requested) != 0 && (exec.Command != "ur harness rpc --manage" || link.launchOnly || link.hostsOnly) ||
 		!allowed || (!sshDeviceOriginAllowed(header.Origin, sessionId) && !sshDeviceRunLaunch(link, header.Origin)) || self.checkFlow(ctx, link.conn, grant) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessRpcRefused
 	}
 	if sessionId != (Id{}) {
-		if _, err := self.target.remoteSessionAgent(sessionId); err != nil {
+		agent, err := self.target.remoteSessionAgent(sessionId)
+		if err != nil || link.joinOnly != (Id{}) && !sshJoinHolder(link, agent, sessionId) {
 			request.Reply(false, nil)
-			return err
+			return ErrHarnessRpcRefused
 		}
 	}
 	// QD-2019 pairs one opening and one close by this exchange,

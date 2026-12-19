@@ -154,6 +154,7 @@ const (
 	SidecarActionKind_SIDECAR_ACTION_KIND_PROGRAM_SHARE         SidecarActionKind = 28
 	SidecarActionKind_SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE      SidecarActionKind = 29
 	SidecarActionKind_SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE      SidecarActionKind = 30 // a person's confirmed one-click unsubscribe (QD-1753)
+	SidecarActionKind_SIDECAR_ACTION_KIND_DELIVERY_REVIEW       SidecarActionKind = 31 // independent review failed, person decides (§49.8)
 	SidecarActionKind_SIDECAR_ACTION_KIND_THREADS_FINISH        SidecarActionKind = 32 // the person approves one plan or a repository policy (§36.12)
 )
 
@@ -191,6 +192,7 @@ var (
 		28: "SIDECAR_ACTION_KIND_PROGRAM_SHARE",
 		29: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
 		30: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE",
+		31: "SIDECAR_ACTION_KIND_DELIVERY_REVIEW",
 		32: "SIDECAR_ACTION_KIND_THREADS_FINISH",
 	}
 	SidecarActionKind_value = map[string]int32{
@@ -225,6 +227,7 @@ var (
 		"SIDECAR_ACTION_KIND_PROGRAM_SHARE":            28,
 		"SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE":         29,
 		"SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE":         30,
+		"SIDECAR_ACTION_KIND_DELIVERY_REVIEW":          31,
 		"SIDECAR_ACTION_KIND_THREADS_FINISH":           32,
 	}
 )
@@ -429,7 +432,8 @@ func (AutoReason) EnumDescriptor() ([]byte, []int) {
 }
 
 // DESIGN-COMPUTE.md §27.7's rules, AutoVerdictBody.rules' and CanonicalAction field 70's, in its table's order, then
-// private_data and attachment after inputs_unknown (CO-45; QD-1371).
+// private_data, attachment, harness_run, floor and untrusted_target after inputs_unknown (QD-2129, QD-2140).
+// Only a verdict may name untrusted_target. Only a kind-24 action may name harness_run.
 type AutoRule int32
 
 const (
@@ -2445,10 +2449,12 @@ type SupportFields struct {
 	Entry   string                 `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`     // the item it continues; empty opens one
 	Kind    uint32                 `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`      // FB section 4's hint: 1 bug, 2 feature, 3 question, 4 praise, 5 security,
 	// 6 other; 0 none
-	Text          string          `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`                            // whole, at most 16 KiB of UTF-8
-	Bundle        *BundleManifest `protobuf:"bytes,5,opt,name=bundle,proto3" json:"bundle,omitempty"`                        // the support log's bundle's, where the message carries one
-	Files         []*FileFields   `protobuf:"bytes,6,rep,name=files,proto3" json:"files,omitempty"`                          // at most 3, each shown whole on the card
-	ClientRef     []byte          `protobuf:"bytes,7,opt,name=client_ref,json=clientRef,proto3" json:"client_ref,omitempty"` // 16 bytes (§28.6)
+	Text          string          `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`                                  // whole, at most 16 KiB of UTF-8
+	Bundle        *BundleManifest `protobuf:"bytes,5,opt,name=bundle,proto3" json:"bundle,omitempty"`                              // the support log's bundle's, where the message carries one
+	Files         []*FileFields   `protobuf:"bytes,6,rep,name=files,proto3" json:"files,omitempty"`                                // at most 3, each shown whole on the card
+	ClientRef     []byte          `protobuf:"bytes,7,opt,name=client_ref,json=clientRef,proto3" json:"client_ref,omitempty"`       // 16 bytes (§28.6)
+	Readers       uint32          `protobuf:"varint,8,opt,name=readers,proto3" json:"readers,omitempty"`                           // floor only: 1 a person, 2 a person and authorized AI triage
+	ReaderScope   []byte          `protobuf:"bytes,9,opt,name=reader_scope,json=readerScope,proto3" json:"reader_scope,omitempty"` // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2528,6 +2534,20 @@ func (x *SupportFields) GetFiles() []*FileFields {
 func (x *SupportFields) GetClientRef() []byte {
 	if x != nil {
 		return x.ClientRef
+	}
+	return nil
+}
+
+func (x *SupportFields) GetReaders() uint32 {
+	if x != nil {
+		return x.Readers
+	}
+	return 0
+}
+
+func (x *SupportFields) GetReaderScope() []byte {
+	if x != nil {
+		return x.ReaderScope
 	}
 	return nil
 }
@@ -9827,7 +9847,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\n" +
 	"AutoFields\x12\x14\n" +
 	"\x05basis\x18\x01 \x01(\rR\x05basis\x12\x14\n" +
-	"\x05rules\x18\x02 \x03(\rR\x05rules\"\xf6\x01\n" +
+	"\x05rules\x18\x02 \x03(\rR\x05rules\"\xb3\x02\n" +
 	"\rSupportFields\x12\x18\n" +
 	"\aproduct\x18\x01 \x01(\tR\aproduct\x12\x14\n" +
 	"\x05entry\x18\x02 \x01(\tR\x05entry\x12\x12\n" +
@@ -9836,7 +9856,9 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x06bundle\x18\x05 \x01(\v2!.urnetwork.sidecar.BundleManifestR\x06bundle\x123\n" +
 	"\x05files\x18\x06 \x03(\v2\x1d.urnetwork.sidecar.FileFieldsR\x05files\x12\x1d\n" +
 	"\n" +
-	"client_ref\x18\a \x01(\fR\tclientRef\"\xba\x01\n" +
+	"client_ref\x18\a \x01(\fR\tclientRef\x12\x18\n" +
+	"\areaders\x18\b \x01(\rR\areaders\x12!\n" +
+	"\freader_scope\x18\t \x01(\fR\vreaderScope\"\xba\x01\n" +
 	"\x0eBundleManifest\x12\x16\n" +
 	"\x06events\x18\x01 \x01(\rR\x06events\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x03R\x05first\x12\x12\n" +
@@ -10558,7 +10580,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\roriginal_kind\x18\x02 \x01(\rR\foriginalKind\x12\x12\n" +
 	"\x04body\x18\x03 \x01(\fR\x04body\x12\x1d\n" +
 	"\n" +
-	"erasure_id\x18\x04 \x01(\fR\terasureId*\xe0\t\n" +
+	"erasure_id\x18\x04 \x01(\fR\terasureId*\x89\n" +
+	"\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSIDECAR_ACTION_KIND_PUBLISH\x10\x01\x12\x1e\n" +
@@ -10591,7 +10614,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	" SIDECAR_ACTION_KIND_SUPPORT_SEND\x10\x1b\x12%\n" +
 	"!SIDECAR_ACTION_KIND_PROGRAM_SHARE\x10\x1c\x12(\n" +
 	"$SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE\x10\x1d\x12(\n" +
-	"$SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE\x10\x1e\x12&\n" +
+	"$SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE\x10\x1e\x12'\n" +
+	"#SIDECAR_ACTION_KIND_DELIVERY_REVIEW\x10\x1f\x12&\n" +
 	"\"SIDECAR_ACTION_KIND_THREADS_FINISH\x10 *[\n" +
 	"\vSidecarRisk\x12\x1c\n" +
 	"\x18SIDECAR_RISK_UNSPECIFIED\x10\x00\x12\x17\n" +

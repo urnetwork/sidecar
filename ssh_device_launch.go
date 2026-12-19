@@ -30,6 +30,15 @@ func sshLaunchRun(origin *HarnessOrigin) bool {
 func sshLaunchAllowed(ctx context.Context, target, session Id, origin *HarnessOrigin, probe bool) bool {
 	_, launch := ctx.Value(sshLaunchTarget{}).(Id)
 	_, hosts := ctx.Value(sshSchedulerTarget{}).(Id)
+	if joined, joining := ctx.Value(sshJoinTarget{}).(Id); joining {
+		// A person may probe the roster without opening any RPC channel.
+		// The one subsequent connection must name the exact signed session.
+		if ctx.Err() != nil || hosts || ctx.Value(sshCommandDialKey{}) != nil || ctx.Value(sshLaunchTarget{}) != nil ||
+			joined == (Id{}) || origin == nil || *origin != *HarnessPersonOrigin() {
+			return false
+		}
+		return probe && session == (Id{}) || !probe && session == joined
+	}
 	if command, ok := ctx.Value(sshCommandDialKey{}).(*sshCommandDial); ok {
 		return command != nil && !hosts && !launch && command.allowed(ctx, target, session, origin, probe)
 	}
@@ -49,7 +58,7 @@ type sshLaunchTarget struct{}
 // Match the live run, agent and signer target immediately before every
 // dispatch. A closed run cannot borrow personal credentials.
 func sshLaunchOrigin(ctx context.Context, target Id) *HarnessOrigin {
-	if ctx.Value(sshCommandDialKey{}) != nil {
+	if ctx.Value(sshJoinTarget{}) != nil || ctx.Value(sshCommandDialKey{}) != nil {
 		return nil
 	}
 	if _, ok := ctx.Value(sshSchedulerTarget{}).(Id); ok {
@@ -126,7 +135,7 @@ func sshLaunchSession(command string, proof bool) (Id, bool) {
 // second exchange proof. Copying the origin into an arbitrary link fails.
 func sshDeviceRunLaunch(link HarnessAttachLink, origin *HarnessOrigin) bool {
 	device, ok := link.(*sshDeviceLink)
-	if !ok || device == nil || !device.launchOnly || device.hostsOnly || sshRequestedManagement(link) {
+	if !ok || device == nil || device.joinOnly != (Id{}) || !device.launchOnly || device.hostsOnly || sshRequestedManagement(link) {
 		return false
 	}
 	header := device.Header()

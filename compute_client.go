@@ -108,6 +108,7 @@ type ComputeClientArgs struct {
 
 // A Sidecar's compute client. Construct with NewComputeClient.
 type ComputeClient struct {
+	waitBook         computeWaitBook
 	ctx              context.Context
 	cancel           context.CancelFunc
 	host             computeClientHost
@@ -222,6 +223,7 @@ func (self *ComputeClient) Close() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closed = true
+		self.waitBook = computeWaitBook{}
 	}()
 	self.cancel()
 	<-self.done
@@ -509,6 +511,11 @@ func (self *ComputeClient) SpendRecentJSON(ctx context.Context, by ComputeSpendB
 	var encoded string
 	_, err := self.spendRecent(ctx, by, func(view *ComputeSpendView, readErr error) error {
 		var reply any = view
+		if readErr == nil {
+			if saved := self.localWaitTotal(view, computeWaitTarget{}); saved != 0 {
+				reply = computeLocalSpend{ComputeSpendView: view, SavedByWaitingNanoUsd: saved}
+			}
+		}
 		if readErr != nil {
 			var refusal *SidecarApiError
 			if !errors.As(readErr, &refusal) || refusal.Code == "" {

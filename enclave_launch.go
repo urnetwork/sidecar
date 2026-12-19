@@ -38,6 +38,7 @@ type EnclaveLaunchSpec struct {
 type EnclaveLaunchQuote struct {
 	Provider           string
 	Label              string
+	RegionClaim        string
 	HourNanoUsd        int64
 	StoppedIncarnation uint64
 	Store              bool
@@ -58,6 +59,7 @@ type EnclaveLaunchReview struct {
 	Keeper            bool   `json:"keeper"`
 	Provider          string `json:"provider"`
 	Label             string `json:"label"`
+	RegionClaim       string `json:"region_claim,omitempty"`
 	HourNanoUsd       int64  `json:"hour_nano_usd"`
 	ReserveMonth      bool   `json:"reserve_month"`
 	ReserveNanoUsd    uint64 `json:"reserve_nano_usd"`
@@ -268,7 +270,7 @@ func (self *EnclaveLauncher) resolve(ctx context.Context, spec EnclaveLaunchSpec
 		Store: spec.Store, Incarnation: 1,
 	}
 	if spec.StartId == (Id{}) {
-		if found != (Id{}) || read.Version != 0 {
+		if spec.Provider == "" || found != (Id{}) || read.Version != 0 {
 			return nil, ErrEnclaveLaunchChanged
 		}
 		if review.Role == "" {
@@ -443,17 +445,17 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	if err != nil {
 		return nil, err
 	}
-	if quote.StoppedIncarnation != review.Incarnation-1 || (quote.Store && review.Role != "indexer") {
+	if !enclaveRegionClaim(quote.RegionClaim) || quote.StoppedIncarnation != review.Incarnation-1 || (quote.Store && review.Role != "indexer") {
 		return nil, ErrEnclaveLaunchChanged
 	}
 	if spec.StartId == (Id{}) {
-		if quote.Store != review.Store || spec.Provider != "" && quote.Provider != spec.Provider {
+		if quote.Store != review.Store || quote.Provider != spec.Provider {
 			return nil, ErrEnclaveLaunchChanged
 		}
 	} else if quote.Provider != review.Provider || quote.Label != review.Label {
 		return nil, ErrEnclaveLaunchChanged
 	}
-	review.Store = quote.Store
+	review.Store, review.RegionClaim = quote.Store, quote.RegionClaim
 	review.Provider, review.Label, review.HourNanoUsd = quote.Provider, quote.Label, quote.HourNanoUsd
 	if err := self.cathedralPolicy(review); err != nil {
 		return nil, err

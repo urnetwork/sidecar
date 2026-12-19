@@ -39,7 +39,12 @@ func TestProgramImportUntrustedUntilTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runs.program = world.store.program(result.ProgramId)
+	// Only the synthetic signer can put the run fixture's choice back.
+	runs.program = world.store.program(result.ProgramId).clone()
+	if runs.program.hasReviewerChoice() {
+		t.Fatal("a file or trust action changed the reviewer")
+	}
+	runs.program.Agents[0].Spec.Reviewer = &HarnessReviewer{On: false, Model: "auto"}
 	if runs.program.Trusted {
 		t.Fatal("the import carried the file's trust")
 	}
@@ -74,7 +79,11 @@ func TestProgramImportUntrustedUntilTrust(t *testing.T) {
 		!put.NoPending || put.Program.Kind != ProgramKindImported {
 		t.Fatalf("the trust's write: %+v", put)
 	}
-	runs.program = world.store.program(result.ProgramId)
+	runs.program = world.store.program(result.ProgramId).clone()
+	if runs.program.hasReviewerChoice() {
+		t.Fatal("a file or trust action changed the reviewer")
+	}
+	runs.program.Agents[0].Spec.Reviewer = &HarnessReviewer{On: false, Model: "auto"}
 	if !runs.program.Trusted {
 		t.Fatal("trust wrote no trusted version")
 	}

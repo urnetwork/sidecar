@@ -151,6 +151,10 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 			return result
 		}
 	}
+	if batch, ok := ctx.Value(harnessReviewBatchKey{}).(harnessReviewBatch); ok {
+		call.reviewRequired = true
+		call.review = batch[toolCall.Id]
+	}
 	// The native plan report writes only to the staged copy of this run.
 	// Keep ordinary writes and item changes blocked until Go.
 	if work, ok := tool.(*harnessWorkTool); ok && spec.BuiltIn && work.name == AgentToolWorkPlan && run != self.run {
