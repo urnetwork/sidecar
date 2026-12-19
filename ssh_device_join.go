@@ -159,7 +159,7 @@ func (self *harnessAgent) joinedPrompt(ctx context.Context, sessionId Id, comman
 func sshJoinLink(link HarnessAttachLink, runId Id) bool {
 	native, ok := link.(*sshDeviceLink)
 	if !ok || native == nil || native.launchOnly || runId == (Id{}) || native.joinOnly != runId ||
-		native.grant == nil || native.grant.local == nil || len(native.grant.requested) != 0 {
+		native.grant == nil || native.grant.local == nil || native.grant.login != "" || len(native.grant.requested) != 0 {
 		return false
 	}
 	header := native.Header()

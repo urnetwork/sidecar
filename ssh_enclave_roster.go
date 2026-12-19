@@ -139,12 +139,18 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 		local: local, enclave: instance, source: AclSidecarSubject(local.device), target: target.writer,
 		sourceKey: local.signer.PublicKey(), targetKey: key,
 	}
+	command, _ := ctx.Value(sshCommandDialKey{}).(*sshCommandDial)
+	if command != nil {
+		grant.login = command.user
+	}
 	if grant.verify() != nil || !target.currentScope() {
 		return nil, ErrHarnessRpcRefused
 	}
 	// Carry the already verified admission only to the private
 	// connection, never to the caller or to a public socket.
-	allowed := func() bool { return target.currentScope() && grant.verify() == nil }
+	allowed := func() bool {
+		return target.currentScope() && grant.verify() == nil && (command == nil || command.allowed(ctx, target.writer, session, origin, probe))
+	}
 	private := context.WithValue(ctx, sshEnclaveWindowKey{}, &sshEnclaveWindow{core: self, network: target.NetworkId, device: target.writer, allowed: allowed})
 	conn, err := dial(private, target.NetworkId, target.writer)
 	if err != nil {

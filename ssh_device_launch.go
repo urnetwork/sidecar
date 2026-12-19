@@ -28,6 +28,18 @@ func sshLaunchRun(origin *HarnessOrigin) bool {
 
 // Refuse a change to a roster, session or person from a launch request.
 func sshLaunchAllowed(ctx context.Context, target, session Id, origin *HarnessOrigin, probe bool) bool {
+	if joined, joining := ctx.Value(sshJoinTarget{}).(Id); joining {
+		// A person may probe the roster without opening any RPC channel.
+		// The one subsequent connection must name the exact signed session.
+		if ctx.Err() != nil || ctx.Value(sshCommandDialKey{}) != nil || ctx.Value(sshLaunchTarget{}) != nil ||
+			joined == (Id{}) || origin == nil || *origin != *HarnessPersonOrigin() {
+			return false
+		}
+		return probe && session == (Id{}) || !probe && session == joined
+	}
+	if command, ok := ctx.Value(sshCommandDialKey{}).(*sshCommandDial); ok {
+		return command.allowed(ctx, target, session, origin, probe)
+	}
 	if _, launch := ctx.Value(sshLaunchTarget{}).(Id); launch {
 		return !probe && session == (Id{}) && sshSameLaunchRun(origin, sshLaunchOrigin(ctx, target))
 	}

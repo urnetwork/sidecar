@@ -86,6 +86,9 @@ type sshDeviceGrant struct {
 	identity  []byte
 	// Only the original signed activation can keep this link alive.
 	requested []byte
+	// A command channel never shares this grant with a Harness session.
+	login     string
+	loginRule []byte
 }
 
 // The owner of a plain registered Ed25519 key. Certificates, even

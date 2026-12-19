@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -148,5 +149,36 @@ func TestSessionJoinHolderRoster(t *testing.T) {
 	}
 	if _, err := sshJoinHarnessName("device:"+NewId().String(), targets); err == nil {
 		t.Fatal("unknown device")
+	}
+}
+
+// The native command, child and Join dials are mutually exclusive.
+// No session or device is contacted during this admission check.
+func TestSessionJoinPurpose(t *testing.T) {
+	run, device := NewId(), NewId()
+	person := HarnessPersonOrigin()
+	join := context.WithValue(t.Context(), sshJoinTarget{}, run)
+	if !sshLaunchAllowed(join, device, Id{}, person, true) || !sshLaunchAllowed(join, device, run, person, false) {
+		t.Fatal("denied a person's probe or exact session")
+	}
+	if sshLaunchAllowed(join, device, Id{}, person, false) || sshLaunchAllowed(join, device, run, person, true) ||
+		sshLaunchAllowed(join, device, NewId(), person, false) ||
+		sshLaunchAllowed(join, device, run, HarnessRunOrigin(run, NewId(), false), false) {
+		t.Fatal("Join accepted a different session, management, session probe or run origin")
+	}
+	client := &sshCommandClient{}
+	dial := &sshCommandDial{origin: person, target: device, user: "agent", current: func() bool { return true }, serve: client.serve}
+	command := context.WithValue(t.Context(), sshCommandDialKey{}, dial)
+	if !sshLaunchAllowed(command, device, Id{}, person, false) {
+		t.Fatal("denied an independent terminal admission")
+	}
+	mixed := context.WithValue(command, sshJoinTarget{}, run)
+	if dial.allowed(mixed, device, Id{}, person, false) || sshLaunchAllowed(mixed, device, Id{}, person, false) ||
+		sshLaunchAllowed(mixed, device, run, person, false) || sshLaunchAllowed(mixed, device, Id{}, person, true) {
+		t.Fatal("mixed Join and command authority")
+	}
+	launch := context.WithValue(join, sshLaunchTarget{}, device)
+	if sshLaunchAllowed(launch, device, run, person, false) || sshLaunchAllowed(launch, device, Id{}, person, true) {
+		t.Fatal("mixed Join and child authority")
 	}
 }

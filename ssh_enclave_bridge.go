@@ -27,6 +27,7 @@ type EnclaveSshBinding struct {
 	cancel    context.CancelFunc
 	stateLock sync.Mutex
 	local     *sshDeviceIdentity
+	commands  sshCommandHost
 }
 
 // Bind to the actual measured boot, including the public host key it
@@ -133,7 +134,7 @@ func (self *EnclaveSshBinding) Enable() error {
 		return ErrEnclaveDaemonUnavailable
 	}
 	self.bridge.endpoint = &SshDeviceEndpoint{
-		local: self.local, flow: self.bridge.flow, target: target, editor: owner,
+		local: self.local, flow: self.bridge.flow, target: target, editor: owner, commands: self.commands,
 		writer: record.Writer(), clock: clockOrReal(owner.clock), enclave: self.host, quote: self.guest.quoteEvidence,
 	}
 	return nil
