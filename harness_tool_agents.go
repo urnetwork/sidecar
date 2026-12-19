@@ -318,6 +318,9 @@ func harnessAgentLaunchCall(ctx context.Context, tool *harnessAgentTool, call *H
 		if !harnessRemoteLaunchArgs(args) {
 			return nil, errHarnessAgentArguments
 		}
+		if refused := harnessLaunchTaskRefusal(spec.Model); refused != nil {
+			return nil, refused
+		}
 		out, err := tool.harness.launchOnRemote(ctx, caller, spec)
 		if err != nil {
 			return nil, err

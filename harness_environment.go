@@ -46,6 +46,12 @@ compgen -c | sort -u`
 // The same admission, marks, output bounds, timeout and cancellation as
 // bash. An agent allowed no shell cannot acquire one through a check.
 func (self *harnessAgent) enclaveCheck(ctx context.Context, command string, syntax bool) (*harnessBashResult, error) {
+	return self.enclaveCheckWhen(ctx, command, syntax, nil)
+}
+
+// Check the original attempt authority immediately before dispatch, after
+// any wait for local capacity. Capacity alone cannot authorize a command.
+func (self *harnessAgent) enclaveCheckWhen(ctx context.Context, command string, syntax bool, allowed func(context.Context) bool) (*harnessBashResult, error) {
 	tool := func() *harnessBashTool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -66,22 +72,19 @@ func (self *harnessAgent) enclaveCheck(ctx context.Context, command string, synt
 	if err != nil {
 		return nil, err
 	}
-	var result *HarnessToolResult
-	if self.harness.hosts == nil {
-		result, err = tool.Execute(harnessCallContext(ctx, call), "", data, nil)
-	} else {
+	if self.harness.hosts != nil {
 		lease, err := self.localLease(ctx, harnessHostWork{kind: "enclave check", shell: true, threads: 1, rank: harnessHostCheck,
 			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "enclave check"}})
 		if err != nil {
 			return nil, err
 		}
 		defer lease.completed(false)
-		var executeErr error
-		result, executeErr = tool.Execute(harnessCallContext(lease.ctx, call), "", data, nil)
-		if executeErr != nil {
-			return nil, executeErr
-		}
+		ctx = lease.ctx
 	}
+	if allowed != nil && !allowed(ctx) {
+		return nil, ErrSessionClaimUnavailable
+	}
+	result, err := tool.Execute(harnessCallContext(ctx, call), "", data, nil)
 	if err != nil {
 		return nil, err
 	}

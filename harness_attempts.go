@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The conventional container workspace. A container with no such checkout
@@ -33,6 +34,8 @@ type harnessAttempt struct {
 	agent   *harnessAgent
 	idle    <-chan struct{}
 	diff    string
+	// The parent seals a passing prompt by closing the copy and joining its writers.
+	sealed bool
 }
 
 // A later prompt can run and settle before the parent resumes. Its verdict
@@ -41,8 +44,77 @@ func (self *harnessAttempt) passed() bool {
 	child := self.agent
 	child.stateLock.Lock()
 	defer child.stateLock.Unlock()
-	return self.idle != nil && self.idle == child.idle && !child.running && !child.closed &&
+	return self.idle != nil && self.idle == child.idle && !child.running && (!child.closed || self.sealed) &&
 		child.lastStopReason == HarnessStopEnded && child.lastCheckPassed
+}
+
+// A timer and a closing channel can both be ready before the parent runs.
+// Check settlement against the captured limit before releasing the slot.
+func (self *harnessAttempt) settledBefore(limit time.Time) bool {
+	child := self.agent
+	child.stateLock.Lock()
+	defer child.stateLock.Unlock()
+	return self.idle != nil && self.idle == child.idle && !child.closed && !child.running &&
+		!child.attemptIdleAt.IsZero() && child.attemptIdleAt.Before(limit) && child.lastStopReason == HarnessStopEnded && child.lastCheckPassed
+}
+
+// A concurrent Close may own teardown. Wait for its jobs and parked
+// writers too, then account for the actual cost even on cancellation.
+func (self *harnessAttempt) close() bool {
+	if self.agent != nil {
+		owned := self.agent.closeAgent()
+		self.agent.waitWorkClosed()
+		self.receipt.NanoUsd = self.agent.runCharge()
+		return owned
+	}
+	return false
+}
+
+// Use the ordinary K-32 all-target wait once for the entire set. Abort all
+// outstanding copies before joining any of them. No child can occupy the
+// slot the parent needs to resume, or write while the parent copies a diff.
+func (self *harnessAgent) awaitAttempts(ctx context.Context, tries []*harnessAttempt) error {
+	var targets []harnessAgentWaitTarget
+	for _, item := range tries {
+		if item.receipt.Status == "running" {
+			targets = append(targets, harnessAgentWaitTarget{agent: item.agent, idle: item.idle})
+		}
+	}
+	var waitErr error
+	self.yieldWorkSlot(ctx, func() {
+		var limit time.Time
+		limit, waitErr = harnessAwaitTargets(ctx, self, "", targets, "all", self.harness.settings.AgentWaitTimeout)
+		for _, item := range tries {
+			if item.receipt.Status != "running" {
+				continue
+			}
+			if waitErr != nil || ctx.Err() != nil || !self.lease.live() || !item.settledBefore(limit) {
+				item.receipt.Status = "failed"
+				item.agent.Abort()
+			}
+		}
+		for _, item := range tries {
+			item.sealed = item.close() && item.receipt.Status == "running"
+			if item.receipt.Status == "running" && (!item.sealed || !item.passed()) {
+				item.receipt.Status = "failed"
+				item.sealed = false
+			}
+		}
+	})
+	if err := ctx.Err(); err != nil {
+		waitErr = err
+	} else if !self.lease.live() {
+		waitErr = ErrSessionClaimUnavailable
+	}
+	if waitErr != nil {
+		for _, item := range tries {
+			if item.sealed {
+				item.sealed = false
+				item.receipt.Status = "failed"
+			}
+		}
+	}
+	return waitErr
 }
 
 // Allocate each worker a disjoint share of the remaining run allowance.
@@ -93,11 +165,25 @@ func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudge
 	return n, &HarnessBudget{RunNanoUsd: each}
 }
 
+// A claimed run must still hold the exact session. Explicitly isolated
+// Harnesses have no claim source but still obey closure and cancellation.
+func (self *harnessAgent) attemptAuthorized(ctx context.Context) bool {
+	if ctx.Err() != nil || self.isClosed() {
+		return false
+	}
+	return self.lease == nil || self.sessionHeld(ctx)
+}
+
 // All setup and checking uses the parent's authorized, tainting bash tool.
 // No host process or host filesystem is available to this workflow.
 func (self *harnessAgent) attemptCommand(ctx context.Context, command string) (string, bool) {
-	result, err := self.enclaveCheck(ctx, command, false)
-	if err != nil || result.TimedOut || result.ExitCode == nil || *result.ExitCode != 0 {
+	// Cleanup never detaches from the prompt. Losing this lease also
+	// forbids starting a removal on behalf of a successor.
+	if ctx.Err() != nil || !self.lease.live() {
+		return "", false
+	}
+	result, err := self.enclaveCheckWhen(ctx, command, false, self.attemptAuthorized)
+	if err != nil || result.TimedOut || result.ExitCode == nil || *result.ExitCode != 0 || !self.attemptAuthorized(ctx) {
 		return "", false
 	}
 	return result.Stdout, true
@@ -156,9 +242,8 @@ git rev-parse --verify HEAD`
 	tries := make([]*harnessAttempt, 0, count)
 	defer func() {
 		for _, item := range tries {
-			if item.agent != nil {
-				item.agent.Close()
-			}
+			item.close()
+			self.amplifier.parallel = append(self.amplifier.parallel, item.receipt)
 			// Remove only this prompt's generated temporary clone.
 			self.attemptCommand(ctx, "rm -rf -- "+item.dir)
 		}
@@ -192,24 +277,11 @@ git rev-parse --verify HEAD`
 			item.receipt.Status = "running"
 		}
 	}
-	self.yieldWorkSlot(ctx, func() {
-		for _, item := range tries {
-			if item.receipt.Status == "running" {
-				select {
-				case <-item.idle:
-				case <-ctx.Done():
-					item.agent.Abort()
-				}
-			}
-		}
-	})
-	if err := ctx.Err(); err != nil {
+	if err := self.awaitAttempts(ctx, tries); err != nil {
 		return err
 	}
 	var passed []*harnessAttempt
 	for _, item := range tries {
-		child := item.agent
-		item.receipt.NanoUsd = child.runCharge()
 		if item.receipt.Status != "running" {
 			continue
 		}
@@ -227,13 +299,28 @@ git rev-parse --verify HEAD`
 	}
 	note := "The isolated attempts did not produce a passing change. Continue in the original checkout."
 	if len(passed) > 0 {
-		winner := self.chooseAttempt(ctx, passed)
+		// The judge can outlive the parent's authorization or run limit.
+		// Keep the apply command on the same revocable context.
+		judge, cancel := context.WithCancel(ctx)
+		defer cancel()
+		limit := self.watchLater(cancel)
+		defer limit.close()
+		winner := self.chooseAttempt(judge, passed)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if self.lease != nil && !self.sessionHeld(judge) {
+			return ErrSessionClaimUnavailable
+		}
+		if !limit.available() {
+			return ErrHarnessWaitDeadline
+		}
 		apply := preflight + "\nset -o pipefail\n" +
 			"[[ $(git rev-parse HEAD) = $(git -C " + winner.dir + " rev-parse HEAD) ]]\n" +
 			"git -C " + winner.dir + " diff --no-ext-diff --cached --binary HEAD -- | git apply --binary -"
 		applied := false
 		if winner.passed() {
-			_, applied = self.attemptCommand(ctx, apply)
+			_, applied = self.attemptCommand(judge, apply)
 		}
 		if applied {
 			winner.receipt.Status = "selected"
@@ -241,9 +328,6 @@ git rev-parse --verify HEAD`
 		} else {
 			note = "A copy passed its tests, but the patch could not be applied to the current workspace. Recheck the workspace before continuing."
 		}
-	}
-	for _, item := range tries {
-		self.amplifier.parallel = append(self.amplifier.parallel, item.receipt)
 	}
 	return self.steerAmplifier(ctx, nil, note, messages)
 }

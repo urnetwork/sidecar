@@ -197,7 +197,6 @@ var urComputeCommandUnbuilt = []string{
 	"enclave rm",
 	"enclave egress",
 	"enclave keeper",
-	"enclave held",
 	"enclave release",
 	"enclave attach",
 	"enclave ssh",
