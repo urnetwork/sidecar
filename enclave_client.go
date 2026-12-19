@@ -49,6 +49,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -138,8 +139,10 @@ func (self *EnclaveNoProviderError) Is(target error) bool {
 
 // One enclave shape the catalog offers, on one provider.
 type EnclaveShape struct {
-	Provider string
-	ShapeId  string
+	Provider string `json:"provider"`
+	ShapeId  string `json:"shape_id"`
+	Cpu      string `json:"cpu,omitempty"`
+	Label    string `json:"label,omitempty"`
 }
 
 // What says which enclave shapes the newest catalog offers (the file header).
@@ -188,6 +191,9 @@ type EnclaveClient struct {
 	shapes   EnclaveShapeSource
 	formats  *EnclaveFormatSettings
 	settings *EnclaveClientSettings
+
+	launchLock sync.Mutex
+	launch     *EnclaveLauncher
 }
 
 // A client over args.

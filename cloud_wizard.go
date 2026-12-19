@@ -43,6 +43,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -162,11 +163,12 @@ func waitCloudDelay(ctx context.Context, clock Clock, delay time.Duration) error
 
 // One cloud the wizard offers: its kinds, regions per kind and shapes.
 type CloudOffer struct {
-	Cloud       string              `json:"cloud"`
-	Kinds       []string            `json:"kinds"`
-	KindRegions map[string][]string `json:"kind_regions"`
-	Shapes      []string            `json:"shapes"`
-	SignIn      bool                `json:"sign_in"`
+	Cloud        string              `json:"cloud"`
+	Kinds        []string            `json:"kinds"`
+	KindRegions  map[string][]string `json:"kind_regions"`
+	Shapes       []string            `json:"shapes"`
+	MachineTypes map[string]string   `json:"machine_types,omitempty"`
+	SignIn       bool                `json:"sign_in"`
 }
 
 // The clouds offered: those with an adapter and a row of settings, sorted by name.
@@ -183,7 +185,10 @@ func (self *CloudWizard) Clouds() []*CloudOffer {
 		}
 		slices.Sort(shapes)
 		_, signIn := adapter.(CloudSignInAdapter)
-		offers = append(offers, &CloudOffer{Cloud: cloud, Kinds: slices.Clone(offer.Kinds), KindRegions: offer.KindRegions, Shapes: shapes, SignIn: signIn})
+		current := &CloudOffer{Cloud: cloud, Kinds: slices.Clone(offer.Kinds), KindRegions: offer.KindRegions, Shapes: shapes,
+			MachineTypes: maps.Clone(offer.ShapeMachineTypes), SignIn: signIn}
+		current.OrderEnclaveShapes()
+		offers = append(offers, current)
 	}
 	slices.SortFunc(offers, func(a *CloudOffer, b *CloudOffer) int {
 		if a.Cloud < b.Cloud {
