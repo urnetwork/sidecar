@@ -71,6 +71,14 @@ func TestAttachedHookSeparateModes(t *testing.T) {
 	handler := server.DaemonMethods()[0].Handler
 	for _, payload := range []string{
 		`{"attached":{"version":0,"wait":true}}`,
+		`{"attached":{"version":1,"sidecar":true,"wait":true}}`,
+		`{"attached":{"version":2,"wait":true}}`,
+		`{"attached":{"version":2,"wait":true,"sidecar":true}}`,
+		`{"attached":{"version":2,"wait":false,"sidecar":true}}`,
+		`{"attached":{"version":2,"sidecar":true},"payload":{},"byte_count":2}`,
+		`{"attached":{"version":2,"sidecar":true,"session":"a/b"}}`,
+		`{"attached":{"version":2,"sidecar":true,"decision":"allow"}}`,
+
 		`{"attached":{"version":1,"wait":true},"payload":{}}`,
 		`{"attached":{"version":1,"wait":true},"byte_count":2}`,
 		`{"attached":{"version":1,"wait":true,"session":"x/y"}}`,
@@ -84,7 +92,7 @@ func TestAttachedHookSeparateModes(t *testing.T) {
 			t.Fatalf("accepted %s", payload)
 		}
 	}
-	if !(&HookEventParams{}).validTask() || !(&HookEventParams{Attached: &HookTaskRequest{Version: 1, Wait: true}}).validTask() ||
+	if !(&HookEventParams{Attached: &HookTaskRequest{Version: 2, Sidecar: true}}).validTask() || !(&HookEventParams{}).validTask() || !(&HookEventParams{Attached: &HookTaskRequest{Version: 1, Wait: true}}).validTask() ||
 		!(&HookEventParams{Payload: json.RawMessage("{}"), ByteCount: 2, Attached: &HookTaskRequest{Version: 1}}).validTask() {
 		t.Fatal("ordinary forms refused")
 	}
@@ -123,5 +131,45 @@ func TestAttachedNotification(t *testing.T) {
 	event.HarnessEvent = "permissionRequest"
 	if reply.Answer(event, 1024) != nil {
 		t.Fatal("notification reached a prompt")
+	}
+}
+
+// A daemon connection can renew a bounded poll but cannot switch relay,
+// version or session. Even a matching conversation on a new process is
+// different, and an uncertain result makes further requests unusable.
+func TestAttachedWatchConnection(t *testing.T) {
+	bindings := &mcpAttachedBindings{}
+	relay := &sidecar.AttachedHarnessRelay{Binary: "grok"}
+	request := &HookTaskRequest{Version: 1, Wait: true}
+	done := make(chan struct{})
+	defer close(done)
+	first, err := bindings.claimWatch(done, relay, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bindings.claimWatch(done, relay, request); err == nil {
+		t.Fatal("two active waits")
+	}
+	bindings.finishWatch(first, &sidecar.AttachedHarnessWatch{}, &HookTaskReply{Version: 1, Session: "one", Kind: "timeout"})
+	if _, err := bindings.claimWatch(done, relay, request); err == nil {
+		t.Fatal("missing session")
+	}
+	request.Session = "one"
+	replacement := *relay
+	if _, err := bindings.claimWatch(done, &replacement, request); err == nil {
+		t.Fatal("inherited another process")
+	}
+	second, err := bindings.claimWatch(done, relay, request)
+	if err != nil || second != first {
+		t.Fatal("failed to renew", err)
+	}
+	bindings.finishWatch(second, nil, nil)
+	if _, err := bindings.claimWatch(done, relay, request); err == nil {
+		t.Fatal("retried an uncertain result")
+	}
+	other := make(chan struct{})
+	defer close(other)
+	if _, err := bindings.claimWatch(other, &sidecar.AttachedHarnessRelay{Binary: "agy"}, &HookTaskRequest{Version: 2, Sidecar: true}); err == nil {
+		t.Fatal("no trusted process owner")
 	}
 }

@@ -53,3 +53,38 @@ func TestHookAttachedTurn(t *testing.T) {
 		t.Fatalf("exit %d stdout %q stderr %q", code, stdout, stderr)
 	}
 }
+
+// Only a version 2 silent receipt may renew the App process. An old
+// monitor, task text or different conversation terminates it immediately.
+func TestHookAttachedApp(t *testing.T) {
+	for _, reply := range []*mcp.HookTaskReply{
+		{Version: 1, Session: "only", Kind: "timeout"},
+		{Version: 2, Session: "other", Kind: "submitted"},
+		{Version: 2, Session: "only", Kind: "task", Text: "hidden"},
+		{Version: 2, Session: "only", Kind: "timeout", Text: "hidden"},
+		{Version: 2, Session: "only", Kind: "submitted", Decision: "allow"},
+	} {
+		d := startTestHookDaemon(t, shortTestDirectory(t))
+		cli, stdout, _ := newTestHookCli(t, d.socketPath)
+		result := runTestHook(t.Context(), cli, "ignored", "agy", "--sidecar")
+		session := ""
+		for _, response := range []*mcp.HookTaskReply{
+			{Version: 2, Session: "only", Kind: "submitted"},
+			{Version: 2, Session: "only", Kind: "timeout"},
+			reply,
+		} {
+			call := d.next(t, result)
+			request := call.params.Attached
+			if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != "agy" || request == nil || request.Version != 2 ||
+				!request.Sidecar || request.Session != session || request.Wait || call.params.ByteCount != 0 || len(call.params.Payload) != 0 {
+				t.Fatal("unexpected companion request", request)
+			}
+			session = "only"
+			call.taskReply = response
+			close(call.release)
+		}
+		if awaitTestHook(t, result) == urExitOk || stdout.Len() != 0 {
+			t.Fatal("invalid reply accepted or printed")
+		}
+	}
+}

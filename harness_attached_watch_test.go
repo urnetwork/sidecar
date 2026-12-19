@@ -12,6 +12,7 @@ import (
 func TestAttachedWatcherLifetime(t *testing.T) {
 	for _, fixture := range []struct{ binary, version, path string }{
 		{"grok", "1.0.97", "monitor"},
+		{"claude", "2.1.334", "mod"},
 		{"agy", "1.5.24", "pull"},
 		{"copilot", "1.0.118", "notification"},
 	} {
@@ -20,6 +21,7 @@ func TestAttachedWatcherLifetime(t *testing.T) {
 		row.Harness, row.Version = fixture.binary, fixture.version
 		row.Models = []*attachedModel{{Id: "current", Name: "Session", Efforts: []string{"current"}, By: "current"}}
 		d := testAttachedDispatchFor(t, row)
+		d.session.registration = testConfigId("original")
 		if err := d.local.publish(ctx, "desktop", []*attachedSession{row}); err != nil {
 			t.Fatal(err)
 		}
@@ -59,6 +61,9 @@ func TestAttachedWatcherLifetime(t *testing.T) {
 		second, err := d.host.BeginWatch(ctx, d.relay, "session")
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !second.SameRegistration(first) {
+			t.Fatal("continuous watcher lost registration")
 		}
 		if _, err := first.Next(ctx); err == nil {
 			t.Fatal("stale waiter took work")
