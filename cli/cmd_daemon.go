@@ -92,6 +92,8 @@ type urStatusReply struct {
 	// The sockets and live shares the daemon holds, each keeping it up (§5.8, §9.9).
 	Sockets    int `json:"sockets,omitempty"`
 	LiveShares int `json:"live_shares,omitempty"`
+	// The device clock, where the daemon's measure has it wrong (DESIGN-MCP.md §51.27; sidecar device_clock.go).
+	ClockSkew *sidecar.DeviceClockSkew `json:"clock_skew,omitempty"`
 }
 
 // One hosted network in status: ids and its state, nothing secret.
@@ -496,6 +498,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				if params.Stats {
 					stats := target.stats()
 					reply.Stats = &stats
+				}
+				if skew := sidecar.CurrentDeviceClockSkew(); skew.Known && skew.Wrong {
+					reply.ClockSkew = &skew
 				}
 				return reply, nil
 			},
