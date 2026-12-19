@@ -1,0 +1,673 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Personal import controls use the registered device's keeper, the signed
+// installation and the enrolled guest. A card never supplies a provider.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"maps"
+	"sync"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+var _ programImportLiveHost = (*programImportOwner)(nil)
+
+const programImportLiveComponent = "program-import-live"
+
+// The authenticated provisioning source keeps the guest and its snapshot
+// bound to one billing agent. Each operation compares the exact target.
+// Restore checks the sealed archive before unpacking. Erase commits only
+// after an independent read proves that exact archive is gone.
+type programImportLiveProvider interface {
+	bindImportPayments(context.Context, programImportBinding, programImportPayments) error
+	importObservation(context.Context, EnclaveLifecycleTarget, string) (*programImportObservation, error)
+	importGuest(context.Context, EnclaveLifecycleTarget, Id) (ProgramImportEnclave, error)
+	importRestore(context.Context, EnclaveLifecycleTarget, ProgramSha256) (ProgramSha256, error)
+	importErase(context.Context, EnclaveLifecycleTarget, ProgramSha256) error
+}
+
+// Supplied by the device's enrolled source for a single current month.
+// Revision covers the session, holds and execution state, including any
+// unresolved effect. Nil holds means unknown. The guest cannot set it.
+type programImportObservation struct {
+	target         EnclaveLifecycleTarget
+	memberId       Id
+	billingAgentId Id
+	exclusive      bool
+	snapshot       ProgramSha256
+	seal           ProgramSha256
+	revision       Id
+	period         string
+	holds          map[Id]uint64
+	uncertain      bool
+	restored       bool
+	tainted        bool
+	gatewayOnly    bool
+	failure        string
+	agent          HarnessManageAgent
+	commands       map[string]string
+}
+
+// A read never carries authority across a newer keeper observation.
+type programImportFacts struct {
+	target      EnclaveLifecycleTarget
+	lifecycle   *EnclaveLifecycle
+	card        *EnclaveKeeperCard
+	view        *protocol.EnclaveView
+	observation *programImportObservation
+}
+
+// A new revision invalidates the owner's previous tap. The local pull
+// and waiting raise both require a fresh review on process restart.
+type programImportControl struct {
+	source   programImportBinding
+	revision Id
+	pull     *programPullReview
+	service  programPullHost
+	pending  bool
+	raise    *programImportRaiseReview
+}
+
+// One per Sidecar. The try-lock is a nonblocking reservation shared with
+// install, update and remove. No state lock crosses a provider call.
+type programImportLiveRegistry struct {
+	mutation          sync.Mutex
+	stateLock         sync.Mutex
+	programIdControls map[Id]*programImportControl
+	removal           *programImportRemovalGrant
+}
+
+// Build an empty registry even before the first signed installation.
+func init() {
+	registerComputeComponent(programImportLiveComponent, func(*Sidecar) (*programImportLiveRegistry, error) {
+		return &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}}, nil
+	}, nil)
+}
+
+// Each new service for the same member observes the same transition.
+func (self *Sidecar) programImportLive() (*programImportLiveRegistry, error) {
+	return sidecarComputeComponent[programImportLiveRegistry](self, programImportLiveComponent)
+}
+
+// A released or replaced provider cannot reuse a previous program handle.
+func (self *programImportOwner) liveCurrent(ctx context.Context) error {
+	if self == nil || self.provider == nil || self.provider.programImportLiveProvider == nil || self.live == nil ||
+		self.member == nil || self.member.clock == nil || self.store == nil || self.scope.memberId == (Id{}) {
+		return ErrProgramImportUnavailable
+	}
+	if err := self.current(ctx); err != nil {
+		return err
+	}
+	if err := self.provider.current(self.member); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+// Use the enrolled device's clock for budgets and incarnations.
+func (self *programImportOwner) importClock() Clock {
+	if self == nil || self.member == nil {
+		return nil
+	}
+	return self.member.clock
+}
+
+// Check the sealed receipt again after all independent observations.
+func (self *programImportOwner) checkLiveEntry(ctx context.Context, receipt *ProgramImportProgress) error {
+	if err := self.liveCurrent(ctx); err != nil {
+		return err
+	}
+	v, err := self.store.Get(ctx, receipt.programId)
+	if err != nil || v == nil || v.EntryId != receipt.installedEntryId || v.Source != RecordSourceApprover {
+		return ErrProgramImportChanged
+	}
+	current, err := self.importReceipt(ctx, v)
+	if err != nil || current == nil || current.Seal != receipt.Seal || current.billingAgentId != receipt.billingAgentId ||
+		current.installedEntryId != receipt.installedEntryId || current.programId != receipt.programId {
+		return ErrProgramImportChanged
+	}
+	return self.liveCurrent(ctx)
+}
+
+// Read the device's verified membership and the keeper's admitted target.
+// A stale guest cannot name the member, its price, or its successor.
+func (self *programImportOwner) importFacts(ctx context.Context, receipt *ProgramImportProgress, period string) (*programImportFacts, error) {
+	if err := self.liveCurrent(ctx); err != nil {
+		return nil, err
+	}
+	id, err := ParseId(receipt.Reference.Enclave)
+	if err != nil {
+		return nil, ErrProgramImportChanged
+	}
+	lifecycle, err := self.member.EnclaveLifecycle()
+	if err != nil || lifecycle == nil || lifecycle.Sidecar != self.member || lifecycle.Keeper == nil || lifecycle.Store == nil ||
+		lifecycle.Keeper.Store != lifecycle.Store || lifecycle.Keeper.Observe == nil {
+		return nil, ErrProgramImportUnavailable
+	}
+	read, err := lifecycle.Store.Read(ctx, id)
+	if err != nil || read == nil || read.Version == 0 || len(read.PassedOver) != 0 || read.File == nil ||
+		read.File.EnclaveId != id || read.File.Role != "agents" || read.File.Shape != receipt.Reference.Fields.Size {
+		return nil, ErrProgramImportChanged
+	}
+	target, boot, err := enclaveKeeperTarget(read.File, lifecycle.Store.settings)
+	if err != nil || !bytes.Equal(boot.GetSidecarId(), self.deviceId.Bytes()) {
+		return nil, ErrProgramImportChanged
+	}
+	card, err := lifecycle.Keeper.Card(ctx, id)
+	if err != nil || card == nil || card.Indexer || card.Target != target {
+		return nil, ErrProgramImportChanged
+	}
+	current, err := lifecycle.Keeper.Observe(ctx, target)
+	if err != nil || current == nil || current.View == nil {
+		return nil, ErrProgramImportUnavailable
+	}
+	view := current.View
+	hash := EnclaveBootstrapSha256(read.File.Incarnation(target.Incarnation).Bootstrap)
+	if view.Incarnation != target.Incarnation || !bytes.Equal(view.EnclaveId, id.Bytes()) ||
+		!bytes.Equal(hash[:], view.BootstrapSha256) || view.Provider != read.File.Provider || view.Label != read.File.Label ||
+		view.Shape != read.File.Shape || view.Role != boot.Role || view.PricePerHour == 0 ||
+		card.Running != (view.State == protocol.EnclaveState_ENCLAVE_STATE_RUNNING) {
+		return nil, ErrProgramImportChanged
+	}
+	facts, err := self.provider.importObservation(ctx, target, period)
+	if err != nil || facts == nil || facts.uncertain || facts.revision == (Id{}) || !facts.exclusive || facts.holds == nil ||
+		facts.target != target || facts.period != period || facts.memberId != self.scope.memberId ||
+		facts.billingAgentId != receipt.billingAgentId || facts.snapshot.String() != receipt.Reference.Snapshot || facts.seal != receipt.Seal {
+		return nil, ErrProgramImportChanged
+	}
+	observation := *facts
+	observation.holds = maps.Clone(facts.holds)
+	observation.commands = maps.Clone(facts.commands)
+	return &programImportFacts{target: target, lifecycle: lifecycle, card: card, view: view, observation: &observation}, self.liveCurrent(ctx)
+}
+
+// The only process that can offer Talk is the named headless agent of
+// the verified guest. Opening it later also checks the signed SSH roster.
+func (self *programImportFacts) state(receipt *ProgramImportProgress) (*programImportState, error) {
+	observed := self.observation
+	b := programImportBinding{MemberId: observed.memberId, ProgramId: receipt.programId, EntryId: receipt.installedEntryId,
+		EnclaveId: self.target.EnclaveId, Incarnation: self.target.Incarnation, Snapshot: observed.snapshot, Seal: observed.seal,
+		BillingAgentId: observed.billingAgentId, Revision: observed.revision}
+	state := &programImportState{pricePerHour: self.view.PricePerHour}
+	switch self.view.State {
+	case protocol.EnclaveState_ENCLAVE_STATE_RUNNING:
+		b.Phase = "ready"
+		state.canStop = self.card.CanStop
+		a := observed.agent
+		if !observed.restored || !observed.tainted || !observed.gatewayOnly || observed.failure != "" || self.card.Unreachable || self.view.Unreachable ||
+			a.Id == (Id{}) || a.Id == observed.billingAgentId || a.Run == (Id{}) || a.Parent != nil ||
+			a.Name != receipt.Reference.Name || a.Model != receipt.Reference.Fields.Model || !a.Status.valid() || a.Status == AgentStateOffline {
+			return nil, ErrProgramImportChanged
+		}
+		if a.Status != AgentStateIdle {
+			b.Phase = "running"
+		}
+		b.AgentId = a.Id
+		state.runId, state.session, state.agentName = a.Run, a.Run, a.Name
+		state.commands = maps.Clone(observed.commands)
+	case protocol.EnclaveState_ENCLAVE_STATE_STOPPING:
+		b.Phase = "stopping"
+	case protocol.EnclaveState_ENCLAVE_STATE_STOPPED:
+		b.Phase = "stopped"
+	case protocol.EnclaveState_ENCLAVE_STATE_FAILED:
+		b.Phase = "failed"
+		state.failure, _ = importFailure(observed.failure)
+		state.canRetry = self.card.CanStart && state.failure == "start"
+	default:
+		return nil, ErrProgramImportUnavailable
+	}
+	state.binding = b
+	return state, nil
+}
+
+// Merge a provider revision and a local proposal without exposing a
+// process credential. Any different incarnation discards the proposal.
+func (self *programImportLiveRegistry) attach(state *programImportState) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	b := state.binding
+	control := self.programIdControls[b.ProgramId]
+	if control == nil || control.source != b {
+		if control != nil && control.source.EntryId == b.EntryId && control.source.Incarnation > b.Incarnation {
+			return ErrProgramImportChanged
+		}
+		control = &programImportControl{source: b, revision: NewId()}
+		self.programIdControls[b.ProgramId] = control
+	}
+	state.binding.Revision = control.revision
+	state.pull, state.service = control.pull, control.service
+	if control.pending {
+		state.canRetry, state.canStop = false, false
+		state.session = Id{}
+		state.pull, state.service = nil, nil
+	}
+	return nil
+}
+
+// Rebuild one card. Read-only callers never register a runtime, stop
+// a machine, or start an agent on the strength of a displayed name.
+func (self *programImportOwner) importState(ctx context.Context, entryId Id) (*programImportState, error) {
+	if entryId == (Id{}) {
+		return nil, ErrProgramImportChanged
+	}
+	install, err := self.installation(ctx, entryId, Id{}, ProgramSha256{})
+	if err != nil {
+		return nil, err
+	}
+	receipt := install.receipt
+	facts, err := self.importFacts(ctx, receipt, self.importClock().Now().UTC().Format("2006-01"))
+	if err != nil {
+		return nil, err
+	}
+	state, err := facts.state(receipt)
+	if err != nil {
+		return nil, err
+	}
+	if state.session != (Id{}) {
+		state.enclave, err = self.provider.importGuest(ctx, facts.target, entryId)
+		if err != nil || state.enclave == nil {
+			return nil, ErrProgramImportUnavailable
+		}
+	}
+	if err := self.checkLiveEntry(ctx, receipt); err != nil {
+		return nil, err
+	}
+	if err := self.live.attach(state); err != nil {
+		return nil, err
+	}
+	return state, ctx.Err()
+}
+
+// Reserve one exact action. Do not repeat an uncertain effect. The
+// provider must supply a new reconciled revision before another attempt.
+func (self *programImportLiveRegistry) claim(b programImportBinding, action string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.programIdControls[b.ProgramId].claim(b, action)
+}
+
+// The registry lock protects the revision and pending reviews together.
+func (self *programImportControl) claim(b programImportBinding, action string) error {
+	if self == nil || self.pending || b.Revision != self.revision {
+		return ErrProgramImportChanged
+	}
+	b.Revision = self.source.Revision
+	if self.source != b {
+		return ErrProgramImportChanged
+	}
+	switch action {
+	case "stop", "start":
+		self.pending = true
+		self.pull, self.service = nil, nil
+	case "pull":
+		self.pull, self.service = nil, nil
+	case "raise":
+		// The person can still review a waiting pull against fresh terms.
+	default:
+		return ErrProgramImportChanged
+	}
+	self.revision = NewId()
+	self.raise = nil
+	return nil
+}
+
+// Reacquire both the enrolled guest and the signed installation inside
+// the shared mutation reservation, before the first irreversible step.
+func (self *programImportOwner) currentControl(ctx context.Context, b programImportBinding) (*programImportFacts, *ProgramImportProgress, error) {
+	install, err := self.installation(ctx, b.EntryId, Id{}, ProgramSha256{})
+	if err != nil {
+		return nil, nil, err
+	}
+	facts, err := self.importFacts(ctx, install.receipt, self.importClock().Now().UTC().Format("2006-01"))
+	if err != nil {
+		return nil, nil, err
+	}
+	active, err := facts.state(install.receipt)
+	if err != nil || self.live.attach(active) != nil || active.binding != b {
+		return nil, nil, ErrProgramImportChanged
+	}
+	if err := self.checkLiveEntry(ctx, install.receipt); err != nil {
+		return nil, nil, err
+	}
+	return facts, install.receipt, nil
+}
+
+// Use the normal keeper stop. Nothing here deletes the sealed snapshot.
+func (self *programImportOwner) stopImport(ctx context.Context, b programImportBinding) error {
+	if !self.live.mutation.TryLock() {
+		return ErrProgramImportChanged
+	}
+	defer self.live.mutation.Unlock()
+	facts, _, err := self.currentControl(ctx, b)
+	if err != nil {
+		return err
+	}
+	if !facts.card.CanStop || !facts.card.Running || facts.lifecycle.RequestStop == nil {
+		return ErrProgramImportChanged
+	}
+	if err := self.live.claim(b, "stop"); err != nil {
+		return err
+	}
+	return facts.lifecycle.stopReviewed(ctx, facts.target, facts.card, EnclaveStopRecord{Cause: EnclaveStopPerson}, func() bool {
+		return self.liveCurrent(ctx) == nil
+	})
+}
+
+// No paid operation may borrow a related program's budget or use a
+// reservation left over from a different run.
+func (self *programImportOwner) checkImportPayment(ctx context.Context, receipt *ProgramImportProgress) error {
+	id, err := ParseId(receipt.Reference.Enclave)
+	snapshot, ok := agentxSha256(receipt.Reference.Snapshot)
+	if err != nil || !ok {
+		return ErrProgramImportChanged
+	}
+	charges, err := self.ImportCharges(ctx, id, snapshot)
+	if err != nil {
+		return err
+	}
+	budget, err := charges.budget(self.importClock().Now(), id, snapshot, receipt.Reference.Fields.BudgetMonth)
+	if err != nil || charges.ProgramId != receipt.programId || charges.BillingAgentId != receipt.billingAgentId {
+		return ErrProgramImportChanged
+	}
+	if !charges.admits(budget) {
+		return ErrProgramImportBudget
+	}
+	return ctx.Err()
+}
+
+// A retry is a personal start for this exact reconciled failure. Recheck
+// capacity through the lifecycle, then restore and verify before binding.
+func (self *programImportOwner) retryImport(ctx context.Context, b programImportBinding) error {
+	if !self.live.mutation.TryLock() {
+		return ErrProgramImportChanged
+	}
+	defer self.live.mutation.Unlock()
+	facts, receipt, err := self.currentControl(ctx, b)
+	if err != nil {
+		return err
+	}
+	if b.Phase != "failed" || facts.observation.failure != "start" {
+		return ErrProgramImportChanged
+	}
+	return self.startImport(ctx, b, facts, receipt, &programImportWake{person: true})
+}
+
+// The enrolled source identifies the sender of a real message. For a
+// non-person send it keeps one dedicated native tool session on that
+// call and discards the entire wake when the call ends.
+type programImportWake struct {
+	person bool
+	tools  *EnclaveTools
+	review *programImportWakeReview
+}
+
+// Only the exact original live call can resume its kind 19 request.
+type programImportWakeReview struct {
+	binding programImportBinding
+	tools   *EnclaveTools
+	id      Id
+	pending *EnclaveToolPending
+}
+
+// Consume any previous proof before rechecking. A changed call cannot
+// present the original request or automatically file a replacement.
+func (self *programImportWake) enter(member *Sidecar, b programImportBinding) error {
+	review := self.review
+	self.review = nil
+	tools := self.tools
+	if self.person {
+		if tools != nil || review != nil {
+			return ErrProgramImportChanged
+		}
+		return nil
+	}
+	if tools == nil || tools.core != member || member == nil || tools.run == (Id{}) || tools.agent == (Id{}) {
+		return ErrProgramImportChanged
+	}
+	if review == nil {
+		if tools.pending != nil {
+			return ErrProgramImportChanged
+		}
+		return nil
+	}
+	if review.binding != b || review.tools != tools || review.pending == nil || tools.PendingLaunch(review.id) != review.pending {
+		return ErrProgramImportChanged
+	}
+	return nil
+}
+
+// The owner keeps both hooks private. The provider checks payment before
+// each turn and paid operation and on every change in charges or holds.
+// It invokes wake only for an authenticated send, never for opening Talk.
+type programImportPayments struct {
+	check func(context.Context) error
+	wake  func(context.Context, *programImportWake) error
+}
+
+// Bind the observed incarnation once. Each new guest replaces these
+// callbacks after restore. An old callback cannot wake or stop a successor.
+func (self *programImportOwner) bindImportPayments(ctx context.Context, b programImportBinding) error {
+	current := func(ctx context.Context) (*programImportState, error) {
+		state, err := self.importState(ctx, b.EntryId)
+		if err != nil {
+			return nil, err
+		}
+		active := state.binding
+		if active.Incarnation != b.Incarnation || active.ProgramId != b.ProgramId || active.EntryId != b.EntryId ||
+			active.EnclaveId != b.EnclaveId || active.MemberId != b.MemberId || active.BillingAgentId != b.BillingAgentId ||
+			active.Seal != b.Seal || active.Snapshot != b.Snapshot || active.AgentId != (Id{}) && active.AgentId != b.AgentId {
+			return nil, ErrProgramImportChanged
+		}
+		return state, nil
+	}
+	hooks := programImportPayments{}
+	hooks.check = func(ctx context.Context) error {
+		state, err := current(ctx)
+		if err != nil {
+			return err
+		}
+		if state.session == (Id{}) || !state.canStop {
+			return ErrProgramImportUnavailable
+		}
+		facts, receipt, err := self.currentControl(ctx, state.binding)
+		if err != nil {
+			return err
+		}
+		if err := self.checkImportPayment(ctx, receipt); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.Join(err, self.stopImport(ctx, state.binding))
+		}
+		if !facts.card.Running || receipt.CheckInstall(ctx, state.enclave) != nil {
+			return ErrProgramImportChanged
+		}
+		return self.checkLiveEntry(ctx, receipt)
+	}
+	hooks.wake = func(ctx context.Context, wake *programImportWake) error {
+		if wake == nil || !self.live.mutation.TryLock() {
+			return ErrProgramImportChanged
+		}
+		defer self.live.mutation.Unlock()
+		state, err := current(ctx)
+		if err != nil {
+			wake.review = nil
+			return err
+		}
+		if err := wake.enter(self.member, state.binding); err != nil {
+			return err
+		}
+		if state.binding.Phase != "stopped" {
+			return ErrProgramImportChanged
+		}
+		facts, receipt, err := self.currentControl(ctx, state.binding)
+		if err != nil {
+			return err
+		}
+		return self.startImport(ctx, state.binding, facts, receipt, wake)
+	}
+	if _, err := current(ctx); err != nil {
+		return err
+	}
+	return self.provider.bindImportPayments(ctx, b, hooks)
+}
+
+// Personal starts use the keeper's verified authority. A run first has
+// to spend the normal signed start action, even if the price is unchanged.
+func (self *programImportOwner) startImport(ctx context.Context, b programImportBinding, facts *programImportFacts, receipt *ProgramImportProgress, wake *programImportWake) error {
+	if !facts.card.CanStart {
+		return ErrProgramImportChanged
+	}
+	ref := receipt.Reference
+	model, err := self.GatewayModel(ctx, ref.Fields.Harness, ref.Task, ref.Fields.Model)
+	if err != nil || model != ref.Fields.Model {
+		return ErrProgramImportChanged
+	}
+	if err := self.checkImportPayment(ctx, receipt); err != nil {
+		return err
+	}
+	var next EnclaveLifecycleTarget
+	if wake.person {
+		if err := self.live.claim(b, "start"); err != nil {
+			return err
+		}
+		next, err = facts.lifecycle.Start(ctx, facts.target, SidecarActConfirmed)
+		if err != nil {
+			return err
+		}
+	} else {
+		read, err := facts.lifecycle.Store.Read(ctx, b.EnclaveId)
+		if err != nil || read == nil || read.File == nil {
+			return ErrProgramImportChanged
+		}
+		prior, _, err := enclaveKeeperTarget(read.File, facts.lifecycle.Store.settings)
+		if err != nil || prior != facts.target {
+			return ErrProgramImportChanged
+		}
+		tools := wake.tools
+		req, err := tools.Start(ctx, read.File.Name)
+		if err != nil {
+			return err
+		}
+		fields := req.Action.Action.GetEnclave()
+		if req.Kind != SidecarActionEnclaveCreate || req.Uses != 1 || !bytes.Equal(fields.GetEnclaveId(), b.EnclaveId.Bytes()) ||
+			fields.GetIncarnation() != b.Incarnation+1 {
+			return ErrProgramImportChanged
+		}
+		action, err := NewSidecarAction(req.Action, req.PolicyRisk, req.AgentAskedRisk, &tools.run, &tools.agent)
+		if err != nil {
+			return err
+		}
+		if err := self.checkLiveEntry(ctx, receipt); err != nil {
+			return err
+		}
+		action.Effect, action.Uses = req.Effect, req.Uses
+		action.mayReserve = func(id Id) bool {
+			return id != (Id{}) && ctx.Err() == nil && self.live.claim(b, "start") == nil
+		}
+		if err := self.member.Authorize(ctx, action, nil); err != nil {
+			var waiting *ApprovalPendingError
+			if errors.As(err, &waiting) && ctx.Err() == nil {
+				pending := tools.PendingLaunch(waiting.ApprovalId)
+				if pending == nil {
+					return ErrProgramImportChanged
+				}
+				wake.review = &programImportWakeReview{binding: b, tools: tools, id: waiting.ApprovalId, pending: pending}
+			}
+			return err
+		}
+		if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {
+			return ErrEnclaveLaunchPending
+		}
+		current, err := facts.lifecycle.Store.Read(ctx, b.EnclaveId)
+		if err != nil || current == nil || current.File == nil {
+			return ErrProgramImportChanged
+		}
+		next, _, err = enclaveKeeperTarget(current.File, facts.lifecycle.Store.settings)
+		if err != nil || next.EnclaveId != b.EnclaveId || next.Incarnation != b.Incarnation+1 || next.SidecarId == facts.target.SidecarId {
+			return ErrProgramImportChanged
+		}
+	}
+	fail := func(cause error) error {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.member.settings.Enclave.JoiningTimeout)
+		defer cancel()
+		return errors.Join(cause, facts.lifecycle.Stop(cleanup, next, SidecarActConfirmed, EnclaveStopRecord{Cause: EnclaveStopPerson}))
+	}
+	if err := self.checkLiveEntry(ctx, receipt); err != nil {
+		return fail(err)
+	}
+	restored, err := self.provider.importRestore(ctx, next, b.Snapshot)
+	if err != nil || restored != b.Snapshot {
+		return fail(ErrProgramImportChanged)
+	}
+	guest, err := self.provider.importGuest(ctx, next, b.EntryId)
+	if err != nil || receipt.CheckInstall(ctx, guest) != nil {
+		return fail(ErrProgramImportChanged)
+	}
+	if err := self.checkImportPayment(ctx, receipt); err != nil {
+		return fail(err)
+	}
+	if err := self.bindImportRuntime(ctx, ref); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// Store one immutable checked proposal under the exact installed run.
+// Another proposal must wait for a decision or a new run.
+func (self *programImportOwner) stageImportPull(ctx context.Context, b programImportBinding, review *programPullReview, host programPullHost) error {
+	if review == nil || host == nil || !self.live.mutation.TryLock() {
+		return ErrProgramImportChanged
+	}
+	defer self.live.mutation.Unlock()
+	facts, receipt, err := self.currentControl(ctx, b)
+	if err != nil {
+		return err
+	}
+	p := review.proposal.clone()
+	if p.Program != b.ProgramId || p.ImportEntry != b.EntryId.String() || p.ImportName != receipt.Reference.Name ||
+		p.Run == (Id{}) || p.Run != facts.observation.agent.Run {
+		return ErrProgramImportChanged
+	}
+	checked, err := p.review(ctx, host, review.secrets)
+	if err != nil || checked.digest != review.digest {
+		return ErrProgramImportChanged
+	}
+	if err := self.checkLiveEntry(ctx, receipt); err != nil {
+		return err
+	}
+	self.live.stateLock.Lock()
+	defer self.live.stateLock.Unlock()
+	control := self.live.programIdControls[b.ProgramId]
+	if control == nil || control.revision != b.Revision || control.pull != nil || control.pending {
+		return ErrProgramImportChanged
+	}
+	control.pull, control.service, control.revision = checked, host, NewId()
+	control.raise = nil
+	return nil
+}
+
+// The person's tap binds both exact branch bytes and the full kind 26
+// action. Delivery repeats the independent permit and branch checks.
+func (self *programImportOwner) confirmImportPull(ctx context.Context, b programImportBinding, proposal programPullProposal) error {
+	if !self.live.mutation.TryLock() {
+		return ErrProgramImportChanged
+	}
+	defer self.live.mutation.Unlock()
+	state, err := self.importState(ctx, b.EntryId)
+	if err != nil || state.binding != b || state.pull == nil || state.service == nil || proposal.Run != state.runId {
+		return ErrProgramImportChanged
+	}
+	checked, err := proposal.clone().review(ctx, state.service, state.pull.secrets)
+	if err != nil || checked.digest != state.pull.digest {
+		return ErrProgramImportChanged
+	}
+	if err := self.authorizeImportPull(ctx, b, checked, state.service); err != nil {
+		return err
+	}
+	return self.live.claim(b, "pull")
+}

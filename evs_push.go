@@ -560,6 +560,24 @@ func (self *EvsRepo) sendSealedNoting(ctx context.Context, sealed *EvsSealedWrit
 	return self.sendSealedChecked(ctx, sealed, rebuilds, note, beforePost, nil)
 }
 
+// Only a trusted dispatcher installs this callback. Its lifetime ends
+// with the executing run, so it cannot be serialized into a write queue.
+type evsExecutionCheckKey struct{}
+
+// Compose the runtime deadline with the existing signed statement check.
+// A multipart push and each transport resend call the same guard.
+func (self *evsPushAttempt) bindExecution(check func() error) {
+	previous := self.beforeSend
+	self.beforeSend = func() error {
+		if previous != nil {
+			if err := previous(); err != nil {
+				return err
+			}
+		}
+		return check()
+	}
+}
+
 // Sends a sealed write with its optional file-write guard and the existing git journaling hooks.
 func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWrite, rebuilds *int, note func(pushId Id), beforePost func(attempt *evsPushAttempt) error, guard *evsFileWriteGuard) (Id, *protocol.EvsPushReply, error) {
 	if *rebuilds == 0 {
@@ -584,12 +602,21 @@ func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWri
 		if err := evsStorageCheckOf(ctx).beforeUpload(ctx, self.client.hostedCompute(), sealed); err != nil {
 			return pushId, nil, err
 		}
+		execution, _ := ctx.Value(evsExecutionCheckKey{}).(func() error)
+		if execution != nil {
+			if err := execution(); err != nil {
+				return pushId, nil, err
+			}
+		}
 		if err := self.uploadSegments(ctx, sealed, pushId); err != nil {
 			return pushId, nil, err
 		}
 		attempt, err := self.buildPushChecked(ctx, sealed, pushId, guard)
 		if err != nil {
 			return pushId, nil, err
+		}
+		if execution != nil {
+			attempt.bindExecution(execution)
 		}
 		if beforePost != nil {
 			// the local tier journals the attempt here, durably, before its statement's first POST (8.2.8)
