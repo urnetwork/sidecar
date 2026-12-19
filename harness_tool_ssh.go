@@ -83,7 +83,11 @@ func (self *harnessSshExec) prepare(ctx context.Context, call *HarnessCall, args
 	if err != nil {
 		return nil, err
 	}
-	return tools.PrepareSshExec(ctx, self.Name(), in, sshExecProgress(update))
+	var native *HarnessRun
+	if call.profile == HarnessProfileLocal {
+		native = call.run
+	}
+	return tools.prepareSshExec(ctx, self.Name(), in, sshExecProgress(update), native)
 }
 
 // A failed read cannot authorize a write. Outward rechecks the same

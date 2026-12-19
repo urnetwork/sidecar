@@ -75,6 +75,7 @@ func (self SshExecInput) operation(settings *HarnessSettings) (*sshOperation, er
 // A stored outcome has no output and never reconstructs an invocation.
 type SshExecTool struct {
 	tools      *EnclaveTools
+	native     *HarnessRun
 	route      *sshCommandRoute
 	reach      *harnessCrossingView
 	op         sshOperation
@@ -111,6 +112,35 @@ func sshExecOutward(file *RunFile, view *harnessCrossingView) bool {
 // Reconstruct the exact signed content including target, cwd and
 // stdin. No user-entered secret or expanded credential enters it.
 func (self *SshExecTool) action() (*StoredCanonicalAction, error) {
+	var matcher *SecretMatcher
+	if self.tools != nil {
+		matcher = self.tools.commandMatcher(&self.op)
+		if matcher == nil {
+			return nil, ErrSshCommandRefused
+		}
+	}
+	return self.actionWithMatcher(matcher)
+}
+
+// The authenticated native loop alone can supply the live run. A
+// process adapter with the same name or run file still needs a person.
+func (self *SshExecTool) nativeCommand() bool {
+	run, tools, file := self.native, self.tools, self.run
+	if run == nil || run.runs == nil || run.schedule != nil || run.scheduleRestricted ||
+		file == nil || !file.NativeHarness || file.Harness != HarnessRunHarnessName || file.Scheduled || !file.Tainted ||
+		len(file.Marks) != 0 || file.RunId == (Id{}) || file.RunId != run.Id() || !run.Tainted() ||
+		self.tool != "ssh_exec" || self.op.operation != "exec" || self.op.user != "agent" ||
+		tools == nil || tools.place == nil || tools.run != file.RunId || tools.agent == (Id{}) || tools.agent != run.AgentId() ||
+		!self.reach.valid() || tools.place.memberId != self.reach.sponsor {
+		return false
+	}
+	marks, err := run.Marks()
+	return err == nil && marks == 0
+}
+
+// Use the device's current witness only on its own verified command.
+// A nil interface deliberately keeps the mandatory secret rule.
+func (self *SshExecTool) actionWithMatcher(matcher *SecretMatcher) (*StoredCanonicalAction, error) {
 	view := self.reach
 	if !view.valid() || self.run == nil || !sshExecOutward(self.run, view) || !view.reaches() {
 		return nil, ErrSshCommandRefused
@@ -146,6 +176,9 @@ func (self *SshExecTool) action() (*StoredCanonicalAction, error) {
 		return nil, ErrSshCommandRefused
 	}
 	facts := &SafetyAutoFacts{Text: self.op.exec.Command + "\n" + send.Cwd + "\n" + send.Stdin}
+	if matcher != nil && self.nativeCommand() {
+		facts.Secrets = matcher
+	}
 	return NewCanonicalAction(&protocol.CanonicalAction{Kind: uint32(SidecarActionTaintedSend), Version: canonicalActionVersionCompute,
 		Tool: self.tool, Subject: view.guest.Bytes(), Enclave: view.enclave, EgressMode: egress, Send: send, BodySha256: digest[:],
 		TaintReasons: reasons, Auto: SafetyAutoFields(SidecarActionTaintedSend, facts, nil)})
@@ -153,14 +186,27 @@ func (self *SshExecTool) action() (*StoredCanonicalAction, error) {
 
 // Before hashing any command, reject values that match this device's
 // protected credential material even if entered literally.
-func (self *EnclaveTools) safeCommand(op *sshOperation) bool {
+func (self *EnclaveTools) commandMatcher(op *sshOperation) *SecretMatcher {
 	matcher, err := self.core.SecretMatcher()
-	return err == nil && matcher != nil && !matcher.Matches([]byte(op.exec.Command)) && !matcher.Matches([]byte(op.exec.Cwd)) && !matcher.Matches(op.exec.Stdin)
+	if err != nil || !op.safeCommand(matcher) {
+		return nil
+	}
+	return matcher
+}
+
+// Check each unescaped value separately before a hash can be taken.
+func (self *sshOperation) safeCommand(matcher *SecretMatcher) bool {
+	return matcher != nil && !matcher.Matches([]byte(self.exec.Command)) && !matcher.Matches([]byte(self.exec.Cwd)) && !matcher.Matches(self.exec.Stdin)
 }
 
 // Review without sending. Only the registered caller selects the entry
 // point. Neither a proxy nor a weaker transport is a usable fallback.
 func (self *EnclaveTools) PrepareSshExec(ctx context.Context, tool string, args SshExecInput, progress func()) (*SshExecTool, error) {
+	return self.prepareSshExec(ctx, tool, args, progress, nil)
+}
+
+// Keep the native witness private to the authenticated before-hook.
+func (self *EnclaveTools) prepareSshExec(ctx context.Context, tool string, args SshExecInput, progress func(), native *HarnessRun) (*SshExecTool, error) {
 	switch tool {
 	case "ssh_exec", "enclave_exec", "ur ssh", "ur enclave ssh":
 	default:
@@ -171,7 +217,7 @@ func (self *EnclaveTools) PrepareSshExec(ctx context.Context, tool string, args 
 		return nil, ErrSshCommandRefused
 	}
 	op, err := args.operation(self.core.settings.Harness)
-	if err != nil || !self.safeCommand(op) {
+	if err != nil || self.commandMatcher(op) == nil {
 		return nil, ErrSshCommandRefused
 	}
 	route, err := self.core.resolveSshCommand(ctx, args.Host, "agent")
@@ -194,7 +240,7 @@ func (self *EnclaveTools) PrepareSshExec(ctx context.Context, tool string, args 
 	if _, err := op.scope(self.core.settings.Ssh, HarnessRunOrigin(self.run, self.agent, file.Tainted)); err != nil {
 		return nil, err
 	}
-	cmd := &SshExecTool{tools: self, tool: tool, route: route, reach: view, run: file, op: *op, disclosure: version, progress: progress}
+	cmd := &SshExecTool{tools: self, native: native, tool: tool, route: route, reach: view, run: file, op: *op, disclosure: version, progress: progress}
 	if sshExecOutward(file, view) {
 		cmd.request, err = cmd.action()
 		if err != nil {
@@ -210,7 +256,11 @@ func (self *SshExecTool) current(ctx context.Context) bool {
 	defer self.lock.Unlock()
 	file := self.tools.current(ctx)
 	if file == nil || file.Tainted != self.run.Tainted || file.Scheduled != self.run.Scheduled || !slices.Equal(file.TaintReasons, self.run.TaintReasons) ||
-		!self.tools.safeCommand(&self.op) {
+		file.NativeHarness != self.run.NativeHarness || file.Harness != self.run.Harness || !slices.Equal(file.Marks, self.run.Marks) ||
+		self.tools.commandMatcher(&self.op) == nil {
+		return false
+	}
+	if self.request != nil && len(self.request.Action.GetAuto().GetRules()) == 0 && !self.nativeCommand() {
 		return false
 	}
 	v, err := self.tools.disclosure(ctx, self.reach.enclave.Provider)
