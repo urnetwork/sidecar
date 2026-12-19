@@ -229,6 +229,9 @@ func (self *harnessAgent) correctedPath(plan *AgentWorkPlan) time.Duration {
 		percent := self.harness.durations.correction(self.durationKey(step), self.harness.settings.Deadline.HistoryCount, self.controls.DeadlineEstimatePercent)
 		fitted.Steps[i].Estimate = harnessDueMinutes(harnessCorrectedMinutes(step.Estimate, percent))
 	}
+	if self.harness.hosts != nil {
+		return self.fittedMinutes(fitted)
+	}
 	graph, err := fitted.Graph()
 	if err != nil {
 		return time.Duration(math.MaxInt64)

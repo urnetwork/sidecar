@@ -33,6 +33,7 @@ const (
 	HarnessEventUiRequest        HarnessEventType = "ui_request"
 	HarnessEventUiResponse       HarnessEventType = "ui_response"
 	HarnessEventWorkUpdate       HarnessEventType = "work_update"
+	HarnessEventHosts            HarnessEventType = "hosts"
 	HarnessEventJobStart         HarnessEventType = "job_start"
 	HarnessEventJobUpdate        HarnessEventType = "job_update"
 	HarnessEventJobEnd           HarnessEventType = "job_end"
@@ -90,6 +91,11 @@ func (self *HarnessEvent) WithholdWork() *HarnessEvent {
 			event.fields.remove(name)
 		}
 		event.fields.set("withheld", true)
+		return event
+	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventSkeleton, HarnessEventPlanCut:
+		event := newHarnessEventOf(self.Type, "withheld", true)
+		event.Agent = self.Agent
+		event.Seq = self.Seq
 		return event
 	case HarnessEventWorkUpdate:
 		event := self.Clone()

@@ -85,6 +85,7 @@ const (
 
 	HarnessRpcHello           = "ur_hello"
 	HarnessRpcListAgents      = "ur_list_agents"
+	HarnessRpcHosts           = "ur_hosts"
 	HarnessRpcLaunchAgent     = "ur_launch_agent"
 	HarnessRpcManageSubscribe = "ur_subscribe"
 	HarnessRpcContinue        = "ur_continue"
@@ -107,7 +108,7 @@ var (
 		HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp, HarnessRpcAbort, HarnessRpcGetState, HarnessRpcGetMessages,
 	}
 	harnessRpcManageCommands = append(slices.Clone(harnessRpcManageAgentCommands),
-		HarnessRpcListAgents, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue)
+		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue)
 )
 
 var (

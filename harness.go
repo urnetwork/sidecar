@@ -216,6 +216,8 @@ func RegisterHarnessTurnHook(name string, hook HarnessTurnHook) {
 
 // What a Harness is built on.
 type HarnessArgs struct {
+	// An absent pool means this caller cannot place work on a separate host.
+	Hosts *HarnessHostPool
 	// A content-free notification after the first successful checkpoint.
 	FirstPassWake func()
 	// Nil takes DefaultHarnessSettings.
@@ -456,6 +458,9 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
+	tokens          harnessJobTokens
+	hosts           *HarnessHostPool
+	workspaceRate   harnessVolumeRate
 	firstPassWake   func()
 	deadlineZone    *time.Location
 	durations       harnessDurationHistory
@@ -549,6 +554,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		workspaceParent = os.TempDir()
 	}
 	harness := &Harness{
+		hosts:           args.Hosts,
 		firstPassWake:   args.FirstPassWake,
 		deadlineZone:    args.DeadlineZone,
 		settings:        settings,
@@ -663,7 +669,7 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 // The harness alone owns questions, wait records and the state of a parked action.
 func harnessOwnsRunEvent(event *HarnessEvent) bool {
 	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventWait ||
-		event.Type == HarnessEventSkeleton || event.Type == HarnessEventPlanCut || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
+		event.Type == HarnessEventHosts || event.Type == HarnessEventSkeleton || event.Type == HarnessEventPlanCut || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
 		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
 }
 
@@ -798,5 +804,6 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.tokens.close()
 	self.subscribers.close()
 }

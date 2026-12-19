@@ -14,6 +14,7 @@ import (
 // One invocation keeps its original pass and prompt across rechecks of the
 // action's keys or its approval. The agent's deadline lock guards the fields.
 type harnessTimedAction struct {
+	child    bool
 	itemStop time.Time
 	first    bool
 	agent    *harnessAgent
@@ -26,6 +27,22 @@ type harnessTimedAction struct {
 // Bind the clock early enough to cover a tool's preflight and its job queue.
 func (self *harnessAgent) watchLater(cancel func()) *harnessTimedAction {
 	return self.watchRunLimit(false, cancel)
+}
+
+// A remote child has no local parent pointer on its executing host.
+// The source tracks changes to the parent's wrap-up independently.
+func (self *harnessAgent) watchChildLimit(cancel func()) *harnessTimedAction {
+	item := self.activeItemClock(self.harness.clock.Now())
+	state := &self.deadline
+	state.lock.Lock()
+	defer state.lock.Unlock()
+	action := &harnessTimedAction{agent: self, child: true, cancel: cancel, itemStop: item.Due}
+	if state.actions == nil {
+		state.actions = map[*harnessTimedAction]bool{}
+	}
+	state.actions[action] = true
+	action.armWithLock(state.current)
+	return action
 }
 
 // First-pass waits get the same grace decision as the next turn boundary.
@@ -60,6 +77,9 @@ func (self *harnessTimedAction) armWithLock(clock HarnessDeadline) {
 		self.stop = nil
 	}
 	self.due = clock.Due
+	if self.child {
+		self.due = clock.WrapAt
+	}
 	if self.first && clock.FirstReady.IsZero() && !clock.GraceEnd.IsZero() {
 		self.due = clock.GraceEnd
 	}

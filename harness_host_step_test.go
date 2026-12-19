@@ -1,0 +1,290 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+// Exercise real placement, the native parent queue and controlled
+// settlement with no daemon, host credentials or external model.
+package sidecar
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A fake transport with a test-controlled completion.
+type testPlacedChild struct {
+	parent   *harnessAgent
+	check    func(context.Context, *harnessAgent, string) (string, error)
+	finish   func()
+	read     func()
+	canceled chan struct{}
+}
+
+// The fake remote ran the declared check.
+func (self *testPlacedChild) Checked() bool { return true }
+
+// Only the placement's cancellation callback owns this channel.
+func (self *testPlacedChild) Cancel() { close(self.canceled) }
+
+// The test drives completion independently from the turn.
+func (self *testPlacedChild) onDone(settled func()) { self.finish = settled }
+
+// Simulate a change to the authenticated session during the reply.
+func (self *testPlacedChild) parentAnswer(ctx context.Context) (*HarnessOrigin, string, error) {
+	if self.read != nil {
+		self.read()
+	}
+	canonical, err := self.check(ctx, self.parent, "true")
+	return HarnessRunOrigin(Id{3}, Id{4}, true), canonical, err
+}
+
+// A real work_plan tool is the entire signed ceiling for the step.
+// The local CPU is fully occupied, so the independent short work can move.
+func testHarnessPortableStep(t *testing.T) (*harnessAgent, *testPlacedChild, *bool) {
+	t.Helper()
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	local, remote := testHarnessHostSample(world.clock, Id{1}), testHarnessHostSample(world.clock, Id{2})
+	local.Load = 1
+	pool := testHarnessHostPool(t, world.clock, &local, &remote).hosts
+	world.harness.hosts = pool
+	now := world.clock.Now()
+	agent.startDeadline(&harnessInput{requested: now, text: "in 20 minutes", origin: HarnessPersonOrigin()})
+	wrap := agent.deadlineSnapshot(now).WrapAt
+	child := &testPlacedChild{canceled: make(chan struct{})}
+	allowed := true
+	source := pool.sources[remote.SidecarId]
+	source.Enclave = agent.profile == HarnessProfileEnclave
+	source.Allowed = func(ctx context.Context) bool { return allowed && ctx.Err() == nil }
+	source.launch = func(ctx context.Context, parent *harnessAgent, spec *HarnessLaunchSpec) (harnessPlacedChild, error) {
+		if parent != agent || !spec.Deadline.Equal(wrap) || wrap.IsZero() || ctx.Err() != nil {
+			t.Fatalf("launch escaped parent or deadline: %+v", spec)
+		}
+		check, err := parent.harness.remoteReader(spec.AnswerSchema, nil)
+		if err != nil {
+			return nil, err
+		}
+		child.parent, child.check = parent, check
+		return child, nil
+	}
+	pool.sources[source.SidecarId] = source
+	pool.hosts[source.SidecarId].source = source
+	ctx, err := agent.startRun()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		agent.stateLock.Lock()
+		agent.steering = nil
+		agent.stateLock.Unlock()
+		agent.endRun()
+	})
+	step := AgentWorkStep{Id: "answer", Title: "Compare", Estimate: 1, Agent: &AgentWorkLaunch{Model: "model", Instructions: "Compare", AnswerSchema: []byte(`{"type":"boolean"}`), Tools: []string{AgentToolWorkPlan}}}
+	receipt := &harnessStepReceipt{Goal: 1, Step: step.Id, State: AgentWorkDoing, Launch: "checked"}
+	spec := &HarnessLaunchSpec{Name: "step-checked", AnswerSchema: step.Agent.AnswerSchema, Model: step.Agent.Model, Instructions: step.Agent.Instructions, Tools: step.Agent.Tools}
+	for _, pinned := range []AgentWorkStep{
+		{Id: step.Id, Agent: step.Agent, Makes: []string{"answer.txt"}},
+		{Id: step.Id, Agent: step.Agent, After: []string{"local"}},
+		{Id: step.Id, Agent: &AgentWorkLaunch{Workspace: "branch", Tools: step.Agent.Tools}},
+		{Id: step.Id, Agent: &AgentWorkLaunch{Tools: []string{"bash"}}},
+		{Id: step.Id, Agent: &AgentWorkLaunch{}},
+	} {
+		if agent.portableStep(pinned) {
+			t.Fatalf("moved pinned step %v", pinned)
+		}
+	}
+	if placed, err := agent.placeStep(ctx, receipt, step, spec); err != nil || !placed || child.finish == nil || len(pool.hosts[source.SidecarId].active) != 1 {
+		t.Fatalf("placement failed: placed=%v err=%v", placed, err)
+	}
+	return agent, child, &allowed
+}
+
+// DUE-19. The authenticated parent queue owns a terminal receipt exactly
+// once. Workspace work cannot piggyback on the permitted launch.
+func TestHarnessHostsPlaceIndependentStep(t *testing.T) {
+	agent, child, _ := testHarnessPortableStep(t)
+	child.finish()
+	child.finish()
+	if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkDone || !strings.Contains(agent.steering[0].text, "true") || !agent.run.Tainted() || !agent.run.readerValues("true") ||
+		len(agent.harness.hosts.hosts[Id{2}].active) != 0 {
+		t.Fatal("the checked child did not release its lease or settle exactly once")
+	}
+}
+
+// A revoked session may report failure, never its answer.
+func TestHarnessHostsPlacedStepRevoked(t *testing.T) {
+	agent, child, allowed := testHarnessPortableStep(t)
+	child.read = func() { *allowed = false }
+	child.finish()
+	if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkFailed || strings.Contains(agent.steering[0].text, "true") {
+		t.Fatal("revoked answer crossed the host boundary")
+	}
+}
+
+// Shrinking the parent's deadline reaches an already admitted remote
+// child before its previous timer and defeats a racing successful answer.
+func TestHarnessHostsPlacedStepWrap(t *testing.T) {
+	agent, child, _ := testHarnessPortableStep(t)
+	clock := agent.harness.clock.(*harnessTestClock)
+	now := clock.Now()
+	state := &agent.deadline
+	state.lock.Lock()
+	reading := state.current
+	reading.Due = now.Add(5 * time.Minute)
+	agent.setDeadlineWithLock(reading, now)
+	wrap := state.current.WrapAt
+	state.lock.Unlock()
+	if !wrap.Before(now.Add(5 * time.Minute)) {
+		t.Fatal("no wrap-up")
+	}
+	clock.Advance(max(0, wrap.Sub(now)))
+	select {
+	case <-child.canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the shortened clock did not stop the child")
+	}
+	child.finish()
+	if len(agent.steering) != 1 || agent.steering[0].step.State != AgentWorkFailed {
+		t.Fatal("expired child delivered")
+	}
+}
+
+// The transport sees only a terminal check from this exact child turn.
+func TestHarnessHostsTypedChildOutcome(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	reader, err := harnessCompileReader([]byte(`{"type":"boolean"}`), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.reader = reader
+	now := world.clock.Now()
+	if _, ok := agent.remoteChildWrapAt(now); ok {
+		t.Fatal("caller has no prompt")
+	}
+	agent.startDeadline(&harnessInput{requested: now, text: "in 20 minutes", origin: HarnessPersonOrigin()})
+	wrap, ok := agent.remoteChildWrapAt(now)
+	if !ok || wrap.IsZero() {
+		t.Fatal("no parent bound")
+	}
+	if _, ok := agent.remoteChildWrapAt(wrap); ok {
+		t.Fatal("child could start at the wrap boundary")
+	}
+	end := &harnessRunEnd{stopReason: HarnessStopEnded}
+	message := func(text string) *HarnessPiMessage {
+		return NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(text)}})
+	}
+	good := message("true")
+	if !agent.settledTypedAnswer([]*HarnessPiMessage{good}, end) || agent.settledTypedAnswer(nil, end) ||
+		agent.settledTypedAnswer([]*HarnessPiMessage{good, message("true and more")}, end) ||
+		agent.settledTypedAnswer([]*HarnessPiMessage{good}, &harnessRunEnd{stopReason: HarnessStopAborted}) {
+		t.Fatal("accepted an unchecked child")
+	}
+	agent.amplifier.checks.status = "failed"
+	if agent.settledTypedAnswer([]*HarnessPiMessage{good}, end) {
+		t.Fatal("valid type concealed failed checks")
+	}
+	agent.stateLock.Lock()
+	agent.lastStopReason = HarnessStopEnded
+	agent.lastMessage = good
+	agent.lastCheckPassed = true
+	agent.stateLock.Unlock()
+	if agent.remoteChildOutcome() {
+		t.Fatal("inherited file check")
+	}
+	agent.stateLock.Lock()
+	agent.lastTypedPassed = true
+	agent.stateLock.Unlock()
+	if !agent.remoteChildOutcome() {
+		t.Fatal("lost checked typed answer")
+	}
+}
+
+// The receiving validator cannot write a marker on a parent. The caller
+// records exactly the permitted shape, including refusal on write failure.
+func TestHarnessHostsRemoteReaderAuthority(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	ctx := t.Context()
+	h := world.harness
+	start := &harnessAgentStart{}
+	for _, raw := range []string{"", `{"type":"string"}`, `{"type":"boolean","type":"string"}`} {
+		if _, err := h.remoteReader([]byte(raw), start); err == nil || start.reader != nil {
+			t.Fatalf("accepted schema %q", raw)
+		}
+	}
+	schema := []byte(`{"type":"object","properties":{"ok":{"type":"boolean"}}}`)
+	receiver, err := h.remoteReader(schema, start)
+	if err != nil || start.reader == nil {
+		t.Fatal(err)
+	}
+	const valid = `{"ok":true}`
+	if answer, err := receiver(ctx, nil, " "+valid); err != nil || answer != valid {
+		t.Fatalf("answer %q %v", answer, err)
+	}
+	if _, err := receiver(ctx, agent, valid); err == nil || agent.run.readerValues("true") {
+		t.Fatal("receiver wrote a parent marker")
+	}
+	for _, text := range []string{`{"ok":true,"ok":false}`, `{"ok":true,"text":"more"}`, `{"ok":1}`} {
+		if answer, err := receiver(ctx, nil, text); err == nil || answer != "" {
+			t.Fatalf("accepted %q", text)
+		}
+	}
+	parentCheck, err := h.remoteReader(schema, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.journal.stateLock.Lock()
+	world.journal.gate = func(*HarnessJournalNode) error { return errHarnessReaderAnswer }
+	world.journal.stateLock.Unlock()
+	if answer, err := parentCheck(ctx, agent, valid); err == nil || answer != "" || agent.run.readerValues("true") {
+		t.Fatal("answer released before the marker")
+	}
+	world.journal.stateLock.Lock()
+	world.journal.gate = nil
+	world.journal.stateLock.Unlock()
+	if answer, err := parentCheck(ctx, agent, valid); err != nil || answer != valid || !agent.run.readerValues("true") {
+		t.Fatalf("missing durable marker: %q %v", answer, err)
+	}
+}
+
+// Only the native recording of a personal root is eligible for the
+// transport's additional authenticated prompt-group lookup.
+func TestHarnessHostsPromptGroup(t *testing.T) {
+	group := NewId()
+	parent := &harnessAgent{spec: &HarnessAgentSpec{}}
+	if !parent.remotePromptGroup() {
+		t.Fatal("ungrouped caller denied")
+	}
+	parent.spec.Program = &group
+	if parent.remotePromptGroup() {
+		t.Fatal("accepted a selected program")
+	}
+	parent.promptProgram = &harnessPromptProgram{trusted: true}
+	if parent.remotePromptGroup() {
+		t.Fatal("unpublished program escaped")
+	}
+	parent.promptProgram.recorded = true
+	if !parent.remotePromptGroup() {
+		t.Fatal("ordinary recorded prompt rejected")
+	}
+	parent.promptProgram.trusted = false
+	if parent.remotePromptGroup() {
+		t.Fatal("untrusted prompt admitted")
+	}
+	parent.promptProgram.trusted = true
+	parent.spec.programStart = true
+	if parent.remotePromptGroup() {
+		t.Fatal("standing entry admitted")
+	}
+	parent.spec.programStart = false
+	parent.spec.Parent = &group
+	if parent.remotePromptGroup() {
+		t.Fatal("non-root group admitted")
+	}
+	parent.spec.Parent = nil
+	parent.restrictedProgram = true
+	if parent.remotePromptGroup() {
+		t.Fatal("restricted parent admitted")
+	}
+}

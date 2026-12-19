@@ -277,6 +277,7 @@ type harnessAgent struct {
 	lastStopReason string
 	// The completed prompt's independent check. Never read another agent's live amplifier.
 	lastCheckPassed bool
+	lastTypedPassed bool
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
 	promptProgram *harnessPromptProgram
 }
@@ -525,7 +526,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	close(agent.idle)
 	if start.parent != nil && workspaceRef != start.parent.workspaceRef {
-		if err := agent.copyParentBranches(ctx, start.parent); err != nil {
+		if err := agent.admitParentBranches(ctx, start.parent); err != nil {
 			workspaceRef.release()
 			lifeCancel()
 			return nil, err
@@ -922,6 +923,9 @@ func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOri
 func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin) error {
 	if origin != nil && origin.Kind == HarnessOriginSchedule && (origin.schedule == nil || self.run == nil || self.run.schedule != origin.schedule) {
 		return ErrProgramScheduleRefused
+	}
+	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && ctx.Err() == nil {
+		self.harness.hosts.personActive()
 	}
 	if origin.Trusted() {
 		return nil

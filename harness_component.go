@@ -370,6 +370,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if err != nil {
 		return nil, err
 	}
+	harness.hosts = sidecar.nativeHarnessHosts(harness)
 	if hasObserver {
 		observed.bind(harness)
 	}

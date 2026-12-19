@@ -173,6 +173,15 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 	}
 
 	goal, ready := self.run.work.readyChildren()
+	if self.harness.hosts != nil && !self.weakHarness() && len(ready) > 1 {
+		if plan, _ := self.run.work.deadlinePlan(); plan != nil {
+			if forecast, err := self.harness.hosts.forecast(plan, self.profile == HarnessProfileEnclave); err == nil {
+				slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
+					return slices.Index(forecast.Order, a.Id) - slices.Index(forecast.Order, b.Id)
+				})
+			}
+		}
+	}
 	for _, step := range ready {
 		now := self.harness.clock.Now()
 		if self.canStartStep(step, self.deadlineSnapshot(now), now) != nil {
@@ -215,10 +224,15 @@ func (self *harnessAgent) launchWorkStep(ctx context.Context, receipt *harnessSt
 		return ErrHarnessToolOutsideProfile
 	}
 	child := step.Agent
-	_, err := self.harness.launchStep(ctx, self.id, &HarnessLaunchSpec{
+	specification := &HarnessLaunchSpec{
 		Name: "step-" + receipt.Launch, Model: child.Model, Instructions: child.Instructions,
-		Tools: slices.Clone(child.Tools), Workspace: child.Workspace, Paths: slices.Clone(step.Makes),
-	}, receipt)
+		AnswerSchema: slices.Clone(child.AnswerSchema),
+		Tools:        slices.Clone(child.Tools), Workspace: child.Workspace, Paths: slices.Clone(step.Makes),
+	}
+	if placed, err := self.placeStep(ctx, receipt, step, specification); placed {
+		return err
+	}
+	_, err := self.harness.launchStep(ctx, self.id, specification, receipt)
 	return err
 }
 

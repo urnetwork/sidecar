@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -58,10 +59,11 @@ func (self *AgentWorkPass) UnmarshalJSON(data []byte) error {
 // A child requested by a step. Its launch still needs the ordinary tool
 // ceiling, approval, budget and workspace checks.
 type AgentWorkLaunch struct {
-	Instructions string   `json:"instructions"`
-	Model        string   `json:"model"`
-	Tools        []string `json:"tools,omitempty"`
-	Workspace    string   `json:"workspace,omitempty"`
+	AnswerSchema json.RawMessage `json:"answer_schema,omitempty"`
+	Instructions string          `json:"instructions"`
+	Model        string          `json:"model"`
+	Tools        []string        `json:"tools,omitempty"`
+	Workspace    string          `json:"workspace,omitempty"`
 }
 
 // The public projection uses step ids only. Lanes group steps at the same
@@ -120,6 +122,13 @@ func (self *AgentWorkStep) ownGraph(settings *AgentWorkSettings) error {
 		}
 		tools[tool] = true
 	}
+	if len(child.AnswerSchema) > settings.ToolArgumentByteCount {
+		return fmt.Errorf("%w: child answer schema too large", ErrAgentToolArguments)
+	}
+	if _, err := harnessCompileReader(child.AnswerSchema, settings.ToolArgumentByteCount); err != nil {
+		return fmt.Errorf("%w: invalid child answer schema", ErrAgentToolArguments)
+	}
+	child.AnswerSchema = slices.Clone(child.AnswerSchema)
 	child.Tools = append([]string(nil), child.Tools...)
 	self.Agent = &child
 	return nil
@@ -231,5 +240,5 @@ const agentWorkGraphSchema = `"after":{"type":"array","items":{"type":"string"}}
 	`"makes":{"type":"array","items":{"type":"string"}},"pass":{"enum":[1,"later"]},` +
 	`"estimate":{"type":"integer","minimum":0},"skeleton":{"type":"boolean"},` +
 	`"agent":{"type":"object","properties":{"model":{"type":"string"},"instructions":{"type":"string"},` +
-	`"tools":{"type":"array","items":{"type":"string"}},"workspace":{"type":"string","enum":["branch","shared"]}},` +
+	`"answer_schema":{"type":"object"},"tools":{"type":"array","items":{"type":"string"}},"workspace":{"type":"string","enum":["branch","shared"]}},` +
 	`"required":["model","instructions"],"additionalProperties":false},`

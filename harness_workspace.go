@@ -39,6 +39,7 @@ func harnessLegWorkspaceByteCount(settings *HarnessSettings) int64 {
 type harnessWorkspace struct {
 	clock        Clock
 	names        workspaceNames
+	volume       harnessVolumeObserver
 	hostPath     string
 	root         *os.Root
 	capByteCount int64
@@ -66,6 +67,7 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 	}
 	return &harnessWorkspace{
 		clock:        clockOrReal(args.Clock),
+		volume:       args.volume,
 		hostPath:     hostPath,
 		root:         root,
 		capByteCount: args.CapByteCount,
@@ -204,6 +206,7 @@ func (self *harnessWorkspace) ReadFile(name string, limit int64) ([]byte, string
 		return nil, held, err
 	}
 	defer file.Close()
+	started := self.volume.begin()
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, held, harnessWorkspaceError(err)
@@ -211,6 +214,7 @@ func (self *harnessWorkspace) ReadFile(name string, limit int64) ([]byte, string
 	if limit < int64(len(data)) {
 		return nil, held, fmt.Errorf("%s is larger than %d bytes", held, limit)
 	}
+	self.volume.end(started, int64(len(data)))
 	return data, held, nil
 }
 
@@ -256,9 +260,11 @@ func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error 
 			return harnessWorkspaceError(err)
 		}
 	}
+	started := self.volume.begin()
 	if err := self.root.WriteFile(harnessWorkspaceHostName(held), data, 0o600); err != nil {
 		return harnessWorkspaceError(err)
 	}
+	self.volume.end(started, int64(len(data)))
 	info, _ := self.root.Lstat(harnessWorkspaceHostName(held))
 	self.names.publishFile(held, data, self.clock.Now(), info)
 	return nil
