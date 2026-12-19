@@ -10,8 +10,9 @@
 //	RegisterComputeNotifier  the host's registration, once a process
 //
 // A notice names its kind and figures, never a charge's content: amounts, a count, a time, opaque enclave ids. Where no
-// notifier is registered, as in a process that holds no outbox, a notice is owed to no one and its alarm counts it: a
-// notice never holds back the change that owes it, since a state change is what refuses spending.
+// notifier is registered, as in a process that holds no outbox, a notice is owed to no one and its alarm counts it.
+// The personal meter webhook installs the notifier before binding an invoice. An enqueue error rolls back that
+// binding for redelivery. Existing spending refusals retain their independent handling.
 
 package controller
 
