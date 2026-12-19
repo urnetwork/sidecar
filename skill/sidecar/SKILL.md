@@ -42,7 +42,6 @@ description: >-
   summary marked held waits for your member's release: ask for it only if the task needs it, and say so in your
   report
 <!-- sidecar:profiles local enclave managing installed installed-enclave -->
-- Use harness_models before harness_run. Review each destination and leave permissions to your person.
 - the record: your run is recorded; there is nothing you need to do
 - disclosures: a disclosure_required answer names what the person must read first; tell them its id and where to
   read it (the app's settings, or ur disclosures ack <id>, which on a tagged sidecar an Owner or Admin gives for the
