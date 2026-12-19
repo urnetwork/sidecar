@@ -22,6 +22,7 @@ type harnessToolAdmission struct {
 	names    []string
 	schemas  map[string]*harnessToolSchema
 	strength HarnessStrength
+	taught   HarnessTeacherPack
 }
 
 // The tools request offers, each by its declared schema compiled once. A name declared twice, or a schema outside the

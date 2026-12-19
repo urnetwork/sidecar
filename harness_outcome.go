@@ -42,9 +42,14 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 			self.amplifier.files = map[string]bool{}
 		}
 		self.amplifier.files[result.writtenPath] = true
+		self.memory.repair.changed(result.writtenPath)
 	}
 	if call := result.executed; call != nil {
 		switch call.Name {
+		case "read":
+			if result.builtIn && result.keep {
+				self.keepRubricSource(call.Arguments, result.text)
+			}
 		case "web_fetch":
 			self.keepPage(call.Arguments, result.text)
 		case harnessToolBash:
@@ -190,7 +195,9 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 			return false, nil
 		}
 	}
-	self.memory.failure = guard.checks.detail
+	if self.memory.repair.failed == "" {
+		self.memory.repair.failed = guard.checks.detail
+	}
 	if guard.readback.different > 0 {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: guard.checks.detail}
 	}
@@ -230,6 +237,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 			text += "\n" + HarnessUntrustedText("files touched", harnessEvidence(self.harness.settings, strings.Join(names, "\n")))
 		}
 	}
+	text += self.matchingRepair(ctx, self.memory.repair.failed)
 	reviews.consult(self, text)
 	if err := self.steerAmplifier(ctx, point, text, messages); err != nil {
 		return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}

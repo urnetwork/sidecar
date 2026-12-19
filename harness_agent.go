@@ -154,7 +154,11 @@ type harnessAgent struct {
 	// Exact personal choices, inherited by a program’s children.
 	programPlans map[string]string
 	// Pending person edits, guarded by stateLock.
-	fileNotices       map[fileIdentity]*fileAgentNotice
+	fileNotices map[fileIdentity]*fileAgentNotice
+	// Active in the program's entry agent alone. Never copied into a manifest or a continuation.
+	refinement        *InferCatalogResolution
+	refinementStarted bool
+	refinedText       string
 	restrictedProgram bool
 	deadline          harnessDeadlineState
 	delivery          harnessDelivery
@@ -227,7 +231,9 @@ type harnessAgent struct {
 	workPlanReminder agentWorkPlanReminder
 	// Owned by the active prompt, including while it is parked.
 	amplifier harnessAmplifier
-	guidance  harnessRepositoryGuidance
+	// The immutable teacher pack whose lines this prompt actually advertised.
+	taught   HarnessTeacherPack
+	guidance harnessRepositoryGuidance
 	// Set by the first enclave prompt and retained for subsequent checks.
 	environmentRead bool
 	repositoryTest  string
@@ -332,7 +338,9 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // parent's (§24.4).
 type harnessAgentStart struct {
 	// Present only on a program’s checked entry.
-	programPlans      map[string]string
+	programPlans map[string]string
+	// Set by the program runner only after checking consent against the live catalog.
+	refinement        *InferCatalogResolution
 	restrictedProgram bool
 	reader            *harnessReaderSchema
 	step              *harnessStepReceipt
@@ -495,6 +503,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy.Program = program
 	lifeCtx, lifeCancel := context.WithCancel(scheduled.modelContext(context.Background(), spec.Model))
 	agent := &harnessAgent{
+		refinement:   start.refinement,
 		reader:       start.reader,
 		enclaveDir:   spec.attemptDir,
 		harness:      self,

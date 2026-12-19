@@ -157,7 +157,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		}
 	}
 	if !input.wake && !plan && len(input.images) == 0 {
-		if err := self.parallelAttempts(ctx, input.text, &newMessages); err != nil {
+		if err := self.programAttempts(ctx, input.text, &newMessages); err != nil {
 			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 			return
 		}
@@ -234,6 +234,10 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		defer self.stateLock.Unlock()
 		self.lastTypedPassed = typed
 		self.lastStopReason = end.stopReason
+		self.meter.completed = time.Time{}
+		if end.stopReason == HarnessStopEnded {
+			self.meter.completed = self.harness.clock.Now()
+		}
 		self.lastCheckPassed = self.amplifier.checks.status == "passed"
 		self.lastBranches = branches
 		for i := len(newMessages) - 1; 0 <= i; i-- {
@@ -880,6 +884,9 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 		request.Model = model
 		request.Budget = budget
 	}
+	if err := self.applyRefinement(request); err != nil {
+		return nil, nil, err
+	}
 	if err := self.checkLoadedToolsRendered(request); err != nil {
 		return nil, nil, err
 	}
@@ -985,7 +992,8 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			}
 			stream.take(event)
 			if event.Kind == InferEventToolCallEnd && failure == nil {
-				stream.startReadyReads(ctx, toolAdmission)
+				readCtx := context.WithValue(ctx, harnessTeacherPackKey{}, toolAdmission.taught)
+				stream.startReadyReads(readCtx, toolAdmission)
 				stream.waitForResponseEnd(ctx)
 			}
 		}
@@ -1008,11 +1016,13 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			model = resolution.Name
 			stream.model, stream.provider = model, resolution.Entry.Provider
 		}
+		toolAdmission.taught = self.taughtPack(resolution)
 		winner.relay(ctx, self, first, receive)
 		if winner.hedge {
 			self.noteHedge(stream.actualUsage, false)
 		}
 	} else {
+		toolAdmission.taught = self.taughtPack(resolution)
 		harnessPriorityWorker(engine.priority(), func() {
 			callErr = self.inferWithObservedWork(watchedCtx, request, resolution, "working on a turn", "K-6", receive, observed)
 		})

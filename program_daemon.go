@@ -48,6 +48,7 @@ const (
 	DaemonMethodProgramFavorite = "program.favorite"
 	DaemonMethodProgramStop     = "program.stop"
 	DaemonMethodProgramRun      = "program.run"
+	DaemonMethodProgramRefine   = "program.refine"
 	DaemonMethodProgramStatus   = "program.status"
 	DaemonMethodProgramItems    = "program.items"
 )
@@ -93,6 +94,15 @@ type DaemonProgramFavoriteParams struct {
 	Favorite *bool  `json:"favorite"`
 }
 
+// A model is chosen by catalog name only. Review is empty during preview.
+type DaemonProgramRefineParams struct {
+	Network string `json:"network,omitempty"`
+	Program string `json:"program"`
+	On      *bool  `json:"on"`
+	Model   string `json:"model,omitempty"`
+	Review  string `json:"review,omitempty"`
+}
+
 // program.run's params.
 type DaemonProgramRunParams struct {
 	Deadline time.Time `json:"deadline,omitzero"`
@@ -113,6 +123,7 @@ type DaemonProgramFavoriteReply struct {
 // What the methods are built on: the list a call's network reaches, its runs, and whether its caller runs under a
 // harness.
 type programDaemonSource struct {
+	refine       func(context.Context, *DaemonCall, string, *ProgramRefineArgs) (*ProgramRefineView, error)
 	list         func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error)
 	run          func(ctx context.Context, call *DaemonCall, network string, args *ProgramRunArgs) (*ProgramRunResult, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
@@ -157,6 +168,17 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 			}
 			return run.Start(ctx, args)
 		},
+		refine: func(ctx context.Context, call *DaemonCall, network string, args *ProgramRefineArgs) (*ProgramRefineView, error) {
+			core, err := hosted(call, network)
+			if err != nil {
+				return nil, err
+			}
+			var origin *MemberHarnessConfigUpdateArgs
+			if call.Confirmed {
+				origin = &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+			}
+			return core.RefineProgram(ctx, origin, args)
+		},
 		underHarness: programDaemonUnderHarness(daemon),
 	})
 }
@@ -182,6 +204,7 @@ func programDaemonUnderHarness(daemon *Daemon) func(ctx context.Context, call *D
 // call's network reaches, its runs (nil refusing program.run as unavailable), and whether its caller runs under a
 // harness process, nil reading as under one, the closed reading.
 type DaemonProgramArgs struct {
+	Refine          func(context.Context, *DaemonCall, string, *ProgramRefineArgs) (*ProgramRefineView, error)
 	List            func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error)
 	Run             func(ctx context.Context, call *DaemonCall, network string, args *ProgramRunArgs) (*ProgramRunResult, error)
 	HarnessAncestor func(ctx context.Context, call *DaemonCall) bool
@@ -198,7 +221,7 @@ func NewDaemonProgramMethods(args *DaemonProgramArgs) []*DaemonMethod {
 	if underHarness == nil {
 		underHarness = func(ctx context.Context, call *DaemonCall) bool { return true }
 	}
-	return programDaemonMethods(nil, &programDaemonSource{list: args.List, run: args.Run, underHarness: underHarness})
+	return programDaemonMethods(nil, &programDaemonSource{list: args.List, run: args.Run, refine: args.Refine, underHarness: underHarness})
 }
 
 // The methods over source; daemon serves the qualified Favorites read.
@@ -300,6 +323,26 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 			}
 			return source.run(ctx, call, params.Network, &ProgramRunArgs{Program: id, Inputs: params.Inputs, Deadline: params.Deadline,
 				Enclave: params.Enclave, Confirmed: true})
+		}},
+		{Name: DaemonMethodProgramRefine, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramRefineParams
+			if err := programDaemonParams(call, DaemonMethodProgramRefine, &params); err != nil {
+				return nil, err
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			if params.On == nil || !*params.On && params.Model != "" {
+				return nil, ErrProgramInvalid
+			}
+			if source.underHarness(ctx, call) || call.Confirmed != (params.Review != "") {
+				return nil, ErrProgramPersonAct
+			}
+			if source.refine == nil {
+				return nil, ErrComputeComponentUnavailable
+			}
+			return source.refine(ctx, call, params.Network, &ProgramRefineArgs{Program: id, On: *params.On, Model: params.Model, Review: params.Review})
 		}},
 		{Name: DaemonMethodProgramStatus, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramStatusParams

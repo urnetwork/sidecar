@@ -47,8 +47,10 @@ func TestHarnessMemoryPrivateRead(t *testing.T) {
 		},
 	}
 	first := HarnessMemoryEntry{
-		Id: NewId(), Run: NewId(), Source: "check orchard", Kind: harnessMemorySuccess,
+		Id: NewId(), Run: NewId(), Source: "check orchard", Kind: harnessMemoryRepair,
 		Text: "checked orchard", Why: "evidence orchard", How: "step orchard",
+		PassedCheck:   "passed orchard",
+		RepairSources: []HarnessRepairSource{{Run: NewId(), Source: "legacy orchard"}, {Run: NewId(), Source: source}},
 	}
 	preference := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: source, Kind: harnessMemoryPreference, Text: "prefer orchard"}
 	settings := DefaultHarnessSettings()
@@ -87,6 +89,11 @@ func TestHarnessMemoryPrivateRead(t *testing.T) {
 	}
 	if view.Entries[1].Source != source || !strings.Contains(view.Entries[0].Source, marker) {
 		t.Fatal("lost the Pi id or failed to project an earlier source description")
+	}
+	repair := view.Entries[0]
+	if !strings.Contains(repair.PassedCheck, marker) || len(repair.RepairSources) != 2 ||
+		!strings.Contains(repair.RepairSources[0].Source, marker) || repair.RepairSources[1].Source != source {
+		t.Fatal("lost a repair reference or exposed private check text")
 	}
 	if !bytes.Equal(raw.Bytes(), original) || !bytes.Equal(read().Bytes(), original) {
 		t.Fatal("read changed an original")

@@ -11,13 +11,14 @@ import (
 // Require a literal source for each criterion and a boolean verdict.
 func TestHarnessRubricVerifiedEvidence(t *testing.T) {
 	for _, item := range []struct{ answer, want string }{
-		{answer: `[{"criterion":"blue sky","met":true,"evidence":"blue sky"}]`, want: "passed"},
-		{answer: `[{"criterion":"green sky","met":false,"evidence":"blue sky"}]`, want: "failed"},
-		{answer: `[{"criterion":"green sky","met":true,"evidence":"green sky"}]`, want: "none"},
+		{answer: testRubricAnswer("blue sky", "blue sky", true), want: "passed"},
+		{answer: `[{"criterion":"blue sky","met":true,"evidence":"blue sky"}]`, want: "none"},
+		{answer: testRubricAnswer("blue sky", "green sky", false), want: "failed"},
+		{answer: testRubricAnswer("green sky", "green sky", true), want: "none"},
 		{answer: `[{"criterion":"blue sky","evidence":"blue sky"}]`, want: "none"},
 		{answer: `[]`, want: "none"},
 	} {
-		if got := harnessRubricVerdict(DefaultHarnessSettings(), item.answer, "actual file: blue sky"); got.status != item.want {
+		if got := harnessRubricVerdict(DefaultHarnessSettings(), item.answer, "actual file: blue sky", "green sky"); got.status != item.want {
 			t.Fatalf("%s yielded %+v", item.answer, got)
 		}
 	}
@@ -32,7 +33,7 @@ func TestHarnessRubricIsolatedDelivery(t *testing.T) {
 	router.script(harnessToolsCall([3]string{"draft", "write", `{"path":"color.txt","content":"discarded draft"}`}),
 		harnessToolsCall([3]string{"final", "write", `{"path":"color.txt","content":"blue sky"}`}),
 		harnessTextCall("Wrote color.txt"),
-		harnessTextCall(`[{"criterion":"requested color","met":true,"evidence":"blue sky"}]`))
+		harnessTextCall(testRubricAnswer("blue sky", "requested color", true)))
 	log := harnessCollect(t, agent)
 	if err := agent.Prompt(t.Context(), "Save the requested color in color.txt.", nil); err != nil {
 		t.Fatal(err)

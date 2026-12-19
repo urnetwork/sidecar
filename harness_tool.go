@@ -149,6 +149,7 @@ type HarnessCall struct {
 	resumingTier string
 	dialogAnswer *harnessDialogAnswer
 	// Frozen from this run's strength and per-model measurements before the call.
+	taught        HarnessTeacherPack
 	parseGates    bool
 	commandSyntax bool
 	// the O tier's gate outcome, set by the before-hook before Execute

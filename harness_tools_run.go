@@ -129,6 +129,9 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	resolvedCall := *toolCall
 	resolvedCall.Name, resolvedCall.Arguments = spec.Name, args
 	call := self.newLoopCall(run, &resolvedCall)
+	if call.ToolName() == HarnessToolSkillRead {
+		call.taught, _ = ctx.Value(harnessTeacherPackKey{}).(HarnessTeacherPack)
+	}
 	if self.laterCall(tool, args) {
 		if job != nil {
 			job.later = true
@@ -379,6 +382,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		// declarations, which its reopened context renders, admit what is left of it
 		admission = newHarnessToolSetAdmission(self.toolSet, self.contextStrength())
 	}
+	ctx = context.WithValue(ctx, harnessTeacherPackKey{}, admission.taught)
 	results := make([]*harnessCallResult, len(toolCalls))
 	for index, toolCall := range toolCalls {
 		if recovered := turn.recovered; recovered != nil && recovered.CallId == toolCall.Id && toolCall.Name == HarnessToolAskPerson {

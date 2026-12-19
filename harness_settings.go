@@ -25,6 +25,10 @@ import (
 type HarnessSettings struct {
 	// Per-host sample cadence, headroom and placement settings (§35).
 	Hosts HarnessHostSettings
+	// Maximum bytes of a run-only refinement and its fenced trajectory evidence.
+	RefineByteCount int
+	// Upper bound on copy-only worker turns for each reference or probe.
+	RefineTurnCount int
 	// Per-run limits and the person's preferred zone (§35).
 	Deadline HarnessDeadlineSettings
 	// Compactions between session handoffs. Non-positive disables this trigger.
@@ -363,6 +367,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 			PersonIdle: 5 * time.Minute, EngineSlowdown: .10, FitPassCount: 3,
 			PrefetchBytes: 4 << 20, PrefetchEntries: 32,
 		},
+		RefineByteCount: 16 * 1024,
+		RefineTurnCount: 3,
 		Deadline: HarnessDeadlineSettings{
 			Default: time.Hour, ProposalCap: 4 * time.Hour, ProposalMultiple: 2,
 			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,

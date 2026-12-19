@@ -25,14 +25,17 @@ const (
 
 // One stored note. A preference's source names a person's message in Run.
 type HarnessMemoryEntry struct {
-	Id         Id     `json:"id"`
-	Run        Id     `json:"run"`
-	Source     string `json:"source"`
-	Kind       string `json:"kind"`
-	Text       string `json:"text"`
-	Why        string `json:"why,omitempty"`
-	How        string `json:"how,omitempty"`
-	TimeMillis int64  `json:"time_ms"`
+	Ambiguous     bool                  `json:"ambiguous,omitempty"`
+	PassedCheck   string                `json:"passed_check,omitempty"`
+	RepairSources []HarnessRepairSource `json:"repair_sources,omitempty"`
+	Id            Id                    `json:"id"`
+	Run           Id                    `json:"run"`
+	Source        string                `json:"source"`
+	Kind          string                `json:"kind"`
+	Text          string                `json:"text"`
+	Why           string                `json:"why,omitempty"`
+	How           string                `json:"how,omitempty"`
+	TimeMillis    int64                 `json:"time_ms"`
 }
 
 // A newest-first view, pinned to one vault for edits.
@@ -152,13 +155,20 @@ func (self *harnessMemoryStore) projectField(text []byte) ([]byte, int, error) {
 // Only a canonical Pi entry id is operational provenance. Earlier or
 // imported source descriptions must pass through the same filter as a note.
 func (self *HarnessMemoryEntry) memoryFields() []*string {
-	fields := []*string{&self.Text, &self.Why, &self.How}
-	if len(self.Source) == 8 && self.Source == strings.ToLower(self.Source) {
-		if _, err := hex.DecodeString(self.Source); err == nil {
-			return fields
+	fields := []*string{&self.Text, &self.Why, &self.How, &self.PassedCheck}
+	addSource := func(source *string) {
+		if len(*source) == 8 && *source == strings.ToLower(*source) {
+			if _, err := hex.DecodeString(*source); err == nil {
+				return
+			}
 		}
+		fields = append(fields, source)
 	}
-	return append(fields, &self.Source)
+	addSource(&self.Source)
+	for i := range self.RepairSources {
+		addSource(&self.RepairSources[i].Source)
+	}
+	return fields
 }
 
 // Decode to a private copy before applying the current rules. A projection
@@ -291,13 +301,14 @@ func (self *harnessMemoryStore) append(ctx context.Context, vault Id, entries []
 		if err := self.redact(&notes[i]); err != nil {
 			return err
 		}
+		notes[i].boundRepair(settings.MemoryEvidenceByteCount)
 	}
 	_, err := self.update(ctx, func(memory *HarnessMemory) error {
 		if memory.Disabled || memory.Vault != vault {
 			return ErrHarnessConfigRefused
 		}
 		memory.Entries = slices.Concat(notes, memory.Entries)
-		memory.Entries = memory.Entries[:min(len(memory.Entries), settings.MemoryRecordCount)]
+		memory.Entries = harnessJoinRepairs(memory.Entries, settings.MemoryRecordCount)
 		return nil
 	})
 	return err

@@ -316,18 +316,24 @@ func (self *harnessAgent) summarize(ctx context.Context, instruction string, sel
 // A detached, journaled call on the run budget. A mentor gets no tool
 // declarations and a conversation of its own under the run's root.
 func (self *harnessAgent) advisoryCall(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode) (string, error) {
+	return self.modelAside(ctx, instruction, selection, mode, nil)
+}
+
+// One separately journaled model call. A trial may evaluate copied files only through its
+// private dispatcher. It never gives an improver a tool or calls the ordinary executor.
+func (self *harnessAgent) modelAside(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode, trial *harnessRefineTrial) (string, error) {
 	leaf, systemNodeId := func() (string, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.leafNodeId, self.systemNodeId
 	}()
-	return self.advisoryFrom(ctx, instruction, selection, mode, leaf, systemNodeId)
+	return self.advisoryFrom(ctx, instruction, selection, mode, leaf, systemNodeId, trial)
 }
 
 // Keep the summary on its original journal fork even as the foreground advances.
-func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode, leaf string, systemNodeId string) (string, error) {
+func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode, leaf string, systemNodeId string, trial *harnessRefineTrial) (string, error) {
 	mentor := mode == harnessAdvisoryMentor || mode == harnessAdvisoryDelivery
-	if mode == harnessAdvisoryDelivery || mode == harnessAdvisoryJudge {
+	if trial != nil || mode == harnessAdvisoryDelivery || mode == harnessAdvisoryJudge {
 		leaf = systemNodeId
 	}
 	request := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(),
@@ -336,9 +342,12 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	if err != nil {
 		marks = harnessMarkAll
 	}
+	if trial != nil && marks&HarnessMarkPrivate != 0 {
+		return "", ErrHarnessApprovalRefused
+	}
 	journal := func(entry *HarnessPiEntry) error {
 		return self.harness.journal.Journal(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry,
-			Tainted: self.run.Tainted(), Marks: marks})
+			Tainted: trial != nil || self.run.Tainted(), Marks: marks})
 	}
 	if err := journal(request); err != nil {
 		return "", fmt.Errorf("the compaction's context did not journal: %w", err)
@@ -375,6 +384,19 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			activity = "checking the result"
 		}
 	}
+	if trial != nil {
+		activity, usageKind = "refining the program run", "protocol"
+		if mode == harnessAdvisoryProbe {
+			activity, usageKind = "trying a copy of the program", "probe"
+			rendered.Tools = trial.tools
+			if len(rendered.Tools) > 0 {
+				rendered.ToolChoice = "auto"
+			}
+		}
+	}
+	if trial != nil && !self.refinementTimeAvailable() {
+		return "", errHarnessRefineDelivery
+	}
 	// the run's budget admits the call's worst case, under the selection it is sent with, before anything is sent
 	// (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(selection)
@@ -389,6 +411,14 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		switch event.Kind {
 		case InferEventStart:
 			started = true
+		case InferEventToolCallStart, InferEventToolCallArgs, InferEventToolCallEnd:
+			if trial != nil {
+				started = true
+				trial.called = true
+				if event.Kind == InferEventToolCallEnd && event.ToolCall != nil {
+					trial.calls = append(trial.calls, *event.ToolCall)
+				}
+			}
 		case InferEventText:
 			started = true
 			text.WriteString(event.Text)
@@ -402,6 +432,14 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		hold.release()
 	} else {
 		hold.end(usage, failure, started)
+	}
+	if trial != nil {
+		self.stateLock.Lock()
+		self.meter.refined = true
+		if usage == nil {
+			self.meter.incomplete = true
+		}
+		self.stateLock.Unlock()
 	}
 	if usage != nil {
 		total := self.countUsage(usage, false)
@@ -417,6 +455,9 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			usageKind, "", model, harnessPiUsageOf(usage))
 		ent.object.set(harnessResponseUsageMember, usage)
 		if journalErr := journal(ent); journalErr != nil {
+			if trial != nil {
+				return "", journalErr
+			}
 			self.harness.log.Warningf("[harness]a compaction's usage did not journal: %v", journalErr)
 		}
 	}
@@ -425,6 +466,16 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	}
 	if failure != nil {
 		return "", failure
+	}
+	if trial != nil {
+		if err := trial.finish(self, text.String()); err != nil {
+			return "", err
+		}
+		receipt := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(), "ur-program-refine", trial.receipt, false)
+		if err := journal(receipt); err != nil {
+			return "", err
+		}
+		return text.String(), nil
 	}
 	if text.Len() == 0 {
 		return "", errors.New("the advisory call returned no answer")

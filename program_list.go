@@ -123,7 +123,7 @@ const (
 
 // A source the answer could not read, so the parts it feeds are incomplete.
 type ProgramListUnavailable struct {
-	// agents, local_agents, spend, schedules or shares.
+	// agents, local_agents, spend, schedules, shares, threads or refinement.
 	Source string `json:"source"`
 	// not_built where its task has not landed, unavailable where it failed.
 	Reason string `json:"reason"`
@@ -159,6 +159,8 @@ type ProgramListAgent struct {
 
 // One of this device's Harness agents, the ones Stop reaches.
 type ProgramLocalAgent struct {
+	// Actual completed-run charge. Never inferred from account-wide day or window totals.
+	charge  *programRunCharge
 	AgentId Id
 	Name    string
 	// Zero for an agent of no program.
@@ -212,6 +214,8 @@ type ProgramListShare struct {
 
 // What the list reads. Definitions is required; any other nil source is unbuilt, named in Unavailable.
 type ProgramListSources struct {
+	// Read only for an owner's program page, separate from the manifest.
+	refineSetting func(ctx context.Context, id Id) (*programRefinement, error)
 	// The member's verified threads. Only the owner sees the issue count or its text.
 	Threads func(ctx context.Context) ([]*ThreadVersion, error)
 	// The member's newest verified definitions, from their own vault alone (ProgramStore.List).
@@ -317,6 +321,8 @@ type ProgramPageNode struct {
 
 // One run: its entry agent's, with its agents and their spend.
 type ProgramPageRun struct {
+	// Only a measured refined run can have a comparison to a previous plain run.
+	RefinementSpend *ProgramRefinementSpend `json:"refinement_spend,omitempty"`
 	// The entry agent's run, zero where its status names none.
 	RunId   Id        `json:"run_id"`
 	Entry   string    `json:"entry"`
@@ -341,6 +347,8 @@ type ProgramPage struct {
 	// Always present on an authoritative page. An older daemon that
 	// omitted this property gives no evidence of a finite run.
 	OpenEnded *bool `json:"open_ended,omitempty"`
+	// Present when the owner enabled refined runs for this program.
+	Refinement *ProgramRefineView `json:"refinement,omitempty"`
 	// Elapsed seconds, from the signed definition.
 	DeadlineSeconds     uint64 `json:"deadline_seconds,omitempty"`
 	ItemDeadlineSeconds uint64 `json:"item_deadline_seconds,omitempty"`
@@ -841,6 +849,16 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 	page.Problems = harnessProgramProblems(read.problems, id)
 	page.Edges = append(page.Edges, program.Edges...)
 	page.Inputs = append(page.Inputs, program.Inputs...)
+	if self.sources.refineSetting != nil && !self.tagged() {
+		choice, err := self.sources.refineSetting(ctx, id)
+		if err != nil {
+			read.missing("refinement", err)
+			page.Unavailable = read.unavailable
+		} else if choice != nil {
+			page.Refinement = &ProgramRefineView{Program: id, Enabled: true, Model: choice.Model, Label: choice.Label}
+			page.Refinement.describeRefinement()
+		}
+	}
 	for _, share := range read.shares {
 		if share != nil && share.ProgramId == id {
 			page.Shares = append(page.Shares, share)
@@ -898,7 +916,7 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 			page.Edges = append(page.Edges, edge)
 		}
 	}
-	page.Runs = programRunsOf(read, mine)
+	page.Runs = programRunsOf(read, mine, !self.tagged())
 	self.pageStatus(read, page, id, agents)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -907,7 +925,7 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 }
 
 // The program's runs from its agents: each entry agent, one whose parent is none of them, with its descendants.
-func programRunsOf(read *programListRead, agents []*programLiveAgent) []*ProgramPageRun {
+func programRunsOf(read *programListRead, agents []*programLiveAgent, owner bool) []*ProgramPageRun {
 	byName := map[string]*programLiveAgent{}
 	for _, agent := range agents {
 		byName[agent.name] = agent
@@ -922,8 +940,16 @@ func programRunsOf(read *programListRead, agents []*programLiveAgent) []*Program
 		roots = append(roots, agent)
 	}
 	runs := []*ProgramPageRun{}
+	charges := map[Id]*programRunCharge{}
+	var unknown []*programLiveAgent
 	for _, root := range roots {
 		run := &ProgramPageRun{RunId: root.runId, Entry: root.name, Started: root.started, Agents: []string{}}
+		var charge *programRunCharge
+		if owner && root.local != nil && root.local.charge != nil && root.runId != (Id{}) && !root.running {
+			total := *root.local.charge
+			total.nanoUsd = 0
+			charge = &total
+		}
 		var today, window *int64
 		if read.spend != nil {
 			today, window = new(int64), new(int64)
@@ -939,6 +965,9 @@ func programRunsOf(read *programListRead, agents []*programLiveAgent) []*Program
 			seen[agent.name] = true
 			run.Agents = append(run.Agents, agent.name)
 			run.Running = run.Running || agent.running
+			if charge != nil {
+				charge.include(agent)
+			}
 			if today != nil {
 				spend := read.spend[agent.agentId]
 				*today += spend.TodayNanoUsd
@@ -947,8 +976,14 @@ func programRunsOf(read *programListRead, agents []*programLiveAgent) []*Program
 			queue = append(queue, children[agent.name]...)
 		}
 		run.SpendTodayNanoUsd, run.SpendWindowNanoUsd = today, window
+		if charge != nil && !run.Running {
+			charges[root.runId] = charge
+		} else if owner && !run.Running {
+			unknown = append(unknown, root)
+		}
 		runs = append(runs, run)
 	}
+	compareProgramCharges(runs, charges, unknown)
 	slices.SortFunc(runs, func(a *ProgramPageRun, b *ProgramPageRun) int {
 		return cmp.Or(b.Started.Compare(a.Started), cmp.Compare(a.Entry, b.Entry))
 	})
@@ -1087,14 +1122,15 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 			}
 			return schedules.List(ctx)
 		},
-		Agents:      self.programListAgents,
-		LocalAgents: self.programLocalAgents,
-		Spend:       self.programListSpend(),
-		Put:         store.Put,
-		Tagged:      func() bool { return listenersSidecarTagged(self) },
-		SidecarId:   identity.SidecarId,
-		Now:         self.settings.ClockOrReal().Now,
-		SupportLog:  self.settings.SupportLog,
+		Agents:        self.programListAgents,
+		refineSetting: self.programRefineSetting,
+		LocalAgents:   self.programLocalAgents,
+		Spend:         self.programListSpend(),
+		Put:           store.Put,
+		Tagged:        func() bool { return listenersSidecarTagged(self) },
+		SidecarId:     identity.SidecarId,
+		Now:           self.settings.ClockOrReal().Now,
+		SupportLog:    self.settings.SupportLog,
 	}
 	return NewProgramList(sources, self.settings.Program)
 }

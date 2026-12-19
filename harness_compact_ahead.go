@@ -80,7 +80,7 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 		self.summaries.Go(func() {
 			defer close(pending.done)
 			defer cancel()
-			pending.text, pending.err = self.advisoryFrom(self.workContext(background), instruction, selection, harnessAdvisorySummary, leaf, system)
+			pending.text, pending.err = self.advisoryFrom(self.workContext(background), instruction, selection, harnessAdvisorySummary, leaf, system, nil)
 		})
 		return nil
 	}
