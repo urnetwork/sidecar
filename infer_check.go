@@ -314,6 +314,9 @@ func inferRefused(call *InferCall, rule string, format string, a ...any) *InferE
 
 // See inferChecker.
 func (self *inferSourceChecker) check(ctx context.Context, call *InferCall, selectionBound bool) error {
+	if call.Entry.Kind == InferCatalogKindPlan {
+		return self.checkPlan(ctx, call)
+	}
 	local := call.Entry.Kind == InferCatalogKindLocal
 	facts := self.read(ctx, !local)
 	if local {
@@ -612,7 +615,11 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		}
 		call := &InferCall{Entry: entry, Effort: entry.DefaultEffort, Name: entry.Name(entry.DefaultEffort)}
 		var refused *InferError
-		if entry.Kind == InferCatalogKindLocal {
+		if entry.Kind == InferCatalogKindPlan {
+			if err := self.checkPlan(inferCheckWithoutAsking(ctx), call); err != nil {
+				refused = inferErrorOf(err)
+			}
+		} else if entry.Kind == InferCatalogKindLocal {
 			refused = self.localRefusal(call, facts)
 		} else {
 			_, _, _, refused = self.remoteRefusal(call, facts, false)
