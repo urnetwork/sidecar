@@ -191,6 +191,42 @@ func (self *MailClient) mailRecordApproval(preview string) string {
 	return hex.EncodeToString(digest[:])
 }
 
+// An enrolled device can lose its grant while waiting for a server reply.
+// Rebuild transitions oldest first so a downgraded warning between identical
+// wrong results reveals neither an extra timestamp nor the admin-only reason.
+func (self *MailDomain) memberHistory() {
+	self.Management, self.Stage, self.Hold, self.Since = "", "", "", 0
+	for _, row := range self.Records {
+		if row.Reason == "dmarc_weakened" {
+			row.Reason = ""
+		}
+	}
+	type target struct{ owner, rrtype string }
+	lastStates := map[target]string{}
+	events := make([]*MailRecordChange, 0, len(self.History))
+	for _, event := range slices.Backward(self.History) {
+		if event.Action == "repair" {
+			events = append(events, event)
+			continue
+		}
+		if !strings.HasPrefix(event.Action, "check.") {
+			continue
+		}
+		if event.Action == "check.dmarc_weakened" {
+			visible := *event
+			visible.Action = "check.wrong"
+			event = &visible
+		}
+		key := target{owner: event.Owner, rrtype: event.Type}
+		if lastStates[key] != event.Action {
+			lastStates[key] = event.Action
+			events = append(events, event)
+		}
+	}
+	slices.Reverse(events)
+	self.History = events
+}
+
 // Match only local observations and explicit server copy proposals. A
 // restored server may have no row for a still-held selector. Show the
 // discrepancy on this device without granting any other device a fix.
@@ -241,8 +277,16 @@ func (self *MailClient) withMailRecordKeys(result *MailRecords, keys []*MailReco
 		}
 		key.Replacement = ""
 	}
+	if !canFix {
+		result.Domains = slices.DeleteFunc(result.Domains, func(domain *MailDomain) bool {
+			return domain.Departed > 0
+		})
+	}
 	fixes := []string{}
 	for _, domain := range result.Domains {
+		if !canFix {
+			domain.memberHistory()
+		}
 		if !canFix && (domain.Prompt == "fix" || domain.Prompt == "another_device") {
 			domain.Prompt = "ask_admin"
 		}
