@@ -265,6 +265,7 @@ sealed_messages:
   EnclaveEvidenceResult: "EVIDENCE_RESULT, as EnclaveEvidenceRequest"
   EnclaveSettingsRequest: "ENCLAVE_SETTINGS, peer to peer over a Required overlay session between the device that made B and an incarnation in the person's own cloud, its one field sealed to the incarnation's provisioning key, so only sizes and timing show (DESIGN-COMPUTE §11.7; QD-1543)"
   EnclaveSettingsResult: "ENCLAVE_SETTINGS_RESULT, as EnclaveSettingsRequest"
+  EnclaveModelOpen: "only the sponsor's authenticated device and its enclave exchange the policy hostname over a peer data stream. The enclave refuses edge sessions (DESIGN-COMPUTE §30.8, QD-2023)"
 
 sealed_files:
   protocol/compute_disclosure.proto: "a statement inside the ACL document's compute block, or a network's block-alone record, in the config head, which evs seals as any file of the config repo; it stays out of the projection and its rows (DESIGN-COMPUTE §2.8, §16.4, Q-CTRUST-2; CTRUST-M12-02)"
