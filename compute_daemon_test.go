@@ -79,10 +79,13 @@ func newTestComputeDaemonWorldAt(t *testing.T, clock Clock, personal func(contex
 			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 1, "")
 		},
 	})
-	host := newTestComputeHost(t, transport)
-	client := newTestStorageWarningClient(t, host, clock)
 	sidecar, _, _ := newIdentityTestSidecar(t)
 	identity := sidecar.Identity()
+	host := newTestComputeHost(t, transport)
+	host.identity = identity
+	host.networkId = identity.NetworkId
+	host.api.SetByJwt(testRecentComputeToken(identity))
+	client := newTestStorageWarningClient(t, host, clock)
 	daemon := newDispatchTestDaemon(t)
 	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
 		t.Fatal(err)
