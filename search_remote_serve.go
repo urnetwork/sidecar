@@ -74,6 +74,8 @@ type searchRemoteRefAsk struct {
 	place uint16
 	// An owner-bound share needs its served record before the corpus includes this ref in any result.
 	recordServed func() bool
+	// Host-local only, for the designated guest's direct mailbox seat.
+	mailbox memberSearchMailboxSeat
 }
 
 // What the corpus says of one ref asked: rows 4 to 8 of 7.2.2, and the coverage row's fields for a ref it serves.
@@ -303,6 +305,30 @@ func (self *SearchRemoteServer) verdict(state *ConfigState, selfId, requesterId,
 	return searchRemoteConfigVerdictAt(state, selfId, requesterId, repoId, self.args.Services, now)
 }
 
+// A mailbox guest has no member flags table. Bind its remote view to the
+// authenticated peer, the exact config that admitted this page and the
+// held reader's own incarnation. Recheck the same grant on every use.
+func (self *SearchRemoteServer) mailboxSeat(state *ConfigState, guest, requester, mailbox Id) memberSearchMailboxSeat {
+	if state.Repo(mailbox).GetKind() != protocol.RepoKind_REPO_KIND_MAILBOX {
+		return nil
+	}
+	admission, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(guest))
+	if !enclave || admission.Agents {
+		return nil
+	}
+	return func(reader *ConfigState, holder, repo Id) bool {
+		if reader != state || holder != guest || repo != mailbox {
+			return false
+		}
+		current, id, standing := self.standing(requester)
+		if !standing || current != state || id != guest {
+			return false
+		}
+		_, ok := self.verdict(current, guest, requester, mailbox)
+		return ok
+	}
+}
+
 // Steps 5 to 7 for a new cursor: each repo authorized to its coverage row, the served ones pinned, the served record
 // written, then page 0. Answers the page, else the status to answer with and whether the cursor ends, which the caller
 // ends once the pageLock is released.
@@ -334,6 +360,7 @@ func (self *SearchRemoteServer) openPage(ctx context.Context, admission *Sidecar
 		repo.row = &protocol.SearchCoverage{RepoId: repoId.Bytes(), RefId: searchRemoteRowRefId(named.GetRefId(), repoId), Served: uint32(served)}
 		if ok {
 			ask := searchRemoteRefAsk{repoId: repoId, refId: named.GetRefId(), place: uint16(place)}
+			ask.mailbox = self.mailboxSeat(state, selfId, requesterId, repoId)
 			if searchRemoteSharedRead(state, requesterId, repoId) {
 				record := sharedRecords[repoId]
 				if record == nil {

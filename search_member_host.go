@@ -203,6 +203,12 @@ func (self *ConfigState) searchWriterMember(sidecar Id) (Id, bool) {
 
 // Every ref is named by local verified evidence and scoped to the reader that holds it.
 func (self *memberSearchSource) Repos(ctx context.Context) ([]*SearchScopeRepo, error) {
+	return self.repos(ctx, nil)
+}
+
+// A remote serving cursor may carry the indexer's current authority for
+// one mailbox. Local queries and all sync rounds use Repos with no such grant.
+func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memberSearchMailboxSeat) ([]*SearchScopeRepo, error) {
 	state := self.state()
 	if state == nil {
 		return nil, ErrSidecarSearchUnavailable
@@ -250,15 +256,7 @@ func (self *memberSearchSource) Repos(ctx context.Context) ([]*SearchScopeRepo, 
 			return nil, err
 		}
 		if repo.GroupInbox || repo.Kind == protocol.RepoKind_REPO_KIND_MAILBOX {
-			mail := self.heldMail(id)
-			if mail == nil {
-				for _, ref := range repo.Refs {
-					ref.Unbuilt = true
-				}
-			} else {
-				authorized := repo.valid
-				repo.valid = func() bool { return authorized() && mail() }
-			}
+			self.holdMailbox(repo, state, mailboxes[id])
 		}
 		if memberSearchCompanion(repo.Kind) && slices.ContainsFunc(repo.Refs, func(ref *SearchScopeRef) bool { return !ref.Unbuilt && !ref.IndexOff }) {
 			rows, valid := self.recordIndexRows(ctx, repo)
