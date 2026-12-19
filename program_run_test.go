@@ -473,6 +473,7 @@ func TestProgramRunRefusesWhatCannotStart(t *testing.T) {
 	}
 }
 
+// Replaying a prompt must preserve the recorded trust of the original definition.
 func TestProgramRunStartingPromptKeepsOriginalTrust(t *testing.T) {
 	for _, trusted := range []bool{true, false} {
 		program := testRunProgram(trusted)

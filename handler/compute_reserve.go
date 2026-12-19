@@ -36,6 +36,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
+// Install the read and write handlers on the shared compute router.
 func init() {
 	RegisterComputeApiHandler(http.MethodGet, "/compute/reserve", NewComputeReserveHandler(nil))
 	RegisterComputeApiHandler(http.MethodPost, "/compute/reserve", NewComputeSetReserveHandler(nil))

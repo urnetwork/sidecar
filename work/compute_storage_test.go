@@ -1,7 +1,6 @@
-package work
-
 // compute_storage's run reads the hosted store's sample once an hour (tier-storage-suspend-warnings): the tap answers
 // each page its sampler gives and keeps every page read, for the deletion warnings after the charges.
+package work
 
 import (
 	"context"

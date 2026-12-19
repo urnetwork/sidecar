@@ -356,6 +356,7 @@ func TestProgramExportRefusesUnrelatedStage(t *testing.T) {
 	}
 }
 
+// Scan the first prompt even when the entry already has instructions.
 func TestProgramExportScansStartingPromptAsEntryInstructions(t *testing.T) {
 	for _, instructions := range []string{"", "Write a report."} {
 		held := []byte("synthetic task credential for the export fixture")
