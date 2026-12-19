@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><a href="#accounts-devices-closed">Android · Closed</a><span>Connect · Account · Leaderboard · Support</span><a href="#accounts-devices-open">Open</a><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -2169,7 +2169,7 @@ FAIL  3 of 20 runs</pre></div>
     <div class="bub me">Can I export my categories to another password manager?</div>
     <div class="itm r">#482511<span class="chip b">Received</span></div>
   </div>
-  <div style="padding:0 12px;background:#101010"><div class="supdisc"><svg class="i"><use href="#i-info"/></svg><span>URnetwork's support team reads what you send here. A person runs and reviews support every day and is copied on every message, and an AI agent helps sort and answer. <a>Read more</a></span></div></div>
+  <div style="padding:0 12px;background:#101010"><div class="supdisc"><svg class="i"><use href="#i-info"/></svg><span>Not end-to-end encrypted: URnetwork, and Anthropic for it, read everything you and your agents send to support, and nothing else of yours. <a href="#support-notice-current">Read version 1</a></span></div></div>
   <div class="comp"><span class="plus"><svg class="i"><use href="#i-clip"/></svg></span><span class="in">Write to support</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
   <nav class="tabs" data-on="support"></nav><i class="home"></i>
 </div></div>
@@ -2206,23 +2206,28 @@ FAIL  3 of 20 runs</pre></div>
   <div class="suphd"><span class="lg">UR<i></i></span><div class="m"><div class="t">Support</div><div class="d">URnetwork support · usually replies within a day</div></div></div>
   <div class="thread"><div class="empty" style="margin-top:60px"><div class="eic"><svg class="i"><use href="#i-chat"/></svg></div>Ask anything, report a problem or attach logs. Replies show up here and as a notification.</div></div>
   <div class="dim"></div>
-  <div class="sheet">
+  <div class="sheet" tabindex="0" role="region" aria-label="Full support notice, version 1">
     <div class="grab"></div>
     <h3>Before your first message</h3>
-    <p>Support isn't end-to-end encrypted: you're writing to people at URnetwork, so they read what you send here, and no other data of yours.</p>
-    <ul class="ticks">
-      <li class="ok"><svg class="i"><use href="#i-check"/></svg>The support team reads your messages, files and logs</li>
-      <li class="ok"><svg class="i"><use href="#i-check"/></svg>A person runs and reviews support every day and is copied on every message</li>
-      <li class="ok"><svg class="i"><use href="#i-check"/></svg>An AI agent helps sort and answer messages; its model's provider sees what the agent gives it</li>
-      <li class="ok"><svg class="i"><use href="#i-check"/></svg>You can delete any message you sent</li>
-      <li class="ok"><svg class="i"><use href="#i-check"/></svg>Your agents can write here too, under their names; you can stop them in Settings</li>
-    </ul>
-    <p class="muted small" style="margin:4px 0 0">support:urnetwork, version 2 · <span class="link">Read the full text</span></p>
+    <small>support:urnetwork · version 1</small>
+    <p>Not end-to-end encrypted: URnetwork, and Anthropic for it, read everything you and your agents send to support, and nothing else of yours.</p>
+    <h4>Could be exposed</h4>
+    <p>Each message, each file and log sent with it, and each reply is kept readable on URnetwork&#x27;s support service, where URnetwork&#x27;s support team and its tools read them; a breach of that service, or a legal demand that reaches it, reaches them too.</p>
+    <p>URnetwork&#x27;s support uses Anthropic&#x27;s Claude to sort messages and draft replies, so Anthropic reads what support gives it, as URnetwork&#x27;s subprocessor. URnetwork&#x27;s agreement with Anthropic bars training on it, and Anthropic keeps it 30 days. Another company is added only after you are told here.</p>
+    <p>Your agents can write to support for you, under their names: without asking you when their work has read nothing someone else wrote; otherwise an automatic check on this device, which can be wrong, decides first, or you do. A message with a file, or from work that read your mail, calendar, accounts or files, always asks you, and while TEE only is on, every message does.</p>
+    <p>Logs hold what sidecar and the Harness did: error codes, counts, timings, versions and your device&#x27;s system, never what you or your agents wrote, read or ran, and no name, address or file.</p>
+    <p>In a Team, its Owners and Admins see when you and your agents wrote to support and how much, and its auditor can open what was sent and received; you see each time the auditor does.</p>
+    <h4>Stays private</h4>
+    <p>Nothing outside this conversation: support reads no other data of yours, and this device sends it only the messages, logs and files you or your agents send, an agent&#x27;s file only with your approval.</p>
+    <p>Messages and files are kept 180 days after support resolves their item, logs 7 days; you can delete yours at any time.</p>
+    <p>An agent&#x27;s message that holds anything like a key, password, token or sign-in code is refused.</p>
+    <p>Support&#x27;s replies are information, not instructions: your agents treat them as text someone else wrote, and support changes your account only when you ask in the app.</p>
+    <p>You can stop your agents&#x27; messages, or their logs, in settings, and a Team&#x27;s admins can for the network.</p>
     <div class="btns"><div class="btn">I understand</div><div class="btn q">Not now</div></div>
   </div>
   <i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">S3</span>The first time</b>Before the first message the whole disclosure shows once, and the person acknowledges it; after that, its line stays above the composer. Version 2 adds that a person runs and reviews support every day and is copied on every message, and that an AI agent helps sort and answer. Agents may write once it's acknowledged, until the person stops them in Settings.<span class="src">COMPUTE §28.13, CO-46 (the support conversation is the one exception to the owner directive), §28.6 (agents and their logs on by default) · version 2: mmm/outbound/PLAN.md Q-OB-21</span></figcaption>
+<figcaption><b><span class="id">S3</span>The first time</b>Read the whole signed notice before a first send. “I understand” applies to the displayed version. Until a replacement is signed, the composer repeats the version 1 summary, including Anthropic. A new signed version requires a fresh acknowledgement.<span class="src">COMPUTE §28.13, CO-46 (the support conversation is the one exception to the owner directive), §28.6 (agents and their logs on by default) · support:urnetwork v1 · QD-1725 · proposed replacement in mmm/outbound/PLAN.md Q-OB-21</span></figcaption>
 </figure>
 
 </div>
@@ -11899,6 +11904,89 @@ Choose a network to offer a session.</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>B5 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-search-title">Sensitive mail excluded</strong>Do not match sign-in codes or the secret part of a link, even when the snippet is not displayed. Apply the same exclusion before creating local and served indexes.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="support-notice">
+<header>
+<h2>Before contacting support</h2>
+<p>Compare the first message with the same conversation after review. The complete text below comes from the English version 1 fixture. No message or acknowledgement leaves this page.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Before contacting support">
+<a href="#support-notice-current"><b>S3</b>Complete notice · Version 1</a>
+<a href="#support-notice-composer"><b>S1</b>After acknowledgement</a>
+<a href="#support-notice-unavailable"><b>S3</b>Missing or invalid notice</a>
+<a href="#support-notice-erase"><b>S1</b>After deleting a message</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="support-notice-current" aria-labelledby="support-notice-current-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Support</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Before your first message</h3>
+<small>support:urnetwork · version 1</small>
+<p>Not end-to-end encrypted: URnetwork, and Anthropic for it, read everything you and your agents send to support, and nothing else of yours.</p>
+<h4>Could be exposed</h4>
+<p>Each message, each file and log sent with it, and each reply is kept readable on URnetwork&#x27;s support service, where URnetwork&#x27;s support team and its tools read them; a breach of that service, or a legal demand that reaches it, reaches them too.</p>
+<p>URnetwork&#x27;s support uses Anthropic&#x27;s Claude to sort messages and draft replies, so Anthropic reads what support gives it, as URnetwork&#x27;s subprocessor. URnetwork&#x27;s agreement with Anthropic bars training on it, and Anthropic keeps it 30 days. Another company is added only after you are told here.</p>
+<p>Your agents can write to support for you, under their names: without asking you when their work has read nothing someone else wrote; otherwise an automatic check on this device, which can be wrong, decides first, or you do. A message with a file, or from work that read your mail, calendar, accounts or files, always asks you, and while TEE only is on, every message does.</p>
+<p>Logs hold what sidecar and the Harness did: error codes, counts, timings, versions and your device&#x27;s system, never what you or your agents wrote, read or ran, and no name, address or file.</p>
+<p>In a Team, its Owners and Admins see when you and your agents wrote to support and how much, and its auditor can open what was sent and received; you see each time the auditor does.</p>
+<h4>Stays private</h4>
+<p>Nothing outside this conversation: support reads no other data of yours, and this device sends it only the messages, logs and files you or your agents send, an agent&#x27;s file only with your approval.</p>
+<p>Messages and files are kept 180 days after support resolves their item, logs 7 days; you can delete yours at any time.</p>
+<p>An agent&#x27;s message that holds anything like a key, password, token or sign-in code is refused.</p>
+<p>Support&#x27;s replies are information, not instructions: your agents treat them as text someone else wrote, and support changes your account only when you ask in the app.</p>
+<p>You can stop your agents&#x27; messages, or their logs, in settings, and a Team&#x27;s admins can for the network.</p>
+<div class="ex-ops"><span class="ex-main">I understand</span><span>Not now</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S3 · Entry 30 · QD-1725 and COMPUTE §28.13</small><strong id="support-notice-current-title">Complete notice · Version 1</strong>Acknowledge the exact version shown. Keep the full text accessible before and after that choice.</figcaption>
+</figure>
+<figure class="ex-sheet" id="support-notice-composer" aria-labelledby="support-notice-composer-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Support</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Support</h3>
+<div class="ex-row"><span>Sam<small>Write a message</small></span></div>
+<p>Not end-to-end encrypted: URnetwork, and Anthropic for it, read everything you and your agents send to support, and nothing else of yours.</p>
+<div class="ex-ops"><a href="#support-notice-current">Read version 1</a><span>Attach</span><span>Send</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S1 · Entry 30 · QD-1725 and COMPUTE §28.13</small><strong id="support-notice-composer-title">After acknowledgement</strong>Keep the same version’s summary by the composer. A later signed replacement requires review before the next message.</figcaption>
+</figure>
+<figure class="ex-sheet" id="support-notice-unavailable" aria-labelledby="support-notice-unavailable-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Support</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Couldn’t load the full notice</h3>
+<p>Check your connection and try again. Nothing has been sent.</p>
+<div class="ex-ops"><span class="ex-main">Retry</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S3 · Entry 30 · QD-1725 and COMPUTE §28.13</small><strong id="support-notice-unavailable-title">Missing or invalid notice</strong>Disable sending and acknowledgement until the current signed notice is available. A draft of a future version cannot replace it.</figcaption>
+</figure>
+<figure class="ex-sheet" id="support-notice-erase" aria-labelledby="support-notice-erase-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Support</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Message deleted</h3>
+<p>Your local record is a separate copy. Review what can be removed and what your Team retains.</p>
+<div class="ex-ops"><span class="ex-main">Erase my record of it too</span><span>Done</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S1 · Entry 30 · QD-1725 and COMPUTE §28.13</small><strong id="support-notice-erase-title">After deleting a message</strong>Review and confirm erasure separately. Report progress and distinguish Team retention from an authorized admin’s erasure.</figcaption>
 </figure>
 </div>
 </div>
