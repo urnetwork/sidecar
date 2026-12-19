@@ -21,7 +21,7 @@ import (
 // No caller-supplied machine or egress string can supply this view.
 func (self *Sidecar) childReach(ctx context.Context, target RemoteHarnessTarget) (*harnessCrossingView, error) {
 	store, err := self.EnclaveSettingsStore()
-	if err != nil || store == nil || target.scope == nil || !target.scope.Current() {
+	if err != nil || store == nil || target.scope == nil || !target.currentScope() {
 		return nil, ErrHarnessRpcRefused
 	}
 	place, err := store.place()
@@ -51,7 +51,7 @@ func (self *Sidecar) childReach(ctx context.Context, target RemoteHarnessTarget)
 	now := time.UnixMilli(max(state.TimeMs(), self.clock.Now().UnixMilli()))
 	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(target.writer))
 	if !ok || !admission.Agents || admission.MemberId != target.MemberId || admission.EnclaveTagId != EnclaveIdTagAtom(file.EnclaveId) ||
-		!acl.EvsMember(target.writer, target.MemberId, now) || !target.scope.Current() {
+		!acl.EvsMember(target.writer, target.MemberId, now) || !target.currentScope() {
 		return nil, ErrHarnessRpcRefused
 	}
 	view := &harnessCrossingView{read: read, owner: self, guest: target.writer, sponsor: target.MemberId, pin: acl.Pin(), mode: EnclaveEgressMode(file.Egress),
@@ -123,7 +123,7 @@ type harnessChildGrant struct {
 
 // A changed reach, settings writer or ACL pin always needs a new request.
 func (self *harnessChildGrant) current(ctx context.Context) bool {
-	if !self.target.scope.Current() || self.parent.isClosed() {
+	if !self.target.currentScope() || self.parent.isClosed() {
 		return false
 	}
 	if self.target.EnclaveId == (Id{}) {

@@ -23,7 +23,7 @@ async function complete(phaseName, label, prompt) {
       ? 'Read only. A response was lost. Verify the actual receipts, logs, live jobs and ancestry against the following task. Return folded only with complete evidence. Report any concrete gaps as partial and any active writer or check as blocked. Make no changes.\n' + prompt
       : prompt + correction
     try {
-      reply = await agent(request, {
+      reply = await agent(request + '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {
         label: label + (reading ? ' inspect' : ''), phase: phaseName, schema, effort: 'xhigh',
       })
     } catch (error) {

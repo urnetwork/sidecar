@@ -240,7 +240,8 @@ func supportExportNameValid(name string) bool {
 func supportReadResultOf(item *supportItem, after uint32) *SupportReadResult {
 	result := &SupportReadResult{Entry: item.Entry, Status: item.Status, FixedIn: item.FixedIn, Final: item.Final, Messages: []*SupportReadMessage{}}
 	for _, message := range item.Messages {
-		if message.Seq <= after {
+		// A sequence held only to suppress duplicate events has no reply to show.
+		if message.Seq <= after || (message.Reply && message.Text == "") {
 			continue
 		}
 		from := message.Agent

@@ -25,10 +25,15 @@ func (self *harnessAgent) deliverStepMessage(ctx context.Context, origin *Harnes
 // A job is acknowledged once its notice has reached the run's journal.
 // Merely appending it to a busy turn's queue does not consume the result.
 func (self *harnessAgent) deliverResultMessage(ctx context.Context, origin *HarnessOrigin, text string, step *harnessStepReceipt, job string) error {
+	return self.deliverWake(ctx, &harnessQueued{origin: origin, text: text, wake: true, step: step, job: job})
+}
+
+// A wake keeps its private receipts through either the idle transition or the next steering read.
+func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := self.admit(ctx, origin); err != nil {
+	if err := self.admit(ctx, item.origin); err != nil {
 		return err
 	}
 	self.stateLock.Lock()
@@ -37,7 +42,7 @@ func (self *harnessAgent) deliverResultMessage(ctx context.Context, origin *Harn
 		return ErrHarnessAgentClosed
 	}
 	if self.running || self.paused != nil {
-		self.steering = append(self.steering, &harnessQueued{origin: origin, text: text, wake: true, step: step, job: job})
+		self.steering = append(self.steering, item)
 		self.stateLock.Unlock()
 		steering, followUps := self.queues()
 		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
@@ -48,8 +53,13 @@ func (self *harnessAgent) deliverResultMessage(ctx context.Context, origin *Harn
 	if err != nil {
 		return err
 	}
-	go self.runPrompt(runCtx, &harnessInput{wake: true, text: text, origin: origin, step: step, job: job})
+	go self.runPrompt(runCtx, item.wakeInput())
 	return nil
+}
+
+// Carry the original run origin and its private receipts together.
+func (self *harnessQueued) wakeInput() *harnessInput {
+	return &harnessInput{wake: true, text: self.text, origin: self.origin, step: self.step, job: self.job, calendar: self.calendar}
 }
 
 // The preceding turn may have drained steering just before a child replied.
@@ -68,7 +78,7 @@ func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessIn
 			return nil, nil
 		}
 		self.steering = append(self.steering[:i], self.steering[i+1:]...)
-		return runCtx, &harnessInput{wake: true, text: item.text, origin: item.origin, step: item.step, job: item.job}
+		return runCtx, item.wakeInput()
 	}
 	return nil, nil
 }

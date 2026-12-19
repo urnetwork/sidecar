@@ -286,8 +286,20 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 	view := &InferPicker{Task: task, Title: "Recommended for " + task.Label(), Pick: selected, Rows: []*InferPickerRow{}, Recommendations: []string{}}
 	entries := map[string]*InferModelsEntry{}
 	pairs := map[string]PickerCombination{}
+	offers := map[string]int{}
+	for _, entry := range listing.Entries {
+		if entry != nil && entry.Attached != nil {
+			offers[entry.Attached.Id] += 1
+		}
+	}
 	for _, entry := range listing.Entries {
 		if entry == nil || entry.Name == "" || entry.Kind == InferCatalogKindSearch {
+			continue
+		}
+		if entry.Kind == InferCatalogKindAttached || entry.Attached != nil {
+			if entry.Attached != nil && offers[entry.Attached.Id] == 1 {
+				view.addAttached(entry, all)
+			}
 			continue
 		}
 		if entry.wholeTaskPlan() {
@@ -418,7 +430,8 @@ func (self *InferModelsChange) checkPicks() error {
 			continue
 		}
 		pair, ok := ParsePickerCombination(id)
-		if !ok || task == PickerChat && pair.Mentor != "" {
+		if !ok || strings.HasPrefix(pair.Worker, "harness/") || strings.HasPrefix(pair.Mentor, "harness/") ||
+			task == PickerChat && pair.Mentor != "" {
 			return ErrModelsKeyInvalid
 		}
 	}
@@ -439,7 +452,7 @@ func (self *Sidecar) validateModelPicks(ctx context.Context, change *InferModels
 			return err
 		}
 		row := listing.Picker.Entry(id)
-		if row == nil || row.Disabled != "" {
+		if row == nil || row.Disabled != "" || row.Worker != nil && row.Worker.Kind == InferCatalogKindAttached {
 			return ErrInferPickRequired
 		}
 		if row.Acknowledge && !change.AcknowledgePair {
@@ -500,7 +513,7 @@ func inferTaskSpec(spec *HarnessAgentSpec, settings *InferModelsSettings, listin
 	if choice != "" {
 		row := listing.Picker.Entry(choice)
 		pair, ok := ParsePickerCombination(choice)
-		if !ok || row == nil || row.Disabled != "" {
+		if !ok || row == nil || row.Disabled != "" || row.Worker != nil && row.Worker.Kind == InferCatalogKindAttached {
 			return nil, fmt.Errorf("%w: %s is unavailable", ErrInferPickRequired, choice)
 		}
 		out.picked = true
@@ -529,7 +542,7 @@ func inferTaskSpec(spec *HarnessAgentSpec, settings *InferModelsSettings, listin
 					}
 					out.pickWarning = row.pickWarning()
 				}
-				if entry.Unavailable != "" || (settings.Default == "" && entry.Kind != InferCatalogKindLocal) {
+				if entry.Kind == InferCatalogKindAttached || entry.Unavailable != "" || (settings.Default == "" && entry.Kind != InferCatalogKindLocal) {
 					return nil, ErrInferPickRequired
 				}
 				return &out, nil

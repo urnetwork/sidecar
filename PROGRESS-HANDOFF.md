@@ -62,9 +62,11 @@ Items 1 to 7 don't need programs. They work for any agent in the Harness, and th
 
 The [list gallery](design/mocks/ui-app.html#list-layouts) now covers the other screens and their size tiers (DESIGN-UI.md, Next 9).
 
+[Run progress](design/mocks/ui-app.html#run-progress) shows activity, requests and reported counts side by side on T13
+and T14, the bar in T1, all three T25 plan sizes, T26, T27 and the Programs menu (DESIGN-UI.md, Next 7). The
+[wireframes](design/mocks/progress-wireframes.html) also show parallel work, First pass, Later, cuts and Left open.
+
 ## Not done yet
 
 - The DESIGN-COMPUTE.md changes (DESIGN-UI.md, Next 1).
-- Mockups (Next, item 7). The wireframes above cover T25, T26, T27 and D4 in a page of their own, from before the second
-  pass's First pass and Later; UI-27's screens in ui-app.html, T13 and T14 among them, are still to draw.
 - An estimate of the work.

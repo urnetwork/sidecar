@@ -184,6 +184,29 @@ func TestSshDeviceHostsAndLaunchExclusive(t *testing.T) {
 	target := NewId()
 	ctx := context.WithValue(t.Context(), harnessSchedulerAgent{}, agent)
 	ctx = context.WithValue(ctx, sshSchedulerTarget{}, target)
+	command := context.WithValue(ctx, sshCommandDialKey{}, &sshCommandDial{})
+	if sshSchedulerOrigin(command, target) != nil || sshLaunchAllowed(command, target, Id{}, HarnessRunOrigin(agent.run.Id(), agent.id, false), false) {
+		t.Fatal("a command cannot share the device scheduler origin")
+	}
+	run := agent.run.Id()
+	joined := context.WithValue(ctx, sshJoinTarget{}, run)
+	if sshSchedulerOrigin(joined, target) != nil || sshLaunchAllowed(joined, target, run, HarnessPersonOrigin(), false) ||
+		sshLaunchAllowed(joined, target, Id{}, HarnessPersonOrigin(), true) ||
+		sshLaunchAllowed(joined, target, Id{}, HarnessRunOrigin(run, agent.id, false), false) {
+		t.Fatal("mixed Join and scheduler context accepted")
+	}
+	for _, link := range []*sshDeviceLink{{hostsOnly: true}, {launchOnly: true}, {}} {
+		link.joinOnly = run
+		link.header = HarnessAttachHeader{Mode: HarnessAttachModeCarried, SidecarId: NewId(), Origin: origin}
+		if sshDeviceRunHosts(link, origin) || sshDeviceRunLaunch(link, origin) || sshDeviceRunList(link, origin) {
+			t.Fatal("a joined link acquired run-level rights")
+		}
+		for _, cmd := range []string{sshHostsCommand, sshLaunchCommand, "ur harness rpc --manage", "ur harness rpc --session " + run.String()} {
+			if _, allowed := sshVerifiedSession(cmd, link); allowed {
+				t.Fatal("generic command admitted on a joined link")
+			}
+		}
+	}
 	if sshSchedulerOrigin(ctx, target) == nil {
 		t.Fatal("unavailable host origin")
 	}

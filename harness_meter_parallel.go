@@ -130,7 +130,7 @@ func (self *agentWorkActivity) openParallelWait(wait *HarnessWaitRecord) {
 }
 
 // Keep the exact duration until presentation so many short waits count.
-func (self *agentWorkActivity) closeParallelWait(wait *HarnessWaitRecord, elapsed time.Duration) {
+func (self *agentWorkActivity) closeParallelWait(wait *HarnessWaitRecord, elapsed, threshold time.Duration) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if _, ok := self.parallel.open[wait.Id]; !ok {
@@ -141,7 +141,7 @@ func (self *agentWorkActivity) closeParallelWait(wait *HarnessWaitRecord, elapse
 		self.parallel.waits = map[HarnessWaitCause]time.Duration{}
 	}
 	self.parallel.waits[wait.Cause] += min(time.Duration(math.MaxInt64)-self.parallel.waits[wait.Cause], elapsed)
-	if elapsed > 2*time.Minute {
+	if elapsed > threshold {
 		self.parallel.long = append(self.parallel.long, *wait)
 	}
 }

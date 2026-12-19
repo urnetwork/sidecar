@@ -18447,20 +18447,25 @@ fake of OpenAI's API.
 
 *P1 · second pass, on M13b · stack (hosted) · from CO-112, CO-45*
 
-A clean run's message to support, which goes without asking otherwise, waits for the person while TEE only is on, its
-card saying first that support's AI agent reads it with a lab's model.
+With a personal or Team floor, each agent message needs a fresh decision by the person. Show the verified readers
+before asking (QD-2108).
 
 **Who:** dana; an agent of hers in a clean Harness run; ScriptedModel; FakeSupport.
 
-1. With TEE only off, the agent's `support_send` goes at once, as before.
-2. Dana turns TEE only on. The agent's next message is kind 27, rule `floor`; its card says first that support's
-   triage gives it to Anthropic's model, and the classifier doesn't decide it.
-3. Dana approves it, and it goes; the agent's next message asks again.
+1. With TEE only off and no Team floor, a clean plain message goes as before.
+2. Dana turns TEE only on. With the current human-only route and disclosure acknowledged, the agent's next
+   `support_send` asks under kind 27, rule `floor`. The card names a person on the support team first.
+3. Dana approves. Check that just this message goes, that the next asks again and that declining sends nothing.
+4. Repeat with personal TEE only off and the Team floor above `none`. Use signed test evidence for authorized model
+   triage. The card names the person, the AI agent and its model’s provider. The signed subprocessor list names the
+   company.
+5. Try missing, unacknowledged, stale and inconsistent evidence. Change the route or disclosure after approval
+   and before delivery. Try an earlier yes, a standing rule and a positive classifier.
 
 **Holds**
 
-- Under TEE only no agent's message reaches FakeSupport without Dana's yes, and her own messages from the composer go
-  as before.
+- Only Dana's new yes under the same current proof lets the message reach FakeSupport. No other decision or
+  missing proof does. Her own composer keeps its existing checks.
 
 **Also:** A network floor of AP does the same for every member's agents.
 

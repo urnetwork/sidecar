@@ -326,6 +326,11 @@ func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers
 		if err := agentxCountQuotedText(&remaining, spec.Name, spec.Model, string(spec.Profile), agent.Role); err != nil {
 			return 0, 0, err
 		}
+		if spec.Reviewer != nil {
+			if err := agentxCountQuotedText(&remaining, spec.Reviewer.Model); err != nil {
+				return 0, 0, err
+			}
+		}
 		if err := agentxCountQuotedText(&remaining, spec.Tools...); err != nil {
 			return 0, 0, err
 		}
@@ -410,6 +415,17 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 	if settings == nil {
 		settings = DefaultProgramSettings()
 	}
+	if program != nil && program.Kind == ProgramKindImport {
+		if prepared.schedule != nil || len(prepared.sessions) != 0 || len(prepared.files) != 0 || program.Validate(settings) != nil {
+			return ErrProgramInvalid
+		}
+		archive, err := settings.ExportImportReference(program.Import)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(output, bytes.NewReader(archive))
+		return err
+	}
 	limits := *settings
 	// The definition's starting plan (§29.4), never a run's progress: the same canonical bytes the signed body and the
 	// execution manifest carry, so the archive measures and writes exactly what a standing approval covers.
@@ -451,7 +467,7 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 		specMember, err := writer.jsonMember(path+".json", agentxAgentSpec{
 			Hedge: spec.Hedge, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
 			Task: spec.Task, SingleAttempt: spec.SingleAttempt, PlanFirst: spec.PlanFirst, Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test,
-			Budget: spec.Budget, Role: agent.Role,
+			Budget: spec.Budget, Role: agent.Role, Reviewer: spec.Reviewer,
 		})
 		if err != nil {
 			return err

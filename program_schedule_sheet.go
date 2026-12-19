@@ -22,6 +22,7 @@ import (
 // The instance's bounded table contains no mutable pointers to the sheet
 // returned to a caller. No provider, ledger or record call holds its lock.
 type ProgramSchedules struct {
+	app      *Sidecar
 	standing *ProgramStanding
 	clock    Clock
 	devices  func() (*ProgramPageDevices, error)
@@ -40,6 +41,9 @@ type programScheduleSelection struct {
 
 // Pending approvals retry this same review, one caller at a time.
 type programScheduleHeld struct {
+	// Only an enrolled app review stays tied to the original live generation.
+	current   func() bool
+	timing    programTimingProof
 	canonical []byte
 	selection programScheduleSelection
 	expires   time.Time
@@ -210,12 +214,18 @@ func (self *ProgramSchedules) Review(ctx context.Context, programId Id, draft *P
 	if err != nil {
 		return nil, err
 	}
+	return self.holdReview(review, devices, nil)
+}
+
+// Retain the canonical action and timing proof separately from every
+// presentation field. Never accept a rendered estimate as permission.
+func (self *ProgramSchedules) holdReview(review *ProgramStandingReview, devices *ProgramPageDevices, current func() bool) (*ProgramPageScheduleReview, error) {
 	// Include the reviewing device as a candidate for a native daemon.
 	runners, candidates := programPageRunners(&ProgramPageDevices{Devices: devices.Devices})
 	id := rand.Text()
 	testHookSecret("program.schedule.review", []byte(id))
 	now := self.clock.Now()
-	held := &programScheduleHeld{canonical: bytes.Clone(review.Action.Bytes), selection: *review.selection, expires: now.Add(self.standing.program.ReviewTtl)}
+	held := &programScheduleHeld{current: current, timing: review.timing, canonical: bytes.Clone(review.Action.Bytes), selection: *review.selection, expires: now.Add(self.standing.program.ReviewTtl)}
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	if self.held == nil {
@@ -237,7 +247,7 @@ func (self *ProgramSchedules) Review(ctx context.Context, programId Id, draft *P
 // It must reproduce the exact same action, including any widening lines.
 func programApprovedDraft(approval *ProgramStandingApproval) *ProgramPageScheduleRequest {
 	schedule := approval.Schedule
-	return &ProgramPageScheduleRequest{ScheduleId: schedule.ScheduleId.String(), Trigger: schedule.Trigger, Zone: schedule.Zone,
+	return &ProgramPageScheduleRequest{CheapestBy: schedule.CheapestBy, ScheduleId: schedule.ScheduleId.String(), Trigger: schedule.Trigger, Zone: schedule.Zone,
 		Runner: schedule.RunnerSidecarId.String(), RunnerName: schedule.RunnerName, CatchUpMinutes: &schedule.CatchUpMinutes,
 		PauseLimitMinutes: &schedule.PauseLimitMinutes, Tools: approval.Tools, Scope: &approval.Scope,
 		RunBudgetNanoUsd: approval.RunBudget.Amount, MonthBudgetNanoUsd: approval.MonthBudget.Amount}
@@ -276,6 +286,9 @@ func (self *ProgramSchedules) Schedule(ctx context.Context, id string) (*Program
 			delete(self.held, id)
 		}
 	}()
+	if held.current != nil && !held.current() {
+		return nil, ErrProgramPageScheduleReviewExpired
+	}
 	approval, err := ParseProgramScheduleAction(held.canonical, &self.standing.actions)
 	if err != nil {
 		return nil, err
@@ -284,13 +297,13 @@ func (self *ProgramSchedules) Schedule(ctx context.Context, id string) (*Program
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(review.Action.Bytes, held.canonical) {
+	if review.timing != held.timing || !bytes.Equal(review.Action.Bytes, held.canonical) {
 		return nil, ErrProgramVersionConflict
 	}
 	self.lock.Lock()
 	current := self.held[id] == held
 	self.lock.Unlock()
-	if !current || !self.clock.Now().Before(held.expires) {
+	if !current || !self.clock.Now().Before(held.expires) || held.current != nil && !held.current() {
 		return nil, ErrProgramPageScheduleReviewExpired
 	}
 	if review.previous != nil {

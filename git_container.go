@@ -18,6 +18,10 @@ import (
 // No part of the worktree is resolved on the daemon's filesystem.
 type gitContainerTool struct{ *GitTool }
 
+// Only the measured pipe can defer write review until it has verified
+// the actual destination branch and predecessor in the signed store.
+func (self *gitContainerTool) reviewsImportPush() {}
+
 // Even a nominal read can update local Git state in the container.
 func (self *gitContainerTool) RunTier(*HarnessCall, []byte) string { return HarnessToolTierWrite }
 
@@ -83,7 +87,14 @@ func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, own
 		return ctx.Err()
 	}
 	guard := &gitContainerGuard{repo: client.Repo(remote.RepoId), hold: hold, authorize: authorize}
-	if err := guard.prepare(ctx); err != nil {
+	if scope := owner.ProgramImportWrites(); scope != nil {
+		execution, ok := ctx.Value(gitImportExecutionKey{}).(ProgramImportExecution)
+		if !ok || execution.NetworkId != identity.NetworkId {
+			return nil, ErrProgramImportHeld
+		}
+		guard.importWrites, guard.execution = scope, execution
+	}
+	if err := guard.prepare(ctx); err != nil || guard.importWrites != nil && guard.view.DeviceId != identity.SidecarId {
 		return nil, ErrHarnessHoldUnavailable
 	}
 	return &GitEvsArgs{Evs: client, container: guard, Taint: func(ctx context.Context) error {
@@ -170,6 +181,9 @@ func gitContainerWorkerSpec(plan *EnclaveContainerPlan, dir string, create bool)
 	return nil, errGitPipe
 }
 
+// Captured by the authenticated handler before invoking the worktree.
+type gitImportExecutionKey struct{}
+
 // A typed Git command. The credential-bearing half stays with the
 // daemon. System Git remains available to the shell in the container.
 func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params *DaemonGitRunParams) (*DaemonGitRunResult, error) {
@@ -213,16 +227,42 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 		agent = &id
 		name = call.AgentName()
 	}
+	if scope := network.sidecar.ProgramImportWrites(); scope != nil {
+		active, err := scope.current(life)
+		if err != nil || active.NetworkId != identity.NetworkId ||
+			call != nil && (call.Run() == nil || !call.Run().Tainted() || call.Run().Id() != active.RunId || call.AgentId() != active.AgentId) {
+			return nil, ErrProgramImportHeld
+		}
+		agent = &active.AgentId
+		life = context.WithValue(life, gitImportExecutionKey{}, active)
+	}
+	var fetch string
 	result, err := gitContainerExchange(life, role, spec, self.settings, func(files GitFileSystem) *GitResult {
 		args := &GitRunArgs{FileSystem: files, Dir: dir, Settings: self.settings, Args: parsed.Args,
 			Committer: &GitCommitter{ClientId: identity.ClientId, Name: name}, AgentId: agent, RunTainted: true,
 			Connect: func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
 				return self.remote(ctx, call, network.sidecar, hold, remote)
 			}}
+		args.observedBranch = func(repository *GitRepository, _ *GitCommitResult, push *GitPushResult) {
+			if repository == nil || push == nil || push.UpToDate || push.PushId == (Id{}) || push.NewTip == nil {
+				return
+			}
+			evs, repo, err := repository.connected()
+			if err != nil || evs.container == nil || evs.container.importWrites == nil {
+				return
+			}
+			runtime, ok := evs.container.importWrites.host.(*programImportRuntime)
+			if ok {
+				fetch = runtime.observeBranch(life, evs.container.execution, repo.repoId, push.RemoteBranch, *push.NewTip)
+			}
+		}
 		return GitRun(life, args)
 	})
 	if err != nil || life.Err() != nil || service.check(ctx) != nil {
 		return nil, errGitPipe
+	}
+	if fetch != "" {
+		result.Stderr += fetch + "\n"
 	}
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount)
 	return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil

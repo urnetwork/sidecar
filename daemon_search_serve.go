@@ -116,7 +116,12 @@ type searchServeDispatcher interface {
 // follower's change or a timer taken as it ended included, so nothing registers or sets its bit on the dead
 // generation's dispatcher, and an ended ctx asks the clock for nothing.
 func (self *searchServeComponent) follow(ctx context.Context, dispatcher searchServeDispatcher) {
-	var registered *searchServeRegistration
+	self.followRegistration(ctx, dispatcher, nil)
+}
+
+// An indexer checks its first registration before reporting health. The
+// same loop owns registration and cleanup from then on.
+func (self *searchServeComponent) followRegistration(ctx context.Context, dispatcher searchServeDispatcher, registered *searchServeRegistration) {
 	var authority SidecarAuthority
 	var removeCallback func()
 	entries := make(chan struct{}, 1)

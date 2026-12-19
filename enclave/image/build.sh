@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-if test "$#" -ne 3 && test "$#" -ne 4; then
-    echo 'usage: build.sh ABSOLUTE_INPUT_DIRECTORY ABSOLUTE_OUTPUT_DIRECTORY IMAGE_VERSION [debian|ubuntu]' >&2
+if test "$#" -ne 3 && test "$#" -ne 4 && test "$#" -ne 5; then
+    echo 'usage: build.sh ABSOLUTE_INPUT_DIRECTORY ABSOLUTE_OUTPUT_DIRECTORY IMAGE_VERSION [debian|ubuntu [cloud:gcp|cloud:aws]]' >&2
     exit 2
 fi
 case "$1:$2" in
@@ -31,6 +31,13 @@ case "$distribution" in
         ;;
     *) echo 'the distribution is debian or ubuntu' >&2; exit 2 ;;
 esac
+launch=broker
+if test "$#" -eq 5; then
+    case "$4:$5" in
+        debian:cloud:gcp|ubuntu:cloud:aws) launch=$5 ;;
+        *) echo 'invalid measured cloud and distribution' >&2; exit 2 ;;
+    esac
+fi
 export LC_ALL=C
 # The pinned snapshot's timestamp, shared with mkosi.
 SOURCE_DATE_EPOCH=$(sed -n 's/^Environment=SOURCE_DATE_EPOCH=//p' "$snapshot")
@@ -122,9 +129,12 @@ cp "$staged/linux-image-ur-enclave.deb" "$work/guest/mkosi.packages/"
 cp -a "$recipe/guest/repart" "$work/guest/mkosi.repart"
 cp "$recipe/kernel.config" "$work/guest/kernel.config"
 cp "$recipe/verify-built-uki.py" "$work/guest/verify-built-uki.py"
-cp "$recipe/ur-enclave-boot.service" "$work/guest/ur-enclave-boot.service"
+sh "$recipe/boot-unit.sh" "$distribution" "$launch" > "$work/guest/ur-enclave-boot.service"
+if test "$launch" != broker; then
+    printf '%s\n' "$launch" > "$work/guest/cloud-launch"
+fi
 install -D -m 0755 "$staged/ur" "$guest/usr/bin/ur"
-install -D -m 0644 "$recipe/ur-enclave-boot.service" "$guest/etc/systemd/system/ur-enclave-boot.service"
+install -D -m 0644 "$work/guest/ur-enclave-boot.service" "$guest/etc/systemd/system/ur-enclave-boot.service"
 # The image's marker, by which ur update names the cloud wizard's planned move as this ur's way to update
 # (DESIGN-SECOND-PASS.md entry 17, CO-105).
 mkdir -p "$guest/etc/ur"

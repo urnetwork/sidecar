@@ -94,6 +94,8 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 		}
 		if file.Provider == EnclaveProviderCathedral {
 			card.Label, card.Badge = "", EnclaveCathedralBadge
+		} else if file.Label != "" {
+			card.Badge = "anonymous holder"
 		}
 		if len(file.Incarnations) > 0 {
 			last := file.Incarnations[len(file.Incarnations)-1]

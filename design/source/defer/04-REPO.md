@@ -19,14 +19,14 @@ Stage: Later
 - **To bring back:** A measured cross-stream stall, then C7 in connect with floors for each lane, and §6's stream rules for choosing a lane.
 
 ### repo-apt-yum-repositories: apt and yum repositories
-Stage: Open, decided at v1's exit review
+Stage: Later
 - **Deferred:** apt and yum repositories for `ur` (owner decision 213; Q-REPO-6's option (b)).
-- **Why:** Owner decision 213 ships no apt or yum repository. Q-REPO-6 asks how Linux users then update, and its recommendation is to let the owner decide at v1's exit review whether they need repositories.
-- **Launch instead:** `.deb` and `.rpm` are direct downloads, and `install.sh` checks the offline key's signature. A Linux host updates when someone re-runs `install.sh` or fetches the next package. Homebrew and winget come with v1.
-- **Lost:** `apt upgrade` and `dnf upgrade` never reach `ur`, so no update arrives on a Linux host without someone acting.
+- **Why:** Owner decision 213 ships no apt or yum repository, and the owner answered Q-REPO-6 with a self-updater instead (CO-105, 2026-12-09).
+- **Launch instead:** `.deb` and `.rpm` are direct downloads, and `install.sh` checks the offline key's signature. On Linux `ur update` checks the signed sums and updates a script or package install itself, after the person's yes (CO-105; DESIGN-COMPUTE.md). Homebrew and winget come with v1.
+- **Lost:** `apt upgrade` and `dnf upgrade` never reach `ur`; `ur update` does instead.
 - **Dark in code:** Nothing is built.
 - **Held:** Nothing: no task or track waits on it.
-- **To bring back:** The owner's answer to Q-REPO-6. Option (b) needs a second offline two-person GPG key, signing at promotion, and repository trees under ur.io/app.
+- **To bring back:** The owner's decision. Q-REPO-6's option (b) needs a second offline two-person GPG key, signing at promotion, and repository trees under ur.io/app.
 
 ### repo-v1: §4's v1 set
 Stage: v1 (M6, M7, M10)

@@ -176,6 +176,10 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	var queue *evsQueue
 	var source evsCacheStoreRef
 	if _, remote := self.client.cacheHolderOf(endpoint); remote {
+		// A delayed write could outlive the import's single approved run.
+		if ctx.Value(evsExecutionCheckKey{}) != nil {
+			return nil, ErrEvsWriteInvalid
+		}
 		queue = self.client.writeQueue()
 		var err error
 		source, err = self.client.queueSource(endpoint)
@@ -296,6 +300,11 @@ func (self *EvsRepo) writeSealPathsAtHead(ctx context.Context, writes []*EvsPath
 // note.
 func (self *EvsRepo) writePaths(ctx context.Context, args *EvsWritePathsArgs, extras *evsPushExtras) (*EvsWritePathsResult, error) {
 	result, plan, err := self.writePathsPlanned(ctx, args, extras)
+	if errors.Is(err, ErrEvsGitRef) && ctx.Value(evsExecutionCheckKey{}) != nil {
+		// A file approval never covers an implicit commit to the default
+		// branch. Only the container git pipe reviews a named branch.
+		return nil, ErrEvsWriteInvalid
+	}
 	if err != nil {
 		return nil, evsWrittenConflict(err, args.Writes, plan)
 	}

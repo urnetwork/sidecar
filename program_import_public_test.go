@@ -1,0 +1,147 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Network-free public source controls. None of the fixtures opens a
+// connection, follows a redirect or requests real Git data.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+func TestProgramImportProviderRefs(t *testing.T) {
+	frame := func(line string) string { return fmt.Sprintf("%04x%s", len(line)+4, line) }
+	first, second, tag := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	prefix := frame("# service=git-upload-pack\n") + "0000" + frame(first+" HEAD\x00symref=HEAD:refs/heads/main\n")
+	branch := frame(second + " refs/heads/dev/next\n")
+	release := frame(tag+" refs/tags/release\n") + frame(first+" refs/tags/release^{}\n")
+	advert := prefix + branch + release + "0000"
+	for ref, want := range map[string]string{"": first, "dev/next": second, "refs/heads/dev/next": second, "release": first} {
+		got, err := programImportAdvertised([]byte(advert), ref)
+		if err != nil || got != want {
+			t.Fatalf("ref %q returned %q, %v", ref, got, err)
+		}
+	}
+	for _, test := range []struct{ advert, ref string }{
+		{advert, "missing"}, {advert, "../dev"}, {prefix + branch + branch + "0000", "dev/next"},
+		{prefix + branch + frame(tag+" refs/tags/dev/next\n") + "0000", "dev/next"},
+		{prefix + frame(second+" refs/heads/dev\x00capability\n") + "0000", "dev"},
+		{advert + "0000", ""}, {prefix + "0007", ""}, {prefix + "0001", ""}, {prefix, ""}, {prefix + "ffff", ""},
+		{strings.Replace(prefix, first, strings.Repeat("0", 40), 1) + "0000", ""},
+	} {
+		if got, err := programImportAdvertised([]byte(test.advert), test.ref); err == nil || got != "" {
+			t.Fatal("accepted ambiguous or incomplete Git advertisement")
+		}
+	}
+}
+
+func TestProgramImportProviderArchive(t *testing.T) {
+	pin := strings.Repeat("a", 40)
+	for _, test := range []struct{ repo, host, path, root string }{
+		{"https://github.com/team/review.git", "codeload.github.com", "/team/review/tar.gz/" + pin, "review-" + pin},
+		{"https://gitlab.com/team/review", "gitlab.com", "/team/review/-/archive/" + pin + "/review-" + pin + ".tar.gz", "review-" + pin},
+		{"https://bitbucket.org/team/review", "bitbucket.org", "/team/review/get/" + pin + ".tar.gz", "team-review-" + pin[:12]},
+		{"https://codeberg.org/team/review", "codeberg.org", "/team/review/archive/" + pin + ".tar.gz", "review"},
+		{"https://forge.example/team/sub/review.git", "forge.example", "/team/sub/review/archive/" + pin + ".tar.gz", "review"},
+	} {
+		target, root, err := programImportArchiveURL(test.repo, pin)
+		if err != nil || target.String() != "https://"+test.host+test.path || root != test.root {
+			t.Fatal(target, root, err)
+		}
+		if _, _, err := programImportArchiveURL(test.repo, "main"); err == nil {
+			t.Fatal("mutable archive")
+		}
+	}
+	for _, repo := range []string{"file:///repo.git", "https://me@forge.example/team/review.git", "https://127.0.0.1/a.git",
+		"https://forge.example:443/p.git", "https://forge.example/a.git?key=secret", "https://forge.example/../p.git", "team/review@branch", "https://forge.example/skills.zip"} {
+		if _, _, err := programImportArchiveURL(repo, pin); err == nil {
+			t.Fatalf("accepted %q", repo)
+		}
+	}
+}
+
+// A response with deliberately untrusted headers and an observable close.
+type testProgramImportResponse struct {
+	code     int
+	encoding string
+	closed   bool
+	io.Reader
+}
+
+func (self *testProgramImportResponse) Close() error {
+	self.closed = true
+	return nil
+}
+
+func (self *testProgramImportResponse) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Host != "forge.example" || request.Header.Get("Cookie") != "" || request.Header.Get("Authorization") != "" {
+		return nil, errors.New("credential or destination changed")
+	}
+	header := http.Header{"Location": []string{"https://elsewhere.example/"}}
+	if self.encoding != "" {
+		header.Set("Content-Encoding", self.encoding)
+	}
+	return &http.Response{StatusCode: self.code, ContentLength: -1, Header: header, Body: self}, nil
+}
+
+func TestProgramImportProviderTransport(t *testing.T) {
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://forge.example/archive.tgz", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		code     int
+		encoding string
+		limit    int64
+		ok       bool
+	}{
+		{200, "", 5, true}, {200, "identity", 5, true}, {200, "gzip", 5, false}, {200, "", 4, false}, {302, "", 5, false}, {403, "", 5, false},
+	} {
+		exchange := &testProgramImportResponse{code: test.code, encoding: test.encoding, Reader: strings.NewReader("proof")}
+		data, err := programImportResponse(exchange, request, test.limit)
+		if test.ok != (err == nil) || test.ok && string(data) != "proof" || !exchange.closed {
+			t.Fatal(test, err, exchange.closed)
+		}
+	}
+	for _, address := range []string{"http://forge.example", "https://localhost", "https://user@forge.example", "https://forge.example:8443"} {
+		target, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readProgramImportPublic(context.Background(), &testProgramImportDeniedSession{}, target, 5, 1024); !errors.Is(err, ErrProgramImportTree) {
+			t.Fatal(address, err)
+		}
+	}
+}
+
+// A lookup or dial would panic. The address guard must run first.
+type testProgramImportDeniedSession struct{ FetchSession }
+
+func TestProgramImportProviderCommitList(t *testing.T) {
+	first, next := strings.Repeat("d", 40), strings.Repeat("e", 40)
+	source, err := parseImportSource("fixtures/folding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := programImportCompareURL(source.address, first, next)
+	if err != nil || target.String() != "https://api.github.com/repos/fixtures/folding/compare/"+first+"..."+next {
+		t.Fatal(target, err)
+	}
+	data := fmt.Sprintf(`{"base_commit":{"sha":"%s"},"total_commits":1,"commits":[{"sha":"%s","commit":{"author":{"name":"Fixture","date":"2026-12-18T12:00:00Z"},"message":"Verified revision"}}]}`, first, next)
+	list, err := programImportComparison([]byte(data), source, first, next, 1)
+	if err != nil || len(list) != 1 || list[0].Date != "2026-12-18" || list[0].Commit != next || list[0].Author != "Fixture" {
+		t.Fatal(list, err)
+	}
+	for _, bad := range []string{strings.Replace(data, "commits\":1", "commits\":2", 1), strings.Replace(data, next, first, 1),
+		strings.Replace(data, "2026-12-18", "2030-15-00", 1), strings.Replace(data, first, next, 1), strings.Replace(data, "Fixture", "x\\u0000", 1)} {
+		if _, err := programImportComparison([]byte(bad), source, first, next, 1); err == nil {
+			t.Fatal("accepted incomplete comparison")
+		}
+	}
+}

@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -107,5 +108,77 @@ func TestSessionJoinOnlyStateMessagesWatchAndPrompt(t *testing.T) {
 		if sshJoinCommandAllowed(command) {
 			t.Fatal("a line replaced its agent")
 		}
+	}
+}
+
+// A roster label alone is never proof of which device holds the lease.
+func TestSessionJoinHolderRoster(t *testing.T) {
+	writer := NewId()
+	selected := "device:" + writer.String()
+	enclave := RemoteHarnessTarget{Name: "enclave:test", writer: writer, EnclaveId: NewId(), Incarnation: 1}
+	targets := map[string]RemoteHarnessTarget{enclave.Name: enclave}
+	if found, err := sshJoinHarnessName(selected, targets); err != nil || found != enclave.Name {
+		t.Fatal("current signed enclave not resolved", err)
+	}
+	if _, err := sshJoinHarnessName(enclave.Name, targets); err == nil {
+		t.Fatal("display name selected a holder")
+	}
+	targets[selected] = RemoteHarnessTarget{Name: selected, writer: NewId(), DeviceId: NewId()}
+	if _, err := sshJoinHarnessName(selected, targets); err == nil {
+		t.Fatal("stale holder alias accepted")
+	}
+	targets[selected] = RemoteHarnessTarget{Name: selected, writer: writer, DeviceId: writer}
+	if _, err := sshJoinHarnessName(selected, targets); err == nil {
+		t.Fatal("ambiguous signed holder")
+	}
+	delete(targets, selected)
+	for _, corrupt := range []RemoteHarnessTarget{
+		{Name: enclave.Name, writer: writer, EnclaveId: enclave.EnclaveId},
+		{Name: enclave.Name, writer: writer, DeviceId: writer, EnclaveId: enclave.EnclaveId, Incarnation: 1},
+		{Name: enclave.Name, writer: writer, DeviceId: writer},
+	} {
+		targets[enclave.Name] = corrupt
+		if _, err := sshJoinHarnessName(selected, targets); err == nil {
+			t.Fatal("invalid roster entry selected")
+		}
+	}
+	delete(targets, enclave.Name)
+	targets[selected] = RemoteHarnessTarget{Name: selected, writer: writer, DeviceId: writer}
+	if found, err := sshJoinHarnessName(selected, targets); err != nil || found != selected {
+		t.Fatal("exact device not resolved", err)
+	}
+	if _, err := sshJoinHarnessName("device:"+NewId().String(), targets); err == nil {
+		t.Fatal("unknown device")
+	}
+}
+
+// The native command, child and Join dials are mutually exclusive.
+// No session or device is contacted during this admission check.
+func TestSessionJoinPurpose(t *testing.T) {
+	run, device := NewId(), NewId()
+	person := HarnessPersonOrigin()
+	join := context.WithValue(t.Context(), sshJoinTarget{}, run)
+	if !sshLaunchAllowed(join, device, Id{}, person, true) || !sshLaunchAllowed(join, device, run, person, false) {
+		t.Fatal("denied a person's probe or exact session")
+	}
+	if sshLaunchAllowed(join, device, Id{}, person, false) || sshLaunchAllowed(join, device, run, person, true) ||
+		sshLaunchAllowed(join, device, NewId(), person, false) ||
+		sshLaunchAllowed(join, device, run, HarnessRunOrigin(run, NewId(), false), false) {
+		t.Fatal("Join accepted a different session, management, session probe or run origin")
+	}
+	client := &sshCommandClient{}
+	dial := &sshCommandDial{origin: person, target: device, user: "agent", current: func() bool { return true }, serve: client.serve}
+	command := context.WithValue(t.Context(), sshCommandDialKey{}, dial)
+	if !sshLaunchAllowed(command, device, Id{}, person, false) {
+		t.Fatal("denied an independent terminal admission")
+	}
+	mixed := context.WithValue(command, sshJoinTarget{}, run)
+	if dial.allowed(mixed, device, Id{}, person, false) || sshLaunchAllowed(mixed, device, Id{}, person, false) ||
+		sshLaunchAllowed(mixed, device, run, person, false) || sshLaunchAllowed(mixed, device, Id{}, person, true) {
+		t.Fatal("mixed Join and command authority")
+	}
+	launch := context.WithValue(join, sshLaunchTarget{}, device)
+	if sshLaunchAllowed(launch, device, run, person, false) || sshLaunchAllowed(launch, device, Id{}, person, true) {
+		t.Fatal("mixed Join and child authority")
 	}
 }

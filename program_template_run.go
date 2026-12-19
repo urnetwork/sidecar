@@ -1,0 +1,337 @@
+//go:build !ios_extension && !sidecar_http
+
+// A recurring template run uses a fresh base, isolated checks and a narrow
+// fixer. It has no method that can push a branch or change repository policy.
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+// The runner, outside the agents' container, verifies these bytes before
+// allowing any tool invocation. The isolated checker sees a scratch tree only.
+type ProgramTemplateRunChecks interface {
+	FinishEvidence(ctx context.Context, base, candidate map[string]string) (ProgramTemplateFinishEvidence, error)
+	Tool(ctx context.Context, tool, version string) (io.ReadCloser, ProgramSha256, error)
+	CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error)
+	Fix(ctx context.Context, request ProgramTemplateFixRequest) (map[string]string, error)
+	RegressionFailures(ctx context.Context, base, candidate map[string]string) (map[string]bool, error)
+}
+
+// Only the instructions selected by the measured cell, ordinary task evidence
+// and the real remaining limits go to the fixer. No credentials travel here.
+type ProgramTemplateFixRequest struct {
+	Goal             string
+	Why              string
+	Done             string
+	Instructions     string
+	Failure          string
+	Attempt          int
+	Deadline         time.Time
+	RemainingNanoUsd uint64
+	Turns            int
+}
+
+// The schedule owner rechecks the active approval, runner, release, base,
+// consent and meter at each boundary. Missing authority stops all work.
+type templateRun struct {
+	cell         ProgramTemplateCell
+	settings     *ProgramSettings
+	approval     *ProgramStandingApproval
+	template     *ProgramTemplate
+	health       *templateHealthRecord
+	work         ProgramTemplateRunChecks
+	guard        templateGuard
+	checks       []ProgramTemplateCheck
+	pins         map[string]ProgramSha256
+	instructions string
+	evidence     *ProgramTemplateMeasurement
+	recheck      func(context.Context) (uint64, int, error)
+}
+
+// The candidate stays private until its separate delivery review.
+type templateRunResult struct {
+	// Stable per finding across local retries. No diagnostic text enters field 21.
+	observations []templateObservation
+	tree         map[string]string
+	paused       []string
+	attempts     int
+	failures     []string
+	refusals     []string
+	fixed        int
+	left         int
+}
+
+// The approved schedule alone cannot raise the runner's live budget.
+func (self *templateRun) meter(ctx context.Context) (uint64, int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	if self.recheck == nil || self.approval == nil {
+		return 0, 0, ErrProgramStandingNotCovered
+	}
+	budget, turns, err := self.recheck(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	if budget == 0 || budget > self.approval.RunBudget.Amount || turns <= 0 {
+		return 0, 0, ErrProgramStandingNotCovered
+	}
+	return budget, turns, nil
+}
+
+// Verify the complete set before running even the first check. The release
+// lookup and observed artifact digest are independent of the checkout.
+func (self *templateRun) verify(ctx context.Context) error {
+	if self.settings == nil || self.approval == nil || self.approval.Template == nil || self.template == nil || self.template.Selection == nil ||
+		self.work == nil || self.guard.base == nil || len(self.checks) == 0 || self.approval.Template.Id != self.template.Id ||
+		self.approval.Template.Sha256.String() != self.template.Sha256 || self.approval.Template.Version != self.template.Version ||
+		self.approval.Template.Repository != self.template.Selection.Repository || self.approval.Template.Prefix != "ur/"+self.template.Id+"/" {
+		return ErrProgramStandingNotCovered
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return ErrProgramStandingNotCovered
+	}
+	verified := map[string]bool{}
+	suite := false
+	for _, check := range self.checks {
+		if _, _, err := self.meter(ctx); err != nil {
+			return err
+		}
+		if check.Seconds <= 0 || int64(check.Seconds) > (1<<63-1)/int64(time.Second) || check.Tool == "" || check.Version == "" || check.Reader == "" || len(check.Command) == 0 {
+			return ErrProgramInvalid
+		}
+		suite = suite || check.Whole
+		name := check.Tool + "@" + check.Version
+		if verified[name] {
+			continue
+		}
+		pin := self.pins[name]
+		if pin == (ProgramSha256{}) {
+			return fmt.Errorf("%s: %w", name, ErrProgramTemplateUnavailable)
+		}
+		artifact, expected, err := self.work.Tool(ctx, check.Tool, check.Version)
+		if err != nil {
+			return err
+		}
+		if artifact == nil {
+			return ErrProgramTemplateUnavailable
+		}
+		digest := sha256.New()
+		count, readErr := io.Copy(digest, io.LimitReader(artifact, self.settings.TemplateToolMaxByteCount+1))
+		closeErr := artifact.Close()
+		if readErr != nil || closeErr != nil || count == 0 || count > self.settings.TemplateToolMaxByteCount || expected != pin || ProgramSha256(digest.Sum(nil)) != pin {
+			return fmt.Errorf("%w: %s %s checksum does not match the lockfile", ErrProgramInvalid, check.Tool, check.Version)
+		}
+		verified[name] = true
+	}
+	if !suite {
+		return fmt.Errorf("%w: missing whole suite", errTemplateReport)
+	}
+	return nil
+}
+
+// Every check uses the base rules, including checks after a proposed edit.
+func (self *templateRun) read(ctx context.Context, tree map[string]string) ([]*templateMachineReport, error) {
+	var reports []*templateMachineReport
+	for _, check := range self.checks {
+		if _, _, err := self.meter(ctx); err != nil {
+			return nil, err
+		}
+		pin := self.pins[check.Tool+"@"+check.Version]
+		env := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "OTEL_SDK_DISABLED": "true"}
+		checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second)
+		output, exit, err := self.work.CheckTree(checkCtx, self.guard.overlay(tree), check, pin, env)
+		if err == nil {
+			err = checkCtx.Err()
+		}
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		if len(output) > self.settings.TemplateOutputMaxByteCount {
+			return nil, errTemplateReport
+		}
+		report, err := templateRunnerReport(check.Reader, output, exit)
+		if err != nil || check.Whole && len(report.tests) == 0 {
+			return nil, fmt.Errorf("check broken: %s output cannot be read: %w", check.Tool, errTemplateReport)
+		}
+		reports = append(reports, report)
+	}
+	return reports, nil
+}
+
+// Count insertions and deletions using a bounded Myers edit distance. A
+// reordered block still counts, even if the two files have identical words.
+func templateEditedLines(before, after string, limit int) int {
+	left, right := slices.Collect(strings.Lines(before)), slices.Collect(strings.Lines(after))
+	if len(left) > len(right)+limit || len(right) > len(left)+limit {
+		return limit + 1
+	}
+	frontier := make([]int, 2*limit+3)
+	for edits := 0; edits <= limit; edits++ {
+		for k := -edits; k <= edits; k += 2 {
+			i := limit + 1 + k
+			x := frontier[i+1]
+			if k != -edits && (k == edits || frontier[i-1] >= frontier[i+1]) {
+				x = frontier[i-1] + 1
+			}
+			y := x - k
+			for x < len(left) && y < len(right) && left[x] == right[y] {
+				x++
+				y++
+			}
+			if x >= len(left) && y >= len(right) {
+				return edits
+			}
+			frontier[i] = x
+		}
+	}
+	return limit + 1
+}
+
+// The limit applies to the entire candidate, including the fixer's extra edits.
+func templateEditLimit(base, tree map[string]string) error {
+	files := maps.Clone(base)
+	maps.Copy(files, tree)
+	remaining := 400
+	for name := range files {
+		if base[name] == tree[name] {
+			continue
+		}
+		remaining -= templateEditedLines(base[name], tree[name], remaining)
+		if remaining < 0 {
+			return fmt.Errorf("refused: more than 400 changed lines")
+		}
+	}
+	return nil
+}
+
+// At most three attempts and at most one retry after a refusal. A broken
+// environment ends the run immediately. Only final machine results count.
+func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
+	if err := self.verify(ctx); err != nil {
+		return nil, err
+	}
+	paused, err := self.health.paused(self.template, self.settings.TemplateMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	base, err := self.read(ctx, self.guard.base)
+	if err != nil {
+		return nil, err
+	}
+	result := &templateRunResult{paused: slices.Sorted(maps.Keys(paused))}
+	var findings []string
+	for i, report := range base {
+		if paused[templateCheckName(self.checks[i])] {
+			continue
+		}
+		for _, finding := range report.findings {
+			findings = append(findings, self.checks[i].Tool+" "+finding)
+			result.observations = append(result.observations, templateObservation{Rule: templateCheckName(self.checks[i]), FindingId: NewId()})
+		}
+	}
+	if len(findings) == 0 {
+		return result, nil
+	}
+	deadline, _ := ctx.Deadline()
+	request := ProgramTemplateFixRequest{Goal: self.template.Goal, Why: self.template.Why, Done: self.template.Done, Instructions: self.template.Goal, Deadline: deadline,
+		Failure: strings.Join(findings[:min(len(findings), 20)], "\n")}
+	if evidence := self.evidence; evidence != nil && evidence.Cell == self.cell && evidence.Cell.Template == self.template.Id && evidence.Cell.Manifest == self.template.Sha256 &&
+		evidence.Cell.Model == self.template.Selection.Model && evidence.InstructionsAllowed() {
+		request.Instructions = self.instructions
+	}
+	for attempt := 1; attempt <= 3; attempt++ {
+		result.attempts = attempt
+		request.Attempt = attempt
+		request.RemainingNanoUsd, request.Turns, err = self.meter(ctx)
+		if err != nil {
+			return result, err
+		}
+		tree, err := self.work.Fix(ctx, request)
+		if err != nil {
+			return result, err
+		}
+		tree = maps.Clone(tree)
+		if tree == nil {
+			return result, ErrProgramInvalid
+		}
+		candidate, err := self.read(ctx, tree)
+		if err != nil {
+			return result, err
+		}
+		refusal := self.guard.review(tree)
+		if refusal == nil {
+			refusal = templateEditLimit(self.guard.base, tree)
+		}
+		if refusal != nil {
+			request.Failure = refusal.Error()
+			result.refusals = append(result.refusals, request.Failure)
+			if len(result.refusals) >= 2 {
+				return result, refusal
+			}
+			continue
+		}
+		if _, _, err := self.meter(ctx); err != nil {
+			return result, err
+		}
+		witness, err := self.work.RegressionFailures(ctx, maps.Clone(self.guard.base), maps.Clone(tree))
+		if err != nil {
+			return result, err
+		}
+		var failures []string
+		left := 0
+		for i, report := range candidate {
+			if paused[templateCheckName(self.checks[i])] {
+				// Still enforce CI. Never send the paused diagnostic to a fixer.
+				if err := report.against(base[i], witness); err != nil {
+					return result, ErrProgramStandingNotCovered
+				}
+				continue
+			}
+			if err := report.against(base[i], witness); err != nil {
+				failures = append(failures, self.checks[i].Tool+": "+err.Error())
+			}
+			left += len(report.findings)
+		}
+		if fixed := len(findings) - left; fixed <= 0 || fixed > 20 {
+			failures = append(failures, "fix between one and twenty findings")
+		}
+		if len(failures) == 0 {
+			if _, _, err := self.meter(ctx); err != nil {
+				return result, err
+			}
+			evidence, err := self.work.FinishEvidence(ctx, maps.Clone(self.guard.base), maps.Clone(tree))
+			if err != nil {
+				return result, err
+			}
+			if err := evidence.check(self.template.Id, tree, len(findings)-left); err != nil {
+				failures = append(failures, err.Error())
+			}
+		}
+		if len(failures) != 0 {
+			request.Failure = strings.Join(failures, "\n")
+			result.failures = append(result.failures, request.Failure)
+			continue
+		}
+		if _, _, err := self.meter(ctx); err != nil {
+			return result, err
+		}
+		if err := result.markFixed(self.checks, base, candidate, paused); err != nil {
+			return nil, err
+		}
+		result.tree = tree
+		result.fixed = len(findings) - left
+		result.left = left
+		return result, nil
+	}
+	return result, fmt.Errorf("checks failed: %s", strings.Join(slices.Concat(result.refusals, result.failures), "\n"))
+}

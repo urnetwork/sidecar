@@ -215,6 +215,9 @@ type AttestGpuClaims struct {
 	// Its driver's and VBIOS's versions, as the verifier read them.
 	DriverVersion string
 	VbiosVersion  string
+	// A topology measured independently of the provider. No current
+	// NRAS claim can establish a multi-GPU topology on its own.
+	topology string
 }
 
 // What a GPU verifier checks one machine's GPUs against.
@@ -264,6 +267,8 @@ type AttestVerifierArgs struct {
 
 // See the file header.
 type AttestVerifier struct {
+	// The M15 custody verifier. Nil gives anonymous holders for every chip.
+	custody    func(*AttestPass, *ComputePolicy) *inferTeeCustody
 	policy     func() (*ComputePolicy, error)
 	collateral attestCollateralGetter
 	gpus       attestGpuVerifier
@@ -356,6 +361,9 @@ type attestBinding struct {
 	oneUse bool
 	// The nonce GPU evidence answers, nil where the scheme derives none.
 	gpuNonce []byte
+	// Only a scheme whose CPU report data commits to every SPDM report can
+	// supply these digests. Chutes v1 has no such field.
+	gpuReports [][sha256.Size]byte
 	// The provider model id the policy pins for the model, empty for an enclave.
 	providerModelId string
 }
@@ -468,6 +476,7 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 			return nil, refusal
 		}
 		claims, err := attestVerifySnp(ctx, &attestSnpArgs{
+			Enclave:          binding.oneUse,
 			Report:           evidence.Quote,
 			CertificateTable: evidence.CertificateTable,
 			Policy:           policy,
@@ -514,6 +523,10 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 			refusal.add(AttestCheckGpu, err)
 			return nil, refusal
 		}
+		if err := binding.verifyGpuPlacement(profile, self.settings, evidence.Gpus, gpus); err != nil {
+			refusal.add(AttestCheckGpu, err)
+			return nil, refusal
+		}
 		pass.Gpus = gpus
 		for _, gpu := range gpus {
 			gpuModels = append(gpuModels, gpu.Model)
@@ -527,6 +540,7 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	}
 	pass.Expires = now.Add(lifetime)
 	pass.Result = &protocol.AttestationResult{
+		Holder:          inferTeeAnonymous,
 		Provider:        provider.Id,
 		Label:           string(provider.Label),
 		Scheme:          string(scheme),
@@ -543,7 +557,22 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 		Verifier:        verifierName,
 		ProviderModelId: binding.providerModelId,
 	}
-	self.passes.Put(pass)
+	if self.custody != nil {
+		if proof := self.custody(pass, policy); proof.valid(pass, policy, now) {
+			pass.custody = proof
+			pass.Result.Holder = inferTeeCustodian
+			pass.Result.Custodian = proof.name + ", " + proof.place
+			pass.Expires = attestEarlier(pass.Expires, proof.expires)
+		}
+	}
+	if pass.Snp != nil && pass.Snp.Family == ComputePolicyAmdMilan && pass.custody == nil {
+		refusal.add(AttestTeeCheckPolicy, errors.New("Milan requires verified custody"))
+		return nil, refusal
+	}
+	for _, gpu := range pass.Gpus {
+		pass.Result.GpuIds = append(pass.Result.GpuIds, gpu.Serial)
+	}
+	self.passes.keep(pass, true)
 	return pass, nil
 }
 

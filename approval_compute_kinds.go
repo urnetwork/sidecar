@@ -45,6 +45,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -57,6 +58,12 @@ import (
 // The provider for which kind 19 allows an absent TEE label
 // (QD-1963). The gate validates the same bytes on every build.
 const EnclaveProviderCathedral = "cathedral"
+
+const (
+	// The person's own clouds, as B's cloud and the policy's provider name them (D-ENC-20): provider slugs.
+	EnclaveProviderGcp = "gcp"
+	EnclaveProviderAws = "aws"
+)
 
 // Zero is absent in an older action. A new approval always names
 // one of the explicit choices, including an indexer's opt-out.
@@ -90,13 +97,15 @@ const (
 	// A person's confirmed one-click unsubscribe from a list that mailed them (DESIGN.md §15.9's Mail tools item 1;
 	// QD-1753): one POST of RFC 8058's fixed form to the list's https URL, bound to the stored message.
 	SidecarActionMailUnsubscribe SidecarActionKind = 30
+	// One failed delivery's one outward action. No standing grant or automatic decision (§49.8).
+	SidecarActionDeliveryReview SidecarActionKind = 31
 	// A person's approval of a Finish plan or a standing grant for one repository (§36.12, QD-1923).
 	SidecarActionThreadsFinish SidecarActionKind = 32
 )
 
 // Whether kind is one of §16.3's, which CanonicalAction version 5 alone holds.
 func approvalComputeKind(kind SidecarActionKind) bool {
-	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionMailUnsubscribe || kind == SidecarActionThreadsFinish
+	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionThreadsFinish
 }
 
 // CanonicalAction's field numbers version 5 names (§16.3), beside the rules file's.
@@ -266,6 +275,11 @@ var approvalComputeKindRows = []*CanonicalActionKindFields{
 		Domains:  []protoreflect.FieldNumber{canonicalActionFieldHost},
 	},
 	{
+		Kind:     SidecarActionDeliveryReview,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
+	{
 		Kind:     SidecarActionThreadsFinish,
 		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
 		Versions: []uint32{canonicalActionVersionCompute},
@@ -402,6 +416,9 @@ func approvalComputeActionCheck(action *protocol.CanonicalAction, setFields []pr
 // what its effect sends, and stores field 46 once, so no reader takes two sends for one. A continuation's or a
 // crossing's field 3 hashes the node list it names (§16.3), which no action holds and its builder checks.
 func approvalComputeStoredCheck(action *protocol.CanonicalAction, stored []byte) error {
+	if action.GetSupport() != nil {
+		return approvalSupportStoredCheck(action, stored)
+	}
 	if action.GetDeviceAction() != nil {
 		if SidecarActionKind(action.GetKind()) == SidecarActionTaintedSend {
 			return approvalHarnessReviewStored(stored)
@@ -475,6 +492,17 @@ func approvalComputeIdCheck(name string, id []byte, optional bool) error {
 // Field 42: an enclave id of 16 bytes, required where the action names an enclave that stands (20, 22, 24); on kind 19
 // its shape, provider and label, and no name, which rides sealed in field 38.
 func approvalComputeEnclaveCheck(kind SidecarActionKind, enclave *protocol.EnclaveFields) error {
+	// A historic action may have no region. A new own-cloud wizard
+	// requires it before use. No other kind or UR purchase can add one.
+	if region := enclave.GetRegion(); region != "" {
+		if kind != SidecarActionEnclaveCreate ||
+			(enclave.GetProvider() != EnclaveProviderGcp && enclave.GetProvider() != EnclaveProviderAws) ||
+			enclave.GetReserveMonth() != enclaveReserveAbsent || enclave.GetReserveNanoUsd() != 0 ||
+			enclave.GetPricePerHour() > math.MaxInt64 || enclave.GetIncarnation() == 0 || len(enclave.GetEnclaveId()) != recordIdByteCount ||
+			!approvalCloudRegion(region) {
+			return fmt.Errorf("%w: invalid cloud region or approval", ErrCanonicalActionInvalid)
+		}
+	}
 	if err := checkEnclaveReserveChoice(kind, enclave); err != nil {
 		return err
 	}
@@ -491,6 +519,20 @@ func approvalComputeEnclaveCheck(kind SidecarActionKind, enclave *protocol.Encla
 		return fmt.Errorf("%w: an enclave_create without its shape, provider or label", ErrCanonicalActionInvalid)
 	}
 	return nil
+}
+
+// An own-cloud region is a lowercase provider identifier. The wizard
+// also checks this exact value against its current offered regions.
+func approvalCloudRegion(region string) bool {
+	if region == "" || strings.HasPrefix(region, "-") || strings.HasSuffix(region, "-") || strings.Contains(region, "--") {
+		return false
+	}
+	for _, ch := range region {
+		if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // Field 43, or a launch's budget: an agent id of 16 bytes or none, a period §16.3 names and an amount.

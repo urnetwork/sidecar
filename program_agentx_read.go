@@ -23,6 +23,8 @@ import (
 
 // Accepted input for manifest-only review. The archive id is still the original file's id.
 type agentxArchive struct {
+	// Only the personal import reader accepts a reference in place of a graph.
+	reference        *ProgramImportReference
 	definition       *Program
 	graph            agentxGraph
 	manifest         []byte
@@ -540,18 +542,19 @@ type agentxGraph struct {
 
 // The spec file carries the definition fields other than name and instructions.
 type agentxAgentSpec struct {
-	Task          string         `json:"task,omitempty"`
-	Hedge         HarnessHedge   `json:"hedge,omitempty"`
-	SingleAttempt bool           `json:"single_attempt,omitempty"`
-	PlanFirst     bool           `json:"plan_first,omitempty"`
-	Mentor        string         `json:"mentor,omitempty"`
-	Fallback      string         `json:"fallback,omitempty"`
-	Test          string         `json:"test,omitempty"`
-	Model         string         `json:"model"`
-	Profile       HarnessProfile `json:"profile"`
-	Tools         []string       `json:"tools"`
-	Budget        *HarnessBudget `json:"budget"`
-	Role          string         `json:"role"`
+	Reviewer      *HarnessReviewer `json:"reviewer,omitzero"`
+	Task          string           `json:"task,omitempty"`
+	Hedge         HarnessHedge     `json:"hedge,omitempty"`
+	SingleAttempt bool             `json:"single_attempt,omitempty"`
+	PlanFirst     bool             `json:"plan_first,omitempty"`
+	Mentor        string           `json:"mentor,omitempty"`
+	Fallback      string           `json:"fallback,omitempty"`
+	Test          string           `json:"test,omitempty"`
+	Model         string           `json:"model"`
+	Profile       HarnessProfile   `json:"profile"`
+	Tools         []string         `json:"tools"`
+	Budget        *HarnessBudget   `json:"budget"`
+	Role          string           `json:"role"`
 }
 
 // Lets the native decoder read exact integers after checking supplied budget amounts and observations are numbers.
@@ -594,6 +597,9 @@ func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings
 // Admits a parsed manifest only when the inventory, graph and definition agree.
 func agentxCheckedDefinition(manifest *agentxManifest, members map[string]agentxMember, settings *ProgramSettings) (*agentxArchive, error) {
 	archive := &agentxArchive{memberSha256: map[string][sha256.Size]byte{}}
+	if manifest.Kind == ProgramKindImport {
+		return nil, agentxRefusal("import reference")
+	}
 	if manifest.Format != 1 {
 		return nil, agentxRefusal("archive format")
 	}
@@ -714,7 +720,7 @@ func agentxProgram(manifest *agentxManifest, graph agentxGraph, members map[stri
 		definition.Agents = append(definition.Agents, ProgramAgent{Spec: HarnessAgentSpec{
 			Hedge: spec.Hedge, Name: name, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
 			Task: spec.Task, SingleAttempt: spec.SingleAttempt, PlanFirst: spec.PlanFirst, Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test,
-			Budget: spec.Budget, Instructions: instructions,
+			Budget: spec.Budget, Instructions: instructions, Reviewer: spec.Reviewer,
 		}, Role: spec.Role})
 	}
 	for _, member := range members {
@@ -738,6 +744,12 @@ func readAgentxArchive(input io.Reader, settings *ProgramSettings) (*agentxArchi
 
 // Returns the checked definition and original archive digest, staging members when requested.
 func readAgentxStagedArchive(input io.Reader, settings *ProgramSettings, stage *agentxStaging) (*agentxArchive, error) {
+	return readAgentxForReview(input, settings, stage, false)
+}
+
+// The work preview and release reader require an ordinary definition.
+// Only the personal review may receive a single sealed-program reference.
+func readAgentxForReview(input io.Reader, settings *ProgramSettings, stage *agentxStaging, acceptReference bool) (*agentxArchive, error) {
 	if settings == nil {
 		settings = DefaultProgramSettings()
 	}
@@ -745,6 +757,19 @@ func readAgentxStagedArchive(input io.Reader, settings *ProgramSettings, stage *
 	members, digest, err := readAgentxStagedMembersAndDigest(input, &limits, stage)
 	if err != nil {
 		return nil, err
+	}
+	if acceptReference && len(members) == 1 {
+		member := members["agentx.json"]
+		var header struct {
+			Kind ProgramKind `json:"kind"`
+		}
+		if member.kind == agentxManifestMember && member.decodeJson(&header) == nil && header.Kind == ProgramKindImport {
+			reference, err := readImportReferenceMembers(members)
+			if err != nil {
+				return nil, agentxRefusal("import reference")
+			}
+			return &agentxArchive{reference: reference, sourceSha256: digest}, nil
+		}
 	}
 	archive, err := agentxDefinition(members, &limits)
 	if err != nil {

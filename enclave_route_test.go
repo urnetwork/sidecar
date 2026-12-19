@@ -278,7 +278,12 @@ func TestEnclaveVerifyProductionRefusesReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The reference provider must still fail the production gate after
+	// the synthetic policy reader has accepted the new SNP floors.
+	reader := sidecar.DefaultComputePolicyBuildSettings()
+	reader.SellerPolicySignable = true
 	builder := sidecar.NewComputePolicyBuilder(&sidecar.ComputePolicyBuilderArgs{
+		Settings:          reader,
 		Clock:             world.clock,
 		ProductionRelease: &sidecar.ComputePolicyProductionRelease{DenyIdentifiers: []string{"synthetic-staging-codename"}},
 	})

@@ -196,6 +196,7 @@ func newHarnessStrengthTestWorldWith(t *testing.T, settings *HarnessSettings, ex
 		t.Fatal(err)
 	}
 	t.Cleanup(harness.Close)
+	harness.reviewSettings = harnessTestSingleWorkerSettings
 	return &harnessStrengthTestWorld{check: check, measured: measured, router: router, journal: journal, record: record, runs: runs, tools: tools,
 		openRuns: openRuns, harness: harness}
 }

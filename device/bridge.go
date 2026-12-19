@@ -454,6 +454,9 @@ func scanBridgeRulesTimes(rules *bridge.BridgeRules, now time.Time, settings *Br
 	}
 	// autogroup:untagged's rows, which another client holds at an sdk provider; none when the rules carry no such field
 	reachExpires(rules.GetUntagged())
+	for _, subject := range rules.GetHarnessCallers() {
+		reachExpires(subject)
+	}
 	if egress := rules.GetEgress(); egress != nil {
 		for _, link := range egress.GetExits() {
 			drains(link.GetDrainingSince(), link.GetDrainUntil())

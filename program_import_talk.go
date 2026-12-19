@@ -1,0 +1,217 @@
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
+
+// Talk attaches to one enrolled, already running agent. Neither discovery
+// nor opening starts a harness, sends a prompt or authorizes a wake.
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+)
+
+// Only the local and confirmed daemon SDKs may submit these private fields.
+type ProgramImportTalk struct {
+	Input   string        `json:"input"`
+	Session string        `json:"session"`
+	Review  ProgramSha256 `json:"review"`
+}
+
+// Both control messages have a closed set of named fields. Check spelling
+// and duplicates before a typed decoder can merge two decisions.
+func importRequestFields(body json.RawMessage, control bool) bool {
+	var fields map[string]json.RawMessage
+	if !harnessRemoteBody(body, &fields) || fields["input"] == nil || fields["review"] == nil {
+		return false
+	}
+	if !control {
+		return len(fields) == 3 && fields["session"] != nil
+	}
+	delete(fields, "network")
+	var action string
+	if json.Unmarshal(fields["action"], &action) != nil {
+		return false
+	}
+	if action == "raise" {
+		var amount uint64
+		return len(fields) == 4 && json.Unmarshal(fields["amount_nano_usd"], &amount) == nil && amount > 0 && amount <= math.MaxInt64
+	}
+	return len(fields) == 3 && (action == "stop" || action == "retry" || action == "pull")
+}
+
+// One current process and writer, pinned before any SSH call.
+type programImportAttachment struct {
+	core    *Sidecar
+	source  *RemoteHarnessHost
+	target  RemoteHarnessTarget
+	binding programImportBinding
+	request ProgramImportTalk
+	session Id
+	model   string
+}
+
+// Derive the actual enclave name from the verified id. A name collision
+// during setup may have added a suffix to the requested import name.
+func importEnclaveTarget(rows []RemoteHarnessEnclave, b programImportBinding) (RemoteHarnessEnclave, error) {
+	var result RemoteHarnessEnclave
+	for _, row := range rows {
+		if row.EnclaveId != b.EnclaveId {
+			continue
+		}
+		if row.Name == "" || row.SidecarId == (Id{}) || row.Incarnation != b.Incarnation || result.EnclaveId != (Id{}) {
+			return RemoteHarnessEnclave{}, ErrHarnessRpcRefused
+		}
+		result = row
+	}
+	if b.EnclaveId == (Id{}) || b.Incarnation == 0 || result.EnclaveId != b.EnclaveId {
+		return RemoteHarnessEnclave{}, ErrHarnessRpcRefused
+	}
+	for _, row := range rows {
+		if row.EnclaveId != b.EnclaveId && (row.Name == result.Name || row.SidecarId == result.SidecarId) {
+			return RemoteHarnessEnclave{}, ErrHarnessRpcRefused
+		}
+	}
+	return result, nil
+}
+
+// Enforce scope and uniqueness even when another agent has acquired a
+// previous name or run. Count aliases of both identifiers.
+func (self *programImportAttachment) matches(row HarnessManageAgent) bool {
+	return row.Id == self.binding.AgentId && row.Name == self.request.Input && row.Run == self.session &&
+		row.Model == self.model && row.Parent == nil
+}
+
+// A signed roster can identify only one current import agent.
+func (self *programImportAttachment) observed(list *RemoteHarnessList) bool {
+	if list == nil {
+		return false
+	}
+	found, selected := false, false
+	for _, row := range list.Harnesses {
+		if row == nil || row.Id != self.target.Name {
+			continue
+		}
+		if selected || !row.available() || row.Kind != "enclave" {
+			return false
+		}
+		selected = true
+		for _, agent := range row.Agents {
+			if agent.Id != self.binding.AgentId && agent.Name != self.request.Input && agent.Run != self.session {
+				continue
+			}
+			if found || !self.matches(agent) {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
+
+// Reopen the actual member vault, the saved seal and the current enrollment
+// before accepting an existing session. A review is never a credential.
+func (self *Sidecar) importTalkState(ctx context.Context, request ProgramImportTalk) (*programImportState, string, error) {
+	settings, err := self.ProgramPacks()
+	if err != nil {
+		return nil, "", err
+	}
+	return settings.reviewedImportTalk(ctx, request)
+}
+
+// A digest and session from a previous card do not follow a replacement
+// writer. Resolve the current personal installation for each use.
+func (self *ProgramSettings) reviewedImportTalk(ctx context.Context, request ProgramImportTalk) (*programImportState, string, error) {
+	session, ok := harnessWatchId(request.Session)
+	if !ok || session.String() != request.Session || request.Input == "" || request.Review == (ProgramSha256{}) || ctx.Err() != nil {
+		return nil, "", ErrHarnessRpcRefused
+	}
+	item, state, _, err := self.currentImport(ctx, request.Input)
+	if err != nil || state == nil || item == nil || item.Reference == nil || item.Reference.Name != request.Input ||
+		item.Reference.Fields == nil || item.Reference.Fields.Model == "" || item.Live == nil || !item.Live.Talk || item.Live.TalkReview == nil ||
+		*item.Live.TalkReview != request.Review || item.Live.TalkSession != request.Session || state.session != session {
+		return nil, "", ErrHarnessRpcRefused
+	}
+	return state, item.Reference.Fields.Model, ctx.Err()
+}
+
+// The person cannot select the target by a guessed enclave name.
+func (self *Sidecar) importTalkTarget(ctx context.Context, request ProgramImportTalk) (*programImportAttachment, error) {
+	state, model, err := self.importTalkState(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	b := state.binding
+	enclaves, err := self.sshEnclaveRoster(ctx, b.MemberId)
+	if err != nil {
+		return nil, err
+	}
+	row, err := importEnclaveTarget(enclaves, b)
+	if err != nil {
+		return nil, err
+	}
+	name := "enclave:" + row.Name
+	list, targets, source, err := self.remoteHarnessListFor(ctx, name, b.MemberId)
+	if err != nil {
+		return nil, err
+	}
+	target, ok := targets[name]
+	if !ok || source == nil || source.Manage == nil || source.Open == nil || !target.currentScope() || !importTalkWriter(target, b, row) {
+		return nil, ErrHarnessRpcRefused
+	}
+	proof := &programImportAttachment{core: self, target: target, source: source, request: request, binding: b, session: state.session, model: model}
+	if !proof.observed(list) || proof.current(ctx) != nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	return proof, nil
+}
+
+// Bind the signed agents admission and current writer to one exact enclave.
+// The name alone cannot identify the process across a restart or rename.
+func importTalkWriter(target RemoteHarnessTarget, binding programImportBinding, row RemoteHarnessEnclave) bool {
+	return target.NetworkId != (Id{}) && target.CallerId != (Id{}) && target.MemberId == binding.MemberId &&
+		target.Name == "enclave:"+row.Name && target.writer == row.SidecarId && target.DeviceId == (Id{}) &&
+		target.EnclaveId == binding.EnclaveId && target.Incarnation == binding.Incarnation
+}
+
+// Revalidate the personal lease on each use, including a watched reply.
+func (self *programImportAttachment) current(ctx context.Context) error {
+	if ctx.Err() != nil || !self.target.currentScope() {
+		return ErrHarnessRpcRefused
+	}
+	state, model, err := self.core.importTalkState(ctx, self.request)
+	if err != nil || state.binding != self.binding || state.session != self.session || model != self.model {
+		return ErrHarnessRpcRefused
+	}
+	rows, err := self.core.sshEnclaveRoster(ctx, self.binding.MemberId)
+	if err != nil {
+		return ErrHarnessRpcRefused
+	}
+	row, err := importEnclaveTarget(rows, self.binding)
+	if err != nil || !importTalkWriter(self.target, self.binding, row) || !self.target.currentScope() {
+		return ErrHarnessRpcRefused
+	}
+	return ctx.Err()
+}
+
+// Use the shared grant checks but never share a route with an unscoped
+// management handle, not even on retry. A new incarnation requires review.
+func (self *programImportAttachment) acquire(ctx context.Context) (*HarnessManagement, error) {
+	host := &harnessManagementHost{core: self.core, name: self.target.Name, owners: map[*HarnessManagement]bool{}}
+	host.open = func(ctx context.Context, name string) (*HarnessRemoteSession, error) {
+		if name != self.target.Name {
+			return nil, ErrHarnessRpcRefused
+		}
+		return self.core.openRemoteHarnessChecked(ctx, self.source, self.target, Id{}, self.current)
+	}
+	return host.acquire(ctx)
+}
+
+// A watch must still refer to the authorized run when its events emerge.
+// SessionAgent reads the signed session and does not start another turn.
+func (self *harnessRemoteControlView) currentPackSession(ctx context.Context) bool {
+	if self.session == nil || self.attached != self.pack.binding.AgentId || self.session.sessionId != self.pack.session {
+		return false
+	}
+	row, err := self.session.SessionAgent(ctx)
+	return err == nil && row != nil && self.pack.matches(*row) && self.pack.current(ctx) == nil
+}

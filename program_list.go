@@ -347,7 +347,8 @@ type ProgramPageRun struct {
 // A program's page (T14). It carries no agent's instructions.
 type ProgramPage struct {
 	// A signed upgrade the person may preview. No update is automatic.
-	TemplateUpdate *ProgramTemplateUpdate `json:"template_update,omitempty"`
+	TemplateDrafts *ProgramTemplateDraftSettings `json:"template_drafts,omitempty"`
+	TemplateUpdate *ProgramTemplateUpdate        `json:"template_update,omitempty"`
 	// Always present on an authoritative page. An older daemon that
 	// omitted this property gives no evidence of a finite run.
 	OpenEnded *bool `json:"open_ended,omitempty"`
@@ -397,6 +398,8 @@ type ProgramStopResult struct {
 
 // The person's program list over its sources.
 type ProgramList struct {
+	// Only the local enrolled constructor can supply the app's extra projections.
+	app      *Sidecar
 	sources  ProgramListSources
 	settings ProgramSettings
 	log      SupportLogWriter
@@ -615,7 +618,7 @@ func (self *ProgramList) placeOf(sidecarId Id, host string, enclave bool) Progra
 func (self *ProgramList) row(read *programListRead, version *ProgramVersion, agents []*programLiveAgent) *ProgramListRow {
 	program := version.Program
 	row := &ProgramListRow{
-		TemplateOrigin: program.templateProvenance(),
+		TemplateOrigin: program.templateListProvenance(version.EntryId),
 		Id:             program.Id, Name: program.Name, Kind: program.Kind, Source: program.Source, Parent: program.Parent,
 		Favorite: program.Favorite, Trusted: program.Trusted, Places: []ProgramListPlace{},
 		Schedule: read.schedules[program.Id], ProblemCount: read.problemCounts[program.Id.String()],
@@ -821,6 +824,14 @@ func programActions(program *Program, tagged bool) []string {
 	}
 	actions := []string{"run", "stop", "favorite", "export", "share"}
 	if program.Trusted {
+		if program.Kind == ProgramKindTemplate && program.Template != nil {
+			if len(program.Template.Checks) != 0 {
+				actions = append(actions, "template_checks")
+			}
+			if program.Template.Id == "evals" {
+				actions = append(actions, "template_report")
+			}
+		}
 		return append(actions, "schedule")
 	}
 	return append(actions, "trust")
@@ -829,6 +840,12 @@ func programActions(program *Program, tagged bool) []string {
 // A program's page (T14): its row, its graph with each agent's live state, its runs with their spend, its schedule
 // and shares, and the actions its trust allows. ErrProgramNotFound for an id the member has no definition of.
 func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) {
+	return self.showVersion(ctx, id, nil)
+}
+
+// Supply the selected definition to a local reader without adding its
+// entry id or instructions to the shared page.
+func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **ProgramVersion) (*ProgramPage, error) {
 	read, err := self.read(ctx, true)
 	if err != nil {
 		return nil, err
@@ -836,6 +853,9 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 	version := programVersionIn(read.versions, id)
 	if version == nil {
 		return nil, ErrProgramNotFound
+	}
+	if selected != nil {
+		*selected = version
 	}
 	program := version.Program
 	agents := self.liveAgents(read)
@@ -851,6 +871,9 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 	}
 	if !self.tagged() {
 		page.TemplateUpdate = program.templateUpdate(version.EntryId)
+		if schedule := page.Schedule; schedule != nil && schedule.ProgramId == program.Id && !schedule.Paused && schedule.WaitsOn == "" && templateDraftIdle(schedule.LastOutcome) && program.canChangeTemplateDrafts() {
+			page.TemplateDrafts = &ProgramTemplateDraftSettings{ProgramId: program.Id, EntryId: version.EntryId, Repository: program.Template.Selection.Repository, Version: program.Template.Version, DraftModel: program.Template.Selection.DraftModel}
+		}
 	}
 	if self.sources.ValidatePick != nil && self.sources.Put != nil && !self.tagged() {
 		page.Pick = programPickOf(version)
@@ -1146,7 +1169,12 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 		Now:           self.settings.ClockOrReal().Now,
 		SupportLog:    self.settings.SupportLog,
 	}
-	return NewProgramList(sources, self.settings.Program)
+	list, err := NewProgramList(sources, self.settings.Program)
+	if err != nil {
+		return nil, err
+	}
+	list.app = self
+	return list, nil
 }
 
 // Every card of the member's agents repo with its status, as a person's view reads them.

@@ -42,6 +42,9 @@ for f in secs:
             cur_sub = m.group('text')
             starts.append(('h', k))
             continue
+        # This introduction cites the later D-DNS-2 definition.
+        if num == 12 and l.startswith('**D-DNS-2 and Git (QD-1758).** '):
+            continue
         m = ITEM_RE.match(l)
         if m:
             starts.append(('i', k, m.group('id'), m.group('label').strip(), cur_sub))

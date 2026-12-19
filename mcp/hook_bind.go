@@ -615,6 +615,8 @@ func (self *McpSession) close() {
 	bindings := func() map[sidecar.Id]*mcpSessionBinding {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.launchesClosed = true
+		self.launches = nil
 		return self.networkIdBindings
 	}()
 	for networkId, binding := range bindings {

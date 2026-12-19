@@ -38,7 +38,9 @@ func TestUrProgramTemplateInstall(t *testing.T) {
 					if call.Confirmed || request.PreviewSha256 != "" {
 						return nil, sidecar.ErrProgramInvalid
 					}
-					return &sidecar.ProgramTemplatePreview{PreviewSha256: "synthetic-preview", CanInstall: true, Repository: "acme/service", Name: "Guardrails", Version: "1.0", Files: []sidecar.ProgramTemplateChange{{Path: ".golangci.yml", Action: "merge", Before: "old", After: "new\u202e"}}}, nil
+					return &sidecar.ProgramTemplatePreview{Reviewers: map[string]sidecar.ProgramStandingReviewer{
+						"helper": {Choice: "auto", Model: "review-model", Label: "A1", WorstCaseNanoUsd: 50, SameFamily: true},
+					}, PreviewSha256: "synthetic-preview", CanInstall: true, Repository: "acme/service", Name: "Guardrails", Version: "1.0", Files: []sidecar.ProgramTemplateChange{{Path: ".golangci.yml", Action: "merge", Before: "old", After: "new\u202e"}}}, nil
 				}
 				if !call.Confirmed || request.PreviewSha256 != "synthetic-preview" {
 					return nil, sidecar.ErrProgramInvalid
@@ -62,7 +64,8 @@ func TestUrProgramTemplateInstall(t *testing.T) {
 		stdout.Reset()
 	}
 	for _, want := range []int{0, 1} {
-		if code := cli.main(t.Context(), args); code != urExitOk || installs != want || !strings.Contains(tty.written.String(), ".golangci.yml") {
+		if code := cli.main(t.Context(), args); code != urExitOk || installs != want || !strings.Contains(tty.written.String(), ".golangci.yml") ||
+			!strings.Contains(tty.written.String(), "review-model") || !strings.Contains(tty.written.String(), "Same family") || !strings.Contains(tty.written.String(), "Two checks") {
 			t.Fatalf("exit %d installs %d tty %q stderr %q", code, installs, tty.written.String(), stderr.String())
 		}
 	}

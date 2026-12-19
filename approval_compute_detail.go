@@ -62,12 +62,17 @@ func CheckCanonicalActionDetail5(action *protocol.CanonicalAction, detail *proto
 	if detail == nil {
 		return fmt.Errorf("%w: no detail", ErrCanonicalActionDetailInvalid)
 	}
-	if len(detail.ProtoReflect().GetUnknown()) != 0 {
+	if protoMessageHoldsUnknown(detail.ProtoReflect()) {
 		return fmt.Errorf("%w: a field this build cannot name", ErrCanonicalActionDetailInvalid)
 	}
 	role := detail.GetRole()
 	if role != 0 && role != approvalComputeDetailRoleAgents && role != approvalComputeDetailRoleIndexer {
 		return fmt.Errorf("%w: role %d", ErrCanonicalActionDetailInvalid, role)
+	}
+	if fields := detail.GetImport(); fields != nil {
+		if !DefaultProgramImportSettings().validImport(detail) || action != nil && (SidecarActionKind(action.GetKind()) != SidecarActionEnclaveCreate || action.GetEnclave().GetShape() != fields.Size) {
+			return ErrCanonicalActionDetailInvalid
+		}
 	}
 	if action == nil {
 		return nil

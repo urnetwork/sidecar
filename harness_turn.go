@@ -62,6 +62,8 @@ func harnessImageMediaType(data []byte) string {
 
 // What a run came to.
 type harnessRunEnd struct {
+	// A failed outward review, never an ordinary check or tool failure.
+	delivery     *HarnessReview
 	stopReason   string
 	aborted      bool
 	errorMessage string
@@ -91,6 +93,11 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	}
 	defer self.releaseWorkSlot()
 	self.run.startPrompt()
+	if err := self.beginDeliveryReview(ctx, input.text); err != nil {
+		self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
+		return
+	}
+	defer self.closeDeliveryReview()
 	started := NewHarnessAgentStartEvent()
 	if !self.pickWarningShown && self.spec.pickWarning != "" {
 		started.fields.set("pick_warning", self.spec.pickWarning)
@@ -152,9 +159,8 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.startMeter(entry.Timestamp())
 	self.startAmplifier()
 	self.recordOutcome(self.jobs.consume(input.job))
-	self.emit(NewHarnessMessageStartEvent(message))
-	self.emit(NewHarnessMessageEndEvent(message))
-	newMessages = append(newMessages, message)
+	seq := self.emitDeliveredMessage(message, &newMessages)
+	input.calendar.publish(ctx, self, input.origin, message, seq)
 	if plan {
 		if err := self.beginPlan(ctx, &newMessages); err != nil {
 			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
@@ -214,6 +220,11 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 			return
 		}
 		defer self.releaseWorkSlot()
+		if err := self.resumeDeliveryReview(runCtx); err != nil {
+			self.settle(runCtx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
+			return
+		}
+		defer self.closeDeliveryReview()
 		self.emit(NewHarnessAgentStartEvent())
 		newMessages := []*HarnessPiMessage{}
 		self.settle(runCtx, newMessages, self.turns(runCtx, &newMessages, paused))
@@ -245,6 +256,9 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.meter.completed = time.Time{}
 		if end.stopReason == HarnessStopEnded {
 			self.meter.completed = self.harness.clock.Now()
+		}
+		if self.run != nil && self.run.schedule != nil && end.stopReason == HarnessStopCheckFailed {
+			self.failedDelivery = end.delivery
 		}
 		self.lastCheckPassed = self.amplifier.checks.status == "passed"
 		self.lastBranches = branches
@@ -376,16 +390,21 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 			self.startAmplifier()
 		}
 		self.recordOutcome(self.jobs.consume(item.job))
-		self.emitDeliveredMessage(message, newMessages)
+		seq := self.emitDeliveredMessage(message, newMessages)
+		item.calendar.publish(ctx, self, item.origin, message, seq)
 	}
 	return nil
 }
 
-// Emits a steering message once it is in the journal.
-func (self *harnessAgent) emitDeliveredMessage(message *HarnessPiMessage, newMessages *[]*HarnessPiMessage) {
+// Return the original message_end stamp only after the message is in the journal.
+func (self *harnessAgent) emitDeliveredMessage(message *HarnessPiMessage, newMessages *[]*HarnessPiMessage) uint64 {
 	self.emit(NewHarnessMessageStartEvent(message))
-	self.emit(NewHarnessMessageEndEvent(message))
+	seq, err := self.harness.publishEventByOrigin(self.id, NewHarnessMessageEndEvent(message), nil, false, false)
+	if err != nil {
+		self.harness.log.Warningf("[harness]an event did not emit: %v", err)
+	}
 	*newMessages = append(*newMessages, message)
+	return seq
 }
 
 // The turns of one run, from a fresh prompt or from where a pause left them, until no work remains: what it came to.
@@ -483,6 +502,23 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					self.progress.settle()
 					meter = self.settleMeter(ctx, response, turnCount)
 					return meter
+				}
+				if reviewer := self.reviewer; reviewer != nil {
+					reviewed, retry, end := reviewer.batch(toolCtx, message, toolCalls, newMessages)
+					if retry || end != nil {
+						for _, read := range message.earlyReads {
+							read.routeJob(nil, harnessEarlyAccepted)
+						}
+						if !reopenedQuestion {
+							self.emitResponseUsage(message.Model(), response, settleMeter())
+						}
+						if end != nil {
+							return end
+						}
+						hasMoreToolCalls = true
+						continue
+					}
+					toolCtx = context.WithValue(toolCtx, harnessReviewBatchKey{}, reviewed)
 				}
 				var batch []*HarnessPiMessage
 				var err error
@@ -602,6 +638,13 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		reviews.close()
 		reviews = newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 		self.run.startPrompt()
+		// Only a new user prompt supplies new task text. A tool wake or
+		// a job receipt cannot replace the task with its result.
+		if first := pending[0]; first != nil && first.job == "" && first.step == nil && !first.wake {
+			if err := self.beginDeliveryReview(ctx, first.text); err != nil {
+				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
+			}
+		}
 		self.progress = harnessProgress{}
 		self.threadCheck = harnessThreadCheck{}
 		followUp = true
@@ -938,6 +981,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		return nil, refused, fatal
 	}
 	request, resolution, receipt := prepared.request, prepared.selection, prepared.receipt
+	self.stateLock.Lock()
+	self.clearCacheHeadWithLock()
+	self.stateLock.Unlock()
 	var engine *harnessHostLease
 	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hosts != nil {
 		var err error
@@ -1019,10 +1065,12 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		}
 		defer winner.cancel()
 		hold, cacheBody = winner.hold, winner.cacheBody
+		warm := winner.observed.warmHead
+		winner.observed.warmHead = nil
 		if observed != nil {
 			*observed = winner.observed
 		}
-		if winner.selection.Name != resolution.Name {
+		if winner.hedge || winner.selection.Name != resolution.Name {
 			move = route.moveNotice(winner.hedge, winner.selection.Entry.Provider, resolution.Entry.Provider)
 			resolution = winner.selection
 			model = resolution.Name
@@ -1030,6 +1078,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		}
 		toolAdmission.taught = self.taughtPack(resolution)
 		winner.relay(ctx, self, first, receive)
+		if failure == nil && ctx.Err() == nil {
+			self.keepCacheHead(warm, stream.actualUsage)
+		}
 		if winner.hedge {
 			self.noteHedge(stream.actualUsage, false)
 		}

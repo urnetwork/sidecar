@@ -102,6 +102,18 @@ output { display:block; min-height:1.5em; font-size:.85rem; color:var(--ink-2) }
   .dot.working::after,.async .skeleton { animation:none }
   .dot.working::after { display:none } .async .skeleton { background:rgba(255,255,255,.08) }
 }
+
+.bar:not(.striped){background:transparent}
+.parent-menu button{display:block;text-align:left;border:0;background:transparent;padding:10px 14px;width:100%}
+.due-step { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px 0;align-items:baseline;border-bottom:1px solid var(--card-3);overflow-wrap:anywhere }
+.due-step>.minor,.due-step>.actions { grid-column:1/-1 }
+.due-step[draggable=true] { cursor:grab }
+.due-step>.pill { justify-self:start }
+.due-step :disabled { opacity:.65;cursor:default }
+.due-section { font-weight:700;display:block;margin-top:22px }
+.due-step .actions button { min-height:44px }
+.due-step:focus-visible { outline:2px solid var(--blue);outline-offset:3px }
+@media (max-width:400px) { .due-step { grid-template-columns:minmax(0,1fr) } }
 </style>
 </head>
 <body>
@@ -109,7 +121,7 @@ output { display:block; min-height:1.5em; font-size:.85rem; color:var(--ink-2) }
   <h1>Program progress</h1>
   <p>Local design review · Synthetic examples. These controls select fixtures for the screen excerpts below. Routes outside the excerpt appear in the review log.</p>
   <div class="tools">
-    <label>Screen <select id="view"><option value="plan">T25 · A program’s plan</option><option value="card">T26 · A plan in the run</option><option value="items">T27 · A step’s items</option><option value="menu">D4 · Programs submenu</option></select></label>
+    <label>Screen <select id="view"><option value="plan">T25 · A program’s plan</option><option value="card">T26 · A plan in the run</option><option value="items">T27 · A step’s items</option><option value="menu">D1 / D4 · Programs submenu</option></select></label>
     <label>Fixture <select id="scenario"></select></label>
     <label id="availability-label">Status read <select id="availability"><option value="ready">Ready</option><option value="loading">Loading</option><option value="error">Error</option></select></label>
   </div>
@@ -140,17 +152,17 @@ function action(label, callback, cls) {
 }
 function route(destination) { $('route').value = 'Fixture destination · ' + destination; }
 const scenarios = {
-  plan:[['medium','13 steps'],['small','12 steps'],['hundred','100 steps'],['waiting','Waiting on approval'],['open','Open-ended'],['none','No goal'],['stopped','Stopped'],['failed','Run failed'],['ended','Ended'],['done','Done']],
-  card:[['medium','13 steps · changes only'],['small','12 steps · full checklist']],
+  plan:[['together','Parallel steps'],['blocked','Dependency failed'],['cut','A cut and its reason'],['delivered','First pass delivered'],['medium','13 steps'],['small','12 steps'],['hundred','100 steps'],['waiting','Waiting on approval'],['open','Open-ended'],['none','No goal'],['stopped','Stopped'],['failed','Run failed'],['ended','Ended'],['done','Done']],
+  card:[['together','Parallel steps'],['blocked','Dependency failed'],['cut','A cut and its reason'],['delivered','First pass delivered'],['medium','13 steps · changes only'],['small','12 steps · full checklist']],
   items:[['large','10,000 known items'],['four','4 known items']],
-  menu:[['overflow','21 eligible'],['twenty','20 eligible'],['loading','Loading'],['empty','Empty'],['error','Error'],['signedout','Signed out']]
+  menu:[['parent','D1 · Left open'],['overflow','21 eligible'],['twenty','20 eligible'],['loading','Loading'],['empty','Empty'],['error','Error'],['signedout','Signed out']]
 };
 const remembered = {plan:'medium',card:'medium',items:'large',menu:'overflow'};
 const context = {
   plan:'T25 uses the available window width. Below 600 CSS pixels this Android-scale sample groups a medium plan. At wider widths it shows every step in its original order. The tier boundary is always 12/13 steps.',
   card:'T26 is the in-run plan card and the bar beneath the session pill. The checklist and changes come from a paired report fixture. Open the card to inspect the same plan.',
   items:'T27 uses a synthetic whole-step strip projection and a local fixture page source. Each group has known identities and counts. Activating one opens its items. Product SDK group navigation is pending.',
-  menu:'D4 uses the existing Programs submenu. Arrow keys, Home and End move within the menu. Selecting a program opens T14. Overflow opens T13. Desktop row height follows the native host.'
+  menu:'D1 includes Left open after Programs. D4 uses the Programs submenu. Arrow keys, Home and End move within the menu. Selecting a program opens T14. Overflow opens T13. Desktop row height follows the native host.'
 };
 let folded = new Set(), selectedGroup = null, itemState = '', query = '', itemScroll = 0;
 let lastFocus = null, returnFromWide = null, compactWindow = null;
@@ -184,6 +196,7 @@ function selectView(which, fixture) {
 view.onchange = () => selectView(view.value);
 scenario.onchange = () => {
   remembered[view.value] = scenario.value;
+  resetChanges();
   folded.clear(); selectedGroup = null; itemState = ''; query = ''; itemScroll = 0;
   $('route').value = ''; render();
 };
@@ -358,7 +371,141 @@ function planList(plan) {
   }
   return list;
 }
+const deadlineCases = new Set(['together', 'blocked', 'cut', 'delivered']);
+let putBack = false;
+let laterOrder = [5, 6, 7];
+function resetChanges() {
+  putBack = false;
+  laterOrder = [5, 6, 7];
+}
+function renderDeadline(key, asCard) {
+  const ready = key === 'delivered';
+  const blocked = key === 'blocked';
+  const cut = key === 'cut';
+  const later = cut && putBack ? laterOrder.filter(id => id !== 5) : laterOrder;
+  const steps = [
+    ['Connect test page end to end', 2, 'Done', 'Skeleton with sample data'],
+    ['Validate email', 4, ready ? 'Done' : blocked ? 'Failed' : 'Doing', 'After 1'],
+    ['Add signup form', 2, ready ? 'Done' : 'Doing', 'After 1'],
+    ['Test signup', 3, ready ? 'Done' : blocked ? 'Blocked' : 'To do', blocked ? 'After 2, 3 · validation failed' : 'After 2, 3'],
+    ['OAuth login', 12, 'To do', 'After 4'],
+    ['Welcome message', 2, 'To do', 'After 4'],
+    ['Add analytics', 4, 'To do', 'After 4']
+  ];
+  const first = [1, 2, 3, 4];
+  if (cut && putBack) first.push(5);
+  const active = steps.filter(step => step[2] === 'Doing').length;
+  const status = ready ? 'First pass ready at 2:14 pm' : active === 1 ? '1 running independently' : active + ' running at once';
+  const change = 'Cut: OAuth login → later; 40 min behind';
+  const complete = steps.filter(step => terminal.has(step[2])).length;
+  const summary = ready ? 'First pass ready · later 0 of 3 · due 2:30 pm' :
+    complete + ' of 7' + (blocked ? ' · 1 failed' : '') + ' · due 2:30 pm';
+  const track = bar(steps.map(step => ({
+    fill: terminal.has(step[2]) ? 1 : 0,
+    failed: step[2] === 'Failed'
+  })), summary, false, false);
+  const progress = action('', () => gotoView('plan', key), 'step-link');
+  progress.append(track, el('span', 'words', summary));
+  screen.append(heading(asCard ? 'Bot' : 'Publish a signup page'));
+  if (asCard) {
+    screen.append(el('span', 'session', 'Signup page · 62%'), progress);
+  } else {
+    screen.append(track, el('p', 'minor', summary + ' · Reported by the program'));
+  }
+  screen.append(statusSlot(ready ? 'Idle' : 'Working', blocked ? 1 : 0));
+  const body = asCard ? action('', () => gotoView('plan', key), 'card work-card') : el('div', 'due-plan');
+  body.append(el('strong', '', status));
+  if (cut) body.append(el('p', 'note', putBack ? 'OAuth login moved back to First pass.' : change));
+  if (!asCard) {
+    body.append(el('p', 'note', blocked ? 'Validation failed. Step 3 continues while step 4 waits for 2.' :
+      'Critical path to the first pass · 1 → 2 → 4' + (putBack && cut ? ' → 5' : '')));
+    if (!ready && !blocked) {
+      body.append(el('p', 'minor', 'Skeleton working · first pass in about ' + (cut && putBack ? '19' : '7') + ' min'));
+    }
+    if (ready) body.append(action('Open first pass', () => route('First pass · delivered signup page'), 'primary'));
+  }
+  const renderStep = id => {
+    const [title, minutes, state, detail] = steps[id - 1];
+    const row = el('span', 'due-step');
+    row.append(el('strong', '', id + '. ' + title), el('span', stateClass(state), state));
+    row.append(el('span', 'minor', detail + ' · ' + minutes + ' min'));
+    if (id === 5 && cut && !putBack && !asCard) {
+      const restore = action('Move back', () => {
+        putBack = true;
+        render();
+        screen.querySelector('h2').focus({preventScroll:true});
+        route('OAuth login restored to First pass. Updated estimate: 19 min.');
+      }, 'pill');
+      row.append(restore);
+    }
+    return row;
+  };
+  body.append(el('span', 'due-section', 'First pass'));
+  if (!asCard && active) {
+    const doing = first.filter(id => steps[id - 1][2] === 'Doing').map(id => steps[id - 1][0]);
+    body.append(el('span', 'minor', 'Doing · ' + doing.join(' and ')));
+  }
+  for (const id of first) body.append(renderStep(id));
+  body.append(el('span', 'due-section', 'Later'));
+  const reorder = (source, target) => {
+    if (!later.includes(source) || !later.includes(target) || source === target) return;
+    const ids = later.slice();
+    ids.splice(later.indexOf(source), 1);
+    ids.splice(later.indexOf(target), 0, source);
+    laterOrder = ids;
+    render();
+    const moved = document.getElementById('later-' + source);
+    moved.focus({preventScroll:true});
+    route(steps[source - 1][0] + ' moved to position ' + (ids.indexOf(source) + 1) + ' in Later.');
+  };
+  for (const [index, id] of later.entries()) {
+    const row = renderStep(id);
+    if (!asCard && !ready) {
+      row.draggable = true;
+      row.id = 'later-' + id;
+      row.tabIndex = -1;
+      row.addEventListener('dragstart', event => event.dataTransfer.setData('text/plain', String(id)));
+      row.addEventListener('dragover', event => event.preventDefault());
+      row.addEventListener('drop', event => {
+        event.preventDefault();
+        reorder(Number(event.dataTransfer.getData('text/plain')), id);
+      });
+      const controls = el('span', 'actions');
+      for (const [label, offset] of [['Earlier',-1], ['Later',1]]) {
+        const move = action(label, () => reorder(id, later[index + offset]), 'pill');
+        move.setAttribute('aria-label', 'Move ' + steps[id - 1][0] + ' ' + label.toLowerCase());
+        move.disabled = !later[index + offset];
+        controls.append(move);
+      }
+      row.append(controls);
+    }
+    body.append(row);
+  }
+  screen.append(body);
+  if (!asCard) {
+    screen.append(el('h3', '', 'Earlier goals'), el('p', 'minor', 'Check form design · Done'));
+    screen.append(action('Steer', () => route('Steer message to the entry agent · signup')));
+  }
+}
+function renderParentMenu() {
+  screen.append(heading('Desktop menu'));
+  const panel = el('div', 'menu parent-menu');
+  panel.append(el('div', 'menu-status', 'Connected · This device'));
+  for (const [label, target] of [
+    ['sam-laptop — macOS', 'Copy device address'],
+    ['Devices', 'D2 · Devices'],
+    ['Listeners', 'D3 · Listeners'],
+    ['Programs', 'D4'],
+    ['Left open · 2 open threads here', 'T35 · Left open']
+  ]) {
+    panel.append(action(label, () => target === 'D4' ? gotoView('menu', 'overflow') : route(target)));
+  }
+  screen.append(panel);
+}
+
+
 function renderPlan(key) {
+  if (deadlineCases.has(key)) return renderDeadline(key, false);
   const plan = activePlan(key);
   screen.append(heading(key === 'none' ? 'No goal reported' : plan.goal));
   const activity = isEnded(key) || key === 'open' ? 'Idle' : key === 'none' ? 'Offline' : key === 'waiting' ? 'Waiting' : 'Working';
@@ -371,6 +518,7 @@ function renderPlan(key) {
   screen.append(action('Steer',() => route('Steer message to the entry agent · mail-agent'),'primary'));
 }
 function renderCard(key) {
+  if (deadlineCases.has(key)) return renderDeadline(key, true);
   const plan = activePlan(key);
   screen.append(heading('Bot'),el('span','session',plan.goal + ' · 62%'));
   const underPill = action('',() => gotoView('plan',key),'step-link');
@@ -454,6 +602,7 @@ function renderItems(key) {
   screen.append(strip,groupDetail,fields,list); refresh(true);
 }
 function renderMenu(key) {
+  if (key === 'parent') return renderParentMenu();
   if (key === 'signedout') {
     $('context').textContent = 'Signed-out D1 omits Programs. This excerpt has no D4 submenu to draw.';
     screen.append(heading('D1')); screen.firstChild.hidden=true;

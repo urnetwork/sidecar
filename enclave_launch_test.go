@@ -60,7 +60,7 @@ func TestEnclaveLaunchIndexerShape(t *testing.T) {
 	if err != nil || shape != "cpu-1" {
 		t.Fatal("small network", shape, err)
 	}
-	spec := EnclaveLaunchSpec{Name: "studio", Role: "indexer", Shape: shape}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Role: "indexer", Shape: shape}
 	review, err := test.launch.Plan(ctx, spec)
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +123,27 @@ func (self *testEnclaveLaunch) Authorize(ctx context.Context, action *SidecarAct
 func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 	t.Helper()
 	net := newTestEnclaveNet(t)
+	// Compile both features into the signed base that the real grant
+	// reader will use. A non-owner can create only in a Team.
+	if !owner {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: net.header(), RepoId: testConfigId("enclave team directory").Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY,
+		})
+	}
+	sign := func(purpose string, kind bridge.SignedType, body []byte) (*bridge.Signed, error) {
+		return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: net.owner.signingKey().Sign(purpose, kind, body), Type: uint32(kind)}, nil
+	}
+	head, err := configHeadWithAuthFeatures(testConfigHead(t, net.testConfigNet), sign, AuthFeatureEnclaves|AuthFeatureComputePolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, _, err := head.ServiceSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := net.log.State().Base().GetConfigVersion() + 1
+	net.source.settings[[sha256.Size]byte(testConfigHeadSha256(next))] = settings
+	net.writerFold(net.owner, head, net.n)
 	deviceId := net.sponsorDevice.sidecarId
 	if owner {
 		deviceId = net.owner.sidecarId
@@ -163,7 +184,7 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 // shown before the person confirmed. No Cathedral trust label is invented.
 func TestEnclaveLaunchBindsPriceReserveAndRole(t *testing.T) {
 	test := newTestEnclaveLaunch(t, true)
-	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1", Role: "indexer"}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1", Role: "indexer"}
 	review, err := test.launch.Plan(t.Context(), spec)
 	if err != nil || review.ReserveNanoUsd != 4_320_000_000 || !review.ReserveMonth || review.Incarnation != 1 {
 		t.Fatal("review", review, err)
@@ -196,7 +217,7 @@ func TestEnclaveLaunchBindsPriceReserveAndRole(t *testing.T) {
 // version's grace and an offer claiming a TEE both fail before any decision.
 func TestEnclaveCathedralAsOfferedNeedsItsDisclosure(t *testing.T) {
 	test := newTestEnclaveLaunch(t, false)
-	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1"}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1"}
 	test.verdict.Version, test.verdict.Acknowledged = 1, 1
 	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrDisclosureRequired) {
 		t.Fatal("old policy", err)
@@ -225,7 +246,7 @@ func TestEnclaveCathedralAsOfferedNeedsItsDisclosure(t *testing.T) {
 // changed price can reach a provider. Recheck even after the approval returned.
 func TestEnclaveLaunchRechecksActorAndPrice(t *testing.T) {
 	test := newTestEnclaveLaunch(t, false)
-	spec := EnclaveLaunchSpec{Name: "studio", Shape: "cpu-1", Role: "indexer"}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1", Role: "indexer"}
 	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveIndexerAdmin) {
 		t.Fatal("ordinary member chose indexer", err)
 	}
@@ -298,7 +319,7 @@ func TestEnclaveLaunchRefusesItAdminIndexer(t *testing.T) {
 	if !net.log.State().IsConfigWriter(net.sponsorDevice.sidecarId) {
 		t.Fatal("expected an IT admin config writer")
 	}
-	spec := EnclaveLaunchSpec{Name: "indexer", Shape: "cpu-1", Role: "indexer"}
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "indexer", Shape: "cpu-1", Role: "indexer"}
 	if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveIndexerAdmin) || test.request != nil {
 		t.Fatal("an IT admin reached indexer approval", err)
 	}
@@ -363,5 +384,58 @@ func TestLabelUnchanged(t *testing.T) {
 	}
 	if test.request != nil || test.done != nil {
 		t.Fatal("a listing attempted an approval or launch")
+	}
+}
+
+// QD-2123 applies only to a proven implicit floor. The policy view's
+// normal AP default stays in force for every other provider.
+func TestEnclaveLaunchImplicitFloor(t *testing.T) {
+	if !cathedralPolicyAllows(nil, "cpu-2") || !cathedralPolicyAllows(&protocol.AclComputeRows{}, "cpu-2") {
+		t.Fatal("absent compute block or floor")
+	}
+	if NewComputePolicyView(nil, true).EnclaveFloor() != ComputeLabelAp {
+		t.Fatal("changed ordinary floor")
+	}
+	for _, floor := range []protocol.ComputeAssurance{
+		protocol.ComputeAssurance_COMPUTE_ASSURANCE_NONE, protocol.ComputeAssurance_COMPUTE_ASSURANCE_AP,
+		protocol.ComputeAssurance_COMPUTE_ASSURANCE_A1, protocol.ComputeAssurance_COMPUTE_ASSURANCE_A2, protocol.ComputeAssurance(99),
+	} {
+		if cathedralPolicyAllows(&protocol.AclComputeRows{EnclaveAssuranceFloor: floor}, "cpu-2") {
+			t.Fatal("ignored configured floor", floor)
+		}
+	}
+	rows := &protocol.AclComputeRows{EnclaveShapes: []string{"cpu-1"}}
+	if !cathedralPolicyAllows(rows, "cpu-1") || cathedralPolicyAllows(rows, "cpu-2") || cathedralPolicyAllows(nil, "") {
+		t.Fatal("shape list")
+	}
+	id := NewId()
+	local := &AclLocalPolicy{HasDocument: true, Rules: []AclLocalRule{{RuleId: id, Shapes: []string{"cpu-2"}}, {RuleId: NewId()}}}
+	if !enclaveLocalShapeAllowed(local, id, "cpu-2") || enclaveLocalShapeAllowed(local, id, "cpu-1") || enclaveLocalShapeAllowed(local, NewId(), "cpu-2") {
+		t.Fatal("crossed local shape permissions")
+	}
+	local.Rules = append(local.Rules, AclLocalRule{RuleId: id})
+	if enclaveLocalShapeAllowed(local, id, "cpu-2") {
+		t.Fatal("duplicate rule")
+	}
+}
+
+// A real authenticated enclaves-only base makes no create grant. A
+// missing projection is never proof of a blank policy or an owner.
+func TestEnclaveLaunchNoPolicyProof(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	for _, state := range []*ConfigState{nil, net.log.State()} {
+		if _, err := state.CathedralLaunchRule(net.owner.sidecarId, "cpu-1", false, aclTestNow); err == nil {
+			t.Fatal("accepted absent permission")
+		}
+	}
+	f := newTestEnclaveLaunch(t, true)
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1"}
+	plan, err := f.launch.Plan(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.launch.state = func() (*ConfigState, error) { return net.log.State(), nil }
+	if f.launch.Launch(t.Context(), spec, *plan, SidecarActConfirmed) == nil || f.request != nil || f.done != nil {
+		t.Fatal("stale grant reached spend")
 	}
 }

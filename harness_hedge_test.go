@@ -244,6 +244,10 @@ func TestHarnessHedgeAdmissionLeavesFirstStreamLive(t *testing.T) {
 
 // Provider pauses and stops must not be described as an outage.
 func TestHarnessHedgeNotice(t *testing.T) {
+	if notice := (&harnessTurnRoute{}).moveNotice(true, "one", "one"); notice != "A second verified instance at one answered" {
+		t.Fatalf("same seller hedge %s", notice)
+	}
+
 	for _, kind := range []string{"stopped", "paused"} {
 		route := &harnessTurnRoute{moveReason: "provider_" + kind}
 		if route.moveNotice(false, "two", "one") != "two answered because one was "+kind {

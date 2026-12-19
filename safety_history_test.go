@@ -171,6 +171,12 @@ func TestSafetyHistoryNamesTheDeviceNeverThePerson(t *testing.T) {
 // The ask reason a card shows on the running device is the one this device's own newest ask verdict names; another
 // device's, an allow and another approval's are none.
 func TestSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T) {
+	t.Run("harness", func(t *testing.T) { testSafetyAskReasonIsTheRunningDevicesOwn(t, 17) })
+	t.Run("floor", func(t *testing.T) { testSafetyAskReasonIsTheRunningDevicesOwn(t, 18) })
+}
+
+func testSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T, rule uint32) {
+	t.Helper()
 	reader := &testSafetyVaultReader{logId: NewId()}
 	vault := &SafetyVault{Reader: reader, LogId: reader.logId}
 	deviceId, otherId := NewId(), NewId()
@@ -197,7 +203,7 @@ func TestSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T) {
 	// An earlier reason cannot stand in for an ambiguous record from this same device and request.
 	body := &protocol.AutoVerdictBody{
 		ApprovalId: approvalId.Bytes(), ActionId: request.Request.GetActionId(), Verdict: uint32(SafetyVerdictAsk),
-		Reason: uint32(SafetyReasonRule), Rules: []uint32{17, 19},
+		Reason: uint32(SafetyReasonRule), Rules: []uint32{rule, 19},
 	}
 	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
 	if err != nil {

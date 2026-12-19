@@ -40,7 +40,7 @@ var (
 
 // The managed plan has no direct sign-in, API, renewal or token fields.
 func googlePlanDefinition(definition *PlanDefinition) bool {
-	if definition == nil || definition.Id != PlanIdGoogle || definition.On == nil ||
+	if definition == nil || definition.Id != PlanIdGoogle || definition.On == nil || definition.ModelFamilies != nil ||
 		definition.Runtime != "agy" || definition.Text != GooglePlanSession ||
 		definition.Name != "" && definition.Name != "Google AI" || definition.Disclosure != "" {
 		return false

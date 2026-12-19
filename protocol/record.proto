@@ -242,6 +242,7 @@ message EnclaveFields {
   uint64 incarnation = 7;
   uint32 reserve_month = 8;                 // kind 19 only: 0 legacy, 1 on, 2 off
   uint64 reserve_nano_usd = 9;              // on: 720 times price_per_hour, otherwise zero
+  string region = 10;                       // own-cloud kind 19 only, signed and shown on the approval card
 }
 // What field 43 holds, and a launch's budget in field 46: an amount over a period.
 message BudgetFields {
@@ -324,6 +325,8 @@ message SupportFields {
   BundleManifest bundle = 5;                // the support log's bundle's, where the message carries one
   repeated FileFields files = 6;            // at most 3, each shown whole on the card
   bytes client_ref = 7;                     // 16 bytes (§28.6)
+  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage
+  bytes reader_scope = 9;                   // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
 }
 // A support log bundle's manifest (§28.7): what an agent and a card learn of it, never an event's fields.
 message BundleManifest {
@@ -347,6 +350,43 @@ message CanonicalActionDetail5 {
   uint32 role = 2;                          // kind 19's: 1 agents, 2 indexer
   string harness = 3;
   bytes grant_id = 4;                       // kind 21's gateway grant
+  ImportFields import = 5;                 // kind 19 only, inside the sealed detail
+}
+// The sealed reference and the person's exact choices in kind 19 (§43.13, QD-1950).
+message ImportFields {
+  string source = 1;
+  string ref = 2;
+  string commit = 3;
+  bytes tree_sha256 = 4;
+  repeated string formats = 5;
+  string harness = 6;
+  string model = 7;
+  string size = 8;
+  repeated string setup_hosts = 9;
+  string egress = 10;
+  repeated string runtime_hosts = 11;
+  repeated ImportEnv env = 12;
+  string repo = 13;
+  repeated string on = 14;
+  repeated string off = 15;
+  uint32 idle_stop = 16;
+  uint64 budget_month = 17;
+  FeaturedRef featured = 18;
+  repeated ImportLicence licences = 19;
+  string update_of = 20;
+}
+message ImportEnv {
+  string name = 1;
+  string value = 2;
+}
+message ImportLicence {
+  string path = 1;
+  string spdx = 2;
+}
+message FeaturedRef {
+  string name = 1;
+  string release = 2;
+  bytes sha256 = 3;
 }
 // What sealed_detail opens to: what a dial or route grant's clear fields may not hold (QD-740).
 message CanonicalActionDetail {
@@ -475,6 +515,7 @@ enum SidecarActionKind {
   SIDECAR_ACTION_KIND_PROGRAM_SHARE = 28;
   SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE = 29;
   SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE = 30;   // a person's confirmed one-click unsubscribe (QD-1753)
+  SIDECAR_ACTION_KIND_DELIVERY_REVIEW = 31;    // independent review failed, person decides (§49.8)
   SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // the person approves one plan or a repository policy (§36.12)
 }
 // ApprovalRequest.risk: numeric order is the max §5.4 takes, and an agent may only raise it.
@@ -489,7 +530,8 @@ enum AutoReason {
   AUTO_REASON_INPUTS_UNKNOWN = 8; AUTO_REASON_NOT_ACKNOWLEDGED = 9;
 }
 // DESIGN-COMPUTE.md §27.7's rules, AutoVerdictBody.rules' and CanonicalAction field 70's, in its table's order, then
-// private_data and attachment after inputs_unknown (CO-45; QD-1371).
+// private_data, attachment, harness_run, floor and untrusted_target after inputs_unknown (QD-2129, QD-2140).
+// Only a verdict may name untrusted_target. Only a kind-24 action may name harness_run.
 enum AutoRule {
   AUTO_RULE_UNSPECIFIED = 0; AUTO_RULE_OTHER_MEMBER = 1; AUTO_RULE_REACHES_PEOPLE = 2; AUTO_RULE_UNCLASSIFIED = 3;
   AUTO_RULE_OWN_DEFINITION = 4; AUTO_RULE_INTERACTIVE = 5; AUTO_RULE_CONTINUE_RUN = 6;

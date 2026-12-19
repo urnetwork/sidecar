@@ -74,6 +74,12 @@ const (
 type ComputeEngineDeps struct {
 	// K-112 account and billing authorities, absent until the deployment verifies both bindings.
 	Tee *ComputeTeeInstallation
+	// The engine owns its C3 routes and lifecycle. No host may substitute
+	// a preassembled broker with a different registry, primary or gate.
+	enclaves *EnclaveBroker
+	// The block supplies authority and billing attribution separately
+	// from its provider registry. A partial installation stays dark.
+	EnclaveInstallation *ComputeEnclaveInstallation
 	// The newest verified authorization state (auth_state.go's over the process's AclGateCache). nil answers every
 	// sidecar route 503: nothing is honored without it.
 	AuthState ComputeAuthState
@@ -257,6 +263,16 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 		return nil, err
 	}
 	self.providers = providers
+	if deps.EnclaveInstallation != nil {
+		if deps.enclaves != nil {
+			cancel()
+			return nil, ErrEnclaveInvalid
+		}
+		installed := *deps
+		installed.EnclaveInstallation = nil
+		installed.enclaves = self.installedEnclaveBroker(deps.EnclaveInstallation)
+		self.deps = &installed
+	}
 	self.catalog = newComputeCatalogCache(self)
 	if deps.Tee != nil {
 		self.SetCatalogTeeEligibility(self.ChutesUsdcGateUntil)
@@ -471,6 +487,10 @@ func (self *ComputeEngine) guard(route *ComputeRoute) http.HandlerFunc {
 			request.RefuseCode(ComputeRefusalIdempotencyKeyRequired)
 			return
 		}
+		if refusal := computePlacementRefusal(route.Name, request.Caller); refusal != nil {
+			request.Refuse(refusal)
+			return
+		}
 		if route.Admission {
 			for _, check := range self.admissionChecks {
 				if refusal := check(request); refusal != nil {
@@ -555,7 +575,7 @@ func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 		request.RefuseCode(ComputeRefusalUpgradeRequired)
 		return false
 	}
-	if caller.EnclaveIncarnation {
+	if caller.EnclaveIncarnation && (request.route.Name != ComputeRouteEnclaveGet || self.deps.enclaves == nil) {
 		// an agents' enclave's own call: no area reads its spend as its sponsor's yet, so it takes nothing here
 		request.RefuseCode(ComputeRefusalScope)
 		return false

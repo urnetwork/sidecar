@@ -185,6 +185,8 @@ PEERC = '**Closed by peer review 2026-11-04:**'
 
 
 def q_status(it):
+    if folded := C['folded_answer'](it):
+        return folded[0]
     lab, t = it['label'], it['text']
     if 'withdrawn' in lab:
         return 'withdrawn'
@@ -202,7 +204,7 @@ def q_status(it):
 def q_decider(qid, st):
     if st == 'withdrawn':
         return '—'
-    if st in ('closed', 'peer-closed'):
+    if st in ('closed', 'peer-closed', 'answered'):
         return 'peer review'
     if st == 'decided':
         return 'owner'
@@ -239,6 +241,7 @@ _WORD = {0: 'none', 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'si
 repl = {
     '@@ND@@': str(len(ndec)),
     '@@NDW@@': str(sum(1 for i in ndec if 'withdrawn' in items_by_id[i][1]['label'])),
+    '@@NQANSWERED@@': str(counts['answered']),
     '@@NQ@@': str(len(status)), '@@NQDEC@@': str(counts['decided']), '@@NQOPEN@@': str(counts['open']),
     '@@NQOWN@@': str(n_open_owner), '@@NQPEER@@': str(n_open_peer), '@@NQCLOSED@@': str(counts['closed']),
     '@@NQPEERC@@': str(counts['peer-closed']), '@@NQOWNWORD@@': _WORD.get(n_open_owner, str(n_open_owner)),
@@ -294,6 +297,7 @@ for (n, settles, dec) in F['INDEX']:
     impl = ', '.join(f"§{s}" for s in cited.get(n, [])) or F['DECISION_SOURCES'].get(n, '—')
     idx_rows.append([f"@@ANCHOR:od-{n}@@{n}", F['DATES'][n], link_qids(gen(settles)), dec, impl])
 od.append(table(['#', 'Date', 'Settles', 'Decision', 'Implemented in'], idx_rows))
+od.append(F['PROGRAMS'])
 if F['KNOWN_GAPS']:
     od.append('### Known gaps')
     od.append(gen(F['KNOWN_GAPS_INTRO']))
@@ -343,6 +347,8 @@ parts.append('\n\n'.join(appa))
 
 
 def status_cell(qid, it):
+    if folded := C['folded_answer'](it):
+        return folded[1]
     st = status[qid]
     if st == 'decided':
         ms = DECIDED.findall(it['text'])
@@ -364,6 +370,8 @@ def status_cell(qid, it):
         out = 'closed by peer review 2026-11-04'
     else:
         out = st
+    for amendment in re.findall(r'\*\*Amended by (CO-\d+(?:, CO-\d+)*(?: and CO-\d+)?)\.\*\*', it['text']):
+        out += f"; amended ({amendment})"
     if qid in R['STALE_Q']:
         out += f"; {R['STALE_Q'][qid]} ([Known gaps](#known-gaps))"
     return out
@@ -391,7 +399,10 @@ _open_who = 'all for the owner' if n_open_peer == 0 else ('all for peer review' 
 if counts['open'] == 0:
     # Seventh assembly: no Q- item is open, so the lead says so once, at the end of the count list.
     _b_counts = (f"{counts['decided']} were decided by the owner ({n_dec_04} of them by the 2026-11-04 entries), "
-                 f"{counts['peer-closed']} were closed by peer review on 2026-11-04, {counts['closed']} were closed by "
+                 f"{counts['peer-closed']} were closed by peer review on 2026-11-04, "
+                 f"{sum(status[q]=='answered' for q in status if q.startswith('Q-MAILDNS-'))} were answered by entry 11 and "
+                 f"{sum(status[q]=='answered' for q in status if q.startswith('Q-BW-'))} by entry 19, subject to peer review, "
+                 f"{counts['closed']} were closed by "
                  f"the 2026-11-03 design-review round, not by human peer review, so reviewers may reopen them (§3.11), "
                  f"and {counts['withdrawn']} were withdrawn; none is open.")
     _b_rec = "The recommendation column, 15 words or fewer, gives each item's outcome."
@@ -516,8 +527,9 @@ _rows = collections.OrderedDict(); _cur = None
 for _l in _yaml.split('\n'):
     _m = re.match(r'^([a-z]+-\d+):\s*$', _l)
     if _m:
-        _cur = _rows.setdefault(_m.group(1), False)
         _cur_id = _m.group(1)
+        assert _cur_id not in _rows, ('duplicate row', _cur_id)
+        _rows[_cur_id] = False
         continue
     if re.match(r'^\s+withdrawn:', _l):
         _rows[_cur_id] = True
@@ -525,14 +537,7 @@ _fam = collections.OrderedDict()
 for _r, _w in _rows.items():
     _fam.setdefault(_r.split('-')[0], []).append(int(_r.split('-')[1]))
 
-
-def _span(p, ns):
-    ns = sorted(ns)
-    assert ns == list(range(1, len(ns) + 1)), (p, ns)
-    return f"{p}-1" if len(ns) == 1 else (f"{p}-1 and {p}-2" if len(ns) == 2 else f"{p}-1 to {p}-{len(ns)}")
-
-
-_spans = [_span(p, ns) for p, ns in _fam.items()]
+_spans = [C['metadata_span'](p, ns, _yaml, design) for p, ns in _fam.items()]
 _wd = [r for r, w in _rows.items() if w]
 log['appendix_g'] = {'version': _ver.group(1), 'date': _ver.group(2), 'rows': len(_rows), 'withdrawn': _wd}
 _census = (f"The list has {len(_rows)} rows, {len(_wd)} of them withdrawn: " + ', '.join(_spans[:-1]) + f" and {_spans[-1]}; "

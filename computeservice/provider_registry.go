@@ -57,6 +57,8 @@ var ErrComputeProviderDisabled = errors.New("compute provider disabled")
 type ComputeProviderArgs struct {
 	// The latest platform stop for a billable relay. A missing reader refuses paid work.
 	paymentStopped func(context.Context) (bool, error)
+	// Only the local C3 host can install the dedicated-room adapter.
+	cathedral *CathedralEnclaveProviderSettings
 	// Authenticated TEE billing lookups, where installed.
 	TeeAuthority ComputeTeeAuthority
 	// The provider being built.
@@ -111,6 +113,8 @@ type computeProviderStatusSource interface {
 
 // What a registry is built from.
 type ComputeProviderRegistryArgs struct {
+	// Only the local C3 host can install the dedicated-room adapter.
+	cathedral *CathedralEnclaveProviderSettings
 	// The deployment's TEE account authorities.
 	Tee *ComputeTeeInstallation
 	// The providers' settings, validated here. nil: DefaultComputeProviderSettings.
@@ -230,7 +234,12 @@ func NewComputeProviderRegistry(args *ComputeProviderRegistryArgs) (*ComputeProv
 		if id == ComputeProviderIdChutes && args.Tee != nil {
 			authority = args.Tee.Authority
 		}
+		var cathedral *CathedralEnclaveProviderSettings
+		if id == ComputeProviderIdCathedral {
+			cathedral = args.cathedral
+		}
 		adapter, err := registration.construct(&ComputeProviderArgs{
+			cathedral:      cathedral,
 			paymentStopped: args.paymentStopped,
 			TeeAuthority:   authority,
 			Id:             id,
@@ -422,9 +431,14 @@ func computeProviderCredentials(secretFile func(name string) ([]byte, error), se
 
 // The engine's registry, over its settings' Providers, its Env's database, its policy, its secret files and its clock.
 func newComputeEngineProviderRegistry(engine *ComputeEngine) (*ComputeProviderRegistry, error) {
+	var cathedral *CathedralEnclaveProviderSettings
+	if installation := engine.deps.EnclaveInstallation; engine.enclaveHostReady(installation) && installation.AuthorizeDeployment != nil {
+		cathedral = enclaveDeploymentCopy(installation.Cathedral)
+	}
 	return NewComputeProviderRegistry(&ComputeProviderRegistryArgs{
-		Tee:      engine.deps.Tee,
-		Settings: engine.settings.Providers,
+		cathedral: cathedral,
+		Tee:       engine.deps.Tee,
+		Settings:  engine.settings.Providers,
 		Db: func() (operator.Db, error) {
 			return engine.Env().Db()
 		},

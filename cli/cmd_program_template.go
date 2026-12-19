@@ -83,6 +83,9 @@ func urProgramTemplateText(preview *sidecar.ProgramTemplatePreview) string {
 		fmt.Fprintf(&text, "Runs in %s\n", preview.Runner)
 	}
 	fmt.Fprintf(&text, "%s (%s), %s for %s, %s a run and %s a month\n", preview.Trigger, preview.Zone, preview.Model, preview.Task, urProgramUsd(int64(preview.RunNanoUsd)), urProgramUsd(int64(preview.MonthNanoUsd)))
+	for _, line := range preview.ReviewLines() {
+		fmt.Fprintln(&text, line)
+	}
 	if preview.Hosted {
 		fmt.Fprintf(&text, "Only its own pull requests under %s, never the default branch.\n", preview.Prefix)
 	} else {

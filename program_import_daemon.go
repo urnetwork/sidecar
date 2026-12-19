@@ -133,7 +133,9 @@ func programImportDaemonMethods(args *DaemonProgramImportArgs) []*DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			return importer.ReviewFile(ctx, params.Path, true)
+			return importer.reviewFile(ctx, params.Path, true, func() bool {
+				return source.underHarness == nil || source.underHarness(ctx, call)
+			})
 		}},
 		{Name: DaemonMethodProgramImport, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramImportParams

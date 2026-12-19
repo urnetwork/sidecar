@@ -275,10 +275,8 @@ func TestFakeTdxRtmr3ReplaysTheBootstrap(t *testing.T) {
 	}), sidecar.AttestTeeCheckReplay, "")
 }
 
-// A Milan report under its chip's VCEK and a Genoa one under the family's VLEK, which only its certificate table
-// carries, pass ATTEST's front door under a policy pinning the fake's ARKs, with launch data bound in HOST_DATA, for
-// each report version the library reads; the chip's id is the claims', and a profile that asks SINGLE_SOCKET passes a
-// report that has it alone.
+// A Genoa report passes with either signer and each accepted report version.
+// Even the same binding and a trusted chain leave anonymous Milan refused.
 func TestFakeSevReportVerifiesUnderTheTestRoot(t *testing.T) {
 	world := newTestTeeWorld(t)
 	for _, c := range []struct {
@@ -302,6 +300,11 @@ func TestFakeSevReportVerifiesUnderTheTestRoot(t *testing.T) {
 				ReportData:  world.reportData(world.nonce),
 			})
 			pass, err := world.verify(sidecar.ComputePolicyCpuSnp, report.Report, report.CertificateTable, world.expected(true))
+			if c.family == sidecar.ComputePolicyAmdMilan {
+				// Even an authentic table and a good floor cannot substitute for custody on Milan.
+				requireTeeRefusal(t, err, sidecar.AttestTeeCheckPolicy, "")
+				continue
+			}
 			if err != nil {
 				t.Fatalf("%s %s version %d: %v", c.family, c.signer, version, err)
 			}
@@ -470,7 +473,7 @@ func TestFakeEvidenceNegativeCasesAreRefused(t *testing.T) {
 			if _, err := world.tee.SnpReport(&FakeSnpReportArgs{Chip: "one"}); err != nil {
 				return err
 			}
-			_, err := world.tee.SnpReport(&FakeSnpReportArgs{Chip: "one", Family: sidecar.ComputePolicyAmdGenoa})
+			_, err := world.tee.SnpReport(&FakeSnpReportArgs{Chip: "one", Family: sidecar.ComputePolicyAmdMilan})
 			return err
 		}(),
 	} {
@@ -651,7 +654,7 @@ func TestFakeCollateralIsServedAsTheVendorsServeIt(t *testing.T) {
 	world := newTestTeeWorld(t)
 	settings := world.tee.AttestSettings()
 	world.tdxQuote(&FakeTdxQuoteArgs{Platform: "machine-a"})
-	world.snpReport(&FakeSnpReportArgs{Chip: "chip-a"})
+	world.snpReport(&FakeSnpReportArgs{Chip: "chip-a", Family: sidecar.ComputePolicyAmdMilan})
 	tcbRef, err := sidecar.NewAttestCollateralRef(sidecar.ComputePolicyVendorIntel, sidecar.AttestCollateralIntelTdxTcbInfo,
 		map[string]string{sidecar.AttestCollateralParamFmspc: testTeeFmspc(t, world)}, settings)
 	if err != nil {

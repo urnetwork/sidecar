@@ -13,6 +13,7 @@
 package sidecar
 
 import (
+	"sync"
 	"time"
 )
 
@@ -139,6 +140,26 @@ type SupportSettings struct {
 	PageItemCount int
 }
 
+// The release embeds one immutable manifest. Parse it once even when the
+// caller only needs ring settings. Invalid or old manifests expose no skill.
+var supportEnabledInBuild = sync.OnceValue(func() bool {
+	return supportEnabledInManifest(inferManifestJson)
+})
+
+// Treat every parse failure the same as an omitted switch.
+func supportEnabledInManifest(data []byte) bool {
+	manifest, err := ParseInferManifest(data, DefaultInferSettings())
+	return err == nil && manifest.Support
+}
+
+// Test releases can carry their own manifest. No local preference can open the switch.
+func supportReleaseEnabled() bool {
+	if fixture := inferReleaseManifestForTest.Load(); fixture != nil {
+		return supportEnabledInManifest(*fixture)
+	}
+	return supportEnabledInBuild()
+}
+
 // The component's defaults, the only place one is set.
 func DefaultSupportSettings() *SupportSettings {
 	return &SupportSettings{
@@ -160,6 +181,7 @@ func DefaultSupportSettings() *SupportSettings {
 		BundleSaltByteCount:   32,
 		BundleFitAttemptCount: 24,
 
+		ServiceEnabled:           supportReleaseEnabled(),
 		MessageMaxByteCount:      DefaultCanonicalActionSettings().SupportTextMaxByteCount,
 		FileMaxCount:             DefaultCanonicalActionSettings().SupportFileMaxCount,
 		FileMaxByteCount:         10 * 1024 * 1024,

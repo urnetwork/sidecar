@@ -519,11 +519,8 @@ def appendix_g(t2):
     for r in rows:
         fam.setdefault(r.split('-')[0], []).append(int(r.split('-')[1]))
 
-    def span(p, ns):
-        ns = sorted(ns)
-        assert ns == list(range(1, len(ns) + 1)), (p, ns)
-        return f"{p}-1" if len(ns) == 1 else (f"{p}-1 and {p}-2" if len(ns) == 2 else f"{p}-1 to {p}-{len(ns)}")
-    spans = [span(p, ns) for p, ns in fam.items()]
+    span = runpy.run_path(str(_HERE / 'common.py'))['metadata_span']
+    spans = [span(p, ns, yaml, _HERE.parent) for p, ns in fam.items()]
     wd = [r for r, w in rows.items() if w]
     census = (f"The list has {len(rows)} rows, {len(wd)} of them withdrawn: " + ', '.join(spans[:-1])
               + f" and {spans[-1]}; " + ', '.join(wd[:-1]) + f" and {wd[-1]} are withdrawn and keep their ids, so "
@@ -889,3 +886,101 @@ _trace('358', '"TLS edge 1 20 200"',
        ('358', '"TLS edge 1 20 200"', '§13.9 (D-TLS-9); §20.4', 'amended for Team (Q-QUOTA-1, owner 911)',
         "An endpoint is a (host, port) pair with an active grant; Community publishes need a verified account (owner "
         "decision 41); Team's is Pro's a paid seat, pooled (owner decision 911)"))
+
+# Additional messages, API routes, service roles and PLAN traces from the folded sections.
+MESSAGES = _insert_after(MESSAGES, '`EVIDENCE`, `EVIDENCE_RESULT`',
+    ('`ENCLAVE_SETTINGS`, `ENCLAVE_SETTINGS_RESULT`',
+ '0x1408, 0x1409',
+ 'the device that made B → an admitted cloud incarnation (RPC)',
+ "In the person's own cloud, the incarnation's settings sealed to P, taken once over the overlay (DESIGN-COMPUTE.md "
+ '§11.7; QD-1543)',
+ '§6.11'))
+ROUTES = _insert_after(ROUTES, '`GET /auth/refresh`',
+    ('`POST /sidecar/cloud-invite`',
+ 'Client (current ordinary sidecar, own membership, strict_exp and fresh ClientKey DPoP)',
+ 'Mint one untagged enrollment key for 300 to 900 seconds without preapproval',
+ '§7.8'))
+ROUTES = _replace(ROUTES, '`GET /sidecar/signing-key/<hex hash>`',
+    ('`GET /sidecar/signing-key/<hex hash>`',
+ 'Client (own network only, QD-1735)',
+ "A signing key's bytes by its hash, which the caller checks",
+ '§5.15'))
+ROUTES = _replace(ROUTES, '`POST /sidecar/hint`',
+    ('`POST /sidecar/hint`',
+ "Client (any sidecar client, bounded by 600 items a minute per network; §7.4's allowlist; QD-1571)",
+ "A Community store's holder asks api to hint 1 to 64 targets `{sidecar_id, topic evs:<repo_id>, version, kind}`, "
+ 'with no hint bytes, as an owning service would, so a target whose app sleeps is woken; 600 items a minute per '
+ 'network, then 429 (D-PROTO-24; owner decision 816)',
+ '§6.8, §6.16'))
+ROUTES = _insert_after(ROUTES, '`POST /oauth/device_authorization`; three new `/oauth/token` grants; `/oauth/authorize` for published origins',
+    ('`POST /oauth/endpoint-charges-end`',
+ 'Network (the endpoint’s own)',
+ 'Revoke all active visitor charge grants of this host and port and wait for their marks. Keep remembered consent '
+ '(QD-1868).',
+ '§13.7'))
+ROUTES = _insert_after(ROUTES, '`POST /gkm/groups`; `GET /gkm/groups/<id>`; `POST /gkm/repos/<id>/forms`',
+    ('`POST /gkm/repos/<id>/migrate?key=<key>`',
+ "Client (gkm token, `admin`; on a local store its holder's service)",
+ "A whole move's gkm object byte for byte, one object a call, its body the object's bytes as stored, create-once "
+ "while the repo is arriving; the per-sidecar kp, rk and welcome objects are re-published by each device's upkeep "
+ '(QD-1547)',
+ '§11.13.1'))
+ROUTES = _replace(ROUTES, '`GET /network/dns`',
+    ('`GET /network/dns`',
+ 'Network, read roles',
+ "Label, alias, records, quota; each mail domain's records and their check's state",
+ '§12.8, §15.9.1'))
+ROUTES = _replace(ROUTES, '`POST /network/dns/alias-claim`, `/alias-release`, `/custom-host-add`, `/custom-host-remove`',
+    ('`POST /network/dns/alias-claim`, `/alias-release`, `/custom-host-add`, `/custom-host-remove`',
+ 'Network, DNS permission on every plan',
+ 'Alias and custom hosts',
+ '§12.8'))
+ROUTES = _insert_after(ROUTES, '`POST /network/dns/label-reclaim`',
+    ('`POST /network/dns/connect`',
+ 'Network, DNS permission on every plan',
+ "The signed Domain Connect apply URL for a verified domain's mail delegation",
+ '§12.8, §15.9.1'))
+ROUTES = _insert_after(ROUTES, '`POST /network/dns/connect`',
+    ('`POST /network/dns/dmarc-manage`',
+ 'Network, DNS permission on every plan',
+ 'Manage for me on or off: the managed DMARC record, and the CNAME or plain record to host',
+ '§12.8, §15.9.1'))
+ROUTES = _insert_after(ROUTES, '`POST /mail/enable`; `GET /mail/status`',
+    ('`GET /mail/records`; `POST /mail/records/check`, `/mail/records/repair`',
+ 'Client (repair: those who may fix, §15.9.1)',
+ "The mail records check's state, a check now, and URnetwork's repair of its own records",
+ '§15.15, §15.9.1'))
+ROUTES = _insert_after(ROUTES, '`POST`, `DELETE /mail/direct-mx`',
+    ('`POST /mail/v1/remote/store_candidate`',
+ 'Authenticated paired Community Owner to the listed receiver over `evs/store`',
+ 'Read-only daemon eligibility check for B8, returning just nonce, receiver id and free bytes (QD-2039)',
+ '§15.4'))
+SERVICES = _replace(SERVICES, 'taskworker (existing)',
+    ('taskworker (existing)',
+ 'jobs; the push sender loop over `{wakeq_<shard>}`; the write-budget governor per metadata cluster',
+ 'certs; gkm reconciler; domain recheck, the mail records check with its repairs and breaker (§15.9.1), invite and '
+ 'SCIM expiry, ephemeral reaper, webhooks, `rev/` deletion, audit TTL; evs GC, evacuation, packing, path-epoch '
+ 'copies, shredding and reconciliation; the `{nvb_<set>}` allowance; usage rollups and Stripe meters; the hourly '
+ "`DowngradeGracePass`, which warns a network fallen to Community and at its grace's end shreds its hosted copies, "
+ "one network per metadata cluster at a time, behind sidecar.yml's `downgrade_grace` (D-OPS-23; owner decision "
+ '816); abuse worker; APNs and FCM sender',
+ '§7.17, §10.14, §11.20, §18.7, §19.4, §19.6, §20.14, §21.16'))
+SERVICES = _replace(SERVICES, 'monitor (existing)',
+    ('monitor (existing)',
+ '—',
+ 'The dns canary; the shared mail names every hour and a validating resolver for the mail records check (§15.9.1); '
+ "443 probes; file-cluster set states, the next cluster's 30-day projection and a multi-pool warning; the off-site "
+ "dump's 26 h check",
+ '§12.14, §13.15, §19.6, §19.9'))
+assert PLAN_TRACE[11][0] == '19-20'
+PLAN_TRACE[11] = ('19-20',
+ '"cli/main.go # cli that speaks stdio mcp by default"',
+ '§16.13; §5.8 (D-CORE-9)',
+ 'departed (Q-MCP-2, owner 57)',
+ 'MCP when stdin is not a terminal. Console on a terminal (CO-61 to CO-63).')
+assert PLAN_TRACE[82][0] == '364'
+PLAN_TRACE[82] = ('364',
+ '"Custom domain [only team]"',
+ '§12.8 (D-DNS-9), §13.8, §14.6 (D-SMTP-15)',
+ 'changed',
+ 'Custom-domain DNS, TLS and mail on every plan (CO-130)')

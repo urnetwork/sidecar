@@ -49,8 +49,8 @@ func TestUrProgramImportReviewsOnTty(t *testing.T) {
 					Agents: []sidecar.ProgramImportSheetAgent{
 						{Name: "lead", Role: "Writes it", Model: "model-a", Profile: sidecar.HarnessProfileLocal,
 							FileProfile: sidecar.HarnessProfileEnclave, Tools: []string{"file_read"}, DroppedTools: []string{"shell"},
-							FileBudget: &sidecar.ProgramImportBudget{DayNanoUsd: 6_000_000_000},
-							Budget:     &sidecar.ProgramImportBudget{DayNanoUsd: 5_000_000_000}, BudgetCapped: true},
+							FileBudget: &sidecar.ProgramImportSheetBudget{DayNanoUsd: 6_000_000_000},
+							Budget:     &sidecar.ProgramImportSheetBudget{DayNanoUsd: 5_000_000_000}, BudgetCapped: true},
 						{Name: "checker", Role: "Checks it", Model: "model-refused", ModelRefused: true,
 							Check: sidecar.ProgramRunRefusedModel, Profile: sidecar.HarnessProfileLocal, ProfileTools: true},
 					},

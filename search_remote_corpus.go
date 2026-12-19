@@ -229,7 +229,18 @@ func (self *searchEngineRemoteCorpus) Open(ctx context.Context, query *searchRem
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", errSearchRemoteQuery, err)
 	}
-	scopeRepos, err := engine.args.Scope.Repos(ctx)
+	var scopeRepos []*SearchScopeRepo
+	if member, ok := engine.args.Scope.(*memberSearchSource); ok {
+		seats := map[Id]memberSearchMailboxSeat{}
+		for _, ask := range asks {
+			if ask.mailbox != nil {
+				seats[ask.repoId] = ask.mailbox
+			}
+		}
+		scopeRepos, err = member.repos(ctx, seats)
+	} else {
+		scopeRepos, err = engine.args.Scope.Repos(ctx)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

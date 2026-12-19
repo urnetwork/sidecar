@@ -53,3 +53,18 @@ EnclaveVmEvidencePost.answer: {number: 2, type: bytes, row: compute-5, sees: "ev
 EnclaveVmEvidencePoll.nonce: {number: 1, type: bytes, row: compute-5, sees: "nonces"}
 EnclaveVmEvidencePoll.sealed_bundle: {number: 2, type: bytes, row: compute-5, sees: "sealed provisioning bundles"}
 EnclaveVmEvidencePoll.bootstrap: {number: 3, type: bytes, row: compute-5, sees: "the bootstrap B the broker carries to an enclave's VM"}
+
+# QD-2075–2077. The broker never parses the full identity inside the opaque answer.
+# Only the resulting lifecycle state survives admission and readiness validation.
+EnclaveCreateRequest.start_authority: {number: 8, type: uint32, row: compute-4, sees: "start authority and role-specific readiness checks in memory during validation only"}
+EnclaveList.enclaves: {number: 1, type: repeated EnclaveView, row: compute-4, sees: "per enclave: id"}
+EnclaveProvisionRequest.incarnation: {number: 1, type: uint64, row: compute-4, sees: "incarnations"}
+EnclaveProvisionRequest.bootstrap_sha256: {number: 2, type: bytes, row: compute-4, sees: "the bootstrap hash"}
+EnclaveProvisionRequest.sealed_bundle: {number: 3, type: bytes, row: compute-5, sees: "sealed provisioning bundles"}
+EnclaveProvisionRequest.ready: {number: 4, type: EnclaveReadyReport, row: compute-4, sees: "start authority and role-specific readiness checks in memory during validation only"}
+EnclaveReadyReport.role: {number: 1, type: EnclaveRole, row: compute-4, sees: "start authority and role-specific readiness checks in memory during validation only"}
+EnclaveReadyReport.host_key_verified: {number: 2, type: bool, row: compute-4, sees: "start authority and role-specific readiness checks in memory during validation only"}
+EnclaveReadyReport.harness_serving: {number: 3, type: bool, row: compute-4, sees: "start authority and role-specific readiness checks in memory during validation only"}
+EnclaveReadyReport.cards_taken_over: {number: 4, type: bool, row: compute-4, sees: "start authority and role-specific readiness checks in memory during validation only"}
+EnclaveReadyReport.mail_receiver_up: {number: 5, type: bool, row: compute-4, sees: "start authority and role-specific readiness checks in memory during validation only"}
+EnclaveReadyReport.search_up: {number: 6, type: bool, row: compute-4, sees: "start authority and role-specific readiness checks in memory during validation only"}

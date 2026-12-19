@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"slices"
 	"sync/atomic"
+	"time"
 )
 
 // §7.5's tool.
@@ -59,6 +60,9 @@ const (
 type HarnessToolResult struct {
 	// The local file actually changed by a native write, edit or patch.
 	writtenPath string
+	// A native command writes its untrusted-input witness before releasing
+	// bytes. Count that same input only once.
+	commandTainted *HarnessRun
 	// What the model reads.
 	Text string
 	// Structured JSON for the UI: a diff, a terminal transcript, a file listing.
@@ -110,6 +114,18 @@ var (
 // the call's id, Emit for the tool's cards and Ask for a ui_request, and whether a person watches. Built by the loop
 // for each call; safe for concurrent use.
 type HarnessCall struct {
+	// A native agent command shares its progress and one-shot completion
+	// with its own before-hook only. A parked call gets a fresh binding.
+	commandUpdate func(*HarnessToolUpdate)
+	commandResult func(context.Context, *SidecarOutcome) (*HarnessToolResult, error)
+	// A parked mail action keeps its exact host scope and ordinary gate.
+	mailOrigin  harnessMailOrigin
+	mailPending bool
+	mailResult  *MailSendResult
+	// The original parked call may expire before the independent review.
+	reviewUntil    time.Time
+	reviewRequired bool
+	review         *harnessReviewBinding
 	// Only the exact successful tool execution transfers these links.
 	files atomic.Pointer[fileCallActivity]
 	// Only a native remake sets this id. The model may reuse its own call id.
@@ -144,6 +160,8 @@ type HarnessCall struct {
 	agent *harnessAgent
 	// The approvals a parked call made again already announced, which approval_pending does not show twice.
 	announcedApprovals []Id
+	// Only this parked native call may resume its sealed machine review.
+	enclaveLaunch *EnclaveToolPending
 	// A native dialog encountered during preflight, and a single answer to the identical preflight on replay.
 	parkedDialog *harnessParkedError
 	// A service or calendar batch can request an approval while preparing its one effect.
@@ -356,9 +374,55 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if err := CheckHumanInput(call.toolName, args); err != nil {
 		return nil, err
 	}
+	// Persist taint before any tool classifies this run or its crossing.
+	var importScope *ProgramImportWrites
+	var importNetworkId Id
+	if call.run != nil && call.run.harness != nil {
+		if network, ok := call.run.harness.network.(*harnessSidecarNetwork); ok && network != nil {
+			importScope = network.sidecar.ProgramImportWrites()
+			if importScope != nil {
+				identity := network.Identity()
+				if identity == nil || call.profile != HarnessProfileEnclave || call.AgentId() != call.run.AgentId() ||
+					call.run.crossingRole() == nil {
+					return nil, ErrProgramImportHeld
+				}
+				// The model already runs inside the container. A private
+				// read as the first tool must cross as well as a later read.
+				hash := sha256.Sum256(args)
+				call.dispatchHash = hash[:]
+				ctx = harnessCallContext(ctx, call)
+				file, err := call.run.runs.Get(call.run.Id())
+				if err != nil || file == nil || !file.NativeHarness || file.RunId != call.run.Id() {
+					return nil, ErrProgramImportHeld
+				}
+				if !file.Tainted || !slices.Contains(file.TaintReasons, harnessContainerTaint) {
+					if err := call.run.Taint(ctx, harnessContainerTaint); err != nil {
+						return nil, err
+					}
+				}
+				if !call.run.Tainted() {
+					return nil, ErrProgramImportHeld
+				}
+				importNetworkId = identity.NetworkId
+			}
+		}
+	}
 	tier, err := harnessCallTier(call, tool, args)
 	if err != nil {
 		return nil, err
+	}
+	// A native continuation determines outward reach and source trust
+	// from the live local records, before the gate or a confirmation.
+	if native, ok := tool.(interface {
+		continuationTier(context.Context, *HarnessCall, []byte) (string, error)
+	}); ok {
+		tier, err = native.continuationTier(ctx, call, args)
+		if err != nil {
+			return nil, err
+		}
+		if tier != HarnessToolTierWrite && tier != HarnessToolTierOutward {
+			return nil, ErrHarnessToolTierInvalid
+		}
 	}
 	if call.planFirst && tier != HarnessToolTierRead {
 		return nil, errHarnessPlanning
@@ -375,7 +439,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 			return nil, err
 		}
 	}
-	if call.profile == HarnessProfileEnclave && call.run != nil && call.run.crossingRole() != nil {
+	if importScope == nil && call.profile == HarnessProfileEnclave && call.run != nil && call.run.crossingRole() != nil {
 		hash := sha256.Sum256(args)
 		call.dispatchHash = hash[:]
 		ctx = harnessCallContext(ctx, call)
@@ -393,7 +457,18 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if err := call.waitForFileEdit(ctx, tool, args); err != nil {
 		return nil, err
 	}
+	if importScope != nil {
+		// Local edits and pushes share a tool. Only the measured
+		// worker can wait for the verified destination to decide.
+		_, pipe := tool.(interface{ reviewsImportPush() })
+		agentId := call.AgentId()
+		ctx, err = importScope.AdmitTool(ctx, importNetworkId, call.run.Id(), &agentId, call.ToolName(), args, tier != HarnessToolTierRead && !pipe)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if tier == HarnessToolTierOutward {
+		call.commandUpdate = update
 		call.gated.Store(true)
 		outward, ok := tool.(HarnessOutwardTool)
 		if !ok {
@@ -409,7 +484,20 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		if call.run == nil {
 			return nil, ErrSidecarGateDenied
 		}
-		outcome, err := call.run.authorize(ctx, request, call)
+		if call.commandResult != nil {
+			ctx = harnessCallContext(ctx, call)
+		}
+		if err := call.releaseDelivery(ctx, request); err != nil {
+			return nil, err
+		}
+		var outcome *SidecarOutcome
+		if draft, ok := tool.(harnessMailGate); ok {
+			// Delivery review is independent of the sender's ordinary
+			// W authority. Only the native draft tool can claim it.
+			outcome, err = draft.authorizeMail(ctx, call, request)
+		} else {
+			outcome, err = call.run.authorize(ctx, request, call)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -438,8 +526,10 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		if call.run == nil {
 			return nil, fmt.Errorf("%w: an untrusted result with no run to taint", ErrHarnessRunInvalid)
 		}
-		if err := call.run.Taint(ctx, RunTaintUntrustedData); err != nil {
-			return nil, fmt.Errorf("the run's taint did not persist, so the result is withheld: %w", err)
+		if result.commandTainted != call.run || !call.run.Tainted() {
+			if err := call.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+				return nil, fmt.Errorf("the run's taint did not persist, so the result is withheld: %w", err)
+			}
 		}
 		result.Trust = HarnessToolUntrusted
 		if call.job != nil && call.job.agent != nil && call.job.agent.run == call.run {

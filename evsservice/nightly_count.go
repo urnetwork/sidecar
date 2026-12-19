@@ -21,6 +21,36 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Count a single retained repo under the nightly billing rules. No collection,
+// erasure, repacking or repair runs while a suspension closes (QD-1898).
+func (self *NightlyPass) StoredRepoBytes(ctx context.Context, cluster sidecar.BlobCluster, repoId, networkId sidecar.Id) (int64, error) {
+	segments, err := self.host.Blobs.SegmentCluster()
+	if err != nil {
+		return 0, err
+	}
+	result := &NightlyResult{NetworkBytes: map[sidecar.Id]*NightlyBytes{}}
+	if segments.SettlePassed() && cluster.SettlePassed() {
+		horizon, err := self.OrphanHorizon(ctx, cluster)
+		if err == nil {
+			result.Horizon, result.HasHorizon = horizon, true
+		} else if !errors.Is(err, ErrNightlyClockUnsure) {
+			return 0, err
+		}
+	}
+	listing := &nightlyListing{repoId: repoId, readOnly: true}
+	if err := self.listStored(ctx, cluster, segments, listing); err != nil {
+		return 0, err
+	}
+	if err := self.countRepo(ctx, cluster, segments, listing, result); err != nil {
+		return 0, err
+	}
+	count := result.NetworkBytes[networkId]
+	if count == nil || count.StoredByteCount() < 0 {
+		return 0, errors.New("retained repo has no verified network count")
+	}
+	return count.StoredByteCount(), nil
+}
+
 // Adds one repo's stored bytes to its network's in result: what it listed, less the containers the pass deleted.
 func (self *NightlyPass) countRepo(ctx context.Context, cluster sidecar.BlobCluster, segmentCluster sidecar.BlobCluster, listing *nightlyListing, result *NightlyResult) error {
 	repoId := listing.repoId
@@ -136,7 +166,7 @@ func (self *NightlyPass) batchRecordByteCount(ctx context.Context, cluster sidec
 	for _, listed := range heads {
 		// An ERASE writer can stop immediately after committing. Its head is the
 		// durable source of work even after it falls outside the accounting age.
-		if listed.Key == erasureHead && self.host.Tasks != nil {
+		if !listing.readOnly && listed.Key == erasureHead && self.host.Tasks != nil {
 			if err := self.host.Tasks.Schedule(ctx, erasureFinishRequest(repoId, 0, now)); err != nil {
 				return 0, err
 			}
@@ -155,8 +185,10 @@ func (self *NightlyPass) batchRecordByteCount(ctx context.Context, cluster sidec
 		if err != nil {
 			return 0, err
 		}
-		if err := self.queueCollection(ctx, cluster, repoId, listed.Key, head, result); err != nil {
-			return 0, err
+		if !listing.readOnly {
+			if err := self.queueCollection(ctx, cluster, repoId, listed.Key, head, result); err != nil {
+				return 0, err
+			}
 		}
 		if listed.LastModified.Before(standing) {
 			continue

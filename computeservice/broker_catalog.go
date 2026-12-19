@@ -652,6 +652,7 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 			Cache:                        cache,
 			CachedPriceCheck:             cachedCheck,
 		}
+		computeCatalogClaims(entry, providerModel, teeProvider, catalog.GammaNanoUsd, args)
 		if kind == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT && args.DirectTarget != nil {
 			if target := args.DirectTarget(read.Provider, part); target != nil {
 				entry.Host = target.Host
@@ -757,6 +758,10 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 			continue
 		}
 		if read.Catalog == nil {
+			if stale := computeCatalogStaleClaims(catalogModel, nil, nil, 0, args); stale != nil {
+				catalogModel = stale
+				reasons = append(reasons, computeCatalogClaimsReason)
+			}
 			pruned.Models = append(pruned.Models, catalogModel)
 			continue
 		}
@@ -791,6 +796,10 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 			!cachedHolds || listedShortWrite < shortWrite || listedLongWrite < longWrite {
 			reasons = append(reasons, fmt.Sprintf("%s-%s: its cost passed its price", provider, catalogModel.GetModel()))
 			continue
+		}
+		if stale := computeCatalogStaleClaims(catalogModel, providerModel, view.teeProvider(provider), read.Catalog.GammaNanoUsd, args); stale != nil {
+			catalogModel = stale
+			reasons = append(reasons, computeCatalogClaimsReason)
 		}
 		pruned.Models = append(pruned.Models, catalogModel)
 	}

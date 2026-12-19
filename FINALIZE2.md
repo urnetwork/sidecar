@@ -37,7 +37,9 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
 3. **Merge, never rebase.** No `git rebase`, no `git cherry-pick` of history that was merged elsewhere, and no
    `git push --force`. Resolve conflicts by keeping both sides' intent.
 4. **Never read `ROOT/vault` or `ROOT/.tests.yml`.** They hold secrets. Do not `cat`, `grep`, `ls` or copy them, and do
-   not point a tool at them.
+   not point a tool at them. For every workspace search validate explicit nonempty scoped paths and their
+   resolved targets before starting. Stop on empty expansion, broad roots or protected aliases. Never
+   fall back to the working directory or follow nested links (QD-2207).
 5. **No outside downloads** without the owner's OK. These are allowed:
    - Go modules through `lowgo`'s proxy settings (proxy.golang.org, QD-025), only for modules a `go.mod` names.
    - Advisory reads by the existing govulncheck (QD-1934).
@@ -467,7 +469,9 @@ A lane file is `ROOT/.stack/scratch/lanes/fm1/lanes/<id>.json`:
 `{"id", "name", "scope", "items": [{"track", "kind", "note", "waitFor", "tracks"?, "brief"?}]}`.
 
 - `note` is the orchestrator's instruction to the agent. You may edit notes at any time: the agent reads them live.
-- `waitFor` names tracks that must land first.
+- Keep all delivery prerequisites in `waitFor`. Start implementation and focused tests now when a published
+  interface or a pinned private projection suffices. See the [QD-2121 workflow](handoff/fm1/README.md#implementation-before-delivery)
+  for the optional `implementationWaitFor` subset and the separate source evidence report.
 - Some items cover several tracks (`tracks`). An item whose note begins "Moved to lane N" is owned by lane N: the
   older lane only verifies it later.
 - Before editing a lane file, copy the whole `lanes/` directory to `lanes.before-<date>-<reason>/`, as the earlier
@@ -483,7 +487,7 @@ Refresh the board after each handoff and before resuming interrupted writes.
 
 ### 6.3 Capacity and recovery
 
-Assign up to 30 lanes within section 9's live limits. Prefer ready work that releases other tracks. Preserve
+Keep up to 20 active lanes under section 9's reduced schedule. Prefer ready work that releases other tracks. Preserve
 one writer per track and one lander. Continue checks alongside independent work. Reconcile a lost result with
 the job's live state, logs, commit ancestry and receipts. Fix verified gaps and rerun affected checks.
 
@@ -527,25 +531,33 @@ The queue lives in `ROOT/.stack/state/fm1/landq/`:
 | `failed/<track>.json` and `<track>.reason` | Dropped twice and pending diagnosis and repair. |
 | `BATCH-MODE` | A marker file that keeps the batch mode on. Leave it. |
 
+QD-2204 and QD-2205 apply to all current and incoming prepared queue entries. Follow
+[local landing and acceptance](handoff/fm1/LANES.md#local-landing-and-acceptance-qd-2204-and-qd-2205).
+Merge locally in FIFO order as soon as safe and verify exact inputs in parallel. Preserve every obligation
+for acceptance. Only actual ancestry advances source dependencies. Keep explicit acceptance holds open.
 Use `board-progress --codex --role lander` for the sole lander. Follow
 [delivery and verification](handoff/fm1/LANES.md#delivery-and-verification).
 During a long full check, the sole lander can use [ordered batches under QD-1999](handoff/fm1/ORDERED-BATCHES.md).
 That path journals each batch separately and permits delivery only after all earlier batches reconcile.
 For the regular queue, follow these steps.
 
-1. Run `landq-batch-claim --max 30 --minutes 9 --json`. Check for a surviving lander before taking over.
-   JSON mode returns existing claims first. The next number is for a fresh batch. For resumed claims inspect
-   existing BATCH.md files, worktrees, logs, live jobs, receipts and receiving branches before writing.
+1. Check for a surviving lander. Resume existing claims first using their BATCH.md files, worktrees, logs,
+   live jobs, receipts and receiving branches. For a new claim verify the [QD-2167 boundaries](handoff/fm1/LANES.md#provisional-ordinary-handoffs-qd-2167).
+   Choose a complete eligible FIFO prefix of N members, at most 30. Run `landq-batch-claim --max N --minutes 0 --json`
+   with that count. Compare the returned members and order to the review before merging. Reconcile any discrepancy.
+   The next number is for a fresh batch.
 2. Create `land-batch-N` with the union of required repos. Merge each member in queue order with
    `--no-ff` and rerere enabled. Regenerate shared outputs including bindings, protocol and license catalogs.
-3. Qualify the exact combined candidate under QD-1959 and, where applicable,
+3. Check changed integration paths on the frozen inputs early. Follow the [repair cycle](handoff/fm1/LANES.md#repair-cycle-qd-2201)
+   and [pending-check procedure](handoff/fm1/LANES.md#superseded-pending-checks-qd-2202).
+   Qualify the exact combined candidate under QD-1959 and, where applicable,
    [QD-1993](handoff/fm1/LANES.md#shared-full-landcheck-qd-1993). Never land an incomplete member.
-   Rebuild a fresh candidate without all changes from any dropped member. Correct errors and rerun affected
-   verification before landing. Record the final candidate, per-member results, conflicts and corrections in BATCH.md.
+   For an unsafe member stop in order. Preserve recoverable preimages and the pending verification record.
+   Correct failures and rerun affected checks in parallel with continued local integration. Record the final candidate, per-member results, conflicts and corrections in BATCH.md.
 4. Land with `track-land --merge`. Verify ancestry in each repository. Record each landed member with its
    revisions, apply its task-draft lines once and move its claim to done/. Reconcile interrupted steps from actual
    evidence. Recheck `board-progress --verify <track>` before moving on.
-5. Keep claiming while eligible work remains. A quiet queue alone does not end the run.
+5. Keep claiming while eligible work remains. Report board counts and verification pending separately. A quiet queue alone does not end the run.
 
 **Recovery.** Preserve the original membership and failed evidence. Requeue a dropped member once. On a second
 drop, preserve the receipt and reason in failed/ and record committed-not-landed. Assign the repair on its
@@ -555,7 +567,7 @@ candidate. Repeating a write requires evidence of a specific gap.
 
 ## 8. Tip checks: testing in bulk, beside the landing
 
-After the required pre-landing checks, five **tip shards** continuously test the newest `sidecar` tip
+Alongside local integration and verification, five **tip shards** continuously test the newest `sidecar` tip
 in bulk (QD-1830), each in its own worktree set (`ROOT/.tracks/tip-check-<shard>`):
 
 | Shard | What it runs | Typical time |

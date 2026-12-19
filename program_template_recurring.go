@@ -1,0 +1,284 @@
+//go:build !ios_extension && !sidecar_http
+
+// A recurring check starts after the installation receipt and a separate
+// signed runner claim. The run has no install, push or pull-request method.
+package sidecar
+
+import (
+	"context"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+)
+
+// Match within each rule, including repeated findings at one location.
+// A finding gets one id at the base and keeps that id through all retries.
+func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, candidate []*templateMachineReport, paused map[string]bool) error {
+	if len(base) != len(candidate) || len(checks) != len(base) {
+		return errTemplateReport
+	}
+	index := 0
+	for i, check := range checks {
+		rule := templateCheckName(check)
+		if paused[rule] {
+			continue
+		}
+		if candidate[i] == nil || base[i] == nil {
+			return errTemplateReport
+		}
+		remaining := map[string]int{}
+		for _, finding := range candidate[i].findings {
+			remaining[finding]++
+		}
+		for _, finding := range base[i].findings {
+			if index >= len(self.observations) || self.observations[index].Rule != rule {
+				return errTemplateReport
+			}
+			if remaining[finding] == 0 {
+				self.observations[index].Fixed = true
+			} else {
+				remaining[finding]--
+			}
+			index++
+		}
+		for _, count := range remaining {
+			if count != 0 {
+				return errTemplateReport
+			}
+		}
+	}
+	if index != len(self.observations) {
+		return errTemplateReport
+	}
+	return nil
+}
+
+// The regular scheduler, its exact current origin and matching release
+// are all required. A copied approval or an installation command alone
+// cannot enter this path, including when a generic launcher is available.
+func (self *ProgramScheduler) checkTemplateStart(ctx context.Context, start *ProgramScheduledStart) (*Program, error) {
+	origin, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+	if self == nil || self.Standing == nil || self.runner == nil || self.review == nil || self.Decision == nil || self.Eligible == nil ||
+		start == nil || start.Approval == nil || start.Version == nil || start.Version.Program == nil || start.Approval.Template == nil ||
+		origin == nil || origin.templateScheduler != self || origin.runner != self.runner || origin.root != start.RunId || origin.approval != start.ApprovalId ||
+		origin.schedule != start.Approval.Schedule.ScheduleId || origin.version != start.Version.EntryId || origin.program != start.Version.Program.Id ||
+		!origin.deadline.Equal(start.Deadline) || start.Approval.Schedule.RunnerSidecarId != self.RunnerId {
+		return nil, ErrProgramScheduleRefused
+	}
+	if err := origin.checkWindow(ctx); err != nil {
+		return nil, err
+	}
+	program := start.Version.Program
+	if program.Kind != ProgramKindTemplate || !program.Trusted || program.Source != "" || program.Template == nil || program.Template.Selection == nil ||
+		program.Template.Selection.ScheduleId != origin.schedule || !program.matchesTemplateRelease(releaseTemplate(program.Template.Id)) ||
+		!program.matchesTemplateApproval(start.Approval.Template) {
+		return nil, ErrProgramStandingNotCovered
+	}
+	digest, err := ProgramManifestSha256(program)
+	if err != nil || origin.manifest != digest || start.Approval.Schedule.ManifestSha256 != origin.manifest {
+		return nil, ErrProgramStandingNotCovered
+	}
+	return program, nil
+}
+
+// Confirm the running claim, activation, deadline, current scope and
+// member version immediately before crossing a workspace boundary.
+func (self *ProgramScheduler) currentTemplate(ctx context.Context, start *ProgramScheduledStart) error {
+	record, store, err := self.openRunner()
+	if err != nil {
+		return err
+	}
+	view, err := self.read(ctx, record, store)
+	if err != nil {
+		return err
+	}
+	proof, err := view.healthOrigin(start, self.RunnerId)
+	if err != nil {
+		return err
+	}
+	active := view.history.entries[proof.ActivationId]
+	result := &ProgramScheduleResult{RunId: start.RunId, Due: start.Due}
+	checked, err := self.checked(ctx, proof.ScheduleId, result, active)
+	if err != nil {
+		return err
+	}
+	if checked.Version.EntryId != start.Version.EntryId || checked.ApprovalId != start.ApprovalId ||
+		!reflect.DeepEqual(checked.Approval, start.Approval) || !reflect.DeepEqual(checked.Version.health, start.Version.health) {
+		return ErrProgramStandingHistoryUnproved
+	}
+	if !start.Deadline.IsZero() && !clockOrReal(self.Clock).Now().Before(start.Deadline) {
+		return ErrProgramSchedulePausedTimeout
+	}
+	return ctx.Err()
+}
+
+// An installed baseline or an earlier proposal is ordinary repository
+// data. Never repeat the installer or generate a new proposal on a timer.
+func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Program, repo *ProgramTemplateRepository, card *ProgramTemplateApproval) (*ProgramTemplatePreview, error) {
+	if err := program.checkedTemplateReceipt(ctx, repo); err != nil {
+		return nil, err
+	}
+	template := program.Template
+	paths := map[string]bool{}
+	for name := range repo.Files {
+		key := strings.ToLower(name)
+		if !templatePath(name) || paths[key] {
+			return nil, ErrProgramInvalid
+		}
+		paths[key] = true
+	}
+	preview := &ProgramTemplatePreview{}
+	preview.detectChecks(template, repo)
+	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 || len(preview.MissingPins) != 0 {
+		return nil, ErrProgramTemplateUnavailable
+	}
+	quote, err := self.quoteDrafts(repo, template.Id, template.Selection.DraftModel)
+	if err != nil {
+		return nil, err
+	}
+	if !reflect.DeepEqual(quote, card.Drafts) {
+		return nil, ErrProgramStandingNotCovered
+	}
+	return preview, nil
+}
+
+// Detect the current repository again. Load only the checks from the
+// installed release, pins supplied by the release reader, and privately
+// verified health. Lost authority keeps the work in its private tree.
+func (self *ProgramScheduler) runTemplateChecks(ctx context.Context, start *ProgramScheduledStart) error {
+	program, err := self.checkTemplateStart(ctx, start)
+	if err != nil {
+		return err
+	}
+	if !start.Deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, start.Deadline)
+		defer cancel()
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return ErrProgramStandingNotCovered
+	}
+	settings := &self.Standing.program
+	if settings.TemplateHost == nil {
+		return ErrProgramTemplateUnavailable
+	}
+	if err := self.currentTemplate(ctx, start); err != nil {
+		return err
+	}
+	template := program.Template
+	selected := template.Selection
+	repo, err := settings.TemplateHost.TemplateRepository(ctx, selected.Repository, template.Task)
+	if err != nil {
+		return err
+	}
+	if repo == nil || repo.Base == "" || !programPlainText(repo.Base, false) || repo.RunnerId != self.RunnerId || repo.Model != selected.Model ||
+		repo.Runner != start.Approval.Schedule.RunnerName || repo.ReleaseTool == nil {
+		return ErrProgramStandingNotCovered
+	}
+	preview, err := self.Standing.recurringChecks(ctx, program, repo, start.Approval.Template)
+	if err != nil {
+		return err
+	}
+	return settings.runTemplateWorkspace(ctx, start, repo, preview,
+		func(ctx context.Context) error { return self.currentTemplate(ctx, start) },
+		func(ctx context.Context, changes []templateObservation) (Id, error) {
+			return self.observeTemplateChecks(ctx, start, changes)
+		})
+}
+
+// Only the scheduler supplies these two closures. No claims come from the
+// checkout, and the same signed version must remain live through the last check.
+func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *ProgramScheduledStart,
+	repo *ProgramTemplateRepository, preview *ProgramTemplatePreview, current func(context.Context) error,
+	observe func(context.Context, []templateObservation) (Id, error)) (err error) {
+	if repo == nil || repo.OpenChecks == nil || current == nil || observe == nil || preview == nil || start == nil ||
+		start.Approval == nil || start.Approval.Template == nil || start.Version == nil || start.Version.Program == nil ||
+		start.Version.Program.Template == nil || start.Version.Program.Template.Selection == nil || len(start.Version.Program.Agents) == 0 {
+		return ErrProgramTemplateUnavailable
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return ErrProgramStandingNotCovered
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := current(ctx); err != nil {
+		return err
+	}
+	program := start.Version.Program
+	selected := program.Template.Selection
+	schedule := start.Approval.Schedule
+	if start.RunId == (Id{}) || start.ApprovalId == (Id{}) || program.Id == (Id{}) || start.Version.EntryId == (Id{}) || schedule.RunnerSidecarId == (Id{}) ||
+		schedule.ScheduleId == (Id{}) || schedule.ScheduleId != selected.ScheduleId || repo.RunnerId != schedule.RunnerSidecarId ||
+		repo.Base == "" || repo.Model != selected.Model || start.Approval.Template.Repository != selected.Repository {
+		return ErrProgramStandingNotCovered
+	}
+	scope := ProgramTemplateRunScope{RunnerId: schedule.RunnerSidecarId, ProgramId: program.Id, EntryId: start.Version.EntryId, ScheduleId: schedule.ScheduleId,
+		ApprovalId: start.ApprovalId, RunId: start.RunId, Repository: selected.Repository, Base: repo.Base, Model: selected.Model}
+	revisions, err := templateCheckRevisions(program.Template)
+	if err != nil {
+		return err
+	}
+	files := maps.Clone(repo.Files)
+	// Only this internal launch has the checked release and occurrence.
+	open := context.WithValue(ctx, programTemplateRunKey{}, &programTemplateRunAccess{start: start, preview: preview})
+	work, err := repo.OpenChecks(open, scope)
+	if err != nil {
+		return err
+	}
+	if work == nil {
+		return ErrProgramTemplateUnavailable
+	}
+	defer func() {
+		if closeErr := work.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+	run := &templateRun{settings: self, approval: start.Approval, template: program.Template, health: start.Version.health,
+		work: work, checks: slices.Clone(preview.Checks), pins: maps.Clone(preview.ToolPins),
+		instructions: program.Agents[0].Spec.Instructions,
+		recheck: func(ctx context.Context) (uint64, int, error) {
+			if err := current(ctx); err != nil {
+				return 0, 0, err
+			}
+			return work.Meter(ctx, scope)
+		}}
+	if _, _, err := run.meter(ctx); err != nil {
+		return err
+	}
+	base, err := work.Base(ctx)
+	if err != nil {
+		return err
+	}
+	run.guard, err = base.guard(scope, files)
+	if err != nil {
+		return err
+	}
+	run.cell = base.Cell
+	run.evidence = run.cell.Measurement()
+	result, err := run.run(ctx)
+	if err != nil {
+		return err
+	}
+	if _, _, err := run.meter(ctx); err != nil {
+		return err
+	}
+	var observed Id
+	if len(result.observations) > 0 {
+		observed, err = observe(ctx, result.observations)
+		if err != nil {
+			return err
+		}
+		if observed == (Id{}) || observed == scope.EntryId {
+			return ErrProgramStandingHistoryUnproved
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	review := result.privateReview()
+	review.Revisions = revisions
+	review.ObservedEntryId = observed
+	return work.Retain(ctx, scope, review)
+}

@@ -109,6 +109,9 @@ func (self *ComputePolicyBuilder) CheckProductionRelease(document []byte) (*Comp
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
 	}
+	if err := self.checkSupportDestination(policy); err != nil {
+		return nil, err
+	}
 	if self.staging || self.production == nil {
 		return policy, nil
 	}

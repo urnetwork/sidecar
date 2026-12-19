@@ -48,6 +48,9 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		return ErrHarnessRpcRefused
 	}
 	defer args.Link.Close()
+	if runId := sshJoinedRun(args.Link); runId != (Id{}) && runId != sessionId {
+		return ErrHarnessRpcRefused
+	}
 	header := args.Link.Header()
 	if self != nil && header != nil && sessionId == (Id{}) && sshDeviceRunLaunch(args.Link, header.Origin) {
 		return self.serveRemoteChild(ctx, args)
@@ -70,7 +73,7 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		}
 		// Only the authenticated SSH endpoint supplies this target from
 		// a current device or sponsor admission. Listing alone grants no sample.
-		if args.target != (Id{}) && (header.Origin.Kind == HarnessOriginPerson || sshDeviceRunHosts(args.Link, header.Origin)) {
+		if sshJoinedRun(args.Link) == (Id{}) && args.target != (Id{}) && (header.Origin.Kind == HarnessOriginPerson || sshDeviceRunHosts(args.Link, header.Origin)) {
 			id := args.target
 			server.AllowHosts(func(ctx context.Context, link HarnessAttachLink, peer Id, target *Harness) error {
 				if target != self || self.hosts == nil || link != args.Link || peer != header.SidecarId ||
@@ -103,7 +106,16 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 	if err != nil {
 		return err
 	}
+	joining := sshJoinedRun(args.Link) != (Id{})
+	if joining {
+		if !sshJoinHolder(args.Link, agent, sessionId) || !agent.sessionHeld(ctx) {
+			return ErrHarnessRpcRefused
+		}
+		stop := context.AfterFunc(agent.lease.ctx, func() { args.Link.Close() })
+		defer stop()
+	}
 	session := *args
+	session.sessionId = sessionId
 	session.receivingAgent = agent
 	session.Settings = self.Settings()
 	session.Authorize = func(ctx context.Context, link HarnessAttachLink, peer Id) error {
@@ -111,16 +123,25 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 			return ErrHarnessRpcRefused
 		}
 		current, err := self.remoteSessionAgent(sessionId)
-		if err != nil || current != agent {
+		if err != nil || current != agent ||
+			joining && !sshJoinHolder(link, agent, sessionId) {
 			return ErrHarnessRpcRefused
 		}
 		return ctx.Err()
 	}
 	var files HarnessRemoteHandler
-	if editor != nil && args.enclaveEntry == (self.profile() == HarnessProfileEnclave) {
+	if !joining && editor != nil && args.enclaveEntry == (self.profile() == HarnessProfileEnclave) {
 		files = editor.FileSessionHandler(agent.Id())
 	}
 	return ServeHarnessRemoteSession(ctx, &session, func(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+		if joining {
+			if !sshJoinCommandAllowed(command) || !agent.lease.live() {
+				return nil, ErrHarnessRpcRefused
+			}
+			if command.Type == HarnessRpcPrompt {
+				return agent.joinedPrompt(ctx, sessionId, command)
+			}
+		}
 		if command.Type == HarnessRpcGetMessages {
 			if len(command.fields) != 0 {
 				return nil, ErrHarnessRpcRefused

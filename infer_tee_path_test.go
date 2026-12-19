@@ -1119,10 +1119,12 @@ func (self *testTeePathWorld) catalogEntries() []*InferCatalogEntry {
 
 // The account and network facts for test calls under policy.
 func testTeeCheckSources(policy InferPolicySource) *InferCheckSources {
+	network := DefaultComputeNetworkModels()
+	network.outsideEuAndUk = true
 	return &InferCheckSources{
 		Policy:          policy,
 		ModelsKey:       &testInferModelsKey{read: &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}},
-		ComputeBlock:    &testInferComputeBlock{network: DefaultComputeNetworkModels()},
+		ComputeBlock:    &testInferComputeBlock{network: network},
 		Budgets:         &testInferBudgets{},
 		Acknowledgments: &testInferAcknowledgments{scope: InferAcknowledgmentPerson, versions: map[string]uint32{}},
 		Marks:           &testInferMarks{runs: map[Id][]string{}, bindings: map[string][]string{}},
@@ -2194,48 +2196,33 @@ func TestTeePathLetsGoOfTheAnswerWhenTheCallerCancels(t *testing.T) {
 	}
 }
 
-// The call's choice among verified instances follows their load hints within the bound: an instance the hints make far
-// busier keeps the bound's share, and a ratio of 1 or none chooses uniformly; every order holds each instance once.
-func TestTeePathWeightsItsChoiceByLoadWithinItsBound(t *testing.T) {
-	idle := &inferTeeVerifiedInvocation{instanceId: "idle", loadHint: 0}
-	busy := &inferTeeVerifiedInvocation{instanceId: "busy", loadHint: 1e9}
-	half := &inferTeeVerifiedInvocation{instanceId: "half", loadHint: 1}
+// A broker can report any load. Both choices must still be uniform,
+// including an endpoint the broker depicts as effectively unusable.
+func TestTeePathIgnoresUnverifiedLoadHints(t *testing.T) {
+	idle := &inferTeeVerifiedInvocation{instanceId: "idle", publicKey: []byte("idle")}
+	busy := &inferTeeVerifiedInvocation{instanceId: "busy", publicKey: []byte("busy")}
 	const draws = 3000
-	for _, test := range []struct {
-		why         string
-		invocations []*inferTeeVerifiedInvocation
-		ratio       float64
-		// about how many draws put the first invocation first
-		want int
-	}{
-		{why: "hints past the bound", invocations: []*inferTeeVerifiedInvocation{idle, busy}, ratio: 2, want: 2000},
-		{why: "hints within the bound", invocations: []*inferTeeVerifiedInvocation{idle, half}, ratio: 4, want: 2000},
-		{why: "a ratio of 1", invocations: []*inferTeeVerifiedInvocation{idle, busy}, ratio: 1, want: 1500},
-		{why: "no ratio", invocations: []*inferTeeVerifiedInvocation{idle, busy}, ratio: 0, want: 1500},
-	} {
+	for _, hint := range []float64{0, 1, 1e9} {
+		busy.loadHint = hint
 		first := 0
 		for range draws {
-			order, err := inferTeeWeightedOrder(test.invocations, test.ratio, rand.Reader)
-			if err != nil {
-				t.Fatal(err)
+			pair, err := inferDrawTeePair([]*inferTeeVerifiedInvocation{idle, busy}, rand.Reader, nil)
+			if err != nil || pair.first == nil || pair.second == nil || pair.first == pair.second {
+				t.Fatalf("incomplete placement %+v: %v", pair, err)
 			}
-			if len(order) != len(test.invocations) || order[0] == order[1] {
-				t.Fatalf("%s: an order that is not the selection's", test.why)
-			}
-			if order[0] == test.invocations[0] {
-				first += 1
+			if pair.first == idle {
+				first++
 			}
 		}
-		// about 7 standard deviations of the count either way
-		if first < test.want-200 || test.want+200 < first {
-			t.Fatalf("%s: the first instance led %d of %d orders, want about %d", test.why, first, draws, test.want)
+		if first < 1300 || first > 1700 {
+			t.Fatalf("the broker steered %d/%d choices at hint %v", first, draws, hint)
 		}
 	}
-	if order, err := inferTeeWeightedOrder(nil, 2, rand.Reader); err != nil || len(order) != 0 {
+	if _, err := inferDrawTeePair(nil, rand.Reader, nil); err == nil {
 		t.Fatal("an empty selection ordered")
 	}
-	if _, err := inferTeeWeightedOrder([]*inferTeeVerifiedInvocation{idle, busy}, 2, bytes.NewReader(nil)); err == nil {
-		t.Fatal("an order drawn without randomness")
+	if _, err := inferDrawTeePair([]*inferTeeVerifiedInvocation{idle, busy}, bytes.NewReader(nil), nil); err == nil {
+		t.Fatal("a pair drawn without randomness")
 	}
 }
 
@@ -2417,5 +2404,32 @@ func testTeePathSupportLogCanary(t *testing.T, log *SupportLog) {
 		}
 		testInferDrain(t, events)
 		world.watch.Wait()
+	}
+}
+
+// Withdraw a current billing outcome or Owner authorization after the
+// draw. A previously valid anonymous dispatch cannot seal or invoke.
+func TestTeePathRechecksAnonymousAtSend(t *testing.T) {
+	for _, viaOwner := range []bool{false, true} {
+		world := newTestTeePathWorld(t, nil)
+		source := world.router.checker.(*inferSourceChecker).sources.ComputeBlock.(*testInferComputeBlock)
+		network := source.network
+		network.outsideEuAndUk = !viaOwner
+		network.AnonymousEu = viaOwner
+		network.ownerApprovedAnonymousEu = viaOwner
+		world.pathGate.onAsk = func(asked int) {
+			if asked == 2 {
+				next := *network
+				next.ownerApprovedAnonymousEu = false
+				next.outsideEuAndUk = false
+				source.network = &next
+			}
+		}
+		events, err := world.infer(t, "teeone")
+		refused := testInferErrorOf(t, err, InferErrorTeeUnverified)
+		if !strings.Contains(refused.Message, "anonymous_eu") || source.network == network {
+			t.Fatalf("wrong send refusal %q", refused.Message)
+		}
+		world.requireNothingSent(t, events)
 	}
 }

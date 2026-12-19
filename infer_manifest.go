@@ -107,10 +107,30 @@ type InferManifest struct {
 	ProjectionsSha256 string `json:"projections_sha256,omitempty"`
 	// The format's version, 1.
 	Version int `json:"version"`
+	// Only a release explicitly enabling the support service exposes the skill.
+	Support bool `json:"support"`
 	// The engine each platform pins, one entry a platform.
 	Engines []*InferManifestEngine `json:"engines"`
 	// The local models the release offers, one entry a model.
 	Models []*InferManifestModel `json:"models"`
+}
+
+// A release switch requires its exact spelling. The standard decoder accepts
+// case aliases and null for a bool, neither of which declares this switch.
+func (self *InferManifest) UnmarshalJSON(data []byte) error {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err
+	}
+	for name, raw := range members {
+		if strings.EqualFold(name, "support") && (name != "support" || (string(raw) != "true" && string(raw) != "false")) {
+			return inferManifestFault("support must be a boolean with its exact name")
+		}
+	}
+	type release InferManifest
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode((*release)(self))
 }
 
 // The LiteRT-LM build one platform pins (§6.5, Q-INFER-2).
@@ -173,6 +193,9 @@ type InferDecodeRate struct {
 
 // One local model the release offers, named local-<model>-<effort> (§6.3), its catalog fields beside its files.
 type InferManifestModel struct {
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
+
 	// The model part: [a-z0-9.-], such as gemma-4-e4b.
 	Model string `json:"model"`
 	// The efforts it takes, off alone if it has no reasoning (§6.3).
@@ -219,6 +242,9 @@ func (self *InferManifestModel) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	for name := range members {
+		if name != "family" && strings.EqualFold(name, "family") {
+			return inferManifestFault("the model family member must be named family")
+		}
 		for _, field := range []string{"harness", "harness_mode", "measured", "measured_on", "harness_settings"} {
 			if name != field && strings.EqualFold(name, field) {
 				return inferManifestFault("the model's harness strength member must be named %s", field)
@@ -410,6 +436,9 @@ func (self *InferManifestFile) fault(settings *InferSettings) string {
 
 // Nil when the model entry is whole.
 func (self *InferManifestModel) validate(settings *InferSettings) error {
+	if self.Family != "" && (inferModelPartFault(self.Family) != "" || len(self.Family) > settings.NameMaxByteCount) {
+		return inferManifestFault("invalid model family")
+	}
 	if fault := inferModelPartFault(self.Model); fault != "" {
 		return inferManifestFault("a model with %s", fault)
 	}

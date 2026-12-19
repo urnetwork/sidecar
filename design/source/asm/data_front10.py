@@ -3972,3 +3972,43 @@ DECISION_SOURCES = {
     1094: 'DESIGN-COMPUTE.md',
     1095: 'DESIGN-COMPUTE.md',
 }
+
+# CO-105 settles the updater choice in §4.14. The assembler checks the remaining owner questions.
+assert [item[0] for item in OPEN_OWNER] == ['Q-REPO-6']
+OPEN_OWNER = []
+OPEN_INTRO = "None. Q-REPO-6 (how Linux users update without apt or yum), which owner decision 213 asked for, is decided: `ur` checks the signed `SHA256SUMS` and updates itself (CO-105, 2026-12-09; DESIGN-COMPUTE.md §45), and §4 is written to that answer. Q-DNS-8 (where the online signing key lives, now that dns runs in connect-alt), which owner decision 808's design raised, is decided (owner decision 809). The two raised on 2026-11-09 in designing owner decision 197's forwarding are decided: Q-SDK-7 (forwarding's budget in the iOS network extension) on 2026-11-10 (owner decisions 215, 216), its budget amended on 2026-11-16 (owner decision 491), and Q-BRIDGE-8 (an app device's overlay address) on 2026-11-15 (owner decision 484). Every other Q- item whose decider was the owner is decided. Owner decisions 112-135 answered those the fix rounds and the conformance pass raised, and owner decisions 141-145 the five that the 2026-11-04 peer review raised (Q-EVS-8, Q-MCP-6, Q-OPS-9, Q-KEYS-15, Q-OPS-10). Q-EVS-9, raised while the sections were edited to that review, is decided by owner decision 140's record as corrected on 2026-11-04: the binding budget, gated at 43 KiB a push per drive (D-TEST-11); the record's first ~10-15 KiB a push, a design-team estimate, is withdrawn. Outside the Q- items, the owner keeps one launch call on measured data: accepting the SNI loss that M7's census measures, before BS1 (D-MAIL-9; owner decision 34; §23.6)."
+
+# The remote updater closes Q-REPO-6. Keep the section's references and count tokens.
+HOW = HOW.replace('(@@NQOWNWORD@@, raised with owner decision 213)', '(@@NQOWNWORD@@)')
+HOW = HOW.replace('MAIL §15', 'MAIL, MAILDNS and BW §15').replace('FS-1 to FS-150', 'FS-1 to FS-151')
+HOW = HOW.replace('@@NQCLOSED@@ closed by', '@@NQANSWERED@@ answered by entries 11 and 19, @@NQCLOSED@@ closed by')
+DECISIONS_INTRO = DECISIONS_INTRO.replace('This section lists', 'On 2026-12-09 the owner decided Q-REPO-6, the one owner question then open: `ur` checks the signed `SHA256SUMS` and updates itself (CO-105; DESIGN-COMPUTE.md §45). This section lists')
+# CO-130 and the later storage decisions. Keep the earlier owner positions in the decision record.
+_CURRENT_X = {'X1': "TLS ends in the listening sidecar (the directive), reached through 13.4's `ssl_preread` SNI split on the "
+       "shared lb addresses (owner decision 34). certs' CSR proxy in URnetwork zones and the customer's own "
+       'CAA-pinned account on custom domains on every plan, which excludes URnetwork only in strong mode (owner '
+       'decision 39); per-device keys and certificates plus scope sublabels, never a shared key (owner decision '
+       "40); 13.9's abuse hooks plus a verified account before any Community publish (owner decision 41).",
+ 'X16': "(b) PLAN's quotas and 20.4's Team price ($100 a month for 5 billable seats, then $20 a seat), overage only "
+        'on transfer and storage, replies-only dropped (owner decision 27); overage at existing rates: transfer at '
+        "the data-pack rate ($3 per TiB) and storage per GiB-month from §19.6's cost per usable TB of the decided "
+        'hardware (owner decisions 136-139), reviewed yearly, so storage counts in GiB (owner decision 122). The '
+        "owner's plans of 2026-11-25 and 2026-11-26 replace storage and Team's price: 100 GB on Pro, each paid Team "
+        "seat adding Pro's caps, pooled, and Team's first three seats $10 a month or $80 a year, each further seat "
+        "the same, one price in every region, bought up front on GitHub's model (owner decisions 911, 922, 929, "
+        "930); Community's storage is local on its own devices (owner decision 816). CO-125, CO-129, CO-138 and "
+        'CO-139 supersede the hosted quotas and storage overage. Community and Pro store locally. Compute plans and '
+        'Team pay by the hour for logical bytes on credits (§20.4, §20.7).'}
+X_ROWS = [(x, q, _CURRENT_X.get(x, dec), sec, qid, res) for x, q, dec, sec, qid, res in X_ROWS]
+# Entry 28, item 7 (QD-1643) updates the skill delivery clause in the index.
+_CURRENT_819 = ('`ur install` installs a core `sidecar` skill and a `sidecar-<area>` skill per capability as plain files where '
+ 'each harness reads them (the sealing clause was superseded by entry 28 item 7, QD-1643), and grows to `agy`, '
+ "`gemini` and `copilot`; `evs_repos` names each repo's `ur://` URL and ref mode; the server's instructions point "
+ 'at the skills.')
+INDEX = [(n, s, _CURRENT_819 if n == 819 else d) for n, s, d in INDEX]
+PROGRAMS = '''**Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
+
+| Owner statement | Words and date | Where it applies |
+|---|---|---|
+| CO-50 | "2. i want to explore the idea of exporting a "program" from a harness that supercedes the idea of a "loop" in the harness. The program is the complete set of instructions that kick off agents and guide agents. I want our harness to be able to associate each agent with a program that created it - either a prompt or an imported program. I want to create a "program list" in the harness screen that shows all the programs running. I want the program list to have an "export" that can export the program verbatum (for prompts that would be the enitre promotp context/history) or to export a piece of the program for a given goal (user input). It should be possible to "favorite" a program, share a program, and import a program. I think we should use a simple tar.gz format, called ".agentx" for programs. Sharing a program should have a tls edge service that gives a permalink, be available to anyone who has the link, and a description of the program, and lets someone who logs in to view the link see a visual representation of the agent graph and how they work together." (2026-11-30; the second of two use cases the owner opened with "There are a couple sharing use cases i want to make sure sidecar makes super easy "one click"", the first being DESIGN.md's owner decisions 811 to 813) | §29; §7.2, §7.4, §7.9, §15.1, §16.3, §18, §19; Appendices A, B, C, D, F, I |
+| CO-51 | Asked CO-50's owner questions one at a time: Q-PROG-1 "Also on a schedule"; Q-PROG-2 "Approve ahead, pause otherwise (Recommended)"; Q-PROG-3 "Sharer's devices via TLS edge (Recommended)"; Q-PROG-4 "Yes, on every plan (Recommended)"; Q-PROG-5 "See the graph and import (Recommended)" (2026-11-30) | the questions named; §29.10, §29.11; §16.3, §23; Appendices B, D, F, I |'''

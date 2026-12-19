@@ -19,7 +19,10 @@ func testEnclaveRoutePolicy(t *testing.T, policies *computetest.FakeComputePolic
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := sidecar.NewComputePolicyBuilder(&sidecar.ComputePolicyBuilderArgs{Clock: clock}).CheckSignable(document)
+	// Only the synthetic reader has upgraded to the fake's SNP floors.
+	reader := sidecar.DefaultComputePolicyBuildSettings()
+	reader.SellerPolicySignable = true
+	parsed, err := sidecar.NewComputePolicyBuilder(&sidecar.ComputePolicyBuilderArgs{Clock: clock, Settings: reader}).CheckSignable(document)
 	if err != nil {
 		t.Fatal(err)
 	}

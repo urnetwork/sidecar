@@ -274,7 +274,7 @@ func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec 
 // caller and target. The grant still needs rechecking after the reply.
 func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget, spec *HarnessLaunchSpec) (*HarnessRemoteChild, error) {
 	network, ok := self.network.(*harnessSidecarNetwork)
-	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.scope.Current() ||
+	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.currentScope() ||
 		target.writer == (Id{}) || target.CallerId == (Id{}) || target.writer == target.CallerId || target.Name == "" ||
 		spec == nil || spec.Where != "" && spec.Where != target.Name {
 		return nil, ErrHarnessRpcRefused
@@ -343,7 +343,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 			if !grant.current(ctx) {
 				return false
 			}
-			return component.current() == host && target.scope.Current() && link.grant.verify() == nil
+			return component.current() == host && target.currentScope() && link.grant.verify() == nil
 		}}
 	cmd, err := offer.command()
 	if err != nil || !child.current(life) {

@@ -488,9 +488,18 @@ func (self *inferTeeRelayBody) takeCharge(frame []byte) {
 		chargeId, err := IdFromBytes(usage.GetChargeId())
 		if err == nil && chargeId != (Id{}) {
 			counts := usage.GetUsage()
+			// The broker emits deterministic verified usage. Keep an
+			// independent witness for the local savings read. Neither
+			// old encodings nor an omitted write price may create it.
+			canonical, encodeErr := proto.MarshalOptions{Deterministic: true}.Marshal(usage)
+			exact := encodeErr == nil && bytes.Equal(encoded, canonical) && len(usage.ProtoReflect().GetUnknown()) == 0 &&
+				len(counts.ProtoReflect().GetUnknown()) == 0 && counts.GetCacheWriteTokens() == 0 && counts.GetCacheWriteLongTokens() == 0 &&
+				counts.GetInputTokens() > 0 && counts.GetCachedTokens() <= counts.GetInputTokens() &&
+				counts.GetReasoningTokens() <= counts.GetOutputTokens() && usage.GetChargeNanoUsd() > 0
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.charged = &inferTeeCharge{
+				exact:    exact,
 				ChargeId: chargeId,
 				Usage: &InferUsage{
 					InputTokens:     counts.GetInputTokens(),

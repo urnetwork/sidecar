@@ -411,6 +411,9 @@ func newHarnessTestWorld(t *testing.T, router *harnessScriptedRouter, tools map[
 		t.Fatal(err)
 	}
 	t.Cleanup(harness.Close)
+	if args.Network == nil {
+		harness.reviewSettings = harnessTestSingleWorkerSettings
+	}
 	world.harness = harness
 	return world
 }

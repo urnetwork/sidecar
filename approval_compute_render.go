@@ -160,7 +160,7 @@ var approvalComputeSectionFields = map[string]string{
 }
 
 // The fields that hold nano-USD, by message and field name.
-var approvalComputeUsdFields = []string{"EnclaveFields.price_per_hour", "EnclaveFields.reserve_nano_usd", "BudgetFields.amount", "BudgetFields.current"}
+var approvalComputeUsdFields = []string{"EnclaveFields.price_per_hour", "EnclaveFields.reserve_nano_usd", "BudgetFields.amount", "BudgetFields.current", "ImportFields.budget_month"}
 
 // The fields that hold unix seconds, by message and field name.
 var approvalComputeSecondsFields = []string{"BundleManifest.first", "BundleManifest.last"}
@@ -178,6 +178,7 @@ var approvalComputeValueNames = map[string]map[uint64]string{
 	"AutoFields.basis":              {1: "taint", 2: "always"},
 	"CanonicalActionDetail5.role":   {1: "agents", 2: "indexer"},
 	"SupportFields.kind":            {1: "bug", 2: "feature", 3: "question", 4: "praise", 5: "security", 6: "other"},
+	"SupportFields.readers":         {supportReaderPerson: "a person", supportReaderTriage: "a person and authorized AI triage"},
 	"FileFields.type":               {1: "text", 2: "png", 3: "jpeg"},
 }
 
@@ -395,6 +396,20 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 		} else {
 			render.Opened = true
 			renderer.message(strings.TrimSuffix(approvalRenderSealedPrefix, "."), args.Detail.ProtoReflect())
+			if args.Detail.GetImport() != nil {
+				if CheckCanonicalActionDetail5(action, args.Detail) != nil {
+					renderer.withhold("the sealed import is incomplete or differs from its enclave")
+				}
+				var line string
+				if args.Disclosures != nil {
+					line, _ = args.Disclosures.ApprovalDisclosureLine("import:enclave")
+				}
+				if line == "" {
+					renderer.withhold("the import disclosure is unavailable")
+				} else {
+					renderer.field("import.disclosure", renderer.text("import.disclosure", line))
+				}
+			}
 		}
 	}
 	renderer.kindChecks(request, args.Disclosures)
@@ -461,6 +476,10 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 		if 0 < len(action.GetSupport().GetFiles()) {
 			self.withhold("a message's files are shown whole only by the support conversation's card")
 		}
+	case SidecarActionDeliveryReview:
+		if _, err := parseDeliveryReviewAction(action.GetDeviceAction()); err != nil {
+			self.withhold("the delivery preview does not match the failed review")
+		}
 	case SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish:
 		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
 		self.renderDeviceActionCard(disclosures)
@@ -497,10 +516,20 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		if detail != nil {
 			name = "enclave " + self.named("sealed_detail.name", "")
 		}
-		meaning := fmt.Sprintf("Create %s on %s (label %s), shape %s, at %s an hour, its default egress %s", name,
+		price := "at " + approvalComputeUsd(enclave.GetPricePerHour()) + " an hour"
+		if enclave.GetRegion() != "" {
+			if enclave.GetPricePerHour() == 0 {
+				price = "price unavailable"
+			}
+			price += ", billed by your cloud"
+		}
+		meaning := fmt.Sprintf("Create %s on %s (label %s), shape %s, %s, its default egress %s", name,
 			self.named("enclave.provider", "no provider"), self.named("enclave.label", "none"),
-			self.named("enclave.shape", "none"), approvalComputeUsd(enclave.GetPricePerHour()),
+			self.named("enclave.shape", "none"), price,
 			self.named("egress_mode", "unset"))
+		if enclave.GetRegion() != "" {
+			meaning += ", in region " + self.named("enclave.region", "")
+		}
 		switch enclave.GetReserveMonth() {
 		case enclaveReserveOn:
 			meaning += ", and reserves " + approvalComputeUsd(enclave.GetReserveNanoUsd()) + " for 30 days"
@@ -509,6 +538,14 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		}
 		if enclave.GetProvider() == EnclaveProviderCathedral && enclave.GetLabel() == "" {
 			meaning += ". " + EnclaveCathedralBadge
+		} else if enclave.GetRegion() == "" && enclave.GetLabel() != "" {
+			meaning += ". " + strings.TrimSuffix("anonymous holder · "+enclaveAnonymousHolderWarning, ".")
+			if detail.GetRole() == approvalComputeDetailRoleIndexer {
+				meaning += ". " + strings.TrimSuffix(enclaveAnonymousIndexerWarning, ".")
+			}
+		}
+		if fields := detail.GetImport(); fields != nil {
+			meaning += fmt.Sprintf(". The import has a monthly budget of %s. Nothing while stopped. %s", approvalComputeUsd(fields.BudgetMonth), strings.TrimSuffix(importReach(fields.Egress), "."))
 		}
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
 			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"
@@ -570,6 +607,9 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			self.named("service_call.account", ""), effect)
 	case SidecarActionSupportSend:
 		meaning := "Send this message to URnetwork's support: URnetwork's support, and the subprocessors its disclosure names, will read it"
+		if notice := supportReaderNotice(action.GetSupport().GetReaders()); notice != "" {
+			meaning = notice + " Send this message to support"
+		}
 		if entry := action.GetSupport().GetEntry(); entry != "" {
 			meaning += ", continuing item " + self.named("support.entry", "")
 		}
@@ -579,6 +619,8 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			return meaning
 		}
 		return "Share a program"
+	case SidecarActionDeliveryReview:
+		return "Send this action despite the failed review, subject to its usual approvals"
 	case SidecarActionThreadsFinish:
 		return "Finish open work as shown in this plan"
 	case SidecarActionProgramSchedule:

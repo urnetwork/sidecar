@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync"
 )
 
 // The file editor's optional person-only session binding (§39.18).
@@ -22,9 +23,10 @@ type remoteHarnessFileHost interface {
 // Local sources for an app session. Open returns an already admitted link
 // and a grant check for this exact target. Watch observes local changes.
 type RemoteHarnessHost struct {
-	scheduler func(context.Context, RemoteHarnessTarget) (*HarnessHostSample, error)
-	shared    bool // native SSH management has a single transport per target
-	launch    func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
+	scheduler   func(context.Context, RemoteHarnessTarget) (*HarnessHostSample, error)
+	enclaveDial SshDeviceDial
+	shared      bool // native SSH management has a single transport per target
+	launch      func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
 	// An agent can request current identifiers through this read-only source. It never opens a person's session.
 	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
 	Manage     func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)
@@ -51,7 +53,7 @@ func (self *Sidecar) AttachRemoteHarness(ctx context.Context, name string, sessi
 // by exact id without exposing a directory of another member's devices.
 // File commands belong only to the owner's separate session link.
 func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*HarnessRemoteSession, error) {
-	if self == nil {
+	if self == nil || ctx.Value(sshJoinTarget{}) != nil {
 		return nil, ErrHarnessRpcRefused
 	}
 	if session, requested, err := self.requestedDeviceManagement(ctx, name); requested {
@@ -67,11 +69,28 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 	if err != nil {
 		return nil, err
 	}
+	holder := name
+	_, joining := ctx.Value(sshJoinTarget{}).(Id)
+	if joining {
+		name, err = sshJoinHarnessName(holder, targets)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rowIndex := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == name })
 	if rowIndex < 0 || !list.Harnesses[rowIndex].available() {
 		return nil, ErrRemoteHarnessUnavailable
 	}
-	return self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
+	opened, err := self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
+	if err != nil {
+		return nil, err
+	}
+	if joining {
+		// Keep event delivery bound to the identifier selected in T9. The
+		// authenticated target name is still used for the transport itself.
+		opened.targetName = holder
+	}
+	return opened, nil
 }
 
 // Open only an authorized and answering target.
@@ -82,7 +101,25 @@ func (self *RemoteHarnessListEntry) available() bool {
 // Pin discovery and opening to the same member, caller and target. The
 // transport has to check the exact grant again before each operation.
 func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHarnessHost, target RemoteHarnessTarget, sessionId Id) (*HarnessRemoteSession, error) {
-	if host == nil || target.scope == nil || !target.scope.Current() {
+	return self.openRemoteHarnessChecked(ctx, host, target, sessionId, nil)
+}
+
+// A narrower personal route may bind additional live conditions. It cannot
+// replace the target's ordinary current authority or its transport check.
+func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteHarnessHost, target RemoteHarnessTarget, sessionId Id, check func(context.Context) error) (*HarnessRemoteSession, error) {
+	if check != nil && check(ctx) != nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	if value := ctx.Value(sshJoinTarget{}); value != nil {
+		if held, ok := value.(Id); !ok || held == (Id{}) || held != sessionId ||
+			ctx.Value(sshSchedulerTarget{}) != nil || ctx.Value(sshLaunchTarget{}) != nil || ctx.Value(sshCommandDialKey{}) != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+	}
+	if target.scopeLock == nil {
+		target.scopeLock = new(sync.Mutex)
+	}
+	if host == nil || ctx.Err() != nil || !target.currentScope() {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
@@ -112,10 +149,26 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 		if caller != target.CallerId || authorize == nil {
 			return ErrHarnessRpcRefused
 		}
-		if component.current() != host || !target.scope.Current() {
+		if ctx.Err() != nil || component.current() != host || !target.currentScope() ||
+			sshJoinedRun(link) != (Id{}) && !sshJoinTargetMatches(link, target) {
+			return ErrHarnessRpcRefused
+		}
+		if check != nil && check(ctx) != nil {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, caller)
+	}
+	joinOnly, joining := ctx.Value(sshJoinTarget{}).(Id)
+	if joining || sshJoinedRun(args.Link) != (Id{}) {
+		if !joining || joinOnly != sessionId || !sshJoinLink(args.Link, sessionId) || !sshJoinTargetMatches(args.Link, target) {
+			args.Link.Close()
+			return nil, ErrHarnessRpcRefused
+		}
+		// No editor, host registration or management channel on Join.
+		options.OnOpen = nil
+		options.fileGuest = Id{}
+		options.enclaveEntry = false
+		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeSession)
 	}
 	if sessionId == (Id{}) {
 		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeManage)
@@ -228,7 +281,7 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 		row.Agents, row.Live = agents, true
 	}
 	for _, row := range list.Harnesses {
-		if !targets[row.Id].scope.Current() {
+		if !targets[row.Id].currentScope() {
 			return nil, ErrMemberTeamScopeRefused
 		}
 	}

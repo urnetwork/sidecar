@@ -134,6 +134,8 @@ func harnessParentOrder(order []string, named []string) []string {
 // run's root where that run is open here, else the continued run; zero for its own.
 func (self *Harness) affinityRunIdOf(start *harnessAgentStart, parent *harnessParentHead) Id {
 	switch {
+	case start.cacheBurst != nil:
+		return start.cacheBurst.root
 	case parent != nil:
 		return parent.affinityRunId
 	case start.continuation != nil:
@@ -155,6 +157,10 @@ func (self *Harness) affinityRunIdOf(start *harnessAgentStart, parent *harnessPa
 // whatever the form.
 func (self *harnessAgent) bindRequest(request *InferRequest) {
 	self.run.bindInferRequest(request)
+	if self.cacheBurst != nil {
+		request.cacheProgramId = self.cacheBurst.key.version
+		request.cacheBurst = self.cacheBurst
+	}
 	toolSet := func() *harnessToolSet {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

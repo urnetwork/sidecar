@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"slices"
 )
@@ -39,12 +40,18 @@ func EnclaveMachinesInOrder(shapes []*EnclaveShape) ([]*EnclaveShape, error) {
 		return nil, &EnclaveNoProviderError{Gates: slices.Clone(enclaveProviderGates)}
 	}
 	result := make([]*EnclaveShape, 0, len(shapes))
+	seen := make(map[[2]string]bool)
 	for _, shape := range shapes {
-		if shape == nil || !enclaveLaunchWord(shape.Provider) || !enclaveLaunchWord(shape.ShapeId) ||
+		if shape == nil || shape.HourNanoUsd < 0 || !enclaveRegionClaim(shape.RegionClaim) || !enclaveLaunchWord(shape.Provider) || !enclaveLaunchWord(shape.ShapeId) ||
 			shape.Cpu != "" && !enclaveLaunchWord(shape.Cpu) || shape.Label != "" && !enclaveLaunchWord(shape.Label) ||
 			(shape.Provider == EnclaveProviderCathedral) != (shape.Label == "") {
 			return nil, ErrEnclaveShapeUnoffered
 		}
+		key := [2]string{shape.Provider, shape.ShapeId}
+		if seen[key] {
+			return nil, ErrEnclaveShapeUnoffered
+		}
+		seen[key] = true
 		current := *shape
 		result = append(result, &current)
 	}
@@ -60,4 +67,19 @@ func EnclaveMachinesInOrder(shapes []*EnclaveShape) ([]*EnclaveShape, error) {
 	}
 	slices.SortStableFunc(result, func(a *EnclaveShape, b *EnclaveShape) int { return rank(a.Cpu) - rank(b.Cpu) })
 	return result, nil
+}
+
+// Compare only priced machines of the chosen shape. QD-2002's CPU
+// order breaks price ties. No seller is preselected by this listing.
+func EnclaveOffersForShape(shapes []*EnclaveShape, shape string) ([]*EnclaveShape, error) {
+	ordered, err := EnclaveMachinesInOrder(shapes)
+	if err != nil {
+		return nil, err
+	}
+	ordered = slices.DeleteFunc(ordered, func(row *EnclaveShape) bool { return row.ShapeId != shape || row.HourNanoUsd == 0 })
+	if len(ordered) == 0 {
+		return nil, ErrEnclaveShapeUnoffered
+	}
+	slices.SortStableFunc(ordered, func(a *EnclaveShape, b *EnclaveShape) int { return cmp.Compare(a.HourNanoUsd, b.HourNanoUsd) })
+	return ordered, nil
 }

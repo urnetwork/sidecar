@@ -12,6 +12,15 @@ import (
 
 // Every displayed id, route and disclosure is terminal-safe, including remote names.
 func urPickerRowLine(row *sidecar.InferPickerRow) string {
+	if row.Worker != nil && row.Worker.Kind == sidecar.InferCatalogKindAttached && row.Worker.Attached != nil {
+		// An offer id opens a task review. Printing it as a combination would suggest it can be saved as a pick.
+		parts := urModelsListingLines(&sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{row.Worker}})
+		parts = append(parts, row.Price, row.Privacy)
+		if row.Disabled != "" {
+			parts = append(parts, row.Disabled)
+		}
+		return sidecar.HarnessSanitizeLine(strings.Join(parts, " · "))
+	}
 	signed := row.Worker != nil && row.Worker.Signed && (row.Mentor == nil || row.Mentor.Signed)
 	name := urModelsName(row.Name, signed)
 	tag := row.Tag.Display
@@ -61,6 +70,9 @@ func urPickerLines(view *sidecar.InferPicker) []string {
 // even when the capability gate has removed its multiple from the list.
 func urPickerDetail(row *sidecar.InferPickerRow) []string {
 	lines := []string{urPickerRowLine(row)}
+	if row.Worker != nil && row.Worker.Kind == sidecar.InferCatalogKindAttached {
+		return lines
+	}
 	if suggestion := row.SuggestedMentor; suggestion != nil {
 		if suggestion.Combination != "" {
 			lines = append(lines, "Suggested mentor · "+sidecar.HarnessSanitizeLine(suggestion.Combination))

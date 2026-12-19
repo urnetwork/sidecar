@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// A daemon's attach-only endpoint. The bridge delivers an already
+// A daemon’s private endpoint. The bridge delivers an already
 // accepted overlay connection. No host listener or process starts here.
 
 package sidecar
@@ -27,14 +27,17 @@ type SshDeviceFlow func(context.Context, net.Conn) (Id, AclSubject, error)
 // One endpoint shares limits across all connections to a device.
 type SshDeviceEndpoint struct {
 	// Set together by the agents daemon only. Devices never issue evidence.
-	enclave *sshEnclaveInstance
-	quote   func(context.Context, []byte, []byte) (*protocol.EnclaveEvidenceAnswer, error)
-	local   *sshDeviceIdentity
-	flow    SshDeviceFlow
-	target  *Harness
-	editor  remoteHarnessFileReceiver
-	writer  RecordWriter
-	clock   Clock
+	enclave  *sshEnclaveInstance
+	commands sshCommandHost
+	quote    func(context.Context, []byte, []byte) (*protocol.EnclaveEvidenceAnswer, error)
+	local    *sshDeviceIdentity
+	flow     SshDeviceFlow
+	target   *Harness
+	editor   remoteHarnessFileReceiver
+	writer   RecordWriter
+	clock    Clock
+	// Pacing measures intervals independently of the registry and receipts.
+	pacing Clock
 
 	stateLock sync.Mutex
 	total     int
@@ -131,13 +134,35 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 		},
 		VerifiedPublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey, _ *ssh.Permissions, algorithm string) (*ssh.Permissions, error) {
 			peer, live := self.local.registry.Sidecar(key)
-			if !live || algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" {
+			if !live || algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" && (meta.User() != "root" || self.enclave == nil || self.commands == nil) {
 				return nil, ErrSshDeviceKeyRefused
 			}
 			candidate := &sshDeviceGrant{
 				local: self.local, source: AclSidecarSubject(peer), sourceKey: key,
 				target: self.local.device, targetKey: self.local.signer.PublicKey(),
 				enclave: self.enclave,
+			}
+			if meta.User() == "root" {
+				candidate.login = "root"
+			} else if self.enclave != nil && self.commands != nil {
+				// Select the signed policy class before checking the flow.
+				// Never retry a failed admission under another role.
+				state, at := self.local.registry.current()
+				if state == nil {
+					return nil, ErrSshDeviceKeyRefused
+				}
+				acl, err := state.Acl()
+				if err != nil {
+					return nil, ErrSshDeviceKeyRefused
+				}
+				if acl.HasDocument() && acl.requestedHarnessGrant(candidate.source, AclSidecarSubject(candidate.target), time.UnixMilli(at), nil) == nil {
+					candidate.login = "agent"
+				}
+				if err := self.checkFlow(ctx, conn, candidate); err != nil || state != sshKeyConfigState(self.local.registry.client) {
+					return nil, ErrSshDeviceKeyRefused
+				}
+				grant = candidate
+				return &ssh.Permissions{}, nil
 			}
 			if err := self.checkFlow(ctx, conn, candidate); err != nil {
 				return nil, err
@@ -184,15 +209,15 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 	return self.serveRequests(ctx, link, grant, server.SessionID(), requests)
 }
 
-// The request order is fixed. Refuse every subsystem, PTY, environment,
-// shell or unrelated exec without ever evaluating its text.
+// The request order is fixed. Dispatch an independent command only on
+// the measured guest after authentication. Everything else is RPC only.
 func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDeviceLink, grant *sshDeviceGrant, exchange []byte, requests <-chan *ssh.Request) (result error) {
 	request, ok := <-requests
 	if !ok {
 		return ErrHarnessRpcRefused
 	}
 	signed := &bridge.Signed{}
-	if request.Type != "origin@ur.io" || !request.WantReply || proto.Unmarshal(request.Payload, signed) != nil {
+	if request.Type != enclaveStreamOrigin(self.enclave != nil) || !request.WantReply || proto.Unmarshal(request.Payload, signed) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessAttachOriginRefused
 	}
@@ -209,6 +234,13 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		request.Reply(false, nil)
 		return ErrHarnessAttachOriginRefused
 	}
+	if self.enclave != nil {
+		output := newEnclaveStreamWriter(ctx, self.pacing, link.channel,
+			func() bool { return self.checkFlow(ctx, link.conn, grant) == nil },
+			func() { _ = link.Close() })
+		defer output.cancel()
+		link.transmit = output
+	}
 	link.header = *header
 	if err := request.Reply(true, nil); err != nil {
 		return err
@@ -217,12 +249,35 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 	if !ok {
 		// Probes have no purpose proof. A tainted parent may only
 		// continue through its independently signed launch.
-		if !sshDeviceOriginAllowed(header.Origin, Id{}) {
+		if grant.login != "" || !sshDeviceOriginAllowed(header.Origin, Id{}) {
 			return ErrHarnessAttachOriginRefused
 		}
 		return nil
 	}
-	if request.Type == sshHostsRequest || request.Type == sshLaunchRequest {
+	if request.Type == sshEffectRequest {
+		return self.serveCommand(ctx, link, grant, expect, request, requests)
+	}
+	if grant.login != "" {
+		if request.WantReply {
+			request.Reply(false, nil)
+		}
+		return ErrSshCommandRefused
+	}
+	if request.Type == sshJoinRequest {
+		id, valid := sshVerifyJoinProof(request.Payload, grant.identity, expect, header)
+		if !request.WantReply || len(grant.requested) != 0 || !valid || self.checkFlow(ctx, link.conn, grant) != nil {
+			request.Reply(false, nil)
+			return ErrHarnessAttachOriginRefused
+		}
+		link.joinOnly = id
+		if err := request.Reply(true, nil); err != nil {
+			return err
+		}
+		request, ok = <-requests
+		if !ok {
+			return ErrHarnessRpcRefused
+		}
+	} else if request.Type == sshHostsRequest || request.Type == sshLaunchRequest {
 		hosts := request.Type == sshHostsRequest
 		if len(grant.requested) != 0 || !request.WantReply || hosts && !sshVerifyHostsProof(request.Payload, grant.identity, expect, header) ||
 			!hosts && !sshVerifyLaunchProof(request.Payload, grant.identity, expect, header) ||
@@ -245,15 +300,19 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		return ErrHarnessRpcRefused
 	}
 	sessionId, allowed := sshVerifiedSession(exec.Command, link)
+	if link.joinOnly != (Id{}) {
+		sessionId, allowed = link.joinOnly, exec.Command == sshJoinCommand(link.joinOnly) && sshJoinLink(link, link.joinOnly)
+	}
 	if len(grant.requested) != 0 && (exec.Command != "ur harness rpc --manage" || link.launchOnly || link.hostsOnly) ||
 		!allowed || (!sshDeviceOriginAllowed(header.Origin, sessionId) && !sshDeviceRunLaunch(link, header.Origin)) || self.checkFlow(ctx, link.conn, grant) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessRpcRefused
 	}
 	if sessionId != (Id{}) {
-		if _, err := self.target.remoteSessionAgent(sessionId); err != nil {
+		agent, err := self.target.remoteSessionAgent(sessionId)
+		if err != nil || link.joinOnly != (Id{}) && !sshJoinHolder(link, agent, sessionId) {
 			request.Reply(false, nil)
-			return err
+			return ErrHarnessRpcRefused
 		}
 	}
 	// QD-2019 pairs one opening and one close by this exchange,
@@ -289,11 +348,15 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 // Log opening before dispatch and closure with separate direction counts.
 // Neither command text nor a workspace path belongs in the receipt.
 func (self *SshDeviceEndpoint) receipt(grant *sshDeviceGrant, action [sha256.Size]byte, opened int64, closed int64, link *sshDeviceLink) error {
+	user := grant.login
+	if user == "" {
+		user = "agent"
+	}
 	_, err := self.writer.Append(&RecordDraft{
 		Kind: RecordKindReach, ActionId: action[:], Source: RecordSourceObserved, NoSession: true,
 		Body: &protocol.ReachReceipt{
 			Kind: uint32(RecordReachKindSsh), Owner: grant.target.Bytes(), Peers: [][]byte{grant.source.Id.Bytes()},
-			SshUser: "agent", OpenedMillis: opened, ClosedMillis: closed,
+			SshUser: user, OpenedMillis: opened, ClosedMillis: closed,
 			ClientByteCount: link.read.Load(), ServerByteCount: link.written.Load(),
 		},
 	})

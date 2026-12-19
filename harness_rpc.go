@@ -586,6 +586,12 @@ func (self *HarnessRpcCodec) readLine() ([]byte, error) {
 
 // Writes value's JSON as one line, refusing one past the bound, which the other end would refuse.
 func (self *HarnessRpcCodec) writeLine(encoded []byte) error {
+	return self.writeRecord(encoded, nil)
+}
+
+// An authenticated enclave link observes only the typed message boundary.
+// Every leg still sends the same line, including its original size limit.
+func (self *HarnessRpcCodec) writeRecord(encoded []byte, event *HarnessEvent) error {
 	if err := self.endedErr(); err != nil {
 		return err
 	}
@@ -594,7 +600,20 @@ func (self *HarnessRpcCodec) writeLine(encoded []byte) error {
 	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	if _, err := self.link.Write(append(encoded, '\n')); err != nil {
+	data := append(encoded, '\n')
+	var count int
+	var err error
+	if stream, ok := self.link.(interface {
+		writeHarnessEvent([]byte, *HarnessEvent) (int, error)
+	}); ok && event != nil {
+		count, err = stream.writeHarnessEvent(data, event)
+	} else {
+		count, err = self.link.Write(data)
+	}
+	if err == nil && count != len(data) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
 		return self.end(fmt.Errorf("%w: %w", ErrHarnessRpcClosed, err))
 	}
 	return nil
@@ -615,7 +634,7 @@ func (self *HarnessRpcCodec) WriteEvent(event *HarnessEvent) error {
 	if err != nil {
 		return err
 	}
-	return self.writeLine(encoded)
+	return self.writeRecord(encoded, event)
 }
 
 // Answers command with a failed response and refuses it, the session going on; a refusal that cannot be written ends

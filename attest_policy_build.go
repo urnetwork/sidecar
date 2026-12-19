@@ -90,6 +90,8 @@ var (
 	// A profile takes its firmware measurement from a launch endorsement while CloudEndorsementSignable is off: a
 	// release from before the endorsement's reader refuses the whole policy (QD-1538, with QD-1794's rule).
 	errComputePolicyBuildCloudEndorsement = errors.New("cloud endorsement signing is disabled")
+	// Releases predating §43.14's policy line reject the entire document.
+	errComputePolicyBuildFeaturedDelistings = errors.New("featured withdrawals signing is disabled")
 	// The signing certificate or what came back from signing is not what the pipeline signs with.
 	errComputePolicyBuildSigner = errors.New("its signer is not the certified key it must be")
 	// A ticket batch outside §5.4's bounds, or one with no ticket.
@@ -124,24 +126,34 @@ type ComputePolicyBuildSettings struct {
 	// deliberately, once the release that reads the descriptor is the oldest one in use (QD-1794). It holds staging
 	// and production alike.
 	TeeTransportSignable bool
+	// Whether all releases in use can read the new provider and model fields (QD-2130).
+	SellerPolicySignable bool
+	// Whether every release still in use reads the cache policy. Held by default.
+	CacheSignable bool
 	// Whether Build and CheckSignable take a profile whose firmware measurement comes from a launch endorsement (its
 	// endorsement member, QD-1538; STORAGE-814 T70): false, so both refuse one, naming the profile, for the same reason
 	// as TeeTransportSignable, a release from before the reader refusing the whole policy. A sitting turns it on once
 	// the release that reads it is the oldest one in use, as QD-1794 rules for the transport. It holds staging and
 	// production alike.
 	CloudEndorsementSignable bool
+	// Off for staging and production until every supported release reads
+	// featured_delistings. An empty line still requires the new reader.
+	FeaturedDelistingsSignable bool
 }
 
 // The pipeline's defaults, the only place one is set.
 func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 	return &ComputePolicyBuildSettings{
-		Attest:                   DefaultAttestSettings(),
-		Plan:                     DefaultPlanSettings(),
-		PolicyMaxLifetime:        90 * 24 * time.Hour,
-		PolicyExpiryWarning:      14 * 24 * time.Hour,
-		TicketHorizonWarning:     7 * 24 * time.Hour,
-		TeeTransportSignable:     false,
-		CloudEndorsementSignable: false,
+		Attest:                     DefaultAttestSettings(),
+		Plan:                       DefaultPlanSettings(),
+		PolicyMaxLifetime:          90 * 24 * time.Hour,
+		PolicyExpiryWarning:        14 * 24 * time.Hour,
+		TicketHorizonWarning:       7 * 24 * time.Hour,
+		TeeTransportSignable:       false,
+		SellerPolicySignable:       false,
+		CacheSignable:              false,
+		CloudEndorsementSignable:   false,
+		FeaturedDelistingsSignable: false,
 	}
 }
 
@@ -183,12 +195,15 @@ type ComputePolicyChangeSet struct {
 	Models []*ComputePolicyModelChange `json:"models,omitempty"`
 	// The direct line, replaced whole: its providers and limited_use.
 	Direct *ComputePolicyDirectLine `json:"direct,omitempty"`
+	// Whole signed cache policy.
+	Cache *ComputePolicyCache `json:"cache,omitempty"`
 	// The raw lines, each replaced whole by the JSON its owner decodes (§21.5, §25.4, §28.10, §30.4).
 	// A gated one, search and a services definition, enters the staging policy first (§4.7, §19.2).
-	Search   json.RawMessage `json:"search,omitempty"`
-	Services json.RawMessage `json:"services,omitempty"`
-	Plans    json.RawMessage `json:"plans,omitempty"`
-	Support  json.RawMessage `json:"support,omitempty"`
+	Search             json.RawMessage `json:"search,omitempty"`
+	Services           json.RawMessage `json:"services,omitempty"`
+	Plans              json.RawMessage `json:"plans,omitempty"`
+	Support            json.RawMessage `json:"support,omitempty"`
+	FeaturedDelistings json.RawMessage `json:"featured_delistings,omitempty"`
 	// Disclosure texts, each put by its id at a new version or a new revision.
 	Disclosures []*ComputePolicyDisclosureChange `json:"disclosures,omitempty"`
 	// Custody registries, each put whole by its provider.
@@ -209,6 +224,13 @@ type ComputePolicyProfileChange struct {
 
 // One catalog model's provider id put under a TEE provider (Chutes: a chute_id).
 type ComputePolicyModelChange struct {
+	// The same bench tasks must have been used at both sellers. Zero is a measured score.
+	BenchTasks string `json:"bench_tasks,omitempty"`
+	BenchScore *int32 `json:"bench_score,omitempty"`
+	// The policy's identity for the exact weights and quantization (§6.6.1).
+	Weights string `json:"weights,omitempty"`
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family          string          `json:"family,omitempty"`
 	Provider        string          `json:"provider"`
 	Model           string          `json:"model"`
 	ProviderModelId string          `json:"provider_model_id"`
@@ -262,10 +284,11 @@ type ComputePolicyRemovals struct {
 	// Custody entries by provider.
 	Custody []string `json:"custody,omitempty"`
 	// The raw lines, each where set.
-	Search   bool `json:"search,omitempty"`
-	Services bool `json:"services,omitempty"`
-	Plans    bool `json:"plans,omitempty"`
-	Support  bool `json:"support,omitempty"`
+	Search             bool `json:"search,omitempty"`
+	Services           bool `json:"services,omitempty"`
+	Plans              bool `json:"plans,omitempty"`
+	Support            bool `json:"support,omitempty"`
+	FeaturedDelistings bool `json:"featured_delistings,omitempty"`
 	// Revocations withdrawn, which widens what passes: the holders' review says why.
 	Revoked *ComputePolicyRevoked `json:"revoked,omitempty"`
 }
@@ -387,6 +410,11 @@ type ComputePolicyBuild struct {
 	Changes []string
 }
 
+// Reserved for synthetic staging until the operators supply a signed host.
+// The human rota has no subprocessors. A later staging change set can replace
+// this line or remove it, and a reissue preserves that choice.
+const stagingSupportHost = "feedback.staging.example"
+
 // The policy args describe, in its canonical bytes, once every rule of the file header holds and the devices' parse
 // takes it; else an error wrapping ErrComputePolicyBuildRefused and its reason's own.
 func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputePolicyBuild, error) {
@@ -442,6 +470,13 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 		}
 		notes = append(notes, applied...)
 	}
+	if self.staging && args.Previous == nil && len(policy.Support) == 0 {
+		policy.Support = json.RawMessage(`{"host":"` + stagingSupportHost + `","subprocessors":[]}`)
+		notes = append(notes, "staging support host added for human triage")
+	}
+	if err := self.checkSupportDestination(policy); err != nil {
+		return nil, err
+	}
 	document, err := computePolicyCanonical(policy)
 	if err != nil {
 		return nil, computePolicyBuildError(errComputePolicyBuildFormat, "it does not encode: %s", err)
@@ -453,13 +488,35 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err := self.checkPlans(parsed); err != nil {
 		return nil, err
 	}
+	if err := self.checkSellerPublication(parsed); err != nil {
+		return nil, err
+	}
+	if err := self.checkCachePublication(parsed); err != nil {
+		return nil, err
+	}
 	if err := self.checkTeeTransport(parsed); err != nil {
 		return nil, err
 	}
 	if err := self.checkCloudEndorsement(parsed); err != nil {
 		return nil, err
 	}
+	if err := self.checkFeaturedReaders(parsed); err != nil {
+		return nil, err
+	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
+}
+
+// Keep the synthetic staging endpoint out of production even if a caller
+// reuses an old policy or submits a document built outside this pipeline.
+func (self *ComputePolicyBuilder) checkSupportDestination(policy *ComputePolicy) error {
+	if self.staging || len(policy.Support) == 0 {
+		return nil
+	}
+	line, err := ParseSupportPolicyLine(policy.Support)
+	if err != nil || line.Host == stagingSupportHost {
+		return computePolicyBuildError(errComputePolicyBuildFormat, "the production support host must be valid and outside staging")
+	}
+	return nil
 }
 
 // Refuses policy while TeeTransportSignable is off if any provider line carries a transport descriptor, naming the
@@ -531,6 +588,10 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		policy.Tcb = *changes.Tcb
 		note("tcb replaced")
 	}
+	if changes.Cache != nil {
+		policy.Cache = changes.Cache
+		note("cache limits replaced")
+	}
 	if changes.Direct != nil {
 		policy.Direct = *changes.Direct
 		note("direct replaced: %d providers, %d limited_use models", len(changes.Direct.Providers), len(changes.Direct.LimitedUse))
@@ -544,6 +605,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "services", raw: changes.Services, field: &policy.Services},
 		{name: "plans", raw: changes.Plans, field: &policy.Plans},
 		{name: "support", raw: changes.Support, field: &policy.Support},
+		{name: "featured_delistings", raw: changes.FeaturedDelistings, field: &policy.FeaturedDelistings},
 	} {
 		if len(line.raw) == 0 {
 			continue
@@ -626,6 +688,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "services", remove: removals.Services, field: &policy.Services},
 		{name: "plans", remove: removals.Plans, field: &policy.Plans},
 		{name: "support", remove: removals.Support, field: &policy.Support},
+		{name: "featured_delistings", remove: removals.FeaturedDelistings, field: &policy.FeaturedDelistings},
 	} {
 		if !line.remove {
 			continue
@@ -718,7 +781,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		if provider == nil {
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
-		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId,
+		entry := &ComputePolicyModel{BenchTasks: change.BenchTasks, BenchScore: change.BenchScore, Weights: change.Weights, Family: change.Family, Model: change.Model, ProviderModelId: change.ProviderModelId,
 			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
 		if change.Amplifiers != nil {
 			entry.Amplifiers = *change.Amplifiers
@@ -732,7 +795,11 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		}
 		if index := slices.IndexFunc(provider.Models, func(held *ComputePolicyModel) bool { return held.Model == change.Model }); 0 <= index {
 			note("model %s of %s: its provider id %s, was %s", change.Model, provider.Id, change.ProviderModelId, provider.Models[index].ProviderModelId)
-			if provider.Models[index].ProviderModelId == change.ProviderModelId {
+			if provider.Models[index].ProviderModelId == change.ProviderModelId && (change.Weights == "" || change.Weights == provider.Models[index].Weights) {
+				if change.BenchTasks == "" && change.BenchScore == nil {
+					entry.BenchTasks = provider.Models[index].BenchTasks
+					entry.BenchScore = provider.Models[index].BenchScore
+				}
 				// A cache-only update on the same provider pin preserves the signed strength.
 				if change.HarnessStrength == "" && !change.Measured && change.MeasuredOn == "" && !change.Frontier {
 					held := provider.Models[index]
@@ -745,6 +812,12 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 				}
 				if change.Amplifiers == nil {
 					entry.Amplifiers = provider.Models[index].Amplifiers
+				}
+				if entry.Family == "" {
+					entry.Family = provider.Models[index].Family
+				}
+				if change.Weights == "" {
+					entry.Weights = provider.Models[index].Weights
 				}
 				if change.BenchCache == nil {
 					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)
@@ -1016,6 +1089,7 @@ func computePolicyChangeKeysOnce(changes *ComputePolicyChangeSet, removals *Comp
 		{name: "services", put: 0 < len(changes.Services), remove: removals.Services},
 		{name: "plans", put: 0 < len(changes.Plans), remove: removals.Plans},
 		{name: "support", put: 0 < len(changes.Support), remove: removals.Support},
+		{name: "featured_delistings", put: 0 < len(changes.FeaturedDelistings), remove: removals.FeaturedDelistings},
 	} {
 		if line.put && line.remove {
 			checks = append(checks, computePolicyBuildError(errComputePolicyBuildChange, "the %s line is both put and removed", line.name))
@@ -1117,10 +1191,19 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 	if err := self.checkPlans(policy); err != nil {
 		return nil, err
 	}
+	if err := self.checkSellerPublication(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkCachePublication(policy); err != nil {
+		return nil, err
+	}
 	if err := self.checkTeeTransport(policy); err != nil {
 		return nil, err
 	}
 	if err := self.checkCloudEndorsement(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkFeaturedReaders(policy); err != nil {
 		return nil, err
 	}
 	now := self.clock.Now()
@@ -1488,4 +1571,13 @@ func ComputePolicyReleaseCopyNames(staging bool) (document string, signature str
 		return computePolicyStagingCopyName, computePolicyStagingCopyName + computePolicySignatureSuffix
 	}
 	return computePolicyProductionCopyName, computePolicyProductionCopyName + computePolicySignatureSuffix
+}
+
+// Check the whole candidate at each entry to the signing pipeline. This
+// includes a reissue that inherited its withdrawals from an earlier version.
+func (self *ComputePolicyBuilder) checkFeaturedReaders(policy *ComputePolicy) error {
+	if policy.FeaturedDelistings != nil && !self.settings.FeaturedDelistingsSignable {
+		return computePolicyBuildError(errComputePolicyBuildFeaturedDelistings, "every supported release must read featured_delistings before signing")
+	}
+	return nil
 }

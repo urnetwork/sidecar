@@ -113,6 +113,8 @@ type Daemon struct {
 	localListeners map[*DaemonLocalListener]bool
 	// the Sidecar of each network hosted (daemon_networks.go)
 	networkIdSidecars map[Id]*Sidecar
+	// An explicitly provisioned native network may have a keeper.
+	enclaveKeepers map[Id]daemonEnclaveRegistration
 	// the sockets and shares the daemon holds (daemon_socket.go), made on first use
 	sockets *DaemonSockets
 	// the IMAP server and its listener (mail_imap.go), made on first use: a *DaemonMailImap on the legs that build it
@@ -303,6 +305,7 @@ func (self *Daemon) shutdown() {
 	if sockets != nil {
 		sockets.close()
 	}
+	self.stopEnclaveKeepers()
 	if self.settings.BeforeUnlock != nil {
 		self.settings.BeforeUnlock()
 	}

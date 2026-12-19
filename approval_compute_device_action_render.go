@@ -147,14 +147,16 @@ type ProgramStandingApproval struct {
 
 // The install details rendered by every kind 29 approver, including those without a local runner.
 type ProgramTemplateApproval struct {
-	Id            string        `json:"id"`
-	Version       string        `json:"version"`
-	Sha256        ProgramSha256 `json:"sha256"`
-	PreviewSha256 ProgramSha256 `json:"preview_sha256"`
-	Repository    string        `json:"repository"`
-	Prefix        string        `json:"prefix"`
-	Files         []string      `json:"files"`
-	Update        bool          `json:"update"`
+	DraftChange   bool                       `json:"draft_change,omitempty"`
+	Drafts        *ProgramTemplateDraftQuote `json:"drafts,omitempty"`
+	Id            string                     `json:"id"`
+	Version       string                     `json:"version"`
+	Sha256        ProgramSha256              `json:"sha256"`
+	PreviewSha256 ProgramSha256              `json:"preview_sha256"`
+	Repository    string                     `json:"repository"`
+	Prefix        string                     `json:"prefix"`
+	Files         []string                   `json:"files"`
+	Update        bool                       `json:"update"`
 }
 
 // The program and its schedule (QD-1511's ProgramScheduleFields), and the version reviewed.
@@ -175,6 +177,9 @@ type ProgramStandingSchedule struct {
 	// Minutes: a due run's catch-up window, and how long a paused run waits for a person.
 	CatchUpMinutes    uint32 `json:"catch_up_minutes"`
 	PauseLimitMinutes uint32 `json:"pause_limit_minutes"`
+	// QD-2181. The exact reviewed schedule may wait for a verified
+	// discount inside its signed deadline. On time omits this field.
+	CheapestBy bool `json:"cheapest_by,omitempty"`
 	// The schedule's own id, which its kind-59 versions carry.
 	ScheduleId Id `json:"schedule_id"`
 }
@@ -182,8 +187,9 @@ type ProgramStandingSchedule struct {
 // One agent (QD-1511's ProgramAgentFields): its model and label, and for a `none`-labeled provider the disclosure
 // this approval acknowledges for these runs alone (§2.8).
 type ProgramStandingAgent struct {
-	Name  string `json:"name"`
-	Model string `json:"model"`
+	Reviewer ProgramStandingReviewer `json:"reviewer,omitzero"`
+	Name     string                  `json:"name"`
+	Model    string                  `json:"model"`
 	// none, AP, A1, A2 or local (§6.3's labels).
 	Label             string `json:"label"`
 	DisclosureId      string `json:"disclosure_id,omitempty"`
@@ -446,13 +452,20 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 			return err
 		}
 	}
-	if _, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours,
-		settings.TriggerEveryMaxHours); err != nil {
+	timing, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours, settings.TriggerEveryMaxHours)
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrProgramActionInvalid, err)
 	}
 	if template := self.Template; template != nil {
+		if drafts := template.Drafts; drafts != nil {
+			if drafts.check(template.Id, drafts.Model, settings) != nil || drafts.ExtraNanoUsd > min(self.RunBudget.Amount, self.MonthBudget.Amount) {
+				return fmt.Errorf("%w: draft recipient or budget", ErrProgramActionInvalid)
+			}
+		}
 		if template.Prefix != "ur/"+template.Id+"/" || strings.Contains(template.Id, "/") ||
-			template.Sha256 == (ProgramSha256{}) || template.PreviewSha256 == (ProgramSha256{}) || len(template.Files) == 0 ||
+			template.Sha256 == (ProgramSha256{}) || template.PreviewSha256 == (ProgramSha256{}) ||
+			template.DraftChange && (template.Id != "evals" || template.Update || template.Files != nil) ||
+			!template.DraftChange && len(template.Files) == 0 ||
 			len(self.Scope.MailRecipients)+len(self.Scope.MailDomains)+len(self.Scope.Calendars)+len(self.Scope.Connections)+len(self.Scope.FetchHosts) != 0 {
 			return fmt.Errorf("%w: template scope", ErrProgramActionInvalid)
 		}
@@ -475,6 +488,13 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 			return err
 		}
 	}
+	if schedule.CheapestBy && timing.window <= 0 {
+		return fmt.Errorf("%w: Cheapest by requires a signed deadline", ErrProgramActionInvalid)
+	}
+	reviewRoom := min(self.RunBudget.Amount, self.MonthBudget.Amount)
+	if self.Template != nil && self.Template.Drafts != nil {
+		reviewRoom -= self.Template.Drafts.ExtraNanoUsd
+	}
 	for i, agent := range self.Agents {
 		if agent == nil {
 			return fmt.Errorf("%w: an empty agent", ErrProgramActionInvalid)
@@ -495,6 +515,13 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 		case (agent.DisclosureId != "") != (agent.DisclosureVersion != 0):
 			return fmt.Errorf("%w: a disclosure without its version", ErrProgramActionInvalid)
 		}
+		if err := agent.Reviewer.check(settings); err != nil {
+			return err
+		}
+		if agent.Reviewer.WorstCaseNanoUsd > reviewRoom/2 {
+			return fmt.Errorf("%w: the two independent checks do not fit in this run", ErrProgramActionInvalid)
+		}
+		reviewRoom -= 2 * agent.Reviewer.WorstCaseNanoUsd
 		if err := programActionText("a disclosure id", agent.DisclosureId, settings, true, false); err != nil {
 			return err
 		}
@@ -643,16 +670,31 @@ func (self *ProgramStandingApproval) Lines() []string {
 	}
 	settings := DefaultProgramActionSettings()
 	if trigger, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours, settings.TriggerEveryMaxHours); err == nil && trigger.window > 0 {
+		if schedule.CheapestBy {
+			lines = append(lines, "Cheapest by the deadline. A verified discount can delay independent work.")
+		}
 		lines = append(lines, fmt.Sprintf("Each run is due %d minutes after it starts", trigger.window/time.Minute))
 	}
 	if template := self.Template; template != nil {
-		verb := "Install"
-		if template.Update {
-			verb = "Update"
+		if template.DraftChange {
+			lines = append(lines, fmt.Sprintf("Change eval drafts for %s %s, SHA-256 %s", template.Id, template.Version, template.Sha256),
+				fmt.Sprintf("Repository %s, preview SHA-256 %s", template.Repository, template.PreviewSha256),
+				"Keep this schedule. No installation, branch, pull request or immediate run.")
+			if template.Drafts == nil {
+				lines = append(lines, "Drafts off")
+			}
+		} else {
+			verb := "Install"
+			if template.Update {
+				verb = "Update"
+			}
+			lines = append(lines, fmt.Sprintf("%s template %s %s, SHA-256 %s", verb, template.Id, template.Version, template.Sha256),
+				fmt.Sprintf("Repository %s, own pull requests under %s only, never the default branch", template.Repository, template.Prefix),
+				fmt.Sprintf("First run in the enclave, preview SHA-256 %s", template.PreviewSha256))
 		}
-		lines = append(lines, fmt.Sprintf("%s template %s %s, SHA-256 %s", verb, template.Id, template.Version, template.Sha256),
-			fmt.Sprintf("Repository %s, own pull requests under %s only, never the default branch", template.Repository, template.Prefix),
-			fmt.Sprintf("First run in the enclave, preview SHA-256 %s", template.PreviewSha256))
+		if template.Drafts != nil {
+			lines = append(lines, template.Drafts.line())
+		}
 		for _, file := range template.Files {
 			lines = append(lines, "File "+file)
 		}
@@ -666,6 +708,9 @@ func (self *ProgramStandingApproval) Lines() []string {
 			line += fmt.Sprintf(", acknowledging disclosure %s version %d for these runs alone", agent.DisclosureId, agent.DisclosureVersion)
 		}
 		lines = append(lines, line)
+		if review := agent.Reviewer.line(); review != "" {
+			lines = append(lines, review)
+		}
 	}
 	calendars := []string{}
 	for _, calendar := range self.Scope.Calendars {
@@ -934,24 +979,37 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 // Kind 29's disclosures, one field each, by id, from this device's source: the summary line of the newest verified
 // policy's text the approval acknowledges for these runs. One that does not render takes no approval.
 func (self *approvalComputeRenderer) deviceActionDisclosures(approval *ProgramStandingApproval, disclosures ApprovalComputeDisclosureLines) {
-	seen := map[string]bool{}
-	for _, agent := range approval.Agents {
-		id := agent.DisclosureId
-		if id == "" || seen[id] {
-			continue
+	seen := map[string]uint32{}
+	render := func(id string, version uint32) {
+		if id == "" {
+			return
 		}
-		seen[id] = true
+		if prior, ok := seen[id]; ok {
+			if version != prior {
+				self.withhold("conflicting disclosure versions on a standing approval")
+			}
+			return
+		}
+		seen[id] = version
 		if disclosures == nil {
 			self.withhold("the disclosures this approval acknowledges do not render on this device")
-			continue
+			return
 		}
 		line, err := disclosures.ApprovalDisclosureLine(id)
 		if err != nil || line == "" {
 			self.withhold("disclosure %s, which this approval acknowledges, does not render on this device", self.text("disclosure", id))
-			continue
+			return
 		}
 		name := fmt.Sprintf("disclosure[%d]", len(seen)-1)
-		self.field(name, fmt.Sprintf("%s version %d: %s", self.text(name, id), agent.DisclosureVersion, self.text(name, line)))
+		self.field(name, fmt.Sprintf("%s version %d: %s", self.text(name, id), version, self.text(name, line)))
+	}
+	for _, agent := range approval.Agents {
+		render(agent.DisclosureId, agent.DisclosureVersion)
+		render(agent.Reviewer.DisclosureId, agent.Reviewer.DisclosureVersion)
+	}
+	if approval.Template != nil && approval.Template.Drafts != nil {
+		quote := approval.Template.Drafts
+		render(quote.DisclosureId, quote.DisclosureVersion)
 	}
 }
 

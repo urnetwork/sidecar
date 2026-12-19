@@ -221,15 +221,14 @@ func (self *GitRepository) PushTag(ctx context.Context, name string, runTainted 
 		return nil, err
 	}
 	journal := self.journal()
-	published, err := EvsGitPublish(ctx, &EvsGitPublishArgs{
+	coreArgs := &EvsGitPublishArgs{
 		Repo: repo, RefName: refName, New: tip, RunTainted: runTainted, AgentId: agentId, Source: source, State: state,
-		OnAttempt: func(attempt *EvsGitPublishAttempt) error {
-			if err := self.evs.container.checkPush(ctx, refId, states); err != nil {
-				return err
-			}
-			return journal.record(refId, refName, attempt)
-		},
-	})
+	}
+	publishCtx, err := self.evs.container.publication(ctx, refId, states, coreArgs, journal)
+	if err != nil {
+		return nil, err
+	}
+	published, err := EvsGitPublish(publishCtx, coreArgs)
 	if err != nil {
 		attempted, journalErr := journal.holds(refId)
 		if journalErr != nil {

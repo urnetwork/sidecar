@@ -49,10 +49,18 @@ type CloudOfferSettings struct {
 
 // The wizard's settings. DefaultCloudSettings is their only source of a default.
 type CloudSettings struct {
+	// Bound a single local connection and its certificate check. No
+	// measurement is retained between visits.
+	RegionReadTimeout time.Duration
+	// Only suggest a region after the person chose this cloud, and only
+	// within 50 ms of this device (§6.6.1, D-TEE-11).
+	PreferredRegionRoundTrip time.Duration
 	// Each cloud the wizard offers, by its name (CloudGcp, CloudAws).
 	Clouds map[string]*CloudOfferSettings
 	// How long a minted invite lives: 15 minutes, at most, never pre-approved (question storage-plan-cloud-invite-mint).
 	InviteLifetime time.Duration
+	// The shortest invite the network's key service accepts, five minutes (QD-2030).
+	InviteMinLifetime time.Duration
 	// How many invites past the first one create may mint for a stack: one replacement, else CLOUD_ENROLL.
 	InviteReplacementCount int
 	// The longest one of create's steps may run before it fails and the stack record keeps the step before it.
@@ -104,6 +112,8 @@ func DefaultCloudSettings() *CloudSettings {
 	gcpRegions := []string{"us-central1", "europe-west3", "europe-west4", "asia-southeast1"}
 	awsEnclaveRegions := []string{"us-east-2", "eu-west-1"}
 	return &CloudSettings{
+		RegionReadTimeout:        5 * time.Second,
+		PreferredRegionRoundTrip: 50 * time.Millisecond,
 		Clouds: map[string]*CloudOfferSettings{
 			CloudGcp: {
 				Kinds: allKinds,
@@ -154,6 +164,7 @@ func DefaultCloudSettings() *CloudSettings {
 			},
 		},
 		InviteLifetime:           15 * time.Minute,
+		InviteMinLifetime:        5 * time.Minute,
 		InviteReplacementCount:   1,
 		StepTimeout:              10 * time.Minute,
 		StepTryCount:             3,

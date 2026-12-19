@@ -122,3 +122,40 @@ func TestUrModelsPickerStartsOnChat(t *testing.T) {
 		t.Fatalf("missing catalog entries or ranked chat rows %s", output.stdout)
 	}
 }
+
+// A session catalog stays unranked unless the person requests a task or all picker rows.
+func TestUrModelsAttachedPickerOptIn(t *testing.T) {
+	session := &sidecar.AttachedModelChoice{Model: "Opus", Harness: "Claude Code", Device: "laptop", Project: "project"}
+	entry := &sidecar.InferModelsEntry{Kind: sidecar.InferCatalogKindAttached, Name: "harness/claude/opus", Attached: session}
+	listing := &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{entry}}
+	for _, test := range []struct {
+		flags []string
+		task  string
+		all   bool
+	}{
+		{},
+		{flags: []string{"--json"}},
+		{flags: []string{"--all"}, task: "chat", all: true},
+		{flags: []string{"--task=files"}, task: "files"},
+	} {
+		stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {listing}}}
+		cli, output, _ := testUrModelsCli(t, stand)
+		args := append([]string{"ur", "models", "--harness"}, test.flags...)
+		if code := cli.main(t.Context(), args); code != urExitOk {
+			t.Fatalf("%v exited %d, %s", args, code, output.stderr)
+		}
+		_, _, params := stand.recorded()
+		var read sidecar.DaemonModelsListParams
+		if len(params) != 1 || json.Unmarshal(params[0], &read) != nil || !read.Harness || read.Task != test.task || read.All != test.all {
+			t.Fatalf("%v sent %s", args, params)
+		}
+		if slices.Contains(test.flags, "--json") {
+			var catalog sidecar.InferModelsListing
+			if json.Unmarshal([]byte(output.stdout.String()), &catalog) != nil || len(catalog.Entries) != 1 || catalog.Entries[0].Name != entry.Name {
+				t.Fatalf("missing attached catalog %s", output.stdout)
+			}
+		} else if !strings.Contains(output.stdout.String(), session.Display()) {
+			t.Fatalf("%v lost the session display %s", args, output.stdout)
+		}
+	}
+}

@@ -82,11 +82,20 @@ func harnessCrossingResult(fields *protocol.ContextFields, node *sessionContinue
 // The hash is the concatenation of 16-byte node ids. The tip's entry id
 // (a record id) and the run id are bound separately in the same action.
 func harnessCrossingContext(work *sessionContinueWork) (*protocol.ContextFields, []byte, error) {
+	return harnessContextFields(work, approvalComputeContextActCross)
+}
+
+// Crossings use the current live run. A continuation requires a
+// verified settled selection. Counts and hashes have identical order.
+func harnessContextFields(work *sessionContinueWork, act uint32) (*protocol.ContextFields, []byte, error) {
+	if act != approvalComputeContextActCross && act != approvalComputeContextActContinue {
+		return nil, nil, ErrConnectionPrivateContainer
+	}
 	if work == nil || work.plan == nil || work.tip == nil || work.tip.read == nil || work.tip.entry == nil || work.liveErr != nil {
 		return nil, nil, ErrConnectionPrivateContainer
 	}
 	plan := work.plan
-	if !plan.Live || plan.LiveUnknown != "" || plan.Cut || plan.PrunedPartCount != 0 ||
+	if plan.Live != (act == approvalComputeContextActCross) || plan.LiveUnknown != "" || plan.Cut || plan.PrunedPartCount != 0 ||
 		plan.EntryId == (Id{}) || plan.RunId == (Id{}) || work.tip.runId != plan.RunId ||
 		work.tip.read.EntryId != plan.EntryId || work.tip.read.WriterSidecarId != plan.WriterSidecarId ||
 		plan.NodeCount != len(work.context) || plan.NodeCount == 0 {
@@ -96,7 +105,7 @@ func harnessCrossingContext(work *sessionContinueWork) (*protocol.ContextFields,
 	if !ok || tip == (Id{}) || tip != plan.NodeId {
 		return nil, nil, ErrConnectionPrivateContainer
 	}
-	fields := &protocol.ContextFields{RunId: plan.RunId.Bytes(), EntryId: plan.EntryId.Bytes(), Act: approvalComputeContextActCross}
+	fields := &protocol.ContextFields{RunId: plan.RunId.Bytes(), EntryId: plan.EntryId.Bytes(), Act: act}
 	hash := sha256.New()
 	seen := map[Id]bool{}
 	for _, node := range work.context {

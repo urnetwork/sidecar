@@ -189,6 +189,7 @@ func (self *testSupportService) snapshot() []*testSupportPost {
 
 // The sources a test sets: the policy naming testSupportServiceHost, support:urnetwork acknowledged at version 2, a token.
 type testSupportSources struct {
+	readers      []*SupportSubprocessor
 	stateLock    sync.Mutex
 	host         string
 	current      uint32
@@ -202,7 +203,7 @@ func (self *testSupportSources) SupportLine() (*SupportPolicyLine, error) {
 	if self.host == "" {
 		return nil, errors.New("no line")
 	}
-	return &SupportPolicyLine{Host: self.host}, nil
+	return &SupportPolicyLine{Host: self.host, Subprocessors: self.readers}, nil
 }
 
 func (self *testSupportSources) SupportDisclosure() (*SupportDisclosureState, error) {
@@ -231,12 +232,13 @@ func (self *testSupportSources) all() *SupportSources {
 // The parts of a Sidecar the client uses: a matcher of one canary credential, a gate that asks until a test approves,
 // and the vault's entries as written.
 type testSupportHost struct {
-	stateLock sync.Mutex
-	approved  bool
-	declined  bool
-	requests  []*SidecarAction
-	lookups   map[SidecarActionKind]SidecarEffectLookup
-	drafts    []*RecordDraft
+	agentReaders func(scope string, version uint32) (supportReaderPair, error)
+	stateLock    sync.Mutex
+	approved     bool
+	declined     bool
+	requests     []*SidecarAction
+	lookups      map[SidecarActionKind]SidecarEffectLookup
+	drafts       []*RecordDraft
 	// the decisions an approved use spends, each a Signed as stored, which the effect runs under; nil runs it under no
 	// spend, as a standing grant does
 	spendDecisions [][]byte
@@ -251,6 +253,14 @@ var testSupportCredential = []byte("sk-test-support-credential-0123456789abcdef"
 
 func (self *testSupportHost) SecretMatcher() (*SecretMatcher, error) {
 	return NewSecretMatcher([][]byte{testSupportCredential}, nil), nil
+}
+
+// Unless the test supplies a floor, this fake device explicitly has neither a personal nor a Team floor.
+func (self *testSupportHost) supportAgentReaders(ctx context.Context, scope string, version uint32) (supportReaderPair, error) {
+	if self.agentReaders == nil {
+		return supportReaderPair{}, nil
+	}
+	return self.agentReaders(scope, version)
 }
 
 func (self *testSupportHost) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {

@@ -71,6 +71,11 @@ func (self *urBridgeSink) ResignShares(shareIds []sidecar.Id) error {
 	return self.bridge.ResignShares(connectIds)
 }
 
+// Only the matching in-process device can accept the private SSH policy.
+func (self *urBridgeSink) SupportsDedicatedHarness() bool {
+	return self != nil && self.bridge.SupportsDedicatedHarness()
+}
+
 func (self *urBridgeSink) SetPending(pending *bridge.Pending) error {
 	return self.bridge.SetPending(pending)
 }
@@ -221,7 +226,7 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	if !args.EnclaveEgressNone {
 		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.Sidecar.DeviceSshBinding(cancelCtx, args.NetworkId)}
 	} else if args.EnclaveSsh != nil {
-		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.EnclaveSsh}
+		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.EnclaveSsh, Agents: true}
 	}
 	if !args.EnclaveEgressNone && urBridgeResolverUpstream != nil {
 		settings.ResolverUpstream = urBridgeResolverUpstream(self.routed)
@@ -436,10 +441,11 @@ func (self *urBridgeWire) network() *urBridgeNetwork {
 
 // One network's bridge as the daemon's tun methods reach it: a wire's, or a test's fakes.
 type urBridgeNetwork struct {
-	networkId sidecar.Id
-	bridge    urTunBridge
-	links     urTunLinks
-	config    *urBridgeConfig
+	enclaveDial sidecar.SshDeviceDial
+	networkId   sidecar.Id
+	bridge      urTunBridge
+	links       urTunLinks
+	config      *urBridgeConfig
 	// whether the network's sidecar is a paired child, whose app's device role may hold the block (§17.11's yield)
 	paired            func() bool
 	componentSettings *sidecar.BridgeComponentSettings

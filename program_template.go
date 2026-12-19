@@ -65,6 +65,8 @@ type ProgramTemplateEval struct {
 
 // The device resolves a repository and model before it creates the program. No host credential is retained.
 type ProgramTemplateSelection struct {
+	DraftChange   bool     `json:"draft_change,omitempty"`
+	DraftModel    string   `json:"draft_model,omitempty"`
 	ScheduleId    Id       `json:"schedule_id"`
 	Original      string   `json:"original"`
 	Repository    string   `json:"repository"`
@@ -147,6 +149,12 @@ func (self *Program) templateBytes(settings *ProgramSettings) ([]byte, error) {
 		seen[key] = true
 	}
 	if choice := template.Selection; choice != nil {
+		if choice.DraftChange && template.Id != "evals" {
+			return nil, ErrProgramInvalid
+		}
+		if choice.DraftModel != "" && (template.Id != "evals" || !programTemplateDraftChoice(choice.DraftModel, DefaultProgramActionSettings())) {
+			return nil, ErrProgramInvalid
+		}
 		if choice.ScheduleId == (Id{}) || !templatePath(choice.Repository) || template.Sha256 == "" || choice.Base == "" || !programPlainText(choice.Base, false) || choice.Model == "" || !programPlainText(choice.Model, false) ||
 			len(choice.Files) == 0 || !slices.IsSorted(choice.Files) {
 			return nil, ErrProgramInvalid
@@ -240,5 +248,11 @@ func (self *Program) templateApproval() *ProgramTemplateApproval {
 	choice := template.Selection
 	release, _ := agentxSha256(template.Sha256)
 	preview, _ := agentxSha256(choice.PreviewSha256)
-	return &ProgramTemplateApproval{Id: template.Id, Version: template.Version, Sha256: release, PreviewSha256: preview, Repository: choice.Repository, Prefix: template.Prefix, Files: slices.Clone(choice.Files), Update: choice.Update}
+	approval := &ProgramTemplateApproval{Id: template.Id, Version: template.Version, Sha256: release, PreviewSha256: preview, Repository: choice.Repository, Prefix: template.Prefix, Files: slices.Clone(choice.Files), Update: choice.Update}
+	if choice.DraftChange {
+		approval.DraftChange = true
+		approval.Update = false
+		approval.Files = nil
+	}
+	return approval
 }

@@ -95,7 +95,7 @@ func ComputeChargePartitionStatement(day time.Time) string {
 // MG-C1's ledger part, in order: what CSRV's group registration takes (CONTRACTS C-30). The direct-call mismatch
 // record's steps (QD-1476), compute_charge's overrun column (QD-1713), entries 23's and 25's steps, then entry 23's
 // credit expiry, x402 lookup, storage warnings and metered billing. The direct provider decisions and reservation
-// details (§44) follow the metered billing steps.
+// details (§44) follow metered billing, then the receipt for retained storage deletion (QD-1898).
 func ComputeLedgerMigrations() []*operator.Migration {
 	steps := []*operator.Migration{
 		{
@@ -544,7 +544,8 @@ func ComputeLedgerMigrations() []*operator.Migration {
 	})
 	steps = append(steps, computeStorageSuspendMigrations()...)
 	steps = append(steps, computePaygoMigrations()...)
-	return append(steps, computeOverrunMigrations()...)
+	steps = append(steps, computeOverrunMigrations()...)
+	return append(steps, computeStorageDeleteMigrations()...)
 }
 
 // The overrun column (Q-BAL-16 by the owner, QD-1678; QD-1713), after the mismatch record's steps: what of a direct
@@ -702,6 +703,19 @@ func computeStorageSuspendMigrations() []*operator.Migration {
 			Id: "compute_account_storage_warned_time",
 			Sql: `
 				ALTER TABLE compute_account ADD COLUMN storage_warned_time timestamptz
+			`,
+		},
+	}
+}
+
+// Record completion for this suspension after all earlier BAL steps (QD-1898).
+// A new account state clears the receipt along with both warning fields.
+func computeStorageDeleteMigrations() []*operator.Migration {
+	return []*operator.Migration{
+		{
+			Id: "compute_account_storage_deleted_time",
+			Sql: `
+				ALTER TABLE compute_account ADD COLUMN storage_deleted_time timestamptz
 			`,
 		},
 	}

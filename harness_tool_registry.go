@@ -145,10 +145,13 @@ func (self *HarnessToolRegistry) Tool(name string, profile HarnessProfile) (Harn
 	return registered.tool, registered.spec, true
 }
 
-// The names of every tool serving profile, sorted.
+// The profile's normal tools, sorted. Explicit-only sends are absent.
 func (self *HarnessToolRegistry) Names(profile HarnessProfile) []string {
 	names := []string{}
 	for name, registered := range self.nameTools {
+		if _, explicit := registered.tool.(harnessMailGate); explicit {
+			continue
+		}
 		if slices.Contains(registered.spec.Profiles, profile) {
 			names = append(names, name)
 		}

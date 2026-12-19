@@ -1,5 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Device keeper decisions read signed settings and a fresh placement. A provider
+// loss and a planned handoff have distinct conditions and effects.
 package sidecar
 
 import (
@@ -181,6 +183,15 @@ func TestEnclaveKeeperRestartsOnThePinnedHost(t *testing.T) {
 // overlapping the predecessor. A non-admin may not apply the handoff.
 func TestEnclaveReplacedBeforeExpiry(t *testing.T) {
 	world := newTestKeeperWorld(t, true, EnclaveProviderCathedral)
+	world.facts.View.PricePerHour = 11000
+	world.keeper.AuthorizeReplacement = func(ctx context.Context, plan EnclaveProfileReplacement) error {
+		if plan.Target.EnclaveId != world.enclaveId || !plan.MakeBeforeBreak || plan.HourNanoUsd != 11000 ||
+			plan.Role != "indexer" || plan.Provider != EnclaveProviderCathedral || plan.Keeper == (Id{}) ||
+			plan.ExpiresMs != world.facts.Expires.UnixMilli() {
+			t.Fatal("unbound replacement")
+		}
+		return nil
+	}
 	world.facts.Expires = world.clock.Now().Add(7*24*time.Hour + time.Millisecond)
 	card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
 	if err != nil || card.Expiring || len(world.effects) != 0 {

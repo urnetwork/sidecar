@@ -101,6 +101,9 @@ type CloudStackRecord struct {
 	EnclaveId *Id    `json:"enclave_id,omitempty"`
 	Bootstrap []byte `json:"bootstrap,omitempty"`
 	Nonce     []byte `json:"nonce,omitempty"`
+	// The exact kind 19 request, kept through approval and resumption.
+	// The action alone is no proof that its spend succeeded.
+	EnclaveAction []byte `json:"enclave_action,omitempty"`
 }
 
 // Whether kind is one of the enclave kinds, whose VM the device admits only once its evidence verified.
@@ -128,6 +131,8 @@ func (self *CloudStackRecord) check(stackId Id, settings *CloudSettings) error {
 		return fmt.Errorf("%w: past %d devices", ErrCloudStackUnreadable, settings.StackDeviceMaxCount)
 	case self.InviteCount < 0 || self.DataDiskGiB < 0:
 		return fmt.Errorf("%w: a negative count", ErrCloudStackUnreadable)
+	case len(self.EnclaveAction) > 0 && self.EnclaveId == nil:
+		return fmt.Errorf("%w: an enclave action without an enclave", ErrCloudStackUnreadable)
 	case !cloudEnclaveKind(self.Kind) && (self.EnclaveId != nil || 0 < len(self.Bootstrap) || 0 < len(self.Nonce)):
 		return fmt.Errorf("%w: an enclave's B on another kind", ErrCloudStackUnreadable)
 	case (self.EnclaveId == nil) != (len(self.Bootstrap) == 0) || (len(self.Bootstrap) == 0) != (len(self.Nonce) == 0):

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || (wasm && sidecar_page))
 
 // AN-18's Harness.Runs query scans held session text in the member's vault. The verified reader's
 // revision ties the run headers, bodies and result together across erasure or sync. Search reads
@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 var (
@@ -49,55 +51,16 @@ type SessionSearchIncomplete struct {
 	HistoryUnavailable bool `json:"history_unavailable,omitempty"`
 }
 
-// Searches the member's held history from the in-process app.
-func (self *Sidecar) SearchSessions(ctx context.Context, filter *SessionSearchFilter) (*SessionSearchResult, error) {
-	return self.searchSessions(ctx, filter, nil)
-}
-
-// Holds the network and device binding across the read, including the daemon's selected network where supplied.
-func (self *Sidecar) searchSessions(ctx context.Context, filter *SessionSearchFilter, expectedNetwork *Id) (*SessionSearchResult, error) {
-	network := self.knownNetworkId()
-	if expectedNetwork != nil && (network == nil || *network != *expectedNetwork) {
-		return nil, errSessionSearchVault
-	}
-	record, err := self.Record()
-	if err != nil {
-		return nil, err
-	}
-	if !self.sessionSearchDeviceMatches(network, record.writer.sidecarId) {
-		return nil, errSessionSearchVault
-	}
-	storage, err := NewSessionStorage(&SessionStorageArgs{Record: record, Settings: self.settings.Session,
-		Harness: func() *Harness {
-			component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
-			if err != nil {
-				return nil
-			}
-			return component.harness
-		}})
-	if err != nil {
-		return nil, err
-	}
-	result, err := storage.Search(ctx, filter)
-	if _, failedRead := err.(*sessionSearchBodyError); err != nil && !failedRead {
-		return nil, err
-	}
-	if !self.sessionSearchDeviceMatches(network, record.writer.sidecarId) {
-		return nil, errSessionSearchVault
-	}
-	return result, err
-}
-
-// Checks that the current network and identity still own this record.
-func (self *Sidecar) sessionSearchDeviceMatches(network *Id, device Id) bool {
-	current := self.knownNetworkId()
-	identity := self.Identity()
-	return network != nil && current != nil && *current == *network && identity != nil && identity.SidecarId == device
+// Only the native member search supplies an authorized name resolver.
+// Each run owns its own bounded display list.
+type sessionSearchFileMatcher interface {
+	add(context.Context, *protocol.FileLink) string
+	resolvedPaths() []string
 }
 
 // The one member vault and signed authorization view for a search.
 type sessionSearchScope struct {
-	files  *sessionSearchAccess
+	files  func(agent *Id) sessionSearchFileMatcher
 	vault  Id
 	member Id
 	device Id
@@ -147,12 +110,6 @@ type sessionSearchWitness struct {
 	writers  map[Id]bool
 }
 
-// Checks held text in the selected runs under the session settings' budgets.
-func (self *SessionStorage) Search(ctx context.Context, filter *SessionSearchFilter) (*SessionSearchResult, error) {
-	result, _, err := self.search(ctx, filter, nil)
-	return result, err
-}
-
 // A member-bound app read supplies the vault and authorization used to admit it.
 func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFilter, scope *sessionSearchScope) (*SessionSearchResult, sessionSearchWitness, error) {
 	if err := ctx.Err(); err != nil {
@@ -181,7 +138,6 @@ func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFil
 	if query.Empty() {
 		return nil, sessionSearchWitness{}, errSessionSearchQuery
 	}
-	memberSearch := scope != nil
 	reader := self.record.SessionReader()
 	if scope == nil {
 		current, err := reader.searchScope()
@@ -254,13 +210,13 @@ func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFil
 			incomplete.StoppedEarly = true
 			break
 		}
-		var files *sessionSearchFiles
-		if memberSearch {
-			files = &sessionSearchFiles{access: scope.files, agent: run.size.AgentId, limit: DefaultFileFindSettings().LinkCount}
+		var files sessionSearchFileMatcher
+		if scope.files != nil {
+			files = scope.files(run.size.AgentId)
 		}
 		matches, seenText, partial, err := sessionSearchMatchFiles(searchCtx, view, normalizer, query, files)
 		if files != nil {
-			run.size.FilePaths = files.paths
+			run.size.FilePaths = files.resolvedPaths()
 		}
 		if err != nil {
 			if searchCtx.Err() == nil {
@@ -580,7 +536,7 @@ func sessionSearchMatch(ctx context.Context, view *SessionRunView, normalizer *i
 
 // The same verified, retained and held items supply both text and
 // folder-relative links. Unavailable parts never contribute names.
-func sessionSearchMatchFiles(ctx context.Context, view *SessionRunView, normalizer *indexNormalizer, query *SearchQuery, files *sessionSearchFiles) (matched, seenText, partial bool, err error) {
+func sessionSearchMatchFiles(ctx context.Context, view *SessionRunView, normalizer *indexNormalizer, query *SearchQuery, files sessionSearchFileMatcher) (matched, seenText, partial bool, err error) {
 	sink := sessionSearchMatcher{ctx: ctx, searchNeedleSink: searchNewNeedleSink(query)}
 	partial = view.unheld
 	readItems := map[Id]bool{}

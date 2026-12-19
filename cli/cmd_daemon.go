@@ -182,6 +182,7 @@ type urDaemonNetwork struct {
 	noSidecar    string
 	tlsSettings  *sidecar.TlsCustomSettings
 	searchBudget *sidecar.SidecarRemoteBudget
+	mcpServer    *mcp.McpServer
 	// local model work, shared across the instance's networks
 	localInference *urLocalInference
 	// each network's zone watch (daemon_dns.go)
@@ -978,6 +979,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// §16's MCP, whatever the networks' states: a call on a Locked or Unenrolled one names what the person runs
 	mcpServer := mcp.NewMcpServer(mcp.DaemonOf(daemon), mcp.NewMcpServerSettings(settings, sidecar.Version))
+	network.mcpServer = mcpServer
 	if settings.Directory.SearchInstructions {
 		// §16.11's instructions from M10: search_agents as their tool, and a personal network's text
 		mcpServer.SetClaimsInstructions(mcp.DirectoryInstructionsSearch)
@@ -1060,6 +1062,15 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// the gateway's run handles bind through the same run bindings (DESIGN-COMPUTE §8.9; mcp's hook_bind_gateway.go)
 	if gateway != nil {
 		gateway.SetRunBinder(mcpServer.Binder().GatewayRunBinder())
+	}
+	// Only the kernel peer's live, synchronized run may enter a
+	// noninteractive command. No shell or person grant crosses here.
+	sshRun := daemon.SshRunMethod(settings.Ingest, func(ctx context.Context, core *sidecar.Sidecar, pid int) (*sidecar.Id, error) {
+		return mcpServer.Binder().RunForPid(ctx, core, pid)
+	})
+	if err := daemon.RegisterMethod(sshRun); err != nil {
+		daemon.Close()
+		return err
 	}
 	// ur hook's hook.event, which shares the server's run bindings (§16.7)
 	for _, method := range mcpServer.DaemonMethods() {

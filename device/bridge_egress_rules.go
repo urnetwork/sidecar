@@ -168,6 +168,10 @@ type bridgePolicyState struct {
 	maps                    []*bridgePolicyMap
 	served                  []*bridgePolicyServed
 
+	// Only private direct SSH admission consults these tables. They never
+	// participate in service, alias, discovery or ordinary reach.
+	harnessBySidecarId map[connect.Id]*bridgePolicySubject
+	harnessByClientId  map[connect.Id]*bridgePolicySubject
 	subjectBySidecarId map[connect.Id]*bridgePolicySubject
 	subjectByClientId  map[connect.Id]*bridgePolicySubject
 	// by the forwarding Delegation the state lists live for a subject (BridgeIdentity.forward_delegation_id)
@@ -389,6 +393,22 @@ func newBridgePolicyState(input *BridgePolicyInput, generation uint64, settings 
 			})
 		}
 		return policyRows
+	}
+	if settings.DeviceSsh != nil && settings.DeviceSsh.Agents && len(rules.GetHarnessCallers()) != 0 {
+		self.harnessBySidecarId = map[connect.Id]*bridgePolicySubject{}
+		self.harnessByClientId = map[connect.Id]*bridgePolicySubject{}
+		for _, caller := range rules.GetHarnessCallers() {
+			identity, found := identities[string(caller.GetSidecarId())]
+			if !found || !bridgeRuleNonZero(identity.keySha256) || len(identity.keySha256) != bridge.SigningKeyHashSize ||
+				len(identity.forwardDelegationId) != 0 || len(identity.forwardKeySha256) != 0 || identity.revoked || identity.suspended ||
+				overlay.narrows(caller.GetSidecarId(), caller.GetMemberId()) || self.hostSidecarId == connect.Id(caller.GetSidecarId()) {
+				continue
+			}
+			subject := &bridgePolicySubject{sidecarId: connect.Id(caller.GetSidecarId()), memberId: caller.GetMemberId(),
+				admitted: true, hasIdentity: true, identityKeySha256: identity.keySha256, dial: reach(caller.GetDial())}
+			self.harnessBySidecarId[subject.sidecarId] = subject
+			self.harnessByClientId[connect.Id(caller.GetClientIds()[0])] = subject
+		}
 	}
 	for _, ruleSubject := range rules.GetSubjects() {
 		identity, hasIdentity := identities[string(ruleSubject.GetSidecarId())]
@@ -826,7 +846,14 @@ func (self *bridgePolicyState) resolve(
 		if principal == nil {
 			return deny
 		}
-		subject = self.subjectBySidecarId[principal.Subject]
+		if attach && deviceSsh.Agents {
+			if !self.block.Contains(flow.To.Addr().Unmap()) {
+				return deny
+			}
+			subject = self.harnessBySidecarId[principal.Subject]
+		} else {
+			subject = self.subjectBySidecarId[principal.Subject]
+		}
 		if subject == nil || !subject.admitted || !subject.hasIdentity {
 			return deny
 		}
@@ -900,11 +927,15 @@ func (self *bridgePolicyState) resolve(
 	}
 	if !sdk {
 		if attach {
-			if subject.tagged || self.subjectByClientId[flow.SourceSubject] != subject {
+			clients := self.subjectByClientId
+			if deviceSsh.Agents {
+				clients = self.harnessByClientId
+			}
+			if subject.tagged || clients[flow.SourceSubject] != subject {
 				return deny
 			}
 			var row *bridgePolicyReach
-			if !allowAll {
+			if deviceSsh.Agents || !allowAll {
 				row = subject.allowDial(protocolNumber, port, now)
 				if row == nil {
 					return deny

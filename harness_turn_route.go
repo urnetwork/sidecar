@@ -24,6 +24,7 @@ type harnessTurnAttempt struct {
 	started                   time.Time
 	key                       harnessTimingKey
 	hedge                     bool
+	teeRace                   *inferTeeRace
 	start, attestation, usage *InferEvent
 }
 
@@ -41,6 +42,11 @@ type harnessTurnRoute struct {
 
 // Start a separately charged attempt under its actual selection.
 func (self *harnessTurnRoute) open(ctx context.Context, selection *InferCatalogResolution, hold *harnessRunBudgetHold, hedge bool) (*harnessTurnAttempt, error) {
+	return self.openWithPair(ctx, selection, hold, hedge, nil)
+}
+
+// The second TEE instance receives its own hold and independent router admission.
+func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *InferCatalogResolution, hold *harnessRunBudgetHold, hedge bool, target *inferTeeHedge) (*harnessTurnAttempt, error) {
 	call := *self.request
 	call.gatewayPlan = nil
 	call.turnCharge = &inferTurnCharge{}
@@ -53,6 +59,20 @@ func (self *harnessTurnRoute) open(ctx context.Context, selection *InferCatalogR
 	attempt := &harnessTurnAttempt{charge: call.turnCharge, selection: selection, hold: hold, hedge: hedge, cancel: cancel, cacheBody: cacheBody,
 		key: harnessTiming(selection.Entry, self.tokens)}
 	attempt.key.effort = selection.Effort
+	if selection.Entry.Kind == InferCatalogKindTee {
+		call.teeFirstToken = self.router.tokenTimes.delay(attempt.key, selection.Entry, self.agent.harness.settings)
+		call.teeHedge = target
+		if !hedge {
+			attempt.teeRace = &inferTeeRace{}
+			call.teeRace = attempt.teeRace
+		}
+	}
+	call.cacheTaskType = self.agent.spec.Task
+	call.cacheFirstTokenP95 = self.router.tokenTimes.delay(attempt.key, selection.Entry, self.agent.harness.settings)
+	call.cacheBypassFanout = hedge
+	if !hedge && self.agent.run != nil {
+		call.cacheWait = self.agent.waitForCache
+	}
 	expected := selection
 	if _, ok := self.agent.harness.router.(harnessSelectionRouter); !ok {
 		expected = nil
@@ -161,11 +181,18 @@ func (self *harnessTurnRoute) choose(ctx context.Context, hold *harnessRunBudget
 // Catalog and admission can touch storage. Never put those reads in front
 // of a first token that is already arriving on the original stream.
 // A pending launch owns its cancellation until it hands over the attempt.
-func (self *harnessTurnRoute) startHedge(ctx context.Context) (<-chan *harnessTurnAttempt, context.CancelFunc) {
+func (self *harnessTurnRoute) startHedge(ctx context.Context, first *harnessTurnAttempt) (<-chan *harnessTurnAttempt, context.CancelFunc) {
 	hedgeCtx, cancel := context.WithCancel(ctx)
 	ready := make(chan *harnessTurnAttempt)
 	go func() {
-		second, _ := self.other(hedgeCtx, true, nil)
+		var second *harnessTurnAttempt
+		if target := first.teeRace.claim(); target != nil {
+			if hold, refused := self.agent.admitRunBudget(first.selection); refused == nil {
+				second, _ = self.openWithPair(hedgeCtx, first.selection, hold, true, target)
+			}
+		} else {
+			second, _ = self.other(hedgeCtx, true, nil)
+		}
 		if second != nil {
 			stop := second.cancel
 			second.cancel = func() {
@@ -226,7 +253,7 @@ func (self *harnessTurnRoute) race(ctx context.Context, first *harnessTurnAttemp
 			alarm = nil
 			if self.agent.spec.Hedge.enabled(harness.ui.Attached(self.agent.run.Id())) {
 				// A hedge that cannot be admitted leaves the original call running.
-				pending, stopPending = self.startHedge(ctx)
+				pending, stopPending = self.startHedge(ctx, first)
 			}
 			continue
 		case second = <-pending:
@@ -315,6 +342,9 @@ func (self *harnessAgent) noteHedge(usage *InferUsage, opened bool) {
 // Distinguish a person's provider decision from capacity, a race and a
 // one-time alternate. No signed decision is changed by this notification.
 func (self *harnessTurnRoute) moveNotice(hedge bool, provider string, primary string) string {
+	if hedge && provider == primary {
+		return fmt.Sprintf("A second verified instance at %s answered", provider)
+	}
 	if hedge || self.once != "" {
 		return fmt.Sprintf("%s answered instead of %s", provider, primary)
 	}
@@ -326,4 +356,11 @@ func (self *harnessTurnRoute) moveNotice(hedge bool, provider string, primary st
 	default:
 		return fmt.Sprintf("%s answered because %s was busy", provider, primary)
 	}
+}
+
+// Only a follower enters K-140, before any provider dispatch. A deadline
+// wakes the entire cohort and every call still confirms admission.
+func (self *harnessAgent) waitForCache(ctx context.Context, deadline time.Time, done <-chan struct{}, release func()) error {
+	wait := &HarnessWait{Row: "K-140", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "the first token for this shared prefix", Deadline: deadline, AgentId: self.id, RunId: self.run.Id(), CallId: NewId().String()}
+	return self.harness.Wait(ctx, wait, done, func() error { release(); return nil })
 }

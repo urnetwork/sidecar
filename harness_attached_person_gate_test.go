@@ -4,8 +4,39 @@ package sidecar
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
+
+// Never consult an offer directory to explain an explicit selector.
+// Neither the device, a private project nor a hidden alias can affect
+// the result for the same policy.
+func TestAttachedSearchAdmission(t *testing.T) {
+	network := DefaultComputeNetworkModels()
+	network.Providers = []string{"harness:claude"}
+	key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{Allow: []string{"harness:*"}}}
+	gate := NewComputeModelGate(network, key, nil)
+	if gate.attachedSelector("harness/claude/private") != nil || gate.attachedSelector("private") != nil {
+		t.Fatal("the explicit provider restriction affected an admitted or unclassified selector")
+	}
+	check := func(model string, want ComputeModelRule, explanation string) {
+		t.Helper()
+		err := NewComputeModelGate(network, key, nil).attachedSelector(model)
+		refusal, typed := errors.AsType[*AttachedModelRefusal](err)
+		proof, classified := errors.AsType[*ComputeModelRefusedError](err)
+		if !typed || !classified || !errors.Is(err, ErrComputeModelRefused) || proof.Rule != want ||
+			!strings.HasPrefix(refusal.Error(), "model_refused: "+explanation) || strings.Contains(refusal.Error(), "private") {
+			t.Fatalf("unexpected refusal %v", err)
+		}
+	}
+	check("harness/codex/private", ComputeModelRuleProvider, "Your team doesn't allow Codex")
+	key.Key.TeeOnly = true
+	for _, model := range []string{"", "private", "harness/unknown/private", "harness/codex/private"} {
+		check(model, ComputeModelRuleTeeOnly, "TEE only is on")
+	}
+	network.Floor = ComputeLabelAp
+	check("harness/codex/private", ComputeModelRuleFloor, "Your team allows models in a TEE or on your device")
+}
 
 // A displayed offer gives no continuing authority. If either control
 // changes before the write, the recipient sees neither a thread nor an

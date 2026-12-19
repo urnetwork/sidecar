@@ -23,8 +23,7 @@
 // (enclave_datadisk_linux.go: the commands as processes), a test's runner elsewhere. The guest's cloud boot
 // (enclave_guest_cloud.go) mounts it through EnclaveGuestCloudArgs.MountDataDisk before the join. Held: the file
 // system's owner, which is the enclave daemon's user once the cloud boot runs it unprivileged (cloud-boot), so it stays
-// root's here; and `ur enclave boot`'s cloud launch, which would pass the state directory the indexer role serves the
-// store from, and is not built.
+// root's here. QD-2184 confines the mount to the admitted indexer and its own network store.
 
 package sidecar
 

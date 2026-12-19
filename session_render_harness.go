@@ -371,6 +371,7 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool, meterS
 		json.Unmarshal(entry.Field("content"), &content)
 		m := userText(content)
 		m.cacheSummary = harnessIsCustomMessageOf(entry, harnessCompactionSummaryCustomType)
+		m.cacheOpening = harnessIsCustomMessageOf(entry, harnessOpeningCustomType)
 		return m, nil
 	case HarnessPiEntryMessage:
 	default:

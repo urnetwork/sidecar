@@ -38,3 +38,62 @@ func (self *HarnessRun) scheduledPauseExpired(view *HarnessParkedCall, now time.
 	life.pauseExpired = true
 	return true
 }
+
+// QD-2192. The failed agent owns a separate reservation for the exact
+// linked review. Leave that reservation in place until its registered
+// watcher completes. Never create another one on a receipt or a retry.
+func (self *programScheduledRun) failedDelivery(agent *harnessAgent, failed *HarnessReview) error {
+	if self == nil || agent == nil || agent.run == nil || agent.run.schedule != self || agent.harness == nil ||
+		agent.lifeCtx == nil || agent.lifeCtx.Err() != nil || failed == nil || failed.Verdict.Pass {
+		return ErrProgramScheduledStopped
+	}
+	live := agent.harness.parked.pendingDelivery(agent, failed)
+	life := &self.life
+	life.stateLock.Lock()
+	defer life.stateLock.Unlock()
+	if !life.started || life.closed || life.outcome != nil || life.pending == 0 {
+		return ErrProgramScheduledStopped
+	}
+	for _, registered := range life.agents {
+		if registered != agent {
+			continue
+		}
+		if life.pauseExpired {
+			return ErrProgramSchedulePausedTimeout
+		}
+		if live {
+			life.reviewFailed = true
+			return nil
+		}
+	}
+	return ErrProgramScheduledStopped
+}
+
+// A verdict pointer belongs to one batch on this agent. Match it and
+// the run, live approval, original action and outstanding call. A
+// canceled entry which has not left the registry is already ineligible.
+func (self *harnessParkedCalls) pendingDelivery(agent *harnessAgent, failed *HarnessReview) bool {
+	if self == nil || self.harness != agent.harness || self.harness.clock == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	now := self.harness.clock.Now()
+	for id, entry := range self.agents[agent.id] {
+		if entry == nil || entry.agent != agent || entry.failedDelivery != failed || entry.pending == nil ||
+			entry.pending.Err() != nil || !entry.reviewRequired || entry.review == nil || entry.review.failed != failed ||
+			entry.review.review == nil || entry.review.review.approval == nil || entry.toolCall == nil {
+			continue
+		}
+		view := entry.view
+		proof := entry.review.review.approval
+		if view.Id == id && id != (Id{}) && view.AgentId == agent.id && view.RunId == agent.run.Id() &&
+			view.ApprovalId != (Id{}) && view.CallId != "" && view.CallId == entry.toolCall.Id &&
+			(view.Outcome == "" || view.Outcome == HarnessParkedChanged) && now.Before(view.Expires) &&
+			proof.RunId == view.RunId && proof.CallId != (Id{}) && proof.ActionSha256 == entry.review.digest &&
+			now.UnixMilli() >= proof.CreatedMillis && now.UnixMilli() < proof.ExpiresMillis {
+			return true
+		}
+	}
+	return false
+}

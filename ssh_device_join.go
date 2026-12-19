@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 
+	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -18,6 +19,20 @@ import (
 )
 
 const sshJoinRequest = "join@ur.io"
+
+// Only the native client carries the independent signature or sends
+// this request. Recheck authority before starting the selected session.
+func (self *sshDeviceGrant) requestJoin(channel ssh.Channel, binding *HarnessAttachOriginArgs, sessionId Id,
+	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) (string, error) {
+	proof, err := sshJoinProof(binding, sessionId, sign)
+	if err != nil {
+		return "", err
+	}
+	if accepted, err := channel.SendRequest(sshJoinRequest, true, proof); err != nil || !accepted || self.verify() != nil {
+		return "", ErrHarnessAttachOriginRefused
+	}
+	return sshJoinCommand(sessionId), nil
+}
 
 // The only exec accepted on a Join link. Compare the entire byte string.
 func sshJoinCommand(sessionId Id) string {
@@ -137,4 +152,45 @@ func (self *harnessAgent) joinedPrompt(ctx context.Context, sessionId Id, comman
 		return nil, err
 	}
 	return NewHarnessRpcSuccess(command.Id, command.Type, nil)
+}
+
+// Checks that the transport was admitted for the selected session, never
+// by a management-only grant or an agent launch credential.
+func sshJoinLink(link HarnessAttachLink, runId Id) bool {
+	native, ok := link.(*sshDeviceLink)
+	if !ok || native == nil || native.launchOnly || native.hostsOnly || runId == (Id{}) || native.joinOnly != runId ||
+		native.grant == nil || native.grant.local == nil || native.grant.login != "" || len(native.grant.requested) != 0 {
+		return false
+	}
+	header := native.Header()
+	return header.SidecarId == native.grant.source.Id && sshJoinPerson(header.Mode, header.Origin)
+}
+
+// The verified writer of the held run must be the very device addressed
+// by this link. The receiving side never accepts another device's lease.
+func sshJoinHolder(link HarnessAttachLink, agent *harnessAgent, runId Id) bool {
+	if !sshJoinLink(link, runId) || agent == nil || agent.run == nil || agent.run.Id() != runId || agent.lease == nil || agent.lease.claim.RunId != runId {
+		return false
+	}
+	grant := link.(*sshDeviceLink).grant
+	return grant.target != (Id{}) && grant.local.device == grant.target && agent.lease.claim.Holder == grant.target && agent.lease.live() && agent.lease.vault.current(true)
+}
+
+// The native connection must prove the selected writer, principal and
+// role together. A new enclave incarnation requires another selection.
+func sshJoinTargetMatches(link HarnessAttachLink, target RemoteHarnessTarget) bool {
+	native, ok := link.(*sshDeviceLink)
+	if !ok || native == nil || !sshJoinLink(link, native.joinOnly) || target.writer == (Id{}) {
+		return false
+	}
+	grant := native.grant
+	if grant.target != target.writer || grant.source.Id != target.CallerId || grant.local.network != target.NetworkId || grant.local.device != target.CallerId {
+		return false
+	}
+	if grant.enclave == nil {
+		return target.DeviceId == grant.target && target.EnclaveId == (Id{}) && target.Incarnation == 0
+	}
+	host := grant.enclave
+	return target.DeviceId == (Id{}) && target.EnclaveId != (Id{}) && target.Incarnation != 0 &&
+		host.network == target.NetworkId && host.id == target.EnclaveId && host.device == target.writer && host.incarnation == target.Incarnation
 }

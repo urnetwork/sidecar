@@ -485,6 +485,8 @@ func (self *NightlyPass) Run(ctx context.Context, clusterId string, shard string
 // What the pass listed of one repo, every LIST of pidx/ and pmap/ issued after the horizon was read.
 type nightlyListing struct {
 	repoId sidecar.Id
+	// A retained-byte reconciliation only reads. It must never queue maintenance.
+	readOnly bool
 	// seg/<repo>/ and pack/<repo>/ on the segment cluster
 	segments []*sidecar.BlobInfo
 	packs    []*sidecar.BlobInfo
@@ -497,10 +499,9 @@ type nightlyListing struct {
 	deletedKeys map[string]bool
 }
 
-// One repo: its listings, its containers, its count and its orphans.
-func (self *NightlyPass) runRepo(ctx context.Context, cluster sidecar.BlobCluster, segmentCluster sidecar.BlobCluster, repoId sidecar.Id, result *NightlyResult) error {
-	repoHex := sidecar.EvsKeyId(repoId)
-	listing := &nightlyListing{repoId: repoId, deletedKeys: map[string]bool{}}
+// List the four families used by both nightly accounting and a retained repo's count.
+func (self *NightlyPass) listStored(ctx context.Context, cluster, segmentCluster sidecar.BlobCluster, listing *nightlyListing) error {
+	repoHex := sidecar.EvsKeyId(listing.repoId)
 	var err error
 	if listing.segments, err = self.listAll(ctx, segmentCluster, segmentKeyPrefix+repoHex+"/"); err != nil {
 		return err
@@ -514,6 +515,17 @@ func (self *NightlyPass) runRepo(ctx context.Context, cluster sidecar.BlobCluste
 	if listing.logPages, err = self.listAll(ctx, cluster, logKeyPrefix+repoHex+"/"); err != nil {
 		return err
 	}
+	return nil
+}
+
+// One repo: its listings, its containers, its count and its orphans.
+func (self *NightlyPass) runRepo(ctx context.Context, cluster sidecar.BlobCluster, segmentCluster sidecar.BlobCluster, repoId sidecar.Id, result *NightlyResult) error {
+	repoHex := sidecar.EvsKeyId(repoId)
+	listing := &nightlyListing{repoId: repoId, deletedKeys: map[string]bool{}}
+	if err := self.listStored(ctx, cluster, segmentCluster, listing); err != nil {
+		return err
+	}
+	var err error
 	// issued after the horizon was taken (step 1 before step 4)
 	if err := self.step(BarrierGcIndexBefore, barrierRepoKey(repoId)); err != nil {
 		return err

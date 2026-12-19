@@ -1,0 +1,339 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+// Private synthetic network, real admission, volatile guest and two
+// independent role services. No test asks a public resolver or provider.
+package sidecar
+
+import (
+	"errors"
+	"net/netip"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The fixture owns a current signed indexer admission and local test clock.
+type testEnclaveIndexerBoot struct {
+	net     *testEnclaveNet
+	guest   testConfigDevice
+	joined  *EnclaveGuestJoined
+	address netip.Addr
+	running *Sidecar
+	clock   *searchTestClock
+	leg     *sidecarConnectLeg
+}
+
+// Install a real signed admission, current authority and local EVS identity.
+func newTestEnclaveIndexerBoot(t *testing.T) *testEnclaveIndexerBoot {
+	t.Helper()
+	return newTestEnclaveIndexerBootDisk(t, false)
+}
+
+// Bit 4 is signed separately from the indexer role.
+func newTestEnclaveIndexerBootDisk(t *testing.T, persistent bool) *testEnclaveIndexerBoot {
+	t.Helper()
+	net := newTestEnclaveNet(t)
+	guest := net.incarnation("indexer boot")
+	id := NewEnclaveId()
+	admission := net.indexerEnclaveAdmission(guest, id)
+	if persistent {
+		admission.Capabilities = configCapabilityPersistentDisk
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admission)
+	local := newSearchTestSidecar(t, nil)
+	local.clock.current = time.UnixMilli(net.timeMs)
+	running := local.sidecar
+	if _, err := local.instance.createKeychain(net.networkId); err != nil {
+		t.Fatal(err)
+	}
+	running.networkId = &net.networkId
+	running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: guest.sidecarId, ClientId: NewId(), Generation: 1, IdentityPublicKey: guest.publicKey()}
+	evs := &EvsClient{args: &EvsClientArgs{NetworkId: net.networkId}}
+	leg := &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{&EvsComponent{client: evs}}}
+	running.leg = leg
+	testEnclaveDaemonFollow(t, running, net.testConfigNet)
+	client := running.ConfigFollower().Client()
+	client.callbacks = NewCallbackList[SidecarAuthorityEntryFunction]()
+	running.authorities.authority = &ConfigAuthority{client: client}
+	running.storage.limits.limits = &QuotaLimits{Tier: "pro"}
+	running.storage.limits.networkId = &net.networkId
+	joined := &EnclaveGuestJoined{
+		SidecarId: guest.sidecarId,
+		Bootstrap: &protocol.EnclaveBootstrap{Role: protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, NetworkId: net.networkId.Bytes(),
+			EnclaveId: id.Bytes(), Incarnation: 1, SidecarId: net.owner.sidecarId.Bytes()},
+	}
+	return &testEnclaveIndexerBoot{net: net, guest: guest, joined: joined, address: netip.MustParseAddr("192.0.2.1"), running: running, clock: local.clock, leg: leg}
+}
+
+// Exercise the actual role constructor and its cancellation before the
+// first dispatcher. Configuration alone cannot produce either success.
+func TestEnclaveIndexerBootComponents(t *testing.T) {
+	world := newTestEnclaveIndexerBoot(t)
+	indexer, err := world.running.StartEnclaveIndexer(t.Context(), world.joined, world.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer indexer.Service.Close()
+	for _, name := range []string{mailComponentName, socketComponentName} {
+		if !world.leg.listed(name) {
+			t.Fatal("missing role component", name)
+		}
+	}
+	if mail, search := indexer.Health(); mail || search || len(world.leg.componentList()) != 3 {
+		t.Fatal("a configured service was ready or an unrelated service started")
+	}
+	indexer.Service.Close()
+	select {
+	case <-indexer.Service.Done:
+	default:
+		t.Fatal("role stayed active after shutdown")
+	}
+	if len(world.leg.componentList()) != 1 {
+		t.Fatal("a registration survived shutdown")
+	}
+}
+
+// A role claim cannot select another host, member, network or key.
+func TestEnclaveIndexerBootAuthority(t *testing.T) {
+	world := newTestEnclaveIndexerBoot(t)
+	refuse := func(joined *EnclaveGuestJoined, address netip.Addr) {
+		t.Helper()
+		indexer, err := world.running.StartEnclaveIndexer(t.Context(), joined, address)
+		if indexer != nil || !errors.Is(err, ErrEnclaveDaemonUnavailable) || len(world.leg.componentList()) != 1 {
+			t.Fatal("acted without the exact admission", err)
+		}
+	}
+	for _, change := range []func(*EnclaveGuestJoined){
+		func(j *EnclaveGuestJoined) { j.Bootstrap.Role = protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS },
+		func(j *EnclaveGuestJoined) { j.SidecarId = world.net.owner.sidecarId },
+		func(j *EnclaveGuestJoined) { j.Bootstrap.NetworkId = NewId().Bytes() },
+		func(j *EnclaveGuestJoined) { j.Bootstrap.EnclaveId = NewEnclaveId().Bytes() },
+		func(j *EnclaveGuestJoined) { j.Bootstrap.Incarnation = 0 },
+	} {
+		joined := *world.joined
+		joined.Bootstrap = proto.Clone(world.joined.Bootstrap).(*protocol.EnclaveBootstrap)
+		change(&joined)
+		refuse(&joined, world.address)
+	}
+	refuse(nil, world.address)
+	refuse(world.joined, netip.MustParseAddr("127.0.0.1"))
+	world.running.identity.IdentityPublicKey = world.net.owner.publicKey()
+	refuse(world.joined, world.address)
+	world.running.identity.IdentityPublicKey = world.guest.publicKey()
+	world.running.authorities.authority = nil
+	refuse(world.joined, world.address)
+}
+
+// A test dispatcher and a live, verified generation on this host.
+func (self *testEnclaveIndexerBoot) host(t *testing.T) *enclaveIndexerHost {
+	t.Helper()
+	host, err := newEnclaveIndexerHost(t.Context(), self.running, self.joined, self.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(host.Close)
+	host.attachment = &SidecarEnv{Ctx: host.ctx, Identity: self.running.Identity(), Subprotocol: &Subprotocol{}, SidecarApi: &SidecarApi{}}
+	if !host.live() {
+		t.Fatal("verified guest is not live")
+	}
+	return host
+}
+
+// One good service never lends its readiness to the other. Removing
+// enrollment, storage or the client generation withdraws both.
+func TestEnclaveIndexerBootHealth(t *testing.T) {
+	world := newTestEnclaveIndexerBoot(t)
+	host := world.host(t)
+	require := func(wantMail, wantSearch bool) {
+		t.Helper()
+		if mail, search := host.health(); mail != wantMail || search != wantSearch {
+			t.Fatalf("mail=%v search=%v, expected %v and %v", mail, search, wantMail, wantSearch)
+		}
+	}
+	require(false, false)
+	host.mailUp = func() bool { return true }
+	require(true, false)
+	host.searchUp = func() bool { return true }
+	require(true, true)
+	host.mailUp = nil
+	require(false, true)
+	host.mailUp = host.searchUp
+	world.running.identity.Generation++
+	require(false, false)
+	world.running.identity.Generation--
+	world.running.identity.ClientId = NewId()
+	require(false, false)
+	world.running.identity.ClientId = host.identity.ClientId
+	world.running.storage.limits.limits = nil
+	require(false, false)
+	world.running.storage.limits.limits = &QuotaLimits{Tier: storageTierCommunity}
+	require(false, false)
+	world.running.storage.limits.limits = &QuotaLimits{Tier: "pro"}
+	require(true, true)
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: world.net.header(), Subject: world.guest.sidecarId.Bytes(), SuspendId: aclTestSuspendId("indexer detached"),
+	})
+	require(false, false)
+	host.Close()
+	require(false, false)
+}
+
+// Use the real receiver's retry loop. No designation means no listen,
+// key publication or remote status call even when the service is up.
+func TestEnclaveIndexerBootPrivateReceiver(t *testing.T) {
+	world := newTestEnclaveIndexerBoot(t)
+	host := world.host(t)
+	env := host.attachment
+	engine := &AclEngine{}
+	world.running.ConfigFollower().aclEngine = engine
+	socket := &SocketComponent{generation: &socketGeneration{
+		ctx: host.ctx, subprotocol: env.Subprotocol, sidecarApi: env.SidecarApi, identity: env.Identity,
+	}, policy: NewSocketEnginePolicy(engine)}
+	world.leg.components = append(world.leg.components, socket)
+	binding := &MailBinding{Evs: world.running.EvsClient(), Gkm: newGkmRefusingClient(), Engine: engine, Config: host.admission, Api: env.SidecarApi,
+		IndexerServices: func(ConfigIndexer) ([]protocol.IndexerService, bool) { return nil, false }}
+	receiverWorld := newMailReceiverTestWorld(t, nil)
+	gate := &EnclaveIndexerServingGate{State: host.admission, SidecarId: world.guest.sidecarId, Services: binding.IndexerServices,
+		MayListen: func() bool { return true }, Settings: DefaultEnclaveSettings()}
+	receiver := receiverWorld.newReceiver(func(args *MailReceiverArgs) { args.Indexer = gate })
+	client, err := world.running.Mail()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	run := &mailComponentRun{env: env, ctx: host.ctx, cancel: host.cancel}
+	if !host.startReceiver(client, run, binding, receiver) {
+		t.Fatal("the receiver did not start")
+	}
+	defer func() { host.cancel(); <-receiver.done }()
+	if mail, search := host.health(); !mail || search {
+		t.Fatalf("receiver-only health: %v %v", mail, search)
+	}
+	status := receiver.Status()
+	if status.Listening || status.Serving || len(receiverWorld.publisher.publishes()) != 0 || receiverWorld.listenCalls.Value() != 0 {
+		t.Fatal("unapproved receiver listened or published a key")
+	}
+	socket.stateLock.Lock()
+	socket.generation = nil
+	socket.stateLock.Unlock()
+	if mail, _ := host.health(); mail {
+		t.Fatal("detached registrar still healthy")
+	}
+}
+
+// The status answer cannot activate an unassigned device or substitute
+// for the active listen grant, and an assignment cannot enable mail.
+func TestEnclaveIndexerBootListen(t *testing.T) {
+	world := newTestEnclaveIndexerBoot(t)
+	host := world.host(t)
+	net := world.net
+	key := testConfigSealKey(3)
+	granted := true
+	gate := &EnclaveIndexerServingGate{
+		SidecarId: world.guest.sidecarId, State: host.admission,
+		Services:  ConfigIndexerServicesOpener(func(uint64) *EvsRepoKey { return key }),
+		MayListen: func() bool { return granted }, Settings: DefaultEnclaveSettings(),
+	}
+	api := &mailClientTestApi{status: &MailNetworkStatus{Enabled: true}}
+	if host.mayRegister(t.Context(), api, gate) {
+		t.Fatal("registered before assignment")
+	}
+	set := net.sealedIndexerSet(world.guest, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, key, protocol.IndexerService_INDEXER_SERVICE_MAIL)
+	set.SidecarId, set.EnclaveId = nil, world.joined.Bootstrap.GetEnclaveId()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, set)
+	if !host.mayRegister(t.Context(), api, gate) {
+		t.Fatal("assigned receiver was refused")
+	}
+	granted = false
+	if host.mayRegister(t.Context(), api, gate) {
+		t.Fatal("registered without a listen grant")
+	}
+	granted = true
+	api.status.Enabled = false
+	if host.mayRegister(t.Context(), api, gate) || api.enableCount != 0 {
+		t.Fatal("enabled mail or used a disabled network")
+	}
+}
+
+// Run the local engine and remote registration on a private dispatcher.
+// It advertises only after a sealed designation opens, and closes on loss.
+func TestEnclaveIndexerBootSearch(t *testing.T) {
+	world := newTestEnclaveIndexerBoot(t)
+	host := world.host(t)
+	running := world.running
+	net := world.net
+	authority := newSearchRemoteHostAuthority(running, net.networkId)
+	key := testConfigSealKey(3)
+	authority.services = ConfigIndexerServicesOpener(func(uint64) *EvsRepoKey { return key })
+	budget, err := NewSidecarRemoteBudget(running.settings.Search, running.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := &daemonSearchRemoteHost{searchRemoteHostAuthority: authority, budget: budget.For(running)}
+	if _, err := remote.open(); err == nil {
+		t.Fatal("opened a search with no engine")
+	}
+	cache, err := running.SearchCache()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cache.Close)
+	syncWorld := &testSyncWorld{cache: &testSearchCacheWorld{instance: running.instance, networkId: net.networkId, cache: cache,
+		settings: running.settings.Search, clock: newIdentityTestClock()}, repoId: NewId(), refId: NewId(), head: testNewHeadWorld(), keepAll: true}
+	syncWorld.source = newTestSyncSource(t, syncWorld.head.ref, syncWorld.repoId, syncWorld.refId)
+	syncWorld.restart(t)
+	engine, err := NewSearchEngine(&SearchEngineArgs{Settings: running.settings.Search, Cache: cache, Sync: syncWorld.sync,
+		Gkm: newGkmRefusingClient(), Scope: &testSearchScope{}, Clock: running.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.Close)
+	removeEngine, err := running.InstallSearchEngine(engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(removeEngine)
+	registration, err := remote.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registration.close()
+	dispatcher := newSearchServeTestDispatcher()
+	done := make(chan struct{})
+	go func() { defer close(done); host.serveSearch(remote, dispatcher, registration) }()
+	defer func() { host.cancel(); <-done }()
+	world.clock.awaitPending(t, 1)
+	if mail, search := host.health(); mail || !search {
+		t.Fatalf("search-only health: %v %v", mail, search)
+	}
+	if registered, features := dispatcher.state(); registered || features != 0 {
+		t.Fatal("advertised before a signed designation")
+	}
+	set := net.sealedIndexerSet(world.guest, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, key, protocol.IndexerService_INDEXER_SERVICE_SEARCH)
+	set.SidecarId, set.EnclaveId = nil, world.joined.Bootstrap.GetEnclaveId()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, set)
+	if _, search := host.health(); search {
+		t.Fatal("healthy without a required registration")
+	}
+	world.clock.advance(running.settings.Search.ServeRecheckInterval)
+	world.clock.awaitPending(t, 1)
+	if registered, features := dispatcher.state(); !registered || features != SubprotocolFeatureServesSearch {
+		t.Fatal("sealed search was not registered")
+	}
+	if _, search := host.health(); !search {
+		t.Fatal("live registered engine did not report healthy")
+	}
+	engine.Close()
+	if _, search := host.health(); search {
+		t.Fatal("closed engine remained healthy")
+	}
+	host.cancel()
+	<-done
+	if registered, features := dispatcher.state(); registered || features != 0 {
+		t.Fatal("dispatcher leaked after role cancellation")
+	}
+}

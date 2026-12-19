@@ -234,7 +234,7 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 		if err != nil {
 			return nil, err
 		}
-		removeSsh, err := args.installDeviceSsh(running, network, wire.bridge)
+		removeSsh, err := args.installDeviceSsh(ctx, running, network, wire.bridge)
 		if err != nil {
 			// A missing roster disables the device client. Preserve the
 			// network's other services and any existing host binding.

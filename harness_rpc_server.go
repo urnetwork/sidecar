@@ -39,7 +39,7 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 	if link == nil {
 		return ErrHarnessRpcRefused
 	}
-	if self.harness == nil || self.authorizeListAgents == nil {
+	if self.harness == nil || self.authorizeListAgents == nil || sshJoinedRun(link) != (Id{}) {
 		link.Close()
 		return ErrHarnessRpcRefused
 	}
@@ -231,7 +231,7 @@ func (self *HarnessRpcServer) AllowHosts(authorize HarnessRpcListAgentsAuthorize
 // Both the original list grant and the current host grant are required.
 func (self *HarnessRpcServer) mayReadHosts(ctx context.Context, codec *HarnessRpcCodec, peer Id) bool {
 	header := codec.Header()
-	return self.authorizeHosts != nil && !sshRequestedManagement(codec.link) && codec.Mode() == HarnessRpcModeManage &&
+	return self.authorizeHosts != nil && sshJoinedRun(codec.link) == (Id{}) && !sshRequestedManagement(codec.link) && codec.Mode() == HarnessRpcModeManage &&
 		header.Mode == HarnessAttachModeCarried && header.SidecarId == peer &&
 		harnessOriginCheck(header.Origin) == nil && (header.Origin.Kind == HarnessOriginPerson || sshDeviceRunHosts(codec.link, header.Origin)) &&
 		self.authorizeHosts(ctx, codec.link, peer, self.harness) == nil && self.mayListAgents(ctx, codec.link, peer)

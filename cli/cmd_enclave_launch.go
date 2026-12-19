@@ -176,7 +176,7 @@ func urEnclaveAskDisclosure(ctx context.Context, cli *urCli, network string, pro
 // The price and the reserve are on the confirming terminal even when standard
 // output goes to a file. Never interpolate raw names or provider text.
 func urEnclaveLaunchQuestion(act string, review *sidecar.EnclaveLaunchReview) string {
-	label := "Trust label " + sidecar.HarnessSanitizeLine(review.Label)
+	label := "Trust label " + sidecar.HarnessSanitizeLine(review.Label) + " · " + sidecar.EnclaveHolderNotice(review.Provider, review.RegionClaim, review.Role)
 	if review.Provider == sidecar.EnclaveProviderCathedral {
 		label = sidecar.EnclaveCathedralBadge
 	}
@@ -219,7 +219,7 @@ func urEnclaveLaunchTerms(spec sidecar.EnclaveLaunchSpec, review *sidecar.Enclav
 			return sidecar.ErrEnclaveLaunchChanged
 		}
 	} else if review.Shape != spec.Shape || review.Store != spec.Store || review.Incarnation != 1 ||
-		(spec.Provider != "" && review.Provider != spec.Provider) || (spec.Role != "" && review.Role != spec.Role) || (spec.Egress != "" && review.Egress != spec.Egress) {
+		(spec.Provider == "" || review.Provider != spec.Provider) || (spec.Role != "" && review.Role != spec.Role) || (spec.Egress != "" && review.Egress != spec.Egress) {
 		return sidecar.ErrEnclaveLaunchChanged
 	}
 	month := sidecar.ComputeEnclaveReserveOn(spec.ReserveMonth, review.Role == "indexer", review.Keeper)
@@ -251,12 +251,18 @@ type urEnclaveIndexerShape struct {
 }
 
 // List the catalog without acknowledging a disclosure or asking to launch.
-func urEnclaveMachines(ctx context.Context, cli *urCli, network string) error {
+func urEnclaveMachines(ctx context.Context, cli *urCli, network, shape, role string) error {
 	var machines []*sidecar.EnclaveShape
 	if err := cli.callDaemon(ctx, urEnclaveMachinesMethod, &urEnclaveOfferParams{Network: network}, false, &machines); err != nil {
 		return err
 	}
-	ordered, err := sidecar.EnclaveMachinesInOrder(machines)
+	var ordered []*sidecar.EnclaveShape
+	var err error
+	if shape == "" {
+		ordered, err = sidecar.EnclaveMachinesInOrder(machines)
+	} else {
+		ordered, err = sidecar.EnclaveOffersForShape(machines, shape)
+	}
 	if err != nil {
 		return err
 	}
@@ -274,8 +280,12 @@ func urEnclaveMachines(ctx context.Context, cli *urCli, network string) error {
 		if label == "" {
 			label = "unattested"
 		}
-		cli.printf("%s  %s  %s  %s\n", sidecar.HarnessSanitizeLine(machine.Provider), sidecar.HarnessSanitizeLine(machine.ShapeId),
-			sidecar.HarnessSanitizeLine(cpu), sidecar.HarnessSanitizeLine(label))
+		rate := "price unavailable"
+		if machine.HourNanoUsd > 0 {
+			rate = sidecar.EnclavePriceText(uint64(machine.HourNanoUsd)) + " an hour"
+		}
+		cli.printf("%s  %s  %s  %s  %s  %s\n", sidecar.HarnessSanitizeLine(machine.Provider), sidecar.HarnessSanitizeLine(machine.ShapeId),
+			sidecar.HarnessSanitizeLine(cpu), sidecar.HarnessSanitizeLine(label), rate, sidecar.EnclaveHolderNotice(machine.Provider, machine.RegionClaim, role))
 	}
 	return nil
 }
@@ -288,7 +298,7 @@ func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	params := &urEnclaveLaunchParams{Network: urOptionString(options, "--network")}
 	if list, _ := options["--machines"].(bool); list {
-		return urEnclaveMachines(ctx, cli, params.Network)
+		return urEnclaveMachines(ctx, cli, params.Network, "", "")
 	}
 	spec := &params.Spec
 	spec.Name, spec.ReserveMonth = urOptionString(options, "<name>"), choice
@@ -315,6 +325,12 @@ func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) er
 			spec.Shape = room.Shape
 		}
 		spec.Provider = urOptionString(options, "--provider")
+		if spec.Provider == "" {
+			if err := urEnclaveMachines(ctx, cli, params.Network, spec.Shape, spec.Role); err != nil {
+				return err
+			}
+			return errors.New("choose a provider with --provider")
+		}
 		spec.Egress = urOptionString(options, "--egress")
 		spec.Store, _ = options["--store"].(bool)
 	}

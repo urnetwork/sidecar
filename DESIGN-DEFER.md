@@ -33,7 +33,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 ## Index
 
-112 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
+111 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
 
 | Section | Entry | Stage | Described in |
 |---|---|---|---|
@@ -1137,6 +1137,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Launch instead.** Local pattern matching with index narrowing. A phone without the source text shows possible matches only (§11.14, §16.10).
 - **Lost.** A remote indexer cannot confirm the phone's possible matches for it.
 - **Dark in code.** The remote flag stays off until its own protocol change.
+- **Held.** Nothing: no task or track waits on it.
 - **To bring back.** Version `SEARCH`, apply the same visibility checks and enforce pattern and work limits on the host that confirms the text.
 
 <a id="mcp-semantic-search"></a>

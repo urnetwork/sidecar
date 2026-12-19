@@ -18,12 +18,15 @@ func defaultCurveRows() map[string]string {
 		"dkim":           "DKIM (§14.6)",
 		"ssh":            "A member's SSH signing key (§16.6's `sshsig`)",
 		"vendors":        "TEE evidence, and payments on chains (DESIGN-COMPUTE.md §2.6, §10, §21)",
+		"ssh-host":       "SSH host keys (§12.5, §12.6; git's ssh front)",
+		"outside":        "What others sign or offer (§14.6, §15.5)",
+		"record-log":     "The record log's checkpoints (RECORD.md §10.2)",
+		"stack-device":   "A device's key for a stack in the person's own cloud (DESIGN-COMPUTE §11.7, D-ENC-21)",
+		"passkey":        "Passkeys for outside sites (§15.8)",
 	}
 }
 
-// Each use, keyed "<file> <algorithm>". A use with a question rests under no §2.6 row yet: .stack/questions/
-// sig-old-out-unrowed-curves.md's or sig-old-out-cloud-passkey-curves.md's numbered groups, or the ledger's answer it
-// waits on.
+// Each use is keyed by file and algorithm. Pending uses carry their ledger decision.
 func defaultCurveUses() map[string]curveUse {
 	return map[string]curveUse{
 		"api_dpop.go ed25519": {
@@ -63,40 +66,40 @@ func defaultCurveUses() map[string]curveUse {
 			why: "a forwarding window's ClientKey, which the window delegation names: connect's own ClientKey proof, on which nothing rests alone",
 		},
 		"cli/cmd_enclave_daemon.go ed25519": {
-			question: "sig-old-out-unrowed-curves (1)",
-			why:      "an enclave incarnation's ssh-ed25519 host key, registered from the daemon: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
+			row: "ssh-host",
+			why: "an enclave incarnation's ssh-ed25519 host key, registered from the daemon: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"cli/presence_fido.go p-256": {
 			row: "presence",
 			why: "a FIDO authenticator's presence key, a P-256 point",
 		},
 		"cloud_aws_link.go p-256": {
-			question: "sig-old-out-cloud-passkey-curves (1)",
-			why:      "refuses a stack's device CA unless its key is P-256, the device key's curve (QD-1540)",
+			row: "stack-device",
+			why: "refuses a stack's device CA unless its key is P-256, the device key's curve (QD-1540)",
 		},
 		"cloud_aws_sigv4.go p-256": {
-			question: "sig-old-out-cloud-passkey-curves (1)",
-			why:      "Roles Anywhere's AWS4-X509-ECDSA-SHA256 signature by the device's P-256 key for the stack, on which that stack's sign-in rests alone",
+			row: "stack-device",
+			why: "Roles Anywhere's AWS4-X509-ECDSA-SHA256 signature by the device's P-256 key for the stack, on which that stack's sign-in rests alone",
 		},
 		"cloud_ca.go p-256": {
-			question: "sig-old-out-cloud-passkey-curves (1)",
-			why:      "the device's self-signed CA for a stack over its P-256 key, which the cloud's trust store accepts for that stack alone",
+			row: "stack-device",
+			why: "the device's self-signed CA for a stack over its P-256 key, which the cloud's trust store accepts for that stack alone",
 		},
 		"cloud_key.go p-256": {
-			question: "sig-old-out-cloud-passkey-curves (1)",
-			why:      "the device's P-256 key for a stack, P-256 because the hardware signers (Secure Enclave, StrongBox) sign no other curve (QD-1540)",
+			row: "stack-device",
+			why: "the device's P-256 key for a stack, P-256 because the hardware signers (Secure Enclave, StrongBox) sign no other curve (QD-1540)",
 		},
 		"computeservice/provider_engy.go ed25519": {
-			question: "sig-old-out-unrowed-curves (4)",
-			why:      "engy's receipt keys, the provider's own",
+			row: "vendors",
+			why: "engy's receipt keys, the provider's own",
 		},
 		"config_admin_command.go ed25519": {
 			row: "tokens",
 			why: "an admin command's DPoP key and its thumbprint, which guard only a stolen token",
 		},
 		"config_enclave.go ed25519": {
-			question: "sig-old-out-unrowed-curves (1)",
-			why:      "an ssh-ed25519 key a sidecar registers under the enclaves feature: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
+			row: "ssh-host",
+			why: "an ssh-ed25519 key a sidecar registers under the enclaves feature: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"config_forwarding.go ed25519": {
 			row: "session",
@@ -123,36 +126,36 @@ func defaultCurveUses() map[string]curveUse {
 			why: "a bridge rule's ClientKey's size: connect's own ClientKey proof, on which nothing rests alone",
 		},
 		"enclave_daemon.go ed25519": {
-			question: "sig-old-out-unrowed-curves (1)",
-			why:      "an enclave incarnation's ssh-ed25519 host key, which the daemon holds: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
+			row: "ssh-host",
+			why: "an enclave incarnation's ssh-ed25519 host key, which the daemon holds: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"enclave_daemon_linux.go ed25519": {
-			question: "sig-old-out-unrowed-curves (1)",
-			why:      "an enclave incarnation's ssh-ed25519 host key, through the daemon's socket: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
+			row: "ssh-host",
+			why: "an enclave incarnation's ssh-ed25519 host key, through the daemon's socket: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"enclave_formats.go ed25519": {
-			question: "sig-old-out-unrowed-curves (1)",
-			why:      "an enclave's ssh-ed25519 host key, and its ClientKey: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
+			row: "ssh-host",
+			why: "an enclave's ssh-ed25519 host key, and its ClientKey: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"enclave_guest.go ed25519": {
-			question: "sig-old-out-unrowed-curves (1)",
-			why:      "an enclave's ssh-ed25519 host key seed, and its ClientKey seed: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
+			row: "ssh-host",
+			why: "an enclave's ssh-ed25519 host key seed, and its ClientKey seed: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"enclave_guest_cloud.go ed25519": {
-			question: "sig-old-out-unrowed-curves (1)",
-			why:      "an enclave incarnation's ssh-ed25519 host key in the person's own cloud: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
+			row: "ssh-host",
+			why: "an enclave incarnation's ssh-ed25519 host key in the person's own cloud: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"evs_local_ssh.go ed25519": {
-			question: "sig-old-out-unrowed-curves (1)",
-			why:      "git's ssh front's per-network ssh-ed25519 host key: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
+			row: "ssh-host",
+			why: "git's ssh front's per-network ssh-ed25519 host key: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"harness_remote_list.go ed25519": {
-			question: "sig-old-out-unrowed-curves (1)",
-			why:      "a device's registered ssh-ed25519 key's size, which marks the devices the remote Harness list offers (§12.5): a device's SSH key, for which §2.6's SSH row (a member's sshsig key) is no row",
+			row: "ssh-host",
+			why: "a device's registered ssh-ed25519 key's size, which marks the devices the remote Harness list offers (§12.5): a device's SSH key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"host_edge_identity.go ed25519": {
-			question: "sig-old-out-unrowed-curves (2)",
-			why:      "an edge client's connect sequence TLS key, kept as stable as its client id",
+			row: "session",
+			why: "an edge client's connect sequence TLS key, kept as stable as its client id",
 		},
 		"identity_agent.go ed25519": {
 			row: "agent-subkeys",
@@ -175,16 +178,16 @@ func defaultCurveUses() map[string]curveUse {
 			why: "the ClientKey seed the keychain keeps beside the identity seed: connect's own ClientKey proof, on which nothing rests alone",
 		},
 		"infer_provider_engy.go ed25519": {
-			question: "sig-old-out-unrowed-curves (4)",
-			why:      "an engy receipt's signature, the provider's own",
+			row: "vendors",
+			why: "an engy receipt's signature, the provider's own",
 		},
 		"mail_auth_canon.go ed25519": {
-			question: "sig-old-out-unrowed-curves (3)",
-			why:      "an inbound message's ed25519-sha256 DKIM signature (RFC 8463), the sender's choice",
+			row: "outside",
+			why: "an inbound message's ed25519-sha256 DKIM signature (RFC 8463), the sender's choice",
 		},
 		"mail_passkey.go p-256": {
-			question: "sig-old-out-cloud-passkey-curves (2)",
-			why:      "§15.8's passkeys for outside sites, ES256 (COSE -7), the one algorithm every relying party accepts",
+			row: "passkey",
+			why: "§15.8's passkeys for outside sites, ES256 (COSE -7), the one algorithm every relying party accepts",
 		},
 		"mls_ciphersuite.go ed25519": {
 			question: "QD-1733",
@@ -251,20 +254,20 @@ func defaultCurveUses() map[string]curveUse {
 			why: "the double key's Ed25519 half, which never verifies without its ML-DSA-65 half (D-PROTO-27)",
 		},
 		"pushservice/wake_vendor_apns.go p-256": {
-			question: "sig-old-out-unrowed-curves (4)",
-			why:      "APNs' ES256 provider token, which Apple requires",
+			row: "vendors",
+			why: "APNs' ES256 provider token, which Apple requires",
 		},
 		"record_agent_body.go ed25519": {
 			row: "agent-subkeys",
 			why: "an agent subkey's signature's size, inside the record entry the identity key double-signs (§5.5)",
 		},
 		"record_log.go ed25519": {
-			question: "sig-old-out-unrowed-curves (5)",
-			why:      "a log key's Ed25519 half's size, beside its ML-DSA-44 half",
+			row: "record-log",
+			why: "a log key's Ed25519 half's size, beside its ML-DSA-44 half",
 		},
 		"record_log_note.go ed25519": {
-			question: "sig-old-out-unrowed-curves (5)",
-			why:      "the Ed25519 lines of a checkpoint note and of a witness's cosignature, each beside an ML-DSA-44 line a verifier also needs",
+			row: "record-log",
+			why: "the Ed25519 lines of a checkpoint note and of a witness's cosignature, each beside an ML-DSA-44 line a verifier also needs",
 		},
 		"record_presence_attest.go p-256": {
 			row: "presence",
@@ -299,48 +302,48 @@ func defaultCurveUses() map[string]curveUse {
 			why: "the least RSA a service's certificate chain may hold, a chain §2.6 has all RSA or P-384",
 		},
 		"sidecar_new_connect.go ed25519": {
-			question: "sig-old-out-unrowed-curves (2)",
-			why:      "connect's sequence TLS key, which every contract to the client commits to",
+			row: "session",
+			why: "connect's sequence TLS key, which every contract to the client commits to",
 		},
 		"smtp_dkim_keys.go rsa-2048": {
 			row: "dkim",
 			why: "each sending domain's RSA-2048 DKIM key (§14.6)",
 		},
 		"smtp_dnssec_chain.go ed25519": {
-			question: "sig-old-out-unrowed-curves (3)",
-			why:      "another zone's DNSSEC algorithm 15 signatures, the zone's choice",
+			row: "outside",
+			why: "another zone's DNSSEC algorithm 15 signatures, the zone's choice",
 		},
 		"smtp_dnssec_chain.go p-256": {
-			question: "sig-old-out-unrowed-curves (3)",
-			why:      "another zone's DNSSEC algorithm 13 signatures, the zone's choice",
+			row: "outside",
+			why: "another zone's DNSSEC algorithm 13 signatures, the zone's choice",
 		},
 		"smtpedgeservice/report_dkim.go ed25519": {
-			question: "sig-old-out-unrowed-curves (3)",
-			why:      "a report's ed25519-sha256 DKIM signature, the sender's choice",
+			row: "outside",
+			why: "a report's ed25519-sha256 DKIM signature, the sender's choice",
 		},
 		"smtpproof/bench/main.go p-256": {
 			row: curveUseRestsOnNothing,
 			why: "the bench's own scripted MX's throwaway certificate key; the bench is run by hand and ships in no release",
 		},
 		"smtpproof/checker/transcript.go ed25519": {
-			question: "sig-old-out-unrowed-curves (3)",
-			why:      "a remote MX's TLS CertificateVerify under an Ed25519 certificate, the MX's choice",
+			row: "outside",
+			why: "a remote MX's TLS CertificateVerify under an Ed25519 certificate, the MX's choice",
 		},
 		"smtpproof/checker/transcript.go p-256": {
-			question: "sig-old-out-unrowed-curves (3)",
-			why:      "a remote MX's TLS CertificateVerify under a P-256 certificate, the MX's choice",
+			row: "outside",
+			why: "a remote MX's TLS CertificateVerify under a P-256 certificate, the MX's choice",
 		},
 		"smtpproof/tls_client.go p-256": {
-			question: "sig-old-out-unrowed-curves (3)",
-			why:      "the P-256 key share the prover offers a remote MX that has no ML-KEM",
+			row: "outside",
+			why: "the P-256 key share the prover offers a remote MX that has no ML-KEM",
 		},
 		"smtpproof/tls_wire.go ed25519": {
-			question: "sig-old-out-unrowed-curves (3)",
-			why:      "a remote MX's TLS CertificateVerify under an Ed25519 certificate, the MX's choice",
+			row: "outside",
+			why: "a remote MX's TLS CertificateVerify under an Ed25519 certificate, the MX's choice",
 		},
 		"smtpproof/tls_wire.go p-256": {
-			question: "sig-old-out-unrowed-curves (3)",
-			why:      "a remote MX's TLS CertificateVerify under a P-256 certificate, the MX's choice",
+			row: "outside",
+			why: "a remote MX's TLS CertificateVerify under a P-256 certificate, the MX's choice",
 		},
 		"socket_ticket.go ed25519": {
 			row: "socket-tickets",
@@ -355,8 +358,8 @@ func defaultCurveUses() map[string]curveUse {
 			why: "the sockets service's ticket signing keys and their rotation, whose signatures tickets keep as evidence",
 		},
 		"ssh_keys.go ed25519": {
-			question: "sig-old-out-unrowed-curves (1)",
-			why:      "a device's ssh-ed25519 key for the bundled SSH (§12.5), its host key too (QD-1418), registered under the identity key's double-signed KeyRegister but authenticating a login by Ed25519 alone: for which §2.6's SSH row (a member's sshsig key) is no row",
+			row: "ssh-host",
+			why: "a device's ssh-ed25519 key for the bundled SSH (§12.5), its host key too (QD-1418), registered under the identity key's double-signed KeyRegister but authenticating a login by Ed25519 alone: for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"stream_conn.go ed25519": {
 			row: "session",
@@ -371,8 +374,8 @@ func defaultCurveUses() map[string]curveUse {
 			why: "the ClientKey a peer's Hello verified under, which a stream held to its session keeps: connect's own ClientKey proof, on which nothing rests alone",
 		},
 		"tls_alpn_responder.go p-256": {
-			question: "sig-old-out-unrowed-curves (6)",
-			why:      "a TLS-ALPN-01 challenge certificate's own key, read once by the CA's validator",
+			row: curveUseRestsOnNothing,
+			why: "a TLS-ALPN-01 challenge certificate's own key, read once by the CA's validator",
 		},
 	}
 }

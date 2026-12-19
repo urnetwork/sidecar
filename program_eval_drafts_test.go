@@ -36,11 +36,16 @@ func TestProgramEvalDraftsHeldOutAndApproval(t *testing.T) {
 	if drafts, err := off.Drafts(t.Context(), nil); err != nil || len(drafts) != 0 || off.Preview().AdditionalRuns != 0 || len(off.Preview().MeasuredOn) != 36 {
 		t.Fatal("disabled drafts changed the existing arms")
 	}
-	plan, err := NewProgramEvalDraftPlan(tasks, rule, "scripted", nil)
+	cell := templateEvalCell{Family: "draft", Model: "worker", CliVersion: "1", Settings: ProgramSha256{1}, Runs: 3}
+	pilot := &templateEvalPilot{cell: cell, verified: true, taskDeviation: .19}
+	plan, err := newProgramEvalDraftPlan(tasks, rule, "scripted", nil, cell, pilot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	preview := plan.Preview()
+	if preview.Conservative || preview.PlannedDeviation != .19 || preview.Minimum != templateMinimumEffect(cell, plan.held, pilot).minimum {
+		t.Fatalf("pilot or held-out population lost %+v", preview)
+	}
 	if len(preview.DraftedFrom) != 9 || len(preview.MeasuredOn) != 27 || preview.AdditionalRuns != 162 || preview.DraftSessions != 2 {
 		t.Fatalf("preview: %+v", preview)
 	}
@@ -226,5 +231,47 @@ func TestProgramEvalDraftRefusalPrecedesRead(t *testing.T) {
 				t.Fatalf("drafts=%+v err=%v", drafts, err)
 			}
 		})
+	}
+}
+
+// An observed perfect draft cannot override its independent planning bound.
+func TestProgramEvalDraftsLowPower(t *testing.T) {
+	for _, tc := range []struct {
+		tasks   int
+		modules int
+	}{
+		{10, 10}, // Eight held-out tasks.
+		{36, 4},  // The conservative detectable gain exceeds 100%.
+		{36, 1},  // No independent cluster.
+	} {
+		var tasks []ProgramEvalTask
+		for i := range tc.tasks {
+			name := fmt.Sprintf("task-%d", i)
+			tasks = append(tasks, ProgramEvalTask{Name: name, Module: fmt.Sprintf("module-%d", i%tc.modules), BaseCommit: "base-" + name})
+		}
+		plan, err := NewProgramEvalDraftPlan(tasks, "reviewed", "scripted", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		preview := plan.Preview()
+		if !preview.Conservative || preview.PlannedDeviation != 1 || preview.Minimum != templateMinimumEffect(templateEvalCell{}, plan.held, nil).minimum {
+			t.Fatalf("missing bound %+v", preview)
+		}
+		var rows []ProgramEvalDraftGrade
+		for _, task := range plan.held {
+			arm := func(passes bool) []ProgramEvalGrade {
+				var grades []ProgramEvalGrade
+				for range plan.settings.EvalRunCount {
+					grades = append(grades, ProgramEvalGrade{Snapshot: testEvalSnapshot(task), Passed: passes, NanoUsd: 1})
+				}
+				return grades
+			}
+			rows = append(rows, ProgramEvalDraftGrade{Task: task.Name, AsWritten: arm(false), Wordings: [][]ProgramEvalGrade{arm(false)}, Draft: arm(true)})
+		}
+		draft := &ProgramEvalDraft{plan: plan, scope: "samples", text: "proposal"}
+		report, err := draft.Compare(rows)
+		if err != nil || report.Verdict != "no detectable difference" || report.ProposedRule != "" || report.Preview.Minimum != preview.Minimum {
+			t.Fatalf("low-powered draft promoted %+v, %v", report, err)
+		}
 	}
 }

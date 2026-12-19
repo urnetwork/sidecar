@@ -69,6 +69,9 @@ var testComputeFencePlacements = map[string]testComputeFencePlacement{
 	"AttestationResult": {path: "protocol/attest.proto"},
 	// §6.6's header, INFER's (C-36)
 	"ComputeInferHeader": {path: "protocol/infer.proto"},
+	// §6.6.1, the catalog and its published tiers (QD-2125).
+	"InferCatalogModel": {path: "protocol/infer.proto"},
+	"InferCatalogTier":  {path: "protocol/infer.proto"},
 	// §6.8's fields 11-15 on RECORD.md section 12's body: INFER-M11-07's 11-14, CTXH-M11-01's 15 (C-26)
 	"ModelCallBody": {path: "protocol/record.proto", extends: true},
 	// §21.5's payment, SRCH-M13-01's (C-36)
@@ -89,6 +92,9 @@ var testComputeFencePlacements = map[string]testComputeFencePlacement{
 	"AutoInput":        {path: "protocol/record.proto"},
 	// §28.12's kind 30 support_message, whose body RECORD.md section 6.4 takes beside the other kinds' (support-skill)
 	"SupportMessageBody": {path: "protocol/record.proto"},
+	// §29.13's sealed program definition and per-agent selection.
+	"ProgramBody":      {path: "protocol/program.proto"},
+	"ProgramAgentBody": {path: "protocol/program.proto"},
 }
 
 // A fence's block comments, which DESIGN-COMPUTE.md's use (ApprovalChannel's /* DESIGN's 0-3 */) and DESIGN.md's do not.

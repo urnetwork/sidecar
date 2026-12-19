@@ -14,41 +14,60 @@ import (
 // The approval's immutable limits. The host may inspect its copy of the
 // approval without changing this record or enlarging a child's authority.
 type programScheduledRun struct {
-	runner       *Sidecar
-	runnerId     Id
-	refresh      func(context.Context) (*ProgramScheduledStart, error)
-	life         programScheduledExecution
-	review       func(context.Context, *HarnessCall) (*programStandingDecision, error)
-	fetchHosts   []string
-	clock        Clock
-	deadline     time.Time
-	pauseLimit   time.Duration
-	program      Id
-	approval     Id
-	schedule     Id
-	root         Id
-	models       map[string]string
-	disclosures  map[string]ProgramStandingAgent
-	manifest     ProgramSha256
-	version      Id
-	tools        []string
-	runNanoUsd   uint64
-	monthNanoUsd uint64
+	// Bound only by a verified template claim, never by a caller of Start.
+	templateScheduler *ProgramScheduler
+	threads           programScheduledThreads
+	cheapestBy        bool
+	runner            *Sidecar
+	runnerId          Id
+	refresh           func(context.Context) (*ProgramScheduledStart, error)
+	life              programScheduledExecution
+	review            func(context.Context, *HarnessCall) (*programStandingDecision, error)
+	fetchHosts        []string
+	clock             Clock
+	deadline          time.Time
+	pauseLimit        time.Duration
+	program           Id
+	approval          Id
+	schedule          Id
+	root              Id
+	models            map[string]string
+	disclosures       map[string]ProgramStandingAgent
+	reviewers         map[string]ProgramStandingReviewer
+	reviewGoal        string
+	reviewTasks       map[string]string
+	reviewWorkers     []string
+	manifest          ProgramSha256
+	version           Id
+	tools             []string
+	runNanoUsd        uint64
+	monthNanoUsd      uint64
 }
 
 // Copy the checked terms before invoking the host. An approval by itself
 // cannot install a standing origin from a tool, control or attach request.
 func (self *ProgramScheduledStart) origin() *programScheduledRun {
 	approval := self.Approval
-	run := &programScheduledRun{deadline: self.Deadline, pauseLimit: time.Duration(approval.Schedule.PauseLimitMinutes) * time.Minute,
+	run := &programScheduledRun{cheapestBy: approval.Schedule.CheapestBy, deadline: self.Deadline, pauseLimit: time.Duration(approval.Schedule.PauseLimitMinutes) * time.Minute,
 		runnerId: approval.Schedule.RunnerSidecarId, approval: self.ApprovalId, program: approval.Schedule.ProgramId, schedule: approval.Schedule.ScheduleId, root: self.RunId,
 		models: map[string]string{}, disclosures: map[string]ProgramStandingAgent{}, manifest: approval.Schedule.ManifestSha256,
 		tools: slices.Clone(approval.Tools), fetchHosts: slices.Clone(approval.Scope.FetchHosts), runNanoUsd: approval.RunBudget.Amount, monthNanoUsd: approval.MonthBudget.Amount}
+	run.reviewers = map[string]ProgramStandingReviewer{}
+	run.reviewTasks = map[string]string{}
+	run.threads.grants = slices.Clone(approval.Scope.FinishThreads)
 	if self.Version != nil {
 		run.version = self.Version.EntryId
+		if program := self.Version.Program; program != nil && program.Id == run.program {
+			run.reviewGoal = program.Description
+			for _, agent := range program.Agents {
+				run.reviewTasks[agent.Spec.Name] = agent.Spec.Instructions
+			}
+		}
 	}
 	for _, agent := range approval.Agents {
 		run.models[agent.Name] = agent.Model
+		run.reviewers[agent.Name] = agent.Reviewer
+		run.reviewWorkers = append(run.reviewWorkers, agent.Model)
 		if agent.Label == string(ComputeLabelNone) {
 			run.disclosures[agent.Name] = *agent
 		}
@@ -74,7 +93,8 @@ func (self *programScheduledRun) modelContext(ctx context.Context, model string)
 	if self == nil {
 		return ctx
 	}
-	return context.WithValue(self.bind(ctx), programScheduledModelKey{}, model)
+	ctx = context.WithValue(self.bind(ctx), programScheduledReviewKey{}, programScheduledReview{})
+	return context.WithValue(ctx, programScheduledModelKey{}, model)
 }
 
 // Preflight has the selected model but may precede agent registration.
@@ -110,6 +130,9 @@ func (self *programScheduledRun) disclosure(ctx context.Context, current *Comput
 	}
 	model, _ := ctx.Value(programScheduledModelKey{}).(string)
 	selected, ok := self.modelDisclosure(model)
+	if role := scheduledReviewOf(ctx); role.owner != nil {
+		selected, ok = role.disclosed(self, model)
+	}
 	result := &ComputeDisclosureVerdict{Id: current.Id.String(), Version: current.Version(), Scope: ComputeDisclosureScopePerson, Asks: true}
 	if ok && model != "" && selected.DisclosureId == result.Id && selected.DisclosureVersion == result.Version && result.Version > 0 {
 		result.Acknowledged = selected.DisclosureVersion
@@ -138,6 +161,8 @@ func (self *harnessAgentStart) scheduled(ctx context.Context, spec *HarnessAgent
 	if self.continuation != nil || spec.Program == nil || *spec.Program != origin.program || origin.models[spec.Name] != spec.Model {
 		return nil, ErrProgramScheduleRefused
 	}
+	self.review = harnessReviewStart{program: true, goal: origin.reviewGoal, schedule: origin.reviewTasks[spec.Name],
+		workers: slices.Clone(origin.reviewWorkers), standing: origin.reviewAppointment(spec.Name, spec.Model)}
 	return origin, nil
 }
 

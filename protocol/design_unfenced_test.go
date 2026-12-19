@@ -175,6 +175,9 @@ message BridgeRules {
   // QD-1478 (question exit-own-addresses-egress-exit-link-delegation): the compute block's exits as links, by the
   // selector each tool's exits names, in-process as the rest; design-records folds it into §17.9's link targets.
   repeated BridgeRuleComputeExit compute_exits = 12;
+  // QD-2105. Only a matching private SSH consumer reads these optional witnesses.
+  repeated BridgeRuleEntry harness_targets = 13;
+  repeated BridgeRuleSubject harness_callers = 14;
 }
 message BridgeRuleComputeExit { string exit = 1; repeated BridgeRuleLink links = 2; }
 message BridgeRuleEntry {
@@ -690,7 +693,7 @@ message EnclaveBootstrap {
 }
 message EnclaveCreateRequest {
   string shape = 1; repeated string provider_preference = 2; EnclaveRole role = 3; bytes bootstrap = 4;
-  bytes bootstrap_sha256 = 5; repeated bytes decisions = 6; bytes action = 7;
+  bytes bootstrap_sha256 = 5; repeated bytes decisions = 6; bytes action = 7; uint32 start_authority = 8;
 }
 message EnclaveView {
   bytes enclave_id = 1; uint64 incarnation = 2; EnclaveState state = 3; int64 state_ms = 4; string shape = 5;
@@ -703,7 +706,7 @@ message EnclavePublicKeys {
 }
 message EnclaveEvidenceAnswer {
   bytes evidence = 1; repeated bytes gpu_evidence = 2; EnclavePublicKeys keys = 3; Signed setup_statement = 4;
-  bytes event_log = 5; bytes certificate_table = 6;
+  bytes event_log = 5; bytes certificate_table = 6; bytes identity_public_key = 7;
 }
 message EnclaveProvisionBundle {
   string auth_key = 1; bytes genesis_sha256 = 2; AuthPin head = 3; bytes enclave_settings = 4; bytes harness_config = 5;
@@ -730,6 +733,23 @@ message EnclaveModelOpen { string host = 1; }
 // launched without it (QD-1703).
 message EnclaveVmEvidencePost { bytes nonce = 1; bytes answer = 2; }
 message EnclaveVmEvidencePoll { bytes nonce = 1; bytes sealed_bundle = 2; bytes bootstrap = 3; }
+message EnclaveList {
+  repeated EnclaveView enclaves = 1;
+}
+message EnclaveProvisionRequest {
+  uint64 incarnation = 1;
+  bytes bootstrap_sha256 = 2;
+  bytes sealed_bundle = 3;
+  EnclaveReadyReport ready = 4;
+}
+message EnclaveReadyReport {
+  EnclaveRole role = 1;
+  bool host_key_verified = 2;
+  bool harness_serving = 3;
+  bool cards_taken_over = 4;
+  bool mail_receiver_up = 5;
+  bool search_up = 6;
+}
 
 // sidecar/protocol/infer.proto
 // DESIGN-COMPUTE.md §6.3's remote catalog, its fields, sources and version rows written as field lists without numbers:
@@ -741,15 +761,6 @@ enum InferCatalogModelKind {
 message InferCatalogAnswer {
   uint64 version = 1; int64 published_ms = 2; int64 broker_time_ms = 3; repeated InferCatalogModel models = 4;
   repeated InferCatalogSection sections = 5;
-}
-message InferCatalogModel {
-  string provider = 1; string model = 2; InferCatalogModelKind kind = 3; string label = 4; repeated string efforts = 5;
-  string default_effort = 6; int64 context_window = 7; int64 max_output = 8; bool tools = 9;
-  bool structured_output = 10; repeated string modalities = 11; string license = 12; string provider_model_id = 13;
-  int64 input_nano_usd_per_million = 14; int64 output_nano_usd_per_million = 15;
-  int64 cached_input_nano_usd_per_million = 16; bool price_varies = 17; bool serving_code_unmeasured = 18;
-  string host = 19; string receiver_hotkey = 20; repeated InferCatalogTarget targets = 21; InferCatalogCache cache = 22;
-  InferCatalogCachedPriceCheck cached_price_check = 23;
 }
 message InferCatalogTarget { string method = 1; string path = 2; }
 message InferCatalogSection { string name = 1; bytes body = 2; }
@@ -1054,7 +1065,7 @@ message ApprovalNotice {
 }
 // DESIGN-COMPUTE.md §27.6's reasons and §27.7's rules, which its fences carry as uint32s and number only clean:
 // numbered in the order the design lists them, 0 unspecified, private_data and attachment after inputs_unknown
-// (compute-plan-safe-enum-numbers, QD-1371; CO-45), beside AutoVerdict (SAFE-M13-08).
+// (compute-plan-safe-enum-numbers, QD-1371; CO-45), then harness_run, floor and untrusted_target (QD-2129, QD-2140).
 enum AutoReason {
   AUTO_REASON_UNSPECIFIED = 0; AUTO_REASON_CLEAN = 1; AUTO_REASON_INJECTION = 2; AUTO_REASON_HIDDEN_TEXT = 3;
   AUTO_REASON_RULE = 4; AUTO_REASON_LIMIT = 5; AUTO_REASON_RUN_FLAGGED = 6; AUTO_REASON_UNAVAILABLE = 7;
@@ -1074,36 +1085,6 @@ enum AutoRule {
 message StandingBasis { bytes approval_id = 1; bytes payload_sha256 = 2; }
 
 // sidecar/protocol/program.proto
-// DESIGN-COMPUTE.md §29.13 (QD-1516): class action, sealed in the member's vault.
-message ProgramBody {
-  bytes program_id = 1;
-  bytes replaces = 2;  // the prior entry id, empty on the first version
-  uint32 kind = 3;  // 1 prompt, 2 imported, 3 derived, 4 template, 5 import
-  string name = 4;
-  string description = 5;
-  bytes parent = 6;  // the source program id of a derived program
-  string source = 7;
-  string entry = 8;
-  repeated ProgramAgentBody agents = 9;
-  repeated ProgramEdgeBody edges = 10;
-  repeated ProgramInputBody inputs = 11;
-  bool trusted = 12;
-  bool favorite = 13;
-  bytes manifest_sha256 = 14;
-  bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
-  bytes template_json = 16;  // QD-1944, canonical template definition for kind 4 alone
-  bytes import_json = 17;  // QD-1944, canonical import definition for kind 5 alone
-  string starting_prompt = 18;  // prompt kind only, after whole-text record redaction (QD-1841, QD-2047)
-  uint64 deadline_seconds = 19;  // QD-2046, from a program run's start
-  uint64 item_deadline_seconds = 20;  // QD-2046, per item of an open-ended program
-}
-
-message ProgramAgentBody {
-  bytes spec_json = 1;  // §7.4's HarnessAgentSpec in RFC 8785 canonical JSON
-  string role = 2;
-  bool plan_model_picked = 3;  // personal selection for this program, agent and model (QD-2035)
-}
-
 message ProgramEdgeBody {
   string from = 1;
   string to = 2;
@@ -1161,6 +1142,8 @@ var testComputeEntryNames = []string{
 	"TagClaimRow",
 	// QD-1478's compute exits as links, DESIGN-COMPUTE-AMENDMENTS.md's (bridge/bridge.proto)
 	"BridgeRules.compute_exits", "BridgeRuleComputeExit",
+	// QD-2105's private agents' enclave SSH witnesses.
+	"BridgeRules.harness_targets", "BridgeRules.harness_callers",
 	// DESIGN-COMPUTE §26.7's listeners rule (bridge/bridge.proto)
 	"BridgeRuleSubject.listener", "BridgeRuleSubject.addresses",
 	// DESIGN-COMPUTE.md §25.10's limited_use bit (evs.proto)
@@ -1245,6 +1228,7 @@ type testFenceValueAddition struct {
 // that holds its answer. Each joins the fence it extends, as testFenceAdditions' fields do, and one the design comes
 // to write fails until its line here leaves.
 var testFenceValueAdditions = []testFenceValueAddition{
+	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_DELIVERY_REVIEW", number: 31, question: "DESIGN-COMPUTE §49.8 (QD-1675, QD-1923)"},
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
 }
@@ -1294,20 +1278,11 @@ type testSecondPassMessage struct {
 // written, then left out of the copy the two-way comparison reads, so the current wire is held exact to the rest; a
 // file that declares one early fails, and so does a fence that stops writing it, until its line here leaves, as
 // testOwner821Fields' do.
-var testSecondPassFields = []testSecondPassField{
-	// Entry 15, the approved import in version 5's sealed detail (QD-1950).
-	{"CanonicalActionDetail5", testFenceField{name: "import", number: 5, typeName: "ImportFields"}, "entry 15"},
-}
+var testSecondPassFields = []testSecondPassField{}
 
 // Messages a folded entry of DESIGN-SECOND-PASS.md writes whole ahead of the second pass's implementation, each with
 // the file its fence places it in and its entry. Each must stay undeclared until its line here leaves.
-var testSecondPassMessages = []testSecondPassMessage{
-	// Entry 15, import details (QD-1950). The corresponding field above moves with these messages.
-	{"ImportFields", "protocol/record.proto", "entry 15"},
-	{"ImportEnv", "protocol/record.proto", "entry 15"},
-	{"ImportLicence", "protocol/record.proto", "entry 15"},
-	{"FeaturedRef", "protocol/record.proto", "entry 15"},
-}
+var testSecondPassMessages = []testSecondPassMessage{}
 
 // Holds testSecondPassFields and testSecondPassMessages to the fences as written and returns the copy the two-way
 // comparison reads: the pending fields left out of their messages, and the pending messages marked so.

@@ -286,7 +286,7 @@ func init() {
 				return attestCollateralParamMatch(params, AttestCollateralParamFmspc, attestCollateralFmspcPattern)
 			},
 			request: func(params map[string]string, settings *AttestSettings) (string, []byte) {
-				query := url.Values{AttestCollateralParamFmspc: []string{params[AttestCollateralParamFmspc]}}
+				query := url.Values{AttestCollateralParamFmspc: []string{params[AttestCollateralParamFmspc]}, "update": []string{"early"}}
 				return settings.CollateralIntelPcsUrl + "/tdx/certification/v4/tcb?" + query.Encode(), nil
 			},
 			expiry: attestIntelSignedExpiry(attestIntelTcbInfoMember),

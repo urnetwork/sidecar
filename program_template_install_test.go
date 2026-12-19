@@ -21,6 +21,7 @@ import (
 
 // The fixture owns the only place a tool can run or a proposal can be delivered.
 type templateFixture struct {
+	decisions    map[sidecar.Id][]byte
 	gate         *testStandingGate
 	entry        sidecar.Id
 	receipts     map[sidecar.Id]sidecar.ProgramTemplateResult
@@ -59,6 +60,9 @@ func (self *templateFixture) TemplateWorkspace(ctx context.Context, runner sidec
 
 // The runner reads only the current, already approved action for this fixture.
 func (self *templateFixture) TemplateDecision(ctx context.Context, runner, entry, approval sidecar.Id) ([]byte, error) {
+	if prior := self.decisions[approval]; prior != nil && !self.revoked && runner == self.snapshot.RunnerId && entry != (sidecar.Id{}) {
+		return bytes.Clone(prior), ctx.Err()
+	}
 	if self.revoked || runner != self.snapshot.RunnerId || entry == (sidecar.Id{}) || self.gate == nil || !self.gate.approved || approval != self.gate.approvalId || len(self.gate.presented) == 0 {
 		return nil, sidecar.ErrProgramStandingNotCovered
 	}
@@ -174,6 +178,7 @@ func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding
 	if err != nil {
 		t.Fatal(err)
 	}
+	sidecar.StandingReviewersForTest(standing)
 	return world, standing, host, &sidecar.ProgramTemplateRequest{Template: "guardrails", Repository: "acme/service"}
 }
 
@@ -421,54 +426,49 @@ func TestProgramTemplateMissingReleasePins(t *testing.T) {
 // Losing trust or changing the active schedule after a check cannot authorize a push.
 func TestProgramTemplateAuthorityAtDelivery(t *testing.T) {
 	for _, scenario := range []string{"base", "host policy", "trust", "pins", "cancellation", "runner", "grant", "decision"} {
-		t.Logf("Case %s", scenario)
-		testProgramTemplateAuthorityChange(t, scenario)
-	}
-}
-
-// Change one authorization input between the last preview and delivery.
-func testProgramTemplateAuthorityChange(t *testing.T, scenario string) {
-	t.Helper()
-	world, standing, host, request := templateService(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	preview, err := standing.PreviewTemplate(ctx, request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.PreviewSha256 = preview.PreviewSha256
-	world.gate.approved = true
-	host.onChanges = func() {
-		switch scenario {
-		case "runner":
-			host.snapshot.RunnerId = sidecar.NewId()
-		case "grant":
-			host.revoked = true
-		case "decision":
-			world.gate.presented[0][0] ^= 1
-		case "base":
-			host.snapshot.Base = "new-head"
-		case "host policy":
-			host.snapshot.Hosted = false
-		case "trust":
-			card, err := sidecar.ParseProgramScheduleAction(world.gate.presented[0], nil)
+		t.Run(scenario, func(t *testing.T) {
+			world, standing, host, request := templateService(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			preview, err := standing.PreviewTemplate(ctx, request)
 			if err != nil {
 				t.Fatal(err)
 			}
-			version, err := world.store.Get(ctx, card.Schedule.ProgramId)
-			if err != nil {
-				t.Fatal(err)
+			request.PreviewSha256 = preview.PreviewSha256
+			world.gate.approved = true
+			host.onChanges = func() {
+				switch scenario {
+				case "runner":
+					host.snapshot.RunnerId = sidecar.NewId()
+				case "grant":
+					host.revoked = true
+				case "decision":
+					world.gate.presented[0][0] ^= 1
+				case "base":
+					host.snapshot.Base = "new-head"
+				case "host policy":
+					host.snapshot.Hosted = false
+				case "trust":
+					card, err := sidecar.ParseProgramScheduleAction(world.gate.presented[0], nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					version, err := world.store.Get(ctx, card.Schedule.ProgramId)
+					if err != nil {
+						t.Fatal(err)
+					}
+					version.Program.Trusted = false
+					world.put(version.Program, &version.EntryId, sidecar.RecordSourceApprover)
+				case "pins":
+					host.snapshot.ReleaseTool = nil
+				case "cancellation":
+					cancel()
+				}
 			}
-			version.Program.Trusted = false
-			world.put(version.Program, &version.EntryId, sidecar.RecordSourceApprover)
-		case "pins":
-			host.snapshot.ReleaseTool = nil
-		case "cancellation":
-			cancel()
-		}
-	}
-	if _, err := standing.InstallTemplate(ctx, request, true); err == nil || host.delivery != nil || host.checks == 0 {
-		t.Fatalf("first run delivered after %s changed, err %v", scenario, err)
+			if _, err := standing.InstallTemplate(ctx, request, true); err == nil || host.delivery != nil || host.checks == 0 {
+				t.Fatalf("first run delivered after %s changed, err %v", scenario, err)
+			}
+		})
 	}
 }
 
@@ -570,3 +570,60 @@ func TestProgramTemplateStaleUpdate(t *testing.T) {
 		t.Fatalf("stale update err %v", err)
 	}
 }
+
+// A second personal reader sees the sealed rule list while all private
+// details remain unavailable. No stale report, tap or rerun is inferred.
+func TestProgramTemplateVaultSummary(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	ctx := t.Context()
+	world.gate.approved = true
+	preview, err := standing.PreviewTemplate(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	installed, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := sidecar.NewProgramStanding(&sidecar.ProgramStandingArgs{
+		Record:    func() (*sidecar.SidecarRecord, error) { return world.record, nil },
+		Authorize: world.gate.authorize, Models: testStandingModels{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := reader.TemplateChecks(ctx, installed.Program)
+	if err != nil || view == nil || view.ProgramId != installed.Program || view.EntryId == (sidecar.Id{}) || len(view.Rows) == 0 {
+		t.Fatal("missing private rule window", err)
+	}
+	for _, row := range view.Rows {
+		if row.State != "unavailable" || row.CanResume || row.Fixed != 0 || row.Left != 0 || len(row.Findings) != 0 {
+			t.Fatalf("invented result or authority: %+v", row)
+		}
+	}
+	action := &sidecar.ProgramTemplateCheckRequest{ProgramId: installed.Program, EntryId: view.EntryId, Rule: view.Rows[0].Language + "/" + view.Rows[0].Tool}
+	if err := reader.ResumeTemplateCheck(ctx, action, true); !errors.Is(err, sidecar.ErrProgramPersonAct) {
+		t.Fatal("summary authorized an edit", err)
+	}
+	if _, err := reader.TemplateReport(ctx, installed.Program); err == nil || host.opens != 1 || host.deliveries != 1 {
+		t.Fatal("summary fabricated a report or ran a check", err)
+	}
+}
+
+// Check the complete native provider contract at an external package boundary.
+// Adding any unnameable method or private parameter would make it unusable.
+type templateCheckerContract interface {
+	Base(context.Context) (*sidecar.ProgramTemplateRunBase, error)
+	Meter(context.Context, sidecar.ProgramTemplateRunScope) (uint64, int, error)
+	Tool(context.Context, string, string) (io.ReadCloser, sidecar.ProgramSha256, error)
+	CheckTree(context.Context, map[string]string, sidecar.ProgramTemplateCheck, sidecar.ProgramSha256, map[string]string) ([]byte, int, error)
+	Fix(context.Context, sidecar.ProgramTemplateFixRequest) (map[string]string, error)
+	RegressionFailures(context.Context, map[string]string, map[string]string) (map[string]bool, error)
+	FinishEvidence(context.Context, map[string]string, map[string]string) (sidecar.ProgramTemplateFinishEvidence, error)
+	Retain(context.Context, sidecar.ProgramTemplateRunScope, *sidecar.ProgramTemplateRunReview) error
+	Close() error
+}
+
+var _ sidecar.ProgramTemplateRunWorkspace = templateCheckerContract(nil)
+var _ templateCheckerContract = sidecar.ProgramTemplateRunWorkspace(nil)

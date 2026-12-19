@@ -312,9 +312,14 @@ type sidecarHarness struct {
 	addErr    error
 	// The program finish notices that watch this Harness (program_progress_notifications.go), and the end of that
 	// watch.
-	finishes        *ProgramFinishNotifier
-	unwatchFinishes func()
+	finishes               *ProgramFinishNotifier
+	unwatchFinishes        func()
+	unregisterContinuation func()
+	removeDeliveryLookup   func()
 }
+
+// Set only by the native kind 24 continuation host.
+var registerHarnessContinuationLookup func(*Sidecar) func()
 
 // The Harness over sidecar's settings, log, router, run store, gate and approvals, and the registered sources.
 func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
@@ -384,10 +389,14 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	}
 	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness},
 		unwatchFinishes: func() {}}
+	component.removeDeliveryLookup = sidecar.registerEffectLookup(SidecarActionDeliveryReview, harnessReviewLookup, true)
 	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
 		sidecar.log.Warningf("[harness]program finish notices are off: %v", err)
 	} else {
 		component.finishes, component.unwatchFinishes = finishes, finishes.Watch(harness)
+	}
+	if registerHarnessContinuationLookup != nil {
+		component.unregisterContinuation = registerHarnessContinuationLookup(sidecar)
 	}
 	return component, nil
 }
@@ -395,11 +404,17 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 // Closes the Harness: every agent's run ends. The finish notices stop watching first, so a run its close cuts off is
 // not announced as stopped.
 func (self *sidecarHarness) close() {
+	if self.unregisterContinuation != nil {
+		self.unregisterContinuation()
+	}
 	self.unwatchFinishes()
 	if self.finishes != nil {
 		self.finishes.close()
 	}
 	self.harness.Close()
+	if self.removeDeliveryLookup != nil {
+		self.removeDeliveryLookup()
+	}
 }
 
 // This Sidecar's Harness, its component added to the Sidecar at first use so an open run keeps the daemon up; an

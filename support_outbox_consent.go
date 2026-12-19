@@ -68,6 +68,9 @@ func (self *SupportClient) postScope(item *supportOutboxItem) (string, error) {
 	default:
 		return "", &supportConsentHold{hold: SupportHoldNewDraft}
 	}
+	if err := self.checkAgentReaders(self.ctx, item); err != nil {
+		return "", err
+	}
 	return line.Host, nil
 }
 

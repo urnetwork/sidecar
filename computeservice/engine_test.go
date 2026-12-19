@@ -163,8 +163,22 @@ func TestComputeGuardRefusesInOrder(t *testing.T) {
 			status: http.StatusBadRequest, code: ComputeRefusalIdempotencyKeyRequired,
 		},
 		{
-			name:   "an approval route with no gate",
-			set:    sidecarToken,
+			name: "the budget gate has no verified snapshot",
+			set: func(fixture *computeFixture) string {
+				testComputePlacement(t, fixture, nil, false)
+				return sidecarToken(fixture)
+			},
+			method: http.MethodPost, path: "/v1/budget/raise", headers: map[string]string{ComputeIdempotencyKeyHeader: "effect-key-1"},
+			status: http.StatusServiceUnavailable, code: ComputeRefusalUnavailable, retryAfter: "1",
+		},
+		{
+			name: "an approval route with no gate",
+			set: func(fixture *computeFixture) string {
+				// Engine construction now installs the budget gate by default.
+				// Remove it only from this instance to exercise the missing gate.
+				fixture.engine.approvalGate = nil
+				return sidecarToken(fixture)
+			},
 			method: http.MethodPost, path: "/v1/budget/raise", headers: map[string]string{ComputeIdempotencyKeyHeader: "effect-key-1"},
 			status: http.StatusServiceUnavailable, code: ComputeRefusalUnavailable, retryAfter: "1",
 		},

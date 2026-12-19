@@ -47,6 +47,7 @@ import (
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // §16.6's tiers.
@@ -261,6 +262,90 @@ func mcpArgumentsOf(request *gomcp.CallToolRequest) []byte {
 	return request.Params.Arguments
 }
 
+// Never echo private arguments or a host refusal.
+var errMcpImportHeld = newMcpError(McpCodeRefused, "the import cannot make this call without its current personal authorization", false)
+
+// Only the registered daemon host can attach an import scope.
+func mcpImportScope(network McpToolNetwork) *sidecar.ProgramImportWrites {
+	if hosted, ok := network.(interface {
+		ProgramImportWrites() *sidecar.ProgramImportWrites
+	}); ok {
+		return hosted.ProgramImportWrites()
+	}
+	return nil
+}
+
+// Follow the native private mark for both granted reads and resource links.
+func mcpImportPrivateRepo(kind protocol.RepoKind) bool {
+	return kind == protocol.RepoKind_REPO_KIND_VAULT || kind == protocol.RepoKind_REPO_KIND_MAILBOX ||
+		kind == protocol.RepoKind_REPO_KIND_UNSPECIFIED
+}
+
+// Never infer privacy from search terms. Inspect the actual returned
+// identities, including the highlighted rows of grouped hits.
+func mcpImportPrivateHits(network McpToolNetwork, value any) bool {
+	private := func(hits []*sidecar.SearchToolHit) bool {
+		for _, hit := range hits {
+			if hit == nil || hit.Doc.Type == "message" {
+				return true
+			}
+			if hit.Doc.Type == "file" {
+				id, err := sidecar.ParseId(hit.RepoId)
+				if err != nil || mcpImportPrivateRepo(network.RepoKind(id)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	var groups []*sidecar.SearchToolGroup
+	switch out := value.(type) {
+	case *sidecar.SearchToolResult:
+		if out == nil || private(out.Hits) {
+			return true
+		}
+		groups = out.Groups
+	case *sidecar.SearchAgentsToolResult:
+		if out == nil {
+			return true
+		}
+		groups = out.Groups
+	}
+	for _, group := range groups {
+		if group == nil || private(group.Top) {
+			return true
+		}
+	}
+	return false
+}
+
+// A resource follows the same measured call path as its originating tool.
+// Recheck identity and the installed registration after a personal wait.
+func mcpImportCall(ctx context.Context, call *McpCall, network McpToolNetwork, scope *sidecar.ProgramImportWrites, name string, args []byte, write, private bool) (context.Context, error) {
+	identity := network.Identity()
+	if identity == nil || identity.NetworkId != call.NetworkId || call.Session == nil || call.Session.server == nil ||
+		call.Session.server.binder == nil || call.Taint(ctx, sidecar.RunTaintEnclaveContainer) != nil || !call.Tainted() {
+		return nil, errMcpImportHeld
+	}
+	ctx, err := scope.AdmitTool(ctx, call.NetworkId, call.RunId, mcpCallAgentId(call), name, args, write || private)
+	if err != nil {
+		return nil, errMcpImportHeld
+	}
+	current := network.Identity()
+	if current == nil || current.SidecarId != identity.SidecarId || current.NetworkId != identity.NetworkId ||
+		current.Generation != identity.Generation || mcpImportScope(network) != scope || !network.PolicyInstalled() {
+		return nil, errMcpImportHeld
+	}
+	if private {
+		for _, mark := range sidecar.HarnessMarkPrivate.Names() {
+			if call.Mark(ctx, mark) != nil {
+				return nil, errMcpImportHeld
+			}
+		}
+	}
+	return ctx, nil
+}
+
 // One call through every step but the sink, its handler filling result: the result to send and its structured bytes,
 // or the refusal, and whether a covering grant ran an O call as W.
 func mcpRunTool[In, Out any](
@@ -273,7 +358,7 @@ func mcpRunTool[In, Out any](
 	request *gomcp.CallToolRequest,
 	arguments []byte,
 	result *McpResult,
-) (*gomcp.CallToolResult, []byte, bool, error) {
+) (answer *gomcp.CallToolResult, body []byte, granted bool, callErr error) {
 	if call == nil {
 		return nil, nil, false, errMcpNoCall
 	}
@@ -288,6 +373,17 @@ func mcpRunTool[In, Out any](
 	// a call whose network has no policy installed is refused, whatever it would touch
 	if network.Identity() == nil || !network.PolicyInstalled() {
 		return nil, nil, false, errMcpNoPolicy
+	}
+	if spec.Tier == McpTierRead {
+		binding, err := mcpReadFloor(ctx, call)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		defer func() {
+			if err := binding.recheck(ctx, call); err != nil {
+				answer, body, granted, callErr = nil, nil, false, err
+			}
+		}()
 	}
 
 	if err := sidecar.CheckHumanInput(spec.Name, arguments); err != nil {
@@ -327,6 +423,31 @@ func mcpRunTool[In, Out any](
 			return nil, nil, false, errMcpNotAllowed
 		}
 	}
+	// An ordinary grant cannot waive this import's review. Recheck
+	// after the wait because an ordinary grant can expire during it.
+	scope := mcpImportScope(network)
+	private := false
+	if scope != nil {
+		private = spec.Name == sidecar.ServiceToolConnectionsList
+		for _, access := range accesses {
+			if access.Resource.Kind == sidecar.AclResourceRepo && mcpImportPrivateRepo(network.RepoKind(access.Resource.RepoId)) {
+				private = true
+			}
+		}
+		if uses > 1 {
+			return nil, nil, false, errMcpImportHeld
+		}
+		ctx, err = mcpImportCall(ctx, call, network, scope, spec.Name, arguments, spec.Tier != McpTierRead || spec.MayAct, private)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		now = catalog.clock.Now()
+		for _, access := range accesses {
+			if check, installed := network.Allow(access.Action, access.Resource, now); !installed || !check.Allowed {
+				return nil, nil, false, errMcpNotAllowed
+			}
+		}
+	}
 	covering := &mcpCovering{}
 	if spec.Covering != nil {
 		access, err := spec.Covering(call, in)
@@ -353,6 +474,13 @@ func mcpRunTool[In, Out any](
 	if err != nil {
 		return nil, nil, covering.covered, err
 	}
+	// An unscoped search or a cursor can select a private file
+	// without naming its repo in the input grants.
+	if scope != nil && !private && mcpImportPrivateHits(network, out) {
+		if _, err := mcpImportCall(ctx, call, network, scope, spec.Name, arguments, false, true); err != nil {
+			return nil, nil, covering.covered, err
+		}
+	}
 	data, err := json.Marshal(out)
 	if err != nil {
 		return nil, nil, covering.covered, errMcpFailed
@@ -365,7 +493,8 @@ func mcpRunTool[In, Out any](
 	if err != nil {
 		return nil, nil, covering.covered, errMcpMatcher
 	}
-	if matcher.Matches(data) || matcher.Matches([]byte(envelope.Source)) {
+	if matcher.Matches(data) && !mcpSearchDocumentKeys(ctx, call, spec.Name, out, data, matcher) ||
+		matcher.Matches([]byte(envelope.Source)) {
 		return nil, nil, covering.covered, errMcpResultSecret
 	}
 	resource := result.resourceUri()

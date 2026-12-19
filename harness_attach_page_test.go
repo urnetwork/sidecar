@@ -66,10 +66,17 @@ func testPageHarnessClient(t *testing.T, devices *testSshDevices) (*Sidecar, *pa
 	generation, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	peer := devices.server.local.device
-	link := &bridge.BridgeRuleLink{TargetClientId: NewId().Bytes(), TargetSidecarId: peer.Bytes(), TargetIdentityKeySha256: bytes.Repeat([]byte{23}, bridge.SigningKeyHashSize)}
+	link := &bridge.BridgeRuleLink{TargetClientId: NewId().Bytes(), TargetSidecarId: peer.Bytes(), TargetIdentityKeySha256: bridgeCompileKeyHash(team.log.State().IdentityKey(peer)), Weight: 1}
 	network := &testPageOverlayNetwork{identity: core.Identity(), identityKey: page.key, generationCtx: generation}
-	network.set([]*bridge.BridgeRuleEntry{testPageEntry(testPageHarnessAddress.Addr(), link)}, []Id{peer}, nil)
-	links := &testPagePeerLinks{t: t, openedCount: NewMonitorValue(0), route: func(ctx context.Context, network string, address string) (net.Conn, error) {
+	entry := testPageEntry(testPageHarnessAddress.Addr(), link)
+	if devices.server.enclave != nil {
+		network.dedicated = []*bridge.BridgeRuleEntry{entry}
+		network.links = []*bridge.BridgeRuleEntry{{Prefix: &bridge.BridgeIpv4Prefix{Address: 0x64400000, Length: 16}, Kind: bridge.BridgeRuleEntryKind_BRIDGE_RULE_ENTRY_KIND_UNASSIGNED}}
+	} else {
+		link.TargetMemberId = devices.desktop.memberId.Bytes()
+		network.set([]*bridge.BridgeRuleEntry{entry}, []Id{peer}, nil)
+	}
+	links := &testPagePeerLinks{t: t, dedicated: devices.server.enclave != nil, openedCount: NewMonitorValue(0), route: func(ctx context.Context, network string, address string) (net.Conn, error) {
 		if address != testPageHarnessAddress.String() {
 			return nil, ErrPageOverlayRefused
 		}
@@ -178,7 +185,22 @@ func TestPageAttachEnclaveChecksEvidence(t *testing.T) {
 				return quote(ctx, nonce, []byte("other exchange"))
 			}
 		}
-		conn, err := b.dial(ctx, host.network, host.device)
+		if conn, err := b.dial(ctx, host.network, host.device); err == nil || conn != nil {
+			t.Fatal("generic route to an enclave")
+		}
+		if conn, err := b.private.dialEnclave(ctx, host.network, host.device); err == nil || conn != nil {
+			t.Fatal("missing admission opened a private link")
+		}
+		key, err := devices.local.registry.HostKey(host.id, host.device, host.keys.GetSshHostPublicKey())
+		if err != nil {
+			t.Fatal(err)
+		}
+		grant := &sshDeviceGrant{local: devices.local, enclave: host, source: AclSidecarSubject(devices.local.device), target: host.device, sourceKey: devices.local.signer.PublicKey(), targetKey: key}
+		if err := grant.verify(); err != nil {
+			t.Fatal(err)
+		}
+		private := context.WithValue(ctx, sshEnclaveWindowKey{}, &sshEnclaveWindow{core: core, network: host.network, device: host.device, allowed: func() bool { return b.current() && grant.verify() == nil }})
+		conn, err := b.private.dialEnclave(private, host.network, host.device)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,6 +272,7 @@ func TestPageRemoteClosedOperations(t *testing.T) {
 		`{"operation":"command","body":{"agent":"a","origin":"person"}}`,
 		`{"operation":"command","body":{"text":"","text":"other"}}`,
 		`{"operation":"join","body":{"session":"abc"}}`,
+		`{"operation":"join","harness":"device:10000000-0000-4000-8000-000000000001","body":{"session":"10000000-0000-4000-8000-000000000002"}}`,
 		`{"operation":"approve"}`,
 		`{"operation":"respond_ui","body":{"acknowledged":true}}`,
 		`{"operation":"watch","body":{"from":{"caller":3}}}`,
@@ -320,4 +343,9 @@ func TestPageAttachDeviceKey(t *testing.T) {
 			t.Fatalf("accepted %q", raw)
 		}
 	}
+}
+
+// The page peer advertises only its own simulated binary capability.
+func (self *testPagePeerLinks) SupportsDedicatedHarness() bool {
+	return self != nil && self.dedicated
 }

@@ -42,9 +42,14 @@ func testAttachedDispatchFor(t *testing.T, row *attachedSession) *testAttachedDi
 		return nil
 	}}}
 	d.host = &AttachedHarnessHost{sessions: map[string]*attachedHostSession{"session": d.session}, clock: env.world.clock,
-		vault:    func() (*attachedVault, error) { return d.local, nil },
-		eligible: func(context.Context, *attachedVault, *AttachedHarnessRelay) bool { return d.allowed },
-		consent:  func(context.Context, string) error { return nil },
+		vault: func() (*attachedVault, error) { return d.local, nil },
+		eligible: func(context.Context, *attachedVault, *AttachedHarnessRelay) error {
+			if !d.allowed {
+				return errAttachedStale
+			}
+			return nil
+		},
+		consent: func(context.Context, string) error { return nil },
 	}
 	if err := d.host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
 		t.Fatal(err)

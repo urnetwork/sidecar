@@ -5,6 +5,8 @@ package sidecar_test
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,12 +18,19 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/sidecartest/evsgit"
 )
 
 // One approved schedule over the Sidecars' own records. Only the authorization
 // facts, policy root, clock, storage and stream transport belong to the fixture.
 func TestProgramStandingRegisteredEnrolledActivation(t *testing.T) {
 	testStandingActivation(t, standingComplete)
+}
+
+// The phone must see the exact opt-in before it grants the program this one branch.
+// The enrolled scheduler must read the same consent and respect a later narrowing.
+func TestProgramFinishStandingActivation(t *testing.T) {
+	testStandingActivation(t, standingWithBranch)
 }
 
 // A signed schedule outlives an interrupted ledger append. Startup must finish
@@ -41,6 +50,7 @@ type standingActivationMode int
 
 const (
 	standingComplete standingActivationMode = iota
+	standingWithBranch
 	standingInterruptedOpen
 	standingTornOutcome
 )
@@ -53,7 +63,14 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	world.clock.Advance(time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC).Sub(world.clock.Now()))
 	laptop, phone := world.device(true), world.device(true)
 	network := sidecar.NewId()
-	auth := world.auth.Tip()
+	current := func() sidecar.RecordAuthView { return world.auth.Tip() }
+	var signed *sidecar.ProgramFinishWorldForTest
+	if mode == standingWithBranch {
+		signed = sidecar.NewProgramFinishWorldForTest(t, world.memberId, world.vaultId, laptop.sidecarId, phone.sidecarId, laptop.key, phone.key, world.clock)
+		network = signed.Network()
+		current = signed.Auth
+	}
+	auth := current()
 	authority := sidecartest.NewFakeAuthority()
 	for _, device := range []*testRecordDevice{laptop, phone} {
 		if !auth.Consented(world.vaultId, device.sidecarId) {
@@ -75,7 +92,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		record.Bind(device.tap, func() sidecar.RecordAuthView { return world.auth.Tip() })
+		record.Bind(device.tap, current)
 		if err := record.PrepareDirectWrites(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +108,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	var restart *sidecar.StandingRestartForTest
 	var requester *sidecar.Sidecar
 	switch mode {
-	case standingComplete:
+	case standingComplete, standingWithBranch:
 		requester = enrolled(laptop)
 	case standingInterruptedOpen:
 		restart = sidecar.NewStandingRestartForTest(network)
@@ -104,6 +121,9 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 		requester = restart.Enroll(t, laptop.sidecarId, laptop.key.Seed(), world.clock, authority)
 	}
 	record := bind(laptop, requester)
+	if signed != nil {
+		signed.Bind(t, requester)
+	}
 	approver := enrolled(phone)
 	answers := bind(phone, approver)
 	sources := sidecar.StandingGateSourcesForTest(t, auth, authority, world.memberId, laptop.sidecarId, phone.sidecarId)
@@ -135,11 +155,40 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	review, err := standing.Review(ctx, &sidecar.ProgramStandingRequest{
+	sidecar.StandingReviewersForTest(standing)
+	submission := &sidecar.ProgramStandingRequest{
 		ProgramId: program.Id, Trigger: "weekly mon,tue,wed,thu,fri 07:00", Zone: "UTC",
 		RunnerSidecarId: laptop.sidecarId, RunnerName: "Fixture laptop",
 		RunBudgetNanoUsd: 2_000_000_000, MonthBudgetNanoUsd: 40_000_000_000,
-	})
+	}
+	var grant []sidecar.ProgramStandingFinish
+	var gitWorld *evsgit.World
+	var bundled, sessions *evsgit.Device
+	if mode == standingWithBranch {
+		binary, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings := evsgit.DefaultWorldSettings()
+		settings.HookCommand = []string{binary, "-test.run=^TestGitHookHelperProcess$", "--"}
+		gitWorld = evsgit.NewMemberWorld(t, settings, network, world.memberId)
+		writer := gitWorld.Device("writer", nil)
+		bundled = gitWorld.MemberDevice("runner", nil, requester.Identity().ClientId, &sidecartest.FakeGkmSigner{SidecarId: laptop.sidecarId, PrivateKey: laptop.key})
+		sessionSettings := *settings
+		sessionSettings.RepoKind = protocol.RepoKind_REPO_KIND_VAULT
+		sessionWorld := evsgit.NewMemberRepoWorld(t, &sessionSettings, network, world.memberId, world.vaultId)
+		sessions = sessionWorld.MemberDevice("session", nil, requester.Identity().ClientId, &sidecartest.FakeGkmSigner{SidecarId: laptop.sidecarId, PrivateKey: laptop.key})
+		dir := writer.Clone()
+		writer.Commit(dir, "start", map[string]*string{"README.md": evsgit.Text("original\n")})
+		if body, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatalf("fixture push: %s", body)
+		}
+		remote := gitWorldUrl(gitWorld)
+		grant = []sidecar.ProgramStandingFinish{{Repository: remote, Destination: remote, Branch: "nightly", Target: string(sidecar.EvsMainRefName), Remote: "origin", Practice: sidecar.ThreadFinishMerge}}
+		submission.Tools = []string{sidecar.HarnessToolGit}
+		submission.Scope.FinishThreads = slices.Clone(grant)
+	}
+	review, err := standing.Review(ctx, submission)
 	if err != nil || review == nil || review.Version == nil || review.Version.EntryId != definition.EntryId {
 		t.Fatalf("review the signed definition: %v", err)
 	}
@@ -177,6 +226,21 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	card := items[0].Render
 	if card == nil || !card.Whole() || card.Kind != sidecar.SidecarActionProgramSchedule || card.Template || card.Uses != 1 {
 		t.Fatal("the phone did not render the complete single-use schedule")
+	}
+	if mode == standingWithBranch {
+		if review.Approval == nil || !slices.Equal(review.Approval.Scope.FinishThreads, grant) {
+			t.Fatal("review omitted or changed the opt-in")
+		}
+		shown := false
+		for _, field := range card.Fields {
+			if strings.Contains(field.Value, "Finish this program’s own branch") && strings.Contains(field.Value, "nightly") &&
+				strings.Contains(field.Value, grant[0].Destination) && strings.Contains(field.Value, "merge into "+grant[0].Target+" and push") {
+				shown = true
+			}
+		}
+		if !shown {
+			t.Fatal("the phone omitted the exact branch and effect")
+		}
 	}
 	var disclosures []string
 	for _, field := range card.Fields {
@@ -265,7 +329,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 		if err := record.Flush(ctx); err != nil {
 			t.Fatal(err)
 		}
-		assertStandingActivation(t, requester, answers, world.vaultId, request, review.Approval.Schedule.ScheduleId, entryId, program)
+		assertStandingActivation(t, requester, answers, world.vaultId, request, review.Approval.Schedule.ScheduleId, entryId, program, grant)
 		if mode == standingTornOutcome {
 			// The repaired ledger must be complete without another reconciliation.
 			removeReopened()
@@ -286,7 +350,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 			if err := record.Flush(ctx); err != nil {
 				t.Fatal(err)
 			}
-			assertStandingActivation(t, requester, answers, world.vaultId, request, review.Approval.Schedule.ScheduleId, entryId, program)
+			assertStandingActivation(t, requester, answers, world.vaultId, request, review.Approval.Schedule.ScheduleId, entryId, program, grant)
 		}
 		return
 	}
@@ -306,7 +370,11 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	if err := record.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
-	assertStandingActivation(t, requester, answers, world.vaultId, request, filed.ScheduleId, filed.ScheduleEntryId, program)
+	assertStandingActivation(t, requester, answers, world.vaultId, request, filed.ScheduleId, filed.ScheduleEntryId, program, grant)
+	if signed != nil {
+		signed.Check(t, ctx, requester, approvalId, request.Action.Bytes)
+		runStandingBranch(t, world, signed, requester, record, gitWorld, bundled, sessions, filed.ScheduleId)
+	}
 }
 
 // Verify the durable input to startup on both sides of the reopen.
@@ -359,7 +427,7 @@ func standingEffectBeforeRecovery(t *testing.T, phone *sidecar.SidecarRecord, va
 // The native ledger and the other device's independent read must agree on the
 // one approval, one use and the signed schedule entry that use activated.
 func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRecord *sidecar.SidecarRecord,
-	vault sidecar.Id, request *sidecar.StoredApprovalRequest, scheduleId, entryId sidecar.Id, program *sidecar.Program) {
+	vault sidecar.Id, request *sidecar.StoredApprovalRequest, scheduleId, entryId sidecar.Id, program *sidecar.Program, grant []sidecar.ProgramStandingFinish) {
 	t.Helper()
 	ctx := t.Context()
 	approvalId := request.ApprovalId()
@@ -430,8 +498,11 @@ func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRec
 	if err != nil {
 		t.Fatal(err)
 	}
+	sidecar.StandingReviewersForTest(standing)
 	if next, err := standing.Check(ctx, approvalId, request.Action.Bytes, body); err != nil || next == nil || next.Verdict != sidecar.ProgramStandingProceed {
 		t.Fatalf("check the approved version: %+v, %v", next, err)
+	} else if next.Scope == nil || !slices.Equal(next.Scope.Scope.FinishThreads, grant) {
+		t.Fatal("the installed approval lost or gained a branch permission")
 	}
 	wider := proto.Clone(body).(*protocol.ProgramScheduleBody)
 	wider.Trigger = "every 2h"
@@ -454,10 +525,10 @@ func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRec
 	}
 	next, err := standing.Check(ctx, approvalId, request.Action.Bytes, narrowed)
 	if err != nil || next == nil || next.Verdict != sidecar.ProgramStandingProceed || next.Scope == nil ||
-		len(next.Scope.Tools) != 0 || next.Scope.RunBudget.Amount != 0 || next.Scope.MonthBudget.Amount != 0 {
+		len(next.Scope.Tools) != 0 || len(next.Scope.Scope.FinishThreads) != 0 || next.Scope.RunBudget.Amount != 0 || next.Scope.MonthBudget.Amount != 0 {
 		t.Fatalf("the narrowed version: %+v, %v", next, err)
 	}
-	if scope, err := standing.Scope(approvalId, request.Action.Bytes, narrowed); err != nil || len(scope.Tools) != 0 {
+	if scope, err := standing.Scope(approvalId, request.Action.Bytes, narrowed); err != nil || len(scope.Tools) != 0 || len(scope.Scope.FinishThreads) != 0 {
 		t.Fatalf("the narrowed version's scope: %+v, %v", scope, err)
 	}
 	widened := proto.Clone(body).(*protocol.ProgramScheduleBody)
@@ -465,5 +536,37 @@ func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRec
 	if next, err := standing.Check(ctx, approvalId, request.Action.Bytes, widened); err != nil || next == nil ||
 		next.Verdict != sidecar.ProgramStandingNotCovered || !strings.Contains(next.Reason, "tool zz.widened") {
 		t.Fatalf("a narrowing that widens the tools: %+v, %v", next, err)
+	}
+}
+
+// Execute a pair of approved synthetic occurrences against the real journal,
+// Git publication and signed transport, retaining the exact enrolled holder.
+func runStandingBranch(t *testing.T, world *testRecordWorld, signed *sidecar.ProgramFinishWorldForTest, core *sidecar.Sidecar, record *sidecar.SidecarRecord, repo *evsgit.World, bundled, sessions *evsgit.Device, schedule sidecar.Id) {
+	t.Helper()
+	files := sidecartest.NewFakeStore()
+	directory, err := files.Root().Directory("session", "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactor, err := sidecar.NewRedactor(bytes.NewReader(bytes.Repeat([]byte{0x38}, 64)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := sidecar.NewSessionJournal(&sidecar.SessionJournalArgs{Record: record, Store: directory, Redactor: redactor,
+		Ingest: sidecar.DefaultSidecarSettings().Ingest, Clock: world.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	threads, err := sidecar.NewThreadStore(record, nil, world.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := &sidecar.GitEvsArgs{Evs: bundled.Client}
+	signed.Exercise(t, core, journal, threads, schedule, world.vaultId, fixture, sessions.Client,
+		func(now time.Time) { world.clock.AdvanceTo(now) })
+	_, _, dir, _ := gitWorldClone(t, repo, bundled, "main", "")
+	content, err := os.ReadFile(filepath.Join(dir, "README.md"))
+	if err != nil || string(content) != "verified nightly report\n" {
+		t.Fatal("published branch not readable at the approved target", err)
 	}
 }

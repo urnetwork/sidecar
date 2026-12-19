@@ -5,9 +5,11 @@
 package device
 
 import (
+	"bytes"
 	"net/netip"
 
 	"github.com/urnetwork/connect"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The protocol port for the daemon's attach-only SSH server.
@@ -17,43 +19,142 @@ const BridgeDeviceSshPort uint16 = 22
 // obtain the current endpoint. Other hosts retain their normal rules.
 type BridgeDeviceSsh struct {
 	Endpoint *connect.EgressTcpEndpoint
+	// Only the measured agents’ daemon may consume the typed caller table.
+	Agents bool
 }
 
 // Select a verified, untagged subject's own address only when the
 // current exclusive route points back to it. A shared route, an exit, a
 // neighboring device or a missing overlay route never identifies a peer.
 func (self *Bridge) DeviceSshAddress(networkId, sidecarId connect.Id) (netip.AddrPort, bool) {
-	return self.sshAddress(networkId, sidecarId, false)
-}
-
-// Look up the tagged peer selected by the caller after validating its
-// current signed admission and registered attested host key.
-func (self *Bridge) EnclaveSshAddress(networkId, sidecarId connect.Id) (netip.AddrPort, bool) {
-	return self.sshAddress(networkId, sidecarId, true)
-}
-
-// Reject any change of peer role as well as any change of route.
-func (self *Bridge) sshAddress(networkId, sidecarId connect.Id, tagged bool) (netip.AddrPort, bool) {
-	if self == nil || self.settings.DeviceSsh == nil || self.settings.PolicyProfile != BridgePolicyProfileHost ||
-		networkId == (connect.Id{}) || sidecarId == (connect.Id{}) || self.ctx.Err() != nil {
+	if self == nil || self.settings == nil || self.settings.DeviceSsh == nil || self.settings.PolicyProfile != BridgePolicyProfileHost {
 		return netip.AddrPort{}, false
 	}
+	route, ok := self.outboundSshRoute(networkId, sidecarId, false)
+	return route.Address, ok
+}
+
+// This desktop-only result is a restriction on a private userspace
+// window. Its address has no ordinary bridge route.
+func (self *Bridge) EnclaveSshRoute(networkId, sidecarId connect.Id) (BridgeSshRoute, bool) {
+	if self == nil || self.settings == nil || self.settings.DeviceSsh == nil || self.settings.DeviceSsh.Agents || self.settings.PolicyProfile != BridgePolicyProfileHost {
+		return BridgeSshRoute{}, false
+	}
+	return self.outboundSshRoute(networkId, sidecarId, true)
+}
+
+// A sender's exact overlay route. This is a restriction on an existing
+// authorized outbound connection. No inbound permission is created.
+type BridgeSshRoute struct {
+	Agents  bool
+	Sender  connect.Id
+	Member  connect.Id
+	Address netip.AddrPort
+	Target  BridgeLinkTarget
+}
+
+// The mobile app can ask its current VPN for an outbound route witness
+// only. A provider, an unbound role or an inbound service cannot supply it.
+func (self *Bridge) AppSshRoute(networkId, sidecarId connect.Id, tagged bool) (BridgeSshRoute, bool) {
+	if self == nil || self.settings == nil || self.settings.PolicyProfile != BridgePolicyProfileSdkHost || self.settings.DeviceSsh != nil {
+		return BridgeSshRoute{}, false
+	}
+	return self.outboundSshRoute(networkId, sidecarId, tagged)
+}
+
+// Outbound-only peers may have no inbound subject, and the subject's
+// address list only accompanies listener rules. Use the actual signed
+// /32 target and recheck the effective routing table, including local
+// carves, revocations and paired refusals, under one adoption.
+func (self *Bridge) outboundSshRoute(networkId, sidecarId connect.Id, tagged bool) (BridgeSshRoute, bool) {
+	// Missing a member on an ordinary route is not proof of an admitted
+	// agents' enclave. Those must have a dedicated policy (QD-2105).
+	if networkId == (connect.Id{}) || sidecarId == (connect.Id{}) || self.ctx.Err() != nil {
+		return BridgeSshRoute{}, false
+	}
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
 	state := self.policy.state.Load()
-	if state.networkId != networkId || !state.posture.Enforcing() || state.rulesRefused {
-		return netip.AddrPort{}, false
+	if state == nil || state.networkId != networkId || !state.posture.Enforcing() || state.rulesRefused || state.hostSidecarId == (connect.Id{}) || state.hostSidecarId == sidecarId {
+		return BridgeSshRoute{}, false
+	}
+	self.stateLock.Lock()
+	rules, decision := self.rules, self.decision
+	self.stateLock.Unlock()
+	if rules == nil || len(decision.Waiting) != 0 || decision.Overdue != nil || decision.Fork {
+		return BridgeSshRoute{}, false
+	}
+	if tagged {
+		return self.agentsRoute(state, rules, decision, sidecarId)
 	}
 	peer := state.subjectBySidecarId[sidecarId]
-	if peer == nil || peer.tagged != tagged || !peer.hasIdentity || !peer.admitted {
-		return netip.AddrPort{}, false
+	if peer != nil && (peer.tagged != tagged || !peer.hasIdentity || !peer.admitted) {
+		return BridgeSshRoute{}, false
 	}
 	now := self.clock.Now()
-	for _, address := range peer.addresses {
-		if !address.Is4() || !state.inBlock(address) || state.hosted(address, now) || state.lapsedInPreviousBlock(address, now) {
+	var result BridgeSshRoute
+	for _, entry := range rules.GetEntries() {
+		prefix, ok := bridgeRulePrefix(entry.GetPrefix())
+		if !ok || prefix.Bits() != 32 || entry.GetKind() != bridge.BridgeRuleEntryKind_BRIDGE_RULE_ENTRY_KIND_LINK || len(entry.GetLinks()) != 1 {
 			continue
 		}
-		if targets := self.RouteTargets(address); len(targets) == 1 && targets[0] == sidecarId && state == self.policy.state.Load() {
-			return netip.AddrPortFrom(address, BridgeDeviceSshPort), true
+		link := entry.GetLinks()[0]
+		if !bytes.Equal(link.GetTargetSidecarId(), sidecarId[:]) || len(link.GetRuleId()) != 0 || len(link.GetShareId()) != 0 || len(link.GetTargetNetworkId()) != 0 {
+			continue
 		}
+		address := prefix.Addr()
+		if !address.Is4() || !address.IsGlobalUnicast() || !state.block.Contains(address) || state.hosted(address, now) {
+			continue
+		}
+		member := link.GetTargetMemberId()
+		if len(member) != len(connect.Id{}) || connect.Id(member) == (connect.Id{}) || link.GetDrainingSince() != 0 || link.GetDrainUntil() != 0 || result.Address.IsValid() {
+			return BridgeSshRoute{}, false
+		}
+		target, ok := BridgeComputeExitTarget(link)
+		if !ok || target.ClientId == (connect.Id{}) || target.IdentityKeySha256 == ([bridge.SigningKeyHashSize]byte{}) || peer != nil && (!bytes.Equal(peer.identityKeySha256, target.IdentityKeySha256[:]) || !bytes.Equal(peer.memberId, member)) {
+			return BridgeSshRoute{}, false
+		}
+		targets := self.RouteTargets(address)
+		if len(targets) != 1 || targets[0] != sidecarId {
+			return BridgeSshRoute{}, false
+		}
+		result = BridgeSshRoute{Sender: state.hostSidecarId, Member: connect.Id(member), Address: netip.AddrPortFrom(address, BridgeDeviceSshPort), Target: target}
 	}
-	return netip.AddrPort{}, false
+	return result, result.Address.IsValid() && self.ctx.Err() == nil && self.policy.state.Load() == state
+}
+
+// This special witness is valid only when ordinary delivery rejects
+// the address. A carve, held link or previous block cannot supply it.
+func (self *Bridge) agentsRoute(state *bridgePolicyState, rules *bridge.BridgeRules, decision PostureDecision, peer connect.Id) (BridgeSshRoute, bool) {
+	if state.subjectBySidecarId[peer] != nil || len(decision.Overlay) != 0 {
+		return BridgeSshRoute{}, false
+	}
+	local := self.localReach.Load()
+	if local != nil && (local.pending || local.refused[peer]) {
+		return BridgeSshRoute{}, false
+	}
+	table := self.routeState.Load()
+	if table == nil || table.table == nil {
+		return BridgeSshRoute{}, false
+	}
+	for _, entry := range rules.GetHarnessTargets() {
+		if len(entry.GetLinks()) != 1 {
+			return BridgeSshRoute{}, false
+		}
+		link := entry.GetLinks()[0]
+		if !bytes.Equal(link.GetTargetSidecarId(), peer[:]) {
+			continue
+		}
+		address := entry.GetPrefix().GetAddress()
+		matched := table.table.Lookup(address)
+		if matched == nil || matched.RuleIndex < 0 || matched.RuleIndex >= len(table.entries) || table.entries[matched.RuleIndex].kind != bridge.BridgeRuleEntryKind_BRIDGE_RULE_ENTRY_KIND_UNASSIGNED {
+			return BridgeSshRoute{}, false
+		}
+		target, ok := BridgeComputeExitTarget(link)
+		if !ok || local != self.localReach.Load() || self.policy.state.Load() != state || self.ctx.Err() != nil {
+			return BridgeSshRoute{}, false
+		}
+		return BridgeSshRoute{Agents: true, Sender: state.hostSidecarId, Address: netip.AddrPortFrom(bridgeRuleAddr(address), BridgeDeviceSshPort), Target: target}, true
+	}
+	return BridgeSshRoute{}, false
 }

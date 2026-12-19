@@ -249,13 +249,11 @@ func (self *GitRepository) push(ctx context.Context, args *GitPushArgs, refetch 
 	}
 	coreArgs.Source, coreArgs.State = source, state
 	journal := self.journal()
-	coreArgs.OnAttempt = func(attempt *EvsGitPublishAttempt) error {
-		if err := self.evs.container.checkPush(ctx, refId, states); err != nil {
-			return err
-		}
-		return journal.record(refId, refName, attempt)
+	publishCtx, err := self.evs.container.publication(ctx, refId, states, coreArgs, journal)
+	if err != nil {
+		return nil, err
 	}
-	published, err := EvsGitPublish(ctx, coreArgs)
+	published, err := EvsGitPublish(publishCtx, coreArgs)
 	if err != nil {
 		attempted, journalErr := journal.holds(refId)
 		if journalErr != nil {

@@ -41,6 +41,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -226,6 +227,7 @@ type HarnessCloseReply struct {
 
 // What the methods are built on: the Harness a call reaches, and whether its caller runs under a harness.
 type harnessDaemonSource struct {
+	hosted       func() []DaemonNetwork
 	presence     func(*Sidecar) SidecarPresenceCheck
 	harness      func(call *DaemonCall) (*Harness, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
@@ -249,6 +251,7 @@ func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceChe
 		networks = hosted[0]
 	}
 	return harnessDaemonMethods(&harnessDaemonSource{
+		hosted:   networks,
 		presence: presence,
 		harness: func(call *DaemonCall) (*Harness, error) {
 			if call.Sidecar == nil {
@@ -423,7 +426,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
 	methods := []*DaemonMethod{
-		harnessRemoteDaemonMethod(person, source.presence),
+		harnessRemoteDaemonMethod(person, source.presence, source.hosted),
 		{
 			Name: HarnessDaemonMethodMemory, Network: true, Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -460,6 +463,31 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return nil, err
 				}
 				return nil, call.Sidecar.saveHarnessMentor(ctx, harness, params)
+			},
+		}, {
+			Name: HarnessDaemonMethodReviewer, Network: true, Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) || call.Sidecar == nil {
+					return nil, ErrHarnessReviewPersonOnly
+				}
+				params := &HarnessReviewerParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				params.Network = ""
+				if params.Read {
+					if params.Model != "" || params.Agent != "" || params.Program != "" || params.Quote != "" || params.Inspect || params.Template {
+						return nil, ErrHarnessSpecInvalid
+					}
+					return call.Sidecar.HarnessReviewers(ctx)
+				}
+				if params.Inspect {
+					if params.Quote != "" {
+						return nil, ErrHarnessSpecInvalid
+					}
+					return call.Sidecar.HarnessReviewerPreview(ctx, params)
+				}
+				return nil, call.Sidecar.SetHarnessReviewer(ctx, params, true)
 			},
 		}, {
 			Name:    HarnessDaemonMethodAgent,
@@ -646,6 +674,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						reply := &HarnessEventsReply{Events: events, Next: read.next, Gap: read.gap, Closed: read.closed, Work: work}
 						if agent, ok := harness.Agent(agentId); ok {
 							reply.Pending = harness.UiBroker().Pending(agent.Run().Id())
+							if !personView {
+								reply.Pending = slices.DeleteFunc(reply.Pending, privateHarnessReviewRequest)
+							}
 							if personView {
 								reply.Questions = harness.PendingQuestions(agent.Id(), agent.Run().Id())
 								activity, hasPlan := harnessDaemonWorkActivity(harness, agent)
@@ -722,14 +753,15 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				if _, err := harnessDaemonAgent(harness, params.Agent); err != nil {
+				agent, err := harnessDaemonAgent(harness, params.Agent)
+				if err != nil {
 					return nil, err
 				}
 				if params.Response == nil {
 					return nil, ErrHarnessUiAnswerInvalid
 				}
 				// Respond refuses an acknowledgment, which only CTRUST's store records
-				return nil, harness.UiBroker().Respond(params.Response)
+				return nil, harness.UiBroker().RespondConfirmed(agent.Id(), params.Response, SidecarActConfirmed)
 			},
 		},
 		{

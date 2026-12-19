@@ -11,8 +11,7 @@
 //	        another model keeps an instance of its own there; a mentor's consults keep one for each mentor. A call
 //	        that names no affinity, and a gateway call kept by a head under the shortest prefix the catalog says the
 //	        model caches (InferRemoteCache.MinPrefixTokens; gateway_cache_affinity.go), draws per call as before
-//	pin     the first call picks its instance as §6.6's step 3 does today, at random weighted by the load hints within
-//	        their bound (inferTeeWeightedOrder), until entry 21's two-instance draw folds in. Each later call takes
+//	pin     the first call draws two independent verified chips and chooses the faster (§6.6.1). Each later call takes
 //	        the kept instance first, through any idle gap: no gap draws another, since a prefix outlives the old
 //	        10-minute rule on an instance, and the harvest cap counts runs, not minutes. The run moves only for cause:
 //	          a failed check  the call's admission did not verify the kept instance
@@ -88,6 +87,8 @@ func inferTeePinKeyOf(call *InferCall, scope *inferTeeScope) (inferTeePinKey, bo
 
 // A run's kept instance, and its admission fetched ahead.
 type inferTeePin struct {
+	primary inferTeeTarget
+	second  inferTeeTarget
 	// The kept instance, by its id and the SHA-256 of the E2E key it was verified under.
 	instanceId string
 	keySha256  [sha256.Size]byte
@@ -113,6 +114,7 @@ type inferTeeAhead struct {
 
 // The pins of one TEE path. See the file header.
 type inferTeePins struct {
+	samples  map[inferTeeTiming]inferTeeSample
 	settings *InferTeeSettings
 
 	stateLock sync.Mutex
@@ -146,6 +148,11 @@ func (self *inferTeePins) keep(key inferTeePinKey, invocation *inferTeeVerifiedI
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.keepLocked(key, invocation)
+}
+
+// Update a verified placement while holding the pin table lock.
+func (self *inferTeePins) keepLocked(key inferTeePinKey, invocation *inferTeeVerifiedInvocation) {
 	if self.settings.PinMaxCount <= 0 {
 		return
 	}
@@ -170,6 +177,7 @@ func (self *inferTeePins) keep(key inferTeePinKey, invocation *inferTeeVerifiedI
 		pin = &inferTeePin{}
 		self.pins[key] = pin
 	}
+	pin.primary = invocation.target()
 	pin.instanceId = invocation.instanceId
 	pin.keySha256 = sha256.Sum256(invocation.publicKey)
 	pin.lastUse = self.useCount

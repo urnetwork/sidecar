@@ -43,6 +43,9 @@ type DaemonApprovalsAppParams struct {
 
 // One request as approvals.app.requests lists it.
 type DaemonApprovalsAppItem struct {
+	// A verified kind 31 navigation target, and the private equality check for this card.
+	ReviewRunId   *Id    `json:"review_run_id,omitempty"`
+	ReviewBinding string `json:"review_binding,omitempty"`
 	// Nil for a request shown refused, which takes no decision.
 	ApprovalId *Id `json:"approval_id,omitempty"`
 	EntryId    Id  `json:"entry_id"`
@@ -74,8 +77,10 @@ type DaemonApprovalsAppReply struct {
 
 // approvals.app.request's params.
 type DaemonApprovalsAppDecideParams struct {
-	Network    string `json:"network,omitempty"`
-	ApprovalId Id     `json:"approval_id"`
+	// Required only on a delivery review.
+	ReviewBinding string `json:"review_binding,omitempty"`
+	Network       string `json:"network,omitempty"`
+	ApprovalId    Id     `json:"approval_id"`
 	// approve or deny.
 	Decision string `json:"decision"`
 	// A calendar write's events the person left on, by index: absent approves every event as shown; a list naming
@@ -142,6 +147,11 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						replyItem.ApprovalId = &approvalId
 						replyItem.SidecarId = &requesterId
 						replyItem.Kind = item.Render.KindName
+						if item.ReviewBinding != "" && item.Render.Kind == SidecarActionDeliveryReview && replyItem.Channel == "device" {
+							run := item.Render.RunId
+							replyItem.ReviewRunId = &run
+							replyItem.ReviewBinding = item.ReviewBinding
+						}
 						replyItem.Template = item.Render.Template
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
@@ -171,7 +181,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				decision := &SidecarRequestDecision{Decision: params.Decision}
+				decision := &SidecarRequestDecision{Decision: params.Decision, ReviewBinding: params.ReviewBinding}
 				if params.Selected != nil {
 					decision.Selected = append([]uint32{}, *params.Selected...)
 				}

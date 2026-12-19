@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Run a read-only workspace search with explicit, checked operands."""
+import argparse
+from pathlib import Path
+import stat
+import subprocess
+
+
+def operand(text, root, disk):
+    """Check each path component before probing it, including indirect symlink targets."""
+    if not text.strip() or text == "-":
+        raise ValueError("missing search scope")
+    path = Path.cwd() / text
+    for _ in range(41):
+        base = next((p for p in (root, disk) if path.is_relative_to(p)), None)
+        if base is None:
+            raise ValueError("outside workspace")
+        parts = path.relative_to(base).parts
+        current = base
+        for i, part in enumerate(parts):
+            if part.casefold() in ("vault", ".tests.yml"):
+                raise ValueError("protected path")
+            if part == "..":
+                if current == base:
+                    raise ValueError("outside workspace")
+                current = current.parent
+                continue
+            current /= part
+            mode = current.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                path = current.parent / current.readlink() / Path(*parts[i + 1:])
+                break
+            if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode) and i == len(parts) - 1):
+                raise ValueError("expected a file or directory")
+        else:
+            scope = tuple(p.casefold() for p in current.relative_to(base).parts)
+            if (not scope or scope[0] in (".tracks", "tracks") and len(scope) < 3
+                    or scope in ((".stack",), (".stack", "scratch"), ("scratch",))):
+                raise ValueError("name a repository, file or narrower scope")
+            return str(current)
+    raise ValueError("too many links")
+
+
+def search(pattern, paths, root, disk):
+    """Validate all operands before starting the search. Never supply an implicit directory."""
+    checked = [operand(text, root, disk) for text in paths]
+    if not checked:
+        raise ValueError("explicit search paths required")
+    return subprocess.run(["rg", "--no-config", "--no-follow", "--line-number",
+                           "--iglob", "!vault", "--iglob", "!.tests.yml", "--", pattern, *checked]).returncode
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pattern")
+    parser.add_argument("paths", nargs="+")
+    args = parser.parse_args()
+    try:
+        raise SystemExit(search(args.pattern, args.paths, Path("/Users/builder/urnetwork-sidecar"),
+                                Path("/Volumes/Extend/urnetwork-sidecar")))
+    except (ValueError, OSError) as error:
+        parser.error(str(error))

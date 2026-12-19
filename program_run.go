@@ -115,11 +115,29 @@ type ProgramRunArgs struct {
 	Enclave string
 	// The caller's word that the person acts: the daemon's rule, or an app's UI.
 	Confirmed bool
+	// A daemon request keeps the exact attended caller, process and
+	// hosted enrollment until dispatch. In-process UI calls have none.
+	enclaveCaller func(context.Context) bool
+	enclaveHost   *Sidecar
 	// The daemon's: called with the entry agent once it has started, before its first prompt, to open its view so ur
 	// harness follows the run from its start (Harness.OpenView, which only the daemon's leg builds). Nil opens nothing.
 	started func(harness *Harness, agent Id)
 	// The admitted receiving host checks the exact binding again before opening and prompting the entry.
 	recheck func(context.Context) error
+}
+
+// The exact terminal-safe name used by the local review, the daemon
+// and the SDK. No path or selector can be supplied in place of a name.
+func ValidProgramEnclaveTarget(name string) bool {
+	return enclaveLaunchWord(name) && name != "." && name != ".." && !strings.ContainsAny(name, "/\\:\uFFFD")
+}
+
+// Preserve both the person's confirmation and the daemon's independent
+// transport witness. A program action cannot have a Harness caller.
+func (self *ProgramRunArgs) enclaveAuthorized(ctx context.Context) bool {
+	_, agent := HarnessCallFromContext(ctx)
+	return self != nil && self.Confirmed && !agent && ctx.Err() == nil && ValidProgramEnclaveTarget(self.Enclave) &&
+		(self.enclaveCaller == nil || self.enclaveCaller(ctx))
 }
 
 // A run as it started.
@@ -220,6 +238,14 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		return nil, ErrProgramNotFound
 	}
 	program := version.Program
+	if program.Kind == ProgramKindImport {
+		return nil, ErrProgramRunNotBuilt
+	}
+	if program.Kind == ProgramKindTemplate || program.Template != nil {
+		// A template uses the checked worktree and a fresh signed runner
+		// claim. Never send its instructions through an ordinary prompt.
+		return nil, ErrProgramTemplateUnavailable
+	}
 	if err := checkProgramPlans(program); err != nil {
 		return nil, err
 	}
@@ -253,7 +279,7 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 			Message: "the entry agent has no instructions and the program asks for no input, so a run has nothing to start on"}
 	}
 	if args.Enclave != "" {
-		if scheduled != nil || args.recheck != nil || version.EntryId == (Id{}) {
+		if scheduled != nil || args.recheck != nil || version.EntryId == (Id{}) || !args.enclaveAuthorized(ctx) {
 			return nil, ErrProgramConfirmationRequired
 		}
 		for _, agent := range program.Agents {
@@ -290,13 +316,17 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	programId := program.Id
 	spec.Program = &programId
 	// The authenticated entry's original tools precede any caller or child selection (QD-2024).
-	start := &harnessAgentStart{programPlans: programPlanModels(program), restrictedProgram: program.Trusted && version.EntryId != (Id{}) &&
+	start := &harnessAgentStart{programVersion: version.EntryId, programPlans: programPlanModels(program), restrictedProgram: program.Trusted && version.EntryId != (Id{}) &&
 		version.WriterSidecarId != (Id{}) && len(entry.Spec.Tools) > 0 && !slices.Contains(entry.Spec.Tools, AgentToolWorkPlan)}
 	if self.sources.refinement != nil {
 		start.refinement, err = self.sources.refinement(ctx, program.Id, harness)
 		if err != nil {
 			return nil, err
 		}
+	}
+	start.review.goal = program.Description
+	for _, worker := range program.Agents {
+		start.review.workers = append(start.review.workers, worker.Spec.Model)
 	}
 	if !program.Trusted {
 		// written ahead when the run opens, before its first node or any prompt reaches the model

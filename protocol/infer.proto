@@ -73,6 +73,21 @@ message InferCatalogModel {
   // absent until the broker's monthly check confirms one, cached_input_nano_usd_per_million then the price the seller's
   // catalog lists; present, cached_input_nano_usd_per_million is the billed price times the markup, rounded up.
   InferCatalogCachedPriceCheck cached_price_check = 23;
+  // Seller claims under QD-2125. These do not prove custody, place or price.
+  string weights = 24;
+  repeated InferCatalogTier tiers = 25;
+  string holder = 26;
+  string custodian = 27;
+  string region = 28;
+}
+
+// The published interactive or batch tier, with a batch completion bound.
+message InferCatalogTier {
+  string name = 1;
+  int64 window_seconds = 2;
+  int64 input_nano_usd_per_million = 3;
+  int64 output_nano_usd_per_million = 4;
+  int64 cached_input_nano_usd_per_million = 5;
 }
 
 // The month whose bill confirmed a TEE model's cached price, and what the seller's catalog listed then (§50.11).

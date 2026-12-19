@@ -108,23 +108,39 @@ func TestAttachedCodexAppServer(t *testing.T) {
 		t.Fatal(link.params)
 	}
 	peer := &testAttachedApproval{}
-	clock := &testAttachedApprovalClock{Clock: d.host.clock}
-	d.host.clock = clock
-	clock.tick = func() {
-		card := d.card(t)
-		if card.Prompt == nil || !card.Prompt.Relayed {
-			t.Fatal("no live prompt")
-		}
-		if _, err := d.sender.postPerson(ctx, "", card, &AgentAttachedRun{Op: "answer", Prompt: card.Prompt.Id, Decision: "deny"}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := app.Approval(ctx, peer, 1, "session", "local-turn", "mcp/tool", "independent outward action"); err == nil || peer.answered != "" {
 		t.Fatal("outward override")
 	}
 	const approval = "item/fileChange/requestApproval"
-	if err := app.Approval(ctx, peer, 1, "session", "local-turn", approval, "file edit"); err != nil || peer.answered != "deny" {
-		t.Fatal(peer, err)
+	// Wait for the published prompt, the K-38 deadline and its first refresh.
+	// Only the registered refresh observes the signed denial.
+	clock := newHarnessTestClock()
+	clock.now = d.host.clock.Now()
+	d.host.clock = clock
+	pending, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	resolved := make(chan error, 1)
+	go func() {
+		resolved <- app.Approval(pending, peer, 1, "session", "local-turn", approval, "file edit")
+	}()
+	if err := clock.AwaitTimers(pending, 2); err != nil {
+		t.Fatal("permission deadline and refresh", err)
+	}
+	card := d.card(t)
+	if card.Prompt == nil || !card.Prompt.Relayed {
+		t.Fatal("no live prompt")
+	}
+	if _, err := d.sender.postPerson(pending, "", card, &AgentAttachedRun{Op: "answer", Prompt: card.Prompt.Id, Decision: "deny"}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(d.local.agents.settings.WatchPassMinInterval)
+	select {
+	case err := <-resolved:
+		if err != nil || peer.answered != "deny" || clock.TimerCount() != 0 {
+			t.Fatal("permission answer or pending timer", peer, err, clock.TimerCount())
+		}
+	case <-pending.Done():
+		t.Fatal("permission answer not delivered", pending.Err())
 	}
 	if err := app.Approval(ctx, peer, 1, "session", "local-turn", approval, "another"); err == nil {
 		t.Fatal("prompt reused")
@@ -153,20 +169,6 @@ func TestAttachedCodexAppServer(t *testing.T) {
 	if !slices.Equal(link.methods, []string{"model/list", "model/list", "turn/start", "turn/steer", "turn/interrupt", "thread/settings/update"}) || link.params[3]["expectedTurnId"] != "local-turn" || link.params[4]["turnId"] != "local-turn" || link.params[5]["model"] != "original" || link.params[5]["effort"] != "medium" || !d.card(t).finished() {
 		t.Fatal(link.methods, link.params)
 	}
-}
-
-// A prompt callback on the first application clock tick after the
-// signed prompt was published. No wall clock or test sleep decides it.
-type testAttachedApprovalClock struct {
-	Clock
-	tick func()
-}
-
-func (self *testAttachedApprovalClock) After(wait time.Duration) <-chan time.Time {
-	self.tick()
-	ready := make(chan time.Time, 1)
-	ready <- self.Now()
-	return ready
 }
 
 // A terminal choice can race a relayed choice. Only the winner may

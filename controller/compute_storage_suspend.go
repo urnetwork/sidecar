@@ -91,6 +91,26 @@ func ComputeStorageDeleteTime(settings *model.ComputeLedgerSettings, suspended *
 	return deleteTime
 }
 
+// Check both the suspension deadline and the receipt for the final warning.
+// A predicted date shown before the notice went out never proves deletion is due.
+func ComputeStorageDeleteDue(settings *model.ComputeLedgerSettings, suspended *model.ComputeStorageSuspended, now time.Time) bool {
+	if settings == nil || settings.StorageSuspendDeleteAfter <= 0 || suspended == nil || suspended.StateTime.IsZero() ||
+		suspended.WarnedLeadDays == nil || suspended.WarnedTime == nil || suspended.WarnedTime.Before(suspended.StateTime) ||
+		now.Before(*suspended.WarnedTime) {
+		return false
+	}
+	leads := computeStorageWarningLeads(settings)
+	if len(leads) == 0 {
+		return false
+	}
+	shortest := leads[len(leads)-1]
+	if shortest <= 0 || shortest != *suspended.WarnedLeadDays || computeStorageLeadTime(shortest) <= 0 ||
+		suspended.WarnedTime.Before(suspended.StateTime.Add(settings.StorageSuspendDeleteAfter).Add(-computeStorageLeadTime(shortest))) {
+		return false
+	}
+	return !now.Before(ComputeStorageDeleteTime(settings, suspended, now))
+}
+
 // The lead owed at now: the shortest whose time before the suspension's day has come, that no warning of the
 // suspension has covered; false where none is.
 func computeStorageDueLead(settings *model.ComputeLedgerSettings, suspended *model.ComputeStorageSuspended, now time.Time) (int, bool) {

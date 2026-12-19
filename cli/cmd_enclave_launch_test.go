@@ -159,7 +159,7 @@ func (self *testUrEnclaveLaunch) daemon(t *testing.T) *testUrDaemon {
 func TestUrEnclaveCreateAsksDisclosureOnTty(t *testing.T) {
 	target := &testUrEnclaveLaunch{ask: true}
 	daemon := target.daemon(t)
-	args := []string{"ur", "enclave", "create", "studio", "--shape=cpu-1", "--role=indexer", "--network=work"}
+	args := []string{"ur", "enclave", "create", "studio", "--provider=cathedral", "--shape=cpu-1", "--role=indexer", "--network=work"}
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	cli.stdin = strings.NewReader("I understand\ny\n")
 	if code := cli.main(t.Context(), args); code == urExitOk || !strings.Contains(stderr.String(), "disclosure") {
@@ -217,9 +217,10 @@ func TestUrEnclaveUsage(t *testing.T) {
 	target := &testUrEnclaveLaunch{badAmount: true}
 	daemon := target.daemon(t)
 	for _, args := range [][]string{
-		{"ur", "enclave", "create", "studio", "--network=work"},
+		{"ur", "enclave", "create", "studio", "--shape=cpu-1", "--network=work"},
+		{"ur", "enclave", "create", "studio", "--provider=cathedral", "--network=work"},
 		{"ur", "enclave", "start", "studio", "--reserve-month", "--no-reserve-month", "--network=work"},
-		{"ur", "enclave", "create", "studio", "--shape=cpu-1", "--reserve-month", "--network=work"},
+		{"ur", "enclave", "create", "studio", "--provider=cathedral", "--shape=cpu-1", "--reserve-month", "--network=work"},
 	} {
 		cli, _, _ := newTestUrCli(daemon.socketPath)
 		tty := &testTty{lines: []string{"yes"}}
@@ -241,7 +242,7 @@ func TestUrEnclaveNoProvider(t *testing.T) {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
 		tty := &testTty{lines: []string{"yes"}}
 		cli.openTty = func() (urTty, error) { return tty, nil }
-		args := []string{"ur", "enclave", "create", "studio", "--shape=cpu-1", "--role=indexer", "--network=work"}
+		args := []string{"ur", "enclave", "create", "studio", "--provider=cathedral", "--shape=cpu-1", "--role=indexer", "--network=work"}
 		if code := cli.main(t.Context(), args); code == urExitOk || !strings.Contains(stderr.String(), refusal.Error()) || tty.written.Len() != 0 {
 			t.Fatal("refusal", refusal, code, stderr.String())
 		}
@@ -252,8 +253,8 @@ func TestUrEnclaveNoProvider(t *testing.T) {
 func (self *testUrEnclaveLaunch) Machines(ctx context.Context) ([]*sidecar.EnclaveShape, error) {
 	self.lists.Add(1)
 	return []*sidecar.EnclaveShape{
-		{Provider: "intel-offer", ShapeId: "cpu-4", Cpu: sidecar.ComputePolicyCpuTdx, Label: "A1"},
-		{Provider: "amd-offer", ShapeId: "cpu-2", Cpu: sidecar.ComputePolicyCpuSnp, Label: "AP"},
+		{Provider: "intel-offer", ShapeId: "cpu-4", Cpu: sidecar.ComputePolicyCpuTdx, Label: "A1", RegionClaim: "Finland", HourNanoUsd: 8_000_000},
+		{Provider: "amd-offer", ShapeId: "cpu-2", Cpu: sidecar.ComputePolicyCpuSnp, Label: "AP", HourNanoUsd: 8_000_000},
 	}, nil
 }
 
@@ -278,7 +279,7 @@ func TestEnclaveCreateListsAmdFirst(t *testing.T) {
 		if extra == "" {
 			text := stdout.String()
 			amd, intel := strings.Index(text, "AMD SEV-SNP  AP"), strings.Index(text, "Intel TDX  A1")
-			if amd < 0 || intel <= amd || !strings.Contains(text, "amd-offer  cpu-2") {
+			if !strings.Contains(text, "anonymous holder") || !strings.Contains(text, "Finland") || !strings.Contains(text, "an hour") || !strings.Contains(text, "everything your devices hold") || amd < 0 || intel <= amd || !strings.Contains(text, "amd-offer  cpu-2") {
 				t.Fatal("wrong machine order or label", text)
 			}
 		}
@@ -301,9 +302,45 @@ func TestUrEnclaveCreateIndexerUsesVerifiedShape(t *testing.T) {
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	tty := &testTty{lines: []string{"y"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
-	code := cli.main(t.Context(), []string{"ur", "enclave", "create", "studio", "--role=indexer", "--network=work"})
+	code := cli.main(t.Context(), []string{"ur", "enclave", "create", "studio", "--provider=cathedral", "--role=indexer", "--network=work"})
 	launch, _ := target.result()
 	if code != urExitOk || launch == nil || launch.Shape != "cpu-2s" || !strings.Contains(tty.written.String(), "cpu-2s") {
 		t.Fatal(code, launch, stderr.String(), tty.written.String())
+	}
+}
+
+// A single priced seller is still the person's choice. The named
+// comparison cannot consume an approval or start a quote.
+func TestUrEnclaveHolderNoDefault(t *testing.T) {
+	target := &testUrEnclaveLaunch{ask: true}
+	daemon := target.daemon(t)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{sidecar.HarnessDisclosureAcknowledgment, "y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	code := cli.main(t.Context(), []string{"ur", "enclave", "create", "studio", "--shape=cpu-4", "--network=work"})
+	words := stdout.String()
+	if code == urExitOk || !strings.Contains(stderr.String(), "--provider") || strings.Contains(words, "amd-offer") ||
+		!strings.Contains(words, "intel-offer") || !strings.Contains(words, "Finland") || !strings.Contains(words, "anonymous holder") {
+		t.Fatal(code, words, stderr.String())
+	}
+	if launch, ack := target.result(); launch != nil || ack || target.quotes.Load() != 0 || target.lists.Load() != 1 || tty.written.Len() != 0 {
+		t.Fatal("implicit purchase or quote", launch, ack, target.quotes.Load(), target.lists.Load(), tty.written.String())
+	}
+}
+
+// The member sees the holder's mail exposure on the separate personal
+// grant. No offer selection, approval or grant is needed to withdraw it.
+func TestUrEnclaveHolderMailboxWarning(t *testing.T) {
+	plan := &sidecar.EnclaveMailboxPlan{Consent: sidecar.EnclaveIndexerConsent{Provider: "hippius", Label: "AP"}}
+	if notice := urMailIndexerQuestion(plan); !strings.Contains(notice, "every member’s mail") || !strings.Contains(notice, "anonymous holder") {
+		t.Fatal(notice)
+	}
+	plan.Consent.Provider, plan.Consent.Label = sidecar.EnclaveProviderCathedral, ""
+	if notice := urMailIndexerQuestion(plan); !strings.Contains(notice, sidecar.EnclaveCathedralBadge) || strings.Contains(notice, "anonymous holder") {
+		t.Fatal(notice)
+	}
+	plan.Revoke = true
+	if notice := urMailIndexerQuestion(plan); strings.Contains(notice, "Trust label") || strings.Contains(notice, "anonymous holder") {
+		t.Fatal(notice)
 	}
 }

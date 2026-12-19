@@ -38,6 +38,7 @@ type EnclaveLaunchSpec struct {
 type EnclaveLaunchQuote struct {
 	Provider           string
 	Label              string
+	RegionClaim        string
 	HourNanoUsd        int64
 	StoppedIncarnation uint64
 	Store              bool
@@ -58,6 +59,7 @@ type EnclaveLaunchReview struct {
 	Keeper            bool   `json:"keeper"`
 	Provider          string `json:"provider"`
 	Label             string `json:"label"`
+	RegionClaim       string `json:"region_claim,omitempty"`
 	HourNanoUsd       int64  `json:"hour_nano_usd"`
 	ReserveMonth      bool   `json:"reserve_month"`
 	ReserveNanoUsd    uint64 `json:"reserve_nano_usd"`
@@ -131,7 +133,11 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		}
 		launch.lifecycle = lifecycle
 	}
-	if controls, ok := host.(EnclaveEgressHost); ok {
+	controls, hasEgress := host.(EnclaveEgressHost)
+	if p, ok := host.(*EnclaveProvisioner); ok {
+		controls, hasEgress = p.EnclaveProvisionSource.(EnclaveEgressHost)
+	}
+	if hasEgress {
 		egress := controls.DeviceEgress()
 		if egress == nil || egress.args == nil || egress.args.Gate != self || egress.args.Settings != store {
 			return nil, ErrEnclaveSettingsUnavailable
@@ -144,6 +150,9 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 	}
 	client.launchLock.Lock()
 	defer client.launchLock.Unlock()
+	if client.closed {
+		return nil, ErrEnclaveNoProvider
+	}
 	if client.launch != nil {
 		return nil, errors.New("the enclave launch host is already installed")
 	}
@@ -195,9 +204,12 @@ func (self *Sidecar) EnclaveLauncher() (*EnclaveLauncher, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := client.provisionHost(self); err != nil {
+		return nil, err
+	}
 	client.launchLock.Lock()
 	defer client.launchLock.Unlock()
-	if client.launch == nil {
+	if client.closed || client.launch == nil {
 		return nil, &EnclaveNoProviderError{Gates: slices.Clone(enclaveProviderGates)}
 	}
 	return client.launch, nil
@@ -258,7 +270,7 @@ func (self *EnclaveLauncher) resolve(ctx context.Context, spec EnclaveLaunchSpec
 		Store: spec.Store, Incarnation: 1,
 	}
 	if spec.StartId == (Id{}) {
-		if found != (Id{}) || read.Version != 0 {
+		if spec.Provider == "" || found != (Id{}) || read.Version != 0 {
 			return nil, ErrEnclaveLaunchChanged
 		}
 		if review.Role == "" {
@@ -321,6 +333,75 @@ func (self *EnclaveLauncher) actor(review *EnclaveLaunchReview) error {
 	return nil
 }
 
+// The first matching row identifies one local rule. A missing or stale
+// rule cannot grant all shapes. Community uses this same current signed
+// device projection, without sending its policy to the broker.
+func (self *EnclaveLauncher) cathedralPolicy(review *EnclaveLaunchReview) error {
+	if review.Provider != EnclaveProviderCathedral {
+		return nil
+	}
+	if review.Incarnation == 0 {
+		return ErrSidecarGateDenied
+	}
+	// An as-offered seller cannot assert a trust label. Classify the
+	// malformed quote before consulting the signed grant, as fields does.
+	if review.Label != "" {
+		return ErrEnclaveShapeUnoffered
+	}
+	state, err := self.state()
+	if err != nil || state == nil || state.NetworkId() != review.NetworkId {
+		return ErrSidecarGateDenied
+	}
+	member, ok := configRowMember(state.SidecarRow(review.DeviceId))
+	if !ok || member != review.MemberId {
+		return ErrSidecarGateDenied
+	}
+	rule, err := state.CathedralLaunchRule(review.DeviceId, review.Shape, review.Incarnation > 1, self.device.clock.Now())
+	if err != nil {
+		return err
+	}
+	if review.Incarnation > 1 {
+		return nil
+	}
+	acl, err := state.Acl()
+	if err != nil || acl == nil {
+		return ErrSidecarGateDenied
+	}
+	if !acl.HasDocument() {
+		if rule != aclImplicitFeatureRuleId(AuthFeatureEnclaves, 0) {
+			return ErrSidecarGateDenied
+		}
+		return nil
+	}
+	follower := self.device.ConfigFollower()
+	if follower == nil {
+		return ErrSidecarGateDenied
+	}
+	local := follower.AclLocal()
+	if !follower.approvalPolicyCurrent(state, local) || !enclaveLocalShapeAllowed(local, rule, review.Shape) || !follower.approvalPolicyCurrent(state, local) {
+		return ErrSidecarGateDenied
+	}
+	return nil
+}
+
+// A different matching permission cannot supply the selected rule's
+// private shape list. Reject ambiguous or incomplete local projections.
+func enclaveLocalShapeAllowed(local *AclLocalPolicy, id Id, shape string) bool {
+	if local == nil || !local.HasDocument || id == (Id{}) || shape == "" {
+		return false
+	}
+	found := false
+	for _, rule := range local.Rules {
+		if rule.RuleId == id {
+			if found || rule.Shapes != nil && !slices.Contains(rule.Shapes, shape) {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
+
 // The fields the approver and the broker see. A new Cathedral launch never
 // carries a TEE label, including when an older record with one can be read.
 func (self EnclaveLaunchReview) fields() (*protocol.EnclaveFields, error) {
@@ -364,18 +445,21 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	if err != nil {
 		return nil, err
 	}
-	if quote.StoppedIncarnation != review.Incarnation-1 || (quote.Store && review.Role != "indexer") {
+	if !enclaveRegionClaim(quote.RegionClaim) || quote.StoppedIncarnation != review.Incarnation-1 || (quote.Store && review.Role != "indexer") {
 		return nil, ErrEnclaveLaunchChanged
 	}
 	if spec.StartId == (Id{}) {
-		if quote.Store != review.Store || spec.Provider != "" && quote.Provider != spec.Provider {
+		if quote.Store != review.Store || quote.Provider != spec.Provider {
 			return nil, ErrEnclaveLaunchChanged
 		}
 	} else if quote.Provider != review.Provider || quote.Label != review.Label {
 		return nil, ErrEnclaveLaunchChanged
 	}
-	review.Store = quote.Store
+	review.Store, review.RegionClaim = quote.Store, quote.RegionClaim
 	review.Provider, review.Label, review.HourNanoUsd = quote.Provider, quote.Label, quote.HourNanoUsd
+	if err := self.cathedralPolicy(review); err != nil {
+		return nil, err
+	}
 	review.ReserveMonth = ComputeEnclaveReserveOn(spec.ReserveMonth, review.Role == "indexer", review.Keeper)
 	fields, err := review.fields()
 	if err != nil {
@@ -400,7 +484,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	if verdict == nil || verdict.Id != disclosure || !verdict.Asks || verdict.Version == 0 ||
 		verdict.Scope != ComputeDisclosureScopePerson ||
 		(quote.Provider == EnclaveProviderCathedral && verdict.Version < 2) {
-		return nil, ErrDisclosureRequired
+		return nil, &DisclosureRequiredError{Id: disclosure, Scope: ComputeDisclosureScopePerson}
 	}
 	// The previous version's grace does not cover a fresh launch.
 	review.DisclosureVersion = verdict.Version
@@ -425,6 +509,26 @@ func (self *EnclaveLauncher) recheck(ctx context.Context, spec EnclaveLaunchSpec
 	return nil
 }
 
+// Derive the same exact kind 19 terms and private role for tool
+// approvals and confirmed human launches.
+func (reviewed EnclaveLaunchReview) actionFields() (*protocol.CanonicalAction, *protocol.CanonicalActionDetail5, error) {
+	fields, err := reviewed.fields()
+	if err != nil {
+		return nil, nil, err
+	}
+	egress, err := enclaveLaunchEgress(reviewed.Egress)
+	if err != nil {
+		return nil, nil, err
+	}
+	role, ok := enclaveSettingsRole(reviewed.Role)
+	if !ok {
+		return nil, nil, ErrEnclaveSettingsInvalid
+	}
+	clear := &protocol.CanonicalAction{Kind: uint32(SidecarActionEnclaveCreate), Enclave: fields, EgressMode: egress}
+	detail := &protocol.CanonicalActionDetail5{Name: reviewed.Name, Role: uint32(role)}
+	return clear, detail, nil
+}
+
 // A confirmed human request still needs kind 19. Bind the reserve and the
 // price before sealing the private name and role. A request with no signed
 // decision may not proceed as an automatic use of a grant.
@@ -440,20 +544,10 @@ func (self *EnclaveLauncher) Launch(ctx context.Context, spec EnclaveLaunchSpec,
 		return err
 	}
 	reviewed.NeedsDisclosure = false
-	fields, err := reviewed.fields()
+	clear, detail, err := reviewed.actionFields()
 	if err != nil {
 		return err
 	}
-	egress, err := enclaveLaunchEgress(reviewed.Egress)
-	if err != nil {
-		return err
-	}
-	role, ok := enclaveSettingsRole(reviewed.Role)
-	if !ok {
-		return ErrEnclaveSettingsInvalid
-	}
-	clear := &protocol.CanonicalAction{Kind: uint32(SidecarActionEnclaveCreate), Enclave: fields, EgressMode: egress}
-	detail := &protocol.CanonicalActionDetail5{Name: reviewed.Name, Role: uint32(role)}
 	stored, err := self.seal(ctx, clear, detail)
 	if err != nil {
 		return err

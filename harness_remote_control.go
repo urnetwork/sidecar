@@ -30,6 +30,10 @@ type HarnessRemoteParams struct {
 // Remote output contains a view reference, registered agents, their
 // events or an authorized roster. Never return credentials or the grant.
 type HarnessRemoteReply struct {
+	PackTarget   string                   `json:"pack_target,omitempty"`
+	SshReview    *SshReview               `json:"ssh_review,omitempty"`
+	SshEvent     *SshTerminalEvent        `json:"ssh_event,omitempty"`
+	Joined       bool                     `json:"joined,omitempty"`
 	Key          *HarnessRemoteKeyPreview `json:"key,omitempty"`
 	Reconnecting bool                     `json:"reconnecting,omitempty"`
 	View         string                   `json:"view,omitempty"`
@@ -59,15 +63,17 @@ type HarnessRemoteCommand struct {
 // One UI connection. The active operations and caller teardown share
 // no locks with the transport's event callback.
 type HarnessRemoteControl struct {
-	key      *sshKeyReview
-	presence func(*Sidecar) SidecarPresenceCheck
-	settings *HarnessSettings
-	owner    context.Context
-	end      context.CancelFunc
-	core     *Sidecar
-	lock     sync.Mutex
-	closed   bool
-	views    map[Id]*harnessRemoteControlView
+	terminalOwner func(context.Context) bool
+	terminals     *sshPersonTerminals
+	key           *sshKeyReview
+	presence      func(*Sidecar) SidecarPresenceCheck
+	settings      *HarnessSettings
+	owner         context.Context
+	end           context.CancelFunc
+	core          *Sidecar
+	lock          sync.Mutex
+	closed        bool
+	views         map[Id]*harnessRemoteControlView
 }
 
 // A view's requested session is independent of its shared management
@@ -79,6 +85,8 @@ type harnessRemoteControlView struct {
 	link      *HarnessManagement
 	session   *HarnessRemoteSession
 	attached  Id
+	joined    bool
+	pack      *programImportAttachment
 	stop      context.CancelFunc
 	lock      sync.Mutex
 	closed    bool
@@ -117,9 +125,14 @@ func (self *HarnessRemoteControl) Close() {
 	if self.end != nil {
 		self.end()
 	}
+	terminals := self.terminals
+	self.terminals = nil
 	entries := self.views
 	self.views = nil
 	self.lock.Unlock()
+	if terminals != nil {
+		terminals.close()
+	}
 	for _, view := range entries {
 		view.close()
 	}
@@ -139,7 +152,9 @@ func (self *harnessRemoteControlView) close() {
 	if self.session != nil {
 		self.session.Close()
 	}
-	self.link.Close()
+	if self.link != nil {
+		self.link.Close()
+	}
 }
 
 // Parse an individual operation's arguments without alternate fields,
@@ -190,6 +205,9 @@ func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, eve
 		return
 	}
 	if request := event.UiRequest(); request != nil {
+		if self.joined {
+			return
+		}
 		if len(self.dialogs) >= settings.DaemonViewEventCount {
 			self.overflow = true
 			return
@@ -247,12 +265,25 @@ func (self *HarnessRemoteControl) open(ctx context.Context, p *HarnessRemotePara
 		return nil, ErrHarnessRpcRefused
 	}
 	var session Id
-	if p.Operation == "attach" {
+	joining := p.Operation == "join"
+	var pack *programImportAttachment
+	if p.Operation == "talk_pack" {
+		var request ProgramImportTalk
+		if !importRequestFields(p.Body, false) || !harnessRemoteBody(p.Body, &request) || p.Harness != "import:"+request.Input {
+			return nil, ErrHarnessRpcRefused
+		}
+		var err error
+		pack, err = self.core.importTalkTarget(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		session = pack.session
+	} else if p.Operation == "attach" || joining {
 		var args struct {
 			Session string `json:"session"`
 		}
 		var ok bool
-		if !harnessRemoteBody(p.Body, &args) {
+		if !harnessRemoteBody(p.Body, &args) || joining && !harnessJoinExact(p.Body, args) {
 			return nil, ErrHarnessRpcRefused
 		}
 		session, ok = harnessWatchId(args.Session)
@@ -264,13 +295,25 @@ func (self *HarnessRemoteControl) open(ctx context.Context, p *HarnessRemotePara
 	}
 	life, cancel := context.WithCancel(self.owner)
 	interrupted := context.AfterFunc(ctx, cancel)
-	link, err := self.core.OpenHarnessManagement(life, p.Harness)
-	if err != nil {
-		interrupted()
-		cancel()
-		return nil, err
+	name := p.Harness
+	var link *HarnessManagement
+	var err error
+	if joining {
+		life = context.WithValue(life, sshJoinTarget{}, session)
+	} else {
+		if pack != nil {
+			name = pack.target.Name
+			link, err = pack.acquire(life)
+		} else {
+			link, err = self.core.OpenHarnessManagement(life, p.Harness)
+		}
+		if err != nil {
+			interrupted()
+			cancel()
+			return nil, err
+		}
 	}
-	view := &harnessRemoteControlView{control: self, id: NewId(), name: p.Harness, link: link, stop: cancel, dialogs: map[string]*harnessRemoteDialog{}}
+	view := &harnessRemoteControlView{control: self, id: NewId(), name: name, pack: pack, link: link, joined: joining, stop: cancel, dialogs: map[string]*harnessRemoteDialog{}}
 	keep := false
 	defer func() {
 		if !keep {
@@ -278,14 +321,22 @@ func (self *HarnessRemoteControl) open(ctx context.Context, p *HarnessRemotePara
 			view.close()
 		}
 	}()
-	result := &HarnessRemoteReply{View: view.id.String()}
+	result := &HarnessRemoteReply{View: view.id.String(), Joined: joining}
 	if session != (Id{}) {
-		view.session, err = self.core.AttachRemoteHarness(life, p.Harness, session)
+		if pack != nil {
+			result.PackTarget = name
+			view.session, err = self.core.openRemoteHarnessChecked(life, pack.source, pack.target, session, pack.current)
+		} else {
+			view.session, err = self.core.AttachRemoteHarness(life, p.Harness, session)
+		}
 		if err != nil {
 			return nil, err
 		}
+		if joining != sshJoinLink(view.session.codec.link, session) {
+			return nil, ErrHarnessRpcRefused
+		}
 		row, err := view.session.SessionAgent(ctx)
-		if err != nil || row.Run != session {
+		if err != nil || row == nil || row.Run != session || pack != nil && (!pack.matches(*row) || pack.current(ctx) != nil) {
 			return nil, ErrHarnessRpcRefused
 		}
 		view.attached = row.Id
@@ -320,6 +371,8 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		return nil, ErrHarnessRpcClosed
 	}
 	switch p.Operation {
+	case "ssh_preview", "ssh_open", "ssh_read", "ssh_write", "ssh_resize", "ssh_close":
+		return self.terminalCall(ctx, p)
 	case "register_key_preview", "register_key":
 		return self.deviceKey(ctx, p)
 	case "list":
@@ -357,7 +410,7 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 			return nil, err
 		}
 		return &HarnessRemoteReply{List: list}, nil
-	case "manage", "attach":
+	case "manage", "attach", "join", "talk_pack":
 		if p.View == "" {
 			return self.open(ctx, p)
 		}
@@ -383,6 +436,12 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		return &HarnessRemoteReply{}, nil
 	}
 	self.lock.Unlock()
+	if view.pack != nil && (p.Operation == "manage" || p.Operation == "launch" || p.Operation == "attach" || p.Operation == "join" || p.Operation == "talk_pack") {
+		return nil, ErrHarnessRpcRefused
+	}
+	if view.joined {
+		return view.joinedCall(ctx, p)
+	}
 	return view.call(ctx, p)
 }
 
@@ -451,6 +510,11 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		if p.Operation == "events" && harnessRemoteBody(p.Body, &struct{}{}) && self.reconnecting(ctx) {
 			return &HarnessRemoteReply{Reconnecting: true}, nil
 		}
+		return nil, ErrHarnessRpcRefused
+	}
+	// An agent can move to a different run without changing its id. Before
+	// sending input, prove that the session still belongs to this installation.
+	if self.pack != nil && p.Operation != "events" && !self.currentPackSession(ctx) {
 		return nil, ErrHarnessRpcRefused
 	}
 	reply := &HarnessRemoteReply{}
@@ -539,7 +603,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 	if err != nil {
 		return nil, err
 	}
-	if !self.current(ctx) {
+	if !self.current(ctx) || self.pack != nil && len(reply.Events) != 0 && !self.currentPackSession(ctx) {
 		return nil, ErrHarnessRpcRefused
 	}
 	return reply, nil
