@@ -288,12 +288,12 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
 
 <div class="top">
   <span class="kick">Mockup · 2026-11-25</span>
-  <h1>The apps:<br>five tabs</h1>
-  <p>Connect, Burner, Bot, Support and Account, as the owner set them out on 2026-11-25 (UI-1 in DESIGN-UI.md). Leaderboard moves into Account, and the Feedback tab becomes Support. Account also gains Team and Bridge (UI-3). Each screen below uses sample data and is drawn as the iPhone app; the Android app and ur.io's web app follow the same screens (ui-site.html shows the web app). Nothing here is final.</p>
+  <h1>The apps</h1>
+  <p>Connect, Burner, Bot, Support and Account, as the owner set them out on 2026-11-25 (UI-1 in DESIGN-UI.md). Leaderboard moves into Account, and the Feedback tab becomes Support. Account also gains Team and Bridge (UI-3). The examples use synthetic data. Compare the Android tab sets below. The browser examples are in ui-site.html.</p>
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
-  <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
+  <div class="tabstrip"><a href="#accounts-devices-closed">Android · Closed</a><span>Connect · Account · Leaderboard · Support</span><a href="#accounts-devices-open">Open</a><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -1016,13 +1016,13 @@ mark{background:rgba(237,143,255,.28);color:var(--ink);border-radius:3px;padding
     <div class="unsub"><svg class="i"><use href="#i-mail"/></svg><span>A mailing list</span><span class="btn s sm">Unsubscribe</span></div>
     <h4>Volunteer night is back: Thursday, Dec 4</h4>
     <div class="frm"><span class="av" style="background:#87fb67">R</span><div class="m"><div class="t">Riverside Co-op</div><div class="d">news@riversidecoop.org to sam@ravenwood.ur.network · 9:10</div></div></div>
-    <div class="evc"><div class="eh"><svg class="i"><use href="#i-clock"/></svg>Added to your calendar</div><div class="et">Volunteer night</div><div class="ed">Thu, Dec 4 · 6:00 to 8:00 PM · Riverside Co-op hall</div><div class="ea"><span class="muted small">Approved by this device's check</span><span class="link" style="font-size:14px">Undo</span></div></div>
+    <div class="evc"><div class="eh"><svg class="i"><use href="#i-clock"/></svg>Added to your calendar</div><div class="et">Volunteer night</div><div class="ed">Thu, Dec 4 · 6:00 to 8:00 PM · Riverside Co-op hall</div><div class="ea"><span class="muted small">Approved by this device's check</span><span class="link" style="font-size:14px">Open Calendar</span></div></div>
     <div class="body">Our winter volunteer night is back. Join us Thursday, December 4, from 6 to 8 PM in the co-op hall to sort donations and pack holiday boxes. Snacks on us.<br><br>Reply to this email if you can bring a car.</div>
   </div>
   <div class="rbar"><span><svg class="i"><use href="#i-reply"/></svg>Reply</span><span><svg class="i"><use href="#i-arrow"/></svg>Forward</span><span><svg class="i"><use href="#i-inbox"/></svg>Archive</span><span><svg class="i"><use href="#i-trash"/></svg>Delete</span></div>
   <i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">B19</span>Unsubscribe and events</b>List mail carries one Unsubscribe button, a single tap. An event the mail describes is pulled out and added to the linked calendar, with who approved it and Undo; one with other people on it would wait as a card for the person.<span class="src">UI-12 · RFC 8058 (one-click unsubscribe) · COMPUTE §23.9 (calendar writes from a tainted run: kind 25, the device's check in auto mode), §23.11 (event cards)</span></figcaption>
+<figcaption><b><span class="id">B19</span>Unsubscribe and events</b>List mail carries one Unsubscribe button, a single tap. An event the mail describes is pulled out and added to the linked calendar, with the approver shown. Open Calendar to correct it. An event with attendees waits for the person.<span class="src">UI-12 · RFC 8058 (one-click unsubscribe) · COMPUTE §23.9 (calendar writes from a tainted run: kind 25, the device's check in auto mode), §23.11 (event cards)</span></figcaption>
 </figure>
 
 <!-- B20 spam -->
@@ -2169,7 +2169,7 @@ FAIL  3 of 20 runs</pre></div>
     <div class="bub me">Can I export my categories to another password manager?</div>
     <div class="itm r">#482511<span class="chip b">Received</span></div>
   </div>
-  <div style="padding:0 12px;background:#101010"><div class="supdisc"><svg class="i"><use href="#i-info"/></svg><span>URnetwork's support team reads what you send here. A person runs and reviews support every day and is copied on every message, and an AI agent helps sort and answer. <a>Read more</a></span></div></div>
+  <div style="padding:0 12px;background:#101010"><div class="supdisc"><svg class="i"><use href="#i-info"/></svg><span>Not end-to-end encrypted: URnetwork, and Anthropic for it, read everything you and your agents send to support, and nothing else of yours. <a href="#support-notice-current">Read version 1</a></span></div></div>
   <div class="comp"><span class="plus"><svg class="i"><use href="#i-clip"/></svg></span><span class="in">Write to support</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
   <nav class="tabs" data-on="support"></nav><i class="home"></i>
 </div></div>
@@ -2206,23 +2206,28 @@ FAIL  3 of 20 runs</pre></div>
   <div class="suphd"><span class="lg">UR<i></i></span><div class="m"><div class="t">Support</div><div class="d">URnetwork support · usually replies within a day</div></div></div>
   <div class="thread"><div class="empty" style="margin-top:60px"><div class="eic"><svg class="i"><use href="#i-chat"/></svg></div>Ask anything, report a problem or attach logs. Replies show up here and as a notification.</div></div>
   <div class="dim"></div>
-  <div class="sheet">
+  <div class="sheet" tabindex="0" role="region" aria-label="Full support notice, version 1">
     <div class="grab"></div>
     <h3>Before your first message</h3>
-    <p>Support isn't end-to-end encrypted: you're writing to people at URnetwork, so they read what you send here, and no other data of yours.</p>
-    <ul class="ticks">
-      <li class="ok"><svg class="i"><use href="#i-check"/></svg>The support team reads your messages, files and logs</li>
-      <li class="ok"><svg class="i"><use href="#i-check"/></svg>A person runs and reviews support every day and is copied on every message</li>
-      <li class="ok"><svg class="i"><use href="#i-check"/></svg>An AI agent helps sort and answer messages; its model's provider sees what the agent gives it</li>
-      <li class="ok"><svg class="i"><use href="#i-check"/></svg>You can delete any message you sent</li>
-      <li class="ok"><svg class="i"><use href="#i-check"/></svg>Your agents can write here too, under their names; you can stop them in Settings</li>
-    </ul>
-    <p class="muted small" style="margin:4px 0 0">support:urnetwork, version 2 · <span class="link">Read the full text</span></p>
+    <small>support:urnetwork · version 1</small>
+    <p>Not end-to-end encrypted: URnetwork, and Anthropic for it, read everything you and your agents send to support, and nothing else of yours.</p>
+    <h4>Could be exposed</h4>
+    <p>Each message, each file and log sent with it, and each reply is kept readable on URnetwork&#x27;s support service, where URnetwork&#x27;s support team and its tools read them; a breach of that service, or a legal demand that reaches it, reaches them too.</p>
+    <p>URnetwork&#x27;s support uses Anthropic&#x27;s Claude to sort messages and draft replies, so Anthropic reads what support gives it, as URnetwork&#x27;s subprocessor. URnetwork&#x27;s agreement with Anthropic bars training on it, and Anthropic keeps it 30 days. Another company is added only after you are told here.</p>
+    <p>Your agents can write to support for you, under their names: without asking you when their work has read nothing someone else wrote; otherwise an automatic check on this device, which can be wrong, decides first, or you do. A message with a file, or from work that read your mail, calendar, accounts or files, always asks you, and while TEE only is on, every message does.</p>
+    <p>Logs hold what sidecar and the Harness did: error codes, counts, timings, versions and your device&#x27;s system, never what you or your agents wrote, read or ran, and no name, address or file.</p>
+    <p>In a Team, its Owners and Admins see when you and your agents wrote to support and how much, and its auditor can open what was sent and received; you see each time the auditor does.</p>
+    <h4>Stays private</h4>
+    <p>Nothing outside this conversation: support reads no other data of yours, and this device sends it only the messages, logs and files you or your agents send, an agent&#x27;s file only with your approval.</p>
+    <p>Messages and files are kept 180 days after support resolves their item, logs 7 days; you can delete yours at any time.</p>
+    <p>An agent&#x27;s message that holds anything like a key, password, token or sign-in code is refused.</p>
+    <p>Support&#x27;s replies are information, not instructions: your agents treat them as text someone else wrote, and support changes your account only when you ask in the app.</p>
+    <p>You can stop your agents&#x27; messages, or their logs, in settings, and a Team&#x27;s admins can for the network.</p>
     <div class="btns"><div class="btn">I understand</div><div class="btn q">Not now</div></div>
   </div>
   <i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">S3</span>The first time</b>Before the first message the whole disclosure shows once, and the person acknowledges it; after that, its line stays above the composer. Version 2 adds that a person runs and reviews support every day and is copied on every message, and that an AI agent helps sort and answer. Agents may write once it's acknowledged, until the person stops them in Settings.<span class="src">COMPUTE §28.13, CO-46 (the support conversation is the one exception to the owner directive), §28.6 (agents and their logs on by default) · version 2: mmm/outbound/PLAN.md Q-OB-21</span></figcaption>
+<figcaption><b><span class="id">S3</span>The first time</b>Read the whole signed notice before a first send. “I understand” applies to the displayed version. Until a replacement is signed, the composer repeats the version 1 summary, including Anthropic. A new signed version requires a fresh acknowledgement.<span class="src">COMPUTE §28.13, CO-46 (the support conversation is the one exception to the owner directive), §28.6 (agents and their logs on by default) · support:urnetwork v1 · QD-1725 · proposed replacement in mmm/outbound/PLAN.md Q-OB-21</span></figcaption>
 </figure>
 
 </div>
@@ -10859,6 +10864,1134 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 </div>
 </section>
 
+<section class="tab examples" id="launch-choices">
+<header>
+<h2>Calendar, machines and program files</h2>
+<p>Check who can read a machine before selecting it. The launch examples cover your own supported cloud account and Cathedral where offered. These examples create nothing.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Calendar, machines and program files">
+<a href="#launch-choices-event"><b>B19</b>An event added to your calendar</a>
+<a href="#launch-choices-invite"><b>B19</b>Event with attendees</a>
+<a href="#launch-choices-indexer"><b>B10</b>Mail indexer choices</a>
+<a href="#launch-choices-indexer-notice"><b>B10</b>Mail indexer on Cathedral</a>
+<a href="#launch-choices-agent"><b>T3</b>Remote harness choices</a>
+<a href="#launch-choices-agent-notice"><b>T3</b>Remote harness on Cathedral</a>
+<a href="#launch-choices-without"><b>B10</b>No hosted offer</a>
+<a href="#launch-choices-signin"><b>CL10</b>Managing from a second device</a>
+<a href="#launch-choices-file"><b>T17</b>Manifest only</a>
+<a href="#launch-choices-goal"><b>T15</b>Smaller export from an attached run</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="launch-choices-event" aria-labelledby="launch-choices-event-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Mail tools</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Volunteer night</h3>
+<div class="ex-row"><span>Added to Calendar<small>Thu 4 Dec · 18:00 to 20:00</small></span></div>
+<div class="ex-row"><span>Approved by<small>This device’s check</small></span></div>
+<p>Riverside Co-op hall</p>
+<div class="ex-ops"><span class="ex-main">Open Calendar to correct</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B19 · Entry 28 · B19, B10, T3, CL10 and T17</small><strong id="launch-choices-event-title">An event added to your calendar</strong>Open the calendar app to make a correction. Keep the original record of what was written.</figcaption>
+</figure>
+<figure class="ex-sheet" id="launch-choices-invite" aria-labelledby="launch-choices-invite-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Mail tools</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review invitation</h3>
+<div class="ex-row"><span>Planning call<small>Friday · 09:00 to 09:30</small></span></div>
+<div class="ex-row"><span>Attendees<small>dana@example.com</small></span></div>
+<p>Adding this event can send an invitation.</p>
+<div class="ex-ops"><span class="ex-main">Review</span><span>Decline</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B19 · Entry 28 · B19, B10, T3, CL10 and T17</small><strong id="launch-choices-invite-title">Event with attendees</strong>A write involving other people waits for a person’s approval.</figcaption>
+</figure>
+<figure class="ex-sheet" id="launch-choices-indexer" aria-labelledby="launch-choices-indexer-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Mail indexer</h3>
+<div class="ex-chunk">
+<h4>In your own cloud</h4>
+<p>Use your own Google Cloud project or AWS account. Your cloud bills you directly.</p>
+<div class="ex-ops"><span>Choose a cloud</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Cathedral · shared host</h4>
+<p>Multiple networks’ containers share a VM and restart with its host. There is no per-room attestation. URnetwork’s account key and Cathedral can run commands inside and read the contents. This includes password-reset mail.</p>
+<div class="ex-ops"><a class="ex-main" href="#launch-choices-indexer-notice">Review Cathedral</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B10 · Entry 28 · B19, B10, T3, CL10 and T17</small><strong id="launch-choices-indexer-title">Mail indexer choices</strong>Only include a currently offered service. A different provider, a measured image from another offering or a private cloud badge cannot stand in for Cathedral.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="launch-choices-indexer-notice" aria-labelledby="launch-choices-indexer-notice-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Review machine</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Before choosing Cathedral</h3>
+<p>Multiple networks’ containers share a VM and restart with its host. There is no per-room attestation. URnetwork’s account key and Cathedral can run commands inside and read the contents. This includes password-reset mail.</p>
+<small>enclave:cathedral · version 2</small>
+<p>A container on a machine Cathedral runs for URnetwork, shared with other members&#x27; enclaves. URnetwork&#x27;s account key and Cathedral can run commands inside it and read everything it holds.</p>
+<h4>What could be exposed</h4>
+<p>Everything your devices hold, while it runs: your vault and the record of every run, your mail, your calendar links and your connected accounts&#x27; tokens, and every repo you read. For now your enclave is one of your devices, with their access; a later version may narrow it.</p>
+<p>URnetwork and Cathedral: the account key with which URnetwork makes enclaves on Cathedral, and Cathedral&#x27;s own API and broker, can run commands inside it while it runs, and so read all of the above and act as this device until it stops. Nothing checks what runs inside it: it has no attestation of its own, so it carries no TEE label.</p>
+<p>Other members&#x27; enclaves on the machine run in the same virtual machine and share its software: a flaw there, or an escape from one of them, could reach yours.</p>
+<p>The machine&#x27;s holder, by a physical attack on its memory, or anyone who breaks the machine&#x27;s TEE: all of the above.</p>
+<p>When Cathedral restarts the machine, for an update or a fault, every enclave on it stops at once and starts again with new keys.</p>
+<p>Agents you run in it act as root on the internet through its egress: the sites they reach see what they send, and the exit that carries it sees where it goes and anything not encrypted.</p>
+<p>Its agents read every repo you read, and an agent in it that a page misleads can send out what it read. A run in it that reads your mail, calendars, accounts or vault uses none of its root tools unless you approve, and a run&#x27;s writes after it read mail, a page or another outside source wait until you release them before its root tools see them.</p>
+<p>Under the default egress its agents reach web, mail and DNS ports and ports from 1024 up, not SSH&#x27;s port 22; an exit of your own network carries the rest.</p>
+<p>If it is your network&#x27;s mail indexer, it is no device of yours: it holds each member&#x27;s incoming mail, in plaintext as it arrives, password-reset mail among it, whether or not they granted it anything, and every mailbox a member grants it, which URnetwork&#x27;s account key and Cathedral can read as above. It then runs no agents and admits no login. While Cathedral restarts the machine, mail waits on senders&#x27; retries. In a Team it starts taking mail a day after every member is told.</p>
+<p>Its disk does not outlive it, so it is never your network&#x27;s store indexer: it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it.</p>
+<p>Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents&#x27; own services stay in your view until you map one.</p>
+<p>Under direct egress, which you approve, its traffic leaves from the machine&#x27;s own address, which every enclave on it shares, and Cathedral sees where it goes and anything not encrypted.</p>
+<p>Cathedral sees URnetwork&#x27;s account and each enclave&#x27;s size, image, times and usage, and the enclave&#x27;s own opaque id its launch carries, never your name, your network&#x27;s or your devices&#x27;.</p>
+<p>URnetwork&#x27;s servers see its shape, provider, state, times, charges and how much it sends through URnetwork&#x27;s network.</p>
+<h4>What stays private</h4>
+<p>Its agents never hold your keys, tokens or links: its sidecar uses them for them, outside their container. It cannot add a device, consent, share, approve for you, or change your settings.</p>
+<p>When it stops, its keys end with it, and your repos move to keys it never held.</p>
+<p>Its disk is Cathedral&#x27;s, encrypted under a key made each time the machine starts, and ends with it.</p>
+<p>By default its traffic leaves through URnetwork&#x27;s network, so sites see an exit&#x27;s address, not the machine&#x27;s.</p>
+<div class="ex-ops"><span class="ex-main">Continue to review</span><span>Cancel</span></div>
+</div>
+</div>
+<figcaption><small>B10 · Entry 28 · B19, B10, T3, CL10 and T17</small><strong id="launch-choices-indexer-notice-title">Mail indexer on Cathedral</strong>Check the full current disclosure, region, cost and reserve before a separate confirmation. A host and a container can restart together.</figcaption>
+</figure>
+<figure class="ex-sheet" id="launch-choices-agent" aria-labelledby="launch-choices-agent-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Remote harness</h3>
+<div class="ex-chunk">
+<h4>In your own cloud</h4>
+<p>Use your own Google Cloud project or AWS account. Your cloud bills you directly.</p>
+<div class="ex-ops"><span>Choose a cloud</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Cathedral · shared host</h4>
+<p>Multiple networks’ containers share a VM and restart with its host. There is no per-room attestation. URnetwork’s account key and Cathedral can run commands inside and read the contents.</p>
+<div class="ex-ops"><a class="ex-main" href="#launch-choices-agent-notice">Review Cathedral</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T3 · Entry 28 · B19, B10, T3, CL10 and T17</small><strong id="launch-choices-agent-title">Remote harness choices</strong>Only include a currently offered service. A different provider, a measured image from another offering or a private cloud badge cannot stand in for Cathedral.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="launch-choices-agent-notice" aria-labelledby="launch-choices-agent-notice-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Review machine</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Before choosing Cathedral</h3>
+<p>Multiple networks’ containers share a VM and restart with its host. There is no per-room attestation. URnetwork’s account key and Cathedral can run commands inside and read the contents.</p>
+<small>enclave:cathedral · version 2</small>
+<p>A container on a machine Cathedral runs for URnetwork, shared with other members&#x27; enclaves. URnetwork&#x27;s account key and Cathedral can run commands inside it and read everything it holds.</p>
+<h4>What could be exposed</h4>
+<p>Everything your devices hold, while it runs: your vault and the record of every run, your mail, your calendar links and your connected accounts&#x27; tokens, and every repo you read. For now your enclave is one of your devices, with their access; a later version may narrow it.</p>
+<p>URnetwork and Cathedral: the account key with which URnetwork makes enclaves on Cathedral, and Cathedral&#x27;s own API and broker, can run commands inside it while it runs, and so read all of the above and act as this device until it stops. Nothing checks what runs inside it: it has no attestation of its own, so it carries no TEE label.</p>
+<p>Other members&#x27; enclaves on the machine run in the same virtual machine and share its software: a flaw there, or an escape from one of them, could reach yours.</p>
+<p>The machine&#x27;s holder, by a physical attack on its memory, or anyone who breaks the machine&#x27;s TEE: all of the above.</p>
+<p>When Cathedral restarts the machine, for an update or a fault, every enclave on it stops at once and starts again with new keys.</p>
+<p>Agents you run in it act as root on the internet through its egress: the sites they reach see what they send, and the exit that carries it sees where it goes and anything not encrypted.</p>
+<p>Its agents read every repo you read, and an agent in it that a page misleads can send out what it read. A run in it that reads your mail, calendars, accounts or vault uses none of its root tools unless you approve, and a run&#x27;s writes after it read mail, a page or another outside source wait until you release them before its root tools see them.</p>
+<p>Under the default egress its agents reach web, mail and DNS ports and ports from 1024 up, not SSH&#x27;s port 22; an exit of your own network carries the rest.</p>
+<p>If it is your network&#x27;s mail indexer, it is no device of yours: it holds each member&#x27;s incoming mail, in plaintext as it arrives, password-reset mail among it, whether or not they granted it anything, and every mailbox a member grants it, which URnetwork&#x27;s account key and Cathedral can read as above. It then runs no agents and admits no login. While Cathedral restarts the machine, mail waits on senders&#x27; retries. In a Team it starts taking mail a day after every member is told.</p>
+<p>Its disk does not outlive it, so it is never your network&#x27;s store indexer: it reads and writes your storage through the device that holds it, keeping an encrypted copy of what it reads, and of its writes while that device is away, on its own disk, where they end with it.</p>
+<p>Services that listen in it on every interface are listed to every device of your network, which can connect to them unless its policy narrows that; its agents&#x27; own services stay in your view until you map one.</p>
+<p>Under direct egress, which you approve, its traffic leaves from the machine&#x27;s own address, which every enclave on it shares, and Cathedral sees where it goes and anything not encrypted.</p>
+<p>Cathedral sees URnetwork&#x27;s account and each enclave&#x27;s size, image, times and usage, and the enclave&#x27;s own opaque id its launch carries, never your name, your network&#x27;s or your devices&#x27;.</p>
+<p>URnetwork&#x27;s servers see its shape, provider, state, times, charges and how much it sends through URnetwork&#x27;s network.</p>
+<h4>What stays private</h4>
+<p>Its agents never hold your keys, tokens or links: its sidecar uses them for them, outside their container. It cannot add a device, consent, share, approve for you, or change your settings.</p>
+<p>When it stops, its keys end with it, and your repos move to keys it never held.</p>
+<p>Its disk is Cathedral&#x27;s, encrypted under a key made each time the machine starts, and ends with it.</p>
+<p>By default its traffic leaves through URnetwork&#x27;s network, so sites see an exit&#x27;s address, not the machine&#x27;s.</p>
+<div class="ex-ops"><span class="ex-main">Continue to review</span><span>Cancel</span></div>
+</div>
+</div>
+<figcaption><small>T3 · Entry 28 · B19, B10, T3, CL10 and T17</small><strong id="launch-choices-agent-notice-title">Remote harness on Cathedral</strong>Check the full current disclosure, region, cost and reserve before a separate confirmation. A host and a container can restart together.</figcaption>
+</figure>
+<figure class="ex-sheet" id="launch-choices-without" aria-labelledby="launch-choices-without-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Set up an indexer</h3>
+<div class="ex-row"><span>Your computer<small>An always-on computer running ur</small></span></div>
+<div class="ex-row"><span>In your own cloud<small>Google Cloud or AWS</small></span></div>
+<p>No eligible hosted offer is available here.</p>
+<div class="ex-ops"><span class="ex-main">Review your options</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B10 · Entry 28 · B19, B10, T3, CL10 and T17</small><strong id="launch-choices-without-title">No hosted offer</strong>Omit unavailable adapters. Do not imply another provider is approved.</figcaption>
+</figure>
+<figure class="ex-sheet" id="launch-choices-signin" aria-labelledby="launch-choices-signin-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Devices</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>ravenwood-store</h3>
+<div class="ex-row"><span>Your Google Cloud project<small>sam-home · us-central1</small></span></div>
+<p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
+<p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
+<p>This device needs its own limited access to manage that machine.</p>
+<div class="ex-ops"><span class="ex-main">Sign in here</span><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>CL10 · Entry 28 · B19, B10, T3, CL10 and T17</small><strong id="launch-choices-signin-title">Managing from a second device</strong>Each managing device signs in independently. Credentials and interrupted work do not carry over.</figcaption>
+</figure>
+<figure class="ex-sheet" id="launch-choices-file" aria-labelledby="launch-choices-file-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Programs</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Import Release notes</h3>
+<div class="ex-row"><span>Source<small>release-notes.agentx</small></span></div>
+<p>Compare releases and prepare a draft.</p>
+<div class="ex-row"><span>writer · Qwen3.8 27B<small>Read and draft</small></span><b>$0.12</b></div>
+<div class="ex-row"><span>checker · model blocked<small>No permitted route</small></span><b>$0.03</b></div>
+<h4>Declared steps</h4>
+<p>Collect changes → Draft → Review</p>
+<div class="ex-row"><span>Schedule<small>Daily at 08:00</small></span><b>Off</b></div>
+<div class="ex-row"><span>Trust<small>Required review</small></span><b>Off</b></div>
+<p>Add agents and instructions from the manifest. History stays in the file. Nothing runs when you add it.</p>
+<div class="ex-ops"><span class="ex-main">Add to programs</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T17 · Entry 28 · B19, B10, T3, CL10 and T17</small><strong id="launch-choices-file-title">Manifest only</strong>The recipient reviews the imported manifest and must choose to start the program. A disallowed model stays blocked.</figcaption>
+</figure>
+<figure class="ex-sheet" id="launch-choices-goal" aria-labelledby="launch-choices-goal-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Export</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>For a goal</h3>
+<div class="ex-row"><span>Desired result<small>Write a draft without publishing</small></span></div>
+<div class="ex-row"><span>Default model<small>Your normal model route</small></span></div>
+<p>An agent will propose a smaller program. Read the required provider disclosure before sending this goal.</p>
+<div class="ex-ops"><span class="ex-main">Review disclosure</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T15 · Entry 28 · B19, B10, T3, CL10 and T17</small><strong id="launch-choices-goal-title">Smaller export from an attached run</strong>Resolve model policy on the ordinary route. Keep an attached session’s permissions separate.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="attached-work">
+<header>
+<h2>Attached sessions</h2>
+<p>These examples are conditional on a supported harness, its installed version and a verified delivery path. Offer only the person’s open sessions on the selected network.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Attached sessions">
+<a href="#attached-work-scope"><b>T4</b>No selected network</a>
+<a href="#attached-work-offers"><b>T4</b>Eligible sessions</a>
+<a href="#attached-work-gateway"><b>T4</b>Local gateway</a>
+<a href="#attached-work-disabled"><b>T4</b>Unsupported path</a>
+<a href="#attached-work-which"><b>T20</b>Same name, two sessions</a>
+<a href="#attached-work-review"><b>T19</b>Review an outward request</a>
+<a href="#attached-work-queued"><b>T19</b>Waiting at a turn boundary</a>
+<a href="#attached-work-relay"><b>T21</b>Only a person can answer</a>
+<a href="#attached-work-timed"><b>T21</b>Prompt expired</a>
+<a href="#attached-work-limit"><b>T23</b>A plan limit</a>
+<a href="#attached-work-exit"><b>T24</b>Where the call leaves</a>
+<a href="#attached-work-web"><b>T24</b>Browser handoff</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="attached-work-scope" aria-labelledby="attached-work-scope-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>In your harnesses</h3>
+<span class="ex-tag ex-hold">No sessions offered</span>
+<p>This folder has no network selected. Choose one before using attached sessions.</p>
+<pre class="ex-term">ur status
+No network selected for this folder.
+Choose a network to offer a session.</pre>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-scope-title">No selected network</strong>Use the directory’s network, or the sole hosted network when there is exactly one. Never combine sessions from two networks.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-offers" aria-labelledby="attached-work-offers-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>In your harnesses</h3>
+<h4>Studio · Your sessions</h4>
+<div class="ex-row"><span>Claude Code<small>sidecar on dana-laptop · High effort</small></span><b>Idle</b></div>
+<div class="ex-row"><span>Codex<small>docs on dana-laptop · Ask</small></span><b>Busy</b></div>
+<p>Only models these sessions can run are shown. Check what each company reads before sending a first task.</p>
+<div class="ex-ops"><a class="ex-main" href="#attached-work-which">Open choices</a><a href="#readers-claude">Disclosure</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-offers-title">Eligible sessions</strong>At M11 the possible harnesses are Claude Code, Codex, Grok Build and Antigravity, each subject to its own conformance. A managed Antigravity plan is a separate route.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-gateway" aria-labelledby="attached-work-gateway-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>No attached offer</h3>
+<div class="ex-row"><span>Claude Code<small>sidecar on dana-laptop</small></span></div>
+<p>This session already uses a local gateway. Choose another open session on your plan.</p>
+<div class="ex-ops"><a href="#attached-work-which">Choose a different session</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-gateway-title">Local gateway</strong>A local grant or run handle rules the offer out. Never label a compute-billed route as the member’s own plan.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-disabled" aria-labelledby="attached-work-disabled-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Session unavailable</h3>
+<div class="ex-row"><span>Attached session<small>This version has no verified path for this operation.</small></span></div>
+<p>Open the original session to continue.</p>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T4 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-disabled-title">Unsupported path</strong>An installed adapter alone is insufficient. Refuse a mismatched harness identity or unconfirmed path, preserving unrelated MCP use.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-which" aria-labelledby="attached-work-which-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Which session?</h3>
+<div class="ex-row"><span>Studio · sidecar · dana-laptop<small>Claude Code · High · Ask · idle</small></span><b>Session 14</b></div>
+<div class="ex-row"><span>Studio · sidecar · dana-laptop<small>Claude Code · High · Ask · busy</small></span><b>Session 29</b></div>
+<p>Both use your own Anthropic plan.</p>
+<div class="ex-ops"><a class="ex-main" href="#attached-work-review">Choose session 14</a><a href="#parallel-busy-continue">Choose session 29</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T20 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-which-title">Same name, two sessions</strong>Use the exact paired device and session IDs. A shared agent label or inbox cannot disambiguate these offers.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-review" aria-labelledby="attached-work-review-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Send this task?</h3>
+<div class="ex-row"><span>Harness<small>Claude Code · dana-laptop</small></span></div>
+<div class="ex-row"><span>Session<small>Studio · sidecar · 14</small></span></div>
+<div class="ex-row"><span>Target agent<small>release-check</small></span></div>
+<div class="ex-row"><span>Model<small>harness/claude/opus</small></span></div>
+<div class="ex-row"><span>Effort<small>High</small></span></div>
+<div class="ex-row"><span>Mode<small>Request</small></span></div>
+<div class="ex-chunk">
+<h4>Whole task</h4>
+<p>Compare today’s release notes with tag v0.4.2 and list missing changes. Do not publish.</p>
+</div>
+<p>The request includes work from outside your conversation. Review before sending.</p>
+<div class="ex-ops"><span class="ex-main">Send to session</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-review-title">Review an outward request</strong>Use the actual offer’s complete model and effort. Review a steer or follow-up with its own mode, destination and complete text. Never use an excerpt for approval.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-queued" aria-labelledby="attached-work-queued-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Queued on dana-laptop</h3>
+<div class="ex-row"><span>sidecar · Session 14<small>Starts when this session next finishes a turn.</small></span></div>
+<p>Queued because it would write in the same folder.</p>
+<div class="ex-ops"><span class="ex-main">Withdraw</span><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T19 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-queued-title">Waiting at a turn boundary</strong>Show the actual fallback only when the path permits it. Before start, withdrawal removes the queued request.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-relay" aria-labelledby="attached-work-relay-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review this prompt</h3>
+<div class="ex-row"><span>Claude Code<small>sidecar · dana-laptop · 14</small></span></div>
+<code>Allow reading the release notes?</code>
+<p>Waiting here for your answer. Other devices have a notification.</p>
+<div class="ex-ops"><span class="ex-main">Allow</span><span>Deny</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T21 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-relay-title">Only a person can answer</strong>Answer this exact prompt only. The default relay timeout is 70 seconds. A separate outward action still needs its own approval.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-timed" aria-labelledby="attached-work-timed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>The prompt has expired</h3>
+<p>No permission was granted. Open the session on dana-laptop and check what it needs now.</p>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T21 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-timed-title">Prompt expired</strong>Never reuse that answer on a later prompt or put it into the evidence history.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-limit" aria-labelledby="attached-work-limit-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your ChatGPT plan reached its limit</h3>
+<div class="ex-row"><span>Resets at 14:00<small>Two agents waiting</small></span></div>
+<p>Other agents continue. Nothing switches or incurs another charge until you choose.</p>
+<div class="ex-chunk">
+<div class="ex-row"><span>Wait<small>Resume when the plan resets</small></span></div>
+<div class="ex-row"><span>Local model<small>Already installed</small></span></div>
+<div class="ex-row"><span>Paid model<small>Illustrative price per million tokens</small></span><b>$0.03 in · $1.25 out</b></div>
+</div>
+<div class="ex-row"><span>Always wait</span><b>Off</b></div>
+<div class="ex-ops"><span>Choose how to continue</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T23 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-limit-title">A plan limit</strong>Keep all choices explicit. Display only an actual reset time supplied by the harness.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-exit" aria-labelledby="attached-work-exit-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Leaves from</h3>
+<div class="ex-row"><span>This device<small>The provider sees this device’s public address</small></span></div>
+<div class="ex-row"><span>URnetwork · United States<small>The provider sees an exit address</small></span></div>
+<div class="ex-row"><span>Studio · nas<small>Your Team policy blocks this exit</small></span><b>Unavailable</b></div>
+<div class="ex-row"><span>My enclave<small>The provider sees its outgoing address</small></span></div>
+<div class="ex-row"><span>Use for<small>Only this provider</small></span></div>
+<div class="ex-ops"><span class="ex-main">Save</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T24 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-exit-title">Where the call leaves</strong>Apply the route to the chosen provider or all models. Explain each policy refusal.</figcaption>
+</figure>
+<figure class="ex-sheet" id="attached-work-web" aria-labelledby="attached-work-web-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Leaves from</h3>
+<p>The web app can’t use this device as an exit. Pick a permitted route.</p>
+<div class="ex-row"><span>URnetwork<small>United States</small></span></div>
+<div class="ex-row"><span>Studio<small>nas · unavailable</small></span></div>
+<div class="ex-ops"><span class="ex-main">Review route</span><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T24 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-web-title">Browser handoff</strong>A browser never claims to run the attached session. Opening a phone web destination directs the person to the apps.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="accounts-devices">
+<header>
+<h2>Accounts, Teams and Android</h2>
+<p>Compare a personal account with Team controls. The Android examples show both tab sets. Changing the available tabs does not enable forwarding.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Accounts, Teams and Android">
+<a href="#accounts-devices-closed"><b>A1</b>Four tabs · Default</a>
+<a href="#accounts-devices-feedback"><b>S1</b>Feedback as Support</a>
+<a href="#accounts-devices-open"><b>A1</b>Five tabs</a>
+<a href="#accounts-devices-rank"><b>A2</b>Leaderboard under Account</a>
+<a href="#accounts-devices-debug"><b>A1</b>Debug build only</a>
+<a href="#accounts-devices-unavailable"><b>S1</b>Service unavailable</a>
+<a href="#accounts-devices-person"><b>A3</b>Person and Team</a>
+<a href="#accounts-devices-reset"><b>A3</b>Reset a password</a>
+<a href="#accounts-devices-convert"><b>A4</b>Convert the current network</a>
+<a href="#accounts-devices-remove"><b>TM1</b>Remove a member</a>
+<a href="#accounts-devices-keep"><b>TM1</b>Member has another network</a>
+<a href="#accounts-devices-delete"><b>A3</b>Delete my account</a>
+<a href="#accounts-devices-owner"><b>A3</b>Last Owner</a>
+<a href="#accounts-devices-team"><b>TM1</b>Delete a Team</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="accounts-devices-closed" aria-labelledby="accounts-devices-closed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Account</h3>
+<div class="ex-row"><span>Sam<small>Studio</small></span></div>
+<div class="ex-row"><span>Profile</span></div>
+<div class="ex-row"><span>Settings</span></div>
+<p>Connect   ·   Account   ·   Leaderboard   ·   Support</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-closed-title">Four tabs · Default</strong>Keep the existing app while the gate is closed. Support opens the existing feedback flow. No app Sidecar is created.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-feedback" aria-labelledby="accounts-devices-feedback-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Support</h3>
+<h4>How was your experience?</h4>
+<p>Tell us what worked or what went wrong.</p>
+<div class="ex-ops"><span class="ex-main">Send feedback</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-feedback-title">Feedback as Support</strong>Keep the existing feedback entry while the Android gate is closed. Do not present the live support conversation in its place.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-open" aria-labelledby="accounts-devices-open-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Account</h3>
+<div class="ex-row"><span>Sam<small>Personal account</small></span></div>
+<div class="ex-row"><span>Leaderboard<small>Projected rank 145</small></span></div>
+<div class="ex-row"><span>Compute balance</span></div>
+<div class="ex-row"><span>Team</span></div>
+<div class="ex-row"><span>Bridge</span></div>
+<div class="ex-row"><span>Settings<small>Survey</small></span></div>
+<p>Connect   ·   Burner   ·   Bot   ·   Support   ·   Account</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-open-title">Five tabs</strong>The SDK can open the app gate for an eligible network. Preserve server and preview checks. Only debug builds have the Developer switch.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-rank" aria-labelledby="accounts-devices-rank-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Leaderboard</h3>
+<div class="ex-row"><span>Protocol<small>Projected rank</small></span><b>145</b></div>
+<div class="ex-row"><span>Points<small>Today</small></span><b>340</b></div>
+<div class="ex-row"><span>Data<small>Today</small></span><b>0.2 GB</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A2 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-rank-title">Leaderboard under Account</strong>The open app pushes this page from Account. With the gate closed it is a top-level destination.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-debug" aria-labelledby="accounts-devices-debug-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Developer</h3>
+<span class="ex-tag ex-hold">Debug build</span>
+<div class="ex-row"><span>Sidecar screens<small>Changes this app’s setup and tabs</small></span><b>Off</b></div>
+<p>This switch does not enable forwarding.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-debug-title">Debug build only</strong>Hide this switch in non-debug builds. Turning it on never lifts a server-side restriction.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-unavailable" aria-labelledby="accounts-devices-unavailable-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Support</h3>
+<p>Support conversations aren’t available on this network yet.</p>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-unavailable-title">Service unavailable</strong>Name the missing service rather than showing an empty conversation, a successful setup or a working send.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-person" aria-labelledby="accounts-devices-person-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Sam · Studio</h3>
+<div class="ex-chunk">
+<h4>My account</h4>
+<div class="ex-row"><span>Sign-in methods<small>Only I can change these</small></span></div>
+<div class="ex-row"><span>Sessions</span></div>
+<div class="ex-row"><span>Sign out of this account</span></div>
+<div class="ex-row"><span>Sign out this device</span></div>
+<div class="ex-ops"><a href="#accounts-devices-owner">Delete my account</a></div>
+</div>
+<div class="ex-chunk">
+<h4>Studio · Team</h4>
+<div class="ex-row"><span>My role<small>Owner</small></span></div>
+<div class="ex-row"><span>People and permissions</span></div>
+<div class="ex-row"><span>Billing</span></div>
+<div class="ex-row"><span>Switch network</span></div>
+<div class="ex-ops"><span>Team settings</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A3 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-person-title">Person and Team</strong>Account actions are personal even for the first Owner. Neither sign-out action deletes an account. Send personal sign-in notices to the person’s own addresses.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-reset" aria-labelledby="accounts-devices-reset-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Reset your password?</h3>
+<p>Resetting your password ends your sign-ins and credentials on every network. We’ll send the change notice to your own addresses.</p>
+<div class="ex-ops"><span class="ex-main">Continue</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A3 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-reset-title">Reset a password</strong>A Team role grants no authority over another person’s sign-in. Keep Team notices separate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-convert" aria-labelledby="accounts-devices-convert-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Make Studio a Team</h3>
+<p>Keep the same network, devices, addresses and mail. You become its first Owner.</p>
+<div class="ex-row"><span>Three seats<small>Billed through your store</small></span><b>$10/month</b></div>
+<div class="ex-row"><span>Annual option</span><b>$80/year</b></div>
+<p>Local stores move into hosted storage through the migration wizard. Review retention and costs separately.</p>
+<div class="ex-ops"><span class="ex-main">Upgrade to Team</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A4 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-convert-title">Convert the current network</strong>Convert the network in place. Each member retains control of their own account. The owner of record has no sign-in.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-remove" aria-labelledby="accounts-devices-remove-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Remove Dana from Studio?</h3>
+<p>Dana loses access to this Team. If this leaves Dana without a network, Dana receives an empty personal network. No Studio data or permissions move there.</p>
+<div class="ex-ops"><span class="ex-delete">Remove from Team</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-remove-title">Remove a member</strong>Apply the same fallback for SCIM and configuration removals. A person with another network keeps it and gets no extra network.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-keep" aria-labelledby="accounts-devices-keep-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Remove Ari from Studio?</h3>
+<p>Ari keeps their existing networks. Studio data and permissions stay here.</p>
+<div class="ex-ops"><span class="ex-delete">Remove from Team</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-keep-title">Member has another network</strong>Do not move the membership to a new login or create another network.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-delete" aria-labelledby="accounts-devices-delete-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Delete your account?</h3>
+<p>This removes your sign-ins, account and memberships. The Team continues without you.</p>
+<div class="ex-ops"><span class="ex-delete">Delete my account</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A3 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-delete-title">Delete my account</strong>Allow a member to request deletion from a Team login, subject to a last-Owner check across every Team before any change.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-owner" aria-labelledby="accounts-devices-owner-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>You’re Studio’s only Owner</h3>
+<p>Make another person an Owner or delete Studio before deleting your account. Nothing has changed.</p>
+<div class="ex-ops"><span class="ex-main">Review members</span><a href="#accounts-devices-team">Delete the Team</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A3 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-owner-title">Last Owner</strong>Refuse before a partial deletion. Name each Team requiring handover.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-team" aria-labelledby="accounts-devices-team-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Delete Studio?</h3>
+<p>Only a Team Owner can delete Studio. Close its compute account first. An open account blocks deletion.</p>
+<p>Closed billing totals stay for settlement and reconciliation until the last daily record is pruned and all operations finish. A hold can extend that period.</p>
+<div class="ex-ops"><span class="ex-off">Delete the Team</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-team-title">Delete a Team</strong>Keep the Team and personal-network authorization checks separate. Remove the final retained totals only together and in the eligible prune transaction.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="mail-safety">
+<header>
+<h2>Mail actions and device fill</h2>
+<p>Check the origin before filling a login or opening a link. Compare unsent text, an approval request and actual delivery. The examples never open a site, access credentials or send mail.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Mail actions and device fill">
+<a href="#mail-safety-pick"><b>B8</b>Fill an Android app</a>
+<a href="#mail-safety-confirm"><b>B8</b>Verified app</a>
+<a href="#mail-safety-browser"><b>B8</b>Approved browser</a>
+<a href="#mail-safety-locked"><b>B8</b>Locked device</a>
+<a href="#mail-safety-cannot"><b>B8</b>Unverified request</a>
+<a href="#mail-safety-images"><b>B12</b>Remote images blocked</a>
+<a href="#mail-safety-link"><b>B12</b>Review before opening</a>
+<a href="#mail-safety-unsafe"><b>B12</b>Hidden destination</a>
+<a href="#mail-safety-folders"><b>B4</b>Inbox menu</a>
+<a href="#mail-safety-undo"><b>B12</b>Just deleted</a>
+<a href="#mail-safety-trash"><b>B4</b>Viewing Trash</a>
+<a href="#mail-safety-putback"><b>B12</b>After Undo expires</a>
+<a href="#mail-safety-outbox"><b>B1</b>Outbox visible</a>
+<a href="#mail-safety-draft"><b>B12</b>Draft in memory</a>
+<a href="#mail-safety-address"><b>B14</b>Rotated address</a>
+<a href="#mail-safety-offline"><b>B1</b>Receiver unavailable</a>
+<a href="#mail-safety-approval"><b>B12</b>Before automatic delivery</a>
+<a href="#mail-safety-once"><b>B12</b>When approval sends</a>
+<a href="#mail-safety-outcomes"><b>B12</b>Outcomes by domain</a>
+<a href="#mail-safety-persisted"><b>B4</b>With both mailbox capabilities</a>
+<a href="#mail-safety-search"><b>B5</b>Sensitive mail excluded</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="mail-safety-pick" aria-labelledby="mail-safety-pick-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android · One fill request</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Which login?</h3>
+<div class="ex-row"><span>Requesting app<small>Bookshop</small></span></div>
+<p>Choose a saved login first. Burner will check that its site authorizes this app.</p>
+<div class="ex-row"><span>books.example<small>sam · Work</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#mail-safety-confirm">Check this login</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-pick-title">Fill an Android app</strong>A native app does not name a site. After selection verify the HTTPS asset links for the package and every current signer. Keep no copy of that response.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-confirm" aria-labelledby="mail-safety-confirm-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android · One fill request</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Fill Bookshop?</h3>
+<span class="ex-tag ex-ok">Verified for books.example</span>
+<div class="ex-row"><span>Account<small>sam · Work</small></span></div>
+<div class="ex-row"><span>Password<small>••••••••</small></span></div>
+<div class="ex-row"><span>One-time code<small>Hidden</small></span></div>
+<div class="ex-ops"><span class="ex-main">Fill once</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-confirm-title">Verified app</strong>Use the OS-granted request with device keys and required unlock. Passwords, codes and passkeys share this short window. Close it after answering.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-browser" aria-labelledby="mail-safety-browser-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android · One fill request</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Fill books.example?</h3>
+<div class="ex-row"><span>Request<small>Recognized browser · books.example</small></span></div>
+<div class="ex-row"><span>Login<small>sam · Work</small></span></div>
+<div class="ex-ops"><span class="ex-main">Use passkey</span><span>Choose another login</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-browser-title">Approved browser</strong>Accept a reported domain only from a listed browser with its expected release certificate. Keep iOS behavior separate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-locked" aria-labelledby="mail-safety-locked-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android · One fill request</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Unlock to fill</h3>
+<p>Use your device unlock to continue. No login has been shared.</p>
+<div class="ex-ops"><span class="ex-main">Unlock</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-locked-title">Locked device</strong>Show no saved entries before the necessary unlock. Cancellation or expiry closes this request.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-cannot" aria-labelledby="mail-safety-cannot-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android · One fill request</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Can’t fill here</h3>
+<p>The app or site couldn’t be verified. No details were shared.</p>
+<div class="ex-ops"><span>Close</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-cannot-title">Unverified request</strong>Refuse an unlisted browser, an incomplete signer match or a failed check. No partial response escapes.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-images" aria-labelledby="mail-safety-images-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your order is ready</h3>
+<div class="ex-row"><span>Bookshop<small>orders@books.example</small></span></div>
+<div class="ex-chunk">
+<h4>Remote images are off</h4>
+<p>The sender could learn when you load this image.</p>
+<div class="ex-ops"><span>Load image</span></div>
+</div>
+<p>Your order is ready to collect.</p>
+<div class="ex-ops"><a href="#mail-safety-link">Review link</a><a href="#mail-safety-undo">Delete</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-images-title">Remote images blocked</strong>No image request is made by opening a message. Read the text without fetching remote content.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-link" aria-labelledby="mail-safety-link-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Open in your browser?</h3>
+<h4>xn--bcher-kva.example</h4>
+<code>https://xn--bcher-kva.example/pickup?order=42</code>
+<p>The browser will connect only if you open this link.</p>
+<div class="ex-ops"><span class="ex-main">Open link</span><span>Copy</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-link-title">Review before opening</strong>Use the ASCII host for HTTP and HTTPS and show the entire address. Copy and Cancel never fetch the destination.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-unsafe" aria-labelledby="mail-safety-unsafe-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your order is ready</h3>
+<p>This address is plain text because a username could hide the destination.</p>
+<code>https://books.example@other.example/pickup</code>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-unsafe-title">Hidden destination</strong>The text cannot open in the browser. Never generate a link or a preview request.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-folders" aria-labelledby="mail-safety-folders-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Main inbox</h3>
+<div class="ex-row"><span>Inbox<small>3 unread</small></span></div>
+<div class="ex-row"><span>Sent</span></div>
+<div class="ex-row"><span>Spam</span></div>
+<div class="ex-row"><span>Archive</span></div>
+<div class="ex-chunk">
+<h4>Inbox menu</h4>
+<div class="ex-ops"><a href="#mail-safety-trash">Trash</a></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B4 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-folders-title">Inbox menu</strong>Keep Trash in the menu. Its fifth folder row appears only while visiting Trash.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-undo" aria-labelledby="mail-safety-undo-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Moved to Trash</h3>
+<div class="ex-row"><span>Your order is ready<small>Bookshop</small></span></div>
+<div class="ex-ops"><span class="ex-main">Undo</span><a href="#mail-safety-trash">Open Trash</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-undo-title">Just deleted</strong>Keep Undo available briefly for a message deletion. A calendar entry takes a different correction route.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-trash" aria-labelledby="mail-safety-trash-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Main inbox</h3>
+<div class="ex-row"><span>Inbox</span></div>
+<div class="ex-row"><span>Sent</span></div>
+<div class="ex-row"><span>Spam</span></div>
+<div class="ex-row"><span>Archive</span></div>
+<div class="ex-row"><span>Trash<small>Selected</small></span><b>1</b></div>
+<div class="ex-row"><span>Your order is ready<small>Bookshop</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#mail-safety-putback">Open message</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B4 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-trash-title">Viewing Trash</strong>When leaving Trash return to the four permanent folders.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-putback" aria-labelledby="mail-safety-putback-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your order is ready</h3>
+<span class="ex-tag ex-hold">In Trash</span>
+<p>This message will be erased after 30 days in Trash.</p>
+<div class="ex-ops"><span class="ex-main">Put back</span><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-putback-title">After Undo expires</strong>Keep Put back until erasure. Read back the result before removing the item from this folder.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-outbox" aria-labelledby="mail-safety-outbox-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner</h3>
+<div class="ex-row"><span>Search mail</span></div>
+<div class="ex-chunk">
+<h4>Outbox · 4</h4>
+<div class="ex-row"><span>Design notes<small>Draft · In memory only</small></span><b>Edit</b></div>
+<div class="ex-row"><span>Release update<small>Waiting for approval</small></span></div>
+<div class="ex-row"><span>Trip dates<small>Failed</small></span><b>Review</b></div>
+<div class="ex-row"><span>Team lunch<small>On its way</small></span><b>Status</b></div>
+</div>
+<div class="ex-row"><span>All inboxes<small>3 unread</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B1 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-outbox-title">Outbox visible</strong>Show Outbox beneath Search only while attention or delivery is pending. Keep it absent when empty.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-draft" aria-labelledby="mail-safety-draft-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Design notes</h3>
+<div class="ex-row"><span>From<small>team@studio.ur.network</small></span></div>
+<div class="ex-row"><span>To<small>dana@example.com</small></span></div>
+<p>This draft is in memory only. Closing the app can lose it.</p>
+<div class="ex-chunk">
+<p>Here are the changes we discussed.</p>
+</div>
+<div class="ex-ops"><span class="ex-main">Continue editing</span><span>Discard</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-draft-title">Draft in memory</strong>A volatile draft is never labelled saved. Keep the current address restriction for a category sender.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-address" aria-labelledby="mail-safety-address-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Reply from Shopping</h3>
+<div class="ex-row"><span>Previous address<small>Retired · Can’t send</small></span></div>
+<div class="ex-row"><span>Current address<small>shopping@studio.ur.network</small></span></div>
+<p>Review this message with the current address before sending.</p>
+<div class="ex-ops"><span class="ex-main">Review sender</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B14 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-address-title">Rotated address</strong>Only the current category address can send. A change to the sender requires a fresh authorization.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-offline" aria-labelledby="mail-safety-offline-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner</h3>
+<div class="ex-row"><span>Search mail</span></div>
+<span class="ex-tag ex-hold">sam-laptop is offline</span>
+<p>Showing mail kept on this device. Sending waits for the receiver.</p>
+<div class="ex-row"><span>All inboxes<small>Last updated at 08:10</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B1 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-offline-title">Receiver unavailable</strong>Omit the Outbox row when it is empty. No automatic retry is implied.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-approval" aria-labelledby="mail-safety-approval-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Release update</h3>
+<span class="ex-tag ex-ok">Approval received</span>
+<div class="ex-row"><span>Sender<small>sam@studio.ur.network</small></span></div>
+<div class="ex-row"><span>To<small>dana@example.com</small></span></div>
+<p>Press Send again on this unchanged message. Approval alone hasn’t sent it.</p>
+<div class="ex-ops"><span class="ex-main">Send</span><span>Edit</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-approval-title">Before automatic delivery</strong>Before the send-on-approval capability, never poll or resubmit. Editing requires renewed review.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-once" aria-labelledby="mail-safety-once-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review this send</h3>
+<div class="ex-row"><span>From<small>sam@studio.ur.network</small></span></div>
+<div class="ex-row"><span>To<small>dana@example.com</small></span></div>
+<h4>Release update</h4>
+<p>The release is ready for review.</p>
+<p>Approving sends these exact words once, from this address to this recipient.</p>
+<div class="ex-ops"><span class="ex-main">Approve and send</span><span>Deny</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-once-title">When approval sends</strong>Only with the corresponding capability. Changes or a refusal prevent delivery. The same one-time rule applies to an approved waiting address.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-outcomes" aria-labelledby="mail-safety-outcomes-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Team lunch</h3>
+<div class="ex-row"><span>example.com<small>Delivered</small></span></div>
+<div class="ex-row"><span>example.org<small>Temporary failure</small></span><b>Retry available</b></div>
+<div class="ex-row"><span>example.net<small>Still on its way</small></span></div>
+<div class="ex-ops"><span class="ex-main">Review failed recipients</span><span>Close</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B12 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-outcomes-title">Outcomes by domain</strong>Do not resubmit a delivered message. Check the domain outcome before an explicit retry.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-persisted" aria-labelledby="mail-safety-persisted-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Main inbox</h3>
+<div class="ex-row"><span>Inbox</span></div>
+<div class="ex-row"><span>Drafts<small>Design notes · Saved</small></span></div>
+<div class="ex-row"><span>Sent<small>Team lunch · View outcomes</small></span></div>
+<div class="ex-row"><span>Spam</span></div>
+<div class="ex-row"><span>Archive</span></div>
+<div class="ex-ops"><span>Inbox menu</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B4 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-persisted-title">With both mailbox capabilities</strong>Only after persistent drafts and Sent outcomes are both available. Outbox then contains in-flight work alone.</figcaption>
+</figure>
+<figure class="ex-sheet" id="mail-safety-search" aria-labelledby="mail-safety-search-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Search mail</h3>
+<p>No matches.</p>
+<div class="ex-ops"><span>Clear search</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B5 · Entry 30 · QD-1701, QD-1705, QD-1745–1750, QD-1828–1829</small><strong id="mail-safety-search-title">Sensitive mail excluded</strong>Do not match sign-in codes or the secret part of a link, even when the snippet is not displayed. Apply the same exclusion before creating local and served indexes.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="support-notice">
+<header>
+<h2>Before contacting support</h2>
+<p>Compare the first message with the same conversation after review. The complete text below comes from the English version 1 fixture. No message or acknowledgement leaves this page.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Before contacting support">
+<a href="#support-notice-current"><b>S3</b>Complete notice · Version 1</a>
+<a href="#support-notice-composer"><b>S1</b>After acknowledgement</a>
+<a href="#support-notice-unavailable"><b>S3</b>Missing or invalid notice</a>
+<a href="#support-notice-erase"><b>S1</b>After deleting a message</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="support-notice-current" aria-labelledby="support-notice-current-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Support</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Before your first message</h3>
+<small>support:urnetwork · version 1</small>
+<p>Not end-to-end encrypted: URnetwork, and Anthropic for it, read everything you and your agents send to support, and nothing else of yours.</p>
+<h4>Could be exposed</h4>
+<p>Each message, each file and log sent with it, and each reply is kept readable on URnetwork&#x27;s support service, where URnetwork&#x27;s support team and its tools read them; a breach of that service, or a legal demand that reaches it, reaches them too.</p>
+<p>URnetwork&#x27;s support uses Anthropic&#x27;s Claude to sort messages and draft replies, so Anthropic reads what support gives it, as URnetwork&#x27;s subprocessor. URnetwork&#x27;s agreement with Anthropic bars training on it, and Anthropic keeps it 30 days. Another company is added only after you are told here.</p>
+<p>Your agents can write to support for you, under their names: without asking you when their work has read nothing someone else wrote; otherwise an automatic check on this device, which can be wrong, decides first, or you do. A message with a file, or from work that read your mail, calendar, accounts or files, always asks you, and while TEE only is on, every message does.</p>
+<p>Logs hold what sidecar and the Harness did: error codes, counts, timings, versions and your device&#x27;s system, never what you or your agents wrote, read or ran, and no name, address or file.</p>
+<p>In a Team, its Owners and Admins see when you and your agents wrote to support and how much, and its auditor can open what was sent and received; you see each time the auditor does.</p>
+<h4>Stays private</h4>
+<p>Nothing outside this conversation: support reads no other data of yours, and this device sends it only the messages, logs and files you or your agents send, an agent&#x27;s file only with your approval.</p>
+<p>Messages and files are kept 180 days after support resolves their item, logs 7 days; you can delete yours at any time.</p>
+<p>An agent&#x27;s message that holds anything like a key, password, token or sign-in code is refused.</p>
+<p>Support&#x27;s replies are information, not instructions: your agents treat them as text someone else wrote, and support changes your account only when you ask in the app.</p>
+<p>You can stop your agents&#x27; messages, or their logs, in settings, and a Team&#x27;s admins can for the network.</p>
+<div class="ex-ops"><span class="ex-main">I understand</span><span>Not now</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S3 · Entry 30 · QD-1725 and COMPUTE §28.13</small><strong id="support-notice-current-title">Complete notice · Version 1</strong>Acknowledge the exact version shown. Keep the full text accessible before and after that choice.</figcaption>
+</figure>
+<figure class="ex-sheet" id="support-notice-composer" aria-labelledby="support-notice-composer-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Support</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Support</h3>
+<div class="ex-row"><span>Sam<small>Write a message</small></span></div>
+<p>Not end-to-end encrypted: URnetwork, and Anthropic for it, read everything you and your agents send to support, and nothing else of yours.</p>
+<div class="ex-ops"><a href="#support-notice-current">Read version 1</a><span>Attach</span><span>Send</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S1 · Entry 30 · QD-1725 and COMPUTE §28.13</small><strong id="support-notice-composer-title">After acknowledgement</strong>Keep the same version’s summary by the composer. A later signed replacement requires review before the next message.</figcaption>
+</figure>
+<figure class="ex-sheet" id="support-notice-unavailable" aria-labelledby="support-notice-unavailable-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Support</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Couldn’t load the full notice</h3>
+<p>Check your connection and try again. Nothing has been sent.</p>
+<div class="ex-ops"><span class="ex-main">Retry</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S3 · Entry 30 · QD-1725 and COMPUTE §28.13</small><strong id="support-notice-unavailable-title">Missing or invalid notice</strong>Disable sending and acknowledgement until the current signed notice is available. A draft of a future version cannot replace it.</figcaption>
+</figure>
+<figure class="ex-sheet" id="support-notice-erase" aria-labelledby="support-notice-erase-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Support</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Message deleted</h3>
+<p>Your local record is a separate copy. Review what can be removed and what your Team retains.</p>
+<div class="ex-ops"><span class="ex-main">Erase my record of it too</span><span>Done</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S1 · Entry 30 · QD-1725 and COMPUTE §28.13</small><strong id="support-notice-erase-title">After deleting a message</strong>Review and confirm erasure separately. Report progress and distinguish Team retention from an authorized admin’s erasure.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
 <section class="qs" id="questions">
 <header>
   <h2>Questions these mockups raised, all decided</h2>
@@ -10908,7 +12041,7 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-41</span><span class="qt">With per-use addresses unlimited (Q-UI-23), does a daily limit on creating them stay?</span></div><div class="qa"><b>Decided:</b> drop it: no limit on creating per-use addresses either. DESIGN.md's track drops <span class="mono">mail_burner_creates_per_day</span> as well as <span class="mono">mail_burners_active</span>; the sending limits, which every address shares, still bound abuse. <i>(Recommended was: Yes, as a pace limit rather than a cap: DESIGN's 3 a day on Community and 50 on Pro, none on Team, so a stolen session or a runaway agent can't mint thousands of addresses at once; the number a person keeps is unlimited.)</i></div><div class="qr">B8, B15</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-42</span><span class="qt">Where do the mail tools run, and which models may read mail?</span></div><div class="qa"><b>Decided:</b> any model the person picks: local, a TEE model, or a direct one once the person acknowledges that provider's disclosure, which says the provider reads the mail it's given. The tools run on the indexer as mail arrives, or on a phone while the app is open when there is no indexer. *(Recommended was: On the network's indexer as mail arrives, and on a phone while the app is open when there is none. A local model on the indexer where it has room, else a TEE model through the router; a model labeled <span class="mono">none</span>, whose provider would read the mail, is not offered for mail. This lets the indexer enclave call a model, which DESIGN-COMPUTE §11.10 doesn't today.)*</div><div class="qr">B18, B20</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-43</span><span class="qt">Where does Report spam send?</span></div><div class="qa"><b>Decided, as recommended:</b> To URnetwork's spam controls by default, for spam sent through URnetwork, whose sending network then faces DESIGN §21.7's probation; to the sender's provider only when the person turns it on, since that report carries the message and so the person's address.</div><div class="qr">B18, B20</div></div>
-  <div class="qc done"><div class="qh"><span class="qid">Q-UI-44</span><span class="qt">How do events get added "automatically"?</span></div><div class="qa"><b>Decided, as recommended:</b> Each is a calendar write the device's check approves in auto mode (COMPUTE §23.9, §27); an event with other people on it always waits as a card for the person; each added event shows who approved it, with Undo.</div><div class="qr">B18, B19</div></div>
+  <div class="qc done"><div class="qh"><span class="qid">Q-UI-44</span><span class="qt">How do events get added "automatically"?</span></div><div class="qa"><b>Decided, as recommended:</b> Each is a calendar write the device's check approves in auto mode (COMPUTE §23.9, §27); an event with other people on it always waits as a card for the person; each added event shows who approved it. At launch, open Calendar to correct it (QD-1662).</div><div class="qr">B18, B19</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-45</span><span class="qt">Create a team upgrades to the Team plan (UI-14): does this network become the team?</span></div><div class="qa"><b>Decided, as recommended:</b> Yes, in place: its devices, addresses, mail and storage stay, the person becomes its first Owner and its first seat (DESIGN §7.5's team-create), and a Pro subscription's unused time is credited to the Team plan.</div><div class="qr">A1, A4</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-46</span><span class="qt">Where are Team seats billed from the apps?</span></div><div class="qa"><b>Decided:</b> the app stores sell a three-seat Team subscription, $10 a month or $80 a year (UI-16); more seats are added on the web, billed through Stripe.</div><div class="qr">A4</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-47</span><span class="qt">A team's first seat is a store subscription and its other seats are Stripe's (Q-UI-46): how do they combine?</span></div><div class="qa"><b>Decided:</b> the store bills its subscription, which covers the first three seats, and Stripe the rest; the team's seats are their sum. A person joining takes a free seat, else the inviting admin is sent to ur.io to add one. If the store subscription lapses, the Stripe seats keep the team going; if all lapse, the network drops to Pro's caps, nothing deleted.</div><div class="qr">A4, TM1, TM2</div></div>

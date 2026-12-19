@@ -4588,6 +4588,8 @@ This section owns `sidecar.Sidecar` (lifecycle, components, events, the outward-
 
 **Programs (CA-109, CA-110, QD-1511).** Use kind 28 `program_share` and kind 29 `program_schedule`. Creating a schedule or widening its scope takes kind 29. Use `Sidecar.Authorize` at action version 5 on an approval-capable device. Neither the safety classifier nor a server gate decides these actions. Look up the effect key on the kind-60 share or the kind-59 schedule naming the approval.
 
+**Template settings (QD-2152, QD-2153, QD-2161).** Kind 29 binds the exact installed release and preview, the separate drafting recipient and each agent’s delivery reviewer, including the disclosed terms and the cost of both checks. A change to eval drafts from the installed program requires a fresh approval for the same schedule. Its sealed `draft_change` card grants no install files, branch, push, pull request or launch. Preserve the trigger and due clock. See DESIGN-COMPUTE §§29.10, 41.7 and 41.19.
+
 **One-click unsubscribe (I-8, QD-1753).** The confirmed one-click unsubscribe is an outward action. Bind the approved effect to the stored message and the exact destination. Require a verified DKIM signature covering both `List-Unsubscribe` and `List-Unsubscribe-Post`. Send the fixed RFC 8058 control value `List-Unsubscribe=One-Click` through the network’s egress as §15.9.2 specifies. Keep the incoming body local. An unrelated valid signature, a changed destination or missing approval authorizes nothing. The live action waits for the gate, signature checks and passkey prerequisite.
 
 ```go
