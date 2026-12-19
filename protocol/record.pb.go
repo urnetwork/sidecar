@@ -939,7 +939,9 @@ type CanonicalAction struct {
 	// kinds 19 to 29, and for kind
 	// 5 with field 49 (§16.3); 6 for a publish setting field 120 or 121
 	// (QD-1510); 7 for a one-publisher TLS re-file, in fields 122 and 123
-	// (QD-1867); approvers that do not know a version refuse it
+	// (QD-1867). Version 8 is kind 15's requested Harness grant
+	// alone, fields 8, 10, 11, 28 and 29 (QD-2084), with scope false.
+	// Approvers that do not know a version refuse it.
 	Scope         bool   `protobuf:"varint,13,opt,name=scope,proto3" json:"scope,omitempty"` // a multi-use template (16.6)
 	RepoId        []byte `protobuf:"bytes,14,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
 	Path          string `protobuf:"bytes,15,opt,name=path,proto3" json:"path,omitempty"`
@@ -1479,16 +1481,18 @@ func (x *CanonicalAction) GetPublishGeneration() []byte {
 
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
 type EnclaveFields struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EnclaveId     []byte                 `protobuf:"bytes,1,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"` // empty on kind 19, whose name rides in field 38
-	Shape         string                 `protobuf:"bytes,3,opt,name=shape,proto3" json:"shape,omitempty"`
-	Provider      string                 `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
-	Label         string                 `protobuf:"bytes,5,opt,name=label,proto3" json:"label,omitempty"`                                      // §4.3's label, as the catalog writes it
-	PricePerHour  uint64                 `protobuf:"varint,6,opt,name=price_per_hour,json=pricePerHour,proto3" json:"price_per_hour,omitempty"` // nano-USD
-	Incarnation   uint64                 `protobuf:"varint,7,opt,name=incarnation,proto3" json:"incarnation,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	EnclaveId      []byte                 `protobuf:"bytes,1,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`
+	Name           string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"` // empty on kind 19, whose name rides in field 38
+	Shape          string                 `protobuf:"bytes,3,opt,name=shape,proto3" json:"shape,omitempty"`
+	Provider       string                 `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
+	Label          string                 `protobuf:"bytes,5,opt,name=label,proto3" json:"label,omitempty"`                                      // §4.3's label, as the catalog writes it
+	PricePerHour   uint64                 `protobuf:"varint,6,opt,name=price_per_hour,json=pricePerHour,proto3" json:"price_per_hour,omitempty"` // nano-USD
+	Incarnation    uint64                 `protobuf:"varint,7,opt,name=incarnation,proto3" json:"incarnation,omitempty"`
+	ReserveMonth   uint32                 `protobuf:"varint,8,opt,name=reserve_month,json=reserveMonth,proto3" json:"reserve_month,omitempty"`         // kind 19 only: 0 legacy, 1 on, 2 off
+	ReserveNanoUsd uint64                 `protobuf:"varint,9,opt,name=reserve_nano_usd,json=reserveNanoUsd,proto3" json:"reserve_nano_usd,omitempty"` // on: 720 times price_per_hour, otherwise zero
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *EnclaveFields) Reset() {
@@ -1566,6 +1570,20 @@ func (x *EnclaveFields) GetPricePerHour() uint64 {
 func (x *EnclaveFields) GetIncarnation() uint64 {
 	if x != nil {
 		return x.Incarnation
+	}
+	return 0
+}
+
+func (x *EnclaveFields) GetReserveMonth() uint32 {
+	if x != nil {
+		return x.ReserveMonth
+	}
+	return 0
+}
+
+func (x *EnclaveFields) GetReserveNanoUsd() uint64 {
+	if x != nil {
+		return x.ReserveNanoUsd
 	}
 	return 0
 }
@@ -9697,7 +9715,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"openRoutes\x12!\n" +
 	"\fvisitor_pays\x18y \x01(\rR\vvisitorPays\x120\n" +
 	"\x14predecessor_grant_id\x18z \x01(\fR\x12predecessorGrantId\x12-\n" +
-	"\x12publish_generation\x18{ \x01(\fR\x11publishGenerationJ\x04\b\x17\x10\x18J\x04\b\x18\x10\x19J\x04\b\x19\x10\x1aJ\x04\b\"\x10#J\x04\b9\x10<J\x04\b=\x10FJ\x04\bG\x10PJ\x04\bQ\x10ZJ\x04\b[\x10x\"\xd2\x01\n" +
+	"\x12publish_generation\x18{ \x01(\fR\x11publishGenerationJ\x04\b\x17\x10\x18J\x04\b\x18\x10\x19J\x04\b\x19\x10\x1aJ\x04\b\"\x10#J\x04\b9\x10<J\x04\b=\x10FJ\x04\bG\x10PJ\x04\bQ\x10ZJ\x04\b[\x10x\"\xa1\x02\n" +
 	"\rEnclaveFields\x12\x1d\n" +
 	"\n" +
 	"enclave_id\x18\x01 \x01(\fR\tenclaveId\x12\x12\n" +
@@ -9706,7 +9724,9 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\bprovider\x18\x04 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05label\x18\x05 \x01(\tR\x05label\x12$\n" +
 	"\x0eprice_per_hour\x18\x06 \x01(\x04R\fpricePerHour\x12 \n" +
-	"\vincarnation\x18\a \x01(\x04R\vincarnation\"s\n" +
+	"\vincarnation\x18\a \x01(\x04R\vincarnation\x12#\n" +
+	"\rreserve_month\x18\b \x01(\rR\freserveMonth\x12(\n" +
+	"\x10reserve_nano_usd\x18\t \x01(\x04R\x0ereserveNanoUsd\"s\n" +
 	"\fBudgetFields\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\fR\aagentId\x12\x16\n" +
 	"\x06period\x18\x02 \x01(\rR\x06period\x12\x16\n" +
