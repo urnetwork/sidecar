@@ -181,6 +181,10 @@ func defaultCurveUses() map[string]curveUse {
 			row: "vendors",
 			why: "an engy receipt's signature, the provider's own",
 		},
+		"infer_tee_seller.go ed25519": {
+			row: curveUseRestsOnNothing,
+			why: "rejects a seller's price key if its hex encoding has the wrong length for an Ed25519 public key",
+		},
 		"mail_auth_canon.go ed25519": {
 			row: "outside",
 			why: "an inbound message's ed25519-sha256 DKIM signature (RFC 8463), the sender's choice",
