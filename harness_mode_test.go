@@ -176,7 +176,9 @@ func newHarnessModeTestWorldWith(t *testing.T, settings *HarnessSettings, extra 
 		HarnessContextJournal: newHarnessSessionJournal(func() (harnessSessionStore, error) { return sessions, nil }),
 	}
 	tools := map[string]*HarnessToolSpec{}
-	for _, name := range []string{"read", "ls", "grep", "find", AgentToolWorkPlan} {
+	// Find is part of the small set. Keep one guided-only tool so a
+	// model transition still has to add or retain a declaration.
+	for _, name := range []string{"read", "ls", "grep", "find", AgentToolWorkPlan, HarnessToolAgentWait} {
 		spec, ok := harnessToolSpecs[name]
 		if !ok {
 			t.Fatalf("no %s tool is registered", name)
@@ -332,14 +334,15 @@ func TestHarnessModeStartsFromTheSignedRecord(t *testing.T) {
 	if want := lean.saltLine + "\n" + harnessLeanPrompt + "\n\n" + harnessModeTestSkillText; leanSystem != want {
 		t.Fatalf("the lean prompt:\n%s", leanSystem)
 	}
-	if want := []string{"read", "ls", "grep", AgentToolWorkPlan}; !slices.Equal(leanTools, want) {
+	if want := []string{"read", "ls", "find", "grep", AgentToolWorkPlan}; !slices.Equal(leanTools, want) {
 		t.Fatalf("the lean tools: %v", leanTools)
 	}
 	guidedSystem, guidedTools := harnessModeTestRequest(t, harnessModeTestRender(t, guided, "Name a color.").request)
 	if want := guided.saltLine + "\n" + harnessModeTestSkillText; guidedSystem != want || strings.Contains(guidedSystem, "tools_load") {
 		t.Fatalf("the guided prompt:\n%s", guidedSystem)
 	}
-	if !slices.Contains(guidedTools, "find") || !slices.Contains(guidedTools, AgentToolWorkPlan) || len(guidedTools) != 5 {
+	if !slices.Contains(guidedTools, "find") || !slices.Contains(guidedTools, AgentToolWorkPlan) ||
+		!slices.Contains(guidedTools, HarnessToolAgentWait) || len(guidedTools) != 6 {
 		t.Fatalf("the guided tools: %v", guidedTools)
 	}
 	if lean.canRemindWorkPlan() || !guided.canRemindWorkPlan() {
@@ -483,7 +486,7 @@ func TestHarnessModeRepinBeforeAdmissionSendsNothing(t *testing.T) {
 		t.Fatalf("the retry's prompt:\n%s", system)
 	}
 	// the lean tools stay declared, the guided set's added
-	if !slices.Contains(tools, "find") || !slices.Contains(tools, "read") {
+	if !slices.Contains(tools, "find") || !slices.Contains(tools, "read") || !slices.Contains(tools, HarnessToolAgentWait) {
 		t.Fatalf("the retry's tools: %v", tools)
 	}
 	changes := world.journal.entries(agent.run.Id(), HarnessPiEntryModelChange)
@@ -517,7 +520,7 @@ func TestHarnessModeSetModelTakesTheModeTransition(t *testing.T) {
 	if want := agent.saltLine + "\n" + harnessLeanPrompt + "\n\n" + harnessModeTestSkillText; system != want {
 		t.Fatalf("the lean prompt after the change:\n%s", system)
 	}
-	if !slices.Contains(tools, "find") || !slices.Contains(tools, AgentToolWorkPlan) {
+	if !slices.Contains(tools, "find") || !slices.Contains(tools, AgentToolWorkPlan) || !slices.Contains(tools, HarnessToolAgentWait) {
 		t.Fatalf("the declared tools after the change: %v", tools)
 	}
 	changes := world.journal.entries(agent.run.Id(), HarnessPiEntryModelChange)
@@ -700,12 +703,12 @@ func TestHarnessModeThroughTheDaemonMethods(t *testing.T) {
 	lean := open("lean-agent", harnessModeTestLeanModel)
 	guided := open("guided-agent", harnessModeTestGuidedModel)
 	leanPrompt := lean.saltLine + "\n" + harnessLeanPrompt + "\n\n" + harnessModeTestSkillText
-	leanTools := []string{"read", "ls", "grep", AgentToolWorkPlan}
+	leanTools := []string{"read", "ls", "find", "grep", AgentToolWorkPlan}
 	if skill, tools := journaledSystem(lean); skill != leanPrompt || !slices.Equal(tools, leanTools) {
 		t.Fatalf("the lean agent's system message:\n%s\n%v", skill, tools)
 	}
 	if skill, tools := journaledSystem(guided); skill != guided.saltLine+"\n"+harnessModeTestSkillText ||
-		len(tools) != 5 || !slices.Contains(tools, "find") {
+		len(tools) != 6 || !slices.Contains(tools, "find") || !slices.Contains(tools, HarnessToolAgentWait) {
 		t.Fatalf("the guided agent's system message:\n%s\n%v", skill, tools)
 	}
 	settings := DefaultHarnessSettings()
@@ -771,7 +774,7 @@ func TestHarnessModeReopenTakesTheRecordedMode(t *testing.T) {
 	if again.Run().Id() != agent.Run().Id() || !again.leanMode() || again.canRemindWorkPlan() {
 		t.Fatal("the reopened run did not take its recorded lean mode")
 	}
-	if want := []string{"read", "ls", "grep", AgentToolWorkPlan}; !slices.Equal(again.toolSet.names, want) {
+	if want := []string{"read", "ls", "find", "grep", AgentToolWorkPlan}; !slices.Equal(again.toolSet.names, want) {
 		t.Fatalf("the reopened lean tools: %v", again.toolSet.names)
 	}
 	world.prompt(t, again, "Name a shape.")
@@ -1002,7 +1005,7 @@ func TestHarnessModeSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
 
 	// a lean run moved to the guided model adds the guided set's other tools in the mode's patch and the messages after it
 	lean := world.agent(t, harnessModeTestLeanModel)
-	leanTools := []string{"read", "ls", "grep", AgentToolWorkPlan}
+	leanTools := []string{"read", "ls", "find", "grep", AgentToolWorkPlan}
 	if started := world.systems(lean); len(started) != 1 || !slices.Equal(harnessModeTestDeclared(t, settings, started), leanTools) {
 		t.Fatalf("the lean start's %d system messages", len(started))
 	}
@@ -1087,7 +1090,7 @@ func TestHarnessModeChangeRefusesAnUnrecordableDeclarationWhole(t *testing.T) {
 	}
 
 	lean := world.agent(t, harnessModeTestLeanModel)
-	leanTools := []string{"read", "ls", "grep", AgentToolWorkPlan}
+	leanTools := []string{"read", "ls", "find", "grep", AgentToolWorkPlan}
 	started := world.systems(lean)
 	if len(started) != 1 || !slices.Equal(harnessModeTestDeclared(t, settings, started), leanTools) {
 		t.Fatalf("the lean start's %d system messages", len(started))
