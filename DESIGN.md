@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1095 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -180,7 +180,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-54"></a>54 | 2026-11-03 | [Q-MAIL-5](#1513-open-questions) | Disclose that team receivers see inbound mail in transit; teams designate receivers. Superseded by [owner decision 58](#od-58). | §7, §15 |
 | <a id="od-55"></a>55 | 2026-11-03 | [Q-TEAM-2](#715-open-questions) | New team networks only, in v1; no in-place conversion. Superseded by [owner decision 934](#od-934): Create a team converts a personal network in place. | §1, §5, §7, §8, §9 |
 | <a id="od-56"></a>56 | 2026-11-03 | [Q-TEAM-3](#715-open-questions) | SCIM provisioning is in Team v1. | §7 |
-| <a id="od-57"></a>57 | 2026-11-03 | [Q-MCP-2](#1614-open-questions) | Bare `ur` speaks MCP when stdin is not a terminal and prints help on a terminal. | §1, §3, §5, §16 |
+| <a id="od-57"></a>57 | 2026-11-03 | [Q-MCP-2](#1614-open-questions) | Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help. | §1, §3, §5, §16 |
 | <a id="od-58"></a>58 | 2026-11-03 | [Q-MAIL-5](#1513-open-questions) | Each team chooses designated receivers or per-member receivers with their own mail subdomains. Supersedes [owner decision 54](#od-54). | §1, §3, §7, §8, §9, §12, §13, §15, §22 |
 | <a id="od-59"></a>59 | 2026-11-03 | [Q-CTX-3](#113-open-questions), [Q-TLS-5](#1313-open-questions), [Q-SOCK-3](#913-open-questions), [Q-TRUST-3](#215-open-questions), [Q-CORE-3](#513-open-questions), [Q-ACL-8](#815-open-questions), [Q-KEYS-4](#1012-open-questions), [Q-KEYS-12](#1012-open-questions) | Answers implied by earlier entries, recorded without being asked; the gkm values of Q-KEYS-12 were confirmed by [owner decision 115](#od-115). | §1, §2, §3, §5, §6, §7, §8, §9, §10, §11, §13 |
 | <a id="od-60"></a>60 | 2026-11-03 | X12; [Q-KEYS-3](#1012-open-questions) | One MLS group per evs repo; reader and writer grants map onto group membership. Amended by [owner decision 114](#od-114): member devices are leaves, and agents hold wraps; [owner decision 144](#od-144) adds member devices past a network's first 1,000, which read the config group by wraps. Reversed by [owner decision 610](#od-610) for v0: every reader holds wraps until MLS returns. | §1, §3, §8, §10, §11, §16 |
@@ -980,6 +980,167 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-932"></a>932 | 2026-11-27 | A full export | The first release exports Burner's mail and logins and the agents' record beside `ur evs export`. | §1, §15, §16 |
 | <a id="od-933"></a>933 | 2026-11-27 | The guided team setup | Plans a team's network, runs each step on its devices, ends with a pass-or-fail check and a handover. | §1, §7 |
 | <a id="od-934"></a>934 | 2026-11-30 | Create a team converts in place | team-create turns the caller's personal network into a team, keeping its clients, config, addresses and storage. | §1, §7, §15, §20 |
+| <a id="od-935"></a>935 | 2026-12-01 | CO-52 · Where can an attached model run? | Advertise the models available through the person's attached harness and route requests back to that session. | DESIGN-COMPUTE.md |
+| <a id="od-936"></a>936 | 2026-12-03 | CO-54 · How does a person use an existing plan? | Connect the person's supported subscriptions and share access across their authorized devices. | DESIGN-COMPUTE.md |
+| <a id="od-937"></a>937 | 2026-12-03 | CO-55 · Where do model calls leave? | Offer a separate choice of exit for model calls, including this device and named exits. | DESIGN-COMPUTE.md |
+| <a id="od-938"></a>938 | 2026-12-04 | CO-56 · How much guidance does a model need? | Let proven models pace their work with fewer instructions. CO-95 and CO-96 define the current strength rules. | DESIGN-COMPUTE.md |
+| <a id="od-939"></a>939 | 2026-12-04 | CO-57 · How are guidance and pacing selected? | Keep the selected model's measured profile in the catalog and apply its pacing rules. | DESIGN-COMPUTE.md |
+| <a id="od-940"></a>940 | 2026-12-04 | CO-58 · How can small models get more done? | Use the Harness's tools and amplifiers to improve work per call. | DESIGN-COMPUTE.md |
+| <a id="od-941"></a>941 | 2026-12-04 | CO-59 · Which amplifiers ship together? | Use the amplifier settings and controls in the recorded answers. | DESIGN-COMPUTE.md |
+| <a id="od-942"></a>942 | 2026-12-04 | CO-60 · How does the picker explain a mentor? | Show the value and incremental cost of pairing a stronger mentor with a less expensive model. | DESIGN-COMPUTE.md |
+| <a id="od-943"></a>943 | 2026-12-04 | CO-61 · What does bare ur do on a terminal? | Open the console. Keep explicit help and nonterminal MCP. This changes decision 57. | DESIGN-COMPUTE.md |
+| <a id="od-944"></a>944 | 2026-12-04 | CO-62 · How does the console introduce its features? | Open with a short guide to making better use of the person's AI. | DESIGN-COMPUTE.md |
+| <a id="od-945"></a>945 | 2026-12-04 | CO-63 · How do console keys work? | Keep key meanings stable as focus moves between prompt, history and controls. | DESIGN-COMPUTE.md |
+| <a id="od-946"></a>946 | 2026-12-05 | CO-64 · How does rg search EVS? | Search authorized EVS refs and workspace files using ripgrep arguments and index narrowing. | DESIGN-COMPUTE.md |
+| <a id="od-947"></a>947 | 2026-12-05 | CO-65 · How does the Harness preserve the person's intent? | Retain the original asks across partial plans and check them at delivery. | DESIGN-COMPUTE.md |
+| <a id="od-948"></a>948 | 2026-12-05 | CO-66 · Where are patterns confirmed? | Support regex search locally. Phones without the text report possible matches. | DESIGN-COMPUTE.md |
+| <a id="od-949"></a>949 | 2026-12-06 | CO-67 · How can work proceed during a wait? | Park a blocked call and continue independent work. | DESIGN-COMPUTE.md |
+| <a id="od-950"></a>950 | 2026-12-06 | CO-68 · When do related requests share a session? | Use the recorded Auto rules for dependent work and new sessions, preserving explicit choice. | DESIGN-COMPUTE.md |
+| <a id="od-951"></a>951 | 2026-12-06 | CO-69 · How does an agent use a deadline? | Track time, plan a first pass and revisit the result while the budget permits. | DESIGN-COMPUTE.md |
+| <a id="od-952"></a>952 | 2026-12-06 | CO-70 · How should a run use available cores? | Split independent build and test work within the host's limits. | DESIGN-COMPUTE.md |
+| <a id="od-953"></a>953 | 2026-12-06 | CO-71 · How should the deadline appear? | Keep estimates and overdue state visible through the run and its final pass. | DESIGN-COMPUTE.md |
+| <a id="od-954"></a>954 | 2026-12-07 | CO-72 · What happens to unfinished work? | File open questions and work as threads that remain visible until resolved. | DESIGN-COMPUTE.md |
+| <a id="od-955"></a>955 | 2026-12-07 | CO-73 · How does a person resolve threads? | Offer Finish and Drop, one preview and approval for a batch, and a 30-day archive after Drop. | DESIGN-COMPUTE.md |
+| <a id="od-956"></a>956 | 2026-12-07 | CO-74 · What happens when a token appears in history? | Ask once and apply redaction to subsequent use and the affected history. | DESIGN-COMPUTE.md |
+| <a id="od-957"></a>957 | 2026-12-07 | CO-75 · How do redaction and private input interact? | Use the selected checks and the human-only input rules together. | DESIGN-COMPUTE.md |
+| <a id="od-958"></a>958 | 2026-12-07 | CO-76 · How can a person supply a secret to a tool? | Show the exact stand-in call and supply the value privately for the authorized use. | DESIGN-COMPUTE.md |
+| <a id="od-959"></a>959 | 2026-12-07 | CO-77 · How does a person install or remove the tools? | Keep setup short and provide removal for each supported harness. | DESIGN-COMPUTE.md |
+| <a id="od-960"></a>960 | 2026-12-07 | CO-78 · How are files found and edited? | Find by name or a session's description, open a version and protect drafts on save. | DESIGN-COMPUTE.md |
+| <a id="od-961"></a>961 | 2026-12-07 | CO-79 · How should installation handle harnesses? | Follow the selected setup and removal choices for each harness. | DESIGN-COMPUTE.md |
+| <a id="od-962"></a>962 | 2026-12-07 | CO-80 · How does a file move from history to an editor? | Use the selected file links, preview and conflict handling. | DESIGN-COMPUTE.md |
+| <a id="od-963"></a>963 | 2026-12-07 | CO-81 · How does a person diagnose setup? | Provide one diagnostic command covering the installed integrations. | DESIGN-COMPUTE.md |
+| <a id="od-964"></a>964 | 2026-12-07 | CO-82 · Can a provider without a subnet join? | Prepare a verified provider path with separate launch gates. Partner P remains deferred under QD-1836. | DESIGN-COMPUTE.md |
+| <a id="od-965"></a>965 | 2026-12-07 | CO-83 · How are new partners identified and paid? | Keep the partner codename and payment conditions. CO-85 and CO-97 amend Chutes. QD-1836 defers Partner P. | DESIGN-COMPUTE.md |
+| <a id="od-966"></a>966 | 2026-12-07 | CO-84 · Which additional provider is in scope? | Include Chutes subject to its verification and funding gates. | DESIGN-COMPUTE.md |
+| <a id="od-967"></a>967 | 2026-12-07 | CO-85 · Can Chutes accept direct payment? | Allow USDC where needed. CO-97 makes it the fallback. | DESIGN-COMPUTE.md |
+| <a id="od-968"></a>968 | 2026-12-08 | CO-86 · Which mail records need checking? | Check authentication and delivery records across Burner and the network's domains. | DESIGN-COMPUTE.md |
+| <a id="od-969"></a>969 | 2026-12-08 | CO-87 · Whose domains are covered? | Include Team custom domains and distinguish operator-managed repairs from the person's DNS work. | DESIGN-COMPUTE.md |
+| <a id="od-970"></a>970 | 2026-12-08 | CO-88 · Who can manage DMARC? | Offer scheduled management after the person opts in. | DESIGN-COMPUTE.md |
+| <a id="od-971"></a>971 | 2026-12-08 | CO-89 · How are model combinations suggested? | Use the benchmark's goodput results to choose combinations. | DESIGN-COMPUTE.md |
+| <a id="od-972"></a>972 | 2026-12-08 | CO-90 · How are projected gains labeled? | Label projections explicitly and replace them with measurements when available. | DESIGN-COMPUTE.md |
+| <a id="od-973"></a>973 | 2026-12-08 | CO-91 · Where is the model picker defined? | Keep the picker behavior consistent across all surfaces. | DESIGN-COMPUTE.md |
+| <a id="od-974"></a>974 | 2026-12-08 | CO-92 · Where does the local model appear? | Show the free local option alongside remote models and in comparisons. | DESIGN-COMPUTE.md |
+| <a id="od-975"></a>975 | 2026-12-08 | CO-93 · How are programs created from templates? | Ship templates whose checks are maintained as code. | DESIGN-COMPUTE.md |
+| <a id="od-976"></a>976 | 2026-12-08 | CO-94 · Which templates come first? | Begin with the six selected templates, including their review and installation rules. | DESIGN-COMPUTE.md |
+| <a id="od-977"></a>977 | 2026-12-08 | CO-95 · How is a model's strength used? | Use strong and weak harnesses selected from benchmark behavior. | DESIGN-COMPUTE.md |
+| <a id="od-978"></a>978 | 2026-12-08 | CO-96 · What happens before a model is measured? | Use the recorded fallback classifications until benchmark data is available. | DESIGN-COMPUTE.md |
+| <a id="od-979"></a>979 | 2026-12-08 | CO-97 · Which rail pays Chutes first? | Pay in gamma first from the compute balance. Use USDC only as fallback. | DESIGN-COMPUTE.md |
+| <a id="od-980"></a>980 | 2026-12-09 | CO-98 · How can a skill repository run? | Import it as a program in an enclave of its own. | DESIGN-COMPUTE.md |
+| <a id="od-981"></a>981 | 2026-12-09 | CO-99 · What can an import access? | Use the recorded first-version scope, boundaries and approvals. | DESIGN-COMPUTE.md |
+| <a id="od-982"></a>982 | 2026-12-09 | CO-100 · How does a person start an import? | Offer the same import flow in apps and CLI, with a manifest and staged setup. | DESIGN-COMPUTE.md |
+| <a id="od-983"></a>983 | 2026-12-09 | CO-101 · When does an imported change need approval? | Use the recorded notice and approval sequence for setup and updates. | DESIGN-COMPUTE.md |
+| <a id="od-984"></a>984 | 2026-12-09 | CO-102 · When is a repository licence checked? | Check at install and on upgrade against the selected source. | DESIGN-COMPUTE.md |
+| <a id="od-985"></a>985 | 2026-12-09 | CO-103 · Who pays a direct provider's overrun? | Charge the network the full amount the direct provider bills. | DESIGN-COMPUTE.md |
+| <a id="od-986"></a>986 | 2026-12-09 | CO-104 · Can a provider continue after exceeding budget? | Alert the network and ask before further use under the overrun rules. | DESIGN-COMPUTE.md |
+| <a id="od-987"></a>987 | 2026-12-09 | CO-105 · How does Linux ur update itself? | Verify the signed sums before switching and test the replacement. | DESIGN-COMPUTE.md |
+| <a id="od-988"></a>988 | 2026-12-09 | CO-106 · When does the overrun change apply? | Deliver the revised treatment in the second pass. | DESIGN-COMPUTE.md |
+| <a id="od-989"></a>989 | 2026-12-09 | CO-107 · When does the updater ship? | Include updates before the merge with M6. | DESIGN-COMPUTE.md |
+| <a id="od-990"></a>990 | 2026-12-10 | CO-108 · Can a person use a Google AI plan? | Connect the person's existing Google AI plan through their own supported runtime. | DESIGN-COMPUTE.md |
+| <a id="od-991"></a>991 | 2026-12-10 | CO-109 · Where does the Google plan run? | Use the person's own Antigravity signed in on their device. | DESIGN-COMPUTE.md |
+| <a id="od-992"></a>992 | 2026-12-10 | CO-110 · How is unwanted Burner mail reviewed? | Offer a guided cleanup of likely spam and mailing lists. | DESIGN-COMPUTE.md |
+| <a id="od-993"></a>993 | 2026-12-10 | CO-111 · What happens after a block? | Bounce blocked mail and keep any unsubscribe or reply under its own approval. | DESIGN-COMPUTE.md |
+| <a id="od-994"></a>994 | 2026-12-11 | CO-112 · How can a person keep work from a model lab? | Apply the requested provider restrictions to each route and handoff. | DESIGN-COMPUTE.md |
+| <a id="od-995"></a>995 | 2026-12-11 | CO-113 · Which seller runs a verified call? | Select eligible verified sellers by price under the stated placement rules. | DESIGN-COMPUTE.md |
+| <a id="od-996"></a>996 | 2026-12-11 | CO-114 · Which Harness improvements should be adopted? | Bring the selected Harness2 behavior into sidecar's own Harness. | DESIGN-COMPUTE.md |
+| <a id="od-997"></a>997 | 2026-12-11 | CO-115 · How far does the provider fence extend? | Apply the selected disclosure and TEE rules to everything sidecar hands to the labs. | DESIGN-COMPUTE.md |
+| <a id="od-998"></a>998 | 2026-12-11 | CO-116 · Which sellers may compete? | Apply the recorded attestation, placement and custody rules before ranking sellers. | DESIGN-COMPUTE.md |
+| <a id="od-999"></a>999 | 2026-12-11 | CO-117 · Which Harness remains? | Remove PiG before merge and keep the selected refinements in sidecar's Harness. Supersedes QD-1649. | DESIGN-COMPUTE.md |
+| <a id="od-1000"></a>1000 | 2026-12-15 | CO-118 · When is a compute upgrade offered? | Offer an upgrade when the balance cannot fund the requested action. | DESIGN-COMPUTE.md |
+| <a id="od-1001"></a>1001 | 2026-12-15 | CO-119 · How is enclave time funded? | Reserve a month of service at startup. | DESIGN-COMPUTE.md |
+| <a id="od-1002"></a>1002 | 2026-12-15 | CO-120 · Which purchase and shape choices ship? | Include the smallest shape and crypto purchases with monthly compute tiers. | DESIGN-COMPUTE.md |
+| <a id="od-1003"></a>1003 | 2026-12-15 | CO-121 · Where are prices shown? | Show current tier prices across the apps. | DESIGN-COMPUTE.md |
+| <a id="od-1004"></a>1004 | 2026-12-15 | CO-122 · What do Team and compute subscriptions include? | Include Pro in compute tiers and apply the defined Team billing rules. | DESIGN-COMPUTE.md |
+| <a id="od-1005"></a>1005 | 2026-12-15 | CO-123 · How are plans compared? | Use the six plans in the selected order. | DESIGN-COMPUTE.md |
+| <a id="od-1006"></a>1006 | 2026-12-15 | CO-124 · How is pay as you go billed? | Use Stripe metered billing for eligible customers. | DESIGN-COMPUTE.md |
+| <a id="od-1007"></a>1007 | 2026-12-15 | CO-125 · Which storage is included? | Distinguish Community and Pro entitlements from billed hosted storage. | DESIGN-COMPUTE.md |
+| <a id="od-1008"></a>1008 | 2026-12-15 | CO-126 · How is storage priced? | Use $0.05 per GB-month under the defined storage policy. | DESIGN-COMPUTE.md |
+| <a id="od-1009"></a>1009 | 2026-12-15 | CO-127 · How is the price list denominated? | Quote private models per ten million tokens and show plan allowances in compute credits. | DESIGN-COMPUTE.md |
+| <a id="od-1010"></a>1010 | 2026-12-15 | CO-128 · What does the comparison call billing? | Use the compute credits and pay as you go row. | DESIGN-COMPUTE.md |
+| <a id="od-1011"></a>1011 | 2026-12-15 | CO-129 · Which tier and billing choices apply? | Use the recorded answers for tier scope, purchases and usage. | DESIGN-COMPUTE.md |
+| <a id="od-1012"></a>1012 | 2026-12-15 | CO-130 · Which plans can use custom domains? | Allow custom domains on every plan. | DESIGN-COMPUTE.md |
+| <a id="od-1013"></a>1013 | 2026-12-15 | CO-131 · Which networking features are common? | Include TLS edge, mail, IP routing and connected harnesses on every plan. | DESIGN-COMPUTE.md |
+| <a id="od-1014"></a>1014 | 2026-12-15 | CO-132 · How are mentor and reviewer distinguished? | Separate guidance during a run from independent review at delivery. | DESIGN-COMPUTE.md |
+| <a id="od-1015"></a>1015 | 2026-12-15 | CO-133 · When does independent review run? | Offer independent review at delivery for programs and unattended work, by another family by default. | DESIGN-COMPUTE.md |
+| <a id="od-1016"></a>1016 | 2026-12-15 | CO-134 · What follows a failed review? | Apply the recorded retry and human-decision rules, including the seven-day wait. | DESIGN-COMPUTE.md |
+| <a id="od-1017"></a>1017 | 2026-12-15 | CO-135 · How should the Harness use cached inputs? | Reuse eligible stable prefixes to reduce input charges. | DESIGN-COMPUTE.md |
+| <a id="od-1018"></a>1018 | 2026-12-15 | CO-136 · What is cache efficiency for? | Optimize total cost with reusable context and explicit cache-write prices. | DESIGN-COMPUTE.md |
+| <a id="od-1019"></a>1019 | 2026-12-15 | CO-137 · What cache performance is measured? | Use a 95% goal and an 80% floor with the selected measurement rules. | DESIGN-COMPUTE.md |
+| <a id="od-1020"></a>1020 | 2026-12-16 | CO-138 · How is retention funded? | Reserve through the maximum applicable retention period, even for bytes deleted today. | DESIGN-COMPUTE.md |
+| <a id="od-1021"></a>1021 | 2026-12-16 | CO-139 · What does the reserve cover? | Apply the selected retention period to every billable byte. | DESIGN-COMPUTE.md |
+| <a id="od-1022"></a>1022 | 2026-12-16 | CO-140 · When do credits expire? | The free balance expires one year after the latest purchase, pay-as-you-go block or plan grant, including an App Store grant. Reserves never expire. Promotions keep their 30 days. | DESIGN-COMPUTE.md |
+| <a id="od-1023"></a>1023 | 2026-11-27 | CO-143 · What can launch on Cathedral? | Offer own cloud and Cathedral as provided, disclosing command access. Preserve the separate TEE gates. | DESIGN-COMPUTE.md |
+| <a id="od-1024"></a>1024 | 2026-11-30 | UI-23 · Which sharing paths need a short flow? | Offer the requested sharing actions with sign-in and audience review. | DESIGN-UI.md |
+| <a id="od-1025"></a>1025 | 2026-12-01 | UI-24 · Where is Community storage kept? | Explain local EVS storage and the role of each paired device. | DESIGN-UI.md |
+| <a id="od-1026"></a>1026 | 2026-12-01 | UI-25 · How can a person keep a persistent indexer? | Offer setup in the person's own cloud with its access and billing disclosures. | DESIGN-UI.md |
+| <a id="od-1027"></a>1027 | 2026-12-01 | UI-26 · What belongs on the desktop menu? | Show peer clients and active listeners with the actions available for each. | DESIGN-UI.md |
+| <a id="od-1028"></a>1028 | 2026-12-03 | UI-27 · How do programs show activity? | Give each program a progress bar and a separate busy state. | DESIGN-UI.md |
+| <a id="od-1029"></a>1029 | 2026-12-03 | UI-28 · How do program steps update? | Show the current plan and its item lists, including revised estimates and frozen states. | DESIGN-UI.md |
+| <a id="od-1030"></a>1030 | 2026-12-04 | UI-29 · How is a second model paired? | Make pairing easy to set up from the model controls. | DESIGN-UI.md |
+| <a id="od-1031"></a>1031 | 2026-12-04 | UI-30 · How is the pairing choice presented? | Use the selected pairing control in the Harness UI. | DESIGN-UI.md |
+| <a id="od-1032"></a>1032 | 2026-12-04 | UI-31 · How does the UI explain the benefit? | Explain how a stronger model can help a less expensive one and what the added calls cost. | DESIGN-UI.md |
+| <a id="od-1033"></a>1033 | 2026-12-04 | UI-32 · What opens on a terminal? | Launch the Harness console with history, prompt and controls. | DESIGN-UI.md |
+| <a id="od-1034"></a>1034 | 2026-12-04 | UI-33 · How is the CLI introduced? | Lead with the benefits and examples on the CLI page. UI-37 sets the final heading. | DESIGN-UI.md |
+| <a id="od-1035"></a>1035 | 2026-12-04 | UI-34 · What does the console show first? | Show a brief welcome and feature guide. | DESIGN-UI.md |
+| <a id="od-1036"></a>1036 | 2026-12-04 | UI-35 · Which launch controls and claims apply? | Provide a Stop control and tie numerical claims to evidence, subject to UI-50's projection labels. | DESIGN-UI.md |
+| <a id="od-1037"></a>1037 | 2026-12-04 | UI-36 · Can Escape stop an agent? | Keep cancellation explicit and key meanings stable. | DESIGN-UI.md |
+| <a id="od-1038"></a>1038 | 2026-12-04 | UI-37 · What is the CLI heading? | Use “Get more from your AI”. | DESIGN-UI.md |
+| <a id="od-1039"></a>1039 | 2026-12-04 | UI-38 · Which delivery benefit belongs on the CLI page? | Describe continuous deployment and user support within the supported workflows. | DESIGN-UI.md |
+| <a id="od-1040"></a>1040 | 2026-12-04 | UI-39 · How is CLI privacy described? | Name built-in encryption tools for files, email and private models. | DESIGN-UI.md |
+| <a id="od-1041"></a>1041 | 2026-12-04 | UI-40 · Which model integrations are listed? | List supported providers and disclose the required type of access. | DESIGN-UI.md |
+| <a id="od-1042"></a>1042 | 2026-12-04 | UI-41 · How are integrations grouped? | Separate models, enclaves and private infrastructure. | DESIGN-UI.md |
+| <a id="od-1043"></a>1043 | 2026-12-04 | UI-42 · What can the audit line claim? | Use “Full audit trail” for the supported record scope. | DESIGN-UI.md |
+| <a id="od-1044"></a>1044 | 2026-12-04 | UI-43 · How much landing-page copy is needed? | Keep the landing page minimal and the connection action easy to find. | DESIGN-UI.md |
+| <a id="od-1045"></a>1045 | 2026-12-06 | UI-44 · When is parallel scheduling advertised? | Include the parallel-work benefit with the second-pass scheduler. | DESIGN-UI.md |
+| <a id="od-1046"></a>1046 | 2026-12-07 | UI-45 · How are unfinished items kept visible? | Keep an indicator for open questions and unfinished work. | DESIGN-UI.md |
+| <a id="od-1047"></a>1047 | 2026-12-07 | UI-46 · How are open threads explained on the CLI page? | Explain that unfinished work stays visible until the person decides. | DESIGN-UI.md |
+| <a id="od-1048"></a>1048 | 2026-12-07 | UI-47 · What can the CLI page say about secrets? | Explain private entry and stand-ins without revealing the value. | DESIGN-UI.md |
+| <a id="od-1049"></a>1049 | 2026-12-07 | UI-48 · How does a person inspect a file? | Use an open command, a preview card and an editor for the selected version. | DESIGN-UI.md |
+| <a id="od-1050"></a>1050 | 2026-12-08 | UI-49 · When do DNS warnings appear? | Check records regularly and prompt for a needed change. | DESIGN-UI.md |
+| <a id="od-1051"></a>1051 | 2026-12-08 | UI-50 · How should performance gains appear? | Place labeled multiplier tags beside recommended combinations. | DESIGN-UI.md |
+| <a id="od-1052"></a>1052 | 2026-12-09 | UI-51 · How are skills discovered? | Offer a curated Featured skills panel at installation. | DESIGN-UI.md |
+| <a id="od-1053"></a>1053 | 2026-12-09 | UI-52 · How does a person learn about an overrun? | Show the overrun and ask about continued use of the provider. | DESIGN-UI.md |
+| <a id="od-1054"></a>1054 | 2026-12-10 | UI-53 · How is inbox cleanup reviewed? | Show likely spam and lists in a review carousel with progress. | DESIGN-UI.md |
+| <a id="od-1055"></a>1055 | 2026-12-15 | UI-54 · What opens when a balance falls short? | Offer the appropriate subscription or top-up path from the blocked action. | DESIGN-UI.md |
+| <a id="od-1056"></a>1056 | 2026-12-15 | UI-55 · How are subscriptions compared? | Show the six plans and their compute prices on the products page. | DESIGN-UI.md |
+| <a id="od-1057"></a>1057 | 2026-12-15 | UI-56 · How are Community and Pro described? | Label their self-service cloud and compute access accurately. | DESIGN-UI.md |
+| <a id="od-1058"></a>1058 | 2026-12-15 | UI-57 · Which units appear on the products page? | Show private model prices per ten million tokens and monthly compute in credits. | DESIGN-UI.md |
+| <a id="od-1059"></a>1059 | 2026-12-15 | UI-58 · How is the product summarized? | Use the owner's revised short description of the app. | DESIGN-UI.md |
+| <a id="od-1060"></a>1060 | 2026-12-15 | UI-59 · What scope can an encryption claim have? | Describe feature-specific protection and retain the later refinements in UI-60 and UI-70. | DESIGN-UI.md |
+| <a id="od-1061"></a>1061 | 2026-12-15 | UI-60 · Where are the limits of privacy shown? | Explain encryption together with feature-specific access. UI-70 updates the summary. | DESIGN-UI.md |
+| <a id="od-1062"></a>1062 | 2026-12-15 | UI-61 · How is independent review offered? | Offer optional review at delivery for programs and unattended work. | DESIGN-UI.md |
+| <a id="od-1063"></a>1063 | 2026-12-15 | UI-62 · What does the product illustration include? | Keep the phone stack and add the surrounding compute infrastructure. | DESIGN-UI.md |
+| <a id="od-1064"></a>1064 | 2026-12-15 | UI-63 · Which layers appear? | Show routing, TLS edge, mail, EVS, connected harnesses, enclaves and the app layers. | DESIGN-UI.md |
+| <a id="od-1065"></a>1065 | 2026-12-15 | UI-64 · What belongs at the bottom of the stack? | Put routing and connected harnesses at the base. | DESIGN-UI.md |
+| <a id="od-1066"></a>1066 | 2026-12-15 | UI-65 · What labels the product stack? | Use “Privacy Super App” with a short supporting sentence. | DESIGN-UI.md |
+| <a id="od-1067"></a>1067 | 2026-12-15 | UI-66 · Where is the SDK shown? | Place the SDK between the network and app layers. | DESIGN-UI.md |
+| <a id="od-1068"></a>1068 | 2026-12-15 | UI-67 · How is a selected layer emphasized? | Open extra space around the selected layer. | DESIGN-UI.md |
+| <a id="od-1069"></a>1069 | 2026-12-15 | UI-68 · What happens at the base? | Extend connector rings from the base with the requested privacy caption. | DESIGN-UI.md |
+| <a id="od-1070"></a>1070 | 2026-12-16 | UI-69 · How should the selection stay visible? | Move upper layers up and back and surround the whole stack with rings. | DESIGN-UI.md |
+| <a id="od-1071"></a>1071 | 2026-12-16 | UI-70 · What is the final encryption line? | Describe encryption designed for each feature. Retain the feature's access disclosures. | DESIGN-UI.md |
+| <a id="od-1072"></a>1072 | 2026-12-16 | UI-71 · What is the price comparison against? | Show comparable frontier model costs in the same token units. | DESIGN-UI.md |
+| <a id="od-1073"></a>1073 | 2026-12-16 | UI-72 · Which community builds appear? | Keep community builds in the catalog, including the selected uncensored options. | DESIGN-UI.md |
+| <a id="od-1074"></a>1074 | 2026-12-16 | UI-73 · What is the displayed input price? | Blend ordinary and cached input using the expected mix, with details on tap. | DESIGN-UI.md |
+| <a id="od-1075"></a>1075 | 2026-12-16 | UI-74 · How should the connector fit? | Size the outer connector to surround the network nodes. | DESIGN-UI.md |
+| <a id="od-1076"></a>1076 | 2026-12-16 | UI-75 · How is context capacity expressed? | List a binary context size for each model. | DESIGN-UI.md |
+| <a id="od-1077"></a>1077 | 2026-12-16 | UI-76 · How are models connected to work? | Show representative tasks for each compared model. | DESIGN-UI.md |
+| <a id="od-1078"></a>1078 | 2026-12-16 | UI-77 · How is the local model included? | List local inference and explain remote use while the person's device is connected. | DESIGN-UI.md |
+| <a id="od-1079"></a>1079 | 2026-12-16 | UI-78 · How are device-dependent capacities shown? | Give a reasonable range for capabilities that vary by device. | DESIGN-UI.md |
+| <a id="od-1080"></a>1080 | 2026-12-16 | UI-79 · Which examples guide model choice? | Use concrete work categories that correspond to real cost centers. | DESIGN-UI.md |
+| <a id="od-1081"></a>1081 | 2026-12-16 | UI-80 · What names the local model? | Show its actual model name. | DESIGN-UI.md |
+| <a id="od-1082"></a>1082 | 2026-12-16 | UI-81 · How are model strengths described? | State the tasks each model handles well. | DESIGN-UI.md |
+| <a id="od-1083"></a>1083 | 2026-12-16 | UI-82 · Where is local inference compared? | Include the local model for research, web search and personal information tasks. | DESIGN-UI.md |
+| <a id="od-1084"></a>1084 | 2026-12-16 | UI-83 · How are lower results described? | Remove the unsupported comparative slogan. | DESIGN-UI.md |
+| <a id="od-1085"></a>1085 | 2026-12-16 | UI-84 · Which costs do compute credits cover? | Explain remote models, enclaves, web search and storage together. | DESIGN-UI.md |
+| <a id="od-1086"></a>1086 | 2026-12-16 | UI-85 · Which examples distinguish Gemma and Qwen? | Use Quick research for Gemma 4 and Sales operations for Qwen4 35B A3B. | DESIGN-UI.md |
+| <a id="od-1087"></a>1087 | 2026-12-02 | QD-1680 · Which end reason counts as a chosen downgrade? | Count only a market-recorded customer cancellation. Treat other ends as lapses and keep the recorded reason. | DESIGN §20 |
+| <a id="od-1088"></a>1088 | 2026-12-02 | QD-1681 · Can Community choose a bridge block? | Derive the Community block and addresses and refuse a custom block. | DESIGN §17 |
+| <a id="od-1089"></a>1089 | 2026-12-02 | QD-1682 · What remains after removal of a store indexer? | Leave the other devices as unpaired islands and use the ordinary pairing flow. | DESIGN §7 |
+| <a id="od-1090"></a>1090 | 2026-12-02 | QD-1683 · Who proves a paired desktop's sends? | When a phone receives mail, the paired desktop proves its own sends and the receiver files copies. | DESIGN §15 |
+| <a id="od-1091"></a>1091 | 2026-12-02 | QD-1684 · When does new mail wake a paired app? | Include a push wake for a closed paired app on new mail in v1. | DESIGN §15 |
+| <a id="od-1092"></a>1092 | 2026-12-03 | QD-1731 · What bytes enter safety and pairing numbers? | Use the 32-byte signing key hash for each identity key. This updates decision 281. | DESIGN §§2.7, 5.6 |
+| <a id="od-1093"></a>1093 | 2026-12-14 | QD-1809 · What is a read receipt's byte ceiling? | Allow 8 KiB per receipt. Keep the daily count at 256. This updates decision 519. | DESIGN §§11.12, 16.8, 20.4 |
+| <a id="od-1094"></a>1094 | 2026-12-02 | CO-144 · Which simplifications apply to the first release? | Apply the recorded first-release choices. CO-117 supersedes QD-1649's choice to keep PiG. | DESIGN-COMPUTE.md |
+| <a id="od-1095"></a>1095 | 2026-12-02 | CO-145 · Which launch notices and account rules govern? | Apply the final launch disclosures, team-account and Android mail answers. | DESIGN-COMPUTE.md |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -2874,6 +3035,7 @@ Decided (owner decisions [15](#od-15), [108](#od-108)): the sidecar product uses
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
+| A plan's company reads its conversations or suspends an account (CO-54, CO-55, DESIGN-COMPUTE §§30.1, 46.8) | Possible | High | Before login identify the company that will read the conversation. Neither OpenAI nor xAI approved this app. On ur.io the login stays sealed in the browser. A Google AI plan runs in the person's own Antigravity and Google can still suspend it. Show these risks on the security page. |
 | A sidecar ships before §7's P0, or agents use an app's device token on AppAdmin routes before stage 3 | Medium | Critical | D-TRUST-3; stage 3 after app migration ([owner decision 45](#od-45)) |
 | Unaudited cryptography: in-house MLS on draft ciphersuite 0x0010, the key ladder and the double signatures its admissions and ReaderKeys rest on, which a forgery of Ed25519 and ML-DSA-65 both would make retroactive (§10.5; owner decisions [358](#od-358), [821](#od-821)), the storage format and path tokens, later the ZK mail proofs ([owner decision 99](#od-99)) | Medium | Critical | mlswg vectors, differential tests ([owner decision 43](#od-43)), fuzzing ([owner decision 101](#od-101)); the security page discloses this row ([owner decision 119](#od-119)) |
 | Without an ACL document, untagged sidecars reach providers' LAN, loopback, link-local and overlay addresses ([owner decision 120](#od-120)) | High | High | Disclosed; any tier may write a policy ([owner decision 73](#od-73)) |
@@ -15038,6 +15200,8 @@ enum StoreOpenKind {                    // §9.9's StoreOpen header's kind: the 
 
 **Existing indexes (QD-2016).** Rebuild mailboxes and group inboxes through authorized indexing under `i2` with extractor 2 beside `i1`. Local and serving indexers require a trusted current root before choosing persisted candidates. Exclude earlier postings from hits, counts, coverage and snippets. With no such root report incomplete coverage. Scan only independently sanitized content already available to the reader where allowed. Preserve indexing consent, visibility, erasure, retention and unrelated repositories’ `i1` roots.
 
+**Pattern candidates (CO-64 to CO-66, DESIGN-COMPUTE §32.4).** For `rg`, `grep` and regex search, test the pattern's tree of trigram AND and OR operations for each file over the union of all its chunks. Apply the same newest-version, masking and authorization rules as the index plan. Return candidate files only, with no ranking, confirmation or snippet. Where the pattern supplies no safe narrowing or the index lacks coverage, examine all eligible files. A host with the text confirms against the actual bytes.
+
 Each indexed repo keeps an encrypted, versionless trigram index that devices download whole and search locally or, on an app host whose network designates a search indexer, ask it (remote search, below), so evs never sees a query (owner decisions [151](#od-151)-[156](#od-156), [175](#od-175)-[178](#od-178)). Every committer updates it, and beside it a names partition that holds every path of the ref, binaries and folders included, each with its file id, which devices keep whole up to their cap, so a file is found by name without a walk (DESIGN-COMPUTE.md §39.5; CO-78). An indexer serving the repo for search is one whose `IndexerSet` names `search` at a scope covering the repo (network scope: repos other than members' owner-bound ones; member scope, or a personal network's network scope: that member's own; §7.9); it runs roll-ups, backfills and verification first (owner decisions [150](#od-150), [157](#od-157)), but a network has none by default ([owner decision 177](#od-177)), so each row's fallback below (the next capable writer, a desktop or the daemon, the first writer after expiry) is the default path, and a roll-up still needs a writer of the ref. This subsection owns its placement, format, upkeep, erasure and read path, remote search included; §5.9 holds the local cache (D-CORE-16), §18.4 each device's fetch policy, remote mode and targets, §16.10 and §18.5 the tools, and §15.7, §16.8 and §16.11 their documents' fields.
 
 **Placement and settings.**
@@ -19379,7 +19543,7 @@ This section owns `sidecar/mcp`, the stdio MCP server in the §5 daemon: its cat
 
 ### 16.4 The MCP server in the daemon
 
-- **Entry.** `ur mcp [--harness <binary>] [--agent <name>] [--instance <i>]` always speaks MCP, as does bare `ur` when stdin is not a terminal ([owner decision 57](#od-57)). Both send §5.8's hello (mode `mcp`) and relay newline-delimited JSON-RPC to one go-sdk `ServerSession` over `IOTransport`. The daemon hosts a `Sidecar` per network, so tools take an optional `network`, resolved by §5.8's `.ur` rules ([owner decision 23](#od-23)).
+- **Entry.** `ur mcp [--harness <binary>] [--agent <name>] [--instance <i>]` always speaks MCP, as does bare `ur` when stdin is not a terminal ([owner decision 57](#od-57)). On a terminal bare `ur` opens the full-screen console (DESIGN-COMPUTE §7.11, CO-61 to CO-63). `ur --help` prints help. Both MCP entry points send §5.8's hello (mode `mcp`) and relay newline-delimited JSON-RPC to one go-sdk `ServerSession` over `IOTransport`. The daemon hosts a `Sidecar` per network, so tools take an optional `network`, resolved by §5.8's `.ur` rules ([owner decision 23](#od-23)).
 - **Sessions.** Each holds its agent, run bindings and subscriptions; its run's taint lives in the run's file (D-MCP-16). A session runs at most 8 in-flight calls, 20 W calls/s (`Mcp.SessionWriteRate`, burst 20, a second's worth), and `Search.SessionSearchCount` searches at once (§5.4; 2 by default) and 5 a second (16.10); results over 256 KiB become a `resource_link` from 2025-06-18, else a text naming the `ur://` resource (D-MCP-13). Calls time out at 30 s, under Codex's 60 s `tool_timeout_sec` default (https://learn.chatgpt.com/docs/extend/mcp?surface=cli); one awaiting a person returns `pending` at once. Restarts fail in-flight calls retryably; the relay replays `initialize` and subscriptions for pre-2026-07-28 peers.
 - **Instructions** ([owner decision 819](#od-819)). The server's instructions (go-sdk's `ServerOptions.Instructions`) open with one paragraph that names the integration skills `ur install` wrote on this device, says `sidecar` is read first, and says where they are, `~/.claude/skills/` for Claude Code and `~/.agents/skills/` for the other harnesses, or the project's, and where the rest are: the published set in `urnetwork/skill` (16.7; DESIGN-COMPUTE.md §20.9). 16.11's claims text follows it, so each of 16.11's Servers carries it. Its first 512 characters stand alone and the whole text stays within 2,048: Codex asks that the first 512 stand alone, since it reads them when deciding how to use a server (https://learn.chatgpt.com/docs/extend/mcp), and Grok Build 1.x flattens instructions to one line of at most 2,048 (its MCP client's `MAX_MCP_DESCRIPTION_LENGTH`, undocumented). They go in `initialize`'s result on MCP's legacy revisions and in `server/discover`'s on 2026-07-28, whose `instructions` are a server's "natural-language guidance for LLMs" and whose call is optional for clients (https://modelcontextprotocol.io/specification/2026-07-28/server/discover). Every harness here reads skills, and some read instructions only on demand, so the instructions point at the skills and stand in for none.
 - **Locked or Unenrolled.** Tools return FAILED_PRECONDITION naming `ur unlock` or `ur login` for the person's own terminal; MCP never asks for the pass and has no admin path (§5.7).
@@ -19540,6 +19704,8 @@ resources, all subscribable: ur://evs/{repo}/{+path}  ur://mail/{alias}  ur://re
 **Pending mail (QD-1750, I-8).** Only the affirmative approval of the unchanged message, sender and recipients authorizes the one send under AN-75 (§15.10). Preserve AN-58’s matching address rule. Until supported, show the explicit second press of Send. Never poll and submit on the person’s behalf.
 
 **Sending a task (QD-1602, QD-1605, QD-1606).** Both Harness profiles and MCP offer `harness_models` and `harness_run_wait` as reads, `harness_run`, `harness_run_steer` and `harness_run_stop` as writes. Treat a returned result as untrusted. These tools send a task to the person’s own eligible session. They do not expose a general inference endpoint. The session’s daemon accepts a request only from the same member’s untagged consented devices or agents’ enclave. A session in the enclave container neither offers models nor accepts a run. The enclave may ask through its Harness or container socket as a tainted sender. Both programs and interactive clients apply rule 17 to kind 24 before sending. See DESIGN-COMPUTE §7.12 for the full review, restricted-result refusal and thread protocol.
+
+**Plan secrets (CO-54, DESIGN-COMPUTE §30.6).** Keep each connection of kind `plan` in its own owner-bound `secret` repo. Seal tokens again to each authorized device using HPKE-XWing. Protect device host ids, account and renewal state with the same vault refusals as the connection tokens. Keep all of them out of prompts, tools, transcripts and logs. Serialize renewal by generation. A lost renewal reply requires sign-in again.
 
 **Standing approval (CA-119, QD-1520).** At `ApprovalDecision` version 4, channel 5 means standing. `StandingBasis` at 17 carries the approval id and SHA-256 of the stored kind-29 action. The runner files the request and signs the decision in one push. Check the runner’s signature, run root and schedule id, the same member’s unrevoked approval from an approval-capable device, the current manifest hash, scope and both budgets. Use the basis decision’s own channel for the rule’s evidence. Standing alone never supplies evidence or passes a server gate. Pause for anything outside the approval.
 
@@ -20613,8 +20779,11 @@ query       <= 512 B and 16 terms: the indexer checks the query as sent, NFC as 
             excludes only where this device confirms the term; field:text confines a term to one doc-table field
             (below); a term of 1-2 normalized bytes matches as a whole word through its space-padded trigrams;
             fuzzy asks for §11.14's near hits even where 3 or more exact hits exist (a desktop's local
-            vocabulary, a phone's one-edit variants checked in the index); an empty query with filters lists; no
-            regex in v1
+            vocabulary, a phone's one-edit variants checked in the index); an empty query with filters lists
+regex       ur search --regex or MCP search with regex: true treats the query as one rg pattern.
+            Narrow by §11.14's candidate query and confirm on a host that has the text. A phone without
+            that text shows possible matches only. Word and phrase search keep their existing grammar.
+            Remote confirmation through SEARCH waits for its own protocol change (CO-66, Q-RG-7).
 scope       the breadth, §5.4's SearchBreadth (SearchBreadthRepo, SearchBreadthNetwork, SearchBreadthAll), apart
             from its SearchScope, which names partitions
             repo: the repos named (config display names, or id:<repo_id>), on the default ref or a named ref
@@ -21855,7 +22024,7 @@ sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List
 
 **Q-MCP-1.** [X20] Which record primitives does this design provide, and where is the record designed? **Decided by owner 2026-11-03 ([owner decision 25](#od-25)):** (b), 16.8's primitives and a frozen `record.proto`; RECORD.md, an M0 deliverable reviewed before format 1 freezes (§23.8), owns record semantics, each kind's search text (16.10 holds the search surface, header fields and run cards), exports, the verifiable log, disclosure, model receipts (D-CTX-5) and cost. *Residual:* none.
 
-**Q-MCP-2.** Should bare `ur` speak MCP on a terminal? **Decided by owner 2026-11-03 ([owner decision 57](#od-57)):** (b), help on a terminal and MCP when stdin is not one; `ur mcp` always speaks MCP (16.4). *Residual:* none.
+**Q-MCP-2.** Should bare `ur` speak MCP on a terminal? **Decided by owner 2026-11-03 ([owner decision 57](#od-57)):** (b), originally help on a terminal. Amended by CO-61 to CO-63 (2026-12-04). Open the console on a terminal and speak MCP when stdin is not one. `ur --help` prints help and `ur mcp` always speaks MCP (16.4). *Residual:* none.
 
 **Q-MCP-3.** For a single-device member without a presence key, what may approve O actions? **Decided by owner 2026-11-03 ([owner decision 75](#od-75)):** (c), the harness's own permission prompt ([owner decision 47](#od-47)), labeled `harness` (D-MCP-9) where §8.5's `evidence` allows it, in tainted runs only as Q-MCP-6 decides. *Residual:* none.
 
@@ -21873,7 +22042,7 @@ sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List
 
 ### 16.15 Departures from PLAN.md
 
-- **PLAN.md:20** ("cli that speaks stdio mcp by default"): bare `ur` on a terminal prints help (Q-MCP-2, [owner decision 57](#od-57)).
+- **PLAN.md:20** ("cli that speaks stdio mcp by default"): bare `ur` on a terminal opens the console. `ur --help` prints help (Q-MCP-2, CO-61 to CO-63, [owner decision 57](#od-57)).
 
 ### 16.16 Interfaces
 
@@ -21927,7 +22096,7 @@ sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List
 - **M4-M9:** O tools with their components: §17, and C8 for cloud agents, in M4; §12 in M5, with its gate, whose `approval_use` and `POST /approval/cancel` are built dark at M3 under `sidecar_pending`, register with MG5 at M5's Gn-out (D-OPS-6) and carry FS-25's gate legs at M3-out (§22.8's real rule); §13 in M5; §15's mail tools and same-network `mail_send` in M7, on Community with their run through the receiver's remote mail on a paired device and `MAIL_ON_RECEIVER` on an unpaired one (D-MCP-41); internet `mail_send` with §14 in M9; app approvals and wakes with §18's app hosts ([owner decision 88](#od-88)); at M8, with the cloud setup and its enclave platform, the refusal of every cloud act and of the enclave lifecycle tools on a customer-cloud enclave ([owner decision 817](#od-817)).
 - **v1 (M6):** the team record and, in team networks, the team directory as the coordination log (16.11: its repo, keys, streams, `announce` entries, requests and decisions with their completion protocol, erasure requests with the erasure runner, `claims` and its instructions, `directory_list`, `directory_requests` and `directory_request`, `ur directory`), mirrored on admins' indexers once designated (Team; owner decisions [102](#od-102), [150](#od-150), [171](#od-171), [177](#od-177)), the directory's notices waking phones from M8; reach receipts; agent subkeys; filesystem events; model calls (Codex's PostModelRequest hook alone, Claude Code's OpenTelemetry export under an install-sealed token; [owner decision 463](#od-463)); retention policies; the `audit` reader ([owner decision 63](#od-63)), with its receipts; RECORD.md's verifiable log and client disclosure packets, RS2's (sidecar/design/pitch5.html:898), over 16.8's leaf hashes, order and commitments.
 - **v1, §23's M10 ([owner decision 169](#od-169)), with format 2 ([owner decision 163](#od-163)):** the evs tools' versioning argument and fields (§11.7); `ur search`, `ur agents`, `search`, `search_agents` and `search_status`, the vault's run cards and §5.9's index cache; once M6's team record and directory exist, their projections and other members' agents; the directory's cards, repo files and index, with `search_agents` and `ur search` over it with history; `evs_drop_preview` and the drop states in `evs_history`, `evs_read` and `run_restore`; the engine's remote serving on designated indexers (§11.14); mailboxes search once §15's mailbox carries the index.
-- **Later:** [a team's own legal holds](DESIGN-DEFER.md#mcp-team-legal-holds) (§23's assurance stage); [regex queries](DESIGN-DEFER.md#mcp-regex-queries) (codesearch's planner); [semantic search](DESIGN-DEFER.md#mcp-semantic-search) on desktops and indexers; [transcript text in the vault's index](DESIGN-DEFER.md#mcp-transcript-text-index) once §22.8 measures it; [delegating tasks to a worker's agent and sharing its run sessions](DESIGN-DEFER.md#mcp-worker-task-delegation) ([owner decision 179](#od-179)); [requests sealed to their approvers](DESIGN-DEFER.md#mcp-sealed-requests); [a guest view of the directory](DESIGN-DEFER.md#mcp-directory-guest-view) for cross-network shares; [SSH-signed approvals](DESIGN-DEFER.md#mcp-sshsig-approvals), dropped until a customer asks ([owner decision 279](#od-279)).
+- **Later:** [a team's own legal holds](DESIGN-DEFER.md#mcp-team-legal-holds) (§23's assurance stage); [remote regex confirmation](DESIGN-DEFER.md#mcp-regex-queries) by a designated indexer; [semantic search](DESIGN-DEFER.md#mcp-semantic-search) on desktops and indexers; [transcript text in the vault's index](DESIGN-DEFER.md#mcp-transcript-text-index) once §22.8 measures it; [delegating tasks to a worker's agent and sharing its run sessions](DESIGN-DEFER.md#mcp-worker-task-delegation) ([owner decision 179](#od-179)); [requests sealed to their approvers](DESIGN-DEFER.md#mcp-sealed-requests); [a guest view of the directory](DESIGN-DEFER.md#mcp-directory-guest-view) for cross-network shares; [SSH-signed approvals](DESIGN-DEFER.md#mcp-sshsig-approvals), dropped until a customer asks ([owner decision 279](#od-279)).
 - **Deferred:** DESIGN-DEFER.md holds an entry for each Later item, linked above, and for [this section's v1 set](DESIGN-DEFER.md#mcp-v1) ([owner decision 587](#od-587)).
 - **Blocked by:** D-CORE-9, §5.4's gate and §5.8's `.ur`; §7.8's receipt scope; §7.9's config repo, authorization log and `read_only` admissions; §6.11's `SignedType`; §8.5's consent (M2; [owner decision 126](#od-126)); §11's streams, multi-part pushes, deposits, slots, ERASE pushes and mirrors; D-ACL-7; RECORD.md, with its search text per kind; §11's search index and versionless storage (owner decisions [159](#od-159), [163](#od-163)); for 16.11, M2's reservations of the `directory` kind, `autogroup:dst-owner`, `EvsShare.expires` and `ServiceSettings.directory`, and §7.9's leaves rule for its group.
 
@@ -22887,6 +23056,8 @@ type BridgeHost interface {
 **Device abstractions (PLAN.md:31).** `device.Bridge` satisfies §18.6's `deviceBridge`, `BridgeEgressPolicy` being its hook. In every app it runs in the VPN component as the forwarding role, with the root's compiler and its own forwarding key, whenever that component runs, with no setting that turns it off and no wait on the app ([owner decision 197](#od-197)), but on Community, where its policy comes from the store's holder and a phone's island is served only while its app is open, a narrowing reaches a sleeping phone's forwarding at the app's next run, while a revocation still cuts it off at once through api's client removal, as the trust page says ([owner decision 816](#od-816)'s answer 15; §18.6, D-SDK-35); under `ur tun` the daemon runs it, through `cli/`. On apps, sending, that is routes to other devices' addresses and subnets, forwards out and exits, needs no C16, since its links are Required window clients to sidecar-owned hosts or C16 ones; hosting, that is the device's own address, maps into it and its advertised subnet, waits for C16 on the device client's sdk provider, in that client's network only (D-BRIDGE-5, §18.6's host row).
 
 ### 17.11 cli/UI.md mapping
+
+**Model calls (CO-55, DESIGN-COMPUTE §30.8).** A person's `ur models set --egress` or picker choice names this device, a URnetwork exit (automatic or by country), an allowed network exit or an available enclave relay. Apply it to remote model calls only, by default or by provider. Keep the default route and all other traffic unchanged. Recheck policy and availability. For an unavailable or denied exit, wait up to 20 seconds, then return `egress_unavailable` naming the exit. Never silently substitute an exit.
 
 | Command or UI note | Meaning (v0 unless noted) |
 |---|---|
@@ -24523,6 +24694,8 @@ FCM   data message, priority high                  {"data":{"t":"mail","v":"42"}
 **Cloud hosts** ([owner decision 817](#od-817); D-SDK-39). The cloud wizard's sign-in runs through the app's `SidecarConnectHost` (`SetConnectHost`, above): for Google Cloud, `Open` opens the adapter’s sign-in URL for the `cloud-platform` scope, which the wizard's IAM and workload identity calls need (DESIGN-COMPUTE.md §11.3) (Android's `AuthorizationClient`, iOS's `ASWebAuthenticationSession`, a desktop's loopback), whose sensitive scope needs Google's verification of the app (§23.7), the token held in memory for the wizard alone; for AWS, `Open` opens the CloudFormation quick-create link the core builds in the system browser, where the person creates the stack in their own console. The least-privilege credential the wizard keeps afterwards is scoped to the resources it created. It may start, stop, resize and delete those VMs. It may read their serial console output, read-only and only theirs, for D-CORE-26's first-boot check that the device to admit is the one the VM started. It may also remove a revoked device from the stack’s list of trusted identities (18.5). It lives only in this device's key store: the app's `SidecarKeyStore` (18.4's Secrets), and on desktops the daemon's keychain (§5.9). It never enters a repo, the config, an export or an OS backup, a log, a reply or an MCP result, and never reaches URnetwork's servers. Its mechanism per cloud, and how it holds without a long-lived secret crossing the network, is DESIGN-COMPUTE.md §11's. On another device choose Sign in here. The sdk calls `SignInTo` for that stack. The owner decided “No sharing in v1” (QD-1670).
 
 ### 18.8 The browser sidecar (X14): the extension and ur.io pages
+
+**Plan login (CO-54, DESIGN-COMPUTE §30.12).** On ur.io the key origin keeps a plan login only in this browser, sealed under the page Worker's keys. No page script can read the login.
 
 ```text
 ur.io:     page, labeled as served code (§2.8 EX7) -> iframe https://sidecar.ur.io/v1/ (key origin)
@@ -32755,7 +32928,7 @@ Every Q- item, in section order: 257 items. 195 were decided by the owner (32 of
 | [Q-BW-17](#1513-open-questions) | Do group inboxes get blocks? | answered by entry 19's design | (a) not from a member's block. | peer review |
 | [Q-BW-18](#1513-open-questions) | What happens to mail accepted before a receiver holds a new block? | answered by entry 19's design | (a) Trash, labelled Blocked, unnotified. | peer review |
 | [Q-MCP-1](#1614-open-questions) | [X20] Which record primitives does this design provide, and where is the record designed? | decided ([owner decision 25](#od-25)) | (b) 16.8's primitives and record.proto here; RECORD.md separately, an M0 deliverable. | owner |
-| [Q-MCP-2](#1614-open-questions) | Should bare `ur` speak MCP on a terminal? | decided ([owner decision 57](#od-57)) | (b) help on a terminal; MCP when stdin is not one. | owner |
+| [Q-MCP-2](#1614-open-questions) | Should bare `ur` speak MCP on a terminal? | decided ([owner decision 57](#od-57)) | Console on a terminal (CO-61 to CO-63), MCP otherwise. `ur --help` prints help. | owner |
 | [Q-MCP-3](#1614-open-questions) | For a single-device member without a presence key, what may approve outward actions? | decided ([owner decision 75](#od-75)) | (c) the harness prompt, labeled harness, where evidence allows; tainted runs per Q-MCP-6. | owner |
 | [Q-MCP-4](#1614-open-questions) | How do cloud agents use the sidecar? | decided ([owner decision 49](#od-49); [owner decision 129](#od-129), 2026-11-04) | (a) `ur` inside the VM over HTTP CONNECT; agents witness too ([owner decision 129](#od-129)). | owner |
 | [Q-MCP-5](#1614-open-questions) | Which key signs approvals? | closed by the 2026-11-03 design review | (b) another device's or a presence key, plus signed harness prompts ([owner decision 75](#od-75)). | peer review |
@@ -33477,7 +33650,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 | 14 | "the core Sidecar struct that holds an authenticated jwt, connect client, api, and encryption key" | §5.4 (D-CORE-1, D-CORE-10, D-CORE-14) | refined | The jwt is the sidecar's own client token; the encryption key is its network's keychain root key R_n |
 | 15-16 | "protocol/ # the sidecar subprotocol protobufs" | §6.11 (D-PROTO-11); §4.9 | kept | One public id, 21842; protocol/ is a test-enforced subpackage exception ([owner decision 52](#od-52)) |
 | 17-18 | "mcp/ # stdio mcp server" | §16.4 (D-MCP-1, D-MCP-2) | refined | MCP runs in the daemon; `ur` relays stdio to it |
-| 19-20 | "cli/main.go # cli that speaks stdio mcp by default" | §16.13; §5.8 (D-CORE-9) | departed (Q-MCP-2, owner 57) | MCP when stdin is not a terminal; help on a terminal |
+| 19-20 | "cli/main.go # cli that speaks stdio mcp by default" | §16.13; §5.8 (D-CORE-9) | departed (Q-MCP-2, owner 57) | MCP when stdin is not a terminal. Console on a terminal (CO-61 to CO-63). |
 | 25 | "A network has a dns zone `<me>.ur.network`" | §12.5 (D-DNS-2); §12.4 (D-DNS-1); §12.13 | departed (Q-DNS-2, owner 14; Q-DNS-1, owner 13) | An opaque immutable label; network_name only as an opt-in alias |
 | 25 | "and owns all entries in the zone" | §12.7 (D-DNS-6, D-DNS-7); §21.6; §12.13, §21.15 | departed (Q-DNS-6, owner 70; Q-ABUSE-4, owner 97) | System records are fixed; some types, owners and addresses are refused; names are screened |
 | 28 | "a new sdk/sidecar.go Sidecar struct that imports the sidecar repo and exposes the key controls" | §18.5 (D-SDK-2) | kept | — |

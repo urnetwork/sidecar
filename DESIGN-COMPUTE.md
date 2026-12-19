@@ -23479,7 +23479,7 @@ For a design-records track to fold, each with the section of this document that 
 
 | DESIGN.md | Today | Amended to | Here |
 |---|---|---|---|
-| owner/DECISIONS.md | ends at the last numbered decision | CO-1 to CO-52 entered as numbered owner decisions | front matter, §20.1 |
+| owner/DECISIONS.md | ends at the last numbered decision | CO-1 to CO-52 entered as numbered owner decisions | front matter, §20.1 (applied) |
 | §1.4 consumers | no compute | the rows of §1.2 | §1.2 |
 | §1.7 non-goals | "a harness, agent, model host, or eval product" | "a model host or eval product"; the Harness is in scope | §1.5 |
 | §1.7 promises: agents "reach only granted ranges" | holds once a network writes a policy; the allow-all before it is disclosed | the same, and the listeners rule, which the implicit document, once an Owner or Admin acknowledges `listeners:publish` for the network, and every new document carry, grants every client, agents included, each listed service of the network unless an admin narrows it; the copy says so (CO-38) | §26.7 |
@@ -23631,15 +23631,15 @@ For a design-records track to fold, each with the section of this document that 
 | RECORD.md section 6.4 `ContextBody` | fields 1 to 17 | Applied in entry 29. A stage-2 context carries at most one `AttachedRun` at 18, with the thread, device, member, agent and taint. This is vault-only. Numbers 19 to 21 and the old flat names stay reserved (QD-1989). | §7.12 |
 | §5.8 the hello, mode `mcp` | the relay's agent | Applied in entry 29. Include the harness named by `ur install`, so the daemon binds the relay to the session its hooks report | §7.12 |
 | §8.5 the policy's `compute` block | — | `"egress"`: `any`, `exits`, `auto` or `device`, which limits where a Team's members may have their remote model calls leave; `providers` may name `chatgpt`, `grok` and `google` | §30.8, §16.4, §46.8 |
-| §16.6 the secrets rule and the vault's refusals | a connection's tokens | also a plan login's tokens and host ids, kind `plan` | §30.6 |
-| §17.11 exits | the default route's | also a person's choice for their model calls alone, by name, which changes no route (§30.8) | CO-55 |
-| §18.8 what the key origin keeps | keys, caches and connections | also a plan login, sealed under the page Worker's keys; no page script reads it | §30.12 |
-| §2.18 risks; the security page | — | a plan's company reads its conversations; neither company approved the app; ur.io keeps the login in the browser; a Google AI plan's runs are done by the person's own Antigravity, which Google's systems may still suspend | §30.17, §46.19 |
-| §16.4, Q-MCP-2 ([owner decision 57](DESIGN.md#od-57)) | bare `ur` on a terminal prints help | bare `ur` on a terminal opens the console; `ur --help` prints help; with stdin not a terminal, bare `ur` still speaks MCP | §7.11 |
-| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-100 entered as numbered owner decisions, then CO-97 | front matter |
-| §11.14 reads, §16.10's engine | words and phrases, "no regex in v1" | the same for `search`'s words; beside them a candidate query, for `rg`, `grep` and `search`'s regex mode: a tree of AND and OR over trigrams, tested per file over the union of its chunks, under the plan's newest and masking rules, returning files with no rank, confirmation or snippet | §32.4 |
-| §16.5 catalog | the evs tools | also `evs_rg`, R, untrusted writers' paths and lines withheld unless included | §15.2, §32.4 |
-| §16.10 search, `ur search`, MCP's `search` | words and phrases; "no regex in v1" | also `regex: true` and `--regex`: one rg pattern, the index narrowing, a host with the text confirming, a phone showing possible matches; later, §11.14's `SEARCH` carrying the flag so a designated indexer confirms | §32.4 (CO-66, Q-RG-7) |
+| §16.6 the secrets rule and the vault's refusals | a connection's tokens | also a plan login's tokens and host ids, kind `plan` | §30.6 (applied) |
+| §17.11 exits | the default route's | also a person's choice for their model calls alone, by name, which changes no route (§30.8) | CO-55 (applied) |
+| §18.8 what the key origin keeps | keys, caches and connections | also a plan login, sealed under the page Worker's keys; no page script reads it | §30.12 (applied) |
+| §2.18 risks; the security page | — | a plan's company reads its conversations; neither company approved the app; ur.io keeps the login in the browser; a Google AI plan's runs are done by the person's own Antigravity, which Google's systems may still suspend | §30.17, §46.19 (applied) |
+| §16.4, Q-MCP-2 ([owner decision 57](DESIGN.md#od-57)) | bare `ur` on a terminal prints help | bare `ur` on a terminal opens the console; `ur --help` prints help; with stdin not a terminal, bare `ur` still speaks MCP | §7.11 (applied) |
+| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-100 entered as numbered owner decisions, then CO-97 | front matter (applied) |
+| §11.14 reads, §16.10's engine | words and phrases, "no regex in v1" | the same for `search`'s words; beside them a candidate query, for `rg`, `grep` and `search`'s regex mode: a tree of AND and OR over trigrams, tested per file over the union of its chunks, under the plan's newest and masking rules, returning files with no rank, confirmation or snippet | §32.4 (applied) |
+| §16.5 catalog | the evs tools | also `evs_rg`, R, untrusted writers' paths and lines withheld unless included | §15.2, §32.4 (applied) |
+| §16.10 search, `ur search`, MCP's `search` | words and phrases; "no regex in v1" | also `regex: true` and `--regex`: one rg pattern, the index narrowing, a host with the text confirming, a phone showing possible matches; later, §11.14's `SEARCH` carrying the flag so a designated indexer confirms | §32.4 (CO-66, Q-RG-7) (applied) |
 | §11.14 the encrypted search index | text files' paths as words of their documents; binaries absent; a rename a removal and a creation | also a names partition beside each ref's index: a name document per path, binaries and folders included, with its file id, kept whole on every device up to its cap (CO-78) | §39.5 to §39.7 |
 | §16.5 catalog | the evs tools | also `evs_find`, R: files by name and by the person's history, untrusted writers' files and tainted runs' turns withheld unless included | §15.2, §39.12 |
 | §16.6 vault writes refused from MCP and the Harness | `harness/`, `offers/` and `hosts/` | also `drafts/`, the editor's drafts, written only by the daemon or the sdk of the person's own devices | §39.16 |
