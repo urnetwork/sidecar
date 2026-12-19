@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"errors"
+	"path"
 	"path/filepath"
 )
 
@@ -37,4 +38,11 @@ func newGitWorkspaceFileSystem(workspace *harnessWorkspace, name string) (GitFil
 		return nil, nil, err
 	}
 	return tree, func() error { return errors.Join(closeTree(), workspace.rescanNames(held)) }, nil
+}
+
+// The desktop picker recognizes a repository using its metadata entry,
+// preserving the root's existing link and path semantics.
+func gitWorkspaceHasMetadata(workspace *harnessWorkspace, held string) bool {
+	_, err := workspace.root.Lstat(harnessWorkspaceHostName(path.Join(held, ".git")))
+	return err == nil
 }
