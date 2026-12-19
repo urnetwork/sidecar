@@ -779,3 +779,40 @@ func (self *fiSearchFailing) Name() string {
 func (self *fiSearchFailing) IndexPushes(ctx context.Context) ([]*SearchIndexPush, error) {
 	return nil, errFiSearchFailing
 }
+
+// Both roots use format 1. A file copied across roots must fail FI-22
+// even if every other byte, including its normalizer, is canonical.
+func TestFi22ExtractorMatchesRoot(t *testing.T) {
+	settings := DefaultOracleIndexFormatSettings()
+	entry := fiSearchFull("d1", 1, "harbor at noon")
+	for _, write := range []*fiSearchWrite{
+		fiSearchSlot(fiSearchBucket1, fiSearchWriterA, 0, 1, entry),
+		fiSearchShard(fiSearchShardPath(fiSearchBucket1, 0), entry),
+		fiSearchShard(fiSearchAllShard, entry),
+	} {
+		for _, extractor := range []uint32{1, 2, 3} {
+			write.file.header.Extractor = extractor
+			encoded, err := oracleIndexEncode(write.file, settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, root := range []uint32{1, 2} {
+				path := strings.Replace(write.path, "/i1/", fmt.Sprintf("/i%d/", root), 1)
+				file, err := oracleIndexDecode(path, encoded, settings)
+				if root != extractor {
+					if err == nil || !strings.Contains(err.Error(), "extractor") {
+						t.Fatalf("%s accepted or misdiagnosed extractor %d: %v", path, extractor, err)
+					}
+					continue
+				}
+				if err != nil || file.newer {
+					t.Fatalf("%s did not read extractor %d: %v", path, extractor, err)
+				}
+				again, err := oracleIndexEncode(file, settings)
+				if err != nil || !bytes.Equal(encoded, again) {
+					t.Fatalf("%s changed on re-encoding: %v", path, err)
+				}
+			}
+		}
+	}
+}
