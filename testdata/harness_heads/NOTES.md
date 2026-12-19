@@ -84,3 +84,7 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-weak` f400c8f40d19a6997581a1a82037a2e6e986e2513b492d1d26fd648a57bae548: List the attached models guide and the available destinations for child agents. Each run on this head rewrites its cache once.
 - `local-strong` df5e5bfd7e61aa8fe147a4f6dcdbc779e3bc0bfd5cdd5de8f5722d17e1aa571a: List the attached models guide and the available destinations for child agents. Each run on this head rewrites its cache once.
 - `local-weak` 8cda05d0b21294e9b098a710993d1bdcf4ce62d318706fb9f4c076b3c655c91c: List the attached models guide and the available destinations for child agents. Each run on this head rewrites its cache once.
+- `enclave-strong` 224f321fd4001d9156bdae31b7e39db5f469ce458d3a2bff0a8f3d6db08159aa: Show the required command in the enclave bash example for private input. Each run on this head rewrites its cache once.
+- `enclave-weak` 4cb517d8992ac5288dedc91065e14487522ae7ced89a692991b3266fbaf1dad1: Show the required command in the enclave bash example for private input. Each run on this head rewrites its cache once.
+- `local-strong` c075d920b0c31fab749a52cf4faae25301e606c24fe7a8d755b6603631f4685e: Show the required command in the enclave bash example for private input. Each run on this head rewrites its cache once.
+- `local-weak` e204cfa42ecf8dcecf2160a6beace4528b81e8a39f6a2f6cd72b94df857dac3c: Show the required command in the enclave bash example for private input. Each run on this head rewrites its cache once.
