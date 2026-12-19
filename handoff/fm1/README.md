@@ -4,6 +4,13 @@ Use the [shared brief](BRIEF.md) and [delivery checks](LANES.md) with [FINALIZE2
 
 The sole lander may use [ordered batches](ORDERED-BATCHES.md) to prepare a later candidate while a frozen parent runs its full checks. Install and test the guarded landing patch first.
 
+[track-new](track-new) preserves the shared launcher for `ROOT/.stack/tools/track-new` (QD-2220).
+It creates worktrees and links only the named repositories in FINALIZE2 §2.1. Reopening a track preserves
+unrelated entries. Only a requested canonical peer link can become a worktree. Exercise launch and reopen
+offline with `python3 -I -B handoff/fm1/test_track_new.py -v` using a temporary directory on Extend.
+Check this executable separately from the FM1 script set. Compare the approved preimage, preserve a backup,
+replace by rename in the tools directory and compare bytes and executable mode after activation.
+
 Run from the canonical sidecar checkout.
 
 ```sh

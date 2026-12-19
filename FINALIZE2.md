@@ -93,7 +93,10 @@ A **track** is one unit of work, with a name like `tier-paygo-team`.
   worktree on branch `sc/<track>` for each repo you name, plus a symlink to every other repo, so relative `replace`
   lines still resolve. New tracks live on `/Volumes/Extend/urnetwork-sidecar/tracks/<track>`, and `ROOT/.tracks/<track>`
   links there. Older tracks may live in `ROOT/.tracks` itself or on `/Volumes/SidecarWork`.
-- Run `track-new` again with more repos to add repos to an existing track.
+- Run `track-new` again to add repositories. It validates the track name, requested repositories and physical
+  paths before making changes. Peers come only from §2.1 (QD-2220). Never discover siblings by listing ROOT or
+  copy an earlier track’s links. An unexpected path or redirected worktree requires inspection of the named
+  entry without following its target.
 - **Work only inside `ROOT/.tracks/<track>/<repo>`.** Commit there, on `sc/<track>`.
 - `ROOT/.stack/tools/track-sync <track>` merges the latest `sidecar` into each of the track's worktrees. If there is a
   conflict it stops with the merge open: resolve, commit, and run it again.
