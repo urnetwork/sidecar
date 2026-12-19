@@ -110,8 +110,7 @@ type checkSettings struct {
 	sidecarPageSpikePath string
 	// how many times the spike starts each build in Node, its start time the median of them. Non-positive is once.
 	sidecarPageSpikeStartRunCount int
-	// root compute files the page leg leaves out by name, each with why (TestComputeOnThePageLeg): none, since the
-	// compute families link there as on the apps' leg and no compute file's constraint names sidecar_page
+	// The sole read-only js stand-in replaced by the verified page controller (QD-2232).
 	sidecarPageExcludedComputeFiles map[string]string
 	// -iosversion in sdk/build/Makefile, which gomobile turns into -miphoneos-version-min
 	iosMinimumVersion string
@@ -260,12 +259,14 @@ func defaultCheckSettings() *checkSettings {
 		iosMinimumVersion:             "16.0",
 
 		// ur.io's page Worker's leg (§18.10; owner decision 794), from the full PLAN-M13-01 measurement (QD-2158)
-		sidecarPageMaxByteCount:         134607766,
-		sidecarPageGateMarginPercent:    10,
-		sidecarPageLinkerFlags:          "-s -w",
-		sidecarPageSpikePath:            "check/testdata/page_leg_spike.json",
-		sidecarPageSpikeStartRunCount:   5,
-		sidecarPageExcludedComputeFiles: map[string]string{},
+		sidecarPageMaxByteCount:       134607766,
+		sidecarPageGateMarginPercent:  10,
+		sidecarPageLinkerFlags:        "-s -w",
+		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",
+		sidecarPageSpikeStartRunCount: 5,
+		sidecarPageExcludedComputeFiles: map[string]string{
+			pageRosterStandIn: "QD-2232: the page takes RemoteHarnessHost from harness_remote_controller.go. Compiling both would declare it twice.",
+		},
 
 		generatedFileTests: map[string]string{
 			// Appendix K's wait register, checked against the table and its decided amendments.
