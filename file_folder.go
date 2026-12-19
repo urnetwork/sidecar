@@ -22,6 +22,8 @@ type fileFolderSet struct {
 
 // One mounted folder. Only its watcher mutates the published snapshots.
 type fileFolder struct {
+	indexing bool
+	revision uint64
 	// Serialize the person’s local compare-and-swap saves.
 	saveLock  sync.Mutex
 	cancel    context.CancelFunc
@@ -40,6 +42,8 @@ func (self *fileFolder) status(ready bool, warning string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.ready, self.warning = ready, warning
+	self.indexing = false
+	self.revision++
 }
 
 // Check coverage without retaining a lock across ranking or I/O.

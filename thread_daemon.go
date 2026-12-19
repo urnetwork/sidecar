@@ -9,7 +9,7 @@ import "context"
 // Check caller ancestry before resolving the Harness. A claimed network or confirmation in JSON grants nothing.
 func threadDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	methods := []*DaemonMethod{}
-	for _, name := range []string{ThreadDaemonList, ThreadDaemonWatch, ThreadDaemonPreview, ThreadDaemonApply, ThreadDaemonFolders, ThreadDaemonFolder, ThreadDaemonPolicies, ThreadDaemonRevoke, ThreadDaemonWeekly, ThreadDaemonAck} {
+	for _, name := range []string{ThreadDaemonList, ThreadDaemonWatch, ThreadDaemonPreview, ThreadDaemonApply, ThreadDaemonFolders, ThreadDaemonFolderCoverage, ThreadDaemonFolder, ThreadDaemonPolicies, ThreadDaemonRevoke, ThreadDaemonWeekly, ThreadDaemonAck} {
 		confirmed := name == ThreadDaemonApply || name == ThreadDaemonFolder || name == ThreadDaemonRevoke || name == ThreadDaemonWeekly
 		methods = append(methods, &DaemonMethod{Name: name, Network: true, Confirm: confirmed, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			if confirmed && !call.Confirmed || source.underHarness == nil || source.underHarness(ctx, call) {
@@ -43,10 +43,13 @@ func threadDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return nil, ErrThreadInvalid
 				}
 				return nil, harness.RevokeThreadFinish(*p.Policy, SidecarActConfirmed)
-			case ThreadDaemonFolder, ThreadDaemonFolders:
+			case ThreadDaemonFolder, ThreadDaemonFolderCoverage, ThreadDaemonFolders:
 				monitor, err := harness.ThreadMonitor()
 				if err != nil {
 					return nil, err
+				}
+				if name == ThreadDaemonFolderCoverage {
+					return monitor.FolderCoverage(ctx)
 				}
 				if name == ThreadDaemonFolders {
 					return monitor.Folders(ctx)
