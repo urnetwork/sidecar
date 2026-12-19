@@ -11,7 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// SetSingleAttempt changes only the reviewed entry agent and confirms the resulting
+// Change only the reviewed entry agent and confirm the resulting
 // version through a fresh signed read. A lost response never causes an automatic retry.
 func (self *ProgramList) SetSingleAttempt(ctx context.Context, id Id, version Id, singleAttempt bool, confirmed bool) (*ProgramPick, error) {
 	if !confirmed {
