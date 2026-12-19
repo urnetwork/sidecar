@@ -411,6 +411,11 @@ messages:
     hex: "0a206b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b"
     text: |
       key: "\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b\x6b"
+  - name: block-key
+    type: MailBlockKey
+    hex: "0a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+    text: |
+      key: "\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf"
   - name: recipient-approval
     type: MailRecipientApproval
     hex: "0a15616e6e4061636d652e726f6f742e6578616d706c651217736f6d656f6e65406f7574736964652e6578616d706c651a050a03010203221b08051217736f6d656f6e65406f7574736964652e6578616d706c65"
