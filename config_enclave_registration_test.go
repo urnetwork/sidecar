@@ -19,7 +19,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The feature is registered from its owner's file with no implicit fragment, the core route states it, and api's base
+// The feature registers the QD-2124 fragment for the joint feature policy. The core route states it and api's base
 // check takes a base turning it on with this release's set, refusing it with a set that lacks it. A network's first
 // head turning it on is config_bootstrap_test.go's, which holds the first head to AuthFeaturesImplemented.
 func TestEnclavesFeatureRegistered(t *testing.T) {
@@ -29,7 +29,7 @@ func TestEnclavesFeatureRegistered(t *testing.T) {
 	index := slices.IndexFunc(authFeatureRegistrations, func(registration *authFeatureRegistration) bool {
 		return registration.feature == AuthFeatureEnclaves
 	})
-	if index < 0 || authFeatureRegistrations[index].fragment != nil {
+	if index < 0 || len(aclImplicitEnclaves) == 0 || !bytes.Equal(authFeatureRegistrations[index].fragment, aclImplicitEnclaves) {
 		t.Fatalf("the enclaves registration: %d", index)
 	}
 	if query := syncCoreQuery(); !strings.Contains(query, "enclaves") {
