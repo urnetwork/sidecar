@@ -32,9 +32,9 @@ func (self testApprovalDisclosureLines) ApprovalDisclosureLine(id string) (strin
 	return line, nil
 }
 
-// The tests' registry: Hippius's enclave line.
+// Both notices are available for an import.
 func testComputeDisclosures() testApprovalDisclosureLines {
-	return testApprovalDisclosureLines{"enclave:hippius": "Hippius's machines run your enclave; the provider sees its traffic's size and timing."}
+	return testApprovalDisclosureLines{"import:enclave": "An import runs skills in your enclave.", "enclave:hippius": "Hippius's machines run your enclave; the provider sees its traffic's size and timing."}
 }
 
 // Opens a version-5 detail under the tests' key and network, as Sidecar.OpenActionDetail5 does with its own.
@@ -151,6 +151,7 @@ func testComputeRenderForms(t *testing.T) map[string]*StoredCanonicalAction {
 	withFile.Auto = &protocol.AutoFields{Basis: approvalComputeAutoBasisAlways, Rules: []uint32{approvalComputeAutoRuleAttachment}}
 	withFile.Support.Files = []*protocol.FileFields{{Name: "build.log", Type: supportFileTypeText, Size: 120, Sha256: bytes.Repeat([]byte{0x69}, recordHashByteCount)}}
 	return map[string]*StoredCanonicalAction{
+		"v5_19_import":                     testComputeBuilt(t, proto.Clone(actions[SidecarActionEnclaveCreate]).(*protocol.CanonicalAction), testComputeImportDetail()),
 		"v5_19_enclave_create":             testComputeStored(t, SidecarActionEnclaveCreate),
 		"v5_19_enclave_create_indexer":     testComputeBuilt(t, indexer, &protocol.CanonicalActionDetail5{Name: "mail-indexer", Role: approvalComputeDetailRoleIndexer}),
 		"v5_20_enclave_egress_direct":      testComputeStored(t, SidecarActionEnclaveEgressDirect),

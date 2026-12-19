@@ -350,6 +350,43 @@ message CanonicalActionDetail5 {
   uint32 role = 2;                          // kind 19's: 1 agents, 2 indexer
   string harness = 3;
   bytes grant_id = 4;                       // kind 21's gateway grant
+  ImportFields import = 5;                 // kind 19 only, inside the sealed detail
+}
+// The sealed reference and the person's exact choices in kind 19 (§43.13, QD-1950).
+message ImportFields {
+  string source = 1;
+  string ref = 2;
+  string commit = 3;
+  bytes tree_sha256 = 4;
+  repeated string formats = 5;
+  string harness = 6;
+  string model = 7;
+  string size = 8;
+  repeated string setup_hosts = 9;
+  string egress = 10;
+  repeated string runtime_hosts = 11;
+  repeated ImportEnv env = 12;
+  string repo = 13;
+  repeated string on = 14;
+  repeated string off = 15;
+  uint32 idle_stop = 16;
+  uint64 budget_month = 17;
+  FeaturedRef featured = 18;
+  repeated ImportLicence licences = 19;
+  string update_of = 20;
+}
+message ImportEnv {
+  string name = 1;
+  string value = 2;
+}
+message ImportLicence {
+  string path = 1;
+  string spdx = 2;
+}
+message FeaturedRef {
+  string name = 1;
+  string release = 2;
+  bytes sha256 = 3;
 }
 // What sealed_detail opens to: what a dial or route grant's clear fields may not hold (QD-740).
 message CanonicalActionDetail {

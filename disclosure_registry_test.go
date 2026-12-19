@@ -380,6 +380,26 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 		t.Fatal("missing plan:google")
 	}
 	version1["plan:google"] = texts["plan:google"]
+	// §43.13 labels three wrapped paragraphs.
+	for _, fence := range testDisclosureDesignFences(t, design, "### 43.13 ") {
+		if !strings.HasPrefix(fence, "summary ") {
+			continue
+		}
+		summary, rest, found := strings.Cut(fence, "\nexposed ")
+		exposed, private, complete := strings.Cut(rest, "\nprivate ")
+		if !found || !complete || version1["import:enclave"] != nil {
+			t.Fatal("ambiguous import disclosure")
+		}
+		unwrap := func(text string) string { return strings.Join(strings.Fields(text), " ") }
+		version1["import:enclave"] = &testDisclosureDesignText{
+			summary: unwrap(strings.TrimPrefix(summary, "summary ")),
+			exposed: []string{unwrap(exposed)},
+			private: []string{unwrap(private)},
+		}
+	}
+	if version1["import:enclave"] == nil {
+		t.Fatal("missing import disclosure")
+	}
 	return version1
 }
 
@@ -533,7 +553,7 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 		"harness:claude", "harness:codex", "harness:grok", "harness:agy", "harness:gemini", "harness:copilot",
 		"enclave:hippius", "enclave:lium", "enclave:cathedral", "enclave:gcp", "enclave:aws",
 		"search:parallel", "connect:google", "connect:microsoft", "connect:custom",
-		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google",
+		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google", "import:enclave",
 	}
 	regenerated := []*ComputePolicyDisclosure{}
 	for _, id := range order {
@@ -570,7 +590,7 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 	settings := DefaultComputeDisclosureSettings()
 	for _, text := range []string{
 		"search:parallel", "inference:local", "inference:chutes", "inference:engy-2", "enclave:hippius", "connect:google",
-		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google",
+		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google", "import:enclave",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount),
 	} {
 		id, err := ParseComputeDisclosureId(text, settings)
@@ -582,7 +602,7 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 		"", "search", "weather:today", "Search:parallel", "inference:Chutes", "inference:", "inference:chutes ",
 		"inference:chu tes", "search:parallel:", "inference:-engy", "inference:engy-", "inference:en--gy",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount+1), "listeners:all", "approvals:manual",
-		"support:sidecar", ":parallel", "inference:é", "plan:claude", "plan:other", "plan:ChatGPT", "plan:grok:extra",
+		"support:sidecar", "import:other", ":parallel", "inference:é", "plan:claude", "plan:other", "plan:ChatGPT", "plan:grok:extra",
 		"plan:",
 	} {
 		if _, err := ParseComputeDisclosureId(text, settings); !errors.Is(err, ErrComputeDisclosureIdInvalid) {
@@ -664,6 +684,7 @@ func TestComputeDisclosureAsks(t *testing.T) {
 		"listeners:publish": {asks: true},
 		"approvals:auto":    {asks: true},
 		"support:urnetwork": {asks: true},
+		"import:enclave":    {asks: true},
 		"plan:chatgpt":      {asks: true, label: ComputeLabelNone},
 		"plan:grok":         {asks: true, label: ComputeLabelNone},
 		"plan:google":       {asks: true, label: ComputeLabelNone},

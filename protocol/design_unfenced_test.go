@@ -1278,20 +1278,11 @@ type testSecondPassMessage struct {
 // written, then left out of the copy the two-way comparison reads, so the current wire is held exact to the rest; a
 // file that declares one early fails, and so does a fence that stops writing it, until its line here leaves, as
 // testOwner821Fields' do.
-var testSecondPassFields = []testSecondPassField{
-	// Entry 15, the approved import in version 5's sealed detail (QD-1950).
-	{"CanonicalActionDetail5", testFenceField{name: "import", number: 5, typeName: "ImportFields"}, "entry 15"},
-}
+var testSecondPassFields = []testSecondPassField{}
 
 // Messages a folded entry of DESIGN-SECOND-PASS.md writes whole ahead of the second pass's implementation, each with
 // the file its fence places it in and its entry. Each must stay undeclared until its line here leaves.
-var testSecondPassMessages = []testSecondPassMessage{
-	// Entry 15, import details (QD-1950). The corresponding field above moves with these messages.
-	{"ImportFields", "protocol/record.proto", "entry 15"},
-	{"ImportEnv", "protocol/record.proto", "entry 15"},
-	{"ImportLicence", "protocol/record.proto", "entry 15"},
-	{"FeaturedRef", "protocol/record.proto", "entry 15"},
-}
+var testSecondPassMessages = []testSecondPassMessage{}
 
 // Holds testSecondPassFields and testSecondPassMessages to the fences as written and returns the copy the two-way
 // comparison reads: the pending fields left out of their messages, and the pending messages marked so.
