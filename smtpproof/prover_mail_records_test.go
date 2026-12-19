@@ -1,3 +1,4 @@
+// Limit the delivery signal to the status needed for a local mail check.
 package smtpproof
 
 import (

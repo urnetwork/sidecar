@@ -480,6 +480,7 @@ func TestMailRecordsReceiverRepair(t *testing.T) {
 	}
 }
 
+// Require a unique visible owner and record type for every history entry.
 func TestMailRecordsHistoryDoesNotAcceptUnattributedData(t *testing.T) {
 	event := &MailRecordChange{Owner: "_dmarc.shop.example.", Type: "CNAME", Action: "step.quarantine", Time: 10}
 	row := &MailRecord{Owner: event.Owner, Type: event.Type}

@@ -46,6 +46,7 @@ type testUrMailRecordsTarget struct {
 	refused bool
 }
 
+// Allow the default account or the named test network for an ordinary read.
 func (self *testUrMailRecordsTarget) mailClient(network string) (urMailClient, error) {
 	if network != "" && network != "acct" {
 		return nil, errors.New("wrong network")
@@ -53,6 +54,7 @@ func (self *testUrMailRecordsTarget) mailClient(network string) (urMailClient, e
 	return self.client, nil
 }
 
+// Act on a network only for the confirmed local process.
 func (self *testUrMailRecordsTarget) mailFlagsClient(_ context.Context, network string, pid int) (urMailInboxClient, error) {
 	if self.refused || pid <= 0 || network != "acct" {
 		return nil, errors.New("refused caller")
