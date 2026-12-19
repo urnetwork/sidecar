@@ -92,6 +92,9 @@ var testComputeFencePlacements = map[string]testComputeFencePlacement{
 	"AutoInput":        {path: "protocol/record.proto"},
 	// §28.12's kind 30 support_message, whose body RECORD.md section 6.4 takes beside the other kinds' (support-skill)
 	"SupportMessageBody": {path: "protocol/record.proto"},
+	// §29.13's sealed program definition and per-agent selection.
+	"ProgramBody":      {path: "protocol/program.proto"},
+	"ProgramAgentBody": {path: "protocol/program.proto"},
 }
 
 // A fence's block comments, which DESIGN-COMPUTE.md's use (ApprovalChannel's /* DESIGN's 0-3 */) and DESIGN.md's do not.

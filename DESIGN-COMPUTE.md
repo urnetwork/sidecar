@@ -11139,6 +11139,39 @@ Three record kinds join RECORD.md section 6.3's (Appendix D), each sealed in the
 | 59 | `program_schedule` | the trigger, runner, catch-up window and pause limit, the standing approval's id and the manifest hash it names, and its state |
 | 60 | `program_share` | the share id, host, what it holds, history or not, the frozen `.agentx` as a blob, and its creation and revocation times |
 
+The kind 58 definition and its agents use these fields in `protocol/program.proto`. RECORD.md §6.4 gives the per-kind checks. The member's vault keeps the definition, its redacted starting prompt when present and any personal plan selection sealed.
+
+```proto
+message ProgramBody {
+  bytes program_id = 1;
+  bytes replaces = 2;  // the prior entry id, empty on the first version
+  uint32 kind = 3;  // 1 prompt, 2 imported, 3 derived, 4 template, 5 import
+  string name = 4;
+  string description = 5;
+  bytes parent = 6;  // the source program id of a derived program
+  string source = 7;
+  string entry = 8;
+  repeated ProgramAgentBody agents = 9;
+  repeated ProgramEdgeBody edges = 10;
+  repeated ProgramInputBody inputs = 11;
+  bool trusted = 12;
+  bool favorite = 13;
+  bytes manifest_sha256 = 14;
+  bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
+  bytes template_json = 16;  // QD-1944, canonical template definition for kind 4 alone
+  bytes import_json = 17;  // QD-1944, canonical import definition for kind 5 alone
+  string starting_prompt = 18;  // prompt kind only, after whole-text record redaction (QD-1841, QD-2047)
+  uint64 deadline_seconds = 19;  // QD-2046, from a program run's start
+  uint64 item_deadline_seconds = 20;  // QD-2046, per item of an open-ended program
+}
+
+message ProgramAgentBody {
+  bytes spec_json = 1;  // §7.4's HarnessAgentSpec in RFC 8785 canonical JSON
+  string role = 2;
+  bool plan_model_picked = 3;  // personal selection for this program, agent and model (QD-2035)
+}
+```
+
 A run names its program in its first session entry (29.5); a scheduled run's entries name its schedule; approvals, standing ones among them, are I-8's entries as any approval is (§7.7).
 
 ### 29.14 Alternatives considered
