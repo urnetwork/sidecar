@@ -1,11 +1,10 @@
-// TLS-RPT aggregate reports' JSON (RFC 8460), for §15's inbound policy: each policy's type, domain and
-// session totals are kept, and the failure details, which name sending MTAs' addresses, are skipped
-// unread into no field. Nesting is held to ReportNestingDepth by a scan before decoding, so the
-// decoder never descends past it.
-
+// Keep each policy's totals and one temporary scheduling bit for eligible
+// failures. Report addresses and free text never enter decoded fields.
+// The existing nesting and aggregate expansion limits apply before parsing.
 package smtpedgeservice
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -14,6 +13,42 @@ import (
 
 // RFC 8460 §4.3's policy types.
 var smtpTlsRptPolicyTypes = map[string]bool{"sts": true, "tlsa": true, "no-policy-found": true}
+
+// Decode only a reason and a positive session count, one entry at a time.
+// An absent or malformed detail cannot turn a summary into a trigger.
+type smtpTlsFailureSignal bool
+
+// Ignore unknown fields, including the sending and receiving addresses.
+// A report with unusable details can still supply its ordinary counters.
+func (self *smtpTlsFailureSignal) UnmarshalJSON(data []byte) error {
+	*self = false
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('[') {
+		return nil
+	}
+	for decoder.More() {
+		var detail struct {
+			Result string `json:"result-type"`
+			Failed uint64 `json:"failed-session-count"`
+		}
+		if err := decoder.Decode(&detail); err != nil {
+			// A type mismatch consumes this detail. A later one may be valid.
+			if _, mismatch := err.(*json.UnmarshalTypeError); mismatch {
+				continue
+			}
+			return nil
+		}
+		if detail.Failed == 0 {
+			continue
+		}
+		switch detail.Result {
+		case "tlsa-invalid", "dnssec-invalid", "sts-policy-fetch-error", "sts-webpki-invalid", "validation-failure":
+			*self = true
+			return nil
+		}
+	}
+	return nil
+}
 
 // The fields of a TLS-RPT report this parser keeps; the rest are skipped by the decoder.
 type smtpTlsRptReport struct {
@@ -31,6 +66,7 @@ type smtpTlsRptReport struct {
 			SuccessCount uint64 `json:"total-successful-session-count"`
 			FailureCount uint64 `json:"total-failure-session-count"`
 		} `json:"summary"`
+		Check smtpTlsFailureSignal `json:"failure-details"`
 	} `json:"policies"`
 }
 
@@ -91,6 +127,7 @@ func parseSmtpTlsRptJson(data []byte, settings *SmtpEdgeSettings) (*SmtpAggregat
 			PolicyType:   policyType,
 			SuccessCount: policy.Summary.SuccessCount,
 			FailureCount: policy.Summary.FailureCount,
+			checkMailDns: policy.Summary.FailureCount > 0 && bool(policy.Check),
 		})
 	}
 	return rows, nil

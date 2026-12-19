@@ -403,7 +403,7 @@ func (self *SmtpReportIntake) netLabel(domain string) string {
 
 // An aggregate's rows as counts by network and domain: a token's all toward its network, <root>'s by
 // each row's label, a row whose label names no network dropped.
-func (self *SmtpReportIntake) aggregateCounts(ctx context.Context, route *smtpReportRoute, rows *SmtpAggregateRows) ([]*SmtpAggregateCount, error) {
+func (self *SmtpReportIntake) aggregateCounts(ctx context.Context, route *smtpReportRoute, rows *SmtpAggregateRows, signals map[*SmtpAggregateCount]bool) ([]*SmtpAggregateCount, error) {
 	type countKey struct {
 		networkId  sidecar.Id
 		domain     string
@@ -465,8 +465,17 @@ func (self *SmtpReportIntake) aggregateCounts(ctx context.Context, route *smtpRe
 		}
 		count.SuccessCount = smtpSaturatingAdd(count.SuccessCount, row.SuccessCount)
 		count.FailureCount = smtpSaturatingAdd(count.FailureCount, row.FailureCount)
+		if row.checkMailDns {
+			signals[count] = true
+		}
 	}
 	return counts, nil
+}
+
+// Pass one transient bit per count to the in-process store for scheduling
+// under the existing report lock. No signal is added to a stored row.
+type SmtpTlsReportStore interface {
+	InsertTlsAggregate(ctx context.Context, report *SmtpAggregateReport, signals []bool) (bool, error)
 }
 
 // Only the token's owner can opt a verified domain into aggregate source
@@ -502,7 +511,8 @@ func (self *SmtpReportIntake) acceptAggregate(ctx context.Context, route *smtpRe
 	if reporter == "" {
 		return SmtpReportOutcomeUnverified, nil
 	}
-	counts, err := self.aggregateCounts(ctx, route, rows)
+	signals := map[*SmtpAggregateCount]bool{}
+	counts, err := self.aggregateCounts(ctx, route, rows, signals)
 	if err != nil {
 		return "", err
 	}
@@ -558,6 +568,13 @@ func (self *SmtpReportIntake) acceptAggregate(ctx context.Context, route *smtpRe
 		defer testHookBarrier("smtpedge.report_insert.after", "")
 		if len(sources) != 0 {
 			return managed.InsertManagedAggregate(ctx, report, route.networkId, sources)
+		}
+		if tlsStore, ok := self.store.(SmtpTlsReportStore); ok && rows.Kind == SmtpAggregateKindTlsRpt && len(signals) > 0 {
+			checks := make([]bool, len(counts))
+			for index, count := range counts {
+				checks[index] = signals[count]
+			}
+			return tlsStore.InsertTlsAggregate(ctx, report, checks)
 		}
 		return self.store.InsertAggregate(ctx, report)
 	}()
