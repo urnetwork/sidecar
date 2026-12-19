@@ -42,8 +42,8 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "mail",
 		usage: "  ur mail enable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
-			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]",
-		summary: "turn mail on for the network, show its status, make its IMAP credential, remove an approved recipient, or say where its mail is",
+			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]",
+		summary: "turn mail on for the network, check its records, show its status, make its IMAP credential, remove an approved recipient, or say where its mail is",
 		run:     runUrMail,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMailMethods)
@@ -204,6 +204,8 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	switch {
+	case options["records"] == true:
+		return runUrMailRecords(ctx, cli, options)
 	case options["enable"] == true:
 		reply := &urMailEnableReply{}
 		if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, false, reply); err != nil {
@@ -227,7 +229,7 @@ func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes enable, status, credential, recipients rm or place")
+	return errors.New("ur mail takes enable, status, credential, recipients rm, records or place")
 }
 
 // The status as a person reads it.
@@ -291,5 +293,15 @@ func printUrStatusMail(ctx context.Context, cli *urCli) {
 	}
 	for _, line := range formatUrMailStatus(reply) {
 		cli.printf("%s\n", line)
+	}
+	records := &sidecar.MailRecords{}
+	if err := cli.callDaemon(ctx, urMethodMailRecords, &sidecar.MailRecordsRequest{Action: "read"}, false, records); err == nil {
+		if count := urMailFixCount(records); count > 0 {
+			word := "fixes"
+			if count == 1 {
+				word = "fix"
+			}
+			cli.printf("Mail records: %d %s · ur mail records fix\n", count, word)
+		}
 	}
 }

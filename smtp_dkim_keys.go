@@ -264,12 +264,16 @@ type SmtpDkimSelector struct {
 	// DER SubjectPublicKeyInfo, as published.
 	PublicKey []byte
 
-	keys        *SmtpDkimKeys
-	releaseOnce sync.Once
+	signingSelector string
+	keys            *SmtpDkimKeys
+	releaseOnce     sync.Once
 }
 
 // See SmtpDkimSigner.
 func (self *SmtpDkimSelector) DkimSelector() string {
+	if self.signingSelector != "" {
+		return self.signingSelector
+	}
 	return self.Selector
 }
 
@@ -387,7 +391,7 @@ func (self *SmtpDkimKeys) Current(ctx context.Context, domain string) (*SmtpDkim
 			// a rotation left unanswered: the old selector is still in DNS, and the same call goes
 			// again next time, never a second rotation beside it
 			self.logRotationFailure(current.Selector, err)
-			return self.pinWithPublishLock(current), nil
+			return self.checkedPinWithPublishLock(ctx, current)
 		}
 	}
 	// a selector awaiting its custom domain's answer stands for the domain's rotation, and its CNAME is
@@ -402,7 +406,7 @@ func (self *SmtpDkimKeys) Current(ctx context.Context, domain string) (*SmtpDkim
 		case current == nil:
 			return nil, ErrSmtpDkimSelectorUnanswered
 		}
-		return self.pinWithPublishLock(current), nil
+		return self.checkedPinWithPublishLock(ctx, current)
 	}
 	switch {
 	case current == nil:
@@ -440,7 +444,7 @@ func (self *SmtpDkimKeys) Current(ctx context.Context, domain string) (*SmtpDkim
 			self.logRotationFailure(current.Selector, err)
 		}
 	}
-	return self.pinWithPublishLock(current), nil
+	return self.checkedPinWithPublishLock(ctx, current)
 }
 
 // How long domain's selector signs before a rotation starts: DkimRotateTimeout, and for a domain whose

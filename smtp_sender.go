@@ -86,6 +86,8 @@ type SmtpSenderArgs struct {
 	Policy *SmtpTlsPolicy
 	Pins   *SmtpPinStore
 	Dkim   *SmtpDkimKeys
+	// Nonblocking local selector check after a relevant MX refusal.
+	CheckMailRecords func()
 	// The member's mailbox: or/ for the outcomes, the DSN deposits, and p/ for Check's caps.
 	Mailbox SmtpMailbox
 	// Whether a sidecar is one of the mailbox owner's consented devices (§8.5; owner decision 126), whose p/ records
@@ -774,6 +776,9 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 			retryState.retryOfSendId = connectionResult.SendId
 		}
 		outcome.TlsLevel = connectionResult.TlsLevel
+		if connectionResult.Proof != nil && connectionResult.Proof.CheckMailRecords && self.args.CheckMailRecords != nil {
+			self.args.CheckMailRecords()
+		}
 		if connectionResult.Proof != nil && connectionResult.Proof.Mode != 0 {
 			outcome.Mode = SmtpMode(connectionResult.Proof.Mode)
 		}

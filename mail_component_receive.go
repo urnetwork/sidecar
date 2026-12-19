@@ -43,6 +43,7 @@ func init() {
 // checks through their stub, mail.strict's chain where no zone watch holds it, and what releases the resolver once the
 // receiver has ended. Safe for concurrent use.
 type mailReceiverLookups struct {
+	doh       MailReceiverDoh
 	checker   *MailAuthChecker
 	validator DnsWatchStrictValidator
 	// URnetwork's own zones, beside the zone's root, which hold no customer-signed chain
@@ -84,7 +85,7 @@ func newMailReceiverLookups(settings *MailReceiveSettings, clock Clock, inTest b
 	}
 	clock = clockOrReal(clock)
 	stub := NewMailDnsStub(resolver.Doh, clock, settings.Auth)
-	return &mailReceiverLookups{
+	return &mailReceiverLookups{doh: resolver.Doh,
 		checker:       NewMailAuthChecker(stub, clock, settings.Auth),
 		validator:     NewDnsWatchStrictValidator(resolver.Doh, resolver.Anchors, nil),
 		platformZones: DefaultDnsWatchSettings().UrnetworkZones,
@@ -228,6 +229,10 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 			},
 			Store: args.Store,
 			Watch: func(host string, spkiSha256 []byte) {
+				select {
+				case args.recordsWake <- struct{}{}:
+				default:
+				}
 				if watch := sidecar.mailDnsWatch(); watch != nil {
 					if err := watch.WatchMailHost(host, spkiSha256); err != nil {
 						args.Log.Warningf("[mail]the zone watch did not take the mail host: %v", err)
@@ -248,6 +253,7 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 			closeParts()
 			return nil, nil, err
 		}
+		receiver.recordLookup = newMailAuthority(root(), lookups.doh, args.Clock, DefaultDnsWatchStrictSettings().LookupTimeout).lookup
 		made.Store(receiver)
 		if engine := sidecar.StorageMigrations(); engine != nil {
 			removeHook := engine.RegisterStorageMigrationHook("mail-receiver", receiver.migrationHook(identity.SidecarId))

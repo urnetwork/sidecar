@@ -277,6 +277,7 @@ func runUrDoctor(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			urDoctorCheck{name: "Daemon and unit", read: view.daemon},
 			urDoctorCheck{name: "Sign-in and keys", read: view.identity},
 			urDoctorCheck{name: "Gateway", read: view.gateway},
+			urDoctorCheck{name: "Mail records", read: view.mailRecords},
 			urDoctorCheck{name: "Extension host", read: view.nativeHost},
 			urDoctorCheck{name: "Harnesses", read: view.harnesses},
 			urDoctorCheck{name: "Hook trust", read: view.hooks},

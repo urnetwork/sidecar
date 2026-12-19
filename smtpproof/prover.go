@@ -187,6 +187,7 @@ type proverRun struct {
 	// Every reply code read inside TLS, in order, and each RCPT's, once any was read, for the result.
 	replyCodes          []uint32
 	recipientReplyCodes []uint32
+	checkMailRecords    bool
 	// The content a test's adversary sealed in place of the honest content, by sequence number, which
 	// each part's witness then holds (proverAdversary.content). Nil outside tests.
 	adversaryContents map[uint64][]byte
@@ -366,6 +367,7 @@ func (self *Prover) SendSmtp(ctx context.Context, conn net.Conn, job *sidecar.Sm
 	result, err := run.run(ctx)
 	if result != nil {
 		result.ReplyCodes = run.replyCodes
+		result.CheckMailRecords = run.checkMailRecords
 		result.RecipientReplyCodes = run.recipientReplyCodes
 	}
 	return result, err
