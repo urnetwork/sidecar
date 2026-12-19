@@ -107,6 +107,7 @@ func programImportResponse(transport http.RoundTripper, request *http.Request, l
 	return data, nil
 }
 
+// Validate the source address before reading up to the requested byte limit.
 func (self *programImportOwner) PublicResource(ctx context.Context, address string, limit int64) ([]byte, error) {
 	target, err := importSourceUrl(address)
 	if err != nil {
@@ -254,6 +255,7 @@ func programImportArchiveURL(repository, commit string) (*url.URL, string, error
 	return target, root, nil
 }
 
+// Return the pinned archive with the expected tree root and download host.
 func (self *programImportOwner) PublicArchive(ctx context.Context, repository, commit string, limit int64) ([]byte, string, string, error) {
 	target, root, err := programImportArchiveURL(repository, commit)
 	if err != nil {

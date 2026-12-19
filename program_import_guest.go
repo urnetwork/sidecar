@@ -51,6 +51,7 @@ func (self *programImportEffect) target(ctx context.Context) (EnclaveLifecycleTa
 	return target, nil
 }
 
+// Open the setup session only for the admitted target and recheck it after connecting.
 func (self *programImportEffect) guest(ctx context.Context) (*programImportGuest, error) {
 	target, err := self.target(ctx)
 	if err != nil {
@@ -70,6 +71,7 @@ func (self *programImportEffect) guest(ctx context.Context) (*programImportGuest
 	return guest, nil
 }
 
+// Reject a changed owner or a replacement incarnation between setup steps.
 func (self *programImportGuest) current(ctx context.Context) error {
 	active, err := self.effect.target(ctx)
 	if err != nil {
@@ -87,6 +89,7 @@ func (self *programImportGuest) ResolvePublicRef(context.Context, string, string
 	return "", ErrProgramImportChanged
 }
 
+// During fetch, require the approved commit and verify the returned host and tree root.
 func (self *programImportGuest) PublicArchive(ctx context.Context, repository, commit string, limit int64) ([]byte, string, string, error) {
 	fields := self.effect.attempt.detail.Import
 	if self.phase != "fetch" || repository != fields.Source || commit != fields.Commit || limit <= 0 ||
@@ -104,6 +107,7 @@ func (self *programImportGuest) PublicArchive(ctx context.Context, repository, c
 	return data, root, host, nil
 }
 
+// Limit guest reads to public hosts and bounded responses during fetch.
 func (self *programImportGuest) PublicResource(ctx context.Context, address string, limit int64) ([]byte, error) {
 	target, err := importSourceUrl(address)
 	if err != nil || self.phase != "fetch" || limit <= 0 || limit > self.effect.owner.settings.CompressedMaxByteCount ||
@@ -120,6 +124,7 @@ func (self *programImportGuest) PublicResource(ctx context.Context, address stri
 	return data, nil
 }
 
+// Build a fresh environment from only the approved entries.
 func programImportEnvironment(fields *protocol.ImportFields) map[string]string {
 	env := map[string]string{}
 	for _, entry := range fields.Env {
@@ -160,6 +165,7 @@ func programImportSetupMatches(request *ProgramImportSetup, fields *protocol.Imp
 	return true
 }
 
+// Recheck the approved tree, network and guest before leaving the fetch phase.
 func (self *programImportGuest) prepare(ctx context.Context, request *ProgramImportSetup, featured bool) error {
 	attempt := self.effect.attempt
 	fields := attempt.detail.Import
@@ -178,6 +184,7 @@ func (self *programImportGuest) prepare(ctx context.Context, request *ProgramImp
 	return nil
 }
 
+// Pass the verified pack to the guest without enabling featured tools.
 func (self *programImportGuest) Setup(ctx context.Context, request *ProgramImportSetup) error {
 	if err := self.prepare(ctx, request, false); err != nil {
 		return err
@@ -201,6 +208,7 @@ func (self *programImportGuest) SetupFeatured(ctx context.Context, request *Prog
 	return install.SetupFeatured(ctx, request, tools)
 }
 
+// Require the approved harness command, runtime policy and exact set of enabled paths.
 func (self *programImportGuest) Install(ctx context.Context, request *ProgramImportInstall) error {
 	fields := self.effect.attempt.detail.Import
 	if self.phase != "setup" || request == nil || request.Workspace != "/work" || request.Model != fields.Model || request.Egress != fields.Egress ||
@@ -229,6 +237,7 @@ func (self *programImportGuest) Install(ctx context.Context, request *ProgramImp
 	return self.ProgramImportEnclave.Install(ctx, request)
 }
 
+// Seal the installed files before allowing a snapshot.
 func (self *programImportGuest) Configuration(ctx context.Context) (map[string][]byte, error) {
 	if self.phase != "installed" {
 		return nil, ErrProgramImportChanged
@@ -248,6 +257,7 @@ func (self *programImportGuest) Configuration(ctx context.Context) (map[string][
 	return files, nil
 }
 
+// Close the setup phase before saving the sealed configuration at the enclave path.
 func (self *programImportGuest) Snapshot(ctx context.Context, name string, seal ProgramSha256) (ProgramSha256, error) {
 	if self.phase != "sealed" || seal == (ProgramSha256{}) || seal != self.seal || name != "imports/"+self.target.EnclaveId.String()+"/snapshot.tar.zst" {
 		return ProgramSha256{}, ErrProgramImportChanged

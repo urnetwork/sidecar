@@ -144,7 +144,7 @@ func (self *ProgramImportWrites) decide(ctx context.Context, request ProgramImpo
 	return use.NotAfter, ctx.Err()
 }
 
-// Tool names and tiers come from the installed catalogue. A covered
+// The installed catalogue defines tool names and tiers. A covered
 // outward call still requires a personal decision on this exact payload.
 func (self *ProgramImportWrites) Tool(ctx context.Context, networkId, runId Id, agentId *Id, name string, arguments []byte, write bool) error {
 	_, err := self.AdmitTool(ctx, networkId, runId, agentId, name, arguments, write)

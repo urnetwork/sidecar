@@ -29,11 +29,17 @@ func TestProgramImportProviderRefs(t *testing.T) {
 		}
 	}
 	for _, test := range []struct{ advert, ref string }{
-		{advert, "missing"}, {advert, "../dev"}, {prefix + branch + branch + "0000", "dev/next"},
-		{prefix + branch + frame(tag+" refs/tags/dev/next\n") + "0000", "dev/next"},
-		{prefix + frame(second+" refs/heads/dev\x00capability\n") + "0000", "dev"},
-		{advert + "0000", ""}, {prefix + "0007", ""}, {prefix + "0001", ""}, {prefix, ""}, {prefix + "ffff", ""},
-		{strings.Replace(prefix, first, strings.Repeat("0", 40), 1) + "0000", ""},
+		{advert: advert, ref: "missing"},
+		{advert: advert, ref: "../dev"},
+		{advert: prefix + branch + branch + "0000", ref: "dev/next"},
+		{advert: prefix + branch + frame(tag+" refs/tags/dev/next\n") + "0000", ref: "dev/next"},
+		{advert: prefix + frame(second+" refs/heads/dev\x00capability\n") + "0000", ref: "dev"},
+		{advert: advert + "0000", ref: ""},
+		{advert: prefix + "0007", ref: ""},
+		{advert: prefix + "0001", ref: ""},
+		{advert: prefix, ref: ""},
+		{advert: prefix + "ffff", ref: ""},
+		{advert: strings.Replace(prefix, first, strings.Repeat("0", 40), 1) + "0000", ref: ""},
 	} {
 		if got, err := programImportAdvertised([]byte(test.advert), test.ref); err == nil || got != "" {
 			t.Fatal("accepted ambiguous or incomplete Git advertisement")
@@ -44,11 +50,36 @@ func TestProgramImportProviderRefs(t *testing.T) {
 func TestProgramImportProviderArchive(t *testing.T) {
 	pin := strings.Repeat("a", 40)
 	for _, test := range []struct{ repo, host, path, root string }{
-		{"https://github.com/team/review.git", "codeload.github.com", "/team/review/tar.gz/" + pin, "review-" + pin},
-		{"https://gitlab.com/team/review", "gitlab.com", "/team/review/-/archive/" + pin + "/review-" + pin + ".tar.gz", "review-" + pin},
-		{"https://bitbucket.org/team/review", "bitbucket.org", "/team/review/get/" + pin + ".tar.gz", "team-review-" + pin[:12]},
-		{"https://codeberg.org/team/review", "codeberg.org", "/team/review/archive/" + pin + ".tar.gz", "review"},
-		{"https://forge.example/team/sub/review.git", "forge.example", "/team/sub/review/archive/" + pin + ".tar.gz", "review"},
+		{
+			repo: "https://github.com/team/review.git",
+			host: "codeload.github.com",
+			path: "/team/review/tar.gz/" + pin,
+			root: "review-" + pin,
+		},
+		{
+			repo: "https://gitlab.com/team/review",
+			host: "gitlab.com",
+			path: "/team/review/-/archive/" + pin + "/review-" + pin + ".tar.gz",
+			root: "review-" + pin,
+		},
+		{
+			repo: "https://bitbucket.org/team/review",
+			host: "bitbucket.org",
+			path: "/team/review/get/" + pin + ".tar.gz",
+			root: "team-review-" + pin[:12],
+		},
+		{
+			repo: "https://codeberg.org/team/review",
+			host: "codeberg.org",
+			path: "/team/review/archive/" + pin + ".tar.gz",
+			root: "review",
+		},
+		{
+			repo: "https://forge.example/team/sub/review.git",
+			host: "forge.example",
+			path: "/team/sub/review/archive/" + pin + ".tar.gz",
+			root: "review",
+		},
 	} {
 		target, root, err := programImportArchiveURL(test.repo, pin)
 		if err != nil || target.String() != "https://"+test.host+test.path || root != test.root {
@@ -101,7 +132,12 @@ func TestProgramImportProviderTransport(t *testing.T) {
 		limit    int64
 		ok       bool
 	}{
-		{200, "", 5, true}, {200, "identity", 5, true}, {200, "gzip", 5, false}, {200, "", 4, false}, {302, "", 5, false}, {403, "", 5, false},
+		{code: 200, encoding: "", limit: 5, ok: true},
+		{code: 200, encoding: "identity", limit: 5, ok: true},
+		{code: 200, encoding: "gzip", limit: 5, ok: false},
+		{code: 200, encoding: "", limit: 4, ok: false},
+		{code: 302, encoding: "", limit: 5, ok: false},
+		{code: 403, encoding: "", limit: 5, ok: false},
 	} {
 		exchange := &testProgramImportResponse{code: test.code, encoding: test.encoding, Reader: strings.NewReader("proof")}
 		data, err := programImportResponse(exchange, request, test.limit)

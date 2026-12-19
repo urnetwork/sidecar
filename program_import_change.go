@@ -213,7 +213,7 @@ func (self *ProgramImportUpdate) digest() (ProgramSha256, error) {
 		Before  ProgramSha256        `json:"before"`
 		After   ProgramSha256        `json:"after"`
 		Display *ProgramImportUpdate `json:"display"`
-	}{before, after, &value})
+	}{Before: before, After: after, Display: &value})
 	if err != nil {
 		return ProgramSha256{}, ErrProgramImportChanged
 	}

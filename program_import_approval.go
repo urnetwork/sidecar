@@ -85,6 +85,7 @@ func programImportDisclosure(id string, v *ComputeDisclosureVerdict) bool {
 		v.Version > 0 && v.Acknowledged >= v.Version
 }
 
+// Pin the acknowledged import notice and check the provider notice against the offer.
 func (self *programImportOwner) RequireDisclosure(ctx context.Context, id string) error {
 	if err := self.current(ctx); err != nil {
 		return err
@@ -112,6 +113,7 @@ func (self *programImportOwner) RequireDisclosure(ctx context.Context, id string
 	return self.current(ctx)
 }
 
+// Seal the reviewed offer once and retain its exact bytes for the spend check.
 func (self *programImportOwner) SealActionDetail5(ctx context.Context, clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error) {
 	if err := self.current(ctx); err != nil {
 		return nil, err
@@ -136,6 +138,7 @@ func (self *programImportOwner) SealActionDetail5(ctx context.Context, clear *pr
 	return action, nil
 }
 
+// Check the stored action against its bytes before opening the sealed import details.
 func (self *programImportOwner) OpenActionDetail5(action *StoredCanonicalAction) (*protocol.CanonicalActionDetail5, error) {
 	if err := self.current(context.Background()); err != nil {
 		return nil, err
@@ -225,6 +228,7 @@ type programImportEffect struct {
 	effectKey string
 }
 
+// Verify the approved spend and image before reserving the billing subject and launching.
 func (self *programImportEffect) Run(ctx context.Context, key []byte) ([]byte, error) {
 	a := self.attempt
 	owner := self.owner

@@ -149,7 +149,7 @@ func (self *ProgramImportReference) reviewIdentity() (ProgramSha256, error) {
 		Enclave  string `json:"enclave"`
 		Snapshot string `json:"snapshot"`
 		Removed  bool   `json:"removed"`
-	}{detail, self.Task, self.Enclave, self.Snapshot, self.Removed})
+	}{Detail: detail, Task: self.Task, Enclave: self.Enclave, Snapshot: self.Snapshot, Removed: self.Removed})
 	if err != nil {
 		return ProgramSha256{}, err
 	}

@@ -390,13 +390,13 @@ func TestProgramImportSiteRequests(t *testing.T) {
 		rows  string
 		count int
 	}{
-		{entry + "," + entry, 2},
-		{strings.Replace(entry, "/SKILL.md", "https://192.0.2.10/SKILL.md", 1), 1},
-		{strings.Replace(entry, "/SKILL.md", "https://source.internal/SKILL.md", 1), 1},
-		{strings.Replace(entry, "/SKILL.md", "https://user@source.example/SKILL.md", 1), 1},
-		{strings.Replace(entry, "/SKILL.md", "http://source.example/SKILL.md", 1), 1},
-		{strings.Replace(entry, "/SKILL.md", "/SKILL.md?key=value", 1), 1},
-		{strings.Replace(entry, fmt.Sprintf("%x", sha256.Sum256(skill)), fmt.Sprintf("%X", sha256.Sum256(skill)), 1), 1},
+		{rows: entry + "," + entry, count: 2},
+		{rows: strings.Replace(entry, "/SKILL.md", "https://192.0.2.10/SKILL.md", 1), count: 1},
+		{rows: strings.Replace(entry, "/SKILL.md", "https://source.internal/SKILL.md", 1), count: 1},
+		{rows: strings.Replace(entry, "/SKILL.md", "https://user@source.example/SKILL.md", 1), count: 1},
+		{rows: strings.Replace(entry, "/SKILL.md", "http://source.example/SKILL.md", 1), count: 1},
+		{rows: strings.Replace(entry, "/SKILL.md", "/SKILL.md?key=value", 1), count: 1},
+		{rows: strings.Replace(entry, fmt.Sprintf("%x", sha256.Sum256(skill)), fmt.Sprintf("%X", sha256.Sum256(skill)), 1), count: 1},
 	} {
 		host.requests = nil
 		host.resources[index] = []byte(`{"skills":[` + test.rows + `]}`)

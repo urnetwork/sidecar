@@ -136,11 +136,11 @@ func TestProgramImportCancelledWake(t *testing.T) {
 		at     string
 		events []string
 	}{
-		{"before", nil},
-		{"approve", []string{"approve"}},
-		{"capacity", []string{"approve", "capacity"}},
-		{"start", []string{"approve", "capacity", "start", "stop"}},
-		{"restore", []string{"approve", "capacity", "start", "restore", "stop"}},
+		{at: "before", events: nil},
+		{at: "approve", events: []string{"approve"}},
+		{at: "capacity", events: []string{"approve", "capacity"}},
+		{at: "start", events: []string{"approve", "capacity", "start", "stop"}},
+		{at: "restore", events: []string{"approve", "capacity", "start", "restore", "stop"}},
 	} {
 		testProgramImportCancelledWake(t, tc.at, tc.events)
 	}

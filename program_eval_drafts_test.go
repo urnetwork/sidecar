@@ -244,9 +244,9 @@ func TestProgramEvalDraftsLowPower(t *testing.T) {
 		tasks   int
 		modules int
 	}{
-		{10, 10}, // Eight held-out tasks.
-		{36, 4},  // The conservative detectable gain exceeds 100%.
-		{36, 1},  // No independent cluster.
+		{tasks: 10, modules: 10}, // Eight held-out tasks.
+		{tasks: 36, modules: 4},  // The conservative detectable gain exceeds 100%.
+		{tasks: 36, modules: 1},  // No independent cluster.
 	} {
 		var tasks []ProgramEvalTask
 		for i := range tc.tasks {

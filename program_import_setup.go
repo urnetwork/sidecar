@@ -90,6 +90,8 @@ type programImportAttempt struct {
 
 // Only the account's authenticated previous receipt carries an update's subject.
 type programImportBillingKey struct{}
+
+// Carry the private review through approval and setup on the same request.
 type programImportAttemptKey struct{}
 
 // Used by the signed update path only, after checking the installed receipt.
