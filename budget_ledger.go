@@ -607,7 +607,22 @@ func (self *sidecarBudgetGate) Admit(ctx context.Context, call *InferCall) error
 	if err != nil {
 		return refuse(fmt.Sprintf("the device's budget ledger does not read: %s", err))
 	}
-	if err := ledger.Check(ComputeBudgetsFor(budgetCall, self.sidecar.settings.Budget, now), worstCase); err != nil {
+	budgets := ComputeBudgetsFor(budgetCall, self.sidecar.settings.Budget, now)
+	if invocation, ok := ctx.Value(reviewBudgetInvocationKey{}).(*reviewBudgetInvocation); ok {
+		if err := invocation.verify(ctx, call, self.sidecar.currentIdentity(), ledger, budgets, false); err != nil {
+			return refuse(err.Error())
+		}
+		call.recheckRemoteAdmission = &inferRemoteAdmission{check: func(ctx context.Context) *InferError {
+			current, readErr := self.sidecar.reviewBudgetLimits(invocation.scope.billing)
+			ledger, ledgerErr := self.sidecar.BudgetLedger()
+			if readErr != nil || ledgerErr != nil || invocation.verify(ctx, call, self.sidecar.currentIdentity(), ledger, current, true) != nil {
+				return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: InferQuotaReasonBudget, Message: ErrBudgetExceeded.Error()}
+			}
+			return nil
+		}}
+		return nil
+	}
+	if err := ledger.Check(budgets, worstCase); err != nil {
 		return refuse(err.Error())
 	}
 	return nil
