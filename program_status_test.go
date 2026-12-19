@@ -229,7 +229,7 @@ func TestProgramStatusFromThisDevicesHarness(t *testing.T) {
 	programId := program.Id
 	agent := world.agent(t, &HarnessAgentSpec{Name: "migrator", Program: &programId})
 	planning := harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
-		`{"goal":"Migrate the repos","steps":[{"id":"scan","title":"Scan","state":"done"},{"id":"migrate","title":"Migrate","state":"doing"}]}`})
+		`{"goal":"Migrate the repos","done":"Migrate every repo","first_pass":["scan","migrate"],"deadline":"in an hour","steps":[{"id":"scan","title":"Scan","state":"done"},{"id":"migrate","title":"Migrate","state":"doing"}]}`})
 	items := harnessToolsCall([3]string{"items", AgentToolWorkItems,
 		`{"step":"migrate","total":3,"items":[{"id":"r1","name":"billing-api","state":"done"},{"id":"r2","name":"search-ui","state":"failed","note":"tests time out"}]}`})
 	answer := harnessTextCall("One repo left.")
@@ -254,6 +254,7 @@ func TestProgramStatusFromThisDevicesHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	log := harnessCollect(t, agent)
 	if err := agent.Prompt(ctx, "Migrate the repos.", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -265,11 +266,32 @@ func TestProgramStatusFromThisDevicesHarness(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
+	// The router signals the call before its activity and stream wait are
+	// both visible. The held reply exposes both after the items report.
+	seenItems, seenText := false, false
+	var waiting *HarnessWaitRecord
+	for waiting == nil || !seenText {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case event := <-log.events:
+			if event.Type == HarnessEventToolExecutionEnd && event.fields.str("toolCallId") == "items" {
+				seenItems = true
+			}
+			if update := event.AssistantMessageEvent(); update != nil && update.Delta == "One repo left." {
+				seenText = true
+			}
+			if wait := event.Wait(); seenItems && wait != nil && wait.Row == "K-6" && wait.Phase == HarnessWaitPhaseStart {
+				waiting = wait
+			}
+		}
+	}
 	status, err := list.Status(ctx, program.Id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if status.Run == nil || *status.Run != agent.Run().Id() || status.RunsRunning != 1 || status.Busy != AgentStateWorking ||
+		len(status.Waits) != 1 || status.Waits[0].Id != waiting.Id || status.Waits[0].Row != "K-6" ||
 		status.DevicesOffline != 0 || status.LastActive == nil {
 		t.Fatalf("live run: %+v", status)
 	}
