@@ -27,7 +27,7 @@ func testFeaturedInstallRequest(t *testing.T, socket string, skill sidecar.Progr
 		if err != nil || len(names) != 0 || len(selection.selected) != 1 || selection.selected[0].Skill.Name != skill.Name || imports.Load() != 1 {
 			t.Fatal("checklist selections", err, names, tty.written.String())
 		}
-		if err := urInstallBatch(ctx, cli, opts, nil, names, home, state, "ur", false, "", selection); err != nil {
+		if err := urInstallBatch(ctx, cli, opts, nil, names, home, state, "ur", false, "", "", selection); err != nil {
 			t.Fatal(err, tty.written.String())
 		}
 		text := tty.written.String()
@@ -51,7 +51,7 @@ func TestUrInstallFeatured(t *testing.T) {
 	}
 	selection.selected = []sidecar.ProgramImportCard{{}}
 	for _, flag := range []string{"--all", "--yes", "--dry-run"} {
-		err := urInstallBatch(t.Context(), cli, docopt.Opts{flag: true}, nil, nil, home, state, "ur", false, "", selection)
+		err := urInstallBatch(t.Context(), cli, docopt.Opts{flag: true}, nil, nil, home, state, "ur", false, "", "", selection)
 		if !errors.Is(err, errUrNoTty) || tty.written.Len() != 0 {
 			t.Fatal("automatic approval", flag, err)
 		}
