@@ -259,7 +259,7 @@ type ProgramEvalDraftReport struct {
 	ProposedRule  string                  `json:"proposedRule,omitempty"`
 }
 
-// Compare against the rule as written on the disjoint tasks, taking each task once and
+// Use the original rule on the disjoint tasks, taking each task once and
 // clustering the paired errors by pull-request module. Never extrapolate from one cluster.
 func (self *ProgramEvalDraft) Compare(grades []ProgramEvalDraftGrade) (*ProgramEvalDraftReport, error) {
 	if self == nil || self.plan == nil || self.text == "" || len(grades) != len(self.plan.held) || len(grades) == 0 {

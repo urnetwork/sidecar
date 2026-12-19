@@ -106,7 +106,7 @@ func TestHarnessAttemptsRejectLaterVerdict(t *testing.T) {
 		t.Helper()
 		body := fmt.Sprintf("{\"path\":%q,\"content\":\"{}\"}", file)
 		router.script(harnessToolsCall([3]string{file, "write", body}), harnessTextCall("Done"),
-			harnessTextCall(`[{"criterion":"valid object","met":true,"evidence":"{}"}]`))
+			harnessTextCall(testRubricAnswer("{}", "valid object", true)))
 		idle, err := agent.promptWithIdle(t.Context(), HarnessPersonOrigin(), "Write "+file, nil)
 		if err != nil {
 			t.Fatal(err)
