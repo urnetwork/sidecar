@@ -275,6 +275,7 @@ func (self *Harness) ParallelMeter(agentId, runId Id) (*HarnessParallelMeter, er
 // The authorized run state sent to a device recovering a gap in its event
 // stream. The activity, counters and cards are sampled independently.
 type HarnessRunActivity struct {
+	Deadline *HarnessDeadline      `json:"deadline,omitempty"`
 	Activity *AgentWorkActivity    `json:"activity,omitempty"`
 	Parallel *HarnessParallelMeter `json:"parallel,omitempty"`
 	Parked   []*HarnessParkedCall  `json:"parked,omitempty"`
@@ -322,5 +323,6 @@ func (self *Harness) RunActivityState(agentId, runId Id) (*HarnessRunActivity, e
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessRunActivity{Activity: &activity, Parallel: meter, Parked: self.ParkedCalls(runId), Jobs: agent.jobs.running()}, nil
+	deadline, _ := self.Deadline(agentId, runId)
+	return &HarnessRunActivity{Deadline: deadline, Activity: &activity, Parallel: meter, Parked: self.ParkedCalls(runId), Jobs: agent.jobs.running()}, nil
 }

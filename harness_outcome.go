@@ -76,6 +76,7 @@ func (self *harnessAgent) testOutcome(ctx context.Context, command string) harne
 // Compare the last answer to the actual materialized files, not the write's
 // requested contents. In particular, a later edit can repair an earlier write.
 func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOutcome {
+	workspace := self.checkingWorkspace()
 	var checked, failures []string
 	guard := &self.amplifier
 	files := make([]string, 0, len(guard.files))
@@ -85,7 +86,7 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 	slices.Sort(files)
 	parsed := false
 	for _, name := range files {
-		data, _, err := self.workspace.ReadFile(name, self.workspace.CapByteCount())
+		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
 		if err == nil {
 			var known bool
 			known, err = harnessParseFile(name, data)
@@ -100,7 +101,15 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 	}
 	for _, claim := range harnessFileClaim.FindAllStringSubmatch(report, -1) {
 		name := claim[1]
-		data, _, err := self.workspace.ReadFile(name, self.workspace.CapByteCount())
+		if self.profile == HarnessProfileEnclave && self.delivery.checkout != nil {
+			if self.checkoutClaim(ctx, name, claim[2]) {
+				checked = append(checked, "confirmed "+name)
+			} else {
+				failures = append(failures, "no verified write to "+name)
+			}
+			continue
+		}
+		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
 		if err != nil || !guard.files[name] {
 			failures = append(failures, "no recorded write to "+name)
 		} else if claim[2] != "" && claim[2] != strconv.Itoa(len(data)) {

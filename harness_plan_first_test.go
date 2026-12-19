@@ -25,9 +25,10 @@ func TestHarnessPlanFirstWaitsForPerson(t *testing.T) {
 		detach := world.harness.UiBroker().AttachPerson(agent.Run().Id())
 		t.Cleanup(detach)
 		log := harnessCollect(t, agent)
-		router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Go","steps":[{"id":"files","title":"Create the report","state":"doing"}]}`},
+		router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Go","done":"Report saved","deadline":"in an hour","first_pass":["files"],"steps":[{"id":"files","title":"Create the report","state":"doing"}]}`},
 			[3]string{"early", "write", `{"path":"report.txt","content":"early"}`}),
-			harnessToolsCall([3]string{"late", "write", `{"path":"report.txt","content":"approved"}`}), harnessTextCall("Created report.txt"))
+			harnessToolsCall([3]string{"late", "write", `{"path":"report.txt","content":"approved"}`}), harnessTextCall("Created report.txt"),
+			harnessTextCall(`[{"criterion":"approved contents","met":true,"evidence":"approved"}]`))
 		if err := agent.Prompt(t.Context(), "/plan Make a report", nil); err != nil {
 			t.Fatal(err)
 		}

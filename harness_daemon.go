@@ -53,6 +53,7 @@ const (
 	HarnessDaemonMethodRespondUi       = "harness.respond_ui"
 	HarnessDaemonMethodRespondQuestion = "harness.respond_question"
 	HarnessDaemonMethodClose           = "harness.close"
+	HarnessDaemonMethodDeadline        = "harness.deadline"
 	HarnessDaemonMethodModelSwitch     = "harness.model_switch"
 )
 
@@ -737,6 +738,34 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return nil, ErrHarnessQuestionNotPending
 				}
 				return nil, harness.AnswerQuestion(agent.Id(), params.Run, params.Response)
+			},
+		},
+		{
+			Name:    HarnessDaemonMethodDeadline,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessDeadlineParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				harness, err := source.harness(call)
+				if err != nil {
+					return nil, err
+				}
+				agent, err := harnessDaemonAgent(harness, params.Agent)
+				if err != nil {
+					if _, parseErr := ParseId(params.Agent); parseErr != nil && params.Agent != "" {
+						agent = harness.agentNamed(params.Agent)
+					}
+					if agent == nil {
+						return nil, err
+					}
+				}
+				return harness.DeadlineAction(ctx, agent, params)
 			},
 		},
 		{

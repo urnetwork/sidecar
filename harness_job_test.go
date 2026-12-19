@@ -346,28 +346,6 @@ func TestHarnessJobFirstRequest(t *testing.T) {
 	}
 }
 
-// The only addition to these tools' original declarations is the optional
-// boolean background flag. Keep each native property's bytes unchanged.
-func testHarnessJobDeclaration(t *testing.T, schema []byte) []byte {
-	t.Helper()
-	var shape, properties map[string]json.RawMessage
-	if json.Unmarshal(schema, &shape) != nil || json.Unmarshal(shape["properties"], &properties) != nil ||
-		properties == nil || properties["background"] != nil {
-		t.Fatal("expected native tool properties without a job flag")
-	}
-	properties["background"] = json.RawMessage(`{"type":"boolean"}`)
-	var err error
-	shape["properties"], err = json.Marshal(properties)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := json.Marshal(shape)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return want
-}
-
 // A background write sends two different receipts. Only the later native
 // result lets the new turn verify a claim about the file.
 func TestHarnessJobWriteReceipt(t *testing.T) {
@@ -395,4 +373,26 @@ func TestHarnessJobWriteReceipt(t *testing.T) {
 	if status != "passed" || !strings.Contains(detail, "confirmed answer.json") || len(world.router.made()) != 1 {
 		t.Fatalf("completed job check %q, %q", status, detail)
 	}
+}
+
+// The only addition to these tools' original declarations is the optional
+// boolean background flag. Keep each native property's bytes unchanged.
+func testHarnessJobDeclaration(t *testing.T, schema []byte) []byte {
+	t.Helper()
+	var shape, properties map[string]json.RawMessage
+	if json.Unmarshal(schema, &shape) != nil || json.Unmarshal(shape["properties"], &properties) != nil ||
+		properties == nil || properties["background"] != nil {
+		t.Fatal("expected native tool properties without a job flag")
+	}
+	properties["background"] = json.RawMessage(`{"type":"boolean"}`)
+	var err error
+	shape["properties"], err = json.Marshal(properties)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(shape)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return want
 }

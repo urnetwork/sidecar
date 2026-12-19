@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 )
 
 // What one call came to.
@@ -128,6 +129,20 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	resolvedCall := *toolCall
 	resolvedCall.Name, resolvedCall.Arguments = spec.Name, args
 	call := self.newLoopCall(run, &resolvedCall)
+	if self.laterCall(tool, args) {
+		if job != nil {
+			job.later = true
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		call.timer = self.watchLater(cancel)
+		defer call.timer.close()
+		if !call.timer.available() {
+			result.isError, result.text = true, "Later work stopped at the deadline."
+			return result
+		}
+	}
 	// The native plan report writes only to the staged copy of this run.
 	// Keep ordinary writes and item changes blocked until Go.
 	if work, ok := tool.(*harnessWorkTool); ok && spec.BuiltIn && work.name == AgentToolWorkPlan && run != self.run {
@@ -214,9 +229,10 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 		Attached: func() bool {
 			return self.harness.ui.Attached(self.run.Id())
 		},
-		Workspace: self.workspace,
+		Workspace: self.checkingWorkspace(),
 	})
-	// A parked call can be remade while the owner is reviewing a plan.
+	// Capture the current planning requirement and enclave checkout even
+	// when remaking a parked call while a person reviews the plan.
 	strong := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -554,6 +570,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		return nil, err
 	}
 	self.recordOutcome(result)
+	self.observeItemArrivals(tool.Name, result, time.UnixMilli(timestampMs))
 	self.noteContextEditAuthority(entry.Id(), result.authority)
 	shown := journaled
 	if !result.keep {

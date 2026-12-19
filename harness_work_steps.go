@@ -113,6 +113,10 @@ func (self *harnessAgent) recordStep(ctx context.Context, receipt *harnessStepRe
 	if err := work.applyStep(receipt, entry.Timestamp()); err != nil {
 		return err
 	}
+	if err := self.observeDeadlineSteps(ctx); err != nil {
+		return err
+	}
+	self.acceptDeadlinePlan(self.harness.clock.Now())
 	self.workChanged()
 	return nil
 }
@@ -146,6 +150,17 @@ func (self *agentWorkRun) readyChildren() (uint64, []AgentWorkStep) {
 			ready = append(ready, step)
 		}
 	}
+	slices.SortStableFunc(ready, func(left, right AgentWorkStep) int {
+		a, b := slices.Contains(graph.CriticalPath, left.Id), slices.Contains(graph.CriticalPath, right.Id)
+		switch {
+		case a == b:
+			return 0
+		case a:
+			return -1
+		default:
+			return 1
+		}
+	})
 	return self.current.revision, ready
 }
 
@@ -159,6 +174,10 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 
 	goal, ready := self.run.work.readyChildren()
 	for _, step := range ready {
+		now := self.harness.clock.Now()
+		if self.canStartStep(step, self.deadlineSnapshot(now), now) != nil {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}

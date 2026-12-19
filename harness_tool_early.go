@@ -26,6 +26,9 @@ type harnessEarlyRead struct {
 // A write, an unknown effect, or a refusal closes the prefix permanently.
 func (self *harnessStream) startReadyReads(ctx context.Context, admission *harnessToolAdmission) {
 	agent := self.agent
+	if agent.deadlineSnapshot(agent.harness.clock.Now()).Phase == "stop" {
+		self.prefixClosed = true
+	}
 	for !self.prefixClosed && self.nextRead < len(self.blocks) {
 		block := self.blocks[self.nextRead]
 		if block.kind != HarnessPiBlockToolCall {

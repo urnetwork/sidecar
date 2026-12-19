@@ -16,6 +16,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -142,7 +143,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 			return nil, ErrProgramConfirmationRequired
 		}
 	case RecordSourceObserved:
-		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil {
+		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil || program.Deadline != 0 || program.ItemDeadline != 0 {
 			return nil, ErrProgramConfirmationRequired
 		}
 		if program.Name == "" {
@@ -939,6 +940,8 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 		ProgramId: program.Id.Bytes(), Kind: programKindNumber(program.Kind), Name: program.Name,
 		Description: program.Description, Source: program.Source, Entry: program.Entry, Trusted: program.Trusted,
 		Favorite: program.Favorite, ManifestSha256: hash[:], WorkJson: work, StartingPrompt: program.startingPrompt,
+		DeadlineSeconds:     uint64(program.Deadline / time.Second),
+		ItemDeadlineSeconds: uint64(program.ItemDeadline / time.Second),
 	}
 	body.TemplateJson, err = program.templateBytes(settings)
 	if err != nil {
@@ -983,6 +986,7 @@ const (
 func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, error) {
 	present, prompt := false, false
 	hasTemplate := false
+	hasDeadline := false
 	for len(stored) != 0 {
 		number, wireType, size := protowire.ConsumeField(stored)
 		if size < 0 {
@@ -1012,6 +1016,17 @@ func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, e
 				return false, ErrProgramInvalid
 			}
 			hasTemplate = true
+		}
+		if number == 19 || number == 20 {
+			if hasDeadline || wireType != protowire.VarintType {
+				return false, ErrProgramInvalid
+			}
+			_, _, tagSize := protowire.ConsumeTag(stored)
+			seconds, n := protowire.ConsumeVarint(stored[tagSize:size])
+			if seconds == 0 || tagSize != protowire.SizeTag(number) || n != protowire.SizeVarint(seconds) {
+				return false, ErrProgramInvalid
+			}
+			hasDeadline = true
 		}
 		if number == programWorkField {
 			if present || wireType != protowire.BytesType {
@@ -1046,7 +1061,8 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 	source := RecordSource(header.GetSource())
 	switch source {
 	case RecordSourceObserved:
-		if slices.ContainsFunc(body.GetAgents(), func(agent *protocol.ProgramAgentBody) bool { return agent.GetPlanModelPicked() }) || body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() || hasWork {
+		if slices.ContainsFunc(body.GetAgents(), func(agent *protocol.ProgramAgentBody) bool { return agent.GetPlanModelPicked() }) || body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() ||
+			hasWork || body.GetDeadlineSeconds() != 0 || body.GetItemDeadlineSeconds() != 0 {
 			return nil, ErrProgramInvalid
 		}
 	case RecordSourceApprover:
@@ -1150,6 +1166,9 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 			return nil, ErrProgramInvalid
 		}
 		program.DeclaredWork = plan
+	}
+	if err := program.setDeadlineSeconds(body.GetDeadlineSeconds(), body.GetItemDeadlineSeconds()); err != nil {
+		return nil, err
 	}
 	if err := program.validateDefinition(settings); err != nil {
 		return nil, err

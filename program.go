@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -47,8 +48,12 @@ type Program struct {
 	Inputs         []ProgramInput
 	Template       *ProgramTemplate `json:"template,omitempty"`
 	DeclaredWork   *AgentWorkPlan   `json:"-"`
-	Trusted        bool
-	Favorite       bool
+	// From the actual start, after any signed schedule window.
+	Deadline time.Duration `json:"-"`
+	// An open-ended program's bound from each individual arrival.
+	ItemDeadline time.Duration `json:"-"`
+	Trusted      bool
+	Favorite     bool
 }
 
 // One agent in the definition and the short role the graph displays.
@@ -96,6 +101,9 @@ func (self *Program) validateDefinition(settings *ProgramSettings) error {
 		return fmt.Errorf("%w: invalid starting prompt", ErrProgramInvalid)
 	}
 	if _, err := self.templateBytes(settings); err != nil {
+		return err
+	}
+	if err := self.checkDeadlines(); err != nil {
 		return err
 	}
 	if self.Kind == ProgramKindDerived && self.Parent == nil ||

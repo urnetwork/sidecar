@@ -18,7 +18,7 @@ func TestHarnessLongRunHandoff(t *testing.T) {
 	}, nil)
 	t.Cleanup(func() { world.clock.Advance(time.Second) })
 	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
-	router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Sort files","open_ended":true,"steps":[{"id":"sort","title":"Sort","state":"doing"}]}`}),
+	router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Sort files","done":"Each file sorted","deadline":"in an hour","first_pass":["sort"],"open_ended":true,"steps":[{"id":"sort","title":"Sort","state":"doing"}]}`}),
 		harnessToolsCall([3]string{"items", AgentToolWorkItems, `{"step":"sort","items":[{"id":"blue","name":"private item name","note":"private item note","state":"done"},{"id":"green","name":"green","state":"todo"}]}`}),
 		harnessTextCall("Finished first item."))
 	harnessAmplifierPrompt(t, agent)

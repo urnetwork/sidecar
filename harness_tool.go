@@ -109,10 +109,13 @@ var (
 // the call's id, Emit for the tool's cards and Ask for a ui_request, and whether a person watches. Built by the loop
 // for each call; safe for concurrent use.
 type HarnessCall struct {
-	job *harnessJob
 	// Only the exact successful tool execution transfers these links.
-	files    atomic.Pointer[fileCallActivity]
-	readback harnessReadback
+	files atomic.Pointer[fileCallActivity]
+	// Only a native remake sets this id. The model may reuse its own call id.
+	parkedInvocation Id
+	timer            *harnessTimedAction
+	job              *harnessJob
+	readback         harnessReadback
 	// A plan-first turn may execute only reads.
 	planFirst     bool
 	enclaveDir    string
@@ -362,6 +365,11 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		return nil, ErrHarnessToolUngated
 	}
 	call.tier = tier
+	if call.agent != nil && call.resumingTier == "" {
+		if err := call.agent.deadlineTool(tier, spec, tool); err != nil {
+			return nil, err
+		}
+	}
 	if call.run != nil && call.run.scheduleRestricted {
 		// The durable restriction survives a restart even when there is
 		// no active claim. Then no caller can use a standing permission.

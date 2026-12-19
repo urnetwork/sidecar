@@ -105,7 +105,9 @@ func (self *ProgramRunRefusedError) Unwrap() error {
 
 // What a run starts with.
 type ProgramRunArgs struct {
-	Program Id
+	// An explicit manual-run override. Input file text never sets this.
+	Deadline time.Time
+	Program  Id
 	// Each of the manifest's inputs by name, the person's own: a file input's text as its caller read it, a date as
 	// YYYY-MM-DD.
 	Inputs map[string]string
@@ -192,6 +194,11 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	if !args.Confirmed {
 		return nil, ErrProgramConfirmationRequired
 	}
+	// The enclave entry binds the signed program window. It has no
+	// field for a separate personal override on this launch.
+	if args.Enclave != "" && !args.Deadline.IsZero() {
+		return nil, fmt.Errorf("%w: a manual deadline cannot be sent to an enclave", ErrProgramInvalid)
+	}
 	if args.Enclave != "" {
 		return nil, ErrProgramRunNotBuilt
 	}
@@ -243,6 +250,16 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		return nil, err
 	}
 	spec := entry.Spec
+	spec.programStart = true
+	spec.programWindow = program.Deadline
+	spec.programItemWindow = program.ItemDeadline
+	spec.continuousProgram = program.DeclaredWork != nil && program.DeclaredWork.OpenEnded
+	if !args.Deadline.IsZero() {
+		if spec.continuousProgram || !harness.clock.Now().Before(args.Deadline) || args.Deadline.Year() > 9999 {
+			return nil, fmt.Errorf("%w: choose a future deadline for a finite run", ErrProgramInvalid)
+		}
+		spec.Deadline = args.Deadline
+	}
 	spec.Tools = slices.Clone(entry.Spec.Tools)
 	if budget := entry.Spec.Budget; budget != nil {
 		copied := *budget
@@ -250,7 +267,9 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	}
 	programId := program.Id
 	spec.Program = &programId
-	start := &harnessAgentStart{programPlans: programPlanModels(program)}
+	// The authenticated entry's original tools precede any caller or child selection (QD-2024).
+	start := &harnessAgentStart{programPlans: programPlanModels(program), restrictedProgram: program.Trusted && version.EntryId != (Id{}) &&
+		version.WriterSidecarId != (Id{}) && len(entry.Spec.Tools) > 0 && !slices.Contains(entry.Spec.Tools, AgentToolWorkPlan)}
 	if !program.Trusted {
 		// written ahead when the run opens, before its first node or any prompt reaches the model
 		start.taintReasons = []RunTaintReason{RunTaintUntrustedProgram}

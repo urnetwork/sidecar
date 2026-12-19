@@ -281,3 +281,9 @@ func (self *harnessWorkspace) ReadDir(name string) ([]fs.DirEntry, string, error
 func (self *harnessWorkspace) walkFS() fs.FS {
 	return self.root.FS()
 }
+
+// Restore the absence of a file created by this failed verified slice.
+// Its canonical name is still held under the mutation lock.
+func (self *harnessWorkspace) undoCreatedFile(held string) error {
+	return harnessWorkspaceError(self.root.Remove(harnessWorkspaceHostName(held)))
+}
