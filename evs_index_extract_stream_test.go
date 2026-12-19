@@ -1,6 +1,6 @@
 //go:build !ios_extension
 
-// Extraction in one pass (SEARCH-M10-44; DESIGN-DETAILS 11.2.8, 11.3's R4 and 11.4): every conformance vector written
+// Bounded streaming extraction (SEARCH-M10-44; DESIGN-DETAILS 11.2.8, 11.3's R4 and 11.4): every conformance vector written
 // to the stream in one piece, byte by byte and in seeded random pieces gives the whole-value form's documents, key
 // sets and rows; files read in blocks of every small size likewise; generated messages of nested multiparts, every
 // transfer encoding, charsets, HTML and line breaks, cut at random, and texts across many small chunks, the same; and
@@ -67,7 +67,16 @@ func testIndexStreamArgs(t testing.TB, mail bool, path []byte, byteCount int, se
 func testIndexStreamMail(t testing.TB, path []byte, content []byte, settings *IndexFormatSettings, cut func(remaining int) int) []*indexStreamDocument {
 	t.Helper()
 	documents := []*indexStreamDocument{}
-	stream := indexExtractMailStream(testIndexStreamArgs(t, true, path, len(content), settings, &documents))
+	args := testIndexStreamArgs(t, true, path, len(content), settings, &documents)
+	probe := indexNewMailStream(args)
+	probe.probing = true
+	if _, err := probe.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := probe.Close(); err != nil || len(documents) > 0 {
+		t.Fatal("classification emitted data", err)
+	}
+	stream := indexExtractMailStream(args, probe.codes)
 	for rest := content; 0 < len(rest); {
 		piece := max(1, min(len(rest), cut(len(rest))))
 		if _, err := stream.Write(rest[:piece]); err != nil {
@@ -431,7 +440,7 @@ func TestIndexStreamMemory(t *testing.T) {
 				}
 				return nil
 			},
-		})
+		}, indexMailCodes{})
 		runtime.GC()
 		runtime.ReadMemStats(&baseline)
 		pieces := &testIndexPieceWriter{stream: stream, piece: make([]byte, 0, 64*1024)}
@@ -481,7 +490,7 @@ func (self *testIndexPieceWriter) flush() {
 func TestIndexStreamRefusesAnotherLength(t *testing.T) {
 	documents := []*indexStreamDocument{}
 	args := testIndexStreamArgs(t, true, []byte("m/1"), 10, DefaultIndexFormatSettings(), &documents)
-	stream := indexExtractMailStream(args)
+	stream := indexExtractMailStream(args, indexMailCodes{})
 	stream.Write([]byte("Subject: a\r\n\r\nbody"))
 	if err := stream.Close(); err != errIndexStreamLength {
 		t.Fatalf("another length closed: %v", err)

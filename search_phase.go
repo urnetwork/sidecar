@@ -87,6 +87,7 @@ func searchHoldingOfSnapshot(snapshot *SearchSyncSnapshot, repoId Id, refId Id, 
 	}
 	windows := map[uint32]uint32{}
 	held := map[string]bool{}
+	settingsPath := manifest.settingsPath()
 	for _, file := range manifest.Files {
 		parsed, ok := indexParsePath(file.Path, companion)
 		if !ok {
@@ -101,6 +102,9 @@ func searchHoldingOfSnapshot(snapshot *SearchSyncSnapshot, repoId Id, refId Id, 
 		held[file.Path] = true
 		switch parsed.kind {
 		case indexPathSettings:
+			if settingsPath != "" && file.Path != settingsPath {
+				continue
+			}
 			if settings, err := indexDecodeSettings(file.Small); err == nil {
 				holding.off = settings.Off
 				holding.windowDays = settings.WindowDays
@@ -125,7 +129,7 @@ func searchHoldingOfSnapshot(snapshot *SearchSyncSnapshot, repoId Id, refId Id, 
 	slices.SortFunc(holding.buckets, func(a *searchHeldBucket, b *searchHeldBucket) int {
 		return cmp.Compare(a.window.startDay, b.window.startDay)
 	})
-	paths := indexNewPaths(companion, indexRootNumber)
+	paths := indexPaths{root: manifest.Root}
 	for _, file := range manifest.Files {
 		parsed, ok := indexParsePath(file.Path, companion)
 		if !ok || parsed.kind != indexPathAllManifest || file.State != SearchManifestHeld {
@@ -268,7 +272,7 @@ func (self *searchOpenedRef) bucketSource(ctx context.Context, step *searchPlanS
 
 // One all shard's partition.
 func (self *searchOpenedRef) allSource(ctx context.Context, n uint32) (*searchPartitionSource, error) {
-	path := indexNewPaths(self.source.companion, indexRootNumber).allShard(n)
+	path := (indexPaths{root: self.snap.manifest.Root}).allShard(n)
 	for _, file := range self.snap.Files() {
 		if file.Path != path {
 			continue

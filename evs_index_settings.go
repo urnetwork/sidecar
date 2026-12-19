@@ -69,6 +69,9 @@ type IndexFormatSettings struct {
 	// The block a one-pass extraction reads a file in: 32 KiB. A tunable, not a format byte: every value gives the same
 	// documents, and it bounds what a read holds.
 	ExtractReadByteCount int
+	// A decoded mail text block held for sign-in masking: 4 KiB. One more block decides links crossing the cut. An
+	// unterminated link exceeding both blocks is withheld through its delimiter (QD-1702).
+	MailMaskWindowByteCount int
 	// The low bits of a run card's version that hold the stream version of its run's newest source entry, the index
 	// epoch its push names above them: 32 (DESIGN-DETAILS 15.2.8 and 15.2.11; QD-779). A CUT lists a card through its
 	// epoch at epoch * 2^32 + 2^32 - 1 (SEARCH-M10-16). Between 1 and 63.
@@ -79,25 +82,26 @@ type IndexFormatSettings struct {
 // mutable with any other.
 func DefaultIndexFormatSettings() *IndexFormatSettings {
 	return &IndexFormatSettings{
-		HeaderMaxByteCount:    16 * 1024,
-		LineWindowByteCount:   1024,
-		MimeMaxDepth:          16,
-		ChunkByteCount:        1024 * 1024,
-		OverlapByteCount:      256,
-		SniffByteCount:        8000,
-		TitleMaxByteCount:     80,
-		SlotMaxByteCount:      16208,
-		SlotEntryMaxByteCount: 8 * 1024,
-		LargeMaxByteCount:     1024 * 1024,
-		PushDirectByteCount:   256 * 1024,
-		RingSlotCount:         8,
-		ShardJoinByteCount:    512 * 1024,
-		ShardLoneByteCount:    128,
-		MergeDueByteCount:     128 * 1024,
-		LockTerm:              30 * time.Minute,
-		LockGrace:             10 * time.Minute,
-		PushLife:              5 * time.Minute,
-		ExtractReadByteCount:  32 * 1024,
-		CardVersionBitCount:   32,
+		HeaderMaxByteCount:      16 * 1024,
+		LineWindowByteCount:     1024,
+		MimeMaxDepth:            16,
+		ChunkByteCount:          1024 * 1024,
+		OverlapByteCount:        256,
+		SniffByteCount:          8000,
+		TitleMaxByteCount:       80,
+		SlotMaxByteCount:        16208,
+		SlotEntryMaxByteCount:   8 * 1024,
+		LargeMaxByteCount:       1024 * 1024,
+		PushDirectByteCount:     256 * 1024,
+		RingSlotCount:           8,
+		ShardJoinByteCount:      512 * 1024,
+		ShardLoneByteCount:      128,
+		MergeDueByteCount:       128 * 1024,
+		LockTerm:                30 * time.Minute,
+		LockGrace:               10 * time.Minute,
+		PushLife:                5 * time.Minute,
+		ExtractReadByteCount:    32 * 1024,
+		MailMaskWindowByteCount: 4 * 1024,
+		CardVersionBitCount:     32,
 	}
 }

@@ -389,6 +389,10 @@ func TestMailSearchConfirmsByTheSnippetAndLeavesTheRestPossible(t *testing.T) {
 		testMailSearchEntry(3, testMailDayMillis(month, 3), 0, "see you there"),
 	)
 	view := NewMailView(&MailViewArgs{MailboxId: world.sync.repoId, Mailbox: mailbox, Settings: DefaultMailStoreSettings()})
+	// The person opened the message list before searching. A search itself cannot load its entries.
+	if _, err := view.Entry(t.Context(), month, testMailId(1)); err != nil {
+		t.Fatal(err)
+	}
 	display := &SearchMailDisplay{View: func(repoId Id) *MailView {
 		if repoId != world.sync.repoId {
 			return nil

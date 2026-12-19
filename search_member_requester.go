@@ -165,7 +165,8 @@ func (self memberRequesterLocal) ownIndex(repo, ref Id) (SearchSyncPin, bool, []
 	syncer.stateLock.Lock()
 	defer syncer.stateLock.Unlock()
 	held := syncer.refs[[2]Id{repo, indexId}]
-	if held == nil || held.manifest == nil || syncer.closed {
+	if held == nil || held.manifest == nil || syncer.closed ||
+		!held.manifest.readyForRoot(indexRepoRoot(held.args.repoKind, held.args.groupInbox)) {
 		return SearchSyncPin{}, false, nil, false
 	}
 	return held.manifest.Pin, searchRootCompanion(held.manifest.Root), slices.Clone(held.manifest.Pins), true
