@@ -151,6 +151,8 @@ type FakeWeb struct {
 	authority   *fakeTlsAuthority
 	httpsServer *httptest.Server
 	httpServer  *httptest.Server
+	dialHttps   fakeServiceDial
+	dialHttp    fakeServiceDial
 
 	stateLock        sync.Mutex
 	hostSites        map[string]*FakeWebSite
@@ -193,7 +195,7 @@ func NewFakeWeb(settings *FakeWebSettings, seed string) (*FakeWeb, error) {
 		bombs:            map[string][]byte{},
 	}
 	handler := http.HandlerFunc(self.serveHttp)
-	self.httpsServer = httptest.NewUnstartedServer(handler)
+	self.httpsServer, self.dialHttps = newFakeServiceServer(handler)
 	self.httpsServer.Config.ErrorLog = log.New(io.Discard, "", 0)
 	self.httpsServer.TLS = &tls.Config{
 		MinVersion: tls.VersionTLS12,
@@ -207,7 +209,7 @@ func NewFakeWeb(settings *FakeWebSettings, seed string) (*FakeWeb, error) {
 		},
 	}
 	self.httpsServer.StartTLS()
-	self.httpServer = httptest.NewUnstartedServer(handler)
+	self.httpServer, self.dialHttp = newFakeServiceServer(handler)
 	self.httpServer.Config.ErrorLog = log.New(io.Discard, "", 0)
 	self.httpServer.Start()
 	if err := self.addStandardSites(); err != nil {

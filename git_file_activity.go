@@ -9,19 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
-
-// One local command owns its worktree and this bounded list. The recorder
-// sees the list only after both the command and the names rescan succeed.
-type gitFileActivity struct {
-	GitFileSystem
-	workspace *harnessWorkspace
-	dir       string
-	agentId   Id
-	links     []*protocol.FileLink
-}
 
 // The worktree has checked its own paths. Require an eligible spelling
 // in the agent's workspace too, excluding Git's private files.
@@ -55,14 +43,7 @@ func (self *gitFileActivity) capture(source, target string) {
 	if err != nil || !info.Mode().IsRegular() || !os.SameFile(info, row.info) || info.Size() != row.info.Size() || !info.ModTime().Equal(row.info.ModTime()) {
 		return
 	}
-	kind := uint32(5)
-	if target == "" {
-		kind, target = 6, source
-	}
-	link := &protocol.FileLink{Kind: kind, Who: 2, AgentId: self.agentId.Bytes(), Where: 2, SidecarId: deviceId.Bytes(), FileId: row.file.FileId.Bytes(), Written: source, Path: target, Sha256: row.digest}
-	if recordFileLinkValid(link, settings) {
-		self.links = append(self.links, link)
-	}
+	self.remember(source, target, row, deviceId)
 }
 
 // Use the same mutation order as the workspace's file tools, taking two
@@ -104,27 +85,4 @@ func (self *gitFileActivity) Remove(name string) error {
 		self.capture(held, "")
 		return self.GitFileSystem.Remove(name)
 	})
-}
-
-// The completed rescan must confirm the same device, disappearance of the
-// old name and, for a move, the same identity at the destination.
-func (self *gitFileActivity) publish(call *HarnessCall) {
-	if len(self.links) == 0 {
-		return
-	}
-	current := self.workspace.names.snapshot()
-	var links []*protocol.FileLink
-	for _, link := range self.links {
-		if current.deviceId != Id(link.SidecarId) || current.paths[link.Written] != nil {
-			continue
-		}
-		if link.Kind == 5 {
-			row := current.paths[link.Path]
-			if row == nil || row.file.Kind != "file" || row.file.FileId != Id(link.FileId) {
-				continue
-			}
-		}
-		links = append(links, link)
-	}
-	call.noteFileActivity(&self.workspace.names, links...)
 }

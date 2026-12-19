@@ -243,6 +243,10 @@ func (self *ConnectionClient) token(ctx context.Context, args *ConnectionTokenAr
 			android.Redirect.Kind == ServiceRedirectAndroidAuthorization {
 			return self.androidToken(ctx, args, entry, definition, android, forceRefresh, false)
 		}
+		if me.Platform == DeviceSealPlatformPage && !entry.Connection.pageServiceClient(definition) {
+			self.drop(args.RepoId)
+			return nil, connectionOnDeviceRefusal()
+		}
 		tokenEntry := entry.Connection.TokenFor(me.Platform)
 		if tokenEntry == nil {
 			if asked {

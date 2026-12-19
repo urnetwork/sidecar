@@ -189,7 +189,7 @@ func (self *FakeWeb) dialAddr(ctx context.Context, host string, addrPort netip.A
 		addr = addrPort.Addr()
 	}
 	dial := &FakeWebDial{Host: strings.ToLower(host), Address: addrPort, Class: self.settings.addressClass(addr)}
-	listenerAddress, served := self.listenerFor(addrPort)
+	connect, served := self.listenerFor(addrPort)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -199,8 +199,7 @@ func (self *FakeWeb) dialAddr(ctx context.Context, host string, addrPort netip.A
 	if !served {
 		return nil, fmt.Errorf("%w: %s", ErrFakeWebUnmapped, addrPort)
 	}
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "tcp", listenerAddress)
+	conn, err := connect(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -212,19 +211,19 @@ func (self *FakeWeb) dialAddr(ctx context.Context, host string, addrPort netip.A
 }
 
 // The listener serving addrPort: a site's or an internal service's address on its HTTPS or HTTP port.
-func (self *FakeWeb) listenerFor(addrPort netip.AddrPort) (string, bool) {
+func (self *FakeWeb) listenerFor(addrPort netip.AddrPort) (fakeServiceDial, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if !self.servedAddrs[addrPort.Addr()] && !self.servedAddrs[addrPort.Addr().Unmap()] {
-		return "", false
+		return nil, false
 	}
 	switch addrPort.Port() {
 	case self.settings.HttpsPort:
-		return self.httpsServer.Listener.Addr().String(), true
+		return self.dialHttps, true
 	case self.settings.HttpPort:
-		return self.httpServer.Listener.Addr().String(), true
+		return self.dialHttp, true
 	}
-	return "", false
+	return nil, false
 }
 
 // Every lookup made, in order.

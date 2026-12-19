@@ -215,15 +215,6 @@ func (self *harnessMemoryWorkspace) WriteFile(name string, data []byte) (string,
 
 // Writes held with its mutation lock held: its missing parents made, its bytes replaced whole.
 func (self *harnessMemoryWorkspace) writeWithMutation(held string, data []byte) error {
-	if err := self.replaceFile(held, data); err != nil {
-		return err
-	}
-	self.names.put(held, data, self.clock.Now())
-	return nil
-}
-
-// Replace bytes and account for parents before publishing the new name.
-func (self *harnessMemoryWorkspace) replaceFile(held string, data []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.removed {
@@ -260,6 +251,7 @@ func (self *harnessMemoryWorkspace) replaceFile(held string, data []byte) error 
 	}
 	self.entries[held] = file
 	self.heldByteCount += added - freed
+	self.names.put(held, file.data, self.clock.Now())
 	return nil
 }
 
