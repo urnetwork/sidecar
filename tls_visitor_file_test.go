@@ -112,6 +112,17 @@ func TestTlsVisitorPrivateFileHandoff(t *testing.T) {
 	if _, err := service.VerifyVisitorToken(first, now); err == nil {
 		t.Fatal("a stale reader accepted the retired token")
 	}
+	restarted.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_PUBLIC, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+	(&sidecarTlsPublishEndpoint{front: restarted.front}).refreshVisitorGrant()
+	if _, err := service.VerifyVisitorToken(next, now); err == nil {
+		t.Fatal("the retired grant still delivered a live generation")
+	}
+	restarted.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+	(&sidecarTlsPublishEndpoint{front: restarted.front}).refreshVisitorGrant()
+	next = restarted.serviceToken(t, restarted.httpClient(tlsAlpnHttp11), "/x", session)
+	if _, err := service.VerifyVisitorToken(next, now); err != nil {
+		t.Fatal("the replacement grant did not deliver a new generation")
+	}
 	if err := os.Chmod(path, 0400); err != nil {
 		t.Fatal(err)
 	}

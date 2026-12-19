@@ -12,6 +12,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/hmac"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -142,8 +143,9 @@ type tlsVisitorTokens struct {
 
 // A fresh front, without authority until it checks a publish grant.
 func newTlsVisitorTokens(settings *TlsFrontSettings, service *TlsVisitorService) *tlsVisitorTokens {
+	copied := *settings
 	return &tlsVisitorTokens{
-		settings:          settings,
+		settings:          &copied,
 		service:           service,
 		originGenerations: map[string]*tlsVisitorGeneration{},
 		windowTokens:      map[tlsVisitorTokenWindow]tlsVisitorTokenCached{},
@@ -394,4 +396,24 @@ func (self *tlsVisitorTokens) mint(key *tlsVisitorTokenKey, origin string, sessi
 	input := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
 	signature := key.mac(input)
 	return input + "." + base64.RawURLEncoding.EncodeToString(signature), nil
+}
+
+// Copies of the currently held keys for a single Sidecar.SecretMatcher build. The caller clears them.
+func (self *tlsVisitorTokens) credentials() [][]byte {
+	credentials := func() [][]byte {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed {
+			return nil
+		}
+		values := make([][]byte, 0, len(self.originGenerations))
+		for _, generation := range self.originGenerations {
+			values = append(values, bytes.Clone(generation.key.secret[:]))
+		}
+		return values
+	}()
+	for _, secret := range credentials {
+		testHookSecret("tls_front_visitor_token_key", secret)
+	}
+	return credentials
 }

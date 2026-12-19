@@ -699,7 +699,7 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 	}
 	go self.run()
 	go self.runProbe()
-	if self.updateTls != nil {
+	if self.updateTls != nil || (service != nil && service.Directory != "") {
 		go self.runUpdates()
 	} else {
 		close(self.updatesDone)
@@ -795,7 +795,7 @@ func (self *TlsFront) runUpdates() {
 			next = end
 		}
 		retry := false
-		if !update.equal(sent) {
+		if self.updateTls != nil && !update.equal(sent) {
 			if err := self.updateTls(update); err != nil {
 				retry = true
 			} else {

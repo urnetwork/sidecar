@@ -273,6 +273,10 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		return nil, err
 	}
 	self.refiles.Forget(key)
+	// The new grant may already be visible to another request. Retire only the previous authority.
+	if endpoint, ok := publish.endpoint.(*sidecarTlsPublishEndpoint); ok {
+		endpoint.refreshVisitorGrant()
+	}
 
 	// step 4
 	if off {
@@ -304,6 +308,14 @@ func (self *tlsPublisher) chargesEnded(host string, port int, grantId []byte) er
 		publish.chargesToEnd = false
 	}
 	return nil
+}
+
+// At a successful re-file, no previous grant may keep a service key until a later visitor arrives.
+func (self *sidecarTlsPublishEndpoint) refreshVisitorGrant() {
+	now := self.front.clock.Now()
+	grant := self.front.audience.grant(protocol.AclAppMode_ACL_APP_MODE_HTTP, now)
+	self.front.tokens.reconcile(tlsVisitorGrant(grant, now), nil, false)
+	self.front.wakeUpdates()
 }
 
 // The front's charge fence, which BR5's Off cutover moves on (tls_charge_bind.go).
