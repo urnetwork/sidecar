@@ -69,6 +69,11 @@ func (self *grokInstallAdapter) projectSettingsFiles(cwd string) []*harnessFile 
 	}
 }
 
+// DESIGN-COMPUTE §2.8's fills for grok, which the install's who-reads line names (§47.7, D-FL-4).
+func (self *grokInstallAdapter) words() harnessWords {
+	return harnessWords{harness: "Grok Build", vendor: "SpaceXSI", readers: "SpaceXSI, and for another company's model, that company"}
+}
+
 // Cursor's hooks.json.
 type grokHooksFile struct{}
 

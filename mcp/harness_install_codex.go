@@ -86,6 +86,11 @@ func (self *codexInstallAdapter) projectSettingsFiles(cwd string) []*harnessFile
 	}
 }
 
+// DESIGN-COMPUTE §2.8's fills for codex, which the install's who-reads line names (§47.7, D-FL-4).
+func (self *codexInstallAdapter) words() harnessWords {
+	return harnessWords{harness: "Codex", vendor: "OpenAI", readers: "OpenAI"}
+}
+
 // Codex's config.toml: mcp_servers.ur's tables, an earlier install's exporter table, which the install removes, and
 // with the gateway's --default its root keys and provider tables (harness_install_gateway_codex.go).
 type codexConfigFile struct {
