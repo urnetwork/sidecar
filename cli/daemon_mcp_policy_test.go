@@ -13,7 +13,33 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
+	"google.golang.org/protobuf/proto"
 )
+
+// A signed base takes effect before its local policy finishes compiling.
+// Wait for both at the requested pin so the first real read tests the policy.
+func (self *testUrFollowWorld) awaitMcpPolicy(running *sidecar.Sidecar, pin *bridge.AuthPin) {
+	self.t.Helper()
+	follower := running.ConfigFollower()
+	engine, client := follower.StandingPolicy()
+	if engine == nil || client == nil || !proto.Equal(client.Pin(), pin) {
+		self.t.Fatalf("the hosted network did not verify policy version %d", pin.GetVersion())
+	}
+	acl := follower.AclFollower()
+	for {
+		local, changed := acl.Local()
+		if local != nil && proto.Equal(engine.Pin(), pin) {
+			if _, err := running.ComputePolicy(); err == nil {
+				return
+			}
+		}
+		select {
+		case <-changed:
+		case <-self.ctx.Done():
+			self.t.Fatalf("no compiled policy at version %d: %v", pin.GetVersion(), self.ctx.Err())
+		}
+	}
+}
 
 // A relay observes the verified policy as it changes while the session is open and after reconnecting.
 func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
@@ -30,6 +56,7 @@ func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
 	engines.OpenNetwork(network.NetworkId())
 	running := world.host(network, nil)
 	world.standing(running, network)
+	world.awaitMcpPolicy(running, network.Tip())
 	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
@@ -195,25 +222,12 @@ func TestUrMcpChecksTheHostedNetworksStandingPolicy(t *testing.T) {
 	if failure != "" || !strings.Contains(string(resource), history) {
 		t.Fatalf("retained file after deletion: %s", failure)
 	}
-	// The fixture owner saves normal ACL documents. Wait for each signed base before
-	// asking the same relay to evaluate the new policy.
+	// The same open relay must observe both the grant and its withdrawal.
 	savePolicy := func(policy string) {
 		t.Helper()
 		_, pin := network.SaveAclPolicy([]byte(policy), nil)
 		world.standing(running, network)
-		follower := running.ConfigFollower()
-		acl := follower.AclFollower()
-		for {
-			_, changed := acl.Local()
-			if follower.AclEngine().Pin().GetVersion() >= pin.GetVersion() {
-				return
-			}
-			select {
-			case <-changed:
-			case <-world.ctx.Done():
-				t.Fatalf("ACL never installed policy version %d: %v", pin.GetVersion(), world.ctx.Err())
-			}
-		}
+		world.awaitMcpPolicy(running, pin)
 	}
 	savePolicy(`{"grants":[{"src":["autogroup:member"],"dst":["evs:*"],"allow":["read"]}]}`)
 	check(deniedRepo, true)
