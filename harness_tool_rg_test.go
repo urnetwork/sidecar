@@ -29,9 +29,15 @@ func harnessRgTestAgent(t *testing.T, workspace *harnessWorkspace, settings *Har
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harnessAgent{
+	// Job admission observes the agent lifetime and registers each wait
+	// under its run, even if this search finishes in the foreground.
+	id := NewId()
+	agent := &harnessAgent{
 		harness: harness, profile: HarnessProfileLocal, workspace: workspace, toolSet: set,
+		id: id, lifeCtx: t.Context(), run: &HarnessRun{agentId: id, runId: NewId()},
 	}
+	t.Cleanup(agent.jobs.workers.Wait)
+	return agent
 }
 
 func harnessRgTestCall(t *testing.T, agent *harnessAgent, argv ...string) *harnessCallResult {
