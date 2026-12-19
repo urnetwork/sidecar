@@ -16,6 +16,7 @@
 //	                  (ProgramStatusView), as the sdk's Programs().Subscribe reads them over a remote backend
 //	program.items     {program, step, run?, state?, search?, cursor?}: a page of one step's items of the program's run
 //	                  this device runs (ProgramItemsPage), ur program show --items
+//	program.single_attempt {program, version, single_attempt} on the specified network, confirmed by the person
 //	program.favorite  {program, favorite}: the person's act
 //	program.stop      {program}: the person's act; aborts this device's agents of the program (ProgramStopResult)
 //	program.run       {program, inputs?, enclave?}: the person's act (PROG-M13-05); starts a run from the program's
@@ -42,14 +43,15 @@ import (
 
 // The local control methods.
 const (
-	DaemonMethodProgramList     = "program.list"
-	DaemonMethodProgramShow     = "program.show"
-	DaemonMethodProgramFavorite = "program.favorite"
-	DaemonMethodProgramPick     = "program.pick"
-	DaemonMethodProgramStop     = "program.stop"
-	DaemonMethodProgramRun      = "program.run"
-	DaemonMethodProgramStatus   = "program.status"
-	DaemonMethodProgramItems    = "program.items"
+	DaemonMethodProgramList          = "program.list"
+	DaemonMethodProgramShow          = "program.show"
+	DaemonMethodProgramFavorite      = "program.favorite"
+	DaemonMethodProgramPick          = "program.pick"
+	DaemonMethodProgramSingleAttempt = "program.single_attempt"
+	DaemonMethodProgramStop          = "program.stop"
+	DaemonMethodProgramRun           = "program.run"
+	DaemonMethodProgramStatus        = "program.status"
+	DaemonMethodProgramItems         = "program.items"
 )
 
 // program.list's params: the saved Favorites alone, or the list's parts.
@@ -92,6 +94,14 @@ type DaemonProgramPickParams struct {
 	Program      string       `json:"program"`
 	Pick         *ProgramPick `json:"pick"`
 	Acknowledged bool         `json:"acknowledged,omitempty"`
+}
+
+// A person changes one reviewed program version. An absent preference is invalid.
+type DaemonProgramSingleAttemptParams struct {
+	Network       string `json:"network"`
+	Program       string `json:"program"`
+	Version       string `json:"version"`
+	SingleAttempt *bool  `json:"single_attempt"`
 }
 
 // program.favorite's params.
@@ -265,6 +275,31 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			return nil, list.SetPick(ctx, id, params.Pick, params.Acknowledged, true)
+		}},
+		{Name: DaemonMethodProgramSingleAttempt, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramSingleAttemptParams
+			if err := programDaemonParams(call, DaemonMethodProgramSingleAttempt, &params); err != nil {
+				return nil, err
+			}
+			if !call.Confirmed || source.underHarness(ctx, call) {
+				return nil, ErrProgramPersonAct
+			}
+			if params.Network == "" || params.SingleAttempt == nil {
+				return nil, ErrProgramInvalid
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			version, err := programDaemonId(params.Version)
+			if err != nil {
+				return nil, err
+			}
+			list, err := source.list(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return list.SetSingleAttempt(ctx, id, version, *params.SingleAttempt, true)
 		}},
 		{Name: DaemonMethodProgramFavorite, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramFavoriteParams

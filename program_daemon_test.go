@@ -30,7 +30,7 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramPick, DaemonMethodProgramFavorite,
+	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramPick, DaemonMethodProgramSingleAttempt, DaemonMethodProgramFavorite,
 		DaemonMethodProgramStop, DaemonMethodProgramRun, DaemonMethodProgramStatus, DaemonMethodProgramItems}) {
 		t.Fatalf("program methods = %v", names)
 	}
@@ -46,6 +46,7 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		{mode: DaemonModeHook, method: DaemonMethodProgramList, params: `{"favorites":true}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramList, params: `{}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramShow, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramSingleAttempt, params: "{}", confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramPick, params: "{}", confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeHook, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
@@ -425,4 +426,56 @@ func TestProgramPickerConfirmedPersonOnly(t *testing.T) {
 		return
 	}
 	t.Fatal("no program picker")
+}
+
+// Only a person on the named network can change an explicit reviewed switch.
+func TestProgramPickerAttemptsRequirePerson(t *testing.T) {
+	under := true
+	world := newTestProgramListWorld()
+	program := world.program("Example", "entry")
+	list := world.list(t)
+	requests := 0
+	methods := NewDaemonProgramMethods(&DaemonProgramArgs{
+		List: func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error) {
+			requests += 1
+			if network != "paired" {
+				t.Fatalf("wrong network %s", network)
+			}
+			return list, nil
+		},
+		HarnessAncestor: func(context.Context, *DaemonCall) bool { return under },
+	})
+	for _, method := range methods {
+		if method.Name != DaemonMethodProgramSingleAttempt {
+			continue
+		}
+		single := false
+		params := DaemonProgramSingleAttemptParams{Network: "paired", Program: program.Id.String(), Version: world.versions[0].EntryId.String(), SingleAttempt: &single}
+		check := func(confirmed bool, target error) {
+			t.Helper()
+			data, err := json.Marshal(&params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Confirmed: confirmed, Params: data}
+			if _, err := method.Handler(t.Context(), call); !errors.Is(err, target) {
+				t.Fatalf("bad refusal: %v, want %v", err, target)
+			}
+		}
+		check(true, ErrProgramPersonAct)
+		under = false
+		check(false, ErrProgramPersonAct)
+		params.SingleAttempt = nil
+		check(true, ErrProgramInvalid)
+		params.SingleAttempt = &single
+		params.Network = ""
+		check(true, ErrProgramInvalid)
+		params.Network = "paired"
+		check(true, ErrProgramVaultUnavailable)
+		if requests != 1 || len(world.puts) != 0 {
+			t.Fatal("unauthorized request reached the writer")
+		}
+		return
+	}
+	t.Fatal("missing program.single_attempt")
 }

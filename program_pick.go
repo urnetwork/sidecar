@@ -15,6 +15,8 @@ type ProgramPick struct {
 	Version Id     `json:"version"`
 	Task    string `json:"task"`
 	Id      string `json:"id"`
+	// Present, including false, only when this host can change the attempt setting.
+	SingleAttempt *bool `json:"single_attempt,omitempty"`
 }
 
 // Return the declared entry model even if a running agent has switched models.
@@ -30,7 +32,7 @@ func programPickOf(version *ProgramVersion) *ProgramPick {
 		} else if spec.Fallback != "" {
 			pair.Role, pair.Mentor = "fallback", spec.Fallback
 		}
-		return &ProgramPick{Version: version.EntryId, Task: spec.Task, Id: pair.Id()}
+		return &ProgramPick{Version: version.EntryId, Task: spec.Task, Id: pair.Id(), SingleAttempt: &spec.SingleAttempt}
 	}
 	return nil
 }
@@ -48,7 +50,7 @@ func (self *ProgramList) SetPick(ctx context.Context, programId Id, pick *Progra
 	if self.sources.Put == nil || self.sources.ValidatePick == nil {
 		return ErrProgramVaultUnavailable
 	}
-	if pick == nil || pick.Version == (Id{}) || PickerTask(pick.Task).Label() == "" {
+	if pick == nil || pick.SingleAttempt != nil || pick.Version == (Id{}) || PickerTask(pick.Task).Label() == "" {
 		return ErrProgramInvalid
 	}
 	pair, ok := ParsePickerCombination(pick.Id)

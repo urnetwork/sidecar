@@ -205,6 +205,8 @@ type ProgramListShare struct {
 
 // What the list reads. Definitions is required; any other nil source is unbuilt, named in Unavailable.
 type ProgramListSources struct {
+	// The signed member store used for a confirmed entry agent attempt change.
+	AttemptStore *ProgramStore
 	// Validate an entry combination against the same host and policy as its picker. Nil disables program edits.
 	ValidatePick func(context.Context, *InferModelsChange) error
 	// The member's verified threads. Only the owner sees the issue count or its text.
@@ -818,6 +820,9 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 	}
 	if self.sources.ValidatePick != nil && self.sources.Put != nil && !self.tagged() {
 		page.Pick = programPickOf(version)
+		if page.Pick != nil && self.sources.AttemptStore == nil {
+			page.Pick.SingleAttempt = nil
+		}
 	}
 	page.Problems = harnessProgramProblems(read.problems, id)
 	page.Edges = append(page.Edges, program.Edges...)
@@ -1050,6 +1055,7 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 		return nil, ErrProgramVaultUnavailable
 	}
 	sources := &ProgramListSources{
+		AttemptStore: store,
 		ValidatePick: self.validateModelPicks,
 		Threads: func(ctx context.Context) ([]*ThreadVersion, error) {
 			harness, err := self.Harness()
