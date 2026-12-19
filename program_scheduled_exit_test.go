@@ -16,7 +16,16 @@ import (
 // a registered agent is sufficient only for a non-dispatching preflight.
 func testScheduledDisclosureAgent(t *testing.T, world *testInferCheckWorld, version uint32) (*programScheduledRun, *InferRequest) {
 	t.Helper()
+	return testSharedDisclosureAgent(t, world, version, nil)
+}
+
+// Keep the second agent's own terms even when it selects the entry model.
+func testSharedDisclosureAgent(t *testing.T, world *testInferCheckWorld, version uint32, helper *ProgramStandingAgent) (*programScheduledRun, *InferRequest) {
+	t.Helper()
 	start, _, clock := testScheduledExecution(t)
+	if helper != nil {
+		start.Approval.Agents[1] = helper
+	}
 	const model = "engy-glm-5.2-off"
 	start.Approval.Schedule.RunnerSidecarId = NewId()
 	start.Approval.Agents[0].Model = model
@@ -94,6 +103,45 @@ func TestScheduledApprovedDisclosureCoversItsRunsOnly(t *testing.T) {
 	testInferDisclosureRequired(t, world.router.Check(ctx, other), InferDisclosureReasonUnacknowledged)
 	if world.dispatched() != 1 || len(world.asker.asked()) != 0 {
 		t.Fatal("the authorization escaped its approved occurrence")
+	}
+}
+
+// A helper cannot lend its newer disclosure to the first agent or
+// hide a change in the first agent's own signed row during revalidation.
+func TestScheduledDisclosureSameModel(t *testing.T) {
+	world := newTestInferCheckWorld(t, nil)
+	current := &ProgramStandingAgent{Name: "helper", Model: "engy-glm-5.2-off", Label: "none", DisclosureId: "inference:engy", DisclosureVersion: 2}
+	denied := func(run *programScheduledRun, request *InferRequest) {
+		t.Helper()
+		ctx := run.modelContext(t.Context(), request.Model)
+		testInferDisclosureRequired(t, world.router.Check(ctx, &InferRequest{Model: request.Model}), InferDisclosureReasonUnacknowledged)
+		events, err := world.router.Infer(ctx, request)
+		if events != nil {
+			t.Fatal("inconsistent per-agent approval reached dispatch")
+		}
+		testInferDisclosureRequired(t, err, InferDisclosureReasonUnacknowledged)
+	}
+	denied(testSharedDisclosureAgent(t, world, 1, current))
+	local := &ProgramStandingAgent{Name: "helper", Model: current.Model, Label: "local"}
+	denied(testSharedDisclosureAgent(t, world, 2, local))
+	run, request := testSharedDisclosureAgent(t, world, 2, current)
+	ctx := run.modelContext(t.Context(), request.Model)
+	if err := world.router.Check(ctx, request); err != nil {
+		t.Fatal("identical disclosures on a shared model", err)
+	}
+	verified := run.refresh
+	run.refresh = func(ctx context.Context) (*ProgramScheduledStart, error) {
+		start, err := verified(ctx)
+		changed, approval, entry := *start, *start.Approval, *start.Approval.Agents[0]
+		entry.DisclosureVersion--
+		approval.Agents = slices.Clone(approval.Agents)
+		approval.Agents[0] = &entry
+		changed.Approval = &approval
+		return &changed, err
+	}
+	denied(run, request)
+	if world.dispatched() != 0 || len(world.asker.asked()) != 0 {
+		t.Fatal("ambiguous approval caused an effect")
 	}
 }
 

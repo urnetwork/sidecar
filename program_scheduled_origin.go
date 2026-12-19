@@ -50,7 +50,7 @@ func (self *ProgramScheduledStart) origin() *programScheduledRun {
 	for _, agent := range approval.Agents {
 		run.models[agent.Name] = agent.Model
 		if agent.Label == string(ComputeLabelNone) {
-			run.disclosures[agent.Model] = *agent
+			run.disclosures[agent.Name] = *agent
 		}
 	}
 	return run
@@ -77,6 +77,26 @@ func (self *programScheduledRun) modelContext(ctx context.Context, model string)
 	return context.WithValue(self.bind(ctx), programScheduledModelKey{}, model)
 }
 
+// Preflight has the selected model but may precede agent registration.
+// A shared model must have identical signed terms for every agent that
+// selects it. No agent can supply another's missing acknowledgment.
+func (self *programScheduledRun) modelDisclosure(model string) (ProgramStandingAgent, bool) {
+	var result ProgramStandingAgent
+	found := false
+	for name, selected := range self.models {
+		if selected != model {
+			continue
+		}
+		approved, ok := self.disclosures[name]
+		if !ok || approved.Name != name || approved.Model != model || approved.Label != string(ComputeLabelNone) ||
+			found && (result.DisclosureId != approved.DisclosureId || result.DisclosureVersion != approved.DisclosureVersion) {
+			return ProgramStandingAgent{}, false
+		}
+		result, found = approved, true
+	}
+	return result, found
+}
+
 // A signed acknowledgment covers only the exact disclosure id and
 // version of the selected model. There is no unattended grace or prompt.
 func (self *programScheduledRun) disclosure(ctx context.Context, current *ComputeDisclosure) (*ComputeDisclosureVerdict, bool) {
@@ -89,7 +109,7 @@ func (self *programScheduledRun) disclosure(ctx context.Context, current *Comput
 		return nil, false
 	}
 	model, _ := ctx.Value(programScheduledModelKey{}).(string)
-	selected, ok := self.disclosures[model]
+	selected, ok := self.modelDisclosure(model)
 	result := &ComputeDisclosureVerdict{Id: current.Id.String(), Version: current.Version(), Scope: ComputeDisclosureScopePerson, Asks: true}
 	if ok && model != "" && selected.DisclosureId == result.Id && selected.DisclosureVersion == result.Version && result.Version > 0 {
 		result.Acknowledged = selected.DisclosureVersion

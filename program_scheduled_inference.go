@@ -46,7 +46,7 @@ func (self *programScheduledRun) coversInference(ctx context.Context, call *Infe
 		return false
 	}
 	model, _ := ctx.Value(programScheduledModelKey{}).(string)
-	approved, found := self.disclosures[model]
+	approved, found := self.modelDisclosure(model)
 	if !found || model == "" || approved.Model != model || approved.Label != string(ComputeLabelNone) ||
 		approved.DisclosureId != disclosure.Id || approved.DisclosureVersion != disclosure.Version {
 		return false
