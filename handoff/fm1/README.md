@@ -17,13 +17,14 @@ F=../.stack/scratch/lanes/fm1
 "$F/board-progress" --open --launch
 "$F/board-progress" --lane 67-plans
 "$F/board-progress" --verify plan-m12-03
+"$F/board-progress" --bar --implementation
 "$F/board-progress" --bar --pipeline
 "$F/board-progress" --json --pipeline
 ```
 
-Each unique track counts once. Only landed and verified records advance the bar. Deferred, blocked, waiting, queued and claimed tracks remain outstanding. The audit checks every recorded revision against its receiving branch, including older batch receipts. It lists non-code outcomes separately for review. Read the status and check the supporting evidence for each of these. A failed revision check or a malformed receipt needs investigation. Report administrative closures separately from delivered features. A missing receipt is new work. A damaged receipt needs repair before assignment.
+Each unique track counts once. Only landed and verified records advance the delivery bar. Track acceptance separately. Deferred, blocked, waiting, queued and claimed tracks remain outstanding. The audit checks every recorded revision against its receiving branch, including older batch receipts. It lists non-code outcomes separately for review. Read the status and check the supporting evidence for each of these. A failed revision check or a malformed receipt needs investigation. Report administrative closures separately from delivered features. A missing receipt is new work. A damaged receipt needs repair before assignment.
 
-The optional `--pipeline` groups every outstanding track once. The bar and the JSON field `close` count tracks with a written handoff and exactly one queued or claimed entry. This count describes readiness for integration. It leaves all those tracks in the remaining total. Committed tracks have a recorded revision awaiting integration. Waiting tracks with revisions are shown separately because they can have outstanding dependencies or partial work. Review incomplete receipts before continuing. The JSON report names all members. Only the delivery audit verifies receiving branches.
+The optional `--pipeline` groups every outstanding track once. The bar and the JSON field `close` count tracks with a written handoff and exactly one queued or claimed entry. This count includes provisional handoffs awaiting parent delivery. It leaves all those tracks in the remaining total. Committed tracks have a recorded revision awaiting integration. Waiting tracks with revisions are shown separately because they can have outstanding dependencies or partial work. Review incomplete receipts before continuing. The JSON report names all members. Only the delivery audit verifies receiving branches.
 
 ## Continuous execution
 
@@ -33,12 +34,91 @@ Use Astra 6.3 xhigh throughout this run. `board-progress --codex` prints a JSON 
 
 1. Check current workers, logs and queue claims. Use one worker per active lane and one batch lander. Fill available capacity from ready lanes within FINALIZE2 §9. While the reduced schedule is active, use up to 20 lanes and a single verification stream in each.
 2. Confirm scope, file ownership, dependencies in the notes and any linked brief, and each member's actual status before writing. A grouped item can have a finished first member. Work through its remaining members. Verify handoffs and continue without waiting for their landing.
-3. For a dedicated assignment select `--codex --role` with `lander`, `fold`, `server`, `android`, `tip-0640`, `tip-0710` or `tip-1200`. This explicit selection returns its brief even when the original work is complete. Use the named script as the procedure for the worker. Check current evidence and skip delivered work.
+3. For a dedicated assignment select `--codex --role` with `lander`, `fold`, `server`, `android`, `tip-0640`, `tip-0710` or `tip-1200`. This explicit selection returns its brief even when the original work is complete. Use the named script as the procedure for the worker. Check existing receipt evidence and continue any pending verification without repeating a delivery.
 4. The coordinator checks questions, unresolved receipts, shard failures and live resource limits, and assigns newly released work. After a lost reply, inspect the worktree, receipts and live jobs before any further writes. Correct failures, repeat the affected checks and return to previously blocked items as evidence changes.
+
+### Implementation before delivery
+
+QD-2121 keeps the two decisions separate. Each lane item retains all delivery dependencies in `waitFor`. The board reports inputs still needed for implementation in `implementationWaitFor`. By default, a pending predecessor with its own substantive branch changes can supply an isolated projection. Check the interface, exact source and ownership before using it. Unknown prerequisites, missing commit ancestry and holds stay blocked. An owner can specify an explicit subset of the delivery dependencies in the lane item when an interface is already available or an input must land first. Keep all original checks and refresh the board before delivery.
+
+Both Codex and the lane adapters identify provisional work. Start implementation and focused tests during unrelated verification. Save the source, pins, results and outstanding inputs. Retain the full [lane checks](LANES.md#acceptance-checks) for acceptance and promptly queue prepared work. Pending delivery normally means waiting. Only the coordinator and sole lander can jointly confirm a [provisional ordinary handoff](LANES.md#provisional-ordinary-handoffs-qd-2167).
+
+### Search a scoped workspace path
+
+Use explicit nonempty paths for every search (QD-2207). An empty path expansion must stop before the command can default to its working directory. Validate every path and link target first. For a read-only text search, the checkout helper accepts a pattern and one or more repository, directory or file paths.
+
+```sh
+"$ROOT/sidecar/handoff/fm1/scoped-search" -- 'acceptanceWaitFor' "$ROOT/sidecar/handoff/fm1"
+```
+
+It rejects workspace roots, blank or missing operands, protected components and aliases, including links through worktrees. It passes resolved paths to ripgrep with normal ignore rules, external configuration disabled and nested links left alone. Explicitly name an ignored file or scratch directory when needed. The helper stays in the checkout and leaves shell and host settings unchanged.
+
+### Verify local deliveries separately
+
+Apply [QD-2204 and QD-2205](LANES.md#local-landing-and-acceptance-qd-2204-and-qd-2205) to every prepared queue entry. Use `board-progress --bar --verification` for the live counts and `--json --verification` for named records. Board members and supplemental deliveries appear separately. Review each reconciliation warning and incomplete attempt. This read-only report leaves the queue, current statuses and delivery totals unchanged. A local landing releases ordinary source dependencies after checking receiving ancestry.
+
+Use `acceptanceWaitFor` only for explicit acceptance dependencies. List distinct track names already in `waitFor`. A legacy `verified` status needs its recorded evidence, including receiving ancestry for any commits. A local landing needs its independent acceptance receipt. Keep `commit:REPO:REV` in `waitFor` for ancestry. To require acceptance as well, add the responsible track to both lists.
+
+Keep one `verification-QD2204/` directory in the named batch or direct track’s scratch. Preserve immutable originals and record subsequent attempts separately.
+
+| File | Evidence |
+|---|---|
+| backups.json | Per repository, before and after objects with ref, revision and tree. Use refs/fm1/qd2204/TRACK/before and /after. |
+| pending.json | decision QD-2204, track, ordered members for a batch, targets by repo, backups_sha256, local_only true, verified false, original obligations under pending and the frozen input references. Direct receipts default to the named track. |
+| landed.json | Same track, targets and member order, local true, verified false, receipt digest of pending.json and log digest of the batch’s land-1.log or direct track-land.log. Reconcile actual revisions with the receiving branch and board. |
+| attempts/NAME/ | Preserve each original command, pinned inputs, result.json and output.log. Link the recorded coverage to the exact candidate and any corrective follow-up. Existing full evidence can be referenced by the final review. |
+| accepted.json | After independent review only, record track, members, targets, receipt and landing digests, verified true, coverage summary, full review attempt name under full and every attempt under attempts with result and log SHA-256. The named review needs a terminal finished exit 0 and evidence. |
+
+The verifier preserves each check-run result and log in a fresh attempt directory. Include previous failures, their corrective follow-ups and the final full review. For a lost reporter, retain the logs and the reconciled `incomplete` status without assigning an exit. Preserve the actual replacement evidence separately. Keep running work open.
+
+After independent review, draft the receipt outside the ledger. Use the actual batch or direct track, successful full review directory name and a coverage summary referencing exact evidence.
+
+```sh
+"$F/board-progress" --draft-acceptance "$track" "$full" "$coverage" > "$fresh_review"
+```
+
+The command emits JSON only. Check the draft against every obligation, including prior failures, corrected inputs, companions, both profiles, selectors and the final pass. Only the responsible verifier publishes the reviewed file as `accepted.json` in the same ledger and confirms the result with `--json --verification`. Preserve any stale verdict separately before a replacement review. Missing, malformed or overlapping histories require reconciliation. Leave the queue and status entries unchanged.
+
+An exit code alone cannot establish coverage. Review every obligation on the exact original and corrected inputs before recording acceptance. Preserve superseded evidence and failed attempts. Further work or receipt drift reopens verification. A named direct fix outside the board has no board members and appears only in the supplemental count.
+
+### Reviewing a replacement check plan
+
+Follow the [repair cycle](LANES.md#repair-cycle-qd-2201) and [pending-check procedure](LANES.md#superseded-pending-checks-qd-2202). The optional checkout script compares frozen `go-jobs.json`, `selected.json` and `by-member.json` inventories. Supply the old run directory to reconcile its command, exit, summary and log evidence.
+
+```sh
+python3 -I -B handoff/fm1/review_checks.py "$old" "$replacement" --run "$prior_run"
+```
+
+Review every changed command, new input and gap. The script recognizes expansions of anchored literal test lists and flags added fixture overlays and environment settings. Inspect other selector changes directly. An exit of zero reports inventory consistency only. Test names come from recorded Go output. Confirm each package, configuration and test against the full logs. Account separately for fixtures, other checks outside the inventory, input identities, admission and complete actual coverage. The script has no job or queue controls.
+
+### Comparing provisional receipts
+
+The optional checkout script `review_provisional.py` compares the lander's frozen QD-2167 JSON report and independently recorded SHA-256 with the ordinary queue and Git. Run it from sidecar with an absolute workspace root. Use the original `verify` report before submission and its `queued` successor to confirm the reservation. For a proposed ordinary claim use the queued report and append `--claim N` with the exact reviewed prefix size. This command takes shared read locks and leaves the queue unchanged.
+
+```sh
+python3 -I -B handoff/fm1/review_provisional.py --root "$ROOT" "$report" "$sha256" \
+    --companion "$repo@$branch@$head" --atomic "$first,$second"
+```
+
+Repeat `--companion` for every companion ref with its full commit and `--atomic` for each required ordered set. For optional history outside `waitFor`, supply `--via "$track=$projection"` for each negative ancestry comparison. The named projection must be an observed, hash-bound TSV of repo, head and tree with verified ancestry. No alternative can satisfy a required dependency.
+
+Keep all board waits exactly as declared. A handoff may bind additional earlier parents and an ordered peer even when the board prerequisites have landed. The checker reads the handoff's queue rows with repository pins, or its numbered member sections with source pins and both receipt and handoff hashes. A referenced owner witness must also match. The output reports unresolved board waits, earlier parents and the ordered peer separately.
+
+For an off-board product supplement only, the lander must classify the exact member as `supplemental-product`. Supply `--supplemental-product "$member"` to match that classification. Administrative, held and dedicated direct work stays outside this comparison. A tracked supplemental source must match the member's current checkout and committed blob.
+
+For a private multi-repo comparison, repeat `--projection "$repo@$head"` for every reviewed aggregate input. The script verifies all original history against those revisions and reconciles every negative comparison with the lander's unqualified evidence. This mode cannot be used for a claim. All outstanding waits remain open.
+
+For prepared work awaiting individual checks, set `individual.verification_pending` to true in the reviewed QD-2167 report. Its observed receipt then binds the track, exact pins, named owner, verified false and a nonempty pending list. Carry those obligations into the landing record. A running check alone cannot substitute for the reviewed plan. All ownership, parent, FIFO, companion and status checks still apply.
+
+The script expects the lander's reviewed `boundary`, `still_needed`, `earlier`, `paired`, `landed`, `individual`, source pins and `observed` receipt hashes. It follows unchanged earlier receipts into `done/` and verifies actual landed revisions before claim. A changed prefix or new member needs a fresh review. Keep both original reports and the evidence. The comparison always returns `authorized=false` on success. The coordinator and lander must still establish eligibility, coverage, group completeness, clean inputs and holds under [QD-2167](LANES.md#provisional-ordinary-handoffs-qd-2167).
 
 ### Progress reports
 
-Under QD-2068, read `"$F/board-progress" --bar` when counts change, a meaningful result arrives or a blocker changes. Share a concise bar with completed and remaining counts and the material change. Only landed and verified tracks count as complete. Label provisional work separately. A failed check or a lifted hold can warrant an update even when the count stays the same.
+Under QD-2068, read `"$F/board-progress" --bar --verification` when counts change, a meaningful result arrives or a blocker changes. Share a concise bar with board totals, verification pending and the material change. Label provisional work separately. A failed check or a lifted hold can warrant an update even when the count stays the same.
+
+Use `--bar --implementation` for a one-time inventory of open tracks, including those without attributable source evidence. `--json --implementation` gives each track's source and path. This read-only scan checks first-parent changes written on that member’s branch, surviving differences and active edits in its own worktrees. It recognizes source, tests, product assets and actual design deliverables. Receipts alone, preparation notes, merged prerequisites and unreviewed scratch material do not count. Inspection errors remain separate. Missing evidence calls for review, particularly with renamed branches or expired reflogs. No provisional work advances the completion bar.
+
+For an independently reviewed companion or private artifact, pass an optional JSON file after `--implementation`. Map each track name to either `{"repo":"sidecar","commit":"<full revision>"}` or `{"path":"<relative path inside this track’s scratch directory>","sha256":"<digest>"}`. Attribute only work that belongs to that track. The report checks the commit or private content, counts each open member once and never uses this supplement to grant delivery or change dispatch.
 
 Keep full logs and exact results on disk. Workers send short summaries and evidence paths to the coordinator. Use long interruptible waits when no independent work is ready. Resume on completion, new work or an incoming message. The optional `--watch SECONDS` is for local inspection. An unchanged observation needs no message. Continuous execution, autonomous repairs, internal reviews and acceptance checks continue throughout.
 
@@ -67,6 +147,8 @@ The December 18 review covered these sources for FINAL-MERGE1.
 ```sh
 python3 -I handoff/fm1/test_board.py
 python3 -I handoff/fm1/test_queue.py
+python3 -I handoff/fm1/test_provisional.py
+python3 -I handoff/fm1/test_checks.py
 FM1_TEST_TOOLS=../.stack/tools python3 -I handoff/fm1/test_chain.py
 python3 -I handoff/fm1/test_item.py
 python3 -I handoff/fm1/test_answers.py
@@ -110,7 +192,7 @@ A successful submission returns `accepted` after recording both process identiti
 
 If a process start time is unavailable, the submitter reports `unknown` and exits nonzero. The command has started. Inspect the original attempt and let the supervisor report its actual outcome.
 
-Between events use long interruptible waits and inspect the saved status when needed. If the caller disappears before acknowledgment, check the original attempt and the processes before retrying. An `incomplete` ordinary attempt with `command_active` set to true has a live command without its reporter. Let it finish and reconcile the missing verdict. An inactive child can still have descendants. Check the logs, gates and process identities before any further launch. An attempt directory admits only one command. Generic jobs in different directories are independent. The direct shard protection below also covers different directories and revisions. Neither mode restarts or stops work automatically.
+Between events use long interruptible waits and inspect the saved status when needed. If the caller disappears before acknowledgment, check the original attempt and the processes before retrying. An `incomplete` ordinary attempt with `command_active` set to true has a live command without its reporter. Preserve running work and reconcile the missing verdict. Apply the [supersession procedure](LANES.md#superseded-pending-checks-qd-2202) only to evidenced, still-unadmitted work. An inactive child can still have descendants. Check the logs, gates and process identities before any further launch. An attempt directory admits only one command. Generic jobs in different directories are independent. The direct shard protection below also covers different directories and revisions. Neither mode restarts or stops work automatically.
 
 ### Shard recovery
 

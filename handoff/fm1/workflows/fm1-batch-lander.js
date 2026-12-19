@@ -21,7 +21,7 @@ const settings = {maxIdle: args.maxIdle ?? Infinity, recoveries: args.recoveries
 let sequence = 0
 async function request(prompt, options) {
   try {
-    return await agent(prompt, {...options, effort: 'xhigh'})
+    return await agent(prompt + '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {...options, effort: 'xhigh'})
   } catch (error) {
     if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
     return null
@@ -43,12 +43,12 @@ function usableClaim(value) {
   return !value.error && Number.isSafeInteger(value.next) && value.next > 0 &&
     (value.complete === undefined || typeof value.complete === 'boolean') &&
     Array.isArray(value.tracks) && new Set(value.tracks).size === value.tracks.length &&
-    value.tracks.every(track => typeof track === 'string' && track !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track))
+    value.tracks.every(track => typeof track === 'string' && track.toLowerCase() !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track))
 }
 
 while (idle < settings.maxIdle) {
   phase('Claim')
-  const take = await observe(`Run ${fm}/landq-batch-claim --max 30 --minutes 9 --json as the sole lander. Return its JSON exactly. If the command fails, report its error and no tracks.`,
+  const take = await observe(`As sole lander resume existing claims first. Follow ${fm}/LANES.md and preserve QD-1999. Before a new ordinary claim, apply QD-2167 to provisional handoffs. Verify both reviews, parent landing receipts and receiving ancestry, current hashes, holds and whole groups. Select a complete eligible FIFO prefix of N members, at most 30. Run ${fm}/landq-batch-claim --max N --minutes 0 --json with that exact count. Compare returned membership and order before proceeding. Preserve discrepancies without merging. On an empty queue wait interruptibly and recheck until work arrives or the board is complete or held. Report the actual state. On drift or a local integration blocker stop before the affected group, report the reason and no new tracks.`,
     {phase: 'Claim', label: 'claim ' + next, schema: claim}, usableClaim)
   if (take.error) return {batches, interrupted: true, error: take.error}
   if (!take.tracks.length) {
@@ -68,14 +68,15 @@ while (idle < settings.maxIdle) {
 Deliver ${batch} for ${members.join(', ')} in that order. Apply ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§5,7. Reconcile actual branches, BATCH.md and ${queue} before resuming. Never repeat a completed landing or task-draft. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
 
 Deliverables
-Read each claimed entry and LAND-HANDOFF.md. Check dependencies, use track-new for the union of repos, merge sc/<track> with --no-ff and rerere enabled in order and regenerate shared outputs. Keep both intents. Defer an unsatisfied dependency. Correct integration faults, recheck, and rebuild a fresh suffixed batch without any unsafe member, including its changes in earlier repos.
+Apply QD-2204 and QD-2205 to this entire queue and new arrivals. Merge prepared local work now in FIFO order. Keep verification and disjoint repairs going in parallel. Preserve the journal, per-repository rollback refs, exact original inputs, generated outputs and companions. Retain verification-QD2204/backups.json and pending.json before moving branches. Stop for an unsafe integration or explicit hold.
+Recheck claimed membership and order against the reviewed prefix. Preserve a mismatched claim for reconciliation without merging. Read each claimed entry and LAND-HANDOFF.md. Check dependencies, use track-new for the union of repos, merge sc/<track> with --no-ff and rerere enabled in order and regenerate shared outputs. Keep both intents. On QD-2167 drift, stop before the affected group and follow LANES.md without bypassing any member. Run early integration checks on the frozen combined inputs. Collect independent failures and apply QD-2201 before a full rerun. For superseded pending work require QD-2202 evidence and complete replacement coverage. Resolve unsafe inputs in order.
 
 Acceptance
-Build and vet each affected Go module in both profiles once per candidate, add root rules, wasm vet when needed, fast rules and named platform checks. Under QD-1959, run the shared 2c selector from LANES.md on the combined sidecar Go tree under heavy-slot. A lane may leave that selector to the batch. Associate its log with each member and repeat it on a changed batch. Repair failures before landing. Confirm track-land --merge and ancestry per repo. Record task-draft, done landed with commits, then move each claimed receipt to done/. Record the reason for a drop and requeue it, or move a repeated drop to failed/ with a reason and committed-not-landed status. Record all members, conflicts, fixes, checks, drops, commits and outcomes in ${root}/.stack/scratch/${batch}/BATCH.md, naming the final candidate.
-Apply QD-1993 to declared shared full landchecks. Freeze bases, members, generated inputs, merged heads and companion pins. Prove the union of individual and merged requirements per LANES.md and link each result to the member. Repeat full verification after any input or membership change. No landing with incomplete coverage.
+Under QD-2121, reuse only passing checks with identical inputs, settings, tools, profile, selectors and coverage. Keep track-specific gates and the full final pass. Build and vet each affected Go module in both profiles once per candidate, add root rules, wasm vet when needed, fast rules and named platform checks. Under QD-1959, run the shared 2c selector from LANES.md on the combined sidecar Go tree under heavy-slot. A lane may leave that selector to the batch. Associate its log with each member and repeat it on a changed batch. Confirm guarded track-land --merge and ancestry per repo. Record local landing with verification pending in landed.json. Record task-draft, done landed with commits, then move each claimed receipt to done/. Record the reason for a drop and requeue it, or move a repeated drop to failed/ with a reason and committed-not-landed status. Record all members, conflicts, fixes, checks, drops, commits and outcomes in ${root}/.stack/scratch/${batch}/BATCH.md, naming the final candidate.
+Apply QD-1993 to declared shared full landchecks. Freeze bases, members, generated inputs, merged heads and companion pins. Prove the union of individual and merged requirements per LANES.md and link each result to the member. Requalify affected changes and descendants and require complete evidence for acceptance. Continue local delivery without waiting for test completion.
 ${correction}`, {phase: 'Batch', label: batch, schema: result})
     phase('Verify')
-    const audit = await observe(`Read only. Compare ${batch}/BATCH.md under ${root}/.stack/scratch with every original member ${members.join(', ')}. For each, verify its recorded repo commits and membership via git merge-base and ${fm}/board-progress --verify, or its documented requeue or failure. Check queue locations and actual test results. List every discrepancy under missing. Evidence must identify outcomes per member.`,
+    const audit = await observe(`Read only. Compare ${batch}/BATCH.md under ${root}/.stack/scratch with every original member ${members.join(', ')}. For each, verify its recorded repo commits and membership via git merge-base and ${fm}/board-progress --verify, or its documented requeue or failure. Verify the verification-QD2204 receipts, archived pins, queue locations and actual results. Record pending tests as outstanding evidence, outside missing delivery steps. For acceptance on QD-2201 cycles, verify three consecutive individual passes per failing test in each affected configuration before the full rerun, then full passing coverage on the final candidate. Give superseded pending checks no credit. List discrepancies in local delivery or its evidence under missing. Never repeat a completed merge. Evidence must identify outcomes per member.`,
       {phase: 'Verify', label: 'verify ' + batch, schema: validation},
       value => Array.isArray(value.missing) && value.missing.every(s => typeof s === 'string' && s.trim()) &&
         (value.missing.length || (typeof value.evidence === 'string' && value.evidence.trim())))
