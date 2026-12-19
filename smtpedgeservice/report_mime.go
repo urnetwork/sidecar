@@ -17,7 +17,7 @@ import (
 	"mime"
 	"strings"
 
-	"github.com/urnetwork/sidecar/internal/mailreport"
+	"github.com/urnetwork/sidecar"
 )
 
 const (
@@ -32,7 +32,7 @@ var (
 
 // A report that cannot be read within the bounds, or is not shaped as the parser needs: it is dropped
 // and never stored. No error carries the report's text.
-var ErrSmtpReportRefused = mailreport.ErrSmtpReportRefused
+var ErrSmtpReportRefused = sidecar.ErrSmtpReportRefused
 
 // One leaf part, its body borrowed from the raw report and never decoded here.
 type SmtpReportPart struct {

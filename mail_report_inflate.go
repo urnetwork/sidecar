@@ -1,5 +1,5 @@
 // Shared bounded decompression for authenticated aggregate attachments.
-package mailreport
+package sidecar
 
 import (
 	"archive/zip"
@@ -15,15 +15,14 @@ var ErrSmtpReportRefused = errors.New("smtp report refused")
 
 // The encodings supported by the intake.
 const (
-	Plain = "none"
-	Gzip  = "gzip"
-	Zip   = "zip"
+	MailReportPlain = "none"
+	MailReportGzip  = "gzip"
+	MailReportZip   = "zip"
 )
 
-// Everything reader gives, refused once it passes limit. The buffer doubles, capped at the limit and
-// one octet, so what a read allocates in all stays under about twice the limit; append alone grows a
-// large slice by a quarter, which would allocate about five times it.
-func (self *Settings) ReadBounded(reader io.Reader, limit int) ([]byte, error) {
+// Read at most one octet over the limit. Doubling the allocation up to
+// that ceiling bounds how much is allocated before refusing a large input.
+func (self *MailReportSettings) ReadBounded(reader io.Reader, limit int) ([]byte, error) {
 	if self.ReadBytes <= 0 || limit < 0 || limit+1 <= 0 {
 		return nil, ErrSmtpReportRefused
 	}
@@ -50,28 +49,28 @@ func (self *Settings) ReadBounded(reader io.Reader, limit int) ([]byte, error) {
 }
 
 // Bound both the expanded attachment and the ratio to the compressed input.
-func (self *Settings) Inflate(packed []byte, packing string) ([]byte, error) {
+func (self *MailReportSettings) Inflate(packed []byte, packing string) ([]byte, error) {
 	limit := self.InflateBytes
 	if limit <= 0 || self.InflateRatio <= 0 {
 		return nil, ErrSmtpReportRefused
 	}
-	if packing != Plain && len(packed) <= limit/self.InflateRatio {
+	if packing != MailReportPlain && len(packed) <= limit/self.InflateRatio {
 		limit = self.InflateRatio * len(packed)
 	}
 	switch packing {
-	case Plain:
+	case MailReportPlain:
 		if limit < len(packed) {
 			return nil, fmt.Errorf("%w: an attachment past its bound", ErrSmtpReportRefused)
 		}
 		return packed, nil
-	case Gzip:
+	case MailReportGzip:
 		reader, err := gzip.NewReader(bytes.NewReader(packed))
 		if err != nil {
 			return nil, fmt.Errorf("%w: an attachment that is not gzip", ErrSmtpReportRefused)
 		}
 		defer reader.Close()
 		return self.ReadBounded(reader, limit)
-	case Zip:
+	case MailReportZip:
 		archive, err := zip.NewReader(bytes.NewReader(packed), int64(len(packed)))
 		if err != nil {
 			return nil, fmt.Errorf("%w: an attachment that is not zip", ErrSmtpReportRefused)

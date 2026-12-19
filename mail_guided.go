@@ -4,11 +4,7 @@
 // stay separate from managed policy, key repair and the server's records.
 package sidecar
 
-import (
-	"time"
-
-	"github.com/urnetwork/sidecar/internal/mailreport"
-)
+import "time"
 
 // A preview names one verified customer domain. Only the device that made
 // that preview can exchange its approval for a record to copy.
@@ -51,20 +47,23 @@ type MailGuidedSettings struct {
 	// Trusted deployment time when every serving intake preserved external
 	// reports. The zero default withholds reviews even on an active network.
 	CoverageSince time.Time `json:"-" yaml:"-"`
-	// Maximum age of the public DNS check and lifetime of a preview.
-	RecordAge      time.Duration
+	// Maximum age of a checked policy, limiting stale copy suggestions.
+	RecordAge time.Duration
+	// A short interval to review and copy a proposal once.
 	ReviewLifetime time.Duration
 	// Complete UTC days of evidence at one level. Never fewer than the
 	// required thirty, even if a component requests a shorter window.
 	Days int
-	// Bound encrypted pages, each decoded response in bytes and the
-	// generations a device tries when a report predates a rotation.
-	Pages       int
-	PageBytes   int64
+	// Maximum page count to complete the authenticated history.
+	Pages int
+	// Maximum bytes per page including encoded homes and counters.
+	PageBytes int64
+	// Maximum number of authorized keys to try across rotations.
 	Generations int
-	// Bound the record, XML and MIME work per opened report.
+	// Maximum bytes for one proposed TXT string.
 	RecordBytes int
-	Report      *mailreport.Settings
+	// Shared parser limits. Nil disables the review.
+	Report *MailReportSettings
 }
 
 // Keep the same parser ceilings as the intake. Allow a full page of
@@ -73,6 +72,6 @@ func DefaultMailGuidedSettings() *MailGuidedSettings {
 	return &MailGuidedSettings{
 		RecordAge: 10 * time.Minute, ReviewLifetime: 5 * time.Minute,
 		Days: 30, Pages: 64, PageBytes: 16 * 1024 * 1024, Generations: 32,
-		RecordBytes: 255, Report: mailreport.DefaultSettings(),
+		RecordBytes: 255, Report: DefaultMailReportSettings(),
 	}
 }

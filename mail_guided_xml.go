@@ -19,8 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/urnetwork/sidecar/internal/mailreport"
 )
 
 // Reject a second attachment or an ambiguous MIME description. Treat
@@ -100,21 +98,21 @@ func (self *MailGuidedSettings) summary(raw []byte, domain, reporter string) *ma
 				name = metadata["filename"]
 			}
 		}
-		packing := mailreport.Plain
+		packing := MailReportPlain
 		switch kind {
 		case "application/xml", "text/xml":
 		case "application/gzip", "application/x-gzip":
-			packing = mailreport.Gzip
+			packing = MailReportGzip
 		case "application/zip", "application/x-zip", "application/x-zip-compressed":
-			packing = mailreport.Zip
+			packing = MailReportZip
 		case "application/octet-stream":
 			name = strings.ToLower(name)
 			switch {
 			case strings.HasSuffix(name, ".xml"):
 			case strings.HasSuffix(name, ".gz") || strings.HasSuffix(name, ".gzip"):
-				packing = mailreport.Gzip
+				packing = MailReportGzip
 			case strings.HasSuffix(name, ".zip"):
-				packing = mailreport.Zip
+				packing = MailReportZip
 			default:
 				return false
 			}
@@ -261,7 +259,16 @@ func (self *MailGuidedSettings) readDmarcXml(data []byte, domain string) *mailGu
 					return nil
 				}
 				summary.messages += count
-				summary.aligned = summary.aligned && (dkim == "pass" || spf == "pass")
+				switch {
+				case dkim == "pass" && spf == "pass":
+					summary.both += count
+				case dkim == "pass":
+					summary.dkimOnly += count
+				case spf == "pass":
+					summary.spfOnly += count
+				default:
+					summary.aligned = false
+				}
 				row = nil
 			}
 			path = path[:len(path)-1]

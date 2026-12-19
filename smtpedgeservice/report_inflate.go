@@ -15,14 +15,14 @@ import (
 	"mime/quotedprintable"
 	"strings"
 
-	"github.com/urnetwork/sidecar/internal/mailreport"
+	"github.com/urnetwork/sidecar"
 )
 
 // How an attachment is packed.
 const (
-	smtpPackingNone = mailreport.Plain
-	smtpPackingGzip = mailreport.Gzip
-	smtpPackingZip  = mailreport.Zip
+	smtpPackingNone = sidecar.MailReportPlain
+	smtpPackingGzip = sidecar.MailReportGzip
+	smtpPackingZip  = sidecar.MailReportZip
 )
 
 // An aggregate's attachment and how it is packed.
@@ -89,12 +89,12 @@ func smtpDecodeTransfer(part *SmtpReportPart) ([]byte, error) {
 
 // Keep the edge's reader on the same bound as the device.
 func smtpReadBounded(reader io.Reader, limit int) ([]byte, error) {
-	return mailreport.DefaultSettings().ReadBounded(reader, limit)
+	return sidecar.DefaultMailReportSettings().ReadBounded(reader, limit)
 }
 
 // Apply the configured per-report expansion limits before parsing.
 func inflateSmtpReport(packed []byte, packing string, settings *SmtpEdgeSettings) ([]byte, error) {
-	report := mailreport.DefaultSettings()
+	report := sidecar.DefaultMailReportSettings()
 	report.InflateBytes = settings.ReportInflateByteCount
 	report.InflateRatio = settings.ReportInflateRatio
 	return report.Inflate(packed, packing)

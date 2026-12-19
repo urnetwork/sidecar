@@ -16,10 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/sidecar/internal/mailreport"
-	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // One controlled page and its corresponding checked TXT record.
@@ -108,16 +104,16 @@ func guidedTestSeal(t testing.TB, key *EvsRepoKey, network Id, arrival time.Time
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, sender, err := hpke.NewSender(private.PublicKey(), hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(mailreport.Info))
+	enc, sender, err := hpke.NewSender(private.PublicKey(), hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(MailReportInfo))
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw := []byte("DKIM-Signature: v=1; d=reporter.example; s=test\r\nContent-Type: application/xml\r\n\r\n" + body)
-	sealed, err := sender.Seal(mailreport.Aad(network, arrival, true), raw)
+	sealed, err := sender.Seal(MailReportAad(network, arrival, true), raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return append(append([]byte{mailreport.Version}, enc...), sealed...)
+	return append(append([]byte{MailReportVersion}, enc...), sealed...)
 }
 
 // Build a complete thirty-day window, with aggregate identities and
@@ -127,9 +123,12 @@ func newGuidedTest(t *testing.T, level string) (*mailClientTestWorld, *guidedTes
 	world := newMailClientTestWorld(t)
 	fixture := world.repos.fixture
 	fixture.configRepo(world.device, world.member)
-	repoId, mailbox := fixture.createdRepo(protocol.RepoKind_REPO_KIND_MAILBOX, world.member, protocol.RepoInbox_REPO_INBOX_NONE, 2)
-	mailbox.ConsentedSidecarIds = [][]byte{world.device.Bytes()}
 	world.repos.rebuild()
+	mailbox, err := world.repos.repos(world.device).EnsureMailbox(t.Context(), world.member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoId := mailbox.RepoId()
 	client := world.client
 	now := aclTestNow.UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
 	client.clock = &guidedTestClock{Clock: client.clock, at: now}
@@ -158,7 +157,7 @@ func newGuidedTest(t *testing.T, level string) (*mailClientTestWorld, *guidedTes
 			key = keys.previous
 		}
 		data := guidedTestSeal(t, key, client.networkId, arrival, guidedTestXml(id, level, day))
-		api.page.Aggregates = append(api.page.Aggregates, &mailGuidedCount{Reporter: "reporter.example", ReportId: id, Kind: "dmarc", Day: day.UnixMilli(), Arrival: arrival.UnixMilli(), Domain: "shop.example", Messages: 4})
+		api.page.Aggregates = append(api.page.Aggregates, &mailGuidedCount{Reporter: "reporter.example", ReportId: id, Kind: "dmarc", Day: day.UnixMilli(), Arrival: arrival.UnixMilli(), Domain: "shop.example", Messages: 4, Dkim: 4})
 		api.next.Complaints = append(api.next.Complaints, &mailGuidedHome{ComplaintId: NewId().String(), Reporter: "reporter.example", Type: "rua", Arrival: arrival.UnixMilli(), Domain: "shop.example", Sealed: data})
 	}
 	return world, api, keys, &GuidedMailPolicyRequest{Network: client.networkId.String(), Domain: "shop.example"}
@@ -172,6 +171,7 @@ func TestMailGuidedApproval(t *testing.T) {
 	} {
 		world, api, _, request := newGuidedTest(t, sample.level)
 		api.page.Aggregates[0].Messages = 0
+		api.page.Aggregates[0].Dkim = 0
 		offer, err := world.client.GuidedMailPolicy(t.Context(), request)
 		if err != nil || offer == nil || offer.Domain != request.Domain || offer.Current != sample.level || offer.Next != sample.next || offer.Record != "" || len(offer.Review) != 64 {
 			t.Fatalf("%s unavailable after %d pages, %v", sample.level, api.sent, err)
@@ -202,6 +202,9 @@ func TestMailGuidedIncompleteReports(t *testing.T) {
 			t.Fatalf("%s received a suggestion", name)
 		}
 	}
+	counts[0].Dkim = 3
+	check("impossible platform counts")
+	counts[0].Dkim = 4
 	api.next.Complaints = homes[1:]
 	check("missing home")
 	api.page.Aggregates = counts[1:]
@@ -310,7 +313,8 @@ func TestMailGuidedCurrentAuthority(t *testing.T) {
 	preview()
 	api.during = func() {
 		api.during = nil
-		testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		cast := newAclStatementCast()
+		testMailRecordRole(t, world, cast.fixture.view.Member(cast.member).GetRole())
 	}
 	refuse("lost admin")
 }
@@ -378,9 +382,13 @@ func TestMailGuidedPolicyBounds(t *testing.T) {
 // A readable mailbox is a distinct requirement from the admin role.
 func TestMailGuidedRequiresMailboxRead(t *testing.T) {
 	world, api, _, request := newGuidedTest(t, "none")
-	role := bridge.MemberRole_MEMBER_ROLE_OWNER
+	role := world.repos.fixture.view.Member(world.member).GetRole()
+	repoId, found := world.repos.state().NetworkMailKeyRepo()
+	if !found {
+		t.Fatal("missing test mailbox")
+	}
 	for _, row := range world.repos.fixture.rows.Repos {
-		if row.Kind == protocol.RepoKind_REPO_KIND_MAILBOX {
+		if bytes.Equal(row.GetRepoId(), repoId.Bytes()) {
 			row.ConsentedSidecarIds = nil
 		}
 	}
@@ -505,5 +513,46 @@ func TestMailGuidedVerificationProjection(t *testing.T) {
 		if _, err := read(strings.Replace(answer, test.old, test.changed, 1)); !errors.Is(err, ErrSidecarApiReply) {
 			t.Fatal("unexpected verification evidence", test.changed)
 		}
+	}
+}
+
+// Platform counters omit other senders. They cannot prove alignment,
+// but they also cannot claim more aligned messages than an opened report.
+func TestMailGuidedAggregateAgreement(t *testing.T) {
+	settings := DefaultMailGuidedSettings()
+	day := aclTestNow.UTC().Truncate(24 * time.Hour)
+	data := guidedTestXml("overlap", "none", day)
+	data = strings.Replace(data, "<dkim>fail</dkim>", "<dkim>pass</dkim>", 1)
+	summary := settings.readDmarcXml([]byte(data), "shop.example")
+	if summary == nil || !summary.aligned || summary.dkimOnly != 4 || summary.both != 1 {
+		t.Fatal("wrong source totals")
+	}
+	for _, sample := range []struct {
+		platform mailGuidedCount
+		valid    bool
+	}{
+		{platform: mailGuidedCount{}, valid: true},
+		{platform: mailGuidedCount{Messages: 1, Dkim: 1, Spf: 1}, valid: true},
+		{platform: mailGuidedCount{Messages: 5, Dkim: 5, Spf: 1}, valid: true},
+		{platform: mailGuidedCount{Spf: 1}},
+		{platform: mailGuidedCount{Messages: 1}},
+		{platform: mailGuidedCount{Messages: 1, Spf: 1}},
+		{platform: mailGuidedCount{Messages: 2, Dkim: 2, Spf: 2}},
+		{platform: mailGuidedCount{Messages: 5, Dkim: 5}},
+		{platform: mailGuidedCount{Messages: 6, Dkim: 6, Spf: 1}},
+	} {
+		if summary.includes(&sample.platform) != sample.valid {
+			t.Fatalf("unexpected platform agreement %+v", sample.platform)
+		}
+	}
+	const maxCount = ^uint64(0)
+	large := &mailGuidedSummary{aligned: true, messages: maxCount, both: maxCount}
+	row := &mailGuidedCount{Messages: maxCount, Dkim: maxCount, Spf: maxCount}
+	if !large.includes(row) {
+		t.Fatal("overlapping totals wrapped")
+	}
+	large.aligned = false
+	if large.includes(&mailGuidedCount{}) {
+		t.Fatal("external-only failure authorized by zero platform counts")
 	}
 }

@@ -12,8 +12,6 @@ import (
 	"net/url"
 	"strconv"
 	"time"
-
-	"github.com/urnetwork/sidecar/internal/mailreport"
 )
 
 // No report or key crosses the local mail interface.
@@ -51,6 +49,8 @@ type mailGuidedCount struct {
 	Domain     string `json:"domain"`
 	PolicyType string `json:"policy_type"`
 	Messages   uint64 `json:"message_count"`
+	Dkim       uint64 `json:"dkim_pass_count"`
+	Spf        uint64 `json:"spf_pass_count"`
 }
 
 // Bind a page to the standing client. Never log a cursor or report body.
@@ -93,10 +93,26 @@ type mailGuidedSummary struct {
 	begin    int64
 	end      int64
 	messages uint64
+	dkimOnly uint64
+	spfOnly  uint64
+	both     uint64
 	aligned  bool
 	level    string
 	aspf     string
 	arrival  int64
+}
+
+// Check consistency only after the sealed evidence proves every source
+// aligned. Intake counts each passing mechanism independently, so messages
+// can pass both. Derive the overlap by subtraction to avoid overflow.
+func (self *mailGuidedSummary) includes(row *mailGuidedCount) bool {
+	if !self.aligned || row.Messages > self.messages || row.Dkim > row.Messages || row.Spf > row.Messages {
+		return false
+	}
+	dkimOnly := row.Messages - row.Spf
+	spfOnly := row.Messages - row.Dkim
+	return dkimOnly <= self.dkimOnly && spfOnly <= self.spfOnly &&
+		dkimOnly <= row.Dkim && row.Dkim-dkimOnly <= self.both
 }
 
 // Try only generations the current reader may open, newest first.
@@ -120,7 +136,7 @@ func (self *MailClient) guidedOpen(ctx context.Context, gkm GkmClient, newest *E
 		if err != nil || !allowed() {
 			return nil
 		}
-		raw, err := mailreport.Open(private, self.networkId, time.UnixMilli(home.Arrival), home.Sealed, settings.Report.ChunkBytes)
+		raw, err := OpenMailReport(private, self.networkId, time.UnixMilli(home.Arrival), home.Sealed, settings.Report.ChunkBytes)
 		if err == nil {
 			return raw
 		}
@@ -239,7 +255,7 @@ func (self *MailClient) guidedEvidence(ctx context.Context, api mailGuidedApi, g
 	covered := map[int64]bool{}
 	for id, row := range counts {
 		report := homes[id]
-		if report == nil || report.arrival != row.Arrival || report.begin != row.Day || report.messages < row.Messages {
+		if report == nil || report.arrival != row.Arrival || report.begin != row.Day || !report.includes(row) {
 			return unavailable, false
 		}
 		day := time.UnixMilli(row.Day).UTC()

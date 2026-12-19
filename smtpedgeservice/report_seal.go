@@ -28,11 +28,10 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/internal/mailreport"
 )
 
 // The same refusal covers a mismatched row, wrong key and changed report.
-var ErrSmtpSealedReportOpen = mailreport.ErrSmtpSealedReportOpen
+var ErrSmtpSealedReportOpen = sidecar.ErrSmtpSealedReportOpen
 
 // Where the intake learns a network's mail key: in a block, api's gate read surface (SmtpReportKeyGateSource,
 // plan-SMTP-report-seal-key decided as its option 1), which verifies the key against the network's rows before it
@@ -67,13 +66,13 @@ func newSmtpReportSealer(publicKey []byte, networkId sidecar.Id, arrival time.Ti
 	if err != nil {
 		return nil, fmt.Errorf("smtp report seal: the mail key: %w", err)
 	}
-	encapsulation, sender, err := hpke.NewSender(key, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(mailreport.Info))
+	encapsulation, sender, err := hpke.NewSender(key, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(sidecar.MailReportInfo))
 	if err != nil {
 		return nil, fmt.Errorf("smtp report seal: hpke setup: %w", err)
 	}
 	chunkCount := byteCount/chunkByteCount + 1
-	sealed := make([]byte, 0, 1+len(encapsulation)+byteCount+chunkCount*mailreport.TagByteCount)
-	sealed = append(sealed, mailreport.Version)
+	sealed := make([]byte, 0, 1+len(encapsulation)+byteCount+chunkCount*sidecar.MailReportTagByteCount)
+	sealed = append(sealed, sidecar.MailReportVersion)
 	sealed = append(sealed, encapsulation...)
 	return &smtpReportSealer{
 		sender:         sender,
@@ -90,7 +89,7 @@ func (self *smtpReportSealer) sealChunk(chunk []byte, final bool) {
 	if self.failed != nil {
 		return
 	}
-	ciphertext, err := self.sender.Seal(mailreport.Aad(self.networkId, self.arrival, final), chunk)
+	ciphertext, err := self.sender.Seal(sidecar.MailReportAad(self.networkId, self.arrival, final), chunk)
 	if err != nil {
 		self.failed = err
 		return
@@ -125,5 +124,5 @@ func (self *smtpReportSealer) finish() ([]byte, error) {
 
 // Keep intake interoperability checks on the same implementation as the device.
 func openSmtpSealedReport(privateKey hpke.PrivateKey, networkId sidecar.Id, arrival time.Time, sealed []byte, chunkByteCount int) ([]byte, error) {
-	return mailreport.Open(privateKey, networkId, arrival, sealed, chunkByteCount)
+	return sidecar.OpenMailReport(privateKey, networkId, arrival, sealed, chunkByteCount)
 }

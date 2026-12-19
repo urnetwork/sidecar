@@ -24,7 +24,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/urnetwork/sidecar/internal/mailreport"
+	"github.com/urnetwork/sidecar"
 )
 
 // An smtpedge.yml that cannot be served from. The wrapping error names the field, never its value.
@@ -282,7 +282,7 @@ type SmtpEdgeSettings struct {
 // The defaults every number here is read from. Root and ReportHostName stay empty, so these alone do
 // not pass Validate.
 func DefaultSmtpEdgeSettings() *SmtpEdgeSettings {
-	report := mailreport.DefaultSettings()
+	report := sidecar.DefaultMailReportSettings()
 	return &SmtpEdgeSettings{
 		PreambleTimeout:            30 * time.Second,
 		PreTlsTimeout:              5 * time.Minute,
