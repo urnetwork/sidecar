@@ -11,10 +11,10 @@ import (
 // switch to the original relay and the duration of one wait.
 func TestAttachedWatcherLifetime(t *testing.T) {
 	for _, fixture := range []struct{ binary, version, path string }{
-		{"grok", "1.0.97", "monitor"},
-		{"claude", "2.1.334", "mod"},
-		{"agy", "1.5.24", "pull"},
-		{"copilot", "1.0.118", "notification"},
+		{binary: "grok", version: "1.0.97", path: "monitor"},
+		{binary: "claude", version: "2.1.334", path: "mod"},
+		{binary: "agy", version: "1.5.24", path: "pull"},
+		{binary: "copilot", version: "1.0.118", path: "notification"},
 	} {
 		ctx := t.Context()
 		row := testAttachedSession()
