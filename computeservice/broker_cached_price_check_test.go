@@ -1,10 +1,9 @@
-package computeservice
-
 // D-CACHE-25's cached-price check (DESIGN-SECOND-PASS.md entry 25 §50.11; CACHE-20's holds at the broker): the hourly
 // job reads a closed month's bill once, against the month's served sums, the catalog takes each confirmed billed price
 // at once, and the price list's cached price and blended input follow it at its next read, its row marked with the
 // month; a confirmation carries across rebuilds and lapses when the seller's listed price moves; a bill that disagrees
 // with the served count, a billed price above input or a bill that does not read moves no price.
+package computeservice
 
 import (
 	"context"
@@ -30,22 +29,26 @@ type testCachedBill struct {
 	reads      []time.Time
 }
 
+// Start with no closed months.
 func newTestCachedBill() *testCachedBill {
 	return &testCachedBill{months: map[time.Time][]*ComputeSellerBillLine{}}
 }
 
+// Replace a single month's exported lines.
 func (self *testCachedBill) set(month time.Time, lines ...*ComputeSellerBillLine) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.months[month] = lines
 }
 
+// Simulate a seller that does not offer cached billing.
 func (self *testCachedBill) setNotOffered(notOffered bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.notOffered = notOffered
 }
 
+// Record every attempt, including an unavailable bill or an open month.
 func (self *testCachedBill) CachedBill(ctx context.Context, month time.Time) ([]*ComputeSellerBillLine, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -60,6 +63,7 @@ func (self *testCachedBill) CachedBill(ctx context.Context, month time.Time) ([]
 	return lines, nil
 }
 
+// Return the read order without sharing the backing slice.
 func (self *testCachedBill) readMonths() []time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -73,6 +77,7 @@ type testCachedServed struct {
 	reads     int
 }
 
+// Count each request and reject ranges other than one calendar month.
 func (self *testCachedServed) read(ctx context.Context, start time.Time, end time.Time) ([]*model.ComputeServedCachedTokens, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -117,6 +122,7 @@ type testCachedPriceWorld struct {
 	policy *sidecar.ComputePolicy
 }
 
+// Drive catalog publication and price reads from the same bill, policy and clock.
 func newTestCachedPriceWorld(t *testing.T) *testCachedPriceWorld {
 	t.Helper()
 	rows := testCachedPriceRows()
@@ -153,6 +159,7 @@ func (self *testCachedPriceWorld) runAfter(step time.Duration, change func(*Comp
 	self.job.run(testPriceListSourceChutesRead(self.t, self.rows, change))
 }
 
+// Read through the live price source so a stale catalog becomes visible.
 func (self *testCachedPriceWorld) list() *model.ComputePriceList {
 	self.t.Helper()
 	list, err := self.source.PriceList(context.Background())
