@@ -740,7 +740,7 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 		}
 	}
 	system, sentTools := received(call)
-	if want := systemOf(skillText, tools); system != want {
+	if want := systemOf(testHarnessModeThreads+"\n\n"+skillText, tools); system != want {
 		t.Fatalf("the repinned call's system text:\n%s\nwant:\n%s", system, want)
 	}
 	if !slices.Equal(sentTools, tools) {
