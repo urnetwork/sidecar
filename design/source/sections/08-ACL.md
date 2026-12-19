@@ -299,7 +299,7 @@ message AclRows {
                                           // broker applies DESIGN-COMPUTE.md §16.5's defaults (owner decision 750)
   repeated bytes implicit_admission_tag_ids = 12; // direct admission only, reviewed inventory (§7.9)
 }
-// What the broker reads of the compute block, ids and amounts only, each list sorted so one block compiles to
+// What the broker reads of the compute block, each list sorted so one block compiles to
 // one encoding; the rest of the block (fetch, calendar, connect, approvals, history, disclosures) stays out
 message AclComputeRows {
   ComputeAssurance assurance_floor = 1;   // 0 reads as the default, none for inference
@@ -310,6 +310,10 @@ message AclComputeRows {
   uint32 search_day_max = 6;              // a network's searches a UTC day
   repeated AclComputeBudgetRow budgets = 7;
   ProgramsShareMode programs_share = 8;
+  // The network's restriction alone (DESIGN-COMPUTE.md §16.4, QD-2126). Omit for anywhere. Otherwise canonical
+  // JSON for "custodian" or one allow or deny list. Require a broker that enforces it and independent evidence
+  // of the allowed place. The person's narrowing, private marks and anonymous exceptions stay on devices.
+  string residency = 10;
 }
 enum ProgramsShareMode {
   PROGRAMS_SHARE_MODE_UNSPECIFIED = 0;    // the block leaves it out: anyone
