@@ -18,7 +18,8 @@ func TestInferCacheRenewal(t *testing.T) {
 		attempts uint64
 		stop     string
 	}{
-		{name: "job", wait: 25 * time.Minute, attempts: 4},
+		{name: "job", wait: 25 * time.Minute, attempts: 5},
+		{name: "late timer", wait: 25 * time.Minute, stop: "late"},
 		{name: "too expensive", wait: 3 * time.Hour},
 		{name: "approval", attempts: 11, stop: "prices"},
 		{name: "declining odds", attempts: 3, stop: "odds"},
@@ -43,7 +44,13 @@ func TestInferCacheRenewal(t *testing.T) {
 					}
 					return inferCacheFrequency{uses: 9, observations: 10}
 				},
-				send: func(context.Context) bool { calls.Add(1); return test.stop != "miss" },
+				send: func(ctx context.Context, expires time.Time) bool {
+					if !clock.Now().Before(expires) {
+						t.Error("spent on an expired prefix")
+					}
+					calls.Add(1)
+					return test.stop != "miss"
+				},
 			}
 			if test.wait > 0 {
 				renew.until = clock.Now().Add(test.wait)
@@ -54,13 +61,20 @@ func TestInferCacheRenewal(t *testing.T) {
 				if err := clock.AwaitTimers(ctx, 1); err != nil {
 					t.Fatal(err)
 				}
-				clock.Advance(5 * time.Minute)
+				switch {
+				case test.stop == "late":
+					clock.Advance(5 * time.Minute)
+				case test.wait > 0:
+					clock.Advance(250 * time.Second)
+				default:
+					clock.Advance(270 * time.Second)
+				}
 			}
 			for n := uint64(0); n < test.attempts; n++ {
 				advance()
 			}
 			switch test.stop {
-			case "odds", "prices", "change":
+			case "odds", "prices", "change", "late":
 				advance()
 			case "cancel":
 				if err := clock.AwaitTimers(ctx, 1); err != nil {

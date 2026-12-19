@@ -84,11 +84,11 @@ func (self inferCacheQuote) estimate(run, program []time.Duration, prior inferCa
 			observed.observations++
 			var elapsed time.Duration
 			for _, next := range gaps[start:] {
-				if next <= 0 || next > self.long-elapsed {
+				if next <= 0 || next >= self.long-elapsed {
 					break
 				}
 				elapsed += next
-				if next > self.short {
+				if next >= self.short {
 					observed.uses++
 				}
 			}
@@ -111,13 +111,14 @@ func (self inferCacheQuote) extend(frequency inferCacheFrequency) bool {
 	return inferCacheCheaper(self.extended-self.write, frequency.observations, self.write-self.read, frequency.uses)
 }
 
-// The last instant at the end of the wait needs no ping. A known wait
-// gets no pings at all if the complete sequence costs as much as a rewrite.
+// A provider may evict the head at the exact lifetime. For a known wait,
+// use the smallest count that makes every interval strictly shorter.
+// Never buy the series if it costs as much as a rewrite.
 func (self inferCacheQuote) pings(wait time.Duration) uint64 {
-	if !self.renews || self.short <= 0 || wait <= self.short || self.read >= self.write {
+	if !self.renews || self.short <= time.Nanosecond || wait < self.short || self.read >= self.write {
 		return 0
 	}
-	count := uint64((wait - 1) / self.short)
+	count := uint64(wait / self.short)
 	if !inferCacheCheaper(self.read, count, self.write-self.read, 1) {
 		return 0
 	}

@@ -22,7 +22,7 @@ func TestInferCacheCost(t *testing.T) {
 	if quote.extend(inferCacheFrequency{uses: 75, observations: 115}) || !quote.extend(inferCacheFrequency{uses: 76, observations: 115}) {
 		t.Fatal("non-strict price comparison")
 	}
-	if quote.pings(25*time.Minute) != 4 || quote.pings(3*time.Hour) != 0 || quote.pings(time.Minute) != 0 {
+	if quote.pings(25*time.Minute) != 5 || quote.pings(5*time.Minute-time.Nanosecond) != 0 || quote.pings(5*time.Minute) != 1 || quote.pings(3*time.Hour) != 0 || quote.pings(time.Minute) != 0 {
 		t.Fatal("known wait bought uneconomic renewals")
 	}
 	if !quote.another(10, prior) || quote.another(11, prior) || quote.another(1, inferCacheFrequency{uses: 1, observations: 20}) {
@@ -30,6 +30,11 @@ func TestInferCacheCost(t *testing.T) {
 	}
 	if inferCacheCheaper(math.MaxUint64, 2, math.MaxUint64-1, 2) || !inferCacheCheaper(math.MaxUint64-1, 2, math.MaxUint64, 2) {
 		t.Fatal("product overflow")
+	}
+	atShort := quote.estimate([]time.Duration{quote.short}, nil, inferCacheFrequency{})
+	atLong := quote.estimate([]time.Duration{quote.long}, nil, inferCacheFrequency{})
+	if atShort.uses != 1 || atLong.uses != 0 {
+		t.Fatal("a request at expiry was considered a hit")
 	}
 	off := inferQuoteCache(entry, true, true)
 	entry.Kind = InferCatalogKindTee
