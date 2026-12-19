@@ -5,9 +5,12 @@
 package sidecar
 
 import (
+	"bufio"
 	"context"
+	"io"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // The Google device follows the instance's deviceName. The ext4 label
@@ -134,4 +137,37 @@ func (self *enclaveCloudDiskRunner) Run(ctx context.Context, argv []string) (*En
 		}
 	}
 	return devices.dataRunner.Run(ctx, args)
+}
+
+// The candidate must be absent from every mount, including bind
+// mounts, and from the swap table. An unreadable alias is inconclusive.
+func enclaveCloudDiskFree(number string, mounts, swaps io.Reader, separate func(name string, partition bool) bool) bool {
+	if number == "" || mounts == nil || swaps == nil || separate == nil {
+		return false
+	}
+	scanner := bufio.NewScanner(mounts)
+	root := false
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 10 || fields[2] == number || fields[len(fields)-4] != "-" {
+			return false
+		}
+		if fields[4] == "/" {
+			root = true
+		}
+	}
+	if !root || scanner.Err() != nil {
+		return false
+	}
+	scanner = bufio.NewScanner(swaps)
+	if !scanner.Scan() || strings.Join(strings.Fields(scanner.Text()), " ") != "Filename Type Size Used Priority" {
+		return false
+	}
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) != 5 || !strings.HasPrefix(fields[0], "/") || fields[1] != "partition" && fields[1] != "file" || !separate(fields[0], fields[1] == "partition") {
+			return false
+		}
+	}
+	return scanner.Err() == nil
 }

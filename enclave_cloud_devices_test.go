@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -150,6 +151,39 @@ func TestEnclaveCloudDiskBinding(t *testing.T) {
 					t.Fatal("unbound data step")
 				}
 			}
+		}
+	}
+}
+
+// Exercise the measured mount and swap checks without consulting a
+// real kernel or resolving any host paths.
+func TestEnclaveCloudDiskFree(t *testing.T) {
+	const boot = "11 1 8:1 / / rw shared:1 - ext4 /dev/boot rw\n"
+	const header = "Filename\tType Size Used Priority\n"
+	other := func(name string, partition bool) bool {
+		return name == "/dev/other" && partition || name == "/other/file" && !partition
+	}
+	for _, test := range []struct {
+		mounts string
+		swaps  string
+		free   bool
+	}{
+		{mounts: boot, swaps: header, free: true},
+		{mounts: boot, swaps: header + "/dev/other partition 8 0 -3\n/other/file file 8 0 -2\n", free: true},
+		{mounts: boot + "12 11 8:2 / /mnt rw - ext4 /dev/alias rw\n", swaps: header},
+		{mounts: boot + "12 11 8:2 /dir /other rw - ext4 /dev/alias rw\n", swaps: header},
+		{mounts: boot + "incomplete\n", swaps: header},
+		{mounts: boot},
+		{swaps: header},
+		{mounts: boot, swaps: header + "/dev/alias partition 8 0 -2\n"},
+		{mounts: boot, swaps: header + "/other/file partition 8 0 -2\n"},
+		{mounts: boot, swaps: header + "/dev/other file 8 0 -2\n"},
+		{mounts: boot, swaps: header + "/unknown/file file 8 0 -2\n"},
+		{mounts: boot, swaps: header + "/dev/other unknown 8 0 -2\n"},
+		{mounts: boot, swaps: header + "incomplete\n"},
+	} {
+		if got := enclaveCloudDiskFree("8:2", strings.NewReader(test.mounts), strings.NewReader(test.swaps), other); got != test.free {
+			t.Fatalf("mounts %q swaps %q gave free %v", test.mounts, test.swaps, got)
 		}
 	}
 }

@@ -5,7 +5,6 @@
 package sidecar
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,7 +55,7 @@ func inspectEnclaveCloudDisk(name string, unused bool) (enclaveCloudDiskIdentity
 	}
 	if unused {
 		holders, err := os.ReadDir(filepath.Join(node, "holders"))
-		if err != nil || len(holders) != 0 || !enclaveCloudUnmounted(number) {
+		if err != nil || len(holders) != 0 || !enclaveCloudUnmounted(number, disk.Rdev) {
 			return zero, ErrEnclaveDataDiskFailed
 		}
 	}
@@ -71,24 +70,27 @@ func inspectEnclaveCloudDisk(name string, unused bool) (enclaveCloudDiskIdentity
 	return enclaveCloudDiskIdentity{path: path, number: disk.Rdev, sequence: serial}, nil
 }
 
-// A mounted disk has no users in the kernel's holders directory on
-// some guests. Check every mount, including bind mounts, separately.
-func enclaveCloudUnmounted(number string) bool {
-	file, err := os.Open("/proc/self/mountinfo")
+// Neither a filesystem mount nor active swap necessarily registers
+// a holder in sysfs. Consult both tables before altering the device.
+func enclaveCloudUnmounted(number string, device uint64) bool {
+	mounts, err := os.Open("/proc/self/mountinfo")
 	if err != nil {
 		return false
 	}
-	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	root := false
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 10 || fields[2] == number {
+	defer mounts.Close()
+	swaps, err := os.Open("/proc/swaps")
+	if err != nil {
+		return false
+	}
+	defer swaps.Close()
+	return enclaveCloudDiskFree(number, mounts, swaps, func(name string, partition bool) bool {
+		var info unix.Stat_t
+		if unix.Stat(name, &info) != nil {
 			return false
 		}
-		if fields[4] == "/" {
-			root = true
+		if partition {
+			return info.Mode&unix.S_IFMT == unix.S_IFBLK && info.Rdev != device
 		}
-	}
-	return root && scanner.Err() == nil
+		return info.Mode&unix.S_IFMT == unix.S_IFREG && info.Dev != device
+	})
 }
