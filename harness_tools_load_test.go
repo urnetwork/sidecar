@@ -31,8 +31,10 @@ func TestHarnessToolsLoadProposesOrderedCatalog(t *testing.T) {
 	postSpec.Skill = extra
 	registry := harnessTestRegistry(read, list, postSpec)
 	const skillText = "core txt"
-	// Three 6-token declarations, two tokens for the core and three and one for the tool skills.
-	const budget = 24
+	// Each four-letter tool declares the optional job flag. The core uses
+	// two tokens and the shared and extra skills use three and one.
+	const schema = `{"properties":{"background":{"type":"boolean"}},"type":"object"}`
+	budget := 3*harnessEstimateTokens(settings, len("read")+len(schema)) + 2 + 3 + 1
 	current, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, []string{"read"}, skillText, budget)
 	if err != nil || current == nil {
 		t.Fatalf("current catalog: set %v, error %v", current, err)
@@ -52,6 +54,9 @@ func TestHarnessToolsLoadProposesOrderedCatalog(t *testing.T) {
 		t.Fatalf("proposed names %v, declarations %v", next.names, next.declarations)
 	}
 	for index, name := range wantNames {
+		if string(next.declarations[index].Parameters) != schema {
+			t.Fatalf("unexpected public declaration for %s", name)
+		}
 		if next.declarations[index].Name != name {
 			t.Fatalf("declaration %d has name %q, expected %q", index, next.declarations[index].Name, name)
 		}
@@ -156,7 +161,7 @@ func TestHarnessToolsLoadOwnsCanonicalSchemas(t *testing.T) {
 	list := &harnessToolsLoadRawSchemaTool{harnessTestTool: &harnessTestTool{name: "list"}}
 	registry := harnessTestRegistry(harnessTestSpec(read, true, HarnessProfileLocal), harnessTestSpec(list, true, HarnessProfileLocal))
 	requested := []string{"read", "list"}
-	const canonical = `{"description":"read","type":"object"}`
+	const canonical = `{"description":"read","properties":{"background":{"type":"boolean"}},"type":"object"}`
 	budget := harnessEstimateTokens(settings, len("read")+len(canonical)) + harnessEstimateTokens(settings, len("list")+len("null"))
 	current := &harnessToolSet{}
 	if set, err := current.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, requested, "", budget-1); set != nil || !errors.Is(err, ErrHarnessToolBudget) {
@@ -352,7 +357,7 @@ func TestHarnessToolsLoadKeepsFrozenSearchPrice(t *testing.T) {
 	offered := &harnessToolsLoadAvailableTool{HarnessTool: search, available: true}
 	list := &harnessTestTool{name: "list"}
 	registry := harnessTestRegistry(harnessTestSpec(offered, true, HarnessProfileLocal), harnessTestSpec(list, true, HarnessProfileLocal))
-	canonicalSchema, err := CanonicalJson(search.Schema())
+	canonicalSchema, err := CanonicalJson(harnessJobSchema(search))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +509,7 @@ func TestHarnessToolsLoadPatchRendersFrozenAdditions(t *testing.T) {
 	second := system("00000002", "00000001", Id{2}, patch.sections, patch.tools)
 	patch.tools[0].Parameters[0] = '#'
 	patch.sections[0].Text = "changed"
-	const canonical = `{"title":"post","type":"object"}`
+	const canonical = `{"properties":{"background":{"type":"boolean"}},"title":"post","type":"object"}`
 	if string(patch.next.declarations[1].Parameters) != canonical || patch.next.skills[1].Text != "added" {
 		t.Fatal("the system patch aliases the pending catalog")
 	}

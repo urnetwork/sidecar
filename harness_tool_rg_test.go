@@ -29,9 +29,27 @@ func harnessRgTestAgent(t *testing.T, workspace *harnessWorkspace, settings *Har
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harnessAgent{
+	// Job admission observes the agent lifetime and registers each wait
+	// under its run, even if this search finishes in the foreground.
+	id := NewId()
+	agent := &harnessAgent{
 		harness: harness, profile: HarnessProfileLocal, workspace: workspace, toolSet: set,
+		id: id, lifeCtx: t.Context(), run: &HarnessRun{agentId: id, runId: NewId()},
 	}
+	t.Cleanup(agent.jobs.workers.Wait)
+	return agent
+}
+
+// The scan budgets count calls to the injected context's Err method.
+// Keep these probes in the foreground so the tool sees that exact context.
+// The ordinary workspace and privacy tests use normal job admission.
+func harnessRgTestScanAgent(t *testing.T, workspace *harnessWorkspace, settings *HarnessSettings) *harnessAgent {
+	t.Helper()
+	if settings == nil {
+		settings = DefaultHarnessSettings()
+	}
+	settings.JobForegroundLimit = 0
+	return harnessRgTestAgent(t, workspace, settings)
 }
 
 func harnessRgTestCall(t *testing.T, agent *harnessAgent, argv ...string) *harnessCallResult {
@@ -404,7 +422,7 @@ func TestHarnessRgWorkspaceNameSummaryLimits(t *testing.T) {
 // A positive name settles before a long tail, but an incomplete negative search emits no name.
 func TestHarnessRgWorkspaceNameSummaryCancellation(t *testing.T) {
 	workspace := rgWalkWorkspaceFixture(t, map[string]string{"dir/data": "hit\n" + strings.Repeat("quiet\n", 12000)})
-	agent := harnessRgTestAgent(t, workspace, nil)
+	agent := harnessRgTestScanAgent(t, workspace, nil)
 	for _, cell := range []struct {
 		input    string
 		text     string
@@ -562,7 +580,7 @@ func TestHarnessRgWorkspaceNameSummaryMultilineLateBinary(t *testing.T) {
 // Owed context can be checked for NUL without matching its text after the quota.
 func TestHarnessRgWorkspaceNameSummaryMultilineContextFrontier(t *testing.T) {
 	body := "hit\n" + strings.Repeat("q", 70000) + "\nUNMATCHED\x00TAIL\n"
-	agent := harnessRgTestAgent(t, rgWalkWorkspaceFixture(t, map[string]string{"fixtures/data": body}), nil)
+	agent := harnessRgTestScanAgent(t, rgWalkWorkspaceFixture(t, map[string]string{"fixtures/data": body}), nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	scan := &rgPrintLineTestScanContext{Context: ctx, cancel: cancel, checksLeft: 1024}
@@ -727,7 +745,7 @@ func TestHarnessRgWorkspaceCountLimits(t *testing.T) {
 // The count reducer does not publish a partial match count after cancellation.
 func TestHarnessRgWorkspaceCountCancellation(t *testing.T) {
 	workspace := rgWalkWorkspaceFixture(t, map[string]string{"dir/data": "hit\n" + strings.Repeat("quiet\n", 12000)})
-	agent := harnessRgTestAgent(t, workspace, nil)
+	agent := harnessRgTestScanAgent(t, workspace, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	scan := &rgPrintLineTestScanContext{Context: ctx, cancel: cancel, checksLeft: 1024}
@@ -2078,7 +2096,7 @@ func TestHarnessRgWorkspaceTrueMultilineBinaryStopsBeforeTail(t *testing.T) {
 	const stdout = "1:hit\n2-context\n"
 	settings := DefaultHarnessSettings()
 	settings.OutputByteCount = harnessRgResultFooterBytes + len(stdout)
-	agent := harnessRgTestAgent(t, workspace, settings)
+	agent := harnessRgTestScanAgent(t, workspace, settings)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	scanCtx := &rgPrintLineTestScanContext{Context: ctx, cancel: cancel, checksLeft: 1024}
@@ -2107,7 +2125,7 @@ func TestHarnessRgWorkspaceTrueMultilineBinaryStopsBeforeTail(t *testing.T) {
 	}
 	harnessRgTestStatus(t, result, 0, harnessRgOutputLimit)
 
-	open := harnessRgTestAgent(t, workspace, nil)
+	open := harnessRgTestScanAgent(t, workspace, nil)
 	ctx, cancel = context.WithCancel(t.Context())
 	defer cancel()
 	scanCtx = &rgPrintLineTestScanContext{Context: ctx, cancel: cancel, checksLeft: 1024}
