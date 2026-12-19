@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -67,18 +68,19 @@ func runUrEnclaveReserve(ctx context.Context, cli *urCli, options docopt.Opts) e
 	if !confirmed {
 		return nil
 	}
-	result := &sidecar.ComputeReserveResult{}
+	var raw json.RawMessage
 	params := &sidecar.DaemonComputeReserveParams{Network: network, EnclaveId: id, On: &on}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeReserve, params, true, result); err != nil {
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeReserve, params, true, &raw); err != nil {
+		return err
+	}
+	result, err := sidecar.ReadComputeReserve(raw, id, on)
+	if err != nil {
 		return err
 	}
 	if result.Unfunded {
 		return fmt.Errorf("insufficient_quota: this month needs %s credits, with %s available. Run ur compute plan", urComputeCredits(result.NeedNanoUsd), urComputeCredits(result.AvailableNanoUsd))
 	}
 	if on {
-		if result.Reserve == nil || result.Reserve.EnclaveId != id || !result.Reserve.Open {
-			return errors.New("the reply did not confirm this enclave's reserve")
-		}
 		cli.printf("Reserved %s credits for %q. %s remain.\n", urComputeCredits(result.Reserve.AmountNanoUsd), name, urComputeCredits(result.Reserve.LeftNanoUsd))
 	} else {
 		cli.printf("Returned %s credits to the available balance.\n", urComputeCredits(result.ReturnedNanoUsd))

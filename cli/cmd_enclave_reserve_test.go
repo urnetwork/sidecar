@@ -80,3 +80,15 @@ func TestUrEnclaveMonthChoice(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A missing or ambiguous release is not confirmation of zero returned.
+func TestUrEnclaveReserveRejectsUnconfirmedRelease(t *testing.T) {
+	for _, reply := range []string{`null`, `{}`, `{"returned_nano_usd":1,"returned_nano_usd":2}`, `{"returned_nano_usd":0,"unfunded":true}`} {
+		stand := newTestUrComputeStand()
+		stand.replies[sidecar.DaemonMethodComputeReserve] = []any{json.RawMessage(reply)}
+		cli, out := testUrComputeCli(t, stand)
+		if code := cli.main(t.Context(), []string{"ur", "enclave", "reserve", sidecar.NewId().String(), "off"}); code == urExitOk || strings.Contains(out.stdout.String(), "Returned") {
+			t.Fatal("printed a release without a verified amount")
+		}
+	}
+}

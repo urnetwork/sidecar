@@ -5,9 +5,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math/bits"
 	"net/http"
 	"slices"
@@ -111,24 +113,108 @@ func (self *ComputeClient) Subscribe(ctx context.Context, tier string) (*Compute
 	return self.Checkout(ctx, &ComputeCheckoutArgs{Tier: level})
 }
 
+// Fix the number of credit steps before a
+// local request or a call to a paired daemon. The invoice rail has a
+// lower maximum than card purchases.
+func ComputeInvoiceQuantity(settings *ComputeClientSettings, usd int64, asset string) (int64, error) {
+	if settings != nil && ComputeCreditsSold(settings, usd) && slices.Contains(ComputeInvoiceAssets(), asset) {
+		quantity := usd * computeCreditNanoUsd / settings.CreditStepNanoUsd
+		if settings.CryptoStepMinCount <= quantity && quantity <= settings.CryptoStepMaxCount {
+			return quantity, nil
+		}
+	}
+	return 0, computeArgsError("POST /compute/credits/crypto", "invalid asset or amount")
+}
+
+// A paired peer must send one object with exact, unique field names.
+// Never accept an additional invoice field or an ambiguous purchase.
+func computeUniqueFields(body []byte, keys ...string) (map[string]json.RawMessage, bool) {
+	return computeFieldsWithNull(body, "", keys...)
+}
+
+// Only the named field can be null. A reserve may be absent after
+// releasing an enclave's month or refusing an unfunded request.
+func computeFieldsWithNull(body []byte, nullable string, keys ...string) (map[string]json.RawMessage, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, false
+	}
+	fields := map[string]json.RawMessage{}
+	for decoder.More() {
+		key, err := decoder.Token()
+		name, ok := key.(string)
+		if err != nil || !ok || !slices.Contains(keys, name) || fields[name] != nil {
+			return nil, false
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil || name != nullable && bytes.Equal(value, []byte("null")) {
+			return nil, false
+		}
+		fields[name] = value
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return nil, false
+	}
+	_, err := decoder.Token()
+	return fields, err == io.EOF
+}
+
+// Match the display fields to the reviewed purchase.
+// A refusal carries only its structured code and an optional wait time.
+// Never pass through raw daemon JSON or a decoder's copy of a field name.
+func ReadComputeInvoice(body []byte, asset string, quantity int64) (*ComputeInvoice, error) {
+	route := "POST /compute/credits/crypto"
+	invalid := computeReplyError(route, "invoice does not match the purchase")
+	fields, ok := computeUniqueFields(body, "intent_id", "asset", "quantity", "network", "network_warning", "amount", "address", "memo", "uri", "expires_at", "refusal")
+	if !ok {
+		return nil, invalid
+	}
+	if raw := fields["refusal"]; raw != nil {
+		if len(fields) != 1 {
+			return nil, invalid
+		}
+		refusal, ok := computeUniqueFields(raw, "code", "retry_after_ms")
+		if !ok {
+			return nil, invalid
+		}
+		code := sidecarApiCodeOf(refusal["code"])
+		var wait uint32
+		if code == "" || refusal["retry_after_ms"] != nil && json.Unmarshal(refusal["retry_after_ms"], &wait) != nil {
+			return nil, invalid
+		}
+		return nil, &SidecarApiError{Route: route, Code: code, RetryAfterMs: wait}
+	}
+	answer := &ComputeInvoice{}
+	if json.Unmarshal(body, answer) != nil || answer.Asset != asset || answer.Quantity != quantity || quantity <= 0 ||
+		answer.Address == "" || answer.Amount == "" || answer.IntentId == "" || answer.Network == "" || answer.NetworkWarning == "" || answer.ExpiresAt.IsZero() {
+		return nil, invalid
+	}
+	return answer, nil
+}
+
 // A crypto invoice displays instructions only. This route neither pays
 // the invoice nor submits an agent purchase.
 func (self *ComputeClient) Invoice(ctx context.Context, usd int64, asset string) (*ComputeInvoice, error) {
-	if !ComputeCreditsSold(self.settings, usd) || self.settings.CryptoStepMaxCount < usd*computeCreditNanoUsd/self.settings.CreditStepNanoUsd || !slices.Contains(ComputeInvoiceAssets(), asset) {
-		return nil, computeArgsError("POST /compute/credits/crypto", "invalid asset or amount")
+	quantity, err := ComputeInvoiceQuantity(self.settings, usd, asset)
+	if err != nil {
+		return nil, err
 	}
 	args := struct {
 		Asset    string `json:"asset"`
 		Quantity int64  `json:"quantity"`
-	}{Asset: asset, Quantity: usd * computeCreditNanoUsd / self.settings.CreditStepNanoUsd}
-	answer := &ComputeInvoice{}
-	if err := self.planCall(ctx, "/compute/credits/crypto", "compute_invoice", &args, answer); err != nil {
+	}{Asset: asset, Quantity: quantity}
+	var answer json.RawMessage
+	if err := self.planCall(ctx, "/compute/credits/crypto", "compute_invoice", &args, &answer); err != nil {
 		return nil, err
 	}
-	if answer.Asset != asset || answer.Quantity != args.Quantity || answer.Address == "" || answer.Amount == "" || answer.IntentId == "" || answer.ExpiresAt.IsZero() {
-		return nil, computeReplyError("POST /compute/credits/crypto", "invoice does not match the purchase")
-	}
-	return answer, nil
+	return ReadComputeInvoice(answer, asset, quantity)
+}
+
+// Report whether the read is a meter state with nonnegative usage.
+func (self *ComputePaygo) Valid() bool {
+	return self != nil && slices.Contains([]string{"on", "off", "suspended"}, self.State) &&
+		self.ThresholdNanoUsd >= 0 && self.BlockNanoUsd >= 0 && self.BillAtNanoUsd >= 0 &&
+		self.CapNanoUsd >= 0 && self.PeriodBlocksNanoUsd >= 0
 }
 
 // The meter's current state, limits and monthly total.
@@ -137,10 +223,39 @@ func (self *ComputeClient) Paygo(ctx context.Context) (*ComputePaygo, error) {
 	if err := self.planCall(ctx, "/compute/paygo", "compute_paygo", nil, answer); err != nil {
 		return nil, err
 	}
-	if !slices.Contains([]string{"on", "off", "suspended"}, answer.State) || answer.CapNanoUsd < 0 || answer.PeriodBlocksNanoUsd < 0 {
+	if !answer.Valid() {
 		return nil, computeReplyError("GET /compute/paygo", "invalid meter state")
 	}
 	return answer, nil
+}
+
+// Check the reply against the enclave and choice.
+// A completed release states what it returned, even if zero. A missing
+// response must never be presented as a successful release.
+func ReadComputeReserve(body []byte, enclaveId Id, on bool) (*ComputeReserveResult, error) {
+	fields, ok := computeFieldsWithNull(body, "reserve", "reserve", "returned_nano_usd", "unfunded", "need_nano_usd", "available_nano_usd")
+	answer := &ComputeReserveResult{}
+	if !ok || !on && fields["returned_nano_usd"] == nil || json.Unmarshal(body, answer) != nil || !answer.matches(enclaveId, on) {
+		return nil, computeReplyError("POST /compute/reserve", "reserve did not match the request")
+	}
+	return answer, nil
+}
+
+// An off returns any unused balance. An unfunded on reserves nothing.
+func (self *ComputeReserveResult) matches(enclaveId Id, on bool) bool {
+	if self == nil || enclaveId == (Id{}) || self.ReturnedNanoUsd < 0 || self.NeedNanoUsd < 0 {
+		return false
+	}
+	if !on {
+		return self.Reserve == nil && !self.Unfunded && self.NeedNanoUsd == 0
+	}
+	if self.ReturnedNanoUsd != 0 {
+		return false
+	}
+	if self.Unfunded {
+		return self.Reserve == nil && self.NeedNanoUsd > 0
+	}
+	return self.Reserve != nil && self.Reserve.EnclaveId == enclaveId && self.Reserve.Open
 }
 
 // Start or end a month of the caller's enclave.
@@ -152,8 +267,12 @@ func (self *ComputeClient) Reserve(ctx context.Context, enclaveId Id, on bool) (
 		EnclaveId Id   `json:"enclave_id"`
 		On        bool `json:"on"`
 	}{EnclaveId: enclaveId, On: on}
-	answer := &ComputeReserveResult{}
-	if err := self.planCall(ctx, "/compute/reserve", "compute_reserve", &args, answer); err != nil {
+	var body json.RawMessage
+	if err := self.planCall(ctx, "/compute/reserve", "compute_reserve", &args, &body); err != nil {
+		return nil, err
+	}
+	answer, err := ReadComputeReserve(body, enclaveId, on)
+	if err != nil {
 		return nil, err
 	}
 	if answer.Unfunded {

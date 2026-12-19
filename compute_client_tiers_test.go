@@ -104,7 +104,7 @@ func TestComputePlanClientWire(t *testing.T) {
 			if string(body) != `{"asset":"btc","quantity":20}` {
 				t.Errorf("unknown purchase %s", body)
 			}
-			return 200, `{"asset":"btc","quantity":20,"intent_id":"fake","amount":"0.01","address":"example","expires_at":"2027-01-15T00:00:00Z"}`
+			return 200, `{"asset":"btc","quantity":20,"intent_id":"fake","network":"Bitcoin","network_warning":"Bitcoin only","amount":"0.01","address":"example","expires_at":"2027-01-15T00:00:00Z"}`
 		},
 		"POST /compute/request": func(request *http.Request, body []byte) (int, string) {
 			if string(body) != `{"action":"search"}` {
@@ -152,5 +152,21 @@ func TestComputePlanSpendCountsWritesOnce(t *testing.T) {
 	var read ComputeUnits
 	if err := json.Unmarshal(data, &read); err != nil || read != units {
 		t.Fatal("lost cache writes")
+	}
+}
+
+// Keep the device response distinct from general crypto status. A stale
+// market, duplicate amount or extra authority must not reach the payer.
+func TestComputeInvoiceRejectsUnreviewedFields(t *testing.T) {
+	const invoice = `{"intent_id":"synthetic","asset":"btc","quantity":2,"network":"Bitcoin","network_warning":"Bitcoin only","amount":"0.01","address":"example","expires_at":"2027-01-15T00:00:00Z"}`
+	for _, extra := range []string{`"status_token":"private"`, `"status":{"refund_code":"private"}`, `"refund_code":"private"`, `"quantity":2`, `"Asset":"btc"`, `"refusal":{"code":"rate_limited"}`} {
+		if result, err := ReadComputeInvoice([]byte(invoice[:len(invoice)-1]+","+extra+"}"), "btc", 2); result != nil || err == nil {
+			t.Fatal("accepted extra invoice data")
+		}
+	}
+	for _, bad := range []string{`{"refusal":{"code":"spaced text"}}`, `{"refusal":{"code":"limit","refund_code":"private"}}`, `{"refusal":{"code":"limit","code":"other"}}`, `{"refusal":{"code":"limit","retry_after_ms":-1}}`, invoice + invoice} {
+		if result, err := ReadComputeInvoice([]byte(bad), "btc", 2); result != nil || err == nil {
+			t.Fatal("accepted a malformed reply")
+		}
 	}
 }

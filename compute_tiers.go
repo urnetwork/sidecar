@@ -36,7 +36,6 @@ type ComputePaygo struct {
 	CapNanoUsd          int64  `json:"cap_nano_usd"`
 	PeriodBlocksNanoUsd int64  `json:"period_blocks_nano_usd"`
 	FirstPaid           bool   `json:"first_paid"`
-	CheckoutUrl         string `json:"checkout_url,omitempty"`
 }
 
 // A member's outstanding request. Neither the work nor a recipient travels in it.
