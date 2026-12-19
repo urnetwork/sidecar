@@ -111,3 +111,40 @@ func tlsDeviceKeyCredentials(key *TlsDeviceKey) ([][]byte, error) {
 	}
 	return [][]byte{scalar, der, pem.EncodeToMemory(&pem.Block{Type: secretMatchPkcs8PemType, Bytes: der})}, nil
 }
+
+// The private visitor MAC keys of this component's active listeners and desktop publishers. Snapshot handles
+// one lock at a time. An in-progress publish has no endpoint to inspect yet. Nothing is loaded from a file.
+func (self *Sidecar) tlsVisitorCredentials() [][]byte {
+	component := self.tlsComponent()
+	if component == nil {
+		return nil
+	}
+	fronts := []*TlsFront{}
+	func() {
+		component.stateLock.Lock()
+		defer component.stateLock.Unlock()
+		for listener := range component.listeners {
+			fronts = append(fronts, listener.front)
+		}
+	}()
+	if publisher := component.publisher; publisher != nil {
+		func() {
+			publisher.stateLock.Lock()
+			defer publisher.stateLock.Unlock()
+			for _, publish := range publisher.publishes {
+				if publish != nil {
+					if endpoint, ok := publish.endpoint.(*sidecarTlsPublishEndpoint); ok {
+						fronts = append(fronts, endpoint.front)
+					}
+				}
+			}
+		}()
+	}
+	credentials := [][]byte{}
+	for _, front := range fronts {
+		if front != nil && front.tokens != nil {
+			credentials = append(credentials, front.tokens.credentials()...)
+		}
+	}
+	return credentials
+}

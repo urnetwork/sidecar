@@ -383,6 +383,11 @@ func (self *tlsMembersDevice) serve(w http.ResponseWriter, r *http.Request, conn
 	}
 	origin := tlsEdgeLoginOrigin(conn)
 	pending := self.front.sessions.openDevicePending(view.devicePending, origin, now)
+	if pending != nil && pending.userId == (Id{}) {
+		// A device can vouch for membership, but cannot supply the missing issuer user (QD-2171).
+		tlsHttpAnswer(w, http.StatusForbidden)
+		return
+	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
 		if pending == nil {
