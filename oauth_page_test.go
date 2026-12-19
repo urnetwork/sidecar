@@ -17,7 +17,7 @@ import (
 // The desktop's per-client secret reaches the Worker's own ReaderKey,
 // rotates through service egress and writes back to the same record.
 func TestServiceCallOnPageLeg(t *testing.T) {
-	calls := newTestServiceCalls(t, nil)
+	calls := newTestPageServiceCalls(t)
 	ctx := testConnectContext(t)
 	entries, err := calls.desktop.Store.List(ctx)
 	if err != nil || len(entries) != 1 {
@@ -54,7 +54,7 @@ func TestServicePageDisconnectOnly(t *testing.T) {
 	ctx := testConnectContext(t)
 	desktop := connect.world.Device(nil)
 	page := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformPage})
-	id := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	id := testPageGoogleGrant(t, connect, desktop)
 	connect.share(id, desktop, page)
 	if _, err := page.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: id}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectOnDevice {
 		t.Fatal("page used a desktop-only credential", err)

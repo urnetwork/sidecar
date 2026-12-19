@@ -137,6 +137,7 @@ func checkPageWorkerServices(t *testing.T, tags string) {
 		"MailToolsOnPageLeg", "CalendarAddOnPageLeg",
 		"CalendarLinkSecretStaysInWorker", "DirectCallOnPageLeg",
 		"WebSearchOnPageLeg", "ServiceCallOnPageLeg",
+		"ServicePageSignInRefusal", "ServicePageDisconnectOnly",
 		"ConnectionRequestOnPageNamesWhereToConnect", "FetchOnPageLeg",
 		"FetchPageNeverUsesBrowserFetch", "FetchOnPageLegWithCarrier",
 		"WebFetchTaintedComposedIsKind23",

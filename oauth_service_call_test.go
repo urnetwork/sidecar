@@ -200,8 +200,10 @@ type testServiceCalls struct {
 
 // What a test's service world is made with.
 type testServiceCallsArgs struct {
-	world  *sidecar.ServiceWorldArgsForTest
-	device *sidecar.ConnectDeviceArgsForTest
+	// The Worker starts with a grant previously sealed by the desktop.
+	existing func(*testServiceCalls)
+	world    *sidecar.ServiceWorldArgsForTest
+	device   *sidecar.ConnectDeviceArgsForTest
 }
 
 // Graph's rules as the launch definition has them on .example hosts, with a synthetic notes feature beside, whose writes
@@ -268,7 +270,11 @@ func newTestServiceCalls(t *testing.T, args *testServiceCallsArgs) *testServiceC
 	calls.testConnect.world.SetEgress(egress)
 	calls.definitions.set(t, calls.googleRules(), calls.microsoftRules(), calls.oktaDefinition())
 	calls.desktop = calls.testConnect.world.Device(args.device)
-	calls.connectMicrosoft("work", "calendar", "notes")
+	if args.existing != nil {
+		args.existing(calls)
+	} else {
+		calls.connectMicrosoft("work", "calendar", "notes")
+	}
 	worldArgs := args.world
 	if worldArgs == nil {
 		worldArgs = &sidecar.ServiceWorldArgsForTest{}

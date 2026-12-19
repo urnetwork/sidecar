@@ -88,3 +88,17 @@ func (self *fakePipeListener) Close() error {
 	self.stop.Do(func() { close(self.closed) })
 	return nil
 }
+
+// ExistingDesktopGrant creates a synthetic grant on this test issuer for
+// a connection the desktop already made. The page never starts sign-in.
+func (self *FakeOauthIssuer) ExistingDesktopGrant(user, clientId string, scopes []string) []byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	client := self.clients[clientId]
+	if client == nil || self.users[user] == nil || len(scopes) == 0 ||
+		client.args.Platform != FakeOauthPlatformDesktop && client.args.Platform != FakeOauthPlatformAny {
+		return nil
+	}
+	grant := self.newGrantWithLock(user, client, scopes, true)
+	return []byte(grant.current.token)
+}
