@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -82,7 +83,7 @@ func TestProgramNameFromFirstPrompt(t *testing.T) {
 
 func TestProgramSettingsDefaults(t *testing.T) {
 	settings := DefaultSidecarSettings().Program
-	if *settings != *DefaultProgramSettings() || settings.NameMaxCharCount != 80 ||
+	if settings == nil || settings.importWrites != nil || !reflect.DeepEqual(settings, DefaultProgramSettings()) || settings.NameMaxCharCount != 80 ||
 		settings.DescriptionMaxCharCount != 2000 || settings.RoleMaxCharCount != 200 ||
 		settings.AgentMaxCount != 64 || settings.EdgeMaxCount != 512 || settings.InputMaxCount != 16 ||
 		settings.RecentWindow != 30*24*time.Hour || settings.CompressedMaxByteCount != 64*1024*1024 ||
