@@ -51,6 +51,12 @@ var skillSearchText string
 // exact reader name.
 const SkillSearchName = "sidecar-search"
 
+//go:embed skill/sidecar-models/SKILL.md
+var skillModelsText string
+
+// The area skill for a person's models and attached sessions.
+const SkillModelsName = "sidecar-models"
+
 //go:embed skill/sidecar-calendar/SKILL.md
 var skillCalendarText string
 
@@ -108,6 +114,7 @@ var sidecarSkills = []SidecarSkill{
 	},
 	{Name: SkillMailName, WhenToRead: "for inbox summaries, reading messages, and mail approvals", source: skillMailText},
 	{Name: SkillSearchName, WhenToRead: "for index and web search, and reading web pages", source: skillSearchText},
+	{Name: SkillModelsName, WhenToRead: "for models and attached runs", source: skillModelsText},
 	{Name: SkillCalendarName, WhenToRead: "for listing and changing calendar events", source: skillCalendarText},
 	{
 		Name:       SkillProgramsName,
