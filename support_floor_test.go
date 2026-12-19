@@ -38,7 +38,7 @@ func testSupportReaderPolicy(t *testing.T, world *testSupportWorld, readers uint
 	}
 	entry := &ComputePolicyDisclosure{
 		Id: SupportDisclosureId, Version: world.sources.current, SinceMs: testAttestNow.UnixMilli(),
-		Locales: []*ComputePolicyDisclosureText{{Locale: "en", Summary: supportReaderNotice(readers)}},
+		Locales: []*ComputePolicyDisclosureText{{Locale: "en", Summary: supportReaderNotice(readers), Exposed: []string{}, Private: []string{}}},
 	}
 	document := map[string]json.RawMessage{}
 	if err := json.Unmarshal(testAttestPolicyDocument(t), &document); err != nil {
