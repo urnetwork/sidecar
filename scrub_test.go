@@ -159,7 +159,7 @@ func TestScrubNeverCandidatesStayAsWritten(t *testing.T) {
 	}
 	secret := testScrubToken("", testScrubAlnum, 24, 2)
 	found := map[string]string{
-		"url-credential":             "postgres://app:" + secret + "@db.example:5432/app",
+		"url-credential":             "postgres://app.example:" + secret + "@db.example:5432/app",
 		"authorization-header":       "Authorization: Bearer " + secret,
 		"query-secret":               "https://host.example/cb?access_token=" + secret,
 		"connection-string-password": "Server=db;Password=" + secret + ";",
