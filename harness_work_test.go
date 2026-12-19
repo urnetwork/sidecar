@@ -1377,7 +1377,7 @@ func harnessWorkFollowUpRouter(t *testing.T) *harnessAskModeRouter {
 	model := manifest.Models[0]
 	model.Measured = true
 	model.HarnessStrength = HarnessStrengthWeak
-	model.HarnessSettings = &HarnessModelSettings{TypedTools: HarnessSwitchOn}
+	model.HarnessSettings = &HarnessModelSettings{MeasuredOn: "2026-12-14", TypedTools: HarnessSwitchOn}
 	model.ContextWindow = 4 * 1024 * 1024
 	router := newHarnessScriptedRouter(t)
 	router.catalog = testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
