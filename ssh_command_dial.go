@@ -30,7 +30,8 @@ type sshCommandDialKey struct{}
 // normal session. Run origins can never enter the root namespace.
 func (self *sshCommandDial) allowed(ctx context.Context, target, session Id, origin *HarnessOrigin, probe bool) bool {
 	_, launch := ctx.Value(sshLaunchTarget{}).(Id)
-	if self == nil || self.current == nil || self.serve == nil || ctx.Err() != nil || launch || probe || session != (Id{}) ||
+	_, hosts := ctx.Value(sshSchedulerTarget{}).(Id)
+	if self == nil || self.current == nil || self.serve == nil || ctx.Err() != nil || hosts || launch || probe || session != (Id{}) ||
 		target == (Id{}) || self.target != target || self.user != "agent" && self.user != "root" || harnessOriginCheck(origin) != nil ||
 		harnessOriginCheck(self.origin) != nil || self.origin.Kind != origin.Kind || self.origin.Tainted != origin.Tainted || self.origin.Sender != origin.Sender {
 		return false

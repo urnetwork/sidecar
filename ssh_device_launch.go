@@ -49,6 +49,9 @@ type sshLaunchTarget struct{}
 // Match the live run, agent and signer target immediately before every
 // dispatch. A closed run cannot borrow personal credentials.
 func sshLaunchOrigin(ctx context.Context, target Id) *HarnessOrigin {
+	if ctx.Value(sshCommandDialKey{}) != nil {
+		return nil
+	}
 	if _, ok := ctx.Value(sshSchedulerTarget{}).(Id); ok {
 		return nil
 	}

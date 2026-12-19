@@ -25,7 +25,7 @@ type sshSchedulerTarget struct{}
 // Match the live run, agent and signer target immediately before every
 // dispatch. A tainted or closed run cannot borrow personal credentials.
 func sshSchedulerOrigin(ctx context.Context, target Id) *HarnessOrigin {
-	if runtime.GOOS == "js" {
+	if runtime.GOOS == "js" || ctx.Value(sshCommandDialKey{}) != nil {
 		return nil
 	}
 	if _, ok := ctx.Value(sshLaunchTarget{}).(Id); ok {
