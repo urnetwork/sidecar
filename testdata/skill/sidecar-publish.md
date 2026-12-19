@@ -31,8 +31,9 @@ invites and visitor payment in the app or with `ur bridge public-tls --rules <ho
 Upgrade the front and service together before enabling sign-in. On required and optional routes the service
 must verify signed-in visitors' HS256 bearer tokens with the endpoint secret delivered privately by the
 local sidecar. Use the registered listener or the service's own private directory on Linux or macOS. Never
-read, copy or expose that secret for a task. There is no visitor key URL. Missing delivery returns 503 for signed-in requests.
-Public routes preserve callers' headers.
+read, copy or expose that secret for a task. There is no visitor key URL. Missing delivery returns 503
+for signed-in requests. Older sessions without a verified user need fresh sign-in. Never substitute a
+membership id. Public routes preserve callers' headers.
 
 ## Not supported
 

@@ -4150,7 +4150,8 @@ visitors can pay for their own traffic.
 **Holds**
 
 - The app receives plain HTTP and verifies the HS256 bearer with the secret its sidecar delivered privately
-  for this endpoint. The token names Vic's user id, network and network name. Only app sign-in names a client.
+  for this endpoint. The token names Vic's user id and network. Check the hosted network name and its
+  omission on a local-policy Community sign-in. Only app sign-in names a client.
   The token expires within five minutes and by the end of the session or grant. Verify the issuer’s ID token separately at the front.
 - Check that missing private delivery returns 503 before the app sees a signed-in request. The retired visitor
   key URL returns 404. Reject expired, legacy and wrong-origin tokens at the app.
@@ -21661,7 +21662,8 @@ model that caches by itself.
 2. Exercise BR5 against a local service that receives the endpoint secret privately. Verify the HS256 token before reading its claims. Check the exact origin in `iss` and `aud`, the Team user id in `sub` and no `client_id` on browser sign-in. Advance the fixture clock across the minute, five minutes, session expiry and grant expiry. Check reuse only within one session, minute, route and charge state.
 3. Exercise a registered in-process listener and the private desktop handoff. Verify the current token at the intended service. Reject a legacy token, another origin’s token and an expired token independently. Withhold delivery and check 503 with no signed-in request at the service. Repeat after restart and republish. Old generations and stale, unsafe or unlocked files must fail. An anonymous optional request still succeeds.
 4. Check for 404 at `/.well-known/ur/jwks.json` and no secret in forwarded headers, responses or logs. Verify the issuer’s ID keys and the charge grant separately. Require independent visitor service results on T2 and T3 for FS-150 (QD-1781, QD-2168, QD-2170).
-5. Capture service headers on each route. Preserve caller authorization and mixed-case `Ur-` headers only on public routes. No route leaks front cookies or accepts visitor-supplied forwarding headers.
+5. Try both member audiences with a v1 cookie and an incomplete v2 cookie. When the verified user is missing, require sign-in on eligible navigations or 401 otherwise, on required and optional routes, before charges or service delivery. Reject an ID token or pending device step without a valid user. Sign in again and prove that the user and member differ and only the user reaches the service as `sub` (QD-2171).
+6. Capture service headers on each route. Preserve caller authorization and mixed-case `Ur-` headers only on public routes. No route leaks front cookies or accepts visitor-supplied forwarding headers.
 
 <a id="merge-10"></a>
 
