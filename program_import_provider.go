@@ -151,8 +151,10 @@ func programImportGatewayModel(settings *InferModelsSettings, listing *InferMode
 			}
 		}
 	}
-	allowed := &GatewayGrant{Models: settings.Allow}
-	if model == "" || !allowed.AllowsModel(model) {
+	// Apply the device's model globs without importing the desktop gateway's grant store.
+	if model == "" || settings.Allow != nil && !slices.ContainsFunc(settings.Allow, func(glob string) bool {
+		return harnessModelsGlobMatch(glob, model)
+	}) {
 		return "", ErrProgramImportChanged
 	}
 	for _, entry := range listing.Entries {

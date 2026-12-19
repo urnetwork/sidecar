@@ -108,9 +108,21 @@ func TestProgramImportProviderGateway(t *testing.T) {
 			t.Fatal(reason)
 		}
 	}
+	settings.Allow = []string{"other", "gat*ay"}
+	if got, err := programImportGatewayModel(settings, listing, ""); err != nil || got != row.Name {
+		t.Fatal("matching allow glob", got, err)
+	}
+	settings.Allow = []string{"gate*z"}
+	deny("nonmatching allow glob")
+	if _, err := programImportGatewayModel(settings, listing, row.Name); err == nil {
+		t.Fatal("an explicit name bypassed the allow list")
+	}
 	settings.Allow = []string{}
 	deny("explicit zero allowed")
 	settings.Allow = nil
+	if got, err := programImportGatewayModel(settings, listing, row.Name); err != nil || got != row.Name {
+		t.Fatal("no allow restriction", got, err)
+	}
 	settings.Picks = map[string]string{"build": "gateway+mentor:second"}
 	deny("substituted pair")
 	settings.Picks = nil
