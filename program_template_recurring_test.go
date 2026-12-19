@@ -14,12 +14,31 @@ import (
 // runner unavailable without an authenticated personal control.
 func TestProgramTemplateVaultNoGenericLaunch(t *testing.T) {
 	version, _ := testTemplateHealthVersion(t)
-	world := newTestProgramRunWorld(t, version.Program, nil)
-	_, err := world.run.Start(t.Context(), &ProgramRunArgs{Program: version.Program.Id, Confirmed: true})
-	if !errors.Is(err, ErrProgramTemplateUnavailable) {
+	read := false
+	run, err := NewProgramRun(&ProgramRunSources{
+		Program: func(_ context.Context, id Id) (*ProgramVersion, error) {
+			if id != version.Program.Id {
+				return nil, ErrProgramNotFound
+			}
+			read = true
+			return version, nil
+		},
+		Harness: func() (*Harness, error) {
+			t.Error("the ordinary launcher reached the Harness")
+			return nil, ErrProgramRunNotBuilt
+		},
+		Ceilings: func(context.Context) (*ProgramRunCeilings, error) {
+			t.Error("the ordinary launcher requested a budget")
+			return nil, ErrProgramRunNotBuilt
+		},
+	}, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	world.nothingStarted(t, "template")
+	result, err := run.Start(t.Context(), &ProgramRunArgs{Program: version.Program.Id, Confirmed: true})
+	if !read || result != nil || !errors.Is(err, ErrProgramTemplateUnavailable) {
+		t.Fatalf("template read %t, launch result %v, error %v", read, result, err)
+	}
 	start := &ProgramScheduledStart{Version: version, Approval: &ProgramStandingApproval{Template: version.Program.templateApproval()}}
 	if (&ProgramScheduler{}).runTemplateChecks(t.Context(), start) == nil {
 		t.Fatal("copied template approval launched")
