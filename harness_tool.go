@@ -110,6 +110,7 @@ type HarnessCall struct {
 	job *harnessJob
 	// Only the exact successful tool execution transfers these links.
 	files      atomic.Pointer[fileCallActivity]
+	readback   harnessReadback
 	run        *HarnessRun
 	agentId    Id
 	agentName  string
@@ -120,6 +121,7 @@ type HarnessCall struct {
 	ask        func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
 	attached   func() bool
 	workspace  *harnessWorkspace
+	// Gates apply to calls from a turn, after tool admission.
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
 	// Whether the loop parks the call once its action waits for a person (harness_wait_park.go), nil for never.

@@ -4,10 +4,6 @@ package sidecar
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"go/parser"
-	"go/token"
 	"strings"
 )
 
@@ -18,14 +14,6 @@ func harnessFileSyntax(ctx context.Context, path, contents string) error {
 	if !ok || !call.parseGates {
 		return nil
 	}
-	switch {
-	case strings.HasSuffix(path, ".go"):
-		_, err := parser.ParseFile(token.NewFileSet(), path, contents, parser.SkipObjectResolution)
-		return err
-	case strings.HasSuffix(path, ".json"):
-		if !json.Valid([]byte(contents)) {
-			return errors.New("the proposed file is not valid JSON")
-		}
-	}
-	return nil
+	_, err := harnessParseFile(path, []byte(strings.TrimPrefix(contents, "\uFEFF")))
+	return err
 }

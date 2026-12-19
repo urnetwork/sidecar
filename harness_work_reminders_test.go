@@ -16,7 +16,7 @@ func testWorkPlanReminderTools() map[string]*HarnessToolSpec {
 	return map[string]*HarnessToolSpec{
 		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
 		"lookup": harnessLoopTool("lookup", "", HarnessToolTierRead, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
-			return &HarnessToolResult{Text: "looked up", Trust: HarnessToolTrusted}, nil
+			return &HarnessToolResult{Text: "looked up " + string(args), Trust: HarnessToolTrusted}, nil
 		}),
 	}
 }
@@ -113,7 +113,7 @@ func TestHarnessWorkPlanReminderCadence(t *testing.T) {
 		case 4:
 			calls = append(calls, harnessToolsCall([3]string{"invalid_report", AgentToolWorkPlan, `{"goal":42}`}))
 		default:
-			calls = append(calls, harnessToolsCall([3]string{fmt.Sprintf("lookup_%d", i), "lookup", "{}"}))
+			calls = append(calls, harnessToolsCall([3]string{fmt.Sprintf("lookup_%d", i), "lookup", fmt.Sprintf(`{"example":%d}`, i)}))
 		}
 	}
 	calls = append(calls, harnessTextCall("finished"))
@@ -177,13 +177,7 @@ func TestHarnessWorkPlanReminderRetryUsesTheSameEntry(t *testing.T) {
 
 // An open-ended plan suppresses reminders. Clearing requires five more turns, and goals never restore the cap.
 func TestHarnessWorkPlanReminderReportAndClear(t *testing.T) {
-	// Each page returns a fresh result. The no-progress stop still applies
-	// to repeating a page without doing new work.
-	tools := testWorkPlanReminderTools()
-	tools["lookup"] = harnessLoopTool("lookup", "", HarnessToolTierRead, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
-		return &HarnessToolResult{Text: "example " + string(args), Trust: HarnessToolTrusted}, nil
-	})
-	world := newHarnessTestWorld(t, nil, tools, nil)
+	world := newHarnessTestWorld(t, nil, testWorkPlanReminderTools(), nil)
 	agent := world.agent(t, nil)
 	var calls []*harnessScriptedCall
 	add := func(name string, args string) {
@@ -191,7 +185,7 @@ func TestHarnessWorkPlanReminderReportAndClear(t *testing.T) {
 	}
 	work := func(count int) {
 		for range count {
-			add("lookup", fmt.Sprintf(`{"page":%d}`, len(calls)+1))
+			add("lookup", fmt.Sprintf(`{"example":%d}`, len(calls)))
 		}
 	}
 	work(4)

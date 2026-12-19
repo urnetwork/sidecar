@@ -152,6 +152,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	if err != nil {
 		return nil, err
 	}
+	action.readerTarget = self.readerTarget(request.Action.Action)
 	action.Detail = request.Detail
 	action.Uses = request.Uses
 	action.Template = request.Template

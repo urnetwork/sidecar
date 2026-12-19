@@ -37,6 +37,7 @@ type harnessCallResult struct {
 	files       *fileCallActivity
 	readResult  bool
 	resumeError error
+	readback    harnessReadback
 	// A command's actual built-in for retention, redaction and billing.
 	commandTool string
 	toolCall    *HarnessPiToolCall
@@ -169,6 +170,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	}
 	result.taintJob = ran.taintJob
 	result.files = ran.files
+	result.readback = call.readback
 	result.text = ran.result.Text
 	result.details = ran.result.Details
 	result.keep = ran.keep
@@ -529,6 +531,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if err != nil {
 		return nil, err
 	}
+	self.amplifier.readback.add(result.readback)
 	self.noteContextEditAuthority(entry.Id(), result.authority)
 	shown := journaled
 	if !result.keep {

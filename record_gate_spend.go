@@ -224,6 +224,14 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		plan.stale = true
 		return plan, nil
 	}
+	if action.readerTarget {
+		for _, decision := range decisions {
+			if approvalChannelAuto(decision) || protocol.ApprovalChannel(decision.Decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS {
+				plan.stale = true
+				return plan, nil
+			}
+		}
+	}
 	if tainted && !states.RuleNamesHarness(request.Action) {
 		for _, decision := range decisions {
 			if protocol.ApprovalChannel(decision.Decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS {

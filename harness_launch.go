@@ -106,6 +106,8 @@ type HarnessLaunchSpec struct {
 	Workspace string
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
+	// A closed answer schema from the parent. Empty requests ordinary text.
+	AnswerSchema json.RawMessage
 	// Registered at start (§20.5).
 	Name string
 	// A canonical name, or an alias, from models_list.
@@ -404,6 +406,10 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	default:
 		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "where is local"}
 	}
+	reader, err := harnessCompileReader(spec.AnswerSchema, self.settings.ReaderValueCount)
+	if err != nil {
+		return nil, err
+	}
 	parent, ok := self.agentOf(parentId)
 	if !ok || parent.isClosed() {
 		return nil, ErrHarnessAgentUnknown
@@ -450,7 +456,7 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	childSpec := &HarnessAgentSpec{Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
-		step: step, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
+		reader: reader, step: step, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
 		link:       &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
 		parentHead: parentHead,
 	})

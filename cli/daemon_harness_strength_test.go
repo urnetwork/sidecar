@@ -307,6 +307,16 @@ func newDaemonHarnessStrengthWorldWith(t *testing.T, change func(harness *sideca
 	return world, engines, writer
 }
 
+// Ask for a larger listing each turn so the turn and budget tests exercise
+// their caps without triggering §31.5's repeated-call guard. A weak agent
+// reaches ls through the ur command declared in its initial tool set.
+func testHarnessStrengthListing(modelName string, limit int) *computetest.ScriptedToolCall {
+	if modelName == testHarnessStrengthWeakName {
+		return &computetest.ScriptedToolCall{Name: "ur", Arguments: fmt.Sprintf(`{"command":"ls --limit=%d"}`, limit)}
+	}
+	return &computetest.ScriptedToolCall{Name: "ls", Arguments: fmt.Sprintf(`{"limit":%d}`, limit)}
+}
+
 // The person opens a weak agent and a strong one with ur harness and prompts each at the terminal. The weak agent's
 // first call carries the §7.4 prompt verbatim then the sidecar skill, with the small set's tools; the strong agent's
 // the sidecar skill alone, with the profile's whole set. Only the strong agent is reminded to plan, twice in a run,
@@ -501,17 +511,13 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	// a prompt that keeps working: every call lists the workspace, so the run ends only at the turn cap
 	working := func(modelName string, prompt string) int {
 		turns := []*computetest.ScriptedTurn{}
-		toolName, toolArgs := "ls", "{}"
-		if modelName == testHarnessStrengthWeakName {
-			toolName, toolArgs = "ur", `{"command":"ls"}`
-		}
 		for i := range testHarnessStrengthMaxTurns {
 			match := &computetest.ScriptedMatch{Model: modelName}
 			if i == 0 {
 				match.UserText = prompt
 			}
 			turns = append(turns, &computetest.ScriptedTurn{Match: match,
-				ToolCalls: []*computetest.ScriptedToolCall{{Name: toolName, Arguments: toolArgs}}, Usage: usage()})
+				ToolCalls: []*computetest.ScriptedToolCall{testHarnessStrengthListing(modelName, i+1)}, Usage: usage()})
 		}
 		return script(turns...)
 	}

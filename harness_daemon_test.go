@@ -105,7 +105,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		if !method.Network {
 			t.Errorf("%s acts on no one network", method.Name)
 		}
-		wantConfirm := method.Name == HarnessDaemonMethodRespondUi || method.Name == HarnessDaemonMethodRespondQuestion || method.Name == HarnessDaemonMethodClose
+		wantConfirm := method.Name == HarnessDaemonMethodMentor || method.Name == HarnessDaemonMethodRespondUi || method.Name == HarnessDaemonMethodRespondQuestion || method.Name == HarnessDaemonMethodClose
 		if method.Confirm != wantConfirm {
 			t.Errorf("%s: Confirm %t", method.Name, method.Confirm)
 		}
@@ -118,7 +118,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 			t.Errorf("%s with no Sidecar: %v", method.Name, err)
 		}
 	}
-	want := []string{HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
+	want := []string{HarnessDaemonMethodMentor, HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
 		HarnessDaemonMethodRespondUi, HarnessDaemonMethodRespondQuestion, HarnessDaemonMethodModelSwitch, HarnessDaemonMethodClose}
 	if !slices.Equal(names, want) {
 		t.Fatalf("methods %v, want %v", names, want)

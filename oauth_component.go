@@ -154,6 +154,9 @@ type ServiceToolEnv struct {
 	scheduled bool
 	// A native run owns the broker whose grants it clears at the end.
 	bindHumanInput func(*HumanInput)
+	readback       *harnessReadback
+	verifyOnly     *ServiceCall
+	readerTarget   func(*ServiceCall) bool
 	AgentId        Id
 	RunId          Id
 	// Whether the run reads tainted now. Required.

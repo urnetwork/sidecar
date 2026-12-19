@@ -55,3 +55,7 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-weak` 140b73cc5690438a4154ae679800420328aeaee46cb8c167641cbd3391019196: Describe keyed calls, jobs, batching and parallel work under the current tool ceiling. Each run on this head rewrites its cache once.
 - `local-strong` 0663d13c15c41587928a2e28126e1f39672b741f4945403a59231926933583a2: Describe keyed calls, jobs, batching and parallel work under the current tool ceiling. Each run on this head rewrites its cache once.
 - `local-weak` 1f97d48c2da782dda4a30380c46aa0d807ecc0354ea600336716f85326b25248: Describe keyed calls, jobs, batching and parallel work under the current tool ceiling. Each run on this head rewrites its cache once.
+- `enclave-strong` 6c4154ec78d1cdff83aaddafd7bdf973fde156d8a4c0ea8964bb721fb919442c: Add the optional closed answer_schema to agent_launch for a child reader. Each run on this head rewrites its cache once.
+- `enclave-weak` 0685c460115f64098cbf708188e4e6ff9b3566db49846047f611bdbd10214f4c: Add the optional closed answer_schema to agent_launch for a child reader. Each run on this head rewrites its cache once.
+- `local-strong` f4a9c9831baa485524aeea5da58cec836769446780df7485dd72915d6a3de33c: Add the optional closed answer_schema to agent_launch for a child reader. Each run on this head rewrites its cache once.
+- `local-weak` 1f106966f9113e05136b2ed3b2553d99d4a562d87523104ee90a929b78378535: Add the optional closed answer_schema to agent_launch for a child reader. Each run on this head rewrites its cache once.

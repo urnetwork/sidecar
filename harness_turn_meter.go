@@ -29,6 +29,12 @@ type HarnessTurnMeter struct {
 	Parallel     *HarnessParallelMeter `json:"parallel,omitempty"`
 	Hedges       uint64                `json:"hedges,omitempty"`
 	HedgeNanoUsd uint64                `json:"hedgeNanoUsd,omitempty"`
+	// Measured policy on this turn. Stored so later model changes leave the rendered history intact.
+	WorkingShare   bool   `json:"workingShare,omitempty"`
+	TimingHint     bool   `json:"timingHint,omitempty"`
+	Attempt        int    `json:"attempt,omitempty"`
+	MentorConsults int    `json:"mentorConsults,omitempty"`
+	MentorNanoUsd  uint64 `json:"mentorNanoUsd,omitempty"`
 	// Turn remains cumulative for accounting. PromptTurn is the counter that the cap bounds.
 	PromptTurn       int                 `json:"promptTurn,omitempty"`
 	TurnCap          int                 `json:"turnCap,omitempty"`
@@ -146,6 +152,21 @@ func (self *HarnessTurnMeter) text(share bool) string {
 	cached := harnessMeterTokens(self.RunCachedTokens, inputUnit)
 	if share {
 		cached += fmt.Sprintf(", %d%%", InferCacheHitPercent(self.RunCachedTokens, self.RunInputTokens))
+	}
+	if self.WorkingShare && self.ContextTokens != nil && self.ContextWindow > 0 {
+		elapsed += fmt.Sprintf(" | working budget %d%%", InferCacheHitPercent(*self.ContextTokens, self.ContextWindow))
+	}
+	if self.TimingHint {
+		elapsed += " | edit your context near 85% of your working budget"
+	}
+	if self.CostLimitNanoUsd > 0 {
+		elapsed += " | cost stop " + harnessMeterMoney(self.CostLimitNanoUsd)
+	}
+	if self.Attempt > 1 {
+		elapsed += fmt.Sprintf(" | attempt %d", self.Attempt)
+	}
+	if self.MentorConsults > 0 {
+		elapsed += fmt.Sprintf("\nmentor %d consults, %s", self.MentorConsults, harnessMeterMoney(self.MentorNanoUsd))
 	}
 	turn := strconv.FormatUint(self.Turn, 10)
 	if self.TurnCap > 0 {
@@ -401,7 +422,7 @@ func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 	})
 	for _, node := range nodes {
 		entry := node.Entry
-		if entry.Type() == HarnessPiEntryUsage && entry.object.str("kind") == harnessCompactionUsageKind {
+		if entry.Type() == HarnessPiEntryUsage && (entry.object.str("kind") == harnessCompactionUsageKind || entry.object.str("kind") == "mentor") {
 			usage := &InferUsage{}
 			if entry.object.decode(harnessResponseUsageMember, usage) {
 				meter.add(usage)
@@ -463,6 +484,7 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	at := self.harness.clock.Now()
 	self.stateLock.Lock()
 	meter := self.meter
+	mentor := self.mentor
 	self.stateLock.Unlock()
 	settled := &HarnessTurnMeter{
 		Turn: meter.turns, PromptTurn: promptTurn, TurnCap: max(0, self.turnCap()), ContextWindow: response.ContextWindow, Billing: response.Billing,
@@ -470,6 +492,14 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 		Hedges:   meter.hedges, HedgeNanoUsd: meter.hedgeNanoUsd,
 		RunInputTokens: meter.usage.InputTokens, RunCachedTokens: meter.usage.CachedTokens,
 		RunOutputTokens: meter.usage.OutputTokens, RunNanoUsd: meter.usage.ChargeNanoUsd,
+	}
+	policy := self.amplifier.policy
+	settled.WorkingShare = policy.MeterShare
+	settled.TimingHint = policy.TimingHint && self.weakHarness()
+	settled.MentorConsults = mentor.consults
+	settled.MentorNanoUsd = mentor.chargeNanoUsd
+	if self.amplifier.attempts > 1 {
+		settled.Attempt = self.amplifier.attempts
 	}
 	if response.Call != nil {
 		contextTokens := response.Call.InputTokens

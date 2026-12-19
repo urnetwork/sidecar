@@ -115,11 +115,11 @@ func harnessAwaitTargets(ctx context.Context, caller *harnessAgent, callId strin
 
 // Copy a settled answer and install all of its marks before the parent may read it.
 func harnessWaitAnswer(ctx context.Context, caller *harnessAgent, target *harnessAgent) (*harnessAgentOut, string, error) {
-	return harnessWaitAnswerForRun(ctx, caller.run, target)
+	return harnessWaitAnswerForRun(ctx, caller.run, caller, target)
 }
 
 // Install every mark on the caller's own run or on all runs bound to its terminal.
-func harnessWaitAnswerForRun(ctx context.Context, run *HarnessRun, target *harnessAgent) (*harnessAgentOut, string, error) {
+func harnessWaitAnswerForRun(ctx context.Context, run *HarnessRun, caller *harnessAgent, target *harnessAgent) (*harnessAgentOut, string, error) {
 	out := &harnessAgentOut{Agent: target.id.String(), Name: target.name, Status: "settled"}
 	target.stateLock.Lock()
 	message, stopReason := target.lastMessage, target.lastStopReason
@@ -137,6 +137,17 @@ func harnessWaitAnswerForRun(ctx context.Context, run *HarnessRun, target *harne
 		if err := run.Mark(ctx, marks); err != nil {
 			return nil, "", err
 		}
+	}
+	if caller != nil && target.reader != nil && target.parent == caller {
+		if stopReason != HarnessStopEnded || message == nil {
+			return nil, "", errHarnessReaderAnswer
+		}
+		answer, err := target.readerAnswer(ctx, caller, out.Message)
+		if err != nil {
+			return nil, "", err
+		}
+		// The reader owns its branches and unfinished work. Only the checked answer reaches its parent.
+		return &harnessAgentOut{Agent: out.Agent, Status: out.Status, StopReason: stopReason, Message: answer}, HarnessToolTrusted, nil
 	}
 	trust := HarnessToolTrusted
 	for _, thread := range out.LeftOpen {

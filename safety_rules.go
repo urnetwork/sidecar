@@ -68,6 +68,8 @@ const (
 	SafetyRulePrivateData SafetyRule = 15
 	// A message to support that names a file (27, §28.7).
 	SafetyRuleAttachment SafetyRule = 16
+	// A target copied from an untrusted source (§27.7), checked at decision time.
+	SafetyRuleUntrustedTarget SafetyRule = 19
 )
 
 // Each rule's name, §27.7's, by number.
@@ -88,6 +90,7 @@ var safetyRuleNames = map[SafetyRule]string{
 	SafetyRuleInputsUnknown:    "inputs_unknown",
 	SafetyRulePrivateData:      "private_data",
 	SafetyRuleAttachment:       "attachment",
+	SafetyRuleUntrustedTarget:  "untrusted_target",
 }
 
 // §27.7's name, or "unknown" for a number it does not give.
