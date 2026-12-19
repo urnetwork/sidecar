@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -71,6 +72,7 @@ func newHarnessToolSetAdmission(set *harnessToolSet, strength HarnessStrength) *
 // Properties omitted by a declaration are permitted unless its additionalProperties rule says otherwise.
 type harnessToolSchema struct {
 	never                bool
+	dateTime             bool
 	types, required      []string
 	properties           map[string]*harnessToolSchema
 	propertyNames        []string
@@ -121,6 +123,10 @@ func compileHarnessToolSchema(value any) *harnessToolSchema {
 	}
 	object, ok := value.(map[string]any)
 	if !ok {
+		return nil
+	}
+	// A format is supported only on an explicit string, never on an untyped or mixed value.
+	if _, present := object["format"]; present && object["type"] != "string" {
 		return nil
 	}
 	schema := &harnessToolSchema{}
@@ -221,6 +227,9 @@ func (self *harnessToolSchema) set(name string, value any) bool {
 			return false
 		}
 		self.pattern, self.patternText = compiled, text
+	case "format":
+		self.dateTime = value == "date-time"
+		return self.dateTime
 	case "description", "title":
 		_, ok := value.(string)
 		return ok
@@ -230,6 +239,23 @@ func (self *harnessToolSchema) set(name string, value any) bool {
 		return false
 	}
 	return true
+}
+
+// A date-time must carry its offset. Go's parser alone also takes a one-digit hour,
+// a comma before fractions, and offsets with hours of 24 or minutes of 60.
+// An explicit zero would erase a requested deadline at the tool boundary.
+func harnessToolDateTime(value string) (time.Time, bool) {
+	at, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil || at.IsZero() || len(value) < len("2006-01-02T15:04:05Z") || value[13] != ':' || value[19] == ',' {
+		return time.Time{}, false
+	}
+	if !strings.HasSuffix(value, "Z") {
+		zone := value[len(value)-6:]
+		if zone[1:3] > "23" || zone[4:] > "59" {
+			return time.Time{}, false
+		}
+	}
+	return at, true
 }
 
 // A JSON array of strings, false for any other value.
@@ -333,6 +359,11 @@ func (self *harnessToolSchema) check(value any, subject string, limit int) strin
 			}
 		}
 	case string:
+		if self.dateTime {
+			if _, ok := harnessToolDateTime(value); !ok {
+				return subject + " needs an RFC 3339 timestamp with a time zone."
+			}
+		}
 		if self.minLength != nil || self.maxLength != nil {
 			if issue := harnessToolSchemaLength(utf8.RuneCountInString(value), self.minLength, self.maxLength, subject, "characters"); issue != "" {
 				return issue
