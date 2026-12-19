@@ -17,9 +17,17 @@ func testSshExecSafety(t *testing.T) (*testSafetyWorkflow, *SshExecTool, *Secret
 	_, _, cmd := testSshExecRequest(t)
 	cmd.reach.sponsor = world.spend.member
 	world.runId = cmd.run.RunId
-	cmd.run.Harness, cmd.run.NativeHarness = HarnessRunHarnessName, true
-	if err := world.runs.Create(t.Context(), cmd.run); err != nil {
+	// The request builder starts with a pre-tainted file. For the scored
+	// case the local daemon must first witness this run before its read.
+	run := &RunFile{RunId: world.runId, Harness: HarnessRunHarnessName, NativeHarness: true}
+	if err := world.runs.Create(t.Context(), run); err != nil {
 		t.Fatal(err)
+	}
+	if err := world.runs.Taint(t.Context(), world.runId, RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	if witnessed, count := world.runs.UntrustedReads(world.runId); !witnessed || count != 1 {
+		t.Fatal("missing witnessed read", witnessed, count)
 	}
 	stored, err := world.runs.Get(world.runId)
 	if err != nil || !safetyNativeEnclaveRun(stored, world.runId) {
@@ -131,5 +139,24 @@ func TestSshExecSafetyLiteral(t *testing.T) {
 		if cmd.op.safeCommand(matcher) {
 			t.Fatal("literal secret accepted")
 		}
+	}
+}
+
+// Keep a pre-tainted native run unknown even if its request carries
+// the same tool name, sponsor and untrusted-data reason.
+func TestSshExecSafetyUnwitnessed(t *testing.T) {
+	env := newTestSafetyWorkflow(t, "ab", SafetyInputHeldWhole)
+	_, _, cmd := testSshExecRequest(t)
+	cmd.reach.sponsor = env.spend.member
+	cmd.run.Harness, cmd.run.NativeHarness = HarnessRunHarnessName, true
+	if err := env.runs.Create(t.Context(), cmd.run); err != nil {
+		t.Fatal(err)
+	}
+	if seen, _ := env.runs.UntrustedReads(cmd.run.RunId); seen {
+		t.Fatal("pre-tainted read treated as witnessed")
+	}
+	got := env.openInputs().RunInputs(cmd.run.RunId)
+	if !slices.Contains(got.Unknown, "the run was tainted before this device saw it untainted") {
+		t.Fatal(got.Unknown)
 	}
 }
