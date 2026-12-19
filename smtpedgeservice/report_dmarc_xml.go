@@ -68,6 +68,8 @@ type SmtpAggregateRow struct {
 	PolicyType   string
 	SuccessCount uint64
 	FailureCount uint64
+	// Temporary trigger for this policy, kept out of the stored counts.
+	checkMailDns bool
 }
 
 // Whether data declares a DTD or an entity, in any case. It reads data in place, since an uppercased

@@ -35,3 +35,26 @@ func TestMailRecordsEnhancedStatus(t *testing.T) {
 		}
 	}
 }
+
+// The proved SMTP exchange must pass the local check bit through a real
+// encrypted refusal, without sending any part of the message.
+func TestMailRecordsProvedBounce(t *testing.T) {
+	for _, sample := range []struct {
+		reply   string
+		trigger bool
+	}{
+		{reply: "550 5.7.26 Refused", trigger: true},
+		{reply: "450 4.7.27 Deferred", trigger: true},
+		{reply: "550 5.7.27 Refused", trigger: true},
+		{reply: "550 5.7.515 Refused", trigger: true},
+		{reply: "550 5.7.1 5.7.26"},
+	} {
+		settings := testMxDefaults()
+		settings.mailReply = sample.reply
+		send := testRunSend(t, testTlsLegs()[0], settings, DefaultProverSettings(), testJob("body\r\n", "bob"))
+		if send.err != nil || send.result == nil || send.result.Accepted || send.result.RefusedCode != sample.reply[:3] ||
+			send.result.CheckMailRecords != sample.trigger || len(send.mx.transactions()) != 0 {
+			t.Fatalf("%q got %+v, %v", sample.reply, send.result, send.err)
+		}
+	}
+}
