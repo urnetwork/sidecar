@@ -205,12 +205,21 @@ func (self *Sidecar) programStandingEvidence(ctx context.Context, action *Sideca
 // An untainted ordinary write and an outward calendar proposal use
 // the same current proof. Only the latter can have an action digest.
 func (self *Sidecar) programStandingReview(ctx context.Context, call *HarnessCall) (*programStandingDecision, error) {
-	if call == nil || call.run == nil || call.run.schedule == nil || !call.run.scheduleRestricted || call.run.Tainted() ||
-		ctx.Value(approvalScheduleContextKey{}) != call.run.schedule || ctx.Err() != nil {
+	if call == nil {
 		return nil, ErrProgramScheduleRefused
 	}
-	origin := call.run.schedule
-	if !origin.activeScheduledCall(call.run) {
+	return self.programStandingReviewOf(ctx, call.run, call.toolName, nil)
+}
+
+// The native branch pass is an internal execution step. It cannot invent a tool call or
+// bypass the current standing approval, active claim, manifest and owner read.
+func (self *Sidecar) programStandingReviewOf(ctx context.Context, run *HarnessRun, tool string, branch *programBranchProof) (*programStandingDecision, error) {
+	if run == nil || run.schedule == nil || !run.scheduleRestricted || run.Tainted() ||
+		ctx.Value(approvalScheduleContextKey{}) != run.schedule || ctx.Err() != nil {
+		return nil, ErrProgramScheduleRefused
+	}
+	origin := run.schedule
+	if !origin.activeScheduledCall(run) {
 		return nil, ErrProgramScheduleRefused
 	}
 	grant, err := self.programScheduleApproval(ctx, origin.approval)
@@ -235,7 +244,18 @@ func (self *Sidecar) programStandingReview(ctx context.Context, call *HarnessCal
 	if !view.history.running(head, runner, origin.root) {
 		return nil, ErrProgramScheduleRefused
 	}
-	runs := map[Id]Id{call.run.Id(): call.run.AgentId()}
+	runs := map[Id]Id{run.Id(): run.AgentId()}
+	if branch != nil {
+		if branch.running != run || !branch.observed() || branch.owner.Member != grant.member || branch.owner.Holder != runner ||
+			branch.owner.Vault != view.vaultId {
+			return nil, ErrProgramScheduleRefused
+		}
+		source := branch.version.Thread.Source
+		if !view.history.finishedBranchRun(head, runner, *source.RunId) {
+			return nil, ErrProgramScheduleRefused
+		}
+		runs[*source.RunId] = *source.AgentId
+	}
 
 	view, err = view.openScheduledRuns(ctx, runs)
 	if err != nil {
@@ -261,17 +281,20 @@ func (self *Sidecar) programStandingReview(ctx context.Context, call *HarnessCal
 	if checked.Verdict != ProgramStandingProceed || scope == nil || scope.Schedule.ManifestSha256 != origin.manifest ||
 		scope.Schedule.ProgramId != origin.program || scope.Schedule.ScheduleId != origin.schedule ||
 		scope.RunBudget.Amount < origin.runNanoUsd || scope.MonthBudget.Amount < origin.monthNanoUsd ||
-		!scope.CoversTool(call.toolName) {
+		!scope.CoversTool(tool) {
 		return nil, ErrProgramScheduleRefused
 	}
-	if err := view.scheduledRoot(ctx, call.run.Id(), call.run.AgentId(), origin.program, origin.schedule); err != nil {
+	if err := view.scheduledRoot(ctx, run.Id(), run.AgentId(), origin.program, origin.schedule); err != nil {
 		return nil, err
 	}
-	if !origin.activeScheduledCall(call.run) || ctx.Err() != nil || call.run.Tainted() {
+	if branch != nil && (branch.running != run || !branch.admitted(ctx, view, head, checked, grant.member, runner)) {
+		return nil, ErrProgramScheduleRefused
+	}
+	if !origin.activeScheduledCall(run) || ctx.Err() != nil || run.Tainted() {
 		return nil, ErrProgramScheduleRefused
 	}
 	digest := ApprovalPayloadSha256(grant.action)
-	return &programStandingDecision{member: grant.member, runner: runner, run: call.run.Id(), agent: call.run.AgentId(),
+	return &programStandingDecision{member: grant.member, runner: runner, run: run.Id(), agent: run.AgentId(),
 		channel: grant.channel, basis: &protocol.StandingBasis{ApprovalId: origin.approval.Bytes(), PayloadSha256: digest[:]}, scope: scope}, nil
 }
 

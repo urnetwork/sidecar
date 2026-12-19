@@ -14,6 +14,7 @@ import (
 // The approval's immutable limits. The host may inspect its copy of the
 // approval without changing this record or enlarging a child's authority.
 type programScheduledRun struct {
+	threads       programScheduledThreads
 	cheapestBy    bool
 	runner        *Sidecar
 	runnerId      Id
@@ -51,6 +52,7 @@ func (self *ProgramScheduledStart) origin() *programScheduledRun {
 		tools: slices.Clone(approval.Tools), fetchHosts: slices.Clone(approval.Scope.FetchHosts), runNanoUsd: approval.RunBudget.Amount, monthNanoUsd: approval.MonthBudget.Amount}
 	run.reviewers = map[string]ProgramStandingReviewer{}
 	run.reviewTasks = map[string]string{}
+	run.threads.grants = slices.Clone(approval.Scope.FinishThreads)
 	if self.Version != nil {
 		run.version = self.Version.EntryId
 		if program := self.Version.Program; program != nil && program.Id == run.program {

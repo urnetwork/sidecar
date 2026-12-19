@@ -115,6 +115,12 @@ func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *
 
 // Group a snapshot once. Live questions precede recorded questions, then work. Closed rows prefer recent evidence.
 func threadReviewGroups(records []*ThreadVersion, questions []*HarnessQuestionRequest, now time.Time, settings *ThreadSettings, backlogs threadBacklogs) *ThreadReview {
+	return threadReviewForPrograms(records, questions, now, settings, backlogs, nil)
+}
+
+// Preserve folder identity while grouping a program's work. The same thread appears once.
+func threadReviewForPrograms(records []*ThreadVersion, questions []*HarnessQuestionRequest, now time.Time, settings *ThreadSettings, backlogs threadBacklogs, programs map[Id]Id) *ThreadReview {
+
 	review := &ThreadReview{Groups: []ThreadReviewGroup{}}
 	waiting := ThreadReviewGroup{Kind: "waiting", Name: "Waiting on you"}
 	others := ThreadReviewGroup{Kind: "others", Name: "Waiting on others"}
@@ -195,8 +201,15 @@ func threadReviewGroups(records []*ThreadVersion, questions []*HarnessQuestionRe
 			waiting.Rows = append(waiting.Rows, row)
 			continue
 		}
+		label := name
+		if t.Source.RunId != nil && t.Kind == ThreadKindWork && t.Source.Kind == ThreadSourceRun {
+			if id := programs[*t.Source.RunId]; id != (Id{}) {
+				label = "Program " + threadReviewId(id) + " · " + name
+				name = "\x00" + threadReviewId(id) + "\x00" + name
+			}
+		}
 		if folders[name] == nil {
-			folders[name] = &ThreadReviewGroup{Kind: "repository", Name: name}
+			folders[name] = &ThreadReviewGroup{Kind: "repository", Name: label}
 		}
 		folders[name].Rows = append(folders[name].Rows, row)
 	}
@@ -247,7 +260,7 @@ func threadReviewGroups(records []*ThreadVersion, questions []*HarnessQuestionRe
 	encoder := json.NewEncoder(hash)
 	for _, group := range review.Groups {
 		for _, row := range group.Rows {
-			encoder.Encode([]any{group.Kind, row.Id, row.Revision, row.Amber, row.Untrusted, row.ProblemRunIds})
+			encoder.Encode([]any{group.Kind, group.Name, row.Id, row.Revision, row.Amber, row.Untrusted, row.ProblemRunIds})
 		}
 	}
 	review.Cursor = hex.EncodeToString(hash.Sum(nil))
@@ -292,7 +305,7 @@ func (self *Harness) ThreadReview(ctx context.Context) (*ThreadReview, error) {
 	if err != nil {
 		return nil, err
 	}
-	review := threadReviewGroups(versions, self.threadReviewQuestions(), store.Now(), store.Settings(), backlogs)
+	review := threadReviewForPrograms(versions, self.threadReviewQuestions(), store.Now(), store.Settings(), backlogs, self.reviewPrograms(ctx, versions))
 	if err := self.threads.reminders.decorate(review); err != nil {
 		return nil, err
 	}
