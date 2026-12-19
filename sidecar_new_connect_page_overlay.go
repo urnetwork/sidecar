@@ -731,6 +731,7 @@ func pageOverlaySameLink(one *bridge.BridgeRuleLink, other *bridge.BridgeRuleLin
 // The overlay's network over a page Worker's Sidecar: the rules compiled from its config follower's newest state, with
 // the bindings fetched from the Sidecar's api and verified under the identity key the config admits.
 type pageOverlaySidecarNetwork struct {
+	app      bool
 	sidecar  *Sidecar
 	settings *PageOverlaySettings
 	bindings *BridgeBindingCache
@@ -772,6 +773,10 @@ func (self *pageOverlaySidecarNetwork) Generation() (*pageOverlayGeneration, err
 	if err != nil {
 		return nil, err
 	}
+	spec, description := pageOverlayDeviceSpec, pageOverlayDeviceDescription
+	if self.app {
+		spec, description = "ur-app-overlay", "ur app overlay"
+	}
 	return &pageOverlayGeneration{
 		ctx:      generation.ctx,
 		clientId: generation.clientId,
@@ -790,8 +795,8 @@ func (self *pageOverlaySidecarNetwork) Generation() (*pageOverlayGeneration, err
 				generation.apiUrl,
 				generation.byJwt,
 				generation.platformUrl,
-				pageOverlayDeviceDescription,
-				pageOverlayDeviceSpec,
+				description,
+				spec,
 				Version,
 				&sourceClientId,
 				func() *connect.ClientSettings {
