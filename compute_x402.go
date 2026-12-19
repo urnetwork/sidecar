@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // Give retries of a signed x402 payment one network-scoped budget entry.
 package sidecar

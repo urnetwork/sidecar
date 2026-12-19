@@ -8,8 +8,42 @@ package sidecar
 // client offering the same three tiers in both stores and on Stripe.
 
 import (
+	"go/build"
 	"testing"
 )
+
+// The page and ordinary js builds keep the pricing and top-up helpers. Neither extension needs them.
+func TestComputePaymentsKeepToTheirLegs(t *testing.T) {
+	worker := sidecarHttpBuildContext()
+	page := worker
+	page.BuildTags = []string{"sidecar_page"}
+	js := worker
+	js.BuildTags = nil
+	extension := build.Default
+	extension.GOOS = "ios"
+	extension.GOARCH = "arm64"
+	extension.CgoEnabled = true
+	extension.BuildTags = []string{"sdk_mobile_bind", "ios_extension", "ios"}
+	for _, file := range []string{"compute_products.go", "compute_x402.go"} {
+		for _, leg := range []struct {
+			context build.Context
+			want    bool
+		}{
+			{context: worker, want: false},
+			{context: extension, want: false},
+			{context: page, want: true},
+			{context: js, want: true},
+		} {
+			got, err := leg.context.MatchFile(".", file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != leg.want {
+				t.Errorf("%s on %s/%s with tags %v: compiled %t, want %t", file, leg.context.GOOS, leg.context.GOARCH, leg.context.BuildTags, got, leg.want)
+			}
+		}
+	}
+}
 
 func TestComputeStoreProductsVectors(t *testing.T) {
 	type vector struct {

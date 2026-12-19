@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // The compute tiers' products (DESIGN-COMPUTE §48.5, §48.6; D-TIER-1, D-TIER-2, D-TIER-12, D-TIER-18; R-TIER-1 to
 // R-TIER-3; entry 23 of DESIGN-SECOND-PASS.md until its fold): the compute.* product family the App Store, Google Play
@@ -30,8 +30,8 @@
 // ComputeTierProductSettings), and model's compute_store_products_test.go holds this file's defaults, the device's
 // offline list, to them. A credit is one US dollar of compute balance, whichever market sold it.
 //
-// This file builds on every leg, since the ledger's controller, which the js leg's tests link, reads the tiers; the
-// device's ComputeClient takes them from compute_products_client.go, on the legs it builds on.
+// The page and ordinary js builds need these tiers because their tests link the ledger's controller.
+// The extension's HTTP Worker and the iOS forwarding extension have no compute products.
 
 package sidecar
 
