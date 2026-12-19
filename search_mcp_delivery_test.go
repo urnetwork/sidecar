@@ -84,6 +84,43 @@ func TestSearchMcpDocumentOrigin(t *testing.T) {
 	}
 }
 
+// Keep scope, physical snapshot and engine evidence independent. A lookalike or companion ref cannot vouch
+// for a local result even if its numeric pin happens to match.
+func TestSearchMcpDocumentHeldIndex(t *testing.T) {
+	engine := &SearchEngine{args: SearchEngineArgs{Sync: new(SearchSync)}}
+	repoId, refId := NewId(), NewId()
+	ref := func() *searchOpenedRef {
+		args := &searchSyncRefArgs{repoId: repoId, refId: refId}
+		return &searchOpenedRef{
+			engine: engine, repoId: repoId, refId: refId,
+			scoped: &searchScopedRef{repo: &SearchScopeRepo{RepoId: repoId}, ref: &SearchScopeRef{RefId: refId}},
+			snap:   &SearchSyncSnapshot{sync: engine.args.Sync, ref: &searchSyncRef{args: args}, manifest: &SearchManifest{Root: ".ur-index/i1"}},
+		}
+	}
+	if !searchMcpHeldIndex(engine, ref()) {
+		t.Fatal("missing held local index")
+	}
+	for i, edit := range []func(*searchOpenedRef){
+		func(r *searchOpenedRef) { r.engine = new(SearchEngine) },
+		func(r *searchOpenedRef) { r.snap.sync = new(SearchSync) },
+		func(r *searchOpenedRef) { r.snap.manifest = nil },
+		func(r *searchOpenedRef) { r.snap.manifest.Root = "i1" },
+		func(r *searchOpenedRef) { r.snap.ref.args.repoId = NewId() },
+		func(r *searchOpenedRef) { r.snap.ref.args.refId = NewId() },
+		func(r *searchOpenedRef) { r.snap.ref.args.companion = true },
+		func(r *searchOpenedRef) { r.scoped.repo.RepoId = NewId() },
+		func(r *searchOpenedRef) { r.scoped.ref.RefId = NewId() },
+		func(r *searchOpenedRef) { r.scoped.ref.indexRef = NewId() },
+		func(r *searchOpenedRef) { r.scoped.ref.Companion = true },
+	} {
+		changed := ref()
+		edit(changed)
+		if searchMcpHeldIndex(engine, changed) {
+			t.Fatalf("accepted changed index evidence at %d", i)
+		}
+	}
+}
+
 // Exercise the ordinary disk-backed version probe. A newer or retired document is no longer the reviewed hit.
 func TestSearchMcpDocumentPinnedVersion(t *testing.T) {
 	world := newVersionTableTestWorld(t, 0)

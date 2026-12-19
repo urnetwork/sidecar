@@ -82,6 +82,23 @@ func (self *searchMcpDocument) inSnapshot(snapshot *SearchSyncSnapshot) bool {
 	}
 }
 
+// Link the content ref to the actual index held by this engine. Serving an indexer's corpus uses a separate
+// key source, and a companion's own pin would describe a different version space.
+func searchMcpHeldIndex(engine *SearchEngine, ref *searchOpenedRef) bool {
+	if engine == nil || engine.args.Sync == nil || ref == nil || ref.engine != engine || ref.keys != nil ||
+		ref.scoped == nil || ref.scoped.repo == nil || ref.scoped.ref == nil || ref.scoped.repo.RepoId != ref.repoId ||
+		ref.scoped.ref.RefId != ref.refId || ref.scoped.ref.Companion || ref.scoped.ref.indexId() != ref.refId {
+		return false
+	}
+	snapshot := ref.snap
+	if snapshot == nil || snapshot.sync != engine.args.Sync || snapshot.ref == nil || !snapshot.Whole() ||
+		searchRootCompanion(snapshot.manifest.Root) {
+		return false
+	}
+	args := snapshot.ref.args
+	return args != nil && !args.companion && args.repoId == ref.repoId && args.refId == ref.refId
+}
+
 // Only the member's actual local search engine can attach proof. A replacement, a scan of an unindexed ref,
 // a withheld result or an indexer's answer keeps the ordinary whole-response check.
 func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStream, result *SearchToolResult, views []SearchHit) *searchMcpDelivery {
@@ -98,7 +115,7 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 	admit := env.Admit
 	pins := map[[2]Id]SearchSyncPin{}
 	for _, ref := range stream.refs {
-		if ref.snap == nil || ref.scoped.ref.Companion || ref.scoped.ref.indexId() != ref.refId {
+		if !searchMcpHeldIndex(self.engine, ref) {
 			continue
 		}
 		key := [2]Id{ref.repoId, ref.refId}
