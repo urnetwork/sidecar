@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A release carries only measured template comparisons. It contains no model
 // answers, repository paths, held-out fixtures or individual run identifiers.
 package sidecar

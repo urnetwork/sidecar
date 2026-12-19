@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Local synthetic measurements exercise exact release matching and refusal
 // of missing, ambiguous, stale and losing comparisons.
 package sidecar
