@@ -9,33 +9,34 @@ Publishing serves a port on 127.0.0.1 of this device at `https://<host>.<net>.ur
 
 ## Publishing
 
-- `tls_publish` publishes a local port at a host. It is an outward action: unless a grant covers it, it answers
-  `approval_pending`, and the same call made again after the person decides publishes (read `sidecar-approvals`).
-  Say who the service is for and how long it should stay up; the person approves that audience and expiry.
-- `tls_unpublish` ends this device's publish of a host and revokes its grant. It never waits.
-- In a terminal, `ur bridge public-tls <host>:<local port>` publishes, `ur bridge public-tls --status` lists this
-  device's publishes, and `ur bridge public-tls --stop <host>` ends one.
+- `tls_publish` publishes a local port. This outward action needs a grant. Explain who may visit and for how
+  long. After `approval_pending`, wait for the person's decision before repeating the same call
+  (read `sidecar-approvals`).
+- `tls_unpublish` ends this device's publication and revokes its grant immediately.
+- In a terminal use `ur bridge public-tls <host>:<local port>`, `ur bridge public-tls --status` to list
+  publications or `ur bridge public-tls --stop <host>` to end one.
 
 ## Who may open it
 
-The audience decides. Sign-in with URnetwork is the default:
+- members (default) admits signed-in network members.
+- members-device also requires a consented device.
+- accounts admits any signed-in URnetwork account (`--sign-in`).
+- invited limits sign-in to accounts on the endpoint's invite list.
+- link admits anyone with a signed link until the grant ends.
+- public requires no sign-in. The service checks its own callers.
 
-- members, the default: the network's members, signed in;
-- members-device: members on one of their consented devices;
-- accounts: anyone signed in with a URnetwork account, which the terminal's `--sign-in` switch chooses;
-- invited: the accounts on the endpoint's invite list;
-- link: whoever holds a signed link, until the grant ends;
-- public: anyone, with no sign-in, so the service checks its own callers.
+Signed-in audiences initially require sign-in everywhere. Only the person sets optional or public routes,
+invites and visitor payment in the app or with `ur bridge public-tls --rules <host>`.
 
-Under a signed-in audience every route requires sign-in until the person makes some optional or public. Routes, the
-invite list and whether visitors pay for their own traffic are the person's to set, with
-`ur bridge public-tls --rules <host>` or in the app; no tool writes them. On a signed-in route the service receives a
-bearer token naming the visitor, checkable against `/.well-known/ur/jwks.json`; on a public route the visitor's own
-headers pass unchanged.
+Upgrade the front and service together before enabling sign-in. On required and optional routes the service
+must verify signed-in visitors' HS256 bearer tokens with the endpoint secret delivered privately by the
+local sidecar. Use the registered listener or the service's own private directory on Linux or macOS. Never
+read, copy or expose that secret for a task. There is no visitor key URL. Missing delivery returns 503 for signed-in requests.
+Public routes preserve callers' headers.
 
 ## Not supported
 
-- A tool publishes only a port on 127.0.0.1; another local address is the person's to name in their terminal.
+- A tool publishes only a port on 127.0.0.1; only the person may name another local address. Signed-in requests require loopback.
 - The daemon's own API and MCP ports, and services that answer like agent control panels, are refused.
 - Raw TCP, in place of HTTP, is allowed only for the public and link audiences.
 - A host that is a device's name or the system's is refused: choose another.
