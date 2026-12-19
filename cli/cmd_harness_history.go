@@ -1,6 +1,6 @@
 // ur harness continue and ur harness export (DESIGN-COMPUTE §24.6, §24.7, §24.9; CTXH-M11-05; D-CTXH-5, D-CTXH-11):
 //
-//	ur harness continue <run> [--enclave=<name>] [--at=<node>] [--model=<name>] [--name=<name>] [--network=<net>]
+//	ur harness continue <run> [--enclave=<name> | --device=<device>] [--at=<node>] [--model=<name>] [--name=<name>] [--network=<net>]
 //	ur harness export <run> [--out=<path>] [--network=<net>]
 //
 // continue reads the run from the member's vault and starts a new run in the daemon's Harness that hangs from it
@@ -33,7 +33,7 @@ import (
 func init() {
 	registerUrHarnessSubcommand(&urHarnessSubcommand{
 		name:  "continue",
-		usage: "  ur harness continue <run> [--enclave=<name>] [--at=<node>] [--model=<name>] [--name=<name>] [--network=<net>]",
+		usage: "  ur harness continue <run> [--enclave=<name> | --device=<device>] [--at=<node>] [--model=<name>] [--name=<name>] [--network=<net>]",
 		run:   runUrHarnessContinue,
 	})
 	registerUrHarnessSubcommand(&urHarnessSubcommand{
@@ -223,6 +223,13 @@ func runUrHarnessContinue(ctx context.Context, cli *urCli, options docopt.Opts) 
 	}}
 	if params.At != "" {
 		params.Act = sidecar.SessionContinueActFork
+	}
+	device, err := urHarnessDeviceSelector(options)
+	if err != nil {
+		return err
+	}
+	if device != "" {
+		return cli.continueHarnessDevice(ctx, params.Network, device, &params.SessionContinueSpec)
 	}
 	plan := &sidecar.SessionContinuePlan{}
 	if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodContinuePlan, params, false, plan); err != nil {

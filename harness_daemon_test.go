@@ -118,7 +118,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 			t.Errorf("%s with no Sidecar: %v", method.Name, err)
 		}
 	}
-	want := []string{HarnessDaemonMethodRemote, HarnessDaemonMethodMemory, HarnessDaemonMethodMentor, HarnessDaemonMethodReviewer, HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
+	want := []string{HarnessDaemonMethodRemote, HarnessDaemonMethodDeviceRead, HarnessDaemonMethodMemory, HarnessDaemonMethodMentor, HarnessDaemonMethodReviewer, HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
 		HarnessDaemonMethodRespondUi, HarnessDaemonMethodRespondQuestion, HarnessDaemonMethodDeadline, HarnessDaemonMethodModelSwitch, HarnessDaemonMethodClose}
 	if !slices.Equal(names, want) {
 		t.Fatalf("methods %v, want %v", names, want)

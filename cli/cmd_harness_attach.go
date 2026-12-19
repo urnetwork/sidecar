@@ -58,7 +58,7 @@ func urHarnessChooseRemote(tty urTty, agents []sidecar.HarnessManageAgent) (side
 	var none sidecar.HarnessManageAgent
 	seen := map[sidecar.Id]bool{}
 	if len(agents) == 0 {
-		return none, errors.New("this enclave has no available agents")
+		return none, errors.New("this remote Harness has no available agents")
 	}
 	for _, row := range agents {
 		if row.Id == (sidecar.Id{}) || row.Run == (sidecar.Id{}) || seen[row.Id] {
@@ -80,17 +80,21 @@ func urHarnessChooseRemote(tty urTty, agents []sidecar.HarnessManageAgent) (side
 			return row, nil
 		}
 	}
-	return none, errors.New("choose an agent id from this enclave")
+	return none, errors.New("choose an agent id from this remote Harness")
 }
 
 // Verify the person's terminal before asking the daemon for any data.
 // A detached terminal leaves the remote run open.
 func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	device, err := urHarnessDeviceSelector(options)
+	if err != nil {
+		return err
+	}
 	name, _ := options.String("--enclave")
 	if name == "" {
 		name, _ = options.String("<name>")
 	}
-	if name == "" || strings.TrimSpace(name) != name || strings.ContainsAny(name, "/:\x00\n\r") {
+	if device == "" && name == "" || strings.TrimSpace(name) != name || strings.ContainsAny(name, "/:\x00\n\r") {
 		return sidecar.ErrHarnessRpcRefused
 	}
 	network, _ := options.String("--network")
@@ -100,13 +104,15 @@ func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	fmt.Fprintf(tty, "Attach to an existing agent on enclave %+q, network %+q? [y/N] ", name, network)
-	yes, err := tty.readLine()
-	if err != nil {
-		return err
-	}
-	if !strings.EqualFold(yes, "y") && !strings.EqualFold(yes, "yes") {
-		return sidecar.ErrHarnessRpcRefused
+	if device == "" {
+		fmt.Fprintf(tty, "Attach to an existing agent on enclave %+q, network %+q? [y/N] ", name, network)
+		yes, err := tty.readLine()
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(yes, "y") && !strings.EqualFold(yes, "yes") {
+			return sidecar.ErrHarnessRpcRefused
+		}
 	}
 	dial, cancel := context.WithTimeout(ctx, cli.settings.CallTimeout)
 	client, err := cli.connectDaemon(dial, cli.hello(sidecar.DaemonModeControl), nil)
@@ -120,7 +126,12 @@ func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) er
 		view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Out: cli.stdout, Styled: cli.stdoutIsTerminal()})
 	}
 	remote := &urHarnessAttach{view: view, name: "enclave:" + name, client: client}
-	result, err := remote.request(ctx, "manage", nil)
+	var result *sidecar.HarnessRemoteReply
+	if device != "" {
+		remote.name, result, err = cli.manageHarnessDevice(ctx, client, tty, network, device)
+	} else {
+		result, err = remote.request(ctx, "manage", nil)
+	}
 	if err != nil {
 		return err
 	}

@@ -7,7 +7,7 @@
 //	    device's recommended local model where none is named; its events rendered as terminal text (§7.11's renderer,
 //	    the root's harness_render_terminal.go), or with --json printed raw, one a line. --run-budget caps a new
 //	    agent's run in USD to the cent (the root's harness_run_budget.go); an open agent keeps its own
-//	ur harness --enclave=<name> [--plain | --json] [--network=<net>]
+//	ur harness (--enclave=<name> | --device=<device>) [--plain | --json] [--network=<net>]
 //	    an attached remote session, which runUrHarnessAttach runs (HARN-M14-03)
 //	ur harness <subcommand> ...
 //	    each subcommand (rpc, ls, serve, show, runs, continue, export) from its own cmd_harness_<name>.go, which
@@ -48,7 +48,7 @@ import (
 
 // ur harness's own forms.
 const urHarnessUsage = "  ur harness [--task=<type>] [--plan] [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]\n" +
-	"  ur harness --enclave=<name> [--plain | --json] [--network=<net>]"
+	"  ur harness (--enclave=<name> | --device=<device>) [--plain | --json] [--network=<net>]"
 
 var (
 	// The run the view watched closed: the view ends without an error.
@@ -128,14 +128,18 @@ func urHarnessMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	return sidecar.HarnessDaemonMethods()
 }
 
-// ur harness: a subcommand where docopt matched one, an attached session with --enclave, else the view.
+// ur harness: a subcommand where docopt matched one, an attached session with --enclave or --device, else the view.
 func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	for name, subcommand := range urHarnessSubcommands {
 		if on, _ := options.Bool(name); on {
 			return subcommand.run(ctx, cli, options)
 		}
 	}
-	if enclave, _ := options.String("--enclave"); enclave != "" {
+	device, err := urHarnessDeviceSelector(options)
+	if err != nil {
+		return err
+	}
+	if enclave, _ := options.String("--enclave"); enclave != "" || device != "" {
 		return runUrHarnessAttach(ctx, cli, options)
 	}
 	network, _ := options.String("--network")

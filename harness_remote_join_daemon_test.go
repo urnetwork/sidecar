@@ -14,7 +14,7 @@ func TestHarnessJoinConfirmedDaemon(t *testing.T) {
 	core, devices, name, count, _ := testHarnessRemoteControl(t)
 	testJoinLease(t, devices)
 	person := true
-	method := harnessRemoteDaemonMethod(func(context.Context, *DaemonCall) bool { return person }, nil, nil)
+	method := newHarnessDaemonRemote(func(context.Context, *DaemonCall) bool { return person }, nil, nil).method()
 	done := make(chan struct{})
 	defer close(done)
 	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: *core.NetworkId(), SessionDone: done, Hello: &DaemonHello{PeerPid: 12}}

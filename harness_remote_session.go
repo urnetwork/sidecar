@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 )
 
@@ -194,8 +195,9 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 		}
 	}
 	if cmd.Type == HarnessRpcContinue {
+		device := strings.HasPrefix(cmd.Id, harnessDeviceContinuePrefix)
 		if self.codec.Mode() != HarnessRpcModeManage || commandType != HarnessRpcContinue ||
-			!self.enclaveEntry || self.runList || self.runHosts || self.runLaunch || !harnessSponsorPerson(self.codec.link) {
+			device == self.enclaveEntry || device && !harnessDeviceManagement(self.codec.link) || self.runList || self.runHosts || self.runLaunch || !harnessSponsorPerson(self.codec.link) {
 			return nil, ErrHarnessRpcRefused
 		}
 	} else if cmd.Field("agent") != nil {
