@@ -13,6 +13,7 @@
 package sidecar
 
 import (
+	"context"
 	"net/http"
 )
 
@@ -35,6 +36,43 @@ func MailRemoteTestReply(response *http.Response, settings *MailRemoteSettings, 
 		closeIdle = func() {}
 	}
 	return mailRemoteReplyOf(response, settings, closeIdle)
+}
+
+// Installs the receiver's paired wake on a world without a running Sidecar. Its own island supplies
+// the admissions and the storage push. The returned callback is the mail component's ingest callback.
+func MailRemoteTestWake(ctx context.Context, client *MailClient, peers func() []PairedPeer, push *StorageWakePush) (func(*MailMessage), error) {
+	binding, _, err := client.bound()
+	if err != nil {
+		return nil, err
+	}
+	var wake *MailRemoteWake
+	wake, err = NewMailRemoteWake(ctx, &MailRemoteWakeArgs{
+		Peers: func() []Id {
+			var ids []Id
+			for _, peer := range peers() {
+				ids = append(ids, peer.SidecarId)
+			}
+			return ids
+		},
+		Send: func(ctx context.Context, ids []Id, topic string, version uint64) error {
+			return wake.hintPaired(ctx, push, ids, topic, version)
+		},
+		Clock:        client.clock,
+		Settings:     client.settings.RemoteWake,
+		OwnSidecarId: client.sidecarId,
+	})
+	if err != nil {
+		return nil, err
+	}
+	client.stateLock.Lock()
+	if client.closed || client.pairedWake != nil {
+		client.stateLock.Unlock()
+		wake.Close()
+		return nil, ErrMailRemoteWakeInvalid
+	}
+	client.pairedWake = wake
+	client.stateLock.Unlock()
+	return client.ingestArgs(&mailComponentRun{ctx: ctx}, binding).Message, nil
 }
 
 // The mailbox a paired desktop's SmtpSender and prover host reach for its proved sends, over filing (the receiver's
