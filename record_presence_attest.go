@@ -422,6 +422,8 @@ func verifyPresenceAttestationObject(
 // What an attestation's authenticator data holds (WebAuthn §6.1, §6.5.1).
 type presenceAuthData struct {
 	aaguid []byte
+	// The opaque authenticator credential id for the new key.
+	credentialId []byte
 	// The credential key as a SEC 1 uncompressed point.
 	credentialPublicKey []byte
 	credentialX         []byte
@@ -451,6 +453,7 @@ func parsePresenceAuthData(authData []byte, settings *PresenceAttestationSetting
 	if credentialIdSize == 0 || settings.CredentialIdMaxByteCount < credentialIdSize || len(rest) < credentialIdSize {
 		return nil, fmt.Errorf("%w: a credential id of %d bytes", ErrPresenceAttestation, credentialIdSize)
 	}
+	parsed.credentialId = rest[:credentialIdSize]
 	rest = rest[credentialIdSize:]
 
 	coseKey, rest, err := presenceCborDecode(rest, settings.CborMaxDepth)

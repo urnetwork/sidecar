@@ -40,6 +40,7 @@ const urRedactionsUsage = "  ur redactions [--network=<net>]\n" +
 	"  ur redactions (redact | keep) <entry>... [--network=<net>]\n" +
 	"  ur redactions drop <ask> [--network=<net>]"
 
+// Register both terminal actions with their matching local daemon methods.
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "redact",
@@ -104,6 +105,9 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 		value = read
 	}
 	defer clear(value)
+	if len(value) == 1 && value[0] == 0x1b {
+		return nil
+	}
 	preview := &sidecar.RedactionPreview{}
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodPreview, &sidecar.RedactionsValueParams{Network: network, Value: value}, false, preview); err != nil {
 		return err
@@ -152,7 +156,7 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodRedact, &sidecar.RedactionsValueParams{Network: network, Value: value}, true, decided); err != nil {
 		return err
 	}
-	cli.printf("Added to the redaction list on this device.\n")
+	cli.printf("Added to the redaction list on this device.\n%s\n", urRedactionOutsideConsole)
 	for _, repo := range decided.FileRepositories {
 		if !slices.Contains(preview.FileRepositories, repo) {
 			cli.printf("Also in a file's name in %s. The name has not changed.\n", repo)

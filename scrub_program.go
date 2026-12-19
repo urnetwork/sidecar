@@ -40,6 +40,18 @@ func (self *Sidecar) programHistoryText(data []byte) ([]byte, int, error) {
 	return clean, count, nil
 }
 
+// Inspect the public projection after it has replaced complete private
+// markers. A remaining marker, a partial scan or a different reader
+// withholds the projection. This guard grants no access to the archive.
+func (self *Sidecar) programHistoryUnsafeMarker(raw []byte) bool {
+	list, revision, err := self.programHistoryList()
+	if err != nil || list.unsafeDetachedMarker(raw) {
+		return true
+	}
+	current, at, err := self.programHistoryList()
+	return err != nil || list != current || at != revision
+}
+
 // Keep the editor on the ordinary live check. Losing its personal list
 // must withhold all text, including values only that list can recognize.
 func (self *Sidecar) programEditorRedactions(args *HarnessArgs) bool {

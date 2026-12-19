@@ -38,6 +38,9 @@ type HumanSecretAddParams struct {
 	Value   []byte            `json:"value"`
 }
 
+// The daemon reply walk must reject all copies, including nested ones.
+func (self *HumanSecretAddParams) daemonSecret() {}
+
 // Bind removal to the item shown when the person confirmed.
 type HumanSecretRemoveParams struct {
 	Network string      `json:"network,omitempty"`

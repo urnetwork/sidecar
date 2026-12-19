@@ -25,7 +25,6 @@ const (
 	HumanInputUseRun  = "run"
 	HumanInputSave    = "save"
 	humanInputKeySize = 32
-	humanDeclineCount = 2
 )
 
 // One bound destination. An enclave's identity includes its incarnation,
@@ -107,18 +106,25 @@ type HumanInputVault interface {
 // An owner device's secure input channel. Use the defaults for timing
 // and byte limits. No vault support means Save and saved names are refused.
 type HumanInputSettings struct {
-	DeviceId       Id
-	Host           HumanInputHost
-	Vault          HumanInputVault
-	Clock          Clock
-	PromptTimeout  time.Duration
-	RunLifetime    time.Duration
+	DeviceId Id
+	Host     HumanInputHost
+	Vault    HumanInputVault
+	Clock    Clock
+	// The default dialog window in the absence of a shorter request deadline. Must be positive.
+	PromptTimeout time.Duration
+	// The reuse limit in hours, up to eight per §37.18. Must be positive.
+	RunLifetime time.Duration
+	// The largest accepted field in bytes. Non-positive values disable the broker.
 	ValueByteCount int
+	// The number of explicit refusals before the run stops asking (§37.20). Must be positive.
+	DeclineCount int
+	// The protocol's maximum label length, in Unicode characters (§37.14).
+	LabelCharacterCount int
 }
 
 // Separate limits for one dialog and the longest run reuse (§37.18).
 func DefaultHumanInputSettings() *HumanInputSettings {
-	return &HumanInputSettings{PromptTimeout: 5 * time.Minute, RunLifetime: 8 * time.Hour, ValueByteCount: 64 * 1024}
+	return &HumanInputSettings{PromptTimeout: 5 * time.Minute, RunLifetime: 8 * time.Hour, ValueByteCount: 64 * 1024, DeclineCount: 2, LabelCharacterCount: 48}
 }
 
 // A key includes the entire destination so reuse cannot follow a change
@@ -151,7 +157,7 @@ type HumanInput struct {
 
 // An absent host or an unbound device must not default to terminal input.
 func NewHumanInput(settings *HumanInputSettings) (*HumanInput, error) {
-	if settings == nil || settings.Host == nil || settings.DeviceId == (Id{}) || settings.PromptTimeout <= 0 || settings.RunLifetime <= 0 || settings.RunLifetime > DefaultHumanInputSettings().RunLifetime || settings.ValueByteCount <= 0 {
+	if settings == nil || settings.Host == nil || settings.DeviceId == (Id{}) || settings.PromptTimeout <= 0 || settings.RunLifetime <= 0 || settings.RunLifetime > DefaultHumanInputSettings().RunLifetime || settings.ValueByteCount <= 0 || settings.DeclineCount <= 0 || settings.LabelCharacterCount <= 0 {
 		return nil, ErrHumanInputUnavailable
 	}
 	input := &HumanInput{settings: *settings, runs: map[Id]*humanInputRun{}}
@@ -240,6 +246,13 @@ type humanValues struct {
 	echoes  *RedactionList
 }
 
+// Private dialog data must also be rejected before any daemon reply
+// serialization, even if a later change adds a visible field.
+func (self *HumanInputAnswer) daemonSecret() {}
+
+// Decrypted request fields are never a daemon response.
+func (self *humanValues) daemonSecret() {}
+
 // Releases all field buffers including those already opened on failure.
 func (self *humanValues) close() {
 	for _, value := range self.byField {
@@ -258,7 +271,10 @@ func (self *HumanInput) prepare(request *HumanInputRequest, fields []HumanInputF
 	}
 	values.echoes = run.echoes
 	for _, field := range fields {
-		if run.declines[field] >= humanDeclineCount {
+		if !self.settings.labelValid(field.Label) {
+			return nil, ErrHumanInputField
+		}
+		if run.declines[field] >= self.settings.DeclineCount {
 			return nil, ErrHumanInputRepeated
 		}
 		key := humanInputKey{field: field, destination: request.Destination}

@@ -11,8 +11,21 @@ import (
 // A copy of request as the model may read it: every text part, reasoning, tool call's arguments and tool result
 // through RedactText. The request itself is left as it was. Images are sent as they are: the check reads text.
 func (self *ScrubLiveCheck) RedactRequest(request *InferRequest, where *RedactWhere, fills *ScrubRunFills, sentTo *RedactionSentTo) *InferRequest {
+	out, _ := self.redactRequest(request, where, fills, sentTo)
+	return out
+}
+
+// The checked dispatch owns its exact prepared request. Tell it when the
+// live list actually changed bytes so a clean call can retain that identity.
+func (self *ScrubLiveCheck) redactRequest(request *InferRequest, where *RedactWhere, fills *ScrubRunFills, sentTo *RedactionSentTo) (*InferRequest, bool) {
 	if request == nil || self == nil {
-		return request
+		return request, false
+	}
+	changed := false
+	mask := func(text string) string {
+		out := self.RedactText(text, where, fills, sentTo)
+		changed = changed || text != out
+		return out
 	}
 	copied := *request
 	// A tool description or example in a schema is also model input. Leave
@@ -21,8 +34,9 @@ func (self *ScrubLiveCheck) RedactRequest(request *InferRequest, where *RedactWh
 		if len(raw) == 0 {
 			return raw
 		}
-		out := self.RedactText(string(raw), where, fills, sentTo)
+		out := mask(string(raw))
 		if !json.Valid([]byte(out)) {
+			changed = true
 			return json.RawMessage("{}")
 		}
 		return json.RawMessage(out)
@@ -35,7 +49,7 @@ func (self *ScrubLiveCheck) RedactRequest(request *InferRequest, where *RedactWh
 				continue
 			}
 			copyTool := *tool
-			copyTool.Description = self.RedactText(tool.Description, where, fills, sentTo)
+			copyTool.Description = mask(tool.Description)
 			copyTool.Schema = schema(tool.Schema)
 			copied.Tools[i] = &copyTool
 		}
@@ -54,7 +68,7 @@ func (self *ScrubLiveCheck) RedactRequest(request *InferRequest, where *RedactWh
 				continue
 			}
 			partCopy := *part
-			partCopy.Text = self.RedactText(part.Text, where, fills, sentTo)
+			partCopy.Text = mask(part.Text)
 			messageCopy.Parts = append(messageCopy.Parts, &partCopy)
 		}
 		// A provider may concatenate adjacent text parts before tokenizing.
@@ -73,7 +87,7 @@ func (self *ScrubLiveCheck) RedactRequest(request *InferRequest, where *RedactWh
 				for _, part := range message.Parts[i:end] {
 					raw.WriteString(part.Text)
 				}
-				joined := self.RedactText(raw.String(), where, fills, sentTo)
+				joined := mask(raw.String())
 				if joined != raw.String() {
 					messageCopy.Parts[i].Text = joined
 					for _, part := range messageCopy.Parts[i+1 : end] {
@@ -83,7 +97,7 @@ func (self *ScrubLiveCheck) RedactRequest(request *InferRequest, where *RedactWh
 			}
 			i = end
 		}
-		messageCopy.Reasoning = self.RedactText(message.Reasoning, where, fills, sentTo)
+		messageCopy.Reasoning = mask(message.Reasoning)
 		messageCopy.ToolCalls = make([]*InferToolCall, 0, len(message.ToolCalls))
 		for _, call := range message.ToolCalls {
 			if call == nil {
@@ -91,10 +105,10 @@ func (self *ScrubLiveCheck) RedactRequest(request *InferRequest, where *RedactWh
 				continue
 			}
 			callCopy := *call
-			callCopy.Arguments = self.RedactText(call.Arguments, where, fills, sentTo)
+			callCopy.Arguments = mask(call.Arguments)
 			messageCopy.ToolCalls = append(messageCopy.ToolCalls, &callCopy)
 		}
 		copied.Messages = append(copied.Messages, &messageCopy)
 	}
-	return &copied
+	return &copied, changed
 }

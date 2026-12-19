@@ -66,7 +66,7 @@ func (self HumanDestination) bound() bool {
 
 // One-time codes must never acquire standing entries.
 func (self HumanSecret) valid() bool {
-	return humanLabelValid(self.Name) && self.Destination.bound() &&
+	return DefaultHumanInputSettings().labelValid(self.Name) && self.Destination.bound() &&
 		(self.Kind == "text" || self.Kind == "password" || self.Kind == "token") &&
 		self.SavedAtMs > 0 && (self.LastUsedAtMs == 0 || self.LastUsedAtMs >= self.SavedAtMs)
 }

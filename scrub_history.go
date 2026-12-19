@@ -70,7 +70,7 @@ func (self scrubHistory) projectHistory(text []byte) ([]byte, int, error) {
 // A caller holding the list lock can also update earlier question cards.
 func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
 	spans := []scrubSpan{}
-	for _, candidate := range scrubFindCandidates(text, false, self.settings, self.windowCandidatesWithLock) {
+	for _, candidate := range scrubFindCandidates(text, false, self.decodeSettingsWithLock(), self.windowCandidatesWithLock) {
 		entry := candidate.entry
 		if entry == nil {
 			entry = self.lookupWithLock(candidate.value)
@@ -109,6 +109,27 @@ func (self *RedactionList) redactSurroundingsWithLock() {
 	}
 }
 
+// Plan journals wrap the original reasoning bytes, including their summary.
+// Remove that entire field even on a host without a personal list.
+func scrubReasoningField(name string) bool {
+	switch strings.ToLower(name) {
+	case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent", "sidecarplanreasoning":
+		return true
+	}
+	return false
+}
+
+// A part at or beneath a removed field belongs to the same private item.
+// RFC 6901 escapes only slash and tilde, neither present in these names.
+func scrubReasoningPointer(pointer string) bool {
+	for name := range strings.SplitSeq(pointer, "/") {
+		if scrubReasoningField(name) {
+			return true
+		}
+	}
+	return false
+}
+
 // A session's opaque provider reasoning cannot be inspected, so an export
 // leaves it out. Read the keys before building a map. Otherwise a duplicate
 // key could hide a match from the scan and release an unchanged opening.
@@ -141,8 +162,7 @@ func (self scrubHistory) projectHistoryJson(data []byte) ([]byte, int, error) {
 					return nil, errScrubHistoryUnreadable
 				}
 				seen[key] = true
-				switch strings.ToLower(key) {
-				case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent":
+				if scrubReasoningField(key) {
 					var opaque json.RawMessage
 					if decoder.Decode(&opaque) != nil {
 						return nil, errScrubHistoryUnreadable
@@ -265,6 +285,17 @@ func (self scrubHistory) projectHistoryMessage(message protoreflect.Message) (in
 		return 0, errScrubHistoryUnreadable
 	}
 	total := 0
+	if node, ok := message.Interface().(*protocol.SessionEntryBody); ok && !self.preview && self.inspect == nil {
+		parts := node.Parts[:0]
+		for _, part := range node.Parts {
+			if scrubReasoningPointer(part.GetPointer()) {
+				total++
+				continue
+			}
+			parts = append(parts, part)
+		}
+		node.Parts = parts
+	}
 	var failed error
 	project := func(field protoreflect.FieldDescriptor, value protoreflect.Value) protoreflect.Value {
 		switch field.Kind() {
@@ -391,6 +422,16 @@ func (self scrubHistory) projectHistoryFields(kind RecordKind, body []byte) (map
 	return recordExportFields(message.ProtoReflect()), count, nil
 }
 
+// Returns a detached replacement for a cached display, or nil where
+// nothing changed. An error requires the display to withhold its cache.
+func (self *RedactionList) RedactedDisplay(data []byte) ([]byte, error) {
+	text, count, err := (scrubHistory{RedactionList: self}).projectHistory(data)
+	if err != nil || count == 0 {
+		return nil, err
+	}
+	return text, nil
+}
+
 // Read memory against the current personal list, without new questions,
 // sightings, destinations or fills. Withhold the detached copy on logout.
 func (self *Redactor) projectDetached(text []byte) ([]byte, int, error) {
@@ -409,4 +450,44 @@ func (self *Redactor) projectDetached(text []byte) ([]byte, int, error) {
 		return nil, 0, ErrRedactionListUnavailable
 	}
 	return clean, n, nil
+}
+
+// A choice recovered from an old question must still identify the original
+// choice. projectDetached leaves earlier masks intact, so check for them in
+// the written and decoded spellings before trusting an unchanged projection.
+func (self *Redactor) unsafeDetachedMarker(raw []byte) bool {
+	if self == nil {
+		return true
+	}
+	list := self.activeList()
+	return list == nil || list.unsafeDetachedMarker(raw) || self.activeList() != list
+}
+
+// A stale choice or archive cannot carry an old keyed mask, even when
+// truncated or hidden inside another encoding. The caller separately
+// checks that this list still belongs to the authenticated reader.
+func (self *RedactionList) unsafeDetachedMarker(raw []byte) bool {
+	prefix := []byte("[REDACTED")
+	if bytes.Contains(raw, prefix) {
+		return true
+	}
+	self.stateLock.Lock()
+	if err := self.loadWithLock(); err != nil {
+		self.stateLock.Unlock()
+		return true
+	}
+	settings := self.decodeSettingsWithLock()
+	self.stateLock.Unlock()
+
+	settings.includeLength(len(prefix))
+	decoded, complete := scrubDecodeChecked(raw, settings)
+	if !complete {
+		return true
+	}
+	for _, candidate := range decoded {
+		if bytes.Contains(candidate.data, prefix) {
+			return true
+		}
+	}
+	return false
 }

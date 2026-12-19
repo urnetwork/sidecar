@@ -87,46 +87,83 @@ func TestHumanInputDeviceProof(t *testing.T) {
 // No substitute request, key, owner, time, or ordinary approval can
 // authorize filling after the person's private confirmation.
 func TestHumanInputDeviceRefusal(t *testing.T) {
-	for _, scenario := range []string{"revoke", "consent", "device", "call", "reuse", "expired", "cancel", "tamper"} {
-		t.Run(scenario, func(t *testing.T) {
-			device, world, request := newTestHumanDevice(t)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			answer, err := device.Prompt(ctx, request)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer answer.clear()
-			switch scenario {
-			case "revoke":
-				world.authority.stateLock.Lock()
-				world.authority.liveKeys = nil
-				world.authority.stateLock.Unlock()
-			case "consent":
-				world.authority.stateLock.Lock()
-				clear(world.authority.consents)
-				world.authority.stateLock.Unlock()
-			case "device":
-				answer.DeviceId = NewId()
-			case "call":
-				request.Destination.Origin = "https://different.example:443"
-			case "reuse":
-				answer.Uses[0] = HumanInputSave
-			case "expired":
-				world.sidecar.clock.(*identityTestClock).advance(time.Minute)
-			case "cancel":
-				cancel()
-			case "tamper":
-				answer.Proof[len(answer.Proof)-1] ^= 1
-			}
-			transcript, err := request.Approval(answer.Uses)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if device.Verify(t.Context(), answer.DeviceId, transcript, answer.Proof) == nil || world.decisionCount() != 0 {
-				t.Fatal("invalid authorization accepted")
-			}
-		})
+	testHumanInputDeviceRefusal(t, "revoke")
+}
+
+// A withdrawn consent voids the answer.
+func TestHumanInputDeviceRefusalConsent(t *testing.T) {
+	testHumanInputDeviceRefusal(t, "consent")
+}
+
+// A different device cannot use the proof.
+func TestHumanInputDeviceRefusalDevice(t *testing.T) {
+	testHumanInputDeviceRefusal(t, "device")
+}
+
+// A changed destination needs fresh authorization.
+func TestHumanInputDeviceRefusalCall(t *testing.T) {
+	testHumanInputDeviceRefusal(t, "call")
+}
+
+// A one-time answer cannot be saved.
+func TestHumanInputDeviceRefusalReuse(t *testing.T) {
+	testHumanInputDeviceRefusal(t, "reuse")
+}
+
+// An expired proof cannot authorize an effect.
+func TestHumanInputDeviceRefusalExpired(t *testing.T) {
+	testHumanInputDeviceRefusal(t, "expired")
+}
+
+// Cancellation invalidates the pending answer.
+func TestHumanInputDeviceRefusalCanceled(t *testing.T) {
+	testHumanInputDeviceRefusal(t, "cancel")
+}
+
+// Any change to the proof must be refused.
+func TestHumanInputDeviceRefusalTampered(t *testing.T) {
+	testHumanInputDeviceRefusal(t, "tamper")
+}
+
+// Change one condition after a fresh private confirmation.
+func testHumanInputDeviceRefusal(t *testing.T, scenario string) {
+	t.Helper()
+	device, world, request := newTestHumanDevice(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	answer, err := device.Prompt(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer answer.clear()
+	switch scenario {
+	case "revoke":
+		world.authority.stateLock.Lock()
+		world.authority.liveKeys = nil
+		world.authority.stateLock.Unlock()
+	case "consent":
+		world.authority.stateLock.Lock()
+		clear(world.authority.consents)
+		world.authority.stateLock.Unlock()
+	case "device":
+		answer.DeviceId = NewId()
+	case "call":
+		request.Destination.Origin = "https://different.example:443"
+	case "reuse":
+		answer.Uses[0] = HumanInputSave
+	case "expired":
+		world.sidecar.clock.(*identityTestClock).advance(time.Minute)
+	case "cancel":
+		cancel()
+	case "tamper":
+		answer.Proof[len(answer.Proof)-1] ^= 1
+	}
+	transcript, err := request.Approval(answer.Uses)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.Verify(t.Context(), answer.DeviceId, transcript, answer.Proof) == nil || world.decisionCount() != 0 {
+		t.Fatal("invalid authorization accepted")
 	}
 }
 
@@ -192,28 +229,40 @@ func TestHumanInputDeviceDialogMutation(t *testing.T) {
 // Reject keys of another member, the wrong purpose or a revoked row
 // before exposing any information about the request to the native UI.
 func TestHumanInputDeviceKeyBeforePrompt(t *testing.T) {
-	for _, fault := range []string{"member", "purpose", "revoked"} {
-		t.Run(fault, func(t *testing.T) {
-			device, world, request := newTestHumanDevice(t)
-			world.authority.stateLock.Lock()
-			for _, key := range world.authority.liveKeys {
-				switch fault {
-				case "member":
-					key.MemberId = NewId().Bytes()
-				case "purpose":
-					key.Purpose = 0
-				case "revoked":
-					key.RevokedAt = 1
-				}
-			}
-			world.authority.stateLock.Unlock()
-			device.dialog = func(context.Context, *HumanInputRequest) (*HumanInputAnswer, error) {
-				t.Fatal("opened a private dialog without a usable registered key")
-				return nil, nil
-			}
-			if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputUnavailable) {
-				t.Fatal("accepted an unusable key")
-			}
-		})
+	testHumanInputDeviceKeyBeforePrompt(t, "member")
+}
+
+// A key with the wrong purpose cannot open the dialog.
+func TestHumanInputDeviceKeyBeforePromptPurpose(t *testing.T) {
+	testHumanInputDeviceKeyBeforePrompt(t, "purpose")
+}
+
+// A revoked key cannot open the dialog.
+func TestHumanInputDeviceKeyBeforePromptRevoked(t *testing.T) {
+	testHumanInputDeviceKeyBeforePrompt(t, "revoked")
+}
+
+// Exercise the registered key check before the native prompt.
+func testHumanInputDeviceKeyBeforePrompt(t *testing.T, fault string) {
+	t.Helper()
+	device, world, request := newTestHumanDevice(t)
+	world.authority.stateLock.Lock()
+	for _, key := range world.authority.liveKeys {
+		switch fault {
+		case "member":
+			key.MemberId = NewId().Bytes()
+		case "purpose":
+			key.Purpose = 0
+		case "revoked":
+			key.RevokedAt = 1
+		}
+	}
+	world.authority.stateLock.Unlock()
+	device.dialog = func(context.Context, *HumanInputRequest) (*HumanInputAnswer, error) {
+		t.Fatal("opened a private dialog without a usable registered key")
+		return nil, nil
+	}
+	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputUnavailable) {
+		t.Fatal("accepted an unusable key")
 	}
 }

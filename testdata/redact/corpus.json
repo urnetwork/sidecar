@@ -64,17 +64,17 @@
     {"rule": "postman-api-token", "text": "«PMAK-{hex:24}-{hex:34}»"},
     {"rule": "prefect-api-token", "text": "«pnu_{alnum:36}»"},
     {"rule": "pypi-upload-token", "text": "«pypi-AgEIcHlwaS5vcmc{alnum:56}»"},
-    {"rule": "query-secret", "text": "https://host.test/cb?token=«{letters:24}»"},
+    {"rule": "query-secret", "text": "https://host.example/cb?token=«{letters:24}»"},
     {"rule": "sendgrid-api-token", "text": "«SG.{alnum:66}»"},
     {"rule": "shopify-custom-access-token", "text": "«shpca_{hex:32}»"},
     {"rule": "shopify-private-app-access-token", "text": "«shppa_{hex:32}»"},
     {"rule": "shopify-shared-secret", "text": "«shpss_{hex:32}»"},
-    {"rule": "signed-url", "text": "https://host.test/cb?sig=«{alnum:24}»"},
+    {"rule": "signed-url", "text": "https://host.example/cb?sig=«{alnum:24}»"},
     {"rule": "slack-app-token", "text": "«xapp-1-{upper:12}-{digits:9}-{lower:48}»"},
     {"rule": "slack-config-access-token", "text": "«xoxe.xoxb-1-{upper:164}»"},
     {"rule": "slack-user-token", "text": "«xoxp-{digits:12}-{digits:12}-{digits:12}-{alnum:32}»"},
     {"rule": "twilio-api-key", "text": "«SK{hex:32}»"},
-    {"rule": "url-credential", "text": "postgres://app:«{alnum:24}»@db.internal/app"},
+    {"rule": "url-credential", "text": "postgres://app:«{alnum:24}»@db.example/app"},
     {"rule": "vault-batch-token", "text": "«hvb.{alnum:144}»"}
   ],
   "negatives": [
@@ -100,7 +100,7 @@
     "2 + 2 = 4, and 10 + 15 is 25",
     "Authorization: Bearer {{token}}",
     "token=${API_TOKEN}",
-    "https://host.test/cb?api_key=your-api-key-here",
-    "https://host.test/cb?token=550e8400-e29b-41d4-a716-446655440000"
+    "https://host.example/cb?api_key=your-api-key-here",
+    "https://host.example/cb?token=550e8400-e29b-41d4-a716-446655440000"
   ]
 }

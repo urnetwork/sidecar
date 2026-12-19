@@ -66,11 +66,13 @@ func scrubIdentity(text []byte) *scrubDecoded {
 // What one text's decodings may still spend.
 type scrubDecodeBudget struct {
 	remaining int
+	omitted   bool
 }
 
 // Takes byteCount from the budget: false, and nothing taken, past it.
 func (self *scrubDecodeBudget) take(byteCount int) bool {
 	if self.remaining < byteCount {
+		self.omitted = true
 		return false
 	}
 	self.remaining -= byteCount
@@ -80,8 +82,19 @@ func (self *scrubDecodeBudget) take(byteCount int) bool {
 // Every decoded form of text to settings' depth, each different from what it was decoded from, outermost first; the
 // text as written is not among them.
 func scrubDecodeAll(text []byte, settings *ScrubSettings) []*scrubDecoded {
-	if settings.DecodeDepth <= 0 || settings.DecodeByteMultiple <= 0 || len(text) == 0 {
-		return nil
+	decoded, _ := scrubDecodeChecked(text, settings)
+	return decoded
+}
+
+// Reopening an old answer requires knowing whether the decoder skipped
+// candidates after reaching its byte limit. Ordinary scans retain their
+// bounded decoded prefix and keep matching the raw spelling.
+func scrubDecodeChecked(text []byte, settings *ScrubSettings) ([]*scrubDecoded, bool) {
+	if len(text) == 0 {
+		return nil, true
+	}
+	if settings.DecodeDepth <= 0 || settings.DecodeByteMultiple <= 0 {
+		return nil, false
 	}
 	budget := &scrubDecodeBudget{remaining: settings.DecodeByteMultiple * len(text)}
 	decoded := []*scrubDecoded{}
@@ -94,14 +107,14 @@ func scrubDecodeAll(text []byte, settings *ScrubSettings) []*scrubDecoded {
 		decoded = append(decoded, next...)
 		layer = next
 	}
-	return decoded
+	return decoded, !budget.omitted
 }
 
 // The decodings one layer down from outer.
 func scrubDecodeOnce(outer *scrubDecoded, settings *ScrubSettings, budget *scrubDecodeBudget) []*scrubDecoded {
 	minRun := settings.DecodeMinRunByteCount
 	if minRun <= 0 {
-		minRun = 16
+		minRun = DefaultScrubSettings().DecodeMinRunByteCount
 	}
 	decoded := []*scrubDecoded{}
 	add := func(form string, data []byte, starts []int32, ends []int32) {
@@ -181,7 +194,7 @@ func scrubDecodeBase64(run []byte, outer *scrubDecoded, at int) ([]byte, []int32
 	if len(run)%4 == 2 || len(run)%4 == 3 {
 		usable = len(run)
 	}
-	if usable < 4 {
+	if usable < 2 {
 		return nil, nil, nil
 	}
 	normalized := bytes.Map(func(r rune) rune {
@@ -353,7 +366,7 @@ func scrubUtf16Pair(a byte, b byte, littleEndian bool) bool {
 // The spans of text that read as UTF-16 of printable text, in the byte order given, at least minChars code units.
 func scrubUtf16Runs(text []byte, littleEndian bool, minChars int) [][2]int {
 	runs := [][2]int{}
-	minChars = max(minChars, 4)
+	minChars = max(minChars, 1)
 	for parity := 0; parity < 2; parity += 1 {
 		for i := parity; i+1 < len(text); {
 			start := i

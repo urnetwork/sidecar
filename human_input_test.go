@@ -245,3 +245,27 @@ func TestHumanInputSaved(t *testing.T) {
 		t.Fatal("changed account accepted")
 	}
 }
+
+// A short one-time code remains private when the destination echoes it
+// as an encoded string, a number, or a key in a structured response.
+func TestHumanInputShortCodeEcho(t *testing.T) {
+	host := &testHumanHost{text: "826401"}
+	input := newTestHuman(t, host)
+	request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}}
+	defer input.EndRun(request.RunId)
+	values, err := input.resolve(t.Context(), request, []HumanInputField{{Kind: "code", Label: "Fixture"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer values.close()
+	for form, data := range testScrubCorpusForms(host.text) {
+		if clean := values.mask(data); !bytes.Contains(clean, []byte("[REDACTED:")) || bytes.Contains(clean, data) {
+			t.Errorf("short code in %s", form)
+		}
+	}
+	reply := []byte(`{"pin":826401,"826401":"ok","n":47}`)
+	clean := values.maskBody(reply)
+	if !json.Valid(clean) || bytes.Contains(clean, []byte(host.text)) || bytes.Count(clean, []byte("[REDACTED:")) != 2 || !bytes.Contains(clean, []byte(`"n":47`)) {
+		t.Error("numeric echo was exposed or corrupted the response")
+	}
+}

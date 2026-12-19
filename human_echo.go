@@ -35,7 +35,7 @@ func (self *humanValues) mask(text []byte) []byte {
 		}
 	}
 	match(text, nil)
-	for _, fragment := range scrubDecodeAll(text, list.settings) {
+	for _, fragment := range scrubDecodeAll(text, list.decodeSettingsWithLock()) {
 		match(fragment.data, fragment)
 	}
 	if len(spans) == 0 {
@@ -59,6 +59,19 @@ func humanJson(data []byte, keys bool, visit func(string) (string, error)) ([]by
 		switch value := item.(type) {
 		case string:
 			return visit(value)
+		case json.Number, bool, nil:
+			if keys {
+				// A service can return a code as a JSON number. Only a
+				// replaced literal changes type, to a quoted marker.
+				literal, err := json.Marshal(value)
+				if err != nil {
+					return nil, ErrHumanInputField
+				}
+				masked, err := visit(string(literal))
+				if err != nil || masked != string(literal) {
+					return masked, err
+				}
+			}
 		case []any:
 			for i, part := range value {
 				changed, err := walk(part)
@@ -113,5 +126,9 @@ func (self *humanValues) maskBody(body []byte) []byte {
 	if err != nil {
 		return []byte(`"[REDACTED]"`)
 	}
-	return self.mask(clean)
+	masked := self.mask(clean)
+	if !json.Valid(masked) {
+		return []byte(`"[REDACTED]"`)
+	}
+	return masked
 }

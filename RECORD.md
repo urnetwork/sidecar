@@ -1124,6 +1124,7 @@ Text is the listed values in the listed order, one a line. Numbered enumerations
 | `program` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
 | `program_schedule` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
 | `program_share` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
+| `thread` | empty | empty | none. The member’s device reads the sealed entries from V to show the current thread. |
 
 ### 7.3 Claim state
 

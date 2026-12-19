@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -91,6 +92,13 @@ func urHarnessConsoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return nil, err
 			}
 			shortGuide := params.Save == nil && urHarnessShortGuide(ctx, call.Sidecar)
+			var list *sidecar.RedactionList
+			if call.Sidecar.RedactionsPersonal() {
+				list, err = call.Sidecar.Redactions()
+				if err != nil {
+					return nil, err
+				}
+			}
 			stateLock.Lock()
 			defer stateLock.Unlock()
 			saved := drafts[call.NetworkId]
@@ -103,6 +111,12 @@ func urHarnessConsoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			id, err := sidecar.ParseId(saved.session.Agent)
 			if err == nil && saved.sidecar == call.Sidecar {
 				if agent, ok := harness.Agent(id); ok && agent.Run().Id().String() == saved.session.Run {
+					safe, err := urHarnessConsoleCheckedText(list, saved.session.Draft)
+					if err != nil {
+						delete(drafts, call.NetworkId)
+						return nil, err
+					}
+					saved.session.Draft = safe
 					drafts[call.NetworkId] = saved
 					if params.Save != nil {
 						return nil, nil
@@ -168,7 +182,21 @@ func (self urHarnessConsoleSettings) history(ctx context.Context, running *sidec
 		}
 		nodes = append(nodes, view.Nodes...)
 	}
-	return &urHarnessConsoleSession{Prompts: self.prompts(nodes)}, nil
+	prompts := self.prompts(nodes)
+	if running.RedactionsPersonal() {
+		list, err := running.Redactions()
+		if err != nil {
+			return nil, err
+		}
+		for i, text := range prompts {
+			prompts[i], err = urHarnessConsoleCheckedText(list, text)
+			if err != nil {
+				return nil, err
+			}
+		}
+		prompts = slices.DeleteFunc(prompts, func(text string) bool { return text == "" })
+	}
+	return &urHarnessConsoleSession{Prompts: prompts}, nil
 }
 
 // Collect the newest verified, observed user turns. Exclude imported, fenced, erased and flagged entries.
@@ -205,4 +233,24 @@ func (self urHarnessConsoleSettings) prompts(nodes []*sidecar.SessionReadNode) [
 		remaining -= len(text)
 	}
 	return prompts
+}
+
+// Never restore a private command as an ordinary editable draft. An
+// earlier prompt must use the latest decisions even on a new terminal.
+func urHarnessConsoleCheckedText(list *sidecar.RedactionList, text string) (string, error) {
+	command := strings.TrimLeft(text, " \t")
+	if strings.HasPrefix(command, "/redact ") || strings.HasPrefix(command, "/redact\t") {
+		return "", nil
+	}
+	if list == nil || text == "" {
+		return text, nil
+	}
+	clean, err := list.RedactedDisplay([]byte(text))
+	if err != nil {
+		return "", err
+	}
+	if clean == nil {
+		return text, nil
+	}
+	return string(clean), nil
 }

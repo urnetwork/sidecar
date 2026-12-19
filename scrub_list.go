@@ -473,6 +473,23 @@ func (self *RedactionList) loadWithLock() error {
 	return self.flushWithLock()
 }
 
+// The normal threshold avoids trying ordinary words as encoded data.
+// An exact known value can be shorter, especially a one-time code.
+// Try every run long enough for the shortest value's unpadded base64.
+// The settings are shared by callers, so adjust only a local copy.
+func (self *RedactionList) decodeSettingsWithLock() *ScrubSettings {
+	settings := *self.settings
+	for _, byLength := range self.windows {
+		for length := range byLength {
+			settings.includeLength(length)
+		}
+	}
+	for length := range self.variables {
+		settings.includeLength(length)
+	}
+	return &settings
+}
+
 // Adds entry to the indexes.
 func (self *RedactionList) indexWithLock(entry *RedactionEntry) {
 	if entry.State == RedactionStateRedact {

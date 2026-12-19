@@ -180,11 +180,10 @@ func (self *SessionPiExport) Export(ctx context.Context, args *SessionPiExportAr
 		if err != nil {
 			return nil, err
 		}
-		if list := redactor.activeList(); list != nil {
-			item, _, err = (scrubHistory{RedactionList: list}).projectHistoryJson(item)
-			if err != nil {
-				return nil, err
-			}
+		// Restore first so a large carry cannot survive as a detached part.
+		item, _, err = (scrubHistory{RedactionList: redactor.activeList()}).projectHistoryJson(item)
+		if err != nil {
+			return nil, err
 		}
 		hashed, count, err := SessionHashPiiJson(redactor, item)
 		if err != nil {

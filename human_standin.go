@@ -19,7 +19,6 @@ import (
 const (
 	humanOpen            = "⟦"
 	humanClose           = "⟧"
-	humanLabelCharacters = 48
 	humanFirstDescriptor = 3
 )
 
@@ -48,8 +47,8 @@ type humanStandIn struct {
 }
 
 // No shell metacharacters, controls or changes of reading direction.
-func humanLabelValid(label string) bool {
-	if strings.TrimSpace(label) == "" || utf8.RuneCountInString(label) > humanLabelCharacters {
+func (self *HumanInputSettings) labelValid(label string) bool {
+	if strings.TrimSpace(label) == "" || utf8.RuneCountInString(label) > self.LabelCharacterCount {
 		return false
 	}
 	for _, r := range label {
@@ -94,7 +93,7 @@ func humanStandIns(text string) ([]humanStandIn, error) {
 		default:
 			return nil, ErrHumanInputField
 		}
-		if !humanLabelValid(field.Label) {
+		if !DefaultHumanInputSettings().labelValid(field.Label) {
 			return nil, ErrHumanInputField
 		}
 		offset = first + length + len(humanClose)

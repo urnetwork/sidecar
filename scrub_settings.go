@@ -25,6 +25,10 @@ type ScrubSettings struct {
 	// The share of printable characters a decoded form needs before the rules run over it: 0.85, so random bytes that
 	// decode from an id are not scanned for words; a listed value is matched in every decoded form regardless.
 	DecodePrintableFraction float64
+	// Unfinished model text retained while a credential or encoded word may span deltas.
+	// The default matches one whole daemon event, 4 MiB. A longer unfinished span
+	// hides the rest of that text or reasoning block. Non-positive uses the default.
+	StreamHoldByteCount int
 	// How many of a vendor token's last characters its entry keeps, for the person's Settings alone: 4 (Q-SCRUB-6).
 	LastCharacterCount int
 	// The shortest vendor token whose last characters are kept: 20 (Q-SCRUB-6).
@@ -72,6 +76,7 @@ func DefaultScrubSettings() *ScrubSettings {
 		DecodeMinRunByteCount:      16,
 		DecodeByteMultiple:         8,
 		DecodePrintableFraction:    0.85,
+		StreamHoldByteCount:        4 * 1024 * 1024,
 		LastCharacterCount:         4,
 		LastCharacterMinByteCount:  20,
 		AskSurroundingByteCount:    24,
@@ -106,6 +111,16 @@ func DefaultScrubSettings() *ScrubSettings {
 			"linear-api-key":           {"api.linear.app"},
 			"sendgrid-api-token":       {"api.sendgrid.com"},
 		},
+	}
+}
+
+// Lower a private decoder's minimum to include a known short value.
+func (self *ScrubSettings) includeLength(length int) {
+	if self.DecodeMinRunByteCount <= 0 {
+		self.DecodeMinRunByteCount = DefaultScrubSettings().DecodeMinRunByteCount
+	}
+	if length > 0 && length < self.DecodeMinRunByteCount {
+		self.DecodeMinRunByteCount = min(self.DecodeMinRunByteCount, (length*8+5)/6)
 	}
 }
 

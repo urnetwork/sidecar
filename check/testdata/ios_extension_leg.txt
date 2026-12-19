@@ -386,6 +386,16 @@ rpc_search_leg.go
 rpc_send.go
 rpc_session_proof.go
 rpc_subprotocol.go
+scrub_decode.go
+scrub_history.go
+scrub_history_preview.go
+scrub_history_reads.go
+scrub_list.go
+scrub_live.go
+scrub_match.go
+scrub_rules.go
+scrub_settings.go
+scrub_sidecar_off.go
 service_tls.go
 service_tls_connect.go
 settings.go
