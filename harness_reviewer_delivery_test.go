@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Bind a delivery review to the message, recipient and available budget.
 package sidecar
 
 import (
@@ -74,15 +75,18 @@ func TestHarnessReviewDeliveryCheck(t *testing.T) {
 	testHarnessReviewDeliveryCheck(t, []string{pass}, false)
 }
 
+// A valid rejection at the attempt limit must leave the work stopped.
 func TestHarnessReviewDeliveryCheckNoRepairLeft(t *testing.T) {
 	const fail = `{"pass":false,"severity":"major","criteria":["Correct?"],"reasons":[{"criterion":"Correct?","finding":"wrong","evidence":"line 2"}]}`
 	testHarnessReviewDeliveryCheck(t, []string{fail}, true)
 }
 
+// Two malformed answers leave the review unavailable.
 func TestHarnessReviewDeliveryCheckUnavailable(t *testing.T) {
 	testHarnessReviewDeliveryCheck(t, []string{"malformed", "malformed"}, true)
 }
 
+// Check the isolated review request and its bounded retry.
 func testHarnessReviewDeliveryCheck(t *testing.T, replies []string, failed bool) {
 	t.Helper()
 	world := newHarnessTestWorld(t, nil, nil, nil)

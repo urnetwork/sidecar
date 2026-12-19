@@ -319,6 +319,7 @@ func tierErrors(owner string, tiers []Tier) []error {
 	return findings
 }
 
+// Report invalid fields and gates for one fault case.
 func (self *Case) fieldErrors() []error {
 	findings := []error{}
 	owner := self.String()
@@ -424,6 +425,7 @@ func (self *Catalog) Gates() []string {
 	return gates
 }
 
+// Order the second mail pass separately from the numbered milestone gates.
 func gateOrder(gate string) int {
 	if match := catalogGatePattern.FindStringSubmatch(gate); match != nil {
 		n, _ := strconv.Atoi(match[1])

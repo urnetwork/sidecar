@@ -1,5 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension && !windows
 
+// Verify the preview, confirmation and publication of attached work.
 package sidecar
 
 import (
@@ -335,86 +336,107 @@ func newThreadAttachedCheckout(t *testing.T, change string) (*Harness, *ThreadSt
 	return h, store, version, adapter, approvals
 }
 
+// Check the complete command sequence for one confirmed merge.
 func TestThreadAttachedFinish(t *testing.T) {
 	checkThreadAttachedFinish(t, "single")
 }
 
+// A batch confirmation covers the reviewed sequence of commands.
 func TestThreadAttachedFinishBatch(t *testing.T) {
 	checkThreadAttachedFinish(t, "batch")
 }
 
+// Exercise a verified merge from the recorded folder.
 func TestThreadAttachedFinishFolder(t *testing.T) {
 	checkThreadAttachedFinish(t, "folder")
 }
 
+// A fresh session still has to complete the approved command sequence.
 func TestThreadAttachedFinishFreshSession(t *testing.T) {
 	checkThreadAttachedFinish(t, "fresh")
 }
 
+// Report branch drift in the preview before executing the reviewed merge.
 func TestThreadAttachedFinishDriftedBranch(t *testing.T) {
 	checkThreadAttachedFinish(t, "drifted")
 }
 
+// Include the save step when the reviewed checkout has local edits.
 func TestThreadAttachedFinishSaveChanges(t *testing.T) {
 	checkThreadAttachedFinish(t, "save changes")
 }
 
+// Leave a published pull request open for review.
 func TestThreadAttachedFinishPullRequest(t *testing.T) {
 	checkThreadAttachedFinish(t, "pull")
 }
 
+// Declining the connection must stop publication.
 func TestThreadAttachedFinishConnectionDeclined(t *testing.T) {
 	checkThreadAttachedFinish(t, "decline connection")
 }
 
+// Leave the work open when the required checks fail.
 func TestThreadAttachedFinishChecksFail(t *testing.T) {
 	checkThreadAttachedFinish(t, "failed")
 }
 
+// Refuse execution without the expected hook.
 func TestThreadAttachedFinishMissingHook(t *testing.T) {
 	checkThreadAttachedFinish(t, "missing hook")
 }
 
+// A different process cannot reuse the hook.
 func TestThreadAttachedFinishDifferentProcess(t *testing.T) {
 	checkThreadAttachedFinish(t, "different process")
 }
 
+// Reject a command with an unreviewed argument.
 func TestThreadAttachedFinishExtraArgument(t *testing.T) {
 	checkThreadAttachedFinish(t, "extra argument")
 }
 
+// Refuse a hook whose owner changed after review.
 func TestThreadAttachedFinishChangedOwner(t *testing.T) {
 	checkThreadAttachedFinish(t, "changed owner")
 }
 
+// A second hook cannot reuse a consumed approval.
 func TestThreadAttachedFinishDuplicateHook(t *testing.T) {
 	checkThreadAttachedFinish(t, "duplicate hook")
 }
 
+// A refused prompt leaves the thread open.
 func TestThreadAttachedFinishPromptRefused(t *testing.T) {
 	checkThreadAttachedFinish(t, "refused prompt")
 }
 
+// Require evidence that the merge actually ran.
 func TestThreadAttachedFinishMissingMerge(t *testing.T) {
 	checkThreadAttachedFinish(t, "no merge")
 }
 
+// Reject a result whose contents differ from the reviewed work.
 func TestThreadAttachedFinishWrongContent(t *testing.T) {
 	checkThreadAttachedFinish(t, "wrong content")
 }
 
+// Respect a claim withdrawal immediately before publication.
 func TestThreadAttachedFinishRevokedClaim(t *testing.T) {
 	checkThreadAttachedFinish(t, "revoked claim")
 }
 
+// A lost reply must not trigger a second publication.
 func TestThreadAttachedFinishLostResponse(t *testing.T) {
 	checkThreadAttachedFinish(t, "lost response")
 }
 
+// Verify the actual merge before marking the work finished.
 func TestThreadAttachedFinishWrongMerge(t *testing.T) {
 	checkThreadAttachedFinish(t, "wrong merge")
 }
 
+// Compare the approved plan, observed commands and durable thread state.
 func checkThreadAttachedFinish(t *testing.T, name string) {
 	t.Helper()
 	ctx := t.Context()
@@ -498,42 +520,52 @@ func checkThreadAttachedFinish(t *testing.T, name string) {
 	}
 }
 
+// An unavailable host cannot honor a stale preview.
 func TestThreadAttachedChangedPreview(t *testing.T) {
 	checkThreadAttachedPreview(t, "offline")
 }
 
+// A busy session cannot start the reviewed work.
 func TestThreadAttachedChangedPreviewBusy(t *testing.T) {
 	checkThreadAttachedPreview(t, "busy")
 }
 
+// Replacing the approved folder invalidates the preview.
 func TestThreadAttachedChangedPreviewReplacedFolder(t *testing.T) {
 	checkThreadAttachedPreview(t, "replaced")
 }
 
+// A path alias cannot stand in for the reviewed folder.
 func TestThreadAttachedChangedPreviewFolderAlias(t *testing.T) {
 	checkThreadAttachedPreview(t, "alias")
 }
 
+// Recheck authority when applying an earlier preview.
 func TestThreadAttachedChangedPreviewAuthority(t *testing.T) {
 	checkThreadAttachedPreview(t, "authority")
 }
 
+// A changed destination requires another review.
 func TestThreadAttachedChangedPreviewDestination(t *testing.T) {
 	checkThreadAttachedPreview(t, "destination")
 }
 
+// A moved branch tip invalidates the confirmed plan.
 func TestThreadAttachedChangedPreviewBranchTip(t *testing.T) {
 	checkThreadAttachedPreview(t, "changed tip")
 }
 
+// Reject a changed attachment to the work source.
 func TestThreadAttachedChangedPreviewDetachedSource(t *testing.T) {
 	checkThreadAttachedPreview(t, "detached source")
 }
 
+// The preview belongs to the original holder.
 func TestThreadAttachedChangedPreviewWrongHolder(t *testing.T) {
 	checkThreadAttachedPreview(t, "wrong holder")
 }
 
+// Confirm a preview after one of its inputs has changed.
 func checkThreadAttachedPreview(t *testing.T, name string) {
 	t.Helper()
 	ctx := t.Context()
@@ -600,42 +632,52 @@ func TestThreadAttachedOrderedBatch(t *testing.T) {
 	checkThreadAttachedOrderedBatch(t, "ordered")
 }
 
+// Include the reviewed conflict resolution in the follow-up merge.
 func TestThreadAttachedOrderedBatchKnownConflict(t *testing.T) {
 	checkThreadAttachedOrderedBatch(t, "known conflict")
 }
 
+// A refused resolution must stop the second publication.
 func TestThreadAttachedOrderedBatchRefusedResolution(t *testing.T) {
 	checkThreadAttachedOrderedBatch(t, "refused resolution")
 }
 
+// A conflict discovered after review requires a new decision.
 func TestThreadAttachedOrderedBatchNewConflict(t *testing.T) {
 	checkThreadAttachedOrderedBatch(t, "new conflict")
 }
 
+// Recheck the first thread's closure before starting the next merge.
 func TestThreadAttachedOrderedBatchChangedClosure(t *testing.T) {
 	checkThreadAttachedOrderedBatch(t, "changed closure")
 }
 
+// Stop the batch when the next preflight check fails.
 func TestThreadAttachedOrderedBatchFailedRecheck(t *testing.T) {
 	checkThreadAttachedOrderedBatch(t, "failed recheck")
 }
 
+// Require the previous publication to match the reviewed sequence.
 func TestThreadAttachedOrderedBatchChangedPublication(t *testing.T) {
 	checkThreadAttachedOrderedBatch(t, "changed publication")
 }
 
+// A redirected target cannot receive the follow-up merge.
 func TestThreadAttachedOrderedBatchRedirectedTarget(t *testing.T) {
 	checkThreadAttachedOrderedBatch(t, "redirected target")
 }
 
+// A competing destination update must prevent the final write.
 func TestThreadAttachedOrderedBatchDestinationRace(t *testing.T) {
 	checkThreadAttachedOrderedBatch(t, "destination CAS")
 }
 
+// Reject a source replacement between successive merges.
 func TestThreadAttachedOrderedBatchReplacedSource(t *testing.T) {
 	checkThreadAttachedOrderedBatch(t, "replaced source")
 }
 
+// Verify the second merge against the first publication and the confirmed plan.
 func checkThreadAttachedOrderedBatch(t *testing.T, name string) {
 	t.Helper()
 	ctx := t.Context()

@@ -41,7 +41,7 @@ func testAttachedSessionHandshake(t *testing.T, binary, revision string) {
 	table := sidecartest.NewFakeProcessTable(clock)
 	daemon := newFakeMcpDaemon()
 	networkId, network := daemon.host(t, sidecar.SidecarStateOnline, clock)
-	daemon.hostNetwork(networkId, &testAttachedRelayNetwork{network})
+	daemon.hostNetwork(networkId, &testAttachedRelayNetwork{fakeMcpNetwork: network})
 	settings := NewMcpServerSettings(sidecar.DefaultSidecarSettings(), sidecar.Version)
 	settings.Clock, settings.Processes = clock, table
 	server := NewMcpServer(daemon, settings)

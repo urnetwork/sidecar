@@ -487,10 +487,12 @@ func TestThreadDropStashAndWorkingChanges(t *testing.T) {
 	checkThreadDropStashAndWorkingChanges(t, ThreadWhatStash)
 }
 
+// Discarding working changes must preserve existing stashes.
 func TestThreadDropWorkingChangesKeepsStashes(t *testing.T) {
 	checkThreadDropStashAndWorkingChanges(t, ThreadWhatUncommitted)
 }
 
+// Verify that each discard action affects only the selected changes.
 func checkThreadDropStashAndWorkingChanges(t *testing.T, kind ThreadWhat) {
 	t.Helper()
 	ctx := t.Context()

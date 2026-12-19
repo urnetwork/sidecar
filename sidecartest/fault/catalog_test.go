@@ -1,3 +1,4 @@
+// Exercise rejection of inconsistent entries in the fault catalog.
 package fault
 
 import (

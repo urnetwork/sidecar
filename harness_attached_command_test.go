@@ -1,5 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// Exercise the handoff from an attached session to a local command.
 package sidecar
 
 import (

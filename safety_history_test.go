@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Read the applicable safety verdict from the signed history of a run.
 package sidecar
 
 import (
@@ -174,6 +175,7 @@ func TestSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T) {
 	testSafetyAskReasonIsTheRunningDevicesOwn(t, 17)
 }
 
+// Show the floor verdict only for the running device and approval.
 func TestSafetyAskReasonIsTheRunningDevicesOwnFloor(t *testing.T) {
 	testSafetyAskReasonIsTheRunningDevicesOwn(t, 18)
 }

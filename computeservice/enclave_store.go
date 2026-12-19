@@ -599,6 +599,7 @@ func (self *EnclaveStore) changeInTx(ctx context.Context, lease *enclaveLease, c
 	return self.changeLockedInTx(ctx, lease, nil, change)
 }
 
+// Take any required policy lock before changing the leased lifecycle row.
 func (self *EnclaveStore) changeLockedInTx(ctx context.Context, lease *enclaveLease, lock func(operator.DbTx) error, change func(operator.DbTx, *EnclaveRecord) error) (*EnclaveRecord, error) {
 	return self.withLockedRecord(ctx, lease, lock, func(tx operator.DbTx, record *EnclaveRecord) error {
 		before := *record

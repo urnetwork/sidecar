@@ -71,66 +71,82 @@ func TestAttachedQueuedFloorChange(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "ready", ComputeModelRuleTeeOnly)
 }
 
+// Enforce a stricter team floor when the session becomes ready.
 func TestAttachedQueuedFloorChangeReadyFloor(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "ready", ComputeModelRuleFloor)
 }
 
+// Enforce a provider restriction when the session becomes ready.
 func TestAttachedQueuedFloorChangeReadyProvider(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "ready", ComputeModelRuleProvider)
 }
 
+// Enforce an empty allowlist when the session becomes ready.
 func TestAttachedQueuedFloorChangeReadyAllow(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "ready", ComputeModelRuleAllow)
 }
 
+// Enforce a TEE-only key on advertisement refresh.
 func TestAttachedQueuedFloorChangeRefreshTeeOnly(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "refresh", ComputeModelRuleTeeOnly)
 }
 
+// Enforce a stricter team floor on advertisement refresh.
 func TestAttachedQueuedFloorChangeRefreshFloor(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "refresh", ComputeModelRuleFloor)
 }
 
+// Enforce a provider restriction on advertisement refresh.
 func TestAttachedQueuedFloorChangeRefreshProvider(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "refresh", ComputeModelRuleProvider)
 }
 
+// Enforce an empty allowlist on advertisement refresh.
 func TestAttachedQueuedFloorChangeRefreshAllow(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "refresh", ComputeModelRuleAllow)
 }
 
+// Enforce a TEE-only key at route lookup.
 func TestAttachedQueuedFloorChangeRouteTeeOnly(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "route", ComputeModelRuleTeeOnly)
 }
 
+// Enforce a stricter team floor at route lookup.
 func TestAttachedQueuedFloorChangeRouteFloor(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "route", ComputeModelRuleFloor)
 }
 
+// Enforce a provider restriction at route lookup.
 func TestAttachedQueuedFloorChangeRouteProvider(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "route", ComputeModelRuleProvider)
 }
 
+// Enforce an empty allowlist at route lookup.
 func TestAttachedQueuedFloorChangeRouteAllow(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "route", ComputeModelRuleAllow)
 }
 
+// Enforce a TEE-only key on an older device.
 func TestAttachedQueuedFloorChangeOlderDeviceTeeOnly(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "older device", ComputeModelRuleTeeOnly)
 }
 
+// Enforce a stricter team floor on an older device.
 func TestAttachedQueuedFloorChangeOlderDeviceFloor(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "older device", ComputeModelRuleFloor)
 }
 
+// Enforce a provider restriction on an older device.
 func TestAttachedQueuedFloorChangeOlderDeviceProvider(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "older device", ComputeModelRuleProvider)
 }
 
+// Enforce an empty allowlist on an older device.
 func TestAttachedQueuedFloorChangeOlderDeviceAllow(t *testing.T) {
 	testAttachedQueuedFloorChange(t, "older device", ComputeModelRuleAllow)
 }
 
+// Ensure a newly blocked task releases its place and reports only the applicable rule.
 func testAttachedQueuedFloorChange(t *testing.T, first string, rule ComputeModelRule) {
 	t.Helper()
 	d := newTestAttachedDispatch(t)

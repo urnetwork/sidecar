@@ -11,6 +11,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
+// Sample the installation and pause state before taking lifecycle locks.
 type enclaveDispatchGrant struct {
 	allowed bool
 	paused  bool

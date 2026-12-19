@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Check the scope and lifetime of each advisory wait.
 package sidecar
 
 import (
@@ -41,14 +42,17 @@ func TestHarnessAmplifierAdvisoryWait(t *testing.T) {
 	testHarnessAmplifierAdvisoryWait(t, harnessAdvisoryMentor, "K-91", HarnessWaitHoldsCall)
 }
 
+// Delivery review holds the agent until the advisory answer arrives.
 func TestHarnessAmplifierAdvisoryWaitDelivery(t *testing.T) {
 	testHarnessAmplifierAdvisoryWait(t, harnessAdvisoryDelivery, "K-92", HarnessWaitHoldsAgent)
 }
 
+// The judge holds the agent for the duration of its check.
 func TestHarnessAmplifierAdvisoryWaitJudge(t *testing.T) {
 	testHarnessAmplifierAdvisoryWait(t, harnessAdvisoryJudge, "K-6", HarnessWaitHoldsAgent)
 }
 
+// Match each advisory mode to the registered wait and the work it holds.
 func testHarnessAmplifierAdvisoryWait(t *testing.T, mode harnessAdvisoryMode, wait string, holds HarnessWaitHolds) {
 	t.Helper()
 	world := newHarnessTestWorld(t, nil, nil, nil)

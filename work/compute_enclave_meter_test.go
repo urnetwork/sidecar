@@ -8,6 +8,7 @@ import (
 	"testing"
 )
 
+// A queued job cannot supply or replace the installed meter.
 func TestComputeEnclaveMeterNeedsInstallation(t *testing.T) {
 	job := RegisteredJob(ComputeJobEnclaveMeter)
 	if job == nil {

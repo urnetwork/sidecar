@@ -93,6 +93,7 @@ func TestProgramImportProviderEnrollment(t *testing.T) {
 	}
 }
 
+// Check gateway selection against the same model rules for explicit and default names.
 func TestProgramImportProviderGateway(t *testing.T) {
 	row := &InferModelsEntry{Name: "gateway", Names: []string{"gateway"}, Signed: true, Tools: true, Kind: InferCatalogKindTee}
 	listing := &InferModelsListing{Entries: []*InferModelsEntry{row}, Picker: &InferPicker{Rows: []*InferPickerRow{{Id: row.Name, Worker: row}}, Recommendations: []string{row.Name}}}

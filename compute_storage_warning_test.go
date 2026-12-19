@@ -190,50 +190,62 @@ func TestComputeBalanceViewRequiresOneEnrollment(t *testing.T) {
 	testComputeBalanceEnrollment(t, "none", 2)
 }
 
+// Require a current device identity before requesting the balance.
 func TestComputeBalanceViewRequiresOneEnrollmentMissingIdentity(t *testing.T) {
 	testComputeBalanceEnrollment(t, "missing identity", 0)
 }
 
+// Reject a token issued to another client.
 func TestComputeBalanceViewRequiresOneEnrollmentOtherClient(t *testing.T) {
 	testComputeBalanceEnrollment(t, "other client", 0)
 }
 
+// Reject a token issued on another network.
 func TestComputeBalanceViewRequiresOneEnrollmentOtherNetwork(t *testing.T) {
 	testComputeBalanceEnrollment(t, "other network", 0)
 }
 
+// Recheck the token after the first send guard runs.
 func TestComputeBalanceViewRequiresOneEnrollmentBeforeBalance(t *testing.T) {
 	testComputeBalanceEnrollment(t, "before balance", 0)
 }
 
+// Discard the balance if the token changes during the request.
 func TestComputeBalanceViewRequiresOneEnrollmentDuringBalance(t *testing.T) {
 	testComputeBalanceEnrollment(t, "during balance", 1)
 }
 
+// Recheck the token when the reserve request reaches its guard.
 func TestComputeBalanceViewRequiresOneEnrollmentBeforeReserve(t *testing.T) {
 	testComputeBalanceEnrollment(t, "before reserve", 1)
 }
 
+// Preserve the earlier guard's refusal of the reserve request.
 func TestComputeBalanceViewRequiresOneEnrollmentPriorRefusal(t *testing.T) {
 	testComputeBalanceEnrollment(t, "prior refusal", 1)
 }
 
+// Discard both replies if the reserve request outlives its token.
 func TestComputeBalanceViewRequiresOneEnrollmentDuringReserve(t *testing.T) {
 	testComputeBalanceEnrollment(t, "during reserve", 2)
 }
 
+// Reinstalling identical token bytes still invalidates the in-flight read.
 func TestComputeBalanceViewRequiresOneEnrollmentReinstalled(t *testing.T) {
 	testComputeBalanceEnrollment(t, "reinstalled", 2)
 }
 
+// A replacement generation cannot inherit an earlier balance reply.
 func TestComputeBalanceViewRequiresOneEnrollmentNewGeneration(t *testing.T) {
 	testComputeBalanceEnrollment(t, "new generation", 2)
 }
 
+// Retain the verified balance when an older server lacks the reserve route.
 func TestComputeBalanceViewRequiresOneEnrollmentOlderServer(t *testing.T) {
 	testComputeBalanceEnrollment(t, "older server", 2)
 }
 
+// Change one enrollment witness at the selected point in a two-request read.
 func testComputeBalanceEnrollment(t *testing.T, change string, calls int) {
 	t.Helper()
 	clock := newTestComputeClock()

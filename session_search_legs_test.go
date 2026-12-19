@@ -1,5 +1,6 @@
 //go:build !js && !ios_extension && !sidecar_http
 
+// Check which builds expose local session search.
 package sidecar
 
 import (

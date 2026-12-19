@@ -237,6 +237,7 @@ func TestSafetyVerdictEntryFoundByTheRetryPath(t *testing.T) {
 	testSafetyVerdictEntryFoundByTheRetryPath(t, 17)
 }
 
+// A floor decision must survive a retry under the original approval.
 func TestSafetyVerdictEntryFoundByTheRetryPathFloor(t *testing.T) {
 	testSafetyVerdictEntryFoundByTheRetryPath(t, 18)
 }

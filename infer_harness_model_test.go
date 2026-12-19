@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Check when a task model can serve a harness request.
 package sidecar
 
 import (

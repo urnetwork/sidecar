@@ -17,6 +17,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Model the predecessor, wallet and lease fence in a single transaction.
 type testKeeperRestartDb struct {
 	operator.DbTx
 	t                               *testing.T
@@ -30,25 +31,30 @@ type testKeeperRestartDb struct {
 	inserts                         int
 }
 
+// Fail a read that bypasses the keeper's transaction.
 func (self *testKeeperRestartDb) Db(context.Context, func(operator.DbConn) error, ...operator.DbOption) error {
 	self.t.Fatal("a keeper read escaped the transaction")
 	return ErrEnclaveInvalid
 }
 
+// Expose the same simulated state throughout a write.
 func (self *testKeeperRestartDb) Tx(_ context.Context, write func(operator.DbTx) error, _ ...operator.DbOption) error {
 	return write(self)
 }
 
+// Pair a single result row with the requested projection.
 type testKeeperRestartRow struct {
 	testEnclaveFenceRows
 	scan func([]any)
 }
 
+// Copy the selected values into the caller's destinations.
 func (self *testKeeperRestartRow) Scan(dest ...any) error {
 	self.scan(dest)
 	return nil
 }
 
+// Supply the lifecycle and wallet reads and model revocation at lease claim.
 func (self *testKeeperRestartDb) Query(_ context.Context, sql string, args ...any) (operator.DbRows, error) {
 	sql = strings.TrimSpace(sql)
 	row := func(scan func([]any)) operator.DbRows {
@@ -113,6 +119,7 @@ func (self *testKeeperRestartDb) Query(_ context.Context, sql string, args ...an
 	}
 }
 
+// Apply the state transitions that can invalidate a pending restart.
 func (self *testKeeperRestartDb) Exec(_ context.Context, sql string, args ...any) (operator.DbResult, error) {
 	sql = strings.TrimSpace(sql)
 	switch {
@@ -182,36 +189,118 @@ func pendingKeeperReplay(t *testing.T) (*EnclaveOrchestrator, *testKeeperRestart
 	return rooms, db, provider, holds, request
 }
 
+// Describe the funding change and the exact provider and reservation effects.
+type testKeeperReplayCase struct {
+	name                     string
+	change                   func(*testKeeperRestartDb)
+	wantErr                  error
+	holds, releases, creates int
+}
+
+// A funded predecessor permits one reservation and one create on replay.
 func TestEnclaveKeeperReplayFences(t *testing.T) {
-	for _, tc := range []struct {
-		name                     string
-		change                   func(*testKeeperRestartDb)
-		wantErr                  error
-		holds, releases, creates int
-	}{
-		{"still funded", nil, nil, 1, 0, 1},
-		{"manual stop", func(db *testKeeperRestartDb) { db.eligible = false }, ErrEnclaveConflict, 0, 0, 0},
-		{"no cutoff", func(db *testKeeperRestartDb) { db.deadline = nil; db.eligible = false }, ErrEnclaveConflict, 0, 0, 0},
-		{"unconfirmed delete", func(db *testKeeperRestartDb) { db.prior.VmGone = false }, ErrEnclaveConflict, 0, 0, 0},
-		{"not stopped", func(db *testKeeperRestartDb) { db.prior.State = enclaveStopping }, ErrEnclaveConflict, 0, 0, 0},
-		{"unfunded", func(db *testKeeperRestartDb) { db.funds = 0 }, ErrEnclaveConflict, 0, 0, 0},
-		{"suspended", func(db *testKeeperRestartDb) { db.account = model.ComputeAccountStateSuspended }, ErrEnclaveConflict, 0, 0, 0},
-		{"after acceptance", func(db *testKeeperRestartDb) { db.revokeOnClaim = true }, ErrEnclaveProvider, 0, 1, 0},
-		{"after hold", func(db *testKeeperRestartDb) { db.revokeOnCreating = true }, ErrEnclaveProvider, 1, 1, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rooms, db, provider, holds, request := pendingKeeperReplay(t)
-			if tc.change != nil {
-				tc.change(db)
-			}
-			record, err := rooms.Start(t.Context(), request)
-			if !errors.Is(err, tc.wantErr) || db.inserts != 1 || holds.holds != tc.holds || holds.releases != tc.releases || provider.createCount != tc.creates {
-				t.Fatalf("replay: err %v inserts %d holds %d releases %d creates %d", err, db.inserts, holds.holds, holds.releases, provider.createCount)
-			}
-			if tc.releases != 0 && (record == nil || !record.VmGone || record.State != enclaveFailed || record.StateCause != EnclaveCauseProvisioningRefused) {
-				t.Fatal("revoked dispatch did not close its claim")
-			}
-		})
+	checkKeeperReplay(t, testKeeperReplayCase{
+		name:    "still funded",
+		change:  nil,
+		wantErr: nil,
+		holds:   1, releases: 0, creates: 1,
+	})
+}
+
+// Respect a deliberate stop even if the room still has funds.
+func TestEnclaveKeeperReplayFencesManualStop(t *testing.T) {
+	checkKeeperReplay(t, testKeeperReplayCase{
+		name:    "manual stop",
+		change:  func(db *testKeeperRestartDb) { db.eligible = false },
+		wantErr: ErrEnclaveConflict,
+		holds:   0, releases: 0, creates: 0,
+	})
+}
+
+// A wallet restart requires a recorded funding deadline.
+func TestEnclaveKeeperReplayFencesNoCutoff(t *testing.T) {
+	checkKeeperReplay(t, testKeeperReplayCase{
+		name:    "no cutoff",
+		change:  func(db *testKeeperRestartDb) { db.deadline = nil; db.eligible = false },
+		wantErr: ErrEnclaveConflict,
+		holds:   0, releases: 0, creates: 0,
+	})
+}
+
+// Do not replace a room until deletion has been confirmed.
+func TestEnclaveKeeperReplayFencesUnconfirmedDelete(t *testing.T) {
+	checkKeeperReplay(t, testKeeperReplayCase{
+		name:    "unconfirmed delete",
+		change:  func(db *testKeeperRestartDb) { db.prior.VmGone = false },
+		wantErr: ErrEnclaveConflict,
+		holds:   0, releases: 0, creates: 0,
+	})
+}
+
+// A room still stopping cannot authorize a replacement.
+func TestEnclaveKeeperReplayFencesNotStopped(t *testing.T) {
+	checkKeeperReplay(t, testKeeperReplayCase{
+		name:    "not stopped",
+		change:  func(db *testKeeperRestartDb) { db.prior.State = enclaveStopping },
+		wantErr: ErrEnclaveConflict,
+		holds:   0, releases: 0, creates: 0,
+	})
+}
+
+// Require available funds before placing another hold.
+func TestEnclaveKeeperReplayFencesUnfunded(t *testing.T) {
+	checkKeeperReplay(t, testKeeperReplayCase{
+		name:    "unfunded",
+		change:  func(db *testKeeperRestartDb) { db.funds = 0 },
+		wantErr: ErrEnclaveConflict,
+		holds:   0, releases: 0, creates: 0,
+	})
+}
+
+// Account suspension blocks a new reservation.
+func TestEnclaveKeeperReplayFencesSuspended(t *testing.T) {
+	checkKeeperReplay(t, testKeeperReplayCase{
+		name:    "suspended",
+		change:  func(db *testKeeperRestartDb) { db.account = model.ComputeAccountStateSuspended },
+		wantErr: ErrEnclaveConflict,
+		holds:   0, releases: 0, creates: 0,
+	})
+}
+
+// Close an accepted request if the lease claim loses restart authority.
+func TestEnclaveKeeperReplayFencesAfterAcceptance(t *testing.T) {
+	checkKeeperReplay(t, testKeeperReplayCase{
+		name:    "after acceptance",
+		change:  func(db *testKeeperRestartDb) { db.revokeOnClaim = true },
+		wantErr: ErrEnclaveProvider,
+		holds:   0, releases: 1, creates: 0,
+	})
+}
+
+// Release the hold when eligibility changes before creation.
+func TestEnclaveKeeperReplayFencesAfterHold(t *testing.T) {
+	checkKeeperReplay(t, testKeeperReplayCase{
+		name:    "after hold",
+		change:  func(db *testKeeperRestartDb) { db.revokeOnCreating = true },
+		wantErr: ErrEnclaveProvider,
+		holds:   1, releases: 1, creates: 0,
+	})
+}
+
+// A replay may create a room only while its predecessor and funding still qualify.
+func checkKeeperReplay(t *testing.T, tc testKeeperReplayCase) {
+	t.Helper()
+	t.Log(tc.name)
+	rooms, db, provider, holds, request := pendingKeeperReplay(t)
+	if tc.change != nil {
+		tc.change(db)
+	}
+	record, err := rooms.Start(t.Context(), request)
+	if !errors.Is(err, tc.wantErr) || db.inserts != 1 || holds.holds != tc.holds || holds.releases != tc.releases || provider.createCount != tc.creates {
+		t.Fatalf("replay: err %v inserts %d holds %d releases %d creates %d", err, db.inserts, holds.holds, holds.releases, provider.createCount)
+	}
+	if tc.releases != 0 && (record == nil || !record.VmGone || record.State != enclaveFailed || record.StateCause != EnclaveCauseProvisioningRefused) {
+		t.Fatal("revoked dispatch did not close its claim")
 	}
 }
 

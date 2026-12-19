@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Reject duplicate decoded keys and preserve exact decimals in reader receipts.
 package sidecar
 
 import "testing"
