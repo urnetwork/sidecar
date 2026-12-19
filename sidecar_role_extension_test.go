@@ -120,7 +120,7 @@ func TestForwardingLegRefusesRecordAndPeerStreamStores(t *testing.T) {
 		Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Kind: uint32(RecordKindSessionEntry)}},
 		Body:   body,
 	}
-	if fields, err := recordExportSessionLine(nil, nil, entry, &Redactor{}); fields != nil || !errors.Is(err, ErrRecordExportArgs) {
+	if fields, err := recordExportPrivateLine(nil, nil, entry, &Redactor{}, nil); fields != nil || !errors.Is(err, ErrRecordExportArgs) {
 		t.Errorf("exporting a session body returned %v, %v", fields, err)
 	}
 	if id, err := reserveStoredStreamIds(nil); id != 0 || !errors.Is(err, errSubprotocolClosed) {
