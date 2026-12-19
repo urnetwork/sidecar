@@ -79,6 +79,7 @@ type harnessToolSchema struct {
 	bounds               []harnessToolSchemaBound
 	minLength, maxLength *int
 	minItems, maxItems   *int
+	uniqueItems          bool
 	pattern              *regexp.Regexp
 	patternText          string
 }
@@ -126,6 +127,14 @@ func compileHarnessToolSchema(value any) *harnessToolSchema {
 	schema := &harnessToolSchema{}
 	for _, name := range slices.Sorted(maps.Keys(object)) {
 		if !schema.set(name, object[name]) {
+			return nil
+		}
+	}
+	// The published uniqueness constraint is for arrays of strings. Refuse shapes
+	// that would require equality over other JSON values.
+	if _, present := object["uniqueItems"]; present {
+		if !slices.Equal(schema.types, []string{"array"}) || schema.items == nil ||
+			!slices.Equal(schema.items.types, []string{"string"}) {
 			return nil
 		}
 	}
@@ -178,6 +187,10 @@ func (self *harnessToolSchema) set(name string, value any) bool {
 	case "items":
 		self.items = compileHarnessToolSchema(value)
 		return self.items != nil
+	case "uniqueItems":
+		var ok bool
+		self.uniqueItems, ok = value.(bool)
+		return ok
 	case "enum":
 		var ok bool
 		self.enum, ok = harnessToolSchemaEnum(value)
@@ -326,9 +339,23 @@ func (self *harnessToolSchema) check(value any, subject string, limit int) strin
 			return issue
 		}
 		if self.items != nil {
+			var seen map[string]bool
+			if self.uniqueItems {
+				seen = make(map[string]bool, len(value))
+			}
 			for _, item := range value {
 				if issue := self.items.check(item, subject+" item", limit); issue != "" {
 					return issue
+				}
+				if seen != nil {
+					text, ok := item.(string)
+					if !ok {
+						return subject + " item must have type string."
+					}
+					if seen[text] {
+						return subject + " must have unique items."
+					}
+					seen[text] = true
 				}
 			}
 		}
