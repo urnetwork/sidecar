@@ -40,29 +40,28 @@ func TestIndexMailMaskAcrossBoundaries(t *testing.T) {
 		{name: "long-link", subject: "ordinary", body: "https://vendor.example/reset?token=" + strings.Repeat("pQ751", 500) + "zXta42 Lisbon", secrets: []string{"pQ751", "zXta42"}},
 		{name: "binary", subject: "ordinary", body: "\xff\xffYour code is 123456. Lisbon", secrets: []string{"123456"}},
 	} {
-		t.Run(row.name, func(t *testing.T) {
-			content := []byte("Subject: " + row.subject + "\r\nFrom: noreply@example.org\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + row.body + strings.Repeat(" ", 620))
-			before := bytes.Clone(content)
-			whole, _ := testIndexWholeDocuments(t, true, path, content, settings)
-			stream := testIndexStreamMail(t, path, content, settings, func(int) int { return 1 })
-			if differences := testIndexStreamDifferences(t, whole, stream); 0 < len(differences) {
-				t.Fatalf("whole and streamed mail differ in %d places", len(differences))
-			}
-			ordinary := false
-			for _, document := range indexExtractMail(path, content, settings) {
-				for _, field := range document.Fields {
-					for _, secret := range row.secrets {
-						if bytes.Contains(field, []byte(secret)) {
-							t.Fatal("a sign-in secret reached an index field")
-						}
+		t.Log(row.name)
+		content := []byte("Subject: " + row.subject + "\r\nFrom: noreply@example.org\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + row.body + strings.Repeat(" ", 620))
+		before := bytes.Clone(content)
+		whole, _ := testIndexWholeDocuments(t, true, path, content, settings)
+		stream := testIndexStreamMail(t, path, content, settings, func(int) int { return 1 })
+		if differences := testIndexStreamDifferences(t, whole, stream); 0 < len(differences) {
+			t.Fatalf("whole and streamed mail differ in %d places", len(differences))
+		}
+		ordinary := false
+		for _, document := range indexExtractMail(path, content, settings) {
+			for _, field := range document.Fields {
+				for _, secret := range row.secrets {
+					if bytes.Contains(field, []byte(secret)) {
+						t.Fatal("a sign-in secret reached an index field")
 					}
-					ordinary = ordinary || bytes.Contains(field, []byte("Lisbon"))
 				}
+				ordinary = ordinary || bytes.Contains(field, []byte("Lisbon"))
 			}
-			if !ordinary || !bytes.Equal(content, before) {
-				t.Fatal("lost ordinary text or changed the source message")
-			}
-		})
+		}
+		if !ordinary || !bytes.Equal(content, before) {
+			t.Fatal("lost ordinary text or changed the source message")
+		}
 	}
 }
 
