@@ -416,7 +416,8 @@ func testUrHarnessWorkCloseWithoutDrain(t *testing.T, reply *sidecar.HarnessClos
 	}
 }
 
-// Compatibility with an older poll that supplies only ordinary events.
+// The thread status is separate from the event stream. An older poll
+// still renders its ordinary events without adding a work snapshot.
 func TestUrHarnessWorkOldPollKeepsOrdinaryOutput(t *testing.T) {
 	fake := newTestUrHarnessDaemon()
 	fake.queue(1, true, fmt.Sprintf(`{"type":"queue_update","agent":%q,"seq":1,"steering":["hi"],"followUp":[]}`,
@@ -424,7 +425,7 @@ func TestUrHarnessWorkOldPollKeepsOrdinaryOutput(t *testing.T) {
 	stdout, _, wait := testUrHarnessWorkCommand(t, fake)
 	wait()
 	want := fmt.Sprintf("helper on engy-glm-5.2-high, run %s. Type to prompt; /help lists the commands.\n"+
-		"⋯ queued: 1 to steer, 0 to follow up\nthe run is closed\n", fake.agent.Run)
+		"Left open unavailable\n⋯ queued: 1 to steer, 0 to follow up\nthe run is closed\n", fake.agent.Run)
 	if got := stdout.String(); got != want {
 		t.Fatalf("old poll output: %q, want %q", got, want)
 	}

@@ -25,6 +25,10 @@ func testInstallFile(t *testing.T, path, content string, mode os.FileMode) {
 	if err := os.WriteFile(path, []byte(content), mode); err != nil {
 		t.Fatal(err)
 	}
+	// The caller's umask can remove bits that the installer must preserve.
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // No host search paths, inherited configuration variables or ambient process ancestry.
