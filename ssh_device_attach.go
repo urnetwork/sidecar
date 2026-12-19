@@ -288,7 +288,7 @@ func (self *sshDeviceLink) sessionArgs(grant *sshDeviceGrant) *HarnessRemoteSess
 // Negotiate a single purpose. A second proof cannot widen a verified
 // mode or authorize another command, even if both signatures are valid.
 func sshVerifiedSession(command string, link *sshDeviceLink) (Id, bool) {
-	if link == nil || link.launchOnly && link.hostsOnly ||
+	if link == nil || link.joinOnly != (Id{}) || link.launchOnly && link.hostsOnly ||
 		sshRequestedManagement(link) && (link.hostsOnly || link.launchOnly || command != "ur harness rpc --manage") {
 		return Id{}, false
 	}
