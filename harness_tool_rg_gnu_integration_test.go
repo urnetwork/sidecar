@@ -108,7 +108,7 @@ func TestHarnessRgGnuIntegration(t *testing.T) {
 	for index, name := range names {
 		registered, spec, ok := world.harness.Tools().Tool(name, HarnessProfileLocal)
 		declared := requests[0].Tools[index]
-		if !ok || spec != specs[name] || declared.Name != name || string(declared.Schema) != string(registered.Schema()) {
+		if !ok || spec != specs[name] || declared.Name != name || string(declared.Schema) != string(testHarnessJobDeclaration(t, registered.Schema())) {
 			t.Errorf("tool %s was declared as %+v with spec %+v", name, declared, spec)
 		}
 	}
