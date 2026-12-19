@@ -18,11 +18,10 @@
 //   - The device's keychain namespace for its cloud keys and kept credentials is an in-memory SidecarSecrets of the
 //     world's, which the wizard's keyring and credential store alone read. Every credential identifier a sign-in makes is
 //     a secret of the Net's privacy capture, so §22.7's scan finds one that reaches CC1 to CC5.
-//   - A wizard is made for each call, so what a call holds in memory, its invite above all, ends with it, as a kill of
-//     ur daemon's would. Its console wait gives up the baton (BarrierDriver.Blocking), so a schedule moves the clock
-//     past it. A world that makes enclaves (CloudWorldSettings.Enclaves, cloud_fake_tee.go) keeps its wizard from the
-//     first call, as ur daemon keeps one per hosted Sidecar (cli/cloud_methods.go), since an enclave's pass, filing and
-//     sealed settings live in the wizard's memory alone; DropWizard drops it.
+//   - The daemon keeps one wizard per device until DropWizard, as ur daemon does (cli/cloud_methods.go). A direct
+//     create waiting for admission must remember to wait for its result on resume. A standalone wizard for a crash
+//     schedule starts fresh each time (Wizard). Its console wait gives up the baton (BarrierDriver.Blocking), so a
+//     schedule moves the clock past it.
 //   - A VM boots as soon as the cloud made it (AutoBoot): its Sidecar enrolls from the invite in its metadata and its
 //     boot line is on the console before create reads it. A schedule that keeps a VM from booting turns AutoBoot off
 //     and boots it with BootVm, with the invite its metadata holds then. An enclave kind's VM, B and the nonce in its
@@ -168,6 +167,9 @@ type CloudWorld struct {
 	credentials *sidecar.CloudCredentialStore
 	stacks      *CloudWorldStacks
 
+	wizardLock sync.Mutex
+	wizard     *sidecar.CloudWizard
+
 	stateLock   sync.Mutex
 	sequence    uint64
 	autoBoot    bool
@@ -220,12 +222,12 @@ func NewCloudWorld(t AdmissionT, net *Net, settings *CloudWorldSettings) *CloudW
 			granted: map[string][]sidecar.Id{}, lost: map[string]int{}, replaced: make(chan struct{}),
 		}
 	}
-	// ur daemon's cloud methods, each call on a wizard of its own
+	// ur daemon's cloud methods on the device's wizard
 	backends := &sidecar.DaemonCloudBackends{Wizard: func(running *sidecar.Sidecar) (*sidecar.CloudWizard, error) {
 		if running != self.Host.Sidecar.Sidecar() {
 			return nil, errors.New("the world's wizard runs on its device alone")
 		}
-		return self.Wizard()
+		return self.daemonWizard()
 	}}
 	for _, method := range sidecar.DaemonCloudMethods(backends) {
 		if err := self.Host.Daemon.RegisterMethod(method); err != nil {
@@ -310,19 +312,36 @@ func (self *CloudWorld) next() uint64 {
 	return self.sequence
 }
 
-// A wizard on the device, as ur daemon makes one for a call: its stacks, keys and kept credentials the world's, its
-// clock the Net's, its console wait giving up the baton. A world that makes enclaves answers the one it keeps, with
-// the device's enclave provider (the file's comment).
+// A fresh wizard for each ordinary FS-143 or FS-144 attempt. The invite in memory disappears with the attempt.
+// An enclave's pass, admission and sealed settings belong to the daemon's wizard across calls.
 func (self *CloudWorld) Wizard() (*sidecar.CloudWizard, error) {
-	if wizard, ok := self.keptWizard(); ok {
-		return wizard, nil
+	if self.enclaves != nil {
+		return self.daemonWizard()
+	}
+	return self.newWizard()
+}
+
+// As in urCloudWizardCache, concurrent calls on this device share the first successfully built wizard.
+func (self *CloudWorld) daemonWizard() (*sidecar.CloudWizard, error) {
+	self.wizardLock.Lock()
+	defer self.wizardLock.Unlock()
+	if self.wizard != nil {
+		return self.wizard, nil
 	}
 	wizard, err := self.newWizard()
 	if err != nil {
 		return nil, err
 	}
-	self.keepWizard(wizard)
+	self.wizard = wizard
 	return wizard, nil
+}
+
+// A daemon restart loses in-memory progress and any enclave's pass, filing and sealed settings. The stack records
+// and the device's kept credentials survive.
+func (self *CloudWorld) DropWizard() {
+	self.wizardLock.Lock()
+	defer self.wizardLock.Unlock()
+	self.wizard = nil
 }
 
 // A new wizard on the device (Wizard).
