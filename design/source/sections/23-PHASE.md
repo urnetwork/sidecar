@@ -181,7 +181,8 @@ M8       wake dispatch and token revisions (§18); receiver coverage and its   F
                                                                               22.9's OS backups row (owner decision
                                                                               816); FS-142's cloud case, FS-143 to
                                                                               FS-145 and 22.9's clouds row (owner
-                                                                              decision 817)
+                                                                              decision 817); FS-129's wakes
+                                                                              (QD-1562)
 M9       the SMTP server-state relation (§14); 22.10's M9 evidence; the       FS-31; FS-123; FS-42's M9 step (a
          send-capability and result model (§14, §15, §18); deposits' sender   revoked sender's DKIM selectors);
          retries to Community and a paired device's sends through the         FS-137's send and deposit cases and
