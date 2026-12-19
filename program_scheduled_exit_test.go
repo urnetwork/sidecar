@@ -1,0 +1,190 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The authorized path uses the real checker, budget ledger, journal
+// and approval gate. Every provider and message in this file is local.
+package sidecar
+
+import (
+	"errors"
+	"slices"
+	"testing"
+)
+
+// A scheduled request for an unapproved model of the same provider
+// cannot borrow the person's ordinary acknowledgment or ask them.
+func TestScheduledModelNotCoveredFailsDisclosureRequired(t *testing.T) {
+	start := testScheduledOrigin()
+	const approved = "engy-glm-5.2-off"
+	start.Approval.Agents[0].Model = approved
+	start.Approval.Agents[0].DisclosureVersion = 2
+	run := start.origin()
+	world := newTestInferCheckWorld(t, nil)
+	world.acks.acknowledge("inference:engy", 2)
+	ctx := run.modelContext(t.Context(), approved)
+	request := testInferRunRequest("engy-glm-5.2-high", run.root)
+	testInferDisclosureRequired(t, world.router.Check(ctx, request), InferDisclosureReasonUnacknowledged)
+	request.Model = approved
+	request.RunId = new(Id)
+	*request.RunId = NewId()
+	testInferDisclosureRequired(t, world.router.Check(ctx, request), InferDisclosureReasonUnacknowledged)
+	if world.dispatched() != 0 || len(world.asker.asked()) != 0 {
+		t.Fatal("an uncovered call reached a provider or a person")
+	}
+}
+
+// The router consumes the approved provider version for this occurrence
+// alone. Neither a later schedule nor an ordinary caller inherits it.
+func TestScheduledApprovedDisclosureCoversItsRunsOnly(t *testing.T) {
+	start := testScheduledOrigin()
+	const model = "engy-glm-5.2-off"
+	start.Approval.Agents[0].Model = model
+	start.Approval.Agents[0].DisclosureVersion = 2
+	run := start.origin()
+	world := newTestInferCheckWorld(t, nil)
+	ctx := run.modelContext(t.Context(), model)
+	if err := world.router.Check(ctx, &InferRequest{Model: model}); err != nil {
+		t.Fatal("scheduled model preflight", err)
+	}
+	events, err := world.router.Infer(ctx, testInferRunRequest(model, run.root))
+	if err != nil {
+		t.Fatal("approved occurrence", err)
+	}
+	all := testInferDrain(t, events)
+	if len(all) == 0 || all[len(all)-1].Kind != InferEventEnd {
+		t.Fatal("the approved call did not complete")
+	}
+	testInferDisclosureRequired(t, world.router.Check(t.Context(), testInferRunRequest(model, run.root)), InferDisclosureReasonUnacknowledged)
+	start.RunId = NewId()
+	start.ApprovalId = NewId()
+	start.Approval.Schedule.ScheduleId = NewId()
+	start.Approval.Agents[0].DisclosureVersion = 1
+	stale := start.origin()
+	testInferDisclosureRequired(t, world.router.Check(stale.modelContext(t.Context(), model),
+		testInferRunRequest(model, stale.root)), InferDisclosureReasonUnacknowledged)
+	if world.dispatched() != 1 || len(world.asker.asked()) != 0 {
+		t.Fatal("the authorization escaped its approved occurrence")
+	}
+}
+
+// A live budget increase needs the person's decision even before the
+// scheduled call has spent its existing allowance. No extra use exists.
+func TestScheduledRaisePauses(t *testing.T) {
+	env := newTestScheduledApproval(t)
+	stored := testComputeStored(t, SidecarActionComputeBudgetRaise)
+	request := env.pendingRequest(env.gate.Authorize(env.ctx, env.action(stored), nil))
+	if request.Action.PayloadSha256() != stored.PayloadSha256() ||
+		len(env.state(request.ApprovalId()).Reserves) != 0 || env.local.pairs != 0 || env.signatures != 0 {
+		t.Fatal("budget change received a standing use")
+	}
+}
+
+// An allowed tool cannot confer personal authority over a machine or
+// budget. Exercise the ordinary inbox even with a clean scheduled run.
+func TestScheduledKinds19To22Pause(t *testing.T) {
+	for _, kind := range []SidecarActionKind{SidecarActionEnclaveCreate, SidecarActionEnclaveEgressDirect,
+		SidecarActionComputeBudgetRaise, SidecarActionEnclaveDelete} {
+		env := newTestScheduledApproval(t)
+		stored := testComputeStored(t, kind)
+		request := env.pendingRequest(env.gate.Authorize(env.ctx, env.action(stored), nil))
+		runs, effects := env.effect.counts()
+		if request.Action.PayloadSha256() != stored.PayloadSha256() || runs != 0 || effects != 0 ||
+			env.local.pairs != 0 || env.signatures != 0 || env.log.filedCount() != 1 {
+			t.Fatalf("kind %d escaped the person's decision", kind)
+		}
+	}
+}
+
+// Start a native occurrence with only the specified tools. Its prompts,
+// ledger and K-86 settlement use the same scheduler as the daemon.
+func testScheduledExitAgent(t *testing.T, world *harnessTestWorld, amount uint64, tools ...string) (*programScheduledRun, HarnessAgent) {
+	t.Helper()
+	start, _, _ := testScheduledExecution(t)
+	start.Approval.Agents[0].Model = harnessTestModel
+	start.Approval.Tools = tools
+	start.Approval.RunBudget.Amount = amount
+	start.Approval.MonthBudget.Amount = 2 * amount
+	run := start.origin()
+	run.clock = world.clock
+	if err := run.begin(start, DefaultProgramSettings()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(run.close)
+	agent, err := world.harness.NewAgent(run.bind(t.Context()), &HarnessAgentSpec{Name: "entry", Program: &run.program,
+		Model: harnessTestModel, Tools: tools})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run, agent
+}
+
+// A charged first call consumes the entire allowance. The next prompt
+// ends the occurrence without dispatching or retaining a new hold.
+func TestScheduledBudgetReachedStops(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	run, agent := testScheduledExitAgent(t, world, harnessRunBudgetTestWorstCase)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessRunBudgetTextCall("first", harnessRunBudgetTestWorstCase), harnessTextCall("must not run"))
+	for i, reason := range []string{HarnessStopEnded, HarnessStopError} {
+		if err := agent.PromptAs(run.bind(t.Context()), &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: run}, "report", nil); err != nil {
+			t.Fatal(i, err)
+		}
+		events := waitHarnessTurnStop(t, agent, log, reason)
+		if i == 1 {
+			var message string
+			events[len(events)-1].Decode("errorMessage", &message)
+			if !harnessRunBudgetRefusal(message) {
+				t.Fatal("unexpected terminal refusal", message)
+			}
+		}
+	}
+	if err := run.wait(t.Context()); !errors.Is(err, ErrProgramScheduledStopped) ||
+		len(world.router.made()) != 1 || world.runBudgets.holds() != 0 ||
+		world.runBudgets.room(run.root, harnessRunBudgetTestWorstCase) != 0 {
+		t.Fatal("a refused turn changed the ledger or the run outcome", err)
+	}
+}
+
+// The taint from the real mail tool precedes both the journal's summary
+// and its one local notice. No outward action or extra turn is needed.
+func TestScheduledDigestRunsToTheEnd(t *testing.T) {
+	mail := newTestHarnessMail(t, nil)
+	messages := testHarnessMailSummaryMessages(t, mail)
+	world := newTestHarnessMailSummaryWorld(t, mail)
+	run, agent := testScheduledExitAgent(t, world, 2*harnessRunBudgetTestWorstCase, HarnessToolMailList)
+	log := harnessCollect(t, agent)
+	answer := "Review the newest message " + messages[0].Id + " this morning."
+	world.router.script(harnessToolsCall([3]string{"list", HarnessToolMailList, `{"unread":true}`}), harnessTextCall(answer))
+	if err := agent.PromptAs(run.bind(t.Context()), &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: run}, "summarize unread mail", nil); err != nil {
+		t.Fatal(err)
+	}
+	events := waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
+	if err := run.wait(t.Context()); err != nil || !world.runs.Tainted(run.root) || len(world.router.made()) != 2 {
+		t.Fatal("the digest did not complete as one tainted occurrence", err)
+	}
+	notices := 0
+	for _, event := range events {
+		if event.Type == HarnessEventCallParked {
+			t.Fatal("the local summary paused")
+		}
+		if notice := event.MailSummary(); notice != nil {
+			notices++
+			if notice.Text != answer || !slices.Equal(notice.Cited, []string{messages[0].Id}) {
+				t.Fatal("the notice does not match the completed digest")
+			}
+		}
+	}
+	world.journal.stateLock.Lock()
+	defer world.journal.stateLock.Unlock()
+	roots, summaries := 0, 0
+	for _, node := range world.journal.runNodes[run.root] {
+		if node.scheduleId != nil && *node.scheduleId == run.schedule && node.ProgramId != nil && *node.ProgramId == run.program {
+			roots++
+		}
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant && message.Text() == answer && node.Tainted {
+			summaries++
+		}
+	}
+	if roots != 1 || summaries != 1 || notices != 1 {
+		t.Fatal("unexpected scheduled roots, tainted summaries or notices", roots, summaries, notices)
+	}
+}
