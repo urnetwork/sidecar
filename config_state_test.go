@@ -167,12 +167,17 @@ func newTestConfigNetOf(t testing.TB, networkLabel string) *testConfigNet {
 // newTestConfigNetOf's network whose reader under test runs a log of settings: the prefix rules' tests, say, which run
 // the log with the rules on (acl_prefix_dark_test.go).
 func newTestConfigNetWith(t testing.TB, networkLabel string, settings *ConfigLogSettings) *testConfigNet {
+	return newTestConfigNetAt(t, networkLabel, settings, testConfigStartMs)
+}
+
+// Set the signed genesis within the synthetic policy's validity window.
+func newTestConfigNetAt(t testing.TB, networkLabel string, settings *ConfigLogSettings, startMs int64) *testConfigNet {
 	self := &testConfigNet{
 		t:             t,
 		networkId:     testConfigId(networkLabel),
 		ownerMemberId: testConfigId("owner member"),
 		source:        newTestConfigRowsSource(),
-		timeMs:        testConfigStartMs,
+		timeMs:        startMs,
 		statesAt:      map[uint64]*ConfigState{},
 		verdicts:      map[uint64]ConfigVerdict{},
 	}
@@ -183,7 +188,7 @@ func newTestConfigNetWith(t testing.TB, networkLabel string, settings *ConfigLog
 		OwnerMemberId:          self.ownerMemberId.Bytes(),
 		OwnerSidecarId:         self.owner.sidecarId.Bytes(),
 		OwnerIdentityPublicKey: self.owner.publicKey(),
-		TimeMs:                 testConfigStartMs,
+		TimeMs:                 startMs,
 	}
 	self.signedGenesis = self.sign(self.owner, bridge.SignedType_SIGNED_GENESIS, genesis)
 	self.chain = bridge.GenesisChain(self.signedGenesis)

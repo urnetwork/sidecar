@@ -31,6 +31,8 @@ import (
 
 // What one command runs with.
 type GitRunArgs struct {
+	// Installed only by the local Harness, never by the command parser.
+	observedBranch func(*GitRepository, *GitCommitResult, *GitPushResult)
 	// The worktree's file system, its root the worktree: an empty one for clone and init, which make one there.
 	FileSystem GitFileSystem
 	// The worktree's directory as messages name it.
@@ -500,6 +502,9 @@ func gitRunCommit(ctx context.Context, args *GitRunArgs, settings *GitSettings, 
 		return nil
 	case err != nil:
 		return err
+	}
+	if args.observedBranch != nil {
+		args.observedBranch(repository, result, nil)
 	}
 	out.out(result.Lines(repository.objects, settings)...)
 	return nil
@@ -1095,6 +1100,9 @@ func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 		return nil
 	case err != nil:
 		return err
+	}
+	if args.observedBranch != nil {
+		args.observedBranch(repository, nil, result)
 	}
 	out.err(GitPushLines(repository.Remote(), result, nil)...)
 	if pushArgs.SetUpstream && !result.UpToDate {

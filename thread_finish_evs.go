@@ -21,6 +21,7 @@ type threadMemberAccess func(ctx context.Context, v *ThreadVersion) (*GitEvsArgs
 
 // One fresh runner per approved item. An inspection carries no persistent state or write access.
 type threadMemberFinish struct {
+	program  *programBranchProof
 	access   threadMemberAccess
 	settings *ThreadSettings
 	version  *ThreadVersion
@@ -30,15 +31,16 @@ type threadMemberFinish struct {
 
 // The two ref histories and the exact checked tree. Nothing here is shared between repositories.
 type threadMemberMerge struct {
-	git      *GitRepository
-	vault    *EvsRepo
-	branch   *EvsGitReplayState
-	target   *EvsGitReplayState
-	overlay  *protocol.EvsOverlay
-	tree     EvsGitOid
-	updated  bool
-	conflict bool
-	client   Id
+	scheduledCheck func(*EvsVerifiedStatement, *protocol.EvsSealedMetadata) error
+	git            *GitRepository
+	vault          *EvsRepo
+	branch         *EvsGitReplayState
+	target         *EvsGitReplayState
+	overlay        *protocol.EvsOverlay
+	tree           EvsGitOid
+	updated        bool
+	conflict       bool
+	client         Id
 }
 
 // Replay one exact named ref to its current authenticated head. A stopped or deleted tip cannot
@@ -59,6 +61,11 @@ func (self *threadMemberMerge) replayRef(ctx context.Context, args *GitEvsArgs, 
 		provenance: func(ctx context.Context, ref Id, statement *EvsVerifiedStatement, metadata *protocol.EvsSealedMetadata) error {
 			if err := gate.see(ctx, ref, statement.Statement, metadata); err != nil {
 				return err
+			}
+			if self.scheduledCheck != nil && ref == id {
+				if err := self.scheduledCheck(statement, metadata); err != nil {
+					return err
+				}
 			}
 			if visit != nil && ref == id {
 				return visit(statement)
@@ -105,7 +112,12 @@ func (self *threadMemberFinish) read(ctx context.Context, v *ThreadVersion) (*th
 		return nil, ErrThreadInvalid
 	}
 	t := v.Thread
-	if !t.Found || v.Flagged || v.Forked || t.Source.Kind != ThreadSourceRun || t.What != ThreadWhatWorkspace || t.Source.RunId == nil ||
+	if self.program != nil {
+		if !self.program.observed() || self.program.version.EntryId != v.EntryId || self.program.version.Thread.Id != t.Id ||
+			self.program.current(ctx) != nil {
+			return nil, ErrProgramScheduleRefused
+		}
+	} else if !t.Found || v.Flagged || v.Forked || t.Source.Kind != ThreadSourceRun || t.What != ThreadWhatWorkspace || t.Source.RunId == nil ||
 		t.Source.AgentId == nil || t.Where.Oid == nil || t.Where.Branch != "ur/"+threadReviewId(*t.Source.RunId)+"/open" {
 		return nil, ErrThreadReviewChanged
 	}
@@ -121,7 +133,21 @@ func (self *threadMemberFinish) read(ctx context.Context, v *ThreadVersion) (*th
 		return nil, ErrGitNotConnected
 	}
 	snapshot := &threadMemberMerge{git: newThreadMergeRepository(nil, self.settings.ArchiveByteCount), vault: args.Evs.Repo(url.RepoId), client: client}
+	verifiedSource := false
+	if self.program != nil {
+		snapshot.scheduledCheck = func(statement *EvsVerifiedStatement, meta *protocol.EvsSealedMetadata) error {
+			if err := self.program.checkPush(statement, meta); err != nil {
+				return err
+			}
+			verifiedSource = true
+			return nil
+		}
+	}
 	snapshot.branch, _, err = snapshot.replay(ctx, args, t.Where.Branch)
+	snapshot.scheduledCheck = nil
+	if self.program != nil && !verifiedSource {
+		return nil, ErrThreadReviewChanged
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -231,6 +257,11 @@ func (self *threadMemberFinish) Check(ctx context.Context, step ThreadFinishStep
 // Recheck both heads and the active member before signing. The publish attempt must still be a
 // compare-and-swap of this reviewed target. Never rebase a changed destination inside the effect.
 func (self *threadMemberFinish) current(ctx context.Context) error {
+	if self.program != nil {
+		if err := self.program.current(ctx); err != nil {
+			return err
+		}
+	}
 	snap := self.prepared
 	args, client, err := self.access(ctx, self.version)
 	if err != nil {
@@ -288,6 +319,13 @@ func (self *threadMemberFinish) Publish(ctx context.Context, s ThreadFinishStep,
 			}
 			return self.current(ctx)
 		}}
+	if self.program != nil {
+		agent := self.program.running.AgentId()
+		update.AgentId = &agent
+		if err := self.program.current(ctx); err != nil {
+			return nil, err
+		}
+	}
 	pushed, err := EvsGitPublish(ctx, update)
 	if err != nil {
 		return nil, err
