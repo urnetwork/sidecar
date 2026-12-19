@@ -22,7 +22,6 @@ import (
 var (
 	urEnclaveStartSsh     func(context.Context, *sidecar.Sidecar, netip.Addr, *sidecar.EnclaveHostKeySocket) (*sidecar.EnclaveDaemonService, error)
 	urEnclaveBuildHarness func(*sidecar.Sidecar, *sidecar.EnclaveContainer, func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), func()) (*urEnclaveHarness, error)
-	urEnclaveStartIndexer func(context.Context, *sidecar.Sidecar, netip.Addr) (*sidecar.EnclaveDaemonIndexer, error)
 )
 
 // One Harness hosted outside the agents' container, with the port the container reaches through its own socket.
@@ -191,11 +190,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 			},
 		}
 	}
-	if urEnclaveStartIndexer != nil {
-		args.StartIndexer = func(ctx context.Context, address netip.Addr) (*sidecar.EnclaveDaemonIndexer, error) {
-			return urEnclaveStartIndexer(ctx, running, address)
-		}
-	}
+	bindUrEnclaveIndexer(args, running)
 	daemon, err = sidecar.NewEnclaveDaemon(args)
 	if err != nil {
 		return err

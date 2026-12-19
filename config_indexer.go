@@ -418,11 +418,10 @@ func configApplySponsorSet(next *configStateBuilder, statement *configStatement)
 //	E6  R a team repo (general, which a group inbox is, record, team_record, the directory): network is in
 //	    scopes(d), or member is and d and p are untagged devices of one member
 //
-// So a member's own vault and mailbox go only to that member's consented indexers, a vault another member shared goes
-// only to its owner's, the audit reader, which is neither an owner's device nor a share's subject, gets none, and a
-// tagged device indexer answers team repos only, at network scope. Under §11.10 the network's designated
-// indexer enclave may also answer its grantor's own mailbox under an exact live seat (QD-2174). A kind this
-// code does not know answers none.
+// Under ordinary E5 a vault or mailbox goes only to its owner's consented indexers. The audit reader gets
+// none. Tagged device indexers answer team repos at network scope. Under §11.10 the network's designated
+// indexer enclave may also answer its grantor's own mailbox under an exact live seat (QD-2174). Unknown
+// kinds have no indexers.
 //
 // services opens a designation's sealed services, the caller holding the key of the config's generation
 // (ConfigIndexerServicesOpener); a designation it cannot open serves no search.

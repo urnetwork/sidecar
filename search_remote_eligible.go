@@ -29,6 +29,8 @@
 // through ConfigState.SearchIndexersFor (TEAM-M10-02), the indexer passing the requester as searcher and finding its
 // own id in the answer, so E1 and E2 are judged for it by the same code.
 //
+// QD-2174 permits a direct, live seat for one owner mailbox under the verified network indexer
+// designation. The grantor stays the only eligible requesting member for that exception.
 // Nothing here creates, derives or unwraps a key. Pure functions of the state they are given.
 
 package sidecar
