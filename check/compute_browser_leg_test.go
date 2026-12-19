@@ -59,7 +59,7 @@ var computeSdkSurfaceTypes = []string{
 // Sidecar itself is shared. Restrict only the entry points to the compute surface.
 var computeSdkSurfaceAccessors = []string{
 	"Programs", "NewHarness", "RemoteHarnesses", "Compute", "Plans", "ModelEgresses", "Models", "HarnessRuns",
-	"Enclaves", "OpenSsh", "Agents", "Calendar", "Connections", "SetConnectHost", "Listeners",
+	"Enclaves", "OpenSsh", "PreviewRootSsh", "OpenConfirmedRootSsh", "Agents", "Calendar", "Connections", "SetConnectHost", "Listeners",
 	"Disclosures", "AckDisclosure", "AckNetworkDisclosure", "SetLocalInferenceHost", "AutoApprovals",
 	"Support", "Threads", "Redactions", "HumanInputs", "Files", "SetFileHost", "SetSafetyClassifierHost",
 }
