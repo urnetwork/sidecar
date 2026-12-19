@@ -62,6 +62,18 @@ func dialMailDirectTest(t *testing.T, world *mailSessionTestWorld, listener *Mai
 // A session through the listener: the greeting, plaintext MAIL refused with 530, STARTTLS, then EHLO, the envelope and
 // DATA over TLS, deposited and answered 250, the trailer's MailIngress built from the connection.
 func TestMailDirectListenerDepositsAndAnswers250(t *testing.T) {
+	checkMailDirectDeposit(t, nil, 0)
+}
+
+// A sender offering only an older group still deposits through STARTTLS. The
+// receiver counts it once, just as it would a connection through the edge.
+func TestMailDirectListenerCountsAnOlderSender(t *testing.T) {
+	checkMailDirectDeposit(t, []tls.CurveID{tls.X25519}, 1)
+}
+
+// Complete the dialog and check the received message and local session count.
+func checkMailDirectDeposit(t *testing.T, groups []tls.CurveID, count uint64) {
+	t.Helper()
 	world := newMailSessionTestWorld(t, nil)
 	listener := newMailDirectTestListener(t, world, nil)
 	conn, _ := dialMailDirectTest(t, world, listener, "192.0.2.25")
@@ -85,7 +97,7 @@ func TestMailDirectListenerDepositsAndAnswers250(t *testing.T) {
 	}
 	command(plain, "MAIL FROM:<bounce@sender.example>", 530)
 	command(plain, "STARTTLS", 220)
-	tlsConn := tls.Client(conn, &tls.Config{ServerName: testMailReceiverServerName, InsecureSkipVerify: true})
+	tlsConn := tls.Client(conn, &tls.Config{ServerName: testMailReceiverServerName, CurvePreferences: groups, InsecureSkipVerify: true})
 	if err := tlsConn.HandshakeContext(world.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +107,9 @@ func TestMailDirectListenerDepositsAndAnswers250(t *testing.T) {
 	codes, messages := sender.data(message)
 	if code := <-codes; code != 250 {
 		t.Fatalf("reply %d %s", code, <-messages)
+	}
+	if got := world.receiver.OlderTlsSessionCount(); got != count {
+		t.Fatalf("counted %d older senders, want %d", got, count)
 	}
 	deposits := world.takenDeposits()
 	if len(deposits) != 1 || !bytes.Equal(deposits[0].message, message) {

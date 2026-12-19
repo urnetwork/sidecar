@@ -262,12 +262,14 @@ func (self *MailDirectListener) serveConn(ctx context.Context, conn net.Conn) {
 		tlsConn.Close()
 		return
 	}
+	state := tlsConn.ConnectionState()
+	self.args.Receiver.noteSenderHandshake(state)
 	senderIp := sender.Addr().Unmap()
 	ingress := &protocol.MailIngress{
 		Version:           mailFormatVersion,
 		SenderIp:          senderIp.AsSlice(),
 		SenderPort:        uint32(sender.Port()),
-		Sni:               dnsAsciiLower(tlsConn.ConnectionState().ServerName),
+		Sni:               dnsAsciiLower(state.ServerName),
 		EhloName:          ehloName,
 		ReceiveTimeMillis: uint64(max(self.clock.Now().UnixMilli(), 0)),
 	}

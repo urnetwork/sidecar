@@ -1170,6 +1170,51 @@ func TestTlsFrontNegotiatesX25519MLKEM768First(t *testing.T) {
 	}
 }
 
+// The front counts a visitor once per successful older-group handshake, even
+// on TLS 1.3. A failed handshake and a hybrid session contribute nothing.
+func TestTlsFrontCountsOlderVisitorSessions(t *testing.T) {
+	fixture := newTlsFrontFixture(t, nil)
+	refused := tlsFrontTestClientConfig(tlsAlpnHttp11)
+	refused.ServerName = tlsFrontTestOtherName
+	refused.MaxVersion = tls.VersionTLS12
+	if _, err := fixture.dialTls(refused, nil); err == nil {
+		t.Fatal("a hello for another name completed")
+	}
+	for _, test := range []struct {
+		version uint16
+		group   tls.CurveID
+		count   uint64
+	}{
+		{version: tls.VersionTLS13, group: tls.X25519MLKEM768, count: 0},
+		{version: tls.VersionTLS12, group: tls.X25519, count: 1},
+		{version: tls.VersionTLS13, group: tls.X25519, count: 2},
+	} {
+		config := tlsFrontTestClientConfig(tlsAlpnHttp11)
+		config.MaxVersion = test.version
+		config.CurvePreferences = []tls.CurveID{test.group}
+		conn, err := fixture.dialTls(config, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state := conn.ConnectionState(); state.Version != test.version || state.CurveID != test.group {
+			t.Fatalf("version %x, group %v", state.Version, state.CurveID)
+		}
+		// Wait for the server to finish the handshake and serve this stream.
+		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+tlsFrontTestServerName+"\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		fixture.backend.nextRequest(t)
+		if got := fixture.front.OlderTlsSessionCount(); got != test.count {
+			t.Fatalf("after %v: counted %d older sessions, want %d", test.group, got, test.count)
+		}
+	}
+}
+
 // §9.5's registration: protocol tls, the signed mode, what it serves, and acme-tls/1 while a challenge is pending.
 func TestTlsFrontListenSettings(t *testing.T) {
 	target := &TlsFrontTarget{Name: tlsFrontTestName, AppMode: "raw", Alpn: []string{"mqtt"}, MaxStreams: 32}
