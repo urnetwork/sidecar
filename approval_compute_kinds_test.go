@@ -202,7 +202,7 @@ func TestComputeKindsReachGateRefusedForWantOfALookup(t *testing.T) {
 		}
 	}
 	if !slices.Equal(sidecarGateKinds[18:26], testComputeKinds) || approvalComputeKind(SidecarActionMailTlsUnauthenticated) ||
-		approvalComputeKind(SidecarActionDeliveryReview+1) {
+		!approvalComputeKind(SidecarActionThreadsFinish) || approvalComputeKind(testUnassignedSidecarActionKind()) {
 		t.Errorf("the gate's list ends %v", sidecarGateKinds[18:])
 	}
 
