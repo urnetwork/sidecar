@@ -156,9 +156,9 @@ func TestRecordCostInlineWorkingSet(t *testing.T) {
 	}
 }
 
-// Missing metadata has no kind, even for a filter containing zero. Both
-// views still deliver later rows in order and preserve their copy contracts.
-func TestRecordReaderKindHeaders(t *testing.T) {
+// Two valid rows surround entries missing the outer and inner headers.
+func testRecordKindHeaders(t *testing.T) (*RecordReader, *recordReadLog, *RecordReadEntry, *RecordReadEntry) {
+	t.Helper()
 	reader := &RecordReader{logs: map[Id]*recordReadLog{}}
 	logId := Id{1}
 	log := reader.readLog(logId)
@@ -170,35 +170,45 @@ func TestRecordReaderKindHeaders(t *testing.T) {
 		{Header: &StoredRecordHeader{}, Body: last.Body},
 		last,
 	}
+	return reader, log, first, last
+}
+
+// Missing metadata cannot match kind zero or shorten the resume position.
+func TestRecordReaderKindHeadersCopied(t *testing.T) {
+	reader, log, first, last := testRecordKindHeaders(t)
+	logId := log.logId
 	kinds := []RecordKind{RecordKindUnspecified, RecordKindCost}
-	t.Run("copied", func(t *testing.T) {
-		entries, next := reader.EntriesOfKinds(logId, 0, kinds...)
-		if len(entries) != 2 || next != len(log.ordered) {
-			t.Fatalf("read %d entries, next %d", len(entries), next)
+	entries, next := reader.EntriesOfKinds(logId, 0, kinds...)
+	if len(entries) != 2 || next != len(log.ordered) {
+		t.Fatalf("read %d entries, next %d", len(entries), next)
+	}
+	for i, want := range []*RecordReadEntry{first, last} {
+		got := entries[i]
+		if got.EntryId != want.EntryId || !slices.Equal(got.Body, want.Body) || &got.Body[0] == &want.Body[0] {
+			t.Fatalf("wrong copied entry at %d", i)
 		}
-		for i, want := range []*RecordReadEntry{first, last} {
-			got := entries[i]
-			if got.EntryId != want.EntryId || !slices.Equal(got.Body, want.Body) || &got.Body[0] == &want.Body[0] {
-				t.Fatalf("wrong copied entry at %d", i)
-			}
+	}
+	entries, resumed := reader.EntriesOfKinds(logId, 1, kinds...)
+	if len(entries) != 1 || entries[0].EntryId != last.EntryId || resumed != next {
+		t.Fatalf("resumed with %d entries, next %d", len(entries), resumed)
+	}
+}
+
+// The cursor still borrows both valid bodies in the original order.
+func TestRecordReaderKindHeadersBorrowed(t *testing.T) {
+	reader, log, first, last := testRecordKindHeaders(t)
+	logId := log.logId
+	kinds := []RecordKind{RecordKindUnspecified, RecordKindCost}
+	reader.stateLock.Lock()
+	defer reader.stateLock.Unlock()
+	cursor := reader.inlineBodiesWithLock(logId, t.Context().Done(), kinds...)
+	for i, want := range []*RecordReadEntry{first, last} {
+		row, err := cursor.next()
+		if err != nil || row == nil || row.header != want.Header || len(row.body) == 0 || &row.body[0] != &want.Body[0] {
+			t.Fatalf("wrong borrowed entry at %d, error %v", i, err)
 		}
-		entries, resumed := reader.EntriesOfKinds(logId, 1, kinds...)
-		if len(entries) != 1 || entries[0].EntryId != last.EntryId || resumed != next {
-			t.Fatalf("resumed with %d entries, next %d", len(entries), resumed)
-		}
-	})
-	t.Run("borrowed", func(t *testing.T) {
-		reader.stateLock.Lock()
-		defer reader.stateLock.Unlock()
-		cursor := reader.inlineBodiesWithLock(logId, t.Context().Done(), kinds...)
-		for i, want := range []*RecordReadEntry{first, last} {
-			row, err := cursor.next()
-			if err != nil || row == nil || row.header != want.Header || len(row.body) == 0 || &row.body[0] != &want.Body[0] {
-				t.Fatalf("wrong borrowed entry at %d, error %v", i, err)
-			}
-		}
-		if row, err := cursor.next(); row != nil || err != nil {
-			t.Fatalf("expected the end of the snapshot, error %v", err)
-		}
-	})
+	}
+	if row, err := cursor.next(); row != nil || err != nil {
+		t.Fatalf("expected the end of the snapshot, error %v", err)
+	}
 }

@@ -449,7 +449,7 @@ func (self *IndexBuilder) collect(ctx context.Context, view *indexView, normaliz
 					file.Kind = old.Kind
 					file.Ignored = old.Ignored
 				} else {
-					file.FileId = newFileIdentity()
+					file.FileId = initialIndexFileIdentity(self.args.refKey, refId, path, state.version, state.commitVersion)
 				}
 				prefix := make([]byte, min(uint64(view.settings.SniffByteCount), state.byteCount))
 				if len(prefix) > 0 {
@@ -617,8 +617,8 @@ type indexBuildPlan struct {
 	allCount     int
 }
 
-// The files the build writes but its own head and the lock: its buckets' shards and manifests and all's shards and
-// a/m, which two builders of one pin write alike.
+// Two builders at one pin write identical bucket, all and names files.
+// Only their own heads and the lock are excluded from this comparison.
 func (self *indexBuildPlan) contentFiles(builder Id, companion bool) []*indexPushFile {
 	files := []*indexPushFile{}
 	for _, file := range self.files {
