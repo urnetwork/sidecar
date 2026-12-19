@@ -198,7 +198,8 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 	host := component.current()
 	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}}
 	targets := map[string]RemoteHarnessTarget{}
-	owner := RemoteHarnessTarget{NetworkId: identity.NetworkId, MemberId: member, CallerId: identity.SidecarId, scope: scope}
+	// All copies from this discovery check the same pinned enrollment.
+	owner := RemoteHarnessTarget{NetworkId: identity.NetworkId, MemberId: member, CallerId: identity.SidecarId, scope: scope, scopeLock: new(sync.Mutex)}
 	for _, row := range rows {
 		target := owner
 		target.Name = row.Id
@@ -285,7 +286,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 			}
 		}
 	}
-	if !scope.Current() || component.current() != host {
+	if !owner.currentScope() || component.current() != host {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
 	}
 	if err := ctx.Err(); err != nil {

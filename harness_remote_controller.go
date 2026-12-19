@@ -84,7 +84,9 @@ func (self *RemoteHarnessListEntry) available() bool {
 // Pin discovery and opening to the same member, caller and target. The
 // transport has to check the exact grant again before each operation.
 func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHarnessHost, target RemoteHarnessTarget, sessionId Id) (*HarnessRemoteSession, error) {
-	target.scopeLock = new(sync.Mutex)
+	if target.scopeLock == nil {
+		target.scopeLock = new(sync.Mutex)
+	}
 	if host == nil || ctx.Err() != nil || !target.currentScope() {
 		return nil, ErrRemoteHarnessUnavailable
 	}
@@ -231,7 +233,7 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 		row.Agents, row.Live = agents, true
 	}
 	for _, row := range list.Harnesses {
-		if !targets[row.Id].scope.Current() {
+		if !targets[row.Id].currentScope() {
 			return nil, ErrMemberTeamScopeRefused
 		}
 	}

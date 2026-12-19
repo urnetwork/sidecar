@@ -123,7 +123,7 @@ type harnessChildGrant struct {
 
 // A changed reach, settings writer or ACL pin always needs a new request.
 func (self *harnessChildGrant) current(ctx context.Context) bool {
-	if !self.target.scope.Current() || self.parent.isClosed() {
+	if !self.target.currentScope() || self.parent.isClosed() {
 		return false
 	}
 	if self.target.EnclaveId == (Id{}) {
