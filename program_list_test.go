@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -507,5 +508,46 @@ func TestProgramListNamesUnavailableSources(t *testing.T) {
 	}
 	if _, err := NewProgramList(&ProgramListSources{}, nil); !errors.Is(err, ErrProgramVaultUnavailable) {
 		t.Fatalf("a list with no definitions: %v", err)
+	}
+}
+
+// A missing duration does not distinguish a finite program with no
+// default from a continuous one without an item window. The T14 page
+// carries that signed distinction without changing the status object.
+func TestProgramDeadlineOpenEndedPage(t *testing.T) {
+	for _, step := range []struct {
+		plan *AgentWorkPlan
+		want bool
+	}{
+		{plan: nil, want: false},
+		{plan: &AgentWorkPlan{Goal: "Finish this batch"}, want: false},
+		{plan: &AgentWorkPlan{Goal: "Watch this inbox", OpenEnded: true}, want: true},
+	} {
+		world := newTestProgramListWorld()
+		program := world.program("support", "lead")
+		program.DeclaredWork = step.plan
+		page, err := world.list(t).Show(t.Context(), program.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(body, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if raw["deadline_seconds"] != nil || raw["item_deadline_seconds"] != nil || raw["open_ended"] == nil {
+			t.Fatal("missing run scope or unexpected override")
+		}
+		var result ProgramPage
+		if err := json.Unmarshal(body, &result); err != nil || result.OpenEnded == nil || *result.OpenEnded != step.want {
+			t.Fatalf("incorrect run scope, want %v: %v", step.want, err)
+		}
+	}
+	var old ProgramPage
+	if err := json.Unmarshal([]byte(`{"entry":"lead"}`), &old); err != nil || old.OpenEnded != nil {
+		t.Fatal("legacy response implied a finite run")
 	}
 }

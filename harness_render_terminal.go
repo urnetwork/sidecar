@@ -290,14 +290,24 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventDeadline:
 		var clock HarnessDeadline
 		if event.Decode("deadline", &clock) {
-			label := "No deadline"
-			if !clock.Due.IsZero() {
-				label = "Due " + clock.Due.Local().Format(time.RFC3339)
-			}
-			self.noteWithLock(prefix, label+" · "+HarnessSanitizeLine(clock.Source))
+			var observed time.Time
+			event.Decode("observed", &observed)
+			self.noteWithLock(prefix, clock.CardLine(observed)+" · "+HarnessSanitizeLine(clock.Source))
+		}
+	case HarnessEventPlanCut:
+		var cut HarnessPlanCut
+		if event.Decode("cut", &cut) {
+			self.noteWithLock(prefix, "Cut "+HarnessSanitizeLine(cut.Step)+" → later · "+HarnessSanitizeLine(cut.Why))
+		}
+	case HarnessEventSkeleton:
+		if event.Field("withheld") == nil {
+			self.noteWithLock(prefix, "Skeleton working")
 		}
 	case HarnessEventFirstPass:
-		self.noteWithLock(prefix, "First pass ready")
+		var first HarnessPassResult
+		if event.Decode("first_pass", &first) {
+			self.noteWithLock(prefix, "First pass ready at "+first.At.Local().Format("3:04 pm"))
+		}
 	case HarnessEventLaterStep:
 		var result HarnessPassResult
 		if event.Decode("later_step", &result) {

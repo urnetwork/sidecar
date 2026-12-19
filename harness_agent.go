@@ -421,6 +421,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
+	spec, err = snapshot.withHedge(spec)
+	if err != nil {
+		return nil, err
+	}
 	var deadlineDefaults HarnessDeadlineDefaults
 	if snapshot.Deadline != nil {
 		if !snapshot.Deadline.valid() {

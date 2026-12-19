@@ -240,6 +240,18 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	if plan == nil || len(plan.Steps) == 0 || !self.checkStepOutputs(plan.Steps) {
 		return nil
 	}
+	state.lock.Lock()
+	if state.moving || state.current.Revision != reading.Revision {
+		state.lock.Unlock()
+		return nil
+	}
+	state.checking = true
+	state.lock.Unlock()
+	defer func() {
+		state.lock.Lock()
+		state.checking = false
+		state.lock.Unlock()
+	}()
 	checks := self.deliveryChecks(ctx, report)
 	if checks.status != "passed" || ctx.Err() != nil {
 		return ctx.Err()
@@ -289,9 +301,12 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	}
 	result.Notice = !d.notified && self.deadlineSettings().NotifyFirstPass
 	d.notified = true
-	d.results = append(d.results, result)
+	if err := self.recordPass(ctx, result); err != nil {
+		return err
+	}
 	event := newHarnessEventOf(HarnessEventFirstPass, "first_pass", result)
 	event.SetField("stage", result.Stage)
+	event.SetField("run", self.run.Id())
 	self.emitClockEvent(event)
 	if result.Notice && self.harness.firstPassWake != nil {
 		self.harness.firstPassWake()
@@ -538,7 +553,9 @@ func (self *harnessAgent) finishLater(ctx context.Context, report string, interr
 			result.Detail = keepErr.Error()
 		}
 	}
-	d.results = append(d.results, result)
+	if err := self.recordPass(ctx, result); err != nil {
+		return err
+	}
 	self.emitClockEvent(newHarnessEventOf(HarnessEventLaterStep, "later_step", result))
 	return nil
 }

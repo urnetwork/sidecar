@@ -765,6 +765,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, err
 					}
 				}
+				if params.Card {
+					return harness.RunCardAction(ctx, agent, params)
+				}
 				return harness.DeadlineAction(ctx, agent, params)
 			},
 		},
