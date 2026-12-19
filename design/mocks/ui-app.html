@@ -10025,6 +10025,7 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-shell">
 <nav class="ex-choices" aria-label="Refining runs">
 <a href="#refine-runs"><b>T14</b>Refine runs on</a>
+<a href="#refine-settings"><b>T14</b>Change drafts</a>
 <a href="#refine-drafts"><b>T51</b>Drafts on</a>
 <a href="#refine-helps"><b>T53</b>A draft that helps</a>
 <a href="#refine-unclear"><b>T53</b>An inconclusive draft</a>
@@ -10046,6 +10047,25 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>T14 · CO-114 · COMPUTE §31.14.1</small><strong id="refine-runs-title">Refine runs on</strong>Only the owner enables refinement. It starts off. Show the additional estimate before enabling and actual spend afterwards.</figcaption>
+</figure>
+<figure class="ex-sheet" id="refine-settings" aria-labelledby="refine-settings-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Eval suite</span><span>Programs</span></div>
+<div class="ex-view">
+<h3>Change drafts</h3>
+<div class="ex-chunk">
+<div class="ex-row"><span>Drafting model<small>Qwen3.8 27B · verified hardware</small></span><b>Off</b></div>
+<p>Turn drafts off for future runs. Your schedule stays the same and nothing runs now.</p>
+</div>
+<div class="ex-row"><span>Delivery reviewer<small>Auto · Gemma 4 31B</small></span><b>On</b></div>
+<div class="ex-row"><span>Two checks<small>$0.12 each</small></span><b>$0.24 held</b></div>
+<div class="ex-row"><span>Budget<small>$1 per run · $10 per month</small></span></div>
+<div class="ex-ops"><span class="ex-link">Review change</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T14 · QD-2161 · COMPUTE §41.19</small><strong id="refine-settings-title">Drafts off</strong>Only the verified owner can approve the change. Keep the installed files, findings, reviewer and run clock. A pending change waits for its own decision.</figcaption>
 </figure>
 <figure class="ex-sheet" id="refine-drafts" aria-labelledby="refine-drafts-title">
 <div class="ex-art">
@@ -10785,14 +10805,14 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <h4>Release notes</h4>
 <div class="ex-chunk">
 <div class="ex-row"><span>Independent review before delivery<small>Auto · Gemma 4 31B · another family</small></span><b>On</b></div>
-<small>About $0.12 a check, held when the run starts.</small>
+<small>$0.12 per check. Reserve $0.24 for two checks per run.</small>
 <div class="ex-ops"><a class="ex-link" href="#review-auto">Review settings</a></div>
 </div>
 <div class="ex-row"><span>Budget<small>$1 per run · $10 per month</small></span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T51 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-t51-title">Install a template · review on</strong>The switch and named reviewer stay with the program, schedule and installation decision.</figcaption>
+<figcaption><small>T51 · UI-61 · CO-133 · COMPUTE §49</small><strong id="review-t51-title">Install a template · review on</strong>Auto starts on for new installs. An update keeps the verified prior choice, including off. Changing drafts leaves this choice alone.</figcaption>
 </figure>
 </div>
 </div>
