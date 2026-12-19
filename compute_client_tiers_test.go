@@ -113,7 +113,7 @@ func TestComputePlanClientWire(t *testing.T) {
 			return 200, `{}`
 		},
 	})
-	client := newTestComputeClient(t, newTestComputeHost(t, transport), nil)
+	client, _, _ := newTestRecentComputeClient(t, transport)
 	tiers, err := client.Tiers(t.Context())
 	if err != nil || string(tiers.PriceList) != `{"new":1}` {
 		t.Fatalf("tiers %v %v", tiers, err)

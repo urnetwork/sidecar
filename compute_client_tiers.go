@@ -286,7 +286,7 @@ func (self *ComputeClient) Reserve(ctx context.Context, enclaveId Id, on bool) (
 // Only the person's balance view includes enclave ids. An older API or
 // a restricted device can return just the storage reserve.
 func (self *ComputeClient) BalanceView(ctx context.Context) (*ComputeBalance, error) {
-	return self.readBalanceWith(ctx, func(balance *ComputeBalance) error {
+	return self.readBalanceWith(ctx, func(ctx context.Context, balance *ComputeBalance) error {
 		answer := struct {
 			Reserves []*ComputeReserve `json:"reserves"`
 		}{}

@@ -63,6 +63,8 @@ var (
 	ErrComputeBudgetRaiseInvalid = errors.New("budget raise refused")
 	// The running identity or bearer of an app spend read is no longer current.
 	errComputeSpendScope = errors.New("compute spend scope changed")
+	// A personal balance and its open reserves must belong to one enrollment.
+	errComputeBalanceScope = errors.New("compute balance scope changed")
 )
 
 // Registers the client, which every Sidecar on a compute leg then constructs.
@@ -258,9 +260,9 @@ func (self *ComputeClient) Balance(ctx context.Context) (*ComputeBalance, error)
 	return self.readBalanceWith(ctx, nil)
 }
 
-// The person's reserve view takes another read. Check that the warning
-// still belongs to the same account and caller after that read too.
-func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(*ComputeBalance) error) (*ComputeBalance, error) {
+// A person's balance and open reserves take two reads. Check the same
+// enrollment at each send and before presenting either result.
+func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(context.Context, *ComputeBalance) error) (*ComputeBalance, error) {
 	api, err := self.api()
 	if err != nil {
 		return nil, err
@@ -269,6 +271,33 @@ func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(*C
 	defer cancel()
 	identity := self.host.currentIdentity()
 	_, epoch := api.currentBearer()
+	sameEnrollment := func() bool {
+		if identity == nil || self.isClosed() || api != self.host.computeApi() ||
+			!computeSpendIdentityMatches(identity, self.host.currentIdentity()) {
+			return false
+		}
+		_, installed := api.currentBearer()
+		return installed == epoch
+	}
+	if complete != nil {
+		previous, _ := ctx.Value(sidecarApiBeforeSendKey{}).(func(string) error)
+		beforeSend := func(token string) error {
+			if previous != nil {
+				if err := previous(token); err != nil {
+					return err
+				}
+			}
+			// Claims only check consistency with enrollment. The server
+			// verifies the credential and the caller's rights on each GET.
+			network, client, ok := sidecarJwtClient(token)
+			if !ok || !sameEnrollment() || identity.Generation <= 0 || identity.SidecarId == (Id{}) ||
+				network != identity.NetworkId || client != identity.ClientId {
+				return errComputeBalanceScope
+			}
+			return nil
+		}
+		ctx = context.WithValue(ctx, sidecarApiBeforeSendKey{}, beforeSend)
+	}
 	read := func() uint64 {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -279,23 +308,28 @@ func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(*C
 	if err != nil {
 		return nil, err
 	}
+	if complete != nil && !sameEnrollment() {
+		return nil, errComputeBalanceScope
+	}
 	self.observe(balance)
 	if complete != nil {
-		if err := complete(balance); err != nil {
+		if err := complete(ctx, balance); err != nil {
 			return nil, err
 		}
 	}
 	if deadline := balance.StorageDeleteTime; deadline != nil {
-		_, currentEpoch := api.currentBearer()
 		current := func() bool {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			return !self.closed && read == self.balanceRead
 		}()
-		if !current || ctx.Err() != nil || identity == nil || !computeSpendIdentityMatches(identity, self.host.currentIdentity()) ||
-			currentEpoch != epoch || !self.clock.Now().Before(*deadline) || !self.low.currentSuspension(balance.Version) {
+		if !current || ctx.Err() != nil || !sameEnrollment() || !self.clock.Now().Before(*deadline) ||
+			!self.low.currentSuspension(balance.Version) {
 			balance.StorageDeleteTime = nil
 		}
+	}
+	if complete != nil && !sameEnrollment() {
+		return nil, errComputeBalanceScope
 	}
 	return balance, nil
 }
