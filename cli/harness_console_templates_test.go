@@ -1,0 +1,152 @@
+// The console shares the same preview and approval methods as ur program new.
+// A local fixture observes the confirmation boundary without any live runner.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// A queued answer, pasted y, escape or missing tool must never file a request.
+func TestUrProgramTemplateConsole(t *testing.T) {
+	row := sidecar.ProgramTemplates()[0]
+	digest := strings.Repeat("b", 64)
+	var writes atomic.Int32
+	var reads atomic.Int32
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []string{sidecar.DaemonMethodProgramTemplatePreview, sidecar.DaemonMethodProgramTemplateInstall} {
+			err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: method, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				var request sidecar.ProgramTemplateRequest
+				if json.Unmarshal(call.Params, &request) != nil || request.Update || request.Template != row.Id || request.Network != "net" || request.Repository != "acme/api" {
+					return nil, sidecar.ErrProgramInvalid
+				}
+				if method == sidecar.DaemonMethodProgramTemplatePreview {
+					if call.Confirmed || request.PreviewSha256 != "" {
+						return nil, sidecar.ErrProgramInvalid
+					}
+					reads.Add(1)
+					return &sidecar.ProgramTemplatePreview{
+						Template: row.Id, Name: row.Name, Task: row.Task, Sha256: row.Sha256, Version: row.Version,
+						Repository: request.Repository, Prefix: "ur/" + row.Id + "/", PreviewSha256: digest,
+						Instructions: "First line\n\x1b[2J config \u202e\n" + strings.Repeat("line\n", 30),
+						CanInstall:   true, Trigger: "weekly", Zone: "UTC", RunNanoUsd: 100, MonthNanoUsd: 400,
+					}, nil
+				}
+				if !call.Confirmed || request.PreviewSha256 != digest {
+					return nil, sidecar.ErrProgramInvalid
+				}
+				writes.Add(1)
+				return &sidecar.ProgramTemplateResult{Pending: "review"}, nil
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, _, _ := newTestUrCli(started.socketPath)
+	view := &urHarnessView{cli: cli, network: "net", person: true}
+	size := urHarnessConsoleSize{columns: 90, rows: 15}
+	ctx := t.Context()
+	screen := &urHarnessLiveScreen{view: view}
+	if err := screen.submit(ctx, "/templates"); err != nil {
+		t.Fatal(err)
+	}
+	gallery := screen.templates
+	key := func(key urHarnessConsoleKey, text string) bool {
+		return gallery.receive(ctx, view, &urHarnessConsoleInputEvent{key: key, text: text})
+	}
+	draw := func() string {
+		t.Helper()
+		data := strings.Join(gallery.layout(size).rows, "\n")
+		if strings.ContainsAny(data, "\x1b\u202e") {
+			t.Fatal("untrusted controls reached display")
+		}
+		return data
+	}
+	if !strings.Contains(draw(), "› Guardrails") {
+		t.Fatal("gallery selection missing")
+	}
+	key(urHarnessKeyDown, "")
+	if !strings.Contains(draw(), "› "+gallery.rows[1].Name) {
+		t.Fatal("second release missing")
+	}
+	key(urHarnessKeyUp, "")
+	draw()
+	key(urHarnessKeyEnter, "")
+	if !strings.Contains(draw(), "Repository") {
+		t.Fatal("did not ask for a repository")
+	}
+	key(urHarnessKeyPaste, "acme/api")
+	key(urHarnessKeyEnter, "")
+	key(urHarnessKeyText, "y")
+	if gallery.preview == nil || reads.Load() != 1 || writes.Load() != 0 {
+		t.Fatalf("unexpected read or approval %s", gallery.message)
+	}
+	if !strings.Contains(draw(), row.Name) || gallery.ask {
+		t.Fatal("confirmed without showing complete preview")
+	}
+	for range 20 {
+		if gallery.ask {
+			break
+		}
+		key(urHarnessKeyPageDown, "")
+		draw()
+	}
+	if !gallery.ask || !strings.Contains(draw(), "Install guardrails in acme/api? [y/N]") {
+		t.Fatal("no question after paging through the diff")
+	}
+	key(urHarnessKeyPaste, "y")
+	if writes.Load() != 0 || key(urHarnessKeyEscape, "") {
+		t.Fatal("paste or Escape accepted")
+	}
+	fresh, err := openUrTemplateConsole(view, "acme/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gallery = fresh
+	size.rows = 140
+	draw()
+	key(urHarnessKeyEnter, "")
+	draw()
+	gallery.preview.MissingPins = []string{"fixture"}
+	draw()
+	key(urHarnessKeyText, "y")
+	if writes.Load() != 0 || gallery.ask {
+		t.Fatal("unresolved tool pin accepted")
+	}
+	gallery.preview.MissingPins = nil
+	draw()
+	key(urHarnessKeyText, "y")
+	key(urHarnessKeyText, "y")
+	if !strings.Contains(draw(), "Waiting for approval review") || writes.Load() != 1 {
+		t.Fatalf("wanted one filing, got %d", writes.Load())
+	}
+}
+
+// A repository is never inferred from a prompt, and an unowned input is refused.
+func TestUrProgramTemplateConsoleRefusal(t *testing.T) {
+	view := &urHarnessView{}
+	if _, err := openUrTemplateConsole(view, "acme/api"); !errors.Is(err, errUrNoTty) {
+		t.Fatal("accepted unowned input")
+	}
+	view.person = true
+	for _, repository := range []string{"../repo", "./repo", "acme/.git", "acme/other.", "/abs", "foo:bar", "acme/\u202eapi", "a\nfile"} {
+		if _, err := openUrTemplateConsole(view, repository); !errors.Is(err, sidecar.ErrProgramInvalid) {
+			t.Fatalf("accepted %q", repository)
+		}
+	}
+	gallery, err := openUrTemplateConsole(view, "acme/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view.network = "other"
+	if gallery.receive(t.Context(), view, &urHarnessConsoleInputEvent{key: urHarnessKeyEnter}) {
+		t.Fatal("session survived changed owner")
+	}
+}

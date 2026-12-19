@@ -378,6 +378,11 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		fmt.Fprintln(self.stderr, "ur: that command is not built yet")
 		return urExitFailed
 	}
+	// The bare picker has no argument. The explicit --template=<name>
+	// form below still requires --repo and keeps its ordinary parser.
+	if command == urProgramCommand && slices.Equal(args, []string{"program", "new", "--template"}) {
+		return self.commandExit(command.name, self.chooseProgramTemplate(ctx))
+	}
 	if command.raw != nil {
 		return command.raw(ctx, self, args[1:])
 	}

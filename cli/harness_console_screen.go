@@ -14,21 +14,23 @@ import (
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	fileCommand  string
-	settings     urHarnessConsoleSettings
-	view         *urHarnessView
-	input        urHarnessConsoleInputView
-	transcript   *urHarnessConsoleTranscript
-	scrollback   urHarnessConsoleScrollback
-	direction    int
-	pending      string
-	nextAgent    string
-	title        string
-	shortGuide   bool
-	modelTask    sidecar.PickerTask
-	pickerClosed bool
-	answer       urHarnessConsoleFrame
-	threadPage   urHarnessThreadPage
+	fileCommand    string
+	settings       urHarnessConsoleSettings
+	view           *urHarnessView
+	input          urHarnessConsoleInputView
+	transcript     *urHarnessConsoleTranscript
+	scrollback     urHarnessConsoleScrollback
+	direction      int
+	pending        string
+	nextAgent      string
+	title          string
+	shortGuide     bool
+	modelTask      sidecar.PickerTask
+	pickerClosed   bool
+	answer         urHarnessConsoleFrame
+	threadPage     urHarnessThreadPage
+	templates      *urTemplateConsole
+	templateClosed bool
 }
 
 // A row must match the live request or agent as well as the action. Its displayed text is never a command.
@@ -70,6 +72,10 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 	if pending != self.pending {
 		self.pending = pending
 		if pending != "" {
+			if self.templates != nil {
+				self.templates = nil
+				self.templateClosed = true
+			}
 			self.open(ctx, urHarnessConsoleChoiceId{subject: pending, choice: "Needs you"})
 		}
 	}
@@ -95,6 +101,17 @@ func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessCo
 	// from an agent, or be reinterpreted as a prompt.
 	if input.lifetime.private != nil {
 		input.apply(event)
+		return
+	}
+	if self.templateClosed && event.key != urHarnessKeyDetach {
+		return
+	}
+	if self.templates != nil {
+		if !self.templates.receive(ctx, self.view, event) {
+			self.templates = nil
+			self.templateClosed = true
+			input.prompt()
+		}
 		return
 	}
 	if self.answering() {
@@ -209,11 +226,18 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 		return nil
 	case line == "/threads":
 		return self.threadOpen(ctx)
+	case line == "/templates" || strings.HasPrefix(line, "/templates "):
+		gallery, err := openUrTemplateConsole(view, strings.TrimSpace(strings.TrimPrefix(line, "/templates")))
+		if err != nil {
+			return err
+		}
+		self.templates = gallery
+		return nil
 	case line == "/guide":
 		_, err := self.transcript.WriteString("\n" + urHarnessConsoleFullGuide)
 		return err
 	case line == "/help":
-		view.notice("/guide · /redact · /threads · /model <name> · /follow <text> · /open <path or words> · /read · ↓ pills · Ctrl-D leave")
+		view.notice("/guide · /redact · /threads · /templates · /model <name> · /follow <text> · /open <path or words> · /read · ↓ pills · Ctrl-D leave")
 		return nil
 	case line == "/read":
 		return view.markRead(ctx)
@@ -278,7 +302,7 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 	var candidates []string
 	switch {
 	case token == before && strings.HasPrefix(token, "/") && !strings.Contains(token[1:], "/"):
-		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/open ", "/read", "/redact", "/threads"}
+		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/open ", "/read", "/redact", "/threads", "/templates"}
 	case strings.HasPrefix(token, "@"):
 		var list sidecar.AgentList
 		if self.view.call(ctx, sidecar.DaemonMethodAgentsList, &sidecar.DaemonAgentsListParams{Network: self.view.network}, &list) != nil {
@@ -318,6 +342,10 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 
 // Paint a bounded transcript or just the selected slice of an open takeover.
 func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessConsoleLayout {
+	self.templateClosed = false
+	if self.templates != nil {
+		return self.templates.layout(size)
+	}
 	input := &self.input
 	frame := input.frame
 	if self.threadPage.columns != 0 && self.threadPage.columns != size.columns && input.activePill.choice == urHarnessThreadsPill {
