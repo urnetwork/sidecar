@@ -14,6 +14,7 @@ import (
 
 const testMailPolicyHost = "mta-sts.customer.example"
 
+// Start with a single verified host and matching TXT and policy identifiers.
 func testMailPolicyZone(network Id) *DnsZone {
 	zone := &DnsZone{NetworkId: network, Root: tlsCertTestRoot + ".", Label: tlsCertTestLabel, Version: 7}
 	zone.RecordSets = []DnsZoneRecordSet{{Name: "_mta-sts." + zone.Apex(), Kind: "system", Type: "TXT", Values: []string{"\"v=STSv1; id=20260304050607\""}}}
@@ -43,39 +44,40 @@ func TestMailMtaStsCustomOrderNames(t *testing.T) {
 	}
 }
 
+// Any inconsistent authority, timestamp or exchange must suppress the entire policy.
 func TestMailMtaStsCustomInvalidSnapshot(t *testing.T) {
 	now := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
 	for _, test := range []struct {
 		name   string
 		change func(*DnsZone)
 	}{
-		{"id mismatch", func(z *DnsZone) { z.CustomHosts[0].MailPolicy.Id = "20260304050608" }},
-		{"duplicate TXT", func(z *DnsZone) { z.RecordSets = append(z.RecordSets, z.RecordSets[0]) }},
-		{"wrong TXT kind", func(z *DnsZone) { z.RecordSets[0].Kind = "user" }},
-		{"impossible date", func(z *DnsZone) {
+		{name: "id mismatch", change: func(z *DnsZone) { z.CustomHosts[0].MailPolicy.Id = "20260304050608" }},
+		{name: "duplicate TXT", change: func(z *DnsZone) { z.RecordSets = append(z.RecordSets, z.RecordSets[0]) }},
+		{name: "wrong TXT kind", change: func(z *DnsZone) { z.RecordSets[0].Kind = "user" }},
+		{name: "impossible date", change: func(z *DnsZone) {
 			z.RecordSets[0].Values[0] = "\"v=STSv1; id=20260230000000\""
 			z.CustomHosts[0].MailPolicy.Id = "20260230000000"
 		}},
-		{"unquoted TXT", func(z *DnsZone) { z.RecordSets[0].Values[0] = "v=STSv1; id=20260304050607" }},
-		{"unversioned", func(z *DnsZone) { z.Version = 0 }},
-		{"unknown network", func(z *DnsZone) { z.NetworkId = Id{} }},
-		{"unready", func(z *DnsZone) { z.CustomHosts[0].Ready = false }},
-		{"inactive", func(z *DnsZone) { z.CustomHosts[0].State = "pending" }},
-		{"ambiguous", func(z *DnsZone) {
+		{name: "unquoted TXT", change: func(z *DnsZone) { z.RecordSets[0].Values[0] = "v=STSv1; id=20260304050607" }},
+		{name: "unversioned", change: func(z *DnsZone) { z.Version = 0 }},
+		{name: "unknown network", change: func(z *DnsZone) { z.NetworkId = Id{} }},
+		{name: "unready", change: func(z *DnsZone) { z.CustomHosts[0].Ready = false }},
+		{name: "inactive", change: func(z *DnsZone) { z.CustomHosts[0].State = "pending" }},
+		{name: "ambiguous", change: func(z *DnsZone) {
 			z.CustomHosts = append(z.CustomHosts, DnsCustomHost{Host: "MTA-STS.customer.example."})
 		}},
-		{"ordinary owner", func(z *DnsZone) { z.CustomHosts[0].Owner = "blog." + z.Apex() }},
-		{"wrong host", func(z *DnsZone) { z.CustomHosts[0].Host = "app.customer.example" }},
-		{"operator root", func(z *DnsZone) { z.CustomHosts[0].Host = "mta-sts." + tlsCertTestRoot }},
-		{"unknown mode", func(z *DnsZone) { z.CustomHosts[0].CaaMode = "" }},
-		{"wrong network MX", func(z *DnsZone) { z.CustomHosts[0].MailPolicy.Mx = []string{"mx.other.example"} }},
-		{"two network MX", func(z *DnsZone) { p := z.CustomHosts[0].MailPolicy; p.Mx = append(p.Mx, p.Mx[0]) }},
-		{"strong CAA lost", func(z *DnsZone) {
+		{name: "ordinary owner", change: func(z *DnsZone) { z.CustomHosts[0].Owner = "blog." + z.Apex() }},
+		{name: "wrong host", change: func(z *DnsZone) { z.CustomHosts[0].Host = "app.customer.example" }},
+		{name: "operator root", change: func(z *DnsZone) { z.CustomHosts[0].Host = "mta-sts." + tlsCertTestRoot }},
+		{name: "unknown mode", change: func(z *DnsZone) { z.CustomHosts[0].CaaMode = "" }},
+		{name: "wrong network MX", change: func(z *DnsZone) { z.CustomHosts[0].MailPolicy.Mx = []string{"mx.other.example"} }},
+		{name: "two network MX", change: func(z *DnsZone) { p := z.CustomHosts[0].MailPolicy; p.Mx = append(p.Mx, p.Mx[0]) }},
+		{name: "strong CAA lost", change: func(z *DnsZone) {
 			z.CustomHosts[0].CaaMode = DnsCustomHostModeStrong
 			z.CustomHosts[0].MailPolicy.Mx = []string{"mx.customer.example"}
 		}},
-		{"both modes", func(z *DnsZone) { z.CustomHosts[0].MailPolicy.Departed = now.UnixMilli() }},
-		{"future loss", func(z *DnsZone) {
+		{name: "both modes", change: func(z *DnsZone) { z.CustomHosts[0].MailPolicy.Departed = now.UnixMilli() }},
+		{name: "future loss", change: func(z *DnsZone) {
 			p := z.CustomHosts[0].MailPolicy
 			p.Mx = nil
 			p.Departed = now.Add(time.Millisecond).UnixMilli()
@@ -99,6 +101,7 @@ func TestMailMtaStsCustomInvalidSnapshot(t *testing.T) {
 	}
 }
 
+// Exercise the policy handler and certificate source against the same local zone.
 type testMailPolicyReceiver struct {
 	tls     *tlsCertFixture
 	block   *testDnsBlock
@@ -106,6 +109,7 @@ type testMailPolicyReceiver struct {
 	handler *MailMtaStsHandler
 }
 
+// Issue a real test leaf, then mutate the returned record to check isolation of the cached copy.
 func newTestMailPolicyReceiver(t *testing.T) *testMailPolicyReceiver {
 	t.Helper()
 	fixture := newAttachedTlsCertFixture(t)
@@ -135,6 +139,7 @@ func newTestMailPolicyReceiver(t *testing.T) *testMailPolicyReceiver {
 	return &testMailPolicyReceiver{tls: fixture, block: block, source: source, handler: handler}
 }
 
+// Replace the synthetic reply and refresh through the authenticated DNS client.
 func (self *testMailPolicyReceiver) fetch(t *testing.T, zone *DnsZone) {
 	t.Helper()
 	self.block.stateLock.Lock()
@@ -145,6 +150,7 @@ func (self *testMailPolicyReceiver) fetch(t *testing.T, zone *DnsZone) {
 	}
 }
 
+// The HTTP answer and advertised certificate must agree even after the authority disappears.
 func (self *testMailPolicyReceiver) expect(t *testing.T, mode string, mx ...string) {
 	t.Helper()
 	reply := testMtaStsGet(self.handler, http.MethodGet, testMailPolicyHost, mailMtaStsPath)
@@ -205,6 +211,7 @@ func TestMailMtaStsCustomRemoval(t *testing.T) {
 	receiver.depart(t, testMailPolicyZone(receiver.tls.networkId))
 }
 
+// A verified customer exchange list must also stop enforcing when verification lapses.
 func TestMailMtaStsCustomVerificationLoss(t *testing.T) {
 	receiver := newTestMailPolicyReceiver(t)
 	zone := testMailPolicyZone(receiver.tls.networkId)
@@ -220,6 +227,7 @@ func TestMailMtaStsCustomVerificationLoss(t *testing.T) {
 	receiver.depart(t, zone)
 }
 
+// Follow withdrawal through the grace period and forbid certificate renewal throughout.
 func (self *testMailPolicyReceiver) depart(t *testing.T, zone *DnsZone) {
 	t.Helper()
 	client := self.source.dns
@@ -263,6 +271,7 @@ func (self *testMailPolicyReceiver) depart(t *testing.T, zone *DnsZone) {
 	self.expect(t, "")
 }
 
+// Neither a stale network label nor a later withdrawal date may extend the serving window.
 func TestMailMtaStsCustomOwnership(t *testing.T) {
 	receiver := newTestMailPolicyReceiver(t)
 	receiver.expect(t, "enforce", "mx."+tlsCertTestLabel+"."+tlsCertTestRoot)
@@ -296,6 +305,7 @@ func TestMailMtaStsCustomOwnership(t *testing.T) {
 	receiver.expect(t, "")
 }
 
+// Once the existing leaf is gone a departing name cannot obtain a replacement.
 func TestMailMtaStsCustomIssuedLeafOnly(t *testing.T) {
 	receiver := newTestMailPolicyReceiver(t)
 	zone := testMailPolicyZone(receiver.tls.networkId)
@@ -327,15 +337,17 @@ func TestMailMtaStsCustomIssuedLeafOnly(t *testing.T) {
 // path for a policy certificate.
 type testMailPolicyDevices struct{ *tlsCustomLeaseDevices }
 
+// Grant ordinary HTTPS to expose accidental fallback to an unrelated challenge.
 func (self *testMailPolicyDevices) Holds443(ownerLabel string) bool { return true }
 
+// Only the attested receiver and its delegated DNS challenge can authorize this order.
 func TestMailMtaStsCustomDnsChallenge(t *testing.T) {
 	fixture := newAttachedTlsCertFixture(t)
 	fixture.setCustomHosts(testMailPolicyHost)
 	fixture.mustSync()
 	row := fixture.api.lastRow()
 	row.Owner, row.CustomHost, row.HostReady = "mta-sts", testMailPolicyHost, true
-	devices := &testMailPolicyDevices{&tlsCustomLeaseDevices{sidecarId: fixture.sidecarId, identityPublicKey: testTlsIdentityPublicKey(fixture.identity)}}
+	devices := &testMailPolicyDevices{tlsCustomLeaseDevices: &tlsCustomLeaseDevices{sidecarId: fixture.sidecarId, identityPublicKey: testTlsIdentityPublicKey(fixture.identity)}}
 	account := &TlsCustomAccount{Domain: "customer.example", AcmeName: "acme.customer.example"}
 	orderer := &TlsCustomDomainOrderer{deps: &TlsCustomDomainOrdererDeps{
 		Devices: devices, Roots: []string{tlsCertTestRoot}, Alpn: &struct{ TlsCustomAlpnPath }{},

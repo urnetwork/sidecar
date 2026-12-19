@@ -115,7 +115,7 @@ func TestMailRecordsReplacementRechecksMembership(t *testing.T) {
 		t.Fatal("an old approval or server prompt changed a key", err)
 	}
 	testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_ADMIN)
-	binding.Api = &mailRecordDeniedApi{api}
+	binding.Api = &mailRecordDeniedApi{mailRecordsTestApi: api}
 	client.Bind(&binding)
 	if _, err := call("replace", approval); !errors.Is(err, ErrMailRecordsApproval) || publisher.callCount() != 1 {
 		t.Fatal("an unlisted selector bypassed a server refusal", err)
@@ -128,6 +128,7 @@ type mailRecordDeniedApi struct {
 	*mailRecordsTestApi
 }
 
+// Simulate a server that permits only an administrator to act.
 func (self *mailRecordDeniedApi) GetMailRecords(ctx context.Context, check bool) (*MailRecords, error) {
 	result, err := self.mailRecordsTestApi.GetMailRecords(ctx, check)
 	result.Domains[0].Prompt = "ask_admin"
@@ -140,6 +141,7 @@ type mailRecordPhoneApi struct {
 	*mailRecordsTestApi
 }
 
+// Add a host-specific TLSA fault alongside the public record.
 func (self *mailRecordPhoneApi) GetMailRecords(ctx context.Context, check bool) (*MailRecords, error) {
 	result, err := self.mailRecordsTestApi.GetMailRecords(ctx, check)
 	result.Domains = append(result.Domains, &MailDomain{
@@ -156,7 +158,7 @@ func TestMailRecordsPhonePrompts(t *testing.T) {
 		world := newMailClientTestWorld(t)
 		client := world.client
 		client.settings.Profile = profile
-		api := &mailRecordPhoneApi{&mailRecordsTestApi{mailClientTestApi: world.api, want: "proposed"}}
+		api := &mailRecordPhoneApi{mailRecordsTestApi: &mailRecordsTestApi{mailClientTestApi: world.api, want: "proposed"}}
 		binding := *client.binding
 		binding.Api = api
 		client.Bind(&binding)
