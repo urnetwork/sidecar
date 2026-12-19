@@ -29,6 +29,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 var (
@@ -215,6 +216,8 @@ type HarnessArgs struct {
 	SkillSettings *SkillSettings
 	// The loop's clock, its retries' and held retries' waits among them; nil for real time.
 	Clock Clock
+	// Interpret local wall times in this zone. Nil keeps the clock's location.
+	DeadlineZone *time.Location
 	// Required: the router every call goes through.
 	Router InferRouter
 	// The context journal; nil sends no call.
@@ -440,6 +443,7 @@ func (self *harnessSubscribers) close() {
 // One sidecar host's Harness.
 type Harness struct {
 	firstPassWake   func()
+	deadlineZone    *time.Location
 	durations       harnessDurationHistory
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
@@ -530,6 +534,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	}
 	harness := &Harness{
 		firstPassWake:   args.FirstPassWake,
+		deadlineZone:    args.DeadlineZone,
 		settings:        settings,
 		skillSettings:   skillSettings,
 		log:             log,

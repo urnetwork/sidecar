@@ -5,11 +5,13 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +20,6 @@ import (
 
 // Run limits, independent of a model's framing and its estimate correction.
 type HarnessDeadlineSettings struct {
-	Zone                 *time.Location
 	Default              time.Duration
 	ProposalCap          time.Duration
 	ProposalMultiple     int
@@ -217,7 +218,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 		reading.Due, reading.Source = time.Time{}, HarnessDeadlineNone
 	}
 	if !self.spec.programStart && reading.Source != HarnessDeadlineProgram && input.origin != nil && input.origin.Kind == HarnessOriginPerson {
-		if due := harnessRequestDeadline(input.text, requested, settings.Zone); !due.IsZero() {
+		if due := harnessRequestDeadline(input.text, requested, self.harness.deadlineZone); !due.IsZero() {
 			reading.Due, reading.Source = due, HarnessDeadlinePerson
 		}
 	}
@@ -469,12 +470,16 @@ func (self *harnessAgent) journalDeadlines(ctx context.Context) error {
 	return nil
 }
 
-// Recover only native state records, never text in the model context.
+// Recover native state in verified writer order. Vault delivery can arrive
+// out of sequence. An in-memory journal already supplies its append order.
 func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
+	nodes = slices.DeleteFunc(slices.Clone(nodes), func(node *HarnessJournalNode) bool {
+		return node == nil || node.Entry == nil || node.AgentId != self.id || node.RunId != self.run.Id()
+	})
+	slices.SortStableFunc(nodes, func(a, b *HarnessJournalNode) int {
+		return cmp.Compare(a.recordSequence, b.recordSequence)
+	})
 	for _, node := range nodes {
-		if node == nil || node.Entry == nil || node.AgentId != self.id || node.RunId != self.run.Id() {
-			continue
-		}
 		entry := node.Entry
 		var kind string
 		if entry.Type() != HarnessPiEntryCustom || json.Unmarshal(entry.Field("customType"), &kind) != nil {
@@ -499,7 +504,7 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 		}
 		var reading HarnessDeadline
 		if node.Untrusted || node.untrustedAccounting || json.Unmarshal(entry.Field("data"), &reading) != nil || reading.Revision <= self.deadline.current.Revision ||
-			reading.Requested.IsZero() || reading.Due.IsZero() && reading.Source != HarnessDeadlineNone {
+			reading.Run != node.RunId || reading.Requested.IsZero() || reading.Due.IsZero() && reading.Source != HarnessDeadlineNone {
 			return fmt.Errorf("%w: invalid recorded deadline", ErrHarnessReopenUnread)
 		}
 		self.deadline.current = reading
