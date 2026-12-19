@@ -392,8 +392,8 @@ func tlsAudiencePassOf(ctx context.Context) *tlsAudiencePass {
 // handler reads it from the request's context with no token (§13.9's system publishes): what the request's
 // TlsVisitorToken says. A copy.
 type TlsVisitor struct {
-	// The visitor's user, the token's sub; zero for a members session that holds none, a v1 cookie's or one an
-	// issuer before tls-signin-issuer signed in, whose member then names the visitor.
+	// The visitor's user. A legacy member session with no user can reach an in-process component with
+	// this field zero. The proxy requires a fresh sign-in before issuing a token (QD-2171).
 	UserId Id
 	// members and members-device: the member the session names; zero under accounts and invited.
 	MemberId Id
@@ -532,6 +532,15 @@ func (self *tlsAudienceCheck) checkSignIn(r *http.Request, conn *TlsFrontConn, v
 	origin := tlsEdgeLoginOrigin(conn)
 	session := self.front.sessions.openSession(view.session, origin, now)
 	if session != nil && self.counts(session, grant, rules, origin, now) {
+		// A counted legacy member must sign in again before charging or proxying, even on an
+		// optional route. The service subject always names a user (QD-2171). A component handler
+		// still sees its separate member and user fields on the request context.
+		if self.front.target.Handler == nil && session.userId == (Id{}) {
+			if view.navigation {
+				return &tlsAudienceVerdict{outcome: tlsAudienceLogin, grant: grant}
+			}
+			return &tlsAudienceVerdict{outcome: tlsAudienceUnauthorized, grant: grant}
+		}
 		pass.session = session
 		pass.memberId = session.memberId
 		return &tlsAudienceVerdict{outcome: tlsAudiencePassed, grant: grant, pass: pass}

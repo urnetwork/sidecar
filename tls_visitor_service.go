@@ -119,12 +119,12 @@ func (self *TlsFront) visitorAuthority(origin string, now time.Time) tlsVisitorA
 	if self.ctx.Err() != nil || name == "" {
 		return tlsVisitorAuthority{}
 	}
-	if !self.target.serves(name) && self.customCertificate(name, now) == nil {
-		return tlsVisitorAuthority{}
-	}
 	grant := self.audience.grant(protocol.AclAppMode_ACL_APP_MODE_HTTP, now)
 	authority := tlsVisitorGrant(grant, now)
 	self.tokens.reconcile(authority, nil, false)
+	if !self.target.serves(name) && self.customCertificate(name, now) == nil {
+		return tlsVisitorAuthority{}
+	}
 	return authority
 }
 
@@ -181,9 +181,6 @@ func (self *tlsVisitorTokenKey) verify(origin string, token string, now time.Tim
 // The registration's existing watch receives a wake on a config entry or custom name change. Retire
 // disappeared names and recheck again at grant expiry even if no visitor returns.
 func (self *TlsFront) refreshVisitorTokens(update *TlsFrontUpdate, now time.Time) time.Time {
-	if self.tokens.service == nil || self.tokens.service.Directory == "" {
-		return time.Time{}
-	}
 	grant := self.audience.grant(protocol.AclAppMode_ACL_APP_MODE_HTTP, now)
 	authority := tlsVisitorGrant(grant, now)
 	keep := map[string]bool{}

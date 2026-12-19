@@ -192,7 +192,7 @@ func tlsEdgeTestSign(key *TokenPairPrivateKey, header map[string]any, claims map
 
 // Grants a code for the authorize request query names, signing memberId in to networkId.
 func (self *tlsEdgeTestIssuer) grant(query url.Values, memberId Id, networkId Id) string {
-	return self.grantWith(query, memberId, networkId, nil, nil)
+	return self.grantWith(query, memberId, networkId, map[string]any{"ur_user_id": NewId().String()}, nil)
 }
 
 // Grants a code for the authorize request query names, its token's sub subjectId and network_id networkId with
@@ -828,7 +828,11 @@ func TestTlsEdgeLoginNetworkIdRule(t *testing.T) {
 		if c.otherNetwork {
 			networkId = NewId()
 		}
-		response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, subjectId, networkId, tlsEdgeTestAccountClaims("some-network", nil), nil),
+		extra := tlsEdgeTestAccountClaims("some-network", nil)
+		if c.audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS || c.audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE {
+			extra["ur_user_id"] = NewId().String()
+		}
+		response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, subjectId, networkId, extra, nil),
 			query.Get("state"), preCookie)
 		signedIn := response.StatusCode == http.StatusFound && tlsEdgeTestCookie(response, tlsSessionCookieName) != nil
 		if c.audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE {
@@ -900,6 +904,9 @@ func TestTlsEdgeLoginRefusesBadAccountClaims(t *testing.T) {
 		"a control character":    func(claims map[string]any) { claims["network_name"] = "visitor\nnetwork" },
 		"a client that is no id": func(claims map[string]any) { claims["ur_client_id"] = "device" },
 		"a network that is none": func(claims map[string]any) { claims["network_id"] = "network" },
+		"a zero user":            func(claims map[string]any) { claims["sub"] = Id{}.String() },
+		"a zero client":          func(claims map[string]any) { claims["ur_client_id"] = Id{}.String() },
+		"a zero network":         func(claims map[string]any) { claims["network_id"] = Id{}.String() },
 		"a user that is no id":   func(claims map[string]any) { claims["sub"] = "visitor" },
 	}
 	for name, mutate := range cases {

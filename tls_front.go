@@ -625,6 +625,14 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 		}
 	}
 	tokens := newTlsVisitorTokens(settings, service)
+	if custom := args.Custom; custom != nil {
+		tokens.customWatch = func(origin string) <-chan struct{} {
+			if target.serves(tlsVisitorOrigin(origin, target)) {
+				return nil
+			}
+			return custom.CustomChanged()
+		}
+	}
 	dialTarget := args.DialTarget
 	if dialTarget == nil {
 		localAddress := target.LocalAddress
@@ -699,7 +707,7 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 	}
 	go self.run()
 	go self.runProbe()
-	if self.updateTls != nil || (service != nil && service.Directory != "") {
+	if self.updateTls != nil || args.Custom != nil || args.visitorConfig != nil || (service != nil && service.Directory != "") {
 		go self.runUpdates()
 	} else {
 		close(self.updatesDone)

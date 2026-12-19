@@ -708,6 +708,8 @@ type tlsListenParts struct {
 	Register func(ctx context.Context, address string, settings *SocketListenSettings) (tlsListenRegistration, error)
 	// This device's own evaluation of its config (NewTlsFrontConfigPolicy).
 	Policy TlsFrontPolicy
+	// Wakes the registration when the verified policy changes.
+	visitorConfig *ConfigClient
 	// The tls namespace of the network's keychain.ur, which holds the key sessions are sealed under.
 	Secrets SidecarSecrets
 	// The edge-login issuer, SidecarSettings.AuthUrl.
@@ -807,13 +809,14 @@ func (self *TlsComponent) listen(ctx context.Context, address string, settings *
 		update = socket.updateTls
 	}
 	listener, err := newTlsListener(self.ctx, &TlsFrontArgs{
-		Custom:    &tlsFrontOwnerCertificates{manager: self.manager, owner: host},
-		UpdateTls: update,
-		Settings:  settings.Front,
-		Target:    target,
-		NetworkId: parts.NetworkId,
-		SidecarId: parts.SidecarId,
-		Policy:    parts.Policy,
+		Custom:        &tlsFrontOwnerCertificates{manager: self.manager, owner: host},
+		UpdateTls:     update,
+		visitorConfig: parts.visitorConfig,
+		Settings:      settings.Front,
+		Target:        target,
+		NetworkId:     parts.NetworkId,
+		SidecarId:     parts.SidecarId,
+		Policy:        parts.Policy,
 		Certificate: func(serverName string) (*tls.Certificate, error) {
 			// an issued certificate alone: a visitor is never shown the self-signed leaf
 			return self.manager.PublishCertificate([]string{serverName})
@@ -855,9 +858,14 @@ func (self *Sidecar) ListenTls(ctx context.Context, address string, settings *Tl
 		return nil, err
 	}
 	sidecarId := identity.SidecarId
+	var visitorConfig *ConfigClient
+	if follower := self.ConfigFollower(); follower != nil {
+		visitorConfig = follower.Client()
+	}
 	return component.listen(ctx, address, settings, &tlsListenParts{
-		NetworkId: *networkId,
-		SidecarId: sidecarId,
+		visitorConfig: visitorConfig,
+		NetworkId:     *networkId,
+		SidecarId:     sidecarId,
 		Register: func(ctx context.Context, address string, settings *SocketListenSettings) (tlsListenRegistration, error) {
 			listener, err := self.Listen(ctx, address, settings)
 			if err != nil {

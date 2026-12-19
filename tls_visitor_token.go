@@ -5,7 +5,7 @@
 // verifies in process. A desktop service reads only its current locked generation (tls_visitor_service.go).
 // No key derives from a session, crosses HTTP, appears in a visitor JWKS or survives the front's authority.
 //
-// A member cookie predating ur_user_id names the member until it ends. The client and network name are
+// A member cookie predating ur_user_id requires fresh sign-in (QD-2171). The client and network name are
 // omitted when absent. Charge visitor means the connection was bound to that session's charge grant.
 // Never log keys, claims or tokens (I-7, I-13).
 
@@ -81,6 +81,18 @@ func (self *tlsVisitorTokenKey) mac(input string) []byte {
 type tlsVisitorGeneration struct {
 	key       *tlsVisitorTokenKey
 	closeFile func()
+	// The custom name's source closes this channel even on a rapid removal and restoration.
+	changed <-chan struct{}
+}
+
+// A watcher may coalesce changes. A closed channel still invalidates every affected generation.
+func (self *tlsVisitorGeneration) replacedWithLock() bool {
+	select {
+	case <-self.changed:
+		return true
+	default:
+		return false
+	}
 }
 
 // A window belongs to a single generation. Distinct session ends cannot reuse a longer lifetime.
@@ -100,7 +112,7 @@ type tlsVisitorTokenCached struct {
 	expireAt int64
 }
 
-// The front's current authority. An unrelated policy version alone need not rotate the key.
+// The front's verified grant revision. A reinstated grant never revives its pre-revocation key.
 type tlsVisitorAuthority struct {
 	grant   [sha256.Size]byte
 	expires time.Time
@@ -117,9 +129,7 @@ func tlsVisitorGrant(grant *TlsPublishGrant, now time.Time) tlsVisitorAuthority 
 			return tlsVisitorAuthority{}
 		}
 	}
-	terms := *grant
-	terms.PolicyVersion = 0
-	body, err := json.Marshal(&terms)
+	body, err := json.Marshal(grant)
 	if err != nil {
 		return tlsVisitorAuthority{}
 	}
@@ -132,6 +142,8 @@ type tlsVisitorTokens struct {
 	settings *TlsFrontSettings
 	// nil for an in-process service. Other services must have a private loopback delivery.
 	service *TlsVisitorService
+	// Nil for a listener with no custom names.
+	customWatch func(origin string) <-chan struct{}
 
 	stateLock         sync.Mutex
 	closed            bool
@@ -169,7 +181,7 @@ func (self *tlsVisitorTokens) reconcile(authority tlsVisitorAuthority, keep map[
 		self.authority = authority
 		var releases []func()
 		for origin, generation := range self.originGenerations {
-			if rotate || (keep != nil && !keep[origin]) {
+			if rotate || generation.replacedWithLock() || (keep != nil && !keep[origin]) {
 				if generation.closeFile != nil {
 					releases = append(releases, generation.closeFile)
 				}
@@ -198,6 +210,9 @@ func (self *tlsVisitorTokens) issue(origin string) (*tlsVisitorGeneration, error
 		return nil, err
 	}
 	generation := &tlsVisitorGeneration{key: key}
+	if self.customWatch != nil {
+		generation.changed = self.customWatch(origin)
+	}
 	if self.service != nil {
 		service := *self.service
 		service.Origin = origin
@@ -223,6 +238,10 @@ func (self *tlsVisitorTokens) key(origin string, authority tlsVisitorAuthority, 
 			return nil, ErrTlsVisitorToken
 		}
 		if generation := self.originGenerations[origin]; generation != nil {
+			if generation.replacedWithLock() {
+				self.stateLock.Unlock()
+				return nil, ErrTlsVisitorToken
+			}
 			key := *generation.key
 			self.stateLock.Unlock()
 			if self.service != nil {
@@ -290,7 +309,7 @@ type TlsVisitorToken struct {
 
 // An admitted request receives its exact window's token after checking the live generation, even on reuse.
 func (self *tlsVisitorTokens) token(origin string, session *tlsSession, route AclTlsRouteMode, charge bool, now time.Time, authority tlsVisitorAuthority) (string, error) {
-	if !tlsEdgeLoginOriginValid(origin) || session == nil || (session.userId == (Id{}) && session.memberId == (Id{})) ||
+	if !tlsEdgeLoginOriginValid(origin) || session == nil || session.userId == (Id{}) ||
 		session.networkId == (Id{}) || (route != AclTlsRouteModeRequired && route != AclTlsRouteModeOptional) {
 		return "", ErrTlsVisitorToken
 	}
@@ -329,7 +348,7 @@ func (self *tlsVisitorTokens) token(origin string, session *tlsSession, route Ac
 func (self *tlsVisitorTokens) reuse(origin string, window tlsVisitorTokenWindow, now int64, candidate tlsVisitorTokenCached) (string, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if current := self.originGenerations[origin]; self.closed || current == nil || current.key.id != window.id {
+	if current := self.originGenerations[origin]; self.closed || current == nil || current.replacedWithLock() || current.key.id != window.id {
 		return "", ErrTlsVisitorToken
 	}
 	if kept, ok := self.windowTokens[window]; ok && kept.issuedAt <= now && now < kept.expireAt {
@@ -358,11 +377,6 @@ func (self *tlsVisitorTokens) reuse(origin string, window tlsVisitorTokenWindow,
 
 // A compact HS256 JWT over only the existing visitor claims.
 func (self *tlsVisitorTokens) mint(key *tlsVisitorTokenKey, origin string, session *tlsSession, route AclTlsRouteMode, charge bool, issuedAt int64, expireAt int64) (string, error) {
-	subject := session.userId
-	if subject == (Id{}) {
-		subject = session.memberId
-	}
-
 	jti := make([]byte, tlsVisitorTokenIdLength)
 	if _, err := cryptorand.Read(jti); err != nil {
 		return "", err
@@ -370,7 +384,7 @@ func (self *tlsVisitorTokens) mint(key *tlsVisitorTokenKey, origin string, sessi
 	claims := &TlsVisitorToken{
 		Issuer:      origin,
 		Audience:    origin,
-		Subject:     subject.String(),
+		Subject:     session.userId.String(),
 		NetworkId:   session.networkId.String(),
 		NetworkName: session.networkName,
 		Route:       route.String(),

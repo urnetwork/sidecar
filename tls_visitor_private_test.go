@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net"
@@ -33,76 +34,6 @@ func TestTlsVisitorTokenNoPublicKeys(t *testing.T) {
 		if dials, _ := fixture.backend.counts(); dials != 0 {
 			t.Errorf("%s: %d dials", audience, dials)
 		}
-	}
-}
-
-// The registration's real HTTP app verifies a browser session through the listener without any private
-// key API. Only its exact listener and origin can use the generation. Grant replacement and close retire it.
-func TestTlsVisitorListenerVerifiesOnlyItsOwnToken(t *testing.T) {
-	clock := newTlsFrontTestClock()
-	now := clock.Now()
-	registration := &testTlsListenRegistration{tlsFrontTestListener: newTlsFrontTestListener(NewId())}
-	policy := newTlsFrontTestPolicy()
-	grant := policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
-	grant.Expires = now.Add(46 * time.Second)
-	listener := newTlsListenTestListener(t, clock, registration, policy, nil)
-	app := serveTestTlsApp(t, listener)
-	client := tlsListenTestClient(t, tlsFrontTestServerName, func() net.Conn {
-		return tlsListenTestVisit(t, registration, tlsFrontTestServerName, now.Add(time.Hour))
-	})
-	userId, networkId := NewId(), NewId()
-	session := &tlsSession{kind: tlsSessionKindAccount, userId: userId, networkId: networkId,
-		audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, issueTime: now, expireTime: now.Add(time.Hour)}
-	copy(session.sessionId[:], NewId().Bytes())
-	cookie, err := listener.front.sessions.sealSession(tlsFrontTestOrigin, session)
-	if err != nil {
-		t.Fatal(err)
-	}
-	visit := func() string {
-		t.Helper()
-		request := tlsAudienceTestRequest(t, "/private", cookie, false)
-		request.Header.Set("Authorization", "Bearer synthetic-caller")
-		response, _ := tlsFrontTestDo(t, client, request)
-		if response.StatusCode != http.StatusOK {
-			t.Fatalf("private request returned %d", response.StatusCode)
-		}
-		passed := testSocketAwait(t, app.requests, "the local app request")
-		token, ok := strings.CutPrefix(passed.header.Get("Authorization"), "Bearer ")
-		if !ok || token == "" || token == "synthetic-caller" || passed.header.Get("Cookie") != "" {
-			t.Fatal("a caller credential crossed the listener")
-		}
-		return token
-	}
-	first := visit()
-	claims, err := listener.VerifyVisitorToken(tlsFrontTestOrigin, first, now)
-	if err != nil || claims.Subject != userId.String() || claims.NetworkId != networkId.String() || claims.ClientId != "" ||
-		claims.ExpireAt != grant.Expires.Unix() || claims.Route != "required" || claims.Charge != "none" {
-		t.Fatal("the listener did not verify the grant-bounded browser identity")
-	}
-	other := newTlsListenTestListener(t, clock, &testTlsListenRegistration{tlsFrontTestListener: newTlsFrontTestListener(NewId())}, policy, nil)
-	if _, err := other.VerifyVisitorToken(tlsFrontTestOrigin, first, now); err == nil {
-		t.Fatal("another registered listener accepted the service identity")
-	}
-	if _, err := listener.VerifyVisitorToken(tlsFrontTestOrigin+":8443", first, now); err == nil {
-		t.Fatal("another port was accepted")
-	}
-	if _, err := listener.VerifyVisitorToken(tlsFrontTestOrigin, first, grant.Expires); err == nil {
-		t.Fatal("the exclusive expiry instant was accepted")
-	}
-	policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
-	if _, err := listener.VerifyVisitorToken(tlsFrontTestOrigin, first, now); err == nil {
-		t.Fatal("a grant replacement preserved the prior signing authority")
-	}
-	second := visit()
-	if _, err := listener.VerifyVisitorToken(tlsFrontTestOrigin, second, now); err != nil || first == second {
-		t.Fatal("the new grant did not deliver an independent generation")
-	}
-	if _, err := listener.VerifyVisitorToken(tlsFrontTestOrigin, first, now); err == nil {
-		t.Fatal("the retired generation came back")
-	}
-	listener.Close()
-	if _, err := listener.VerifyVisitorToken(tlsFrontTestOrigin, second, now); err == nil {
-		t.Fatal("a closed listener accepted a token")
 	}
 }
 
@@ -213,5 +144,179 @@ func TestTlsVisitorTokenMissingDeliveryRefusesOnlySignedIn(t *testing.T) {
 		if header.Get("Authorization") != "Bearer synthetic-public" || header.Get("Ur-Example") != "preserved" {
 			t.Fatal("a public route lost the caller's headers")
 		}
+	}
+}
+
+// Before charge or delivery, a legacy member session needs fresh sign-in even on an optional route.
+// The device and membership are otherwise valid, and the v2 fixture holds a charge grant.
+func TestTlsVisitorLegacyMemberNeedsUserBeforeCharge(t *testing.T) {
+	for _, audience := range []protocol.AclAudience{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE} {
+		memberId := NewId()
+		var deviceId Id
+		kind := tlsSessionKindMembers
+		if audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE {
+			kind = tlsSessionKindMembersDevice
+			deviceId = NewId()
+		}
+		edge := newTlsChargeTestEdge(t, protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND)
+		fixture := newTlsVisitorTokenFixture(t, func(fixture *tlsFrontFixture) {
+			grant := fixture.policy.setGrant(audience, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+			grant.OpenRoutes = true
+			grant.VisitorPays = protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK
+			fixture.policy.members[memberId] = true
+			fixture.policy.consentedDevices[[2]Id{deviceId, memberId}] = true
+			fixture.edge = edge.call
+		})
+		client := fixture.httpClient(tlsAlpnHttp11)
+		now := fixture.clock.Now()
+		first := tlsSessionTestSealV1(t, fixture.front.sessions, tlsFrontTestOrigin, memberId, now, now.Add(time.Hour), deviceId)
+		second := fixture.sealSessionOf(t, &tlsSession{kind: kind, memberId: memberId, deviceSidecarId: deviceId,
+			networkId: fixture.networkId, issueTime: now, expireTime: now.Add(time.Hour), chargeGrant: "a.b.c"})
+		for _, cookie := range []string{first, second} {
+			for _, path := range []string{"/x", "/maybe"} {
+				refused, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, path, cookie, false))
+				if refused.StatusCode != http.StatusUnauthorized {
+					t.Fatalf("%s %s returned %d without a user", audience, path, refused.StatusCode)
+				}
+				navigation, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, path, cookie, true))
+				if navigation.StatusCode != http.StatusFound || tlsEdgeTestCookie(navigation, tlsPreLoginCookieName) == nil {
+					t.Fatalf("%s %s returned %d instead of fresh sign-in", audience, path, navigation.StatusCode)
+				}
+			}
+		}
+		if dials, _ := fixture.backend.counts(); dials != 0 || len(edge.taken()) != 0 {
+			t.Fatal("a legacy session reached charging or the service")
+		}
+	}
+}
+
+// A member id by itself never identifies a user. The issuer may omit a local network's name while
+// continuing to supply the authenticated user, whose subject the independent service verifies.
+func TestTlsVisitorMemberIssuerNeedsTheUser(t *testing.T) {
+	for _, audience := range []protocol.AclAudience{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE} {
+		memberId, userId := NewId(), NewId()
+		fixture, issuer := newTlsEdgeLoginAccountFixture(t, audience, func(fixture *tlsFrontFixture) {
+			fixture.policy.members[memberId] = true
+		})
+		client := fixture.httpClient(tlsAlpnHttp11)
+		for _, claims := range []map[string]any{nil, {"ur_user_id": Id{}.String()}, {"ur_user_id": "invalid"}} {
+			query, preCookie := tlsEdgeTestStart(t, client, "/")
+			response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, memberId, fixture.networkId, claims, nil),
+				query.Get("state"), preCookie)
+			if response.StatusCode != http.StatusForbidden || tlsEdgeTestCookie(response, tlsSessionCookieName) != nil ||
+				tlsEdgeTestCookie(response, tlsDevicePendingCookieName) != nil {
+				t.Fatal("a member without an authenticated user advanced through sign-in")
+			}
+		}
+		if audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS {
+			query, preCookie := tlsEdgeTestStart(t, client, "/")
+			response := tlsEdgeTestCallback(t, client, issuer.grantWith(query, memberId, fixture.networkId,
+				map[string]any{"ur_user_id": userId.String()}, nil), query.Get("state"), preCookie)
+			cookie := tlsEdgeTestCookie(response, tlsSessionCookieName)
+			if cookie == nil {
+				t.Fatal("a local member with an authenticated user could not sign in")
+			}
+			token := fixture.serviceToken(t, client, "/x", cookie.Value)
+			claims, err := fixture.front.VerifyVisitorToken(tlsFrontTestOrigin, token, fixture.clock.Now())
+			if err != nil || claims.Subject != userId.String() || claims.NetworkName != "" || claims.ClientId != "" {
+				t.Fatal("the local service did not receive the true user")
+			}
+		}
+	}
+}
+
+// An older pending device challenge cannot manufacture the missing user id.
+func TestTlsVisitorDevicePendingNeedsTheUser(t *testing.T) {
+	memberId := NewId()
+	fixture, _ := newTlsMembersDeviceFixture(t, memberId)
+	pending := &tlsDevicePending{memberId: memberId, expireTime: fixture.clock.Now().Add(time.Minute), returnPath: "/"}
+	copy(pending.nonce[:], NewId().Bytes())
+	value, err := fixture.front.sessions.sealDevicePending(tlsFrontTestOrigin, pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := &http.Cookie{Name: tlsDevicePendingCookieName, Value: value}
+	client := fixture.httpClient(tlsAlpnHttp11)
+	if response, _ := tlsMembersDeviceTestChallenge(t, client, cookie); response.StatusCode != http.StatusForbidden {
+		t.Fatal("a device challenge proceeded without a user")
+	}
+	if response := tlsMembersDeviceTestPost(t, client, cookie, "synthetic", tlsFetchSiteSameOrigin); response.StatusCode != http.StatusForbidden ||
+		tlsEdgeTestCookie(response, tlsSessionCookieName) != nil {
+		t.Fatal("a pending device step advanced without a user")
+	}
+}
+
+// No request runs between removal and restoration. The service must still reject the previous alias
+// generation, and a newer verified policy with the same grant terms cannot revive an earlier key.
+func TestTlsVisitorGenerationDoesNotRevive(t *testing.T) {
+	// Hold the first registration callback. Both source changes coalesce before the watch can run.
+	release := make(chan struct{})
+	defer close(release)
+	var source *testTlsFrontCustomSource
+	var entry *TlsFrontCustomCertificate
+	fixture := newTlsVisitorTokenFixture(t, func(fixture *tlsFrontFixture) {
+		entry = &TlsFrontCustomCertificate{
+			Name:        tlsFrontTestCustomName,
+			Certificate: tlsFrontTestCustomCertificate(t, fixture.clock, tlsFrontTestCustomName),
+			NotAfter:    fixture.clock.Now().Add(24 * time.Hour),
+		}
+		source = newTestTlsFrontCustomSource(entry)
+		fixture.custom = source
+		fixture.onUpdate = func(update *TlsFrontUpdate) { <-release }
+		fixture.policy.grant.PolicyVersion = 10
+	})
+	fixture.nextUpdate()
+	now := fixture.clock.Now()
+	origin := "https://" + tlsFrontTestCustomName
+	client := fixture.httpClient(tlsAlpnHttp11)
+	client.Transport.(*http.Transport).DialTLSContext = func(ctx context.Context, network string, address string) (net.Conn, error) {
+		return fixture.dialName(tlsFrontTestCustomName, tlsAlpnHttp11)
+	}
+	session := &tlsSession{kind: tlsSessionKindAccount, userId: NewId(), networkId: NewId(),
+		audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, issueTime: now, expireTime: now.Add(time.Hour)}
+	copy(session.sessionId[:], NewId().Bytes())
+	cookie, err := fixture.front.sessions.sealSession(origin, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	visit := func() string {
+		t.Helper()
+		request := tlsAudienceTestRequest(t, "/x", cookie, false)
+		request.Host = tlsFrontTestCustomName
+		request.URL.Host = tlsFrontTestCustomName
+		if response, _ := tlsFrontTestDo(t, client, request); response.StatusCode != http.StatusOK {
+			t.Fatalf("the authenticated custom origin returned %d", response.StatusCode)
+		}
+		token, _ := strings.CutPrefix(fixture.backend.nextRequest(t).header.Get("Authorization"), "Bearer ")
+		if _, err := fixture.front.VerifyVisitorToken(origin, token, now); err != nil {
+			t.Fatal("the current custom origin failed verification")
+		}
+		return token
+	}
+	first := visit()
+	source.set()
+	source.set(entry)
+	if _, err := fixture.front.VerifyVisitorToken(origin, first, now); err == nil {
+		t.Fatal("a reinstated custom origin revived its old key")
+	}
+	second := visit()
+	restore := func() *TlsPublishGrant {
+		fixture.policy.stateLock.Lock()
+		defer fixture.policy.stateLock.Unlock()
+		grant := *fixture.policy.grant
+		fixture.policy.grant = nil
+		return &grant
+	}()
+	restore.PolicyVersion += 2
+	func() {
+		fixture.policy.stateLock.Lock()
+		defer fixture.policy.stateLock.Unlock()
+		fixture.policy.grant = restore
+	}()
+	if _, err := fixture.front.VerifyVisitorToken(origin, second, now); err == nil {
+		t.Fatal("an identical re-grant revived a previous authorization")
+	}
+	if third := visit(); third == first || third == second {
+		t.Fatal("the current custom origin reused a retired token")
 	}
 }

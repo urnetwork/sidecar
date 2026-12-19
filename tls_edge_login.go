@@ -21,7 +21,7 @@
 //	          the issuer, aud the origin alone, the nonce the cookie's, and a live exp no further than
 //	          IdTokenMaxLifetime past iat; then by the audience:
 //	          members, members-device  network_id this network, sub a member this config holds now, ur_user_id the
-//	                    member's user where the issuer names it (tls-signin-issuer), network_name where it names one
+//	                    member's required user id (QD-2171), network_name where the issuer names one
 //	          accounts, invited  network_id the visitor's own network, whichever it is, sub the visitor's user,
 //	                    network_name that network's, and ur_client_id the client that signed in where it names one
 //	          the token response's charge_grant, where it carries one, is kept in the session for the charge binds
@@ -391,11 +391,11 @@ func (self *tlsEdgeLogin) callback(w http.ResponseWriter, r *http.Request, conn 
 func (self *tlsEdgeLogin) sessionOf(claims *tlsEdgeIdTokenClaims, audience protocol.AclAudience, inviteDigest [tlsInviteDigestByteCount]byte, now time.Time) (*tlsSession, error) {
 	settings := self.front.settings
 	networkId, err := ParseId(claims.NetworkId)
-	if err != nil {
+	if err != nil || networkId == (Id{}) {
 		return nil, errTlsEdgeLogin
 	}
 	subjectId, err := ParseId(claims.Subject)
-	if err != nil {
+	if err != nil || subjectId == (Id{}) {
 		return nil, errTlsEdgeLogin
 	}
 	if settings.NetworkNameMaxByteCount < len(claims.NetworkName) || !utf8.ValidString(claims.NetworkName) ||
@@ -416,10 +416,8 @@ func (self *tlsEdgeLogin) sessionOf(claims *tlsEdgeIdTokenClaims, audience proto
 		}
 		session.kind = tlsSessionKindMembers
 		session.memberId = subjectId
-		if claims.UrUserId != "" {
-			if session.userId, err = ParseId(claims.UrUserId); err != nil {
-				return nil, errTlsEdgeLogin
-			}
+		if session.userId, err = ParseId(claims.UrUserId); err != nil || session.userId == (Id{}) {
+			return nil, errTlsEdgeLogin
 		}
 	case protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED:
 		// the visitor's own network, whichever it is: the issuer admitted the account for this origin
@@ -430,7 +428,7 @@ func (self *tlsEdgeLogin) sessionOf(claims *tlsEdgeIdTokenClaims, audience proto
 		session.userId = subjectId
 		session.audience = audience
 		if claims.UrClientId != "" {
-			if session.clientId, err = ParseId(claims.UrClientId); err != nil {
+			if session.clientId, err = ParseId(claims.UrClientId); err != nil || session.clientId == (Id{}) {
 				return nil, errTlsEdgeLogin
 			}
 		}

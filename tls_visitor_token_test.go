@@ -148,8 +148,7 @@ func TestTlsVisitorTokenReusedWithinItsMinute(t *testing.T) {
 	}
 }
 
-// A members session's token names its user, the ID token's ur_user_id, and this network; one that holds no user, a
-// v1 cookie's, names its member, with no network_name; under members-device alike.
+// Both member audiences name the authenticated user. A v1 member cookie requires a fresh sign-in.
 func TestTlsVisitorTokenMembersSubject(t *testing.T) {
 	memberId, userId, deviceId := NewId(), NewId(), NewId()
 	for _, audience := range []protocol.AclAudience{protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE} {
@@ -172,9 +171,8 @@ func TestTlsVisitorTokenMembersSubject(t *testing.T) {
 		}
 		now := fixture.clock.Now()
 		v1 := tlsSessionTestSealV1(t, fixture.front.sessions, tlsFrontTestOrigin, memberId, now, now.Add(time.Hour), device)
-		_, claims = tlsVisitorTokenTestVerify(t, fixture.serviceToken(t, client, "/x", v1), fixture)
-		if _, named := claims["network_name"]; claims["sub"] != memberId.String() || claims["network_id"] != fixture.networkId.String() || named {
-			t.Errorf("%s, a v1 cookie: %v", audience, claims)
+		if response, _ := tlsFrontTestDo(t, client, tlsAudienceTestRequest(t, "/x", v1, false)); response.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s reissued a token for an anonymous member: %d", audience, response.StatusCode)
 		}
 	}
 }
