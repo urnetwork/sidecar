@@ -303,7 +303,7 @@ func (self *harnessAgent) waitLimit(ctx context.Context, wait *HarnessWait) (<-c
 		return nil, nil
 	}
 	switch wait.Row {
-	case "K-5", "K-6", "K-26", "K-27":
+	case "K-5", "K-6", "K-26":
 		return nil, nil
 	}
 	reading := self.deadlineSnapshot(self.harness.clock.Now())

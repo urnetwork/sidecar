@@ -87,9 +87,10 @@ func TestHarnessWorkFinalClearIsCoalescedAndPublished(t *testing.T) {
 	subscriber := subscribers.idSubs[0]
 	subscribers.stateLock.Unlock()
 	harnessWorkPrompt(t, world, agent,
-		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Check invoices","steps":[{"id":"audit","title":"Check invoice","state":"doing"}]}`},
-		[3]string{"items", AgentToolWorkItems, `{"step":"audit","items":[{"id":"invoice-1","name":"Invoice one","state":"done"}]}`},
-		[3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Check invoices","done":"Check every invoice","first_pass":["audit"],"deadline":"in an hour","steps":[{"id":"audit","title":"Check invoice","state":"doing"}]}`},
+		[3]string{"items", AgentToolWorkItems, `{"step":"audit","items":[{"id":"invoice-1","name":"Invoice one","state":"done"}]}`})
+	// A new person request can clear the plan without relaxing its fixed scope.
+	harnessWorkPrompt(t, world, agent, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
 	first := <-events
 	<-firstDispatch
 	if update := first.WorkUpdate(); update == nil || update.RunId != agent.Run().Id() ||
@@ -368,9 +369,9 @@ func TestHarnessWorkRegisteredCardPublishesStatusAcrossReopen(t *testing.T) {
 func TestHarnessWorkHistoryAgesItemsAtGoalClose(t *testing.T) {
 	world, agent := newHarnessWorkEventWorld(t, nil)
 	harnessWorkPrompt(t, world, agent,
-		[3]string{"begin", AgentToolWorkPlan, `{"goal":"Mailbox duty","open_ended":true,"steps":[{"id":"day","title":"Today's mail","state":"doing"}]}`},
+		[3]string{"begin", AgentToolWorkPlan, `{"goal":"Mailbox duty","done":"Report each letter","first_pass":["day"],"deadline":"in an hour","open_ended":true,"steps":[{"id":"day","title":"Today's mail","state":"doing"}]}`},
 		[3]string{"items", AgentToolWorkItems, `{"step":"day","items":[{"id":"letter","name":"A letter","state":"done"}]}`},
-		[3]string{"done", AgentToolWorkPlan, `{"goal":"Mailbox duty","open_ended":true,"steps":[{"id":"day","title":"Today's mail","state":"done"}]}`})
+		[3]string{"done", AgentToolWorkPlan, `{"goal":"Mailbox duty","done":"Report each letter","first_pass":["day"],"deadline":"in an hour","open_ended":true,"steps":[{"id":"day","title":"Today's mail","state":"done"}]}`})
 	runId := agent.Run().Id()
 	reader := &harnessTestRunReader{journal: world.journal}
 	settings := world.harness.workSettings()
@@ -411,7 +412,7 @@ func TestHarnessWorkHistoryAgesItemsAtGoalClose(t *testing.T) {
 // An item update held in its journal write remains invisible to views. A
 // failed write uses the ordinary tool error, and retry can commit that call.
 func TestHarnessWorkJournalRefusalDoesNotInstallStagedItems(t *testing.T) {
-	world, agent := newHarnessWorkEventWorld(t, nil)
+	world, agent := newHarnessWorkFollowUpWorld(t, nil)
 	view := world.harness.viewLog()
 	view.open(agent.Id(), 0)
 	harnessWorkPrompt(t, world, agent,
@@ -743,14 +744,16 @@ func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {
 	tools := map[string]*HarnessToolSpec{
 		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], AgentToolWorkItems: harnessToolSpecs[AgentToolWorkItems],
 	}
-	model := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh)
-	model.ContextWindow = 4 * 1024 * 1024
-	world := newHarnessRecordTestWorld(t, newHarnessScriptedRouter(t, model), tools)
+	router := harnessWorkFollowUpRouter(t)
+	world := newHarnessRecordTestWorld(t, router, tools)
+	world.router = router.harnessScriptedRouter
+	world.harness.settings.SmallToolNames = append(world.harness.settings.SmallToolNames, AgentToolWorkItems)
 	world.harness.settings.RetryCount = 0
 	openRuns := newHarnessTestOpenRuns()
 	world.harness.openRuns = openRuns
 	t.Cleanup(func() { world.clock.Advance(time.Second) })
-	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Model: "local-gemma-4-e2b-off"})
+	harnessCheckWorkFollowUpTools(t, agent)
 	settings := DefaultAgentWorkSettings()
 	name := strings.Repeat("📦", settings.TitleCharCount-4) + `<&"\`
 	note := strings.Repeat("🛰", settings.NoteCharCount-4) + `<&"\`
@@ -827,7 +830,7 @@ func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {
 	if !rejected {
 		t.Fatal("the over-limit batch did not produce a refused tool result")
 	}
-	restarted, err := NewHarness(&HarnessArgs{Settings: world.harness.settings, Router: world.router, Journal: world.journal,
+	restarted, err := NewHarness(&HarnessArgs{Settings: world.harness.settings, Router: router, Journal: world.journal,
 		Observer: world.journal.observe, Skill: world.skill,
 		Runs: world.runs, Clock: world.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{},
 		OpenRuns: openRuns, RunReader: reader, WorkspaceParent: t.TempDir()})
@@ -1158,7 +1161,7 @@ func TestHarnessWorkReceiptCommitAgreesWithReopenAcrossJournalFaults(t *testing.
 // Restore accepted, rejected, and retried reports using their existing tool results.
 func TestHarnessWorkReopenReplaysCurrentAndEarlierGoals(t *testing.T) {
 	openRuns := newHarnessTestOpenRuns()
-	world, agent := newHarnessWorkEventWorld(t, &HarnessArgs{OpenRuns: openRuns})
+	world, agent := newHarnessWorkFollowUpWorld(t, &HarnessArgs{OpenRuns: openRuns})
 	items := [3]string{"latest", AgentToolWorkItems, `{"step":"sort","total":3,"items":[{"id":"a","name":"First box","state":"done"}]}`}
 	harnessWorkPrompt(t, world, agent,
 		[3]string{"first", AgentToolWorkPlan, `{"goal":"Check boxes","steps":[{"id":"old","title":"Check","state":"doing"}]}`},
@@ -1171,7 +1174,7 @@ func TestHarnessWorkReopenReplaysCurrentAndEarlierGoals(t *testing.T) {
 	if err != nil || before == nil || before.Revision != 4 {
 		t.Fatalf("before restart: %+v, %v", before, err)
 	}
-	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+	restarted, err := NewHarness(&HarnessArgs{Settings: world.harness.settings, Router: world.harness.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
 		Clock: world.clock, Tools: map[string]*HarnessToolSpec{
 			AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], AgentToolWorkItems: harnessToolSpecs[AgentToolWorkItems],
 		}, TurnHooks: map[string]HarnessTurnHook{}, OpenRuns: openRuns,
@@ -1247,7 +1250,7 @@ func TestHarnessWorkAttachScopesReadToAuthorizedRunAndPerson(t *testing.T) {
 	}
 	t.Cleanup(stop)
 	harnessWorkPrompt(t, world, agent,
-		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Review boxes","steps":[{"id":"box","title":"Review","state":"doing"}]}`},
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Review boxes","done":"Report each box","first_pass":["box"],"deadline":"in an hour","steps":[{"id":"box","title":"Review","state":"doing"}]}`},
 		[3]string{"items", AgentToolWorkItems, `{"step":"box","items":[{"id":"a","name":"Private box","state":"done"}]}`})
 	if err := <-written; err != nil {
 		t.Fatal(err)
@@ -1362,5 +1365,55 @@ func TestHarnessWorkRestrictedDeltasSurviveEventFolding(t *testing.T) {
 	}
 	if _, err := json.Marshal(work); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The journal fixtures issue a fresh prompt that reports items without
+// restating the plan. Use a measured weak model for that supported flow.
+// Keep the large window for the maximum escaped item batch.
+func harnessWorkFollowUpRouter(t *testing.T) *harnessAskModeRouter {
+	t.Helper()
+	manifest := testInferManifest()
+	model := manifest.Models[0]
+	model.Measured = true
+	model.HarnessStrength = HarnessStrengthWeak
+	model.HarnessSettings = &HarnessModelSettings{MeasuredOn: "2026-12-14", TypedTools: HarnessSwitchOn}
+	model.ContextWindow = 4 * 1024 * 1024
+	router := newHarnessScriptedRouter(t)
+	router.catalog = testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
+	return &harnessAskModeRouter{harnessScriptedRouter: router}
+}
+
+// Keep the native tools and the writer's original prompt boundaries.
+func newHarnessWorkFollowUpWorld(t *testing.T, args *HarnessArgs) (*harnessTestWorld, HarnessAgent) {
+	t.Helper()
+	if args == nil {
+		args = &HarnessArgs{}
+	}
+	router := harnessWorkFollowUpRouter(t)
+	args.Router = router
+	args.Settings = DefaultHarnessSettings()
+	args.Settings.SmallToolNames = append(args.Settings.SmallToolNames, AgentToolWorkItems)
+	world := newHarnessTestWorld(t, router.harnessScriptedRouter, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], AgentToolWorkItems: harnessToolSpecs[AgentToolWorkItems],
+	}, args)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Model: "local-gemma-4-e2b-off"})
+	harnessCheckWorkFollowUpTools(t, agent)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	return world, agent
+}
+
+// Verify that the selected model is measured and the item reports reach
+// the native writer with both declarations available.
+func harnessCheckWorkFollowUpTools(t *testing.T, agent HarnessAgent) {
+	t.Helper()
+	native := agent.(*harnessAgent)
+	if !native.weakHarness() || !native.controls.TypedTools.enabled(false) {
+		t.Fatal("the model was not admitted with its measured typed profile")
+	}
+	for _, name := range []string{AgentToolWorkPlan, AgentToolWorkItems} {
+		if _, _, ok := native.toolSet.tool(name); !ok {
+			t.Fatalf("the typed profile did not declare %s", name)
+		}
 	}
 }

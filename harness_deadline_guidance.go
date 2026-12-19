@@ -82,7 +82,7 @@ func (self *harnessAgent) deadlineQuestion(questions []HarnessQuestion) *Harness
 	text := "Go on: the plan is agreed"
 	if !reading.Due.IsZero() {
 		due := reading.Due
-		if zone := self.harness.settings.Deadline.Zone; zone != nil {
+		if zone := self.harness.deadlineZone; zone != nil {
 			due = due.In(zone)
 		}
 		text += ", due " + due.Format("3:04 pm")
