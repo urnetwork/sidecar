@@ -36,3 +36,18 @@ func (self *AttachedHarnessHost) pollDelivery(ctx context.Context, candidate *at
 		self.Complete(ctx, relay, session, path, task.Thread, "", "delivery_unknown", "")
 	}
 }
+
+// Return exact release evidence for a trusted process adapter. Inheriting
+// a stable fallback never authorizes a new model source or executable.
+func AttachedDeliveryPin(binary, version, path string) (string, bool) {
+	manifest, err := parseAttachedPaths(attachedRelease)
+	if err != nil || !manifest.enabled(binary, version, path) {
+		return "", false
+	}
+	for _, row := range manifest.Paths {
+		if row.Binary == binary && row.Version == version && row.Path == path && row.State == "pass" {
+			return row.Commit, true
+		}
+	}
+	return "", false
+}
