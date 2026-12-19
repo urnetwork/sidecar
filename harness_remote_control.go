@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A person's in-process SDK and authenticated daemon session each own
 // an isolated set of views. Neither the method nor its input admits a

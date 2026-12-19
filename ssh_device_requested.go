@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // One requested grant covers one verified destination and one other
 // member's requesting device. It conveys no right to launch or attach
