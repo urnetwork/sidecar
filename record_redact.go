@@ -1,20 +1,31 @@
-// §16.7's redactor (R-MCP-5, D-MCP-5, I-7): before anything capture holds is sealed, every secret a rule
-// (record_redact_rules.go, record_redact_entropy.go) finds becomes
+// §16.7's redactor (R-MCP-5, D-MCP-5, I-7), as DESIGN-COMPUTE §37.5 to §37.8 changed it (CO-74, CO-75): before
+// anything capture holds is sealed, the secrets a rule (record_redact_rules.go, record_redact_entropy.go,
+// scrub_rules.go) finds, as written and in their decoded forms (scrub_decode.go), become
 //
 //	[REDACTED:<rule>:<8 hex of HMAC(key, value)>]
 //
-// so equal secrets in one key's epoch read as one marker and no reader learns the value. The key is the redactor's
-// own, 32 random bytes drawn at each unlock and kept in memory through a lock, so redaction goes on while the daemon
-// is Locked and holds no R_n (MCP.md's reading 5): equal secrets in two epochs do not correlate, which costs nothing
-// the marker promises. Text a network's members share takes RedactShared's [REDACTED:<rule>] instead, since no HMAC
-// of a shared secret may travel (RECORD-M6-11); shared writes that refuse on a secret call Scan, which rewrites
-// nothing and reports PII as no secret.
+// so equal secrets read as one marker and no reader learns the value. Which become markers depends on whether the
+// person's redaction list (scrub_list.go) is attached:
+//
+//   - With no list, as on a tagged sidecar, which never holds the person's key, or while the list cannot be read
+//     (failing closed), every match becomes a marker, as §16.7 had it. The key is then the redactor's own, 32 random
+//     bytes drawn at each unlock and kept in memory through a lock, so redaction goes on while the daemon is Locked
+//     and holds no R_n (MCP.md's reading 5).
+//   - With the list, the key is the person's K_r, and each match goes by the list: ur's own formats and PEM private
+//     keys always become markers, with no ask; a value the person chose to redact, or a string they gave `redact`,
+//     becomes its marker wherever a window finds it; a value kept by them stays as written; and a new value is asked
+//     about on its run's card, sealed as written while it waits only under ScrubSettings.KeepNewValuesUntilAnswered
+//     (CO-75's "kept until you answer"), else as its marker meanwhile.
+//
+// Text a network's members share takes RedactShared's [REDACTED:<rule>] instead, since no HMAC of a shared secret may
+// travel (RECORD-M6-11); shared writes that refuse on a secret call Scan, which rewrites nothing and reports PII as
+// no secret.
 //
 // Each rule runs only when one of its keywords is in the lowercased text, and every rule is RE2, so a 1 MiB payload
-// costs time linear in its length. A redaction is itself a coverage gap: Redact answers what it covered, by rule and
-// offset, never by value, and no error here carries a value. A marker already in the text is left alone, so
-// redacting twice changes nothing. The restore point is never redacted (§16.7): restore needs exact bytes, and they
-// never leave the device.
+// costs time linear in its length, its decodings bounded by ScrubSettings.DecodeByteMultiple. A redaction is itself a
+// coverage gap: Redact answers what it covered, by rule, class and offset, never by value, and no error here carries
+// a value. A marker already in the text is left alone, so redacting twice changes nothing. The restore point is never
+// redacted (§16.7): restore needs exact bytes, and they never leave the device.
 //
 // DESIGN-COMPUTE §24.9 (Q-CTXH-15, D-CTXH-11; CTXH-M11-03): record.redact.pii's hashing spares kinds 54 and 55, a
 // run's session history, which stays in the author's vault, owner-bound and never indexed, so a resumed or continued
@@ -62,7 +73,7 @@ type redactCompiledRule struct {
 // The rules, compiled once. A rule that does not compile is a bug the tests catch, so it panics at first use.
 var redactCompiledRules = sync.OnceValue(func() []*redactCompiledRule {
 	compiled := []*redactCompiledRule{}
-	for _, rule := range append(slices.Clone(redactRules), redactEntropyRule) {
+	for _, rule := range append(append(slices.Clone(redactRules), redactEntropyRule), scrubGenericRules...) {
 		compiledRule := &redactCompiledRule{rule: rule, pattern: regexp.MustCompile(rule.pattern)}
 		for _, allow := range rule.allow {
 			compiledRule.allow = append(compiledRule.allow, regexp.MustCompile(allow))
@@ -91,9 +102,10 @@ func (self *redactCompiledRule) prefilter(lowered []byte) bool {
 	return false
 }
 
-// One secret a rule found: text[Start:End], by rule. Never the value.
+// One secret a rule found: text[Start:End], by rule and class. Never the value.
 type RedactMatch struct {
 	Rule  string
+	Class ScrubClass
 	Start int
 	End   int
 }
@@ -133,6 +145,11 @@ func findRedactMatches(text []byte, withPii bool) (matches []RedactMatch, work i
 				continue
 			}
 			secret := text[start:end]
+			if compiled.rule.id == "pii-email" && scrubUrlPasswordPrefix.Match(text[max(0, start-160):start]) {
+				// A connection string's password and host belong to the
+				// credential rule. Together they are not an email address.
+				continue
+			}
 			if 0 < compiled.rule.entropy && redactShannonEntropy(secret) <= compiled.rule.entropy {
 				continue
 			}
@@ -146,7 +163,11 @@ func findRedactMatches(text []byte, withPii bool) (matches []RedactMatch, work i
 			if insideMarker(start, end) {
 				continue
 			}
-			spans = append(spans, ruleSpan{match: RedactMatch{Rule: compiled.rule.id, Start: start, End: end}, order: order})
+			class := scrubRuleClass(compiled.rule)
+			if scrubNeverCandidate(class, secret) {
+				continue
+			}
+			spans = append(spans, ruleSpan{match: RedactMatch{Rule: compiled.rule.id, Class: class, Start: start, End: end}, order: order})
 		}
 	}
 	slices.SortFunc(spans, func(a ruleSpan, b ruleSpan) int {
@@ -157,6 +178,9 @@ func findRedactMatches(text []byte, withPii bool) (matches []RedactMatch, work i
 	})
 	for _, span := range spans {
 		if last := len(matches) - 1; 0 <= last && span.match.Start < matches[last].End {
+			if span.match.Class == ScrubClassAlways {
+				matches[last].Class, matches[last].Rule = span.match.Class, span.match.Rule
+			}
 			matches[last].End = max(matches[last].End, span.match.End)
 			continue
 		}
@@ -196,17 +220,24 @@ func applyRedactMatches(text []byte, matches []RedactMatch, marker func(match Re
 	return append(out, text[at:]...)
 }
 
-// The redactor of one network's capture. Its key is drawn at construction and at each Rotate.
+// The redactor of one network's capture. Its own key is drawn at construction and at each Rotate; the person's list,
+// where attached, brings K_r.
 type Redactor struct {
 	stateLock sync.Mutex
 	key       []byte
 	// whether PII is hashed, the harness config's record.redact.pii (QD-116): hash by default
 	pii bool
+	// the person's list, nil for none, and whether this sidecar is the person's own, read at each redaction: false,
+	// as on a tagged sidecar or before its config is known, leaves the list out
+	list     *RedactionList
+	personal func() bool
+	// the decoding settings while no list is attached
+	scrub *ScrubSettings
 }
 
 // A redactor with a fresh key from random, hashing PII.
 func NewRedactor(random io.Reader) (*Redactor, error) {
-	self := &Redactor{pii: true}
+	self := &Redactor{pii: true, scrub: DefaultScrubSettings()}
 	if err := self.Rotate(random); err != nil {
 		return nil, err
 	}
@@ -227,6 +258,35 @@ func (self *Redactor) Rotate(random io.Reader) error {
 	return nil
 }
 
+// Attaches the person's redaction list, used while personal answers true: on the person's own devices and enclaves,
+// never on a tagged sidecar (DESIGN-COMPUTE §37.5's tagged row). A nil list detaches it.
+func (self *Redactor) SetList(list *RedactionList, personal func() bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.list, self.personal = list, personal
+}
+
+// The attached list where it applies now, else nil.
+func (self *Redactor) activeList() *RedactionList {
+	self.stateLock.Lock()
+	list, personal := self.list, self.personal
+	self.stateLock.Unlock()
+	if list == nil || personal == nil || !personal() {
+		return nil
+	}
+	return list
+}
+
+// Hashes the daemon's secret-named variables at session start. A tagged
+// sidecar neither reads them nor holds the person's list.
+func (self *Redactor) StartSession() error {
+	list := self.activeList()
+	if list == nil || list.settings.Environment == nil {
+		return nil
+	}
+	return list.NoteVariables(list.settings.Environment())
+}
+
 // Sets whether PII is hashed, from the harness config's record.redact.pii: true for hash, false for off.
 func (self *Redactor) SetPiiHashing(hash bool) {
 	self.stateLock.Lock()
@@ -241,12 +301,19 @@ func (self *Redactor) state() ([]byte, bool) {
 	return bytes.Clone(self.key), self.pii
 }
 
-// text with every secret, and PII while it is hashed, replaced by §16.7's marker under this epoch's key, and what was
-// covered, by rule and offset in text. A match is a coverage gap for the caller to record.
+// text with every secret the file's comment marks, and PII while it is hashed, replaced by its marker, and what was
+// covered, by rule, class and offset in text. A match is a coverage gap for the caller to record.
 func (self *Redactor) Redact(text []byte) ([]byte, []RedactMatch) {
 	key, pii := self.state()
 	defer clear(key)
-	return self.redactWith(key, text, pii)
+	return self.redactWith(key, text, pii, nil)
+}
+
+// Redact, the list told where the text was met, so a new value's question is its run's (DESIGN-COMPUTE §37.7).
+func (self *Redactor) RedactAt(where *RedactWhere, text []byte) ([]byte, []RedactMatch) {
+	key, pii := self.state()
+	defer clear(key)
+	return self.redactWith(key, text, pii, where)
 }
 
 // The kinds record.redact.pii's hashing spares (DESIGN-COMPUTE §24.9, Q-CTXH-15): a run's session entries and blobs.
@@ -259,28 +326,33 @@ func RecordKindPiiExempt(kind RecordKind) bool {
 func (self *Redactor) RedactKind(kind RecordKind, text []byte) ([]byte, []RedactMatch) {
 	key, pii := self.state()
 	defer clear(key)
-	return self.redactWith(key, text, pii && !RecordKindPiiExempt(kind))
+	return self.redactWith(key, text, pii && !RecordKindPiiExempt(kind), nil)
 }
 
-// Redact's marking under key, PII when pii.
-func (self *Redactor) redactWith(key []byte, text []byte, pii bool) ([]byte, []RedactMatch) {
-	matches, _ := findRedactMatches(text, pii)
-	return applyRedactMatches(text, matches, func(match RedactMatch) string {
+// Redact's marking: by the person's list where one applies and reads, else every candidate under key, PII when pii.
+func (self *Redactor) redactWith(key []byte, text []byte, pii bool, where *RedactWhere) ([]byte, []RedactMatch) {
+	if list := self.activeList(); list != nil {
+		if out, matches, err := list.redactText(text, pii, where, false, nil, nil); err == nil {
+			return out, matches
+		}
+		return scrubUnavailable(text)
+	}
+	candidates := scrubFindCandidates(text, pii, self.scrub, nil)
+	spans := make([]scrubSpan, 0, len(candidates))
+	for _, candidate := range candidates {
 		mac := hmac.New(sha256.New, key)
-		mac.Write(text[match.Start:match.End])
+		mac.Write(candidate.value)
 		sum := mac.Sum(nil)
-		return fmt.Sprintf("[REDACTED:%s:%s]", match.Rule, hex.EncodeToString(sum[:redactMarkerHashByteCount]))
-	}), matches
+		spans = append(spans, scrubSpan{start: candidate.start, end: candidate.end, rule: candidate.rule, class: candidate.class,
+			marker: fmt.Sprintf("[REDACTED:%s:%s]", candidate.rule, hex.EncodeToString(sum[:redactMarkerHashByteCount]))})
+	}
+	return scrubApply(text, spans)
 }
 
 // text with every secret, and PII while it is hashed, replaced by [REDACTED:<rule>], with no HMAC: for text a
 // network's members share, such as the directory's (RECORD-M6-11).
 func (self *Redactor) RedactShared(text []byte) ([]byte, []RedactMatch) {
-	_, pii := self.state()
-	matches, _ := findRedactMatches(text, pii)
-	return applyRedactMatches(text, matches, func(match RedactMatch) string {
-		return "[REDACTED:" + match.Rule + "]"
-	}), matches
+	return self.shared(text, true)
 }
 
 // An identifier field (a model, a project, a branch, a tool name, a path) redacted whole, as §16.11's redaction row
@@ -288,8 +360,7 @@ func (self *Redactor) RedactShared(text []byte) ([]byte, []RedactMatch) {
 // fields project to logs a network's members share; and what was covered. A match is a coverage gap for the caller to
 // record, and a field that is a marker already is left as it is.
 func (self *Redactor) RedactField(text []byte) ([]byte, []RedactMatch) {
-	_, pii := self.state()
-	matches, _ := findRedactMatches(text, pii)
+	_, matches := self.shared(text, true)
 	if len(matches) == 0 {
 		return text, nil
 	}
@@ -299,8 +370,50 @@ func (self *Redactor) RedactField(text []byte) ([]byte, []RedactMatch) {
 // The secrets in text, rewriting nothing: what a shared write refuses on, and what Sidecar.SecretMatcher takes as
 // the redactor's token forms. PII is no credential, so it is never reported here.
 func (self *Redactor) Scan(text []byte) []RedactMatch {
-	matches, _ := findRedactMatches(text, false)
+	_, matches := self.shared(text, false)
 	return matches
+}
+
+// Shared fields use the same decoded spans and exact-value windows as private
+// history. A scan never opens a question or puts a keyed marker on a shared log.
+func (self *Redactor) shared(text []byte, includePii bool) ([]byte, []RedactMatch) {
+	self.stateLock.Lock()
+	pii := includePii && self.pii
+	settings := self.scrub
+	self.stateLock.Unlock()
+	if settings == nil {
+		settings = DefaultScrubSettings()
+	}
+	var windows func([]byte) []scrubCandidate
+	list := self.activeList()
+	if list != nil {
+		list.stateLock.Lock()
+		defer list.stateLock.Unlock()
+		if err := list.loadWithLock(); err != nil {
+			return scrubUnavailable(text)
+		}
+		windows = list.windowCandidatesWithLock
+		settings = list.decodeSettingsWithLock()
+	}
+	spans := []scrubSpan{}
+	for _, candidate := range scrubFindCandidates(text, pii, settings, windows) {
+		if list != nil && candidate.class != ScrubClassAlways && candidate.class != ScrubClassPii {
+			if entry := list.lookupWithLock(candidate.value); entry != nil && entry.State == RedactionStateKept {
+				continue
+			}
+		}
+		spans = append(spans, scrubSpan{start: candidate.start, end: candidate.end, rule: candidate.rule, class: candidate.class, marker: "[REDACTED:" + candidate.rule + "]"})
+	}
+	return scrubApply(text, spans)
+}
+
+// An unreadable list may contain an arbitrary string. Rule matching alone
+// cannot prove that unmarked text is safe.
+func scrubUnavailable(text []byte) ([]byte, []RedactMatch) {
+	if len(text) == 0 {
+		return nil, nil
+	}
+	return []byte("[REDACTED:list-unavailable]"), []RedactMatch{{Rule: "list-unavailable", Start: 0, End: len(text)}}
 }
 
 // The rule names a marker may carry, sorted, each once: for a reader that counts redactions by rule.

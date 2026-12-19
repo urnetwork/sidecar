@@ -135,11 +135,8 @@ type testRecordEnumerationAddition struct {
 	source string
 }
 
-// QD-1861 keeps mail_unsubscribe here until its design-records fold. A value that section 6.2 now gives
-// fails this comparison until it leaves the additions.
-var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
-	{key: "CanonicalAction.kind", number: 30, name: "mail_unsubscribe", source: "DESIGN-SECOND-PASS.md entry 26 item 6 (QD-1753; QD-1861 folds it into DESIGN §5.4 and §16.8)"},
-}
+// Remove each temporary value once section 6.2 names it.
+var testRecordEnumerationAdditions = []testRecordEnumerationAddition{}
 
 // One kind DESIGN-COMPUTE.md adds to section 6.3 ahead of a design-records fold, with the section that writes it, and
 // where it gives the body, that body's message, which section 6.4 takes at the fold.
@@ -154,9 +151,7 @@ type testRecordKindAddition struct {
 // The kinds the compute extension adds to section 6.3's registry, which record_kind.go takes with their code while
 // RECORD.md waits for the fold (QD-1366, compute-plan-record-registry-fold). A line whose kind section 6.3 comes to
 // give fails until it leaves.
-var testRecordKindAdditions = []testRecordKindAddition{
-	{number: 61, name: "thread", class: "action", body: "ThreadBody", source: "DESIGN-COMPUTE §36.5, Appendix D (QD-1922)"},
-}
+var testRecordKindAdditions = []testRecordKindAddition{}
 
 // One class DESIGN-COMPUTE.md adds to section 8 ahead of a design-records fold.
 type testRecordClassAddition struct {

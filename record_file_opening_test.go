@@ -66,15 +66,15 @@ func TestFileLinkPrivateCopy(t *testing.T) {
 		entry := open(RecordKindTranscript, version, &protocol.TranscriptBody{Lines: []byte("safe words")})
 		opening := &protocol.Opening{Header: entry.SignedBytes, Salt: entry.Salt, Body: entry.CommittedBody(), Version: recordOpeningVersion(version)}
 		copied := open(RecordKindCopy, recordEntryVersion, &protocol.CopyBody{Entries: []*protocol.Opening{opening}})
-		if !recordFileBodyAllowed(auth, entry) || !recordFileBodyAllowed(auth, copied) {
+		if !recordFileBodyAllowed(auth, entry, nil) || !recordFileBodyAllowed(auth, copied, nil) {
 			t.Errorf("version %d refused a verified original or nested opening", version)
 		}
 		entry.Body = []byte{}
-		if recordFileBodyAllowed(auth, entry) {
+		if recordFileBodyAllowed(auth, entry, nil) {
 			t.Errorf("version %d fields differed from the authenticated original", version)
 		}
 		linked := open(RecordKindTranscript, version, &protocol.TranscriptBody{Lines: []byte("a.md"), Links: links})
-		if recordFileBodyAllowed(auth, linked) {
+		if recordFileBodyAllowed(auth, linked, nil) {
 			t.Errorf("version %d exposed a linked original", version)
 		}
 	}

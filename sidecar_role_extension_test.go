@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"errors"
 	"testing"
 
@@ -63,6 +64,31 @@ func TestForwardingLegReadsWithoutSearchOrWriteRecovery(t *testing.T) {
 	}
 	if fields, err := repo.erasedBaseFields(t.Context(), nil, nil); fields != nil || !errors.Is(err, ErrEvsErased) {
 		t.Errorf("opening an erased write base returned %v, %v", fields, err)
+	}
+}
+
+// With no programs.share reader on this leg, even a well-formed share must fail
+// the device policy before reaching the default gate (QD-1932).
+func TestForwardingLegRefusesProgramShares(t *testing.T) {
+	body := []byte("frozen program")
+	digest := sha256.Sum256(body)
+	canonical, err := NewCanonicalAction(&protocol.CanonicalAction{
+		Kind:    uint32(SidecarActionProgramShare),
+		Version: canonicalActionVersionCompute,
+		DeviceAction: &protocol.DeviceActionFields{
+			Tool: "program.share", Target: "programs.example", Title: "Share the program",
+			Body: body, BodySha256: digest[:],
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, err := NewSidecarAction(canonical, SidecarRiskNormal, SidecarRiskNormal, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Sidecar{}).Authorize(t.Context(), action, nil); !errors.Is(err, ErrSidecarActionPolicy) {
+		t.Errorf("sharing a program returned %v, want the device policy refusal", err)
 	}
 }
 

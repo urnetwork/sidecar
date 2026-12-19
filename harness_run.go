@@ -105,6 +105,7 @@ var _ HarnessRunStore = (*RunStore)(nil)
 
 // What a run is built on.
 type HarnessRunArgs struct {
+	harness *Harness
 	RunId   Id
 	AgentId Id
 	// The signed registration this run spends against, when the skill holds one.
@@ -130,6 +131,7 @@ type HarnessRunArgs struct {
 
 // One agent's run.
 type HarnessRun struct {
+	harness        *Harness
 	runId          Id
 	agentId        Id
 	billingAgentId *Id
@@ -144,6 +146,12 @@ type HarnessRun struct {
 	work agentWorkRun
 	// the root run its calls name as their affinity: the run's own where it has no root
 	affinityRunId Id
+	// the markers the live check wrote in the run, with their values, in memory alone (DESIGN-COMPUTE §37.8)
+	fills ScrubRunFills
+	// Revoked on close, after all of this run's tool calls have settled.
+	humanInput atomic.Pointer[HumanInput]
+	// the row and deadline its parked calls wait under, nil for their kinds' (harness_wait_park.go)
+	parkPolicy atomic.Pointer[harnessParkPolicy]
 }
 
 // A run over args. It creates a native run file if needed and persists its starting taint and marks before returning.
@@ -152,6 +160,7 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 		return nil, ErrHarnessRunInvalid
 	}
 	run := &HarnessRun{
+		harness:        args.harness,
 		runId:          args.RunId,
 		agentId:        args.AgentId,
 		billingAgentId: args.billingAgentId,
@@ -180,6 +189,11 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 		}
 	}
 	return run, nil
+}
+
+// The markers the live check wrote in the run, with their values (DESIGN-COMPUTE §37.8's fills row).
+func (self *HarnessRun) ScrubFills() *ScrubRunFills {
+	return &self.fills
 }
 
 // The run's id.

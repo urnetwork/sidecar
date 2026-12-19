@@ -31,6 +31,10 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 	if err != nil || vault.deposit {
 		return nil
 	}
+	projection := self.historyView(record, vault.logId, protocol.RepoKind_REPO_KIND_VAULT)
+	if !projection.valid() {
+		return nil
+	}
 	retention := record.Retention()
 	policy, err := retention.observer().readGoverning(ctx, vault.logId)
 	if err != nil {
@@ -52,6 +56,9 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 		return nil
 	}
 	history := &fileHistory{valid: func() bool {
+		if !projection.valid() {
+			return false
+		}
 		current, err := recordVaultRoute(writer.auth(), writer.sidecarId)
 		if err != nil || current.deposit || current.logId != vault.logId {
 			return false
@@ -78,12 +85,16 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 		if err != nil || runId == (Id{}) {
 			continue
 		}
+		body, err := projection.body(entry.Kind(), entry.Body)
+		if err != nil {
+			return nil
+		}
 		for _, copy := range entry.Copies {
 			if !memberSearchCopyVisible(now, retention.settings.Day, policy[entry.Kind().Class()], copy) {
 				continue
 			}
 			key := streamRun{writer: copy.StreamSidecarId, run: runId}
-			groups[key] = append(groups[key], &indexRecordEntry{entryId: entry.EntryId, header: entry.Header.Header, path: copy.Path, version: copy.Version, body: entry.Body})
+			groups[key] = append(groups[key], &indexRecordEntry{entryId: entry.EntryId, header: entry.Header.Header, path: copy.Path, version: copy.Version, body: body})
 		}
 	}
 	for key, entries := range groups {

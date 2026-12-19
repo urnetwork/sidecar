@@ -146,6 +146,11 @@ type searchRemoteFallback struct {
 // A remote search over request's scope, or nil where none of it can be asked remotely: a query or filters the wire
 // cannot carry stay on the device (FallbackReason none).
 func (self *SearchRemoteClient) newSearch(ctx context.Context, request *SearchRequest) (*searchRemoteSearch, error) {
+	// The v1 remote request cannot express a regex. Keep it local, including
+	// the ordinary fetch-more path, instead of sending the pattern as words.
+	if request.Regex {
+		return nil, nil
+	}
 	selfId, ok := self.args.SelfId()
 	if !ok {
 		return nil, nil
@@ -176,6 +181,26 @@ func (self *SearchRemoteClient) newSearch(ctx context.Context, request *SearchRe
 		return nil, nil
 	}
 	scope := self.scopeOf(state, selfId, request)
+	// Never send the query for a vault whose index predates an owner's
+	// decision. Its local leg still searches a fresh detached view.
+	var history *memberHistoryView
+	if host, ok := self.args.Local.(memberRequesterLocal); ok {
+		engine, err := host.member.open()
+		if err != nil {
+			return nil, err
+		}
+		source := engine.args.Scope.(*memberSearchSource)
+		scope = slices.DeleteFunc(scope, func(repo Id) bool {
+			view := source.host.running.historyView(source.record, repo, state.Repo(repo).GetKind())
+			if view.localOnly() {
+				return true
+			}
+			if view != nil {
+				history = view
+			}
+			return false
+		})
+	}
 	if len(scope) == 0 {
 		return nil, nil
 	}
@@ -210,7 +235,9 @@ func (self *SearchRemoteClient) newSearch(ctx context.Context, request *SearchRe
 	}
 	search.merge = newSearchRemoteMerge(self.settings, self.ownIndexOf, self.maskedOf)
 	if host, ok := self.args.Local.(memberRequesterLocal); ok {
-		search.merge.acceptRemote, search.rowsCurrent = host.remoteRows(searchCtx, request)
+		accept, current := host.remoteRows(searchCtx, request)
+		search.merge.acceptRemote = accept
+		search.rowsCurrent = func() bool { return history.valid() && (current == nil || current()) }
 	}
 	local := *request
 	local.Scope = SearchCached

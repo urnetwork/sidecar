@@ -494,7 +494,7 @@ func TestRecordExportStreamsABodyPastTheWorkingSet(t *testing.T) {
 	read.SignedBytes = entry.signedHeader
 	export := &RecordExport{}
 	args := &RecordExportArgs{LogId: world.logId, Bodies: true, Format: RecordExportFormatJsonl, Confirmed: true}
-	lines, err := export.lines(nil, args, []*RecordReadEntry{read}, map[string]string{})
+	lines, err := export.lines(nil, args, []*RecordReadEntry{read}, nil)
 	if err != nil || len(lines) != 1 || lines[0].body == nil {
 		t.Fatalf("the line does not stream its body: %v", err)
 	}
@@ -561,7 +561,7 @@ func TestRecordExportedWholeLinesAreTheStreamedLines(t *testing.T) {
 	defer large.CommittedBlob.Close()
 	large.SignedBytes = largeEntry.signedHeader
 	args := &RecordExportArgs{LogId: world.logId, Bodies: true, Format: RecordExportFormatJsonl, Confirmed: true}
-	outs, err := (&RecordExport{}).lines(nil, args, []*RecordReadEntry{small, large}, map[string]string{})
+	outs, err := (&RecordExport{}).lines(nil, args, []*RecordReadEntry{small, large}, nil)
 	if err != nil || len(outs) != 2 || outs[0].body != nil || outs[1].body == nil {
 		t.Fatalf("the lines: %d, %v", len(outs), err)
 	}

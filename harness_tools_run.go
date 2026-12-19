@@ -1,10 +1,11 @@
 //go:build !ios_extension && !sidecar_http
 
-// A turn's tool calls (DESIGN-COMPUTE §7.4's Tools and Length stop rows, Pi's executeToolCalls): parallel by default,
-// a tool marked sequential making its batch sequential; tool_execution_start in call order, each end as its call
-// settles; the writes of a batch, every W and O call, one at a time in call order (the batch's mutation queue), so
-// two writes to one file land as the model ordered them; the results journaled and emitted in call order. A response
-// cut by length fails every tool call it carries, none run, since their arguments may be truncated.
+// A turn's tool calls (DESIGN-COMPUTE §7.4's Tools and Length stop rows, Pi's executeToolCalls, §34.6's keys, D-PAR-4):
+// a batch runs at once, except calls whose keys conflict, the same key or nested ones where at least one writes, which
+// run in call order (harness_tool_keys.go), each such wait a wait of cause key (K-19) through Harness.Wait; a batch
+// holding a call whose effect is the turn's own (harnessToolTurnWide) runs in call order as Pi's sequential tools did;
+// tool_execution_start in call order, each end as its call settles; the results journaled and emitted in call order.
+// A response cut by length fails every tool call it carries, none run, since their arguments may be truncated.
 //
 // Each model call first passes the tools and schemas its turn offered (DESIGN-COMPUTE §31.5, harness_tool_schema.go):
 // a call to a tool the turn did not offer, or with arguments that do not fit, never reaches the mutation queue, the
@@ -22,6 +23,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -101,6 +103,55 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		return result
 	}
 	result.builtIn = spec.BuiltIn
+	call := self.newLoopCall(run, toolCall)
+	defer self.harness.parked.release(call)
+	call.approvalWait = func(waiting bool) {
+		if waiting {
+			self.toolActivity(call, harnessToolWaiting)
+		} else {
+			self.toolActivity(call, harnessToolResumed)
+		}
+	}
+	self.toolActivity(call, harnessToolStarted)
+	defer self.toolActivity(call, harnessToolFinished)
+	stopSlow := self.harness.clock.AfterFunc(self.harness.settings.ToolCallSlowAfter, func() {
+		self.toolActivity(call, harnessToolSlow)
+	})
+	started := self.harness.clock.Now()
+	update := func(partial *HarnessToolUpdate) {
+		self.emit(NewHarnessToolExecutionUpdateEvent(toolCall.Id, toolCall.Name, toolCall.Arguments,
+			&HarnessToolResultPayload{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(partial.Text)}, Details: partial.Details}))
+	}
+	ran, err := harnessRunToolCall(ctx, call, spec, tool, toolCall.Arguments, update)
+	stopSlow()
+	durationMs := self.harness.clock.Now().Sub(started).Milliseconds()
+	result.durationMs = &durationMs
+	result.authority = harnessContextEditAuthorityOf(call)
+	if parked := (*harnessParkedError)(nil); errors.As(err, &parked) {
+		// §34.6: the call answers at once, and its result comes as a message once the person decides
+		answer := self.harness.parked.park(self, call, spec, tool, toolCall, parked)
+		result.text = answer.text
+		result.details = answer.details
+		return result
+	}
+	if err != nil {
+		result.text = err.Error()
+		result.isError = true
+		return result
+	}
+	result.files = ran.files
+	result.text = ran.result.Text
+	result.details = ran.result.Details
+	result.keep = ran.keep
+	result.untrusted = ran.result.Trust == HarnessToolUntrusted
+	result.searchStub = ran.result.SearchStub
+	result.calendarProposals = self.bindCalendarProposals(tool, result, ran.result.calendarProposals)
+	return result
+}
+
+// The call the loop builds for one model call: its run, agent, profile and workspace, its tool's events emitted as the
+// agent's, a ui_request asked of the run, and parked where the person decides, while parking is on (harness_wait_park.go).
+func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCall) *HarnessCall {
 	call := NewHarnessCall(&HarnessCallArgs{
 		Run:        run,
 		AgentName:  self.name,
@@ -124,41 +175,11 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		},
 		Workspace: self.workspace,
 	})
-	call.approvalWait = func(waiting bool) {
-		if waiting {
-			self.toolActivity(call, harnessToolWaiting)
-		} else {
-			self.toolActivity(call, harnessToolResumed)
-		}
+	call.agent = self
+	call.parkable = func() bool {
+		return self.harness.approvals != nil && self.harness.parked.reserve(call)
 	}
-	self.toolActivity(call, harnessToolStarted)
-	defer self.toolActivity(call, harnessToolFinished)
-	stopSlow := self.harness.clock.AfterFunc(self.harness.settings.ToolCallSlowAfter, func() {
-		self.toolActivity(call, harnessToolSlow)
-	})
-	started := self.harness.clock.Now()
-	update := func(partial *HarnessToolUpdate) {
-		self.emit(NewHarnessToolExecutionUpdateEvent(toolCall.Id, toolCall.Name, toolCall.Arguments,
-			&HarnessToolResultPayload{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(partial.Text)}, Details: partial.Details}))
-	}
-	ran, err := harnessRunToolCall(ctx, call, spec, tool, toolCall.Arguments, update)
-	stopSlow()
-	durationMs := self.harness.clock.Now().Sub(started).Milliseconds()
-	result.durationMs = &durationMs
-	result.authority = harnessContextEditAuthorityOf(call)
-	if err != nil {
-		result.text = err.Error()
-		result.isError = true
-		return result
-	}
-	result.files = ran.files
-	result.text = ran.result.Text
-	result.details = ran.result.Details
-	result.keep = ran.keep
-	result.untrusted = ran.result.Trust == HarnessToolUntrusted
-	result.searchStub = ran.result.SearchStub
-	result.calendarProposals = self.bindCalendarProposals(tool, result, ran.result.calendarProposals)
-	return result
+	return call
 }
 
 // Refuses a model call before it can affect scheduling or ask a tool for its tier. The offered schema validates
@@ -208,27 +229,55 @@ func (self *harnessAgent) modelToolChoices(ctx context.Context, admission *harne
 	return harnessToolChoicesRefusal("That tool is unavailable. Available tools: ", choices, self.harness.settings.ToolRefusalByteCount)
 }
 
-// Whether a call writes: its tool's tier is W or O, or it names no tool the set holds.
-func (self *harnessAgent) callWrites(toolCall *HarnessPiToolCall) bool {
-	tool, _, ok := self.toolSet.tool(toolCall.Name)
-	if !ok {
-		return false
-	}
-	tier := tool.Tier()
-	return tier == HarnessToolTierWrite || tier == HarnessToolTierOutward
-}
-
-// Whether any call of the batch is a sequential tool's.
-func (self *harnessAgent) batchSequential(toolCalls []*HarnessPiToolCall, refusals []*harnessCallResult) bool {
+// Whether any call of the batch is a call whose effect is the turn's own (harnessToolTurnWide), so the batch runs in
+// call order.
+func (self *harnessAgent) batchTurnWide(toolCalls []*HarnessPiToolCall, refusals []*harnessCallResult) bool {
 	for index, toolCall := range toolCalls {
 		if refusals[index] != nil {
 			continue
 		}
-		if tool, _, ok := self.toolSet.tool(toolCall.Name); ok && tool.Mode() == HarnessToolSequential {
+		if tool, _, ok := self.toolSet.tool(toolCall.Name); ok && harnessToolTurnWide(tool) {
 			return true
 		}
 	}
 	return false
+}
+
+// The keys of each call the batch admitted, nil for a refused call, which touches nothing.
+func (self *harnessAgent) batchKeys(toolCalls []*HarnessPiToolCall, refusals []*harnessCallResult) [][]HarnessToolKey {
+	keys := make([][]HarnessToolKey, len(toolCalls))
+	for index, toolCall := range toolCalls {
+		if refusals[index] != nil {
+			continue
+		}
+		tool, _, ok := self.toolSet.tool(toolCall.Name)
+		if !ok {
+			continue
+		}
+		keys[index] = harnessCallKeys(tool, []byte(toolCall.Arguments))
+	}
+	return keys
+}
+
+// A batch made entirely of unknown effects has no independent work. Run it
+// one item at a time so a phone can pause at each item boundary.
+func harnessAllExclusive(keys [][]HarnessToolKey) bool {
+	for _, held := range keys {
+		if len(held) != 1 || held[0].Kind != string(harnessKeyEvery) || !held[0].Writes {
+			return false
+		}
+	}
+	return len(keys) > 0
+}
+
+// Even a serial turn shares keys with an action resuming after approval.
+func (self *harnessAgent) runSerialCall(ctx context.Context, call *HarnessPiToolCall, keys []HarnessToolKey) *harnessCallResult {
+	claim := self.keyQueue.reserve(keys, call.Id)
+	defer self.keyQueue.release(claim)
+	if err := claim.acquire(ctx, self); err != nil {
+		return &harnessCallResult{toolCall: call, text: err.Error(), isError: true, keep: true}
+	}
+	return self.runCall(ctx, self.run, call)
 }
 
 // Runs a turn's tool calls as the file header says, answering their results in call order. done holds results a
@@ -237,7 +286,7 @@ func (self *harnessAgent) batchSequential(toolCalls []*HarnessPiToolCall, refusa
 func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessage, toolCalls []*HarnessPiToolCall,
 	done []*HarnessPiMessage, turnCount int, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
 	if message.StopReason() == HarnessPiStopLength {
-		return self.failTruncated(ctx, toolCalls, settleMeter)
+		return self.failTruncated(ctx, toolCalls, message.earlyReads, settleMeter)
 	}
 	turn, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)
 	admission := message.toolAdmission
@@ -267,13 +316,25 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		self.emit(NewHarnessToolExecutionEndEvent(result.toolCall.Id, result.toolCall.Name, result.payload(), result.isError,
 			result.durationMs))
 	}
-	if questionBatch || self.batchSequential(toolCalls, results) {
+	early := message.earlyReads
+	keys := self.batchKeys(toolCalls, results)
+	if questionBatch || self.batchTurnWide(toolCalls, results) || harnessAllExclusive(keys) {
 		for i, toolCall := range toolCalls {
+			if i < len(early) {
+				early[i].finished.Wait()
+				result, err := self.persistResult(ctx, early[i].result, meterFor(i))
+				if err != nil {
+					return nil, err
+				}
+				done = append(done, result)
+				continue
+			}
 			if questionBatch && ctx.Err() != nil {
 				self.harness.questions.stopCall(ctx, turn, toolCall, nil)
 				return nil, ctx.Err()
 			}
 			if !self.foreground() {
+				message.earlyReads = nil
 				err := self.pause(ctx, message, toolCalls[i:], done, turnCount, turn.recovered)
 				if err != errHarnessBackgrounded {
 					self.harness.questions.stopCall(ctx, turn, toolCall, nil)
@@ -293,7 +354,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {
 				if result == nil {
-					result = self.runCall(ctx, self.run, toolCall)
+					result = self.runSerialCall(ctx, toolCall, keys[i])
 				}
 				_, question := tool.(*harnessAskPersonTool)
 				if question && ctx.Err() != nil {
@@ -321,38 +382,43 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		return done, nil
 	}
 	if !self.foreground() {
-		return nil, self.pause(ctx, message, toolCalls, done, turnCount, nil)
+		for i, read := range early {
+			read.finished.Wait()
+			result, err := self.persistResult(ctx, read.result, meterFor(i))
+			if err != nil {
+				return nil, err
+			}
+			done = append(done, result)
+		}
+		message.earlyReads = nil
+		if len(early) == len(toolCalls) {
+			return done, nil
+		}
+		return nil, self.pause(ctx, message, toolCalls[len(early):], done, turnCount, nil)
 	}
-	for _, toolCall := range toolCalls {
+	for _, toolCall := range toolCalls[len(early):] {
 		self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
 	}
-	// the batch's mutation queue: each writing call waits for the one before it
+	// §34.6's keys: each call waits only for the earlier calls whose keys conflict with its own, in call order
 	var group sync.WaitGroup
-	previousWrite := make(chan struct{})
-	close(previousWrite)
 	for i, toolCall := range toolCalls {
-		writes := results[i] == nil && self.callWrites(toolCall)
-		waitFor := previousWrite
-		var finished chan struct{}
-		if writes {
-			finished = make(chan struct{})
-			previousWrite = finished
+		if i < len(early) {
+			continue
 		}
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			if writes {
-				defer close(finished)
-				select {
-				case <-waitFor:
-				case <-ctx.Done():
-				}
-			}
-			if results[i] == nil {
+		claim := self.keyQueue.reserve(keys[i], toolCall.Id)
+		group.Go(func() {
+			defer self.keyQueue.release(claim)
+			if err := claim.acquire(ctx, self); err != nil {
+				results[i] = &harnessCallResult{toolCall: toolCall, text: err.Error(), isError: true, keep: true}
+			} else if results[i] == nil {
 				results[i] = self.runCall(ctx, self.run, toolCall)
 			}
 			emitEnd(results[i])
-		}()
+		})
+	}
+	for i, read := range early {
+		read.finished.Wait()
+		results[i] = read.result
 	}
 	group.Wait()
 	for i, result := range results {
@@ -430,13 +496,21 @@ func (self *harnessAgent) emitToolResult(shown *HarnessPiMessage) uint64 {
 }
 
 // Fails every tool call of a response cut by length, as Pi does: none runs.
-func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*HarnessPiToolCall, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
+func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*HarnessPiToolCall, early []*harnessEarlyRead, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
 	messages := []*HarnessPiMessage{}
 	for i, toolCall := range toolCalls {
-		self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
+		if i < len(early) {
+			if err := early[i].keepAside(ctx, self); err != nil {
+				return nil, err
+			}
+		} else {
+			self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
+		}
 		result := &harnessCallResult{toolCall: toolCall, keep: true, isError: true,
 			text: "The response hit the output token limit. Shorten or split the tool call and try again."}
-		self.emit(NewHarnessToolExecutionEndEvent(toolCall.Id, toolCall.Name, result.payload(), true, nil))
+		if i >= len(early) {
+			self.emit(NewHarnessToolExecutionEndEvent(toolCall.Id, toolCall.Name, result.payload(), true, nil))
+		}
 		var meter func() *HarnessTurnMeter
 		if i == len(toolCalls)-1 {
 			meter = settleMeter
@@ -466,6 +540,17 @@ func (self *harnessAgent) pause(ctx context.Context, message *HarnessPiMessage, 
 			self.cancelRun = nil
 		}
 	}
-	self.paused = &harnessPause{turnCount: turnCount, message: message, remaining: remaining, results: done, recoveredQuestion: recoveredQuestion}
+	if self.paused != nil && self.paused.foreground != nil {
+		close(self.paused.foreground)
+	}
+	foreground := make(chan struct{})
+	self.paused = &harnessPause{foreground: foreground, turnCount: turnCount, message: message, remaining: remaining, results: done, recoveredQuestion: recoveredQuestion}
+	self.parkedWorkers.Go(func() {
+		wait := &HarnessWait{Row: "K-13", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsRun,
+			On: "the app to return to the foreground", RunId: self.run.Id(), AgentId: self.id}
+		if err := self.harness.Wait(self.lifeCtx, wait, foreground, nil); err != nil && self.lifeCtx.Err() == nil {
+			self.harness.log.Warningf("[harness]the foreground wait did not register: %v", err)
+		}
+	})
 	return errHarnessBackgrounded
 }

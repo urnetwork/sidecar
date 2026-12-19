@@ -1,0 +1,466 @@
+//go:build !ios_extension && !sidecar_http
+
+// Human-only input (§37.15 to §37.20). Each instance belongs to one
+// person's network on one device. Only the host can supply the secure
+// dialog, its independent signature check and the owner-bound vault.
+// None of those interfaces belongs to a tool, MCP, chat or an agent.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// How a value may be held after a call. Empty means this call alone.
+const (
+	HumanInputUseRun  = "run"
+	HumanInputSave    = "save"
+	humanInputKeySize = 32
+)
+
+// One bound destination. An enclave's identity includes its incarnation,
+// provider and egress. A service's includes the connection and HTTPS origin.
+type HumanDestination struct {
+	Origin        string `json:"origin"`
+	ConnectionId  Id     `json:"connection_id"`
+	EnclaveId     Id     `json:"enclave_id"`
+	IncarnationId Id     `json:"incarnation_id"`
+	Provider      string `json:"provider,omitempty"`
+	Label         string `json:"label,omitempty"`
+	Egress        string `json:"egress,omitempty"`
+	Warning       string `json:"warning,omitempty"`
+}
+
+// The complete call as shown by the host. It contains only stand-ins.
+type HumanInputRequest struct {
+	RequestId   Id                `json:"request_id"`
+	DeviceId    Id                `json:"device_id"`
+	RunId       Id                `json:"run_id"`
+	AgentId     Id                `json:"agent_id"`
+	Tool        string            `json:"tool"`
+	Task        string            `json:"task"`
+	Call        string            `json:"call"`
+	Destination HumanDestination  `json:"destination"`
+	Tainted     bool              `json:"tainted"`
+	Fields      []HumanInputField `json:"fields"`
+	NotAfterMs  int64             `json:"not_after_ms"`
+}
+
+// The host transfers ownership of each buffer on return. Neither the
+// value nor the proof can be serialized in the ordinary response path.
+type HumanInputAnswer struct {
+	DeviceId Id       `json:"-"`
+	Values   [][]byte `json:"-"`
+	Uses     []string `json:"-"`
+	Proof    []byte   `json:"-"`
+}
+
+// Binds the device approval to one call, deadline, run and reuse choices.
+func (self *HumanInputRequest) Approval(uses []string) ([]byte, error) {
+	return json.Marshal(struct {
+		Request *HumanInputRequest `json:"human_input"`
+		Uses    []string           `json:"uses"`
+	}{Request: self, Uses: uses})
+}
+
+// An optional capability of an enrolled SidecarHost. Resolve the broker
+// for this Sidecar so no member or network inherits another's run grants.
+// Without the capability every tool continues to refuse private input.
+type HumanInputProvider interface {
+	HumanInputFor(*Sidecar) *HumanInput
+}
+
+// Resolve at the owning host, never from a serialized settings value.
+func (self *Sidecar) humanInputProvider() *HumanInput {
+	if self != nil {
+		if provider, ok := self.host.(HumanInputProvider); ok {
+			return provider.HumanInputFor(self)
+		}
+	}
+	return nil
+}
+
+// A registered platform authenticator and the device's signing key must
+// both approve the exact bytes. There is no approval via an input flag.
+type HumanInputHost interface {
+	Prompt(context.Context, *HumanInputRequest) (*HumanInputAnswer, error)
+	Verify(context.Context, Id, []byte, []byte) error
+}
+
+// Save must seal the value to its owner's readers and add it to the
+// owner's permanent redactions. Open must check that same destination.
+type HumanInputVault interface {
+	Save(context.Context, HumanDestination, HumanInputField, []byte) error
+	Open(context.Context, HumanDestination, string) ([]byte, error)
+}
+
+// An owner device's secure input channel. Use the defaults for timing
+// and byte limits. No vault support means Save and saved names are refused.
+type HumanInputSettings struct {
+	DeviceId Id
+	Host     HumanInputHost
+	Vault    HumanInputVault
+	Clock    Clock
+	// The default dialog window in the absence of a shorter request deadline. Must be positive.
+	PromptTimeout time.Duration
+	// The reuse limit in hours, up to eight per §37.18. Must be positive.
+	RunLifetime time.Duration
+	// The largest accepted field in bytes. Non-positive values disable the broker.
+	ValueByteCount int
+	// The number of explicit refusals before the run stops asking (§37.20). Must be positive.
+	DeclineCount int
+	// The protocol's maximum label length, in Unicode characters (§37.14).
+	LabelCharacterCount int
+}
+
+// Separate limits for one dialog and the longest run reuse (§37.18).
+func DefaultHumanInputSettings() *HumanInputSettings {
+	return &HumanInputSettings{PromptTimeout: 5 * time.Minute, RunLifetime: 8 * time.Hour, ValueByteCount: 64 * 1024, DeclineCount: 2, LabelCharacterCount: 48}
+}
+
+// A key includes the entire destination so reuse cannot follow a change
+// of account, egress, host or enclave incarnation.
+type humanInputKey struct {
+	field       HumanInputField
+	destination HumanDestination
+}
+
+// One run's transient state, discarded at end or expiry. Sealed values
+// have fresh nonces. The scrub list holds only keyed fingerprints.
+type humanInputRun struct {
+	key      []byte
+	sealed   map[humanInputKey][]byte
+	declines map[HumanInputField]int
+	until    time.Time
+	stop     func() bool
+	echoes   *RedactionList
+	ctx      context.Context
+	cancel   context.CancelFunc
+}
+
+// A host-owned input broker. Calls never hold its lock across the dialog,
+// the authenticator, vault I/O or the operation being approved.
+type HumanInput struct {
+	settings  HumanInputSettings
+	stateLock sync.Mutex
+	runs      map[Id]*humanInputRun
+}
+
+// An absent host or an unbound device must not default to terminal input.
+func NewHumanInput(settings *HumanInputSettings) (*HumanInput, error) {
+	if settings == nil || settings.Host == nil || settings.DeviceId == (Id{}) || settings.PromptTimeout <= 0 || settings.RunLifetime <= 0 || settings.RunLifetime > DefaultHumanInputSettings().RunLifetime || settings.ValueByteCount <= 0 || settings.DeclineCount <= 0 || settings.LabelCharacterCount <= 0 {
+		return nil, ErrHumanInputUnavailable
+	}
+	input := &HumanInput{settings: *settings, runs: map[Id]*humanInputRun{}}
+	input.settings.Clock = clockOrReal(settings.Clock)
+	return input, nil
+}
+
+// Ends this incarnation of a run only. A delayed timer cannot revoke
+// a later incarnation using the same id.
+func (self *HumanInput) endWithLock(id Id, run *humanInputRun) {
+	if run == nil || self.runs[id] != run {
+		return
+	}
+	delete(self.runs, id)
+	run.cancel()
+	clear(run.key)
+	clear(run.sealed)
+	clear(run.declines)
+	if run.stop != nil {
+		run.stop()
+	}
+}
+
+// Revokes pending prompts as well as cached values.
+func (self *HumanInput) EndRun(id Id) {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.endWithLock(id, self.runs[id])
+}
+
+// Creates a volatile list for the run. Even a short code embedded inside
+// a larger word must not survive an echo.
+func (self *HumanInput) runWithLock(id Id) (*humanInputRun, error) {
+	now := self.settings.Clock.Now()
+	if existing := self.runs[id]; existing != nil {
+		if now.Before(existing.until) {
+			return existing, nil
+		}
+		self.endWithLock(id, existing)
+	}
+	settings := DefaultScrubSettings()
+	settings.StandaloneUnderByteCount = 0
+	echoes, err := NewRedactionList(&RedactionListArgs{Settings: settings, Clock: self.settings.Clock})
+	if err != nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &humanInputRun{key: make([]byte, humanInputKeySize), sealed: map[humanInputKey][]byte{}, declines: map[HumanInputField]int{}, until: now.Add(self.settings.RunLifetime), echoes: echoes, ctx: ctx, cancel: cancel}
+	rand.Read(run.key)
+	self.runs[id] = run
+	run.stop = self.settings.Clock.AfterFunc(self.settings.RunLifetime, func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.endWithLock(id, run)
+	})
+	return run, nil
+}
+
+// A sealed run entry is authenticated for its exact field and destination.
+func (self *humanInputRun) cryptWithLock(key humanInputKey, data []byte, open bool) ([]byte, error) {
+	block, err := aes.NewCipher(self.key)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		return nil, err
+	}
+	aad, err := json.Marshal([]any{key.field, key.destination})
+	if err != nil {
+		return nil, err
+	}
+	if open {
+		return aead.Open(nil, nil, data, aad)
+	}
+	return aead.Seal(nil, nil, data, aad), nil
+}
+
+// One execution's private copies. Keys and buffers are never furnished
+// to the agent. Close clears only these copies, even for a reused entry.
+type humanValues struct {
+	byField map[HumanInputField][]byte
+	echoes  *RedactionList
+}
+
+// Private dialog data must also be rejected before any daemon reply
+// serialization, even if a later change adds a visible field.
+func (self *HumanInputAnswer) daemonSecret() {}
+
+// Decrypted request fields are never a daemon response.
+func (self *humanValues) daemonSecret() {}
+
+// Releases all field buffers including those already opened on failure.
+func (self *humanValues) close() {
+	for _, value := range self.byField {
+		clear(value)
+	}
+	clear(self.byField)
+}
+
+// The run lookup and decline check are atomic for the whole dialog.
+func (self *HumanInput) prepare(request *HumanInputRequest, fields []HumanInputField, values *humanValues) (*humanInputRun, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, err := self.runWithLock(request.RunId)
+	if err != nil {
+		return nil, err
+	}
+	values.echoes = run.echoes
+	for _, field := range fields {
+		if !self.settings.labelValid(field.Label) {
+			return nil, ErrHumanInputField
+		}
+		if run.declines[field] >= self.settings.DeclineCount {
+			return nil, ErrHumanInputRepeated
+		}
+		key := humanInputKey{field: field, destination: request.Destination}
+		if sealed := run.sealed[key]; len(sealed) > 0 && !request.Tainted {
+			opened, err := run.cryptWithLock(key, sealed, true)
+			if err != nil {
+				return nil, ErrHumanInputUnavailable
+			}
+			values.byField[field] = opened
+		} else {
+			request.Fields = append(request.Fields, field)
+		}
+	}
+	return run, nil
+}
+
+// One prompt for every missing field. The host receives a detached copy.
+// The caller's context, not_after and the run's lifetime each bound it.
+func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, fields []HumanInputField) (*humanValues, error) {
+	if self == nil || request.RunId == (Id{}) || len(fields) == 0 {
+		return nil, ErrHumanInputUnavailable
+	}
+	request.Fields = nil
+	request.DeviceId = self.settings.DeviceId
+	request.RequestId = NewId()
+	now := self.settings.Clock.Now()
+	deadline := now.Add(self.settings.PromptTimeout)
+	if request.NotAfterMs != 0 && request.NotAfterMs < deadline.UnixMilli() {
+		deadline = time.UnixMilli(request.NotAfterMs)
+	}
+	request.NotAfterMs = deadline.UnixMilli()
+	if !deadline.After(now) || ctx.Err() != nil {
+		return nil, ErrHumanInputDeclined
+	}
+	values := &humanValues{byField: map[HumanInputField][]byte{}}
+	ok := false
+	defer func() {
+		if !ok {
+			values.close()
+		}
+	}()
+	run, err := self.prepare(&request, fields, values)
+	if err != nil {
+		return nil, err
+	}
+	call, _ := HarnessCallFromContext(ctx)
+	var pending *harnessHumanPrompt
+	if call != nil && call.agent != nil {
+		if call.run == nil || call.run.Id() != request.RunId || call.agentId != request.AgentId {
+			return nil, ErrHumanInputUnavailable
+		}
+		if request.Task == "" {
+			request.Task = call.humanTask()
+		}
+		if call.human != nil {
+			pending = call.human
+			call.human = nil
+			if len(request.Fields) == 0 || pending.request.NotAfterMs > request.NotAfterMs {
+				return nil, ErrHumanInputDeclined
+			}
+			deadline = time.UnixMilli(pending.request.NotAfterMs)
+			if !deadline.After(now) {
+				return nil, ErrHumanInputDeclined
+			}
+		} else if len(request.Fields) != 0 {
+			return nil, call.parkHuman(self, run, request)
+		}
+	}
+	if len(request.Fields) == 0 {
+		ok = true
+		return values, nil
+	}
+	wait, cancel := context.WithCancel(ctx)
+	defer cancel()
+	endRun := context.AfterFunc(run.ctx, cancel)
+	defer endRun()
+	stop := self.settings.Clock.AfterFunc(deadline.Sub(now), cancel)
+	defer stop()
+	var answer *HumanInputAnswer
+	if pending != nil {
+		answer, err = pending.take(wait, self, run, &request)
+	} else {
+		prompt := request
+		prompt.Fields = slices.Clone(request.Fields)
+		answer, err = self.settings.Host.Prompt(wait, &prompt)
+	}
+	defer answer.clear()
+	if wait.Err() != nil || !self.settings.Clock.Now().Before(deadline) {
+		return nil, ErrHumanInputDeclined
+	}
+	if errors.Is(err, ErrHumanInputDeclined) {
+		self.noteDecline(run, request.Fields)
+		return nil, ErrHumanInputDeclined
+	}
+	if err != nil || answer == nil || answer.DeviceId != request.DeviceId || len(answer.Proof) == 0 || len(answer.Values) != len(request.Fields) || len(answer.Uses) != len(request.Fields) {
+		return nil, ErrHumanInputUnavailable
+	}
+	uses := slices.Clone(answer.Uses)
+	approved, err := request.Approval(uses)
+	if err != nil || self.settings.Host.Verify(wait, request.DeviceId, approved, answer.Proof) != nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	if err := self.recordAnswer(wait, run, &request, values, uses, answer.Values); err != nil {
+		return nil, err
+	}
+	ok = true
+	return values, nil
+}
+
+// Reject the whole set before saving or enabling reuse. A saved reference
+// always opens on the device after presence and never accepts agent bytes.
+func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, request *HumanInputRequest, values *humanValues, uses []string, answers [][]byte) error {
+	for i, field := range request.Fields {
+		use := uses[i]
+		if (use != "" && use != HumanInputUseRun && use != HumanInputSave) || (field.Kind == "code" && use != "") || (field.Saved && (len(answers[i]) != 0 || use != "")) {
+			return ErrHumanInputField
+		}
+		if (field.Saved || use == HumanInputSave) && self.settings.Vault == nil {
+			return ErrHumanInputUnavailable
+		}
+		if field.Saved {
+			opened, err := self.settings.Vault.Open(ctx, request.Destination, field.Label)
+			if err != nil {
+				clear(opened)
+				return ErrHumanInputUnavailable
+			}
+			values.byField[field] = opened
+		} else {
+			values.byField[field] = bytes.Clone(answers[i])
+		}
+		value := values.byField[field]
+		if len(value) == 0 || len(value) > self.settings.ValueByteCount || !utf8.Valid(value) {
+			return ErrHumanInputField
+		}
+	}
+	for i, field := range request.Fields {
+		if ctx.Err() != nil || run.ctx.Err() != nil || self.settings.Clock.Now().UnixMilli() >= request.NotAfterMs {
+			return ErrHumanInputDeclined
+		}
+		value := values.byField[field]
+		if _, err := run.echoes.Redact(value); err != nil {
+			return ErrHumanInputUnavailable
+		}
+		if uses[i] == HumanInputSave && self.settings.Vault.Save(ctx, request.Destination, field, value) != nil {
+			return ErrHumanInputUnavailable
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.runs[request.RunId] != run || ctx.Err() != nil || self.settings.Clock.Now().UnixMilli() >= request.NotAfterMs {
+		return ErrHumanInputDeclined
+	}
+	for i, field := range request.Fields {
+		if uses[i] != HumanInputUseRun && !field.Saved {
+			continue
+		}
+		key := humanInputKey{field: field, destination: request.Destination}
+		sealed, err := run.cryptWithLock(key, values.byField[field], false)
+		if err != nil {
+			return ErrHumanInputUnavailable
+		}
+		run.sealed[key] = sealed
+	}
+	return nil
+}
+
+// A call can echo an earlier secret even when it asked for none itself.
+func (self *HumanInput) echoesForRun(runId Id) *humanValues {
+	if self == nil {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if run := self.runs[runId]; run != nil {
+		return &humanValues{echoes: run.echoes}
+	}
+	return nil
+}
+
+// The relay releases all of its run grants before discarding its bindings.
+func (self *Sidecar) EndHumanInput(runId Id) {
+	self.humanInputProvider().EndRun(runId)
+}
+
+// Formatting a private reply for diagnostics must never reveal a value.
+func (self HumanInputAnswer) String() string { return "[private human input]" }
+
+// A Go-syntax diagnostic has the same restriction.
+func (self HumanInputAnswer) GoString() string { return self.String() }

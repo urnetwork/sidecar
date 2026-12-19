@@ -718,7 +718,8 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	limits, known := self.StorageLimits()
 	tier := ""
 	if known {
-		tier = limits.Tier
+		// a local Pro network joins as Community's does (§48.11)
+		tier = storageLimitsStoreTier(limits)
 	}
 	join.stateLock.Lock()
 	tierMoved := join.tier != tier
@@ -745,7 +746,7 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 		// Discovery waits for the tier. A verified selection already saved by a join can still be restored.
 		self.storageJoinRestore()
 		return join.nextRetry(settings, interval)
-	case limits.Tier != storageTierCommunity:
+	case tier != storageTierCommunity:
 		join.closeNetworkListener()
 		self.storageJoinKeep()
 		join.resetRetry()

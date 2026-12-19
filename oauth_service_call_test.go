@@ -1487,3 +1487,101 @@ func TestServiceCallCanaryToken(t *testing.T) {
 		}
 	}
 }
+
+// A private host for one synthetic input, kept apart from the agent tools.
+type testServiceHumanHost struct {
+	request  *sidecar.HumanInputRequest
+	supplied []byte
+}
+
+// Hands off ownership of a synthetic value for the duration of one call.
+func (self *testServiceHumanHost) Prompt(ctx context.Context, request *sidecar.HumanInputRequest) (*sidecar.HumanInputAnswer, error) {
+	self.request = request
+	uses := []string{""}
+	proof, err := request.Approval(uses)
+	return &sidecar.HumanInputAnswer{DeviceId: request.DeviceId, Values: [][]byte{self.supplied}, Uses: uses, Proof: proof}, err
+}
+
+// No proof for another call is accepted.
+func (self *testServiceHumanHost) Verify(ctx context.Context, device sidecar.Id, approved []byte, proof []byte) error {
+	if !bytes.Equal(approved, proof) {
+		return sidecar.ErrHumanInputDeclined
+	}
+	return nil
+}
+
+// A service sees the filled body once over the fixture's TLS channel.
+// Even a malicious ETag or id cannot carry it to a record or the model.
+func TestHumanInputServiceCall(t *testing.T) {
+	const value = "synthetic-plum-772"
+	host := &testServiceHumanHost{supplied: []byte(value)}
+	settings := sidecar.DefaultHumanInputSettings()
+	settings.DeviceId = sidecar.NewId()
+	settings.Host = host
+	input, err := sidecar.NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{HumanInput: input}})
+	defer input.EndRun(calls.world.RunId())
+	calls.api.handle(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", value)
+		io.WriteString(w, `{"id":"`+value+`"}`)
+	})
+	result := calls.must(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"⟦ask:text:Note⟧"}}`)
+	written := calls.api.taken()
+	if len(written) != 1 || written[0].host != testServiceGraphHost || !strings.Contains(written[0].body, value) {
+		t.Fatal("incorrect service or body")
+	}
+	if host.request == nil || !strings.Contains(host.request.Call, "⟦ask:text:Note⟧") || host.request.Destination.Origin != "https://"+testServiceGraphHost+":443" {
+		t.Fatal("incorrect approval scope")
+	}
+	if !bytes.Equal(host.supplied, make([]byte, len(value))) {
+		t.Fatal("dialog buffer retained")
+	}
+	data, err := json.Marshal([]any{result.Text, string(result.Details), calls.log.Lines(), host.request})
+	if err != nil || bytes.Contains(data, []byte(value)) {
+		t.Fatal("human-only value in a result, a log or the approval")
+	}
+	for _, event := range calls.world.Events() {
+		if bytes.Contains(event, []byte(value)) {
+			t.Fatal("human-only value in a harness event")
+		}
+	}
+}
+
+// A late success must not turn an expired write into a completed one.
+// The request reached the fixture, so its result remains uncertain even
+// when a private body requires suppressing transport errors.
+func TestHumanInputServiceDeadline(t *testing.T) {
+	const value = "synthetic-plum-773"
+	host := &testServiceHumanHost{supplied: []byte(value)}
+	settings := sidecar.DefaultHumanInputSettings()
+	settings.DeviceId = sidecar.NewId()
+	settings.Host = host
+	input, err := sidecar.NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{HumanInput: input}})
+	defer input.EndRun(calls.world.RunId())
+	calls.api.handle(func(w http.ResponseWriter, r *http.Request) {
+		calls.testConnect.world.Advance(sidecar.DefaultOauthSettings().CallTimeout)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", value)
+		io.WriteString(w, `{"id":"`+value+`"}`)
+	})
+	_, err = calls.call(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"⟦ask:text:Note⟧"}}`)
+	if sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeTimeout || !strings.Contains(err.Error(), "may have reached") {
+		t.Fatalf("deadline produced %v instead of an uncertain timeout", sidecar.ServiceErrorCodeOf(err))
+	}
+	written := calls.api.taken()
+	if len(written) != 1 || !strings.Contains(written[0].body, value) || !bytes.Equal(host.supplied, make([]byte, len(value))) {
+		t.Fatal("private request repeated or not cleared")
+	}
+	data, encodeErr := json.Marshal([]any{err.Error(), calls.log.Lines(), host.request})
+	if encodeErr != nil || bytes.Contains(data, []byte(value)) {
+		t.Fatal("private body in a timeout or log")
+	}
+}

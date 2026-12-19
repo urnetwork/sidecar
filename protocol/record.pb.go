@@ -9165,6 +9165,291 @@ func (x *ThreadClose) GetWho() string {
 	return ""
 }
 
+// QD-2021. Reserved for the owner vault. No v1 writer publishes either kind.
+type RedactionBody struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ValueHmac      []byte                 `protobuf:"bytes,1,opt,name=value_hmac,json=valueHmac,proto3" json:"value_hmac,omitempty"` // whole 32 B HMAC-SHA256(K_r, value)
+	Replaces       *ContentRef            `protobuf:"bytes,2,opt,name=replaces,proto3" json:"replaces,omitempty"`                    // absent on the first, otherwise the preceding decision
+	Epoch          uint64                 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Rule           string                 `protobuf:"bytes,4,opt,name=rule,proto3" json:"rule,omitempty"`
+	Class          string                 `protobuf:"bytes,5,opt,name=class,proto3" json:"class,omitempty"`
+	Length         uint32                 `protobuf:"varint,6,opt,name=length,proto3" json:"length,omitempty"`          // bytes, only for a value no rule finds again
+	Fingerprint    []byte                 `protobuf:"bytes,7,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"` // then 8 B keyed rolling fingerprint
+	FirstSeenMs    int64                  `protobuf:"varint,8,opt,name=first_seen_ms,json=firstSeenMs,proto3" json:"first_seen_ms,omitempty"`
+	FirstSeenRunId []byte                 `protobuf:"bytes,9,opt,name=first_seen_run_id,json=firstSeenRunId,proto3" json:"first_seen_run_id,omitempty"` // absent or 16 B
+	FirstSeenPlace string                 `protobuf:"bytes,10,opt,name=first_seen_place,json=firstSeenPlace,proto3" json:"first_seen_place,omitempty"`
+	Service        string                 `protobuf:"bytes,11,opt,name=service,proto3" json:"service,omitempty"`
+	State          uint32                 `protobuf:"varint,12,opt,name=state,proto3" json:"state,omitempty"`                            // 1 asked, 2 redact, 3 kept, 4 forgotten
+	DecidedBy      string                 `protobuf:"bytes,13,opt,name=decided_by,json=decidedBy,proto3" json:"decided_by,omitempty"`    // you or rule
+	DecidedHow     string                 `protobuf:"bytes,14,opt,name=decided_how,json=decidedHow,proto3" json:"decided_how,omitempty"` // card, redact, rule, dropped or forget
+	DecidedMs      int64                  `protobuf:"varint,15,opt,name=decided_ms,json=decidedMs,proto3" json:"decided_ms,omitempty"`
+	Postings       []*RedactionPosting    `protobuf:"bytes,16,rep,name=postings,proto3" json:"postings,omitempty"` // <= 1,000
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RedactionBody) Reset() {
+	*x = RedactionBody{}
+	mi := &file_protocol_record_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedactionBody) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedactionBody) ProtoMessage() {}
+
+func (x *RedactionBody) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_record_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedactionBody.ProtoReflect.Descriptor instead.
+func (*RedactionBody) Descriptor() ([]byte, []int) {
+	return file_protocol_record_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *RedactionBody) GetValueHmac() []byte {
+	if x != nil {
+		return x.ValueHmac
+	}
+	return nil
+}
+
+func (x *RedactionBody) GetReplaces() *ContentRef {
+	if x != nil {
+		return x.Replaces
+	}
+	return nil
+}
+
+func (x *RedactionBody) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *RedactionBody) GetRule() string {
+	if x != nil {
+		return x.Rule
+	}
+	return ""
+}
+
+func (x *RedactionBody) GetClass() string {
+	if x != nil {
+		return x.Class
+	}
+	return ""
+}
+
+func (x *RedactionBody) GetLength() uint32 {
+	if x != nil {
+		return x.Length
+	}
+	return 0
+}
+
+func (x *RedactionBody) GetFingerprint() []byte {
+	if x != nil {
+		return x.Fingerprint
+	}
+	return nil
+}
+
+func (x *RedactionBody) GetFirstSeenMs() int64 {
+	if x != nil {
+		return x.FirstSeenMs
+	}
+	return 0
+}
+
+func (x *RedactionBody) GetFirstSeenRunId() []byte {
+	if x != nil {
+		return x.FirstSeenRunId
+	}
+	return nil
+}
+
+func (x *RedactionBody) GetFirstSeenPlace() string {
+	if x != nil {
+		return x.FirstSeenPlace
+	}
+	return ""
+}
+
+func (x *RedactionBody) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *RedactionBody) GetState() uint32 {
+	if x != nil {
+		return x.State
+	}
+	return 0
+}
+
+func (x *RedactionBody) GetDecidedBy() string {
+	if x != nil {
+		return x.DecidedBy
+	}
+	return ""
+}
+
+func (x *RedactionBody) GetDecidedHow() string {
+	if x != nil {
+		return x.DecidedHow
+	}
+	return ""
+}
+
+func (x *RedactionBody) GetDecidedMs() int64 {
+	if x != nil {
+		return x.DecidedMs
+	}
+	return 0
+}
+
+func (x *RedactionBody) GetPostings() []*RedactionPosting {
+	if x != nil {
+		return x.Postings
+	}
+	return nil
+}
+
+type RedactionPosting struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EntryId       []byte                 `protobuf:"bytes,1,opt,name=entry_id,json=entryId,proto3" json:"entry_id,omitempty"` // 16 B in this vault
+	Field         string                 `protobuf:"bytes,2,opt,name=field,proto3" json:"field,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedactionPosting) Reset() {
+	*x = RedactionPosting{}
+	mi := &file_protocol_record_proto_msgTypes[86]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedactionPosting) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedactionPosting) ProtoMessage() {}
+
+func (x *RedactionPosting) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_record_proto_msgTypes[86]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedactionPosting.ProtoReflect.Descriptor instead.
+func (*RedactionPosting) Descriptor() ([]byte, []int) {
+	return file_protocol_record_proto_rawDescGZIP(), []int{86}
+}
+
+func (x *RedactionPosting) GetEntryId() []byte {
+	if x != nil {
+		return x.EntryId
+	}
+	return nil
+}
+
+func (x *RedactionPosting) GetField() string {
+	if x != nil {
+		return x.Field
+	}
+	return ""
+}
+
+type RedactedBody struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Original      *ContentRef            `protobuf:"bytes,1,opt,name=original,proto3" json:"original,omitempty"`
+	OriginalKind  uint32                 `protobuf:"varint,2,opt,name=original_kind,json=originalKind,proto3" json:"original_kind,omitempty"`
+	Body          []byte                 `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`                            // rewritten body of original_kind
+	ErasureId     []byte                 `protobuf:"bytes,4,opt,name=erasure_id,json=erasureId,proto3" json:"erasure_id,omitempty"` // the following reason-5 erasure
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedactedBody) Reset() {
+	*x = RedactedBody{}
+	mi := &file_protocol_record_proto_msgTypes[87]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedactedBody) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedactedBody) ProtoMessage() {}
+
+func (x *RedactedBody) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_record_proto_msgTypes[87]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedactedBody.ProtoReflect.Descriptor instead.
+func (*RedactedBody) Descriptor() ([]byte, []int) {
+	return file_protocol_record_proto_rawDescGZIP(), []int{87}
+}
+
+func (x *RedactedBody) GetOriginal() *ContentRef {
+	if x != nil {
+		return x.Original
+	}
+	return nil
+}
+
+func (x *RedactedBody) GetOriginalKind() uint32 {
+	if x != nil {
+		return x.OriginalKind
+	}
+	return 0
+}
+
+func (x *RedactedBody) GetBody() []byte {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *RedactedBody) GetErasureId() []byte {
+	if x != nil {
+		return x.ErasureId
+	}
+	return nil
+}
+
 var File_protocol_record_proto protoreflect.FileDescriptor
 
 const file_protocol_record_proto_rawDesc = "" +
@@ -10065,7 +10350,38 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x05at_ms\x18\x02 \x01(\x03R\x04atMs\x12\x1a\n" +
 	"\bevidence\x18\x03 \x01(\rR\bevidence\x12\x12\n" +
 	"\x04text\x18\x04 \x01(\tR\x04text\x12\x10\n" +
-	"\x03who\x18\x05 \x01(\tR\x03who*\xb8\t\n" +
+	"\x03who\x18\x05 \x01(\tR\x03who\"\xac\x04\n" +
+	"\rRedactionBody\x12\x1d\n" +
+	"\n" +
+	"value_hmac\x18\x01 \x01(\fR\tvalueHmac\x129\n" +
+	"\breplaces\x18\x02 \x01(\v2\x1d.urnetwork.sidecar.ContentRefR\breplaces\x12\x14\n" +
+	"\x05epoch\x18\x03 \x01(\x04R\x05epoch\x12\x12\n" +
+	"\x04rule\x18\x04 \x01(\tR\x04rule\x12\x14\n" +
+	"\x05class\x18\x05 \x01(\tR\x05class\x12\x16\n" +
+	"\x06length\x18\x06 \x01(\rR\x06length\x12 \n" +
+	"\vfingerprint\x18\a \x01(\fR\vfingerprint\x12\"\n" +
+	"\rfirst_seen_ms\x18\b \x01(\x03R\vfirstSeenMs\x12)\n" +
+	"\x11first_seen_run_id\x18\t \x01(\fR\x0efirstSeenRunId\x12(\n" +
+	"\x10first_seen_place\x18\n" +
+	" \x01(\tR\x0efirstSeenPlace\x12\x18\n" +
+	"\aservice\x18\v \x01(\tR\aservice\x12\x14\n" +
+	"\x05state\x18\f \x01(\rR\x05state\x12\x1d\n" +
+	"\n" +
+	"decided_by\x18\r \x01(\tR\tdecidedBy\x12\x1f\n" +
+	"\vdecided_how\x18\x0e \x01(\tR\n" +
+	"decidedHow\x12\x1d\n" +
+	"\n" +
+	"decided_ms\x18\x0f \x01(\x03R\tdecidedMs\x12?\n" +
+	"\bpostings\x18\x10 \x03(\v2#.urnetwork.sidecar.RedactionPostingR\bpostings\"C\n" +
+	"\x10RedactionPosting\x12\x19\n" +
+	"\bentry_id\x18\x01 \x01(\fR\aentryId\x12\x14\n" +
+	"\x05field\x18\x02 \x01(\tR\x05field\"\xa1\x01\n" +
+	"\fRedactedBody\x129\n" +
+	"\boriginal\x18\x01 \x01(\v2\x1d.urnetwork.sidecar.ContentRefR\boriginal\x12#\n" +
+	"\roriginal_kind\x18\x02 \x01(\rR\foriginalKind\x12\x12\n" +
+	"\x04body\x18\x03 \x01(\fR\x04body\x12\x1d\n" +
+	"\n" +
+	"erasure_id\x18\x04 \x01(\fR\terasureId*\xb8\t\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSIDECAR_ACTION_KIND_PUBLISH\x10\x01\x12\x1e\n" +
@@ -10159,7 +10475,7 @@ func file_protocol_record_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_record_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_protocol_record_proto_msgTypes = make([]protoimpl.MessageInfo, 85)
+var file_protocol_record_proto_msgTypes = make([]protoimpl.MessageInfo, 88)
 var file_protocol_record_proto_goTypes = []any{
 	(SidecarActionKind)(0),         // 0: urnetwork.sidecar.SidecarActionKind
 	(SidecarRisk)(0),               // 1: urnetwork.sidecar.SidecarRisk
@@ -10252,14 +10568,17 @@ var file_protocol_record_proto_goTypes = []any{
 	(*ThreadSource)(nil),           // 88: urnetwork.sidecar.ThreadSource
 	(*ThreadWhere)(nil),            // 89: urnetwork.sidecar.ThreadWhere
 	(*ThreadClose)(nil),            // 90: urnetwork.sidecar.ThreadClose
-	(*bridge.Signed)(nil),          // 91: urnetwork.sidecar.Signed
-	(*DeviceActionFields)(nil),     // 92: urnetwork.sidecar.DeviceActionFields
-	(*bridge.AuthPin)(nil),         // 93: urnetwork.sidecar.AuthPin
-	(*AttestationResult)(nil),      // 94: urnetwork.sidecar.AttestationResult
+	(*RedactionBody)(nil),          // 91: urnetwork.sidecar.RedactionBody
+	(*RedactionPosting)(nil),       // 92: urnetwork.sidecar.RedactionPosting
+	(*RedactedBody)(nil),           // 93: urnetwork.sidecar.RedactedBody
+	(*bridge.Signed)(nil),          // 94: urnetwork.sidecar.Signed
+	(*DeviceActionFields)(nil),     // 95: urnetwork.sidecar.DeviceActionFields
+	(*bridge.AuthPin)(nil),         // 96: urnetwork.sidecar.AuthPin
+	(*AttestationResult)(nil),      // 97: urnetwork.sidecar.AttestationResult
 }
 var file_protocol_record_proto_depIdxs = []int32{
 	7,  // 0: urnetwork.sidecar.RecordHeader.content:type_name -> urnetwork.sidecar.ContentRef
-	91, // 1: urnetwork.sidecar.RecordEntry.header:type_name -> urnetwork.sidecar.Signed
+	94, // 1: urnetwork.sidecar.RecordEntry.header:type_name -> urnetwork.sidecar.Signed
 	10, // 2: urnetwork.sidecar.CanonicalAction.enclave:type_name -> urnetwork.sidecar.EnclaveFields
 	11, // 3: urnetwork.sidecar.CanonicalAction.budget:type_name -> urnetwork.sidecar.BudgetFields
 	12, // 4: urnetwork.sidecar.CanonicalAction.send:type_name -> urnetwork.sidecar.SendFields
@@ -10268,14 +10587,14 @@ var file_protocol_record_proto_depIdxs = []int32{
 	17, // 7: urnetwork.sidecar.CanonicalAction.service_call:type_name -> urnetwork.sidecar.ServiceCallFields
 	18, // 8: urnetwork.sidecar.CanonicalAction.auto:type_name -> urnetwork.sidecar.AutoFields
 	19, // 9: urnetwork.sidecar.CanonicalAction.support:type_name -> urnetwork.sidecar.SupportFields
-	92, // 10: urnetwork.sidecar.CanonicalAction.device_action:type_name -> urnetwork.sidecar.DeviceActionFields
+	95, // 10: urnetwork.sidecar.CanonicalAction.device_action:type_name -> urnetwork.sidecar.DeviceActionFields
 	13, // 11: urnetwork.sidecar.SendFields.refs:type_name -> urnetwork.sidecar.RefFields
 	11, // 12: urnetwork.sidecar.SendFields.budget:type_name -> urnetwork.sidecar.BudgetFields
 	16, // 13: urnetwork.sidecar.CalendarEventAction.before:type_name -> urnetwork.sidecar.CalendarEventFields
 	20, // 14: urnetwork.sidecar.SupportFields.bundle:type_name -> urnetwork.sidecar.BundleManifest
 	22, // 15: urnetwork.sidecar.SupportFields.files:type_name -> urnetwork.sidecar.FileFields
 	21, // 16: urnetwork.sidecar.BundleManifest.codes:type_name -> urnetwork.sidecar.BundleCodeCount
-	93, // 17: urnetwork.sidecar.ApprovalDecision.auth_pin:type_name -> urnetwork.sidecar.AuthPin
+	96, // 17: urnetwork.sidecar.ApprovalDecision.auth_pin:type_name -> urnetwork.sidecar.AuthPin
 	28, // 18: urnetwork.sidecar.ApprovalDecision.auto_verdict:type_name -> urnetwork.sidecar.AutoVerdict
 	27, // 19: urnetwork.sidecar.ApprovalDecision.basis:type_name -> urnetwork.sidecar.StandingBasis
 	32, // 20: urnetwork.sidecar.Coverage.bodies_dropped:type_name -> urnetwork.sidecar.SeqRange
@@ -10299,25 +10618,28 @@ var file_protocol_record_proto_depIdxs = []int32{
 	74, // 38: urnetwork.sidecar.ModelManifest.engine_version:type_name -> urnetwork.sidecar.ModelField
 	74, // 39: urnetwork.sidecar.ModelManifest.quantization:type_name -> urnetwork.sidecar.ModelField
 	74, // 40: urnetwork.sidecar.ModelManifest.weights_digest:type_name -> urnetwork.sidecar.ModelField
-	94, // 41: urnetwork.sidecar.ModelCallBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
+	97, // 41: urnetwork.sidecar.ModelCallBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
 	74, // 42: urnetwork.sidecar.ModelCallBody.platform:type_name -> urnetwork.sidecar.ModelField
 	79, // 43: urnetwork.sidecar.ModelCallBody.context:type_name -> urnetwork.sidecar.CallContext
 	77, // 44: urnetwork.sidecar.SessionEntryBody.parts:type_name -> urnetwork.sidecar.SessionPart
 	58, // 45: urnetwork.sidecar.SessionEntryBody.links:type_name -> urnetwork.sidecar.FileLink
 	82, // 46: urnetwork.sidecar.AutoVerdictBody.inputs:type_name -> urnetwork.sidecar.AutoInput
 	82, // 47: urnetwork.sidecar.AutoVerdictBody.payload:type_name -> urnetwork.sidecar.AutoInput
-	94, // 48: urnetwork.sidecar.EnclaveEntryBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
+	97, // 48: urnetwork.sidecar.EnclaveEntryBody.attestation:type_name -> urnetwork.sidecar.AttestationResult
 	85, // 49: urnetwork.sidecar.RunCostBody.usage:type_name -> urnetwork.sidecar.ModelUsage
 	20, // 50: urnetwork.sidecar.SupportMessageBody.bundle:type_name -> urnetwork.sidecar.BundleManifest
 	22, // 51: urnetwork.sidecar.SupportMessageBody.files:type_name -> urnetwork.sidecar.FileFields
 	88, // 52: urnetwork.sidecar.ThreadBody.source:type_name -> urnetwork.sidecar.ThreadSource
 	89, // 53: urnetwork.sidecar.ThreadBody.where:type_name -> urnetwork.sidecar.ThreadWhere
 	90, // 54: urnetwork.sidecar.ThreadBody.close:type_name -> urnetwork.sidecar.ThreadClose
-	55, // [55:55] is the sub-list for method output_type
-	55, // [55:55] is the sub-list for method input_type
-	55, // [55:55] is the sub-list for extension type_name
-	55, // [55:55] is the sub-list for extension extendee
-	0,  // [0:55] is the sub-list for field type_name
+	7,  // 55: urnetwork.sidecar.RedactionBody.replaces:type_name -> urnetwork.sidecar.ContentRef
+	92, // 56: urnetwork.sidecar.RedactionBody.postings:type_name -> urnetwork.sidecar.RedactionPosting
+	7,  // 57: urnetwork.sidecar.RedactedBody.original:type_name -> urnetwork.sidecar.ContentRef
+	58, // [58:58] is the sub-list for method output_type
+	58, // [58:58] is the sub-list for method input_type
+	58, // [58:58] is the sub-list for extension type_name
+	58, // [58:58] is the sub-list for extension extendee
+	0,  // [0:58] is the sub-list for field type_name
 }
 
 func init() { file_protocol_record_proto_init() }
@@ -10333,7 +10655,7 @@ func file_protocol_record_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_record_proto_rawDesc), len(file_protocol_record_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   85,
+			NumMessages:   88,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

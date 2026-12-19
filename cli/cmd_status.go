@@ -35,7 +35,16 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	cli.statusNeedsDoctor = false
 	stats, _ := options.Bool("--stats")
 	reply := &urStatusReply{}
-	callErr := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{Stats: stats}, false, reply)
+	callErr := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{Stats: stats, IncludeClock: true}, false, reply)
+	// Judge the clock on receipt, before other status sections make their own calls.
+	updater := cli.updater()
+	updater.host.apiTime = func(context.Context) (time.Time, bool) {
+		if callErr != nil {
+			return time.Time{}, false
+		}
+		return reply.updateClock(cli.instance).current(updater.settings.ApiTimeLife)
+	}
+	updateLines := updater.statusLines(ctx)
 	if callErr == nil {
 		if reply.Version != "" && reply.Version != sidecar.Version {
 			cli.statusNeedsDoctor = true
@@ -47,7 +56,7 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	// DESIGN-COMPUTE §45.10's update line from the person's update state, and a daemon of another release named in place
 	// of its status (cmd_update_status.go)
-	callErr = printUrUpdateStatus(ctx, cli, callErr)
+	callErr = updater.printStatus(callErr, updateLines)
 	// §18.9's probes run whether or not a daemon answered, since a host out of reach is often why none did
 	list, err := cli.hostList()
 	if err != nil {

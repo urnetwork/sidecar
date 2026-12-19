@@ -284,6 +284,9 @@ func (self *Thread) Key() string {
 	case ThreadKindProblem:
 		return fmt.Sprintf("problem|%s|%s", where.Message, normal(self.Title))
 	case ThreadKindQuestion:
+		if self.What == ThreadWhatRedacted {
+			return "redacted|" + self.Id.String()
+		}
 		if self.What == ThreadWhatAsk {
 			text := where.Message
 			if text == "" {

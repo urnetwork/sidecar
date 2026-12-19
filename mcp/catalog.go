@@ -194,6 +194,7 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 	{name: "evs_history", tier: McpTierRead, owner: "MCP-M3-13"},
 	{name: "evs_read", tier: McpTierRead, owner: "MCP-M3-13"},
 	{name: "evs_find", tier: McpTierRead, owner: "AU-68"},
+	{name: "evs_rg", tier: McpTierRead, owner: "AU-70"},
 	{name: "evs_drop_preview", tier: McpTierRead, owner: "MCP-M10-01"},
 	{name: "evs_write", tier: McpTierWrite, mayAct: true, owner: "MCP-M3-13"},
 	{name: "evs_delete", tier: McpTierWrite, mayAct: true, owner: "MCP-M3-13"},

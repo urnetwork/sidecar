@@ -112,6 +112,7 @@ func releaseStepSed(t testing.TB) string {
 func (self *fixture) writeReleaseInputs() {
 	self.t.Helper()
 	self.write("sidecar.go", "package sidecar\n\nvar Version string = \"\"\n\nfunc Sidecar() {}\n")
+	self.write("transport_test.go", "package sidecar\n\nimport (\n\t_ \"@quic-go@\"\n\t_ \"@quic-go@/http3\"\n)\n")
 	self.write("host_test.go", "package sidecar\n\nimport (\n\t_ \"@operator-core@\"\n\t_ \"@operator-core@/coretest\"\n)\n")
 	smtpproofPaths := "var smtpproofPaths = []string{\"@module@/smtpproof\", \"example.com/x/v2\"}\n"
 	self.write("release_paths.go", "package sidecar\n\nvar releasePaths = []string{\"@module@\", \"@module@/protocol\"}\n\n"+smtpproofPaths)

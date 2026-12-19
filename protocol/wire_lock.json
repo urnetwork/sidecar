@@ -437,6 +437,7 @@
         {"number":6152,"name":"SIGNED_ATTACH_ORIGIN"},
         {"number":6153,"name":"SIGNED_DISCLOSURE_ACK"},
         {"number":6154,"name":"SIGNED_ENCLAVE_SETUP"},
+        {"number":6156,"name":"SIGNED_HUMAN_INPUT"},
         {"number":6401,"name":"SIGNED_BRIDGE_BLOCK"},
         {"number":6402,"name":"SIGNED_BRIDGE_ADDRESS"},
         {"number":6403,"name":"SIGNED_BRIDGE_ROUTE"},

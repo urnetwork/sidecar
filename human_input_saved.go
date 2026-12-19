@@ -1,0 +1,307 @@
+//go:build !ios_extension && !sidecar_http
+
+// Saved human-only inputs (§37.18) share the device seal keeper with
+// connections. Each gets its own unnamed owner-bound secret repo. Nothing
+// in the config repo names the input. DeviceSeal entries bind the label,
+// original destination and kind as well as the repo id and ReaderKey.
+// A keeper may change the set of holders, but cannot retarget a value.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+// A private file of the secret repo, written versionless.
+const humanSecretFile = "human-input.json"
+
+// The complete public result of listing one saved value. There is no
+// operation for displaying its contents, even to the member who saved it.
+type HumanSecret struct {
+	Name         string           `json:"name"`
+	Kind         string           `json:"kind"`
+	Destination  HumanDestination `json:"destination"`
+	SavedAtMs    int64            `json:"saved_at_ms"`
+	LastUsedAtMs int64            `json:"last_used_at_ms,omitempty"`
+}
+
+// The keeper handles the inner seal. The outer repo holds the metadata
+// and the ciphertext needed to maintain entries on the owner's devices.
+type humanSecretRecord struct {
+	Format int                `json:"format"`
+	Info   HumanSecret        `json:"info"`
+	Value  DeviceSealedSecret `json:"value"`
+}
+
+// Bind every immutable field. The last use may advance on any device.
+func (self HumanSecret) purpose() string {
+	self.LastUsedAtMs = 0
+	data, err := json.Marshal(self)
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(data)
+	return "human-input/v1/" + hex.EncodeToString(digest[:])
+}
+
+// Accept only the two types of destination a daemon may have verified.
+// Matching a saved form later compares every field without normalization.
+func (self HumanDestination) bound() bool {
+	if self.EnclaveId != (Id{}) {
+		return self.ConnectionId == (Id{}) && self.IncarnationId != (Id{}) &&
+			self.Provider != "" && self.Label != "" && self.Egress != "" && self.Origin != ""
+	}
+	origin, err := url.Parse(self.Origin)
+	return err == nil && self.ConnectionId != (Id{}) && self.IncarnationId == (Id{}) &&
+		origin.Scheme == "https" && origin.Hostname() != "" && origin.Port() == "443" &&
+		origin.User == nil && self.Origin == "https://"+origin.Host
+}
+
+// One-time codes must never acquire standing entries.
+func (self HumanSecret) valid() bool {
+	return DefaultHumanInputSettings().labelValid(self.Name) && self.Destination.bound() &&
+		(self.Kind == "text" || self.Kind == "password" || self.Kind == "token") &&
+		self.SavedAtMs > 0 && (self.LastUsedAtMs == 0 || self.LastUsedAtMs >= self.SavedAtMs)
+}
+
+// Expose only the one inner seal to the keeper.
+func (self *humanSecretRecord) SealedSecrets() []*DeviceSealedSecret {
+	return []*DeviceSealedSecret{&self.Value}
+}
+
+// The keeper must preserve all fields, including the authenticated metadata.
+func (self *humanSecretRecord) Marshal() ([]byte, error) {
+	return json.Marshal(self)
+}
+
+// Only canonical v1 can be rewritten by this build. Comparing a round trip
+// rejects duplicate fields and unrecognized additions at every depth.
+func parseHumanSecret(content []byte) (*humanSecretRecord, error) {
+	record := &humanSecretRecord{}
+	if json.Unmarshal(content, record) != nil || record.Format != 1 || !record.Info.valid() ||
+		record.Value.Platform != DeviceSealPlatformAny || record.Value.Purpose != record.Info.purpose() ||
+		record.Value.check(DefaultDeviceSealSettings()) != nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	again, err := record.Marshal()
+	if err != nil || !bytes.Equal(again, content) {
+		return nil, ErrHumanInputUnavailable
+	}
+	return record, nil
+}
+
+// Keep saved inputs through ReaderKey rotation and device enrollment.
+func init() {
+	registerDeviceSealRecordKind(&DeviceSealRecordKind{
+		FileName: humanSecretFile,
+		Parse: func(content []byte) (DeviceSealRecord, error) {
+			return parseHumanSecret(content)
+		},
+	})
+}
+
+// The broker alone receives the adapter that can open a value. The member
+// and consent checks and the save lock are shared with the connection store.
+type humanSecretStore struct {
+	store *ConnectionStore
+	list  *RedactionList
+}
+
+// Bind a host's broker to this device. A host caches the result on this
+// Sidecar's lifetime. No RPC lets the agent choose its own authenticator.
+func (self *Sidecar) NewHumanInput(host HumanInputHost) (*HumanInput, error) {
+	vault, err := self.humanSecretStore()
+	if err != nil {
+		return nil, err
+	}
+	me, _, err := vault.store.member(false)
+	if err != nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	settings := DefaultHumanInputSettings()
+	settings.Host = host
+	settings.DeviceId = me.SidecarId
+	settings.Clock = vault.store.clock
+	settings.Vault = vault
+	return NewHumanInput(settings)
+}
+
+// Resolve both stores on the same Sidecar. A missing permanent redaction
+// list prevents either creating or using a saved value.
+func (self *Sidecar) humanSecretStore() (*humanSecretStore, error) {
+	store, err := self.ConnectionStore()
+	if err != nil || store == nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	list, err := self.Redactions()
+	if err != nil || list == nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	return &humanSecretStore{store: store, list: list}, nil
+}
+
+// Keep the exact EVS read beside the record for the last-use write.
+type humanSecretEntry struct {
+	id     Id
+	file   *deviceSealFile
+	record *humanSecretRecord
+}
+
+// An incomplete scan cannot establish that a name is unique. Refuse it,
+// including two concurrent creations of one name on different devices.
+func (self *humanSecretStore) entries(ctx context.Context, member Id) (map[string]*humanSecretEntry, error) {
+	store := self.store
+	ids, err := store.repos.secretRepos(member)
+	if err != nil || len(ids) > store.settings.Seal.RepoScanMaxCount {
+		return nil, ErrHumanInputUnavailable
+	}
+	found := map[string]*humanSecretEntry{}
+	for _, id := range ids {
+		if ctx.Err() != nil || store.ownRepo(id, member) != nil {
+			return nil, ErrHumanInputUnavailable
+		}
+		file, err := store.repos.readFile(ctx, id, humanSecretFile, store.settings.Seal.RecordMaxByteCount)
+		if err != nil {
+			return nil, ErrHumanInputUnavailable
+		}
+		if file == nil {
+			continue
+		}
+		record, err := parseHumanSecret(file.Content)
+		if err != nil || found[record.Info.Name] != nil {
+			return nil, ErrHumanInputUnavailable
+		}
+		found[record.Info.Name] = &humanSecretEntry{id: id, file: file, record: record}
+	}
+	return found, nil
+}
+
+// A conflicting write never retries with an earlier holder set.
+func (self *humanSecretStore) write(ctx context.Context, entry *humanSecretEntry) error {
+	content, err := entry.record.Marshal()
+	if err != nil || len(content) > self.store.settings.Seal.RecordMaxByteCount {
+		return ErrHumanInputUnavailable
+	}
+	write := &deviceSealWrite{Path: humanSecretFile, Content: content, Versionless: true}
+	var head *evsSecretWriteHead
+	if entry.file != nil {
+		write.IfVersion = entry.file.Version
+		head = &entry.file.head
+	}
+	if ctx.Err() != nil || self.store.repos.write(ctx, entry.id, []*deviceSealWrite{write}, head) != nil {
+		return ErrHumanInputUnavailable
+	}
+	if self.store.poke != nil {
+		self.store.poke()
+	}
+	return nil
+}
+
+// Called only after presence approved this device, name and destination.
+// Commit permanent masking before writing the new ciphertext. An interrupted
+// save may leave a protective redaction but never an unmasked saved value.
+func (self *humanSecretStore) Save(ctx context.Context, destination HumanDestination, field HumanInputField, value []byte) error {
+	store := self.store
+	store.saveLock.Lock()
+	defer store.saveLock.Unlock()
+	_, member, err := store.member(true)
+	info := HumanSecret{Name: field.Label, Kind: field.Kind, Destination: destination, SavedAtMs: store.clock.Now().UnixMilli()}
+	if err != nil || !store.repos.versionlessAdmitted() || field.Saved || !info.valid() ||
+		len(value) == 0 || len(value) > store.settings.Seal.ValueMaxByteCount || !utf8.Valid(value) {
+		return ErrHumanInputUnavailable
+	}
+	entries, err := self.entries(ctx, member)
+	if err != nil || entries[info.Name] != nil {
+		return ErrHumanInputUnavailable
+	}
+	if _, err := self.list.Redact(value); err != nil || ctx.Err() != nil {
+		return ErrHumanInputUnavailable
+	}
+	id, err := store.repos.createRepo(ctx, member, true)
+	if err != nil {
+		return ErrHumanInputUnavailable
+	}
+	record := &humanSecretRecord{Format: 1, Info: info, Value: DeviceSealedSecret{Purpose: info.purpose(), Platform: DeviceSealPlatformAny}}
+	if store.ownRepo(id, member) != nil {
+		return ErrHumanInputUnavailable
+	}
+	if record.Value.Seal(ctx, store.sealer, id, value) != nil ||
+		self.write(ctx, &humanSecretEntry{id: id, record: record}) != nil {
+		_ = store.repos.deleteRepo(ctx, id)
+		return ErrHumanInputUnavailable
+	}
+	return nil
+}
+
+// Release a value only to the broker approving its exact destination.
+// Extend permanent masking on the opening device before returning bytes,
+// including when another device saved them. The broker clears its copy.
+func (self *humanSecretStore) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, error) {
+	store := self.store
+	_, member, err := store.member(true)
+	if err != nil || !store.repos.versionlessAdmitted() {
+		return nil, ErrHumanInputUnavailable
+	}
+	entries, err := self.entries(ctx, member)
+	entry := entries[name]
+	if err != nil || entry == nil || entry.record.Info.Destination != destination {
+		return nil, ErrHumanInputUnavailable
+	}
+	value, _, err := entry.record.Value.Open(ctx, store.sealer, entry.id)
+	if err != nil {
+		clear(value)
+		return nil, ErrHumanInputUnavailable
+	}
+	info := &entry.record.Info
+	info.LastUsedAtMs = max(info.SavedAtMs, info.LastUsedAtMs, store.clock.Now().UnixMilli())
+	if _, err := self.list.Redact(value); err != nil || self.write(ctx, entry) != nil {
+		clear(value)
+		return nil, ErrHumanInputUnavailable
+	}
+	return value, nil
+}
+
+// A management view in stable name order. No ciphertext or repo is
+// returned. Permission to list never doubles as permission to use.
+func (self *humanSecretStore) listSaved(ctx context.Context) ([]HumanSecret, error) {
+	_, member, err := self.store.member(false)
+	if err != nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	entries, err := self.entries(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	result := []HumanSecret{}
+	for _, entry := range entries {
+		result = append(result, entry.record.Info)
+	}
+	slices.SortFunc(result, func(a, b HumanSecret) int { return strings.Compare(a.Name, b.Name) })
+	return result, nil
+}
+
+// Forget only the currently displayed binding. Do not undo a permanent
+// redaction on deletion. History and later echoes still need protection.
+func (self *humanSecretStore) erase(ctx context.Context, shown HumanSecret) error {
+	store := self.store
+	store.saveLock.Lock()
+	defer store.saveLock.Unlock()
+	_, member, err := store.member(true)
+	if err != nil {
+		return ErrHumanInputUnavailable
+	}
+	entries, err := self.entries(ctx, member)
+	entry := entries[shown.Name]
+	if err != nil || entry == nil || entry.record.Info != shown || ctx.Err() != nil ||
+		store.ownRepo(entry.id, member) != nil || store.repos.deleteRepo(ctx, entry.id) != nil {
+		return ErrHumanInputUnavailable
+	}
+	return nil
+}

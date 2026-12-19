@@ -60,22 +60,28 @@ func urUpdateUnderHarness(ctx context.Context, cli *urCli, settings *urUpdateSet
 
 // The instance's daemon's answer to update.caller, and whether one answered. No daemon is started for it.
 func urUpdateDaemonSays(ctx context.Context, cli *urCli, settings *urUpdateSettings) (bool, bool) {
+	result := &urUpdateCallerResult{}
+	answered := urUpdateDaemonRead(ctx, cli, settings, urDaemonMethodUpdateCaller, nil, result)
+	return result.HarnessAncestor, answered
+}
+
+// Bounds the local dial, versioned hello and control read together. Never start a daemon for an update.
+func urUpdateDaemonRead(ctx context.Context, cli *urCli, settings *urUpdateSettings, method string, params any, result any) bool {
 	ctx, cancel := context.WithTimeout(ctx, settings.CallerTimeout)
 	defer cancel()
+	if ctx.Err() != nil {
+		return false
+	}
 	socketPath, err := cli.socketPath(cli.instance)
 	if err != nil {
-		return false, false
+		return false
 	}
 	client, err := cli.dialDaemon(ctx, socketPath, cli.hello(sidecar.DaemonModeControl))
 	if err != nil {
-		return false, false
+		return false
 	}
 	defer client.Close()
-	result := &urUpdateCallerResult{}
-	if err := client.Call(ctx, urDaemonMethodUpdateCaller, nil, false, result); err != nil {
-		return false, false
-	}
-	return result.HarnessAncestor, true
+	return client.Call(ctx, method, params, false, result) == nil
 }
 
 // Whether any of ancestors past the first, the process's own entry, is named as a harness program: a name in names, or

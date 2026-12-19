@@ -43,17 +43,15 @@ func (self *harnessAgent) retryTime(now time.Time, attempt int, failure *InferEr
 
 // Waits on the Harness's clock until at, which a wait sets for that time itself (QD-1425), false where ctx ended
 // first.
-func (self *harnessAgent) waitUntil(ctx context.Context, at time.Time) bool {
-	if self.harness.clock.Now().Before(at) {
-		wait := self.beginWorkOperation("waiting to retry", true)
-		defer wait.finish()
+func (self *harnessAgent) waitUntil(ctx context.Context, at time.Time, row string) bool {
+	if !self.harness.clock.Now().Before(at) {
+		return ctx.Err() == nil
 	}
-	select {
-	case <-ClockAfterAt(self.harness.clock, at):
-		return true
-	case <-ctx.Done():
-		return false
-	}
+	operation := self.beginWorkOperation("waiting to retry", true)
+	defer operation.finish()
+	wait := &HarnessWait{Row: row, Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsAgent,
+		On: harnessWaitRegister[row].wait, RunId: self.run.Id(), AgentId: self.id, Deadline: at}
+	return self.harness.Wait(ctx, wait, nil, func() error { return nil }) == nil
 }
 
 // Calls the model for one turn, recovering as the file header says. Answers the message, or the run's end.
@@ -97,7 +95,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			now := self.harness.clock.Now()
 			retryTime := self.retryTime(now, retries, failure)
 			self.emit(NewHarnessAutoRetryStartEvent(retries, self.harness.settings.RetryCount, retryTime.Sub(now).Milliseconds(), failure.Error()))
-			if !self.waitUntil(ctx, retryTime) {
+			if !self.waitUntil(ctx, retryTime, "K-7") {
 				return nil, self.aborted()
 			}
 			continue
@@ -118,7 +116,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 				if 0 < failure.RetryAtMs {
 					retryTime = time.UnixMilli(failure.RetryAtMs)
 				}
-				if !self.waitUntil(ctx, retryTime) {
+				if !self.waitUntil(ctx, retryTime, "K-8") {
 					return nil, self.aborted()
 				}
 				continue
