@@ -187,103 +187,132 @@ func TestComputeStorageWarningBalanceViewReplaced(t *testing.T) {
 // The account has no deletion deadline. Only an unchanged enrollment may
 // combine a storage balance and a personal enclave reserve.
 func TestComputeBalanceViewRequiresOneEnrollment(t *testing.T) {
-	for _, test := range []struct {
-		change string
-		calls  int
-	}{
-		{change: "none", calls: 2},
-		{change: "missing identity", calls: 0},
-		{change: "other client", calls: 0},
-		{change: "other network", calls: 0},
-		{change: "before balance", calls: 0},
-		{change: "during balance", calls: 1},
-		{change: "before reserve", calls: 1},
-		{change: "prior refusal", calls: 1},
-		{change: "during reserve", calls: 2},
-		{change: "reinstalled", calls: 2},
-		{change: "new generation", calls: 2},
-		{change: "older server", calls: 2},
-	} {
-		t.Run(test.change, func(t *testing.T) {
-			clock := newTestComputeClock()
-			var host *testComputeHost
-			enclave := NewId()
-			transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
-				computeBalanceRoute: func(*http.Request, []byte) (int, string) {
-					if test.change == "during balance" {
-						host.api.SetByJwt("synthetic-replacement")
-					}
-					return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 7, `,"storage_reserve":{"held_bytes":19}`)
-				},
-				"GET /compute/reserve": func(*http.Request, []byte) (int, string) {
-					switch test.change {
-					case "during reserve":
-						host.api.SetByJwt("synthetic-replacement")
-					case "reinstalled":
-						token := host.api.currentByJwt()
-						host.api.SetByJwt("synthetic-replacement")
-						host.api.SetByJwt(token)
-					case "new generation":
-						current := host.currentIdentity().clone()
-						current.Generation++
-						host.stateLock.Lock()
-						host.identity = current
-						host.stateLock.Unlock()
-					case "older server":
-						return http.StatusNotFound, `{"code":"not_built"}`
-					}
-					return http.StatusOK, fmt.Sprintf(`{"reserves":[{"enclave_id":%q,"open":true,"left_nano_usd":9}]}`, enclave)
-				},
-			})
-			host = newTestComputeHost(t, transport)
-			issuer := host.currentIdentity().clone()
-			switch test.change {
-			case "missing identity":
-				host.identity = nil
-			case "other client":
-				issuer.ClientId = NewId()
-			case "other network":
-				issuer.NetworkId = NewId()
+	testComputeBalanceEnrollment(t, "none", 2)
+}
+
+func TestComputeBalanceViewRequiresOneEnrollmentMissingIdentity(t *testing.T) {
+	testComputeBalanceEnrollment(t, "missing identity", 0)
+}
+
+func TestComputeBalanceViewRequiresOneEnrollmentOtherClient(t *testing.T) {
+	testComputeBalanceEnrollment(t, "other client", 0)
+}
+
+func TestComputeBalanceViewRequiresOneEnrollmentOtherNetwork(t *testing.T) {
+	testComputeBalanceEnrollment(t, "other network", 0)
+}
+
+func TestComputeBalanceViewRequiresOneEnrollmentBeforeBalance(t *testing.T) {
+	testComputeBalanceEnrollment(t, "before balance", 0)
+}
+
+func TestComputeBalanceViewRequiresOneEnrollmentDuringBalance(t *testing.T) {
+	testComputeBalanceEnrollment(t, "during balance", 1)
+}
+
+func TestComputeBalanceViewRequiresOneEnrollmentBeforeReserve(t *testing.T) {
+	testComputeBalanceEnrollment(t, "before reserve", 1)
+}
+
+func TestComputeBalanceViewRequiresOneEnrollmentPriorRefusal(t *testing.T) {
+	testComputeBalanceEnrollment(t, "prior refusal", 1)
+}
+
+func TestComputeBalanceViewRequiresOneEnrollmentDuringReserve(t *testing.T) {
+	testComputeBalanceEnrollment(t, "during reserve", 2)
+}
+
+func TestComputeBalanceViewRequiresOneEnrollmentReinstalled(t *testing.T) {
+	testComputeBalanceEnrollment(t, "reinstalled", 2)
+}
+
+func TestComputeBalanceViewRequiresOneEnrollmentNewGeneration(t *testing.T) {
+	testComputeBalanceEnrollment(t, "new generation", 2)
+}
+
+func TestComputeBalanceViewRequiresOneEnrollmentOlderServer(t *testing.T) {
+	testComputeBalanceEnrollment(t, "older server", 2)
+}
+
+func testComputeBalanceEnrollment(t *testing.T, change string, calls int) {
+	t.Helper()
+	clock := newTestComputeClock()
+	var host *testComputeHost
+	enclave := NewId()
+	transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		computeBalanceRoute: func(*http.Request, []byte) (int, string) {
+			if change == "during balance" {
+				host.api.SetByJwt("synthetic-replacement")
 			}
-			host.api.SetByJwt(testRecentComputeToken(issuer))
-			client := newTestStorageWarningClient(t, host, clock)
-			sends := 0
-			refused := errors.New("earlier guard refused")
-			guard := func(string) error {
-				sends++
-				if sends == 1 && test.change == "before balance" || sends == 2 && test.change == "before reserve" {
-					host.api.SetByJwt("synthetic-replacement")
-				}
-				if sends == 2 && test.change == "prior refusal" {
-					return refused
-				}
-				return nil
+			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 7, `,"storage_reserve":{"held_bytes":19}`)
+		},
+		"GET /compute/reserve": func(*http.Request, []byte) (int, string) {
+			switch change {
+			case "during reserve":
+				host.api.SetByJwt("synthetic-replacement")
+			case "reinstalled":
+				token := host.api.currentByJwt()
+				host.api.SetByJwt("synthetic-replacement")
+				host.api.SetByJwt(token)
+			case "new generation":
+				current := host.currentIdentity().clone()
+				current.Generation++
+				host.stateLock.Lock()
+				host.identity = current
+				host.stateLock.Unlock()
+			case "older server":
+				return http.StatusNotFound, `{"code":"not_built"}`
 			}
-			ctx := context.WithValue(t.Context(), sidecarApiBeforeSendKey{}, guard)
-			balance, err := client.BalanceView(ctx)
-			if got := transport.requestCount(); got != test.calls {
-				t.Errorf("made %d requests, want %d", got, test.calls)
+			return http.StatusOK, fmt.Sprintf(`{"reserves":[{"enclave_id":%q,"open":true,"left_nano_usd":9}]}`, enclave)
+		},
+	})
+	host = newTestComputeHost(t, transport)
+	issuer := host.currentIdentity().clone()
+	switch change {
+	case "missing identity":
+		host.identity = nil
+	case "other client":
+		issuer.ClientId = NewId()
+	case "other network":
+		issuer.NetworkId = NewId()
+	}
+	host.api.SetByJwt(testRecentComputeToken(issuer))
+	client := newTestStorageWarningClient(t, host, clock)
+	sends := 0
+	refused := errors.New("earlier guard refused")
+	guard := func(string) error {
+		sends++
+		if sends == 1 && change == "before balance" || sends == 2 && change == "before reserve" {
+			host.api.SetByJwt("synthetic-replacement")
+		}
+		if sends == 2 && change == "prior refusal" {
+			return refused
+		}
+		return nil
+	}
+	ctx := context.WithValue(t.Context(), sidecarApiBeforeSendKey{}, guard)
+	balance, err := client.BalanceView(ctx)
+	if got := transport.requestCount(); got != calls {
+		t.Errorf("made %d requests, want %d", got, calls)
+	}
+	switch change {
+	case "none", "older server":
+		if err != nil || balance == nil || balance.StorageReserve == nil || balance.StorageReserve.HeldBytes != 19 || balance.StorageDeleteTime != nil || sends != 2 {
+			t.Fatal("lost an authorized balance")
+		}
+		if change == "none" {
+			if len(balance.Reserves) != 1 || balance.Reserves[0].EnclaveId != enclave {
+				t.Fatal("lost the current account's reserve")
 			}
-			switch test.change {
-			case "none", "older server":
-				if err != nil || balance == nil || balance.StorageReserve == nil || balance.StorageReserve.HeldBytes != 19 || balance.StorageDeleteTime != nil || sends != 2 {
-					t.Fatal("lost an authorized balance")
-				}
-				if test.change == "none" {
-					if len(balance.Reserves) != 1 || balance.Reserves[0].EnclaveId != enclave {
-						t.Fatal("lost the current account's reserve")
-					}
-				} else if len(balance.Reserves) != 0 {
-					t.Fatal("invented a reserve")
-				}
-			default:
-				if err == nil || balance != nil {
-					t.Error("returned an unverified balance or reserve")
-				}
-				if test.change == "prior refusal" && !errors.Is(err, refused) {
-					t.Error("the earlier admission check was bypassed")
-				}
-			}
-		})
+		} else if len(balance.Reserves) != 0 {
+			t.Fatal("invented a reserve")
+		}
+	default:
+		if err == nil || balance != nil {
+			t.Error("returned an unverified balance or reserve")
+		}
+		if change == "prior refusal" && !errors.Is(err, refused) {
+			t.Error("the earlier admission check was bypassed")
+		}
 	}
 }

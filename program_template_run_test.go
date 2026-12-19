@@ -109,50 +109,54 @@ func testTemplateRepair(mode string) (*templateRun, *templateTestRunWork) {
 // unreadable output or repeated refusal can reach the delivery stage.
 func TestProgramTemplateRepair(t *testing.T) {
 	for _, mode := range []string{"clean", "retry", "broken-fix", "tampered", "broken", "suppression", "policy", "deleted", "revoke"} {
-		t.Run(mode, func(t *testing.T) {
-			run, work := testTemplateRepair(mode)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-			defer cancel()
-			result, err := run.run(ctx)
-			if mode == "clean" || mode == "retry" {
-				if err != nil || result.fixed != 1 || result.left != 0 || result.tree["api/user.go"] != "fixed" {
-					t.Fatalf("fix %+v %v", result, err)
-				}
-				first := work.requests[0]
-				if first.Instructions != run.template.Goal || first.RemainingNanoUsd != 90 || first.Turns != 4 || first.Deadline.IsZero() {
-					t.Fatalf("unmeasured instructions or wrong limits %+v", first)
-				}
-				if mode == "retry" && (len(work.requests) != 2 || !strings.Contains(work.requests[1].Failure, "F841")) {
-					t.Fatal("missing exact failure feedback")
-				}
-				return
-			}
-			if err == nil || result != nil && result.tree != nil {
-				t.Fatalf("unsafe result %+v error %v", result, err)
-			}
-			switch mode {
-			case "tampered":
-				if work.checks != 0 || len(work.requests) != 0 {
-					t.Fatal("unverified artifact ran")
-				}
-			case "broken":
-				if len(work.requests) != 0 || !errors.Is(err, errTemplateReport) {
-					t.Fatal("broken environment reached fixer")
-				}
-			case "suppression", "policy":
-				if result == nil || len(result.refusals) != 2 || len(work.requests) != 2 {
-					t.Fatal("wrong refusal count")
-				}
-			case "broken-fix", "deleted":
-				if len(work.requests) != 3 {
-					t.Fatal("wrong retry limit")
-				}
-			case "revoke":
-				if !errors.Is(err, ErrProgramStandingNotCovered) {
-					t.Fatal("revocation ignored")
-				}
-			}
-		})
+		testProgramTemplateRepair(t, mode)
+	}
+}
+
+// Give one repair and all of its retries the same bounded lifetime.
+func testProgramTemplateRepair(t *testing.T, mode string) {
+	t.Helper()
+	run, work := testTemplateRepair(mode)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	result, err := run.run(ctx)
+	if mode == "clean" || mode == "retry" {
+		if err != nil || result.fixed != 1 || result.left != 0 || result.tree["api/user.go"] != "fixed" {
+			t.Fatalf("%s: fix %+v %v", mode, result, err)
+		}
+		first := work.requests[0]
+		if first.Instructions != run.template.Goal || first.RemainingNanoUsd != 90 || first.Turns != 4 || first.Deadline.IsZero() {
+			t.Fatalf("%s: unmeasured instructions or wrong limits %+v", mode, first)
+		}
+		if mode == "retry" && (len(work.requests) != 2 || !strings.Contains(work.requests[1].Failure, "F841")) {
+			t.Fatal(mode, "missing exact failure feedback")
+		}
+		return
+	}
+	if err == nil || result != nil && result.tree != nil {
+		t.Fatalf("%s: unsafe result %+v error %v", mode, result, err)
+	}
+	switch mode {
+	case "tampered":
+		if work.checks != 0 || len(work.requests) != 0 {
+			t.Fatal(mode, "unverified artifact ran")
+		}
+	case "broken":
+		if len(work.requests) != 0 || !errors.Is(err, errTemplateReport) {
+			t.Fatal(mode, "broken environment reached fixer")
+		}
+	case "suppression", "policy":
+		if result == nil || len(result.refusals) != 2 || len(work.requests) != 2 {
+			t.Fatal(mode, "wrong refusal count")
+		}
+	case "broken-fix", "deleted":
+		if len(work.requests) != 3 {
+			t.Fatal(mode, "wrong retry limit")
+		}
+	case "revoke":
+		if !errors.Is(err, ErrProgramStandingNotCovered) {
+			t.Fatal(mode, "revocation ignored")
+		}
 	}
 }
 

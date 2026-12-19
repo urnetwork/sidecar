@@ -44,7 +44,7 @@ func (self *testTemplateProvision) OpenTemplateRun(context.Context, ProgramTempl
 }
 
 // Use the same registered component lookup as a real resumed session.
-func testTemplateEnrolled(t *testing.T, auth RecordAuthView, local Id) (*Sidecar, *programTemplateHost, *EnclaveClient, *testTemplateProvision) {
+func testTemplateEnrolled(t *testing.T, auth RecordAuthView, local Id, check func(context.Context, *Sidecar, *programTemplateHost, *EnclaveClient, *testTemplateProvision)) {
 	t.Helper()
 	device := &Sidecar{settings: &SidecarSettings{Program: DefaultProgramSettings()}}
 	network := NewId()
@@ -53,8 +53,11 @@ func testTemplateEnrolled(t *testing.T, auth RecordAuthView, local Id) (*Sidecar
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(standing.unregister)
-	t.Cleanup(standing.schedules.close)
+	// Cancel before closing the schedule and removing its registration.
+	defer standing.unregister()
+	defer standing.schedules.close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	record := &SidecarRecord{writer: &recordWriter{sidecarId: local, authFunc: func() RecordAuthView { return auth }}}
 	standing.record = func() (*SidecarRecord, error) { return record, nil }
 	host, ok := standing.program.TemplateHost.(*programTemplateHost)
@@ -65,14 +68,14 @@ func testTemplateEnrolled(t *testing.T, auth RecordAuthView, local Id) (*Sidecar
 	device.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
 		{registration: &sidecarComputeRegistration{name: enclaveClientComponentName}, component: client},
 	}})
-	if _, err := host.session(t.Context()); !errors.Is(err, ErrProgramTemplateUnavailable) {
+	if _, err := host.session(ctx); !errors.Is(err, ErrProgramTemplateUnavailable) {
 		t.Fatal("missing launch host accepted", err)
 	}
 	source := &testTemplateProvision{}
 	store := &EnclaveSettingsStore{}
 	p := &EnclaveProvisioner{device: device, store: store, EnclaveProvisionSource: source}
 	client.launch = &EnclaveLauncher{device: device, store: store, host: p}
-	return device, host, client, source
+	check(ctx, device, host, client, source)
 }
 
 // The same network id under a new enrollment is a different device
@@ -87,9 +90,8 @@ func TestProgramTemplateEnrolledHost(t *testing.T) {
 	for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
 		auth := newConfigRecordAuth(phase.state, time.UnixMilli(phase.state.TimeMs()))
 		for _, local := range []Id{sponsor.sidecarId, runner.sidecarId} {
-			t.Run(phase.name+"-"+local.String(), func(t *testing.T) {
-				ctx := t.Context()
-				device, host, client, source := testTemplateEnrolled(t, auth, local)
+			label := phase.name + "-" + local.String()
+			testTemplateEnrolled(t, auth, local, func(ctx context.Context, device *Sidecar, host *programTemplateHost, client *EnclaveClient, source *testTemplateProvision) {
 				owner := ProgramTemplateOwner{NetworkId: *device.networkId, DeviceId: local, MemberId: net.member, VaultId: vault}
 				pin := ProgramSha256(sha256.Sum256([]byte("fixture artifact")))
 				source.offer = ProgramTemplateOffer{Owner: owner, Revision: NewId(), Repository: "a/demo", Task: "checks", RunnerId: runner.sidecarId, Runner: "guest",
@@ -97,64 +99,65 @@ func TestProgramTemplateEnrolledHost(t *testing.T) {
 				open := func() (*ProgramTemplateRepository, error) { return host.TemplateRepository(ctx, "a/demo", "checks") }
 				repo, err := open()
 				if err != nil || repo == nil || repo.Installed == nil || (repo.OpenChecks != nil) != (local == runner.sidecarId) {
-					t.Fatal("wrong enrollment", err)
+					t.Fatal(label, "wrong enrollment", err)
 				}
 				if repo.OpenChecks != nil {
 					if _, err := repo.OpenChecks(ctx, ProgramTemplateRunScope{}); err == nil {
-						t.Fatal("unattributed job")
+						t.Fatal(label, "unattributed job")
 					}
 				}
 				repo.Files["a.go"] = "untrusted"
 				if source.offer.Files["a.go"] != "" {
-					t.Fatal("mutable offer")
+					t.Fatal(label, "mutable offer")
 				}
 				check := func(repo *ProgramTemplateRepository) error {
 					_, err := repo.Installed(ctx, NewId(), NewId(), "release")
 					return err
 				}
 				if err := check(repo); err != nil {
-					t.Fatal(err)
+					t.Fatal(label, err)
 				}
 				source.offer.ToolPins["lint@1"] = ProgramSha256{}
 				if old, ok := repo.ReleaseTool("lint", "1"); !ok || old != pin || check(repo) == nil {
-					t.Fatal("release substitution")
+					t.Fatal(label, "release substitution")
 				}
 				source.offer.ToolPins["lint@1"] = pin
 				source.offer.RunnerId = sponsor.sidecarId
 				if _, err := open(); err == nil {
-					t.Fatal("ordinary user was a runner")
+					t.Fatal(label, "ordinary user was a runner")
 				}
 				source.offer.RunnerId = runner.sidecarId
 				source.offer.Owner.VaultId = NewId()
 				if _, err := open(); err == nil {
-					t.Fatal("wrong repository owner")
+					t.Fatal(label, "wrong repository owner")
 				}
 				source.offer.Owner = owner
 				source.offer.Files["A.go"] = ""
 				if _, err := open(); err == nil {
-					t.Fatal("ambiguous paths")
+					t.Fatal(label, "ambiguous paths")
 				}
 				delete(source.offer.Files, "A.go")
 				before := source.reads
 				next := *device.networkId
 				device.networkId = &next
 				if check(repo) == nil || source.reads != before {
-					t.Fatal("old handle used after re-enrollment")
+					t.Fatal(label, "old handle used after re-enrollment")
 				}
 				fresh, err := open()
 				if err != nil {
-					t.Fatal(err)
+					t.Fatal(label, err)
 				}
 				client.launch = nil
 				if check(fresh) == nil {
-					t.Fatal("removed registration")
+					t.Fatal(label, "removed registration")
 				}
 			})
 		}
 		expired := newConfigRecordAuth(phase.state, time.UnixMilli(phase.state.SidecarRow(runner.sidecarId).GetNotAfter()))
-		_, host, _, _ := testTemplateEnrolled(t, expired, runner.sidecarId)
-		if _, err := host.session(t.Context()); err == nil {
-			t.Fatal("expired guest accepted")
-		}
+		testTemplateEnrolled(t, expired, runner.sidecarId, func(ctx context.Context, _ *Sidecar, host *programTemplateHost, _ *EnclaveClient, _ *testTemplateProvision) {
+			if _, err := host.session(ctx); err == nil {
+				t.Fatal(phase.name, "expired guest accepted")
+			}
+		})
 	}
 }

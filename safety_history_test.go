@@ -171,8 +171,11 @@ func TestSafetyHistoryNamesTheDeviceNeverThePerson(t *testing.T) {
 // The ask reason a card shows on the running device is the one this device's own newest ask verdict names; another
 // device's, an allow and another approval's are none.
 func TestSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T) {
-	t.Run("harness", func(t *testing.T) { testSafetyAskReasonIsTheRunningDevicesOwn(t, 17) })
-	t.Run("floor", func(t *testing.T) { testSafetyAskReasonIsTheRunningDevicesOwn(t, 18) })
+	testSafetyAskReasonIsTheRunningDevicesOwn(t, 17)
+}
+
+func TestSafetyAskReasonIsTheRunningDevicesOwnFloor(t *testing.T) {
+	testSafetyAskReasonIsTheRunningDevicesOwn(t, 18)
 }
 
 func testSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T, rule uint32) {

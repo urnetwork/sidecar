@@ -142,19 +142,23 @@ func TestProgramImportCancelledWake(t *testing.T) {
 		{"start", []string{"approve", "capacity", "start", "stop"}},
 		{"restore", []string{"approve", "capacity", "start", "restore", "stop"}},
 	} {
-		t.Run(tc.at, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			f := &importTransitionFixture{t: t, cancel: func(event string) {
-				if event == tc.at {
-					cancel()
-				}
-			}}
-			s := f.stopped()
-			f.cancel("before")
-			if err := s.Begin(ctx, false); !errors.Is(err, context.Canceled) || s.Phase() != "stopped" || !slices.Equal(f.events, tc.events) {
-				t.Fatalf("cancelled at %s, got phase %s, events %v, error %v", tc.at, s.Phase(), f.events, err)
-			}
-		})
+		testProgramImportCancelledWake(t, tc.at, tc.events)
+	}
+}
+
+// Cancel this request before observing another wake.
+func testProgramImportCancelledWake(t *testing.T, at string, events []string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f := &importTransitionFixture{t: t, cancel: func(event string) {
+		if event == at {
+			cancel()
+		}
+	}}
+	s := f.stopped()
+	f.cancel("before")
+	if err := s.Begin(ctx, false); !errors.Is(err, context.Canceled) || s.Phase() != "stopped" || !slices.Equal(f.events, events) {
+		t.Fatalf("cancelled at %s, got phase %s, events %v, error %v", at, s.Phase(), f.events, err)
 	}
 }

@@ -426,49 +426,53 @@ func TestProgramTemplateMissingReleasePins(t *testing.T) {
 // Losing trust or changing the active schedule after a check cannot authorize a push.
 func TestProgramTemplateAuthorityAtDelivery(t *testing.T) {
 	for _, scenario := range []string{"base", "host policy", "trust", "pins", "cancellation", "runner", "grant", "decision"} {
-		t.Run(scenario, func(t *testing.T) {
-			world, standing, host, request := templateService(t)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			preview, err := standing.PreviewTemplate(ctx, request)
+		testProgramTemplateAuthorityAtDelivery(t, scenario)
+	}
+}
+
+// Isolate cancellation and the approved snapshot for one delivery attempt.
+func testProgramTemplateAuthorityAtDelivery(t *testing.T, scenario string) {
+	t.Helper()
+	world, standing, host, request := templateService(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	preview, err := standing.PreviewTemplate(ctx, request)
+	if err != nil {
+		t.Fatal(scenario, err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	world.gate.approved = true
+	host.onChanges = func() {
+		switch scenario {
+		case "runner":
+			host.snapshot.RunnerId = sidecar.NewId()
+		case "grant":
+			host.revoked = true
+		case "decision":
+			world.gate.presented[0][0] ^= 1
+		case "base":
+			host.snapshot.Base = "new-head"
+		case "host policy":
+			host.snapshot.Hosted = false
+		case "trust":
+			card, err := sidecar.ParseProgramScheduleAction(world.gate.presented[0], nil)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(scenario, err)
 			}
-			request.PreviewSha256 = preview.PreviewSha256
-			world.gate.approved = true
-			host.onChanges = func() {
-				switch scenario {
-				case "runner":
-					host.snapshot.RunnerId = sidecar.NewId()
-				case "grant":
-					host.revoked = true
-				case "decision":
-					world.gate.presented[0][0] ^= 1
-				case "base":
-					host.snapshot.Base = "new-head"
-				case "host policy":
-					host.snapshot.Hosted = false
-				case "trust":
-					card, err := sidecar.ParseProgramScheduleAction(world.gate.presented[0], nil)
-					if err != nil {
-						t.Fatal(err)
-					}
-					version, err := world.store.Get(ctx, card.Schedule.ProgramId)
-					if err != nil {
-						t.Fatal(err)
-					}
-					version.Program.Trusted = false
-					world.put(version.Program, &version.EntryId, sidecar.RecordSourceApprover)
-				case "pins":
-					host.snapshot.ReleaseTool = nil
-				case "cancellation":
-					cancel()
-				}
+			version, err := world.store.Get(ctx, card.Schedule.ProgramId)
+			if err != nil {
+				t.Fatal(scenario, err)
 			}
-			if _, err := standing.InstallTemplate(ctx, request, true); err == nil || host.delivery != nil || host.checks == 0 {
-				t.Fatalf("first run delivered after %s changed, err %v", scenario, err)
-			}
-		})
+			version.Program.Trusted = false
+			world.put(version.Program, &version.EntryId, sidecar.RecordSourceApprover)
+		case "pins":
+			host.snapshot.ReleaseTool = nil
+		case "cancellation":
+			cancel()
+		}
+	}
+	if _, err := standing.InstallTemplate(ctx, request, true); err == nil || host.delivery != nil || host.checks == 0 {
+		t.Fatalf("first run delivered after %s changed, err %v", scenario, err)
 	}
 }
 

@@ -27,23 +27,22 @@ func TestSessionSearchBuildBoundaries(t *testing.T) {
 		{name: "page", tags: []string{"sidecar_page"}, member: true, page: true},
 		{name: "page hooks", tags: []string{"sidecar_page", "sidecar_testhooks"}, member: true, page: true},
 	} {
-		t.Run(leg.name, func(t *testing.T) {
-			target := build.Default
-			if !leg.native {
-				target.GOOS = "js"
-				target.GOARCH = "wasm"
-				target.CgoEnabled = false
+		t.Logf("build leg %s", leg.name)
+		target := build.Default
+		if !leg.native {
+			target.GOOS = "js"
+			target.GOARCH = "wasm"
+			target.CgoEnabled = false
+		}
+		target.BuildTags = leg.tags
+		for name, want := range map[string]bool{
+			"session_search.go": leg.member, "session_search_member.go": leg.member,
+			"session_search_native.go": leg.generic, "session_search_page.go": leg.page,
+			"session_search_files.go": leg.generic,
+		} {
+			if got, err := target.MatchFile(".", name); err != nil || got != want {
+				t.Fatalf("%s matched %v, want %v, error %v", name, got, want, err)
 			}
-			target.BuildTags = leg.tags
-			for name, want := range map[string]bool{
-				"session_search.go": leg.member, "session_search_member.go": leg.member,
-				"session_search_native.go": leg.generic, "session_search_page.go": leg.page,
-				"session_search_files.go": leg.generic,
-			} {
-				if got, err := target.MatchFile(".", name); err != nil || got != want {
-					t.Fatalf("%s matched %v, want %v, error %v", name, got, want, err)
-				}
-			}
-		})
+		}
 	}
 }

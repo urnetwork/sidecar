@@ -163,45 +163,70 @@ func TestSupportFloorShowsVerifiedReadersAndAsksForEachMessage(t *testing.T) {
 }
 
 func TestSupportFloorRejectsUnprovenApprovalAndReaders(t *testing.T) {
-	for _, problem := range []string{"standing", "automatic", "changed words", "no acknowledgment", "new route", "lost proof", "old queue"} {
-		t.Run(problem, func(t *testing.T) {
-			world := newTestSupportWorld(t)
-			policy, _ := testSupportReaderPolicy(t, world, supportReaderPerson)
-			enforce := world.host.agentReaders
-			if problem == "old queue" {
-				world.host.agentReaders = nil
-			}
-			result, err := world.send(world.harnessArgs("the issue", testSupportCleanRun("request")))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if problem == "old queue" {
-				world.host.agentReaders = enforce
-			} else {
-				testSupportFloorAnswer(t, world)
-			}
-			switch problem {
-			case "standing":
-				world.host.spendDecisions = nil
-			case "automatic":
-				world.host.spendDecisions = [][]byte{testSupportDecision(t, protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO)}
-			case "changed words":
-				policy.Disclosure(SupportDisclosureId).Locales[0].Summary = "changed in place"
-			case "no acknowledgment":
-				world.sources.acknowledged = 0
-			case "new route":
-				world.sources.host = "another.example"
-			case "lost proof":
-				world.host.agentReaders = func(string, uint32) (supportReaderPair, error) {
-					return supportReaderPair{}, ErrSupportUnavailable
-				}
-			}
-			world.pass()
-			world.pass()
-			if len(world.service.snapshot()) != 0 {
-				t.Fatalf("left the outbox under %s: %s", problem, result.ClientRef)
-			}
-		})
+	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "standing")
+}
+
+func TestSupportFloorRejectsUnprovenApprovalAndReadersAutomatic(t *testing.T) {
+	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "automatic")
+}
+
+func TestSupportFloorRejectsUnprovenApprovalAndReadersChangedWords(t *testing.T) {
+	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "changed words")
+}
+
+func TestSupportFloorRejectsUnprovenApprovalAndReadersNoAcknowledgment(t *testing.T) {
+	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "no acknowledgment")
+}
+
+func TestSupportFloorRejectsUnprovenApprovalAndReadersNewRoute(t *testing.T) {
+	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "new route")
+}
+
+func TestSupportFloorRejectsUnprovenApprovalAndReadersLostProof(t *testing.T) {
+	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "lost proof")
+}
+
+func TestSupportFloorRejectsUnprovenApprovalAndReadersOldQueue(t *testing.T) {
+	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "old queue")
+}
+
+func testSupportFloorRejectsUnprovenApprovalAndReaders(t *testing.T, problem string) {
+	t.Helper()
+	world := newTestSupportWorld(t)
+	policy, _ := testSupportReaderPolicy(t, world, supportReaderPerson)
+	enforce := world.host.agentReaders
+	if problem == "old queue" {
+		world.host.agentReaders = nil
+	}
+	result, err := world.send(world.harnessArgs("the issue", testSupportCleanRun("request")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problem == "old queue" {
+		world.host.agentReaders = enforce
+	} else {
+		testSupportFloorAnswer(t, world)
+	}
+	switch problem {
+	case "standing":
+		world.host.spendDecisions = nil
+	case "automatic":
+		world.host.spendDecisions = [][]byte{testSupportDecision(t, protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO)}
+	case "changed words":
+		policy.Disclosure(SupportDisclosureId).Locales[0].Summary = "changed in place"
+	case "no acknowledgment":
+		world.sources.acknowledged = 0
+	case "new route":
+		world.sources.host = "another.example"
+	case "lost proof":
+		world.host.agentReaders = func(string, uint32) (supportReaderPair, error) {
+			return supportReaderPair{}, ErrSupportUnavailable
+		}
+	}
+	world.pass()
+	world.pass()
+	if len(world.service.snapshot()) != 0 {
+		t.Fatalf("left the outbox under %s: %s", problem, result.ClientRef)
 	}
 }
 

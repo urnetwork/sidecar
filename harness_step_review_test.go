@@ -38,53 +38,54 @@ func TestHarnessAmplifierReviewEdges(t *testing.T) {
 // A background consult holds only the call. A delivery consult waits
 // for the mentor before releasing the agent's finished answer.
 func TestHarnessAmplifierAdvisoryWait(t *testing.T) {
-	for _, row := range []struct {
-		mode  harnessAdvisoryMode
-		wait  string
-		holds HarnessWaitHolds
-	}{
-		{mode: harnessAdvisoryMentor, wait: "K-91", holds: HarnessWaitHoldsCall},
-		{mode: harnessAdvisoryDelivery, wait: "K-92", holds: HarnessWaitHoldsAgent},
-		{mode: harnessAdvisoryJudge, wait: "K-6", holds: HarnessWaitHoldsAgent},
-	} {
-		t.Run(row.wait, func(t *testing.T) {
-			world := newHarnessTestWorld(t, nil, nil, nil)
-			agent := world.agent(t, nil).(*harnessAgent)
-			world.router.script(harnessTextCall("answer"))
-			harnessPromptIdle(t, agent, "request")
-			if err := agent.WaitForIdle(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			selection, err := world.harness.modelEntry(t.Context(), agent.currentModel())
-			if err != nil {
-				t.Fatal(err)
-			}
-			log := harnessCollect(t, agent)
-			reply := harnessTextCall("PASS")
-			reply.release = make(chan struct{})
-			release := sync.OnceFunc(func() { close(reply.release) })
-			defer release()
-			world.router.script(reply)
-			done := make(chan error, 1)
-			go func() {
-				_, err := agent.advisoryCall(t.Context(), "Check this result", selection, row.mode)
-				done <- err
-			}()
-			events := log.until(t, HarnessEventWait)
-			start := events[len(events)-1].Wait()
-			if start == nil || start.Row != row.wait || start.Holds != row.holds || start.Phase != HarnessWaitPhaseStart {
-				t.Fatalf("advisory wait %+v", start)
-			}
-			release()
-			if err := <-done; err != nil {
-				t.Fatal(err)
-			}
-			events = log.until(t, HarnessEventWait)
-			end := events[len(events)-1].Wait()
-			if end == nil || end.Id != start.Id || end.Ended != HarnessWaitDone {
-				t.Fatalf("advisory response %+v", end)
-			}
-		})
+	testHarnessAmplifierAdvisoryWait(t, harnessAdvisoryMentor, "K-91", HarnessWaitHoldsCall)
+}
+
+func TestHarnessAmplifierAdvisoryWaitDelivery(t *testing.T) {
+	testHarnessAmplifierAdvisoryWait(t, harnessAdvisoryDelivery, "K-92", HarnessWaitHoldsAgent)
+}
+
+func TestHarnessAmplifierAdvisoryWaitJudge(t *testing.T) {
+	testHarnessAmplifierAdvisoryWait(t, harnessAdvisoryJudge, "K-6", HarnessWaitHoldsAgent)
+}
+
+func testHarnessAmplifierAdvisoryWait(t *testing.T, mode harnessAdvisoryMode, wait string, holds HarnessWaitHolds) {
+	t.Helper()
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	world.router.script(harnessTextCall("answer"))
+	harnessPromptIdle(t, agent, "request")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	selection, err := world.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := harnessCollect(t, agent)
+	reply := harnessTextCall("PASS")
+	reply.release = make(chan struct{})
+	release := sync.OnceFunc(func() { close(reply.release) })
+	defer release()
+	world.router.script(reply)
+	done := make(chan error, 1)
+	go func() {
+		_, err := agent.advisoryCall(t.Context(), "Check this result", selection, mode)
+		done <- err
+	}()
+	events := log.until(t, HarnessEventWait)
+	start := events[len(events)-1].Wait()
+	if start == nil || start.Row != wait || start.Holds != holds || start.Phase != HarnessWaitPhaseStart {
+		t.Fatalf("advisory wait %+v", start)
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	events = log.until(t, HarnessEventWait)
+	end := events[len(events)-1].Wait()
+	if end == nil || end.Id != start.Id || end.Ended != HarnessWaitDone {
+		t.Fatalf("advisory response %+v", end)
 	}
 }
 
