@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The reader's sidecar owns this one vault. Its author can revoke consent
@@ -98,7 +100,10 @@ func TestScrubSearchHistory(t *testing.T) {
 	if !bytes.Contains(world.log.ordered[0].Body, []byte("orchard")) {
 		t.Fatal("changed the original signed opening")
 	}
-	if running.historyView(source.record, NewId(), vault) != nil || running.historyView(source.record, world.repo, protocol.RepoKind_REPO_KIND_GENERAL) != nil {
+	if view := running.historyView(source.record, NewId(), vault); view == nil || !view.unavailable {
+		t.Fatal("an unknown owner bypassed history protection")
+	}
+	if running.historyView(source.record, world.repo, protocol.RepoKind_REPO_KIND_GENERAL) != nil {
 		t.Fatal("an unrelated repo acquired the vault's policy")
 	}
 	active := scan()
@@ -284,6 +289,56 @@ func TestScrubRootReplacement(t *testing.T) {
 		row.Body = testScrubEncode(t, damaged)
 		if check.validReplacement(row, next) {
 			t.Fatal("accepted a substituted node")
+		}
+	}
+}
+
+// A signed share can precede the reader's first vault. Its expiry still
+// closes the view, and a second vault of the same owner stays private.
+func TestScrubSearchSharedVaultBeforePersonalVault(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, publisher := net.consentedMember("publisher")
+	kind := protocol.RepoKind_REPO_KIND_VAULT
+	create := func(device testConfigDevice, name string) Id {
+		t.Helper()
+		id := testConfigId(name)
+		net.mustPost(device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: net.header(), RepoId: id.Bytes(), Kind: kind,
+		})
+		return id
+	}
+	shared := create(publisher, "shared")
+	running := &Sidecar{}
+	record := &SidecarRecord{writer: &recordWriter{sidecarId: net.owner.sidecarId}}
+	view := func(repo Id, at int64) *memberHistoryView {
+		auth := newConfigRecordAuth(net.log.State(), time.UnixMilli(at))
+		record.writer.authFunc = func() RecordAuthView { return auth }
+		return running.historyView(record, repo, kind)
+	}
+	if before := view(shared, net.timeMs); before == nil || !before.unavailable {
+		t.Fatal("a foreign vault was available before the grant")
+	}
+	expires := net.timeMs + testConfigHourMs
+	net.mustPost(publisher, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{
+		Header: net.header(), RepoId: shared.Bytes(), Subject: net.owner.sidecarId.Bytes(), Expires: expires,
+	})
+	if _, found := newConfigRecordAuth(net.log.State(), time.UnixMilli(net.timeMs)).Vault(net.ownerMemberId); found {
+		t.Fatal("the reader already had a personal vault")
+	}
+	if view(shared, expires-1) != nil {
+		t.Error("the reader's missing personal history blocked a verified share")
+	}
+	if after := view(shared, expires); after == nil || !after.unavailable {
+		t.Error("an expired share remained available")
+	}
+	first := create(net.owner, "first personal vault")
+	second := create(net.owner, "second personal vault")
+	if view(shared, net.timeMs) != nil {
+		t.Error("creating a personal vault blocked another member's share")
+	}
+	for _, id := range []Id{first, second} {
+		if personal := view(id, net.timeMs); personal == nil || !personal.unavailable {
+			t.Error("a personal vault escaped a missing history list")
 		}
 	}
 }
