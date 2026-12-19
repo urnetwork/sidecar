@@ -11,8 +11,40 @@ import (
 	"slices"
 )
 
-// Pin the automatic push to the remote copied from the parent.
-type harnessBranchRemote struct{}
+// The remote-tracking ref is written only after the push has committed.
+func (self *harnessAgent) trackPublishedBranch(branch harnessChildBranch) error {
+	root, err := self.workspace.root.OpenRoot(gitOsName(branch.directory))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	refs := newGitRefs(&gitOsFileSystem{root: root}, DefaultGitSettings())
+	tip, err := refs.Read(GitRemotePrefix + branch.name)
+	if err != nil {
+		return err
+	}
+	if tip == nil || self.parent == nil {
+		return ErrGitBranchMissing
+	}
+	parent := self.parent
+	parent.stateLock.Lock()
+	defer parent.stateLock.Unlock()
+	if parent.childTips == nil {
+		parent.childTips = map[harnessChildBranch]string{}
+	}
+	parent.childTips[branch] = tip.String()
+	return nil
+}
+
+// Resolve the original checkout under the held workspace root. The
+// outcome job must never create a missing directory or open the live index.
+func (self *harnessAgent) openChildMergeSource(dir string) (GitFileSystem, func() error, error) {
+	root, err := self.workspace.root.OpenRoot(gitOsName(dir))
+	if err != nil {
+		return nil, nil, err
+	}
+	return &gitOsFileSystem{root: root}, root.Close, nil
+}
 
 // An unfinished job can still own the worktree. Its completion also
 // delivers a new turn, which will try publication again.

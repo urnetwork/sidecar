@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A merge or a conflict-resolution commit may combine several branches.
 // Run the local outcome checks as a job against the actual merged blobs,
@@ -13,30 +13,8 @@ import (
 	"path"
 )
 
-// The remote-tracking ref is written only after the push has committed.
-func (self *harnessAgent) trackPublishedBranch(branch harnessChildBranch) error {
-	root, err := self.workspace.root.OpenRoot(gitOsName(branch.directory))
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	refs := newGitRefs(&gitOsFileSystem{root: root}, DefaultGitSettings())
-	tip, err := refs.Read(GitRemotePrefix + branch.name)
-	if err != nil {
-		return err
-	}
-	if tip == nil || self.parent == nil {
-		return ErrGitBranchMissing
-	}
-	parent := self.parent
-	parent.stateLock.Lock()
-	defer parent.stateLock.Unlock()
-	if parent.childTips == nil {
-		parent.childTips = map[harnessChildBranch]string{}
-	}
-	parent.childTips[branch] = tip.String()
-	return nil
-}
+// Pin the automatic push to the remote copied from the parent.
+type harnessBranchRemote struct{}
 
 // Avoid reading a repository at every ordinary commit. Only a checkout with
 // an outstanding published child can require a post-merge check.
@@ -122,12 +100,11 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 // A merge carries its precise diff. For a later conflict resolution, compare
 // the committed result with its first parent. Neither path reads live files.
 func (self *harnessAgent) checkMergedFiles(ctx context.Context, dir string, head EvsGitOid, settings *GitSettings, details *GitMergeDetails) (int, error) {
-	root, err := self.workspace.root.OpenRoot(gitOsName(dir))
+	source, closeSource, err := self.openChildMergeSource(dir)
 	if err != nil {
 		return 0, err
 	}
-	defer root.Close()
-	source := &gitOsFileSystem{root: root}
+	defer closeSource()
 	store := newGitObjectStore(source, settings)
 	if details == nil {
 		commit, err := store.ReadCommit(ctx, head)
