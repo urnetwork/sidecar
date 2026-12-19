@@ -1,5 +1,37 @@
 # Sidecar: implementation review handoff
 
+## Current review targets for FINAL-MERGE1
+
+The November assessment below describes the original draft. Review the local `sidecar` branches together. The
+[delivery record](FINALIZE3.md) identifies the new work and remaining holds. Use the [integration targets](INTEGRATION.md#final-merge1-integration-targets)
+for the changed entry points and the [execution guide](handoff/fm1/README.md) to check the evidence.
+
+For each change, follow the caller through the SDK or CLI to the device, broker and durable state. Check what a
+second device, a retry and an older client observe. A successful synthetic test covers its fixture only. Keep
+release, account, provider, legal and hardware evidence separate.
+
+1. **Payments.** Trace a compute credit purchase from the approved broker top-up to a single ledger posting.
+   Repeat with another network, a used approval and a retired renewal request. Confirm that device credentials
+   cannot use the general payment routes. Check the released native compatibility adapters separately from
+   the generated API surface.
+2. **Beta access.** Follow a join racing an operator preview. A waitlisted account keeps its place. A manual
+   admission has its own count. Check a paused program and a full cohort before testing the readout deadline.
+3. **Work and disclosure.** Reconcile the CLI, Worker and mobile choices with the SDK snapshots and the
+   enrolled device's current policy. Check withdrawal between preview and use, a change of identity and
+   cancellation during a retry. Compare the visible receipt with the state committed on the device.
+4. **Imported programs.** Verify the installation receipt on the originating enrolled host. A second device
+   may see the signed reference without gaining the ability to run it, approve charges or raise the budget.
+   Test a stale review after a new installation, a changed limit and a month boundary.
+5. **Calendar and search.** Inspect the journal sequence used for each calendar card after a paused write.
+   Exercise a shared search before the reader creates a personal vault. Verify that the indexer's receipt
+   belongs to the reader and that revoking the share terminates the existing cursor.
+
+The delivery queue can advance while checks run. A landing receipt proves local ancestry. Acceptance also
+requires matching inputs, both applicable profiles, the named checks and a reviewed result. Keep failures and
+their corrections together. Recheck affected descendants when a fix changes their inputs.
+
+## Original handoff
+
 *2026-11-21, 17:53 (UTC−6), updated as the draft ended; first written 2026-11-20 at 13:40. From the build to the peer
 reviewer.*
 
