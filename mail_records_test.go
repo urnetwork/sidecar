@@ -220,17 +220,17 @@ func TestMailRecordsSelectorRecovery(t *testing.T) {
 	if publisher.callCount() != count || len(events) < 2 || events[len(events)-1].Kind != SidecarEventDnsAlarm {
 		t.Fatal("unchecked replacement or absent alarm")
 	}
-	rows, err := keys.checkRecords(t.Context(), true, "")
+	rows, err := keys.checkRecords(t.Context(), &mailRecordRepair{})
 	if err != nil || len(rows) != 1 || rows[0].Replacement == "" || rows[0].Want != answer || publisher.callCount() != count {
 		t.Fatalf("substitution %v %v", rows, err)
 	}
 	approval := rows[0].Replacement
 	values = []string{"different"}
-	if _, err := keys.checkRecords(t.Context(), true, approval); err != nil || publisher.callCount() != count {
+	if _, err := keys.checkRecords(t.Context(), &mailRecordRepair{approval: approval, allowed: func() bool { return true }}); err != nil || publisher.callCount() != count {
 		t.Fatal("stale preview applied")
 	}
 	values = []string{"v=DKIM1; p=changed"}
-	if repaired, err := keys.checkRecords(t.Context(), true, approval); err != nil || publisher.callCount() != count+1 || repaired[0].State != "propagating" || !slices.Equal(publisher.lastCall().Publish[0].PublicKey, key.PublicKey) {
+	if repaired, err := keys.checkRecords(t.Context(), &mailRecordRepair{approval: approval, allowed: func() bool { return true }}); err != nil || publisher.callCount() != count+1 || repaired[0].State != "propagating" || !slices.Equal(publisher.lastCall().Publish[0].PublicKey, key.PublicKey) {
 		t.Fatalf("repair %v %v", repaired, err)
 	}
 	values = nil
@@ -343,7 +343,7 @@ func TestMailRecordsDeviceApproval(t *testing.T) {
 		t.Fatal("phone performed a DNS check or key write")
 	}
 	answer := &MailRecords{Domains: []*MailDomain{{Prompt: "fix", Kind: "label", Domain: testDkimNetworkDomain, Records: []*MailRecord{{State: "wrong", Owner: "_25._tcp.mx." + testDkimNetworkDomain + ".", Type: "TLSA"}}}}}
-	client.withMailRecordKeys(answer, nil)
+	client.withMailRecordKeys(answer, nil, client.mailRecordAuthority(client.binding)())
 	if answer.Domains[0].Prompt != "another_device" || answer.Preview != "" {
 		t.Fatal("missing hosted-key ownership gate")
 	}
@@ -453,29 +453,29 @@ func TestMailRecordsReceiverRepair(t *testing.T) {
 	spki := receiver.Status().SpkiSha256
 	values = []string{"another device", dnsWatchTlsaValue(spki)}
 	initial := len(world.publisher.publishes())
-	if rows, err := client.mailRecordKeys(t.Context(), true, ""); err != nil || len(rows) != 0 || len(world.publisher.publishes()) != initial {
+	if rows, err := client.mailRecordKeys(t.Context(), &mailRecordRepair{}); err != nil || len(rows) != 0 || len(world.publisher.publishes()) != initial {
 		t.Fatal("replaced live key")
 	}
 	values = []string{"different"}
-	rows, err := client.mailRecordKeys(t.Context(), true, "")
+	rows, err := client.mailRecordKeys(t.Context(), &mailRecordRepair{})
 	if err != nil || len(rows) != 1 || rows[0].Replacement == "" || len(world.publisher.publishes()) != initial {
 		t.Fatal("unapproved substitution")
 	}
 	approval := rows[0].Replacement
 	values = []string{"changed"}
-	if _, err := client.mailRecordKeys(t.Context(), true, approval); err != nil || len(world.publisher.publishes()) != initial {
+	if _, err := client.mailRecordKeys(t.Context(), &mailRecordRepair{approval: approval, allowed: func() bool { return true }}); err != nil || len(world.publisher.publishes()) != initial {
 		t.Fatal("applied stale consent")
 	}
 	values = []string{"different"}
-	if rows, err := client.mailRecordKeys(t.Context(), true, approval); err != nil || len(world.publisher.publishes()) != initial+1 || rows[0].State != "propagating" {
+	if rows, err := client.mailRecordKeys(t.Context(), &mailRecordRepair{approval: approval, allowed: func() bool { return true }}); err != nil || len(world.publisher.publishes()) != initial+1 || rows[0].State != "propagating" {
 		t.Fatalf("approved repair %v", err)
 	}
 	values = nil
-	if _, err := client.mailRecordKeys(t.Context(), true, ""); err != nil || len(world.publisher.publishes()) != initial+2 {
+	if _, err := client.mailRecordKeys(t.Context(), &mailRecordRepair{}); err != nil || len(world.publisher.publishes()) != initial+2 {
 		t.Fatal("lost TLSA not restored")
 	}
 	spki[0] ^= 1
-	if err := receiver.postServedMailKey(t.Context(), spki); !errors.Is(err, ErrMailRecordsApproval) || len(world.publisher.publishes()) != initial+2 {
+	if err := receiver.postServedMailKey(t.Context(), spki, &mailRecordRepair{}); !errors.Is(err, ErrMailRecordsApproval) || len(world.publisher.publishes()) != initial+2 {
 		t.Fatal("posted a changed key")
 	}
 }

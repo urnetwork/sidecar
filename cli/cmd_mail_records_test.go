@@ -17,6 +17,7 @@ type testUrMailRecordsClient struct {
 	testUrMailInboxClient
 	recordsLock sync.Mutex
 	actions     []string
+	promptOnly  bool
 }
 
 // Record the full sequence presented by the daemon, including reads.
@@ -24,6 +25,12 @@ func (self *testUrMailRecordsClient) MailRecords(_ context.Context, request *sid
 	self.recordsLock.Lock()
 	defer self.recordsLock.Unlock()
 	self.actions = append(self.actions, request.Action)
+	if self.promptOnly {
+		return &sidecar.MailRecords{Domains: []*sidecar.MailDomain{
+			{Kind: "label", Domain: "acct.example", Prompt: "another_device", Device: "sam-laptop\x1b[2J"},
+			{Kind: "alias", Domain: "alias.example", Prompt: "ask_admin"},
+		}}, nil
+	}
 	if request.Action == "apply" && request.Preview != "two" || request.Action == "replace" && request.Preview != "one" {
 		return nil, sidecar.ErrMailRecordsApproval
 	}
@@ -171,5 +178,31 @@ func TestUrMailRecordsUnconfirmedAndStatus(t *testing.T) {
 	notes := doctor.mailRecords(t.Context())
 	if len(notes) != 1 || !notes[0].note || notes[0].apply != nil || notes[0].message != "data, not doctor's: ur mail records fix" || !slices.Equal(client.calls(), []string{"read", "read"}) {
 		t.Fatalf("doctor %+v, calls %v", notes, client.calls())
+	}
+}
+
+// A label helps locate another device. It cannot create an action in
+// the terminal, status or doctor, even with noninteractive confirmation.
+func TestUrMailRecordsAnotherDevice(t *testing.T) {
+	client := &testUrMailRecordsClient{promptOnly: true}
+	client.status = &sidecar.MailClientStatus{Enabled: true}
+	target := &testUrMailRecordsTarget{client: client}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	cli.updateHost.underHarness = func(context.Context, *urCli, *urUpdateSettings) (bool, error) { return false, nil }
+	if code := cli.main(t.Context(), []string{"ur", "mail", "records", "--network=acct"}); code != urExitOk {
+		t.Fatal("records unavailable", code)
+	}
+	if !strings.Contains(stdout.String(), "another_device  sam-laptop") || !strings.Contains(stdout.String(), "alias.example  ask_admin") || strings.Contains(stdout.String(), "\x1b") {
+		t.Fatal("missing or unsafe prompt")
+	}
+	if code := cli.main(t.Context(), []string{"ur", "mail", "records", "fix", "--yes", "--network=acct"}); code != urExitOk {
+		t.Fatal("empty preview failed", code)
+	}
+	printUrStatusMail(t.Context(), cli)
+	doctor := &urDoctor{cli: cli}
+	if len(doctor.mailRecords(t.Context())) != 0 || strings.Contains(stdout.String(), "ur mail records fix") ||
+		!slices.Equal(client.calls(), []string{"read", "preview", "read", "read"}) {
+		t.Fatal("device or role hint became a fix", client.calls())
 	}
 }

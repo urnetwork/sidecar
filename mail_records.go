@@ -114,6 +114,10 @@ func (self *SidecarApi) requestMailRecords(ctx context.Context, method, path, op
 				return nil, ErrSidecarApiReply
 			}
 		}
+		if domain.Device != "" && (domain.Kind == "custom" || (domain.Prompt != "fix" && domain.Prompt != "another_device") ||
+			strings.TrimSpace(domain.Device) != domain.Device || strings.IndexFunc(domain.Device, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0) {
+			return nil, ErrSidecarApiReply
+		}
 		if !domain.validHistory() {
 			return nil, ErrSidecarApiReply
 		}
