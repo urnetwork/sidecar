@@ -28,7 +28,7 @@ type mcpAttachedKey struct {
 type mcpAttachedBindings struct {
 	// Each command is bound to one live relay and one confirmed installation.
 	commands     *attachedSessionCommands
-	observations map[*sidecar.AttachedHarnessRelay]chan struct{}
+	observations map[*sidecar.AttachedHarnessRelay]*attachedObservationQueue
 	watchers     map[<-chan struct{}]*attachedWatchConnection
 	queue        *sidecar.HarnessSessionQueue
 	stateLock    sync.Mutex
@@ -139,7 +139,7 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 	bindings.relays[session] = relay
 	if event := bindings.starts[key]; event != nil {
 		delete(bindings.starts, key)
-		observation = bindings.observe(host, relay, event)
+		observation = bindings.observe(host, relay, event, self.settings.Ingest)
 	}
 }
 
@@ -167,7 +167,10 @@ func (self *mcpAttachedBindings) remove(ctx context.Context, session *McpSession
 	relay := self.relays[session]
 	if relay != nil {
 		delete(self.relays, session)
-		delete(self.observations, relay)
+		if queue := self.observations[relay]; queue != nil {
+			queue.end()
+			delete(self.observations, relay)
+		}
 		self.hosts[relay.NetworkId].CloseRelay(ctx, relay)
 	}
 }
@@ -227,7 +230,7 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 	}()
 	for _, relay := range bindings.relays {
 		if relay.Process == key.process && relay.Binary == key.binary && relay.NetworkId == networkId {
-			observation = bindings.observe(bindings.hosts[networkId], relay, hook)
+			observation = bindings.observe(bindings.hosts[networkId], relay, hook, self.settings.Ingest)
 			return
 		}
 	}

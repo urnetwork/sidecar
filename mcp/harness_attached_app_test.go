@@ -6,6 +6,7 @@
 package mcp
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -94,5 +95,37 @@ func TestAttachedAppInstallDisclosure(t *testing.T) {
 	if HarnessReleased(agyHookHarness, sidecar.DefaultSidecarSettings().Ingest) == nil ||
 		sidecar.AttachedDeliveryEnabled(agyHookHarness, "1.5.24", "sidecar") {
 		t.Fatal("unconfirmed App released")
+	}
+}
+
+// A canceled observation cannot wait forever behind a stalled lookup.
+// A late return from the old driver cannot remove a replacement relay.
+func TestAttachedObservationCancellation(t *testing.T) {
+	ctx, end := context.WithCancel(t.Context())
+	defer end()
+	network := sidecar.NewId()
+	host := &sidecar.AttachedHarnessHost{}
+	relay := &sidecar.AttachedHarnessRelay{NetworkId: network, Current: func() bool { return ctx.Err() == nil }}
+	session := &McpSession{attachedEnd: end}
+	bindings := &mcpAttachedBindings{
+		hosts:  map[sidecar.Id]*sidecar.AttachedHarnessHost{network: host},
+		relays: map[*McpSession]*sidecar.AttachedHarnessRelay{session: relay},
+	}
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	prior := bindings.observe(host, relay, &sidecar.AttachedHarnessHook{}, ingest)
+	waiter := bindings.observe(host, relay, &sidecar.AttachedHarnessHook{}, ingest)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	waiter.run(canceled)
+	if relay.Current() || !session.attachedClosed || prior.queue.ctx.Err() == nil || len(bindings.observations) != 0 || len(bindings.relays) != 0 {
+		t.Fatal("canceled chain retained a registration")
+	}
+	fresh := &McpSession{}
+	replacement := &sidecar.AttachedHarnessRelay{NetworkId: network}
+	bindings.relays[fresh] = replacement
+	prior.run(t.Context())
+	prior.abort()
+	if bindings.relays[fresh] != replacement || fresh.attachedClosed {
+		t.Fatal("late callback touched a different registration")
 	}
 }
