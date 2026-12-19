@@ -18,12 +18,26 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// An enclave fixture with explicit authority for the network indexer's tags.
+type testCloudEnclaveMinter struct {
+	*testCloudMinter
+}
+
+// Simulates the tagged mint only after the wizard supplies the persisted enclave id.
+func (self *testCloudEnclaveMinter) MintCloudIndexerInvite(ctx context.Context, lifetime time.Duration, enclaveId Id) (*AuthKey, error) {
+	if enclaveId == (Id{}) {
+		return nil, errors.New("no enclave id")
+	}
+	return self.MintCloudInvite(ctx, lifetime)
+}
 
 // The first path's world: the cloud enclave world's device (its admitter over the enclave net, its verifier over the
 // TDX world) hosted by a daemon, the wizard on it over a fake cloud whose VM boots as the enrolled sidecar.
@@ -33,7 +47,7 @@ type testCloudEnclaveDaemonWorld struct {
 	rpc       *testCloudDaemonWorld
 	transport *testCloudDaemonTransport
 	adapter   *testCloudAdapter
-	minter    *testCloudMinter
+	minter    *testCloudEnclaveMinter
 	stacks    CloudStackStore
 	keyring   *CloudKeyring
 	clock     *testCloudClock
@@ -88,7 +102,7 @@ func newTestCloudEnclaveDaemonWorld(t *testing.T, role protocol.EnclaveRole) *te
 		t:                     t,
 		transport:             transport,
 		adapter:               newTestCloudAdapter(CloudGcp),
-		minter:                &testCloudMinter{},
+		minter:                &testCloudEnclaveMinter{testCloudMinter: &testCloudMinter{}},
 		clock:                 &testCloudClock{now: sidecar.clock.Now()},
 		takes:                 &testEnclaveSettingsTakes{},
 		clientId:              binding.ClientId,

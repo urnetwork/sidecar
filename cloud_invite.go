@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -37,6 +38,12 @@ type CloudInviteMinter interface {
 	MintCloudInvite(ctx context.Context, lifetime time.Duration) (*AuthKey, error)
 }
 
+// Additional authority for the network's indexer enclave. Its two tags come from the approved enclave id.
+// A device with only ordinary member authority cannot implement this with its client token.
+type CloudIndexerInviteMinter interface {
+	MintCloudIndexerInvite(ctx context.Context, lifetime time.Duration, enclaveId Id) (*AuthKey, error)
+}
+
 // A minter over the admin command runner the device signs its admin commands through (an app's network credential).
 type cloudAdminInviteMinter struct {
 	runner EnclaveAdminCommandRunner
@@ -49,13 +56,34 @@ func NewCloudAdminInviteMinter(runner EnclaveAdminCommandRunner) CloudInviteMint
 
 // One key: max_uses 1, duration_seconds the lifetime, no tags, never pre-approved.
 func (self *cloudAdminInviteMinter) MintCloudInvite(ctx context.Context, lifetime time.Duration) (*AuthKey, error) {
+	return self.mint(ctx, lifetime, nil)
+}
+
+// Uses only the network indexer tags of Appendix D, as EnclaveAdmitter does.
+func (self *cloudAdminInviteMinter) MintCloudIndexerInvite(ctx context.Context, lifetime time.Duration, enclaveId Id) (*AuthKey, error) {
+	if enclaveId == (Id{}) {
+		return nil, cloudRefusal(CloudCodeInvalid, "the indexer needs its enclave id")
+	}
+	all, own := EnclaveTagAtom(), EnclaveIdTagAtom(enclaveId)
+	return self.mint(ctx, lifetime, []string{hex.EncodeToString(all[:]), hex.EncodeToString(own[:])})
+}
+
+// A confirmed administrative command, with no preapproval and no caller-provided tags.
+func (self *cloudAdminInviteMinter) mint(ctx context.Context, lifetime time.Duration, tags []string) (*AuthKey, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !cloudInviteLifetimeValid(lifetime) {
+		return nil, cloudRefusal(CloudCodeInvalid, "the invite needs a valid lifetime in whole seconds")
+	}
 	if self.runner == nil {
 		return nil, fmt.Errorf("%w: no admin command runner mints the invite", ErrCloud)
 	}
 	body := struct {
-		DurationSeconds int64 `json:"duration_seconds"`
-		MaxUses         int   `json:"max_uses"`
-	}{DurationSeconds: int64(lifetime / time.Second), MaxUses: 1}
+		DurationSeconds int64    `json:"duration_seconds"`
+		MaxUses         int      `json:"max_uses"`
+		Tags            []string `json:"tags,omitempty"`
+	}{DurationSeconds: int64(lifetime / time.Second), MaxUses: 1, Tags: tags}
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -65,21 +93,33 @@ func (self *cloudAdminInviteMinter) MintCloudInvite(ctx context.Context, lifetim
 		return nil, err
 	}
 	answer, err := self.runner.RunAdminCommand(ctx, command)
-	if err != nil {
-		return nil, fmt.Errorf("%w: the invite was not minted: %w", ErrCloud, err)
-	}
 	defer clear(answer)
+	if stopped := ctx.Err(); stopped != nil {
+		return nil, stopped
+	}
+	if err != nil {
+		return nil, cloudRefusal(CloudCodeDenied, "the invite was not minted")
+	}
 	result := &enclaveAuthKeyResult{}
 	if err := json.Unmarshal(answer, result); err != nil {
 		return nil, fmt.Errorf("%w: the invite's answer does not parse", ErrCloud)
 	}
-	if result.Error != nil {
-		return nil, fmt.Errorf("%w: the invite was refused: %s", ErrCloud, result.Error.Message)
-	}
-	authKey, err := ParseAuthKey(result.AuthKey, nil)
+	return cloudInviteKey(result)
+}
+
+// Take only a single bearer. Refuse any bundle, even one that also contains a valid key.
+func cloudInviteKey(result *enclaveAuthKeyResult) (*AuthKey, error) {
+	text := result.AuthKey
 	result.AuthKey = ""
+	if result.Error != nil {
+		return nil, cloudRefusal(CloudCodeDenied, "the invite was refused")
+	}
+	authKey, err := ParseAuthKey(text, nil)
 	if err != nil || authKey.Bundle() != nil {
-		return nil, fmt.Errorf("%w: the answer holds no single bearer key", ErrCloud)
+		if authKey != nil {
+			authKey.Erase()
+		}
+		return nil, cloudRefusal(CloudCodeInvalid, "the answer holds no single bearer key")
 	}
 	return authKey, nil
 }
