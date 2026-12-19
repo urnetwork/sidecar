@@ -203,6 +203,17 @@ func (self *TlsComponent) serveSystemPublishAs(ctx context.Context, host string,
 		frontSettings = &copied
 	}
 	frontSettings.TargetProbeInterval = 0
+	// Only the mail component can provide this private source. Neither a caller's generic handler nor a
+	// program share is entitled to serve the receiver's custom domains (QD-2239).
+	var custom TlsFrontCustomSource
+	var update func(*TlsFrontUpdate) error
+	if policy, ok := handler.(*MailMtaStsHandler); ok && name == tlsSystemPublishName && policy.custom != nil &&
+		policy.custom.manager == self.manager && policy.custom.dns.networkId == parts.NetworkId {
+		custom = policy.custom
+		if socket, ok := registration.(*SocketListener); ok {
+			update = socket.updateTls
+		}
+	}
 	front, err := NewTlsFront(self.ctx, &TlsFrontArgs{
 		Settings:  frontSettings,
 		Target:    target,
@@ -210,6 +221,8 @@ func (self *TlsComponent) serveSystemPublishAs(ctx context.Context, host string,
 		NetworkId: parts.NetworkId,
 		SidecarId: parts.SidecarId,
 		Policy:    parts.Policy,
+		Custom:    custom,
+		UpdateTls: update,
 		Certificate: func(serverName string) (*tls.Certificate, error) {
 			// an issued certificate alone: a sending MTA never meets the self-signed leaf
 			return self.manager.PublishCertificate([]string{serverName})

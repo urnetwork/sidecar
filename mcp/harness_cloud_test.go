@@ -196,6 +196,7 @@ func testCloudReviewedRead(file string, parsed *ast.File) bool {
 	return len(reads) == 1 && reads[0] == allowed
 }
 
+// Recognize only the reviewed environment reads in their designated files.
 func TestCloudReviewedEnvironmentNames(t *testing.T) {
 	const editor = "daemon_file_editor_copy_unix.go"
 	const desktop = "plan_google_process_unix.go"
@@ -205,15 +206,15 @@ func TestCloudReviewedEnvironmentNames(t *testing.T) {
 		name, file, body string
 		accepted         bool
 	}{
-		{"runtime directory", editor, read, true},
-		{"desktop names", desktop, loop, true},
-		{"different name", editor, "os.Getenv(\"ACCESS_TOKEN\")", false},
-		{"variable editor name", editor, "os.Getenv(key)", false},
-		{"inherited environment", desktop, loop + "; os.Environ()", false},
-		{"changed entry", desktop, strings.Replace(loop, "LANG", "API_KEY", 1), false},
-		{"computed entry", desktop, strings.Replace(loop, "\"LANG\"", "name", 1), false},
-		{"reassigned key", desktop, strings.Replace(loop, "if value", "key = other; if value", 1), false},
-		{"unbound key", desktop, strings.Replace(loop, "LookupEnv(key)", "LookupEnv(other)", 1), false},
+		{name: "runtime directory", file: editor, body: read, accepted: true},
+		{name: "desktop names", file: desktop, body: loop, accepted: true},
+		{name: "different name", file: editor, body: "os.Getenv(\"ACCESS_TOKEN\")", accepted: false},
+		{name: "variable editor name", file: editor, body: "os.Getenv(key)", accepted: false},
+		{name: "inherited environment", file: desktop, body: loop + "; os.Environ()", accepted: false},
+		{name: "changed entry", file: desktop, body: strings.Replace(loop, "LANG", "API_KEY", 1), accepted: false},
+		{name: "computed entry", file: desktop, body: strings.Replace(loop, "\"LANG\"", "name", 1), accepted: false},
+		{name: "reassigned key", file: desktop, body: strings.Replace(loop, "if value", "key = other; if value", 1), accepted: false},
+		{name: "unbound key", file: desktop, body: strings.Replace(loop, "LookupEnv(key)", "LookupEnv(other)", 1), accepted: false},
 	} {
 		parsed, err := parser.ParseFile(token.NewFileSet(), "fixture.go", "package fixture\nfunc read() { "+test.body+" }", parser.SkipObjectResolution)
 		if err != nil {

@@ -328,6 +328,8 @@ func (self *Harness) NewAgent(ctx context.Context, spec *HarnessAgentSpec) (Harn
 // A continuation's starting context (§24.7, CTXH's continue and fork): the run and node the new run hangs from, the
 // rebuilt context's nodes in order, and the taint and marks the nodes it takes give it.
 type HarnessContinuation struct {
+	// Measured successor only, never populated by a continuation request.
+	reopen *sessionEnclaveTransfer
 	// Exact continuation use, never parsed from model or app arguments.
 	effect       []byte
 	ParentRunId  Id
@@ -507,6 +509,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	agentId, runId := NewId(), NewId()
+	if continuation != nil && continuation.reopen != nil {
+		agentId = continuation.reopen.held.Agent
+		start.depth = continuation.reopen.held.Depth
+	}
 	if scheduled != nil && start.parent == nil {
 		runId = scheduled.root
 	}
@@ -525,7 +531,12 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent}
-	name, err := self.skill.Register(ctx, registration)
+	var name string
+	if continuation != nil && continuation.reopen != nil {
+		name, err = continuation.reopen.register(ctx, self, registration)
+	} else {
+		name, err = self.skill.Register(ctx, registration)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -609,7 +620,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if start.parent == nil || workspaceRef != start.parent.workspaceRef {
 		workspaceRef.finish = agent.closeThreadWorkspace
 	}
-	if err := self.publishSessionAgent(agent); err != nil {
+	if err := self.publishClaimedAgent(ctx, agent, continuation); err != nil {
 		workspaceRef.release()
 		lifeCancel()
 		return nil, err
@@ -1390,6 +1401,14 @@ type harnessPause struct {
 	remaining         []*HarnessPiToolCall
 	results           []*HarnessPiMessage
 	recoveredQuestion *harnessQuestionRecord
+
+	// Already announced, in call order. A nil slot still needs the key.
+	// A settled call after such a gap must never execute or emit its end twice.
+	announced []*harnessCallResult
+
+	// Only the pending calls of this turn can use their original review.
+	reviewer *harnessDeliveryReviewer
+	reviewed harnessReviewBatch
 }
 
 // Whether the loop may start an item now: always on a desktop, on a phone only in the foreground.

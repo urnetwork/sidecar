@@ -33,6 +33,19 @@ InferCatalogModel.targets: {number: 21, type: repeated InferCatalogTarget, row: 
 InferCatalogModel.cache: {number: 22, type: InferCatalogCache, row: compute-7, sees: "prices"}
 InferCatalogModel.cached_price_check: {number: 23, type: InferCatalogCachedPriceCheck, row: compute-7, sees: "prices"}
 
+# The published seller claims and tier terms. A claim alone proves neither custody nor location (QD-2125, QD-2233).
+InferCatalogModel.weights: {number: 24, type: string, row: compute-7, sees: "the seller's claims about weights"}
+InferCatalogModel.tiers: {number: 25, type: repeated InferCatalogTier, row: compute-7, sees: "each tier's name (interactive or batch)"}
+InferCatalogModel.holder: {number: 26, type: string, row: compute-7, sees: "the seller's claims about weights, holder"}
+InferCatalogModel.custodian: {number: 27, type: string, row: compute-7, sees: "the seller's claims about weights, holder, custodian"}
+InferCatalogModel.region: {number: 28, type: string, row: compute-7, sees: "the seller's claims about weights, holder, custodian and region"}
+
+InferCatalogTier.name: {number: 1, type: string, row: compute-7, sees: "each tier's name (interactive or batch)"}
+InferCatalogTier.window_seconds: {number: 2, type: int64, row: compute-7, sees: "completion window in seconds"}
+InferCatalogTier.input_nano_usd_per_million: {number: 3, type: int64, row: compute-7, sees: "prices for input"}
+InferCatalogTier.output_nano_usd_per_million: {number: 4, type: int64, row: compute-7, sees: "prices for input, output"}
+InferCatalogTier.cached_input_nano_usd_per_million: {number: 5, type: int64, row: compute-7, sees: "prices for input, output and cached input"}
+
 InferCatalogTarget.method: {number: 1, type: string, row: compute-7, sees: "a direct model's host, receiver and targets"}
 InferCatalogTarget.path: {number: 2, type: string, row: compute-7, sees: "a direct model's host, receiver and targets"}
 

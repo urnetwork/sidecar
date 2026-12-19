@@ -233,12 +233,17 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 	if enclave != "" {
 		selected = "enclave:" + enclave
 	}
+	return self.remoteHarnessSnapshot(ctx, selected, live)
+}
+
+// Apply a verified filter before any observation or live read.
+func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, selected string, live bool) (*RemoteHarnessList, error) {
 	list, targets, host, err := self.remoteHarnessList(ctx, selected)
 	if err != nil {
 		return nil, err
 	}
-	if enclave != "" {
-		id := "enclave:" + enclave
+	if selected != "" {
+		id := selected
 		index := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == id })
 		if index < 0 {
 			return nil, ErrRemoteHarnessUnavailable

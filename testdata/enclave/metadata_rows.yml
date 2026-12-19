@@ -9,7 +9,7 @@
 EnclaveCreateRequest.shape: {number: 1, type: string, row: compute-4, sees: "shape"}
 EnclaveCreateRequest.provider_preference: {number: 2, type: repeated string, row: compute-4, sees: "provider"}
 EnclaveCreateRequest.role: {number: 3, type: EnclaveRole, row: compute-4, sees: "whether it is the network's indexer"}
-EnclaveCreateRequest.bootstrap: {number: 4, type: bytes, row: compute-5, sees: "the bootstrap B the broker carries to an enclave's VM"}
+EnclaveCreateRequest.bootstrap: {number: 4, type: bytes, row: compute-5, sees: "bootstrap B and the per-VM token"}
 EnclaveCreateRequest.bootstrap_sha256: {number: 5, type: bytes, row: compute-4, sees: "the bootstrap hash"}
 EnclaveCreateRequest.decisions: {number: 6, type: repeated bytes, row: compute-4, sees: "its create's approval id and use"}
 EnclaveCreateRequest.action: {number: 7, type: bytes, row: compute-4, sees: "its create's approval id and use"}
@@ -52,7 +52,7 @@ EnclaveVmEvidencePost.nonce: {number: 1, type: bytes, row: compute-5, sees: "non
 EnclaveVmEvidencePost.answer: {number: 2, type: bytes, row: compute-5, sees: "evidence bytes"}
 EnclaveVmEvidencePoll.nonce: {number: 1, type: bytes, row: compute-5, sees: "nonces"}
 EnclaveVmEvidencePoll.sealed_bundle: {number: 2, type: bytes, row: compute-5, sees: "sealed provisioning bundles"}
-EnclaveVmEvidencePoll.bootstrap: {number: 3, type: bytes, row: compute-5, sees: "the bootstrap B the broker carries to an enclave's VM"}
+EnclaveVmEvidencePoll.bootstrap: {number: 3, type: bytes, row: compute-5, sees: "bootstrap B and the per-VM token"}
 
 # QD-2075–2077. The broker never parses the full identity inside the opaque answer.
 # Only the resulting lifecycle state survives admission and readiness validation.

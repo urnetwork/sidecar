@@ -1,4 +1,6 @@
 """Exercise dispatch, receipt checks and overlapping writers with isolated state."""
+from contextlib import redirect_stdout
+import io
 import json
 import runpy
 import shutil
@@ -6,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 directory = Path(__file__).resolve().parent
 board = runpy.run_path(str(directory / "board-progress"))["Board"]
@@ -632,6 +635,65 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(rows[1]["implementationWaitFor"], [])
         self.assertEqual(rows[1]["waitFor"], ["child"])
         self.assertIn(rev, self.dispatch("--json", "--implementation"))
+
+    def test_wait_for_delivery_change(self):
+        """An already prepared projection must not wake itself on every board read."""
+        definition = self.lanes / "02-active.json"
+        lane = json.loads(definition.read_text())
+        lane["items"][1]["implementationWaitFor"] = []
+        definition.write_text(json.dumps(lane))
+        record(self.status, "child", "queued", "awaiting integration")
+        query = ["--lane", "02-active"]
+        current = json.loads(self.dispatch(*query))
+        self.assertEqual(current["items"][0]["implementationWaitFor"], [])
+        self.assertEqual(current["items"][0]["waitFor"], ["child"])
+        argv = ["board-progress", "--root", str(self.root), *query,
+                "--wait-minutes", "9", "--after-lane", current["cursor"]]
+        output = io.StringIO()
+
+        def land(seconds):
+            self.assertEqual(seconds, 30)
+            with redirect_stdout(io.StringIO()):
+                record(self.status, "child", "verified", "replayed handoff")
+
+        with patch("sys.argv", argv), patch("time.sleep", side_effect=land) as sleep, redirect_stdout(output):
+            runpy.run_path(str(directory / "board-progress"))["main"]()
+        sleep.assert_called_once()
+        released = json.loads(output.getvalue())
+        self.assertNotEqual(current["cursor"], released["cursor"])
+        self.assertEqual(released["items"][0]["waitFor"], [])
+        self.assertEqual(released, json.loads(self.dispatch(*query)))
+
+    def test_changed_lane_does_not_sleep_on_a_new_blocker(self):
+        """Return changed dependencies even if all implementations remain blocked."""
+        record(self.status, "child", "blocked", "external")
+        query = ["--lane", "02-active"]
+        current = json.loads(self.dispatch(*query))
+        self.lane("02-active", [dict(track="move", kind="inventory", waitFor=["hold"])])
+        argv = ["board-progress", "--root", str(self.root), *query,
+                "--wait-minutes", "9", "--after-lane", current["cursor"]]
+        output = io.StringIO()
+        with patch("sys.argv", argv), patch("time.sleep", side_effect=AssertionError), redirect_stdout(output):
+            runpy.run_path(str(directory / "board-progress"))["main"]()
+        self.assertEqual(json.loads(output.getvalue())["items"][0]["waitFor"], ["hold"])
+
+    def test_lane_timeout_and_invalid_cursor(self):
+        """The timed wait returns a fresh snapshot and rejects ambiguous options."""
+        query = ["--lane", "02-active"]
+        current = json.loads(self.dispatch(*query))
+        argv = ["board-progress", "--root", str(self.root), *query,
+                "--wait-minutes", "1", "--after-lane", current["cursor"]]
+        output = io.StringIO()
+        with (patch("sys.argv", argv), patch("time.monotonic", side_effect=[0, 58, 61]),
+              patch("time.sleep") as sleep, redirect_stdout(output)):
+            runpy.run_path(str(directory / "board-progress"))["main"]()
+        sleep.assert_called_once_with(2)
+        self.assertEqual(json.loads(output.getvalue()), current)
+        for invalid in [argv[:-1] + ["bad"], argv[:5] + argv[-2:], argv + ["--watch", "1"]]:
+            result = subprocess.run([str(directory / "board-progress"), *invalid[1:]],
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("--after-lane requires", result.stderr)
 
     def test_hold_does_not_satisfy_dependency(self):
         """Only delivery releases dependent work."""

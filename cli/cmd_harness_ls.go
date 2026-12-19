@@ -34,7 +34,7 @@ type urHarnessListTarget interface {
 func init() {
 	registerUrHarnessSubcommand(&urHarnessSubcommand{
 		name:  "ls",
-		usage: "  ur harness ls [--enclave=<name>] [--live] [--json] [--network=<net>]",
+		usage: "  ur harness ls [--enclave=<name> | --device=<device>] [--live] [--json] [--network=<net>]",
 		run:   runUrHarnessList,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urHarnessListMethods)
@@ -82,11 +82,28 @@ func urHarnessListMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // The JSON view escapes terminal controls without changing the JSON value.
 func runUrHarnessList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	request := &urHarnessListRequest{Network: urOptionString(options, "--network"), Enclave: urOptionString(options, "--enclave"), Live: urOptionBool(options, "--live")}
-	if selected, ok := options["--enclave"].(string); ok && strings.TrimSpace(selected) == "" {
-		return errors.New("--enclave needs a name")
+	device, err := urHarnessDeviceSelector(options)
+	if err != nil {
+		return err
 	}
 	result := &sidecar.RemoteHarnessList{}
-	if err := cli.callDaemon(ctx, urHarnessListMethod, request, false, result); err != nil {
+	if device != "" {
+		dial, cancel := context.WithTimeout(ctx, cli.settings.CallTimeout)
+		client, err := cli.connectDaemon(dial, cli.hello(sidecar.DaemonModeControl), nil)
+		cancel()
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		query := &sidecar.HarnessDeviceRequest{Selector: device, Live: request.Live}
+		if err := cli.deviceHarnessCall(ctx, client, request.Network, sidecar.HarnessDeviceList, query, result); err != nil {
+			return err
+		}
+		if len(result.Harnesses) != 1 || result.Harnesses[0] == nil || result.Harnesses[0].Kind != "device" ||
+			(result.Harnesses[0].Id != "device:"+device && result.Harnesses[0].Name != device) {
+			return sidecar.ErrRemoteHarnessUnavailable
+		}
+	} else if err := cli.callDaemon(ctx, urHarnessListMethod, request, false, result); err != nil {
 		return err
 	}
 	if urOptionBool(options, "--json") {

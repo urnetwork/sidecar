@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Check the approval and reader requirements on queued support messages.
 package sidecar
 
 import (
@@ -37,7 +38,7 @@ func testSupportReaderPolicy(t *testing.T, world *testSupportWorld, readers uint
 	}
 	entry := &ComputePolicyDisclosure{
 		Id: SupportDisclosureId, Version: world.sources.current, SinceMs: testAttestNow.UnixMilli(),
-		Locales: []*ComputePolicyDisclosureText{{Locale: "en", Summary: supportReaderNotice(readers)}},
+		Locales: []*ComputePolicyDisclosureText{{Locale: "en", Summary: supportReaderNotice(readers), Exposed: []string{}, Private: []string{}}},
 	}
 	document := map[string]json.RawMessage{}
 	if err := json.Unmarshal(testAttestPolicyDocument(t), &document); err != nil {
@@ -162,34 +163,42 @@ func TestSupportFloorShowsVerifiedReadersAndAsksForEachMessage(t *testing.T) {
 	}
 }
 
+// Require evidence of the person's approval for the submitted message.
 func TestSupportFloorRejectsUnprovenApprovalAndReaders(t *testing.T) {
 	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "standing")
 }
 
+// Automatic reporting cannot substitute for an explicit approval.
 func TestSupportFloorRejectsUnprovenApprovalAndReadersAutomatic(t *testing.T) {
 	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "automatic")
 }
 
+// Changing the disclosure text invalidates the original approval.
 func TestSupportFloorRejectsUnprovenApprovalAndReadersChangedWords(t *testing.T) {
 	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "changed words")
 }
 
+// Require acknowledgment before releasing the message.
 func TestSupportFloorRejectsUnprovenApprovalAndReadersNoAcknowledgment(t *testing.T) {
 	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "no acknowledgment")
 }
 
+// A changed route cannot inherit the original reader consent.
 func TestSupportFloorRejectsUnprovenApprovalAndReadersNewRoute(t *testing.T) {
 	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "new route")
 }
 
+// Refuse delivery when the queued proof is missing.
 func TestSupportFloorRejectsUnprovenApprovalAndReadersLostProof(t *testing.T) {
 	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "lost proof")
 }
 
+// An older queue entry must still meet the current reader requirements.
 func TestSupportFloorRejectsUnprovenApprovalAndReadersOldQueue(t *testing.T) {
 	testSupportFloorRejectsUnprovenApprovalAndReaders(t, "old queue")
 }
 
+// Exercise each invalidation independently against a newly approved message.
 func testSupportFloorRejectsUnprovenApprovalAndReaders(t *testing.T, problem string) {
 	t.Helper()
 	world := newTestSupportWorld(t)

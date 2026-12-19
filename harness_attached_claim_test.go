@@ -1,5 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension && !sidecar_page
 
+// Check session ownership at dispatch, renewal and receipt delivery.
 package sidecar
 
 import (
@@ -253,10 +254,12 @@ func TestAttachedSessionClaimQueue(t *testing.T) {
 	testAttachedSessionClaimQueue(t, false)
 }
 
+// Exercise takeover while the first host is recording a receipt.
 func TestAttachedSessionClaimQueueDuringRecord(t *testing.T) {
 	testAttachedSessionClaimQueue(t, true)
 }
 
+// Check that stale queue callbacks cannot displace the new session holder.
 func testAttachedSessionClaimQueue(t *testing.T, duringRecord bool) {
 	t.Helper()
 	ctx := t.Context()
@@ -318,10 +321,12 @@ func TestAttachedSessionClaimFloor(t *testing.T) {
 	testAttachedSessionClaimFloor(t, false)
 }
 
+// Refreshing an advertisement must not renew a blocked session.
 func TestAttachedSessionClaimFloorAdvertisement(t *testing.T) {
 	testAttachedSessionClaimFloor(t, true)
 }
 
+// Disable a model after admission and check how its outstanding request closes.
 func testAttachedSessionClaimFloor(t *testing.T, refresh bool) {
 	t.Helper()
 	ctx := t.Context()

@@ -87,6 +87,8 @@ type HarnessSettings struct {
 	SessionClaimTimeout          time.Duration
 	SessionClaimByteCount        int
 	SessionClaimObservationCount int
+	// Maximum sealed payload for one enclave run's card and tool ceiling.
+	SessionEnclaveRunByteCount int
 	// Reserved before the enclave's Sidecar starts. The profile never
 	// changes, even while its agents' container is unavailable.
 	container HarnessContainer
@@ -435,6 +437,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		SessionClaimTimeout:          10 * time.Second,
 		SessionClaimByteCount:        1024,
 		SessionClaimObservationCount: 256,
+		SessionEnclaveRunByteCount:   16 * 1024,
 
 		CompactionReserveTokenCount:    16384,
 		CompactionReserveFraction:      0.25,

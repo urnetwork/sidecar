@@ -81,6 +81,8 @@ type EnclaveKeeper struct {
 	Clock      Clock
 	Observe    func(context.Context, EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error)
 	RevokeLost func(context.Context, EnclaveLifecycleTarget) error
+	// Only the installed provisioning host supplies the sponsor's recorder.
+	recordLoss func(context.Context, EnclaveLifecycleTarget, EnclaveStopRecord) error
 	StartNext  func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error
 	// A trusted replacement host must verify the fresh image and placement,
 	// unchanged authority, rates and reserve, normal limits and notifications.
@@ -212,6 +214,14 @@ func (self *EnclaveKeeper) Housekeep(ctx context.Context, enclaveId Id) (*Enclav
 		}
 		if !enclaveHousekeepClaim(ctx, card.Target, true) {
 			return card, ErrEnclaveLaunchPending
+		}
+		// The provider loss was verified for this exact target by Card.
+		// A failed record prevents continuation, never protective revocation.
+		if !card.Indexer && self.recordLoss != nil && card.Stop.Cause == EnclaveStopLoss {
+			_ = self.recordLoss(ctx, card.Target, card.Stop)
+			if !enclaveHousekeepCurrent(ctx) || ctx.Err() != nil {
+				return card, ErrSidecarGateDenied
+			}
 		}
 		if err := self.RevokeLost(ctx, card.Target); err != nil {
 			return card, err

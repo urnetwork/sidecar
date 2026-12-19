@@ -8,25 +8,22 @@
 package smtpedgeservice
 
 import (
-	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"encoding/base64"
 	"fmt"
 	"io"
 	"mime/quotedprintable"
 	"strings"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // How an attachment is packed.
 const (
-	smtpPackingNone = "none"
-	smtpPackingGzip = "gzip"
-	smtpPackingZip  = "zip"
+	smtpPackingNone = sidecar.MailReportPlain
+	smtpPackingGzip = sidecar.MailReportGzip
+	smtpPackingZip  = sidecar.MailReportZip
 )
-
-// The read size while inflating.
-const smtpInflateChunkByteCount = 32 * 1024
 
 // An aggregate's attachment and how it is packed.
 type smtpAggregateAttachment struct {
@@ -90,68 +87,17 @@ func smtpDecodeTransfer(part *SmtpReportPart) ([]byte, error) {
 	return nil, fmt.Errorf("%w: an attachment in an unknown transfer encoding", ErrSmtpReportRefused)
 }
 
-// Everything reader gives, refused once it passes limit. The buffer doubles, capped at the limit and
-// one octet, so what a read allocates in all stays under about twice the limit; append alone grows a
-// large slice by a quarter, which would allocate about five times it.
+// Keep the edge's reader on the same bound as the device.
 func smtpReadBounded(reader io.Reader, limit int) ([]byte, error) {
-	out := make([]byte, 0, min(limit+1, smtpInflateChunkByteCount))
-	for {
-		if len(out) == cap(out) {
-			grown := make([]byte, len(out), min(2*cap(out), limit+1))
-			copy(grown, out)
-			out = grown
-		}
-		// read straight into the buffer, never past one octet over the limit
-		n, err := reader.Read(out[len(out):cap(out)])
-		out = out[:len(out)+n]
-		if limit < len(out) {
-			return nil, fmt.Errorf("%w: an attachment inflating past its bound", ErrSmtpReportRefused)
-		}
-		if err == io.EOF {
-			return out, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%w: an attachment that does not inflate", ErrSmtpReportRefused)
-		}
-	}
+	return sidecar.DefaultMailReportSettings().ReadBounded(reader, limit)
 }
 
-// The attachment's report, inflated within the bounds: ReportInflateByteCount in all, and
-// ReportInflateRatio octets per packed octet.
+// Apply the configured per-report expansion limits before parsing.
 func inflateSmtpReport(packed []byte, packing string, settings *SmtpEdgeSettings) ([]byte, error) {
-	limit := settings.ReportInflateByteCount
-	if packing != smtpPackingNone {
-		limit = min(limit, settings.ReportInflateRatio*len(packed))
-	}
-	switch packing {
-	case smtpPackingNone:
-		if limit < len(packed) {
-			return nil, fmt.Errorf("%w: an attachment past its bound", ErrSmtpReportRefused)
-		}
-		return packed, nil
-	case smtpPackingGzip:
-		reader, err := gzip.NewReader(bytes.NewReader(packed))
-		if err != nil {
-			return nil, fmt.Errorf("%w: an attachment that is not gzip", ErrSmtpReportRefused)
-		}
-		defer reader.Close()
-		return smtpReadBounded(reader, limit)
-	case smtpPackingZip:
-		archive, err := zip.NewReader(bytes.NewReader(packed), int64(len(packed)))
-		if err != nil {
-			return nil, fmt.Errorf("%w: an attachment that is not zip", ErrSmtpReportRefused)
-		}
-		if len(archive.File) != 1 || archive.File[0].FileInfo().IsDir() {
-			return nil, fmt.Errorf("%w: a zip of other than one file", ErrSmtpReportRefused)
-		}
-		entry, err := archive.File[0].Open()
-		if err != nil {
-			return nil, fmt.Errorf("%w: a zip entry that does not open", ErrSmtpReportRefused)
-		}
-		defer entry.Close()
-		return smtpReadBounded(entry, limit)
-	}
-	return nil, fmt.Errorf("%w: an unknown packing", ErrSmtpReportRefused)
+	report := sidecar.DefaultMailReportSettings()
+	report.InflateBytes = settings.ReportInflateByteCount
+	report.InflateRatio = settings.ReportInflateRatio
+	return report.Inflate(packed, packing)
 }
 
 // The aggregate a report attaches, parsed. nil and no error when it attaches none. The kind is the

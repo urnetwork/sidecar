@@ -324,7 +324,7 @@ func TestSshDeviceEndpointRefusesShellSftpForwards(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ok, err := channel.SendRequest("origin@ur.io", true, testConfigMarshal(t, signed)); !ok || err != nil {
+			if ok, err := channel.SendRequest(enclaveStreamOrigin(false), true, testConfigMarshal(t, signed)); !ok || err != nil {
 				t.Fatalf("valid origin = %t, %v", ok, err)
 			}
 			command := "sftp"

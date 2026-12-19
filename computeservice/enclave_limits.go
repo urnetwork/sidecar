@@ -11,6 +11,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
+// Carry the admission limits and restart policy into the launch transaction.
 type enclaveLaunchLimits struct {
 	keeperRestart bool
 	tier          *sidecar.EnclaveTierLimit

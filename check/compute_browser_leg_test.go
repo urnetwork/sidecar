@@ -14,8 +14,7 @@
 //   - sdk.wasm's leg, GOOS=js with no tag as sdk/js's Makefile builds it, compiles no file of the sdk's root package
 //     that declares §15.3's surface: one of its types, a method of one, or one of Sidecar's compute accessors.
 //   - The sidecar_page leg compiles every root file of a compute family that the apps' js leg, GOOS=js with no tag,
-//     compiles, but for one it leaves out by name (checkSettings.sidecarPageExcludedComputeFiles): no compute file's
-//     constraint changes for the page leg, so none carries !sidecar_page (TestComputeOnThePageLeg).
+//     compiles. Only the read-only host declaration gives way to its checked page counterpart (QD-2232).
 
 package check
 
@@ -138,12 +137,14 @@ func (self *repository) pageLegComputeFindings(t testing.TB) []string {
 				compiled[goFile] = true
 			}
 		}
+		roster := self.pageRosterFindings(t, compiled)
+		findings = append(findings, roster...)
 		for _, entry := range entries {
 			name := entry.Name()
 			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || !isComputeRootFileName(name) {
 				continue
 			}
-			if _, excluded := self.settings.sidecarPageExcludedComputeFiles[name]; compiled[name] || excluded {
+			if compiled[name] || name == pageRosterStandIn && len(roster) == 0 {
 				continue
 			}
 			onAppsJs, err := appsJsContext.MatchFile(self.moduleDirectory, name)
@@ -239,26 +240,27 @@ func computeSdkSurfaceDeclared(syntax *ast.File) string {
 	return ""
 }
 
-// The page leg over this checkout: every compute family file the apps' js leg compiles is on it, and none is on the
-// sidecar_http leg.
+// The page carries the compute families and the paired roster. The HTTP leg carries neither.
 func TestComputeOnThePageLeg(t *testing.T) {
 	repository := openThisCheckout(t)
 	failFindings(t, "compute page leg", repository.pageLegComputeFindings(t))
 }
 
 // A compute file whose constraint takes it off the page leg is found there, whether it names the tag alone or beside
-// another; a !js one, one the settings leave out by name and one of no compute family are not.
+// another. A second exclusion cannot hide one. A !js file and a file outside these families are harmless.
 func TestComputeOnThePageLegFailsOnAComputeFileOffTheLeg(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs(sidecarPageLegName)
-	fixture.settings.sidecarPageExcludedComputeFiles = map[string]string{"infer_planted_excluded.go": "a planted exclusion"}
+	fixture.settings.sidecarPageExcludedComputeFiles["infer_planted_excluded.go"] = "a planted exclusion"
 	fixture.write("harness_planted.go", "//go:build !ios_extension && !sidecar_http && !sidecar_page\n\npackage sidecar\n")
 	fixture.write("websearch_planted.go", "//go:build !sidecar_page\n\npackage sidecar\n")
 	fixture.write("fetch_planted.go", "//go:build !ios_extension && !sidecar_http && !js\n\npackage sidecar\n")
 	fixture.write("infer_planted_excluded.go", "//go:build !ios_extension && !sidecar_http && !sidecar_page\n\npackage sidecar\n")
 	fixture.write("record_planted.go", "//go:build !sidecar_page\n\npackage sidecar\n")
 	wantFindings(t, fixture.open().pageLegComputeFindings(t),
+		"only the paired read-only roster may be excluded",
 		"sidecar_page js/wasm does not compile harness_planted.go, a compute family's that the apps' js leg compiles",
+		"sidecar_page js/wasm does not compile infer_planted_excluded.go, a compute family's that the apps' js leg compiles",
 		"sidecar_page js/wasm does not compile websearch_planted.go, a compute family's that the apps' js leg compiles")
 }
 

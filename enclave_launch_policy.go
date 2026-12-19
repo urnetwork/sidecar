@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // The authenticated device and the hosted broker use the same create
 // rule and the same floor. Community keeps this check on the device.

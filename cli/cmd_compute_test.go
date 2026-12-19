@@ -203,7 +203,7 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 	if !slices.Contains(output.opened, "https://checkout.example/c/test") || !strings.Contains(output.stdout.String(), "checkout   https://checkout.example/c/test") {
 		t.Errorf("opened %v, printed:\n%s", output.opened, output.stdout.String())
 	}
-	if !strings.Contains(output.stdout.String(), "Manage on the web  https://ur.io/app/account/compute") {
+	if !strings.Contains(output.stdout.String(), "Manage on the web  "+urPresenceOrigin+"/app/account/compute") {
 		t.Errorf("missing signed-in setup link, printed %s", output.stdout.String())
 	}
 	// Status and the list carry their own live amounts and limits.

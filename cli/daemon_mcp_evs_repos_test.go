@@ -34,6 +34,7 @@ func TestUrMcpEvsReposNameUrlAndRefMode(t *testing.T) {
 	engines.OpenNetwork(network.NetworkId())
 	running := world.host(network, nil)
 	world.standing(running, network)
+	world.awaitMcpPolicy(running, network.Tip())
 	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}

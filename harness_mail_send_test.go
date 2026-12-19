@@ -167,7 +167,7 @@ func testHarnessMailSendRelease(t *testing.T, name string) {
 	}
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	run := newHarnessTestRun(t, runs, args)
-	agent := &harnessAgent{run: run, harness: &Harness{clock: clock}}
+	agent := &harnessAgent{run: run, harness: &Harness{clock: clock, settings: DefaultHarnessSettings()}}
 	recipient := testMailIngestRecipient
 	mixed := name == "mixed" || name == "mixed missing member"
 	approved := name == "approved" || name == "revoked" || name == "revoked recipient at effect" || mixed

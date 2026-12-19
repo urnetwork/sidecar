@@ -695,7 +695,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		agent.parkedWorkers.Add(1)
 		defer agent.parkedWorkers.Done()
 	}
-	if err := self.publishSessionAgent(agent); err != nil {
+	if err := self.publishClaimedAgent(ctx, agent, nil); err != nil {
 		workspace.Remove()
 		lifeCancel()
 		return nil, err

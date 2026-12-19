@@ -11,6 +11,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
+// Revisit the running intervals in order and honor the earliest funded cut.
 func (self *enclaveMeterRun) bill(ctx context.Context, now, cut time.Time) error {
 	first := self.meter.first
 	// A crash between persisting a zero-second cut and releasing the
@@ -113,6 +114,7 @@ func (self *enclaveMeterRun) reserve(ctx context.Context, slot enclaveMeterSlot)
 	return enclaveMeterReservation(slot, answer, first.settings.EnclaveInterval)
 }
 
+// Validate the hold identity and derive the affordable end of a partial slot.
 func enclaveMeterReservation(slot enclaveMeterSlot, answer *controller.ComputeIntervalHoldAnswer, interval time.Duration) (bool, time.Time, error) {
 	if answer == nil || answer.ComputeHoldAnswer == nil || answer.IntervalRowPending {
 		return false, time.Time{}, ErrEnclaveMeterPending
@@ -145,6 +147,7 @@ func (self *enclaveMeterRun) recordCut(ctx context.Context, cut time.Time) error
 	return self.meter.args.ScheduleBalanceStop(ctx, self.window.Ref, cut)
 }
 
+// Clip the grid interval at the first confirmed stop or funding deadline.
 func (self *enclaveMeterRun) end(slot enclaveMeterSlot, cut time.Time) time.Time {
 	end := slot.start.Add(self.meter.first.settings.EnclaveInterval)
 	if closed := self.window.RunningUntil; !closed.IsZero() && closed.Before(end) {
@@ -172,6 +175,7 @@ func (self *enclaveMeterRun) rates(ctx context.Context, op *model.ComputeOp) (in
 	return self.window.PricePerHourNanoUsd, self.cost, ctx.Err()
 }
 
+// Release subsecond holds and settle longer intervals at the pinned rates.
 func (self *enclaveMeterRun) settle(ctx context.Context, slot enclaveMeterSlot, end time.Time) error {
 	first := self.meter.first
 	from := maxEnclaveTime(slot.start, self.window.RunningFrom)

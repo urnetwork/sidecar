@@ -55,7 +55,7 @@ func (self *AclState) allowsSponsorAttach(source, destination AclSubject, enclav
 func (self *sshEnclaveInstance) challenge(ctx context.Context, client ssh.Conn, conn net.Conn,
 	verifier *EnclaveVerifier, settings *SshSettings) error {
 	if verifier == nil || settings == nil || settings.EvidenceTimeout <= 0 || ctx.Err() != nil ||
-		conn.SetDeadline(time.Now().Add(settings.EvidenceTimeout)) != nil {
+		conn.SetDeadline(sshTransportDeadline(settings.EvidenceTimeout)) != nil {
 		return ErrEnclaveEvidenceInvalid
 	}
 	verify, cancel := context.WithTimeout(ctx, settings.EvidenceTimeout)
@@ -68,5 +68,5 @@ func (self *sshEnclaveInstance) challenge(ctx context.Context, client ssh.Conn, 
 	if err != nil || !ok || verifier.verifySshSession(verify, self, nonce, client.SessionID(), payload) != nil || verify.Err() != nil {
 		return ErrEnclaveEvidenceInvalid
 	}
-	return conn.SetDeadline(time.Now().Add(settings.SessionIdleTimeout))
+	return conn.SetDeadline(sshTransportDeadline(settings.SessionIdleTimeout))
 }

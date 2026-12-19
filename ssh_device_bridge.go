@@ -10,7 +10,6 @@ import (
 	"context"
 	"net"
 	"sync"
-	"time"
 
 	"github.com/urnetwork/connect"
 )
@@ -48,11 +47,12 @@ func (self *Sidecar) DeviceSshBinding(ctx context.Context, network Id) *connect.
 
 // Re-read the principal only from the accepted connection. Cancellation,
 // an expired delegation or a connection from another binding refuses it.
+// Connect and the serving context use the same real deadline.
 func (self *sshDeviceBridge) flow(ctx context.Context, conn net.Conn) (Id, AclSubject, error) {
 	bound, ok := conn.(*sshDeviceConn)
 	if !ok || bound == nil || bound.binding != self || bound.Conn == nil || ctx.Err() != nil || self.ctx.Err() != nil ||
 		bound.who.Subject == (connect.Id{}) || bound.who.Network != connect.Id(self.network) || bound.who.ShareId != (connect.Id{}) ||
-		!time.Now().Before(bound.who.NotAfter) {
+		!(RealClock{}).Now().Before(bound.who.NotAfter) {
 		return Id{}, AclSubject{}, ErrSshDeviceKeyRefused
 	}
 	return self.network, AclSidecarSubject(Id(bound.who.Subject)), nil

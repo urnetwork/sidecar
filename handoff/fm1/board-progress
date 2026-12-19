@@ -662,7 +662,13 @@ def main():
     cli.add_argument("--verify", nargs="+", metavar="TRACK", help="verify receipt or queue evidence")
     cli.add_argument("--watch", type=int, metavar="SECONDS", help="refresh periodically")
     cli.add_argument("--wait-minutes", type=int, default=0, help="wait for ready work within --lane")
+    cli.add_argument("--after-lane", metavar="CURSOR",
+                     help="wait for this lane's items or dependencies to change")
     args = cli.parse_args()
+    if args.after_lane is not None and (
+            not re.fullmatch(r"[0-9a-f]{64}", args.after_lane) or not args.lane or args.wait_minutes <= 0
+            or args.audit or args.verify or args.watch is not None):
+        cli.error("--after-lane requires a lane cursor, --lane and a positive --wait-minutes")
     if args.draft_acceptance:
         if any(v for k, v in vars(args).items() if k not in {"root", "draft_acceptance"}):
             cli.error("--draft-acceptance takes only --root")
@@ -705,11 +711,16 @@ def main():
         elif args.lane:
             lane = board.lanes[args.lane]
             rows = board.work(args.lane)
+            snapshot = dict(id=args.lane, count=len(lane["items"]), items=rows)
+            cursor = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+            # Prepared items can remain implementation-ready throughout a delivery wait.
+            waiting = (cursor == args.after_lane if args.after_lane is not None
+                       else all(row["implementationWaitFor"] for row in rows))
             remaining = deadline - time.monotonic()
-            if rows and all(row["implementationWaitFor"] for row in rows) and remaining > 0:
+            if rows and waiting and remaining > 0:
                 time.sleep(min(30, remaining))
                 continue
-            print(json.dumps(dict(id=args.lane, count=len(lane["items"]), items=rows)))
+            print(json.dumps(dict(snapshot, cursor=cursor)))
         elif args.verify:
             for t in args.verify:
                 print(t, board.verify(t))

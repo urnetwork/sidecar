@@ -15,7 +15,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// EnclaveWallet supplies rates and handles committed balance transitions.
+// Supply rates and handle committed balance transitions.
 // Its primary comes from each caller, including payment and worker processes.
 type EnclaveWallet struct {
 	settings *model.ComputeLedgerSettings
@@ -109,7 +109,7 @@ func enclaveWalletRooms(ctx context.Context, tx operator.DbTx, networkId operato
 	return rooms, suspended, rows.Err()
 }
 
-// Rates supplies the burn floor, room ids at risk and full remaining
+// Supply the burn floor, room ids at risk and full remaining
 // indexer days. A protected month still contributes its actual running rate.
 func (self *EnclaveWallet) Rates(env operator.Env, ctx context.Context, networkId operator.Id) (*controller.ComputeEnclaveRateSet, error) {
 	clock, err := env.Clock()
@@ -151,7 +151,7 @@ func (self *EnclaveWallet) Rates(env operator.Env, ctx context.Context, networkI
 	return set, nil
 }
 
-// Suspended rechecks the committed account and reserve under the fence
+// Recheck the committed account and reserve under the fence
 // held by funding, month renewal and booking. Never destroy a provider
 // room or open another transaction while holding the network fence.
 func (self *EnclaveWallet) Suspended(env operator.Env, ctx context.Context, networkId operator.Id) error {
@@ -188,19 +188,19 @@ func (self *EnclaveWallet) Suspended(env operator.Env, ctx context.Context, netw
 	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone)
 }
 
-// ReviewSuspension also runs on later sweeps. A failed attempt, an expired
+// Retry the suspension check on later sweeps. A failed attempt, an expired
 // month or the end of indexer grace needs no fresh account state change.
 func (self *EnclaveWallet) ReviewSuspension(env operator.Env, ctx context.Context, networkId operator.Id) error {
 	return self.Suspended(env, ctx, networkId)
 }
 
-// ResumeHintsDevices tells the account transition to delegate its single
+// Tell the account transition to delegate its single
 // compute wake here. No restart credential travels with the wake.
 func (self *EnclaveWallet) ResumeHintsDevices() bool {
 	return true
 }
 
-// Resumed wakes the existing member devices after a top-up. Their keepers
+// Wake the existing member devices after a top-up. Their keepers
 // must independently verify the signed stop, standing authority, placement
 // and balance. A wake never starts the VM from the server.
 func (self *EnclaveWallet) Resumed(env operator.Env, ctx context.Context, networkId operator.Id) error {

@@ -61,10 +61,22 @@ func cloudRegionHost(settings *CloudSettings, plan CloudPlan) string {
 	return strings.Replace(strings.TrimPrefix(endpoint, "https://"), "{region}", plan.Region, 1)
 }
 
+// Time the TCP dial with the wizard's clock. Resolution and certificate
+// verification must not inflate the duration used to rank a region.
+func (self *CloudWizard) cloudRegionDial(ctx context.Context, endpoint string,
+	dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, time.Duration, error) {
+	start := self.args.Now()
+	connection, err := dial(ctx, "tcp", endpoint)
+	if err != nil {
+		return nil, 0, err
+	}
+	return connection, self.args.Now().Sub(start), nil
+}
+
 // Count only the TCP handshake to one resolved address. The normal
 // certificate check on that exact connection has to succeed before a
 // time can be used. No request, TLS client key or identity is sent.
-func cloudRegionConnect(ctx context.Context, host string) time.Duration {
+func (self *CloudWizard) cloudRegionConnect(ctx context.Context, host string) time.Duration {
 	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
 		return 0
@@ -75,9 +87,7 @@ func cloudRegionConnect(ctx context.Context, host string) time.Duration {
 		}
 		dialer := &net.Dialer{}
 		endpoint := net.JoinHostPort(address.String(), "443")
-		start := time.Now()
-		connection, err := dialer.DialContext(ctx, "tcp", endpoint)
-		elapsed := time.Since(start)
+		connection, elapsed, err := self.cloudRegionDial(ctx, endpoint, dialer.DialContext)
 		if err != nil {
 			continue
 		}
@@ -100,7 +110,7 @@ func (self *CloudWizard) Regions(ctx context.Context, question CloudPlanArgs) ([
 	}
 	return self.regionOffers(ctx, question, scope.label, func() bool {
 		return scope.matches(self.regionScope(question))
-	}, cloudRegionConnect)
+	}, self.cloudRegionConnect)
 }
 
 // A public CL3 list-price comparison has no connected account. Its rows

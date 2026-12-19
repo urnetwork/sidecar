@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Verify attempt limits, settlement and the parent's return to its slot.
 package sidecar
 
 import (

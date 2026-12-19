@@ -6,6 +6,9 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,11 +39,52 @@ func testRegionWizard(t *testing.T) *CloudWizard {
 	return world.wizard
 }
 
+// The transport is in memory. Advance only the injected clock and check
+// the address, elapsed interval and unsuccessful dial independently.
+func TestCloudRegionDialClock(t *testing.T) {
+	wizard := testRegionWizard(t)
+	clock := newHarnessTestClock()
+	wizard.args.Now = clock.Now
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	ctx := t.Context()
+	endpoint := "192.0.2.1:443"
+	connection, elapsed, err := wizard.cloudRegionDial(ctx, endpoint, func(got context.Context, network, address string) (net.Conn, error) {
+		if got != ctx || network != "tcp" || address != endpoint {
+			t.Fatal("wrong regional dial", network, address)
+		}
+		clock.Advance(7*time.Millisecond + time.Nanosecond)
+		return client, nil
+	})
+	if err != nil || connection != client || elapsed != 7*time.Millisecond+time.Nanosecond {
+		t.Fatal("unexpected connection or duration", elapsed, err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	connection, elapsed, err = wizard.cloudRegionDial(canceled, endpoint, func(got context.Context, network, address string) (net.Conn, error) {
+		clock.Advance(time.Millisecond)
+		cancel()
+		return nil, got.Err()
+	})
+	if connection != nil || elapsed != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatal("failed connection produced a measurement", elapsed, err)
+	}
+}
+
 // The cheapest overall can be slower than the cutoff by a nanosecond.
 // A single chosen shape includes the confidential fee and its disk.
 func TestCloudRegionDeviceRead(t *testing.T) {
 	wizard := testRegionWizard(t)
 	question := CloudPlanArgs{Cloud: CloudAws, Kind: CloudKindAgentsEnclave, Shape: "cpu-2"}
+	// Compare the complete URL with the independently released endpoint
+	// template. Changes to the wizard's private copy must leave these hosts unchanged.
+	template := DefaultCloudSettings().Clouds[CloudAws].EndpointUrls[cloudAwsServiceEc2]
+	east := strings.ReplaceAll(template, "{region}", "us-east-2")
+	west := strings.ReplaceAll(template, "{region}", "eu-west-1")
+	if east == west {
+		t.Fatal("missing regional endpoints")
+	}
 	fast := 50 * time.Millisecond
 	slow := fast + time.Nanosecond
 	current := true
@@ -51,10 +95,10 @@ func TestCloudRegionDeviceRead(t *testing.T) {
 				t.Fatal("unbounded measurement")
 			}
 			calls++
-			switch host {
-			case "ec2.us-east-2.amazonaws.com":
+			switch "https://" + host {
+			case east:
 				return slow
-			case "ec2.eu-west-1.amazonaws.com":
+			case west:
 				return fast
 			default:
 				t.Fatal("unapproved endpoint", host)

@@ -832,3 +832,176 @@ func TestHarnessDeadlineLateFirstPassApproval(t *testing.T) {
 		t.Fatalf("%d presentations %d reserves %d effects", presentations, reserves, approval.effect.count())
 	}
 }
+
+// A key held outside the batch may clear after the phone leaves the
+// foreground. Keep an independent result behind the gap until the batch
+// resumes, even when the person tries Resume in the background first.
+func TestHarnessForegroundAfterKeyWait(t *testing.T) {
+	testHarnessForegroundAfterKeyWait(t, "parallel")
+}
+
+// A serial call also shares keys with work already underway.
+func TestHarnessForegroundAfterSerialKeyWait(t *testing.T) {
+	testHarnessForegroundAfterKeyWait(t, "serial")
+}
+
+// Canceling a waiting call leaves neither a reservation nor a paused invocation.
+func TestHarnessForegroundAfterCanceledKeyWait(t *testing.T) {
+	testHarnessForegroundAfterKeyWait(t, "cancel")
+}
+
+// Recheck foreground status after the shared tool key becomes available.
+func testHarnessForegroundAfterKeyWait(t *testing.T, mode string) {
+	t.Helper()
+	foreground := &harnessTestForeground{foreground: true}
+	var stateLock sync.Mutex
+	var effects []string
+	calls := func() []string {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		return slices.Clone(effects)
+	}
+	name := "write"
+	if mode == "serial" {
+		name = "unknown_keys"
+	}
+	tool := harnessLoopTool(name, "", HarnessToolTierWrite, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+		call, _ := HarnessCallFromContext(ctx)
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		effects = append(effects, call.ToolCallId())
+		return &HarnessToolResult{Text: call.ToolCallId(), Trust: HarnessToolTrusted}, nil
+	})
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{name: tool}, &HarnessArgs{Foreground: foreground})
+	agent := world.agent(t, &HarnessAgentSpec{MaxTurnCount: 1})
+	log := harnessCollect(t, agent)
+	queue := &agent.(*harnessAgent).workspaceRef.keyQueue
+	held := queue.reserve([]HarnessToolKey{harnessFileKey("a.txt", true)}, "earlier")
+	release := sync.OnceFunc(func() { queue.release(held) })
+	defer release()
+	assertEmpty := func() {
+		t.Helper()
+		queue.stateLock.Lock()
+		defer queue.stateLock.Unlock()
+		if len(queue.active) != 0 {
+			t.Fatalf("retained %d key reservations", len(queue.active))
+		}
+	}
+	batch := [][3]string{{"waiting", name, `{"path":"a.txt"}`}}
+	var expected []string
+	if mode == "parallel" {
+		batch = append(batch, [3]string{"independent", name, `{"path":"b.txt"}`})
+		expected = append(expected, "independent")
+	}
+	world.router.script(harnessToolsCall(batch...))
+	harnessPromptIdle(t, agent, "wait for a file")
+	var events []*HarnessEvent
+	waiting, independent := false, mode != "parallel"
+	guard := time.After(testScaled(30 * time.Second))
+	for !waiting || !independent {
+		select {
+		case event := <-log.events:
+			events = append(events, event)
+			if wait := event.Wait(); wait != nil && wait.Row == "K-19" && wait.CallId == "waiting" && wait.Phase == HarnessWaitPhaseStart {
+				waiting = true
+			}
+			if event.Type == HarnessEventToolExecutionEnd {
+				independent = true
+			}
+		case <-guard:
+			t.Fatal("missing key wait or independent completion")
+		}
+	}
+	foreground.set(false)
+	if mode == "cancel" {
+		agent.Abort()
+		release()
+		waitHarnessTurnStop(t, agent, log, HarnessStopAborted)
+		assertEmpty()
+		foreground.set(true)
+		if err := agent.Resume(t.Context()); err != nil || agent.Running() || len(calls()) != 0 {
+			t.Fatalf("canceled call survived: %v, %v", calls(), err)
+		}
+		return
+	}
+	release()
+	for attempt := 0; attempt < 2; attempt++ {
+		events = append(events, waitHarnessTurnStop(t, agent, log, HarnessStopBackgrounded)...)
+		assertEmpty()
+		if !slices.Equal(calls(), expected) || len(harnessJournaledToolCallIds(world.journal, agent.Run().Id())) != 0 {
+			t.Fatalf("effects while paused: %v", calls())
+		}
+		foreground.set(attempt == 1)
+		if err := agent.Resume(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events = append(events, waitHarnessTurnStop(t, agent, log, HarnessStopMaxTurns)...)
+	assertEmpty()
+	var ended, ordered []string
+	for _, call := range batch {
+		ordered = append(ordered, call[0])
+	}
+	for _, event := range events {
+		if event.Type == HarnessEventToolExecutionEnd {
+			var id string
+			event.Decode("toolCallId", &id)
+			ended = append(ended, id)
+		}
+	}
+	expected = append(expected, "waiting")
+	if !slices.Equal(calls(), expected) || !slices.Equal(ended, expected) || len(world.router.made()) != 1 {
+		t.Fatalf("effects %v, ends %v, requests %d", calls(), ended, len(world.router.made()))
+	}
+	assertHarnessResumedToolTurn(t, world.journal, agent, events, ordered)
+}
+
+// A resumed mixed batch keeps the pending call's original review only.
+// No settled preview, reviewer retry or changed request may pass the gap.
+func TestHarnessForegroundReviewBinding(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.reviewer = &harnessDeliveryReviewer{agent: agent}
+	draft := &MailSendArgs{From: "sender@example.com", To: []string{"recipient@example.com"}, Subject: "Calendar", Text: "Synthetic invitation"}
+	action, err := mailSendAction(draft, &mailSendPlan{fromAddress: draft.From, recipients: draft.To}, DefaultMailSendSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: action,
+		Effect: &mailSendEffect{content: &mailSendContent{draft: draft}, approved: action.Action}}
+	preview, err := agent.reviewPreview(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := &harnessReviewBinding{digest: action.PayloadSha256(), preview: preview}
+	batch := harnessReviewBatch{"waiting": pending, "finished": {released: true}}
+	ctx := context.WithValue(t.Context(), harnessReviewBatchKey{}, batch)
+	message := &HarnessPiMessage{}
+	calls := []*HarnessPiToolCall{{Id: "waiting"}, {Id: "finished"}}
+	started := []*harnessCallResult{nil, {toolCall: calls[1]}}
+	if err := agent.pause(ctx, message, calls, nil, 1, nil, started); err != errHarnessBackgrounded {
+		t.Fatal(err)
+	}
+	paused := agent.paused
+	approved, retry, end := agent.reviewToolBatch(t.Context(), message, calls, nil, paused)
+	if retry || end != nil || len(approved) != 1 || approved["waiting"] != pending {
+		t.Fatal("lost pending binding or prepared the completed call again")
+	}
+	call := &HarnessCall{run: agent.run, agent: agent, reviewRequired: true, review: approved["waiting"]}
+	if err := call.releaseDelivery(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	draft.Text += " edited"
+	if !errors.Is(call.releaseDelivery(t.Context(), request), ErrHarnessReviewBlocked) {
+		t.Fatal("changed action survived the pause")
+	}
+	draft.Text = "Synthetic invitation"
+	call.reviewUntil = world.clock.Now()
+	if !errors.Is(call.releaseDelivery(t.Context(), request), ErrHarnessReviewBlocked) {
+		t.Fatal("expired review survived the pause")
+	}
+	agent.reviewer = &harnessDeliveryReviewer{agent: agent}
+	if revived, retry, end := agent.reviewToolBatch(t.Context(), message, calls, nil, paused); retry || revived != nil || end == nil || end.stopReason != HarnessStopCheckFailed {
+		t.Fatal("replacement reviewer inherited admission")
+	}
+}

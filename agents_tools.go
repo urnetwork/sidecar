@@ -2030,6 +2030,12 @@ func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *Harn
 	if err != nil {
 		return "", err
 	}
+	return self.rememberCard(registration, got, model), nil
+}
+
+// Keep the durable billing and status identity distinct from the running
+// agent. A verified takeover must not register or rename the card again.
+func (self *AgentsHarnessSkill) rememberCard(registration *HarnessAgentRegistration, got *AgentRegistration, model string) string {
 	registration.billingAgentId = &got.AgentId
 	registration.statusCardId = got.AgentId
 	func() {
@@ -2046,7 +2052,7 @@ func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *Harn
 			delete(self.agentModels, oldest)
 		}
 	}()
-	return string(got.Name), nil
+	return string(got.Name)
 }
 
 // The name a Harness agent registered, "" for one the skill no longer keeps.

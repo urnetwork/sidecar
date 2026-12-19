@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js && !sidecar_page
 
+// Check cleanup authority after a run loses its signed session claim.
 package sidecar
 
 import (
@@ -14,17 +15,17 @@ import (
 // No shell or filesystem operation runs.
 type testAttemptAuthorityContainer struct {
 	harnessAttemptContainer
-	lock     sync.Mutex
-	commands []string
-	after    func()
+	stateLock sync.Mutex
+	commands  []string
+	after     func()
 }
 
 // Record the exact authorized command at the execution boundary.
 func (self *testAttemptAuthorityContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
-	self.lock.Lock()
+	self.stateLock.Lock()
 	self.commands = append(self.commands, spec.Argv[len(spec.Argv)-1])
 	after := self.after
-	self.lock.Unlock()
+	self.stateLock.Unlock()
 	result, err := self.harnessAttemptContainer.Exec(ctx, spec)
 	if after != nil {
 		after()
@@ -112,16 +113,16 @@ func TestHarnessAttemptsCleanupAuthority(t *testing.T) {
 			if scenario == "successor" {
 				take()
 			} else {
-				container.lock.Lock()
+				container.stateLock.Lock()
 				container.after = take
-				container.lock.Unlock()
+				container.stateLock.Unlock()
 			}
 		}
 		_, accepted := agent.attemptCommand(ctx, cleanup)
 		cancel()
-		container.lock.Lock()
+		container.stateLock.Lock()
 		commands := append([]string(nil), container.commands...)
-		container.lock.Unlock()
+		container.stateLock.Unlock()
 		if (len(commands) != 0) != wantDispatch || len(commands) > 1 || len(commands) == 1 && commands[0] != cleanup || accepted != (scenario == "current") {
 			t.Fatalf("%s: dispatched %q and accepted %t", scenario, commands, accepted)
 		}

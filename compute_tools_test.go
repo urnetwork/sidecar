@@ -442,7 +442,16 @@ func TestComputeSpendToolDiscardsRetiredConfigAuthority(t *testing.T) {
 				if err := engine.Install(acl, nil); err != nil {
 					t.Fatal(err)
 				}
-				remove = core.InstallAuthority(world.config.Authority())
+				// This manual follower needs the authority and its removal. Notifying entry listeners also
+				// starts a storage join whose reads can contend with the spend publication check.
+				remove = core.setAuthority(world.config.Authority())
+				join := core.storageJoin()
+				join.stateLock.Lock()
+				started := join.started
+				join.stateLock.Unlock()
+				if started {
+					t.Fatal("the manual spend fixture started the storage join worker")
+				}
 				follower = &SidecarConfigFollower{
 					sidecar: core,
 					ctx:     ctx, cancel: cancel, state: NewMonitorValue(SidecarConfigFollowerStanding),
@@ -461,9 +470,9 @@ func TestComputeSpendToolDiscardsRetiredConfigAuthority(t *testing.T) {
 			}
 			installed, verified, generation := core.authority(), world.config.State(), core.runningGeneration()
 			_, epoch := core.sidecarApi.currentBearer()
-			called := false
+			observed := 0
 			observe := func() {
-				called = true
+				observed += 1
 				_, currentEpoch := core.sidecarApi.currentBearer()
 				if core.authority() != installed || world.config.State() != verified || world.config.Fork() != nil ||
 					core.runningGeneration() != generation || generation.ctx.Err() != nil || currentEpoch != epoch {
@@ -507,7 +516,7 @@ func TestComputeSpendToolDiscardsRetiredConfigAuthority(t *testing.T) {
 				world.config.Close()
 				observe()
 			}
-			if !called || transport.requestCount() != 1 {
+			if observed != 1 || transport.requestCount() != 1 {
 				t.Fatal("one authorized read and one observed retirement must precede refusal")
 			}
 		}()

@@ -109,18 +109,22 @@ func TestThreadFinishEvsRun(t *testing.T) {
 	checkThreadFinishEvsRun(t, "publish")
 }
 
+// A moved target invalidates the approved branch update.
 func TestThreadFinishEvsRunMovedBranch(t *testing.T) {
 	checkThreadFinishEvsRun(t, "changed")
 }
 
+// Failed checks must leave the published branch untouched.
 func TestThreadFinishEvsRunFailedCheck(t *testing.T) {
 	checkThreadFinishEvsRun(t, "failed")
 }
 
+// Exercise the publication boundary for a member without admin rights.
 func TestThreadFinishEvsRunOrdinaryMember(t *testing.T) {
 	checkThreadFinishEvsRun(t, "ordinary")
 }
 
+// Verify the published objects and signed parents against the reviewed branch.
 func checkThreadFinishEvsRun(t *testing.T, mode string) {
 	t.Helper()
 	ctx := t.Context()

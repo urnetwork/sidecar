@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"net"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -17,7 +18,12 @@ import (
 // Authenticate with the right device, evidence and signed origin.
 // Neither a former request name nor an unknown one may admit an old reader.
 func TestSshEnclaveStreamOldOrigin(t *testing.T) {
-	for _, name := range []string{"origin@ur.io", "origin-shaped-v2@ur.io"} {
+	shaped := enclaveStreamOrigin(true)
+	unknown := strings.Replace(shaped, "-v1@", "-v2@", 1)
+	if unknown == shaped {
+		t.Fatal("expected a version one request name")
+	}
+	for _, name := range []string{enclaveStreamOrigin(false), unknown} {
 		caller, world, host := testSshIncarnation(t)
 		ctx, conn, done := caller.connect(t)
 		local := caller.local

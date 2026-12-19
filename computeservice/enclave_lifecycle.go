@@ -26,7 +26,7 @@ func (self *EnclaveOrchestrator) terminate(ctx context.Context, ref EnclaveIncar
 	if err != nil || !read.RemovedTime.IsZero() {
 		return read, err
 	}
-	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
+	record, err := self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
 		record, err := self.intentionalStop(ctx, lease, func(record *EnclaveRecord) error {
 			if to == enclaveStopping && (record.State == enclaveStopped || record.State == enclaveFailed) {
 				return nil
@@ -41,6 +41,14 @@ func (self *EnclaveOrchestrator) terminate(ctx context.Context, ref EnclaveIncar
 		}
 		return self.cleanup(ctx, lease, record)
 	})
+	if errors.Is(err, ErrEnclaveLease) {
+		if store, ok := self.store.(*EnclaveStore); ok {
+			if revokeErr := store.withdrawBalanceRestart(ctx, ref, self.settings.ProviderTimeout); revokeErr != nil {
+				return record, errors.Join(err, revokeErr)
+			}
+		}
+	}
+	return record, err
 }
 
 // Rechecks timeouts, an active room's provider status and an unfinished destruction. It has no

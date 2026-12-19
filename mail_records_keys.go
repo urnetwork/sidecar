@@ -79,7 +79,7 @@ func (self *SmtpDkimKeys) postWithPublishLock(ctx context.Context, args *SmtpDki
 
 // Reads one selector under publishLock. A different key must be explicitly
 // approved on this device, even when the operator requests a restore.
-func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtpDkimRecord, repair bool, approval string) (string, *MailRecord, error) {
+func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtpDkimRecord, repair *mailRecordRepair) (string, *MailRecord, error) {
 	a := self.domainAnswers()
 	if a == nil || a.authority == nil {
 		return record.Selector, nil, nil
@@ -126,7 +126,10 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 	if external {
 		return "", nil, ErrSmtpDkimSelectorUnanswered
 	}
-	if repair && approval == row.Replacement && ctx.Err() == nil {
+	if repair != nil && repair.approval == row.Replacement && ctx.Err() == nil {
+		if !repair.authorized() {
+			return "", row, ErrMailRecordsApproval
+		}
 		err = self.postWithPublishLock(ctx, &SmtpDkimKeysArgs{Publish: []*SmtpDkimKeyPublish{{
 			Selector: record.Selector, Domain: record.Domain, PublicKey: slices.Clone(record.PublicKey),
 		}}})
@@ -141,7 +144,7 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 // Every signing path, including a rotation failure falling back to the old
 // key, rechecks service. The preamble and keychain retain the raw selector.
 func (self *SmtpDkimKeys) checkedPinWithPublishLock(ctx context.Context, record *smtpDkimRecord) (*SmtpDkimSelector, error) {
-	selector, _, err := self.checkWithPublishLock(ctx, record, true, "")
+	selector, _, err := self.checkWithPublishLock(ctx, record, &mailRecordRepair{})
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +154,7 @@ func (self *SmtpDkimKeys) checkedPinWithPublishLock(ctx context.Context, record 
 }
 
 // Reads the device's active and waiting selectors without ever exposing a private key.
-func (self *SmtpDkimKeys) checkRecords(ctx context.Context, repair bool, approval string) ([]*MailRecord, error) {
+func (self *SmtpDkimKeys) checkRecords(ctx context.Context, repair *mailRecordRepair) ([]*MailRecord, error) {
 	self.publishLock.Lock()
 	defer self.publishLock.Unlock()
 	records, err := self.loadWithPublishLock()
@@ -166,7 +169,7 @@ func (self *SmtpDkimKeys) checkRecords(ctx context.Context, repair bool, approva
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		_, row, err := self.checkWithPublishLock(ctx, record, repair, approval)
+		_, row, err := self.checkWithPublishLock(ctx, record, repair)
 		if err != nil && err != ErrSmtpDkimSelectorUnanswered {
 			return nil, err
 		}

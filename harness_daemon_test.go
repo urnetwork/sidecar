@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
+// Exercise network and caller boundaries, event recovery and work updates through the daemon.
 package sidecar
 
 import (
@@ -95,33 +96,94 @@ func testHarnessLastUserText(request *InferRequest) string {
 	return ""
 }
 
-// The methods, each bound to one network's Sidecar, the person's acts among them Confirm methods; a call that
-// reaches no Sidecar reaches no Harness.
+// Every method is bound to one network. Without a Sidecar, the daemon
+// cannot establish the person's authority or reach a network's Harness.
 func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
+	want := []struct {
+		name    string
+		confirm bool
+	}{
+		{name: "harness.remote", confirm: true},
+		{name: "harness.device_read"},
+		{name: "harness.memory", confirm: true},
+		{name: "harness.mentor", confirm: true},
+		{name: "harness.reviewer", confirm: true},
+		{name: "harness.agent"},
+		{name: "harness.prompt"},
+		{name: "harness.events"},
+		{name: "harness.work.earlier"},
+		{name: "harness.respond_ui", confirm: true},
+		{name: "harness.respond_question", confirm: true},
+		{name: "harness.deadline", confirm: true},
+		{name: "harness.model_switch"},
+		{name: "harness.close", confirm: true},
+		{name: "threads.list"},
+		{name: "threads.watch"},
+		{name: "threads.preview"},
+		{name: "threads.apply", confirm: true},
+		{name: "threads.folders"},
+		{name: "threads.folderCoverage"},
+		{name: "threads.folder", confirm: true},
+		{name: "threads.policies"},
+		{name: "threads.revoke", confirm: true},
+		{name: "threads.weekly", confirm: true},
+		{name: "threads.ack"},
+	}
 	methods := HarnessDaemonMethods()
-	names := []string{}
-	for _, method := range methods {
-		names = append(names, method.Name)
-		if !method.Network {
-			t.Errorf("%s acts on no one network", method.Name)
-		}
-		wantConfirm := method.Name == HarnessDaemonMethodRemote || method.Name == HarnessDaemonMethodDeadline || method.Name == HarnessDaemonMethodMemory || method.Name == HarnessDaemonMethodMentor || method.Name == HarnessDaemonMethodReviewer || method.Name == HarnessDaemonMethodRespondUi || method.Name == HarnessDaemonMethodRespondQuestion || method.Name == HarnessDaemonMethodClose
-		if method.Confirm != wantConfirm {
-			t.Errorf("%s: Confirm %t", method.Name, method.Confirm)
+	if len(methods) != len(want) {
+		t.Fatalf("got %d methods, want %d", len(methods), len(want))
+	}
+	for i, method := range methods {
+		if method.Name != want[i].name || !method.Network || method.Confirm != want[i].confirm {
+			t.Errorf("method %d: %s Network %t Confirm %t, want %s Network true Confirm %t", i, method.Name, method.Network, method.Confirm, want[i].name, want[i].confirm)
 		}
 		_, err := method.Handler(context.Background(), &DaemonCall{Params: json.RawMessage(`{"agent":"` + NewId().String() + `"}`),
 			Hello: &DaemonHello{PeerPid: 7}, Confirmed: true})
-		if err == nil {
-			t.Errorf("%s answered with no Sidecar", method.Name)
+		refusal := ErrComputeComponentUnavailable
+		if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") {
+			refusal = ErrHarnessPersonOnly
 		}
-		if !wantConfirm && !errors.Is(err, ErrComputeComponentUnavailable) {
-			t.Errorf("%s with no Sidecar: %v", method.Name, err)
+		if !errors.Is(err, refusal) {
+			t.Errorf("%s with no Sidecar: %v, want %v", method.Name, err, refusal)
 		}
 	}
-	want := []string{HarnessDaemonMethodRemote, HarnessDaemonMethodMemory, HarnessDaemonMethodMentor, HarnessDaemonMethodReviewer, HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
-		HarnessDaemonMethodRespondUi, HarnessDaemonMethodRespondQuestion, HarnessDaemonMethodDeadline, HarnessDaemonMethodModelSwitch, HarnessDaemonMethodClose}
-	if !slices.Equal(names, want) {
-		t.Fatalf("methods %v, want %v", names, want)
+}
+
+// Only a personal caller may reach a thread's Harness. Stop at the
+// lookup so even an admitted call cannot apply a choice or change a policy.
+func TestHarnessDaemonThreadAdmission(t *testing.T) {
+	lookups := 0
+	methods := threadDaemonMethods(&harnessDaemonSource{
+		underHarness: func(ctx context.Context, call *DaemonCall) bool {
+			return call.Hello == nil || call.Hello.PeerPid != 17
+		},
+		harness: func(call *DaemonCall) (*Harness, error) {
+			lookups++
+			return nil, ErrComputeComponentUnavailable
+		},
+	})
+	if len(methods) != 11 {
+		t.Fatalf("got %d thread methods", len(methods))
+	}
+	for _, method := range methods {
+		confirm := slices.Contains([]string{"threads.apply", "threads.folder", "threads.revoke", "threads.weekly"}, method.Name)
+		for _, call := range []*DaemonCall{
+			{Confirmed: true},
+			{Hello: &DaemonHello{PeerPid: 11}, Confirmed: true},
+			{Hello: &DaemonHello{PeerPid: 17}},
+			{Hello: &DaemonHello{PeerPid: 17}, Confirmed: true},
+		} {
+			refuse := call.Hello == nil || call.Hello.PeerPid == 11 || confirm && !call.Confirmed
+			before := lookups
+			_, err := method.Handler(t.Context(), call)
+			if refuse {
+				if !errors.Is(err, ErrHarnessPersonOnly) || lookups != before {
+					t.Errorf("%s reached the Harness or missed the person check: %v", method.Name, err)
+				}
+			} else if !errors.Is(err, ErrComputeComponentUnavailable) || lookups != before+1 {
+				t.Errorf("%s did not reach exactly one lookup: %v", method.Name, err)
+			}
+		}
 	}
 }
 

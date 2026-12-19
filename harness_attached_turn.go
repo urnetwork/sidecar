@@ -1,5 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// Bind each attached turn to the session and its accepted task.
 package sidecar
 
 import (

@@ -623,11 +623,8 @@ func (self *EvsRepo) buildMap(ctx context.Context, refId Id, head *EvsVerifiedHe
 // The field numbers a part is written under in pieces, where proto.Marshal writes a message's fields in number order:
 // EvsPathMap's moves, between its head's fields and its source's; Signed's body, its first; EvsPathMapRequest's part,
 // its last. So the pieces are the bytes a whole marshal gives.
-var (
-	evsPathMapMovesNumber       = (&protocol.EvsPathMap{}).ProtoReflect().Descriptor().Fields().ByName("moves").Number()
-	evsSignedBodyNumber         = (&bridge.Signed{}).ProtoReflect().Descriptor().Fields().ByName("body").Number()
-	evsPathMapRequestPartNumber = (&protocol.EvsPathMapRequest{}).ProtoReflect().Descriptor().Fields().ByName("part").Number()
-)
+// Resolve the two path map fields at their uses so startup leaves the EVS file descriptor lazy.
+var evsSignedBodyNumber = (&bridge.Signed{}).ProtoReflect().Descriptor().Fields().ByName("body").Number()
 
 // The map's moves in order, closed into parts at MapPartFillByteCount (see the file header's build row): each part's
 // moves as EvsPathMap's field bytes, in a Blob on disk from its first byte (owner decision 815). The caller closes them.
@@ -659,6 +656,7 @@ func (self *EvsRepo) mapPartMoves(ctx context.Context, sorter *evsMapSorter) ([]
 		return nil
 	}
 	partBytes := 0
+	movesNumber := (&protocol.EvsPathMap{}).ProtoReflect().Descriptor().Fields().ByName("moves").Number()
 	framing := []byte{}
 	if err := sorter.merge(ctx, func(move []byte) error {
 		size := len(move) + evsMapMoveFramingByteCount
@@ -673,7 +671,7 @@ func (self *EvsRepo) mapPartMoves(ctx context.Context, sorter *evsMapSorter) ([]
 			}
 			writer, partBytes = NewBlobWriter(self.client.args.Store, budget), 0
 		}
-		framing = protowire.AppendVarint(protowire.AppendTag(framing[:0], evsPathMapMovesNumber, protowire.BytesType), uint64(len(move)))
+		framing = protowire.AppendVarint(protowire.AppendTag(framing[:0], movesNumber, protowire.BytesType), uint64(len(move)))
 		if _, err := writer.Write(framing); err != nil {
 			return err
 		}
@@ -1138,7 +1136,8 @@ func (self *EvsRepo) uploadMapPart(ctx context.Context, refId Id, mapSha256 []by
 	if err != nil {
 		return err
 	}
-	head = protowire.AppendVarint(protowire.AppendTag(head, evsPathMapRequestPartNumber, protowire.BytesType), uint64(partByteCount))
+	partNumber := (&protocol.EvsPathMapRequest{}).ProtoReflect().Descriptor().Fields().ByName("part").Number()
+	head = protowire.AppendVarint(protowire.AppendTag(head, partNumber, protowire.BytesType), uint64(partByteCount))
 	store := self.client.args.Store
 	call := &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/path-epoch",

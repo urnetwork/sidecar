@@ -121,3 +121,43 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 		},
 	}, nil
 }
+
+// Step 8 transfers cards immediately. Waiting for old lease terms must
+// neither hold up readiness nor outlive this exact measured service.
+func (self *EnclaveSshBinding) TakeOverCards(ctx context.Context) error {
+	if self == nil || self.bridge == nil || self.bridge.owner == nil || ctx.Err() != nil {
+		return ErrEnclaveDaemonUnavailable
+	}
+	owner := self.bridge.owner
+	harness, err := owner.Harness()
+	if err != nil {
+		return err
+	}
+	role, ok := harness.container.(*enclaveHarnessRole)
+	if !ok || role == nil {
+		return ErrHarnessContainerUnavailable
+	}
+	agents, err := owner.AgentsClient()
+	if err != nil {
+		return err
+	}
+	transfers := map[AgentName]enclaveCardTransfer{}
+	if _, err := agents.takeOverEnclaveCards(ctx, transfers); err != nil {
+		return err
+	}
+	if len(transfers) == 0 {
+		return nil
+	}
+	role.stateLock.Lock()
+	defer role.stateLock.Unlock()
+	service := role.active
+	if service == nil || service.ctx.Err() != nil || ctx.Err() != nil {
+		return ErrHarnessContainerUnavailable
+	}
+	service.reopening.Add(1)
+	go func() {
+		defer service.reopening.Done()
+		harness.reopenEnclaveRuns(service.ctx, role, agents, transfers)
+	}()
+	return nil
+}

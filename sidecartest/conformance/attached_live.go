@@ -176,7 +176,7 @@ func (self *attachedReleaseCheck) run(ctx context.Context, directory string) *Li
 		Harness string       `json:"harness"`
 		Image   string       `json:"image"`
 		Marker  string       `json:"marker"`
-	}{self.target, self.harnessPath, self.harnessDigest, marker})
+	}{Target: self.target, Harness: self.harnessPath, Image: self.harnessDigest, Marker: marker})
 	if err != nil {
 		return fail("cannot encode release probe")
 	}

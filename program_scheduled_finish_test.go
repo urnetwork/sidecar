@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Exercise completion and failure of scheduled program runs.
 package sidecar
 
 import (

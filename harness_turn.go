@@ -407,6 +407,23 @@ func (self *harnessAgent) emitDeliveredMessage(message *HarnessPiMessage, newMes
 	return seq
 }
 
+// The verdict covers one delivery with every preview (§49.6). A foreground
+// pause is not a new attempt. Resume already checked the reviewer and holds.
+// Each pending call must still rebuild its request, match the original review
+// in releaseDelivery and pass every current approval and effect gate.
+func (self *harnessAgent) reviewToolBatch(ctx context.Context, message *HarnessPiMessage, calls []*HarnessPiToolCall,
+	messages *[]*HarnessPiMessage, resume *harnessPause) (harnessReviewBatch, bool, *harnessRunEnd) {
+	if resume == nil || resume.reviewed == nil {
+		return self.reviewer.batch(ctx, message, calls, messages)
+	}
+	reviewer := self.reviewer
+	if reviewer == nil || reviewer != resume.reviewer || reviewer.agent != self || reviewer.blocked ||
+		message != resume.message || ctx.Err() != nil {
+		return nil, false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: ErrHarnessReviewBlocked.Error()}
+	}
+	return resume.reviewed, false, nil
+}
+
 // The turns of one run, from a fresh prompt or from where a pause left them, until no work remains: what it came to.
 func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMessage, paused *harnessPause) *harnessRunEnd {
 	turnCount := 0
@@ -455,15 +472,18 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			var toolCalls []*HarnessPiToolCall
 			var results []*HarnessPiMessage
 			var recoveredQuestion *harnessQuestionRecord
+			resume := paused
 			if resuming {
-				message, toolCalls, results = paused.message, paused.remaining, paused.results
+				message, toolCalls = paused.message, paused.remaining
 				recoveredQuestion = paused.recoveredQuestion
 				paused = nil
 			} else {
 				self.hooks(func(hook HarnessTurnHook) { hook.TurnStart(self) })
 				if !self.foreground() {
 					// the item boundary before the model call: Resume starts the turn again from here
-					self.pause(ctx, nil, nil, nil, turnCount, nil)
+					if err := self.pause(ctx, nil, nil, nil, turnCount, nil, nil); err != errHarnessBackgrounded {
+						return self.aborted()
+					}
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
 				turnCount += 1
@@ -503,8 +523,8 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					meter = self.settleMeter(ctx, response, turnCount)
 					return meter
 				}
-				if reviewer := self.reviewer; reviewer != nil {
-					reviewed, retry, end := reviewer.batch(toolCtx, message, toolCalls, newMessages)
+				if self.reviewer != nil || resume != nil && resume.reviewed != nil {
+					reviewed, retry, end := self.reviewToolBatch(toolCtx, message, toolCalls, newMessages, resume)
 					if retry || end != nil {
 						for _, read := range message.earlyReads {
 							read.routeJob(nil, harnessEarlyAccepted)
@@ -523,9 +543,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				var batch []*HarnessPiMessage
 				var err error
 				if reopenedQuestion {
-					batch, err = self.runTools(toolCtx, message, toolCalls, results, turnCount, nil)
+					batch, err = self.runTools(toolCtx, message, toolCalls, resume, turnCount, nil)
 				} else {
-					batch, err = self.runTools(toolCtx, message, toolCalls, results, turnCount, settleMeter)
+					batch, err = self.runTools(toolCtx, message, toolCalls, resume, turnCount, settleMeter)
 				}
 				if err != nil {
 					if errors.Is(err, errHarnessBackgrounded) {

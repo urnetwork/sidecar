@@ -92,12 +92,12 @@ func TestMcpEnclaveExecCatalog(t *testing.T) {
 // Neither may retry the other host after a refusal.
 type testMcpEnclaveCommandNetwork struct {
 	*fakeMcpToolNetwork
-	id       sidecar.Id
-	lock     sync.Mutex
-	commands []sidecar.HumanBashParams
-	run      sidecar.Id
-	tainted  bool
-	ssh      int
+	id        sidecar.Id
+	stateLock sync.Mutex
+	commands  []sidecar.HumanBashParams
+	run       sidecar.Id
+	tainted   bool
+	ssh       int
 }
 
 // The binder must verify the actual network.
@@ -110,16 +110,16 @@ func (self *testMcpEnclaveCommandNetwork) EnclaveTools(ctx context.Context, run,
 	if !live(ctx) {
 		return nil, sidecar.ErrSidecarGateDenied
 	}
-	self.lock.Lock()
-	defer self.lock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	self.ssh++
 	return nil, sidecar.ErrSidecarGateDenied
 }
 
 // Observe write-ahead taint before the isolated runner sees the command.
 func (self *testMcpEnclaveCommandNetwork) HumanBash(ctx context.Context, params *sidecar.HumanBashParams, run, agent sidecar.Id) (*sidecar.HumanBashResult, error) {
-	self.lock.Lock()
-	defer self.lock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	self.commands = append(self.commands, *params)
 	self.run = run
 	self.tainted = self.runs.Tainted(run)
@@ -132,8 +132,8 @@ func (self *testMcpEnclaveCommandNetwork) HumanBash(ctx context.Context, params 
 // Check the exact number of calls only after reading the wire reply.
 func (self *testMcpEnclaveCommandNetwork) check(t *testing.T, run sidecar.Id, bash, ssh int, want sidecar.HumanBashParams) {
 	t.Helper()
-	self.lock.Lock()
-	defer self.lock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	if len(self.commands) != bash || self.ssh != ssh || bash > 0 && (!self.tainted || self.run != run || self.commands[bash-1] != want) {
 		t.Fatalf("wrong route, run or taint after %d isolated and %d SSH calls", len(self.commands), self.ssh)
 	}

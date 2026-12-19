@@ -49,9 +49,8 @@ modules:
     leg: [engine, cli, test]
   - module: github.com/creack/pty
     spdx: MIT
-    reason: v1.1.24, the enclave SSH server's shell sessions on a pty (DESIGN-COMPUTE §12.4, Appendix D), on the enclave's ur alone; read from its LICENSE (CARCH-M11-02)
-    leg: [cli]
-    planned: true
+    reason: v1.1.24, the enclave SSH server's shell sessions (DESIGN-COMPUTE §12.4, Appendix D) and the managed desktop plan process (§46.6–7) in the Linux and macOS root outside mobile binds, including the Linux engines' root dependency. Read from its LICENSE (CARCH-M11-02)
+    leg: [client, engine, cli, test]
   - module: github.com/cyphar/filepath-securejoin
     spdx: BSD-3-Clause AND MPL-2.0
     reason: through go-billy's osfs, which go-git's object package links for mlsinterop's oracle
@@ -465,8 +464,8 @@ modules:
     leg: [test]
   - module: gopkg.in/yaml.v3
     spdx: Apache-2.0 AND MIT
-    reason: reads config/<env>/dns.yml in dnsservice (§12.6) and config/<env>/mxedge.yml in mxedgeservice (§15.15), is sidecartest's strict reader of metadata_list.yml (§22.7) and sidecartest/fault's of catalog.yml (§22.8); sdk, sn and server require this version
-    leg: [engine, test]
+    reason: reads config/<env>/dns.yml in dnsservice (§12.6), config/<env>/mxedge.yml in mxedgeservice (§15.15), metadata_list.yml in sidecartest (§22.7) and catalog.yml in sidecartest/fault (§22.8). The root checks Harness syntax, merges template configuration and reads skill names (DESIGN-COMPUTE §§31.7, 41.7, 43.6, QD-2230). Excluded from the Apple extension. sdk, sn and server require this version
+    leg: [client, engine, cli, test]
   - module: gvisor.dev/gvisor
     spdx: Apache-2.0 AND BSD-3-Clause AND MIT
     reason: connect's IP stack, kept out of the sidecar_http leg, which links neither connect nor operator-core (QD-856); a sibling replace

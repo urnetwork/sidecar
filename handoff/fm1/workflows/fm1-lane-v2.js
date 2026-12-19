@@ -15,7 +15,7 @@ const strings = {type: 'array', items: {type: 'string'}}
 const record = properties => ({type: 'object', properties, required: Object.keys(properties)})
 const string = {type: 'string'}
 const integer = {type: 'integer'}
-const snapshot = record({id: string, count: integer, items: {type: 'array', items: record({
+const snapshot = record({id: string, cursor: string, count: integer, items: {type: 'array', items: record({
   index: integer, track: string, kind: string, tracks: strings, waitFor: strings, implementationWaitFor: strings,
 })}})
 const outcome = record({
@@ -28,6 +28,9 @@ const results = []
 const stalled = []
 const reported = new Map()
 const settings = {emptyLimit: args.emptyLimit ?? 3, waitMinutes: args.waitMinutes ?? 9}
+if (!Number.isSafeInteger(settings.waitMinutes) || settings.waitMinutes < 0) {
+  throw Error('Use a nonnegative whole number of minutes for lane waits.')
+}
 let empty = 0
 let pending
 
@@ -45,6 +48,7 @@ function usable(result, schema) {
   if (!result) return false
   if (schema === snapshot) {
     if (typeof result.id !== 'string' || !Number.isSafeInteger(result.count) ||
+        typeof result.cursor !== 'string' || !/^[a-f0-9]{64}$/.test(result.cursor) ||
         result.count < 0 || !Array.isArray(result.items)) return false
     const tracks = result.items.flatMap(item => item?.tracks)
     return tracks.every(validTrack) && new Set(tracks).size === tracks.length &&
@@ -92,6 +96,11 @@ while (true) {
   // A receipt that leaves a member ready may reflect a queue rollback.
   // Reconcile once and preserve repeated discrepancies for the coordinator.
   const inputs = item => item.implementationWaitFor ?? item.waitFor
+  // A prepared handoff can leave the lane while somebody else delivers it.
+  const active = new Set(state.items.flatMap(item => item.tracks))
+  for (let i = stalled.length - 1; i >= 0; i--) {
+    if (stalled[i].deliveryOnly && !active.has(stalled[i].track)) stalled.splice(i, 1)
+  }
   const ready = state.items.filter(item => !inputs(item).length).map(item => ({
     ...item,
     tracks: item.tracks.filter(track => {
@@ -110,13 +119,19 @@ while (true) {
   })).filter(item => item.tracks.length)
   if (!state.items.length) break
   if (!ready.length) {
-    if (stalled.length) return {lane, results, stalled, waiting: state.items}
-    const blockers = [...new Set(state.items.flatMap(inputs))].sort()
+    const blocked = new Map(stalled.map(entry => [entry.track, entry]))
+    const dependencies = state.items.flatMap(item => item.tracks.flatMap(track => {
+      const entry = blocked.get(track)
+      if (!entry) return inputs(item)
+      return entry.deliveryOnly ? item.waitFor : []
+    }))
+    if (!dependencies.length) return {lane, results, stalled, waiting: state.items}
+    const blockers = [...new Set(dependencies)].sort()
     const message = lane + ' waiting for ' + blockers.join(', ')
     if (message !== lastWait) log(message)
     lastWait = message
     if (!settings.waitMinutes) return {lane, results, stalled, waiting: state.items}
-    after = ' --wait-minutes ' + settings.waitMinutes
+    after = ' --wait-minutes ' + settings.waitMinutes + ' --after-lane ' + state.cursor
     continue
   }
   after = ''

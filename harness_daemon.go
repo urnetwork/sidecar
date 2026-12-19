@@ -425,8 +425,10 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	person := func(ctx context.Context, call *DaemonCall) bool {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
+	remote := newHarnessDaemonRemote(person, source.presence, source.hosted)
 	methods := []*DaemonMethod{
-		harnessRemoteDaemonMethod(person, source.presence, source.hosted),
+		remote.method(),
+		remote.deviceReadMethod(source),
 		{
 			Name: HarnessDaemonMethodMemory, Network: true, Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
