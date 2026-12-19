@@ -32,7 +32,7 @@ func (self *AttachedHarnessHost) active(ctx context.Context, relay *AttachedHarn
 		return nil, nil, nil, nil, nil, err
 	}
 	card, thread, err := active.latest(ctx, vault)
-	if err != nil || card.finished() || !card.started || active.key != session.key() {
+	if err != nil || card.finished() || !card.started || active.key != session.key() || !self.holdsSession(ctx, vault, session) {
 		return nil, nil, nil, nil, nil, errAttachedStale
 	}
 	return vault, session, active, card, thread, nil
@@ -195,20 +195,28 @@ func (self *AttachedHarnessHost) PermissionFor(ctx context.Context, relay *Attac
 	if err != nil || held == nil {
 		return "", err
 	}
-	for {
-		answer, wait, err := self.decision(ctx, relay, name, path, held, id, deadline)
-		if err != nil || answer != "" {
-			return answer, err
+	wait := &HarnessWait{Row: "K-38", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsRun,
+		On: "the attached session's permission prompt", Deadline: deadline}
+	var answer string
+	expired := func() error { return errors.New("permission remains at the session") }
+	read := func(ctx context.Context) (time.Duration, error) {
+		decision, delay, err := self.decision(ctx, relay, name, path, held, id, deadline)
+		if err != nil {
+			return 0, err
 		}
-		if wait <= 0 {
-			return "", errors.New("permission remains at the session")
+		if decision != "" {
+			answer = decision
+			return 0, ctx.Err()
 		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-self.clock.After(wait):
+		if delay <= 0 {
+			return 0, expired()
 		}
+		return delay, nil
 	}
+	if err := waitAttached(ctx, self.clock, wait, read, expired); err != nil {
+		return "", err
+	}
+	return answer, nil
 }
 
 // The host may acknowledge waiting requests without taking a slot. This

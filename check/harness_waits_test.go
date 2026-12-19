@@ -19,6 +19,15 @@ import (
 // Exceptions bind one operation to a specific file and function. A second receive
 // added to the function still needs its own reason.
 var harnessWaitExceptions = map[string]string{
+	"harness_attached_daemon.go:DaemonRunsMethods:<-call.SessionDone":              "Revoke the app control when its daemon session disconnects.",
+	"harness_attached_daemon.go:DaemonRunsMethods:<-ctx.Done()":                    "A completed control call releases its disconnect watcher.",
+	"harness_session_lease.go:maintain:<-self.ctx.Done()":                          "Stop the lease service on cancellation even while the session is idle.",
+	"harness_session_lease.go:maintain:<-self.vault.swapped":                       "An enrollment change terminates the former lease writer.",
+	"harness_session_lease.go:maintain:<-ClockAfterAt(self.claims.clock, renewAt)": "Wake the independent lease writer before its expiry.",
+	"harness_session_lease.go:release:<-self.done":                                 "Join the canceled writer before releasing its last signed version.",
+	"harness_session_claim_e2e.go:Interrupt:<-self.held.done":                      "The isolated DEC-6 fixture joins the interrupted renewal service.",
+	"harness_session_claim_e2e.go:Interrupt:<-ctx.Done()":                          "The fixture can cancel teardown without publishing a release.",
+
 	"harness_agent.go:Close:self.jobs.workers.Wait()":                          "Join tool workers after lifetime cancellation before reclaiming the workspace.",
 	"harness_agent.go:Close:self.summaries.Wait()":                             "Join the canceled provisional summary after the owning turn has stopped.",
 	"harness_job.go:runJobCall:<-job.foreground":                               "Receive the single tool result or K-21 and K-23 job receipt after admission.",
@@ -212,6 +221,33 @@ func TestHarnessWaitsCatchPlantedReceive(t *testing.T) {
 	for i, operation := range expected {
 		if !strings.Contains(findings[i], path+":"+operation) {
 			t.Errorf("finding: %s", findings[i])
+		}
+	}
+}
+
+// A lifecycle allowance cannot authorize a task wait, another receive,
+// or the same expression moved to a different path.
+func TestHarnessWaitsKeepSessionLifecycleSeparate(t *testing.T) {
+	const path = "harness_session_lease.go"
+	const source = `package sidecar
+	func (self *worker) maintain() {
+		select { case <-self.ctx.Done(): case <-task: }
+	}
+	func (self *worker) taskWait() { <-self.ctx.Done() }`
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, path, source, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range []string{path, "harness_attached_tools.go"} {
+		findings := harnessWaitFindings(candidate, files, file)
+		want := 3
+		if candidate == path {
+			want = 2
+		}
+		body := strings.Join(findings, "\n")
+		if len(findings) != want || !strings.Contains(body, "<-task in maintain") || !strings.Contains(body, "<-self.ctx.Done() in taskWait") {
+			t.Fatalf("%s findings %v", candidate, findings)
 		}
 	}
 }

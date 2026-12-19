@@ -81,6 +81,13 @@ func TestGuardRefusesItsTable(t *testing.T) {
 		{name: "device offers read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "offers/one.json")},
 		{name: "device offers write", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "offers/one.json"), refused: true},
 		{name: "device offers removal", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoDelete, "", "offers"), refused: true},
+		{name: "native lease", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "session-claims/x"), refused: true},
+		{name: "attached lease", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "session-claims/attached/x"), refused: true},
+		{name: "lease folder removal", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoDelete, "", "session-claims"), refused: true},
+		{name: "lease list", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoList, "", "session-claims/"), refused: true},
+		{name: "lease search", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoSearch, "", "session-claims/attached"), refused: true},
+		{name: "unrelated lease name", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "session-claims-old/x")},
+		{name: "unrelated repo", target: testRepoTarget(protocol.RepoKind_REPO_KIND_GENERAL, McpRepoWrite, "", "session-claims/x")},
 		{name: "another vault path written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "notes/x")},
 
 		{name: "a mailbox's vault entry read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "vault/m1"), refused: true},
@@ -228,6 +235,23 @@ var testRepoReaches = []struct {
 	{reach: "search_status", operation: McpRepoName},
 	{reach: "ur://evs read", operation: McpRepoRead},
 	{reach: "ur://evs subscribe", operation: McpRepoRead},
+}
+
+// A parent listing and a stale search hit are two ways to reach a lease
+// without submitting its path to the tool. Both must omit the whole family.
+func TestGuardOmitsSessionClaims(t *testing.T) {
+	vault := protocol.RepoKind_REPO_KIND_VAULT
+	hide := []string{"session-claims", "session-claims/", "session-claims/one", "session-claims/attached",
+		"session-claims/attached/two", "./session-claims/one", "x/../session-claims/y", "/session-claims/one", "session-claims/../notes"}
+	show := []string{"", "notes", "session-claims-old/x", "x/session-claims", "offers/device.json"}
+	for _, op := range []McpRepoOperation{McpRepoList, McpRepoSearch, McpRepoRead} {
+		rows := McpGuardOmit(slices.Concat(show, hide), func(path string) McpTarget {
+			return testRepoTarget(vault, op, "", path)
+		})
+		if !slices.Equal(rows, show) {
+			t.Fatal("unexpected lease visibility", op)
+		}
+	}
 }
 
 // QD-673: every evs tool, search tool and the ur://evs resource is refused on a mailbox's vault/ family, on any ref and

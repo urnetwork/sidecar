@@ -458,12 +458,14 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
-	tokens          harnessJobTokens
-	hosts           *HarnessHostPool
-	workspaceRate   harnessVolumeRate
-	firstPassWake   func()
-	deadlineZone    *time.Location
-	durations       harnessDurationHistory
+	tokens        harnessJobTokens
+	hosts         *HarnessHostPool
+	workspaceRate harnessVolumeRate
+	firstPassWake func()
+	deadlineZone  *time.Location
+	durations     harnessDurationHistory
+	// Shared claims are installed on every Sidecar before activation.
+	sessionClaims   *harnessSessionClaims
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
 	log             Logger

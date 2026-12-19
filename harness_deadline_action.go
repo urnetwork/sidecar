@@ -298,7 +298,7 @@ type harnessParkedDeadlineKey struct{}
 // Apply the run limit to cancellable waits. A parked approval can extend
 // its call alone. Streams already decoding finish before the next boundary.
 // Journal writes must finish their durable append or return their own error.
-func (self *harnessAgent) waitLimit(ctx context.Context, wait *HarnessWait) (<-chan struct{}, *harnessTimedAction) {
+func (self *harnessAgent) waitLimit(ctx context.Context, wait *HarnessWait, interrupt func(error)) (<-chan struct{}, *harnessTimedAction) {
 	if ctx.Value(harnessParkedDeadlineKey{}) != nil || wait.Cause == HarnessWaitApproval {
 		return nil, nil
 	}
@@ -312,5 +312,8 @@ func (self *harnessAgent) waitLimit(ctx context.Context, wait *HarnessWait) (<-c
 	}
 	first := reading.FirstReady.IsZero() && (self.spec == nil || !self.spec.laterStep)
 	fired := make(chan struct{})
-	return fired, self.watchRunLimit(first, func() { close(fired) })
+	return fired, self.watchRunLimit(first, func() {
+		interrupt(ErrHarnessWaitDeadline)
+		close(fired)
+	})
 }

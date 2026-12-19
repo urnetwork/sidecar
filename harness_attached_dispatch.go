@@ -93,6 +93,9 @@ func (self *AttachedHarnessHost) forget(name string) {
 		self.release(session, id)
 	}
 	delete(self.sessions, name)
+	if session.claim != nil {
+		session.claim.lease.release()
+	}
 }
 
 // A host can answer only its own authenticated agent's direct thread.
@@ -134,6 +137,9 @@ func (self *attachedVault) reply(ctx context.Context, card *attachedCard, respon
 // All dispatches, including a queued turn, recheck the device, model,
 // effort, release path, recipient, assurance and disclosure.
 func (self *AttachedHarnessHost) checkTask(ctx context.Context, vault *attachedVault, session *attachedHostSession, card *attachedCard) error {
+	if !self.holdsSession(ctx, vault, session) {
+		return errAttachedStale
+	}
 	row := session.session
 	msg := card.opening.Message
 	task := msg.Run
@@ -343,9 +349,16 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 	if err := session.hook.RecordStart(ctx, origin); err != nil {
 		return nil, errors.Join(err, self.refuse(ctx, vault, session, card, err))
 	}
+	if !self.holdsSession(ctx, vault, session) {
+		return nil, self.refuse(ctx, vault, session, card, errAttachedStale)
+	}
 	if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "started", Path: session.session.Path}, AgentMessageId{}); err != nil {
 		self.release(session, id)
 		return nil, err
+	}
+	if !self.holdsSession(ctx, vault, session) {
+		self.release(session, id)
+		return nil, errAttachedStale
 	}
 	held.last = self.clock.Now()
 	task := card.opening.Message.Run
@@ -380,6 +393,10 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 	vault, err := self.vault()
 	if err != nil {
 		return nil, err
+	}
+	if !self.holdsSession(ctx, vault, session) {
+		self.forget(name)
+		return nil, errors.Join(errAttachedStale, self.publish(ctx))
 	}
 	before := session.waiting()
 	defer func() {

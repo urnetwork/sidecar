@@ -18,6 +18,8 @@ import (
 // Facts from the verified handshake and the daemon's own process table.
 // The agent label is the registered card base, not a routing instruction.
 type AttachedHarnessRelay struct {
+	// Daemon-only proof of this process incarnation and open handshake.
+	Current func() bool
 	// The verified stream, present only after a compatible legacy handshake.
 	Channel   func(string) error
 	NetworkId Id
@@ -59,6 +61,7 @@ type AttachedHarnessHook struct {
 
 // The host projection kept until the associated relay closes.
 type attachedHostSession struct {
+	claim        *attachedSessionClaim
 	registration Id
 	watch        *AttachedHarnessWatch
 	wakeUntil    time.Time
@@ -71,6 +74,7 @@ type attachedHostSession struct {
 // A single writer. The lock serializes publications with closure, including
 // an in-progress periodic write, so a stale snapshot cannot resurrect a session.
 type AttachedHarnessHost struct {
+	claims         *harnessSessionClaims
 	finishObserver attachedFinishObserver
 	inspections    map[*attachedFinishReservation]struct{}
 	finishing      map[Id]*attachedFinishReservation
@@ -141,7 +145,12 @@ func (self *Sidecar) NewAttachedHarnessHost() (*AttachedHarnessHost, error) {
 		}
 		return registration.Name, nil
 	}
-	return &AttachedHarnessHost{sessions: map[string]*attachedHostSession{}, clock: vault.agents.clock, vault: self.attachedVault,
+	settings := self.settings.Harness
+	if settings == nil {
+		settings = DefaultHarnessSettings()
+	}
+	claims := &harnessSessionClaims{open: self.sessionClaimVault, clock: vault.agents.clock, settings: settings}
+	return &AttachedHarnessHost{claims: claims, sessions: map[string]*attachedHostSession{}, clock: vault.agents.clock, vault: self.attachedVault,
 		register: register, eligible: self.attachedGatewayClear, consent: func(ctx context.Context, binary string) error {
 			check, err := self.ComputeDisclosureCheck()
 			if err != nil {
@@ -166,6 +175,9 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	}
 	previous := self.sessions[event.Session]
 	if previous != nil && previous.relay != relay {
+		if previous.claim != nil && previous.claim.lease.verify(ctx) {
+			return &SessionClaimHeldError{Holder: previous.claim.device}
+		}
 		return errAttachedSession
 	}
 	if event.End || event.Version != "" && event.Version != relay.Version {
@@ -181,6 +193,16 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	vault, err := self.vault()
 	if err != nil {
 		return err
+	}
+	if previous != nil && !self.holdsSession(ctx, vault, previous) {
+		self.forget(event.Session)
+		return errors.Join(errAttachedStale, self.publish(ctx))
+	}
+	// SessionStart is a new adapter registration, even if its process,
+	// session label and member are unchanged. It must reacquire the CAS.
+	if previous != nil && event.Start {
+		self.forget(event.Session)
+		previous = nil
 	}
 	hook := *event
 	hook.Paths = slices.Clone(event.Paths)
@@ -228,11 +250,26 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		}
 		return errAttachedSession
 	}
+	var registration Id
+	installed := false
+	var claim *attachedSessionClaim
 	if previous == nil {
+		registration = NewId()
+		claim, err = self.claimSession(ctx, vault, relay, hook.Session, registration)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if claim != nil && !installed {
+				claim.lease.release()
+			}
+		}()
 		name, err = self.register(ctx, vault, relay, &hook)
 		if err != nil {
 			return err
 		}
+	} else {
+		registration, claim = previous.registration, previous.claim
 	}
 	description := &attachedRelay{binary: relay.Binary, agent: name, clientName: relay.Client, version: relay.Version,
 		networkId: relay.NetworkId, sidecarId: vault.place.sidecarId, live: true}
@@ -249,26 +286,20 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	if !session.valid(vault.agents.settings) {
 		return errAttachedSession
 	}
-	current := &attachedHostSession{relay: relay, hook: hook, session: session}
-	if previous == nil || event.Start {
-		current.registration = NewId()
-	} else {
-		current.registration = previous.registration
-	}
+	current := &attachedHostSession{relay: relay, hook: hook, session: session, registration: registration, claim: claim}
 	if previous != nil {
-		if event.Start {
-			self.forgetFinish(event.Session)
-		}
 		current.tasks = previous.tasks
-		if !event.Start {
-			current.watch = previous.watch
-			if event.Notification {
-				current.wakeUntil = previous.wakeUntil
-				session.Idle = previous.session.Idle
-			}
+		current.watch = previous.watch
+		if event.Notification {
+			current.wakeUntil = previous.wakeUntil
+			session.Idle = previous.session.Idle
 		}
 	}
 	self.sessions[hook.Session] = current
+	installed = true
+	if previous == nil {
+		self.watchClaim(claim)
+	}
 	self.arm()
 	return self.publish(ctx)
 }
@@ -307,7 +338,7 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 	}
 	sessions := []*attachedSession{}
 	for key, row := range self.sessions {
-		if !self.eligible(ctx, vault, row.relay) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
+		if !self.holdsSession(ctx, vault, row) || !self.eligible(ctx, vault, row.relay) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
 			self.forget(key)
 			continue
 		}

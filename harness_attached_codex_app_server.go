@@ -25,19 +25,20 @@ type AttachedCodexTransport interface {
 
 // All operations for one thread run serially in its local event loop.
 type AttachedCodexThread struct {
-	host       *AttachedHarnessHost
-	relay      *AttachedHarnessRelay
-	link       AttachedCodexTransport
-	session    string
-	model      string
-	effort     string
-	request    uint64
-	task       AgentThreadId
-	turn       string
-	last       string
-	limit      string
-	canRestore bool
-	requests   map[uint64]bool
+	registration Id
+	host         *AttachedHarnessHost
+	relay        *AttachedHarnessRelay
+	link         AttachedCodexTransport
+	session      string
+	model        string
+	effort       string
+	request      uint64
+	task         AgentThreadId
+	turn         string
+	last         string
+	limit        string
+	canRestore   bool
+	requests     map[uint64]bool
 }
 
 // Refuse a peer that does not currently host this specific open thread.
@@ -49,13 +50,33 @@ func (self *AttachedHarnessHost) CodexThread(ctx context.Context, relay *Attache
 	if err != nil || !self.eligible(ctx, vault, relay) || !vault.paths.enabled("codex", relay.Version, "app-server") {
 		return nil, errAttachedSession
 	}
-	return &AttachedCodexThread{host: self, relay: relay, session: hook.Session, model: hook.Model, effort: hook.Effort, link: link}, nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	row := self.sessions[hook.Session]
+	if row == nil || row.relay != relay || row.session.Path != "app-server" || !self.holdsSession(ctx, vault, row) {
+		return nil, errAttachedSession
+	}
+	return &AttachedCodexThread{host: self, registration: row.registration, relay: relay, session: hook.Session, model: hook.Model, effort: hook.Effort, link: link}, nil
+}
+
+// A thread id and process can survive a second registration. Bind the
+// adapter to the original lease before and after transport calls.
+func (self *AttachedCodexThread) current(ctx context.Context) bool {
+	if ctx.Err() != nil || !self.link.Hosted(ctx, self.relay.Process, self.session) {
+		return false
+	}
+	self.host.stateLock.Lock()
+	defer self.host.stateLock.Unlock()
+	vault, err := self.host.vault()
+	row := self.host.sessions[self.session]
+	return err == nil && row != nil && row.registration == self.registration &&
+		row.relay == self.relay && row.session.Path == "app-server" && self.host.holdsSession(ctx, vault, row)
 }
 
 // Require one complete bounded reply to this request. Reject duplicate
 // fields, unknown revisions and responses from unrelated requests.
 func (self *AttachedCodexThread) exchange(ctx context.Context, method string, params any, result any) error {
-	if ctx.Err() != nil || !self.link.Hosted(ctx, self.relay.Process, self.session) {
+	if !self.current(ctx) {
 		return errAttachedSession
 	}
 	self.request += 1
@@ -74,7 +95,7 @@ func (self *AttachedCodexThread) exchange(ctx context.Context, method string, pa
 	}
 	strict := jsonv2.RejectUnknownMembers(true)
 	if len(response) > DefaultAttachedHarnessSettings().OfferMaxByteCount || jsonv2.Unmarshal(response, &reply, strict) != nil || reply.Protocol != "2.0" || reply.Id != self.request ||
-		len(reply.Result) == 0 || string(reply.Result) == "null" || jsonv2.Unmarshal(reply.Result, result, strict) != nil || !self.link.Hosted(ctx, self.relay.Process, self.session) {
+		len(reply.Result) == 0 || string(reply.Result) == "null" || jsonv2.Unmarshal(reply.Result, result, strict) != nil || !self.current(ctx) {
 		return errAttachedSession
 	}
 	return nil
@@ -117,7 +138,7 @@ func (self *AttachedCodexThread) Models(ctx context.Context, canRestore bool) ([
 // A selected request can be consumed once. Any ambiguous delivery
 // closes this attempt instead of also handing the task to a fallback.
 func (self *AttachedCodexThread) Start(ctx context.Context) error {
-	if self.task != (AgentThreadId{}) || !self.link.Hosted(ctx, self.relay.Process, self.session) {
+	if self.task != (AgentThreadId{}) || !self.current(ctx) {
 		return errAttachedSession
 	}
 	route, err := self.host.Route(ctx, self.relay, self.session)
@@ -155,7 +176,7 @@ func (self *AttachedCodexThread) Start(ctx context.Context) error {
 
 // Only controls signed by this task's original sender can reach its turn.
 func (self *AttachedCodexThread) Control(ctx context.Context) error {
-	if self.turn == "" || !self.link.Hosted(ctx, self.relay.Process, self.session) {
+	if self.turn == "" || !self.current(ctx) {
 		return errAttachedSession
 	}
 	action, err := self.host.Control(ctx, self.relay, self.session, "app-server", false)
@@ -175,7 +196,7 @@ func (self *AttachedCodexThread) Control(ctx context.Context) error {
 // tool as the assistant's message. Restore the previous pair before the
 // task can make the device queue available again.
 func (self *AttachedCodexThread) Changed(ctx context.Context, thread, turn, method, value string) error {
-	if self.turn == "" || thread != self.session || turn != self.turn || !self.link.Hosted(ctx, self.relay.Process, thread) {
+	if self.turn == "" || thread != self.session || turn != self.turn || !self.current(ctx) {
 		return errAttachedSession
 	}
 	switch method {
@@ -233,7 +254,7 @@ type AttachedCodexApproval interface {
 // command and file prompts are relayed. Outward calls keep their gates.
 func (self *AttachedCodexThread) Approval(ctx context.Context, peer AttachedCodexApproval, id uint64, thread, turn, method, display string) error {
 	if peer == nil || id == 0 || self.turn == "" || thread != self.session || turn != self.turn || self.requests[id] ||
-		!self.link.Hosted(ctx, self.relay.Process, thread) || !peer.Pending(ctx, id, thread, turn) {
+		!self.current(ctx) || !peer.Pending(ctx, id, thread, turn) {
 		return errAttachedSession
 	}
 	var tool string
@@ -250,7 +271,7 @@ func (self *AttachedCodexThread) Approval(ctx context.Context, peer AttachedCode
 	if err != nil {
 		return err
 	}
-	if answer != "allow" && answer != "deny" || ctx.Err() != nil || !self.link.Hosted(ctx, self.relay.Process, thread) || !peer.Resolve(ctx, id, thread, turn, answer) {
+	if answer != "allow" && answer != "deny" || !self.current(ctx) || !peer.Resolve(ctx, id, thread, turn, answer) {
 		return errAttachedStale
 	}
 	return nil

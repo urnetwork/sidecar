@@ -82,6 +82,10 @@ type SessionRunSize struct {
 	ErasedCount   int `json:"erased_count,omitempty"`
 	// Open in this device's Harness now.
 	Open bool `json:"open,omitempty"`
+	// The current verified claim, independent of Open and WriterSidecarId.
+	// Without ClaimKnown neither a missing list nor an old peer means free.
+	ClaimKnown bool     `json:"claim_known,omitempty"`
+	ClaimedBy  []string `json:"claimed_by,omitempty"`
 }
 
 // The bytes a run's history holds in all.
@@ -255,6 +259,11 @@ func (self *SessionStorage) Sizes(ctx context.Context, filter *SessionSizesFilte
 	if filter.Tree && filter.RunId != nil {
 		if sizes.Tree, err = self.tree(ctx, vaultId, *filter.RunId); err != nil {
 			return nil, err
+		}
+	}
+	if self.harness != nil {
+		if harness := self.harness(); harness != nil {
+			harness.sessionClaims.project(ctx, sizes)
 		}
 	}
 	return sizes, nil

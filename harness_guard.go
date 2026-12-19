@@ -14,6 +14,7 @@
 //	writes          evs_write and evs_delete on repos of kind config, mailcfg, secret and directory
 //	harness config  evs_write and evs_delete on a vault's harness/ path (QD-104)
 //	editor draft    every access to the person’s drafts in their vault
+//	session leases  vault claims, including the attached session directory, are private to the daemon (QD-2094, QD-2166)
 //	mailbox vault   every evs and search call on a mailbox's vault/ family, its directory and shards as well as its
 //	                entries (QD-673)
 //	inbox settings  the member's private preferences in the mailbox (QD-1727)
@@ -44,6 +45,7 @@ package sidecar
 
 import (
 	"errors"
+	"path"
 	"slices"
 	"strings"
 
@@ -145,6 +147,7 @@ const (
 	harnessGuardRowEditorDraft     = "editor draft"
 	harnessGuardRowHostStatus      = "host status"
 	harnessGuardRowOffers          = "session offers"
+	harnessGuardRowLeases          = "session leases"
 	harnessGuardRowMailboxVault    = "mailbox vault"
 	harnessGuardRowInboxSettings   = "inbox settings"
 	harnessGuardRowRecipients      = "recipients"
@@ -292,6 +295,13 @@ var harnessGuardRows = []harnessGuardRow{
 		refuses: func(target *harnessGuardTarget) bool {
 			return target.Kind == harnessTargetRepo && target.repoWrite() && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
 				(target.Path == "offers" || strings.HasPrefix(target.Path, "offers/"))
+		},
+	},
+	{
+		refusal: newHarnessGuardRefusal(harnessGuardRowLeases, "only the device daemon accesses session leases"),
+		refuses: func(target *harnessGuardTarget) bool {
+			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
+				(harnessGuardFamily(target.Path, "session-claims") || harnessGuardFamily(path.Clean("/"+target.Path), "/session-claims"))
 		},
 	},
 	{

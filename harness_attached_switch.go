@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 var errAttachedPending = errors.New("withdrawal_pending")
@@ -82,36 +83,32 @@ func (self *attachedVault) awaitWithdrawal(ctx context.Context, opening *AgentMe
 	if timeout <= 0 || interval <= 0 {
 		return errAttachedPending
 	}
-	expired := make(chan struct{})
-	stop := self.agents.clock.AfterFunc(timeout, func() { close(expired) })
-	defer stop()
 	deadline := self.agents.clock.Now().Add(timeout)
-	for {
+	// Bound only the local observation. The queued task stays pending
+	// until its own session signs an exact withdrawal or start.
+	wait := &HarnessWait{Row: "K-35", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsCall,
+		On: "the attached session's withdrawal receipt", Deadline: deadline}
+	read := func(ctx context.Context) (time.Duration, error) {
 		thread, err := self.agents.Thread(ctx, opening.RepoId, opening.Message.Thread)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		current, err := self.card(ctx, thread, nil)
 		if err != nil || current.started || !current.withdrawing {
-			return errAttachedStale
+			return 0, errAttachedStale
 		}
 		if !self.agents.clock.Now().Before(deadline) {
-			return errAttachedPending
+			return 0, errAttachedPending
 		}
 		if current.finished() {
 			if !current.withdrawnBy(opening) {
-				return errAttachedStale
+				return 0, errAttachedStale
 			}
-			return ctx.Err()
+			return 0, ctx.Err()
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-expired:
-			return errAttachedPending
-		case <-self.agents.clock.After(interval):
-		}
+		return interval, ctx.Err()
 	}
+	return waitAttached(ctx, self.agents.clock, wait, read, func() error { return errAttachedPending })
 }
 
 // Recheck the exact admission immediately before each action. A second
