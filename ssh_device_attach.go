@@ -9,7 +9,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"fmt"
 	"net"
 	"strings"
@@ -27,6 +26,12 @@ func sshJoinedRun(link HarnessAttachLink) Id {
 		return native.joinOnly
 	}
 	return Id{}
+}
+
+// net.Conn interprets absolute deadlines on the real transport clock.
+// Enrollment and grant validity still use the verified configuration clock.
+func sshTransportDeadline(timeout time.Duration) time.Time {
+	return RealClock{}.Now().Add(timeout)
 }
 
 // Local identity and non-exporting signer bound to the enrollment at open.
@@ -94,12 +99,8 @@ type sshDeviceGrant struct {
 // The owner of a plain registered Ed25519 key. Certificates, even
 // certificates of a registered key, are outside the endpoint's protocol.
 func sshDeviceKeyMatches(state *ConfigState, key ssh.PublicKey, expected Id, at int64) bool {
-	crypto, ok := key.(ssh.CryptoPublicKey)
-	if !ok || key.Type() != ssh.KeyAlgoED25519 || expected == (Id{}) {
-		return false
-	}
-	public, ok := crypto.CryptoPublicKey().(ed25519.PublicKey)
-	if !ok || len(public) != ed25519.PublicKeySize {
+	public, ok := sshPlainDeviceKey(key)
+	if !ok || expected == (Id{}) {
 		return false
 	}
 	owner, live := sshRegisteredOwner(state, public, at)
@@ -222,7 +223,7 @@ func (self *sshDeviceLink) Read(p []byte) (int, error) {
 func (self *sshDeviceLink) received(n int) {
 	if n > 0 {
 		self.read.Add(uint64(n))
-		self.conn.SetDeadline(time.Now().Add(self.idle))
+		self.conn.SetDeadline(sshTransportDeadline(self.idle))
 	}
 }
 
@@ -253,7 +254,7 @@ func (self *sshDeviceLink) sendShaped(request *enclaveStreamWrite) (int, error) 
 func (self *sshDeviceLink) sent(n int) {
 	if n > 0 {
 		self.written.Add(uint64(n))
-		self.conn.SetDeadline(time.Now().Add(self.idle))
+		self.conn.SetDeadline(sshTransportDeadline(self.idle))
 	}
 }
 

@@ -9,7 +9,6 @@ package sidecar
 import (
 	"context"
 	"net"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
@@ -100,7 +99,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		}
 	}()
 	idle := self.settings.SessionIdleTimeout
-	if !sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || idle <= 0 || sign == nil || ctx.Err() != nil || conn.SetDeadline(time.Now().Add(idle)) != nil {
+	if !sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || idle <= 0 || sign == nil || ctx.Err() != nil || conn.SetDeadline(sshTransportDeadline(idle)) != nil {
 		return nil, ErrSshDeviceKeyRefused
 	}
 	grant := &sshDeviceGrant{

@@ -585,14 +585,24 @@ func NewSshKeyRegistry(client *ConfigClient) *SshKeyRegistry {
 	return &SshKeyRegistry{client: client}
 }
 
-// The unique standing sidecar that registered the offered Ed25519 public key.
-func (self *SshKeyRegistry) Sidecar(key ssh.PublicKey) (Id, bool) {
+// Both registry and attachment checks require a plain SSH Ed25519 key.
+// An SSH certificate cannot stand in for the registered key.
+func sshPlainDeviceKey(key ssh.PublicKey) (ed25519.PublicKey, bool) {
 	cryptoKey, ok := key.(ssh.CryptoPublicKey)
 	if !ok || key.Type() != ssh.KeyAlgoED25519 {
-		return Id{}, false
+		return nil, false
 	}
 	raw, ok := cryptoKey.CryptoPublicKey().(ed25519.PublicKey)
 	if !ok || len(raw) != ed25519.PublicKeySize {
+		return nil, false
+	}
+	return raw, true
+}
+
+// The unique standing sidecar that registered the offered Ed25519 public key.
+func (self *SshKeyRegistry) Sidecar(key ssh.PublicKey) (Id, bool) {
+	raw, ok := sshPlainDeviceKey(key)
+	if !ok {
 		return Id{}, false
 	}
 	state, at := self.current()

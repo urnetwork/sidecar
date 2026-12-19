@@ -123,7 +123,7 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	idle := self.local.settings.SessionIdleTimeout
-	if idle <= 0 || conn.SetDeadline(time.Now().Add(idle)) != nil {
+	if idle <= 0 || conn.SetDeadline(sshTransportDeadline(idle)) != nil {
 		return ErrSshDeviceKeyRefused
 	}
 	var grant *sshDeviceGrant
