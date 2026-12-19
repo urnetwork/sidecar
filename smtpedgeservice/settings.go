@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/urnetwork/sidecar/internal/mailreport"
 )
 
 // An smtpedge.yml that cannot be served from. The wrapping error names the field, never its value.
@@ -280,6 +282,7 @@ type SmtpEdgeSettings struct {
 // The defaults every number here is read from. Root and ReportHostName stay empty, so these alone do
 // not pass Validate.
 func DefaultSmtpEdgeSettings() *SmtpEdgeSettings {
+	report := mailreport.DefaultSettings()
 	return &SmtpEdgeSettings{
 		PreambleTimeout:            30 * time.Second,
 		PreTlsTimeout:              5 * time.Minute,
@@ -302,21 +305,21 @@ func DefaultSmtpEdgeSettings() *SmtpEdgeSettings {
 		LeaseTimeout:               10 * time.Second,
 		SendLogMaxCount:            50000,
 		HaltEventMaxCount:          1000,
-		ReportHeaderByteCount:      64 * 1024,
-		ReportInflateByteCount:     8 * 1024 * 1024,
-		ReportInflateRatio:         100,
-		ReportNestingDepth:         32,
-		ReportMimeDepth:            8,
-		ReportMimePartCount:        32,
+		ReportHeaderByteCount:      report.HeaderBytes,
+		ReportInflateByteCount:     report.InflateBytes,
+		ReportInflateRatio:         report.InflateRatio,
+		ReportNestingDepth:         report.XmlDepth,
+		ReportMimeDepth:            report.MimeDepth,
+		ReportMimePartCount:        report.MimeParts,
 		ReportDkimSignatureCount:   8,
 		ReportDkimKeyRecordCount:   4,
 		ReportDkimRsaKeyBitCount:   4096,
 		ReportDnsTimeout:           30 * time.Second,
 		ReportJoinWindow:           10 * time.Minute,
 		ReportJoinSendMaxCount:     64,
-		ReportSealChunkByteCount:   64 * 1024,
+		ReportSealChunkByteCount:   report.ChunkBytes,
 
-		ReportAggregateValueMaxByteCount: 1024,
+		ReportAggregateValueMaxByteCount: report.ValueBytes,
 		ReportDkimRsaKeyMinBitCount:      1024,
 		ReportMessageIdMaxByteCount:      998,
 		ReportFeedbackTypeMaxByteCount:   32,

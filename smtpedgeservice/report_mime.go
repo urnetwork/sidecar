@@ -13,10 +13,11 @@ package smtpedgeservice
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"mime"
 	"strings"
+
+	"github.com/urnetwork/sidecar/internal/mailreport"
 )
 
 const (
@@ -31,7 +32,7 @@ var (
 
 // A report that cannot be read within the bounds, or is not shaped as the parser needs: it is dropped
 // and never stored. No error carries the report's text.
-var ErrSmtpReportRefused = errors.New("smtp report refused")
+var ErrSmtpReportRefused = mailreport.ErrSmtpReportRefused
 
 // One leaf part, its body borrowed from the raw report and never decoded here.
 type SmtpReportPart struct {

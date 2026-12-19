@@ -71,6 +71,8 @@ type MailSettings struct {
 	CheckInterval time.Duration
 	// Desktop DNS checks on held keys. A nonpositive interval suppresses the daily timer.
 	RecordsCheckInterval time.Duration
+	// Local report and approval bounds. Nil disables guided suggestions.
+	Guided *MailGuidedSettings
 	// How often it looks while the Sidecar holds nothing to bind yet: no evs component, or no verified state, which
 	// land without telling mail.
 	UnboundCheckInterval time.Duration
@@ -115,6 +117,7 @@ func DefaultMailSettings() *MailSettings {
 		ApprovalPendingMaxCount:     8,
 		CheckInterval:               5 * time.Minute,
 		RecordsCheckInterval:        24 * time.Hour,
+		Guided:                      DefaultMailGuidedSettings(),
 		UnboundCheckInterval:        30 * time.Second,
 		GroupWatchMaxCount:          64,
 		IndexerKeyTimeout:           10 * time.Second,

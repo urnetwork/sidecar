@@ -37,6 +37,10 @@ type MailDomain struct {
 	Device     string              `json:"device"`
 	Checked    int64               `json:"checked"`
 	Records    []*MailRecord       `json:"records"`
+
+	// Current uninterrupted customer verification in UTC milliseconds.
+	// Only active, unmanaged customer domains visible to an admin supply it.
+	VerifiedSince int64 `json:"verified_since,omitempty"`
 }
 
 // One authoritative finding and, where applicable, a repair on this device.
@@ -105,6 +109,11 @@ func (self *SidecarApi) requestMailRecords(ctx context.Context, method, path, op
 			!slices.Contains([]string{"label", "alias", "scope", "custom"}, domain.Kind) ||
 			!slices.Contains([]string{"hidden", "fix", "another_device", "ask_admin", "checking", "ours"}, domain.Prompt) ||
 			domain.Checked <= 0 || domain.Records == nil {
+			return nil, ErrSidecarApiReply
+		}
+		if domain.VerifiedSince < 0 || domain.VerifiedSince > domain.Checked || domain.VerifiedSince > 0 &&
+			(domain.Kind != "custom" || domain.Prompt == "ask_admin" || domain.Departed != 0 || domain.Management != "" ||
+				domain.Stage != "" || domain.Hold != "" || domain.Since != 0) {
 			return nil, ErrSidecarApiReply
 		}
 		for _, row := range domain.Records {

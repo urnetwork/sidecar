@@ -23,25 +23,16 @@ package smtpedgeservice
 import (
 	"context"
 	"crypto/hpke"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/internal/mailreport"
 )
 
-const (
-	smtpSealVersion = 1
-	smtpSealInfo    = "UR smtp 1.0 report"
-	// X-Wing's encapsulation.
-	smtpSealEncapsulationByteCount = 1120
-	// AES-128-GCM's tag.
-	smtpSealTagByteCount = 16
-)
-
-// A sealed copy that does not open: the wrong key, another row's copy, or bytes changed.
-var ErrSmtpSealedReportOpen = errors.New("smtp sealed report does not open")
+// The same refusal covers a mismatched row, wrong key and changed report.
+var ErrSmtpSealedReportOpen = mailreport.ErrSmtpSealedReportOpen
 
 // Where the intake learns a network's mail key: in a block, api's gate read surface (SmtpReportKeyGateSource,
 // plan-SMTP-report-seal-key decided as its option 1), which verifies the key against the network's rows before it
@@ -52,18 +43,6 @@ type SmtpReportKeySource interface {
 	// M7, or a newest drop key that fails a check. An error when the source cannot tell now, so the report is taken
 	// again later rather than dropped.
 	ReportSealKey(ctx context.Context, networkId sidecar.Id) ([]byte, error)
-}
-
-// One copy's associated data for a chunk.
-func smtpSealAad(networkId sidecar.Id, arrival time.Time, final bool) []byte {
-	aad := make([]byte, 0, 1+16+8+1)
-	aad = append(aad, smtpSealVersion)
-	aad = append(aad, networkId[:]...)
-	aad = binary.BigEndian.AppendUint64(aad, uint64(arrival.UnixMilli()))
-	if final {
-		return append(aad, 1)
-	}
-	return append(aad, 0)
 }
 
 // One copy being sealed, chunk by chunk. Not safe for concurrent use.
@@ -88,13 +67,13 @@ func newSmtpReportSealer(publicKey []byte, networkId sidecar.Id, arrival time.Ti
 	if err != nil {
 		return nil, fmt.Errorf("smtp report seal: the mail key: %w", err)
 	}
-	encapsulation, sender, err := hpke.NewSender(key, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(smtpSealInfo))
+	encapsulation, sender, err := hpke.NewSender(key, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(mailreport.Info))
 	if err != nil {
 		return nil, fmt.Errorf("smtp report seal: hpke setup: %w", err)
 	}
 	chunkCount := byteCount/chunkByteCount + 1
-	sealed := make([]byte, 0, 1+len(encapsulation)+byteCount+chunkCount*smtpSealTagByteCount)
-	sealed = append(sealed, smtpSealVersion)
+	sealed := make([]byte, 0, 1+len(encapsulation)+byteCount+chunkCount*mailreport.TagByteCount)
+	sealed = append(sealed, mailreport.Version)
 	sealed = append(sealed, encapsulation...)
 	return &smtpReportSealer{
 		sender:         sender,
@@ -111,7 +90,7 @@ func (self *smtpReportSealer) sealChunk(chunk []byte, final bool) {
 	if self.failed != nil {
 		return
 	}
-	ciphertext, err := self.sender.Seal(smtpSealAad(self.networkId, self.arrival, final), chunk)
+	ciphertext, err := self.sender.Seal(mailreport.Aad(self.networkId, self.arrival, final), chunk)
 	if err != nil {
 		self.failed = err
 		return
@@ -144,32 +123,7 @@ func (self *smtpReportSealer) finish() ([]byte, error) {
 	return self.sealed, nil
 }
 
-// A sealed copy's raw bytes, opened with the network mail key's private half for the row it belongs to, in chunks
-// of chunkByteCount. Readers open copies on their own devices (§15.8); this is the format's other half, kept beside
-// the sealer so the two cannot drift.
+// Keep intake interoperability checks on the same implementation as the device.
 func openSmtpSealedReport(privateKey hpke.PrivateKey, networkId sidecar.Id, arrival time.Time, sealed []byte, chunkByteCount int) ([]byte, error) {
-	if chunkByteCount <= 0 || len(sealed) < 1+smtpSealEncapsulationByteCount+smtpSealTagByteCount || sealed[0] != smtpSealVersion {
-		return nil, ErrSmtpSealedReportOpen
-	}
-	recipient, err := hpke.NewRecipient(sealed[1:1+smtpSealEncapsulationByteCount], privateKey, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(smtpSealInfo))
-	if err != nil {
-		return nil, ErrSmtpSealedReportOpen
-	}
-	ciphertext := sealed[1+smtpSealEncapsulationByteCount:]
-	blockByteCount := chunkByteCount + smtpSealTagByteCount
-	raw := make([]byte, 0, len(ciphertext))
-	for 0 < len(ciphertext) {
-		final := len(ciphertext) <= blockByteCount
-		block := ciphertext[:min(blockByteCount, len(ciphertext))]
-		if len(block) < smtpSealTagByteCount {
-			return nil, ErrSmtpSealedReportOpen
-		}
-		plaintext, err := recipient.Open(smtpSealAad(networkId, arrival, final), block)
-		if err != nil {
-			return nil, ErrSmtpSealedReportOpen
-		}
-		raw = append(raw, plaintext...)
-		ciphertext = ciphertext[len(block):]
-	}
-	return raw, nil
+	return mailreport.Open(privateKey, networkId, arrival, sealed, chunkByteCount)
 }
