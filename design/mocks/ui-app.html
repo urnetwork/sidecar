@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><a href="#accounts-devices-closed">Android · Closed</a><span>Connect · Account · Leaderboard · Support</span><a href="#accounts-devices-open">Open</a><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#storage">Storage and moves</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#storage">Storage and moves</a><a href="#pairing">Pairing and local mail</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -13090,6 +13090,481 @@ scan → brief · message</code>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>ST17 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-reserve-title">Provider enclave reserve</strong>This is the provider enclave’s disk countdown. It does not apply to your own cloud account or the hosted credit plan.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="pairing">
+<header>
+<h2>Pairing and local mail</h2>
+<p>See both sides of a pairing and what changes in Burner, Bot and the desktop menu. These numbers are examples. No device is paired here.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Pairing and local mail">
+<a href="#pairing-list"><b>ST18</b>Paired on this phone</a>
+<a href="#pairing-phone"><b>ST18</b>1 · Start on the phone</a>
+<a href="#pairing-laptop"><b>ST18</b>2 · Request on the laptop</a>
+<a href="#pairing-left"><b>ST18</b>3 · Number on sam-phone</a>
+<a href="#pairing-right"><b>ST18</b>4 · Number on sam-laptop</a>
+<a href="#pairing-wait"><b>ST18</b>One confirmation</a>
+<a href="#pairing-refused"><b>ST18</b>Mismatch on either device</a>
+<a href="#pairing-end"><b>ST18</b>Unpair on either device</a>
+<a href="#pairing-after"><b>ST18</b>After a store indexer</a>
+<a href="#pairing-inbox-alone"><b>B1</b>Not paired · Burner</a>
+<a href="#pairing-start-alone"><b>B2</b>Not paired · First run</a>
+<a href="#pairing-search-alone"><b>B5</b>Not paired · Search</a>
+<a href="#pairing-address-alone"><b>B8</b>Not paired · Password manager</a>
+<a href="#pairing-setup-alone"><b>B10</b>Not paired · Indexer</a>
+<a href="#pairing-inbox-paired"><b>B1</b>Paired · Burner</a>
+<a href="#pairing-start-paired"><b>B2</b>Paired · First run</a>
+<a href="#pairing-search-paired"><b>B5</b>Paired · Search</a>
+<a href="#pairing-address-paired"><b>B8</b>Paired · Password manager</a>
+<a href="#pairing-setup-paired"><b>B10</b>Paired · Indexer</a>
+<a href="#pairing-offline"><b>B5</b>Receiver offline</a>
+<a href="#pairing-disk"><b>B10</b>Persistent disk available</a>
+<a href="#pairing-nodisk"><b>B10</b>No eligible disk</a>
+<a href="#pairing-holder"><b>B11</b>Store enclave</a>
+<a href="#pairing-bridge"><b>BR2</b>In Bridge</a>
+<a href="#pairing-team"><b>A4</b>Before creating a Team</a>
+<a href="#pairing-bot"><b>T2</b>A paired computer in Bot</a>
+<a href="#pairing-runs"><b>T9</b>Runs by device</a>
+<a href="#pairing-tray"><b>D2</b>Desktop paired mark</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="pairing-list" aria-labelledby="pairing-list-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Paired devices</h3>
+<p>Paired devices reach each other’s services and agents. If you pair with the device receiving your mail, you can read it there. Each keeps its own storage.</p>
+<div class="ex-row"><span>sam-laptop<small>Paired 09 Dec · Online</small></span><b>Paired</b></div>
+<div class="ex-ops"><a class="ex-delete" href="#pairing-end">Unpair</a></div>
+<h4>Ended in the last 7 days</h4>
+<div class="ex-row"><span>build1<small>Ended 06 Dec</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#pairing-phone">Pair a device</a></div>
+<small>Keep this phone’s app open to pair or be reached.</small>
+<p>A store indexer keeps one storage for all your devices and replaces these pairings.</p>
+<div class="ex-ops"><a href="#storage-indexer">Choose a store indexer</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST18 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-list-title">Paired on this phone</strong>Offer pairing on a local Community or Pro island when this device holds it and no store indexer is designated. The Owner can choose a store indexer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-phone" aria-labelledby="pairing-phone-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Paired devices</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Pair a device</h3>
+<p>Open Pair a device on your other computer or phone. Keep both screens open.</p>
+<h4>Online · Studio</h4>
+<div class="ex-row"><span>sam-laptop<small>macOS · Holds its own storage</small></span><b>Available</b></div>
+<div class="ex-row"><span>build1<small>Linux · Holds its own storage</small></span><b>Available</b></div>
+<div class="ex-ops"><a class="ex-main" href="#pairing-laptop">Choose sam-laptop</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST18 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-phone-title">1 · Start on the phone</strong>Only show currently reachable devices on this network with their own islands.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="pairing-laptop" aria-labelledby="pairing-laptop-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Pair a device · sam-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>sam-phone wants to pair with this device</h3>
+<p>Studio · Check that you started this request on sam-phone. Both devices will keep their own storage.</p>
+<div class="ex-ops"><a class="ex-main" href="#pairing-right">Compare numbers</a><a href="#pairing-refused">Decline</a></div>
+</div>
+</div>
+<figcaption><small>ST18 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-laptop-title">2 · Request on the laptop</strong>A request by itself grants no access.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-left" aria-labelledby="pairing-left-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Pair a device · sam-phone</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Check that sam-laptop shows this number</h3>
+<code>19027 40162 53641 27088
+59381 92547 03576 42155
+65381 12345 89017 22203</code>
+<p>Compare all 12 groups on both devices. Confirm on each one.</p>
+<div class="ex-ops"><a class="ex-main" href="#pairing-wait">Numbers match</a><a href="#pairing-refused">Doesn’t match</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST18 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-left-title">3 · Number on sam-phone</strong>Read every group as five separate digits, preserving leading zeroes. Only the person on this device can confirm.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="pairing-right" aria-labelledby="pairing-right-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Pair a device · sam-laptop</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Check that sam-phone shows this number</h3>
+<code>19027 40162 53641 27088
+59381 92547 03576 42155
+65381 12345 89017 22203</code>
+<p>Compare all 12 groups on both devices. Confirm on each one.</p>
+<div class="ex-ops"><a class="ex-main" href="#pairing-wait">Numbers match</a><a href="#pairing-refused">Doesn’t match</a></div>
+</div>
+</div>
+<figcaption><small>ST18 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-right-title">4 · Number on sam-laptop</strong>Read every group as five separate digits, preserving leading zeroes. Only the person on this device can confirm.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-wait" aria-labelledby="pairing-wait-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Paired devices</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Waiting for the other device</h3>
+<div class="ex-row"><span>Here<small>Numbers match</small></span><b>Confirmed</b></div>
+<div class="ex-row"><span>Other device<small>Still checking</small></span><b>Waiting</b></div>
+<p>The devices aren’t paired yet. Keep both screens open.</p>
+<div class="ex-ops"><a href="#pairing-refused">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST18 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-wait-title">One confirmation</strong>Only after both people’s confirmations are recorded and each island admits the other can its screen say Paired.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-refused" aria-labelledby="pairing-refused-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Paired devices</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Pairing cancelled</h3>
+<p>The numbers didn’t match or the request ended. Neither device is paired. Check that you picked the right device.</p>
+<div class="ex-ops"><a class="ex-main" href="#pairing-phone">Start again</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST18 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-refused-title">Mismatch on either device</strong>The same outcome appears on both devices. A timeout, closed phone app or missing confirmation grants no access.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-end" aria-labelledby="pairing-end-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Paired devices</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Unpair sam-laptop?</h3>
+<p>This ends access in both directions. Each device keeps its own storage. Mail received on sam-laptop will no longer be available through this pairing.</p>
+<div class="ex-ops"><span class="ex-delete">Unpair</span><a href="#pairing-list">Cancel</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST18 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-end-title">Unpair on either device</strong>Revoke access here immediately. The other device revokes in return when it sees the revocation.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-after" aria-labelledby="pairing-after-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Paired devices</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Paired devices</h3>
+<p>A store indexer keeps one storage for all your devices and replaces these pairings.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST18 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-after-title">After a store indexer</strong>End pairings as devices join the store. Remove the Pair action.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-inbox-alone" aria-labelledby="pairing-inbox-alone-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner</h3>
+<span class="ex-tag ex-hold">Mail is on sam-laptop</span>
+<p>This device keeps its own storage.</p>
+<p>Pair to read your mail here.</p>
+<div class="ex-ops"><a class="ex-main" href="#pairing-phone">Pair</a><a href="#storage-indexer">Set up a store indexer</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B1 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-inbox-alone-title">Not paired · Burner</strong>Keep the current receiver visible. The paired list reads it live.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-start-alone" aria-labelledby="pairing-start-alone-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your first inbox</h3>
+<span class="ex-tag ex-hold">Mail is on sam-laptop</span>
+<p>This device keeps its own storage.</p>
+<p>To reach this inbox, open Pair a device on both devices.</p>
+<div class="ex-ops"><a class="ex-main" href="#pairing-phone">Pair</a><a href="#storage-indexer">Set up a store indexer</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B2 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-start-alone-title">Not paired · First run</strong>Connect to the existing mail receiver. Avoid creating a second receiver.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-search-alone" aria-labelledby="pairing-search-alone-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Search mail</h3>
+<div class="ex-chunk">
+<h4>Receipts</h4>
+</div>
+<span class="ex-tag ex-hold">Mail is on sam-laptop</span>
+<p>This device keeps its own storage.</p>
+<p>Search is limited to mail stored on this device.</p>
+<div class="ex-ops"><a class="ex-main" href="#pairing-phone">Pair</a><a href="#storage-indexer">Set up a store indexer</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B5 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-search-alone-title">Not paired · Search</strong>A live search goes to the paired receiver only while it is available.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-address-alone" aria-labelledby="pairing-address-alone-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>New address</h3>
+<span class="ex-tag ex-hold">Mail is on sam-laptop</span>
+<p>This device keeps its own storage.</p>
+<p>Pair to create an address your mail receiver can use.</p>
+<div class="ex-ops"><a class="ex-main" href="#pairing-phone">Pair</a><a href="#storage-indexer">Set up a store indexer</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-address-alone-title">Not paired · Password manager</strong>Create nothing while the receiver is unreachable. A site’s password and a mail address have separate controls.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-setup-alone" aria-labelledby="pairing-setup-alone-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Receive at any hour</h3>
+<span class="ex-tag ex-hold">Mail is on sam-laptop</span>
+<p>This device keeps its own storage.</p>
+<p>A store indexer keeps your mail and files and receives at any hour.</p>
+<div class="ex-ops"><a class="ex-main" href="#storage-indexer">Choose a store indexer</a><a href="#pairing-phone">Pair a device</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B10 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-setup-alone-title">Not paired · Indexer</strong>Only the Owner chooses the holder. Pairing leaves each store in place.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-inbox-paired" aria-labelledby="pairing-inbox-paired-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner</h3>
+<span class="ex-tag ex-ok">Paired · sam-laptop online</span>
+<p>Mail comes from sam-laptop.</p>
+<div class="ex-row"><span>All inboxes<small>Through sam-laptop</small></span><b>3 unread</b></div>
+<div class="ex-row"><span>Shopping<small>Through sam-laptop</small></span><b>2 new</b></div>
+<div class="ex-ops"><span class="ex-main">Open inbox</span><a href="#pairing-address-paired">New address</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B1 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-inbox-paired-title">Paired · Burner</strong>Keep the current receiver visible. The paired list reads it live.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-start-paired" aria-labelledby="pairing-start-paired-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your first inbox</h3>
+<span class="ex-tag ex-ok">Paired · sam-laptop online</span>
+<p>Mail comes from sam-laptop.</p>
+<p>Use your existing inboxes from the paired computer.</p>
+<div class="ex-ops"><a class="ex-main" href="#pairing-inbox-paired">Open Burner</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B2 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-start-paired-title">Paired · First run</strong>Connect to the existing mail receiver. Avoid creating a second receiver.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-search-paired" aria-labelledby="pairing-search-paired-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Search mail</h3>
+<div class="ex-chunk">
+<h4>Receipts</h4>
+</div>
+<span class="ex-tag ex-ok">Paired · sam-laptop online</span>
+<p>Mail comes from sam-laptop.</p>
+<div class="ex-row"><span>Bookshop<small>Receipt · Tuesday</small></span></div>
+<div class="ex-row"><span>Studio print<small>Invoice · Monday</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B5 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-search-paired-title">Paired · Search</strong>A live search goes to the paired receiver only while it is available.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-address-paired" aria-labelledby="pairing-address-paired-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>New address</h3>
+<span class="ex-tag ex-ok">Paired · sam-laptop online</span>
+<p>Mail comes from sam-laptop.</p>
+<div class="ex-row"><span>Site<small>tickets.example</small></span></div>
+<div class="ex-row"><span>Category<small>Tickets</small></span></div>
+<p>Create the address on sam-laptop.</p>
+<div class="ex-ops"><span class="ex-main">Create address</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B8 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-address-paired-title">Paired · Password manager</strong>Create nothing while the receiver is unreachable. A site’s password and a mail address have separate controls.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-setup-paired" aria-labelledby="pairing-setup-paired-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Receive at any hour</h3>
+<span class="ex-tag ex-ok">Paired · sam-laptop online</span>
+<p>Mail comes from sam-laptop.</p>
+<p>A store indexer keeps your mail and files and receives at any hour.</p>
+<div class="ex-ops"><a class="ex-main" href="#storage-indexer">Choose a store indexer</a><a href="#pairing-list">Paired devices</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B10 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-setup-paired-title">Paired · Indexer</strong>Only the Owner chooses the holder. Pairing leaves each store in place.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-offline" aria-labelledby="pairing-offline-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Search mail</h3>
+<span class="ex-tag ex-hold">sam-laptop is offline</span>
+<div class="ex-row"><span>Receipts<small>Searching mail kept on this phone</small></span></div>
+<div class="ex-row"><span>Bookshop<small>Receipt · Tuesday</small></span></div>
+<div class="ex-ops"><span class="ex-main">Retry</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B5 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-offline-title">Receiver offline</strong>Show cached results and their source. Suppress address creation until the paired receiver is reachable.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-disk" aria-labelledby="pairing-disk-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Store indexer</h3>
+<div class="ex-row"><span>nas<small>Your always-on computer</small></span><b>Choose</b></div>
+<div class="ex-row"><span>In your own cloud<small>Google Cloud or AWS</small></span><b>Set up</b></div>
+<div class="ex-chunk">
+<div class="ex-row"><span>Provider enclave<small>Persistent disk available</small></span><b>Preview</b></div>
+<p>Check who can see the data, storage cost and the reserve before approving.</p>
+</div>
+<div class="ex-ops"><a class="ex-main" href="#storage-indexer">Review nas</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B10 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-disk-title">Persistent disk available</strong>Only show a provider option after a qualifying persistent disk is available. The example is conditional.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-nodisk" aria-labelledby="pairing-nodisk-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Store indexer</h3>
+<div class="ex-row"><span>nas<small>Your always-on computer</small></span><b>Choose</b></div>
+<div class="ex-row"><span>In your own cloud<small>Google Cloud or AWS</small></span><b>Set up</b></div>
+<div class="ex-ops"><a class="ex-main" href="#storage-indexer">Review nas</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B10 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-nodisk-title">No eligible disk</strong>Only show a provider option after a qualifying persistent disk is available. The example is conditional.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-holder" aria-labelledby="pairing-holder-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Burner</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>mail-indexer</h3>
+<span class="ex-tag ex-ok">Running</span>
+<div class="ex-row"><span>Last mail<small>2 minutes ago</small></span></div>
+<div class="ex-row"><span>Up 12 days<small>0 restarts</small></span><b>cpu-1</b></div>
+<div class="ex-row"><span>This month<small>$4.32 reserved</small></span><b>$0.70 used</b></div>
+<div class="ex-row"><span>Keeper<small>build1</small></span></div>
+<div class="ex-row"><span>Receives for<small>Studio</small></span></div>
+<div class="ex-row"><span>Search grant<small>Read my mail for search</small></span><b>On</b></div>
+<div class="ex-row"><span>Hippius disk<small>41 GB used · 96 GB cap</small></span><b>Synced</b></div>
+<p>The storage is sealed. The provider sees sizes and timing.</p>
+<div class="ex-ops"><a class="ex-main" href="#storage-nas">Storage</a><span>Stop</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>B11 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-holder-title">Store enclave</strong>If the balance runs out, add the ST17 countdown. During a planned restart show progress until the store is ready again.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-bridge" aria-labelledby="pairing-bridge-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bridge</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>nas</h3>
+<div class="ex-row"><span>Store indexer<small>Holds storage</small></span><b>Online</b></div>
+<div class="ex-row"><span>Mail<small>Receives for Studio</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#storage-nas">Storage</a><a href="#storage-remove">Move storage</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>BR2 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-bridge-title">In Bridge</strong>An Owner sees the choose action on another eligible always-on computer.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-team" aria-labelledby="pairing-team-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Create a Team</h3>
+<p>Keep your devices, mail and addresses. You become the first Owner.</p>
+<div class="ex-row"><span>Plan<small>Three seats · billed through your store</small></span><b>$10/month</b></div>
+<div class="ex-row"><span>Annual option</span><b>$80/year</b></div>
+<p>Move local storage to Team’s hosted store with the wizard. You’ll use the current copy until the move is checked. Hosted storage uses compute credits.</p>
+<div class="ex-ops"><span class="ex-main">Upgrade to Team</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A4 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-team-title">Before creating a Team</strong>Explain storage before purchase. Keep the same network and move each local store once it is ready.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-bot" aria-labelledby="pairing-bot-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your devices</h3>
+<div class="ex-row"><span>sam-phone<small>This device · Local storage</small></span><b>Online</b></div>
+<div class="ex-row"><span>sam-laptop<small>Paired · Own storage</small></span><b>Online</b></div>
+<div class="ex-row"><span>build1<small>Own storage · Pair to reach agents</small></span><b>Offline</b></div>
+<div class="ex-ops"><a class="ex-main" href="#pairing-list">Paired devices</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T2 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-bot-title">A paired computer in Bot</strong>Show which device supplies each service. A paired device still enforces its own policy.</figcaption>
+</figure>
+<figure class="ex-sheet" id="pairing-runs" aria-labelledby="pairing-runs-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Runs</h3>
+<h4>This device</h4>
+<div class="ex-row"><span>Draft notes<small>Yesterday · 14:00</small></span></div>
+<h4>sam-laptop · Paired</h4>
+<div class="ex-row"><span>Compare releases<small>Today · 08:00</small></span></div>
+<p>Only runs available through this device’s policy appear.</p>
+<div class="ex-ops"><span>Retry</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T9 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-runs-title">Runs by device</strong>List current-device sessions first. Open and Retry refresh the blank Runs list. Omit paired sessions when unreachable.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="pairing-tray" aria-labelledby="pairing-tray-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Desktop menu · Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Devices</h3>
+<pre class="ex-term">●  sam-laptop — macOS · Paired
+●  build1 — Linux
+○  studio — Windows
+
+   Pair a device…</pre>
+<div class="ex-ops"><a href="#pairing-phone">Pair a device…</a></div>
+</div>
+</div>
+<figcaption><small>D2 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-tray-title">Desktop paired mark</strong>Only a current unambiguous identity with a standing pairing gets a mark. Omit it for ambiguous, stale or absent bindings. The label itself grants no access.</figcaption>
 </figure>
 </div>
 </div>
