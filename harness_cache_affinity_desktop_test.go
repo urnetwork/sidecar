@@ -29,20 +29,19 @@ func TestHarnessChildSharesItsParentsHeadOnAnAutomaticCache(t *testing.T) {
 		t.Fatalf("the fixture's tools are not in the order this test reads: %v", tools)
 	}
 
-	script.push("Found.")
+	script.push("Found.", "Child answer received.")
 	child, err := world.harness.Launch(t.Context(), parent.id, &HarnessLaunchSpec{Model: harnessStrengthTestStrongModel,
 		Tools: []string{"ls", "grep"}, Instructions: "Find the fixtures."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := child.WaitForIdle(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	harnessAwaitFamily(t, child, parent)
 	calls := world.check.tee.called()
-	childCall := calls[len(calls)-1]
-	if *childCall.Request.AgentId != child.Id() {
-		t.Fatal("the last call is not the child's")
+	if len(calls) != 3 || calls[1].Request.AgentId == nil || *calls[1].Request.AgentId != child.Id() ||
+		calls[2].Request.AgentId == nil || *calls[2].Request.AgentId != parent.Id() {
+		t.Fatalf("expected the parent, child and parent follow-up, got %d calls", len(calls))
 	}
+	childCall := calls[1]
 	childBlocks, childHead := harnessPrefixBlocks(t, childCall.Request, "")
 	if !bytes.Equal(childBlocks[0], parentBlocks[0]) {
 		t.Fatalf("the child's system message is not its parent's:\n%s\n%s", childBlocks[0], parentBlocks[0])

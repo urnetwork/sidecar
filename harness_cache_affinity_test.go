@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // A scripted router whose models speak the forms forms names, and the catalog's own elsewhere.
@@ -82,15 +83,37 @@ func harnessRequestToolNames(request *InferRequest) []string {
 	return names
 }
 
-// Launches a child of parent on model with tools and a brief, and waits for its prompt to settle.
+// Settle both the child and the parent prompt its pushed answer starts.
+// A missing scripted reply must identify the affected agent before the
+// next launch is allowed to consume its neighbor's response.
+func harnessAwaitFamily(t *testing.T, child, parent HarnessAgent) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	if err := child.WaitForIdle(ctx); err != nil {
+		t.Fatalf("child did not settle: %v", err)
+	}
+	if err := parent.WaitForIdle(ctx); err != nil {
+		t.Fatalf("parent did not settle after its child: %v", err)
+	}
+}
+
+// Launch a child and directly verify the affinity of its parent's reply.
 func harnessLaunchSettled(t *testing.T, world *harnessTestWorld, parent HarnessAgent, model string, tools []string, brief string) HarnessAgent {
 	t.Helper()
+	before := len(harnessRequestsOf(world.router, parent))
+	world.router.script(harnessTextCall("Child answer received."))
 	child, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Model: model, Tools: tools, Instructions: brief})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := child.WaitForIdle(t.Context()); err != nil {
-		t.Fatal(err)
+	harnessAwaitFamily(t, child, parent)
+	requests := harnessRequestsOf(world.router, parent)
+	if len(requests) != before+1 {
+		t.Fatalf("expected one parent wake, got %d", len(requests)-before)
+	}
+	if affinity := requests[before].cacheAffinity(); affinity == nil || affinity.RunId != parent.Run().Id() || affinity.Conversation != "" {
+		t.Fatal("the parent's follow-up lost its original affinity")
 	}
 	return child
 }
