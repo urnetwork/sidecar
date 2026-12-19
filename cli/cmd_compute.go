@@ -4,9 +4,11 @@
 //	ur compute status                         the balance, held, the state, both auto-renew modes (a threshold
 //	                                          turned off says why), whether this person may buy and whether credits
 //	                                          are on sale
-//	ur compute buy <pack>                     a Stripe pack: Checkout's url, printed and opened in the browser,
+//	ur compute buy <usd>                      credits in $5 steps, $5 to $500 (§48.7): Checkout's url, printed and opened in the browser,
 //	                                          refused where this person may not buy or sales are closed (Q-BAL-13)
-//	ur compute buy --monthly=<credits>        Stripe's monthly plan, through Checkout as a subscription
+//	ur compute buy --tier=<mini|pro|ultra>    a compute tier on Stripe (§48.6), through Checkout as a subscription
+//	                                          that replaces the network's Pro subscription with proration, or changed
+//	                                          in place where the network's tier is on Stripe already
 //	ur compute redeem <code>                  a promotion code: confirmed on /dev/tty, a Confirm method, refused to a
 //	                                          caller with a harness process among its ancestors (§9.11); <code> -
 //	                                          takes the code from /dev/tty unechoed, out of argv
@@ -154,8 +156,8 @@ func init() {
 		{words: []string{"status"}, usage: "  ur compute status [--json] [--network=<net>]", run: runUrComputeStatus},
 		{
 			words: []string{"buy"},
-			usage: "  ur compute buy <pack> [--auto-renew=<mode>] [--network=<net>]\n" +
-				"  ur compute buy --monthly=<credits> [--network=<net>]",
+			usage: "  ur compute buy <usd> [--auto-renew=<mode>] [--network=<net>]\n" +
+				"  ur compute buy --tier=<tier> [--network=<net>]",
 			run: runUrComputeBuy,
 		},
 		{words: []string{"redeem"}, usage: "  ur compute redeem <code> [--network=<net>]", run: runUrComputeRedeem},
@@ -353,7 +355,7 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	case !balance.SalesOpen:
 		cli.printf("buy        closed: %s\n", urComputeRefusalFix("sales_closed"))
 	default:
-		cli.printf("buy        open to this person: ur compute buy <pack>\n")
+		cli.printf("buy        open to this person: ur compute buy <usd>\n")
 	}
 	if 0 < len(balance.AtRiskEnclaveIds) {
 		cli.printf("at risk    %d enclaves a suspension would stop\n", len(balance.AtRiskEnclaveIds))
@@ -399,34 +401,39 @@ func urComputeOffReasonText(reason string) string {
 	case sidecar.ComputeAutoRenewOffFailed:
 		return "three top-ups failed in a row: ur compute auto-renew threshold turns it back on"
 	case sidecar.ComputeAutoRenewOffPayerLeft:
-		return "the member whose card it charged left or lost the right to buy: another saves a card with ur compute buy <pack> --auto-renew=threshold"
+		return "the member whose card it charged left or lost the right to buy: another saves a card with ur compute buy <usd> --auto-renew=threshold"
 	}
 	return reason
 }
 
-// A pack through Checkout: the url printed and opened.
+// Credits in §48.7's $5 steps, or a compute tier, through Checkout: the url printed and opened. Credits off the steps
+// are refused before anything is sent (TIER-5's $12, $0 and $505).
 func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	args := &sidecar.ComputeCheckoutArgs{}
-	if monthly := urOptionString(options, "--monthly"); monthly != "" {
-		credits, err := parseUrComputeCredits(monthly)
-		if err != nil {
-			return err
+	if word := urOptionString(options, "--tier"); word != "" {
+		tier, ok := sidecar.ParseComputeTier(word)
+		if !ok {
+			return fmt.Errorf("--tier=%s: a compute tier is mini, pro or ultra", word)
 		}
-		args.AutoRenew = sidecar.ComputeAutoRenewMonthly
-		args.MonthlyCredits = credits
+		args.Tier = tier
 	} else {
-		credits, err := parseUrComputeCredits(urOptionString(options, "<pack>"))
+		credits, err := parseUrComputeCredits(urOptionString(options, "<usd>"))
 		if err != nil {
 			return err
 		}
-		args.PackCredits = credits
+		if settings := sidecar.DefaultComputeClientSettings(); !sidecar.ComputeCreditsSold(settings, credits) {
+			step := settings.CreditStepNanoUsd / urComputeNanoUsdPerUsd
+			return fmt.Errorf("$%d: credits are bought in $%d steps, from $%d to $%d", credits, step,
+				settings.CreditMinNanoUsd/urComputeNanoUsdPerUsd, settings.CreditMaxNanoUsd/urComputeNanoUsdPerUsd)
+		}
+		args.Credits = credits
 		switch mode := urOptionString(options, "--auto-renew"); mode {
 		case "":
 		case string(sidecar.ComputeAutoRenewThreshold):
 			args.AutoRenew = sidecar.ComputeAutoRenewThreshold
 		default:
-			return fmt.Errorf("--auto-renew=%s: a pack turns on threshold top-up alone; the monthly plan is ur compute buy --monthly=<credits>", mode)
+			return fmt.Errorf("--auto-renew=%s: credits turn on threshold top-up alone; a compute tier is ur compute buy --tier=<mini|pro|ultra>", mode)
 		}
 	}
 	balance := &sidecar.ComputeBalance{}
@@ -439,26 +446,13 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if !balance.SalesOpen {
 		return &urComputeRefusalError{code: "sales_closed"}
 	}
-	if 0 < args.PackCredits {
-		packs := &sidecar.DaemonComputePacksReply{}
-		if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputePacks, &sidecar.DaemonComputePacksParams{Network: network, Market: sidecar.ComputeMarketStripe.String()}, false, packs); err != nil {
-			return err
-		}
-		sold := []string{}
-		found := false
-		for _, pack := range packs.Packs {
-			if !pack.Monthly {
-				sold = append(sold, strconv.FormatInt(pack.Credits, 10))
-				found = found || pack.Credits == args.PackCredits
-			}
-		}
-		if !found {
-			return fmt.Errorf("no pack of %d credits: the packs are %s", args.PackCredits, strings.Join(sold, ", "))
-		}
-	}
 	checkout := &sidecar.ComputeCheckout{}
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCheckout, &sidecar.DaemonComputeCheckoutParams{Network: network, ComputeCheckoutArgs: *args}, false, checkout); err != nil {
 		return err
+	}
+	if checkout.Changed {
+		cli.printf("changed    %s on Stripe, prorated; its grant lands once the invoice is paid\n", args.Tier.Name())
+		return nil
 	}
 	cli.printf("checkout   %s\n", checkout.Url)
 	if !checkout.ExpireTime.IsZero() {

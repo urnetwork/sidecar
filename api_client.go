@@ -138,6 +138,9 @@ type SidecarApi struct {
 	apiClockOffset time.Duration
 	// The same Date measured at receipt, a lower bound for deadlines the sequencer caps against its own clock.
 	apiClockLowerOffset time.Duration
+	// The last accepted Date and its local receipt. Keep the monotonic reading for release age across clock changes.
+	apiDate           time.Time
+	apiDateReceivedAt time.Time
 	// the authenticated jwt
 	byJwt       string
 	bearerEpoch uint64
@@ -242,6 +245,13 @@ func (self *SidecarApi) currentApiClockOffset() time.Duration {
 	return self.apiClockOffset
 }
 
+// Snapshot the last accepted Date together with its receipt, both zero before the first answer.
+func (self *SidecarApi) lastApiTime() (time.Time, time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.apiDate, self.apiDateReceivedAt
+}
+
 // The api's clock by this device's and the newest offset: what a Retry-After given as a date is
 // read against.
 func (self *SidecarApi) apiNow() time.Time {
@@ -284,6 +294,10 @@ func (self *SidecarApi) keepApiClock(response *http.Response, sentAt time.Time, 
 		defer self.stateLock.Unlock()
 		self.apiClockOffset = offset
 		self.apiClockLowerOffset = apiTime.Sub(receivedAt)
+		// Concurrent requests can reach this lock in the opposite order to receipt.
+		if !apiTime.IsZero() && !receivedAt.IsZero() && !receivedAt.Before(self.apiDateReceivedAt) {
+			self.apiDate, self.apiDateReceivedAt = apiTime, receivedAt
+		}
 	}()
 	testHookBarrier("api.clock_offset.after", "")
 }
@@ -344,6 +358,10 @@ type sidecarApiRequest struct {
 	// Builds the body from the jwt the call presents, in place of body, so a body that carries the
 	// token, as the exchange's subject token does, carries the one its proof hashes.
 	buildBody func(byJwt string) []byte
+	// A signed x402 payment for the compute credits route alone. Never logged.
+	paymentSignature string
+	// Reads that payment's receipt on a bounded success.
+	observePayment func(receipt string)
 	// Presents the jwt as a bearer.
 	bearer bool
 	// Presents the caller's selected bearer, such as a service token or a client token checked against a generation.
@@ -458,6 +476,9 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 		return nil, fmt.Errorf("sidecar api %s: %w", request.route, ErrSidecarApiArgs)
 	}
 	httpRequest.Header.Set("Accept", "application/json")
+	if request.paymentSignature != "" {
+		httpRequest.Header.Set("Payment-Signature", request.paymentSignature)
+	}
 	if request.contentType != "" {
 		httpRequest.Header.Set("Content-Type", request.contentType)
 	}
@@ -543,6 +564,9 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 	}
 	if tooLarge {
 		return nil, fmt.Errorf("sidecar api %s: %w: past %d bytes", request.route, ErrSidecarApiReply, responseMaxByteCount)
+	}
+	if request.observePayment != nil {
+		request.observePayment(response.Header.Get("Payment-Response"))
 	}
 	return responseBody, nil
 }

@@ -331,6 +331,14 @@ func (self *FakePlanIssuer) serveHttp(w http.ResponseWriter, incoming *http.Requ
 		return
 	}
 	switch request.URL.Path {
+	case fakeOauthDiscoveryPath:
+		// OIDC discovery at the issuer host's root too, where a plan's sign-in looks for it: the plans line names its
+		// issuer by origin alone (§30.4's hosts). The document is the realm's, its issuer the realm's URL on this host.
+		if request.Method == http.MethodGet {
+			request.URL.Path = strings.TrimPrefix(self.oauth.DiscoveryUrl(), "https://"+self.host)
+			self.oauth.serveHttp(w, request)
+			return
+		}
 	case fakePlanRegisterPath:
 		if self.kind == FakePlanChatGpt && request.Method == http.MethodPost {
 			self.serveRegistration(w, request)
@@ -408,8 +416,12 @@ func (self *FakePlanIssuer) serveRegistration(w http.ResponseWriter, request *ht
 	fakeOauthWriteJson(w, status, map[string]string{"client_id": registration.ClientId})
 }
 
-// Only fixture hosts and loopback IP redirects can enter a browser registration.
+// The synthetic app's private-use URI, fixture hosts or loopback IP
+// redirects alone can enter a browser registration.
 func fakePlanRedirect(raw string) bool {
+	if raw == "com.example.plan:/cb/chatgpt" {
+		return true
+	}
 	redirect, err := url.Parse(raw)
 	if err != nil || redirect.User != nil || redirect.Fragment != "" || redirect.Hostname() == "" {
 		return false

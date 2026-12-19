@@ -1156,6 +1156,7 @@ func init() {
 
 // Registers the evs tools on the installed legacy catalog.
 func addEvsTools(catalog *McpCatalog) {
+	addFileFind(catalog)
 	(*mcpEvsReadResponses)(nil).addTools(catalog)
 	catalog.stateLock.Lock()
 	defer catalog.stateLock.Unlock()

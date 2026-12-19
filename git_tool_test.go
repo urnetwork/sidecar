@@ -20,6 +20,7 @@ import (
 
 // A git tool over a fresh workspace and run, committing as clientId, its remotes refused.
 type gitTestToolWorld struct {
+	files     *fileCallActivity
 	t         *testing.T
 	tool      *GitTool
 	run       *HarnessRun
@@ -63,6 +64,7 @@ func (self *gitTestToolWorld) git(argv ...string) (string, *GitToolDetails) {
 	if err != nil {
 		self.t.Fatalf("git %q: %v", argv, err)
 	}
+	self.files = result.files
 	details := &GitToolDetails{}
 	if err := json.Unmarshal(result.result.Details, details); err != nil {
 		self.t.Fatalf("git %q's details: %v", argv, err)

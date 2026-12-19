@@ -75,6 +75,10 @@ type rgArgs struct {
 	BeforeContextLineCount uint64
 	AfterContextLineCount  uint64
 	LineNumber             bool
+	Column                 bool
+	ByteOffset             bool
+	WithFilename           bool
+	NoFilename             bool
 	OnlyMatching           bool
 	Hidden                 bool
 	NoIgnore               bool
@@ -170,6 +174,20 @@ var rgArgsFlagByName = func() map[string]rgArgsFlag {
 	}
 	return flags
 }()
+
+// The EVS command serves these pipe formats in addition to the
+// staged workspace grammar. Reuse the same argv scanner for clusters,
+// option values, literal patterns and the end-of-options delimiter.
+var rgEvsOutputFlags = map[string]rgArgsFlag{
+	"--column":        {long: "--column"},
+	"-b":              {short: "-b", long: "--byte-offset"},
+	"--byte-offset":   {short: "-b", long: "--byte-offset"},
+	"-H":              {short: "-H", long: "--with-filename"},
+	"--with-filename": {short: "-H", long: "--with-filename"},
+	"-I":              {short: "-I", long: "--no-filename"},
+	"--no-filename":   {short: "-I", long: "--no-filename"},
+	"--count-matches": {long: "--count-matches"},
+}
 
 // The short and long option forms in unsupported-option diagnostics.
 func (self rgArgsFlag) usage() string {
@@ -297,6 +315,7 @@ type rgArgsParser struct {
 	contextLineCount uint64
 	hasBeforeContext bool
 	hasAfterContext  bool
+	countMatches     bool
 }
 
 // Applies a supported flag. The original spelling is retained for diagnostics and help length.
@@ -343,6 +362,13 @@ func (self *rgArgsParser) apply(flag rgArgsFlag, name string, value string) erro
 		case "--context":
 			self.contextLineCount = count
 		}
+	case "--column":
+		self.args.Column, self.args.LineNumber = true, true
+	case "--byte-offset":
+		self.args.ByteOffset = true
+	case "--with-filename", "--no-filename":
+		self.args.WithFilename = flag.long == "--with-filename"
+		self.args.NoFilename = !self.args.WithFilename
 	case "--line-number":
 		self.args.LineNumber = true
 	case "--only-matching":
@@ -353,8 +379,9 @@ func (self *rgArgsParser) apply(flag rgArgsFlag, name string, value string) erro
 		self.args.Mode = rgArgsModeFilesWithMatches
 	case "--files-without-match":
 		self.args.Mode = rgArgsModeFilesWithoutMatch
-	case "--count":
+	case "--count", "--count-matches":
 		self.args.Mode = rgArgsModeCount
+		self.countMatches = flag.long == "--count-matches"
 	case "--hidden":
 		self.args.Hidden = true
 	case "--no-ignore":
@@ -386,6 +413,12 @@ func (self *rgArgsParser) apply(flag rgArgsFlag, name string, value string) erro
 // Parses ripgrep's exact option names, long values and short clusters. Each success produces
 // either a request or a display. A usage error or refusal produces neither.
 func rgParseArgs(argv []string, settings rgArgsSettings) (*rgArgs, rgArgsDisplay, error) {
+	return rgParseOperandArgs(argv, settings, false)
+}
+
+// The full command preflights EVS output flags, then checks the actual
+// operands before granting them to a workspace or an EVS search.
+func rgParseOperandArgs(argv []string, settings rgArgsSettings, evsOutput bool) (*rgArgs, rgArgsDisplay, error) {
 	if settings.MaxArgCount < len(argv) {
 		return nil, rgArgsDisplayNone, &rgArgsError{message: fmt.Sprintf("rg: too many arguments (maximum %d)", settings.MaxArgCount)}
 	}
@@ -404,6 +437,9 @@ func rgParseArgs(argv []string, settings rgArgsSettings) (*rgArgs, rgArgsDisplay
 	var positionals []string
 	index := 0
 	takeFlag := func(name string, flag rgArgsFlag, found bool, value string, attached bool) error {
+		if !found && evsOutput {
+			flag, found = rgEvsOutputFlags[name]
+		}
 		if !found {
 			if !attached && index+1 < len(argv) {
 				value = argv[index+1]
@@ -482,6 +518,11 @@ arguments:
 	}
 	if !parser.hasAfterContext {
 		parser.args.AfterContextLineCount = parser.contextLineCount
+	}
+	if parser.args.Mode == rgArgsModeCount && parser.countMatches {
+		// The existing -co reducer counts occurrences for positive
+		// selections and physical lines for inverted matching.
+		parser.args.OnlyMatching = true
 	}
 	return &parser.args, rgArgsDisplayNone, nil
 }

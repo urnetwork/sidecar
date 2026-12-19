@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -76,6 +77,8 @@ type HarnessAgentRegistration struct {
 // session_entry, with the run's taint and marks at capture, and, for text an untrusted writer wrote, its trust and
 // sender, which the renderer reads to place the untrusted-data markers.
 type HarnessJournalNode struct {
+	// The owning workspace at journal time, outside the rendered item.
+	names   *workspaceNames
 	RunId   Id
 	AgentId Id
 	// Pi's v3 entry; its id is the node's within the run, its parentId the previous node, empty at a root.
@@ -112,6 +115,8 @@ type HarnessJournalNode struct {
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built
 // in, whether its details said keep: false, which only a built-in's honors, and SRCH's stub of a web search.
 type HarnessJournalTool struct {
+	// In-memory links for this execution only.
+	files      *fileCallActivity
 	Name       string
 	BuiltIn    bool
 	KeepFalse  bool
@@ -560,6 +565,10 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	specs := args.Tools
 	if specs == nil {
 		specs = harnessToolSpecs
+		if harness.network != nil && len(harnessNetworkSearchSpecs) > 0 {
+			specs = maps.Clone(specs)
+			maps.Copy(specs, harnessNetworkSearchSpecs)
+		}
 	}
 	harness.tools = newHarnessToolRegistry(harness, specs)
 	hooks := args.TurnHooks

@@ -1071,8 +1071,8 @@ parentheses.
 | [HOME-4](#home-4) | Move a store through the wizard, clashes and all | P0 | M5; phones and the extension at M8, ur.io at M13a | stack (store, hosted) |
 | [HOME-5](#home-5) | Caps, caches and full disks | P1 | M5 | stack (store, island) |
 | [HOME-6](#home-6) | Export to a disk, lose everything, restore | P1 | M5 | stack (store, island) |
-| [HOME-7](#home-7) | Upgrade, and the data moves to the plan | P1 | M8 | stack (store to hosted) |
-| [HOME-8](#home-8) | Downgrade by choice, and by a failed card | P1 | M8 | stack (hosted to store) |
+| [HOME-7](#home-7) | Local Pro and a move to hosted storage | P1 | M8 | stack (store to hosted) |
+| [HOME-8](#home-8) | Hosted copies after a plan change | P1 | M8 | stack (hosted to store) |
 | [HOME-9](#home-9) | Community mail through one receiver | P1 | M7; phones at M8, sends at M9 | stack (island, store) |
 | [HOME-10](#home-10) | The policy holds with no server to enforce it | P1 | M5 | stack (store, island) |
 | [HOME-11](#home-11) | A phone's data comes back from its own backup | P2 | M8 | stack (island) |
@@ -3668,26 +3668,24 @@ services: api, connect, sockets.
 
 <a id="home-7"></a>
 
-##### HOME-7. Upgrade, and the data moves to the plan
+##### HOME-7. Local Pro and a move to hosted storage
 
 *P1 · M8 · stack (store to hosted) · from L6, UI-24, UI-14, D816*
 
-A person upgrades to Pro, and then to a team, and their devices' data moves into hosted storage.
+Sam keeps 41 GB on a NAS and a separate copy on a phone’s island. Try each change from the same local setup.
 
-**Who:** sam, a NAS's store of 41 GB and a phone's island.
-
-1. Sam buys Pro in the app. The bar reads "Your Pro storage is ready: move 41 GB from nas". Sam moves the NAS's store,
-   then the phone's.
-2. Later Sam creates a team, which upgrades the plan.
+1. Sam buys Pro in the app without a compute plan. Both stores stay local. Neither device offers a move to hosting.
+2. Sam starts a compute plan, or creates a Team. ST13 offers “Your hosted storage is ready. Move 41 GB from nas.”
+   Inspect the cost and reserve. Move the NAS store, then the phone’s island.
 
 **Holds**
 
-- The first store moved brings its devices, people and rules, and the hosted network takes its log as its own. The
-  second store's settings are a clash.
-- Each device uses its old store until its move is done, then switches by itself. From then on the gates refuse what
-  the policy denies.
+- The service verifies and adopts the first store’s authorization log with its devices, people and rules. The second
+  store’s settings are a clash. Access checks enforce the adopted policy.
+- Keep unmoved repositories available at the source. Verify each destination before switching and freeing the source.
+  A failed reserve check or interrupted move leaves the remaining data in place and the bar visible.
 
-**Also:** The store purchase is refunded during the move. The move runs out of hosted room.
+**Also:** Refund the store purchase mid-move. Restore a hosted plan after a move down and verify the continued log.
 
 *Uses* sdk: `Storage.Migrations`, `Storage.Status`; services: api, evs, gkm, connect, sockets, quota; outside:
 FakeStores.
@@ -3696,27 +3694,34 @@ FakeStores.
 
 <a id="home-8"></a>
 
-##### HOME-8. Downgrade by choice, and by a failed card
+##### HOME-8. Hosted copies after a plan change
 
 *P1 · M8 · stack (hosted to store) · from L7, D816*
 
-A person who cancels, and a person whose card fails, each get warnings and time to move their data, and mail keeps
-coming for the second.
+Use the shared clock to compare ST14 with the store status and the next warning. Run each case independently.
 
-**Who:** sam on Pro, who cancels. acme, a Team whose payment fails.
-
-1. Sam cancels: hosted storage is read-only for 30 days, with notices 7 days and 1 day before the end. Sam moves the
-   data to a NAS.
-2. Acme's card fails: 90 days, with notices 30 days, 7 days and 1 day before. Mail keeps arriving. Ana pays on day 60.
+1. With an uncharged hosted copy and a hosted log, Sam cancels Pro and falls to Community. Only a recorded customer
+   cancellation gets 30 days from the downgrade, with warnings 7 days and 1 day ahead. Mail waits with senders.
+2. Repeat with a failed card and with an unknown reason. Both get 90 days from the downgrade, with warnings 30, 7
+   and 1 days ahead. Name a failed payment only when known. Mail keeps arriving up to the old limit. Restore hosting
+   on day 60 and read the mail that arrived during the lapse.
+3. On local Pro, the first pass finding uncharged hosted bytes and a hosted log starts a separate 90-day change
+   period with the same warning leads as a lapse. Renew local Pro and check the start is unchanged. Move everything
+   or take a hosted plan to end it. A later fall to Community has its own clock.
+4. Repeat after a compute plan or a funded Team window. Copies kept on credits stay charged and reserved even after
+   a fall. No uncharged grace applies. Move them to a local store and verify the log continues from its authenticated tip.
 
 **Holds**
 
-- The copy on each bar is its case's own words. Hosted copies are deleted at the end and not before.
-- In a lapse evs still takes mail deposits, up to what the network had. In a chosen downgrade it takes none.
-- The payment restores everything, with the mail that came meanwhile, and the tier's quotas.
+- Lead with Move after a cancellation or Pro plan change and with Update payment for a lapse. Move mail first.
+  Recheck before deleting an eligible uncharged copy. Preserve the full first warning lead after a late warning.
+  A site loss keeps the clock running while devices restore the copies.
+- A suspended compute account has its own read-only path and 14, 7 and 1 day warning leads. Show the warning
+  only with the current authorized notice. Offer the local move even if sales are closed. A top-up or a different
+  suspension cancels the deletion. Recheck the same suspension after at least 30 days and all warning leads.
+  Remove hosted content only. Retain configuration, keys, signed log and head, and tier. Count the remaining bytes.
 
-**Also:** A site loss during the grace: the grace goes on while devices re-seed. A payment arrives after the store
-moved down: the log is adopted back.
+**Also:** Exercise the funding checks in DESIGN §§19.4 and 20.7 and the ST14 warning rules in QD-1998.
 
 *Uses* sdk: `Storage.Migrations`, `Storage.Status`, `GetMail`; services: api, evs, gkm, quota, mxedge, taskworker;
 outside: FakeStores.

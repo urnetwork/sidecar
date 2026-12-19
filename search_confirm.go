@@ -307,10 +307,16 @@ func (self *searchConfirmer) confirm(ctx context.Context, candidate *searchConfi
 		if ok {
 			for _, document := range documents {
 				if uint64(document.Chunk) == candidate.row.chunk {
+					if self.query.regex != nil {
+						return self.verifyRegex(ctx, document)
+					}
 					return self.verify(document, texts)
 				}
 			}
 		}
+	}
+	if self.query.regex != nil {
+		return &searchConfirmation{state: searchMatchPossible}, nil
 	}
 	var display *SearchDisplay
 	if self.display != nil && !candidate.headerOnly {
@@ -384,6 +390,9 @@ func (self *searchConfirmer) confirmByFields(texts *searchRowTexts, display *Sea
 // padded and joined as the index's writer joined them, holds each unscoped term, and its row, or its own field where
 // the row's was cut, each scoped one.
 func (self *searchConfirmer) verify(document *IndexDocument, texts *searchRowTexts) (*searchConfirmation, error) {
+	if self.query.regex != nil {
+		return self.verifyRegex(context.Background(), document)
+	}
 	sink := searchNewNeedleSink(self.query)
 	if err := self.normalizer.writeDocument(sink, document.textFields()); err != nil {
 		return nil, err

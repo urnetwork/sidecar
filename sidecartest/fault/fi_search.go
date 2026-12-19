@@ -468,6 +468,9 @@ func (self *searchReplay) newestAt(rootKey searchRootKey) (*oracleIndexEntry, *o
 			if newest == nil || searchNewer(entry, newest) {
 				newest = entry
 			}
+			if file.path.kind == oracleIndexPathNamesShard {
+				continue
+			}
 			if file.path.kind == oracleIndexPathAllShard {
 				if allNewest == nil || searchNewer(entry, allNewest) {
 					allNewest = entry
@@ -506,9 +509,13 @@ func (self *searchReplay) apply(push *SearchIndexPush, settings *OracleIndexForm
 	self.refVersion = push.RefVersion
 	before := maps.Clone(self.files)
 	touched := map[searchRootKey]bool{}
+	nameRoots := map[string]bool{}
 	touch := func(file *oracleIndexFile) {
 		if file == nil {
 			return
+		}
+		if file.path.kind == oracleIndexPathNamesShard || file.path.kind == oracleIndexPathNamesManifest {
+			nameRoots[oracleIndexRootPrefix(file.path)+"/n/"] = true
 		}
 		for _, entry := range file.keyedEntries() {
 			touched[searchRootKey{root: file.path.root, key: entry.key}] = true
@@ -563,6 +570,16 @@ func (self *searchReplay) apply(push *SearchIndexPush, settings *OracleIndexForm
 	}
 	self.fi19Apply(push, written, completed)
 	self.fi20Apply(push, before, written)
+	replacedNames := map[uint32]bool{}
+	for _, prefix := range slices.Sorted(maps.Keys(nameRoots)) {
+		if err := self.checkNameSnapshot(prefix); err != nil {
+			self.fi18Findings = append(self.fi18Findings, fmt.Errorf("%s: ref version %d: %w", self.name, push.RefVersion, err))
+		} else if manifest := written[prefix+"m"]; manifest != nil && manifest.manifest != nil {
+			replacedNames[manifest.path.root] = true
+		} else if old := before[prefix+"m"]; old != nil && self.files[prefix+"m"] == nil {
+			replacedNames[old.path.root] = true
+		}
+	}
 	// FI-18's view: each touched key's newest entry ever committed, then the head's
 	for _, file := range written {
 		if file == nil {
@@ -586,6 +603,11 @@ func (self *searchReplay) apply(push *SearchIndexPush, settings *OracleIndexForm
 			expected = nil
 		}
 		newest, allNewest, bucketNewest := self.newestAt(rootKey)
+		// A complete names snapshot drops removed paths outright. Keep the
+		// historical maximum so a stale version cannot reappear on a later push.
+		if replacedNames[rootKey.root] && newest == nil && expected != nil && expected.row != nil && expected.row.docKind == oracleIndexDocName {
+			expected = nil
+		}
 		if !searchSameView(newest, expected) {
 			self.fi18Findings = append(self.fi18Findings, fmt.Errorf("%s: after ref version %d, doc_key %x reads %s where its newest committed entry is %s",
 				self.name, push.RefVersion, rootKey.key, searchViewString(newest), searchViewString(expected)))
@@ -597,6 +619,28 @@ func (self *searchReplay) apply(push *SearchIndexPush, settings *OracleIndexForm
 	}
 }
 
+// A missing shard cannot masquerade as a name removal. Every changed
+// partition must match its head manifest, including the empty snapshot.
+func (self *searchReplay) checkNameSnapshot(prefix string) error {
+	listed := map[string]bool{}
+	if manifest := self.files[prefix+"m"]; manifest != nil && manifest.manifest != nil {
+		for _, shard := range manifest.manifest.Shards {
+			path := fmt.Sprintf("%s%d", prefix, shard.N)
+			if self.files[path] == nil {
+				return fmt.Errorf("missing names shard %s", path)
+			}
+			listed[path] = true
+		}
+	}
+	for path, file := range self.files {
+		if file != nil && file.path.kind == oracleIndexPathNamesShard && strings.HasPrefix(path, prefix) && !listed[path] {
+			return fmt.Errorf("%s has an unlisted names shard", prefix)
+		}
+	}
+	return nil
+}
+
+// Text of a committed view in a mismatch report.
 func searchViewString(entry *oracleIndexEntry) string {
 	if entry == nil {
 		return "absent"

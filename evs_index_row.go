@@ -53,6 +53,7 @@ const (
 	indexDocMail    indexDocKind = 2
 	indexDocRecord  indexDocKind = 3
 	indexDocDerived indexDocKind = 4
+	indexDocName    indexDocKind = 5
 )
 
 // One document's row. Building one sets the numbers, then the text, then calls fit, and from there encoding is exact:
@@ -81,7 +82,7 @@ func indexRowCutFlag(field int) uint64 {
 
 // Whether a document of this kind carries fields 6-15.
 func (self indexDocKind) hasRegisteredFields() bool {
-	return self == indexDocRecord || self == indexDocDerived
+	return self == indexDocRecord || self == indexDocDerived || self == indexDocName
 }
 
 // A row's fields in their fixed order, which is the order they encode and trim in.
@@ -181,7 +182,7 @@ func (self *indexRow) fit() {
 
 // Refuses what a row may not hold. Encoder and decoder both run it, so the two can never disagree on the format.
 func (self *indexRow) check(companion bool) error {
-	if self.docKind < indexDocFile || indexDocDerived < self.docKind {
+	if self.docKind < indexDocFile || indexDocName < self.docKind {
 		return indexMalformed("an unknown doc kind")
 	}
 	if self.flags&^self.docKind.rowFlags() != 0 {
