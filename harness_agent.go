@@ -1401,6 +1401,14 @@ type harnessPause struct {
 	remaining         []*HarnessPiToolCall
 	results           []*HarnessPiMessage
 	recoveredQuestion *harnessQuestionRecord
+
+	// Already announced, in call order. A nil slot still needs the key.
+	// A settled call after such a gap must never execute or emit its end twice.
+	announced []*harnessCallResult
+
+	// Only the pending calls of this turn can use their original review.
+	reviewer *harnessDeliveryReviewer
+	reviewed harnessReviewBatch
 }
 
 // Whether the loop may start an item now: always on a desktop, on a phone only in the foreground.
