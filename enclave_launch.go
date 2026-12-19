@@ -325,8 +325,13 @@ func (self *EnclaveLauncher) cathedralPolicy(review *EnclaveLaunchReview) error 
 	if review.Provider != EnclaveProviderCathedral {
 		return nil
 	}
-	if review.Incarnation == 0 || review.Label != "" {
+	if review.Incarnation == 0 {
 		return ErrSidecarGateDenied
+	}
+	// An as-offered seller cannot assert a trust label. Classify the
+	// malformed quote before consulting the signed grant, as fields does.
+	if review.Label != "" {
+		return ErrEnclaveShapeUnoffered
 	}
 	state, err := self.state()
 	if err != nil || state == nil || state.NetworkId() != review.NetworkId {
