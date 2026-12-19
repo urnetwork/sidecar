@@ -50,6 +50,9 @@ const (
 	// balance it read, the enclave in AtRiskEnclaveIds and its period's end in RetryTime (DESIGN-SECOND-PASS.md §48.13;
 	// tier-month-reserve-shapes).
 	ComputeNoticeMonthReserveDue ComputeNoticeKind = "month_reserve_due"
+	// A suspended network's hosted storage is deleted LeadDays from now, at DeleteTime, unless credit is added or the
+	// data moved to local islands (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22; compute_storage_suspend.go).
+	ComputeNoticeStorageDelete ComputeNoticeKind = "storage_delete"
 	// The free balance lapses at ExpireTime, a year after the last credit added, unless a credit is added before
 	// (DESIGN-SECOND-PASS.md §48.7, D-TIER-39): owed 30 and 7 days ahead.
 	ComputeNoticeCreditExpiring ComputeNoticeKind = "credit_expiring"
@@ -60,6 +63,7 @@ var computeNoticeKinds = []ComputeNoticeKind{
 	ComputeNoticeTopUpFailed, ComputeNoticeTopUpOff, ComputeNoticeAuthenticationRequired, ComputeNoticeCardDetached,
 	ComputeNoticeMonthlyFailed, ComputeNoticeLow, ComputeNoticeGrace, ComputeNoticeSuspended, ComputeNoticeClosed,
 	ComputeNoticeMonthReserveDue,
+	ComputeNoticeStorageDelete,
 	ComputeNoticeCreditExpiring,
 }
 
@@ -87,6 +91,11 @@ type ComputeNotice struct {
 	// A closure's: what went back to the card, and what was forfeited.
 	RefundedNanoUsd  int64
 	ForfeitedNanoUsd int64
+	// A hosted storage deletion's warning: its lead in days, the earliest the deletion may come, and the logical stored
+	// bytes it deletes, a count, never a name.
+	LeadDays        int
+	DeleteTime      *time.Time
+	StoredByteCount int64
 	// A credit expiry's: the date the free balance lapses, with BalanceNanoUsd what of it lapses then, reserves left
 	// out; nil for every other kind.
 	ExpireTime *time.Time
