@@ -81,7 +81,9 @@ const (
 // Whether a peer of class reaches a route of this access.
 func (self StorageRouteAccess) allows(class StoragePeerClass) bool {
 	switch self {
-	case StorageRouteScoped, StorageRoutePreAdmission:
+	case StorageRouteScoped:
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerAgentsVault
+	case StorageRoutePreAdmission:
 		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted
 	case StorageRoutePairing:
 		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerMemberDevice || class == StoragePeerPaired

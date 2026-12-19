@@ -109,23 +109,41 @@ func TestComputeLotKindsThatRestartTheYear(t *testing.T) {
 	}
 }
 
-// The nullable credit expiry column follows compute_paygo and precedes
-// the two storage warning columns. Account reads include it.
+// Add the account's nullable credit expiry before indexing x402 top-ups.
+func TestComputeCreditExpireColumnPrecedesTopupIndex(t *testing.T) {
+	steps := ComputeLedgerMigrations()
+	for i, step := range steps {
+		if step.Id != "compute_account_credit_expire" {
+			continue
+		}
+		if strings.TrimSpace(step.Sql) != "ALTER TABLE compute_account ADD COLUMN credit_expire_time timestamptz" {
+			t.Errorf("the credit expiry step is %q", step.Sql)
+		}
+		if i+1 >= len(steps) || steps[i+1].Id != "compute_op_x402_topup" {
+			t.Error("credit expiry must immediately precede the x402 index")
+		}
+		return
+	}
+	t.Fatal("missing credit expiry step")
+}
+
+// Expiry follows paygo and respects both open and monthly reserves.
 func TestComputeCreditExpireColumnFollowsPaygo(t *testing.T) {
 	steps := ComputeLedgerMigrations()
-	index := len(steps) - 1 - len(computeStorageSuspendMigrations())
-	if index < 1 || steps[index-1].Id != "compute_paygo" || steps[index+1].Id != "compute_account_storage_warned_lead_days" {
-		t.Fatal("credit expiry must follow paygo and precede storage warnings")
+	index := -1
+	for i, step := range steps {
+		if step.Id == "compute_account_credit_expire" {
+			index = i
+			break
+		}
 	}
-	expiry := steps[index]
-	if expiry.Id != "compute_account_credit_expire" ||
-		strings.TrimSpace(expiry.Sql) != "ALTER TABLE compute_account ADD COLUMN credit_expire_time timestamptz" {
-		t.Errorf("the credit expiry step is %s: %q", expiry.Id, expiry.Sql)
+	if index < 1 || steps[index-1].Id != "compute_paygo" {
+		t.Fatal("credit expiry must immediately follow paygo")
 	}
 	if !strings.HasSuffix(strings.TrimSpace(computeAccountColumns), "credit_expire_time") {
 		t.Errorf("the account's columns do not end with its date: %q", computeAccountColumns)
 	}
-	if !strings.Contains(computeCreditReservedSql, "r.end_time IS NULL") || !strings.Contains(computeCreditReservedSql, "indexer_reserve_nano_usd") {
-		t.Error("the reserves kept are not every open reserve and the indexer's")
+	if !strings.Contains(computeCreditReservedSql, "r.end_time IS NULL") || !strings.Contains(computeCreditReservedSql, "OR r.kind = 1") {
+		t.Error("expiry must protect open reserves and months still owed a draw")
 	}
 }

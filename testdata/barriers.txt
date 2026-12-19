@@ -871,6 +871,8 @@ barrier mail.vault.reverse_alias_key.after mail_vault.go
 barrier mail.vault.reverse_alias_key.before mail_vault.go
 barrier mail.vault.write.after mail_vault.go
 barrier mail.vault.write.before mail_vault.go
+barrier mail_remote_wake.send.after mail_remote_wake.go
+barrier mail_remote_wake.send.before mail_remote_wake.go
 barrier mxedge.closed_handshake_read.after mxedgeservice/closed_handshake.go
 barrier mxedge.closed_handshake_read.before mxedgeservice/closed_handshake.go
 barrier mxedge.closed_handshake_write.after mxedgeservice/closed_handshake.go
@@ -1364,6 +1366,8 @@ secret connect_access_token oauth_flow.go
 secret connect_access_token oauth_here.go
 secret connect_code cloud_gcp_signin.go
 secret connect_code oauth_flow.go
+secret connect_code plan_signin_chatgpt.go
+secret connect_code plan_signin_grok.go
 secret connect_identity_seed identity_connect.go
 secret connect_identity_seed sidecar_new_connect.go
 secret connect_pkce_verifier oauth_flow.go
@@ -1372,6 +1376,7 @@ secret connect_sequence_tls_key sidecar_new_connect.go
 secret connection_credential oauth_flow.go
 secret connection_credential oauth_revoke.go
 secret connection_credential oauth_store.go
+secret connection_credential plan_signin.go
 secret connection_credential plan_store.go
 secret delegation_reader_seed config_authkey.go
 secret delegation_reader_seed identity_admission.go

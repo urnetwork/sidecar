@@ -343,6 +343,9 @@ type MailClient struct {
 	remoteLookupRemoves []func()
 	// one-click unsubscribe's effect keys and Lookup registration, on the legs that send one (mail_unsubscribe.go)
 	unsubscribe any
+	// the receiver's wake for its paired devices' closed apps, on the legs that run a component, made at first use and
+	// closed with the client (mail_remote_wake.go)
+	pairedWake any
 }
 
 // A client over args, bound to nothing yet.

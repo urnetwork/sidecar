@@ -58,13 +58,9 @@ type ComputeLedgerSettings struct {
 
 	// §9.5's Stripe packs, in credits: 10, 25, 50, 100, 250 and 500, none of 5, on which Stripe's fees take 9%.
 	StripePackCredits []int64
-	// §9.5's store consumables and monthly subscriptions, in credits: 10, 25, 50 and 100 each.
-	StoreConsumableCredits   []int64
-	StoreSubscriptionCredits []int64
-	// §9.8's Stripe monthly plan, M, in credits: 10, 25, 50, 100 or 250.
-	MonthlyPlanCredits []int64
 	// The longest store subscription a store's monthly plan names, the App Store's original transaction id or Play's
-	// purchase token, in bytes: 1024, past both stores' ids. A reading: neither store bounds a purchase token.
+	// purchase token, in bytes: 1024, past both stores' ids. A reading: neither store bounds a purchase token. §9.5's
+	// store consumables and §9.8's monthly plans are gone: the stores and Stripe sell TierPlans' tiers (§48.5).
 	StoreSubscriptionRefMaxByteCount int
 
 	// §9.11's balance cap: $10,000 a network. A purchase that would pass it is refused before payment.
@@ -249,10 +245,9 @@ type ComputeLedgerSettings struct {
 	EnclaveGpuPurchasesNanoUsd int64
 	// §9.6's enclave interval: running time is written every 10 minutes and the next 10 held.
 	EnclaveInterval time.Duration
-	// §9.9's indexer enclave: a reserve of 7 days of its price, then 72 hours of grace. §48.13's month reserve
-	// replaces the 7-day reserve at M14 (tier-month-reserve-shapes), MonthReserveTime below; the grace stays.
-	IndexerReserveTime time.Duration
-	IndexerGraceTime   time.Duration
+	// §9.9's indexer enclave: past its month reserve (§48.13, MonthReserveTime below), 72 hours of grace at
+	// suspension, its intervals held past the floor by up to that much of its price.
+	IndexerGraceTime time.Duration
 
 	// §48.4 and §48.5's compute tiers, in 48.4's order: Compute Mini at $14.99 with 5 compute credits a month, Compute
 	// Pro at $29.99 with 15, Compute Ultra at $99.99 with 70 (CO-121, Q-TIER-1, Q-TIER-12).
@@ -494,10 +489,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		GibPriceStepNanoUsd:    1_000_000,
 		SearchPriceStepNanoUsd: 100_000,
 
-		StripePackCredits:        []int64{10, 25, 50, 100, 250, 500},
-		StoreConsumableCredits:   []int64{10, 25, 50, 100},
-		StoreSubscriptionCredits: []int64{10, 25, 50, 100},
-		MonthlyPlanCredits:       []int64{10, 25, 50, 100, 250},
+		StripePackCredits: []int64{10, 25, 50, 100, 250, 500},
 
 		StoreSubscriptionRefMaxByteCount: 1024,
 
@@ -591,7 +583,6 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		EnclaveNewAccountWait:      24 * time.Hour,
 		EnclaveGpuPurchasesNanoUsd: usd(50),
 		EnclaveInterval:            10 * time.Minute,
-		IndexerReserveTime:         7 * day,
 		IndexerGraceTime:           72 * time.Hour,
 
 		TierPlans: []ComputeTierPlanSettings{

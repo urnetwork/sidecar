@@ -36,6 +36,11 @@ func (self *testHarnessPrograms) PromptProgramName(text string, fallback string)
 	return programPromptLine(fallback, DefaultProgramSettings())
 }
 
+// Keep the input text separate from the derived display name in this capture fixture.
+func (self *testHarnessPrograms) CapturePromptProgram(text string, fallback string) (*ProgramPromptStart, error) {
+	return &ProgramPromptStart{Name: self.PromptProgramName(text, fallback), startingPrompt: text}, nil
+}
+
 func (self *testHarnessPrograms) RecordPromptProgram(ctx context.Context, start *ProgramPromptStart) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -327,6 +332,7 @@ func TestPromptProgramRetriesUntilRecorded(t *testing.T) {
 	testProgramPrompt(t, agent, "Third time")
 	asked := programs.asked()
 	if len(asked) != 2 || asked[0].Name != "First things first" || asked[1].Name != "First things first" ||
+		asked[0].startingPrompt != "First things first" || asked[1].startingPrompt != asked[0].startingPrompt ||
 		asked[0].ProgramId != asked[1].ProgramId {
 		t.Fatalf("the records asked: %+v", asked)
 	}
@@ -416,11 +422,12 @@ func TestHarnessReopenAfterRecordAsksNoMore(t *testing.T) {
 		t.Fatalf("the first prompts asked %+v", asked)
 	}
 	byRun := marks()
-	if run := byRun[recorded.Run().Id()]; run == nil || run.PromptProgram || run.Program == nil ||
+	if run := byRun[recorded.Run().Id()]; run == nil || run.PromptProgram || run.PendingPrompt != nil || run.Program == nil ||
 		*run.Program != *recorded.(*harnessAgent).spec.Program || run.WorkPlanReminderCount != 1 {
 		t.Fatalf("the recorded run's record: %+v", run)
 	}
-	if run := byRun[unrecorded.Run().Id()]; run == nil || !run.PromptProgram {
+	if run := byRun[unrecorded.Run().Id()]; run == nil || !run.PromptProgram || run.PendingPrompt == nil ||
+		run.PendingPrompt.Text != "Book the rooms" {
 		t.Fatalf("the unrecorded run's record: %+v", run)
 	}
 
@@ -444,10 +451,49 @@ func TestHarnessReopenAfterRecordAsksNoMore(t *testing.T) {
 	}
 	asked := programs.asked()
 	if len(asked) != 3 || asked[2].RunId != unrecorded.Run().Id() ||
-		asked[2].ProgramId != *unrecorded.(*harnessAgent).spec.Program {
+		asked[2].ProgramId != *unrecorded.(*harnessAgent).spec.Program || asked[2].startingPrompt != "Book the rooms" ||
+		asked[2].Name != "Book the rooms" || asked[2].Trusted != asked[1].Trusted {
 		t.Fatalf("the reopened runs' prompts asked %+v", asked)
 	}
-	if run := marks()[unrecorded.Run().Id()]; run == nil || run.PromptProgram {
+	if run := marks()[unrecorded.Run().Id()]; run == nil || run.PromptProgram || run.PendingPrompt != nil {
 		t.Fatalf("the unrecorded run's record once its version landed: %+v", run)
+	}
+}
+
+// Reopening a legacy run must leave its original first turn in place.
+func TestHarnessReopenDoesNotReplaceLegacyFirstTurn(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	programs := &testHarnessPrograms{errs: []error{ErrProgramJournalUnavailable}}
+	store := testWorkPlanReminderRegistryStore(t)
+	openRuns := &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{OpenRuns: openRuns, Programs: programs})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	router.script(harnessTextCall("Drafted."), harnessTextCall("Updated."))
+	testProgramPrompt(t, agent, "First task")
+	runs, err := openRuns.List()
+	if err != nil || len(runs) != 1 || runs[0].PendingPrompt == nil {
+		t.Fatal("missing the sealed retry")
+	}
+	// Simulate a previous writer that kept only the pending boolean.
+	runs[0].PendingPrompt = nil
+	if err := openRuns.Put(runs[0]); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := NewHarness(&HarnessArgs{
+		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs, Clock: world.clock,
+		Tools: harnessAgentTestSpecs(), TurnHooks: map[string]HarnessTurnHook{}, OpenRuns: openRuns,
+		RunReader: &harnessTestRunReader{journal: world.journal}, WorkspaceParent: t.TempDir(), Programs: programs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 {
+		t.Fatal("legacy run failed to reopen")
+	}
+	testProgramPrompt(t, reopened[0], "Never the first task")
+	if len(programs.asked()) != 1 {
+		t.Fatal("recovered a task from history or the next turn")
 	}
 }

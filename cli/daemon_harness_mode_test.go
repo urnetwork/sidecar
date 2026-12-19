@@ -28,6 +28,13 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
+// With a thread store, the guided agent receives the open work instructions (§36.10).
+const testHarnessModeThreads = `Before you finish, account for what you leave. Put every question for the person through ask_person,
+never only in your last message. In your last plan, mark each of the person's asks answered, saying
+where, or file it. Work you leave unmerged, a branch, a stash, or changes not committed or not pushed,
+is finished only if the task asked for that; otherwise file it with thread_file and say why it's left.
+Never merge, push or delete work just to clear the list: the person decides with Finish or Drop.`
+
 // The lean prompt, verbatim from DESIGN-COMPUTE §7.4: a lean agent's skill section holds it after the salt line and
 // before the sidecar skill.
 const testHarnessModeLeanPrompt = `You are an agent in the sidecar Harness: a loop that sends this conversation to you, runs the tools you
@@ -287,7 +294,7 @@ func newDaemonHarnessModeWorldWith(t *testing.T, change func(harness *sidecar.Ha
 // landing while a new lean agent's first call is admitted reaches no provider: the call is sent once, on the new pin,
 // in the mode the new policy gives, guided, with the guided prompt.
 // Every call is checked against the tools its turn offered and their schemas first (DESIGN-COMPUTE §31.5): the lean
-// agent's call to find before the load is told to load it, and a guided agent's write with no content and call to no
+// agent's call to agent_wait before the load is told to load it, and a guided agent's write with no content and call to no
 // tool never run, each answered with what was wrong and the valid choices in at most 1 KiB.
 func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 	if sidecar.DefaultHarnessSettings().MaxTurnCount != 100 {
@@ -602,12 +609,11 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 		systemOf(testHarnessModeLeanPrompt+"\n\n"+skillText, leanTools), leanTools, make([]int, testHarnessModeMaxTurns))
 	// five worked turns, a reminder, one more, the second and last
 	run("guided-agent", testHarnessModeGuidedName, testHarnessModeGuidedPin, sidecar.HarnessModeGuided,
-		systemOf(skillText, guidedTools), guidedTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
+		systemOf(testHarnessModeThreads+"\n\n"+skillText, guidedTools), guidedTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
 
-	// a lean agent loads a tool at the terminal (HARNESS-MODES's runtime contracts): its model calls tools_load for
-	// find, a guided-set tool the lean set leaves out, and find in the same batch, which is not declared yet; the next
-	// request declares find after the lean set, and the call to it there runs
-	const loadPrompt = "Find the notes."
+	// The lean agent already has find. It loads agent_wait and checks the previous agent's completed run.
+	// The call alongside tools_load must be refused until the next turn declares agent_wait.
+	const loadPrompt = "Check whether guided-agent finished."
 	resultOf := func(call *computetest.ScriptedCall, callId string) string {
 		t.Helper()
 		for _, message := range call.Request.Messages {
@@ -618,39 +624,45 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 		t.Fatalf("the request carries no result for %s", callId)
 		return ""
 	}
-	if slices.Contains(leanTools, "find") || !slices.Contains(guidedTools, "find") {
-		t.Fatalf("find is not a tool only the guided set declares: lean %v", leanTools)
+	if !slices.Contains(leanTools, "find") || !slices.Contains(guidedTools, "find") ||
+		!slices.Contains(leanTools, "rg") || !slices.Contains(guidedTools, "rg") {
+		t.Fatalf("search missing from the starting tools: lean %v, guided %v", leanTools, guidedTools)
+	}
+	if slices.Contains(leanTools, "agent_wait") || !slices.Contains(guidedTools, "agent_wait") {
+		t.Fatalf("agent_wait availability: lean %v, guided %v", leanTools, guidedTools)
 	}
 	loadFrom := script(
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeLeanName, UserText: loadPrompt},
-			ToolCalls: []*computetest.ScriptedToolCall{{Id: "load-1", Name: "tools_load", Arguments: `{"names":["find"]}`},
-				{Id: "early-find", Name: "find", Arguments: `{"pattern":"*"}`}}, Usage: usage()},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "load-1", Name: "tools_load", Arguments: `{"names":["agent_wait"]}`},
+				{Id: "early-wait", Name: "agent_wait", Arguments: `{"agent":"guided-agent"}`}}, Usage: usage()},
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeLeanName},
-			ToolCalls: []*computetest.ScriptedToolCall{{Id: "find-1", Name: "find", Arguments: `{"pattern":"*"}`}}, Usage: usage()},
-		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeLeanName}, Text: []string{"Found them."}, Usage: usage()})
-	if printed := view("loading-agent", testHarnessModeLeanName, "--plain", loadPrompt); !strings.Contains(printed, "Found them.") {
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "wait-1", Name: "agent_wait", Arguments: `{"agent":"guided-agent"}`}}, Usage: usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeLeanName}, Text: []string{"The run finished."}, Usage: usage()})
+	if printed := view("loading-agent", testHarnessModeLeanName, "--plain", loadPrompt); !strings.Contains(printed, "The run finished.") {
 		t.Fatalf("the view did not show the answer:\n%s", printed)
 	}
 	loads := played(loadFrom, 3)
 	if _, sent := received(loads[0]); !slices.Equal(sent, leanTools) {
 		t.Fatalf("the loading agent's first tools: %v, want %v", sent, leanTools)
 	}
-	if loaded := resultOf(loads[1], "load-1"); !strings.Contains(loaded, "Loaded find") {
+	if loaded := resultOf(loads[1], "load-1"); !strings.Contains(loaded, "Loaded agent_wait") {
 		t.Fatalf("tools_load answered %q", loaded)
 	}
-	// the batch was admitted against the tools its turn offered, which did not hold find yet (§31.5); the daemon's
+	// the batch was admitted against the tools its turn offered, which did not hold agent_wait yet (§31.5); the daemon's
 	// results end with the run's status line
-	if early := resultOf(loads[1], "early-find"); !strings.HasPrefix(early, `Use tools_load to load "find" before calling it.`+"\n") {
-		t.Fatalf("the same batch's find answered %q", early)
+	if early := resultOf(loads[1], "early-wait"); !strings.HasPrefix(early, `Use tools_load to load "agent_wait" before calling it.`+"\n") {
+		t.Fatalf("the same batch's agent_wait answered %q", early)
 	}
 	for i, call := range loads[1:] {
-		if _, sent := received(call); !slices.Equal(sent, append(slices.Clone(leanTools), "find")) {
-			t.Fatalf("the loading agent's call %d tools: %v, want the lean set then find", i+2, sent)
+		if _, sent := received(call); !slices.Equal(sent, append(slices.Clone(leanTools), "agent_wait")) {
+			t.Fatalf("the loading agent's call %d tools: %v, want the lean set then agent_wait", i+2, sent)
 		}
 	}
-	// find's own answer on the new agent's empty workspace
-	if found := resultOf(loads[2], "find-1"); !strings.HasPrefix(found, "No files found matching pattern\n") {
-		t.Fatalf("the next turn's find answered %q", found)
+	// The completed run reports the same turn cap observed at the terminal.
+	waited := resultOf(loads[2], "wait-1")
+	if !strings.Contains(waited, `"name":"guided-agent"`) || !strings.Contains(waited, `"status":"settled"`) ||
+		!strings.Contains(waited, `"stop_reason":"max_turns"`) {
+		t.Fatalf("the next turn's agent_wait answered %q", waited)
 	}
 	for _, call := range path.dispatched()[len(path.dispatched())-3:] {
 		if call != (testHarnessModeDispatch{name: testHarnessModeLeanName, pin: testHarnessModeLeanPin, mode: sidecar.HarnessModeLean}) {
@@ -728,7 +740,7 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 		}
 	}
 	system, sentTools := received(call)
-	if want := systemOf(skillText, tools); system != want {
+	if want := systemOf(testHarnessModeThreads+"\n\n"+skillText, tools); system != want {
 		t.Fatalf("the repinned call's system text:\n%s\nwant:\n%s", system, want)
 	}
 	if !slices.Equal(sentTools, tools) {

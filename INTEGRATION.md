@@ -213,8 +213,8 @@ the map of the code. Since this document's first version:
   is in flight (4.5). On 2026-12-16 the owner allowed two P-256 uses as named exceptions in DESIGN.md §2.6's
   algorithms table: a device's key for a stack in the person's own cloud, and passkeys the vault makes for outside
   sites.
-- **TLS sign-in** (decisions 811 to 813): `tls-signin-sdk` landed. BR5 (`tls-signin-br5`) waited on two questions,
-  answered on 2026-12-16; it continues on lane 42.
+- **TLS sign-in** (decisions 811 to 813): `tls-signin-sdk` and BR5 (`tls-signin-br5`) landed.
+  QD-1867 binds a live re-file to its predecessor. QD-1868 puts charge revocation at api.
 - **Go 1.27.5** since 2026-12-14 (QD-1800).
 
 The owed review-phase items of 2026-11-27 (QD-706's sweep of constants into settings objects, QD-1086's KEYS rework,
@@ -1071,8 +1071,8 @@ parentheses.
 | [HOME-4](#home-4) | Move a store through the wizard, clashes and all | P0 | M5; phones and the extension at M8, ur.io at M13a | stack (store, hosted) |
 | [HOME-5](#home-5) | Caps, caches and full disks | P1 | M5 | stack (store, island) |
 | [HOME-6](#home-6) | Export to a disk, lose everything, restore | P1 | M5 | stack (store, island) |
-| [HOME-7](#home-7) | Upgrade, and the data moves to the plan | P1 | M8 | stack (store to hosted) |
-| [HOME-8](#home-8) | Downgrade by choice, and by a failed card | P1 | M8 | stack (hosted to store) |
+| [HOME-7](#home-7) | Local Pro and a move to hosted storage | P1 | M8 | stack (store to hosted) |
+| [HOME-8](#home-8) | Hosted copies after a plan change | P1 | M8 | stack (hosted to store) |
 | [HOME-9](#home-9) | Community mail through one receiver | P1 | M7; phones at M8, sends at M9 | stack (island, store) |
 | [HOME-10](#home-10) | The policy holds with no server to enforce it | P1 | M5 | stack (store, island) |
 | [HOME-11](#home-11) | A phone's data comes back from its own backup | P2 | M8 | stack (island) |
@@ -3668,26 +3668,24 @@ services: api, connect, sockets.
 
 <a id="home-7"></a>
 
-##### HOME-7. Upgrade, and the data moves to the plan
+##### HOME-7. Local Pro and a move to hosted storage
 
 *P1 · M8 · stack (store to hosted) · from L6, UI-24, UI-14, D816*
 
-A person upgrades to Pro, and then to a team, and their devices' data moves into hosted storage.
+Sam keeps 41 GB on a NAS and a separate copy on a phone’s island. Try each change from the same local setup.
 
-**Who:** sam, a NAS's store of 41 GB and a phone's island.
-
-1. Sam buys Pro in the app. The bar reads "Your Pro storage is ready: move 41 GB from nas". Sam moves the NAS's store,
-   then the phone's.
-2. Later Sam creates a team, which upgrades the plan.
+1. Sam buys Pro in the app without a compute plan. Both stores stay local. Neither device offers a move to hosting.
+2. Sam starts a compute plan, or creates a Team. ST13 offers “Your hosted storage is ready. Move 41 GB from nas.”
+   Inspect the cost and reserve. Move the NAS store, then the phone’s island.
 
 **Holds**
 
-- The first store moved brings its devices, people and rules, and the hosted network takes its log as its own. The
-  second store's settings are a clash.
-- Each device uses its old store until its move is done, then switches by itself. From then on the gates refuse what
-  the policy denies.
+- The service verifies and adopts the first store’s authorization log with its devices, people and rules. The second
+  store’s settings are a clash. Access checks enforce the adopted policy.
+- Keep unmoved repositories available at the source. Verify each destination before switching and freeing the source.
+  A failed reserve check or interrupted move leaves the remaining data in place and the bar visible.
 
-**Also:** The store purchase is refunded during the move. The move runs out of hosted room.
+**Also:** Refund the store purchase mid-move. Restore a hosted plan after a move down and verify the continued log.
 
 *Uses* sdk: `Storage.Migrations`, `Storage.Status`; services: api, evs, gkm, connect, sockets, quota; outside:
 FakeStores.
@@ -3696,27 +3694,34 @@ FakeStores.
 
 <a id="home-8"></a>
 
-##### HOME-8. Downgrade by choice, and by a failed card
+##### HOME-8. Hosted copies after a plan change
 
 *P1 · M8 · stack (hosted to store) · from L7, D816*
 
-A person who cancels, and a person whose card fails, each get warnings and time to move their data, and mail keeps
-coming for the second.
+Use the shared clock to compare ST14 with the store status and the next warning. Run each case independently.
 
-**Who:** sam on Pro, who cancels. acme, a Team whose payment fails.
-
-1. Sam cancels: hosted storage is read-only for 30 days, with notices 7 days and 1 day before the end. Sam moves the
-   data to a NAS.
-2. Acme's card fails: 90 days, with notices 30 days, 7 days and 1 day before. Mail keeps arriving. Ana pays on day 60.
+1. With an uncharged hosted copy and a hosted log, Sam cancels Pro and falls to Community. Only a recorded customer
+   cancellation gets 30 days from the downgrade, with warnings 7 days and 1 day ahead. Mail waits with senders.
+2. Repeat with a failed card and with an unknown reason. Both get 90 days from the downgrade, with warnings 30, 7
+   and 1 days ahead. Name a failed payment only when known. Mail keeps arriving up to the old limit. Restore hosting
+   on day 60 and read the mail that arrived during the lapse.
+3. On local Pro, the first pass finding uncharged hosted bytes and a hosted log starts a separate 90-day change
+   period with the same warning leads as a lapse. Renew local Pro and check the start is unchanged. Move everything
+   or take a hosted plan to end it. A later fall to Community has its own clock.
+4. Repeat after a compute plan or a funded Team window. Copies kept on credits stay charged and reserved even after
+   a fall. No uncharged grace applies. Move them to a local store and verify the log continues from its authenticated tip.
 
 **Holds**
 
-- The copy on each bar is its case's own words. Hosted copies are deleted at the end and not before.
-- In a lapse evs still takes mail deposits, up to what the network had. In a chosen downgrade it takes none.
-- The payment restores everything, with the mail that came meanwhile, and the tier's quotas.
+- Lead with Move after a cancellation or Pro plan change and with Update payment for a lapse. Move mail first.
+  Recheck before deleting an eligible uncharged copy. Preserve the full first warning lead after a late warning.
+  A site loss keeps the clock running while devices restore the copies.
+- A suspended compute account has its own read-only path and 14, 7 and 1 day warning leads. Show the warning
+  only with the current authorized notice. Offer the local move even if sales are closed. A top-up or a different
+  suspension cancels the deletion. Recheck the same suspension after at least 30 days and all warning leads.
+  Remove hosted content only. Retain configuration, keys, signed log and head, and tier. Count the remaining bytes.
 
-**Also:** A site loss during the grace: the grace goes on while devices re-seed. A payment arrives after the store
-moved down: the log is adopted back.
+**Also:** Exercise the funding checks in DESIGN §§19.4 and 20.7 and the ST14 warning rules in QD-1998.
 
 *Uses* sdk: `Storage.Migrations`, `Storage.Status`, `GetMail`; services: api, evs, gkm, quota, mxedge, taskworker;
 outside: FakeStores.
@@ -3746,6 +3751,19 @@ A person without hosted storage receives mail on one computer and reads and send
   sam-laptop" and offers pairing.
 - A deposit from another of sam's sidecars waits for the holder. Mail from another URnetwork network arrives as
   internet mail.
+- In v1, close the paired app before another deposit. A wake carries no message details. Repeated arrivals
+  coalesce. A live hint stream, a recent successful poll or an unpairing before dispatch prevents the wake.
+  The app polls once and notifies only on a fresh count. A cached count followed by an online status and an
+  older daemon's reply without freshness publish nothing. Ordinary offline reads and the next fresh wake
+  still work (QD-1684, QD-1995).
+- With the phone receiving, a paired desktop proves its own sends and the phone files the copies. No outbox
+  waits for the phone. A paired device can join an existing group but cannot create one (QD-1683, QD-1891).
+- With a store indexer temporarily away, the desktop sees its verified directory plus queued changes.
+  Change the sent copy's segment from another device before delivery. The conflicting push commits neither
+  the copy nor the outbox entry. Retry online and verify a single committed copy, entry and outcome for
+  that effect key, including across a restart (QD-1885, QD-1886, QD-1897). Only a prover claiming work
+  sets the heartbeat. With both local and internet recipients, take the holder offline before the copy
+  commits. No recipient gets mail, the caller keeps the draft and retry is safe (QD-2010).
 
 **Also:** The receiver moves with the mail. Two devices register at once: one wins, the other says why, and
 `ur socket listeners` names the winner on both. The phone sends while the receiver is off: the draft waits.
@@ -4142,12 +4160,18 @@ visitors can pay for their own traffic.
   unchanged.
 - Only bytes the edge carried on Vic's connections are charged, to Vic, from the first request with the session until
   the page closes. Wes sees the top-up page.
-- After the revoke the session ends and the grant is gone.
+- After Vic revokes, the session ends and remembered consent clears.
+- Change a live publication on its publisher and replay the approved tail. One transition replaces the
+  exact grant without extending it. A stale generation, changed policy, second effective grant or old
+  approver refuses the change. The listener keeps serving while approval waits (QD-1867).
+- Turn Visitors pay off with a bind in flight. Drop the api reply, restart and retry. Off remains pending
+  until all endpoint marks stand. Ask falls back to site payment and Required resets within the revocation
+  bound. The site keeps serving, other endpoints are untouched and Vic’s consent survives (QD-1868).
 
 **Also:** Vic's address changes: the charge binding ends. Two visitors share one address. The route table changes
 while sessions are open.
 
-*Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur bridge public-tls`; services: tlsedge, sockets, api, auth, quota.
+*Uses* sdk: `GetApprovals`, `GetSockets`, `TlsSignIn().SetSignIn`; CLI: `ur bridge public-tls`; services: tlsedge, sockets, api, auth, quota.
 
 *In* `user_web_test.go`, `TestE2eUserWeb2`. *Builds on* S5's audiences, owner decisions 811 to 813.
 
@@ -4321,7 +4345,13 @@ A person signs up to a site with a fresh address, a strong password and a passke
 - Only Sam's consented devices open the vault entries. An agent sees none of it, and a sign-in code is never copied by
   one.
 
-**Also:** The phone is offline at sign-up: the label is picked and lands later. Two devices make a category for the
+- On a Community island, try the paired fill with and without current consent. Cancel during selection.
+  A lost grant, absent receiver or cancellation releases no credential and creates no substitute address.
+- Open the authenticated app separately. Challenge the paired daemon. Refuse a phone, wrong peer or
+  nonce, unavailable service, changed identity and stale admission. Recheck the Owner and target at
+  confirmation. Verify Pair, approval and migration stay separate (QD-2037, QD-2039).
+
+**Also:** With writable local storage the phone is offline at sign-up: the label is picked and lands later. Two devices make a category for the
 same site at once.
 
 *Uses* sdk: `GetMail` (burner, vault and one-time-code methods), `GetSearch`; services: mxedge, sockets, evs, gkm;
@@ -6380,22 +6410,37 @@ bills them directly.
 
 1. Sam picks a cloud, signs in or opens the quick-create page, sees the price, creates, and approves the machine once
    it matches its serial console. Sam makes it the store indexer.
-2. Sam stops, starts and resizes it, gives the laptop its own key, revokes the phone, and deletes the machine.
+2. Sam stops, starts and resizes it, signs in on the laptop, revokes the phone, and deletes the machine.
 3. The cloud stops it for a billing problem, and quota refuses a second one.
 
 **Holds**
 
 - The sign-in and keys reach only that cloud and the device's own keychain: no server of URnetwork's, log or startup
   data holds one.
+- Run local and daemon setup on fake clouds. Projects lists billing and exposes no redirect or token.
+  Reject a project outside that sign-in and a selection after expiry. Neither leaves a stack credential.
+  Keep the first Create callback’s ResourceId. Close and reopen the app while a step is blocked. Resume
+  watches the running create and continues a stopped one by that id, only on its confirmed creator device.
+  Two requests produce one stack. The one-use plan stays spent. Other stacks remain visible if a VM read
+  fails or a record was deleted (QD-1857 to QD-1859, QD-2013).
+- Neither device can give the other a credential. A confirmed `cloud.share` returns `CLOUD_NOT_SHARED`.
+  On a laptop without a credential, use Sign in here with the existing stack id. Try local and control
+  calls. Read the member’s record, never VM status, before sign-in. Reject a stale or missing record, a
+  different member’s stack or a mismatched region before opening the browser. After sign-in Resource can
+  read the VM. Revoking the phone leaves the laptop’s access intact (QD-1670, QD-2042).
 - The kept key starts, stops, resizes and deletes what the wizard made, and the cloud refuses it anything else.
   Nothing is made or billed before Create. No agent has a tool that reaches the wizard or that key.
 - The machine joins by a one-use invite, opens no inbound port, and is admitted only after a member's device matches
   it.
+- Request the default cloud invite with a synthetic client and VM. Check the 300 and 900 second bounds,
+  one enrollment and separate admission. Refuse other durations, another owner’s id, tags, preapproval,
+  revoked or stale bindings, replay and reuse. Cancel before confirmation and check no key is minted.
+  No bearer reaches an app reply, daemon response or log (QD-2030).
 - A failed run finds what it made and makes only what is missing. Deleting a holder asks for the move first.
 
 **Also:** The app is killed at each step. The first image is slow to boot: a new invite is written.
 
-*Uses* sdk: `CloudSetup` (Clouds, SignIn, Plan, Create, Status, Start, Stop, Resize, Delete, Share),
+*Uses* sdk: `CloudSetup` (Clouds, SignIn, SignInTo, Projects, SignInProject, Plan, Create, Resume, Resource, Status, Start, Stop, Resize, Delete),
 `Storage.SetStoreIndexer`, `GetApprovals`, `GetDevices`; services: api, sockets, connect; outside: the cloud fakes.
 
 *In* `user_enclave_test.go`, `TestE2eUserEnc5`. *Builds on* FS-143, FS-144.
@@ -6419,6 +6464,9 @@ safely.
 - The right label shows: A1 on TDX, AP on SEV-SNP. A wrong measurement, another machine's report or a rewritten boot
   disk is refused, and the machine deleted.
 - The update is a planned move that keeps the store on its disk and loses no push.
+- On both clouds the guest rejects missing or repeated launch values and unknown user-data keys. The
+  owner-operated image uses no broker reader. The bit-3 admission, tag, indexer and SSH-key rules agree
+  at api, gates, evs and mxedge before admission is enabled (QD-1840, QD-1890).
 - A store holder is deleted only after the move, or with an export offered and "delete the store too" said out loud.
 
 **Also:** The region has none. The report's collateral is old. The disk is attached to a second machine.
@@ -9605,7 +9653,7 @@ T36.
 *P1 · second pass, on M13a · stack (ScriptedModel, recorded harnesses, a fake git host) · from CO-72, CO-67*
 
 Finish all is one plan: repositories at once, one thread at a time within each, checked again after each; its preview
-shows each repository's commits, merges and pushes with a conflict check, and one approval, kind 30, covers the batch,
+shows each repository's commits, merges and pushes with a conflict check, and one approval, kind 32, covers the batch,
 an attached session's hook allowing exactly the previewed git commands.
 
 **Who:** dana (laptop with a recorded Claude Code session, phone), a fake git host, and three repositories with open
@@ -9614,7 +9662,7 @@ approval.
 
 1. Dana taps Finish all: the preview lists each repository's commits, merges and pushes, its conflict check finds
    `app`'s second branch conflicting with the current `main`, and `web` shows "Finish without asking".
-2. Dana approves once, kind 30, on her phone: `app` and `api` run at once; within `app` the first branch is finished
+2. Dana approves once, kind 32, on her phone: `app` and `api` run at once; within `app` the first branch is finished
    and its checks run again, then the second is brought up to date, its conflict resolved by the session, and checked
    again before it merges.
 3. In the Claude Code session the hook allows exactly the previewed `git` commands for that run, so their prompts
@@ -21910,7 +21958,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 | [WEB-6](#web-6) Names in the network's own zone | P1 | partial (written) | MCP dns_records, dns_set, dns_delete; sdk GetApprovals; dns, dnsedge, certs services | World, sdk fixture, Pebble | harness: live runner; owner: a delegated test domain |
 
 - WEB-1: `TestE2eUserWeb1` in `user_web_test.go`. Smoke case. Open: browser credential entry, the audience stages, port 8883 client-certificate case, CT-log alarm. Community publish must end within 7 days.
-- WEB-2: `TestE2eUserWeb2` in `user_web_visitor_test.go`. Set routes and visitors-pay at publish time through the CLI. Changing sign-in on a live publish waits on BR5. Ledger open: visitor charges, per-path rules, Connected Apps revoke.
+- WEB-2: `TestE2eUserWeb2` in `user_web_visitor_test.go`. Set routes and visitors-pay at publish time through the CLI. For BR5 pair `TestTlsRefileReplacesThePublicationsGrantInOneTransition` with `TestAclTlsPublishRefileRefusesAnAdditionalEffectiveGrant`, `TestTlsChargeBindFenceWithholdsAnEarlierBind` and sdk's `TestSidecarTlsSignInOffEndsTheChargesAtApi`. Confirm an approval replaces only the current HTTP grant, fences pending binds and reports Off only after api confirms revocation. Ledger open: visitor charges, per-path rules, Connected Apps revoke.
 - WEB-3: `TestE2eUserWeb3` in `user_web_blog_test.go`. Ledger open: publisher crash, one server's wrong clock, a stale cache at lease lapse, exact transfer settlement.
 - WEB-4: `TestE2eUserWeb4` in `user_web_workers_test.go`. Ledger open: Redis lost and back, cross-network workers, abrupt process loss.
 - WEB-5: `TestE2eUserWeb5` in `user_web_share_test.go`. Ledger open: accounting for unique plaintext offsets across an interrupted transfer.
@@ -22384,7 +22432,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 - THR-8: `TestE2eUserThr8` in `user_thr_test.go`, to write. Console pills exist in sidecar/cli/harness_console_*.go; the indicator and its amber age rule don't. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; the indicator pill and the Left open review (console, bot tab, ur.io, desktop menu).
 - THR-9: `TestE2eUserThr9` in `user_thr_test.go`, to write. Drive keys through the pty, as BOT-13's console tests do. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; the Left open takeover and the /threads console command.
 - THR-10: `TestE2eUserThr10` in `user_thr_test.go`, to write. Finish sends a run into a recorded attached session; the recorded harness must accept an injected run. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Threads.Preview/Finish, HarnessRuns.Start and bot tool harness_run.
-- THR-11: `TestE2eUserThr11` in `user_thr_test.go`, to write. Milestone M13a; build after THR-10. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Finish all, batch approval kind 30 and hook allow-list of previewed git commands.
+- THR-11: `TestE2eUserThr11` in `user_thr_test.go`, to write. Milestone M13a; build after THR-10. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Finish all, batch approval kind 32 and hook allow-list of previewed git commands.
 - THR-12: `TestE2eUserThr12` in `user_thr_test.go`, to write. Needs the world's clock to pass 10 and 30 days; the 'Drop waits for sam-laptop' case needs device sleep and wake. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; Drop's archive bundle in the vault and Restore (D-THR-9).
 - THR-13: `TestE2eUserThr13` in `user_thr_test.go`, to write. Script the agent's no-tool reply so the single follow-up is observable in the scripted model's request log. Missing: bot tools thread_file and threads_list; MCP threads_list and thread_file; the daemon's unmerged-work scanner and the end check that files threads (D-THR-3, D-THR-4, D-THR-10).
 - THR-14: `TestE2eUserThr14` in `user_thr_test.go`, to write. Pull request as read-only context needs the connection to a git host; use the fake git host once built. Missing: sdk Threads, CLI ur threads, thread records (kind 61): no code in sdk or sidecar; bot tools thread_file and threads_list; MCP threads_list and thread_file; the hint line and `ur threads add`.

@@ -300,7 +300,7 @@ func indexPlanHead(ctx context.Context, args *indexHeadPlanArgs) (*indexHeadPlan
 				if err != nil {
 					return nil, err
 				}
-				header := indexNewFileHeader(indexFileSlot, args.tables)
+				header := root.newFileHeader(indexFileSlot, args.tables)
 				header.BucketStartDay = planned.window.startDay
 				header.BucketDays = planned.window.days
 				header.WriterSidecarId = args.writer.Bytes()
@@ -460,7 +460,7 @@ func indexPlaceEntries(args *indexHeadPlanArgs, root *indexViewRoot, work *index
 	// The widest seq this push can give, so a fill never passes the cap once the real seqs are set.
 	probeSeq := nextSeq + uint32(len(work.entries)) + indexWriterSlotCount
 	header := func(fileType uint32, seq uint32, coverage []*protocol.IndexCoverage) *protocol.IndexFileHeader {
-		header := indexNewFileHeader(fileType, args.tables)
+		header := root.newFileHeader(fileType, args.tables)
 		header.BucketStartDay = planned.window.startDay
 		header.BucketDays = planned.window.days
 		header.WriterSidecarId = args.writer.Bytes()

@@ -204,6 +204,7 @@ var testRepoReaches = []struct {
 	{reach: "evs_history", operation: McpRepoRead},
 	{reach: "evs_read", operation: McpRepoRead},
 	{reach: "evs_find", operation: McpRepoRead},
+	{reach: "evs_rg", operation: McpRepoRead},
 	{reach: "evs_drop_preview", operation: McpRepoRead},
 	{reach: "evs_write", operation: McpRepoWrite},
 	{reach: "evs_delete", operation: McpRepoDelete},

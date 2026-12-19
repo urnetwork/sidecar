@@ -1,3 +1,4 @@
+// Exercise the daily cache alarm with a complete and a partial history.
 package controller
 
 import (

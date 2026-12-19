@@ -259,6 +259,14 @@ elsewhere          the tool action_id (section 4.4); sealed_body's aad (section 
                    5.3); the log key's id (section 10.2)
 ```
 
+**Private input authorization (QD-2000, §6.9, §6.11, DESIGN-COMPUTE.md 37.15).** Local `SIGNED_HUMAN_INPUT = 0x180C`, purpose `human-input`, has a 65-byte `Signed.body` of `0x01 || network_id[16] || member_id[16] || SHA-256(HumanInputRequest.Approval(uses))`. Leave 0x1807 unused and 0x180B withdrawn. Use a fresh unpredictable request ID for the exact stand-in call the person sees. The digest covers compact Go `encoding/json.Marshal` of the ordered struct `human_input, uses`, with dashed ID strings from `Id.MarshalJSON`.
+
+- Write the request in order as `request_id, device_id, run_id, agent_id, tool, task, call, destination, tainted, fields, not_after_ms`.
+- Write the destination in order as `origin, connection_id, enclave_id, incarnation_id, provider, label, egress, warning`, omitting each empty string among the last four.
+- Write fields in display order with `kind, label, saved`, omitting false `saved`. Write one reuse string per field in the same order, `""`, `"run"` or `"save"`. Codes and saved references take only `""`.
+
+Never include an entered value or its hash. The device's identity double signature and single-statement presence countersignature authorize one use in the original live session only. Keep the proof ephemeral and local, out of records, snapshots, daemon replies, prompts, logs, jobs and model inputs and outputs. Keep only the ordinary redacted audit of stand-ins (DESIGN-COMPUTE.md 37.17).
+
 ### 5.2 Sealing
 
 ```text
@@ -551,7 +559,7 @@ CanonicalAction.kind        1 publish, 2 listen, 3 forward, 4 expose, 5 egress_c
                             18 mail_tls_unauthenticated, 19 enclave_create, 20 enclave_egress_direct,
                             21 compute_budget_raise, 22 enclave_delete, 23 fetch_unlisted_url, 24 tainted_send,
                             25 calendar_write, 26 service_write, 27 support_send, 28 program_share,
-                            29 program_schedule (SidecarActionKind, in §5.4's order;
+                            29 program_schedule, 30 mail_unsubscribe (SidecarActionKind, in §5.4's order;
                             new kinds append)
 ApprovalRequest.risk        1 normal, 2 high (SidecarRisk; numeric order is the max §5.4 takes)
 ApprovalDecision.decision   1 approve, 2 deny (ApprovalVerdict)
@@ -632,6 +640,8 @@ Source `approver` means a person's act at a device: a decision, or a command con
 **Program versions (CA-115, QD-1516).** The registry includes `program` (58), `program_schedule` (59) and `program_share` (60) under the exception in section 6.1. Each is class 2, action, owner-bound, sealed and V only in both modes. A member’s device writes them. Personal acts use the approver source. Observe the prompt at start and record the person’s acts, reading launches from the run as QD-1647 requires. Each version names the entry it replaces, empty on the first. Use section 5.5’s newest row.
 
 Use `protocol/program.proto` for the body field order. `ProgramBody` holds id, prior entry, kind (prompt, imported or derived), name, description, parent, source, entry, agents with canonical spec and role, edges, inputs, trust, favorite and manifest hash. `ProgramScheduleBody` holds schedule and program ids, prior entry, trigger, zone, runner, catch-up and pause limits, approval id, manifest hash, state (active, paused or off), off reason and last run id, outcome and time. `ProgramShareBody` holds share and program ids, prior entry, host, piece, history choice, file hash and size, blob entry ids, description, creation and revocation times.
+
+**Starting prompt (QD-1841, QD-2047).** Field 18 of `ProgramBody`, `string starting_prompt`, is optional for kind 1 with no declared inputs. A session captures the whole first admitted prompt under kind 58's secret and PII redaction before deriving its name. Store the exact redacted UTF-8, bounded by `ProgramSettings.RunInputMaxByteCount`. Refuse duplicate fields, explicit empty values, invalid text and other kinds. Only the first version can use the observed source. Edits still require the person's approval. Format 1 includes the string as `starting_prompt` in the RFC 8785 manifest when present. Changing it requires fresh standing approval. Legacy versions omit it and retain their original hashes. Replay and scheduling use the verified manifest alone. The reviewed archive writes the scanned text into `agents/<entry>.md`, after the entry's instructions and a blank line if there are instructions. Its import treats the combined text as untrusted instructions. The sealed prompt creates no server metadata field.
 
 A frozen file uses up to eight kind-55 `session_blob` pieces of at most 8 MiB each, 64 MiB total by default, with the file hash in `part_sha256`. A pruned piece makes the share unavailable and its download returns 404. Only the root `SessionEntryBody` of an agent’s run sets `program_id` at 13 and, when scheduled, `schedule_id` at 14. Its agent card shows `program` as 32 hex digits or the empty string. Older readers skip the addition.
 

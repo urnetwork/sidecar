@@ -13,6 +13,7 @@
 //	admitted      a sidecar the store admits that is standing: not revoked nor its member gone, not parked, not
 //	              suspended, its not_after unpassed, as §7.8's exchange judges a sidecar (§8.6's hard denies), the
 //	              binding's key the admission's; the store's evs, gkm and log routes by its scopes (storage_auth.go)
+//	agents_vault  an agents' incarnation holding its sponsor's vault, on scoped evs and gkm routes alone (QD-1987)
 //	paired        such a sidecar whose admission carries SIDECAR_CAPABILITY_PAIRED (bit 5): an island's admission of a
 //	              device it is paired with, for reach alone, which reaches the pairing route's unpair and reach forms
 //	              and, on the mail receiver's island, §15.4's remote mail, never an evs, gkm or log route (the pair row)
@@ -59,6 +60,8 @@ const (
 	// A device an island admits by pairing (bit 5): the pairing route's unpair and reach, and remote mail on the
 	// receiver's island.
 	StoragePeerPaired
+	// A live agents' incarnation with the sponsor's verified vault rights.
+	StoragePeerAgentsVault
 )
 
 // The class's name in a trace.
@@ -72,6 +75,8 @@ func (self StoragePeerClass) String() string {
 		return "member_device"
 	case StoragePeerPaired:
 		return "paired"
+	case StoragePeerAgentsVault:
+		return "agents_vault"
 	}
 	return fmt.Sprintf("StoragePeerClass(%d)", int(self))
 }
@@ -201,6 +206,9 @@ func (self *StoragePeerClassifier) classifyAt(snapshot *AclGateSnapshot, peer *S
 		// caller may omit the key.
 		if !(peer.InProcess && len(peer.IdentityPublicKey) == 0) && !state.IdentityKeyMatches(peer.SidecarId, peer.IdentityPublicKey) {
 			return 0, fmt.Errorf("%w: a binding whose key is not the admission's", ErrStoragePeerRefused)
+		}
+		if snapshot.Acl.HoldsSponsorVault(peer.SidecarId, now) {
+			return StoragePeerAgentsVault, nil
 		}
 		if !storageSidecarStanding(state, snapshot.Acl, peer.SidecarId, now) {
 			return 0, fmt.Errorf("%w: an admission that no longer stands", ErrStoragePeerRefused)

@@ -154,10 +154,11 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 	// read once a call: while the switch is off, or cannot be read, no hit of mail is shown
 	mailOff := mcpMailSwitchCheck(ctx, call) != nil
 	return &sidecar.SearchToolEnv{
-		Session: call.Session.SearchSessionId(),
-		Taint:   result.Untrusted,
-		Fence:   result.Fence,
-		Secret:  matcher.Matches,
+		Session:     call.Session.SearchSessionId(),
+		ExcludeMail: mailOff,
+		Taint:       result.Untrusted,
+		Fence:       result.Fence,
+		Secret:      matcher.Matches,
 		// Each hit passes the same path guard as an EVS read, including mailbox vaults and approved recipients.
 		Admit: func(repoId sidecar.Id, path string) bool {
 			target := mcpEvsTarget(call, repoId, McpRepoSearch, path)
@@ -229,6 +230,7 @@ func init() {
 // Registers the three search tools on catalog, each reaching a call's search through searchOf, which a hit argument
 // of the opening tools then resolves through too (tools_hit.go).
 func addSearchTools(catalog *McpCatalog, searchOf mcpSearchOfFunction) {
+	addEvsRg(catalog)
 	catalog.setSearchOf(searchOf)
 	searchFor := func(call *McpCall) (McpSearch, error) {
 		if call == nil {

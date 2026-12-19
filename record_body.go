@@ -748,6 +748,7 @@ const (
 	RecordModelCallRouteLocal  = "local"
 	RecordModelCallRouteTee    = "tee"
 	RecordModelCallRouteDirect = "direct"
+	RecordModelCallRoutePlan   = "plan"
 )
 
 // model_call (RECORD.md section 12, DESIGN-COMPUTE §6.8, D-INFER-4): model, provider and request id within their bytes;
@@ -763,8 +764,9 @@ func recordModelCallValidate(body *protocol.ModelCallBody) error {
 		recordBodyRule(len(body.GetModel()) <= settings.ModelCallFieldByteCount, "model of %d bytes", len(body.GetModel())),
 		recordBodyRule(len(body.GetProvider()) <= settings.ModelCallFieldByteCount, "provider of %d bytes", len(body.GetProvider())),
 		recordBodyRule(len(body.GetRequestId()) <= settings.ModelCallFieldByteCount, "request_id of %d bytes", len(body.GetRequestId())),
-		recordBodyRule(route == "" || route == RecordModelCallRouteLocal || route == RecordModelCallRouteTee || route == RecordModelCallRouteDirect,
-			"a route of %d bytes that is not local, tee or direct", len(route)),
+		recordBodyRule(route == "" || route == RecordModelCallRouteLocal || route == RecordModelCallRouteTee || route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan,
+			"unknown model route of %d bytes", len(route)),
+		recordBodyRule(route != RecordModelCallRoutePlan || ((body.GetProvider() == "chatgpt" || body.GetProvider() == "grok") && body.GetReportedMicroUsd() == 0 && body.GetCatalogVersion() == 0), "a plan call names a non-plan provider, broker catalog or charge"),
 		recordBodyRule(body.GetAttestation() == nil || route == RecordModelCallRouteTee, "an attestation off the tee route"),
 	}
 	if context := body.GetContext(); context != nil {

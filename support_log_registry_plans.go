@@ -4,7 +4,7 @@
 
 package sidecar
 
-const supportLogRegistryVersionPlans = 1
+const supportLogRegistryVersionPlans = 2
 
 // The plans component.
 const SupportLogComponentPlans SupportLogComponent = 38
@@ -20,6 +20,14 @@ const (
 	SupportLogCodePlansDisclosureInGrace SupportLogCode = 38011
 	// plans.disclosure_refused, degraded: plan, plan_disclosure_refusal
 	SupportLogCodePlansDisclosureRefused SupportLogCode = 38012
+	// plans.signed_in, info: plan
+	SupportLogCodePlansSignedIn SupportLogCode = 38020
+	// plans.sign_in_refused, degraded: plan
+	SupportLogCodePlansSignInRefused SupportLogCode = 38021
+	// plans.disconnected, info: plan
+	SupportLogCodePlansDisconnected SupportLogCode = 38022
+	// plans.revoke_failed, degraded: plan
+	SupportLogCodePlansRevokeFailed SupportLogCode = 38023
 )
 
 // The registry's enum plan.
@@ -107,5 +115,9 @@ var supportLogRegistryPartPlans = supportLogRegistryPart{
 		SupportLogCodePlansDisclosureRequired: {component: SupportLogComponentPlans, name: "disclosure_required", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberPlan, supportLogFieldNumberPlanAcknowledgedBefore}},
 		SupportLogCodePlansDisclosureInGrace:  {component: SupportLogComponentPlans, name: "disclosure_in_grace", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberPlan}},
 		SupportLogCodePlansDisclosureRefused:  {component: SupportLogComponentPlans, name: "disclosure_refused", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberPlan, supportLogFieldNumberPlanDisclosureRefusal}},
+		SupportLogCodePlansSignedIn:           {component: SupportLogComponentPlans, name: "signed_in", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberPlan}},
+		SupportLogCodePlansSignInRefused:      {component: SupportLogComponentPlans, name: "sign_in_refused", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberPlan}},
+		SupportLogCodePlansDisconnected:       {component: SupportLogComponentPlans, name: "disconnected", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberPlan}},
+		SupportLogCodePlansRevokeFailed:       {component: SupportLogComponentPlans, name: "revoke_failed", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberPlan}},
 	},
 }

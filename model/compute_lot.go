@@ -105,15 +105,32 @@ func ComputeAccountInTx(env operator.Env, ctx context.Context, tx operator.DbTx,
 	return accounts[0], nil
 }
 
-// networkId's account in tx, locked FOR UPDATE; a network with none gets one first, active with no floor and nothing
-// settled, as its first credit or booking makes it.
-func ComputeAccountForUpdateInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeAccount, error) {
-	_, err := tx.Exec(ctx, `
+// Create an account under the network's fence. A late booking or reversal after the last prune still needs a
+// ledger row, but must never bring a deleted network back to active. A fresh credit rolls back a closed row.
+func computeEnsureAccountInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) error {
+	result, err := tx.Exec(ctx, `
 		INSERT INTO compute_account (network_id, settled_nano_usd, state, negative_floor_nano_usd, first_charge_day, version, update_time)
 		VALUES ($1, 0, $2, 0, NULL, 0, $3)
 		ON CONFLICT (network_id) DO NOTHING
 	`, networkId, int16(ComputeAccountStateActive), now.UTC())
-	if err != nil {
+	if err != nil || result.RowsAffected == 0 {
+		return err
+	}
+	retention, ok := tx.(operator.ComputeRetentionTx)
+	if !ok {
+		return &operator.NotGrantedError{Service: "ComputeRetentionTx"}
+	}
+	deleted, err := retention.ComputeNetworkDeleted(ctx, networkId)
+	if err != nil || !deleted {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE compute_account SET state = $2 WHERE network_id = $1`, networkId, int16(ComputeAccountStateClosed))
+	return err
+}
+
+// Lock the account for update, creating it first if needed. A deleted network's account is always closed.
+func ComputeAccountForUpdateInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeAccount, error) {
+	if err := computeEnsureAccountInTx(ctx, tx, networkId, now); err != nil {
 		return nil, err
 	}
 	accounts, err := computeAccountQuery(ctx, tx, `SELECT `+computeAccountColumns+` FROM compute_account WHERE network_id = $1 FOR UPDATE`, networkId)

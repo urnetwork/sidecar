@@ -27,6 +27,7 @@ func TestProgramProtoFields(t *testing.T) {
 		{message: &SessionEntryBody{}, name: "schedule_id", number: 14},
 		{message: &ProgramBody{}, name: "manifest_sha256", number: 14},
 		{message: &ProgramBody{}, name: "work_json", number: 15},
+		{message: &ProgramBody{}, name: "starting_prompt", number: 18},
 		{message: &ProgramScheduleBody{}, name: "last_time_millis", number: 15},
 		{message: &ProgramScheduleBody{}, name: "narrowed_scope_json", number: 16},
 		{message: &ProgramShareBody{}, name: "revoked_millis", number: 12},
@@ -146,7 +147,7 @@ func TestProgramWorkDescriptorAndPreviousReader(t *testing.T) {
 	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
 	for _, message := range prior.GetMessageType() {
 		if message.GetName() == "ProgramBody" {
-			if len(message.GetField()) != 15 || message.GetField()[14].GetNumber() != 15 {
+			if len(message.GetField()) < 15 || message.GetField()[14].GetNumber() != 15 {
 				t.Fatal("unexpected ProgramBody field layout")
 			}
 			message.Field = message.Field[:14]
@@ -173,5 +174,46 @@ func TestProgramWorkDescriptorAndPreviousReader(t *testing.T) {
 	dropped, err := encode.Marshal(old)
 	if err != nil || !bytes.Equal(dropped, absent) {
 		t.Fatalf("dropping the unknown field did not produce the stripped body: %v", err)
+	}
+}
+
+// Check that a previous reader retains field 18 byte for byte when it rewrites the message.
+func TestProgramStartingPromptPreviousReader(t *testing.T) {
+	current := &ProgramBody{ProgramId: bytes.Repeat([]byte{1}, 16), ManifestSha256: bytes.Repeat([]byte{2}, 32)}
+	field := current.ProtoReflect().Descriptor().Fields().ByNumber(18)
+	if field == nil || field.Kind() != protoreflect.StringKind || field.IsList() || field.HasPresence() {
+		t.Fatalf("starting_prompt must be plain singular text: %v", field)
+	}
+	encode := proto.MarshalOptions{Deterministic: true}
+	legacy, err := encode.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.StartingPrompt = "run"
+	wire, err := encode.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := []byte{0x92, 0x01, 3, 'r', 'u', 'n'}
+	if !bytes.Equal(wire, append(bytes.Clone(legacy), extra...)) {
+		t.Fatal("starting_prompt did not append field 18")
+	}
+	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
+	for _, message := range prior.GetMessageType() {
+		if message.GetName() == "ProgramBody" {
+			message.Field = message.Field[:15]
+		}
+	}
+	file, err := protodesc.NewFile(prior, protoregistry.GlobalFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := dynamicpb.NewMessage(file.Messages().ByName("ProgramBody"))
+	if err := proto.Unmarshal(wire, old); err != nil || !bytes.Equal(old.GetUnknown(), extra) {
+		t.Fatal("prior reader did not hold the unknown prompt")
+	}
+	kept, err := encode.Marshal(old)
+	if err != nil || !bytes.Equal(kept, wire) {
+		t.Fatal("prior reader lost the stored prompt")
 	}
 }

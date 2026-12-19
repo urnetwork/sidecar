@@ -14,7 +14,9 @@
 //	            device shows it where its quota limits name hosted bytes. nil outside a suspension
 //	storage     the hosted store's retention reserve (DESIGN-SECOND-PASS.md §48.11, §48.18): what it holds, the held
 //	            bytes its last hourly recompute covered and its target then, and whether the balance funded it; nil for
-//	            a network whose hosted store never held bytes on credits. available and balance leave it out
+//	            a network whose hosted store never held bytes on credits. available and balance leave it out, and the
+//	            enclaves' months too (§48.13), whose open interval holds held counts but available leaves to the month
+//	            (model.ComputeAccountBalance.ReserveHeldNanoUsd); GET api/compute/reserve answers the months
 //	expires     the date the free balance lapses, a year after the last credit added, or a lifetime past the
 //	            terms' effective time for credit added before them (DESIGN-SECOND-PASS.md §48.7, D-TIER-39); none
 //	            while the rule is off or the network has no account
@@ -122,7 +124,7 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 		}
 		state.HeldNanoUsd = held
 		state.BalanceNanoUsd = balance.BalanceNanoUsd
-		state.AvailableNanoUsd = balance.BalanceNanoUsd - held
+		state.AvailableNanoUsd = balance.BalanceNanoUsd - held + balance.ReserveHeldNanoUsd
 		state.PromoNanoUsd = projection.PromoNanoUsd
 		if account := balance.Account; account != nil {
 			state.State = account.State

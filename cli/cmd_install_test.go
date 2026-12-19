@@ -615,10 +615,11 @@ func TestGeminiUnreleased(t *testing.T) {
 	}
 	log := tty.written.String()
 	diffAt := strings.Index(log, "+++ b"+filepath.ToSlash(filepath.Join(home, ".gemini", "settings.json")))
-	if diffAt < 0 || !strings.Contains(log, "folder you trust") || !strings.Contains(log, "Gemini CLI reads the mail") ||
-		!strings.Contains(log, "Google's models") || !strings.Contains(log, `"BeforeTool"`) {
+	if diffAt < 0 || !strings.Contains(log, "folder you trust") || !strings.Contains(log, `"BeforeTool"`) {
 		t.Errorf("on the list, the install's log:\n%s", log)
 	}
+	// Google's line after the diff and above the question (FL-7)
+	testInstallWhoReadsOrder(t, "gemini", log)
 	if _, err := os.Stat(filepath.Join(home, ".gemini")); !os.IsNotExist(err) {
 		t.Errorf("a no wrote the settings: %v", err)
 	}
@@ -732,11 +733,11 @@ func TestInstallHarnessClaudeIdentity(t *testing.T) {
 		t.Fatalf("declined install exited %d", code)
 	}
 	log := tty.written.String()
-	disclosure := strings.Index(log, "reach that provider in plaintext")
 	preview := strings.Index(log, "/opt/ur/bin/ur hook claude --instance test")
+	disclosure := strings.Index(log, "Anthropic reads what Claude Code reads through ur")
 	question := strings.Index(log, "write these changes to claude's files")
-	if disclosure < 0 || !strings.Contains(log, "Anthropic's models") || preview < disclosure || question < preview || !strings.Contains(log, "nothing written") {
-		t.Fatalf("the disclosure, preview, or consent did not appear in order:\n%s", log)
+	if preview < 0 || disclosure < preview || question < disclosure || !strings.Contains(log, "nothing written") {
+		t.Fatalf("the preview, disclosure, or consent did not appear in order:\n%s", log)
 	}
 	if raw, err := os.ReadFile(settingsPath); err != nil || string(raw) != original {
 		t.Fatalf("declining changed the user's settings: %q, %v", raw, err)
@@ -883,10 +884,10 @@ func TestInstallHarnessGrokIdentity(t *testing.T) {
 		t.Fatalf("declined Grok install exited %d", code)
 	}
 	log := tty.written.String()
-	disclosure := strings.Index(log, "Grok Build (formerly Cursor) reads the mail and calendar items")
 	preview := strings.Index(log, "/opt/ur/bin/ur hook grok --instance test")
+	disclosure := strings.Index(log, "SpaceXSI, and for another company's model, that company, reads what Grok Build reads through ur")
 	question := strings.Index(log, "write these changes to grok's files")
-	if disclosure < 0 || preview < disclosure || question < preview || !strings.Contains(log, "nothing written") {
+	if preview < 0 || disclosure < preview || question < disclosure || !strings.Contains(log, "nothing written") {
 		t.Fatalf("the preview and disclosure did not precede consent:\n%s", log)
 	}
 	for _, path := range []string{mcpPath, hookPath, skillPath, sealPath} {

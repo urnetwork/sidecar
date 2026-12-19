@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"runtime"
 	"slices"
@@ -879,7 +880,7 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 		},
 		"POST /compute/auto-renew": func(request *http.Request, body []byte) (int, string) {
 			keep("set_auto_renew", request, body)
-			return http.StatusOK, `{"threshold":{"on":false},"monthly":{"on":true,"credits":50,"market":1}}`
+			return http.StatusOK, `{"threshold":{"on":false},"monthly":{"on":true,"credits":15,"market":1}}`
 		},
 		"GET /compute/charges": func(request *http.Request, body []byte) (int, string) {
 			keep("charges", request, body)
@@ -934,7 +935,7 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 		t.Errorf("state %s, %v", state, err)
 	}
 
-	checkout, err := client.Checkout(ctx, &ComputeCheckoutArgs{PackCredits: 25, AutoRenew: ComputeAutoRenewThreshold, BelowNanoUsd: 5000000000})
+	checkout, err := client.Checkout(ctx, &ComputeCheckoutArgs{Credits: 25, AutoRenew: ComputeAutoRenewThreshold, BelowNanoUsd: 5000000000})
 	if err != nil || checkout.Url != "https://"+testComputeCheckoutHost+"/c/pay/cs_test_synthetic" || !checkout.ExpireTime.Equal(time.UnixMilli(1795003600000)) {
 		t.Errorf("checkout %+v, %v", checkout, err)
 	}
@@ -943,8 +944,8 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 		autoRenew.Threshold.TopUpsToday != 1 || autoRenew.Monthly.On {
 		t.Errorf("auto-renew %+v, %v", autoRenew, err)
 	}
-	changed, err := client.SetAutoRenew(ctx, &ComputeAutoRenewChange{Mode: ComputeAutoRenewMonthly, On: true, Credits: 50})
-	if err != nil || !changed.Monthly.On || changed.Monthly.Credits != 50 || changed.Threshold.On {
+	changed, err := client.SetAutoRenew(ctx, &ComputeAutoRenewChange{Mode: ComputeAutoRenewMonthly, On: true, Credits: 15})
+	if err != nil || !changed.Monthly.On || changed.Monthly.Credits != 15 || changed.Threshold.On {
 		t.Errorf("changed %+v, %v", changed, err)
 	}
 	charges, err := client.Charges(ctx, "")
@@ -984,9 +985,9 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 	defer stateLock.Unlock()
 	wantBodies := map[string]string{
 		"balance":        "",
-		"checkout":       `{"pack_credits":25,"auto_renew":"threshold","below_nano_usd":5000000000}`,
+		"checkout":       `{"credits":25,"auto_renew":"threshold","below_nano_usd":5000000000}`,
 		"auto_renew":     "",
-		"set_auto_renew": `{"mode":"monthly","on":true,"credits":50}`,
+		"set_auto_renew": `{"mode":"monthly","on":true,"credits":15}`,
 		"charges":        "",
 		"statement":      "",
 		"spend":          "",
@@ -1010,8 +1011,9 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 	}
 }
 
-// What a route cannot take is refused before anything is sent: a pack §9.5 does not sell, threshold without a pack, a
-// monthly plan §9.8 does not offer, a code out of form, a month or a cursor out of form, and a raise of no subject.
+// What a route cannot take is refused before anything is sent: a pack §9.5 does not sell, threshold without a pack, the
+// monthly mode, which is the compute tiers now, a tier §48.5 does not name or one not alone, a code out of form, a
+// month or a cursor out of form, and a raise of no subject.
 func TestComputeClientRefusesArgumentsUnsent(t *testing.T) {
 	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){})
 	host := newTestComputeHost(t, transport)
@@ -1019,14 +1021,20 @@ func TestComputeClientRefusesArgumentsUnsent(t *testing.T) {
 	ctx := context.Background()
 	for _, args := range []*ComputeCheckoutArgs{
 		nil,
-		{PackCredits: 5},
-		{PackCredits: 20},
+		{},
+		{Credits: 12},
+		{Credits: 505},
+		{Credits: 1000},
+		{Credits: -5},
+		{Credits: math.MaxInt64},
 		{AutoRenew: ComputeAutoRenewThreshold},
-		{PackCredits: 25, MonthlyCredits: 50},
-		{PackCredits: 25, BelowNanoUsd: 1},
-		{AutoRenew: ComputeAutoRenewMonthly, MonthlyCredits: 500},
-		{AutoRenew: ComputeAutoRenewMonthly, MonthlyCredits: 50, PackCredits: 25},
-		{PackCredits: 25, AutoRenew: "weekly"},
+		{Credits: 25, Tier: ComputeTierMini},
+		{Credits: 25, BelowNanoUsd: 1},
+		{AutoRenew: ComputeAutoRenewMonthly},
+		{AutoRenew: ComputeAutoRenewMonthly, Credits: 25},
+		{Tier: 4},
+		{Tier: ComputeTierPro, AutoRenew: ComputeAutoRenewThreshold},
+		{Credits: 25, AutoRenew: "weekly"},
 	} {
 		if _, err := client.Checkout(ctx, args); !errors.Is(err, ErrSidecarApiArgs) {
 			t.Errorf("checkout %+v: %v", args, err)
@@ -1081,12 +1089,12 @@ func TestComputeClientRefusesAnswersOutOfShape(t *testing.T) {
 		{name: "an off reason in prose", route: "GET /compute/balance", answer: testComputeBalanceBody(ComputeAccountStateActive, 1, `,"auto_renew":{"threshold":{"on":false,"off_reason":"Your card was declined."}}`)},
 		{name: "a url to another host", route: "POST /compute/checkout", answer: `{"url":"https://checkout.example/pay","expire_time_ms":1}`,
 			call: func(client *ComputeClient) error {
-				_, err := client.Checkout(ctx, &ComputeCheckoutArgs{PackCredits: 10})
+				_, err := client.Checkout(ctx, &ComputeCheckoutArgs{Credits: 10})
 				return err
 			}},
 		{name: "a url over http", route: "POST /compute/checkout", answer: `{"url":"http://` + testComputeCheckoutHost + `/pay","expire_time_ms":1}`,
 			call: func(client *ComputeClient) error {
-				_, err := client.Checkout(ctx, &ComputeCheckoutArgs{PackCredits: 10})
+				_, err := client.Checkout(ctx, &ComputeCheckoutArgs{Credits: 10})
 				return err
 			}},
 		{name: "six days", route: "GET /compute/spend", answer: `{"by":"","days":["2026-11-18","2026-11-19","2026-11-20","2026-11-21","2026-11-22","2026-11-23"],"held_nano_usd":0,"update_time_ms":1,"lines":[]}`,
@@ -1527,8 +1535,8 @@ func TestComputeBalanceRetryBacksOff(t *testing.T) {
 	}
 }
 
-// Stripe's packs and plans from the settings; a store's products only once ComputeStoreProducts registers them,
-// refused meanwhile; a market that sells nothing refused.
+// Stripe's packs from the settings and its tiers from the registered products; a store's tiers only once
+// compute_products.go registers them, refused meanwhile; a market that sells nothing refused.
 func TestComputePacksFromSettingsAndTheStoreSource(t *testing.T) {
 	registered := computeStoreProductsSource
 	t.Cleanup(func() {
@@ -1550,8 +1558,8 @@ func TestComputePacksFromSettingsAndTheStoreSource(t *testing.T) {
 			credits = append(credits, pack.Credits)
 		}
 	}
-	if !slices.Equal(credits, []int64{10, 25, 50, 100, 250, 500}) || !slices.Equal(monthly, []int64{10, 25, 50, 100, 250}) {
-		t.Errorf("packs %v, plans %v", credits, monthly)
+	if !slices.Equal(credits, []int64{10, 25, 50, 100, 250, 500}) || len(monthly) != 0 {
+		t.Errorf("packs %v, tiers %v with none registered", credits, monthly)
 	}
 	if _, err := client.Packs(ComputeMarketAppStore); !errors.Is(err, ErrComputeStoreProductsUnavailable) {
 		t.Errorf("app store without products: %v", err)
@@ -1682,5 +1690,35 @@ func TestComputeHintComponentHoldsThePushTopic(t *testing.T) {
 	other := newTestComputeClient(t, host, nil)
 	if err := (&computeHintComponent{client: other}).Attach(&SidecarEnv{Ctx: ctx}); err != nil || other.pushHeld() {
 		t.Errorf("a generation without push: held %t, %v", other.pushHeld(), err)
+	}
+}
+
+// A compute tier's checkout sends the tier alone and reads a session's url, or, where the network's tier on Stripe
+// moved in place, the change with no url (§48.6); a change answered for a pack is no answer.
+func TestComputeClientTierCheckout(t *testing.T) {
+	bodies := []string{}
+	answer := `{"url":"https://` + testComputeCheckoutHost + `/c/pay/cs_test_tier","expire_time_ms":1795003600000}`
+	routes := map[string]func(request *http.Request, body []byte) (int, string){
+		"POST /compute/checkout": func(request *http.Request, body []byte) (int, string) {
+			bodies = append(bodies, string(body))
+			return http.StatusOK, answer
+		},
+	}
+	client := newTestComputeClient(t, newTestComputeHost(t, testComputeApi(routes)), nil)
+	ctx := context.Background()
+	checkout, err := client.Checkout(ctx, &ComputeCheckoutArgs{Tier: ComputeTierMini})
+	if err != nil || checkout.Url != "https://"+testComputeCheckoutHost+"/c/pay/cs_test_tier" || checkout.Changed {
+		t.Fatalf("tier checkout %+v, %v", checkout, err)
+	}
+	if len(bodies) != 1 || bodies[0] != `{"tier":1}` {
+		t.Errorf("sent %v", bodies)
+	}
+	answer = `{"changed":true}`
+	checkout, err = client.Checkout(ctx, &ComputeCheckoutArgs{Tier: ComputeTierUltra})
+	if err != nil || !checkout.Changed || checkout.Url != "" {
+		t.Errorf("tier changed in place %+v, %v", checkout, err)
+	}
+	if _, err := client.Checkout(ctx, &ComputeCheckoutArgs{Credits: 10}); err == nil {
+		t.Error("a credits checkout took a change with no url")
 	}
 }

@@ -44,13 +44,14 @@ func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
 
 // The canonical JSON definition covered by a standing approval.
 type programManifest struct {
-	Format int                    `json:"format"`
-	Kind   ProgramKind            `json:"kind"`
-	Entry  string                 `json:"entry"`
-	Inputs []ProgramInput         `json:"inputs"`
-	Agents []programManifestAgent `json:"agents"`
-	Edges  []ProgramEdge          `json:"edges"`
-	Work   json.RawMessage        `json:"work,omitempty"`
+	Format         int                    `json:"format"`
+	Kind           ProgramKind            `json:"kind"`
+	Entry          string                 `json:"entry"`
+	Inputs         []ProgramInput         `json:"inputs"`
+	Agents         []programManifestAgent `json:"agents"`
+	Edges          []ProgramEdge          `json:"edges"`
+	Work           json.RawMessage        `json:"work,omitempty"`
+	StartingPrompt string                 `json:"starting_prompt,omitempty"`
 }
 
 // Freezes the declared work as the bytes shared by the body, the archive and the execution manifest. Nil settings
@@ -61,6 +62,9 @@ func programWorkBytes(program *Program, settings *ProgramSettings) ([]byte, erro
 	}
 	if settings == nil {
 		settings = DefaultProgramSettings()
+	}
+	if !program.startingPromptValid(settings) {
+		return nil, ErrProgramInvalid
 	}
 	return encodeProgramDeclaredWork(program.DeclaredWork, settings.declaredWorkSettings())
 }
@@ -81,12 +85,13 @@ func programManifestSha256WithWork(program *Program, work []byte) ([sha256.Size]
 		return [sha256.Size]byte{}, fmt.Errorf("%w: no manifest", ErrProgramInvalid)
 	}
 	manifest := programManifest{
-		Format: programManifestFormat,
-		Kind:   program.Kind,
-		Entry:  program.Entry,
-		Inputs: append([]ProgramInput{}, program.Inputs...),
-		Agents: make([]programManifestAgent, 0, len(program.Agents)),
-		Edges:  append([]ProgramEdge{}, program.Edges...),
+		Format:         programManifestFormat,
+		Kind:           program.Kind,
+		Entry:          program.Entry,
+		StartingPrompt: program.startingPrompt,
+		Inputs:         append([]ProgramInput{}, program.Inputs...),
+		Agents:         make([]programManifestAgent, 0, len(program.Agents)),
+		Edges:          append([]ProgramEdge{}, program.Edges...),
 	}
 	if len(work) != 0 {
 		manifest.Work = work

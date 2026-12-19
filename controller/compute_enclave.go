@@ -38,6 +38,9 @@ type ComputeIntervalHoldRequest struct {
 	PricePerHourNanoUsd int64
 	Mode                model.ComputeIntervalHoldMode
 	Budgets             ComputeBudgetLines
+	// The network's indexer enclave, which at suspension runs on its 72 hours of grace past the floor once its month is
+	// spent (DESIGN-SECOND-PASS.md §48.13, §9.9).
+	Indexer bool
 }
 
 // What the ledger reserved for a running interval. BalanceLimited reports confirmed exhaustion, and
@@ -67,7 +70,7 @@ func ComputeHoldInterval(env operator.Env, ctx context.Context, settings *model.
 		return nil, err
 	}
 	source := request.Source
-	answer, err := ComputeHold(env, ctx, settings, &ComputeHoldRequest{
+	hold := &ComputeHoldRequest{
 		NetworkId:      source.NetworkId,
 		Kind:           model.ComputeChargeKindEnclaveRun,
 		Path:           model.ComputeHoldPathInterval,
@@ -85,9 +88,24 @@ func ComputeHoldInterval(env operator.Env, ctx context.Context, settings *model.
 		ReserveNanoUsd: amount,
 		Budgets:        request.Budgets,
 		intervalMode:   request.Mode,
-	})
+	}
+	answer, err := ComputeHold(env, ctx, settings, hold)
 	if err != nil {
 		return nil, err
+	}
+	if !answer.Admitted && !answer.Finished && answer.Refusal != nil &&
+		(answer.Refusal.Reason == ComputeRefusalBalance || answer.Refusal.Reason == ComputeRefusalHeld) {
+		// what the balance can't cover, an enclave's month can, and at suspension the indexer's grace: read from
+		// PostgreSQL only then, the refused hold having left nothing behind (compute_enclave_reserve.go)
+		room := computeIntervalReserveRoomOf(env, ctx, settings, source, start, opKey, request.PricePerHourNanoUsd, request.Indexer)
+		if 0 < room.reserveNanoUsd || 0 < room.graceNanoUsd {
+			hold.intervalReserveNanoUsd = room.reserveNanoUsd
+			hold.intervalGraceNanoUsd = room.graceNanoUsd
+			answer, err = ComputeHold(env, ctx, settings, hold)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	result := &ComputeIntervalHoldAnswer{ComputeHoldAnswer: answer}
 	if answer.Admitted {
@@ -118,14 +136,16 @@ func computeIntervalRetentionCheck(env operator.Env, settings *model.ComputeLedg
 
 // Confirms the same amount the row records. Only a durable row being read under the network fence can restore
 // a missing or changed reservation.
-func computeIntervalConfirm(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, mode model.ComputeIntervalHoldMode, op *model.ComputeOp, restore, pending bool) *ComputeHoldAnswer {
+// reserveNanoUsd is what the enclave's month has left for the interval (computeIntervalReserveRoomOf), which a requested
+// interval's room counts beside the balance.
+func computeIntervalConfirm(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, mode model.ComputeIntervalHoldMode, op *model.ComputeOp, restore, pending bool, reserveNanoUsd int64) *ComputeHoldAnswer {
 	var outcome model.ComputeScriptOutcome
 	var err error
 	testHookBarrier("compute_ledger.confirm.before", op.OpKey.String())
 	if pending {
 		outcome, err = model.ComputeProjectionConfirmPendingInterval(env, ctx, settings, op.NetworkId, op.OpKey, op.ReserveNanoUsd, op.StartTime)
 	} else {
-		outcome, err = model.ComputeProjectionConfirmInterval(env, ctx, settings, op.NetworkId, op.OpKey, mode, op.ReserveNanoUsd, restore)
+		outcome, err = model.ComputeProjectionConfirmIntervalReserved(env, ctx, settings, op.NetworkId, op.OpKey, mode, op.ReserveNanoUsd, restore, reserveNanoUsd)
 	}
 	testHookBarrier("compute_ledger.confirm.after", op.OpKey.String())
 	if err != nil {
@@ -172,7 +192,7 @@ func computeIntervalClaimAnswer(env operator.Env, ctx context.Context, settings 
 				(request.intervalMode == model.ComputeIntervalHoldRequested && current.HoldNanoUsd != request.HoldNanoUsd) {
 				return fmt.Errorf("%w: the interval's open row has a different reservation", ErrComputeLedgerArgs)
 			}
-			answer = computeIntervalConfirm(env, ctx, settings, request.intervalMode, current, true, false)
+			answer = computeIntervalConfirm(env, ctx, settings, request.intervalMode, current, true, false, request.intervalReserveNanoUsd)
 			return nil
 		}, operator.DbIsolationReadCommitted)
 		if err != nil {
