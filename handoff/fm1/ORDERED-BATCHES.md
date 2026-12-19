@@ -44,11 +44,11 @@ The first freeze can also adopt all current ordinary claims as one parent after 
 
 ## Land and reconcile
 
-Compare the oldest candidate's current pins and guard output against the qualified digest retained with its successful evidence. Set `qualified` from that evidence only. The pending list names repositories still at their original receiving head.
+Apply [local landing and acceptance](LANES.md#local-landing-and-acceptance-qd-2204-and-qd-2205) to all queued work. Compare the oldest candidate’s current pins, rollback refs, pending verification record and guard output with the saved freeze digest. Use that exact digest for the existing FM1_QUALIFIED input. The guard binds the candidate to the reviewed inputs and reports repositories still at their original receiving head. Record test results independently.
 
 ```sh
 "$claim" --json --guard "$parent"
-FM1_QUALIFIED="$qualified" "$T/track-land" --merge "$parent"
+FM1_QUALIFIED="$frozen_digest" "$T/track-land" --merge "$parent"
 ```
 
 The patched command locks the union of physical and companion repositories in the ordinary sorted order. It rechecks identity, cleanliness, ancestry and receiving heads under lock before any merge, fast-forwards to the exact pinned revisions, then verifies all heads under the same locks and records delivery. Missing evidence, a changed candidate, unexpected receivers or a child arriving early stop the operation.
@@ -60,11 +60,11 @@ Verify every member's ancestry. Apply each draft once. Record `done <member> lan
 "$claim" --json --guard "$child"
 ```
 
-Finish checks the under-lock delivery record, pins, landed statuses and receipts before retiring the parent. Deliver the child only with its own successful evidence. After the last finish, ordinary claiming resumes.
+Finish checks the under-lock delivery record, pins, landed statuses and receipts before retiring the parent. Proceed to the prepared child with its own guarded snapshot and pending record. Continue qualification of both exact candidates in parallel. After the last finish, ordinary claiming resumes.
 
 ## Recover safely
 
 - Replay the exact named claim or parent/child pair after any interruption. It completes outstanding receipt moves and returns only the reserved members. A fresh pair cannot expand a previous reservation.
-- For a partial delivery inspect Git and the guard's pending set. Preserve already landed heads. After confirming the exact successful qualification, replay the same guarded track-land through its locked post-check. Reconcile only missing statuses, drafts and receipts. Retry finish when needed. A lost response never establishes failure or success by itself.
-- On changed inputs, failed acceptance or a drop, preserve failed evidence. For a wholly unlanded suffix use `"$claim" --json --invalidate "$batch"`. This releases that candidate and all successors in original queue order and retains the manifests. Replay that same invalidation after interruption. Apply section 7's drop and repair rules, then rebuild with fresh suffixed names and requalify every affected candidate.
+- For a partial delivery inspect Git and the guard's pending set. Preserve already landed heads. After confirming the exact guard, backups and pinned targets, replay the same guarded track-land through its locked post-check. Reconcile only missing statuses, drafts and receipts. Retry finish when needed. A lost response never establishes failure or success by itself.
+- On changed inputs, unsafe integration or a drop, preserve failed evidence. For a wholly unlanded suffix use `"$claim" --json --invalidate "$batch"`. This releases that candidate and all successors in original queue order and retains the manifests. Replay that same invalidation after interruption. Apply section 7's drop and repair rules, then rebuild with fresh suffixed names and requalify every affected candidate.
 - If any membership or receipt differs, compare against the archived originals. Restore only verified evidence through explicit reconciliation. If any changed target already landed, continue forward from actual Git state with the coordinator. Preserve all evidence and requalify any changed inputs. Never edit the journal, discard committed work or infer missing proofs from an empty queue.

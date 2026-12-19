@@ -263,6 +263,369 @@ class BoardTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             board(self.root)
 
+    def project(self, track, path="source.go", text="package work\n"):
+        """Give one member its own first-parent change on a real private branch."""
+        repo = self.root / "sample"
+        repo.mkdir()
+        args = ["git", "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=test@unit.example"]
+
+        def git(*argv):
+            return subprocess.check_output([*args, *argv], text=True).strip()
+
+        git("init", "-q", "-b", "sidecar")
+        git("commit", "-qm", "start", "--allow-empty")
+        git("checkout", "-qb", "sc/" + track)
+        (repo / path).write_text(text)
+        git("add", path)
+        git("commit", "-qm", "work")
+        return git, git("rev-parse", "HEAD")
+
+    def local_receipt(self, direct=False):
+        """Simulate one real fast-forward and preserve the original backup and local receipt."""
+        import hashlib
+
+        def write(path, value):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(value if isinstance(value, str) else json.dumps(value))
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        git, head = self.project("child")
+        before = git("rev-parse", "sidecar")
+        git("switch", "-q", "sidecar")
+        git("merge", "--ff-only", head)
+        scope = "extra" if direct else "land-batch-1"
+        members = ["extra"] if direct else ["child", "extra"]
+        directory = self.root / ".stack/scratch" / scope / "verification-QD2204"
+        archive = {}
+        for stage, rev in (("before", before), ("after", head)):
+            ref = f"refs/fm1/qd2204/{scope}/{stage}"
+            git("update-ref", ref, rev)
+            archive[stage] = dict(ref=ref, revision=rev, tree=git("rev-parse", rev + "^{tree}"))
+        backups = write(directory / "backups.json", {"sample": archive})
+        targets = {"sample": head}
+        pending = dict(decision="QD-2204", local_only=True, track=scope, targets=targets,
+                       backups_sha256=backups, verified=False, pending="both profiles")
+        if not direct:
+            pending["members"] = members
+        receipt = write(directory / "pending.json", pending)
+        log = write(directory / "track-land.log" if direct else directory.parent / "land-1.log",
+                    "track-land exit=0\n")
+        landing = dict(local=True, track=scope, targets=targets, receipt=receipt, verified=False, log=log)
+        if not direct:
+            landing["members"] = members
+        landed = write(directory / "landed.json", landing)
+        for member in members:
+            record(self.status, member, "landed", "QD-2204 verification pending", "sample@" + head)
+        review = dict(track=scope, verified=True, receipt=receipt, landing=landed, members=members,
+                      targets=targets, coverage="all individual, combined and final checks reviewed",
+                      full="two", attempts={})
+        return directory, review, write, git
+
+    def test_verification_ancestry_can_unblock_source(self):
+        folder, review, write, git = self.local_receipt()
+        snapshot = json.loads(self.dispatch("--json", "--verification"))
+        self.assertEqual((snapshot["done"], snapshot["remaining"]), (2, 2))
+        self.assertEqual(snapshot["verification"]["pending"], ["child"])
+        self.assertEqual(snapshot["verification"]["supplemental"], ["extra"])
+        self.assertIn("move", self.dispatch("--ready"))
+        self.assertIn("1 board, 1 supplemental", self.dispatch("--bar", "--verification"))
+        self.assertEqual(self.dispatch("--verify", "child").strip(), "child landed")
+        self.assertEqual(self.dispatch("--ready"), self.dispatch("--ready", "--verification"))
+        git("commit", "-qm", "later delivery", "--allow-empty")
+        self.assertEqual(board(self.root).verification()["pending"], ["child"])
+
+    def test_verification_direct_and_partial(self):
+        folder, review, write, git = self.local_receipt(True)
+        data = board(self.root).verification()
+        self.assertEqual(data["pending"], [])
+        self.assertEqual(data["supplemental"], ["extra"])
+        (folder / "landed.json").rename(folder / "preserved")
+        data = board(self.root).verification()
+        self.assertIn("extra", data["reconcile"])
+        self.assertEqual(data["accepted"], [])
+
+    def test_verification_stale_or_incomplete_fails_closed(self):
+        folder, review, write, git = self.local_receipt()
+        write(folder / "accepted.json", review)
+        self.assertIn("land-batch-1", board(self.root).verification()["reconcile"])
+        write(folder / "accepted.json", dict(review, targets={"sample": "1"*40}))
+        self.assertEqual(board(self.root).verification()["pending"], ["child"])
+        git("update-ref", "refs/fm1/qd2204/land-batch-1/after", git("rev-parse", "HEAD^"))
+        self.assertIn("land-batch-1", board(self.root).verification()["reconcile"])
+        self.assertEqual(board(self.root).verification()["accepted"], [])
+
+    def test_verification_missing_receipt_keeps_local_members_pending(self):
+        folder, review, write, git = self.local_receipt()
+        for case in ["empty", "missing"]:
+            if case == "empty":
+                write(folder / "pending.json", {})
+            else:
+                folder.rename(folder.with_name("preserved"))
+            data = board(self.root).verification()
+            self.assertEqual(data["pending"], ["child"])
+            self.assertEqual(data["supplemental"], ["extra"])
+            self.assertEqual(data["accepted"], [])
+            self.assertIn("child", data["reconcile"])
+            self.assertIn("extra", data["reconcile"])
+
+    def test_verification_legacy_and_commit_dependencies(self):
+        """A legacy verified result needs its evidence. A commit only proves ancestry."""
+        item = dict(track="move", kind="inventory", waitFor=["head"], acceptanceWaitFor=["head"])
+        self.lane("02-active", [dict(track="head", kind="component", tracks=["head", "child"]), item])
+        self.assertEqual(board(self.root).work("02-active")[-1]["waitFor"], [])
+        record(self.status, "head", "verified", "missing pin", "sample@" + "7"*40)
+        self.assertEqual(board(self.root).work("02-active")[-1]["waitFor"], ["head"])
+        item["acceptanceWaitFor"] = item["waitFor"] = ["commit:sample:" + "7"*40]
+        self.lane("02-active", [item])
+        with self.assertRaisesRegex(ValueError, "track names"):
+            board(self.root)
+
+    def test_verification_duplicate_history(self):
+        """An overlapping receipt invalidates the group even when both include real pins."""
+        folder, review, write, git = self.local_receipt()
+        attempt = folder / "attempts/two"
+        review["attempts"]["two"] = dict(
+            result=write(attempt / "result.json", dict(state="finished", exit=0)),
+            log=write(attempt / "output.log", "full review"))
+        write(folder / "accepted.json", review)
+        other = folder.parents[1] / "land-batch-2" / folder.name
+        pending = json.loads((folder / "pending.json").read_text())
+        write(other / "pending.json", dict(pending, track="land-batch-2", members=["child"]))
+        data = board(self.root).verification()
+        self.assertEqual(data["accepted"], [])
+        self.assertEqual(data["pending"], ["child"])
+        self.assertEqual(data["supplemental"], ["extra"])
+        self.assertIn("land-batch-1", data["reconcile"])
+        self.assertIn("land-batch-2", data["reconcile"])
+
+    def test_verification_read_only_review(self):
+        """Draft reviewed evidence without granting acceptance or dropping a failed attempt."""
+        folder, review, write, git = self.local_receipt()
+        for key, code in (("one", 1), ("two", 0)):
+            step = folder / "attempts" / key
+            review["attempts"][key] = dict(result=write(step / "result.json", dict(state="finished", exit=code)),
+                                            log=write(step / "output.log", "failed" if code else "checked all"))
+        args = ("land-batch-1", "two", review["coverage"])
+        self.assertEqual(json.loads(self.dispatch("--draft-acceptance", *args)), review)
+        self.assertFalse((folder / "accepted.json").exists())
+        self.assertEqual(board(self.root).verification()["accepted"], [])
+        with self.assertRaises(ValueError):
+            board(self.root).verification(("land-batch-1", "one", "wrong attempt"))
+        for raw in ['{"state":"finished","exit":1,"exit":0}', '{"state":"running"}', '{"state":"finished","exit":false}']:
+            review["attempts"]["one"]["result"] = write(folder / "attempts/one/result.json", raw)
+            write(folder / "accepted.json", review)
+            self.assertEqual(board(self.root).verification()["accepted"], [])
+
+    def test_verification_explicit_proof_and_failed_attempts(self):
+        folder, review, write, git = self.local_receipt()
+        path = self.lanes / "02-active.json"
+        lane = json.loads(path.read_text())
+        lane["items"][1]["acceptanceWaitFor"] = ["child"]
+        write(path, lane)
+        self.assertNotIn("02-active ready: move", self.dispatch("--ready"))
+        for key, code in (("one", 1), ("two", 0)):
+            attempt = folder / "attempts" / key
+            review["attempts"][key] = dict(
+                result=write(attempt / "result.json", dict(state="finished", exit=code)),
+                log=write(attempt / "output.log", "fail" if code else "checked all cases"))
+        self.assertEqual(board(self.root).verification()["pending"], ["child"])
+        write(folder / "accepted.json", dict(review, full="one"))
+        self.assertEqual(board(self.root).verification()["accepted"], [])
+        write(folder / "accepted.json", review)
+        result = board(self.root).verification()
+        self.assertEqual(result["accepted"], ["child", "extra"])
+        self.assertEqual(result["pending"], [])
+        self.assertIn("02-active ready: move", self.dispatch("--ready"))
+        write(folder / "attempts/one/output.log", "edited")
+        self.assertEqual(board(self.root).verification()["pending"], ["child"])
+        self.assertNotIn("02-active ready: move", self.dispatch("--ready"))
+
+    def test_delivery_wait_preserves_usable_projection(self):
+        """A real local input releases implementation only. A missing pin never does."""
+        git, rev = self.project("child")
+        record(self.status, "child", "waiting", "focused checks", "sample@" + rev)
+        row = board(self.root).work("02-active")[1]
+        self.assertEqual(row["waitFor"], ["child"])
+        self.assertEqual(row["implementationWaitFor"], [])
+        self.assertIn("implementation only: move", self.dispatch("--ready"))
+        [assignment] = json.loads(self.dispatch("--codex"))
+        self.assertIn("Implementation only", assignment["message"])
+        self.assertIn("move", assignment["message"])
+        self.assertIn("child", assignment["message"])
+        self.assertFalse(board(self.root).ready("child"))
+        record(self.status, "child", "waiting", "stale", "sample@badc0de")
+        self.assertEqual(board(self.root).work("02-active")[1]["implementationWaitFor"], ["child"])
+        record(self.status, "child", "waiting", "retry", "sample@" + rev)
+        git("branch", "-m", "sc/prerequisite")
+        self.assertEqual(board(self.root).work("02-active")[1]["implementationWaitFor"], ["child"])
+
+    def test_interface_preserves_holds_and_required_inputs(self):
+        """A known interface can support early work without erasing a real hold."""
+        self.lane("02-active", [
+            dict(track="child", kind="component"),
+            dict(track="move", kind="component", waitFor=["child"], implementationWaitFor=[]),
+        ])
+        self.assertEqual(board(self.root).work("02-active")[1]["implementationWaitFor"], [])
+        record(self.status, "child", "blocked", "owner hold")
+        row = board(self.root).work("02-active")[0]
+        self.assertEqual(row["implementationWaitFor"], ["child"])
+        self.assertEqual(json.loads(self.dispatch("--codex")), [])
+        self.lane("02-active", [dict(track="move", kind="component", waitFor=["child"],
+                                     implementationWaitFor=["other"])])
+        with self.assertRaisesRegex(ValueError, "implementationWaitFor"):
+            board(self.root).work("02-active")
+
+    def test_implementation_evidence_excludes_procedure_and_prerequisites(self):
+        """A queue entry, setup note or fast-forward of another track earns no credit."""
+        git, rev = self.project("child", "PREP.md", "planned\n")
+        record(self.status, "child", "waiting", "plan", "sample@" + rev)
+        git("checkout", "-qb", "sc/move", "sidecar")
+        git("merge", "--ff-only", "sc/child")
+        git("checkout", "-q", "sc/child")
+        (self.root / "sample/worker.go").write_text("package work\n")
+        git("add", "worker.go")
+        git("commit", "-qm", "implementation")
+        git("checkout", "-q", "sc/move")
+        git("merge", "--ff-only", "sc/child")
+        record(self.status, "move", "queued", "notes", "sample@" + git("rev-parse", "HEAD"))
+        view = json.loads(self.dispatch("--json", "--implementation", "--pipeline"))
+        self.assertEqual((view["done"], view["remaining"]), (1, 3))
+        review = view["implementation"]
+        self.assertEqual(list(review["evidence"]), ["child"])
+        self.assertEqual(review["evidence"]["child"]["path"], "worker.go")
+        self.assertCountEqual(review["missing"], ["move", "hold"])
+        self.assertIn("move", self.dispatch("--bar", "--implementation"))
+        git("checkout", "-q", "sc/child")
+        git("revert", "--no-edit", "HEAD")
+        self.assertFalse(json.loads(self.dispatch("--json", "--implementation"))["implementation"]["evidence"])
+
+    def test_fold_receipt_is_not_the_fold(self):
+        """Attribute a design fold to the source change even when a newer receipt exists."""
+        git, rev = self.project("child", "DESIGN-SECOND-PASS.md", "recorded\n")
+        record(self.status, "child", "waiting", "notes only", "sample@" + rev)
+        view = json.loads(self.dispatch("--json", "--implementation"))
+        self.assertNotIn("child", view["implementation"]["evidence"])
+        self.assertEqual(view["lanes"]["02-active"][1]["implementationWaitFor"], ["child"])
+        (self.root / "sample/DESIGN.md").write_text("new behavior\n")
+        git("add", "DESIGN.md")
+        git("commit", "-qm", "apply the fold")
+        source = git("rev-parse", "HEAD")
+        (self.root / "sample/DESIGN-SECOND-PASS.md").write_text("folded\n")
+        git("commit", "-qam", "record the fold")
+        result = json.loads(self.dispatch("--json", "--implementation"))
+        self.assertEqual(result["implementation"]["evidence"]["child"]["commit"], source)
+        self.assertEqual(result["lanes"]["02-active"][1]["implementationWaitFor"], [])
+
+    def test_worktree_and_attributed_artifacts(self):
+        """Only material source edits and exact reviewed artifacts count as provisional work."""
+        import hashlib
+        git, _ = self.project("child", "PREP.md", "pending\n")
+        track = self.root / ".tracks/child"
+        track.mkdir(parents=True)
+        git("checkout", "-q", "sidecar")
+        git("worktree", "add", "-q", str(track / "sample"), "sc/child")
+        (track / "sample/test.py").write_text("assert True\n")
+        scratch = self.root / ".stack/scratch/move"
+        scratch.mkdir()
+        proof = scratch / "app.jsx"
+        proof.write_text("export const Panel = () => <main />\n")
+        manifest = self.root / "review.json"
+        manifest.write_text(json.dumps({"move": {"path": "app.jsx",
+                                                  "sha256": hashlib.sha256(proof.read_bytes()).hexdigest()}}))
+
+        def review():
+            return json.loads(self.dispatch("--json", "--implementation", str(manifest)))["implementation"]
+
+        result = review()
+        self.assertEqual(result["evidence"]["child"]["source"], "worktree")
+        normal = json.loads(self.dispatch("--json"))
+        reported = json.loads(self.dispatch("--json", "--implementation", str(manifest)))
+        reported.pop("implementation")
+        self.assertEqual(normal, reported)
+        for flags in ([], ["--implementation", str(manifest)]):
+            ready = self.dispatch("--ready", *flags).splitlines()
+            self.assertEqual([line for line in ready if line.startswith("02-active ")], ["02-active ready: child"])
+        self.assertEqual(board(self.root).work("02-active")[1]["implementationWaitFor"], ["child"])
+        self.assertEqual(result["evidence"]["move"]["source"], "reviewed")
+        self.assertEqual(result["missing"], ["hold"])
+        proof.write_text("changed\n")
+        self.assertNotIn("move", review()["evidence"])
+        self.assertIn("move", review()["uncertain"])
+        proof.rename(scratch / "notes.md")
+        manifest.write_text(json.dumps({"move": {"path": "notes.md",
+                                                  "sha256": hashlib.sha256(b"changed\n").hexdigest()}}))
+        self.assertNotIn("move", review()["evidence"])
+
+
+    def test_case_insensitive_exclusions(self):
+        """Check reserved names before accessing any repository or scratch file."""
+        module = runpy.run_path(str(directory / "board-progress"))
+        for reserved in ("Vault", "vAuLt", "VAULT"):
+            with self.assertRaisesRegex(ValueError, "invalid name"):
+                module["name"](reserved)
+            path = reserved + "/work.go"
+            self.assertEqual(list(module["sources"]([path, "src/" + path, ".TESTS.YML"])), [])
+            with self.assertRaisesRegex(ValueError, "unsafe scratch path"):
+                module["reviewed"](self.root, "move", dict(path=path))
+
+    def test_projection_does_not_release_a_queue_without_proof(self):
+        """A provisional queue needs a live receipt, a handoff and an attributable branch."""
+        git, rev = self.project("child")
+        record(self.status, "child", "queued", "ready for verification", "sample@" + rev)
+        self.assertEqual(json.loads(self.dispatch("--codex")), [])
+        queue = self.state / "landq"
+        queue.mkdir()
+        (queue / "child.json").write_text('{"track":"child"}')
+        handoff = self.root / ".stack/scratch/child/LAND-HANDOFF.md"
+        handoff.parent.mkdir()
+        handoff.write_text("Pinned source and tests")
+        [task] = json.loads(self.dispatch("--codex"))
+        self.assertIn("Implementation only", task["message"])
+        self.assertIn("Do not queue", task["message"])
+        self.assertIn("QD-2167", task["message"])
+        self.assertIn("coordinator and sole lander", task["message"])
+        [lander] = json.loads(self.dispatch("--codex", "--role", "lander"))
+        self.assertIn("before claiming", lander["message"])
+        self.assertIn("QD-2167", lander["message"])
+        for assignment in [task, lander]:
+            self.assertIn("QD-2201", assignment["message"])
+            self.assertIn("QD-2202", assignment["message"])
+            self.assertIn("three consecutive", assignment["message"])
+        snapshot = board(self.root)
+        self.assertFalse(snapshot.ready("child"))
+        self.assertEqual(snapshot.verify("child"), "queued")
+        self.lane("02-active", [dict(track="child", kind="component"),
+                                dict(track="move", kind="inventory", waitFor=["child"],
+                                     implementationWaitFor=["child"])])
+        self.assertEqual(json.loads(self.dispatch("--codex")), [])
+
+    def test_reviewed_commit_is_progress_only(self):
+        """A manually attributed companion does not change dispatch or the completion count."""
+        git, rev = self.project("related")
+        manifest = self.root / "review.json"
+        manifest.write_text(json.dumps({"child": {"repo": "sample", "commit": rev}}))
+        baseline = json.loads(self.dispatch("--json"))
+        summary = json.loads(self.dispatch("--json", "--implementation", str(manifest)))
+        proof = summary.pop("implementation")
+        self.assertEqual(proof["evidence"]["child"]["commit"], rev)
+        self.assertEqual(summary, baseline)
+        self.assertEqual(summary["lanes"]["02-active"][1]["implementationWaitFor"], ["child"])
+        manifest.write_text(json.dumps({"child": {"path": "../foreign.py", "sha256": "0" * 64}}))
+        rejected = json.loads(self.dispatch("--json", "--implementation", str(manifest)))
+        self.assertIn("child", rejected["implementation"]["uncertain"])
+
+    def test_original_branch_with_no_receipt_can_supply_input(self):
+        """A private committed source releases early work. Worktree changes alone do not."""
+        git, rev = self.project("child")
+        track = self.root / ".tracks/child"
+        track.mkdir(parents=True)
+        git("checkout", "-q", "sidecar")
+        git("worktree", "add", "-q", str(track / "sample"), "sc/child")
+        rows = json.loads(self.dispatch("--lane", "02-active"))["items"]
+        self.assertEqual(rows[1]["implementationWaitFor"], [])
+        self.assertEqual(rows[1]["waitFor"], ["child"])
+        self.assertIn(rev, self.dispatch("--json", "--implementation"))
+
     def test_hold_does_not_satisfy_dependency(self):
         """Only delivery releases dependent work."""
         record(self.status, "child", "blocked", "external")

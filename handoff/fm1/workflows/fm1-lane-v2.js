@@ -16,7 +16,7 @@ const record = properties => ({type: 'object', properties, required: Object.keys
 const string = {type: 'string'}
 const integer = {type: 'integer'}
 const snapshot = record({id: string, count: integer, items: {type: 'array', items: record({
-  index: integer, track: string, kind: string, tracks: strings, waitFor: strings,
+  index: integer, track: string, kind: string, tracks: strings, waitFor: strings, implementationWaitFor: strings,
 })}})
 const outcome = record({
   status: {type: 'string', enum: ['verified', 'queued', 'waiting', 'blocked', 'committed-not-landed']},
@@ -33,7 +33,7 @@ let pending
 
 // Board output can be cut off or corrupted in transit. Reject it before dispatching any writer.
 function validTrack(value) {
-  return typeof value === 'string' && value !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(value)
+  return typeof value === 'string' && value.toLowerCase() !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(value)
 }
 
 function hasDetails(entries) {
@@ -50,7 +50,9 @@ function usable(result, schema) {
     return tracks.every(validTrack) && new Set(tracks).size === tracks.length &&
       result.items.every(item => Number.isSafeInteger(item?.index) && item.index >= 0 &&
         item.index < result.count && validTrack(item.track) && validTrack(item.kind) &&
-        hasDetails(item.tracks) && Array.isArray(item.waitFor))
+        hasDetails(item.tracks) && Array.isArray(item.waitFor) &&
+        (item.implementationWaitFor === undefined || (Array.isArray(item.implementationWaitFor) &&
+          item.implementationWaitFor.every(dep => item.waitFor.includes(dep)))))
   }
   return typeof result.status === 'string' &&
     (schema !== proof || (typeof result.evidence === 'string' && result.evidence.trim()))
@@ -89,10 +91,15 @@ while (true) {
   }
   // A receipt that leaves a member ready may reflect a queue rollback.
   // Reconcile once and preserve repeated discrepancies for the coordinator.
-  const ready = state.items.filter(item => !item.waitFor.length).map(item => ({
+  const inputs = item => item.implementationWaitFor ?? item.waitFor
+  const ready = state.items.filter(item => !inputs(item).length).map(item => ({
     ...item,
     tracks: item.tracks.filter(track => {
-      if (stalled.some(entry => entry.track === track)) return false
+      const stopped = stalled.findIndex(entry => entry.track === track)
+      if (stopped >= 0) {
+        if (!stalled[stopped].deliveryOnly || item.waitFor.length) return false
+        stalled.splice(stopped, 1)
+      }
       const previous = reported.get(track)
       if (previous?.repeated) {
         stalled.push({track, reason: 'receipt disagrees with live board', receipt: previous.receipt})
@@ -104,7 +111,7 @@ while (true) {
   if (!state.items.length) break
   if (!ready.length) {
     if (stalled.length) return {lane, results, stalled, waiting: state.items}
-    const blockers = [...new Set(state.items.flatMap(item => item.waitFor))].sort()
+    const blockers = [...new Set(state.items.flatMap(inputs))].sort()
     const message = lane + ' waiting for ' + blockers.join(', ')
     if (message !== lastWait) log(message)
     lastWait = message
@@ -125,17 +132,18 @@ while (true) {
       while (true) {
         phase('Deliver')
         const report = await ask(`Objective
-Finish ${track} in lane ${lane}, item ${item.index} (${item.kind}). Check this member's live status, dependencies and existing work first. Its brief is in ${fm}/lanes/${lane}.json. Read ${fm}/LANES.md, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Use python3 -I ${fm}/item.py ${track} for the records.
+${item.waitFor.length ? 'Implementation only. Check the exposed interface or private pins. Save work and record waiting. Queue a provisional handoff only after the coordinator and sole lander jointly verify QD-2167 under LANES.md. Keep delivery dependencies open. Delivery waits for ' + item.waitFor.join(', ') + '.' : 'Finish the assigned work and its verification.'}
+${item.waitFor.length ? 'Implement' : 'Finish'} ${track} in lane ${lane}, item ${item.index} (${item.kind}). Check this member's live status, dependencies and existing work first. Its brief is in ${fm}/lanes/${lane}.json. Read ${fm}/LANES.md, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Use python3 -I ${fm}/item.py ${track} for the records.
 
 Deliverables
-Implement the item through its real entry points and tests. Repair failed checks and verify again. Preserve useful work across interruptions. Record the evidence and status for this member. Reuse any already queued or delivered result. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
+Implement the item through its real entry points and tests now. Run focused deterministic controls immediately. Keep independent work moving while checks run. Collect independent failures and fix disjoint causes in parallel within the current limits. Apply the LANES.md repair cycle (QD-2201) before a full rerun. Preserve useful work across interruptions. Record the evidence and status for this member. Reuse any already queued or delivered result. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
 
 Acceptance
-Meet the item's requirements and the applicable checks in LANES.md. Hand off committed work for batch landing, or prove it is already present. Identify concrete dependencies and external holds. Continue all independently actionable work before returning.
+Meet the item's requirements and the applicable checks in LANES.md. Preserve mandatory gates and every delivery dependency. Hand off prepared work promptly under QD-2204 and QD-2205. Preserve its check plan, results, remaining work and owners. Continue checks and repairs in parallel. Identify concrete dependencies and external holds. Continue all independently actionable work before returning.
 ${prior}`, {phase: 'Deliver', label, schema: outcome})
         if (!report) break
         phase('Verify')
-        const receipt = await ask(`Verify the actual state of ${track} with ${fm}/board-progress --verify ${track}. Check the recorded status, handoff, commits, evidence of relevant passing checks and acceptance of the lane's objective. Report status queued, claimed, landed or verified only with corresponding evidence. Otherwise return the exact unresolved status and missing evidence. Read only.`,
+        const receipt = await ask(`Verify the actual state of ${track} with ${fm}/board-progress --verify ${track}. Confirm the saved source and controls. Distinguish blocked checks and build errors from failed tests. For QD-2201 cycles, verify three consecutive individual passes per failing test in each affected configuration. Check final results for acceptance. A local landing with verification pending advances source ancestry only. A provisional queue receipt remains outstanding. Check both reviews and pending dependencies under QD-2167. Check the recorded status, handoff, commits, evidence of relevant passing checks and acceptance of the lane's objective. Report status queued, claimed, landed or verified only with corresponding evidence. Otherwise return the exact unresolved status and missing evidence. Read only.`,
           {phase: 'Verify', label: label + ' verify', schema: proof})
         if (!receipt) {
           pending = {track, report}
@@ -150,7 +158,9 @@ ${prior}`, {phase: 'Deliver', label, schema: outcome})
           report.status === 'waiting' && hasDetails(report.waitingOn) ||
           report.status === 'blocked' && hasDetails(report.ownerHolds)
         )) {
-          stalled.push({track, dependencies: report.waitingOn, holds: report.ownerHolds})
+          const deliveryOnly = report.status === 'waiting' && !report.ownerHolds?.length &&
+            report.waitingOn.every(dep => item.waitFor.includes(dep))
+          stalled.push({track, dependencies: report.waitingOn, holds: report.ownerHolds, deliveryOnly})
           break
         }
         const key = JSON.stringify([report.commits, report.moreWork, receipt.status, receipt.evidence])
