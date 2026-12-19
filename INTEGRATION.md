@@ -3751,6 +3751,19 @@ A person without hosted storage receives mail on one computer and reads and send
   sam-laptop" and offers pairing.
 - A deposit from another of sam's sidecars waits for the holder. Mail from another URnetwork network arrives as
   internet mail.
+- In v1, close the paired app before another deposit. A wake carries no message details. Repeated arrivals
+  coalesce. A live hint stream, a recent successful poll or an unpairing before dispatch prevents the wake.
+  The app polls once and notifies only on a fresh count. A cached count followed by an online status and an
+  older daemon's reply without freshness publish nothing. Ordinary offline reads and the next fresh wake
+  still work (QD-1684, QD-1995).
+- With the phone receiving, a paired desktop proves its own sends and the phone files the copies. No outbox
+  waits for the phone. A paired device can join an existing group but cannot create one (QD-1683, QD-1891).
+- With a store indexer temporarily away, the desktop sees its verified directory plus queued changes.
+  Change the sent copy's segment from another device before delivery. The conflicting push commits neither
+  the copy nor the outbox entry. Retry online and verify a single committed copy, entry and outcome for
+  that effect key, including across a restart (QD-1885, QD-1886, QD-1897). Only a prover claiming work
+  sets the heartbeat. With both local and internet recipients, take the holder offline before the copy
+  commits. No recipient gets mail, the caller keeps the draft and retry is safe (QD-2010).
 
 **Also:** The receiver moves with the mail. Two devices register at once: one wins, the other says why, and
 `ur socket listeners` names the winner on both. The phone sends while the receiver is off: the draft waits.
@@ -4326,7 +4339,13 @@ A person signs up to a site with a fresh address, a strong password and a passke
 - Only Sam's consented devices open the vault entries. An agent sees none of it, and a sign-in code is never copied by
   one.
 
-**Also:** The phone is offline at sign-up: the label is picked and lands later. Two devices make a category for the
+- On a Community island, try the paired fill with and without current consent. Cancel during selection.
+  A lost grant, absent receiver or cancellation releases no credential and creates no substitute address.
+- Open the authenticated app separately. Challenge the paired daemon. Refuse a phone, wrong peer or
+  nonce, unavailable service, changed identity and stale admission. Recheck the Owner and target at
+  confirmation. Verify Pair, approval and migration stay separate (QD-2037, QD-2039).
+
+**Also:** With writable local storage the phone is offline at sign-up: the label is picked and lands later. Two devices make a category for the
 same site at once.
 
 *Uses* sdk: `GetMail` (burner, vault and one-time-code methods), `GetSearch`; services: mxedge, sockets, evs, gkm;
