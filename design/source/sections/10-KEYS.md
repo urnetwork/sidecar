@@ -95,7 +95,7 @@ wrapped   a wrapped member device commits no Add or Remove in them, only first w
 ```proto
 message UrMlsCredential {                         // sidecar/protocol/gkm.proto
   bytes sidecar_id = 1;                           // durable leaf identity (§5)
-  bytes identity_public_key = 2; string identity_alg = 3;  // §5; dark with MLS (owner decision 610)
+  bytes identity_public_key = 2; string identity_alg = 3;  // whole 1,984-byte identity key, dark with MLS (QD-1733)
   bytes mls_signature_public_key = 4;             // rotated by self-update
   uint32 cipher_suite = 5; int64 not_after = 6;   // 0x0010 (owner decision 44); not_after: ms since the
                                                   // epoch, the signing time plus 90 days, KeyPackages'
@@ -105,7 +105,7 @@ message UrMlsCredential {                         // sidecar/protocol/gkm.proto
   bytes admission_sha256 = 7;                     // its §7.9 SidecarAdmit's statement id (§7.9's ids), from
                                                   // Signed.body or AuthorityProposal.statement; for the
                                                   // first device SHA-256(Signed Genesis)
-  bytes identity_signature = 8;                   // §6 signing, purpose mls-credential, fields 1-7:
+  bytes identity_signature = 8;                   // both signatures required (§6.9), purpose mls-credential, fields 1-7:
                                                   // over "urnetwork-sidecar-v1/mls-credential" || 0x00 ||
                                                   // u32be(0x1306, SIGNED_UR_MLS_CREDENTIAL) || the
                                                   // credential's received bytes before field 8's tag
@@ -378,9 +378,9 @@ pairing   an island's bit-5 admission of a paired device (§7.9's pair row; owne
           is for reach alone: the island delivers it no key, no RK_g, ReaderWrap or RecoveryWrap, so it is no
           key holder of any group there, counts in no leaves rule and seals nothing to that island; an
           unpairing, a SidecarRevoke{reason: unpaired}, changes no key holder and so rotates nothing; and the
-          devices of a removal's islands, re-admitted with bit 5 in the island of the device that took the
-          store (§7.9's handoff row), lose that store's keys as any removed device does, their bit-5
-          re-admission being no key holder's: each group they held rotates with cause REMOVE (10.8)
+          devices of a removal's islands start unpaired (§7.9's handoff, QD-1682). They lose the old
+          store's keys as any removed device does. Each group they held rotates with cause REMOVE
+          (10.8). A later pairing grants no keys.
 handoff   a migration that moves a whole store (§7.9's handoff) moves its gkm objects byte for byte with
           evs's, their pins on the same log, so nothing is re-keyed or re-judged
 merge     a migration into a store with a log of its own (§7.9's merge) keeps each moved repo's id and keys
@@ -1061,7 +1061,7 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
 
 **D-KEYS-9 (proposed).** Rotating devices wrap each generation to every reading member's current `RecoveryBind` key; Team's only escrow is a visible audit reader. *Why:* owner decisions 62, 63, with no server-guessable secret.
 
-**D-KEYS-10 (proposed).** M2's entry fixes the MLS wire's fields and the delivery wire's (ReaderKey, KeyDelivery, 10.6's wrap and recovery paths); its exit freezes them and suite 0x0010 on §22.10's 0x0010 interop artifact (10.4), with 10.4's conformance plan, fuzz targets run as Go tests and 10.6's sizes measured (§22.8); the security page says this MLS on draft suite 0x0010 is not independently audited. *Why:* owner decisions 99, 101, 119 (§2.18).
+**D-KEYS-10 (proposed).** M2's entry fixes the delivery wire's fields (ReaderKey, KeyDelivery, 10.6's wrap and recovery paths); its exit freezes them on §22.10's evidence, with fuzz targets run as Go tests and 10.6's sizes measured (§22.8), FS-15, FS-20, FS-24 and FS-104 running on deliveries (owner decision 627). With MLS, Later (owner decision 610), the MLS wire's fields and suite 0x0010 freeze on §22.10's 0x0010 interop artifact (10.4) with 10.4's conformance plan at the milestone MLS returns in, not at M2, and the security page says that MLS on draft suite 0x0010 is not independently audited. *Why:* owner decisions 99, 101, 119 (§2.18), 610 and 627.
 
 **D-KEYS-11 (proposed).** Tagged, ephemeral, CI and cloud sidecars read and write through ReaderWraps, and live Delegations get DelegationWraps that cover their agents (10.5). *Why:* owner decision 114: no commits, and reads with no member online.
 
@@ -1174,6 +1174,9 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
                                                id another repo's marker holds (D-KEYS-27)
   POST /gkm/groups/<id>/ladder                 admin: a re-formed group's old Signed GenRotates, at most 64 a
                                                call, before its epoch/1 (10.8)
+  POST /gkm/repos/<id>/migrate?key=<key>      admin: a whole move's gkm object byte for byte, one object a
+                                               call, its body the object's bytes as stored, create-once while
+                                               the repo is arriving (11.13.1's copy row; QD-1547)
   GET  /gkm/groups/<id>/epochs?after=          epoch objects, in order, with their sizes, to gkm's bound, a
                                                client asking again after its last until none comes
   POST /gkm/groups/<id>/epochs/<n>             200, 409 (with the winner), 403, 429
