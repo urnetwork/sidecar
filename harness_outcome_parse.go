@@ -1,7 +1,5 @@
 //go:build !ios_extension && !sidecar_http
 
-// Shared local checks on a worktree or an immutable merge result (§31.7).
-
 package sidecar
 
 import (

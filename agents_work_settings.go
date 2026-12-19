@@ -27,6 +27,9 @@ type AgentWorkSettings struct {
 	IntentItemCharCount int
 	// How many also entries one plan may carry.
 	IntentAlsoCount int
+	// Ranked, private first-pass and later items (§35.6).
+	FirstPassCount int
+	LaterCount     int
 	// How many unclear entries one plan may carry.
 	IntentUnclearCount int
 
@@ -52,12 +55,12 @@ func DefaultAgentWorkSettings() *AgentWorkSettings {
 		IntentAskCharCount:    200,
 		IntentGoalCharCount:   120,
 		IntentItemCharCount:   120,
-		IntentAlsoCount:       5,
-		IntentUnclearCount:    3,
-		FinishedStepWindow:    24 * time.Hour,
-		StatusByteCount:       32 * 1024,
-		ItemPreviewCount:      20,
-		ItemPageCount:         100,
-		EarlierGoalPageCount:  20,
+		IntentAlsoCount:       5, FirstPassCount: 10, LaterCount: 20,
+		IntentUnclearCount:   3,
+		FinishedStepWindow:   24 * time.Hour,
+		StatusByteCount:      32 * 1024,
+		ItemPreviewCount:     20,
+		ItemPageCount:        100,
+		EarlierGoalPageCount: 20,
 	}
 }

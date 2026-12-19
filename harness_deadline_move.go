@@ -1,0 +1,254 @@
+//go:build !ios_extension && !sidecar_http
+
+// T25 personal plan edits keep the native goal, checks and original grant.
+// A drag reorders pending later items. Move back takes only an actual cut.
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+)
+
+const harnessPlanMoveEntry = "ur_plan_move"
+
+var errHarnessPlanMove = errors.New("the displayed plan no longer permits that change")
+
+// The clock and work revisions are separate. Both belong to the displayed
+// run. An empty Before moves to the end. A restore cannot also reorder.
+type HarnessPlanMove struct {
+	Revision     uint64 `json:"revision"`
+	WorkRevision uint64 `json:"work_revision"`
+	Step         string `json:"step"`
+	Before       string `json:"before,omitempty"`
+	MoveBack     bool   `json:"move_back,omitempty"`
+}
+
+// A surviving step carries its own cut through plan reports and replay.
+// A step initially declared later never qualifies as a cut.
+func harnessStepCut(old agentWorkStepState, step AgentWorkStep, at time.Time) *HarnessPlanCut {
+	if old.step.Id == "" || step.Pass != AgentWorkLater {
+		return nil
+	}
+	if old.step.Pass == AgentWorkLater {
+		return old.cut
+	}
+	why := strings.TrimSpace(step.Note)
+	if why == "" {
+		why = "The remaining first pass would miss the deadline."
+	}
+	return &HarnessPlanCut{Step: step.Id, Why: why, At: at}
+}
+
+// Only pending, unclaimed items can change position.
+func harnessPendingLater(row agentWorkStepState) bool {
+	return row.step.Pass == AgentWorkLater && row.step.State == AgentWorkTodo && row.launch == ""
+}
+
+// Identify the exact ranked item. Ambiguous text cannot select a grant.
+func harnessLaterPosition(later []agentWorkLaterItem, step AgentWorkStep) int {
+	index := -1
+	for i, item := range later {
+		if item.Text == step.Id || strings.EqualFold(item.Text, step.Title) {
+			if index != -1 {
+				return -2
+			}
+			index = i
+		}
+	}
+	return index
+}
+
+// Reorder existing entries only. In particular, an offer remains an offer
+// and a reordered item cannot acquire the authority of another.
+func (self HarnessPlanMove) moveIntent(intent *agentWorkIntent, from, before AgentWorkStep) error {
+	if intent == nil {
+		return errHarnessPlanMove
+	}
+	i := harnessLaterPosition(intent.Later, from)
+	if i == -2 {
+		return errHarnessPlanMove
+	}
+	if self.MoveBack {
+		if i >= 0 {
+			intent.Later = slices.Delete(intent.Later, i, i+1)
+		}
+		if !slices.Contains(intent.FirstPass, from.Id) {
+			intent.FirstPass = append(intent.FirstPass, from.Id)
+		}
+		return nil
+	}
+	if i < 0 {
+		return errHarnessPlanMove
+	}
+	item := intent.Later[i]
+	intent.Later = slices.Delete(intent.Later, i, i+1)
+	j := len(intent.Later)
+	if before.Id != "" {
+		j = harnessLaterPosition(intent.Later, before)
+		if j < 0 {
+			return errHarnessPlanMove
+		}
+	}
+	intent.Later = slices.Insert(intent.Later, j, item)
+	return nil
+}
+
+// Called only on an isolated staged copy or during replay. The step owns
+// all item counts and launch metadata across the move.
+func (self *agentWorkRun) applyPlanMove(move HarnessPlanMove, at time.Time, scope *agentWorkIntent) error {
+	goal := self.current
+	if goal == nil || goal.openEnded || move.Step == "" || move.Step == move.Before || move.MoveBack && move.Before != "" ||
+		move.WorkRevision == 0 || move.Revision == 0 || move.WorkRevision != self.revision {
+		return errHarnessPlanMove
+	}
+	index := slices.IndexFunc(goal.steps, func(row agentWorkStepState) bool { return row.step.Id == move.Step })
+	if index < 0 || !harnessPendingLater(goal.steps[index]) {
+		return errHarnessPlanMove
+	}
+	row := goal.steps[index]
+	if move.MoveBack && row.cut == nil {
+		return errHarnessPlanMove
+	}
+	steps := slices.Delete(slices.Clone(goal.steps), index, index+1)
+	target := len(steps)
+	var before AgentWorkStep
+	if move.Before != "" {
+		target = slices.IndexFunc(steps, func(item agentWorkStepState) bool { return item.step.Id == move.Before })
+		if target < 0 || !harnessPendingLater(steps[target]) {
+			return errHarnessPlanMove
+		}
+		before = steps[target].step
+	}
+	intent := goal.intent.clone()
+	if err := move.moveIntent(intent, row.step, before); err != nil {
+		return err
+	}
+	if scope != nil {
+		if err := move.moveIntent(scope, row.step, before); err != nil {
+			return err
+		}
+	}
+	if move.MoveBack {
+		row.step.Pass = AgentWorkFirstPass
+		row.cut = nil
+		for i, other := range steps {
+			if other.step.Pass == AgentWorkLater {
+				if slices.Contains(row.step.After, other.step.Id) {
+					return errHarnessPlanMove
+				}
+				target = min(target, i)
+			}
+		}
+	} else if index == target {
+		return errHarnessPlanMove
+	}
+	steps = slices.Insert(steps, target, row)
+	plan := AgentWorkPlan{Goal: goal.goal}
+	for _, next := range steps {
+		plan.Steps = append(plan.Steps, next.step)
+	}
+	if _, err := plan.Graph(); err != nil {
+		return errHarnessPlanMove
+	}
+	if at.Before(self.observedAt) {
+		at = self.observedAt
+	}
+	goal.steps, goal.intent, goal.updatedAt = steps, intent, at
+	self.observedAt = at
+	self.revision++
+	return nil
+}
+
+// Read the display order and the exact revision that produced it together.
+func (self *agentWorkRun) fillCard(card *HarnessRunCard) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	card.WorkRevision = self.revision
+	if self.current != nil {
+		card.Goal = self.current.goal
+		if intent := self.current.intent; intent != nil {
+			card.Ask, card.Done = intent.Ask, intent.Done
+			card.Asks = slices.Clone(intent.Asks)
+			for _, item := range intent.Also {
+				card.Also = append(card.Also, HarnessCardAlso(item))
+			}
+			for _, item := range intent.Unclear {
+				card.Unclear = append(card.Unclear, HarnessCardUnclear(item))
+			}
+			card.FirstPass = slices.Clone(intent.FirstPass)
+			card.Estimate = intent.Estimate
+			for _, item := range intent.Later {
+				card.Later = append(card.Later, HarnessCardLater{Text: item.Text, Why: item.Why, Kind: item.Kind})
+			}
+		}
+		for _, row := range self.current.steps {
+			step := row.step
+			card.Steps = append(card.Steps, HarnessCardStep{Id: step.Id, Title: step.Title, State: step.State, Estimate: step.Estimate, Later: step.Pass == AgentWorkLater, Skeleton: step.Skeleton})
+		}
+	}
+}
+
+// Serialize a personal edit with the ordinary native work receipts. Keep
+// the private entry off the model's active leaf. A failed write leaves the
+// previous work and its authorization intact.
+func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) error {
+	work, state := &self.run.work, &self.deadline
+	work.writeLock.Lock()
+	defer work.writeLock.Unlock()
+	at := self.harness.clock.Now()
+	state.lock.Lock()
+	clock := state.current
+	clock.phaseAt(at, self.harness.settings.Deadline)
+	if clock.Revision != move.Revision || state.scope == nil || state.moving || state.checking || !clock.FirstReady.IsZero() ||
+		clock.Phase == "stop" || clock.Phase == "Overdue" || clock.Phase == "wrap-up" {
+		state.lock.Unlock()
+		return errHarnessPlanMove
+	}
+	state.moving = true
+	scope := state.scope.clone()
+	state.lock.Unlock()
+	defer func() {
+		state.lock.Lock()
+		state.moving = false
+		state.lock.Unlock()
+	}()
+	settings := self.harness.workSettings()
+	staged := self.run.stageWorkWithLock(&HarnessPiToolCall{}, settings)
+	if err := staged.work.applyPlanMove(move, at, scope); err != nil {
+		return err
+	}
+	data, err := json.Marshal(move)
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	leaf := self.leafNodeId
+	self.stateLock.Unlock()
+	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, at, harnessPlanMoveEntry, data)
+	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
+		return err
+	}
+	if !work.commitWorkWithLock(&staged.work, settings) {
+		return errHarnessPlanMove
+	}
+	state.lock.Lock()
+	if state.current.Requested.Equal(clock.Requested) {
+		state.scope = scope
+		if move.MoveBack {
+			state.cuts = slices.DeleteFunc(state.cuts, func(cut HarnessPlanCut) bool { return cut.Step == move.Step })
+		}
+		reading := state.current
+		reading.FirstCount = len(scope.FirstPass)
+		reading.LaterCount = len(scope.Later)
+		self.setDeadlineWithLock(reading, at)
+		state.reviewNeeded = true
+	}
+	state.lock.Unlock()
+	self.acceptDeadlinePlan(at)
+	self.workChanged()
+	return self.journalDeadlines(ctx)
+}

@@ -361,6 +361,7 @@ func (self *agentWorkCounts) add(state AgentWorkState, delta int) {
 
 // Named items for one step, their exact tallies, and the revision used to scope item cursors.
 type agentWorkItemList struct {
+	clocks   map[string]HarnessItemDeadline
 	idItems  map[string]AgentWorkItem
 	counts   agentWorkCounts
 	total    int // zero when no total was declared
@@ -369,6 +370,7 @@ type agentWorkItemList struct {
 
 // The current definition and live details for one reported step.
 type agentWorkStepState struct {
+	cut        *HarnessPlanCut
 	launch     string
 	step       AgentWorkStep
 	finishedAt time.Time
@@ -545,7 +547,7 @@ func (self *agentWorkRun) replacePlanWithLock(plan *AgentWorkPlan, intent *agent
 			return fmt.Errorf("%w: step %d already has items and cannot report a batch count", ErrAgentToolArguments, i+1)
 		}
 		priorFinish, retired := current.retiredIdFinishes[step.Id]
-		steps[i] = agentWorkStepState{step: step, items: old.items}
+		steps[i] = agentWorkStepState{step: step, items: old.items, cut: harnessStepCut(old, step, now)}
 		// A report can retain a running child, but cannot revive a
 		// retired child or transfer its answer to a replacement.
 		if old.launch != "" && step.Agent != nil && (step.State == AgentWorkDoing || step.State == AgentWorkTodo) &&
@@ -854,9 +856,10 @@ type agentWorkItemQuery struct {
 
 // One page of matching items, accompanied by the totals for the whole step.
 type agentWorkItemPage struct {
-	Summary *agentWorkItemSummary `json:"summary"`
-	Items   []AgentWorkItem       `json:"items"`
-	Cursor  string                `json:"cursor,omitempty"`
+	Deadlines map[string]HarnessItemDeadline `json:"deadlines,omitempty"`
+	Summary   *agentWorkItemSummary          `json:"summary"`
+	Items     []AgentWorkItem                `json:"items"`
+	Cursor    string                         `json:"cursor,omitempty"`
 }
 
 // Pages one run's current items in id order. A cursor is bound to this list's revision and the same filter and query.
@@ -913,6 +916,12 @@ func (self *HarnessRun) workItemPage(query agentWorkItemQuery, now time.Time, se
 	count := min(len(itemIds), max(settings.ItemPageCount, 0))
 	for _, id := range itemIds[:count] {
 		page.Items = append(page.Items, list.idItems[id])
+		if clock, ok := list.clocks[id]; ok {
+			if page.Deadlines == nil {
+				page.Deadlines = map[string]HarnessItemDeadline{}
+			}
+			page.Deadlines[id] = clock.at(now)
+		}
 	}
 	if 0 < count && count < len(itemIds) {
 		page.Cursor = prefix + itemIds[count-1]

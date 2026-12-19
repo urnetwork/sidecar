@@ -198,8 +198,15 @@ func TestHarnessCallsGoWhereTheirPrefixIsWarm(t *testing.T) {
 		t.Fatalf("the child's system text is not its parent's:\n%q\n%q", sameRequest.Messages[0].Text(), parentRequests[0].Messages[0].Text())
 	}
 	quickRequest := harnessRequestsOf(router, quick)[0]
-	if quickRequest.Model != "chutes-kimi-3-high" || !strings.Contains(quickRequest.Messages[len(quickRequest.Messages)-1].Text(), "Quick question") {
-		t.Fatalf("the quick question went to %s with %q", quickRequest.Model, quickRequest.Messages[len(quickRequest.Messages)-1].Text())
+	// The inherited deadline appends one trusted reminder after the child's own brief.
+	const reminder = "Deliver the first pass on its checks. Later work follows once it passes."
+	end := len(quickRequest.Messages)
+	if quickRequest.Model != "chutes-kimi-3-high" || end < 3 {
+		t.Fatalf("the quick question went to %s with %d messages", quickRequest.Model, end)
+	}
+	brief, phase := quickRequest.Messages[end-2].Text(), quickRequest.Messages[end-1].Text()
+	if !strings.Contains(brief, "Quick question: what is 2 + 2?") || phase != reminder {
+		t.Fatalf("the quick question and its deadline reminder were %q, %q", brief, phase)
 	}
 
 	// a continuation of the parent's run names the parent's affinity and keeps its salt

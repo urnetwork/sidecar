@@ -1203,6 +1203,7 @@ func TestPolicyBuilderStrengthAndCacheFollowTheSignedPin(t *testing.T) {
 	model := changes.Providers[0].Models[0]
 	model.HarnessStrength, model.Measured = HarnessStrengthWeak, true
 	model.MeasuredOn = "2026-12-14"
+	model.Amplifiers = InferAmplifiers{EditFormat: "apply_patch", ParallelAttempts: 2}
 	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
 	if err != nil {
 		t.Fatal(err)
@@ -1223,19 +1224,25 @@ func TestPolicyBuilderStrengthAndCacheFollowTheSignedPin(t *testing.T) {
 	}
 	cached := rebuild(first)
 	held := cached.Policy.Provider("teetest").Models[0]
-	if held.HarnessStrength != HarnessStrengthWeak || !held.Measured || held.MeasuredOn != model.MeasuredOn || len(held.BenchCache) != 1 {
-		t.Fatalf("cache update lost the signed strength: %+v", held)
+	if held.HarnessStrength != HarnessStrengthWeak || !held.Measured || held.MeasuredOn != model.MeasuredOn || held.Amplifiers != model.Amplifiers || len(held.BenchCache) != 1 {
+		t.Fatalf("cache update lost signed settings: %+v", held)
 	}
 	update.BenchCache = nil
 	update.HarnessStrength, update.Measured = HarnessStrengthStrong, true
 	next := rebuild(cached)
 	held = next.Policy.Provider("teetest").Models[0]
-	if held.HarnessStrength != HarnessStrengthStrong || !held.Measured || len(held.BenchCache) != 1 {
+	if held.HarnessStrength != HarnessStrengthStrong || !held.Measured || held.Amplifiers != model.Amplifiers || len(held.BenchCache) != 1 {
 		t.Fatalf("strength update lost the signed cache counts: %+v", held)
 	}
+	update.Amplifiers = &InferAmplifiers{}
+	cleared := rebuild(next).Policy.Provider("teetest").Models[0]
+	if cleared.Amplifiers != (InferAmplifiers{}) || len(cleared.BenchCache) != 1 || held.Amplifiers != model.Amplifiers {
+		t.Fatalf("explicit clear changed unrelated measurements: %+v", cleared)
+	}
+	update.Amplifiers = nil
 	update.ProviderModelId, update.HarnessStrength, update.Measured = "chute-test-0002", "", false
 	held = rebuild(next).Policy.Provider("teetest").Models[0]
-	if held.HarnessStrength != "" || held.Measured || held.MeasuredOn != "" || held.LegacyHarness != "" || len(held.BenchCache) != 0 {
+	if held.HarnessStrength != "" || held.Measured || held.MeasuredOn != "" || held.LegacyHarness != "" || held.Amplifiers != (InferAmplifiers{}) || len(held.BenchCache) != 0 {
 		t.Fatalf("new provider pin inherited measurements: %+v", held)
 	}
 }

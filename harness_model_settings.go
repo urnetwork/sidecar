@@ -58,32 +58,47 @@ func (self HarnessSwitch) enabled(fallback bool) bool {
 // A model's settings for new runs only. There is deliberately no switch for the final check, approvals,
 // taint, retention, redaction or the run's enforced budgets. Every field has value semantics.
 type HarnessModelSettings struct {
-	MeasuredOn        string        `json:"measured_on"`
-	Effort            InferEffort   `json:"effort,omitempty"`
-	StepChecks        HarnessSwitch `json:"step_checks,omitempty"`
-	FreshRetries      HarnessSwitch `json:"fresh_retries,omitempty"`
-	ParseGates        HarnessSwitch `json:"parse_gates,omitempty"`
-	CommandSyntax     HarnessSwitch `json:"command_syntax,omitempty"`
-	FreshSessions     HarnessSwitch `json:"fresh_sessions,omitempty"`
-	RefuseLater       HarnessSwitch `json:"refuse_later,omitempty"`
-	StepReviews       HarnessSwitch `json:"step_reviews,omitempty"`
-	TypedTools        HarnessSwitch `json:"typed_tools,omitempty"`
-	SummaryReminders  HarnessSwitch `json:"summary_reminders,omitempty"`
-	PlanReminders     HarnessSwitch `json:"plan_reminders,omitempty"`
-	BatchReminders    HarnessSwitch `json:"batch_reminders,omitempty"`
-	DeadlineReminders HarnessSwitch `json:"deadline_reminders,omitempty"`
-	RequireIntent     HarnessSwitch `json:"require_intent,omitempty"`
-	RequireAsks       HarnessSwitch `json:"require_asks,omitempty"`
-	RequirePasses     HarnessSwitch `json:"require_passes,omitempty"`
-	TaughtPrompt      HarnessSwitch `json:"taught_prompt,omitempty"`
-	Guards            HarnessSwitch `json:"guards,omitempty"`
-	TeacherPack       HarnessSwitch `json:"teacher_pack,omitempty"`
-	TunedPrompt       HarnessSwitch `json:"tuned_prompt,omitempty"`
-	Memory            HarnessSwitch `json:"memory,omitempty"`
-	PhaseSteers       HarnessSwitch `json:"phase_steers,omitempty"`
-	NoProgressTurns   int64         `json:"no_progress_turns,omitempty"`
-	CostStopNanoUsd   uint64        `json:"cost_stop_nano_usd,omitempty"`
-	QuestionCap       int64         `json:"question_cap,omitempty"`
+	DeadlineClock           string      `json:"deadline_clock,omitempty"`
+	DeadlineEffort          InferEffort `json:"deadline_effort,omitempty"`
+	DeadlineDriftTurns      int         `json:"deadline_drift_turns,omitempty"`
+	DeadlineEstimatePercent int         `json:"deadline_estimate_percent,omitempty"`
+	DeadlineWrapPercent     int         `json:"deadline_wrap_percent,omitempty"`
+	DeadlineDeliveryMs      int64       `json:"deadline_delivery_ms,omitempty"`
+	// Turn delayed deliveries off only when paired trials show a loss.
+	ParkCalls        HarnessSwitch `json:"park_calls,omitempty"`
+	AskAndContinue   HarnessSwitch `json:"ask_and_continue,omitempty"`
+	Jobs             HarnessSwitch `json:"jobs,omitempty"`
+	PushChildAnswers HarnessSwitch `json:"push_child_answers,omitempty"`
+	// Foreground time for a polling model, in milliseconds.
+	JobForegroundMs int64 `json:"job_foreground_ms,omitempty"`
+	// Observations of the pinned provider from the bench probe.
+	FirstTokenP95     InferEffortTimings `json:"first_token_p95_ms,omitzero"`
+	MeasuredOn        string             `json:"measured_on"`
+	Effort            InferEffort        `json:"effort,omitempty"`
+	StepChecks        HarnessSwitch      `json:"step_checks,omitempty"`
+	FreshRetries      HarnessSwitch      `json:"fresh_retries,omitempty"`
+	ParseGates        HarnessSwitch      `json:"parse_gates,omitempty"`
+	CommandSyntax     HarnessSwitch      `json:"command_syntax,omitempty"`
+	FreshSessions     HarnessSwitch      `json:"fresh_sessions,omitempty"`
+	RefuseLater       HarnessSwitch      `json:"refuse_later,omitempty"`
+	StepReviews       HarnessSwitch      `json:"step_reviews,omitempty"`
+	TypedTools        HarnessSwitch      `json:"typed_tools,omitempty"`
+	SummaryReminders  HarnessSwitch      `json:"summary_reminders,omitempty"`
+	PlanReminders     HarnessSwitch      `json:"plan_reminders,omitempty"`
+	BatchReminders    HarnessSwitch      `json:"batch_reminders,omitempty"`
+	DeadlineReminders HarnessSwitch      `json:"deadline_reminders,omitempty"`
+	RequireIntent     HarnessSwitch      `json:"require_intent,omitempty"`
+	RequireAsks       HarnessSwitch      `json:"require_asks,omitempty"`
+	RequirePasses     HarnessSwitch      `json:"require_passes,omitempty"`
+	TaughtPrompt      HarnessSwitch      `json:"taught_prompt,omitempty"`
+	Guards            HarnessSwitch      `json:"guards,omitempty"`
+	TeacherPack       HarnessSwitch      `json:"teacher_pack,omitempty"`
+	TunedPrompt       HarnessSwitch      `json:"tuned_prompt,omitempty"`
+	Memory            HarnessSwitch      `json:"memory,omitempty"`
+	PhaseSteers       HarnessSwitch      `json:"phase_steers,omitempty"`
+	NoProgressTurns   int64              `json:"no_progress_turns,omitempty"`
+	CostStopNanoUsd   uint64             `json:"cost_stop_nano_usd,omitempty"`
+	QuestionCap       int64              `json:"question_cap,omitempty"`
 }
 
 // Strict even in a local manifest or recovered journal, where the surrounding document need not be a
@@ -102,7 +117,14 @@ func (self *HarnessModelSettings) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	if !next.valid() || fields["no_progress_turns"] != nil && next.NoProgressTurns == 0 ||
+	if !next.valid() || fields["deadline_clock"] != nil && next.DeadlineClock == "" ||
+		fields["deadline_effort"] != nil && next.DeadlineEffort == "" ||
+		fields["deadline_drift_turns"] != nil && next.DeadlineDriftTurns == 0 ||
+		fields["deadline_estimate_percent"] != nil && next.DeadlineEstimatePercent == 0 ||
+		fields["deadline_wrap_percent"] != nil && next.DeadlineWrapPercent == 0 ||
+		fields["deadline_delivery_ms"] != nil && next.DeadlineDeliveryMs == 0 || fields["job_foreground_ms"] != nil && next.JobForegroundMs == 0 ||
+		fields["first_token_p95_ms"] != nil && next.FirstTokenP95 == (InferEffortTimings{}) ||
+		fields["no_progress_turns"] != nil && next.NoProgressTurns == 0 ||
 		fields["cost_stop_nano_usd"] != nil && next.CostStopNanoUsd == 0 || fields["question_cap"] != nil && next.QuestionCap == 0 ||
 		fields["effort"] != nil && next.Effort == "" {
 		return errors.New("invalid harness settings measurement")
@@ -117,14 +139,20 @@ func (self *HarnessModelSettings) valid() bool {
 	if self == nil {
 		return true
 	}
-	if _, err := time.Parse(time.DateOnly, self.MeasuredOn); err != nil || self.NoProgressTurns < 0 || self.QuestionCap < 0 ||
+	if _, err := time.Parse(time.DateOnly, self.MeasuredOn); err != nil || self.NoProgressTurns < 0 || self.QuestionCap < 0 || self.JobForegroundMs < 0 ||
+		self.JobForegroundMs > int64((1<<63-1)/time.Millisecond) || !self.FirstTokenP95.valid(nil) ||
+		self.DeadlineClock != "" && self.DeadlineClock != "phase" && self.DeadlineClock != "countdown" ||
+		self.DeadlineEffort != "" && !self.DeadlineEffort.Valid() ||
+		self.DeadlineDriftTurns < 0 || self.DeadlineEstimatePercent < 0 ||
+		self.DeadlineWrapPercent < 0 || self.DeadlineWrapPercent > 100 ||
+		self.DeadlineDeliveryMs < 0 || self.DeadlineDeliveryMs > int64((1<<63-1)/time.Millisecond) ||
 		self.Effort != "" && !self.Effort.Valid() {
 		return false
 	}
 	if *self == (HarnessModelSettings{MeasuredOn: self.MeasuredOn}) {
 		return false
 	}
-	for _, toggle := range []HarnessSwitch{self.StepChecks, self.FreshRetries, self.ParseGates, self.CommandSyntax, self.FreshSessions, self.RefuseLater, self.StepReviews, self.TypedTools, self.SummaryReminders, self.PlanReminders, self.BatchReminders, self.DeadlineReminders, self.RequireIntent, self.RequireAsks, self.RequirePasses, self.TaughtPrompt, self.Guards, self.TeacherPack, self.TunedPrompt, self.Memory, self.PhaseSteers} {
+	for _, toggle := range []HarnessSwitch{self.ParkCalls, self.AskAndContinue, self.Jobs, self.PushChildAnswers, self.StepChecks, self.FreshRetries, self.ParseGates, self.CommandSyntax, self.FreshSessions, self.RefuseLater, self.StepReviews, self.TypedTools, self.SummaryReminders, self.PlanReminders, self.BatchReminders, self.DeadlineReminders, self.RequireIntent, self.RequireAsks, self.RequirePasses, self.TaughtPrompt, self.Guards, self.TeacherPack, self.TunedPrompt, self.Memory, self.PhaseSteers} {
 		if toggle > HarnessSwitchOff {
 			return false
 		}
@@ -134,7 +162,7 @@ func (self *HarnessModelSettings) valid() bool {
 
 // A measured default can never add a provider effort to the model's declared list.
 func (self *HarnessModelSettings) supports(efforts []InferEffort) bool {
-	return self == nil || self.Effort == "" || slices.Contains(efforts, self.Effort)
+	return self == nil || (self.Effort == "" || slices.Contains(efforts, self.Effort)) && (self.DeadlineEffort == "" || slices.Contains(efforts, self.DeadlineEffort)) && self.FirstTokenP95.valid(efforts)
 }
 
 // Make a detached value for the catalog, the agent and the policy builder.

@@ -94,3 +94,8 @@ func (self *Sidecar) harnessInstructionsReadBinding(ctx context.Context) (*harne
 		},
 	}, nil
 }
+
+// Browser replicas read memory. Only a native member device signs its edits.
+func (self *Sidecar) writeHarnessMemory(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
+	return nil, ErrHarnessConfigRefused
+}

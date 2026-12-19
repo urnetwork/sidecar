@@ -231,8 +231,42 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		return
 	}
 	switch event.Type {
-	case HarnessEventAgentStart, HarnessEventTurnStart, HarnessEventTurnEnd:
+	case HarnessEventAgentStart:
+		var warning string
+		if event.Decode("pick_warning", &warning) && warning != "" {
+			self.noteWithLock(prefix, HarnessSanitizeLine(warning))
+		}
+	case HarnessEventTurnStart, HarnessEventTurnEnd:
 	case HarnessEventAgentEnd:
+		var attempts []HarnessAttempt
+		if event.Decode("attempts", &attempts) {
+			for _, attempt := range attempts {
+				self.noteWithLock(prefix, fmt.Sprintf("Attempt %d · %s · %s", attempt.Index, HarnessSanitizeLine(attempt.Status), harnessMeterMoney(attempt.NanoUsd)))
+			}
+		}
+		var remembered []HarnessMemoryEntry
+		if event.Decode("remembered", &remembered) {
+			for _, entry := range remembered {
+				if entry.Kind == harnessMemoryPreference {
+					self.noteWithLock(prefix, "Remembered: "+HarnessSanitizeLine(entry.Text)+" · Undo in Settings › Memory")
+				}
+			}
+		}
+		var status, detail string
+		if event.Decode("check", &status) {
+			event.Decode("checkDetail", &detail)
+			label := "Not checked"
+			switch status {
+			case "passed":
+				label = "Checked"
+			case "failed":
+				label = "Check failed"
+			}
+			if detail != "" {
+				label += ": " + HarnessSanitizeLine(detail)
+			}
+			self.noteWithLock(prefix, label)
+		}
 		var views []*HarnessThreadView
 		if event.Decode(harnessThreadsLeftOpenMember, &views) {
 			for _, view := range views {
@@ -246,6 +280,58 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 				self.noteWithLock(prefix, "Problem reported: "+view.Title+mark)
 			}
 		}
+		var waits []HarnessWaitRecord
+		if event.Decode("longWaits", &waits) {
+			for _, wait := range waits {
+				if wait.DurationMs >= (2 * time.Minute).Milliseconds() {
+					self.noteWithLock(prefix, fmt.Sprintf("Waited %s on %s", harnessWaitTime(wait.DurationMs), HarnessSanitizeLine(wait.On)))
+				}
+			}
+		}
+	case HarnessEventHosts:
+		if line := event.hostsLine(DefaultHarnessSettings().Hosts); line != "" {
+			self.noteWithLock(prefix, line)
+		}
+	case HarnessEventDeadline:
+		var clock HarnessDeadline
+		if event.Decode("deadline", &clock) {
+			var observed time.Time
+			event.Decode("observed", &observed)
+			self.noteWithLock(prefix, clock.CardLine(observed)+" · "+HarnessSanitizeLine(clock.Source))
+		}
+	case HarnessEventPlanCut:
+		var cut HarnessPlanCut
+		if event.Decode("cut", &cut) {
+			self.noteWithLock(prefix, "Cut "+HarnessSanitizeLine(cut.Step)+" → later · "+HarnessSanitizeLine(cut.Why))
+		}
+	case HarnessEventSkeleton:
+		if event.Field("withheld") == nil {
+			self.noteWithLock(prefix, "Skeleton working")
+		}
+	case HarnessEventFirstPass:
+		var first HarnessPassResult
+		if event.Decode("first_pass", &first) {
+			self.noteWithLock(prefix, "First pass ready at "+first.At.Local().Format("3:04 pm"))
+		}
+	case HarnessEventLaterStep:
+		var result HarnessPassResult
+		if event.Decode("later_step", &result) {
+			self.noteWithLock(prefix, fmt.Sprintf("Later item %d · %s", result.Index, HarnessSanitizeLine(result.Stage)))
+		}
+	case HarnessEventJobStart, HarnessEventJobUpdate, HarnessEventJobEnd:
+		job := HarnessSanitizeLine(harnessTerminalString(event, "job"))
+		tool := HarnessSanitizeLine(harnessTerminalString(event, "tool"))
+		state := harnessTerminalString(event, "status")
+		if reason := harnessTerminalString(event, "stopReason"); reason != "" {
+			state = reason
+		}
+		text := fmt.Sprintf("Job %s · %s · %s", job, tool, HarnessSanitizeLine(state))
+		if output := HarnessSanitizeLine(harnessTerminalString(event, "output")); output != "" {
+			text += " · " + output
+		}
+		self.noteWithLock(prefix, text)
+	case HarnessEventLoop:
+		self.noteWithLock(prefix, "Repeated tool calls ("+HarnessSanitizeLine(harnessTerminalString(event, "stage"))+")")
 	case HarnessEventMessageStart:
 		if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
 			self.blocks = map[int]*harnessTerminalBlock{}

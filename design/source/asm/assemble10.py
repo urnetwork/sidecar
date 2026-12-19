@@ -19,7 +19,7 @@ design = pathlib.Path(sys.argv[1])
 asm = pathlib.Path(sys.argv[2])
 out_path = pathlib.Path(sys.argv[3])
 research_rel = sys.argv[4].rstrip('/')
-MAXD = 934
+MAXD = 1095
 # The build's folds start at 901. The owner's release-key amendment occupies 822.
 RESERVED = set(range(823, 901))
 VDIR = asm / 'v7'
@@ -51,7 +51,7 @@ if 'CHECK' in F:
     log['front_check'] = F['CHECK']
 
 # ------------------------------------------------------------------ helpers
-NUM = r'\d{1,3}(?!\d)(?:\s*[-–]\s*\d{1,3}(?!\d))?(?![.]\d)(?!:\d)(?!-\d)'
+NUM = r'\d{1,4}(?!\d)(?:\s*[-–]\s*\d{1,4}(?!\d))?(?![.]\d)(?!:\d)(?!-\d)'
 OD_CITE = re.compile(r'(\b[Oo]wner\s+decisions?\s+)(' + NUM + r'(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)' + NUM + r')*)')
 
 
@@ -291,7 +291,7 @@ idx_rows = []
 cited = {int(k): v for k, v in CITES['cited'].items()}
 assert [r[0] for r in F['INDEX']] == [n for n in range(1, MAXD + 1) if n not in RESERVED], 'INDEX must hold rows 1..MAXD'
 for (n, settles, dec) in F['INDEX']:
-    impl = ', '.join(f"§{s}" for s in cited.get(n, [])) or '—'
+    impl = ', '.join(f"§{s}" for s in cited.get(n, [])) or F['DECISION_SOURCES'].get(n, '—')
     idx_rows.append([f"@@ANCHOR:od-{n}@@{n}", F['DATES'][n], link_qids(gen(settles)), dec, impl])
 od.append(table(['#', 'Date', 'Settles', 'Decision', 'Implemented in'], idx_rows))
 if F['KNOWN_GAPS']:

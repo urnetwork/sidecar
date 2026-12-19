@@ -1,0 +1,32 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import "testing"
+
+// The run's outcome and a local Finish share one parser. A skipped format cannot supply a passing result.
+func TestThreadFinishedFileParsers(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		text  string
+		known bool
+		valid bool
+	}{
+		{name: "main.go", text: "package main\nfunc main() {}", known: true, valid: true},
+		{name: "main.GO", text: "package main\nfunc main( {}", known: true, valid: false},
+		{name: "test.json", text: "{\"x\":true}", known: true, valid: true},
+		{name: "test.json", text: "{} {}", known: true, valid: false},
+		{name: "env.yml", text: "x: 1\n---\ny: true", known: true, valid: true},
+		{name: "env.yaml", text: "x: 1\n---\ny: [", known: true, valid: false},
+		{name: "readme.md", text: "[x](https://example.invalid/(abc))", known: true, valid: true},
+		{name: "doc.markdown", text: "[x](%zz)", known: true, valid: false},
+		{name: "doc.md", text: "[x](oops", known: true, valid: false},
+		{name: "doc.md", text: "~~~\n[x](oops\n~~~", known: true, valid: true},
+		{name: "script.sh", text: "exit 1", known: false, valid: true},
+	} {
+		known, err := harnessParseFile(tc.name, []byte(tc.text))
+		if known != tc.known || (err == nil) != tc.valid {
+			t.Errorf("%q %q known %v, error %v", tc.name, tc.text, known, err)
+		}
+	}
+}

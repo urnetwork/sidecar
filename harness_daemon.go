@@ -53,6 +53,7 @@ const (
 	HarnessDaemonMethodRespondUi       = "harness.respond_ui"
 	HarnessDaemonMethodRespondQuestion = "harness.respond_question"
 	HarnessDaemonMethodClose           = "harness.close"
+	HarnessDaemonMethodDeadline        = "harness.deadline"
 	HarnessDaemonMethodModelSwitch     = "harness.model_switch"
 )
 
@@ -72,9 +73,6 @@ const (
 )
 
 var (
-	// The act is the person's alone: confirmed on /dev/tty or in an app's UI, with no harness process among the
-	// caller's ancestors.
-	ErrHarnessPersonOnly = errors.New("this is the person's own act, from a terminal or the app with no harness process among its ancestors")
 	// No model was named, and the catalog recommends none for this device.
 	ErrHarnessModelUnnamed = errors.New("name a model: this device's catalog recommends none (ur models lists them)")
 	// A run budget that is not a positive amount of whole cents, or one an open agent does not have.
@@ -83,13 +81,19 @@ var (
 
 // harness.agent's params.
 type HarnessAgentParams struct {
-	Hedge   HarnessHedge `json:"hedge,omitempty"`
-	Network string       `json:"network,omitempty"`
+	Task          string       `json:"task,omitempty"`
+	Hedge         HarnessHedge `json:"hedge,omitempty"`
+	SingleAttempt bool         `json:"single_attempt,omitempty"`
+	PlanFirst     bool         `json:"plan_first,omitempty"`
+	Network       string       `json:"network,omitempty"`
 	// An open agent's id.
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
-	Name  string `json:"name,omitempty"`
-	Model string `json:"model,omitempty"`
+	Name                    string `json:"name,omitempty"`
+	Model                   string `json:"model,omitempty"`
+	Mentor                  string `json:"mentor,omitempty"`
+	MentorLabelAcknowledged bool   `json:"mentor_label_acknowledged,omitempty"`
+	Fallback                string `json:"fallback,omitempty"`
 	// Attend this run for the caller's session, when the session belongs to the person.
 	Watch bool `json:"watch,omitempty"`
 	// A new agent's budget for its run, in USD to the cent, as compute_budget_raise takes amounts; empty for none. It
@@ -100,6 +104,7 @@ type HarnessAgentParams struct {
 
 // harness.agent's reply.
 type HarnessAgentReply struct {
+	Task            string                `json:"task,omitempty"`
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	Agent           string                `json:"agent"`
 	Name            string                `json:"name"`
@@ -141,7 +146,8 @@ type HarnessEventsParams struct {
 
 // harness.events' reply.
 type HarnessEventsReply struct {
-	Events []json.RawMessage `json:"events"`
+	RunActivity *HarnessRunActivity `json:"run_activity,omitempty"`
+	Events      []json.RawMessage   `json:"events"`
 	// The seq to send as after next.
 	Next   uint64 `json:"next"`
 	Gap    bool   `json:"gap,omitempty"`
@@ -317,6 +323,7 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		model = inner.currentModel()
 	}
 	return &HarnessAgentReply{
+		Task:             HarnessAgentTask(agent),
 		Agent:            agent.Id().String(),
 		Name:             agent.Name(),
 		Run:              agent.Run().Id().String(),
@@ -358,11 +365,11 @@ func harnessDaemonWorkActivity(harness *Harness, agent HarnessAgent) (*AgentWork
 	run.work.stateLock.Lock()
 	reported, hasPlan := run.work.revision != 0, run.work.current != nil
 	run.work.stateLock.Unlock()
-	activity, err := harness.WorkActivity(agent.Id(), run.Id())
+	activity, err := harness.RunActivity(agent.Id(), run.Id())
 	if err != nil {
 		return nil, false
 	}
-	if !reported && (activity.Oldest == nil || activity.Oldest.Kind != AgentWorkAttentionQuestion) &&
+	if !reported && activity.NeedsYou == 0 && len(activity.Waits) == 0 && activity.RunningCount < 2 &&
 		len(harness.PendingQuestions(agent.Id(), run.Id())) == 0 {
 		return nil, false
 	}
@@ -402,8 +409,45 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	person := func(ctx context.Context, call *DaemonCall) bool {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
-	return []*DaemonMethod{
+	methods := []*DaemonMethod{
 		{
+			Name: HarnessDaemonMethodMemory, Network: true, Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) || call.Sidecar == nil {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessMemoryParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.Edit == nil {
+					return call.Sidecar.HarnessMemory(ctx)
+				}
+				return call.Sidecar.EditHarnessMemory(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.Edit)
+			},
+		}, {
+			Name: HarnessDaemonMethodMentor, Network: true, Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) || call.Sidecar == nil {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessMentorParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.Read {
+					if params.Model != "" || params.Agent != "" || params.Program != "" || params.AcknowledgeLabel {
+						return nil, ErrHarnessSpecInvalid
+					}
+					return call.Sidecar.HarnessMentors(ctx)
+				}
+				harness, err := source.harness(call)
+				if err != nil {
+					return nil, err
+				}
+				return nil, call.Sidecar.saveHarnessMentor(ctx, harness, params)
+			},
+		}, {
 			Name:    HarnessDaemonMethodAgent,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -432,12 +476,12 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
-				if params.Hedge != "" {
+				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" {
 					if !person(ctx, call) {
 						return nil, ErrHarnessPersonOnly
 					}
 					if agent != nil {
-						return nil, fmt.Errorf("%w: hedge applies when an agent starts", ErrHarnessSpecInvalid)
+						return nil, fmt.Errorf("%w: these settings apply only when opening a new agent", ErrHarnessSpecInvalid)
 					}
 				}
 				runBudget, err := harnessDaemonRunBudget(params.RunBudgetUsd)
@@ -460,7 +504,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return opened(agent, false), nil
 				}
 				model := params.Model
-				if model == "" {
+				_, member := harness.network.(*harnessSidecarNetwork)
+				if model == "" && (!member || !person(ctx, call)) {
 					catalog, err := harness.router.Catalog(ctx)
 					if err != nil {
 						return nil, err
@@ -469,8 +514,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					Budget: runBudget})
+				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
 				if err != nil {
 					return nil, err
 				}
@@ -591,6 +636,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 								reply.Questions = harness.PendingQuestions(agent.Id(), agent.Run().Id())
 								activity, hasPlan := harnessDaemonWorkActivity(harness, agent)
 								reply.Activity = activity
+								reply.RunActivity, _ = harness.RunActivityState(agent.Id(), agent.Run().Id())
 								if hasPlan && params.After != 0 && !read.gap && !read.closed &&
 									(waitExpired || len(events) != 0) &&
 									view.allowWorkEstimate(call.SessionDone, agent.Run().Id(), harness.clock.Now()) {
@@ -699,6 +745,37 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			},
 		},
 		{
+			Name:    HarnessDaemonMethodDeadline,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessDeadlineParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				harness, err := source.harness(call)
+				if err != nil {
+					return nil, err
+				}
+				agent, err := harnessDaemonAgent(harness, params.Agent)
+				if err != nil {
+					if _, parseErr := ParseId(params.Agent); parseErr != nil && params.Agent != "" {
+						agent = harness.agentNamed(params.Agent)
+					}
+					if agent == nil {
+						return nil, err
+					}
+				}
+				if params.Card {
+					return harness.RunCardAction(ctx, agent, params)
+				}
+				return harness.DeadlineAction(ctx, agent, params)
+			},
+		},
+		{
 			Name:    HarnessDaemonMethodModelSwitch,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -765,6 +842,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			},
 		},
 	}
+	return append(methods, threadDaemonMethods(source)...)
 }
 
 // Preserves the log's envelopes and sequences while withholding private reports.

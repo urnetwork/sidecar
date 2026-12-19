@@ -149,6 +149,9 @@ func (self *harnessSkillReadTool) Execute(ctx context.Context, _ string, args []
 	if err != nil {
 		return nil, err
 	}
+	if body, ok := call.taught.skill(input.Name); ok {
+		return &HarnessToolResult{Text: body, Trust: HarnessToolTrusted}, nil
+	}
 	body, err := SkillRead(self.set, input.Name, skillProfile)
 	if err != nil {
 		return nil, err

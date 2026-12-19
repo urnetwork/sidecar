@@ -454,19 +454,21 @@ func (self *agentxInventory) UnmarshalJSONFrom(decoder *jsontext.Decoder) error 
 // Accepts only the existing manifest fields and the optional declared starting plan. Creation metadata stays in the
 // original manifest.
 type agentxManifest struct {
-	Format      int                      `json:"format"`
-	Id          string                   `json:"id"`
-	Kind        ProgramKind              `json:"kind"`
-	Name        string                   `json:"name"`
-	Description string                   `json:"description"`
-	Created     jsontext.Value           `json:"created"`
-	Parent      *string                  `json:"parent"`
-	Source      string                   `json:"source"`
-	Entry       string                   `json:"entry"`
-	Inputs      agentxList[ProgramInput] `json:"inputs"`
-	Files       agentxInventory          `json:"files"`
-	Template    jsontext.Value           `json:"template"`
-	Work        agentxWorkValue          `json:"work"`
+	Deadline     agentxDeadlineSeconds    `json:"deadline"`
+	ItemDeadline agentxDeadlineSeconds    `json:"item_deadline"`
+	Format       int                      `json:"format"`
+	Id           string                   `json:"id"`
+	Kind         ProgramKind              `json:"kind"`
+	Name         string                   `json:"name"`
+	Description  string                   `json:"description"`
+	Created      jsontext.Value           `json:"created"`
+	Parent       *string                  `json:"parent"`
+	Source       string                   `json:"source"`
+	Entry        string                   `json:"entry"`
+	Inputs       agentxList[ProgramInput] `json:"inputs"`
+	Files        agentxInventory          `json:"files"`
+	Template     jsontext.Value           `json:"template"`
+	Work         agentxWorkValue          `json:"work"`
 }
 
 // Stages the manifest's optional declared starting plan, read once more from the original manifest bytes.
@@ -538,12 +540,18 @@ type agentxGraph struct {
 
 // The spec file carries the definition fields other than name and instructions.
 type agentxAgentSpec struct {
-	Hedge   HarnessHedge   `json:"hedge,omitempty"`
-	Model   string         `json:"model"`
-	Profile HarnessProfile `json:"profile"`
-	Tools   []string       `json:"tools"`
-	Budget  *HarnessBudget `json:"budget"`
-	Role    string         `json:"role"`
+	Task          string         `json:"task,omitempty"`
+	Hedge         HarnessHedge   `json:"hedge,omitempty"`
+	SingleAttempt bool           `json:"single_attempt,omitempty"`
+	PlanFirst     bool           `json:"plan_first,omitempty"`
+	Mentor        string         `json:"mentor,omitempty"`
+	Fallback      string         `json:"fallback,omitempty"`
+	Test          string         `json:"test,omitempty"`
+	Model         string         `json:"model"`
+	Profile       HarnessProfile `json:"profile"`
+	Tools         []string       `json:"tools"`
+	Budget        *HarnessBudget `json:"budget"`
+	Role          string         `json:"role"`
 }
 
 // Lets the native decoder read exact integers after checking supplied budget amounts and observations are numbers.
@@ -642,8 +650,11 @@ func agentxCheckedDefinition(manifest *agentxManifest, members map[string]agentx
 	}
 	// A declaration needs an exact execution digest, as the writer requires. A legacy archive without one may still
 	// carry a budget that digest cannot represent.
-	if plan != nil {
-		definition.DeclaredWork = plan
+	definition.DeclaredWork = plan
+	if err := definition.setDeadlineSeconds(uint64(manifest.Deadline), uint64(manifest.ItemDeadline)); err != nil {
+		return nil, agentxRefusal("archive deadline")
+	}
+	if plan != nil || manifest.Deadline != 0 || manifest.ItemDeadline != 0 {
 		if _, err := programManifestSha256WithWork(definition, work); err != nil {
 			return nil, agentxRefusal("archive execution manifest")
 		}
@@ -702,6 +713,7 @@ func agentxProgram(manifest *agentxManifest, graph agentxGraph, members map[stri
 		}
 		definition.Agents = append(definition.Agents, ProgramAgent{Spec: HarnessAgentSpec{
 			Hedge: spec.Hedge, Name: name, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
+			Task: spec.Task, SingleAttempt: spec.SingleAttempt, PlanFirst: spec.PlanFirst, Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test,
 			Budget: spec.Budget, Instructions: instructions,
 		}, Role: spec.Role})
 	}

@@ -128,7 +128,7 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 		truncated = true
 	}
 	now := self.clock.Now().UnixMilli()
-	self.appendWithLock(ctx, run, &ingestEntry{
+	entry := &ingestEntry{
 		kind:     sidecar.RecordKindToolCall,
 		source:   sidecar.RecordSourceHook,
 		actionId: self.toolActionIdWithLock(ctx, run, event.ToolUseId, true),
@@ -145,7 +145,11 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 		},
 		byteCount:      int64(len(input) + len(output)),
 		coverageSource: sidecar.RecordCoverageSourceHooks,
-	})
+	}
+	sealed, _ := self.appendEntryWithLock(ctx, run, entry)
+	if sealed != nil && !truncated {
+		self.noteFileAccessWithLock(run, event, entry.body.(*protocol.ToolCallBody))
+	}
 }
 
 // The payload's input and output of a tool event, as its harness's descriptor reads them (toolInputOutput):

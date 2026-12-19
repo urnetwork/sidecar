@@ -296,6 +296,10 @@ func SafetyAutoDecisionBody(request *StoredApprovalRequest, memberId Id, pin *br
 	if request == nil || request.Request == nil || request.Action == nil || pin == nil || entry == nil {
 		return nil, fmt.Errorf("%w: a decision on nothing", ErrSafetyVerdictInvalid)
 	}
+	if !bytes.Equal(request.Request.GetApprovalId(), entry.Body.GetApprovalId()) ||
+		!bytes.Equal(request.Request.GetActionId(), entry.Body.GetActionId()) {
+		return nil, fmt.Errorf("%w: verdict evidence belongs to another request", ErrSafetyVerdictInvalid)
+	}
 	autoVerdict, err := entry.AutoVerdict()
 	if err != nil {
 		return nil, err

@@ -52,6 +52,7 @@ func (self *ThreadMonitor) loadFolders() error {
 	}
 	for _, folder := range folders {
 		self.folders[folder] = map[string]threadFolderFinding{}
+		self.fileFolder(folder, true)
 	}
 	if len(folders) > 0 {
 		self.nextFolder = self.clock.Now()

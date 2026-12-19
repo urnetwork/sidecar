@@ -12,24 +12,6 @@ import (
 	"errors"
 )
 
-const (
-	HarnessDaemonMethodInstructionsShow = "harness.instructions.show"
-	HarnessDaemonMethodInstructionsSet  = "harness.instructions.set"
-)
-
-// The network selected for a standing-instructions read.
-type HarnessInstructionsShowParams struct {
-	Network string `json:"network,omitempty"`
-}
-
-// The editor's vault, its starting text and the confirmed replacement.
-type HarnessInstructionsSetParams struct {
-	Network string  `json:"network,omitempty"`
-	VaultId Id      `json:"vault"`
-	Before  *string `json:"before"`
-	Text    *string `json:"text"`
-}
-
 // The request did not name the expected inputs. The error carries no text from the request.
 var errHarnessInstructionsDaemonParams = errors.New("invalid standing instructions request")
 
@@ -67,7 +49,22 @@ func HarnessInstructionsDaemonMethods(underHarness func(context.Context, *Daemon
 				}
 				params := &HarnessInstructionsSetParams{}
 				if err := jsonv2.Unmarshal(call.Params, params, jsonv2.RejectUnknownMembers(true)); err != nil ||
-					params.VaultId == (Id{}) || params.Before == nil || params.Text == nil {
+					params.VaultId == (Id{}) {
+					return nil, errHarnessInstructionsDaemonParams
+				}
+				if params.BeforeParallel != nil || params.Parallel != nil {
+					if params.BeforeParallel == nil || params.Parallel == nil || params.BeforeDeadline != nil || params.Deadline != nil || params.Before != nil || params.Text != nil {
+						return nil, errHarnessInstructionsDaemonParams
+					}
+					return nil, call.Sidecar.SetHarnessParallelDefaults(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.VaultId, *params.BeforeParallel, *params.Parallel)
+				}
+				if params.BeforeDeadline != nil || params.Deadline != nil {
+					if params.BeforeDeadline == nil || params.Deadline == nil || params.Before != nil || params.Text != nil {
+						return nil, errHarnessInstructionsDaemonParams
+					}
+					return nil, call.Sidecar.SetHarnessDeadlineDefaults(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.VaultId, *params.BeforeDeadline, *params.Deadline)
+				}
+				if params.Before == nil || params.Text == nil {
 					return nil, errHarnessInstructionsDaemonParams
 				}
 				return nil, call.Sidecar.SetHarnessInstructions(ctx,

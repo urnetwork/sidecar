@@ -1,0 +1,348 @@
+//go:build !ios_extension && !sidecar_http
+
+// One reading of the person's own thread records for the review, its badge and the console (§36.11).
+// Opening the review never scans a repository. A partial vault read cannot turn into a reassuring zero.
+package sidecar
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Counts cover distinct open items. A problem with several reporting runs still counts once.
+type ThreadReview struct {
+	Weekly    *ThreadWeekly       `json:"weekly,omitempty"`
+	Digest    *ThreadDigest       `json:"digest,omitempty"`
+	Cursor    string              `json:"cursor"`
+	Questions int                 `json:"questions"`
+	Work      int                 `json:"work"`
+	Problems  int                 `json:"problems"`
+	Amber     bool                `json:"amber"`
+	Groups    []ThreadReviewGroup `json:"groups"`
+}
+
+// Name is the visible group label. Repository values, titles, source text and paths are untrusted text.
+type ThreadReviewGroup struct {
+	Backlog string             `json:"backlog,omitempty"`
+	Kind    string             `json:"kind"`
+	Name    string             `json:"name"`
+	Rows    []*ThreadReviewRow `json:"rows"`
+}
+
+// The revision, not the displayed label, identifies the content a person reviewed. Live requests own their
+// answers. A redaction question opens Privacy and can never be resolved by a generic thread operation.
+type ThreadReviewRow struct {
+	HarnessThreadView
+	Revision           string                  `json:"revision"`
+	Source             string                  `json:"source"`
+	AgeMillis          int64                   `json:"ageMillis"`
+	Amber              bool                    `json:"amber"`
+	ClosedMillis       int64                   `json:"closedMillis,omitempty"`
+	RestoreUntilMillis int64                   `json:"restoreUntilMillis,omitempty"`
+	Device             string                  `json:"device,omitempty"`
+	Question           *HarnessQuestionRequest `json:"question,omitempty"`
+}
+
+// The short identity used by a row, the CLI and its ID parameter.
+func threadReviewId(id Id) string { return hex.EncodeToString(id[:]) }
+
+// The only accepted id format at an action boundary.
+func threadReviewParseId(text string) (Id, error) {
+	if !threadFinishHex(text, recordIdByteCount) {
+		return Id{}, ErrThreadInvalid
+	}
+	data, err := hex.DecodeString(text)
+	if err != nil {
+		return Id{}, ErrThreadInvalid
+	}
+	return Id(data), nil
+}
+
+// A source may be a signed-in run, a harness session or a registered folder.
+func threadReviewSource(source ThreadSource) string {
+	switch source.Kind {
+	case ThreadSourceRun:
+		if source.RunId != nil {
+			return "Run " + threadReviewId(*source.RunId)
+		}
+	case ThreadSourceSession:
+		return strings.TrimSpace(source.Harness + " " + source.Session)
+	case ThreadSourceFolder:
+		return source.Folder
+	}
+	return ""
+}
+
+// The read-only projection of one version. Expired history remains in the record, outside the review.
+func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *ThreadReviewRow {
+	t := v.Thread
+	row := &ThreadReviewRow{
+		HarnessThreadView: *harnessThreadViewRuns(v, threadReviewId), Revision: threadReviewId(v.EntryId),
+		Source: threadReviewSource(t.Source), AgeMillis: t.Age(now).Milliseconds(), Amber: t.Amber(now, settings),
+	}
+	if t.Source.SidecarId != nil {
+		row.Device = threadReviewId(*t.Source.SidecarId)
+	}
+	if !t.State.Counted() {
+		if t.Close == nil {
+			return nil
+		}
+		row.ClosedMillis = t.Close.AtMillis
+		closed := time.UnixMilli(row.ClosedMillis)
+		if now.Before(closed) {
+			return nil
+		}
+		row.AgeMillis = 0
+		if t.State == ThreadStateDropped {
+			cutoff := closed.Add(settings.DroppedKept)
+			if !now.Before(cutoff) {
+				return nil
+			}
+			row.RestoreUntilMillis = cutoff.UnixMilli()
+		} else if !now.Before(closed.Add(settings.RecentlyClosed)) {
+			return nil
+		}
+	}
+	return row
+}
+
+// Group a snapshot once. Live questions precede recorded questions, then work. Closed rows prefer recent evidence.
+func threadReviewGroups(records []*ThreadVersion, questions []*HarnessQuestionRequest, now time.Time, settings *ThreadSettings, backlogs threadBacklogs) *ThreadReview {
+	review := &ThreadReview{Groups: []ThreadReviewGroup{}}
+	waiting := ThreadReviewGroup{Kind: "waiting", Name: "Waiting on you"}
+	others := ThreadReviewGroup{Kind: "others", Name: "Waiting on others"}
+	recent := ThreadReviewGroup{Kind: "closed", Name: "Recently closed"}
+	dropped := ThreadReviewGroup{Kind: "dropped", Name: "Dropped"}
+	folders := map[string]*ThreadReviewGroup{}
+	old := map[string]*ThreadReviewGroup{}
+	seen := map[Id]bool{}
+	live := map[string]bool{}
+	for _, request := range questions {
+		if request == nil || len(request.Questions) == 0 || seen[request.Id] {
+			continue
+		}
+		seen[request.Id] = true
+		for i := range request.Questions {
+			live[fmt.Sprintf("%s/%d", request.Id, i)] = true
+		}
+		id := threadReviewId(request.Id)
+		age := time.Duration(0)
+		if !request.AskedAt.IsZero() {
+			age = max(now.Sub(request.AskedAt), 0)
+		}
+		waiting.Rows = append(waiting.Rows, &ThreadReviewRow{
+			HarnessThreadView: HarnessThreadView{Id: id, Kind: "question", What: "waiting", Title: request.Questions[0].Question,
+				State: "open", WaitsOn: "person", OpenedMs: request.AskedAt.UnixMilli(), ActivityMs: request.AskedAt.UnixMilli(), Untrusted: request.Tainted},
+			Revision: id, Source: "Run " + threadReviewId(request.RunId), Question: request,
+			AgeMillis: age.Milliseconds(), Amber: age > settings.AmberAfter,
+		})
+		review.Questions++
+		review.Amber = review.Amber || waiting.Rows[len(waiting.Rows)-1].Amber
+	}
+	for _, v := range records {
+		if v == nil || v.Thread == nil || seen[v.Thread.Id] {
+			continue
+		}
+		t := v.Thread
+		if t.What == ThreadWhatAsked && live[t.Where.Message] {
+			continue
+		}
+		row := threadReviewOf(v, now, settings)
+		if row == nil {
+			continue
+		}
+		seen[t.Id] = true
+		if t.State == ThreadStateDropped {
+			dropped.Rows = append(dropped.Rows, row)
+			continue
+		}
+		if t.State == ThreadStateFinished {
+			recent.Rows = append(recent.Rows, row)
+			continue
+		}
+		switch t.Kind {
+		case ThreadKindQuestion:
+			review.Questions++
+		case ThreadKindWork:
+			review.Work++
+		case ThreadKindProblem:
+			review.Problems++
+		}
+		review.Amber = review.Amber || row.Amber
+		if t.WaitsOn != ThreadWaitsOnPerson {
+			others.Rows = append(others.Rows, row)
+			continue
+		}
+		if name := backlogs.group(v); name != "" {
+			if old[name] == nil {
+				old[name] = &ThreadReviewGroup{Kind: "backlog", Backlog: name}
+			}
+			old[name].Rows = append(old[name].Rows, row)
+			continue
+		}
+		name := t.Where.Repository
+		if name == "" {
+			name = t.Source.Folder
+		}
+		if name == "" || t.Kind == ThreadKindProblem || t.What == ThreadWhatRedacted {
+			waiting.Rows = append(waiting.Rows, row)
+			continue
+		}
+		if folders[name] == nil {
+			folders[name] = &ThreadReviewGroup{Kind: "repository", Name: name}
+		}
+		folders[name].Rows = append(folders[name].Rows, row)
+	}
+	add := func(group ThreadReviewGroup) {
+		if len(group.Rows) == 0 {
+			return
+		}
+		rank := func(row *ThreadReviewRow) int {
+			if row.Question != nil {
+				return 0
+			}
+			if row.Kind == "question" {
+				return 1
+			}
+			return 2
+		}
+		slices.SortFunc(group.Rows, func(a, b *ThreadReviewRow) int {
+			if group.Kind == "closed" || group.Kind == "dropped" {
+				return cmp.Or(cmp.Compare(b.ClosedMillis, a.ClosedMillis), strings.Compare(a.Id, b.Id))
+			}
+			return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(a.OpenedMs, b.OpenedMs), strings.Compare(a.Id, b.Id))
+		})
+		review.Groups = append(review.Groups, group)
+	}
+	add(waiting)
+	names := make([]string, 0, len(folders))
+	for name := range folders {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		add(*folders[name])
+	}
+	names = names[:0]
+	for name := range old {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		group := old[name]
+		group.Name = fmt.Sprintf("%d found from before today", len(group.Rows))
+		add(*group)
+	}
+	add(others)
+	add(recent)
+	add(dropped)
+	hash := sha256.New()
+	encoder := json.NewEncoder(hash)
+	for _, group := range review.Groups {
+		for _, row := range group.Rows {
+			encoder.Encode([]any{group.Kind, row.Id, row.Revision, row.Amber, row.Untrusted, row.ProblemRunIds})
+		}
+	}
+	review.Cursor = hex.EncodeToString(hash.Sum(nil))
+	return review
+}
+
+// Snapshot the active identities under the question lock, then obtain detached copies. A reply or stop racing
+// the read simply removes that question. Never hold this lock during a vault read or a listener callback.
+func (self *Harness) threadReviewQuestions() []*HarnessQuestionRequest {
+	if self.questions == nil {
+		return nil
+	}
+	active := func() map[Id]Id {
+		self.questions.stateLock.Lock()
+		defer self.questions.stateLock.Unlock()
+		ids := map[Id]Id{}
+		for run, wait := range self.questions.active {
+			if wait.ready && !wait.stopping && wait.answer == nil {
+				ids[run] = wait.request.AgentId
+			}
+		}
+		return ids
+	}()
+	var requests []*HarnessQuestionRequest
+	for run, agent := range active {
+		requests = append(requests, self.PendingQuestions(agent, run)...)
+	}
+	return requests
+}
+
+// The current member's review. No disk scan, host lookup or state change is part of making a badge.
+func (self *Harness) ThreadReview(ctx context.Context) (*ThreadReview, error) {
+	if self == nil || self.threads == nil || self.threads.store == nil {
+		return nil, ErrThreadVaultUnavailable
+	}
+	store := self.threads.store
+	versions, err := store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	backlogs, err := readThreadBacklogs(self.threads.reminders.local)
+	if err != nil {
+		return nil, err
+	}
+	review := threadReviewGroups(versions, self.threadReviewQuestions(), store.Now(), store.Settings(), backlogs)
+	if err := self.threads.reminders.decorate(review); err != nil {
+		return nil, err
+	}
+	return review, nil
+}
+
+// Wake every current watcher without delivering content under a lock.
+func (self *harnessThreads) notifyReview() {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.closed && self.changed != nil {
+		close(self.changed)
+		self.changed = make(chan struct{})
+	}
+}
+
+// Register before reading, so an answer or store append racing the read can't be missed. Bounded polling
+// also observes remote updates, expiry and the amber deadline without scanning a folder or retaining a badge.
+func (self *Harness) WatchThreads(ctx context.Context, after string) (*ThreadReview, error) {
+	if self == nil || self.threads == nil {
+		return nil, ErrThreadVaultUnavailable
+	}
+	threads := self.threads
+	threads.stateLock.Lock()
+	changed, closed := threads.changed, threads.closed
+	threads.stateLock.Unlock()
+	if closed {
+		return nil, ErrThreadVaultUnavailable
+	}
+	review, err := self.ThreadReview(ctx)
+	if err != nil || after == "" || review.Cursor != after {
+		return review, err
+	}
+	done := make(chan struct{})
+	stop := self.clock.AfterFunc(self.settings.DaemonViewWait, func() { close(done) })
+	defer stop()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-changed:
+	case <-done:
+	}
+	threads.stateLock.Lock()
+	closed = threads.closed
+	threads.stateLock.Unlock()
+	if closed {
+		return nil, ErrThreadVaultUnavailable
+	}
+	return self.ThreadReview(ctx)
+}

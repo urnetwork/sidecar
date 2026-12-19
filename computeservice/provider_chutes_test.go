@@ -29,13 +29,15 @@ func newTestChutesProvider(t *testing.T, w *testTeeRelay, api *testChutesTeeApi,
 	t.Helper()
 	settings := DefaultComputeChutesProviderSettings()
 	settings.Tee = testChutesTeeSettings()
+	settings.UsdcFallback = true
 	provider, err := newChutesProvider(&ComputeProviderArgs{
-		Id:          ComputeProviderIdChutes,
-		Settings:    DefaultComputeProviderSettings(),
-		Policy:      func() *sidecar.ComputePolicy { return w.policy },
-		Credentials: func() ([]byte, error) { return []byte(credentials), nil },
-		HttpClient:  &http.Client{Transport: api.transport()},
-		Clock:       sidecartest.NewFakeClock(w.now),
+		paymentStopped: func(context.Context) (bool, error) { return false, nil },
+		Id:             ComputeProviderIdChutes,
+		Settings:       DefaultComputeProviderSettings(),
+		Policy:         func() *sidecar.ComputePolicy { return w.policy },
+		Credentials:    func() ([]byte, error) { return []byte(credentials), nil },
+		HttpClient:     &http.Client{Transport: api.transport()},
+		Clock:          sidecartest.NewFakeClock(w.now),
 	}, settings)
 	if err != nil {
 		t.Fatal(err)
@@ -314,8 +316,8 @@ func TestComputeChutesProviderRefusesItsUnbuiltCalls(t *testing.T) {
 	if catalog, err := provider.Catalog(ctx); err == nil || catalog != nil {
 		t.Errorf("the catalog read answered %v, %v", catalog, err)
 	}
-	if provider.Payment().Method != ComputeProviderPaymentNone {
-		t.Error("Chutes reported a payment")
+	if provider.Payment().Method != ComputeProviderPaymentDirect {
+		t.Error("Chutes lost the explicit fallback")
 	}
 	if _, err := provider.Balance(ctx); !errors.Is(err, ErrComputeNotOffered) {
 		t.Errorf("the balance read %v", err)

@@ -14,17 +14,21 @@ import (
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	settings   urHarnessConsoleSettings
-	view       *urHarnessView
-	input      urHarnessConsoleInputView
-	transcript *urHarnessConsoleTranscript
-	scrollback urHarnessConsoleScrollback
-	direction  int
-	pending    string
-	nextAgent  string
-	title      string
-	shortGuide bool
-	answer     urHarnessConsoleFrame
+	fileCommand  string
+	settings     urHarnessConsoleSettings
+	view         *urHarnessView
+	input        urHarnessConsoleInputView
+	transcript   *urHarnessConsoleTranscript
+	scrollback   urHarnessConsoleScrollback
+	direction    int
+	pending      string
+	nextAgent    string
+	title        string
+	shortGuide   bool
+	modelTask    sidecar.PickerTask
+	pickerClosed bool
+	answer       urHarnessConsoleFrame
+	threadPage   urHarnessThreadPage
 }
 
 // A row must match the live request or agent as well as the action. Its displayed text is never a command.
@@ -57,6 +61,8 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 	if view.running {
 		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, "Stop", "Stop"))
 	}
+	input.frame.threadShown = true
+	input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, urHarnessThreadsPill, urHarnessThreadsPill))
 	if input.focus == urHarnessFocusTakeover && input.activeTakeoverRows() == nil ||
 		input.focus == urHarnessFocusPills && urHarnessConsoleChoiceIndex(input.pills, input.selection) < 0 {
 		input.prompt()
@@ -72,6 +78,9 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 // A text response has its own blank field, never initialized from the person's prompt.
 func (self *urHarnessLiveScreen) answering() bool {
 	input := &self.input
+	if input.focus == urHarnessFocusTakeover && input.activePill.choice == urHarnessThreadsPill {
+		return self.threadPage.actions[input.selection.choice].input
+	}
 	return input.focus == urHarnessFocusTakeover && input.activePill.choice == "Needs you" &&
 		(input.selection.choice == "input" || input.selection.choice == "ack")
 }
@@ -104,6 +113,20 @@ func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessCo
 			return
 		}
 	}
+	// Ignore queued keys after leaving the picker until the draft is on screen.
+	// In particular a second Enter cannot submit a prompt alongside the pick.
+	if self.pickerClosed && event.key != urHarnessKeyDetach {
+		return
+	}
+	if input.frame.picker != nil && input.focus == urHarnessFocusTakeover {
+		switch event.key {
+		case urHarnessKeyEscape:
+			self.pickerClosed = true
+		case urHarnessKeyLeft, urHarnessKeyRight, urHarnessKeyUp, urHarnessKeyDown, urHarnessKeyEnter, urHarnessKeyClear, urHarnessKeyDetach:
+		default:
+			return
+		}
+	}
 	if event.key == urHarnessKeySearch || event.key == urHarnessKeyUp && input.focus == urHarnessFocusPrompt {
 		self.readHistory(ctx)
 	}
@@ -119,6 +142,24 @@ func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessCo
 		return
 	}
 	intent := input.apply(event)
+	if input.activePill.choice == "Model" && (intent.kind == urHarnessIntentOpenPill || intent.kind == urHarnessIntentChoose) {
+		if !self.view.person || input.activePill.subject != self.view.agent.Run {
+			input.prompt()
+			self.pickerClosed = true
+			return
+		}
+		previous := input.frame.picker
+		if err := input.pickerIntent(ctx, self.view.cli, self.view.network, self.modelTask, intent); err != nil {
+			input.prompt()
+			self.pickerClosed = true
+			input.frame.hint = err.Error()
+		} else if previous != nil && input.focus == urHarnessFocusPrompt {
+			self.pickerClosed = true
+			self.modelTask = previous.view.Task
+			input.frame.hint = "Saved for new " + self.modelTask.Label() + " runs. Use /model to switch this run."
+		}
+		return
+	}
 	switch intent.kind {
 	case urHarnessIntentPrompt:
 		if err := self.submit(ctx, intent.text); err != nil {
@@ -161,16 +202,27 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 	switch {
 	case line == "":
 		return nil
+	case line == "/open":
+		return fmt.Errorf("Use /open <path or words>")
+	case strings.HasPrefix(line, "/open "):
+		self.fileCommand = strings.TrimSpace(strings.TrimPrefix(line, "/open "))
+		return nil
+	case line == "/threads":
+		return self.threadOpen(ctx)
 	case line == "/guide":
 		_, err := self.transcript.WriteString("\n" + urHarnessConsoleFullGuide)
 		return err
 	case line == "/help":
-		view.notice("/guide · /redact · /model <name> · /follow <text> · /read · ↓ pills · Ctrl-D leave")
+		view.notice("/guide · /redact · /threads · /model <name> · /follow <text> · /open <path or words> · /read · ↓ pills · Ctrl-D leave")
 		return nil
 	case line == "/read":
 		return view.markRead(ctx)
 	case strings.HasPrefix(line, "/model "):
 		return view.switchModel(ctx, view.agent.Agent, strings.TrimSpace(strings.TrimPrefix(line, "/model ")))
+	case strings.HasPrefix(line, "/plan "):
+		if view.running {
+			return fmt.Errorf("Wait for the active turn to finish before asking for a plan.")
+		}
 	case strings.HasPrefix(line, "/follow "):
 		mode = sidecar.HarnessPromptModeFollowUp
 		text = strings.TrimSpace(strings.TrimPrefix(line, "/follow "))
@@ -178,6 +230,9 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 		return fmt.Errorf("Use /help for commands, Stop to stop a turn, or Ctrl-D to leave.")
 	case view.running:
 		mode = sidecar.HarnessPromptModeSteer
+	}
+	if view.planFirst && mode == sidecar.HarnessPromptModePrompt && !strings.HasPrefix(line, "/plan ") {
+		text = "/plan " + text
 	}
 	params := &sidecar.HarnessPromptParams{Network: view.network, Agent: view.agent.Agent, Mode: mode, Text: text}
 	var reply sidecar.HarnessPromptReply
@@ -223,7 +278,7 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 	var candidates []string
 	switch {
 	case token == before && strings.HasPrefix(token, "/") && !strings.Contains(token[1:], "/"):
-		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/read", "/redact"}
+		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/open ", "/read", "/redact", "/threads"}
 	case strings.HasPrefix(token, "@"):
 		var list sidecar.AgentList
 		if self.view.call(ctx, sidecar.DaemonMethodAgentsList, &sidecar.DaemonAgentsListParams{Network: self.view.network}, &list) != nil {
@@ -265,6 +320,13 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessConsoleLayout {
 	input := &self.input
 	frame := input.frame
+	if self.threadPage.columns != 0 && self.threadPage.columns != size.columns && input.activePill.choice == urHarnessThreadsPill {
+		input.prompt()
+		self.threadPage.actions = nil
+		input.frame.hint = "The terminal width changed. Open /threads again."
+		frame = input.frame
+	}
+	self.threadPage.columns = size.columns
 	direction := self.direction
 	self.direction = 0
 	if self.transcript != nil && self.transcript.applyRedactions(frame) {
@@ -273,6 +335,10 @@ func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessCons
 	}
 	if frame.privateText != "" {
 		return frame.layoutPrivate(size)
+	}
+	self.pickerClosed = false
+	if input.focus == urHarnessFocusTakeover && input.activePill.choice == "Model" && frame.picker != nil && len(input.activeTakeoverRows()) > 0 {
+		return input.pickerLayout(size)
 	}
 	var rows []urHarnessConsoleChoice
 	var title string
@@ -318,7 +384,17 @@ func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessCons
 		if i == selected {
 			marker = "› "
 		}
-		layout.rows[i-first+1] = urHarnessConsoleClip(marker+sidecar.HarnessSanitizeLine(rows[i].text), size.columns)
+		at := i - first + 1
+		layout.rows[at] = urHarnessConsoleClip(marker+sidecar.HarnessSanitizeLine(rows[i].text), size.columns)
+		if input.activePill.choice == urHarnessThreadsPill {
+			row := self.threadPage.actions[rows[i].id.choice].row
+			if row != nil && row.Amber {
+				if layout.amberAges == nil {
+					layout.amberAges = map[int]string{}
+				}
+				layout.amberAges[at] = urHarnessThreadAge(row)
+			}
+		}
 	}
 	return layout
 }

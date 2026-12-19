@@ -5,12 +5,12 @@ Usage: python3 -I cites6.py <design_dir> <out_json>
 """
 import re, sys, json, pathlib, collections
 base = pathlib.Path(sys.argv[1])
-MAXD = 934
+MAXD = 1095
 # The build's folds start at 901. The owner's release-key amendment occupies 822.
 RESERVED = set(range(823, 901))
 MAXSPAN = 10
 summary = []
-NUM = r'\d{1,3}(?!\d)(?:\s*[-–]\s*\d{1,3}(?!\d))?(?![.]\d)(?!:\d)(?!-\d)'
+NUM = r'\d{1,4}(?!\d)(?:\s*[-–]\s*\d{1,4}(?!\d))?(?![.]\d)(?!:\d)(?!-\d)'
 CITE = re.compile(r'([Oo]wner)\s+(?:#\s*)?(decisions?)\s+(' + NUM + r'(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)' + NUM + r')*)')
 def expand(s):
     out = []

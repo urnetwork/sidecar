@@ -475,6 +475,8 @@ func programStandingSortedSet(values []string) []string {
 // upper case. A calendar or connection named twice is refused.
 func programStandingScopeOf(scope *ProgramStandingScope, settings *ProgramActionSettings) (ProgramStandingScope, error) {
 	written := ProgramStandingScope{}
+	written.FinishThreads = slices.Clone(scope.FinishThreads)
+	slices.SortFunc(written.FinishThreads, programStandingFinishOrder)
 	for _, address := range scope.MailRecipients {
 		at := strings.LastIndexByte(address, '@')
 		if at <= 0 {
@@ -1330,6 +1332,11 @@ func ProgramStandingWidens(approved *ProgramStandingApproval, proposed *ProgramS
 			if !approved.CoversConnection(connection.Label, method) {
 				widens = append(widens, fmt.Sprintf("connection %s with %s", connection.Label, method))
 			}
+		}
+	}
+	for _, grant := range proposed.Scope.FinishThreads {
+		if !slices.Contains(approved.Scope.FinishThreads, grant) {
+			widens = append(widens, grant.line())
 		}
 	}
 	for _, host := range proposed.Scope.FetchHosts {

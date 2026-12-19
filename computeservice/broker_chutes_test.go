@@ -205,6 +205,12 @@ func (self *testChutesTeeRecorded) invoke(ctx context.Context, dispatch computeT
 // evidence route, and serves them from a synthetic API.
 func testChutesTeeOnRelay(t *testing.T, w *testTeeRelay) *testChutesTeeApi {
 	t.Helper()
+	pinTestChutesTeeRoute(w)
+	return newTestChutesTeeApi(t, w.keys, w.body)
+}
+
+// Both payment fixtures must use the same model and endpoints in the grant and the policy.
+func pinTestChutesTeeRoute(w *testTeeRelay) {
 	w.pinned.instances = sidecar.ComputePolicyTeeEndpoint{Host: testChutesTeeHost, Path: "/e2e/instances/" + w.pinned.modelId}
 	w.pinned.invoke = sidecar.ComputePolicyTeeEndpoint{Host: testChutesTeeHost, Path: "/e2e/invoke"}
 	w.terms.route = w.pinned
@@ -213,7 +219,6 @@ func testChutesTeeOnRelay(t *testing.T, w *testTeeRelay) *testChutesTeeApi {
 	transport.Invoke = w.pinned.invoke
 	transport.Evidence = sidecar.ComputePolicyTeeEndpoint{Host: testChutesTeeHost, Path: "/chutes/{model}/evidence"}
 	w.body = "event: e2e_init\ndata: opaque-init\n\nevent: e2e\ndata: opaque-chunk\n\n"
-	return newTestChutesTeeApi(t, w.keys, w.body)
 }
 
 // The relay world on Chutes' documented routes under the synthetic API's host, its broker calling a Chutes adapter
@@ -226,6 +231,7 @@ func newTestChutesTeeWorld(t *testing.T) (*testTeeRelay, *testChutesTeeApi, *com
 		settings:  testChutesTeeSettings(),
 		route:     w.pinned,
 		apiKey:    func(ctx context.Context) (string, error) { return testChutesTeeApiKey, nil },
+		canInvoke: func(context.Context) bool { return true },
 		transport: api.transport(),
 		now:       w.operations.now,
 	})
@@ -329,6 +335,7 @@ func TestComputeChutesTeeAdapterRefusesAListThatIsNotWhole(t *testing.T) {
 		settings:  testChutesTeeSettings(),
 		route:     w.pinned,
 		apiKey:    func(ctx context.Context) (string, error) { return testChutesTeeApiKey, nil },
+		canInvoke: func(context.Context) bool { return true },
 		transport: api.transport(),
 		now: func() time.Time {
 			asked += 1
@@ -445,6 +452,7 @@ func TestComputeChutesTeeSettingsValidate(t *testing.T) {
 		settings:  testChutesTeeSettings(),
 		route:     w.pinned,
 		apiKey:    func(ctx context.Context) (string, error) { return testChutesTeeApiKey, nil },
+		canInvoke: func(context.Context) bool { return true },
 		transport: http.DefaultTransport,
 		now:       w.operations.now,
 	}
@@ -454,6 +462,7 @@ func TestComputeChutesTeeSettingsValidate(t *testing.T) {
 	for i, change := range []func(args *computeChutesTeeArgs){
 		func(args *computeChutesTeeArgs) { args.settings = DefaultComputeChutesTeeSettings() },
 		func(args *computeChutesTeeArgs) { args.apiKey = nil },
+		func(args *computeChutesTeeArgs) { args.canInvoke = nil },
 		func(args *computeChutesTeeArgs) { args.transport = nil },
 		func(args *computeChutesTeeArgs) { args.now = nil },
 		func(args *computeChutesTeeArgs) { args.route.modelId = "" },

@@ -57,12 +57,15 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	if err != nil {
 		return err
 	}
-	isNew := func() bool {
+	isNew, previous := func() (bool, sidecar.ProcessIdentity) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		_, known := index.sessionRunIds[runSessionKey{harness: event.Harness, sessionId: event.SessionId}]
-		return !known
+		bound, known := index.sessionRunIds[runSessionKey{harness: event.Harness, sessionId: event.SessionId}]
+		return !known, index.runProcesses[bound]
 	}()
+	if !isNew && hookFileCaller(self.server.processes, event, previous, caller.harness) {
+		event.fileCaller = previous
+	}
 	runId, err := self.bindEvent(ctx, runs, index, adapter, caller, event)
 	if err != nil {
 		return err

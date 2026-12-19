@@ -45,6 +45,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/ed25519"
+	_ "embed"
 	"fmt"
 	"slices"
 	"time"
@@ -69,13 +70,15 @@ func EnclaveIdTagAtom(enclaveId Id) Id {
 // Capability bit 3 (§11.4).
 const configCapabilityEnclave = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
 
-// This build implements the enclaves feature (DESIGN-COMPUTE §16.6; QD-1890, question
-// cloud-fake-tee-fs145-enclaves-feature-unregistered, option 1), registered with no implicit fragment, as the root's
-// enclave tests run it. §16.5's compute:enclave create and ssh rows are the feature's fragment, CACL-M14-01's
-// acl_compute_implicit_enclaves.hujson, which is not built: it replaces nil here before any release reaches users
-// (QD-1672 has every network turn the feature on at creation, so no earlier release compiles its rows), and until then
-// a network with no document grants neither, which AclState.ComputeAllows refuses. Every reader this build ships judges
-// this file's rules by the one log reader, so none judges a base or an entry apart from another:
+// The create rule for a document-free network (DESIGN-COMPUTE §16.5,
+// QD-2124). The compiler requires both enclaves and compute_policy.
+// SSH access and tag claims require independent sponsor checks.
+//
+//go:embed acl_compute_implicit_enclaves.hujson
+var aclImplicitEnclaves []byte
+
+// Register the enclaves reader (QD-1890) and its pre-release create
+// rule. Every reader judges the same entries at the same positions.
 //
 //	api       its verifier is server's ConfigSequencer over ConfigLog, its base check configCheckBaseAuthFeatures, and
 //	          its compiler and exchange read the same rows (AclGateSnapshot), an agents' enclave's incarnation reading
@@ -91,7 +94,7 @@ const configCapabilityEnclave = uint32(bridge.SidecarCapability_SIDECAR_CAPABILI
 // naming no sidecar, so mail, search and the mirrors keep their receivers until ENC's indexer readers land. Every key
 // reader reads a key by its purpose, so a purpose-ssh row is no presence or sshsig key.
 func init() {
-	registerAuthFeature(AuthFeatureEnclaves, nil)
+	registerAuthFeature(AuthFeatureEnclaves, aclImplicitEnclaves)
 }
 
 // Whether an admission carries capability bit 3.

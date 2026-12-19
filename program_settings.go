@@ -20,6 +20,12 @@ type ProgramSettings struct {
 	TemplateGoalMaxCharCount int
 	// Maximum characters in the completion criteria. Zero refuses templates.
 	TemplateDoneMaxCharCount int
+	// Eval-suite runs per arm and task (§41.19), at least three.
+	EvalRunCount int
+	// Smallest paired benefit required for a draft, expressed as a fraction.
+	EvalMargin float64
+	// Maximum bytes in one rule, model reply or quoted trajectory.
+	EvalDraftByteCount int
 	// Name characters. Zero allows no name.
 	NameMaxCharCount int
 	// Description characters. Zero requires an empty description.
@@ -147,6 +153,9 @@ func DefaultProgramSettings() *ProgramSettings {
 		TemplateMaxByteCount:       1024 * 1024,
 		TemplateGoalMaxCharCount:   1000,
 		TemplateDoneMaxCharCount:   2000,
+		EvalRunCount:               3,
+		EvalMargin:                 0.02,
+		EvalDraftByteCount:         64 * 1024,
 		NameMaxCharCount:           80,
 		DescriptionMaxCharCount:    2000,
 		RoleMaxCharCount:           200,

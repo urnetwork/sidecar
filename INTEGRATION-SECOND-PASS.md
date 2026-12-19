@@ -681,7 +681,7 @@ Each test links to its definition in INTEGRATION.md §10.10 or, until folded, to
 | [MERGE-3](INTEGRATION.md#merge-3) | Overlay reach stops at the exit | **P0** | second pass, on M4 | stack (fake hosts and exits) |
 | [MERGE-4](INTEGRATION.md#merge-4) | The simulated release resolves the same sibling modules | P1 | second pass, on M0 | stack (local module and license fixtures) |
 | [MERGE-5](INTEGRATION.md#merge-5) | Client removal and contract expiry free the right rows | **P0** | second pass, on M1 | stack (fake session store and clock) |
-| [MERGE-6](INTEGRATION.md#merge-6) | Network deletion preserves only the held copies | **P0** | second pass, on M12a | stack (transactional test database) |
+| [MERGE-6](INTEGRATION.md#merge-6) | Network deletion separates immediate cleanup from the closed account | **P0** | second pass, on M12a | stack (transactional test database) |
 | [MERGE-7](INTEGRATION.md#merge-7) | Every reader agrees on the enclave claimant | **P0** | second pass, on M14 | stack (two readers and a test log) |
 | [MERGE-8](INTEGRATION.md#merge-8) | Publishing and route changes require the right approval | **P0** | second pass, on M6 | stack (test policy and terminal) |
 | [MERGE-9](INTEGRATION.md#merge-9) | Invites, tokens and forwarded headers stay within one origin | **P0** | second pass, on M6 | stack (fake issuer and local HTTP service) |
@@ -718,39 +718,39 @@ Each test links to its definition in INTEGRATION.md §10.10 or, until folded, to
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [ATTACH-1](DESIGN-SECOND-PASS.md#attach-1) | Installation and delivery require separate evidence | **P0** | second pass, on M3 | stack (synthetic manifests and adapter fixtures) |
-| [ATTACH-2](DESIGN-SECOND-PASS.md#attach-2) | A support skill loads only for the task | P1 | second pass, on M11 | stack (test catalog and Harness prompt recorder) |
-| [ATTACH-3](DESIGN-SECOND-PASS.md#attach-3) | A gateway retry and uninstall preserve the original session | **P0** | second pass, on M13b | stack (fake streaming endpoint and temporary install) |
-| [ATTACH-4](DESIGN-SECOND-PASS.md#attach-4) | The apex redirect and release paths move together | P1 | second pass, on M3 | stack (local HTTP routing and release tree) |
-| [ATTACH-5](DESIGN-SECOND-PASS.md#attach-5) | An offer identifies a session on the correct network | **P0** | second pass, on M11 | stack (two networks and an MCP relay) |
-| [ATTACH-6](DESIGN-SECOND-PASS.md#attach-6) | Tainted and restricted senders cannot silently start work | **P0** | second pass, on M11 | stack (fake attached sessions and an enclave socket) |
-| [ATTACH-7](DESIGN-SECOND-PASS.md#attach-7) | A run thread accepts only the operation being sent | **P0** | second pass, on M11 | stack (local thread recorder) |
-| [ATTACH-8](DESIGN-SECOND-PASS.md#attach-8) | A relayed answer stays with its prompt | **P0** | second pass, on M11 | stack (two scripted devices and a clock) |
-| [ATTACH-9](DESIGN-SECOND-PASS.md#attach-9) | A plugin install and run context disclose only their intended data | P1 | second pass, on M11 | stack (temporary plugin tree and two ledgers) |
-| [ATTACH-10](DESIGN-SECOND-PASS.md#attach-10) | A goal export ends at a reviewed proposal | **P0** | second pass, on M13a | stack (scripted editor and local program vault) |
-| [ATTACH-11](DESIGN-SECOND-PASS.md#attach-11) | Only changes to program behavior invalidate a schedule hash | P1 | second pass, on M13a | stack (canonical JSON fixtures) |
-| [ATTACH-12](DESIGN-SECOND-PASS.md#attach-12) | Calendar retries retain the original event identity | **P0** | second pass, on M13a | stack (fake calendar services and mail search) |
-| [ATTACH-13](DESIGN-SECOND-PASS.md#attach-13) | Unsupported issuers and invalid client declarations fail early | **P0** | second pass, on M13b | stack (local issuer, mint and quota fixtures) |
-| [ATTACH-14](DESIGN-SECOND-PASS.md#attach-14) | Narrowing listeners closes only affected flows | **P0** | second pass, on M13a | stack (test bridge and a controlled store) |
-| [ATTACH-15](DESIGN-SECOND-PASS.md#attach-15) | Model pulls and manual compaction end cleanly | P1 | second pass, on M11 | stack (controlled local daemon and session fixtures) |
-| [ATTACH-16](DESIGN-SECOND-PASS.md#attach-16) | A room takes its launch data and egress from the approved sources | **P0** | second pass, on M14 | stack (test policy, broker and guest) |
-| [ATTACH-17](DESIGN-SECOND-PASS.md#attach-17) | Verifier inputs and Worker size checks remain independent | P1 | second pass, on M14 | stack (synthetic reports and local build metadata) |
+| [ATTACH-1](INTEGRATION.md#attach-1) | Installation and delivery require separate evidence | **P0** | second pass, on M3 | stack (synthetic manifests and adapter fixtures) |
+| [ATTACH-2](INTEGRATION.md#attach-2) | A support skill loads only for the task | P1 | second pass, on M11 | stack (test catalog and Harness prompt recorder) |
+| [ATTACH-3](INTEGRATION.md#attach-3) | A gateway retry and uninstall preserve the original session | **P0** | second pass, on M13b | stack (fake streaming endpoint and temporary install) |
+| [ATTACH-4](INTEGRATION.md#attach-4) | The apex redirect and release paths move together | P1 | second pass, on M3 | stack (local HTTP routing and release tree) |
+| [ATTACH-5](INTEGRATION.md#attach-5) | An offer identifies a session on the correct network | **P0** | second pass, on M11 | stack (two networks and an MCP relay) |
+| [ATTACH-6](INTEGRATION.md#attach-6) | Tainted and restricted senders cannot silently start work | **P0** | second pass, on M11 | stack (fake attached sessions and an enclave socket) |
+| [ATTACH-7](INTEGRATION.md#attach-7) | A run thread accepts only the operation being sent | **P0** | second pass, on M11 | stack (local thread recorder) |
+| [ATTACH-8](INTEGRATION.md#attach-8) | A relayed answer stays with its prompt | **P0** | second pass, on M11 | stack (two scripted devices and a clock) |
+| [ATTACH-9](INTEGRATION.md#attach-9) | A plugin install and run context disclose only their intended data | P1 | second pass, on M11 | stack (temporary plugin tree and two ledgers) |
+| [ATTACH-10](INTEGRATION.md#attach-10) | A goal export ends at a reviewed proposal | **P0** | second pass, on M13a | stack (scripted editor and local program vault) |
+| [ATTACH-11](INTEGRATION.md#attach-11) | Only changes to program behavior invalidate a schedule hash | P1 | second pass, on M13a | stack (canonical JSON fixtures) |
+| [ATTACH-12](INTEGRATION.md#attach-12) | Calendar retries retain the original event identity | **P0** | second pass, on M13a | stack (fake calendar services and mail search) |
+| [ATTACH-13](INTEGRATION.md#attach-13) | Unsupported issuers and invalid client declarations fail early | **P0** | second pass, on M13b | stack (local issuer, mint and quota fixtures) |
+| [ATTACH-14](INTEGRATION.md#attach-14) | Narrowing listeners closes only affected flows | **P0** | second pass, on M13a | stack (test bridge and a controlled store) |
+| [ATTACH-15](INTEGRATION.md#attach-15) | Model pulls and manual compaction end cleanly | P1 | second pass, on M11 | stack (controlled local daemon and session fixtures) |
+| [ATTACH-16](INTEGRATION.md#attach-16) | A room takes its launch data and egress from the approved sources | **P0** | second pass, on M14 | stack (test policy, broker and guest) |
+| [ATTACH-17](INTEGRATION.md#attach-17) | Verifier inputs and Worker size checks remain independent | P1 | second pass, on M14 | stack (synthetic reports and local build metadata) |
 
 ### Entry 30. Launch disclosures, team accounts and Android mail
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [NOTICE-1](DESIGN-SECOND-PASS.md#notice-1) | Readiness alone does not change launch scope | P1 | second pass, on M13a | stack (two release manifests and a local catalog) |
-| [NOTICE-2](DESIGN-SECOND-PASS.md#notice-2) | A fetch disclosure follows the service that handles the page | **P0** | second pass, on M11 | stack (two skill versions and a fake tool catalog) |
-| [NOTICE-3](DESIGN-SECOND-PASS.md#notice-3) | An aggregate count cannot identify local model use by campaign arm | **P0** | second pass, on M13a | stack (synthetic launch reports and a test clock) |
-| [NOTICE-4](DESIGN-SECOND-PASS.md#notice-4) | A request for a Team call is a separate choice | **P0** | second pass, on M6 | stack (local answer page and in-memory sink) |
-| [NOTICE-5](DESIGN-SECOND-PASS.md#notice-5) | Evidence and setup metrics identify no host | **P0** | second pass, on M14 | stack (local metrics registry and scripted relay) |
-| [NOTICE-6](DESIGN-SECOND-PASS.md#notice-6) | The last daily row and the last operation govern cleanup | **P0** | second pass, on M12a | stack (transactional ledger fixture and test clock) |
-| [NOTICE-7](DESIGN-SECOND-PASS.md#notice-7) | Removal, personal deletion and Team deletion have different effects | **P0** | second pass, on M6 | stack (local Team and identity fixtures) |
-| [NOTICE-8](DESIGN-SECOND-PASS.md#notice-8) | The Android shell and forwarding have separate controls | **P0** | second pass, on M6 | stack (scripted Android navigation and fake SDK) |
-| [NOTICE-9](DESIGN-SECOND-PASS.md#notice-9) | An Android fill ends with the operating system request | **P0** | second pass, on M9 | stack (test fill service and local vault) |
-| [NOTICE-10](DESIGN-SECOND-PASS.md#notice-10) | The support acknowledgment follows the whole signed version | **P0** | second pass, on M13a | stack (two policy fixtures and a local composer) |
-| [NOTICE-11](DESIGN-SECOND-PASS.md#notice-11) | Mail links ask first and Trash remains reachable | P1 | second pass, on M9 | stack (scripted message viewer and local clock) |
-| [NOTICE-12](DESIGN-SECOND-PASS.md#notice-12) | The approval screen says when Send takes effect | **P0** | second pass, on M9 | stack (scripted Outbox and two devices) |
-| [NOTICE-13](DESIGN-SECOND-PASS.md#notice-13) | Withheld mail cannot be found by searching for the secret | **P0** | second pass, on M13a | stack (synthetic local and served search) |
-| [NOTICE-14](DESIGN-SECOND-PASS.md#notice-14) | Search waits once and preserves a cursor across unchanged sync | P1 | second pass, on M10 | stack (controlled search views and clock) |
+| [NOTICE-1](INTEGRATION.md#notice-1) | Readiness alone does not change launch scope | P1 | second pass, on M13a | stack (two release manifests and a local catalog) |
+| [NOTICE-2](INTEGRATION.md#notice-2) | A fetch disclosure follows the service that handles the page | **P0** | second pass, on M11 | stack (two skill versions and a fake tool catalog) |
+| [NOTICE-3](INTEGRATION.md#notice-3) | An aggregate count cannot identify local model use by campaign arm | **P0** | second pass, on M13a | stack (synthetic launch reports and a test clock) |
+| [NOTICE-4](INTEGRATION.md#notice-4) | A request for a Team call is a separate choice | **P0** | second pass, on M6 | stack (local answer page and in-memory sink) |
+| [NOTICE-5](INTEGRATION.md#notice-5) | Evidence and setup metrics identify no host | **P0** | second pass, on M14 | stack (local metrics registry and scripted relay) |
+| [NOTICE-6](INTEGRATION.md#notice-6) | The last daily row and the last operation govern cleanup | **P0** | second pass, on M12a | stack (transactional ledger fixture and test clock) |
+| [NOTICE-7](INTEGRATION.md#notice-7) | Removal, personal deletion and Team deletion have different effects | **P0** | second pass, on M6 | stack (local Team and identity fixtures) |
+| [NOTICE-8](INTEGRATION.md#notice-8) | The Android shell and forwarding have separate controls | **P0** | second pass, on M6 | stack (scripted Android navigation and fake SDK) |
+| [NOTICE-9](INTEGRATION.md#notice-9) | An Android fill ends with the operating system request | **P0** | second pass, on M9 | stack (test fill service and local vault) |
+| [NOTICE-10](INTEGRATION.md#notice-10) | The support acknowledgment follows the whole signed version | **P0** | second pass, on M13a | stack (two policy fixtures and a local composer) |
+| [NOTICE-11](INTEGRATION.md#notice-11) | Mail links ask first and Trash remains reachable | P1 | second pass, on M9 | stack (scripted message viewer and local clock) |
+| [NOTICE-12](INTEGRATION.md#notice-12) | The approval screen says when Send takes effect | **P0** | second pass, on M9 | stack (scripted Outbox and two devices) |
+| [NOTICE-13](INTEGRATION.md#notice-13) | Withheld mail cannot be found by searching for the secret | **P0** | second pass, on M13a | stack (synthetic local and served search) |
+| [NOTICE-14](INTEGRATION.md#notice-14) | Search waits once and preserves a cursor across unchanged sync | P1 | second pass, on M10 | stack (controlled search views and clock) |

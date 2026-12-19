@@ -279,7 +279,7 @@ func inferEngineStartChild(spec *inferEngineChildSpec) (*inferEngineChild, error
 	startup.StdErr = stderrChild
 	information := &windows.ProcessInformation{}
 	err = windows.CreateProcess(application, commandLine, nil, nil, true,
-		windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_NO_WINDOW,
+		windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_NO_WINDOW|windows.BELOW_NORMAL_PRIORITY_CLASS,
 		&environment[0], directory, &startup.StartupInfo, information)
 	runtime.KeepAlive(childEnds)
 	runtime.KeepAlive(capabilities)

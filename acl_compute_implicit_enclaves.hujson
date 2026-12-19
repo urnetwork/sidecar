@@ -1,0 +1,5 @@
+// §16.5, QD-2124. Creating a room still requires current membership,
+// individual approval, shape and disclosure checks. A room's tag,
+// command authority and SSH source require their own sponsor proof.
+{ "grants": [
+    { "src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"] } ] }

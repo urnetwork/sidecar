@@ -301,3 +301,95 @@ func TestRecordBodyUnknownFieldsSurviveASeal(t *testing.T) {
 		t.Fatalf("the stored body came back as other bytes: %v", err)
 	}
 }
+
+// The receiving session keeps the provenance of one attached task. Team copies keep none of the asking identity.
+func TestRecordContextAttachedRun(t *testing.T) {
+	for _, agent := range []string{"", strings.Repeat("a", 64)} {
+		body := &protocol.ContextBody{
+			Stage: 2, Harness: "test-host", Project: "test-project",
+			Run: &protocol.AttachedRun{
+				ThreadId: bytes.Repeat([]byte{10}, 16), SidecarId: bytes.Repeat([]byte{20}, 16),
+				MemberId: bytes.Repeat([]byte{30}, 16), Agent: agent, Tainted: true,
+			},
+		}
+		stored, err := proto.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := RecordBodyValidateStored(RecordKindContext, stored); err != nil {
+			t.Fatal(err)
+		}
+		original := &protocol.ContextBody{}
+		if err := proto.Unmarshal(stored, original); err != nil || !proto.Equal(original, body) {
+			t.Fatalf("vault context did not round trip, %v", err)
+		}
+		for _, private := range []bool{false, true} {
+			projection, err := RecordProjectForTeam(RecordKindContext, body, private)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := &protocol.ContextBody{Stage: 2, Harness: body.Harness}
+			if !private {
+				want.Project = body.Project
+			}
+			if !proto.Equal(projection, want) || !proto.Equal(body, original) {
+				t.Errorf("private %t, agent length %d: wrong Team copy or changed vault source", private, len(agent))
+			}
+		}
+	}
+}
+
+// Refuse a misplaced or malformed context both before sealing and after reading the stored bytes.
+func TestRecordContextAttachedRunRefusals(t *testing.T) {
+	body := &protocol.ContextBody{
+		Stage: 2, Run: &protocol.AttachedRun{
+			ThreadId: bytes.Repeat([]byte{1}, 16), SidecarId: bytes.Repeat([]byte{2}, 16), MemberId: bytes.Repeat([]byte{3}, 16),
+		},
+	}
+	for _, c := range []struct {
+		name string
+		edit func(*protocol.ContextBody)
+	}{
+		{name: "stage", edit: func(context *protocol.ContextBody) { context.Stage = 1 }},
+		{name: "thread", edit: func(context *protocol.ContextBody) { context.Run.ThreadId = nil }},
+		{name: "sidecar", edit: func(context *protocol.ContextBody) { context.Run.SidecarId = make([]byte, 17) }},
+		{name: "member", edit: func(context *protocol.ContextBody) { context.Run.MemberId = make([]byte, 15) }},
+		{name: "agent", edit: func(context *protocol.ContextBody) { context.Run.Agent = "two words" }},
+		{name: "agent cap", edit: func(context *protocol.ContextBody) { context.Run.Agent = strings.Repeat("a", 65) }},
+	} {
+		edited := proto.Clone(body).(*protocol.ContextBody)
+		c.edit(edited)
+		stored, err := proto.Marshal(edited)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(RecordBodyValidateStored(RecordKindContext, stored), ErrRecordBodyOverCap) ||
+			!errors.Is(RecordBodyValidate(RecordKindContext, edited), ErrRecordBodyOverCap) {
+			t.Errorf("accepted %s", c.name)
+		}
+	}
+	stored, err := proto.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := protowire.AppendBytes(protowire.AppendTag(nil, 18, protowire.BytesType), nil)
+	check := func(name string, field []byte) {
+		t.Helper()
+		if err := RecordBodyValidateStored(RecordKindContext, append(bytes.Clone(stored), field...)); !errors.Is(err, ErrRecordBodyOverCap) {
+			t.Errorf("%s in stored context: %v", name, err)
+		}
+		edited := proto.Clone(body).(*protocol.ContextBody)
+		edited.ProtoReflect().SetUnknown(field)
+		if _, err := RecordProjectForTeam(RecordKindContext, edited, false); !errors.Is(err, ErrRecordBodyOverCap) {
+			t.Errorf("%s in projected context: %v", name, err)
+		}
+	}
+	check("second run", extra)
+	for _, number := range []protowire.Number{18, 19, 20, 21} {
+		check("wrong type or draft field", protowire.AppendVarint(protowire.AppendTag(nil, number, protowire.VarintType), 1))
+	}
+	later := protowire.AppendVarint(protowire.AppendTag(nil, 1000, protowire.VarintType), 1)
+	if err := RecordBodyValidateStored(RecordKindContext, append(stored, later...)); err != nil {
+		t.Errorf("unrelated future field: %v", err)
+	}
+}

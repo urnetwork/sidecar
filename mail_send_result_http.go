@@ -19,3 +19,8 @@ func (self *MailClient) checkSend(ctx context.Context, args *MailSendArgs) (*Smt
 func (self *MailClient) sendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
 	return nil, fmt.Errorf("%w: a page Worker sends no mail", ErrMailSendUnavailable)
 }
+
+// The page Worker has no Harness observing sent copies.
+func mailSentCopyObserver(ctx context.Context) func(string) {
+	return nil
+}

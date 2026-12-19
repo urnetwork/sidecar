@@ -201,7 +201,18 @@ func TestHarnessParallelQuestionAfterTurn(t *testing.T) {
 	world.router.script(harnessToolsCall([3]string{"first", HarnessToolAskPerson, testHarnessAskArguments}),
 		harnessToolsCall([3]string{"second", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("pending"))
 	harnessPromptIdle(t, agent, "prepare a report")
-	log.until(t, HarnessEventAgentSettled)
+	seen := 0
+	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		if card := event.Question(); card != nil {
+			if !card.Working {
+				t.Fatal("an asynchronous question was shown as a blocking wait")
+			}
+			seen++
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("published %d questions", seen)
+	}
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +221,7 @@ func TestHarnessParallelQuestionAfterTurn(t *testing.T) {
 		t.Fatalf("two unanswered questions: %+v, %v", activity, err)
 	}
 	pending := world.harness.PendingQuestions(agent.Id(), runId)
-	if len(pending) != 2 {
+	if len(pending) != 2 || !pending[0].Working || !pending[1].Working {
 		t.Fatalf("questions: %+v", pending)
 	}
 	var receipt struct {
@@ -583,7 +594,7 @@ func TestHarnessParallelQuestionReopen(t *testing.T) {
 		t.Fatalf("unexpected re-execution while opening %d agents, %v", len(reopened), err)
 	}
 	restored := restarted.PendingQuestions(agent.Id(), runId)
-	if len(restored) != 1 || restored[0].Id != pending[0].Id {
+	if len(restored) != 1 || !restored[0].Working || restored[0].Id != pending[0].Id {
 		t.Fatalf("after reopening %+v", restored)
 	}
 	log := harnessCollect(t, reopened[0])
@@ -679,5 +690,145 @@ func TestHarnessWaitScheduleSharesFirstActionDeadline(t *testing.T) {
 		if got := policy.expiresAt(now, now.Add(24*time.Hour)); !got.Equal(limit) {
 			t.Fatalf("action at %s expires at %s, want %s", now, got, limit)
 		}
+	}
+}
+
+// An edit can cause a new approval. At the bound only that request is
+// withdrawn, and a restart cannot consume its eventual late approval.
+func TestHarnessDeadlineWithdrawsOnlyReplacement(t *testing.T) {
+	network := newHarnessTestNetwork()
+	approvals := newHarnessTestApprovals()
+	gate := &harnessTestPayloadGate{gate: &harnessTestGate{approvals: approvals}, ids: map[[sha256.Size]byte]Id{}}
+	world := newHarnessTestWorld(t, nil, harnessDesignTestSpecs(), &HarnessArgs{Network: network, Gate: gate, Approvals: approvals})
+	gate.gate.runs = world.runs
+	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	path := network.ingest.AgentConfigPaths[0]
+	args := fmt.Sprintf(`{"repo":%q,"path":%q,"content":"be helpful","base_version":0}`, repoId.String(), path)
+	agent := world.agent(t, &HarnessAgentSpec{laterStep: true}).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"write", HarnessToolEvsWrite, args}), harnessTextCall("waiting"), harnessTextCall("changed"), harnessTextCall("complete"))
+	harnessPromptIdle(t, agent, "write the config in 20 minutes")
+	parked := log.until(t, HarnessEventCallParked)
+	before := parked[len(parked)-1].ParkedCall()
+	log.until(t, HarnessEventAgentSettled)
+	repo.put(path, "another edit", NewId(), nil)
+	approvals.decide(before.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	changed := log.until(t, HarnessEventCallResumed)
+	after := changed[len(changed)-1].ParkedCall()
+	if after == nil || after.Outcome != HarnessParkedChanged || after.ApprovalId == before.ApprovalId ||
+		after.ChangedFrom == nil || *after.ChangedFrom != before.ApprovalId || len(network.effects) != 2 ||
+		network.effects[0].runs != 0 || network.effects[1].runs != 0 || network.effects[1].effect.BaseVersion != 3 {
+		t.Fatalf("changed action %+v, effects %+v", after, network.effects)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(20 * time.Minute)
+	events := log.until(t, HarnessEventCallResumed)
+	closed := events[len(events)-1].ParkedCall()
+	if closed == nil || !closed.Later || !closed.LocalWithdrawal || closed.Id != after.Id || closed.ApprovalId != after.ApprovalId || closed.Outcome != HarnessParkedWithdrawn {
+		t.Fatalf("deadline withdrew %+v", closed)
+	}
+	approvals.decide(after.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	agent.parkedWorkers.Wait()
+	if len(network.effects) != 2 || network.effects[1].runs != 0 {
+		t.Fatal("late approval changed the file")
+	}
+	restored := &harnessAgent{harness: world.harness, id: agent.id, run: agent.run}
+	var nodes []*HarnessJournalNode
+	world.journal.stateLock.Lock()
+	for _, id := range world.journal.order {
+		if node := world.journal.runNodes[agent.run.Id()][id]; node != nil {
+			nodes = append(nodes, node)
+		}
+	}
+	world.journal.stateLock.Unlock()
+	if err := restored.restoreDeadline(nodes); err != nil {
+		t.Fatal(err)
+	}
+	call := &HarnessCall{agent: restored, toolCallId: after.CallId, parkedInvocation: after.Id}
+	if call.mayReserve(after.ApprovalId) || call.mayReserve(NewId()) {
+		t.Fatal("replay revived a withdrawn invocation")
+	}
+	call.toolCallId = "renamed"
+	if call.mayReserve(NewId()) {
+		t.Fatal("renaming the model id revived the withdrawn call")
+	}
+	call.toolCallId, call.parkedInvocation = after.CallId, NewId()
+	if !call.mayReserve(NewId()) || !call.mayReserve(Id{}) {
+		t.Fatal("an independent call inherited the previous id's retirement")
+	}
+	call.toolCallId = "unrelated"
+	if call.mayReserve(after.ApprovalId) || !call.mayReserve(NewId()) {
+		t.Fatal("approval retirement was not specific to the retired request")
+	}
+}
+
+// Extensions move pending timers. Advancing the clock past a bound never
+// lets a late change or key release revive an already-expired call.
+func TestHarnessDeadlineRechecksAfterKeyWait(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	expired := make(chan struct{})
+	timer := agent.watchLater(func() { close(expired) })
+	defer timer.close()
+	if _, err := agent.changeDeadline(world.clock.Now(), HarnessDeadlineChange{Extend: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(time.Hour)
+	if !timer.available() {
+		t.Fatal("the old deadline won over the extension")
+	}
+	world.clock.Advance(time.Minute)
+	select {
+	case <-expired:
+	default:
+		t.Fatal("the extended deadline did not fire")
+	}
+	if _, err := agent.changeDeadline(world.clock.Now(), HarnessDeadlineChange{Extend: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if timer.available() {
+		t.Fatal("a later extension revived an expired action")
+	}
+}
+
+// A late first-pass approval extends that single action. Its result is
+// delivered, without authorizing a new post-deadline inference.
+func TestHarnessDeadlineLateFirstPassApproval(t *testing.T) {
+	approval := newHarnessApprovalWorld(t, nil)
+	request := approval.request(t)
+	spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "held", tier: HarnessToolTierOutward,
+		outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil }}}, false, HarnessProfileLocal)
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{spec.Name: spec}, &HarnessArgs{Gate: approval.gate, Approvals: approval.approvals})
+	approval.gate.runs = world.runs
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"send", spec.Name, "{}"}), harnessTextCall("waiting"), harnessTextCall("complete"))
+	harnessPromptIdle(t, agent, "send a note")
+	started := log.until(t, HarnessEventCallParked)
+	view := started[len(started)-1].ParkedCall()
+	if view == nil || view.ApprovalId != approval.gate.approvalId {
+		t.Fatalf("parked %+v", view)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if approval.effect.count() != 0 || !strings.Contains(testHarnessAskToolText(t, world.router.made()[1], "send"), "hasn't happened yet") {
+		t.Fatal("pending effect or receipt")
+	}
+	// First-pass approval can arrive after the ordinary deadline (§35.9).
+	world.clock.Advance(time.Hour)
+	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	ended := log.until(t, HarnessEventCallResumed)
+	if event := ended[len(ended)-1].ParkedCall(); event == nil || event.Outcome != HarnessParkedRan {
+		t.Fatalf("result %+v", event)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if presentations, reserves := approval.gate.counts(); presentations != 2 || reserves != 1 || approval.effect.count() != 1 || len(world.router.made()) != 2 {
+		t.Fatalf("%d presentations %d reserves %d effects", presentations, reserves, approval.effect.count())
 	}
 }

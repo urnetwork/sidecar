@@ -379,7 +379,7 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessToolResult{Text: "Successfully wrote to " + write.Path, Trust: HarnessToolTrusted}, nil
+	return &HarnessToolResult{Text: "Successfully wrote to " + write.Path, Trust: HarnessToolTrusted, writtenPath: write.Path}, nil
 }
 
 // One replacement.
@@ -391,6 +391,7 @@ type harnessEditReplacement struct {
 // edit's arguments, read as Pi's prepareEditArguments does: edits as an array, a JSON string holding one, or a single
 // edit object, and the legacy oldText and newText appended.
 type harnessEditArgs struct {
+	patch bool
 	Path  string
 	Edits []*harnessEditReplacement
 }
@@ -558,6 +559,12 @@ func (self *harnessEditTool) Execute(ctx context.Context, callId string, args []
 	if err != nil {
 		return nil, err
 	}
+	return edit.execute(ctx, callId)
+}
+
+// Applies one validated edit in the workspace's mutation queue.
+func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*HarnessToolResult, error) {
+	edit := self
 	workspace, err := harnessCallWorkspace(ctx)
 	if err != nil {
 		return nil, err
@@ -583,9 +590,24 @@ func (self *harnessEditTool) Execute(ctx context.Context, callId string, args []
 			crlf = true
 		}
 		normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
-		edited, err := harnessApplyEdits(normalized, edit.Edits, edit.Path)
+		original := normalized
+		appendNewline := edit.patch && !strings.HasSuffix(normalized, "\n")
+		if appendNewline {
+			original += "\n"
+		}
+		if edit.patch {
+			for _, block := range edit.Edits {
+				if at := strings.Index(original, block.OldText); at > 0 && original[at-1] != '\n' {
+					return errors.New("patch context must match complete lines")
+				}
+			}
+		}
+		edited, err := harnessApplyEdits(original, edit.Edits, edit.Path)
 		if err != nil {
 			return err
+		}
+		if appendNewline {
+			edited = strings.TrimSuffix(edited, "\n")
 		}
 		written := edited
 		if crlf {
@@ -606,9 +628,10 @@ func (self *harnessEditTool) Execute(ctx context.Context, callId string, args []
 		return nil, err
 	}
 	return &HarnessToolResult{
-		Text:    fmt.Sprintf("Successfully replaced %d block(s) in %s.", len(edit.Edits), edit.Path),
-		Details: details,
-		Trust:   HarnessToolTrusted,
+		writtenPath: edit.Path,
+		Text:        fmt.Sprintf("Successfully replaced %d block(s) in %s.", len(edit.Edits), edit.Path),
+		Details:     details,
+		Trust:       HarnessToolTrusted,
 	}, nil
 }
 

@@ -10,6 +10,7 @@ import "sync"
 
 // Shared storage outlives each individual agent using it.
 type harnessWorkspaceRef struct {
+	storage   *harnessHostLease
 	keyQueue  harnessKeyQueue
 	stateLock sync.Mutex
 	workspace *harnessWorkspace
@@ -35,6 +36,7 @@ func (self *harnessWorkspaceRef) release() error {
 	last := self.owners == 0
 	self.stateLock.Unlock()
 	if last {
+		defer self.storage.close()
 		if self.finish != nil {
 			return self.finish()
 		}

@@ -31,6 +31,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 var (
@@ -78,6 +79,7 @@ type HarnessAgentRegistration struct {
 // session_entry, with the run's taint and marks at capture, and, for text an untrusted writer wrote, its trust and
 // sender, which the renderer reads to place the untrusted-data markers.
 type HarnessJournalNode struct {
+	fileEdit *fileAgentNotice
 	// The owning workspace at journal time, outside the rendered item.
 	names   *workspaceNames
 	RunId   Id
@@ -214,6 +216,10 @@ func RegisterHarnessTurnHook(name string, hook HarnessTurnHook) {
 
 // What a Harness is built on.
 type HarnessArgs struct {
+	// An absent pool means this caller cannot place work on a separate host.
+	Hosts *HarnessHostPool
+	// A content-free notification after the first successful checkpoint.
+	FirstPassWake func()
 	// Nil takes DefaultHarnessSettings.
 	Settings *HarnessSettings
 	Log      Logger
@@ -221,6 +227,8 @@ type HarnessArgs struct {
 	SkillSettings *SkillSettings
 	// The loop's clock, its retries' and held retries' waits among them; nil for real time.
 	Clock Clock
+	// Interpret local wall times in this zone. Nil keeps the clock's location.
+	DeadlineZone *time.Location
 	// Required: the router every call goes through.
 	Router InferRouter
 	// The context journal; nil sends no call.
@@ -277,6 +285,8 @@ type HarnessArgs struct {
 	// The person's open threads (DESIGN-COMPUTE §36, harness_thread.go): nil leaves thread_file and threads_list
 	// failing closed and the end check filing nothing.
 	Threads HarnessThreads
+	// Trusted local work runner for Finish. A host without one leaves work open.
+	ThreadRunner ThreadFinishRunner
 	// The agents' container an enclave's Harness starts its enclave-profile tools' processes in (harness_container.go):
 	// set, the Harness serves the enclave profile alone; nil, as on every device, the local profile alone.
 	Container HarnessContainer
@@ -448,6 +458,12 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
+	tokens          harnessJobTokens
+	hosts           *HarnessHostPool
+	workspaceRate   harnessVolumeRate
+	firstPassWake   func()
+	deadlineZone    *time.Location
+	durations       harnessDurationHistory
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
 	log             Logger
@@ -498,6 +514,8 @@ type Harness struct {
 	workSlots chan struct{}
 	// Closed on a slot release, protected by stateLock.
 	workSlotChanged chan struct{}
+	// Eligible prompts by shared capacity, protected by stateLock.
+	workQueue map[chan struct{}][]*harnessWorkRank
 
 	// held across the support listener's add and removal, never with stateLock
 	supportLock sync.Mutex
@@ -536,6 +554,9 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		workspaceParent = os.TempDir()
 	}
 	harness := &Harness{
+		hosts:           args.Hosts,
+		firstPassWake:   args.FirstPassWake,
+		deadlineZone:    args.DeadlineZone,
 		settings:        settings,
 		skillSettings:   skillSettings,
 		log:             log,
@@ -576,6 +597,9 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
 	harness.parked = newHarnessParkedCalls(harness)
 	harness.threads = newHarnessThreads(harness, args.Threads)
+	if harness.threads != nil {
+		harness.threads.work.runner = args.ThreadRunner
+	}
 	specs := args.Tools
 	if specs == nil {
 		specs = harnessToolSpecs
@@ -645,6 +669,7 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 // The harness alone owns questions, wait records and the state of a parked action.
 func harnessOwnsRunEvent(event *HarnessEvent) bool {
 	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventWait ||
+		event.Type == HarnessEventHosts || event.Type == HarnessEventSkeleton || event.Type == HarnessEventPlanCut || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
 		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
 }
 
@@ -779,5 +804,6 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.tokens.close()
 	self.subscribers.close()
 }

@@ -1,0 +1,19 @@
+//go:build linux && !android && !ios_extension && !sidecar_http
+
+// Lower only this locked thread. Neither the terminal nor the wait
+// helper shares its I/O class. No policy attempts to raise privileges.
+package sidecar
+
+import "golang.org/x/sys/unix"
+
+// pid zero means the calling thread for IOPRIO_WHO_PROCESS and sched_setattr.
+func harnessInstallPriority(priority harnessWorkPriority) {
+	// IOPRIO_CLASS_IDLE occupies the top three bits.
+	_, _, _ = unix.Syscall(unix.SYS_IOPRIO_SET, 1, 0, 3<<13)
+	if priority == harnessBackground {
+		_ = unix.SchedSetAttr(0, &unix.SchedAttr{Policy: unix.SCHED_IDLE}, 0)
+	} else {
+		_ = unix.SchedSetAttr(0, &unix.SchedAttr{Policy: unix.SCHED_BATCH}, 0)
+		_ = unix.Setpriority(unix.PRIO_PROCESS, 0, 1)
+	}
+}

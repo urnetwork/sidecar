@@ -24,7 +24,7 @@ func TestHarnessUrTerminalScope(t *testing.T) {
 			t.Errorf("intercepted %q as %s", args, usage)
 		}
 	}
-	for _, args := range [][]string{{"jobs", "stop"}, {"reviewer", "ask"}, {"result", "read"}, {"memory", "note"}} {
+	for _, args := range [][]string{{"jobs", "stop"}, {"mentor", "ask"}, {"result", "read"}, {"memory", "note"}} {
 		h := &Harness{}
 		if _, err := h.terminalCommand(t.Context(), &HarnessCommandParams{Words: args}, nil, nil); !errors.Is(err, errHarnessCommandNoRun) {
 			t.Errorf("unbound %q: %v", args, err)
@@ -114,13 +114,16 @@ func TestHarnessUrSuggestsAnAvailableCommand(t *testing.T) {
 
 // A terminal caller with exactly one verified ancestor can use its mentor. An asserted identity
 // never lends a different run the pairing or increases the tool ceiling.
-func TestHarnessUrTerminalReviewerUsesOnlyTheBoundRun(t *testing.T) {
+func TestHarnessUrTerminalMentorUsesOnlyTheBoundRun(t *testing.T) {
 	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr]})
 	current := world.agent(t, harnessStrengthTestWeakModel)
 	other := world.agent(t, harnessStrengthTestWeakModel)
 	mentor := &harnessTestTool{name: "mentor_ask", tier: HarnessToolTierRead, schema: []byte(`{"type":"object","properties":{"question":{"type":"string"}},"required":["question"],"additionalProperties":false}`)}
 	current.toolSet.add(mentor.name, mentor, &HarnessToolSpec{Name: mentor.name, BuiltIn: true, Profiles: []HarnessProfile{HarnessProfileLocal}})
-	params := &HarnessCommandParams{Words: []string{"reviewer", "ask", "Is this complete?"}}
+	if command, ok := harnessTerminalCommand([]string{"reviewer", "ask"}); ok && command.tool == "mentor_ask" {
+		t.Fatal("a reviewer command acquired the paired mentor")
+	}
+	params := &HarnessCommandParams{Words: []string{"mentor", "ask", "Is this complete?"}}
 	bound := &RunFile{RunId: current.run.Id()}
 	otherRun := &RunFile{RunId: other.run.Id()}
 	claim := &SidecarAgent{Label: current.name, Id: &current.id}

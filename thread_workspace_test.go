@@ -102,3 +102,106 @@ func TestThreadScanReadsFreshEvsHeadsWithoutFetching(t *testing.T) {
 		t.Fatalf("refused: %+v %v", refused, err)
 	}
 }
+
+// Finish consumes the authenticated branch, checks actual bytes and moves only the reviewed default.
+// The receiver sees both signed parents and fresh objects. A moved base or a failed parse refuses the write.
+func TestThreadFinishEvsRun(t *testing.T) {
+	for _, mode := range []string{"publish", "changed", "failed", "ordinary"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			world, writer, bundled := newGitWorld(t)
+			if mode == "publish" {
+				bundled = world.Device("holder", &evsgit.DeviceSettings{Admin: true})
+			}
+
+			dir := writer.Clone()
+			push := func() {
+				if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+					t.Fatal(out)
+				}
+			}
+			writer.Commit(dir, "first", map[string]*string{"README.md": evsgit.Text("original\n")})
+			push()
+			repo, _, work, _ := gitWorldClone(t, world, bundled, "main", "")
+			data := "{\"saved\":true}\n"
+			if mode == "failed" {
+				data = "{"
+			}
+			if err := os.WriteFile(filepath.Join(work, "result.json"), []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			vault := newTestRecordWorld(t)
+			store := testThreadStore(t, vault.device(true).open())
+			run, agent := sidecar.NewId(), sidecar.NewId()
+			vault.runs.StartRun(run)
+			args := &sidecar.ThreadWorkspaceArgs{Store: store, Source: sidecar.ThreadSource{Kind: sidecar.ThreadSourceRun, RunId: &run, AgentId: &agent},
+				Committer: &sidecar.GitCommitter{ClientId: bundled.ClientId, Name: "bundled"}}
+			filed, err := repo.PreserveThreadWorkspace(ctx, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := filed.Version
+			trust := false
+			access := &sidecar.GitEvsArgs{Evs: bundled.Client, Trust: func(_ context.Context, signer sidecar.Id, _ *sidecar.EvsPushProvenance) bool {
+				return trust && (signer == writer.SidecarId || signer == bundled.SidecarId)
+			}}
+			runner := sidecar.MemberThreadFinishForTest(access, bundled.ClientId, v)
+			if _, err := runner.Inspect(ctx, v, sidecar.ThreadFinishMerge); err == nil {
+				t.Fatal("untrusted provenance passed review")
+			}
+			trust = true
+			if mode == "publish" {
+				if err := sidecar.MemberThreadDropForTest(ctx, access, bundled.ClientId, v.Thread); err != nil {
+					t.Fatalf("run branch Drop and Restore: %v", err)
+				}
+			}
+			name := v.Thread.Where.Branch
+			v.Thread.Where.Branch = "main"
+			if _, err := runner.Inspect(ctx, v, sidecar.ThreadFinishMerge); err == nil {
+				t.Fatal("substituted branch")
+			}
+			v.Thread.Where.Branch = name
+			step, err := runner.Inspect(ctx, v, sidecar.ThreadFinishMerge)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := runner.Prepare(ctx, *step, nil); err != nil {
+				t.Fatal(err)
+			}
+			failed, err := runner.Check(ctx, *step)
+			if err != nil || (failed == 0) != (mode != "failed") {
+				t.Fatalf("check %d %v", failed, err)
+			}
+			if mode == "changed" {
+				writer.Commit(dir, "moved", map[string]*string{"other.md": evsgit.Text("other\n")})
+				push()
+			}
+			evidence, err := runner.Publish(ctx, *step, nil)
+			if mode == "failed" || mode == "changed" {
+				if err == nil || evidence != nil {
+					t.Fatalf("unsafe publish %v %v", evidence, err)
+				}
+				_, _, received, _ := gitWorldClone(t, world, bundled, "main", "")
+				if _, err := os.Lstat(filepath.Join(received, "result.json")); !os.IsNotExist(err) {
+					t.Fatalf("unexpected file %v", err)
+				}
+				return
+			}
+			if err != nil || evidence == nil || !evidence.Merged || evidence.Commit == nil {
+				t.Fatalf("publish %v %v", evidence, err)
+			}
+			receiving, _, clone, _ := gitWorldClone(t, world, bundled, "main", "")
+			commit, err := receiving.Objects().ReadCommit(ctx, *evidence.Commit)
+			if err != nil || len(commit.ParentOids) != 2 || commit.ParentOids[0].String() != step.Base || commit.ParentOids[1].String() != step.Tip {
+				t.Fatalf("parents %v %v", commit, err)
+			}
+			got, err := os.ReadFile(filepath.Join(clone, "result.json"))
+			if err != nil || string(got) != data {
+				t.Fatalf("content %q %v", got, err)
+			}
+			if _, err := runner.Publish(ctx, *step, nil); err == nil {
+				t.Fatal("published twice")
+			}
+		})
+	}
+}

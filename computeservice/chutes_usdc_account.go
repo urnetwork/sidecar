@@ -1,10 +1,10 @@
-// The broker's Chutes prepaid USDC account (TEE-LAUNCH-M12B's teep-m12b-chutes-usdc; Appendix K's K-112 as the plan
-// revised it on 2026-12-07): what admitting and settling one Chutes TEE call ask of the account URnetwork pays Chutes
-// from, counted in that account's own USDC unit and never in the customer ledger's nano-USD (prepaid_usdc.go).
+// Chutes' prepaid account holds under CO-97 and QD-2020. Gamma and the explicit K-112 USDC
+// fallback use different accounts and units. Each call uses the provider's contracted unit.
+// Neither funding source can cover the other's reservations.
 //
 // A new call is admitted only while both hold, each checked again for every call:
 //
-//  1. the K-112 gate (chutes_usdc_gate.go): the account authority and the technical gate each verify current evidence
+//  1. the selected payment gate (chutes_usdc_gate.go): the account authority and the technical gate each verify current evidence
 //     bound to the configured account, under the newest verified policy, current and carrying Chutes' TEE line.
 //     Otherwise capacity, reason provider, as the direct path refuses a provider it does not serve;
 //  2. the account's room (§10.4): its newest balance, at most BalanceMaxAge old, less its open reservations and the
@@ -21,7 +21,7 @@
 // missing and mismatched usage, and a billing id another request claimed, leave the reservation standing. A call the
 // provider never served is released with no served cost.
 //
-// What production lacks (K-112, the owner's and Chutes'): the approved account and technical authorities, the account
+// What production lacks (G-PROV-chutes or K-112): the approved account and technical authorities, the account
 // and its unit, the funding rail and rules, the price and billing contract that puts a call's worst case and its usage
 // in the account's unit. ComputeEngine.chutesUsdcAccount binds the primary store to an explicit installation.
 // Without it no Chutes line passes the catalog boundary or reserves any account balance.
@@ -81,7 +81,7 @@ func (self *ComputeChutesUsdcSettings) Validate() error {
 
 // The reasons the account's refusals carry: identifiers.
 const (
-	// capacity: the K-112 gate does not qualify Chutes for new work: no account configured, an account or technical
+	// capacity: the payment gate does not qualify Chutes for new work: no account configured, an account or technical
 	// check missing, failed, expired or bound to another account, or no current policy carrying Chutes' TEE line.
 	ComputeChutesUsdcCapacityProvider = "provider"
 	// capacity: the account's balance, less what is reserved and served, cannot cover the call's reservation.
@@ -134,7 +134,7 @@ type computeChutesUsdcAccountArgs struct {
 	now func() time.Time
 	// The newest verified policy the broker holds, nil where it holds none: the engine's ComputeEngineDeps.Policy.
 	policy func() *sidecar.ComputePolicy
-	// The approved authorities (K-112), each authenticating its own evidence and answering its binding and verified
+	// The approved authorities (G-PROV-chutes or K-112), each authenticating its own evidence and answering its binding and verified
 	// expiry (chutes_usdc_gate.go). Both are asked for every call, so each answers from evidence it holds verified.
 	verifyAccount       func(context.Context, computeUsdcAccountRef, time.Time) (computeChutesUsdcEvidence, error)
 	verifyTechnicalGate func(context.Context, computeUsdcAccountRef, *sidecar.ComputePolicyProvider, time.Time) (computeChutesUsdcEvidence, error)
@@ -145,10 +145,11 @@ type computeChutesUsdcAccountArgs struct {
 // One deployment's Chutes account: its settings, the gate over the account they configure, its policy source and its
 // store. See the file header.
 type computeChutesUsdcAccount struct {
-	settings *ComputeChutesUsdcSettings
-	gate     computeChutesUsdcGate
-	policy   func() *sidecar.ComputePolicy
-	store    computeChutesUsdcStore
+	pageGamma func()
+	settings  *ComputeChutesUsdcSettings
+	gate      computeChutesUsdcGate
+	policy    func() *sidecar.ComputePolicy
+	store     computeChutesUsdcStore
 }
 
 // An account over args, nil holding nothing. Settings that do not validate refuse it.
@@ -226,8 +227,14 @@ func (self *computeChutesUsdcAccount) admit(ctx context.Context, requestId opera
 	case err == nil:
 		return nil
 	case errors.Is(err, errComputeUsdcCapacity):
+		if self.pageGamma != nil {
+			self.pageGamma()
+		}
 		return capacity(ComputeChutesUsdcCapacityAccount)
 	case errors.Is(err, errComputeUsdcBalanceUnavailable):
+		if self.pageGamma != nil {
+			self.pageGamma()
+		}
 		return capacity(ComputeChutesUsdcCapacityAccountStale)
 	case errors.Is(err, errComputeUsdcRequestReserved):
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeChutesUsdcInvalidRequestReused}
@@ -279,13 +286,20 @@ func (self *computeChutesUsdcAccount) observeBalance(ctx context.Context, balanc
 	return self.store.observeBalance(ctx, balance, reflectedRequestIds)
 }
 
-// Bind both independent K-112 checks and the primary account store, or leave the gate closed.
+// Bind the selected gamma or K-112 account and both independent checks, or leave the gate closed.
 func (self *ComputeEngine) chutesUsdcAccount() (*computeChutesUsdcAccount, error) {
 	args := &computeChutesUsdcAccountArgs{now: self.clock.Now, policy: self.deps.Policy}
 	if installation := self.deps.Tee; installation != nil && installation.Authority != nil && installation.Account != nil && self.deps.Env != nil {
 		args.settings = installation.Account
 		args.store = &computeChutesUsdcPostgresStore{env: self.deps.Env, now: self.clock.Now}
-		args.verifyAccount = func(ctx context.Context, _ computeUsdcAccountRef, at time.Time) (computeChutesUsdcEvidence, error) {
+		args.verifyAccount = func(ctx context.Context, account computeUsdcAccountRef, at time.Time) (computeChutesUsdcEvidence, error) {
+			if self.providers == nil {
+				return computeChutesUsdcEvidence{}, errComputeTeeRefused
+			}
+			provider, ok := self.providers.adapters[ComputeProviderIdChutes].(*chutesProvider)
+			if !ok || provider.checkAccount(ctx, account) != nil {
+				return computeChutesUsdcEvidence{}, errComputeTeeRefused
+			}
 			result, err := installation.Authority.CheckAccount(ctx, at)
 			return result.evidence(), err
 		}
@@ -294,14 +308,18 @@ func (self *ComputeEngine) chutesUsdcAccount() (*computeChutesUsdcAccount, error
 			return result.evidence(), err
 		}
 	}
-	return newComputeChutesUsdcAccount(args)
+	account, err := newComputeChutesUsdcAccount(args)
+	if err == nil && account.account().unitId == ComputeChutesGammaUnit {
+		account.pageGamma = self.pageChutesBalance
+	}
+	return account, err
 }
 
-// Until when Chutes' production gate (K-112) passes for the line policy pins, for the compute host to install where a
+// Until when Chutes' selected payment gate passes for the line policy pins, for the compute host to install where a
 // catalog boundary asks it of each TEE provider a production policy pins (teep-m12b-catalog's per-provider
 // eligibility): the engine's account's gate answering (computeChutesUsdcGate.eligibleUntil), the earlier of the two
 // verified results' expiries within the policy's not_after. The zero time for any line but policy's own Chutes one,
-// and for every line while no deployment installs K-112's authorities and an account, as none does yet. Safe for
+// and for every line while no deployment installs the independent authorities and an account, as none does yet. Safe for
 // concurrent use.
 func (self *ComputeEngine) ChutesUsdcGateUntil(ctx context.Context, policy *sidecar.ComputePolicy,
 	provider *sidecar.ComputePolicyProvider) time.Time {

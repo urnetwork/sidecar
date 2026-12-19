@@ -30,8 +30,8 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramFavorite,
-		DaemonMethodProgramStop, DaemonMethodProgramRun, DaemonMethodProgramStatus, DaemonMethodProgramItems}) {
+	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramPick, DaemonMethodProgramSingleAttempt, DaemonMethodProgramFavorite,
+		DaemonMethodProgramStop, DaemonMethodProgramRun, DaemonMethodProgramRefine, DaemonMethodProgramStatus, DaemonMethodProgramItems}) {
 		t.Fatalf("program methods = %v", names)
 	}
 	program := NewId().String()
@@ -43,9 +43,14 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		code    int
 		text    string
 	}{
+		{mode: DaemonModeMcp, method: DaemonMethodProgramRefine, params: `{"program":"` + program + `","on":true,"review":"x"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRefine, params: `{"program":"` + program + `","on":true,"review":"x"}`, confirm: true, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRefine, params: `{"program":"` + program + `","on":true,"review":"x"}`, code: DaemonRpcFailed, text: "person_act"},
 		{mode: DaemonModeHook, method: DaemonMethodProgramList, params: `{"favorites":true}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramList, params: `{}`, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramShow, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramSingleAttempt, params: "{}", confirm: true, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramPick, params: "{}", confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeHook, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true,"part":"running"}`, code: DaemonRpcFailed, text: "favorites=true alone"},
@@ -387,4 +392,93 @@ func TestDaemonProgramMethodsOutsideTheDaemon(t *testing.T) {
 	if _, err := call(DaemonMethodProgramItems, `{"program":"`+NewId().String()+`","step":"a"}`, false); !errors.Is(err, ErrProgramNotFound) {
 		t.Fatalf("items of an unknown program: %v", err)
 	}
+}
+
+// A harness cannot attach a confirmed bit and change the next run's pairing.
+func TestProgramPickerConfirmedPersonOnly(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Reports", "writer")
+	list := world.list(t)
+	list.sources.ValidatePick = func(context.Context, *InferModelsChange) error { return nil }
+	under := true
+	methods := NewDaemonProgramMethods(&DaemonProgramArgs{
+		List:            func(context.Context, *DaemonCall, string) (*ProgramList, error) { return list, nil },
+		HarnessAncestor: func(context.Context, *DaemonCall) bool { return under },
+	})
+	params, err := json.Marshal(&DaemonProgramPickParams{Program: program.Id.String(), Pick: &ProgramPick{Version: world.versions[0].EntryId, Task: "files", Id: "local"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range methods {
+		if method.Name != DaemonMethodProgramPick {
+			continue
+		}
+		call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Confirmed: true, Params: params}
+		if _, err := method.Handler(t.Context(), call); !errors.Is(err, ErrProgramPersonAct) {
+			t.Fatal("harness ancestor accepted")
+		}
+		under = false
+		call.Confirmed = false
+		if _, err := method.Handler(t.Context(), call); !errors.Is(err, ErrProgramPersonAct) || len(world.puts) != 0 {
+			t.Fatal("unconfirmed edit accepted")
+		}
+		call.Confirmed = true
+		if _, err := method.Handler(t.Context(), call); err != nil || len(world.puts) != 1 {
+			t.Fatalf("confirmed edit: %v", err)
+		}
+		return
+	}
+	t.Fatal("no program picker")
+}
+
+// Only a person on the named network can change an explicit reviewed switch.
+func TestProgramPickerAttemptsRequirePerson(t *testing.T) {
+	under := true
+	world := newTestProgramListWorld()
+	program := world.program("Example", "entry")
+	list := world.list(t)
+	requests := 0
+	methods := NewDaemonProgramMethods(&DaemonProgramArgs{
+		List: func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error) {
+			requests += 1
+			if network != "paired" {
+				t.Fatalf("wrong network %s", network)
+			}
+			return list, nil
+		},
+		HarnessAncestor: func(context.Context, *DaemonCall) bool { return under },
+	})
+	for _, method := range methods {
+		if method.Name != DaemonMethodProgramSingleAttempt {
+			continue
+		}
+		single := false
+		params := DaemonProgramSingleAttemptParams{Network: "paired", Program: program.Id.String(), Version: world.versions[0].EntryId.String(), SingleAttempt: &single}
+		check := func(confirmed bool, target error) {
+			t.Helper()
+			data, err := json.Marshal(&params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Confirmed: confirmed, Params: data}
+			if _, err := method.Handler(t.Context(), call); !errors.Is(err, target) {
+				t.Fatalf("bad refusal: %v, want %v", err, target)
+			}
+		}
+		check(true, ErrProgramPersonAct)
+		under = false
+		check(false, ErrProgramPersonAct)
+		params.SingleAttempt = nil
+		check(true, ErrProgramInvalid)
+		params.SingleAttempt = &single
+		params.Network = ""
+		check(true, ErrProgramInvalid)
+		params.Network = "paired"
+		check(true, ErrProgramVaultUnavailable)
+		if requests != 1 || len(world.puts) != 0 {
+			t.Fatal("unauthorized request reached the writer")
+		}
+		return
+	}
+	t.Fatal("missing program.single_attempt")
 }

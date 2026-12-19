@@ -582,3 +582,22 @@ func TestUrHarnessWorkEarlierUsesRunAndCursor(t *testing.T) {
 	fake.queue(0, true)
 	wait()
 }
+
+// The person may be needed while the run's other agents are working. Show
+// minute-old waits once and keep untrusted control sequences out of the line.
+func TestUrHarnessParallelStatus(t *testing.T) {
+	waits := []sidecar.HarnessWaitRecord{
+		{On: "your approval to push", DurationMs: 240000},
+		{On: "an earlier write", DurationMs: 59999},
+	}
+	view := &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWorking, RunningCount: 3, NeedsYou: 1, Waits: waits}
+	line := urHarnessWorkStatus(view, nil)
+	if !strings.Contains(line, "Working · 1 waiting on you · 3 running · waiting on your approval to push · 4 min") ||
+		strings.Contains(line, "earlier write") {
+		t.Fatal(line)
+	}
+	program := urProgramStatusText(&sidecar.ProgramStatus{Busy: view.Busy, RunningCount: view.RunningCount, NeedsYou: view.NeedsYou, Waits: waits})
+	if !strings.Contains(program, "1 waiting on you") || !strings.Contains(program, "3 running") || strings.Contains(program, "earlier write") {
+		t.Fatal(program)
+	}
+}

@@ -20,6 +20,8 @@
 //	                           (G-SRCH-parallel's load test records them; a review extends them)
 //	search_signer_screen       the screen's addresses, each with its list's source and fetch time (SRCH-M13-05)
 //
+//	search_signer_operator_stop the latest platform operator revision, apart from the watcher's stop (QD-2004)
+//
 // Every value is the signer's alone: the payee lives only in its Redis, with the ticket, until the broker answers the
 // authorization's report (tickets.go).
 
@@ -142,6 +144,18 @@ func SearchSignerMigrations() []*operator.Migration {
 			Sql: `
 				CREATE INDEX search_signer_screen_address ON search_signer_screen (address)
 			`,
+		},
+		{
+			Id: "search_signer_operator_stop",
+			Sql: `
+                CREATE TABLE search_signer_operator_stop (
+                    singleton boolean PRIMARY KEY CHECK (singleton),
+                    revision bigint NOT NULL CHECK (revision >= 0),
+                    reason text NOT NULL,
+                    CHECK (reason = CASE WHEN revision % 2 = 1 THEN 'operator' ELSE '' END)
+                );
+                INSERT INTO search_signer_operator_stop (singleton, revision, reason) VALUES (true, 0, '')
+            `,
 		},
 	}
 }

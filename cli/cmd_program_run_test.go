@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -105,11 +106,12 @@ func TestUrProgramRunInputs(t *testing.T) {
 	tty := &testTty{lines: []string{"2026-12-14"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	id := program.Id.String()
-	if code := cli.main(t.Context(), []string{"ur", "program", "run", id, "--input=goal=Sales = north", "--input=notes=" + notes}); code != urExitOk {
+	if code := cli.main(t.Context(), []string{"ur", "program", "run", id, "--deadline=2030-05-02T14:00:00-05:00", "--input=goal=Sales = north", "--input=notes=" + notes}); code != urExitOk {
 		t.Fatalf("run exit %d, stderr %q", code, stderr.String())
 	}
 	calls := fake.calls()
 	if len(calls) != 1 || calls[0].Program != program.Id || calls[0].Enclave != "" || !calls[0].Confirmed ||
+		!calls[0].Deadline.Equal(time.Date(2030, 5, 2, 19, 0, 0, 0, time.UTC)) ||
 		len(calls[0].Inputs) != 3 || calls[0].Inputs["goal"] != "Sales = north" || calls[0].Inputs["week"] != "2026-12-14" ||
 		calls[0].Inputs["notes"] != "north: 12\nsouth: 9\n" {
 		t.Fatalf("program.run asked %+v", calls)
@@ -142,6 +144,7 @@ func TestUrProgramRunInputs(t *testing.T) {
 		message string
 		daemon  bool
 	}{
+		{args: []string{"--deadline=2030-05-02T14:00:00-05:00", "--enclave=build-box"}, message: "--deadline cannot be sent to an enclave"},
 		{args: []string{"--input=goal=Sales", "--input=notes=" + notes}, message: "input week is missing (Which week?)"},
 		{args: []string{"--input=goal", "--input=week=2026-12-07", "--input=notes=" + notes}, message: "--input takes <name>=<value>"},
 		{args: []string{"--input=goal=a", "--input=goal=b", "--input=week=2026-12-07", "--input=notes=" + notes}, message: "given twice"},

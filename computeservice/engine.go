@@ -140,6 +140,8 @@ type ComputeEngineDeps struct {
 	testHandlers map[string]ComputeHandler
 	// A test's admission checks, run after the registered ones.
 	testAdmissionChecks []ComputeAdmissionCheck
+	// A synthetic primary's current stop. Production always reads compute_chain_stop.
+	testPaymentStopped func(context.Context) (bool, error)
 	// A test's catalog versions, in place of compute_catalog_version over Env (broker_catalog.go).
 	testCatalogStore computeCatalogVersionStore
 	// A test's abuse holds, in place of compute_abuse_hold over Env (abuse_hold.go).
@@ -175,7 +177,8 @@ type ComputeEngine struct {
 	routes          []*ComputeRoute
 	handler         http.Handler
 	// the provider adapters this deployment enables, and their gating (provider_registry.go)
-	providers *ComputeProviderRegistry
+	providers     *ComputeProviderRegistry
+	chutesBalance *ComputeProviderBalanceJob
 	// the newest catalog versions it read (broker_catalog.go)
 	catalog *computeCatalogCache
 	// web search's admission, suspension and report loop (search_admit.go)
@@ -269,6 +272,7 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	// every other path and method, the least specific pattern, so a route's own always wins
 	mux.HandleFunc("/", self.serveUnrouted)
 	self.handler = mux
+	self.startChutesBalance()
 	return self, nil
 }
 

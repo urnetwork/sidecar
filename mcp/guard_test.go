@@ -72,6 +72,12 @@ func TestGuardRefusesItsTable(t *testing.T) {
 
 		{name: "the vault's harness config read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "harness/config.json")},
 		{name: "the vault's harness config written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "harness/config.json"), refused: true},
+		{name: "read a personal draft", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "drafts/synthetic"), refused: true},
+		{name: "search personal drafts", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoSearch, "", "drafts"), refused: true},
+		{name: "list personal drafts", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoList, "", "drafts/"), refused: true},
+		{name: "delete a personal draft", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoDelete, "", "drafts/synthetic"), refused: true},
+		{name: "write a personal draft", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "drafts/synthetic"), refused: true},
+		{name: "general repo named drafts", target: testRepoTarget(general, McpRepoRead, "", "drafts/synthetic")},
 		{name: "another vault path written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "notes/x")},
 
 		{name: "a mailbox's vault entry read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "vault/m1"), refused: true},

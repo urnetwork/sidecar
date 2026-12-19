@@ -282,8 +282,20 @@ var mcpGuardRows = []mcpGuardRow{
 	{
 		refusal: NewMcpError(McpCodeRefused, "MCP never writes the vault's harness config: run ur install in your own terminal", false),
 		refuses: func(target *McpTarget) bool {
-			return target.Kind == McpTargetRepo && target.repoWrite() && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
-				strings.HasPrefix(target.Path, mcpVaultHarnessPrefix)
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
+				(sidecar.ThreadArchiveProtectedPath(target.Path) || target.repoWrite() && strings.HasPrefix(target.Path, mcpVaultHarnessPrefix))
+		},
+	},
+	{
+		refusal: NewMcpError(McpCodeRefused, "MCP never reaches editor drafts", false),
+		refuses: func(target *McpTarget) bool {
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && (target.Path == "drafts" || strings.HasPrefix(target.Path, "drafts/"))
+		},
+	},
+	{
+		refusal: NewMcpError(McpCodeRefused, "host reports are private to the person", false),
+		refuses: func(target *McpTarget) bool {
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && (target.Path == "hosts" || strings.HasPrefix(target.Path, "hosts/"))
 		},
 	},
 	{

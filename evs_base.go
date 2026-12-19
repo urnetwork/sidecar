@@ -60,6 +60,9 @@ func (self *EvsRepo) Base(ctx context.Context, args *EvsBaseArgs) (*EvsBaseResul
 	}
 	seen := map[string]bool{}
 	for _, path := range args.Paths {
+		if err := self.checkThreadArchive(ctx, path); err != nil {
+			return nil, err
+		}
 		if _, err := evsPathNames(path); err != nil {
 			return nil, err
 		}

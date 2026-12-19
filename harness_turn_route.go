@@ -52,6 +52,7 @@ func (self *harnessTurnRoute) open(ctx context.Context, selection *InferCatalogR
 	child, cancel := context.WithCancel(watched)
 	attempt := &harnessTurnAttempt{charge: call.turnCharge, selection: selection, hold: hold, hedge: hedge, cancel: cancel, cacheBody: cacheBody,
 		key: harnessTiming(selection.Entry, self.tokens)}
+	attempt.key.effort = selection.Effort
 	expected := selection
 	if _, ok := self.agent.harness.router.(harnessSelectionRouter); !ok {
 		expected = nil

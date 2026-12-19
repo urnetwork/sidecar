@@ -194,6 +194,8 @@ type InferManifestModel struct {
 	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Measured amplifier settings travel with the signed row.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// Whether it gives structured output, LiteRT-LM's LLGuidance mode (§6.5).
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in: text, and image where it reads images.
@@ -417,6 +419,9 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 	}
 	fault := func(format string, a ...any) error {
 		return inferManifestFault("the model %s: %s", self.Model, fmt.Sprintf(format, a...))
+	}
+	if !self.Amplifiers.valid(self.ContextWindow, self.Efforts) {
+		return fault("invalid amplifier settings")
 	}
 	if _, _, valid := inferHarnessStrength(self.HarnessStrength, self.Measured, self.MeasuredOn, false, self.LegacyHarness); !valid || !self.HarnessSettings.valid() || !self.HarnessSettings.supports(self.Efforts) || self.LegacyHarness != "" && self.HarnessSettings != nil {
 		return fault("unknown harness strength")

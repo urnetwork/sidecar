@@ -39,7 +39,9 @@ type SettingDecision struct {
 // Only optional structure can be retired. No policy or evidence can switch off a boundary.
 func optionalSetting(name string) bool {
 	switch name {
-	case "step_checks", "fresh_retries", "parse_gates", "command_syntax", "no_progress_turns", "cost_stop_nano_usd",
+	case "phase_only", "deadline_drift", "deadline_correction", "deadline_wrap", "deadline_effort",
+		"delayed_results", "park_calls", "ask_and_continue", "jobs", "push_child_answers",
+		"step_checks", "fresh_retries", "parse_gates", "command_syntax", "no_progress_turns", "cost_stop_nano_usd",
 		"fresh_sessions", "refuse_later", "step_reviews", "typed_tools", "summary_reminders", "plan_reminders",
 		"batch_reminders", "deadline_reminders", "require_intent", "require_asks", "require_passes", "taught_prompt", "guards",
 		"teacher_pack", "tuned_prompt", "memory", "question_cap", "phase_steers":

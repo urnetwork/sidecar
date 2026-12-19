@@ -17,12 +17,24 @@ const (
 // The tool's name, as the Harness registers it.
 const inferModelsListToolName = "models_list"
 
+// A tool reports public estimates and measurements only. Member choices,
+// combinations, disclosure texts and provider-supplied prose stay out of it.
+type inferModelsListTag struct {
+	Display   string `json:"display,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Projected bool   `json:"projected"`
+	Measured  string `json:"measured,omitempty"`
+}
+
 // One model as models_list gives it.
 type inferModelsListEntry struct {
-	PlanName        string                `json:"plan_name,omitempty"`
-	ModelsAtMs      int64                 `json:"models_at_ms,omitempty"`
-	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
-	MeasuredOn      string                `json:"measured_on,omitempty"`
+	PlanName        string                            `json:"plan_name,omitempty"`
+	ModelsAtMs      int64                             `json:"models_at_ms,omitempty"`
+	Local           bool                              `json:"local"`
+	Free            bool                              `json:"free"`
+	Tags            map[PickerTask]inferModelsListTag `json:"tags"`
+	HarnessSettings *HarnessModelSettings             `json:"harness_settings,omitempty"`
+	MeasuredOn      string                            `json:"measured_on,omitempty"`
 	// The canonical name at its default effort, or the first effort the agent may call it at, plain or between the
 	// markers.
 	Name     string       `json:"name"`

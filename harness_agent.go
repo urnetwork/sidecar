@@ -38,12 +38,39 @@ import (
 
 // §7.4's spec of an agent.
 type HarnessAgentSpec struct {
+	// Inherited from a later step by the native launch path only.
+	laterStep bool
+	// Signed duration from the program manifest. Only the entry agent
+	// receives these settings, children inherit their own bounded clocks.
+	programWindow     time.Duration
+	programItemWindow time.Duration
+	continuousProgram bool
+	programStart      bool
+	// A default absolute bound below the person's and the program's deadline.
+	Deadline time.Time
+	// The type is chosen by the person or the program, never inferred from a prompt.
+	Task   string
+	picked bool
+	// A single advisory upon opening an allowed row below the recommendation threshold.
+	pickWarning string
+	// Restricts a prompt to reads until the person accepts the plan.
+	PlanFirst bool
+	// Keep a single workspace when the bench suggests concurrent attempts.
+	SingleAttempt bool
+	// Set only by a native launch, never taken from an agent or user command.
+	attemptDir string
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
 	// Registered at start (§20.5); empty takes the harness config's default.
 	Name string
 	// A canonical name (§6.3), or an alias.
 	Model string
+	// Only the person can pair a mentor or choose a fallback. Neither is accepted on agent_launch.
+	Mentor                  string
+	MentorLabelAcknowledged bool
+	Fallback                string
+	// A person-supplied command, run only inside the enclave profile.
+	Test string
 	// local or enclave; empty reads the Harness's own, local on a device and enclave in an enclave's Harness.
 	Profile HarnessProfile
 	// A subset of the profile's tools; empty takes the profile's whole set within the tool budget.
@@ -129,21 +156,33 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
+	// Accessed only by the serialized turn loop.
+	pickWarningShown bool
 	// Exact personal choices, inherited by a program’s children.
-	programPlans  map[string]string
-	parkedWorkers sync.WaitGroup
-	paths         []string
-	harness       *Harness
-	id            Id
-	statusCardId  Id
-	name          string
-	spec          *HarnessAgentSpec
-	profile       HarnessProfile
-	run           *HarnessRun
-	workspace     *harnessWorkspace
-	workspaceRef  *harnessWorkspaceRef
-	branches      []harnessChildBranch
-	lastBranches  []harnessChildReport
+	programPlans map[string]string
+	// Pending person edits, guarded by stateLock.
+	fileNotices map[fileIdentity]*fileAgentNotice
+	// Active in the program's entry agent alone. Never copied into a manifest or a continuation.
+	refinement        *InferCatalogResolution
+	refinementStarted bool
+	refinedText       string
+	restrictedProgram bool
+	deadline          harnessDeadlineState
+	delivery          harnessDelivery
+	reader            *harnessReaderSchema
+	parkedWorkers     sync.WaitGroup
+	paths             []string
+	harness           *Harness
+	id                Id
+	statusCardId      Id
+	name              string
+	spec              *HarnessAgentSpec
+	profile           HarnessProfile
+	run               *HarnessRun
+	workspace         *harnessWorkspace
+	workspaceRef      *harnessWorkspaceRef
+	branches          []harnessChildBranch
+	lastBranches      []harnessChildReport
 	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
 	threadCheck harnessThreadCheck
 	toolSet     *harnessToolSet
@@ -165,7 +204,8 @@ type harnessAgent struct {
 	// the strength the context was built for (harness_strength_dispatch.go)
 	strength HarnessStrength
 	// Immutable for the lifetime of this run.
-	controls HarnessModelSettings
+	controls         HarnessModelSettings
+	deadlineDefaults HarnessDeadlineDefaults
 	// the run's cache salt line, which a change in strength's skill section starts with
 	saltLine string
 	// the sections the run's strength changes gave, which a branch from before the newest carries
@@ -195,7 +235,22 @@ type harnessAgent struct {
 	// an item the loop paused before, when the app left the foreground
 	paused *harnessPause
 	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
-	workPlanReminder  agentWorkPlanReminder
+	workPlanReminder agentWorkPlanReminder
+	// Owned by the active prompt, including while it is parked.
+	amplifier harnessAmplifier
+	// The immutable teacher pack whose lines this prompt actually advertised.
+	taught   HarnessTeacherPack
+	guidance harnessRepositoryGuidance
+	// Set by the first enclave prompt and retained for subsequent checks.
+	environmentRead bool
+	repositoryTest  string
+	enclaveDir      string
+	// Authenticated person messages, protected by stateLock.
+	memory            harnessMemoryPrompt
+	planning          harnessPlanning
+	personMessages    []harnessPersonMessage
+	personBytes       int
+	mentor            harnessMentor
 	lastGraphReminder string
 	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
 	questionPrompt harnessQuestionPromptPosition
@@ -233,8 +288,12 @@ type harnessAgent struct {
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
+	// The completed prompt's independent check. Never read another agent's live amplifier.
+	lastCheckPassed bool
+	lastTypedPassed bool
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
-	promptProgram *harnessPromptProgram
+	promptProgram  *harnessPromptProgram
+	ordinaryPrompt bool
 }
 
 // Starts an agent on spec: registered, its run opened, its workspace made, its tools picked within the tool budget and
@@ -286,16 +345,20 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
-	step      *harnessStepReceipt
-	paths     []string
-	workspace string
 	// Present only on a program’s checked entry.
 	programPlans map[string]string
-	continuation *HarnessContinuation
-	parent       *harnessAgent
-	depth        int
-	taintReasons []RunTaintReason
-	marks        HarnessMark
+	// Set by the program runner only after checking consent against the live catalog.
+	refinement        *InferCatalogResolution
+	restrictedProgram bool
+	reader            *harnessReaderSchema
+	step              *harnessStepReceipt
+	paths             []string
+	workspace         string
+	continuation      *HarnessContinuation
+	parent            *harnessAgent
+	depth             int
+	taintReasons      []RunTaintReason
+	marks             HarnessMark
 	// the child's root link, its parent's run and the node it launched from
 	link *HarnessPiLink
 	// what the child takes from its parent's head, read at the launch (harness_cache_affinity.go)
@@ -308,12 +371,20 @@ func (self *Harness) modelEntry(ctx context.Context, model string) (*InferCatalo
 	if err != nil {
 		return nil, err
 	}
-	return catalog.Resolve(model, "")
+	selection, err := catalog.Resolve(model, "")
+	if err != nil {
+		return nil, err
+	}
+	return selection, nil
 }
 
 // NewAgent, Continue and Launch.
 func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, start *harnessAgentStart) (*harnessAgent, error) {
 	continuation := start.continuation
+	spec, err := self.resolveTask(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
 	if spec == nil || spec.Model == "" {
 		return nil, fmt.Errorf("%w: no model", ErrHarnessSpecInvalid)
 	}
@@ -366,21 +437,38 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	standingInstructions, err := self.standingInstructions(ctx)
+	snapshot, err := self.runInstructions(ctx)
 	if err != nil {
 		return nil, err
+	}
+	spec, err = snapshot.withHedge(spec)
+	if err != nil {
+		return nil, err
+	}
+	var deadlineDefaults HarnessDeadlineDefaults
+	if snapshot.Deadline != nil {
+		if !snapshot.Deadline.valid() {
+			return nil, errHarnessDeadlineDefaults
+		}
+		deadlineDefaults = *snapshot.Deadline
 	}
 	resolution, err := self.turnModelEntry(ctx, spec.Model)
 	if err != nil {
 		return nil, err
 	}
+	standingInstructions := snapshot.Text
+	spec = self.mentorForStart(ctx, spec, resolution, snapshot.mentors)
 	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
 	strength := self.selectionStrength(resolution)
 	controls := self.selectedSettings(resolution)
 	skillText = self.withThreadGuidance(strength, controls, skillText)
-	toolSet, err := scheduled.toolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
+	toolSet, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
+		return nil, err
+	}
+	toolSet.editFormat(resolution.Entry.Amplifiers.EditFormat)
+	if err := self.addMentor(ctx, spec, resolution, toolSet, harnessStrengthSkillText(strength, skillText)); err != nil {
 		return nil, err
 	}
 	// a launched child on its parent's model declares its parent's head where it can (harness_cache_affinity.go)
@@ -427,6 +515,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy.Program = program
 	lifeCtx, lifeCancel := context.WithCancel(scheduled.modelContext(context.Background(), spec.Model))
 	agent := &harnessAgent{
+		refinement:   start.refinement,
+		reader:       start.reader,
+		enclaveDir:   spec.attemptDir,
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
@@ -436,17 +527,19 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		profile:      profile,
 		run:          run,
 		workspace:    workspaceRef.workspace, workspaceRef: workspaceRef,
-		toolSet:     toolSet,
-		subscribers: newHarnessSubscribers(self.settings, self.log),
-		maxTurns:    maxTurns,
-		lifeCtx:     lifeCtx,
-		lifeCancel:  lifeCancel,
-		model:       resolution.Name,
-		strength:    strength,
-		controls:    controls,
-		idle:        make(chan struct{}),
-		paths:       slices.Clone(start.paths), parent: start.parent, step: start.step,
-		depth: max(start.depth, 1),
+		toolSet:          toolSet,
+		subscribers:      newHarnessSubscribers(self.settings, self.log),
+		maxTurns:         maxTurns,
+		lifeCtx:          lifeCtx,
+		lifeCancel:       lifeCancel,
+		model:            resolution.Name,
+		strength:         strength,
+		controls:         controls,
+		deadlineDefaults: deadlineDefaults,
+		idle:             make(chan struct{}),
+		parent:           start.parent, step: start.step, paths: slices.Clone(start.paths),
+		restrictedProgram: start.restrictedProgram,
+		depth:             max(start.depth, 1),
 	}
 	for _, name := range head.tools.names {
 		if _, _, held := toolSet.tool(name); !held {
@@ -454,11 +547,12 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		}
 	}
 	if newPromptProgram {
+		agent.ordinaryPrompt = true
 		agent.promptProgram = &harnessPromptProgram{}
 	}
 	close(agent.idle)
 	if start.parent != nil && workspaceRef != start.parent.workspaceRef {
-		if err := agent.copyParentBranches(ctx, start.parent); err != nil {
+		if err := agent.admitParentBranches(ctx, start.parent); err != nil {
 			workspaceRef.release()
 			lifeCancel()
 			return nil, err
@@ -580,9 +674,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		return err
 	}
 	if continuation == nil {
-		return self.journalProgramProblems(ctx)
+		if err := self.journalProgramProblems(ctx); err != nil {
+			return err
+		}
 	}
-	return nil
+	return self.journalThreadOpening(ctx, resolution)
 }
 
 // Checks every system message against the journal's item format before any is written, so a declaration that cannot
@@ -819,28 +915,43 @@ func (self *harnessAgent) Prompt(ctx context.Context, text string, images [][]by
 // Starts a run on text and images from origin, refused while running. Text from an origin that is not trusted taints
 // the run before the run starts, so a failed taint refuses the prompt.
 func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) error {
+	_, err := self.promptWithIdle(ctx, origin, text, images)
+	return err
+}
+
+// Bind a caller waiting for this particular prompt to its completion,
+// even if another prompt is admitted before the caller resumes.
+func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (<-chan struct{}, error) {
 	runCtx, err := self.startRun()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := self.admit(ctx, origin); err != nil {
 		self.endRun()
-		return err
+		return nil, err
 	}
+	requested := self.harness.clock.Now()
+	// No run can finish and replace this channel before its owner is launched.
+	self.stateLock.Lock()
+	idle := self.idle
+	self.stateLock.Unlock()
 	record := self.promptProgramStart(origin, text)
 	go func() {
 		// a new session's prompt program is recorded before its run journals anything more, so the record's write
 		// never meets the run's own appends; the reply to the prompt never waits on the vault (QD-1647)
 		self.recordPromptProgram(runCtx, record)
-		self.runPrompt(runCtx, &harnessInput{text: text, images: images, origin: origin})
+		self.runPrompt(runCtx, &harnessInput{requested: requested, text: text, images: images, origin: origin})
 	}()
-	return nil
+	return idle, nil
 }
 
 // Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model.
 func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin) error {
 	if origin != nil && origin.Kind == HarnessOriginSchedule && (origin.schedule == nil || self.run == nil || self.run.schedule != origin.schedule) {
 		return ErrProgramScheduleRefused
+	}
+	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && ctx.Err() == nil {
+		self.harness.hosts.personActive()
 	}
 	if origin.Trusted() {
 		return nil
@@ -1165,12 +1276,13 @@ func (self *harnessAgent) waitWorkClosed() {
 
 // What a run was started on, and where it came from.
 type harnessInput struct {
-	wake   bool
-	job    string
-	step   *harnessStepReceipt
-	text   string
-	images [][]byte
-	origin *HarnessOrigin
+	requested time.Time
+	wake      bool
+	job       string
+	step      *harnessStepReceipt
+	text      string
+	images    [][]byte
+	origin    *HarnessOrigin
 }
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.

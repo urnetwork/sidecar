@@ -217,7 +217,7 @@ func TestSearchSignerStoreFailureSignsNothing(t *testing.T) {
 	}
 }
 
-// MG-S1: every step an additive statement with an id, the five tables §14.4 names, and no column naming a network,
+// MG-S1: every step an additive statement with an id, the six tables §14.4 names, and no column naming a network,
 // sidecar, agent, payee or ticket.
 func TestSearchSignerMigrationsAreMgS1(t *testing.T) {
 	migrations := SearchSignerMigrations()
@@ -247,7 +247,7 @@ func TestSearchSignerMigrationsAreMgS1(t *testing.T) {
 			tables = append(tables, match[1])
 		}
 	}
-	want := []string{"search_signer_nonce", "search_signer_day", "search_signer_cursor", "search_signer_facilitator", "search_signer_screen"}
+	want := []string{"search_signer_nonce", "search_signer_day", "search_signer_cursor", "search_signer_facilitator", "search_signer_screen", "search_signer_operator_stop"}
 	if strings.Join(tables, ",") != strings.Join(want, ",") {
 		t.Fatalf("MG-S1 creates %v, want %v", tables, want)
 	}

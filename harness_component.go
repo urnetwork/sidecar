@@ -40,6 +40,8 @@ type HarnessSources struct {
 	Untaken HarnessUntaken
 	// PROG's record of a new session's prompt program (program_session.go).
 	Programs HarnessPrograms
+	// Attached session or managed Harness resolver for confirmed Finish calls.
+	ThreadRunner ThreadFinishRunner
 }
 
 // An owner's installer: sets its own sources, reading the Sidecar at use, never while it installs.
@@ -92,6 +94,7 @@ func installHarnessSources(sidecar *Sidecar, registrations []*harnessSourcesRegi
 			{name: "Foreground", was: sources.Foreground, isNow: attempt.Foreground},
 			{name: "Untaken", was: sources.Untaken, isNow: attempt.Untaken},
 			{name: "Programs", was: sources.Programs, isNow: attempt.Programs},
+			{name: "ThreadRunner", was: sources.ThreadRunner, isNow: attempt.ThreadRunner},
 		} {
 			if field.was != nil && field.was != field.isNow {
 				replaced = append(replaced, field.name)
@@ -358,6 +361,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		SkillSettings: sidecar.settings.Skill,
 		Programs:      sources.Programs,
 		Threads:       newHarnessSidecarThreads(sidecar, settings.Threads),
+		ThreadRunner:  sources.ThreadRunner,
 
 		QuestionSafetyInputs: sidecar.SafetyInputs,
 		// the person's list, where it applies, for the live check before every model call (scrub_sidecar.go)
@@ -366,6 +370,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if err != nil {
 		return nil, err
 	}
+	harness.hosts = sidecar.nativeHarnessHosts(harness)
 	if hasObserver {
 		observed.bind(harness)
 	}
@@ -403,6 +408,7 @@ func (self *Sidecar) Harness() (*Harness, error) {
 	component.addOnce.Do(func() {
 		_, component.addErr = self.AddComponent(component.component)
 		if component.addErr == nil {
+			self.watchFileSaves()
 			// the runs a daemon held open when it stopped are taken up again (harness_reopen.go)
 			go func() {
 				if _, err := component.harness.Reopen(self.ctx); err != nil {

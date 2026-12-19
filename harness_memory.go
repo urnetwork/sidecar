@@ -1,0 +1,290 @@
+//go:build !ios_extension && !sidecar_http
+
+// Recall and admission (§31.12, §33.7). Success notes use the actual
+// result and the person's task. A model may propose a quoted preference,
+// and cannot commit it, supply a new source or bypass a later taint.
+package sidecar
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+// The literal preference must come from the identified person message.
+const HarnessToolMemoryNote = "memory_note"
+
+// The operation requires a real private vault and a verified source.
+var errHarnessMemorySource = errors.New("memory_note requires an untainted run and exact words from the person's source message")
+
+// Register on the local profile. Standalone harnesses without a member
+// network have no private memory file.
+func init() {
+	RegisterHarnessTool(&HarnessToolSpec{Name: HarnessToolMemoryNote, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true,
+		New: func(harness *Harness) (HarnessTool, error) {
+			if _, ok := harness.network.(*harnessSidecarNetwork); !ok {
+				return nil, ErrHarnessToolOff
+			}
+			return &harnessAgentTool{
+				harness: harness, name: HarnessToolMemoryNote, tier: HarnessToolTierWrite,
+				description: "Returns a pending preference. Quote the person's correction exactly, with why, how to apply it and source message id or latest. It is remembered only after a successful check or explicit approval.",
+				schema:      []byte(`{"type":"object","properties":{"text":{"type":"string"},"why":{"type":"string"},"how":{"type":"string"},"source":{"type":"string"}},"required":["text","why","how","source"],"additionalProperties":false}`),
+				execute:     harnessMemoryNote,
+			}, nil
+		}})
+}
+
+// A prompt's recalled vault and proposals. Access runs in the owning turn,
+// including the sequential memory_note tool.
+type harnessMemoryPrompt struct {
+	vault  Id
+	task   harnessPersonMessage
+	notes  []HarnessMemoryEntry
+	saved  []HarnessMemoryEntry
+	repair harnessRepairHistory
+}
+
+// Proposals are staged only. A taint later in the prompt still excludes them.
+func harnessMemoryNote(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, args []byte) (*HarnessToolResult, error) {
+	var in struct {
+		Text   string `json:"text"`
+		Why    string `json:"why"`
+		How    string `json:"how"`
+		Source string `json:"source"`
+	}
+	if harnessDesignArgs(args, &in) != nil || !caller.mayRemember() || caller.memory.vault == (Id{}) {
+		return nil, errHarnessMemorySource
+	}
+	settings := caller.harness.settings
+	if strings.TrimSpace(in.Text) == "" || strings.TrimSpace(in.Why) == "" || strings.TrimSpace(in.How) == "" ||
+		strings.ContainsAny(in.Text+in.Why+in.How, "\n\r") || len(in.Text)+len(in.Why)+len(in.How) > settings.MemoryPreferenceByteCount ||
+		len(caller.memory.notes) >= settings.MemoryRecordCount {
+		return nil, errHarnessMemorySource
+	}
+	source := func() string {
+		caller.stateLock.Lock()
+		defer caller.stateLock.Unlock()
+		for i, message := range slices.Backward(caller.personMessages) {
+			if in.Source == message.id || in.Source == "latest" && i == len(caller.personMessages)-1 {
+				if strings.Contains(message.text, in.Text) {
+					return message.id
+				}
+				break
+			}
+		}
+		return ""
+	}()
+	if source == "" {
+		return nil, errHarnessMemorySource
+	}
+	caller.memory.notes = append(caller.memory.notes, HarnessMemoryEntry{Id: NewId(), Run: caller.run.Id(), Source: source, Kind: harnessMemoryPreference, Text: in.Text, Why: in.Why, How: in.How, TimeMillis: caller.harness.clock.Now().UnixMilli()})
+	return &HarnessToolResult{Text: "Preference pending a successful check or the person's approval.", Trust: HarnessToolTrusted}, nil
+}
+
+// Keep only actual words, case-folded, and count a repeated one once.
+func harnessMemoryWords(text string) map[string]bool {
+	terms := map[string]bool{}
+	for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsNumber(r) && !unicode.IsLetter(r) }) {
+		terms[word] = true
+	}
+	return terms
+}
+
+// Rank by Jaccard overlap, then recency. With equal scores and times,
+// preserve the vault's order. A task with no common terms adds no memory.
+func harnessRankMemory(entries []HarnessMemoryEntry, task string, preferences bool) []HarnessMemoryEntry {
+	terms := harnessMemoryWords(task)
+	scores := map[Id]float64{}
+	var ranked []HarnessMemoryEntry
+	for _, entry := range entries {
+		if (entry.Kind == harnessMemoryPreference) != preferences {
+			continue
+		}
+		words := harnessMemoryWords(entry.Text + " " + entry.Why)
+		common := 0
+		for word := range words {
+			if terms[word] {
+				common++
+			}
+		}
+		if common == 0 && !preferences {
+			continue
+		}
+		scores[entry.Id] = float64(common) / float64(max(1, len(words)+len(terms)-common))
+		ranked = append(ranked, entry)
+	}
+	slices.SortStableFunc(ranked, func(a, b HarnessMemoryEntry) int {
+		if order := cmp.Compare(scores[b.Id], scores[a.Id]); order != 0 {
+			return order
+		}
+		return cmp.Compare(b.TimeMillis, a.TimeMillis)
+	})
+	return ranked
+}
+
+// Keep whole notes and never split a code point or trust marker.
+func harnessMemorySection(label string, entries []HarnessMemoryEntry, count, limit int) string {
+	if count <= 0 || limit <= 0 {
+		return ""
+	}
+	var text strings.Builder
+	for _, entry := range entries {
+		line := entry.recallText()
+		if text.Len()+len(line)+1 > limit {
+			continue
+		}
+		text.WriteString(line)
+		text.WriteByte('\n')
+		count--
+		if count == 0 {
+			break
+		}
+	}
+	if text.Len() == 0 {
+		return ""
+	}
+	return HarnessUntrustedText(label, text.String()) + "\n"
+}
+
+// Recall the most relevant successes within the actual model's working
+// budget. Preferences keep their independent newest-first limit.
+func harnessMemoryContext(memory *HarnessMemory, task string, settings *HarnessSettings, room int, recall bool) string {
+	if memory == nil || memory.Disabled || room <= 0 {
+		return ""
+	}
+	var preferences []HarnessMemoryEntry
+	for _, entry := range memory.Entries {
+		if entry.Kind == harnessMemoryPreference {
+			preferences = append(preferences, entry)
+		}
+	}
+	text := harnessMemorySection("the person's preferences", preferences, len(preferences), min(room, settings.MemoryPreferencesByteCount))
+	if recall {
+		text += harnessMemorySection("memory", harnessRankMemory(memory.Entries, task, false), settings.MemoryRecallCount, room-len(text))
+	}
+	if len(preferences) > 0 {
+		text += harnessMemorySection("preferences relevant to this request", harnessRankMemory(preferences, task, true), len(preferences), min(room-len(text), settings.MemoryPreferenceByteCount))
+	}
+	if len(text) > room {
+		return ""
+	}
+	return text
+}
+
+// Only a private member's direct prompt reads memory. Another agent cannot
+// fetch a member's preferences by supplying a task to a child.
+func (self *harnessAgent) recallMemory(ctx context.Context, origin *HarnessOrigin, task string, messages *[]*HarnessPiMessage) error {
+	self.memory = harnessMemoryPrompt{}
+	source, ok := self.harness.network.(*harnessSidecarNetwork)
+	if !ok || self.profile != HarnessProfileLocal || origin == nil || origin.Kind != HarnessOriginPerson || self.parent != nil {
+		return nil
+	}
+	memory, err := source.sidecar.HarnessMemory(ctx)
+	if err != nil || memory.Disabled {
+		return nil
+	}
+	self.memory.vault = memory.Vault
+	model, err := self.harness.modelEntry(ctx, self.currentModel())
+	if err != nil {
+		return nil
+	}
+	settings := self.harness.settings
+	budget, _ := harnessWorkingBudget(settings, model.Entry)
+	room := int(max(0, budget-self.contextTokens()))*settings.TokenEstimateByteCount - len(task)
+	text := harnessMemoryContext(memory, task, settings, room, self.controls.Memory.enabled(!self.weakHarness()))
+	if text == "" {
+		return nil
+	}
+	if err := self.run.Mark(ctx, HarnessMarkPrivate); err != nil {
+		return err
+	}
+	return self.steerAmplifier(ctx, nil, text, messages)
+}
+
+// A later private reader or tainted call invalidates all earlier proposals.
+func (self *harnessAgent) mayRemember() bool {
+	return self.profile == HarnessProfileLocal && self.parent == nil && !self.run.Tainted() && !self.run.readerTargets.any()
+}
+
+// Keep a compact record of the actual work. Redaction must happen before
+// shortening the text or the last credential could be cut into an unrecognizable prefix.
+func (self *harnessMemoryStore) checkedEntry(entry HarnessMemoryEntry, limit int) (HarnessMemoryEntry, error) {
+	if limit <= 0 {
+		return HarnessMemoryEntry{}, errHarnessMemoryInvalid
+	}
+	if err := self.redact(&entry); err != nil {
+		return HarnessMemoryEntry{}, err
+	}
+	for _, field := range []*string{&entry.Text, &entry.Why, &entry.How} {
+		*field = strings.ToValidUTF8((*field)[:min(len(*field), limit)], "")
+	}
+	if strings.TrimSpace(entry.Text) == "" {
+		return HarnessMemoryEntry{}, errHarnessMemoryInvalid
+	}
+	return entry, nil
+}
+
+// Never store the worker's free-form summary. A repair is identified from
+// check history. The preference source, task and evidence are redacted on write.
+func (self *harnessAgent) finishMemory(ctx context.Context) {
+	source, ok := self.harness.network.(*harnessSidecarNetwork)
+	if !ok || self.memory.vault == (Id{}) || !self.mayRemember() {
+		return
+	}
+	store, err := source.sidecar.memoryStore()
+	if err != nil || store.place.vaultId != self.memory.vault {
+		return
+	}
+	settings := self.harness.settings
+	notes := slices.Clone(self.memory.notes)
+	for i := range notes {
+		if err := store.redact(&notes[i]); err != nil {
+			return
+		}
+	}
+	checked := self.amplifier.checks.status == "passed"
+	if len(notes) > 0 && !checked {
+		preview, _ := json.Marshal(notes)
+		approved, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Remember these preferences?", Message: HarnessSanitize(string(preview))})
+		if err != nil || approved == nil || approved.Cancelled || approved.Confirmed == nil || !*approved.Confirmed {
+			return
+		}
+	}
+	task := self.memory.task
+	if self.memory.repair.failed != "" {
+		if entry, ok := self.memory.repair.entry(self.run.Id(), task, self.amplifier.checks, settings.MemoryEvidenceByteCount); ok {
+			entry.TimeMillis = self.harness.clock.Now().UnixMilli()
+			notes = append(notes, entry)
+		}
+	} else if checked && task.id != "" && settings.MemoryEvidenceByteCount > 0 {
+		kind := harnessMemorySuccess
+		evidence := self.amplifier.checks.detail
+		how := fmt.Sprintf("Verified %d workspace files.", len(self.amplifier.files))
+		if len(self.amplifier.commands) > 0 {
+			how += fmt.Sprintf(" Ran %d commands.", len(self.amplifier.commands))
+		}
+		if len(self.amplifier.files) > 0 {
+			how += "\n" + strings.Join(slices.Sorted(maps.Keys(self.amplifier.files)), ", ")
+		}
+		note, err := store.checkedEntry(HarnessMemoryEntry{Id: NewId(), Run: self.run.Id(), Source: task.id, Kind: kind, Text: task.text, Why: evidence, How: how, TimeMillis: self.harness.clock.Now().UnixMilli()}, settings.MemoryEvidenceByteCount)
+		if err == nil {
+			notes = append(notes, note)
+		}
+	}
+	if len(notes) == 0 || !self.mayRemember() {
+		return
+	}
+	if err := store.append(ctx, self.memory.vault, notes, settings); err == nil {
+		for _, note := range notes {
+			if note.Kind == harnessMemoryPreference {
+				self.memory.saved = append(self.memory.saved, note)
+			}
+		}
+	}
+}

@@ -180,6 +180,8 @@ var (
 type AgentsToolCaller struct {
 	// A native schedule applies the outward test even before an untrusted read.
 	scheduled bool
+	// Typed recipients are checked before a send takes its fast path.
+	readerValues func(...string) bool
 	// The session's agent: the Harness agent's registered name, an MCP session's label or the name it registered;
 	// "" for a session with none, which registers one first.
 	Agent string
@@ -927,7 +929,7 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 	if err != nil {
 		return nil, err
 	}
-	tainted := caller.tainted()
+	tainted := caller.tainted() || caller.readerValues != nil && caller.readerValues(args.To)
 	send := &AgentSendArgs{From: from, Subject: args.Subject, Body: args.Body, Refs: refs, RunId: caller.RunId,
 		ToolCallId: caller.ToolCallId, Tainted: tainted}
 	checkDestination := tainted || caller.scheduled
@@ -985,6 +987,17 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 			send.To, send.ToAddress = "", address
 		}
 	}
+	if !tainted && caller.readerValues != nil {
+		values := []string{string(send.To)}
+		if send.ToAddress != nil {
+			values = append(values, string(send.ToAddress.Name), send.ToAddress.MemberId.String())
+		}
+		if caller.readerValues(values...) {
+			tainted = true
+			send.Tainted = true
+			resolved.outward = resolved.outward || inTeamInbox
+		}
+	}
 	if send.To == from || (send.ToAddress != nil && send.ToAddress.MemberId == place.memberId && send.ToAddress.Name == from) {
 		return nil, fmt.Errorf("%w: a message to yourself", ErrAgentToolArguments)
 	}
@@ -1040,6 +1053,9 @@ func (self *agentsToolSend) taintedArgs(caller *AgentsToolCaller) *AgentTaintedS
 	}
 	if caller.TaintReasons != nil {
 		args.TaintReasons = caller.TaintReasons()
+		if len(args.TaintReasons) == 0 && self.send.Tainted {
+			args.TaintReasons = []RunTaintReason{RunTaintUntrustedData}
+		}
 	}
 	return args
 }
@@ -1645,7 +1661,7 @@ func (self *harnessAgentsTool) caller(call *HarnessCall, callId string) *AgentsT
 	run := call.Run()
 	caller := &AgentsToolCaller{
 		Agent: call.AgentName(), NameFixed: !run.terminalCommand() || run.Id() != (Id{}), Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
-		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.scheduledRequestReasons, scheduled: run.scheduleRestricted,
+		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.scheduledRequestReasons, scheduled: run.scheduleRestricted, readerValues: run.readerValues,
 		Taint: func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
 	}
 	if self.spec.Name == AgentToolFind && self.network != nil {
@@ -1700,7 +1716,7 @@ func (self *harnessAgentsTool) resolve(ctx context.Context, call *HarnessCall, a
 // (ErrAgentSendOutward), so nothing outward runs ungated.
 func (self *harnessAgentsTool) RunTier(call *HarnessCall, args []byte) string {
 	run := call.Run()
-	if run == nil || !run.scheduleRestricted && !run.Tainted() {
+	if run == nil || !run.scheduleRestricted && !run.Tainted() && !run.readerTargets.any() {
 		return self.spec.Tier
 	}
 	if self.spec.Name == AgentToolBroadcast {
@@ -1805,7 +1821,7 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 		tool.description = fmt.Sprintf("Replace your run's work plan with its goal and every step. Keep step ids stable. "+
 			"Set after to the ids a step needs, makes to its outputs and estimate to minutes. A step may request a child agent. "+
 			"Omit steps only for a goal with no steps. Use open_ended for ongoing work and a note for any blocked step. "+
-			"Optional intent fields describe the person's ask, what done looks like, what else to do or offer, and what remains unclear. "+
+			"Describe ask, done, first_pass, deadline and estimate before writing. Rank later items by value per minute and say why each is a do or offer. "+
 			"A goal with intent is at most %d characters. Set goal to null and omit intent fields to clear the plan.", settings.IntentGoalCharCount)
 		tool.schema = fmt.Appendf(nil, `{"type":"object","properties":{`+
 			`"goal":{"type":["string","null"],"maxLength":%d},"open_ended":{"type":"boolean"},%s,`+
