@@ -101,7 +101,7 @@ func (self *harnessAgent) fileProgramBranches(ctx context.Context) {
 		return
 	}
 	origin := self.run.schedule
-	if origin.root != self.run.Id() || !self.run.scheduleRestricted || !origin.activeScheduledCall(self.run) {
+	if origin.root != self.run.Id() || !self.run.scheduleRestricted || !origin.activeScheduledCall(self.run) || !self.sessionHeld(ctx) {
 		return
 	}
 	store := self.harness.threads.store
@@ -120,6 +120,9 @@ func (self *harnessAgent) fileProgramBranches(ctx context.Context) {
 			thread.Next = "Check this branch. The run's commits could not all be verified there."
 		} else {
 			thread.Where.Oid = row.tip
+		}
+		if !self.sessionHeld(ctx) {
+			return
 		}
 		if _, err := store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved}); err != nil {
 			self.harness.log.Warningf("[harness]the program branch could not be filed: %v", err)

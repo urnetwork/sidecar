@@ -213,7 +213,7 @@ func (self *worldAuthState) Repo(principal *sidecar.Principal, repoId sidecar.Id
 	if repoId != world.repoId {
 		return nil, evsservice.EvsAuthDenied
 	}
-	return &evsservice.EvsRepoFacts{Kind: protocol.RepoKind_REPO_KIND_GENERAL, NetworkId: world.networkId}, evsservice.EvsAuthAllowed
+	return &evsservice.EvsRepoFacts{Kind: world.settings.repoKind(), NetworkId: world.networkId}, evsservice.EvsAuthAllowed
 }
 
 func (self *worldAuthState) View(networkId sidecar.Id) (sidecar.GkmAuthView, evsservice.EvsAuthAnswer) {
@@ -258,7 +258,13 @@ func NewWorld(t testing.TB, settings *WorldSettings) *World {
 // The repository, GKM authority and transport are still isolated to this test.
 func NewMemberWorld(t testing.TB, settings *WorldSettings, network, member sidecar.Id) *World {
 	t.Helper()
-	if network == (sidecar.Id{}) || member == (sidecar.Id{}) {
+	return NewMemberRepoWorld(t, settings, network, member, sidecar.NewId())
+}
+
+// Use the designated synthetic vault for the enrolled session claim.
+// Each world still runs its own transport and GKM.
+func NewMemberRepoWorld(t testing.TB, settings *WorldSettings, network, member, repo sidecar.Id) *World {
+	if network == (sidecar.Id{}) || member == (sidecar.Id{}) || repo == (sidecar.Id{}) {
 		t.Fatal("missing fixture enrollment")
 	}
 
@@ -277,7 +283,7 @@ func NewMemberWorld(t testing.TB, settings *WorldSettings, network, member sidec
 	}
 	world := &World{
 		t: t, ctx: ctx, settings: settings, clock: clock, networkId: network, memberId: member,
-		repoId: sidecar.NewId(), authLog: sidecartest.NewFakeGkmAuthLog(), gitPath: gitPath,
+		repoId: repo, authLog: sidecartest.NewFakeGkmAuthLog(), gitPath: gitPath,
 		signers: map[sidecar.Id]*sidecartest.FakeGkmSigner{}, gkmClients: map[sidecar.Id]sidecar.GkmClient{},
 		otherMembers: map[sidecar.Id]sidecar.Id{}, tagged: map[sidecar.Id]bool{},
 	}

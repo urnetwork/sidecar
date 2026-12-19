@@ -16,6 +16,7 @@ import (
 // The initiating and current run, granted destination and one exact thread revision. Nothing
 // here is accepted from an RPC or model. An old approval id alone establishes no authority.
 type programBranchProof struct {
+	agent   *harnessAgent
 	running *HarnessRun
 	store   *ThreadStore
 	owner   threadArchivePlace
@@ -117,7 +118,8 @@ func (self *programBranchProof) admitted(ctx context.Context, view *programSched
 // Re-read the exact record and active grant before each effect and within the final CAS.
 // A failed sync, revoked runner or authority change is a refusal, never a fallback.
 func (self *programBranchProof) current(ctx context.Context) error {
-	if !self.observed() || self.store == nil || ctx.Err() != nil {
+	if !self.observed() || self.store == nil || ctx.Err() != nil ||
+		self.agent == nil || self.agent.run != self.running || !self.agent.holdsProgramSession(ctx, self.owner) {
 		return ErrProgramScheduleRefused
 	}
 	run := self.running
@@ -146,7 +148,7 @@ func (self *programBranchProof) current(ctx context.Context) error {
 	if decision == nil || decision.run != run.Id() || decision.agent != run.AgentId() ||
 		decision.basis == nil || !bytes.Equal(decision.basis.GetApprovalId(), origin.approval[:]) ||
 		decision.member != self.owner.Member || decision.runner != self.owner.Holder || run.Tainted() ||
-		origin.checkWindow(ctx) != nil || !origin.activeScheduledCall(run) {
+		origin.checkWindow(ctx) != nil || !origin.activeScheduledCall(run) || !self.agent.holdsProgramSession(ctx, self.owner) {
 		return ErrProgramScheduleRefused
 	}
 	return nil
@@ -288,7 +290,8 @@ func (self *harnessAgent) finishPreviousProgramBranches(ctx context.Context) {
 	}
 	run := self.run
 	origin := run.schedule
-	if origin.root != run.Id() || ctx.Value(approvalScheduleContextKey{}) != origin || !origin.activeScheduledCall(run) {
+	if origin.root != run.Id() || ctx.Value(approvalScheduleContextKey{}) != origin ||
+		!origin.activeScheduledCall(run) || !self.sessionHeld(ctx) {
 		return
 	}
 	grants := func() []ProgramStandingFinish {
@@ -323,7 +326,7 @@ func (self *harnessAgent) finishPreviousProgramBranches(ctx context.Context) {
 	for _, grant := range grants {
 		var candidate *programBranchProof
 		for _, v := range versions {
-			attempt := &programBranchProof{running: run, owner: owner, version: v, grant: grant, store: store}
+			attempt := &programBranchProof{agent: self, running: run, owner: owner, version: v, grant: grant, store: store}
 			if !attempt.observed() {
 				continue
 			}
