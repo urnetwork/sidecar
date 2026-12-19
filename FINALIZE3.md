@@ -1,17 +1,28 @@
 # FINAL-MERGE1 local delivery
 
-## Through batch 58 on December 19, 2026
+## Through batch 122 on December 19, 2026
 
-The local `sidecar` branches include the design updates, compute and account changes, beta access controls,
-the program and import workflows, and the repairs listed in the [integration targets](INTEGRATION.md#final-merge1-integration-targets).
-Batch 58 reached `sidecar@db02f28d7`, including QD-2217 and QD-2218. The [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1)
-identifies the new trust and compatibility checks. This run has made no push, production change or release.
+The local branches reached `sidecar@a1fe654c1`, `sdk@567d27b8d`, `server@e57b554c8`, `android@3fc5d25db`, `localizations@7f0bd1699`, `mmm@c31f06c7e`.
+Follow the [integration targets](INTEGRATION.md#final-merge1-integration-targets)
+and the [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1) for the affected paths.
+The branch history includes compute credit approvals, reviewer access, account and program workflows,
+operator controls, device selection, a single enclave tool registration, mail records and Android prompts.
 
-The board recorded 473 of 475 local outcomes at that point. The remaining SSH track
-(`enc-m14-programs-ssh`) still needed verification on the receiving branches. The owner deferred the provider
-adapter (`teep-m12b-provider-adapter`, QD-1836). Independent qualification was open for 133 board entries and
-122 supplemental deliveries. The daemon catalog failure on the two `enclave_exec` registrations requires
-both command forms to retain their respective authorization and refusal checks.
+At this revision, 473 of 475 board outcomes were recorded. SSH (`enc-m14-programs-ssh`) was awaiting
+verification. The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836).
+Acceptance was pending for 133 board tracks and 234 supplemental deliveries. The workflow
+review covered prepared work that resumes when delivery dependencies clear.
+
+The modules shard passed on `5393a877f` after the eight isolated repairs. A later run at `8ad70b2ce`
+found an ACL timing failure in the hosted MCP fixture. All 48 isolated samples passed on the
+original revision and all 48 passed with the fixture correction. Use the integrated and full
+reruns to judge that change. Verify the generated extension lists against the new build constraints.
+Check the Worker service fixtures with both synthetic Stripe stores.
+
+Keep live domain changes, use of operator mailboxes and device release operations on hold.
+The guided DMARC review requires evidence that every serving intake preserved the reports for
+the complete observation window. The native coverage setting is empty by default (QD-2245).
+Check readiness separately from locally delivered code. All changes remain local. No push or release.
 
 ## Where to resume verification
 
