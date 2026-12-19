@@ -1,7 +1,6 @@
-package handler
-
 // GET /compute/balance's hosted storage deletion day (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22;
 // tier-storage-suspend-warnings): answered in Unix milliseconds while the account is suspended, absent otherwise.
+package handler
 
 import (
 	"encoding/json"
@@ -12,6 +11,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
+// Report a suspended account’s deletion deadline in milliseconds and omit an absent deadline.
 func TestComputeBalanceAnswersTheStorageDeleteTime(t *testing.T) {
 	deleteTime := time.Date(2027, time.January, 14, 9, 0, 0, 0, time.UTC)
 	autoRenew := &controller.ComputeAutoRenewState{Threshold: &controller.ComputeThresholdState{}, Monthly: &controller.ComputeMonthlyState{}}

@@ -1,8 +1,7 @@
-package controller
-
 // An enclave's month reserve as far as the sidecar repo sees it (DESIGN-SECOND-PASS.md §48.13, §48.14, §48.17's kind 1;
 // D-TIER-6, D-TIER-15, D-TIER-16; tier-month-reserve-shapes): its price, its period, and its defaults. Its
 // transactions on PostgreSQL and Redis run in server/computet3/compute_enclave_reserve_t3_test.go.
+package controller
 
 import (
 	"errors"

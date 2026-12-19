@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Check which mail indexes can serve a search as replicas rebuild and switch between formats.
 package sidecar
 
 import (
