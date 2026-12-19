@@ -53,6 +53,7 @@ type testCloudEnclaveDaemonWorld struct {
 	clock     *testCloudClock
 	takes     *testEnclaveSettingsTakes
 	clientId  Id
+	approvals *testApprovalWorld
 
 	stateLock sync.Mutex
 	wizard    *CloudWizard
@@ -107,6 +108,9 @@ func newTestCloudEnclaveDaemonWorld(t *testing.T, role protocol.EnclaveRole) *te
 		takes:                 &testEnclaveSettingsTakes{},
 		clientId:              binding.ClientId,
 	}
+	world.approvals = newTestApprovalWorld(t)
+	world.approvals.gate.cloudCreateLookup = sidecar.cloudCreateLookup
+	t.Cleanup(sidecar.InstallGate(&testCloudApprovalGate{world: world.approvals}))
 	world.adapter.vmSidecarId, world.adapter.vmSafety = enrolledId, cloud.enrolled.SafetyNumber
 	world.adapter.enclaveConsole = world.boot
 
@@ -162,6 +166,9 @@ func (self *testCloudEnclaveDaemonWorld) rebuild(t *testing.T) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	wizard.enclaveDisclosure = func(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) {
+		return &ComputeDisclosureVerdict{Id: id, Asks: true, Version: 1, Covered: true, Acknowledged: 1, Scope: ComputeDisclosureScopePerson}, nil
+	}
 	self.wizard = wizard
 }
 

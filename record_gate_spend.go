@@ -250,7 +250,7 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 	if now.After(reserveBy) {
 		return nil, fmt.Errorf("%w: approval %s", ErrApprovalExpired, approvalId)
 	}
-	if self.lookup(kind) == nil {
+	if self.lookup(kind, stored.Bytes) == nil {
 		return nil, fmt.Errorf("%w: kind %d", ErrApprovalNoLookup, kind)
 	}
 	if holder, ok := action.Effect.(SidecarEffectHolder); ok {
@@ -304,7 +304,7 @@ func (self *ApprovalGate) runEffect(ctx context.Context, action *SidecarAction, 
 // and uncertain recorded once where none was. The answer carries ErrApprovalExpired as its error.
 func (self *ApprovalGate) reconcileUse(ctx context.Context, approvalId Id, plan *approvalSpendPlan, kind SidecarActionKind, runId *Id) (*SidecarOutcome, error) {
 	found := &SidecarOutcome{State: ApprovalOutcomeUncertain}
-	if lookup := self.lookup(kind); lookup != nil {
+	if lookup := self.lookup(kind, plan.canonical()); lookup != nil {
 		if answer, err := lookup(ctx, plan.canonical(), bytes.Clone(plan.reserve.EffectKey)); err == nil && answer != nil && answer.State.final() {
 			found = &SidecarOutcome{State: answer.State, EffectRef: bytes.Clone(answer.EffectRef)}
 		}

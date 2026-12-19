@@ -65,10 +65,6 @@ const (
 	EnclaveTagNameAll    = "tag:enclave"
 	enclaveTagNamePrefix = "tag:enclave-"
 
-	// The person's own clouds, as B's cloud and the policy's provider name them (D-ENC-20): provider slugs.
-	EnclaveProviderGcp = "gcp"
-	EnclaveProviderAws = "aws"
-
 	enclaveBundleHpkeInfo  = "ur enclave bundle v1"
 	enclaveBundleAadDomain = "urnetwork-sidecar-v1/enclave-bundle"
 	// An X-Wing encapsulation's bytes (HPKE's MLKEM768X25519).

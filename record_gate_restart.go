@@ -66,7 +66,7 @@ func (self *ApprovalGate) reconcileReserve(ctx context.Context, item *ApprovalUn
 	}
 	found := &SidecarOutcome{State: ApprovalOutcomeUncertain}
 	if stored, err := ParseStoredCanonicalAction(canonical); err == nil {
-		if lookup := self.lookup(SidecarActionKind(stored.Action.GetKind())); lookup != nil {
+		if lookup := self.lookup(SidecarActionKind(stored.Action.GetKind()), canonical); lookup != nil {
 			spend := &ApprovalSpend{ApprovalId: item.ApprovalId, Action: canonical}
 			if request != nil {
 				spend.Action = request.Action.Bytes

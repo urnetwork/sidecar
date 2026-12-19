@@ -14,7 +14,7 @@ import (
 // Bind the verified offer's hourly price and the exact 30-day quote to
 // kind 19 before sealing its detail. An invalid price leaves it unchanged.
 func SetEnclaveReserveChoice(fields *protocol.EnclaveFields, choice *bool, indexer bool, keeper bool) error {
-	if fields == nil || fields.GetPricePerHour() == 0 || fields.GetPricePerHour() > math.MaxInt64 {
+	if fields == nil || fields.GetRegion() != "" || fields.GetPricePerHour() == 0 || fields.GetPricePerHour() > math.MaxInt64 {
 		return fmt.Errorf("%w: missing or invalid hourly price", ErrCanonicalActionInvalid)
 	}
 	if !ComputeEnclaveReserveOn(choice, indexer, keeper) {
@@ -32,7 +32,7 @@ func SetEnclaveReserveChoice(fields *protocol.EnclaveFields, choice *bool, index
 // An absent choice cannot authorize a new discretionary reserve.
 // A verified explicit choice must match the current price exactly.
 func EnclaveReserveChoice(fields *protocol.EnclaveFields, hourNanoUsd int64) (bool, error) {
-	if fields == nil || hourNanoUsd <= 0 || fields.GetPricePerHour() != uint64(hourNanoUsd) {
+	if fields == nil || fields.GetRegion() != "" || hourNanoUsd <= 0 || fields.GetPricePerHour() != uint64(hourNanoUsd) {
 		return false, fmt.Errorf("%w: enclave price changed", ErrCanonicalActionInvalid)
 	}
 	if err := checkEnclaveReserveChoice(SidecarActionEnclaveCreate, fields); err != nil {

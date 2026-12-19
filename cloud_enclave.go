@@ -41,8 +41,7 @@
 // enclave_guest_cloud.go, and the data disk's mount enclave_datadisk.go.
 //
 // Held, each failing closed: Google Cloud's launch endorsement and Shielded vTPM path and AWS's VLEK chain (cloud-attest),
-// without which the policy lists no such profile, NewBootstrap and the verifier refuse; the person's kind 19 card naming
-// the region (EnclaveFields.region, QD-1535), for which the wizard's confirmed create stands; and cmd_enclave.go's start,
+// without which the policy lists no such profile, NewBootstrap and the verifier refuse; and cmd_enclave.go's start,
 // stop, resize and remove through the kept credential, with the next incarnation on the same data disk.
 //
 // Every limit is a CloudEnclaveSettings field (QD-702), which CloudSettings.Enclave carries. Safe for concurrent use:
@@ -143,6 +142,8 @@ type CloudEnclaveEnrolled struct {
 type CloudEnclaveVerifyArgs struct {
 	// The person's kind 19 approval's enclave fields (CanonicalAction field 42): its provider must be B's cloud.
 	Approved *protocol.EnclaveFields
+	// The VM's actual region, as the provider returned it for this stack.
+	Region string
 	// B as this device made it (step 2), naming the cloud and no broker url.
 	Bootstrap []byte
 	// The nonce this device drew and wrote to the VM's metadata beside B.
@@ -223,9 +224,9 @@ func (self *CloudEnclaveProvider) Verify(ctx context.Context, args *CloudEnclave
 		return nil, fmt.Errorf("%w: %w", ErrCloudEnclaveInvalid, err)
 	}
 	evidenceSettings, ok := self.settings.evidenceSettings(bootstrap.GetCloud())
-	if !ok || args.Approved.GetProvider() != bootstrap.GetCloud() {
-		return nil, fmt.Errorf("%w: B names cloud %q and the approval provider %q", ErrCloudEnclaveInvalid,
-			bootstrap.GetCloud(), args.Approved.GetProvider())
+	if !ok || args.Approved.GetProvider() != bootstrap.GetCloud() ||
+		!approvalCloudRegion(args.Region) || args.Region != args.Approved.GetRegion() {
+		return nil, fmt.Errorf("%w: the approval does not match the cloud and region", ErrCloudEnclaveInvalid)
 	}
 	verified, err := self.verify(ctx, args, bootstrap, evidenceSettings)
 	if err == nil {

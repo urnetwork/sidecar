@@ -20487,9 +20487,8 @@ message DeviceActionFields {
 // sidecar/protocol/record.proto
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for
 // Fields 8 and 9 belong to reserve_month and reserve_nano_usd (QD-1962).
-// Reserve region = 10 for the signed cloud region (QD-1535, QD-1964), pending record.proto and callers.
 // The approval card names the signed region. An approver unable to read it refuses the entire action.
-// An unsigned region cannot stand in for it.
+// An unsigned region cannot stand in for it (QD-1535, QD-1964).
 message EnclaveFields {
   bytes enclave_id = 1;
   string name = 2;                          // empty on kind 19, whose name rides in field 38
@@ -20499,6 +20498,7 @@ message EnclaveFields {
   uint64 incarnation = 7;
   uint32 reserve_month = 8;                 // kind 19 only: 0 legacy, 1 on, 2 off
   uint64 reserve_nano_usd = 9;              // on: 720 times price_per_hour, otherwise zero
+  string region = 10;                       // own-cloud kind 19 only, signed and shown on the approval card
 }
 // What field 43 holds, and a launch's budget in field 46: an amount over a period
 message BudgetFields {
