@@ -23,6 +23,8 @@ import (
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// Limits shared with a device rendering a failed delivery.
+	DeliveryReview *DeliveryReviewSettings
 	// Per-host sample cadence, headroom and placement settings (§35).
 	Hosts HarnessHostSettings
 	// Maximum bytes of a run-only refinement and its fenced trajectory evidence.
@@ -372,6 +374,7 @@ func harnessHostBackstop() int {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
+		DeliveryReview: DefaultDeliveryReviewSettings(),
 		Hosts: HarnessHostSettings{
 			SampleInterval: 5 * time.Second, WriteInterval: 5 * time.Minute, MaximumAge: 10 * time.Second,
 			LocalityWait: 5 * time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,

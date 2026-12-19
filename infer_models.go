@@ -55,6 +55,9 @@ type InferModelsLocal struct {
 
 // One model, as the person's lists show it.
 type InferModelsEntry struct {
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
+
 	// Present only for a task on a particular session.
 	Attached *AttachedModelChoice `json:"attached,omitempty"`
 	// A managed task's destination, never a route for a model turn.
@@ -185,6 +188,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			continue
 		}
 		listed := &InferModelsEntry{
+			Family:   entry.Family,
 			PlanName: entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
 			Name:            entry.Name(entry.DefaultEffort),
 			Names:           entry.Names(),
@@ -213,6 +217,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			listed.HarnessStrength = HarnessStrengthStrong
 			listed.Measured, listed.MeasuredOn, listed.Frontier = false, "", false
 			listed.Amplifiers = InferAmplifiers{}
+			listed.Family = ""
 			if listed.Unavailable == "" {
 				listed.Unavailable = inferPolicyChangedMessage
 			}

@@ -311,6 +311,7 @@ type InferSearchEndpoint struct {
 
 // The exact signed selection behind a joined remote entry. Immutable and shared by the entry's copies.
 type inferCatalogPolicyModel struct {
+	family          string
 	policy          *ComputePolicy
 	provider        string
 	model           string
@@ -330,6 +331,9 @@ type inferCatalogPolicyModel struct {
 
 // One entry of §6.3's catalog: a model, or a search endpoint.
 type InferCatalogEntry struct {
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family string `json:"family,omitempty"`
+
 	// Only the owner's plan source can attach a login to an entry.
 	plan       *planSelection
 	PlanName   string `json:"plan_name,omitempty"`
@@ -411,13 +415,14 @@ func (self *InferCatalogEntry) matchesPolicyModel() bool {
 	signed := self.policyModel
 	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
 		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
-		self.HarnessStrength == signed.harnessStrength && self.Measured == signed.measured &&
+		self.Family == signed.family && self.HarnessStrength == signed.harnessStrength && self.Measured == signed.measured &&
 		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && self.HarnessSettings.same(signed.harnessSettings) && self.DefaultEffort == signed.defaultEffort && self.Amplifiers == signed.amplifiers && slices.Equal(self.BenchCache, signed.benchCache)
 }
 
 // Discard every unverified claim, including the source of the strength.
 func (self *InferCatalogEntry) clearHarnessStrength() {
 	self.HarnessStrength = HarnessStrengthStrong
+	self.Family = ""
 	self.Measured = false
 	self.MeasuredOn = ""
 	self.Frontier = false
@@ -499,7 +504,7 @@ func (self *InferCatalogEntry) DisclosureId() string {
 // the grammar.
 func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	if self.Kind == InferCatalogKindSearch {
-		if self.Amplifiers != (InferAmplifiers{}) || self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessSettings != nil || self.HarnessStrength != "" || self.Measured || self.MeasuredOn != "" || self.Frontier {
+		if self.Amplifiers != (InferAmplifiers{}) || self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.Family != "" || self.HarnessSettings != nil || self.HarnessStrength != "" || self.Measured || self.MeasuredOn != "" || self.Frontier {
 			return "a search entry with other than a search's fields"
 		}
 		id := self.SearchId()
@@ -513,6 +518,9 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	}
 	if !inferValidProvider(self.Provider) {
 		return "an entry whose provider is not a slug"
+	}
+	if self.Family != "" && (inferModelPartFault(self.Family) != "" || len(self.Family) > settings.NameMaxByteCount) {
+		return "invalid model family"
 	}
 	if fault := inferModelPartFault(self.Model); fault != "" {
 		return "an entry with " + fault
@@ -761,6 +769,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		strength, measured, _ := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, false, model.LegacyHarness)
 		// newInferCatalog copies each entry, so the catalog shares none of the manifest's slices
 		entries = append(entries, &InferCatalogEntry{
+			Family:          model.Family,
 			Provider:        computeLocalProvider,
 			Model:           model.Model,
 			Kind:            InferCatalogKindLocal,

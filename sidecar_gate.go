@@ -123,6 +123,7 @@ var sidecarGateKinds = [...]SidecarActionKind{
 	SidecarActionProgramShare,
 	SidecarActionProgramSchedule,
 	SidecarActionMailUnsubscribe,
+	SidecarActionDeliveryReview,
 	SidecarActionThreadsFinish,
 }
 

@@ -1,0 +1,150 @@
+//go:build !ios_extension && !sidecar_http
+
+// Independent reservations for the initial check and the revised delivery.
+// The worker cannot turn either into spending room while it is running.
+package sidecar
+
+import (
+	"fmt"
+	"math"
+)
+
+// Two separate reservations. Each remains held until its check terminates
+// or the run ends. Access belongs to the turn loop, before it parks calls.
+type harnessReviewBudget struct {
+	initial *harnessRunBudgetHold
+	revised *harnessRunBudgetHold
+	budgets []*ComputeBudget
+	worst   uint64
+	checks  int
+	calls   int
+	cost    uint64
+}
+
+// Reserve the model's maximum input and output cost twice, also enforcing
+// the agent's approved day and month limits. If one hold fails, unwind both.
+func (self *harnessAgent) reserveReview(selection *InferCatalogResolution) (*harnessReviewBudget, error) {
+	if harnessReviewPrivacy(selection) == 0 {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	reserve := &harnessReviewBudget{}
+	if !harnessRunBudgetBinds(selection.Entry) {
+		return reserve, nil
+	}
+	source := self.harness.runBudgets
+	if source == nil {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	worst, ok := source.WorstCase(selection.Entry)
+	if !ok || worst > math.MaxUint64/2 {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	reserve.worst = worst
+	reserve.budgets = self.runBudgetChain()
+	if limits := self.spec.Budget; limits != nil {
+		if limits.RunNanoUsd > 0 && limits.RunNanoUsd-min(self.runCharge(), limits.RunNanoUsd) < 2*worst {
+			return nil, ErrBudgetExceeded
+		}
+		add := func(period ComputeBudgetPeriod, capNanoUsd uint64) {
+			if capNanoUsd > 0 {
+				reserve.budgets = append(reserve.budgets, &ComputeBudget{Name: ComputeBudgetNameAgent, SubjectId: self.id, Period: period, CapNanoUsd: capNanoUsd, DeviceCounts: true})
+			}
+		}
+		add(ComputeBudgetPeriodDay, limits.DayNanoUsd)
+		add(ComputeBudgetPeriodMonth, limits.MonthNanoUsd)
+	}
+	if len(reserve.budgets) == 0 || worst == 0 {
+		return reserve, nil
+	}
+	ledger, err := source.Ledger()
+	if err != nil || ledger == nil {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	for _, slot := range []**harnessRunBudgetHold{&reserve.initial, &reserve.revised} {
+		hold := &harnessRunBudgetHold{ledger: ledger, log: self.harness.log, callId: NewId(), worstCase: worst}
+		if err := ledger.Hold(hold.callId, reserve.budgets, worst); err != nil {
+			reserve.close()
+			return nil, err
+		}
+		*slot = hold
+	}
+	return reserve, nil
+}
+
+// Return unconsumed checks when a run ends, including cancellation.
+func (self *harnessReviewBudget) close() {
+	self.initial.release()
+	self.revised.release()
+	self.initial = nil
+	self.revised = nil
+}
+
+// One reservation per actual delivery, even if a check needs two calls.
+type harnessReviewCharge struct {
+	budget *harnessReviewBudget
+	hold   *harnessRunBudgetHold
+	extra  *harnessRunBudgetHold
+	cost   uint64
+}
+
+// A third delivery cannot consume a reservation the person never approved.
+func (self *harnessReviewBudget) start() (*harnessReviewCharge, error) {
+	charge := &harnessReviewCharge{budget: self}
+	switch self.checks {
+	case 0:
+		charge.hold = self.initial
+		self.initial = nil
+	case 1:
+		charge.hold = self.revised
+		self.revised = nil
+	default:
+		return nil, ErrBudgetExceeded
+	}
+	self.checks++
+	return charge, nil
+}
+
+// QD-2119. Retain the first hold and cover only its consumed part from
+// headroom. The revised delivery's entire hold stays unavailable.
+func (self *harnessReviewCharge) replace() error {
+	if self.cost > self.budget.worst || math.MaxUint64-self.cost < self.budget.worst {
+		return ErrBudgetExceeded
+	}
+	if self.hold == nil || self.cost == 0 {
+		return nil
+	}
+	extra := &harnessRunBudgetHold{ledger: self.hold.ledger, log: self.hold.log, callId: NewId(), worstCase: self.cost}
+	if err := extra.ledger.Hold(extra.callId, self.budget.budgets, self.cost); err != nil {
+		return err
+	}
+	self.extra = extra
+	return nil
+}
+
+// Never trust an absent terminal receipt to give money back after dispatch.
+func (self *harnessReviewCharge) record(cost uint64) {
+	self.budget.calls++
+	self.cost += min(cost, math.MaxUint64-self.cost)
+	self.budget.cost += min(cost, math.MaxUint64-self.budget.cost)
+}
+
+// Split actual cost once, and release the unused portion of either hold.
+// An unexpectedly high receipt is counted whole by the existing ledger.
+func (self *harnessReviewCharge) finish() {
+	cost := self.cost
+	if self.extra != nil {
+		extra := cost - min(cost, self.budget.worst)
+		self.extra.end(&InferUsage{ChargeNanoUsd: extra}, nil, true)
+		cost -= extra
+	}
+	self.hold.end(&InferUsage{ChargeNanoUsd: cost}, nil, true)
+}
+
+// Separate line beside the turn meter. A malformed answer costs a call.
+func (self *harnessReviewBudget) line() string {
+	unit := "checks"
+	if self.checks == 1 {
+		unit = "check"
+	}
+	return fmt.Sprintf("reviewer %d %s, %s", self.checks, unit, harnessMeterMoney(self.cost))
+}

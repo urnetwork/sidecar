@@ -18,20 +18,22 @@ const programManifestFormat = 1
 
 // The execution fields stored for a program agent and covered by its standing approval.
 type programAgentSpec struct {
-	Task                    string         `json:"task,omitempty"`
-	Hedge                   HarnessHedge   `json:"hedge,omitempty"`
-	SingleAttempt           bool           `json:"single_attempt,omitempty"`
-	PlanFirst               bool           `json:"plan_first,omitempty"`
-	Mentor                  string         `json:"mentor,omitempty"`
-	Fallback                string         `json:"fallback,omitempty"`
-	Test                    string         `json:"test,omitempty"`
-	MentorLabelAcknowledged bool           `json:"mentorLabelAcknowledged,omitempty"`
-	Name                    string         `json:"name"`
-	Model                   string         `json:"model"`
-	Profile                 HarnessProfile `json:"profile"`
-	Tools                   []string       `json:"tools"`
-	Budget                  *HarnessBudget `json:"budget"`
-	Instructions            string         `json:"instructions"`
+	Reviewer                *HarnessReviewer         `json:"reviewer,omitempty"`
+	ReviewerDisclosure      *HarnessReviewDisclosure `json:"reviewer_disclosure,omitempty"`
+	Task                    string                   `json:"task,omitempty"`
+	Hedge                   HarnessHedge             `json:"hedge,omitempty"`
+	SingleAttempt           bool                     `json:"single_attempt,omitempty"`
+	PlanFirst               bool                     `json:"plan_first,omitempty"`
+	Mentor                  string                   `json:"mentor,omitempty"`
+	Fallback                string                   `json:"fallback,omitempty"`
+	Test                    string                   `json:"test,omitempty"`
+	MentorLabelAcknowledged bool                     `json:"mentorLabelAcknowledged,omitempty"`
+	Name                    string                   `json:"name"`
+	Model                   string                   `json:"model"`
+	Profile                 HarnessProfile           `json:"profile"`
+	Tools                   []string                 `json:"tools"`
+	Budget                  *HarnessBudget           `json:"budget"`
+	Instructions            string                   `json:"instructions"`
 }
 
 // The manifest's agent includes the graph role alongside its execution fields.
@@ -43,6 +45,9 @@ type programManifestAgent struct {
 
 // Takes the declared fields and rejects runtime state outside the standing approval.
 func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
+	if !harnessReviewChoiceValid(spec.Reviewer, spec.ReviewerDisclosure) {
+		return programAgentSpec{}, fmt.Errorf("%w: invalid reviewer or acknowledgment", ErrProgramInvalid)
+	}
 	if spec.Task != "" && PickerTask(spec.Task).Label() == "" {
 		return programAgentSpec{}, fmt.Errorf("%w: invalid task", ErrProgramInvalid)
 	}
@@ -58,7 +63,7 @@ func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
 	return programAgentSpec{
 		Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: spec.Profile, Tools: append([]string{}, spec.Tools...),
 		Task: spec.Task, SingleAttempt: spec.SingleAttempt, PlanFirst: spec.PlanFirst, Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test, MentorLabelAcknowledged: spec.MentorLabelAcknowledged,
-		Budget: spec.Budget, Instructions: spec.Instructions,
+		Budget: spec.Budget, Instructions: spec.Instructions, Reviewer: spec.Reviewer, ReviewerDisclosure: spec.ReviewerDisclosure,
 	}, nil
 }
 

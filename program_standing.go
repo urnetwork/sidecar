@@ -1304,6 +1304,9 @@ func ProgramStandingWidens(approved *ProgramStandingApproval, proposed *ProgramS
 			if agent.DisclosureId != "" {
 				line += fmt.Sprintf(", acknowledging disclosure %s version %d", agent.DisclosureId, agent.DisclosureVersion)
 			}
+			if review := agent.Reviewer.line(); review != "" {
+				line += ". " + review
+			}
 			widens = append(widens, line)
 		}
 	}

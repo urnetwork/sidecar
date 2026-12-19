@@ -209,6 +209,8 @@ type ComputePolicyProfileChange struct {
 
 // One catalog model's provider id put under a TEE provider (Chutes: a chute_id).
 type ComputePolicyModelChange struct {
+	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
+	Family          string          `json:"family,omitempty"`
 	Provider        string          `json:"provider"`
 	Model           string          `json:"model"`
 	ProviderModelId string          `json:"provider_model_id"`
@@ -743,7 +745,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		if provider == nil {
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
-		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId,
+		entry := &ComputePolicyModel{Family: change.Family, Model: change.Model, ProviderModelId: change.ProviderModelId,
 			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
 		if change.Amplifiers != nil {
 			entry.Amplifiers = *change.Amplifiers
@@ -770,6 +772,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 				}
 				if change.Amplifiers == nil {
 					entry.Amplifiers = provider.Models[index].Amplifiers
+				}
+				if entry.Family == "" {
+					entry.Family = provider.Models[index].Family
 				}
 				if change.BenchCache == nil {
 					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)

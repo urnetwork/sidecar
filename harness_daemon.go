@@ -464,6 +464,31 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				return nil, call.Sidecar.saveHarnessMentor(ctx, harness, params)
 			},
 		}, {
+			Name: HarnessDaemonMethodReviewer, Network: true, Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) || call.Sidecar == nil {
+					return nil, ErrHarnessReviewPersonOnly
+				}
+				params := &HarnessReviewerParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				params.Network = ""
+				if params.Read {
+					if params.Model != "" || params.Agent != "" || params.Program != "" || params.Quote != "" || params.Inspect || params.Template {
+						return nil, ErrHarnessSpecInvalid
+					}
+					return call.Sidecar.HarnessReviewers(ctx)
+				}
+				if params.Inspect {
+					if params.Quote != "" {
+						return nil, ErrHarnessSpecInvalid
+					}
+					return call.Sidecar.HarnessReviewerPreview(ctx, params)
+				}
+				return nil, call.Sidecar.SetHarnessReviewer(ctx, params, true)
+			},
+		}, {
 			Name:    HarnessDaemonMethodAgent,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {

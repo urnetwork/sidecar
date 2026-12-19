@@ -196,6 +196,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	var controls *HarnessModelSettings
 	var measuredOn string
 	var amplifiers InferAmplifiers
+	var family string
 	var measuredCache []InferBenchCache
 	switch entry.Kind {
 	case InferCatalogKindTee:
@@ -224,6 +225,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		frontier, measuredOn = policyModel.Frontier, policyModel.MeasuredOn
 		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier, policyModel.LegacyHarness)
 		amplifiers = policyModel.Amplifiers
+		family = policyModel.Family
 		measuredCache = policyModel.BenchCache
 	case InferCatalogKindDirect:
 		direct := policy.DirectProvider(entry.Provider)
@@ -255,6 +257,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		frontier, measuredOn = policyModel.Frontier, policyModel.MeasuredOn
 		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier, policyModel.LegacyHarness)
 		amplifiers = policyModel.Amplifiers
+		family = policyModel.Family
 		measuredCache = policyModel.BenchCache
 		entry.Remote.Profiles = nil
 		entry.Remote.ServingCodeUnmeasured = false
@@ -272,9 +275,11 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.HarnessStrength = strength
 		entry.Frontier, entry.Measured, entry.MeasuredOn = frontier, measured, measuredOn
 		entry.Amplifiers = amplifiers
+		entry.Family = family
 		entry.BenchCache = slices.Clone(measuredCache)
 		entry.policyModel = &inferCatalogPolicyModel{
 			policy:          policy,
+			family:          family,
 			provider:        entry.Provider,
 			model:           entry.Model,
 			kind:            entry.Kind,
