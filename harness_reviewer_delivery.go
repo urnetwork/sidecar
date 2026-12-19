@@ -6,6 +6,8 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -140,6 +142,7 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 		}
 	}
 	offers := []harnessReviewOffer{}
+	var short []harnessReviewOffer
 	for _, row := range listing.Picker.Rows {
 		if !harnessReviewCandidate(row, PickerTask(task)) {
 			continue
@@ -163,21 +166,39 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 		if err != nil {
 			continue
 		}
-		if err := self.router.Check(admitted, check); err != nil {
-			continue
-		}
 		disclosed := slices.ContainsFunc(workers, func(worker *InferCatalogResolution) bool {
 			return worker.Entry.DisclosureId() != "" && selection.Entry.DisclosureId() == worker.Entry.DisclosureId() && selection.Entry.Label == worker.Entry.Label
 		})
-		offers = append(offers, harnessReviewOffer{selection: selection, success: row.Tag.Worker.Success, disclosed: disclosed, acknowledged: harnessReviewDisclosed(member.sidecar, selection, choice.Disclosure)})
+		offer := harnessReviewOffer{selection: selection, success: row.Tag.Worker.Success, disclosed: disclosed, acknowledged: harnessReviewDisclosed(member.sidecar, selection, choice.Disclosure)}
+		if err := self.router.Check(admitted, check); err != nil {
+			var refusal *InferError
+			if run != nil && errors.As(err, &refusal) && refusal.Code == InferErrorInsufficientQuota && refusal.Reason == InferQuotaReasonBudget {
+				short = append(short, offer)
+			}
+			continue
+		}
+		offers = append(offers, offer)
 	}
-	return harnessPickReviewer(choice.Reviewer.Model, workers, mentor, offers)
+	return harnessReviewCheckedOffers(choice.Reviewer.Model, workers, mentor, offers, short)
+}
+
+// Even the single-call eligibility check can encounter too little room.
+// Offer a raise only if the other selection rules allow a blocked model.
+// No blocked model is ever returned to the caller.
+func harnessReviewCheckedOffers(model string, workers []*InferCatalogResolution, mentor *InferCatalogResolution, offers, short []harnessReviewOffer) (*harnessReviewPick, error) {
+	pick, err := harnessPickReviewer(model, workers, mentor, offers)
+	if errors.Is(err, ErrHarnessReviewUnavailable) && len(short) > 0 {
+		if _, wouldUse := harnessPickReviewer(model, workers, mentor, short); wouldUse == nil {
+			return nil, harnessReviewReservationError(ErrBudgetExceeded)
+		}
+	}
+	return pick, err
 }
 
 // Use the same live redaction, output masking and work observer as a
 // normal selected turn. A generic router cannot bind the reviewed pin.
 func (self *harnessAgent) reviewDispatch(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
-	_, checked := self.harness.router.(harnessSelectionRouter)
+	router, checked := self.harness.router.(harnessSelectionRouter)
 	if !checked || self.harness.liveCheck == nil || request == nil || expected == nil || expected.Entry == nil ||
 		request.Model != expected.Name || expected.Name == "" || request.ToolChoice != "none" || len(request.Tools) != 0 {
 		return ErrHarnessReviewUnavailable
@@ -188,7 +209,27 @@ func (self *harnessAgent) reviewDispatch(ctx context.Context, request *InferRequ
 	}
 	self.run.bindInferRequest(request)
 	request.affinity = nil
-	return self.inferWithObservedWork(ctx, request, expected, "reviewing the result", "K-6", receive, nil)
+	request = self.liveCheckRequest(request, expected)
+	if charge, ok := ctx.Value(harnessReviewChargeKey{}).(*harnessReviewCharge); ok {
+		ctx, err = charge.budget.bind(ctx, charge, request)
+		if err != nil {
+			return err
+		}
+	}
+	events, err := router.inferObserved(ctx, request, expected, nil)
+	if err != nil {
+		return err
+	}
+	self.relayInferenceWork(ctx, events, "reviewing the result", "K-6", receive)
+	return nil
+}
+
+// Naming the person's options never changes a limit or a review setting.
+func harnessReviewReservationError(err error) error {
+	if errors.Is(err, ErrBudgetExceeded) {
+		return fmt.Errorf("independent review needs more room. Raise the budget (kind 21) or turn off independent review: %w", err)
+	}
+	return err
 }
 
 // A missing or unaffordable reviewer blocks a run that requires it.
@@ -205,7 +246,7 @@ func (self *harnessAgent) beginDeliveryReview(ctx context.Context, request strin
 	}
 	budget, err := self.reserveReview(pick.selection)
 	if err != nil {
-		return err
+		return harnessReviewReservationError(err)
 	}
 	state := &harnessDeliveryReviewer{agent: self, model: pick.selection, budget: budget, dispatch: self.reviewDispatch}
 	state.task.Task.Request = request
@@ -244,7 +285,7 @@ func (self *harnessAgent) resumeDeliveryReview(ctx context.Context) error {
 	}
 	reserve, err := self.reserveReviewAfter(pick.selection, prior.budget)
 	if err != nil {
-		return err
+		return harnessReviewReservationError(err)
 	}
 	prior.model, prior.budget = pick.selection, reserve
 	return nil

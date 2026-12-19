@@ -232,7 +232,11 @@ func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessRev
 			request.Budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: budget.Id}
 		}
 		response := &harnessReviewResponse{limit: settings.DeliveryReview.ReviewVerdictByteCount}
-		err = self.dispatch(ctx, request, self.model, response.receive)
+		send := ctx
+		if self.budget.bind != nil {
+			send = context.WithValue(ctx, harnessReviewChargeKey{}, charge)
+		}
+		err = self.dispatch(send, request, self.model, response.receive)
 		if response.usage != nil {
 			charge.record(response.usage.ChargeNanoUsd)
 			self.agent.countUsage(response.usage, false)
