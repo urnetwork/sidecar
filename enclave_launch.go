@@ -482,7 +482,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	if verdict == nil || verdict.Id != disclosure || !verdict.Asks || verdict.Version == 0 ||
 		verdict.Scope != ComputeDisclosureScopePerson ||
 		(quote.Provider == EnclaveProviderCathedral && verdict.Version < 2) {
-		return nil, ErrDisclosureRequired
+		return nil, &DisclosureRequiredError{Id: disclosure, Scope: ComputeDisclosureScopePerson}
 	}
 	// The previous version's grace does not cover a fresh launch.
 	review.DisclosureVersion = verdict.Version
@@ -507,6 +507,26 @@ func (self *EnclaveLauncher) recheck(ctx context.Context, spec EnclaveLaunchSpec
 	return nil
 }
 
+// Derive the same exact kind 19 terms and private role for tool
+// approvals and confirmed human launches.
+func (reviewed EnclaveLaunchReview) actionFields() (*protocol.CanonicalAction, *protocol.CanonicalActionDetail5, error) {
+	fields, err := reviewed.fields()
+	if err != nil {
+		return nil, nil, err
+	}
+	egress, err := enclaveLaunchEgress(reviewed.Egress)
+	if err != nil {
+		return nil, nil, err
+	}
+	role, ok := enclaveSettingsRole(reviewed.Role)
+	if !ok {
+		return nil, nil, ErrEnclaveSettingsInvalid
+	}
+	clear := &protocol.CanonicalAction{Kind: uint32(SidecarActionEnclaveCreate), Enclave: fields, EgressMode: egress}
+	detail := &protocol.CanonicalActionDetail5{Name: reviewed.Name, Role: uint32(role)}
+	return clear, detail, nil
+}
+
 // A confirmed human request still needs kind 19. Bind the reserve and the
 // price before sealing the private name and role. A request with no signed
 // decision may not proceed as an automatic use of a grant.
@@ -522,20 +542,10 @@ func (self *EnclaveLauncher) Launch(ctx context.Context, spec EnclaveLaunchSpec,
 		return err
 	}
 	reviewed.NeedsDisclosure = false
-	fields, err := reviewed.fields()
+	clear, detail, err := reviewed.actionFields()
 	if err != nil {
 		return err
 	}
-	egress, err := enclaveLaunchEgress(reviewed.Egress)
-	if err != nil {
-		return err
-	}
-	role, ok := enclaveSettingsRole(reviewed.Role)
-	if !ok {
-		return ErrEnclaveSettingsInvalid
-	}
-	clear := &protocol.CanonicalAction{Kind: uint32(SidecarActionEnclaveCreate), Enclave: fields, EgressMode: egress}
-	detail := &protocol.CanonicalActionDetail5{Name: reviewed.Name, Role: uint32(role)}
 	stored, err := self.seal(ctx, clear, detail)
 	if err != nil {
 		return err

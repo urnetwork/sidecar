@@ -71,6 +71,10 @@ type McpSession struct {
 	serverSession *gomcp.ServerSession
 	// The EVS response agreement belongs to this pipe, under stateLock.
 	evsRead mcpEvsReadAgreement
+	// Private review continuations never cross a relay connection.
+	launches       map[sidecar.Id]*mcpEnclaveWait
+	launching      int
+	launchesClosed bool
 	// each network's binding (hook_bind.go)
 	networkIdBindings map[sidecar.Id]*mcpSessionBinding
 	// the agent's id in each network it called in, taken at its first call there; nil before any

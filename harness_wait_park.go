@@ -182,9 +182,10 @@ func (self *HarnessRun) ParkUnderFor(row string, limit time.Duration) error {
 
 // One parked call and what remaking it needs.
 type harnessParkedCall struct {
-	timer      *harnessTimedAction
-	background bool
-	file       *fileHoldWait
+	enclaveLaunch *EnclaveToolPending
+	timer         *harnessTimedAction
+	background    bool
+	file          *fileHoldWait
 	// Drop cancels only this watch. The registry lock protects thread and execution ownership.
 	pending   context.Context
 	cancel    context.CancelFunc
@@ -313,9 +314,10 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	}
 	pending, cancel := context.WithCancel(agent.lifeCtx)
 	entry := &harnessParkedCall{
-		file:       parked.File,
-		background: call.job != nil && call.job.background,
-		pending:    pending, cancel: cancel,
+		enclaveLaunch: call.enclaveLaunch,
+		file:          parked.File,
+		background:    call.job != nil && call.job.background,
+		pending:       pending, cancel: cancel,
 		view: HarnessParkedCall{Later: call.timer != nil, Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
@@ -534,6 +536,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	call.timer = entry.timer
 	call.parkable = func() bool { return true }
 	call.resumingTier = entry.tier
+	call.enclaveLaunch = entry.enclaveLaunch
 	call.human = entry.human
 	entry.human = nil
 	previousAnswer := entry.answer

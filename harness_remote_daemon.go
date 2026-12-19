@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"sync"
 )
 
@@ -22,6 +23,7 @@ type harnessDaemonRemoteOwner struct {
 // Keep the view until this session's reader reports closure. A caller
 // with no connection lifetime can never open a view.
 type harnessDaemonRemote struct {
+	hosted   func() []DaemonNetwork
 	presence func(*Sidecar) SidecarPresenceCheck
 	lock     sync.Mutex
 	controls map[harnessDaemonRemoteOwner]*HarnessRemoteControl
@@ -97,8 +99,8 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 }
 
 // Use only the existing local, confirmed network control path.
-func harnessRemoteDaemonMethod(person func(context.Context, *DaemonCall) bool, presence func(*Sidecar) SidecarPresenceCheck) *DaemonMethod {
-	server := &harnessDaemonRemote{controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person, presence: presence}
+func harnessRemoteDaemonMethod(person func(context.Context, *DaemonCall) bool, presence func(*Sidecar) SidecarPresenceCheck, hosted func() []DaemonNetwork) *DaemonMethod {
+	server := &harnessDaemonRemote{controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person, presence: presence, hosted: hosted}
 	return &DaemonMethod{Name: HarnessDaemonMethodRemote, Network: true, Confirm: true, Handler: server.handle}
 }
 
@@ -106,18 +108,33 @@ func harnessRemoteDaemonMethod(person func(context.Context, *DaemonCall) bool, p
 // unreadable parent or a process inside a container is never a person.
 func (self *harnessDaemonRemote) terminalOwner(call *DaemonCall) func(context.Context) bool {
 	peer := int(call.Hello.PeerPid)
-	table := SystemProcessTable()
-	initial, err := table.Process(peer)
-	if err != nil || initial == nil || !initial.Identity.Known() || initial.Identity.Pid != peer || call.Hello.Mode != DaemonModeControl || call.Hello.fromContainer {
+	if self.hosted == nil || call.Sidecar.settings == nil || call.Sidecar.settings.Ingest == nil ||
+		call.Hello.Mode != DaemonModeControl || call.Hello.fromContainer || int64(peer) != call.Hello.PeerPid {
 		return func(context.Context) bool { return false }
 	}
-	identity := initial.Identity
+	table := SystemProcessTable()
+	depth := call.Sidecar.settings.Ingest.AncestorDepthCount
+	chain := sshProcessChain(table, peer, depth)
 	witness := &DaemonCall{Hello: &DaemonHello{PeerPid: call.Hello.PeerPid, Mode: DaemonModeControl}, NetworkId: call.NetworkId, Sidecar: call.Sidecar, Confirmed: call.Confirmed, SessionDone: call.SessionDone}
 	return func(ctx context.Context) bool {
 		if !self.admitted(ctx, witness) {
 			return false
 		}
-		current, err := table.Process(peer)
-		return err == nil && current != nil && current.Identity == identity
+		if len(chain) == 0 || !slices.Equal(chain, sshProcessChain(table, peer, depth)) {
+			return false
+		}
+		// The general ancestry reader skips unreadable run files.
+		// No login, including a root login, can rely on that absence.
+		if harnessDaemonHostedAncestor(ctx, witness, self.hosted, func(core *Sidecar, ctx context.Context, pid int) bool {
+			store, err := core.Runs()
+			if err != nil || pid != peer {
+				return true
+			}
+			id, err := store.sshRun(ctx, chain)
+			return err != nil || id != (Id{})
+		}) {
+			return false
+		}
+		return ctx.Err() == nil && slices.Equal(chain, sshProcessChain(table, peer, depth))
 	}
 }

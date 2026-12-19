@@ -1061,6 +1061,15 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	if gateway != nil {
 		gateway.SetRunBinder(mcpServer.Binder().GatewayRunBinder())
 	}
+	// Only the kernel peer's live, synchronized run may enter a
+	// noninteractive command. No shell or person grant crosses here.
+	sshRun := daemon.SshRunMethod(settings.Ingest, func(ctx context.Context, core *sidecar.Sidecar, pid int) (*sidecar.Id, error) {
+		return mcpServer.Binder().RunForPid(ctx, core, pid)
+	})
+	if err := daemon.RegisterMethod(sshRun); err != nil {
+		daemon.Close()
+		return err
+	}
 	// ur hook's hook.event, which shares the server's run bindings (§16.7)
 	for _, method := range mcpServer.DaemonMethods() {
 		if err := daemon.RegisterMethod(method); err != nil {

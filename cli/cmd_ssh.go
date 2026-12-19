@@ -21,7 +21,7 @@ import (
 func init() {
 	const usage = " <host> [--user=<user>] [--network=<net>] [<command>]"
 	registerUrCommand(&urCommand{name: "ssh", usage: "  ur ssh" + usage, summary: "open a verified agents’ enclave terminal or run one command", run: runUrSsh})
-	registerUrEnclaveSubcommand(&urEnclaveSubcommand{words: []string{"ssh"}, usage: "  ur enclave ssh" + usage, run: runUrSsh})
+	registerUrEnclaveSubcommand(&urEnclaveSubcommand{words: []string{"ssh"}, usage: "  ur enclave ssh" + usage, run: runUrEnclaveSsh})
 }
 
 // The network suffix and --network are mutually exclusive. Editor,
@@ -41,9 +41,19 @@ func urSshSelection(host, user, network string) (string, string, string, error) 
 	return name, user, network, nil
 }
 
+// Preserve which review label the command used.
+func runUrSsh(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	return runUrSshAs(ctx, cli, options, "ur ssh")
+}
+
+// Both spellings enter the same agent-only command policy.
+func runUrEnclaveSsh(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	return runUrSshAs(ctx, cli, options, "ur enclave ssh")
+}
+
 // A controlling terminal always supplies the person's confirmation.
 // A command string is one exact argument, never joined shell fragments.
-func runUrSsh(ctx context.Context, cli *urCli, options docopt.Opts) error {
+func runUrSshAs(ctx context.Context, cli *urCli, options docopt.Opts, tool string) error {
 	host, _ := options.String("<host>")
 	requested, _ := options.String("--user")
 	selected, _ := options.String("--network")
@@ -52,11 +62,15 @@ func runUrSsh(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err != nil || cli.container || !utf8.ValidString(command) || command == "" && options["<command>"] != nil {
 		return sidecar.ErrSshCommandRefused
 	}
-	tty, err := cli.openTty()
-	if err != nil {
-		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	var tty urTty
+	noninteractive := command != "" && user == "agent"
+	if !noninteractive {
+		tty, err = cli.openTty()
+		if err != nil {
+			return fmt.Errorf("%w: %w", errUrNoTty, err)
+		}
+		defer tty.Close()
 	}
-	defer tty.Close()
 	dial, cancel := context.WithTimeout(ctx, cli.settings.CallTimeout)
 	client, err := cli.connectDaemon(dial, cli.hello(sidecar.DaemonModeControl), nil)
 	cancel()
@@ -64,6 +78,17 @@ func runUrSsh(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	defer client.Close()
+	if noninteractive {
+		done, err := urSshRun(ctx, cli, client, &sidecar.DaemonSshRunParams{Host: name, Network: network, Tool: tool, Command: command})
+		if err != nil || done {
+			return err
+		}
+		tty, err = cli.openTty()
+		if err != nil {
+			return fmt.Errorf("%w: %w", errUrNoTty, err)
+		}
+		defer tty.Close()
+	}
 	remote := &urHarnessAttach{client: client, view: &urHarnessView{cli: cli, network: network, person: true}}
 	terminal := &urSshTerminal{tty: tty, remote: remote}
 	if command == "" {
@@ -255,4 +280,57 @@ func (self *urSshTerminal) poll(ctx context.Context, wait time.Duration) error {
 		return io.ErrUnexpectedEOF
 	}
 	return err
+}
+
+// Only a positive no-run reply can offer the independent local UI.
+// Loss of a command reply cannot result in a second invocation.
+func urSshRun(ctx context.Context, cli *urCli, client interface {
+	Call(context.Context, string, any, bool, any) error
+}, in *sidecar.DaemonSshRunParams) (bool, error) {
+	var reply sidecar.DaemonSshRunReply
+	if err := client.Call(ctx, sidecar.DaemonMethodSshRun, in, false, &reply); err != nil {
+		return true, err
+	}
+	if reply.NeedsTerminal && reply.Result == nil {
+		return false, nil
+	}
+	result := reply.Result
+	if result == nil || reply.NeedsTerminal {
+		return true, sidecar.ErrSshCommandRefused
+	}
+	write := func(out io.Writer, data string) error {
+		data = strings.Map(func(r rune) rune {
+			if r != '\n' && r != '\t' && urSearchUnsafeRune(r) {
+				return utf8.RuneError
+			}
+			return r
+		}, data)
+		n, err := io.WriteString(out, data)
+		if err == nil && n != len(data) {
+			return io.ErrShortWrite
+		}
+		return err
+	}
+	if err := write(cli.stdout, result.Stdout); err != nil {
+		return true, err
+	}
+	if err := write(cli.stderr, result.Stderr); err != nil {
+		return true, err
+	}
+	if result.Truncated {
+		if err := write(cli.stderr, "\nCommand output was truncated.\n"); err != nil {
+			return true, err
+		}
+	}
+	if result.TimedOut {
+		return true, errors.New("the guest stopped the command at its time limit")
+	}
+	if result.ExitCode > 0 {
+		code := int(result.ExitCode)
+		if code < 1 || code > 255 {
+			code = urExitFailed
+		}
+		return true, &urExitError{code: code, err: fmt.Errorf("remote command exited with status %d", result.ExitCode)}
+	}
+	return true, nil
 }

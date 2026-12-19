@@ -114,6 +114,9 @@ func (self *sshGuestCommands) run(ctx context.Context, op *sshOperation, streams
 	if err != nil || process == nil {
 		return 0, ErrSshCommandRefused
 	}
+	if op.egress != "" {
+		return streams.wait(ctx, op, process)
+	}
 	finish, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { process.Kill() })

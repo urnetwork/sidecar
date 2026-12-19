@@ -104,6 +104,9 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 		return nil, err
 	}
 	if plan.stale {
+		if _, exact := action.Effect.(approvalToolLaunch); exact {
+			return nil, ErrApprovalRefused
+		}
 		// TS1: a decision on an untainted request spends nothing in a tainted run, so the run asks afresh, tainted, for
 		// the template the action asks in its place where it asks one (owner decision 613)
 		template, err := approvalActionTemplate(action, stored)
@@ -124,6 +127,12 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 	spendCtx := withApprovalSpend(ctx, &ApprovalSpend{
 		ApprovalId: approvalId, Decisions: plan.decisions, Action: plan.request.Action.Bytes, Detail: plan.request.Detail(),
 	})
+	spendCtx = approvalCommandContext(spendCtx, plan.request)
+	// QD-2111. An unanswered command has no retry interval. The
+	// only further operation is an authenticated claim lookup.
+	if plan.retry && approvalIsCommand(stored) {
+		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
+	}
 	completeBy := time.UnixMilli(plan.notAfterMillis).Add(self.args.Settings.ApprovalCompleteTimeout)
 	if plan.retry && self.args.Clock.Now().After(completeBy) {
 		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
@@ -171,6 +180,10 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 	kept, denied := approvalKeptDecisions(state)
 	existing := state.FindReserve(actionId[:])
 	if existing != nil {
+		// A lost launch result may only be reconciled by the device.
+		if _, exact := action.Effect.(approvalToolLaunch); exact {
+			return nil, ErrApprovalRefused
+		}
 		plan.retry = true
 		plan.reserve = existing
 		plan.outcome = state.Outcome(actionId[:])
@@ -313,6 +326,10 @@ func (self *ApprovalGate) reconcileUse(ctx context.Context, approvalId Id, plan 
 		if err := self.recordOutcome(approvalId, plan.reserve, found, runId); err != nil {
 			return nil, err
 		}
+	}
+	if approvalIsCommand(plan.request.Action) {
+		found.Err = fmt.Errorf("approval %s can only confirm a reserved command claim", approvalId)
+		return found, nil
 	}
 	found.Err = fmt.Errorf("%w: approval %s's use only reconciles past not_after and its completion window", ErrApprovalExpired, approvalId)
 	return found, nil

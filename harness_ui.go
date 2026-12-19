@@ -57,6 +57,8 @@ var (
 
 // A question raised on a run: Pi's extension_ui_request members, in Pi's order, with sidecar's disclosure and connect.
 type HarnessUiRequest struct {
+	// A one-use device confirmation bound to the requesting run and target.
+	stopWitness [32]byte
 	// Only a native caller can specialize the wait.
 	waitRow      string
 	waitCall     string
@@ -519,20 +521,25 @@ func (self *HarnessUiBroker) askConnect(ctx context.Context, runId Id, agentId I
 // acknowledgment or acceptance of a disclosure (only the person's acknowledgment in CTRUST's store answers one), an
 // answer to a connect, an unknown id, an option not offered.
 func (self *HarnessUiBroker) Respond(response *HarnessUiResponse) error {
-	return self.respond(response, Id{})
+	return self.respond("", response, Id{})
 }
 
-// A continuation requires a native app choice or the confirmed terminal
-// on this device. A management or session UI response is insufficient.
+// An exact native choice also records the confirmed origin for a continuation.
 func (self *HarnessUiBroker) RespondConfirmed(agent Id, response *HarnessUiResponse, origin SidecarActOrigin) error {
 	if origin != SidecarActConfirmed || agent == (Id{}) {
 		return ErrHarnessUiAnswerRefused
 	}
-	return self.respond(response, agent)
+	return self.respond(agent.String(), response, agent)
 }
 
-// Bind the native answer to the pending agent and its exact review.
-func (self *HarnessUiBroker) respond(response *HarnessUiResponse, local Id) error {
+// The device can answer a stop for its selected agent. A continuation
+// still needs a confirmed local choice.
+func (self *HarnessUiBroker) RespondOnDevice(agent string, response *HarnessUiResponse) error {
+	return self.respond(agent, response, Id{})
+}
+
+// Re-read the holder of a protected request when the answer arrives.
+func (self *HarnessUiBroker) respond(agent string, response *HarnessUiResponse, local Id) error {
 	if response == nil || response.Id == "" {
 		return ErrHarnessUiAnswerInvalid
 	}
@@ -543,6 +550,19 @@ func (self *HarnessUiBroker) respond(response *HarnessUiResponse, local Id) erro
 	}()
 	if pending == nil {
 		return fmt.Errorf("%w: no request %s waits", ErrHarnessUiAnswerInvalid, response.Id)
+	}
+	if agent != "" && agent != pending.agentId.String() {
+		return ErrHarnessUiAnswerRefused
+	}
+	if pending.request.stopWitness != ([32]byte{}) {
+		if agent == "" || self.harness == nil || pending.request.Method != HarnessUiConfirm || pending.runId == (Id{}) || !self.Attached(pending.runId) {
+			return ErrHarnessUiAnswerRefused
+		}
+		holder, ok := self.harness.Agent(pending.agentId)
+		local, native := holder.(*harnessAgent)
+		if !ok || !native || local == nil || local.isClosed() || local.Run() == nil || local.Run().Id() != pending.runId || local.Run().AgentId() != pending.agentId {
+			return ErrHarnessUiAnswerRefused
+		}
 	}
 	if response.Acknowledged {
 		return fmt.Errorf("%w: only the person's acknowledgment answers a disclosure", ErrHarnessUiAnswerRefused)

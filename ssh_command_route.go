@@ -44,7 +44,7 @@ func (self *Sidecar) resolveSshCommand(ctx context.Context, name, user string) (
 		return nil, ErrSshCommandRefused
 	}
 	place, err := store.place()
-	if err != nil || place.sidecarId != local.device {
+	if err != nil || place == nil || place.sidecarId != local.device {
 		return nil, ErrSshCommandRefused
 	}
 	scope, err := self.CaptureMemberTeamScope(ctx, place.memberId)
@@ -56,7 +56,7 @@ func (self *Sidecar) resolveSshCommand(ctx context.Context, name, user string) (
 		return nil, ErrSshCommandRefused
 	}
 	read, err := store.readAt(ctx, place, id)
-	if err != nil || read == nil || read.File == nil || len(read.PassedOver) != 0 || len(read.File.Incarnations) == 0 {
+	if err != nil || read == nil || read.File == nil || read.Version == 0 || read.base != read.Version || len(read.PassedOver) != 0 || len(read.File.Incarnations) == 0 {
 		return nil, ErrSshCommandRefused
 	}
 	last := read.File.Incarnations[len(read.File.Incarnations)-1]
@@ -104,11 +104,11 @@ func (self *sshCommandRoute) current(ctx context.Context) bool {
 		return false
 	}
 	place, err := store.place()
-	if err != nil || place.memberId != self.target.MemberId || place.sidecarId != self.target.CallerId {
+	if err != nil || place == nil || place.memberId != self.target.MemberId || place.sidecarId != self.target.CallerId {
 		return false
 	}
 	latest, err := store.readAt(ctx, place, self.target.EnclaveId)
-	return err == nil && latest != nil && latest.File != nil && len(latest.PassedOver) == 0 &&
+	return err == nil && latest != nil && latest.File != nil && latest.Version != 0 && latest.base == latest.Version && len(latest.PassedOver) == 0 &&
 		latest.vaultId == self.read.vaultId && latest.Version == self.read.Version && latest.base == self.read.base &&
 		latest.WriterSidecarId == self.read.WriterSidecarId && self.target.currentScope() && self.grant.verify() == nil
 }

@@ -13,6 +13,26 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// A valid reach exemption requires the guest’s independently applied
+// network settings. Commands retain the same sponsor for every byte.
+func (self *SshDeviceEndpoint) commandReach(ctx context.Context, login *sshDeviceGrant, op *sshOperation) bool {
+	role, ok := self.target.container.(harnessCrossingRole)
+	if !ok || login.enclave == nil || login.login != "agent" {
+		return false
+	}
+	view, err := role.crossingView(ctx)
+	if err != nil || !view.valid() || view.guest != login.target || Id(view.enclave.GetEnclaveId()) != login.enclave.id ||
+		view.enclave.GetIncarnation() != login.enclave.incarnation || view.mode != op.egress || view.dials != op.dials {
+		return false
+	}
+	state, at := login.local.registry.current()
+	if state == nil {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && acl != nil && acl.harnessDeviceMember(login.source, at) == view.sponsor && state == sshKeyConfigState(login.local.registry.client)
+}
+
 // Only the private, admitted guest may supply this host. An unavailable
 // user, namespace or terminal capability fails before the claim.
 type sshCommandHost interface {
@@ -22,11 +42,14 @@ type sshCommandHost interface {
 
 // The host uses checked streams and changes its own terminal size.
 type sshCommandStreams struct {
-	input   io.Reader
-	output  io.Writer
-	stderr  io.Writer
-	sizes   <-chan sshShellSize
-	current func() bool
+	settings *HarnessSettings
+	clock    Clock
+	timedOut bool
+	input    io.Reader
+	output   io.Writer
+	stderr   io.Writer
+	sizes    <-chan sshShellSize
+	current  func() bool
 }
 
 // Check before forwarding any data to the session, including stderr.
@@ -92,7 +115,7 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 	if login.login == "root" && link.header.Origin.Kind != HarnessOriginPerson || scope.Operation == "shell" && link.header.Origin.Kind != HarnessOriginPerson {
 		return refuse()
 	}
-	action, err := login.commandAction(scope.Key)
+	action, err := login.commandAction(scope.Key, link.header.Origin)
 	registry, ok := self.target.openRuns.(*harnessStoreOpenRuns)
 	current := func() bool {
 		return ctx.Err() == nil && self.commands.ready(login.login, scope.Operation) && self.checkFlow(ctx, link.conn, &login) == nil
@@ -120,7 +143,7 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 	}
 	switch scope.Operation {
 	case "exec":
-		if ssh.Unmarshal(request.Payload, &op.exec) != nil {
+		if !op.readExec(scope.Version, request.Payload) {
 			return refuse()
 		}
 		defer clear(op.exec.Stdin)
@@ -130,6 +153,13 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 		}
 	default:
 		return refuse()
+	}
+	if scope.Version == 2 {
+		if !sshCommandLimit(self.target.settings, op.timeout) {
+			return refuse()
+		}
+		authority := current
+		current = func() bool { return authority() && self.commandReach(ctx, &login, op) }
 	}
 	if !matches() || !current() {
 		return refuse()
@@ -202,7 +232,7 @@ func (self *SshDeviceEndpoint) runCommand(ctx context.Context, link *sshDeviceLi
 		}
 	}()
 	stop := context.AfterFunc(life, func() { link.Close() })
-	streams := &sshCommandStreams{input: bytes.NewReader(op.exec.Stdin), output: &sshCheckedOutput{link: link, current: live}, stderr: &sshCheckedOutput{link: link, stderr: true, current: live}, sizes: resize, current: live}
+	streams := &sshCommandStreams{settings: self.target.settings, clock: self.clock, input: bytes.NewReader(op.exec.Stdin), output: &sshCheckedOutput{link: link, current: live}, stderr: &sshCheckedOutput{link: link, stderr: true, current: live}, sizes: resize, current: live}
 	if op.operation == "shell" {
 		streams.input = &sshCheckedInput{link: link, current: live}
 	} else {
@@ -212,7 +242,7 @@ func (self *SshDeviceEndpoint) runCommand(ctx context.Context, link *sshDeviceLi
 	if err == nil && live() && link.channel.CloseWrite() == nil {
 		// Exit status describes completion, never the lookup of a claim.
 		var accepted bool
-		accepted, err = link.channel.SendRequest("exit-status", true, ssh.Marshal(struct{ Code uint32 }{Code: code}))
+		accepted, err = link.channel.SendRequest("exit-status", true, op.exitStatus(code, streams.timedOut))
 		if !accepted {
 			err = ErrSshCommandRefused
 		}

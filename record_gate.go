@@ -211,6 +211,18 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 		completion.action = action
 	}
 
+	// A tool's machine launch must present its own single-use private
+	// request. No standing grant, similar action or template can replace it.
+	if launch, ok := action.Effect.(approvalToolLaunch); ok {
+		if action.Kind != SidecarActionEnclaveCreate || action.Risk != SidecarRiskHigh ||
+			action.Uses != 1 || isTemplate || template != nil || decision != nil || action.Detail != nil {
+			return ErrApprovalRefused
+		}
+		return launch.withLaunchReview(ctx, self, action, stored, tainted, func(id Id) error {
+			return self.spend(ctx, action, stored, id, tainted)
+		})
+	}
+
 	// 2: a standing grant, in an untainted run alone, for an action that is no template
 	if !tainted && !isTemplate && !self.scheduled(ctx, action) && self.standingCovers(action, stored, now) {
 		if action.mayReserve != nil && !action.mayReserve(Id{}) {
@@ -608,4 +620,10 @@ func (self *ApprovalGate) scheduled(ctx context.Context, action *SidecarAction) 
 	}
 	view, ok := self.args.Runs.(interface{ RunScheduled(Id) bool })
 	return ok && view.RunScheduled(*action.RunId)
+}
+
+// Native launch continuation may only narrow the spender to the one
+// privately filed request for this invocation (QD-2120).
+type approvalToolLaunch interface {
+	withLaunchReview(context.Context, *ApprovalGate, *SidecarAction, *StoredCanonicalAction, bool, func(Id) error) error
 }
