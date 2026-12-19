@@ -464,7 +464,7 @@ modules:
     leg: [test]
   - module: gopkg.in/yaml.v3
     spdx: Apache-2.0 AND MIT
-    reason: reads config/<env>/dns.yml in dnsservice (§12.6), config/<env>/mxedge.yml in mxedgeservice (§15.15), metadata_list.yml in sidecartest (§22.7) and catalog.yml in sidecartest/fault (§22.8). The root checks Harness syntax, merges template configuration and reads skill names (DESIGN-COMPUTE §§35.9, 41.7, 43.6, QD-2230). Excluded from the Apple extension. sdk, sn and server require this version
+    reason: reads config/<env>/dns.yml in dnsservice (§12.6), config/<env>/mxedge.yml in mxedgeservice (§15.15), metadata_list.yml in sidecartest (§22.7) and catalog.yml in sidecartest/fault (§22.8). The root checks Harness syntax, merges template configuration and reads skill names (DESIGN-COMPUTE §§31.7, 41.7, 43.6, QD-2230). Excluded from the Apple extension. sdk, sn and server require this version
     leg: [client, engine, cli, test]
   - module: gvisor.dev/gvisor
     spdx: Apache-2.0 AND BSD-3-Clause AND MIT
