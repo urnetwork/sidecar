@@ -288,12 +288,12 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
 
 <div class="top">
   <span class="kick">Mockup · 2026-11-25</span>
-  <h1>The apps:<br>five tabs</h1>
-  <p>Connect, Burner, Bot, Support and Account, as the owner set them out on 2026-11-25 (UI-1 in DESIGN-UI.md). Leaderboard moves into Account, and the Feedback tab becomes Support. Account also gains Team and Bridge (UI-3). Each screen below uses sample data and is drawn as the iPhone app; the Android app and ur.io's web app follow the same screens (ui-site.html shows the web app). Nothing here is final.</p>
+  <h1>The apps</h1>
+  <p>Connect, Burner, Bot, Support and Account, as the owner set them out on 2026-11-25 (UI-1 in DESIGN-UI.md). Leaderboard moves into Account, and the Feedback tab becomes Support. Account also gains Team and Bridge (UI-3). The examples use synthetic data. Compare the Android tab sets below. The browser examples are in ui-site.html.</p>
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
-  <div class="tabstrip"><span>Tabs today:</span><span class="was">Connect · Account · Leaderboard · Feedback</span><span>→</span><b>Connect · Burner · Bot · Support · Account</b></div>
+  <div class="tabstrip"><a href="#accounts-devices-closed">Android · Closed</a><span>Connect · Account · Leaderboard · Support</span><a href="#accounts-devices-open">Open</a><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner (20)</a><a href="#bot">Bot (21)</a><a href="#support">Support (3)</a><a href="#account">Account (3)</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team (10)</a><a href="#bridge">Account › Bridge (4)</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -11300,6 +11300,243 @@ Choose a network to offer a session.</pre>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>T24 · Entry 29 · COMPUTE §§6.4, 7.12 and 15.3</small><strong id="attached-work-web-title">Browser handoff</strong>A browser never claims to run the attached session. Opening a phone web destination directs the person to the apps.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="accounts-devices">
+<header>
+<h2>Accounts, Teams and Android</h2>
+<p>Compare a personal account with Team controls. The Android examples show both tab sets. Changing the available tabs does not enable forwarding.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Accounts, Teams and Android">
+<a href="#accounts-devices-closed"><b>A1</b>Four tabs · Default</a>
+<a href="#accounts-devices-feedback"><b>S1</b>Feedback as Support</a>
+<a href="#accounts-devices-open"><b>A1</b>Five tabs</a>
+<a href="#accounts-devices-rank"><b>A2</b>Leaderboard under Account</a>
+<a href="#accounts-devices-debug"><b>A1</b>Debug build only</a>
+<a href="#accounts-devices-unavailable"><b>S1</b>Service unavailable</a>
+<a href="#accounts-devices-person"><b>A3</b>Person and Team</a>
+<a href="#accounts-devices-reset"><b>A3</b>Reset a password</a>
+<a href="#accounts-devices-convert"><b>A4</b>Convert the current network</a>
+<a href="#accounts-devices-remove"><b>TM1</b>Remove a member</a>
+<a href="#accounts-devices-keep"><b>TM1</b>Member has another network</a>
+<a href="#accounts-devices-delete"><b>A3</b>Delete my account</a>
+<a href="#accounts-devices-owner"><b>A3</b>Last Owner</a>
+<a href="#accounts-devices-team"><b>TM1</b>Delete a Team</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="accounts-devices-closed" aria-labelledby="accounts-devices-closed-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Account</h3>
+<div class="ex-row"><span>Sam<small>Studio</small></span></div>
+<div class="ex-row"><span>Profile</span></div>
+<div class="ex-row"><span>Settings</span></div>
+<p>Connect   ·   Account   ·   Leaderboard   ·   Support</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-closed-title">Four tabs · Default</strong>Keep the existing app while the gate is closed. Support opens the existing feedback flow. No app Sidecar is created.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-feedback" aria-labelledby="accounts-devices-feedback-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Support</h3>
+<h4>How was your experience?</h4>
+<p>Tell us what worked or what went wrong.</p>
+<div class="ex-ops"><span class="ex-main">Send feedback</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-feedback-title">Feedback as Support</strong>Keep the existing feedback entry while the Android gate is closed. Do not present the live support conversation in its place.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-open" aria-labelledby="accounts-devices-open-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Account</h3>
+<div class="ex-row"><span>Sam<small>Personal account</small></span></div>
+<div class="ex-row"><span>Leaderboard<small>Projected rank 145</small></span></div>
+<div class="ex-row"><span>Compute balance</span></div>
+<div class="ex-row"><span>Team</span></div>
+<div class="ex-row"><span>Bridge</span></div>
+<div class="ex-row"><span>Settings<small>Survey</small></span></div>
+<p>Connect   ·   Burner   ·   Bot   ·   Support   ·   Account</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-open-title">Five tabs</strong>The SDK can open the app gate for an eligible network. Preserve server and preview checks. Only debug builds have the Developer switch.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-rank" aria-labelledby="accounts-devices-rank-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Leaderboard</h3>
+<div class="ex-row"><span>Protocol<small>Projected rank</small></span><b>145</b></div>
+<div class="ex-row"><span>Points<small>Today</small></span><b>340</b></div>
+<div class="ex-row"><span>Data<small>Today</small></span><b>0.2 GB</b></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A2 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-rank-title">Leaderboard under Account</strong>The open app pushes this page from Account. With the gate closed it is a top-level destination.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-debug" aria-labelledby="accounts-devices-debug-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Developer</h3>
+<span class="ex-tag ex-hold">Debug build</span>
+<div class="ex-row"><span>Sidecar screens<small>Changes this app’s setup and tabs</small></span><b>Off</b></div>
+<p>This switch does not enable forwarding.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-debug-title">Debug build only</strong>Hide this switch in non-debug builds. Turning it on never lifts a server-side restriction.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-unavailable" aria-labelledby="accounts-devices-unavailable-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Android</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Support</h3>
+<p>Support conversations aren’t available on this network yet.</p>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>S1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-unavailable-title">Service unavailable</strong>Name the missing service rather than showing an empty conversation, a successful setup or a working send.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-person" aria-labelledby="accounts-devices-person-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Sam · Studio</h3>
+<div class="ex-chunk">
+<h4>My account</h4>
+<div class="ex-row"><span>Sign-in methods<small>Only I can change these</small></span></div>
+<div class="ex-row"><span>Sessions</span></div>
+<div class="ex-row"><span>Sign out of this account</span></div>
+<div class="ex-row"><span>Sign out this device</span></div>
+<div class="ex-ops"><a href="#accounts-devices-owner">Delete my account</a></div>
+</div>
+<div class="ex-chunk">
+<h4>Studio · Team</h4>
+<div class="ex-row"><span>My role<small>Owner</small></span></div>
+<div class="ex-row"><span>People and permissions</span></div>
+<div class="ex-row"><span>Billing</span></div>
+<div class="ex-row"><span>Switch network</span></div>
+<div class="ex-ops"><span>Team settings</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A3 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-person-title">Person and Team</strong>Account actions are personal even for the first Owner. Neither sign-out action deletes an account. Send personal sign-in notices to the person’s own addresses.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-reset" aria-labelledby="accounts-devices-reset-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Reset your password?</h3>
+<p>Resetting your password ends your sign-ins and credentials on every network. We’ll send the change notice to your own addresses.</p>
+<div class="ex-ops"><span class="ex-main">Continue</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A3 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-reset-title">Reset a password</strong>A Team role grants no authority over another person’s sign-in. Keep Team notices separate.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-convert" aria-labelledby="accounts-devices-convert-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Make Studio a Team</h3>
+<p>Keep the same network, devices, addresses and mail. You become its first Owner.</p>
+<div class="ex-row"><span>Three seats<small>Billed through your store</small></span><b>$10/month</b></div>
+<div class="ex-row"><span>Annual option</span><b>$80/year</b></div>
+<p>Local stores move into hosted storage through the migration wizard. Review retention and costs separately.</p>
+<div class="ex-ops"><span class="ex-main">Upgrade to Team</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A4 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-convert-title">Convert the current network</strong>Convert the network in place. Each member retains control of their own account. The owner of record has no sign-in.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-remove" aria-labelledby="accounts-devices-remove-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Remove Dana from Studio?</h3>
+<p>Dana loses access to this Team. If this leaves Dana without a network, Dana receives an empty personal network. No Studio data or permissions move there.</p>
+<div class="ex-ops"><span class="ex-delete">Remove from Team</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-remove-title">Remove a member</strong>Apply the same fallback for SCIM and configuration removals. A person with another network keeps it and gets no extra network.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-keep" aria-labelledby="accounts-devices-keep-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Remove Ari from Studio?</h3>
+<p>Ari keeps their existing networks. Studio data and permissions stay here.</p>
+<div class="ex-ops"><span class="ex-delete">Remove from Team</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-keep-title">Member has another network</strong>Do not move the membership to a new login or create another network.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-delete" aria-labelledby="accounts-devices-delete-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Delete your account?</h3>
+<p>This removes your sign-ins, account and memberships. The Team continues without you.</p>
+<div class="ex-ops"><span class="ex-delete">Delete my account</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A3 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-delete-title">Delete my account</strong>Allow a member to request deletion from a Team login, subject to a last-Owner check across every Team before any change.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-owner" aria-labelledby="accounts-devices-owner-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>You’re Studio’s only Owner</h3>
+<p>Make another person an Owner or delete Studio before deleting your account. Nothing has changed.</p>
+<div class="ex-ops"><span class="ex-main">Review members</span><a href="#accounts-devices-team">Delete the Team</a><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>A3 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-owner-title">Last Owner</strong>Refuse before a partial deletion. Name each Team requiring handover.</figcaption>
+</figure>
+<figure class="ex-sheet" id="accounts-devices-team" aria-labelledby="accounts-devices-team-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Team</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Delete Studio?</h3>
+<p>Only a Team Owner can delete Studio. Close its compute account first. An open account blocks deletion.</p>
+<p>Closed billing totals stay for settlement and reconciliation until the last daily record is pruned and all operations finish. A hold can extend that period.</p>
+<div class="ex-ops"><span class="ex-off">Delete the Team</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>TM1 · Entry 30 · QD-1707, QD-1716, QD-1720, QD-1722</small><strong id="accounts-devices-team-title">Delete a Team</strong>Keep the Team and personal-network authorization checks separate. Remove the final retained totals only together and in the eligible prune transaction.</figcaption>
 </figure>
 </div>
 </div>
