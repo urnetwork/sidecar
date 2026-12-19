@@ -647,7 +647,8 @@ func TestHarnessDaemonWorkClearKeepsMeasuredActivity(t *testing.T) {
 				return nil, ctx.Err()
 			}
 		}}
-	ask := &harnessTestTool{name: askName, tier: HarnessToolTierWrite,
+	// The fixture only asks a question. It never edits the cleared workspace.
+	ask := &harnessTestTool{name: askName, tier: HarnessToolTierRead,
 		execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 			call, _ := HarnessCallFromContext(ctx)
 			_, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Message: "Proceed?"})
@@ -753,6 +754,31 @@ func TestHarnessDaemonWorkClearKeepsMeasuredActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(AgentStateIdle, false)
+}
+
+// A question can still run after the person clears the plan. A write needs a new first pass.
+func TestHarnessDaemonWorkClearRefusesWrite(t *testing.T) {
+	write := harnessLoopTool("edit", "", HarnessToolTierWrite, func(context.Context, []byte) (*HarnessToolResult, error) {
+		t.Error("a write reached execution after the plan was cleared")
+		return nil, ErrHarnessRunInvalid
+	})
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], write.Name: write,
+	}, nil)
+	agent := world.agent(t, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Review entries","steps":[]}`},
+		[3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+	harnessWorkPrompt(t, world, agent, [3]string{"blocked", "edit", `{"path":"notes"}`})
+	calls := world.router.made()
+	if len(calls) != 4 || !strings.Contains(testHarnessAskToolText(t, calls[3], "blocked"), "first_pass") {
+		t.Fatalf("expected a fresh plan before editing, got %d calls", len(calls))
+	}
+	state, err := world.harness.WorkState(agent.Id(), agent.Run().Id())
+	if err != nil || state == nil || state.Revision != 2 || state.Work != nil {
+		t.Fatalf("the refused write changed the cleared plan: %+v, %v", state, err)
+	}
 }
 
 // History pages require the person's confirmation and an exact agent/run pair.
