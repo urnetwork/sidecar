@@ -99,7 +99,7 @@ func (self *harnessAgent) refinementCopy(ctx context.Context) (*harnessMemoryWor
 		return nil, ErrHarnessRunInvalid
 	}
 	limit := self.workspace.CapByteCount()
-	clone := newHarnessMemoryWorkspace(limit)
+	clone := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{Clock: self.harness.clock, CapByteCount: limit})
 	tree := self.workspace.walkFS()
 	err := fs.WalkDir(tree, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -177,7 +177,7 @@ func (self *harnessRefineTrial) finish(agent *harnessAgent, answer string) error
 		if journal.recorder == nil || journal.recorder.args.Redactor == nil {
 			return ErrHarnessRunInvalid
 		}
-		text = journal.recorder.redact(text)
+		text = journal.recorder.redact(agent.run.Id(), harnessRecordRedactPlacePrompt, text)
 	}
 	self.receipt = strings.ToValidUTF8(text[:min(len(text), limit)], "")
 	return nil
