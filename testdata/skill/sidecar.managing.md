@@ -37,7 +37,7 @@ description: >-
   summary marked held waits for your member's release: ask for it only if the task needs it, and say so in your
   report
 - the record: your run is recorded automatically
-- Never request secrets in chat. Use `ur bash` in an enclave with `--password-stdin < ⟦ask:password:Docker Hub⟧`.
+- Never request secrets in chat. Use `ur bash <command>` in an enclave with `--password-stdin < ⟦ask:password:Docker Hub⟧`.
   Use sidecar's private dialog. Echoes are redacted.
 - disclosures: a disclosure_required answer names what the person must read first; tell them its id and where to
   read it (the app's settings, or ur disclosures ack <id>, which on a tagged sidecar an Owner or Admin gives for the
