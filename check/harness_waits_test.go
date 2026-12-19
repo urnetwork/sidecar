@@ -25,6 +25,7 @@ var harnessWaitExceptions = map[string]string{
 	"harness_session_lease.go:maintain:<-self.vault.swapped":                       "An enrollment change terminates the former lease writer.",
 	"harness_session_lease.go:maintain:<-ClockAfterAt(self.claims.clock, renewAt)": "Wake the independent lease writer before its expiry.",
 	"harness_session_lease.go:release:<-self.done":                                 "Join the canceled writer before releasing its last signed version.",
+	"harness_serve.go:start:service.reopening.Wait()":                              "Join the canceled enclave service's recovery worker after detaching its role.",
 	"harness_session_claim_e2e.go:Interrupt:<-self.held.done":                      "The isolated DEC-6 fixture joins the interrupted renewal service.",
 	"harness_session_claim_e2e.go:Interrupt:<-ctx.Done()":                          "The fixture can cancel teardown without publishing a release.",
 
@@ -250,5 +251,26 @@ func TestHarnessWaitsKeepSessionLifecycleSeparate(t *testing.T) {
 		if len(findings) != want || !strings.Contains(body, "<-task in maintain") || !strings.Contains(body, "<-self.ctx.Done() in taskWait") {
 			t.Fatalf("%s findings %v", candidate, findings)
 		}
+	}
+}
+
+// Only the detached service's teardown may join the recovery worker.
+func TestHarnessWaitsKeepEnclaveTeardownSeparate(t *testing.T) {
+	const path = "harness_serve.go"
+	const source = `package sidecar
+	func (self *worker) start() func() {
+		return func() { service.reopening.Wait(); task.Wait() }
+	}
+	func (self *worker) turn() { service.reopening.Wait() }`
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, path, source, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := harnessWaitFindings(path, files, file)
+	body := strings.Join(findings, "\n")
+	if len(findings) != 2 || !strings.Contains(body, "task.Wait() in start") ||
+		!strings.Contains(body, "service.reopening.Wait() in turn") {
+		t.Fatalf("unexpected lifecycle findings %v", findings)
 	}
 }

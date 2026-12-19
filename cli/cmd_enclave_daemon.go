@@ -209,14 +209,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 				}
 				return service, nil
 			},
-			TakeOverCards: func(ctx context.Context) error {
-				agents, err := running.AgentsClient()
-				if err != nil {
-					return err
-				}
-				_, err = agents.TakeOverEnclaveCards(ctx)
-				return err
-			},
+			TakeOverCards: sshBinding.TakeOverCards,
 		}
 	}
 	bindUrEnclaveIndexer(args, running)

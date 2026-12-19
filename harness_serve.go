@@ -21,6 +21,8 @@ type enclaveHarnessRole struct {
 // A single lifetime under the measured daemon. No control socket, TCP
 // listener or instance lock is opened for the container dispatcher.
 type enclaveHarnessService struct {
+	// Added under the role lock, joined after the role is detached.
+	reopening sync.WaitGroup
 	ctx       context.Context
 	container HarnessContainer
 	check     func(context.Context) error
@@ -66,10 +68,11 @@ func (self *enclaveHarnessRole) start(service *enclaveHarnessService) (func(), e
 	self.active = service
 	return func() {
 		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
 		if self.active == service {
 			self.active = nil
 		}
+		self.stateLock.Unlock()
+		service.reopening.Wait()
 	}, nil
 }
 

@@ -25,6 +25,9 @@ type harnessSessionLease struct {
 	start      time.Time
 	until      time.Time
 	stopExpiry func() bool
+	// Installed before publication. Cleanup is conditional on this exact
+	// companion version even if the old claim has already expired.
+	enclaveVersion uint64
 }
 
 // Explicitly isolated harnesses have no sidecar or shared vault. Every
@@ -42,6 +45,12 @@ func (self *harnessSessionClaims) acquire(ctx context.Context, runId Id) (*harne
 
 // Acquire on the exact enrollment and namespace checked by the caller.
 func (self *harnessSessionClaims) acquireIn(ctx context.Context, runId Id, vault *sessionClaimVault) (*harnessSessionLease, error) {
+	return self.acquireVersion(ctx, runId, vault, 0)
+}
+
+// An admitted successor may consume only the very version it observed
+// held by its predecessor. Even a later release invalidates that proof.
+func (self *harnessSessionClaims) acquireVersion(ctx context.Context, runId Id, vault *sessionClaimVault, expected uint64) (*harnessSessionLease, error) {
 	settings := self.settings
 	term := settings.SessionClaimDuration
 	if term < time.Millisecond || term > settings.SessionClaimMaxDuration || term%time.Millisecond != 0 ||
@@ -59,6 +68,9 @@ func (self *harnessSessionClaims) acquireIn(ctx context.Context, runId Id, vault
 	holder, version, err := self.observe(attempt, vault, runId)
 	if err != nil {
 		return nil, err
+	}
+	if expected != 0 && version != expected {
+		return nil, ErrSessionClaimUnavailable
 	}
 	if holder != (Id{}) {
 		return nil, &SessionClaimHeldError{Holder: holder}
@@ -165,6 +177,11 @@ func (self *harnessSessionLease) release() {
 	if self == nil {
 		return
 	}
+	if self.enclaveVersion != 0 {
+		// Retire the companion independently even if the ordinary
+		// release could not read a current version within its deadline.
+		defer self.retireEnclaveRun()
+	}
 	self.cancel()
 	<-self.done
 	self.stateLock.Lock()
@@ -192,7 +209,7 @@ func (self *Harness) publishSessionAgent(agent *harnessAgent) error {
 	if self.closed {
 		return ErrHarnessClosed
 	}
-	if !agent.lease.live() {
+	if self.agents[agent.id] != nil || !agent.lease.live() {
 		return ErrSessionClaimUnavailable
 	}
 	self.agents[agent.id] = agent

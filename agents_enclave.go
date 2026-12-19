@@ -140,6 +140,20 @@ func agentsEnclaveTakeover(authority AgentsAuthority, memberId Id, current *Agen
 // the name, its repo and everything else kept. Answers the names taken over; ErrAgentsNotWriter where this sidecar is no
 // incarnation of the member's own enclave. A card another write moved meanwhile is left for the next takeover.
 func (self *AgentsClient) TakeOverEnclaveCards(ctx context.Context) ([]AgentName, error) {
+	return self.takeOverEnclaveCards(ctx, nil)
+}
+
+// Keep both signed identities and the successful write version. The new
+// card alone cannot prove which incarnation previously held it.
+type enclaveCardTransfer struct {
+	previous AgentCard
+	current  AgentCard
+	version  uint64
+}
+
+// Only the measured daemon needs the receipts. Never emit one for a
+// skipped writer, an ambiguous history or a concurrent takeover.
+func (self *AgentsClient) takeOverEnclaveCards(ctx context.Context, transfers map[AgentName]enclaveCardTransfer) ([]AgentName, error) {
 	place, err := self.placeWithRepo()
 	if err != nil {
 		return nil, err
@@ -169,7 +183,7 @@ func (self *AgentsClient) TakeOverEnclaveCards(ctx context.Context) ([]AgentName
 		next := *card
 		next.SidecarId, next.AgentId = place.sidecarId, agentId
 		testHookBarrier("agents_enclave.takeover.before", string(card.Name))
-		_, err = self.writeCard(ctx, place, &next, view.Newest)
+		version, err := self.writeCard(ctx, place, &next, view.Newest)
 		testHookBarrier("agents_enclave.takeover.after", string(card.Name))
 		if agentsWriteConflict(err) {
 			continue
@@ -178,6 +192,10 @@ func (self *AgentsClient) TakeOverEnclaveCards(ctx context.Context) ([]AgentName
 			return taken, err
 		}
 		taken = append(taken, card.Name)
+		if transfers != nil && view.Version != 0 && view.Version == view.Newest && version > view.Version &&
+			view.WriterSidecarId == card.SidecarId && len(view.PassedOver) == 0 && !card.IsRetired() {
+			transfers[card.Name] = enclaveCardTransfer{previous: *card, current: next, version: version}
+		}
 	}
 	return taken, nil
 }
