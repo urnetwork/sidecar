@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -189,6 +190,7 @@ func TestHarnessDeadlineDeliversBeforeLaterItem(t *testing.T) {
 		harnessToolsCall([3]string{"write-report", "write", `{"path":"report.json","content":"{}"}`}),
 		harnessToolsCall([3]string{"done", AgentToolWorkPlan, strings.Replace(plan, `"state":"doing"`, `"state":"done"`, 1)}),
 		harnessTextCall("The report is ready."),
+		harnessTextCall(`[{"criterion":"report parses","met":true,"evidence":"{}"}]`),
 		harnessToolsCall([3]string{"write-index", "write", `{"path":"index.json","content":"[]"}`}),
 		harnessTextCall("The index is ready."),
 	)
@@ -198,10 +200,14 @@ func TestHarnessDeadlineDeliversBeforeLaterItem(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := world.router.made()
-	if len(calls) != 6 {
-		t.Fatalf("expected six model calls, got %d", len(calls))
+	if len(calls) != 7 {
+		t.Fatalf("expected six model turns and one independent check, got %d calls", len(calls))
 	}
-	if result := testHarnessAskToolText(t, calls[5], "write-index"); !strings.Contains(result, "Successfully wrote") {
+	check, err := json.Marshal(calls[4].Messages)
+	if err != nil || len(calls[4].Tools) != 0 || !strings.Contains(string(check), "Grade the result.") || !strings.Contains(string(check), "report.json") {
+		t.Fatalf("unexpected first-pass check %s, %v", check, err)
+	}
+	if result := testHarnessAskToolText(t, calls[6], "write-index"); !strings.Contains(result, "Successfully wrote") {
 		t.Fatalf("index write failed: %s", result)
 	}
 	green, later := 0, 0
