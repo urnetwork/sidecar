@@ -43,6 +43,16 @@ QD-2121 keeps the two decisions separate. Each lane item retains all delivery de
 
 Both Codex and the lane adapters identify provisional work. Start implementation and focused tests during unrelated verification. Save the source, pins, results and outstanding inputs. Complete the [lane checks](LANES.md#acceptance-checks) before enqueueing. Pending delivery normally means waiting. Only the coordinator and sole lander can jointly confirm a [provisional ordinary handoff](LANES.md#provisional-ordinary-handoffs-qd-2167).
 
+### Reviewing a replacement check plan
+
+Follow the [repair cycle](LANES.md#repair-cycle-qd-2201) and [pending-check procedure](LANES.md#superseded-pending-checks-qd-2202). The optional checkout script compares frozen `go-jobs.json`, `selected.json` and `by-member.json` inventories. Supply the old run directory to reconcile its command, exit, summary and log evidence.
+
+```sh
+python3 -I -B handoff/fm1/review_checks.py "$old" "$replacement" --run "$prior_run"
+```
+
+Review every changed command, new input and gap. The script recognizes expansions of anchored literal test lists and flags added fixture overlays and environment settings. Inspect other selector changes directly. An exit of zero reports inventory consistency only. Test names come from recorded Go output. Confirm each package, configuration and test against the full logs. Account separately for fixtures, other checks outside the inventory, input identities, admission and complete actual coverage. The script has no job or queue controls.
+
 ### Comparing provisional receipts
 
 The optional checkout script `review_provisional.py` compares the lander's frozen QD-2167 JSON report and independently recorded SHA-256 with the ordinary queue and Git. Run it from sidecar with an absolute workspace root. Use the original `verify` report before submission and its `queued` successor to confirm the reservation. For a proposed ordinary claim use the queued report and append `--claim N` with the exact reviewed prefix size. This command takes shared read locks and leaves the queue unchanged.
@@ -98,6 +108,7 @@ The December 18 review covered these sources for FINAL-MERGE1.
 python3 -I handoff/fm1/test_board.py
 python3 -I handoff/fm1/test_queue.py
 python3 -I handoff/fm1/test_provisional.py
+python3 -I handoff/fm1/test_checks.py
 FM1_TEST_TOOLS=../.stack/tools python3 -I handoff/fm1/test_chain.py
 python3 -I handoff/fm1/test_item.py
 python3 -I handoff/fm1/test_answers.py
@@ -141,7 +152,7 @@ A successful submission returns `accepted` after recording both process identiti
 
 If a process start time is unavailable, the submitter reports `unknown` and exits nonzero. The command has started. Inspect the original attempt and let the supervisor report its actual outcome.
 
-Between events use long interruptible waits and inspect the saved status when needed. If the caller disappears before acknowledgment, check the original attempt and the processes before retrying. An `incomplete` ordinary attempt with `command_active` set to true has a live command without its reporter. Let it finish and reconcile the missing verdict. An inactive child can still have descendants. Check the logs, gates and process identities before any further launch. An attempt directory admits only one command. Generic jobs in different directories are independent. The direct shard protection below also covers different directories and revisions. Neither mode restarts or stops work automatically.
+Between events use long interruptible waits and inspect the saved status when needed. If the caller disappears before acknowledgment, check the original attempt and the processes before retrying. An `incomplete` ordinary attempt with `command_active` set to true has a live command without its reporter. Preserve running work and reconcile the missing verdict. Apply the [supersession procedure](LANES.md#superseded-pending-checks-qd-2202) only to evidenced, still-unadmitted work. An inactive child can still have descendants. Check the logs, gates and process identities before any further launch. An attempt directory admits only one command. Generic jobs in different directories are independent. The direct shard protection below also covers different directories and revisions. Neither mode restarts or stops work automatically.
 
 ### Shard recovery
 

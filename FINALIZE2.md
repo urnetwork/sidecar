@@ -542,7 +542,9 @@ For the regular queue, follow these steps.
    The next number is for a fresh batch.
 2. Create `land-batch-N` with the union of required repos. Merge each member in queue order with
    `--no-ff` and rerere enabled. Regenerate shared outputs including bindings, protocol and license catalogs.
-3. Qualify the exact combined candidate under QD-1959 and, where applicable,
+3. Check changed integration paths on the frozen inputs early. Follow the [repair cycle](handoff/fm1/LANES.md#repair-cycle-qd-2201)
+   and [pending-check procedure](handoff/fm1/LANES.md#superseded-pending-checks-qd-2202).
+   Qualify the exact combined candidate under QD-1959 and, where applicable,
    [QD-1993](handoff/fm1/LANES.md#shared-full-landcheck-qd-1993). Never land an incomplete member.
    Rebuild a fresh candidate without all changes from any dropped member. Correct errors and rerun affected
    verification before landing. Record the final candidate, per-member results, conflicts and corrections in BATCH.md.

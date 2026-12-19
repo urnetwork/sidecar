@@ -342,8 +342,10 @@ and relay decisions for the ledger and design.
 
 Acceptance
 Keep all delivery dependencies, both profiles and the full final pass. Share expensive
-checks only where LANES.md allows and exact inputs and coverage match. Repair failures,
-rerun affected checks and confirm the handoff or delivery with {self.fm}/board-progress --verify <track> and check
+checks only where LANES.md allows and exact inputs and coverage match. Collect independent failures,
+repair disjoint causes in parallel and prove three consecutive individual passes per failing test
+in each affected configuration before the full rerun (QD-2201). Apply QD-2202 only to superseded
+pending checks. Confirm the handoff or delivery with {self.fm}/board-progress --verify <track> and check
 the underlying logs. Report remaining work, real holds and exact evidence paths.
 Use long interruptible waits when idle. Relay concise results and changed blockers
 to the coordinator. Keep full evidence on disk."""

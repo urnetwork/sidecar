@@ -448,3 +448,42 @@ test('ordinary claims stop before an unready or split group and preserve earlier
   assert.doesNotMatch(claim, /--max 30 --minutes 9/)
   assert.match(calls[1].prompt, /recheck.*membership/i)
 })
+
+test('a replacement candidate gets early checks and a complete independent recovery audit', async () => {
+  const gap = {missing: ['route coverage'], evidence: 'old candidate superseded'}
+  const {calls} = await run(lander, {}, [claimed, integrated, gap, integrated, audited, finished])
+  const attempts = calls.filter(c => c.phase === 'Batch')
+  assert.equal(attempts.length, 2)
+  for (const {prompt} of attempts) {
+    assert.match(prompt, /early.*frozen/i)
+    assert.match(prompt, /QD-2201/)
+    assert.match(prompt, /QD-2202/)
+    assert.match(prompt, /complete replacement coverage/i)
+  }
+  assert.match(attempts[1].prompt, /route coverage/)
+  for (const c of calls.filter(c => c.phase === 'Verify')) {
+    assert.match(c.prompt, /three consecutive/i)
+    assert.match(c.prompt, /superseded/i)
+    assert.match(c.prompt, /full.*pass/i)
+  }
+})
+
+test('lane delivery and evidence review distinguish failures from blocked checks', async () => {
+  const {calls} = await run(lane, args, [ready, report, receipt, done])
+  assert.match(calls[1].prompt, /independent failures/i)
+  assert.match(calls[1].prompt, /disjoint.*parallel/i)
+  assert.match(calls[1].prompt, /QD-2201/)
+  assert.match(calls[2].prompt, /blocked checks/i)
+  assert.match(calls[2].prompt, /three consecutive/i)
+})
+
+test('only superseded pending work may retire with evidence and all checks retained', () => {
+  const guide = readFileSync(new URL('./LANES.md', import.meta.url), 'utf8')
+  assert.doesNotMatch(guide, /Let a live job finish\./)
+  assert.match(guide, /QD-2202/)
+  assert.match(guide, /pending.*own/i)
+  assert.match(guide, /no acceptance credit/i)
+  assert.match(guide, /slots.*locks/i)
+  assert.match(guide, /existing comparable passes/i)
+  assert.match(guide, /three consecutive/i)
+})

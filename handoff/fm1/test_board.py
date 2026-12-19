@@ -427,6 +427,10 @@ class BoardTest(unittest.TestCase):
         [lander] = json.loads(self.dispatch("--codex", "--role", "lander"))
         self.assertIn("before claiming", lander["message"])
         self.assertIn("QD-2167", lander["message"])
+        for assignment in [task, lander]:
+            self.assertIn("QD-2201", assignment["message"])
+            self.assertIn("QD-2202", assignment["message"])
+            self.assertIn("three consecutive", assignment["message"])
         snapshot = board(self.root)
         self.assertFalse(snapshot.ready("child"))
         self.assertEqual(snapshot.verify("child"), "queued")
