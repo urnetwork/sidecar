@@ -351,6 +351,11 @@ func (self *SearchTestWorld) writeShards(ctx context.Context, store indexRefStor
 			})
 		}
 	}
+	return self.commitShards(ctx, store, at, partition, shardDocuments)
+}
+
+// File and mail fixtures commit the same signed shards in doc key order.
+func (self *SearchTestWorld) commitShards(ctx context.Context, store indexRefStore, at time.Time, partition *SearchTestPartition, shardDocuments []*indexShardDocument) error {
 	slices.SortFunc(shardDocuments, func(a *indexShardDocument, b *indexShardDocument) int {
 		return bytes.Compare(a.key[:], b.key[:])
 	})
