@@ -20,6 +20,10 @@ func (self *AttachedHarnessHost) pollDelivery(ctx context.Context, candidate *at
 	relay := candidate.relay
 	session := candidate.session.Session
 	path := candidate.session.Path
+	if candidate.codex != nil && relay.Binary == "codex" && (path == "app-server" || path == "queue") {
+		self.pollCodex(ctx, candidate)
+		return
+	}
 	if path != "channel" || relay.Channel == nil {
 		self.Next(ctx, relay, session, path, false)
 		return
