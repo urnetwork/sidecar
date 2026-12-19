@@ -229,6 +229,13 @@ func harnessGuardAgentsInboxPath(path string) bool {
 	return harnessGuardFamily(path, harnessGuardAgentsInboxDirectory)
 }
 
+// At tool dispatch the archive is private for every operation. Other Harness configuration
+// in the same vault is protected from writes and deletes.
+func harnessGuardRefusesVaultConfig(target *harnessGuardTarget) bool {
+	return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
+		(ThreadArchiveProtectedPath(target.Path) || target.repoWrite() && strings.HasPrefix(target.Path, harnessGuardVaultHarnessPrefix))
+}
+
 // The table, in §16.6's order, as MCP's guard holds it.
 var harnessGuardRows = []harnessGuardRow{
 	{
@@ -273,10 +280,7 @@ var harnessGuardRows = []harnessGuardRow{
 	},
 	{
 		refusal: newHarnessGuardRefusal(harnessGuardRowHarnessConfig, "the Harness never writes the vault's harness config: run ur install in your own terminal"),
-		refuses: func(target *harnessGuardTarget) bool {
-			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
-				(ThreadArchiveProtectedPath(target.Path) || target.repoWrite() && strings.HasPrefix(target.Path, harnessGuardVaultHarnessPrefix))
-		},
+		refuses: harnessGuardRefusesVaultConfig,
 	},
 	{
 		refusal: newHarnessGuardRefusal(harnessGuardRowEditorDraft, "the Harness never reaches editor drafts"),
