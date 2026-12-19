@@ -14,6 +14,7 @@
 //	directory       every evs tool and ur://evs resource on the team directory but evs_repos naming it (16.11)
 //	writes          evs_write and evs_delete on repos of kind config, mailcfg, secret and directory
 //	harness config  evs_write and evs_delete on a vault's harness/ path (QD-104)
+//	session leases  vault claims, including the attached session directory, are private to the daemon (QD-2094, QD-2166)
 //	mailbox vault   every evs tool, search tool and ur://evs resource on a mailbox's vault/ family, its directory and
 //	                shards as well as its entries, on any ref, so a listing names none of it and an agent holding an
 //	                EvsShare of the mailbox, whose keys open the entries, reaches them by no path (QD-673; §15.7,
@@ -47,6 +48,7 @@ package mcp
 
 import (
 	"context"
+	"path"
 	"strings"
 	"sync"
 
@@ -291,6 +293,17 @@ var mcpGuardRows = []mcpGuardRow{
 		refuses: func(target *McpTarget) bool {
 			return target.Kind == McpTargetRepo && target.repoWrite() && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
 				(target.Path == "offers" || strings.HasPrefix(target.Path, "offers/"))
+		},
+	},
+	{
+		refusal: NewMcpError(McpCodeRefused, "only the device daemon accesses session leases", false),
+		refuses: func(target *McpTarget) bool {
+			if target.Kind != McpTargetRepo || target.RepoKind != protocol.RepoKind_REPO_KIND_VAULT {
+				return false
+			}
+			clean := path.Clean("/" + target.Path)
+			return target.Path == "session-claims" || strings.HasPrefix(target.Path, "session-claims/") ||
+				clean == "/session-claims" || strings.HasPrefix(clean, "/session-claims/")
 		},
 	},
 	{
