@@ -8,6 +8,7 @@ package mcpenclave
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net/http"
@@ -16,15 +17,21 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 type fakeGenesis struct {
 	makes int
 }
 
+// A Genesis whose network bootstrap is a fake that wins, so the recovery code is the root's real one.
 func (self *fakeGenesis) Make(ctx context.Context, incarnation string) (*Birth, error) {
 	self.makes += 1
-	return &Birth{RecoveryCode: "recovery-" + incarnation, BoundKeys: []string{"genesis", "device", "config", "tls:mcp"}}, nil
+	genesis := &RootGenesis{Bootstrap: func(ctx context.Context, incarnation string, recovery *sidecar.RecoveryKeys) (*sidecar.ConfigBootstrapResult, error) {
+		return &sidecar.ConfigBootstrapResult{Won: true, GenesisChain: sha256.Sum256([]byte("synthetic genesis " + incarnation))}, nil
+	}}
+	return genesis.Make(ctx, incarnation)
 }
 
 type fakeEvidence struct {
@@ -81,7 +88,7 @@ func TestBirthInTheEnclave(t *testing.T) {
 		t.Fatalf("a birth over the plain front: %v", err)
 	}
 	birth, err := authority.Birth(context.Background(), testAgentSession, "inc-1")
-	if err != nil || birth.RecoveryCode == "" || len(birth.BoundKeys) != 4 {
+	if err != nil || len(strings.Fields(birth.RecoveryCode)) != 12 || len(birth.RecoveryKeySha256) != sha256.Size || len(birth.BoundKeys) != 5 {
 		t.Fatalf("birth %+v, %v", birth, err)
 	}
 	if _, err := authority.Birth(context.Background(), testAgentSession, "inc-1"); !errors.Is(err, ErrAlreadyBorn) {
@@ -148,7 +155,7 @@ func TestRestartsWithNoOtherDevice(t *testing.T) {
 	}
 	authority.Lost()
 	recovery, err = authority.Recover(context.Background(), testAgentSession, "inc-1", birth.RecoveryCode)
-	if err != nil || recovery.Admitted || recovery.VetoUntil.Sub(time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)) != RecoveryVetoWindow {
+	if err != nil || recovery.Admitted || recovery.VetoUntil.Sub(time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)) != DefaultAuthoritySettings().RecoveryVetoWindow {
 		t.Fatalf("recovery with a device: %+v, %v", recovery, err)
 	}
 	if !authority.MayIdleStop() {
