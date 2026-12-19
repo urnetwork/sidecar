@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><a href="#accounts-devices-closed">Android · Closed</a><span>Connect · Account · Leaderboard · Support</span><a href="#accounts-devices-open">Open</a><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#storage">Storage and moves</a><a href="#pairing">Pairing and local mail</a><a href="#cloud">In your own cloud</a><a href="#harness-runs">Runs in an open harness</a><a href="#console-states">Inside the console</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#storage">Storage and moves</a><a href="#pairing">Pairing and local mail</a><a href="#cloud">In your own cloud</a><a href="#harness-runs">Runs in an open harness</a><a href="#console-states">Inside the console</a><a href="#menu-and-checks">Listeners and agent checks</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -14900,6 +14900,86 @@ Working · Formatting report
 </div>
 </div>
 <figcaption><small>CN8 · UI-32 and UI-34 · COMPUTE §7.11</small><strong id="console-states-back-title">Return after Ctrl-D</strong>Leaving the console keeps agents running. Reopening restores the current session and draft.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="menu-and-checks">
+<header>
+<h2>Listeners and agent checks</h2>
+<p>Compare the desktop menu with the app review and the checks behind a program’s result.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Listeners and agent checks">
+<a href="#menu-and-checks-listeners"><b>D3</b>Read the published list</a>
+<a href="#menu-and-checks-review"><b>D3</b>Read refused</a>
+<a href="#menu-and-checks-amplifiers"><b>T31</b>What is enabled</a>
+<a href="#menu-and-checks-result"><b>T29</b>A first pass with a failed extra</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet ex-wide" id="menu-and-checks-listeners" aria-labelledby="menu-and-checks-listeners-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Desktop menu</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Listeners</h3>
+<pre class="ex-term">This device
+  100.88.0.2:3000 (preview)
+
+My devices · nas
+  docs.studio.ur.network:443 (docs)
+  backup (socket)
+
+Dana · studio-desktop
+  100.88.0.8:8080 (docs) · blocked · allow Docs
+  100.88.0.8:3000 (preview) · offline
+
+Tagged · CI · waiting</pre>
+</div>
+</div>
+<figcaption><small>D3 · UI-26 · UI-31 · COMPUTE §§26 and 31</small><strong id="menu-and-checks-listeners-title">Read the published list</strong>The SDK orders rows, reachability labels and copy values. A click copies the address. Omit hidden and own-view entries. Above 50 entries, show the remaining count.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="menu-and-checks-review" aria-labelledby="menu-and-checks-review-title">
+<div class="ex-art">
+<div class="ex-rail"><span>Desktop menu</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Listeners</h3>
+<pre class="ex-term">Review in app</pre>
+</div>
+</div>
+<figcaption><small>D3 · UI-26 · UI-31 · COMPUTE §§26 and 31</small><strong id="menu-and-checks-review-title">Read refused</strong>Before the publication notice is accepted or when the read fails, show only this route to Bridge. While just the first local list awaits confirmation, keep the route under This device.</figcaption>
+</figure>
+<figure class="ex-sheet" id="menu-and-checks-amplifiers" aria-labelledby="menu-and-checks-amplifiers-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Agent settings</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Amplifiers: get more from your AI</h3>
+<div class="ex-row"><span>Mentor<small>Review a smaller model’s work</small></span><b>On</b></div>
+<div class="ex-row"><span>Parallel attempts<small>Try alternatives at the same time</small></span><b>Off</b></div>
+<div class="ex-row"><span>Memory<small>Recall earlier checked outcomes</small></span><b>On</b></div>
+<div class="ex-row"><span>Fallback model<small>Used when the selected route fails</small></span><b>Gemma 4 31B</b></div>
+<div class="ex-ops"><a class="ex-main" href="#picker-mentor">Review mentor</a><a href="#picker-phone-chat">Change fallback</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T31 · UI-26 · UI-31 · COMPUTE §§26 and 31</small><strong id="menu-and-checks-amplifiers-title">What is enabled</strong>Use this same view on the agent and program. Show an “In our tests” figure only where that combination has measured evidence.</figcaption>
+</figure>
+<figure class="ex-sheet" id="menu-and-checks-result" aria-labelledby="menu-and-checks-result-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Run</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Signup page</h3>
+<span class="ex-tag ex-ok">First pass ready</span>
+<div class="ex-row"><span>First pass<small>Checked · tests pass</small></span></div>
+<div class="ex-row"><span>OAuth login<small>Tried, not kept · token refresh failed</small></span><b>Failed</b></div>
+<div class="ex-row"><span>Welcome message<small>Not checked · no test supplied</small></span></div>
+<div class="ex-ops"><span class="ex-main">Open evidence</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>T29 · UI-26 · UI-31 · COMPUTE §§26 and 31</small><strong id="menu-and-checks-result-title">A first pass with a failed extra</strong>Keep the first pass. Show what failed and what was never checked separately.</figcaption>
 </figure>
 </div>
 </div>
