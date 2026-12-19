@@ -8,12 +8,15 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Clone from an empty signed repo and from its first update. Conflicting
 // tips require a fetch and three-way merge before the second push can land.
 func TestGitRoundTripOnPageLeg(t *testing.T) {
 	writer := newEvsTestWriter(t)
+	writer.world.mode = protocol.EvsRefMode_EVS_REF_GIT
 	writer.server.know("note.txt")
 	remote := "ur://page.example/id:" + writer.world.repoId.String()
 	workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: DefaultHarnessSettings().WorkspaceBrowserByteCount})
