@@ -27,7 +27,8 @@ func TestInferCacheRenewal(t *testing.T) {
 		{name: "miss", attempts: 1, stop: "miss"},
 		{name: "approval returned", attempts: 1, stop: "cancel"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		func() {
 			clock := newHarnessTestClock()
 			var calls atomic.Uint64
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -75,6 +76,6 @@ func TestInferCacheRenewal(t *testing.T) {
 			case <-time.After(30 * time.Second):
 				t.Fatal("renewal outlived wait")
 			}
-		})
+		}()
 	}
 }

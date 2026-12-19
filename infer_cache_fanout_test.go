@@ -27,7 +27,8 @@ func TestInferCacheFanout(t *testing.T) {
 		{name: "catalog p95", tokens: 60000, p95: 3 * time.Second, timeout: 3 * time.Second, wait: true},
 		{name: "upper bound", tokens: 60000, p95: time.Minute, timeout: 30 * time.Second, wait: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		func() {
 			clock := newHarnessTestClock()
 			settings := DefaultInferSettings()
 			router := &inferRouter{settings: settings, fanout: newInferCacheFanout(settings.CacheFanout, clock), background: newInferBackground(settings, clock)}
@@ -122,7 +123,7 @@ func TestInferCacheFanout(t *testing.T) {
 			if hits.Load() != want || misses.Load() != 3-want || committed.Load() != 3 || clock.TimerCount() != 0 {
 				t.Fatalf("hits %d misses %d admissions %d timers %d", hits.Load(), misses.Load(), committed.Load(), clock.TimerCount())
 			}
-		})
+		}()
 	}
 }
 
