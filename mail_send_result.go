@@ -13,14 +13,16 @@
 //	          the cap and the pricing measure from the member's consented prover hosts' p/ records and the modes from
 //	          or/ alone, since a host that sends nothing has met no MX: its pins are empty, and it dials nothing.
 //	          Nothing is signed, kept, deposited or queued, and no gate is asked
-//	result    the member's or/ record whose send_id is the send's: the one the watch's last read names, else each
+//	result    the composing device's pending whole change first (QD-1897), else the member's or/ record whose
+//	          send_id is the send's: the one the watch's last read names, else each
 //	          record read until one does; else an o/ entry whose Message-ID names the send, signed by a consented
 //	          device of the member as SmtpOutboxRunner holds it, answered by its or/ record where one stands under its
 //	          key, naming no send as an older writer's would, and else queued at each of its domains from its
 //	          creation, no prover host having started it; else ErrMailSendUnknown. A record or entry that could not be
 //	          read leaves the answer untold, its error, never unknown
-//	watch     while mail is on, one goroutine a component run reads the member's or/ at once, at each change its
-//	          subscription to or/ hears of, at each Resync and each SendWatchInterval, and raises mail_send {send_id}
+//	watch     while mail is on, one goroutine a component run reconciles conflicted copies and reads the member's
+//	          or/ at once, at each queued o/ conflict, at each change its subscription to or/ hears of, at each
+//	          Resync and each SendWatchInterval, and raises mail_send {send_id}
 //	          once for each domain whose outcome differs from its last read of that record, the outcome's time aside,
 //	          as SmtpSender raises one for each outcome it changes; a record that names no send raises none
 //	last read kept in the component's sealed store within SendWatchStateMaxByteCount, raised first and kept after, so a
@@ -231,6 +233,9 @@ func (self *MailClient) sendResult(ctx context.Context, sendId Id) (*SmtpSendRes
 	if err != nil {
 		return nil, err
 	}
+	if pending, err := self.pendingSentResult(ctx, mailbox, sendId); err != nil || pending != nil {
+		return pending, err
+	}
 	// the record the watch's last read names, at one read
 	if effectKey, ok := self.sendWatchState().effectKeyOf(sendId); ok {
 		named, outcomes, err := mailbox.ReadSendOutcomes(ctx, effectKey)
@@ -393,6 +398,14 @@ func (self *mailSendWatch) wakeUp() {
 	}
 }
 
+// EVS reports every path in a refused change after recording its terminal state. Only the o/ event
+// wakes this watch. No work depends on the event surviving a restart or a full event buffer.
+func (self *mailSendWatch) onConflict(event SidecarEvent) {
+	if event.Kind == SidecarEventEvsConflict && event.RequestId != nil && strings.HasPrefix(event.Path, mailOutboxFamily+"/") {
+		self.wakeUp()
+	}
+}
+
 // The file the last read is in: this process's, else the one kept for restarts; "" for none.
 func (self *mailSendWatch) lastReadName() string {
 	self.stateLock.Lock()
@@ -469,6 +482,10 @@ func (self *MailClient) followSends(run *mailComponentRun) {
 // The watch's goroutine for run (the file header's watch row): a read at once, then one at each wake and each
 // SendWatchInterval until run ends, its subscription to the member's or/ following the mailbox each read resolves.
 func (self *MailClient) runSendWatch(run *mailComponentRun, watch *mailSendWatch) {
+	if self.sidecar != nil {
+		remove := self.sidecar.AddEventCallback(watch.onConflict)
+		defer remove()
+	}
 	followedRepoId := Id{}
 	var stopFollow func()
 	defer func() {
@@ -558,9 +575,10 @@ func (self *MailClient) passSendWatch(ctx context.Context) (int, error) {
 	case <-watch.wake:
 	default:
 	}
+	retryErr := self.followSentChanges(ctx)
 	raised, err := self.readSendWatch(ctx, watch)
 	testHookBarrier("mail.send.watch.after", "")
-	return raised, err
+	return raised, errors.Join(err, retryErr)
 }
 
 // See passSendWatch, under its pass lock. The read merges or/ with the last read, both in their sorted order, shard by
