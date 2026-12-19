@@ -945,11 +945,12 @@ func (self *harnessAgent) emit(event *HarnessEvent) {
 
 // One queued steer or follow-up: its text and where it came from.
 type harnessQueued struct {
-	job    string
-	step   *harnessStepReceipt
-	wake   bool
-	text   string
-	origin *HarnessOrigin
+	calendar *calendarParkedDelivery
+	job      string
+	step     *harnessStepReceipt
+	wake     bool
+	text     string
+	origin   *HarnessOrigin
 }
 
 // The texts of queued, in order.
@@ -1359,6 +1360,7 @@ func (self *harnessAgent) waitWorkClosed() {
 
 // What a run was started on, and where it came from.
 type harnessInput struct {
+	calendar  *calendarParkedDelivery
 	requested time.Time
 	wake      bool
 	job       string
