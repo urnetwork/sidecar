@@ -190,7 +190,8 @@ func (self *ComputeChainOperators) approve(state *model.ComputeChainStopState, c
 	if first == nil || state.FirstTime == nil || now.Sub(*state.FirstTime) > self.window || !bytes.Equal(state.FirstKey, first.digest[:]) {
 		state.FirstBy = clear.By
 		state.FirstTime = &signed
-		state.FirstKey = key.digest[:]
+		// Keep the key that signed this approval even if the roster changes.
+		state.FirstKey = bytes.Clone(key.digest[:])
 		return true, nil
 	}
 	if state.FirstBy == clear.By || first.digest == key.digest || now.Before(*state.FirstTime) {
