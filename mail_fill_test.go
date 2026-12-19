@@ -19,7 +19,7 @@ import (
 func TestMailFillOriginRefusesAmbiguousSites(t *testing.T) {
 	for _, site := range []string{"", "http://shop.example", "shop.example", "https://shop.example:8443", "https://user@shop.example",
 		"https://shop.example/#notes", "https://shop.example?", "https://shop.example/login", "https://shop.example%2flogin",
-		"https://shop.example/%2f", "https://shop.example..", "https://shop.example\\@attacker.example", "https://127.0.0.1", "https://com"} {
+		"https://shop.example/%2f", "https://shop.example..", "https://shop.example\\@attacker.example", "https://127.0.0.1", "https://invalid"} {
 		if mailFillOrigin(site, false) != "" {
 			t.Fatal("accepted an ambiguous requesting origin")
 		}
