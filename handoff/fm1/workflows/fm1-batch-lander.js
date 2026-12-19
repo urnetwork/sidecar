@@ -43,7 +43,7 @@ function usableClaim(value) {
   return !value.error && Number.isSafeInteger(value.next) && value.next > 0 &&
     (value.complete === undefined || typeof value.complete === 'boolean') &&
     Array.isArray(value.tracks) && new Set(value.tracks).size === value.tracks.length &&
-    value.tracks.every(track => typeof track === 'string' && track !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track))
+    value.tracks.every(track => typeof track === 'string' && track.toLowerCase() !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track))
 }
 
 while (idle < settings.maxIdle) {
@@ -65,13 +65,13 @@ while (idle < settings.maxIdle) {
   while (true) {
     phase('Batch')
     const report = await request(`Objective
-Deliver ${batch} for ${members.join(', ')} in that order. Apply ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§5,7. Reconcile actual branches, BATCH.md and ${queue} before resuming. Never repeat a completed landing or task-draft.
+Deliver ${batch} for ${members.join(', ')} in that order. Apply ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§5,7. Reconcile actual branches, BATCH.md and ${queue} before resuming. Never repeat a completed landing or task-draft. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
 
 Deliverables
 Read each claimed entry and LAND-HANDOFF.md. Check dependencies, use track-new for the union of repos, merge sc/<track> with --no-ff and rerere enabled in order and regenerate shared outputs. Keep both intents. Defer an unsatisfied dependency. Correct integration faults, recheck, and rebuild a fresh suffixed batch without any unsafe member, including its changes in earlier repos.
 
 Acceptance
-Build and vet each affected Go module in both profiles once per candidate, add root rules, wasm vet when needed, fast rules and named platform checks. Under QD-1959, run the shared 2c selector from LANES.md on the combined sidecar Go tree under heavy-slot. A lane may leave that selector to the batch. Associate its log with each member and repeat it on a changed batch. Repair failures before landing. Confirm track-land --merge and ancestry per repo. Record task-draft, done landed with commits, then move each claimed receipt to done/. Record the reason for a drop and requeue it, or move a repeated drop to failed/ with a reason and committed-not-landed status. Record all members, conflicts, fixes, checks, drops, commits and outcomes in ${root}/.stack/scratch/${batch}/BATCH.md, naming the final candidate.
+Under QD-2121, reuse only passing checks with identical inputs, settings, tools, profile, selectors and coverage. Keep track-specific gates and the full final pass. Build and vet each affected Go module in both profiles once per candidate, add root rules, wasm vet when needed, fast rules and named platform checks. Under QD-1959, run the shared 2c selector from LANES.md on the combined sidecar Go tree under heavy-slot. A lane may leave that selector to the batch. Associate its log with each member and repeat it on a changed batch. Repair failures before landing. Confirm track-land --merge and ancestry per repo. Record task-draft, done landed with commits, then move each claimed receipt to done/. Record the reason for a drop and requeue it, or move a repeated drop to failed/ with a reason and committed-not-landed status. Record all members, conflicts, fixes, checks, drops, commits and outcomes in ${root}/.stack/scratch/${batch}/BATCH.md, naming the final candidate.
 Apply QD-1993 to declared shared full landchecks. Freeze bases, members, generated inputs, merged heads and companion pins. Prove the union of individual and merged requirements per LANES.md and link each result to the member. Repeat full verification after any input or membership change. No landing with incomplete coverage.
 ${correction}`, {phase: 'Batch', label: batch, schema: result})
     phase('Verify')

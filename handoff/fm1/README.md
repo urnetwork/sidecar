@@ -2,6 +2,8 @@
 
 Use the [shared brief](BRIEF.md) and [delivery checks](LANES.md) with [FINALIZE2](../../FINALIZE2.md). The repository preserves the reusable tools and prompts. Board data, questions, receipts and machine state stay local.
 
+The sole lander may use [ordered batches](ORDERED-BATCHES.md) to prepare a later candidate while a frozen parent runs its full checks. Install and test the guarded landing patch first.
+
 Run from the canonical sidecar checkout.
 
 ```sh
@@ -15,7 +17,8 @@ F=../.stack/scratch/lanes/fm1
 "$F/board-progress" --open --launch
 "$F/board-progress" --lane 67-plans
 "$F/board-progress" --verify plan-m12-03
-"$F/board-progress" --bar --pipeline --watch 60
+"$F/board-progress" --bar --implementation
+"$F/board-progress" --bar --pipeline
 "$F/board-progress" --json --pipeline
 ```
 
@@ -32,7 +35,23 @@ Use Astra 6.3 xhigh throughout this run. `board-progress --codex` prints a JSON 
 1. Check current workers, logs and queue claims. Use one worker per active lane and one batch lander. Fill available capacity from ready lanes within FINALIZE2 §9. While the reduced schedule is active, use up to 20 lanes and a single verification stream in each.
 2. Confirm scope, file ownership, dependencies in the notes and any linked brief, and each member's actual status before writing. A grouped item can have a finished first member. Work through its remaining members. Verify handoffs and continue without waiting for their landing.
 3. For a dedicated assignment select `--codex --role` with `lander`, `fold`, `server`, `android`, `tip-0640`, `tip-0710` or `tip-1200`. This explicit selection returns its brief even when the original work is complete. Use the named script as the procedure for the worker. Check current evidence and skip delivered work.
-4. The coordinator regularly reports the latest `--bar` result, checks questions, unresolved receipts, shard failures and live resource limits, and assigns newly released work. The watch command only observes state. After a lost reply, inspect the worktree, receipts and live jobs before any further writes. Correct failures, repeat the affected checks and return to previously blocked items as evidence changes.
+4. The coordinator checks questions, unresolved receipts, shard failures and live resource limits, and assigns newly released work. After a lost reply, inspect the worktree, receipts and live jobs before any further writes. Correct failures, repeat the affected checks and return to previously blocked items as evidence changes.
+
+### Implementation before delivery
+
+QD-2121 keeps the two decisions separate. Each lane item retains all delivery dependencies in `waitFor`. The board reports inputs still needed for implementation in `implementationWaitFor`. By default, a pending predecessor with its own substantive branch changes can supply an isolated projection. Check the interface, exact source and ownership before using it. Unknown prerequisites, missing commit ancestry and holds stay blocked. An owner can specify an explicit subset of the delivery dependencies in the lane item when an interface is already available or an input must land first. Keep all original checks and refresh the board before delivery.
+
+Both Codex and the lane adapters identify provisional work. Start implementation and focused tests during unrelated verification. Save the source, pins, results and outstanding inputs. Wait to enqueue until the delivery conditions and the [lane checks](LANES.md#acceptance-checks) are met.
+
+### Progress reports
+
+Under QD-2068, read `"$F/board-progress" --bar` when counts change, a meaningful result arrives or a blocker changes. Share a concise bar with completed and remaining counts and the material change. Only landed and verified tracks count as complete. Label provisional work separately. A failed check or a lifted hold can warrant an update even when the count stays the same.
+
+Use `--bar --implementation` for a one-time inventory of open tracks, including those without attributable source evidence. `--json --implementation` gives each track's source and path. This read-only scan checks first-parent changes written on that member’s branch, surviving differences and active edits in its own worktrees. It recognizes source, tests, product assets and actual design deliverables. Receipts alone, preparation notes, merged prerequisites and unreviewed scratch material do not count. Inspection errors remain separate. Missing evidence calls for review, particularly with renamed branches or expired reflogs. No provisional work advances the completion bar.
+
+For an independently reviewed companion or private artifact, pass an optional JSON file after `--implementation`. Map each track name to either `{"repo":"sidecar","commit":"<full revision>"}` or `{"path":"<relative path inside this track’s scratch directory>","sha256":"<digest>"}`. Attribute only work that belongs to that track. The report checks the commit or private content, counts each open member once and never uses this supplement to grant delivery or change dispatch.
+
+Keep full logs and exact results on disk. Workers send short summaries and evidence paths to the coordinator. Use long interruptible waits when no independent work is ready. Resume on completion, new work or an incoming message. The optional `--watch SECONDS` is for local inspection. An unchanged observation needs no message. Continuous execution, autonomous repairs, internal reviews and acceptance checks continue throughout.
 
 ### Workflow compatibility
 
@@ -59,6 +78,7 @@ The December 18 review covered these sources for FINAL-MERGE1.
 ```sh
 python3 -I handoff/fm1/test_board.py
 python3 -I handoff/fm1/test_queue.py
+FM1_TEST_TOOLS=../.stack/tools python3 -I handoff/fm1/test_chain.py
 python3 -I handoff/fm1/test_item.py
 python3 -I handoff/fm1/test_answers.py
 python3 -I handoff/fm1/test_decisions.py
@@ -87,11 +107,46 @@ attempt="$S/scratch/$track/module-vet-1"
 
 The command runs in the calling directory and uses the normal environment. Use non-sensitive check arguments. The directory records the argument list, process ID, OS start time, combined log and final exit code. `--status` reads the result or checks the process. A command that finishes still needs its exit code, selectors, input revisions and log reviewed. Inspect a missing result before retrying. The wrapper never overwrites an attempt or resubmits a job.
 
+#### Run a finite check without keeping a terminal open
+
+Use QD-2081 for a single noninteractive command or one script that runs all required steps. Place the usual wrappers and gates inside the submitted command. Supply the attempt directory once and keep it for recovery.
+
+```sh
+attempt="$S/scratch/$track/module-vet-2"
+"$F/check-run" --detach "$attempt" "$T/lowgo" vet .
+"$F/check-run" --status "$attempt"
+```
+
+A successful submission returns `accepted` after recording both process identities. It releases the caller's pipes and starts a separate session with closed input. The supervisor writes diagnostics to `supervisor.log`, command output to `output.log` and the actual outcome to `result.json`. The launch exit code covers admission only. Require a `finished` result, the expected command exit code and the usual evidence before advancing. Keep the default blocking call in any chain that depends on the command's outcome.
+
+If a process start time is unavailable, the submitter reports `unknown` and exits nonzero. The command has started. Inspect the original attempt and let the supervisor report its actual outcome.
+
+Between events use long interruptible waits and inspect the saved status when needed. If the caller disappears before acknowledgment, check the original attempt and the processes before retrying. An `incomplete` ordinary attempt with `command_active` set to true has a live command without its reporter. Let it finish and reconcile the missing verdict. An inactive child can still have descendants. Check the logs, gates and process identities before any further launch. An attempt directory admits only one command. Generic jobs in different directories are independent. The direct shard protection below also covers different directories and revisions. Neither mode restarts or stops work automatically.
+
+### Shard recovery
+
+A successful tip-shard keeps polling for later revisions. Verify each completed revision against its exact `.green`, `.siblings` and `.log` files. A running supervisor gives no per-revision verdict. A failed shard can exit before a green receipt exists. Preserve its failure evidence.
+
+Under QD-2007 use `"$F/check-run" "$attempt" "$T/tip-shard" "$profile"` directly for each shard. Start from a fresh attempt path. A surrounding shell command hides the profile from check-run. The direct path serializes launches on the profile's scratch directory before inspecting log writers across all revisions. The command inherits that advisory lock. The shard and heavy-slot gates retain their own locks and limits.
+
+Read `"$F/check-run" --status "$attempt"` separately. A submitted shard records the reporting process and the command's identity. A completed receipt always retains its exact result. For unfinished attempts, use the following evidence.
+
+| State | Action |
+|---|---|
+| running | Monitor the recorded live command. |
+| shard-active | The profile has an active admission or open log writers. The attempt field describes the original run. Writer PIDs, OS start times and log names describe the whole profile. They may belong to another attempt. Preserve the worktree and continue monitoring. |
+| unknown | Resolve failed process inspection, unavailable lsof or uncertain evidence before retrying. |
+| incomplete | Reconcile the missing result against the pinned inputs, shard state and logs. Check for surviving commands before a new attempt. |
+
+Profile activity blocks a fresh direct launch, even for a different revision. Missing or unreliable inspection also blocks a fresh launch. None of these states establish a passing test, authorize reusing an attempt directory or create a missing result. Legacy direct attempts with a recorded command can use the same status check.
+
+### Heavy checks and installation
+
 The heavy job wrapper gives each pool its own admission queue. New callers reserve the next available slot in registration order. Registration ends as soon as the existing wrapper reserves a slot, so other jobs can use the remaining slots. The kernel releases a cancelled waiter's reservation. Existing processes from before installation finish independently. Slot limits, pressure checks and compile limits are unchanged.
 
 For an older installation, copy the current heavy-slot into a scratch directory and apply heavy-order.patch there using `patch -p0`. Verify the candidate with `FM1_TEST_TOOLS` set to that directory for test_heavy.py. Keep a backup of the current wrapper. Install heavy-order.py beside it in .stack/tools and replace the wrapper by atomic rename. Preserve the wrapper’s executable mode. The test runs on private slot files. It verifies order, cancellation, competing jobs, separate pools, command status and pressure handling.
 
-To update the active tools, back up the live files under a new scratch directory. Stage and verify the [installation manifest](check_workflows.py), check that the original files remain unchanged and replace each changed file atomically. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, check-run, done, land-enqueue, landq-batch-claim, wait-any and workflows/ under FM1. Preserve executable bits on the commands. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Install record-answer as an executable in .stack/tools and record_auto.py in .stack/scratch/lanes. Keep the two versions together so standing recommendations and individual replies retain their correct attribution. Preserve lane files, evidence and state. Confirm the old and new board totals match on the same snapshot. Run check_workflows.py with the installed .stack directory. It checks all 19 active files, aliases and command modes.
+To update the active tools, back up the live files under a new scratch directory. Stage and verify the [installation manifest](check_workflows.py), check that the original files remain unchanged and replace each changed file atomically. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, check-run, done, land-enqueue, landq-batch-claim, claim_chain.py, wait-any and workflows/ under FM1. Preserve executable bits on the commands. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Install record-answer as an executable in .stack/tools and record_auto.py in .stack/scratch/lanes. Keep the two versions together so standing recommendations and individual replies retain their correct attribution. Preserve lane files, evidence and state. Confirm the old and new board totals match on the same snapshot. Run check_workflows.py with the installed .stack directory. It checks all 20 active files, aliases and command modes.
 
 ## Long compiler waits
 

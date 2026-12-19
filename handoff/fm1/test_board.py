@@ -79,6 +79,14 @@ class BoardTest(unittest.TestCase):
             self.assertIn("connect/CODESTYLE.md", task["message"])
             self.assertIn("workflows/", task["message"])
 
+    def test_reporting_in_every_assignment(self):
+        """Every Codex role keeps private evidence and relays material changes."""
+        for role in ("", "lander", "fold", "server", "android", "tip-0640", "tip-0710", "tip-1200"):
+            options = ["--role", role] if role else []
+            [task] = json.loads(self.dispatch("--codex", *options))
+            for phrase in ("long interruptible waits", "changed blockers", "full evidence on disk"):
+                self.assertIn(phrase, task["message"])
+
     def test_installation_includes_legacy_aliases(self):
         """A stale alias or a lost executable bit must fail the installation check."""
         check = runpy.run_path(str(directory / "check_workflows.py"))
@@ -254,6 +262,200 @@ class BoardTest(unittest.TestCase):
         (self.status / "child.json").write_text("{")
         with self.assertRaises(ValueError):
             board(self.root)
+
+    def project(self, track, path="source.go", text="package work\n"):
+        """Give one member its own first-parent change on a real private branch."""
+        repo = self.root / "sample"
+        repo.mkdir()
+        args = ["git", "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=test@unit.example"]
+
+        def git(*argv):
+            return subprocess.check_output([*args, *argv], text=True).strip()
+
+        git("init", "-q", "-b", "sidecar")
+        git("commit", "-qm", "start", "--allow-empty")
+        git("checkout", "-qb", "sc/" + track)
+        (repo / path).write_text(text)
+        git("add", path)
+        git("commit", "-qm", "work")
+        return git, git("rev-parse", "HEAD")
+
+    def test_delivery_wait_preserves_usable_projection(self):
+        """A real local input releases implementation only. A missing pin never does."""
+        git, rev = self.project("child")
+        record(self.status, "child", "waiting", "focused checks", "sample@" + rev)
+        row = board(self.root).work("02-active")[1]
+        self.assertEqual(row["waitFor"], ["child"])
+        self.assertEqual(row["implementationWaitFor"], [])
+        self.assertIn("implementation only: move", self.dispatch("--ready"))
+        [assignment] = json.loads(self.dispatch("--codex"))
+        self.assertIn("Implementation only", assignment["message"])
+        self.assertIn("move", assignment["message"])
+        self.assertIn("child", assignment["message"])
+        self.assertFalse(board(self.root).ready("child"))
+        record(self.status, "child", "waiting", "stale", "sample@badc0de")
+        self.assertEqual(board(self.root).work("02-active")[1]["implementationWaitFor"], ["child"])
+        record(self.status, "child", "waiting", "retry", "sample@" + rev)
+        git("branch", "-m", "sc/prerequisite")
+        self.assertEqual(board(self.root).work("02-active")[1]["implementationWaitFor"], ["child"])
+
+    def test_interface_preserves_holds_and_required_inputs(self):
+        """A known interface can support early work without erasing a real hold."""
+        self.lane("02-active", [
+            dict(track="child", kind="component"),
+            dict(track="move", kind="component", waitFor=["child"], implementationWaitFor=[]),
+        ])
+        self.assertEqual(board(self.root).work("02-active")[1]["implementationWaitFor"], [])
+        record(self.status, "child", "blocked", "owner hold")
+        row = board(self.root).work("02-active")[0]
+        self.assertEqual(row["implementationWaitFor"], ["child"])
+        self.assertEqual(json.loads(self.dispatch("--codex")), [])
+        self.lane("02-active", [dict(track="move", kind="component", waitFor=["child"],
+                                     implementationWaitFor=["other"])])
+        with self.assertRaisesRegex(ValueError, "implementationWaitFor"):
+            board(self.root).work("02-active")
+
+    def test_implementation_evidence_excludes_procedure_and_prerequisites(self):
+        """A queue entry, setup note or fast-forward of another track earns no credit."""
+        git, rev = self.project("child", "PREP.md", "planned\n")
+        record(self.status, "child", "waiting", "plan", "sample@" + rev)
+        git("checkout", "-qb", "sc/move", "sidecar")
+        git("merge", "--ff-only", "sc/child")
+        git("checkout", "-q", "sc/child")
+        (self.root / "sample/worker.go").write_text("package work\n")
+        git("add", "worker.go")
+        git("commit", "-qm", "implementation")
+        git("checkout", "-q", "sc/move")
+        git("merge", "--ff-only", "sc/child")
+        record(self.status, "move", "queued", "notes", "sample@" + git("rev-parse", "HEAD"))
+        view = json.loads(self.dispatch("--json", "--implementation", "--pipeline"))
+        self.assertEqual((view["done"], view["remaining"]), (1, 3))
+        review = view["implementation"]
+        self.assertEqual(list(review["evidence"]), ["child"])
+        self.assertEqual(review["evidence"]["child"]["path"], "worker.go")
+        self.assertCountEqual(review["missing"], ["move", "hold"])
+        self.assertIn("move", self.dispatch("--bar", "--implementation"))
+        git("checkout", "-q", "sc/child")
+        git("revert", "--no-edit", "HEAD")
+        self.assertFalse(json.loads(self.dispatch("--json", "--implementation"))["implementation"]["evidence"])
+
+    def test_fold_receipt_is_not_the_fold(self):
+        """Attribute a design fold to the source change even when a newer receipt exists."""
+        git, rev = self.project("child", "DESIGN-SECOND-PASS.md", "recorded\n")
+        record(self.status, "child", "waiting", "notes only", "sample@" + rev)
+        view = json.loads(self.dispatch("--json", "--implementation"))
+        self.assertNotIn("child", view["implementation"]["evidence"])
+        self.assertEqual(view["lanes"]["02-active"][1]["implementationWaitFor"], ["child"])
+        (self.root / "sample/DESIGN.md").write_text("new behavior\n")
+        git("add", "DESIGN.md")
+        git("commit", "-qm", "apply the fold")
+        source = git("rev-parse", "HEAD")
+        (self.root / "sample/DESIGN-SECOND-PASS.md").write_text("folded\n")
+        git("commit", "-qam", "record the fold")
+        result = json.loads(self.dispatch("--json", "--implementation"))
+        self.assertEqual(result["implementation"]["evidence"]["child"]["commit"], source)
+        self.assertEqual(result["lanes"]["02-active"][1]["implementationWaitFor"], [])
+
+    def test_worktree_and_attributed_artifacts(self):
+        """Only material source edits and exact reviewed artifacts count as provisional work."""
+        import hashlib
+        git, _ = self.project("child", "PREP.md", "pending\n")
+        track = self.root / ".tracks/child"
+        track.mkdir(parents=True)
+        git("checkout", "-q", "sidecar")
+        git("worktree", "add", "-q", str(track / "sample"), "sc/child")
+        (track / "sample/test.py").write_text("assert True\n")
+        scratch = self.root / ".stack/scratch/move"
+        scratch.mkdir()
+        proof = scratch / "app.jsx"
+        proof.write_text("export const Panel = () => <main />\n")
+        manifest = self.root / "review.json"
+        manifest.write_text(json.dumps({"move": {"path": "app.jsx",
+                                                  "sha256": hashlib.sha256(proof.read_bytes()).hexdigest()}}))
+
+        def review():
+            return json.loads(self.dispatch("--json", "--implementation", str(manifest)))["implementation"]
+
+        result = review()
+        self.assertEqual(result["evidence"]["child"]["source"], "worktree")
+        normal = json.loads(self.dispatch("--json"))
+        reported = json.loads(self.dispatch("--json", "--implementation", str(manifest)))
+        reported.pop("implementation")
+        self.assertEqual(normal, reported)
+        for flags in ([], ["--implementation", str(manifest)]):
+            ready = self.dispatch("--ready", *flags).splitlines()
+            self.assertEqual([line for line in ready if line.startswith("02-active ")], ["02-active ready: child"])
+        self.assertEqual(board(self.root).work("02-active")[1]["implementationWaitFor"], ["child"])
+        self.assertEqual(result["evidence"]["move"]["source"], "reviewed")
+        self.assertEqual(result["missing"], ["hold"])
+        proof.write_text("changed\n")
+        self.assertNotIn("move", review()["evidence"])
+        self.assertIn("move", review()["uncertain"])
+        proof.rename(scratch / "notes.md")
+        manifest.write_text(json.dumps({"move": {"path": "notes.md",
+                                                  "sha256": hashlib.sha256(b"changed\n").hexdigest()}}))
+        self.assertNotIn("move", review()["evidence"])
+
+
+    def test_case_insensitive_exclusions(self):
+        """Check reserved names before accessing any repository or scratch file."""
+        module = runpy.run_path(str(directory / "board-progress"))
+        for reserved in ("Vault", "vAuLt", "VAULT"):
+            with self.assertRaisesRegex(ValueError, "invalid name"):
+                module["name"](reserved)
+            path = reserved + "/work.go"
+            self.assertEqual(list(module["sources"]([path, "src/" + path, ".TESTS.YML"])), [])
+            with self.assertRaisesRegex(ValueError, "unsafe scratch path"):
+                module["reviewed"](self.root, "move", dict(path=path))
+
+    def test_projection_does_not_release_a_queue_without_proof(self):
+        """A provisional queue needs a live receipt, a handoff and an attributable branch."""
+        git, rev = self.project("child")
+        record(self.status, "child", "queued", "ready for verification", "sample@" + rev)
+        self.assertEqual(json.loads(self.dispatch("--codex")), [])
+        queue = self.state / "landq"
+        queue.mkdir()
+        (queue / "child.json").write_text('{"track":"child"}')
+        handoff = self.root / ".stack/scratch/child/LAND-HANDOFF.md"
+        handoff.parent.mkdir()
+        handoff.write_text("Pinned source and tests")
+        [task] = json.loads(self.dispatch("--codex"))
+        self.assertIn("Implementation only", task["message"])
+        self.assertIn("Do not queue", task["message"])
+        snapshot = board(self.root)
+        self.assertFalse(snapshot.ready("child"))
+        self.assertEqual(snapshot.verify("child"), "queued")
+        self.lane("02-active", [dict(track="child", kind="component"),
+                                dict(track="move", kind="inventory", waitFor=["child"],
+                                     implementationWaitFor=["child"])])
+        self.assertEqual(json.loads(self.dispatch("--codex")), [])
+
+    def test_reviewed_commit_is_progress_only(self):
+        """A manually attributed companion does not change dispatch or the completion count."""
+        git, rev = self.project("related")
+        manifest = self.root / "review.json"
+        manifest.write_text(json.dumps({"child": {"repo": "sample", "commit": rev}}))
+        baseline = json.loads(self.dispatch("--json"))
+        summary = json.loads(self.dispatch("--json", "--implementation", str(manifest)))
+        proof = summary.pop("implementation")
+        self.assertEqual(proof["evidence"]["child"]["commit"], rev)
+        self.assertEqual(summary, baseline)
+        self.assertEqual(summary["lanes"]["02-active"][1]["implementationWaitFor"], ["child"])
+        manifest.write_text(json.dumps({"child": {"path": "../foreign.py", "sha256": "0" * 64}}))
+        rejected = json.loads(self.dispatch("--json", "--implementation", str(manifest)))
+        self.assertIn("child", rejected["implementation"]["uncertain"])
+
+    def test_original_branch_with_no_receipt_can_supply_input(self):
+        """A private committed source releases early work. Worktree changes alone do not."""
+        git, rev = self.project("child")
+        track = self.root / ".tracks/child"
+        track.mkdir(parents=True)
+        git("checkout", "-q", "sidecar")
+        git("worktree", "add", "-q", str(track / "sample"), "sc/child")
+        rows = json.loads(self.dispatch("--lane", "02-active"))["items"]
+        self.assertEqual(rows[1]["implementationWaitFor"], [])
+        self.assertEqual(rows[1]["waitFor"], ["child"])
+        self.assertIn(rev, self.dispatch("--json", "--implementation"))
 
     def test_hold_does_not_satisfy_dependency(self):
         """Only delivery releases dependent work."""

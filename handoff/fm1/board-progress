@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Summarize FINAL-MERGE1, select outstanding work and check reported results."""
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -28,19 +29,104 @@ def read(path):
     return json.loads(path.read_text())
 
 
+def excluded(part):
+    """Respect private paths on both case-sensitive and case-insensitive volumes."""
+    return part.startswith(".") or part.casefold() == "vault"
+
+
 def name(value):
     """Accept one ordinary repository, lane or track name."""
-    if not re.fullmatch(r"[a-zA-Z0-9][\w.-]*", value) or value == "vault":
+    if not re.fullmatch(r"[a-zA-Z0-9][\w.-]*", value) or excluded(value):
         raise ValueError(f"invalid name {value!r}")
     return value
 
 
-def ancestor(root, repo, rev):
-    """Verify the exact receiving branch without changing the checkout."""
+def ancestor(root, repo, rev, branch="sidecar"):
+    """Check ancestry against the selected branch without changing the checkout."""
     if not re.fullmatch("[a-f0-9]{7,40}", rev):
         return False
     return subprocess.run(["git", "-C", str(root / name(repo)), "merge-base",
-                           "--is-ancestor", rev, "sidecar"], capture_output=True).returncode == 0
+                           "--is-ancestor", rev, branch], capture_output=True).returncode == 0
+
+
+def git(repo, *args):
+    """Inspect a local checkout without refreshing its index or contacting a remote."""
+    return subprocess.check_output(["git", "--no-optional-locks", "-C", repo, *args],
+                                   stderr=subprocess.PIPE, text=True, errors="replace").splitlines()
+
+
+def sources(paths):
+    """Recognize code, tests, product assets and actual design deliverables, excluding work notes."""
+    extensions = set("go kt kts java swift m mm h hpp c cc cpp cs rs py js jsx ts tsx mjs vue astro "
+                     "css html xml proto sql rb sh po pot yaml yml gradle".split())
+    for path in paths:
+        file = Path(path)
+        if any(map(excluded, file.parts)):
+            continue
+        if file.suffix[1:] in extensions or file.name in {"PARITY.md", "RECORD.md"} or re.fullmatch(
+                r"DESIGN(?:-COMPUTE(?:-AMENDMENTS)?|-UI|-DETAILS|-DEFER)?\.md", file.name):
+            yield path
+
+
+def reviewed(root, track, entry):
+    """Accept a named companion commit or a reviewed, still-identical private artifact."""
+    if "commit" in entry:
+        repo, rev = name(entry["repo"]), entry["commit"]
+        if re.fullmatch("[a-f0-9]{40}", rev):
+            paths = git(root / repo, "show", "--no-merges", "--format=", "--name-only", rev)
+            for path in sources(paths):
+                return dict(source="reviewed", repo=repo, commit=rev, path=path)
+    else:
+        path = Path(entry["path"])
+        if path.is_absolute() or any(map(excluded, path.parts)):
+            raise ValueError("unsafe scratch path")
+        folder = (root / ".stack/scratch" / track).resolve(strict=True)
+        file = folder / path
+        if file.resolve(strict=True).is_relative_to(folder) and file.is_file() and not file.is_symlink():
+            data = file.read_bytes()
+            patch = path.suffix == ".patch" and b"\n@@ " in data and any(sources(
+                line[4:] for line in data.decode(errors="replace").splitlines() if line.startswith("+++ ")))
+            if data.strip() and (patch or any(sources([str(path)]))) and hashlib.sha256(data).hexdigest() == entry["sha256"]:
+                return dict(source="reviewed", path=str(path), sha256=entry["sha256"])
+    raise ValueError("reviewed evidence missing or changed")
+
+
+def branch_work(root, track, record, include_edits=True):
+    """Look for the member's own surviving changes. Ignore inherited commits and scratch scripts."""
+    folder = root / ".tracks" / track
+    repos = {name(ref.split("@")[0]) for line in record.get("commits") or [] for ref in line.split()}
+    if folder.is_dir():
+        repos.update(name(p.name) for p in folder.iterdir() if not excluded(p.name)
+                     and not p.is_symlink() and (p / ".git").exists())
+    branch = "refs/heads/sc/" + track
+    working = []
+    for repo in sorted(repos):
+        base, tree = root / repo, folder / repo
+        if not (base / ".git").exists():
+            continue
+        refs = git(base, "for-each-ref", "--format=%(refname) %(objectname)", branch)
+        tip = dict(row.split() for row in refs).get(branch)
+        if not tip:
+            continue
+        local = {row[:40] for row in git(base, "reflog", "show", "--format=%H %gs", branch)
+                 if re.match(r"(commit[: (]|cherry-pick:)", row[41:])}
+        if local:
+            changed = set(sources(git(base, "diff", "--name-only", "--no-renames", "sidecar..." + tip)))
+            for rev in git(base, "rev-list", "--first-parent", "--no-merges", "sidecar.." + tip):
+                if rev in local and changed:
+                    for path in git(base, "show", "--format=", "--name-only", "--no-renames", rev):
+                        if path in changed:
+                            return dict(source="branch", repo=repo, commit=rev, path=path)
+        if include_edits and not tree.is_symlink() and (tree / ".git").exists():
+            working.append((tree, repo, tip))
+    for tree, repo, tip in working:
+        if git(tree, "symbolic-ref", "HEAD") == [branch]:
+            status = git(tree, "status", "--porcelain", "--no-renames", "-uall", "--ignore-submodules=all")
+            for path in sources(row[3:] for row in status if len(row) > 3 and row[0] != "U"):
+                file = tree / path
+                if not file.is_symlink() and file.is_file() and file.stat().st_size and git(tree, "rev-parse", "HEAD") == [tip]:
+                    return dict(source="worktree", repo=repo, base=tip, path=path)
+
 
 
 class Board:
@@ -53,6 +139,8 @@ class Board:
         self.state = root / ".stack/state/fm1"
         self.records = {}
         self.owners = {}
+        self.projections = {}
+        self.sources = {}
         self.lanes = {}
         self.items = {}
         self.tracks = {}
@@ -104,6 +192,45 @@ class Board:
             return ancestor(self.root, repo, rev)
         return self.status(dep) in DONE
 
+    def projection(self, dep):
+        """A private pin is a candidate input. It never satisfies the delivery condition."""
+        if dep not in self.projections:
+            refs = self.records[dep].get("commits") or []
+            try:
+                if self.status(dep) in {"queued", "claimed"}:
+                    self.verify(dep)
+                pins = [ref.split("@") for group in refs for ref in group.split()]
+                valid = all(ancestor(self.root, repo, rev, "refs/heads/sc/" + dep) for repo, rev in pins)
+                if valid and dep not in self.sources:
+                    self.sources[dep] = branch_work(self.root, dep, self.records[dep], include_edits=False)
+                self.projections[dep] = valid and (self.sources[dep] or {}).get("source") == "branch"
+            except (ValueError, KeyError, OSError, subprocess.CalledProcessError):
+                self.projections[dep] = False
+        return self.projections[dep]
+
+    def implementation(self, evidence):
+        """Partition outstanding work by source evidence without changing completion or ownership."""
+        mapping = {} if evidence is True else read(Path(evidence))
+        if not isinstance(mapping, dict) or not all(isinstance(entry, dict) for entry in mapping.values()):
+            raise ValueError("reviewed evidence must map tracks to individual sources")
+        result = dict(evidence={}, missing=[], uncertain={})
+        for track, status in self.tracks.items():
+            if status in DONE:
+                continue
+            try:
+                proof = branch_work(self.root, track, self.records[track])
+                self.sources[track] = proof
+                if not proof and track in mapping:
+                    proof = reviewed(self.root, track, mapping[track])
+            except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as error:
+                result["uncertain"][track] = str(error)
+                continue
+            if proof:
+                result["evidence"][track] = proof
+            else:
+                result["missing"].append(track)
+        return result
+
     def work(self, lid):
         """Retain original indices and every unfinished child of a grouped item."""
         rows = []
@@ -113,8 +240,16 @@ class Board:
                 continue
             item = self.lanes[lid]["items"][i]
             waits = [d for d in item.get("waitFor", []) if not self.ready(d)]
+            required = item.get("implementationWaitFor")
+            if required is not None and (not isinstance(required, list)
+                                         or any(dep not in item.get("waitFor", []) for dep in required)):
+                raise ValueError(f"{lid}: implementationWaitFor must be a subset of waitFor")
+            blockers = [dep for dep in waits if item.get("waitInPlace")
+                        or dep.startswith("commit:") or dep not in self.tracks
+                        or self.tracks[dep] in {"blocked", "deferred"}
+                        or (dep in required if required is not None else not self.projection(dep))]
             rows.append({"index": i, "track": item["track"], "kind": item["kind"],
-                         "tracks": active, "waitFor": waits})
+                         "tracks": active, "waitFor": waits, "implementationWaitFor": blockers})
         return rows
 
     def verify(self, track):
@@ -200,13 +335,18 @@ Use the current instructions over old restart, model, timing and approval notes.
 
 Deliverables
 Check ownership, dependencies, live jobs, receipts and existing work before writing.
-Finish the assigned behavior, tests, evidence and delivery records. Keep moving through
-independent work. Apply recommendations and relay decisions for the ledger and design.
+Implement ready code and tests now. Run focused deterministic success and refusal controls immediately.
+Verify exposed interfaces or pinned private projections before using them. Keep independent
+work moving during long checks within the 20-lane, heavy and compile limits. Apply recommendations
+and relay decisions for the ledger and design.
 
 Acceptance
-Inspect actual results, diagnose failures, correct the cause and recheck. Confirm
-the handoff or delivery with {self.fm}/board-progress --verify <track> and check
-the underlying logs. Report exact evidence, remaining work and real holds to the coordinator."""
+Keep all delivery dependencies, both profiles and the full final pass. Share expensive
+checks only where LANES.md allows and exact inputs and coverage match. Repair failures,
+rerun affected checks and confirm the handoff or delivery with {self.fm}/board-progress --verify <track> and check
+the underlying logs. Report remaining work, real holds and exact evidence paths.
+Use long interruptible waits when idle. Relay concise results and changed blockers
+to the coordinator. Keep full evidence on disk."""
             return dict(task_name="fm1_" + key.replace("-", "_"), fork_turns="none",
                         model="gpt-6.3-astra", reasoning_effort="xhigh", message=message)
 
@@ -218,12 +358,19 @@ the underlying logs. Report exact evidence, remaining work and real holds to the
         for lid in ([lane] if lane else sorted(self.items)):
             if lid not in self.lanes:
                 raise ValueError(f"unknown lane {lid}")
-            ready = [track for item in self.work(lid) if not item["waitFor"] for track in item["tracks"]]
-            if ready:
-                tasks.append(assignment(lid, f"Deliver lane {lid}. Ready at dispatch: {', '.join(ready)}. "
+            rows = self.work(lid)
+            ready = [track for item in rows if not item["waitFor"] for track in item["tracks"]]
+            early = [f"{', '.join(row['tracks'])} (delivery waits for {', '.join(row['waitFor'])})"
+                     for row in rows if row["waitFor"] and not row["implementationWaitFor"]]
+            if ready or early:
+                scope = f"Ready at dispatch: {', '.join(ready)}. " if ready else ""
+                if early:
+                    scope += ("Implementation only: " + ". ".join(early)
+                              + ". Save the work and record waiting. Do not queue or close these members yet. ")
+                tasks.append(assignment(lid, f"Deliver lane {lid}. {scope}"
                                         f"Refresh {self.fm}/board-progress --lane {lid} after each item. "
                                         f"Read {self.fm}/lanes/{lid}.json for scope, membership and checks. "
-                                        "Queue each new handoff for the sole lander."))
+                                        "Queue eligible handoffs for the sole lander."))
         return tasks
 
     def render(self, args):
@@ -231,6 +378,7 @@ the underlying logs. Report exact evidence, remaining work and real holds to the
         left = self.total - self.done
         details = ", ".join(f"{n} {s}" for s, n in self.counts.most_common() if s not in DONE)
         pipeline = self.pipeline() if args.pipeline else None
+        progress = self.implementation(args.implementation) if args.implementation else None
         if pipeline is not None:
             close = len(pipeline["claimed"]) + len(pipeline["queued"])
         if args.json:
@@ -238,6 +386,8 @@ the underlying logs. Report exact evidence, remaining work and real holds to the
                            lanes={l: self.work(l) for l in self.items})
             if pipeline is not None:
                 summary.update(pipeline=pipeline, close=close)
+            if progress is not None:
+                summary["implementation"] = progress
             print(json.dumps(summary))
             return
         if args.bar:
@@ -247,6 +397,10 @@ the underlying logs. Report exact evidence, remaining work and real holds to the
               f'{self.counts["verified"]} verified); {left} remaining'
               + (f' · {close} close to landing' if pipeline is not None else '')
               + (": " + details if left else ""))
+        if progress is not None:
+            print(f"{len(progress['evidence'])} of {left} open tracks with implementation evidence")
+            for group, label in (("missing", "without source evidence"), ("uncertain", "requiring review")):
+                print(len(progress[group]), label, " ".join(progress[group]))
         if pipeline is not None:
             for stage, tracks in pipeline.items():
                 detail = ""
@@ -263,6 +417,9 @@ the underlying logs. Report exact evidence, remaining work and real holds to the
                     for row in rows:
                         if not row["waitFor"]:
                             print(lid + " ready: " + " ".join(row["tracks"]))
+                        elif not row["implementationWaitFor"]:
+                            print(lid + " implementation only: " + " ".join(row["tracks"])
+                                  + " (delivery waits for " + ", ".join(row["waitFor"]) + ")")
                 if args.launch and rows:
                     launch = dict(lane=lid, laneFile=str(self.fm / "lanes" / (lid + ".json")),
                                   effort="xhigh", expectItems=len(self.lanes[lid]["items"]),
@@ -281,11 +438,15 @@ def main():
     cli.add_argument("--role", choices=ROLES, help="print an explicit dedicated assignment with --codex")
     cli.add_argument("--pipeline", action="store_true",
                      help="group remaining tracks by receipt and queue evidence")
+    cli.add_argument("--implementation", nargs="?", const=True, metavar="REVIEW.json",
+                     help="inspect original changes and optional reviewed companion evidence")
     cli.add_argument("--lane", help="show outstanding items for one workflow")
     cli.add_argument("--verify", nargs="+", metavar="TRACK", help="verify receipt or queue evidence")
     cli.add_argument("--watch", type=int, metavar="SECONDS", help="refresh periodically")
     cli.add_argument("--wait-minutes", type=int, default=0, help="wait for ready work within --lane")
     args = cli.parse_args()
+    if args.implementation and any((args.audit, args.verify, args.codex, args.lane, args.watch)):
+        cli.error("--implementation is a one-time progress report")
     if args.role and (not args.codex or args.lane):
         cli.error("--role requires --codex and is separate from --lane")
     if args.codex:
@@ -317,7 +478,7 @@ def main():
             lane = board.lanes[args.lane]
             rows = board.work(args.lane)
             remaining = deadline - time.monotonic()
-            if rows and all(row["waitFor"] for row in rows) and remaining > 0:
+            if rows and all(row["implementationWaitFor"] for row in rows) and remaining > 0:
                 time.sleep(min(30, remaining))
                 continue
             print(json.dumps(dict(id=args.lane, count=len(lane["items"]), items=rows)))
