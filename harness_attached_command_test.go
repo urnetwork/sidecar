@@ -38,8 +38,8 @@ func TestAttachedSessionCommands(t *testing.T) {
 		binary, version, path, program string
 		arguments                      []string
 	}{
-		{"agy", "1.5.24", "sidecar", "agentapi", []string{"send-message", "session", "--", "read the project"}},
-		{"codex", "0.172.0", "queue", "codex", []string{"queue", "--resume", "session", "--", "read the project"}},
+		{binary: "agy", version: "1.5.24", path: "sidecar", program: "agentapi", arguments: []string{"send-message", "session", "--", "read the project"}},
+		{binary: "codex", version: "0.172.0", path: "queue", program: "codex", arguments: []string{"queue", "--resume", "session", "--", "read the project"}},
 	} {
 		row := testAttachedSession()
 		row.Harness, row.Version, row.Path = test.binary, test.version, test.path
