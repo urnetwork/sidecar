@@ -260,7 +260,7 @@ func TestGooglePlan10PinnedRelease(t *testing.T) {
 func TestGooglePlanPolicyAndColdStart(t *testing.T) {
 	line := `[{"id":"google","runtime":"agy","on":true,"least_version":"1.5.22","text":"plan:google"}]`
 	definitions, err := ParsePlanDefinitions([]byte(line), 1, nil)
-	if err != nil || definitions.Get(PlanIdGoogle) == nil || definitions.Get(PlanIdGoogle).AllowsUrl("https://accounts.google.com/fixture") {
+	if err != nil || definitions.Get(PlanIdGoogle) == nil || definitions.Get(PlanIdGoogle).AllowsUrl(testGooglePlanSignIn) {
 		t.Fatal(err)
 	}
 	for _, changed := range []string{
@@ -420,7 +420,7 @@ func TestGooglePlanSandboxControls(t *testing.T) {
 // The machine label and sign-in URL cannot redirect a relay code.
 func TestGooglePlanChallengeIdentity(t *testing.T) {
 	host := NewId().String()
-	page := &GooglePlanChallenge{Host: host, Url: "https://accounts.google.com/fixture", NeedsCode: true}
+	page := &GooglePlanChallenge{Host: host, Url: testGooglePlanSignIn, NeedsCode: true}
 	if !page.ValidFor(host) || page.ValidFor(NewId().String()) || page.ValidFor("laptop") {
 		t.Fatal("unbound challenge")
 	}

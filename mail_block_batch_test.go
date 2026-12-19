@@ -70,7 +70,7 @@ func TestMailBlockDomainNeedsThreeAuthenticatedAddresses(t *testing.T) {
 		t.Fatal("protected domain")
 	}
 	for _, message := range messages {
-		message.address = strings.ReplaceAll(message.address, "example.org", "gmail.com")
+		message.address = strings.ReplaceAll(message.address, "example.org", mailBlockGmailDomain)
 		message.protected = false
 	}
 	if got := mailBlockCandidates(DefaultMailBlockSettings(), now, messages, nil, nil, ""); len(got) != 0 {

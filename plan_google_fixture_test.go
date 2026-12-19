@@ -150,9 +150,12 @@ func TestGooglePlanAcpBinary(t *testing.T) {
 // A recorded personal login and a fake Google sign-in page, with no token.
 type testGoogleLogin struct{}
 
+// The pinned host is required even for a synthetic sign-in.
+const testGooglePlanSignIn = "https://" + googlePlanSignInHost + "/fixture"
+
 // The challenge is an inert string. No HTTP client opens it.
 func (self *testGoogleLogin) Address() string {
-	return "https://accounts.google.com/fixture?state=address-canary"
+	return testGooglePlanSignIn + "?state=address-canary"
 }
 
 // Only this one synthetic code can connect the machine.

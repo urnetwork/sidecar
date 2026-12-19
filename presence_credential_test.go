@@ -22,7 +22,7 @@ import (
 // attestation-none requirement all bind the same decoded credential.
 func TestPresenceCredentialForEnrollment(t *testing.T) {
 	challenge := bytes.Repeat([]byte{17}, sha256.Size)
-	origin := "https://ur.io"
+	origin := testPresenceOrigin
 	client := []byte(fmt.Sprintf(`{"type":"webauthn.create","origin":"%s","challenge":"%s","crossOrigin":false}`, origin, base64.RawURLEncoding.EncodeToString(challenge)))
 	key, _ := testAttestCredentials(t)
 	auth := testAttestAuthData(key, testAttestFlags)
