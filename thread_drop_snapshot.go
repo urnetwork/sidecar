@@ -328,8 +328,8 @@ func (self *threadDropLocal) inspect(ctx context.Context, t *Thread) (*threadDro
 }
 
 // Read the same bounded and authenticated closure from a checkout or a replayed EVS run.
-func (out *threadDropSnapshot) collect(ctx context.Context, repo *GitRepository, remaining int64) error {
-	return out.walkObjects(func(oid EvsGitOid) (threadDropObject, error) {
+func (self *threadDropSnapshot) collect(ctx context.Context, repo *GitRepository, remaining int64) error {
+	return self.walkObjects(func(oid EvsGitOid) (threadDropObject, error) {
 		kind, data, err := repo.objects.ReadGitObject(ctx, oid)
 		if err != nil {
 			return threadDropObject{}, err
@@ -339,7 +339,7 @@ func (out *threadDropSnapshot) collect(ctx context.Context, repo *GitRepository,
 			return threadDropObject{}, ErrGitWorkspaceFull
 		}
 		obj := threadDropObject{Kind: kind, Data: data}
-		out.Objects[oid.String()] = obj
+		self.Objects[oid.String()] = obj
 		return obj, nil
 	})
 }

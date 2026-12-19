@@ -167,7 +167,7 @@ func (self *Harness) AcknowledgeThreadDigest(id string) error {
 	return nil
 }
 
-// A new thread too young for the previous digest becomes eligible once it is a day old.
+// A new thread too young for the previous digest becomes eligible after DigestAfter.
 // A thread waiting for someone else never contributes. The first amber transition takes precedence.
 func threadDigestChanges(versions []*ThreadVersion, settings *ThreadSettings, previous, now time.Time) *ThreadDigest {
 	digest := &ThreadDigest{}
@@ -176,7 +176,7 @@ func threadDigestChanges(versions []*ThreadVersion, settings *ThreadSettings, pr
 		if t == nil || v.Forked || !t.State.Counted() || t.WaitsOn != ThreadWaitsOnPerson || t.OpenedMillis <= 0 {
 			continue
 		}
-		eligible := time.UnixMilli(t.OpenedMillis).Add(24 * time.Hour)
+		eligible := time.UnixMilli(t.OpenedMillis).Add(settings.DigestAfter)
 		if now.Before(eligible) {
 			continue
 		}

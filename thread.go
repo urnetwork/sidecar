@@ -397,6 +397,8 @@ type ThreadSettings struct {
 	// How long a thread waits on the person before its age turns amber: 7 days, which no study supports in particular
 	// and the bench may tune (§36.11, Q-THR-8).
 	AmberAfter time.Duration
+	// How long a new thread waits before its first weekly digest entry, one day (§36.15).
+	DigestAfter time.Duration
 	// How deep an added folder's repositories are found: 4 levels (§36.8's adding).
 	FolderDepth int
 	// How often an added folder is scanned while the device is in use: 15 minutes (§36.8's when).
@@ -440,6 +442,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		RecentlyClosed:      7 * 24 * time.Hour,
 		DroppedKept:         30 * 24 * time.Hour,
 		AmberAfter:          7 * 24 * time.Hour,
+		DigestAfter:         24 * time.Hour,
 		FolderDepth:         4,
 		FolderInterval:      15 * time.Minute,
 		FolderStable:        time.Hour,
