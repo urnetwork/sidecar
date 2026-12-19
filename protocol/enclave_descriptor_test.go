@@ -55,6 +55,7 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 	},
 	"EnclaveSettingsRequest": {"1 sealed_bundle bytes"},
 	"EnclaveSettingsResult":  {"1 sealed_bundle_sha256 bytes"},
+	"EnclaveModelOpen":       {"1 host string"},
 	"EnclaveVmEvidencePost":  {"1 nonce bytes", "2 answer bytes"},
 	"EnclaveVmEvidencePoll":  {"1 nonce bytes", "2 sealed_bundle bytes", "3 bootstrap bytes"},
 }
