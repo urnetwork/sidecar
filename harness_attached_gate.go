@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
+// Check attached model choices against current network and device policy at each use.
 package sidecar
 
 import (
@@ -64,13 +65,13 @@ func (self *ComputeModelGate) allowsAttached(binary string) error {
 	case !aclAttachedProvider(selector):
 		return &ComputeModelRefusedError{Rule: ComputeModelRuleProvider, Reason: "unknown harness"}
 	case self.floor != ComputeLabelNone:
-		return &AttachedModelRefusal{binary, ComputeModelRuleFloor}
+		return &AttachedModelRefusal{binary: binary, rule: ComputeModelRuleFloor}
 	case self.teeOnly:
-		return &AttachedModelRefusal{binary, ComputeModelRuleTeeOnly}
+		return &AttachedModelRefusal{binary: binary, rule: ComputeModelRuleTeeOnly}
 	case !slices.Contains(self.providers, computeEveryProvider) && !slices.Contains(self.providers, selector):
-		return &AttachedModelRefusal{binary, ComputeModelRuleProvider}
+		return &AttachedModelRefusal{binary: binary, rule: ComputeModelRuleProvider}
 	case self.unreadable || self.allow != nil && !slices.Contains(self.allow, "*") && !slices.Contains(self.allow, "harness:*") && !slices.Contains(self.allow, selector):
-		return &AttachedModelRefusal{binary, ComputeModelRuleAllow}
+		return &AttachedModelRefusal{binary: binary, rule: ComputeModelRuleAllow}
 	}
 	return nil
 }

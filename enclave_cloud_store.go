@@ -17,8 +17,8 @@ import (
 // The root-only volatile directory in the measured service unit.
 const enclaveCloudRuntimeDirectory = "/run/ur-enclave"
 
-// EnclaveCloudStore is the measured indexer's StorageFs. It starts
-// closed. A failed mount or a replaced disk cannot be tried again.
+// The measured indexer's storage starts closed. A failed mount or a
+// replaced disk leaves the store unavailable for the rest of this boot.
 type EnclaveCloudStore struct {
 	bind    enclaveCloudMount
 	started atomic.Bool
@@ -37,8 +37,8 @@ type enclaveCloudVolume struct {
 // result verifies the same device and mount options on each use.
 type enclaveCloudMount func(context.Context, *EnclaveDataDiskPlan, string, func() bool) (func() (os.FileInfo, error), error)
 
-// Mount binds the one volume after the authorized settings exchange.
-// An agent, a broker launch and an unverified profile cannot mount.
+// Bind the indexer's single volume after the authorized settings exchange.
+// Refuse agents, broker launches and unverified profiles.
 func (self *EnclaveCloudStore) Mount(ctx context.Context, running *Sidecar, bootstrap *protocol.EnclaveBootstrap) error {
 	if self == nil {
 		return ErrEnclaveDataDiskFailed
@@ -169,8 +169,8 @@ func (self *EnclaveCloudStore) indexerHolds(networkId Id) bool {
 	return mode == StorageModeNetwork && holder != nil && *holder == id && volume.currentDisk() && volume.admitted() == state
 }
 
-// OpenStorageRoot admits only the canonical current-store name. A
-// missing mount, a second store or a changed path fails closed.
+// Open only the current store by its canonical name. Recheck the mount
+// identity and the indexer's authority before returning the root.
 func (self *EnclaveCloudStore) OpenStorageRoot(directory string) (StorageRoot, error) {
 	volume := self.disk.Load()
 	if volume == nil || directory != filepath.Base(volume.directory) || !self.indexerHolds(volume.host.identity.NetworkId) {
@@ -188,9 +188,9 @@ func (self *EnclaveCloudStore) OpenStorageRoot(directory string) (StorageRoot, e
 	return &storageOsRoot{root: root}, nil
 }
 
-// CheckEnclaveCloudAdmission binds this first enrollment to its live
-// signed role after taking the maker's sealed settings. Bit 4 on an
-// agents' admission does not confer the indexer role.
+// Match the guest's first enrollment to its current signed role after
+// accepting the maker's sealed settings. Permission to use a persistent
+// disk alone never makes an agent an indexer.
 func (self *Sidecar) CheckEnclaveCloudAdmission(ctx context.Context, boot *protocol.EnclaveBootstrap, guest Id) error {
 	if self == nil || self.isClosed() || self.instance == nil || ctx.Err() != nil || guest == (Id{}) || !EnclaveCloudKnown(boot.GetCloud()) ||
 		boot.GetBrokerUrl() != "" || boot.GetIncarnation() == 0 || !self.Admitted() {

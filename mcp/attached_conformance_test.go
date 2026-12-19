@@ -1,5 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// Match each synthetic hook to its authenticated relay across both protocol revisions.
 package mcp
 
 import (

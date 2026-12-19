@@ -16,6 +16,7 @@ type recordedFloorClock struct {
 	Clock
 }
 
+// Leave callbacks dormant so only the recorded turns advance the fixture.
 func (recordedFloorClock) AfterFunc(time.Duration, func()) func() bool {
 	return func() bool { return true }
 }
@@ -59,7 +60,7 @@ func NewRecordedFloorSessionForTest(phone, laptop *Sidecar, registration *AgentR
 	if err != nil {
 		return nil, err
 	}
-	host.clock = recordedFloorClock{host.clock}
+	host.clock = recordedFloorClock{Clock: host.clock}
 	if err := host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
 		return nil, err
 	}

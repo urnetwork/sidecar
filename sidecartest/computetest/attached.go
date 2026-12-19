@@ -1,5 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// Pair each supported harness with its pinned client identity in a fake process tree.
 package computetest
 
 import (

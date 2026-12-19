@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js && !sidecar_page && !ios && !android && !sdk_mobile_bind
 
+// Exercise parked approvals and calendar replies across a change of session holder.
 package sidecar
 
 import (
@@ -65,14 +66,17 @@ func TestSessionClaimParkedApproval(t *testing.T) {
 	testSessionClaimParkedApproval(t, false, ApprovalStatusApproved)
 }
 
+// A late approval cannot let the former holder spend a use.
 func TestSessionClaimParkedApprovalSuperseded(t *testing.T) {
 	testSessionClaimParkedApproval(t, true, ApprovalStatusApproved)
 }
 
+// A denial after takeover must leave the successor's lease intact.
 func TestSessionClaimParkedApprovalDeniedAfterTakeover(t *testing.T) {
 	testSessionClaimParkedApproval(t, true, ApprovalStatusDenied)
 }
 
+// Park the call before deciding it and check which holder can resume it.
 func testSessionClaimParkedApproval(t *testing.T, takeover bool, decision ApprovalStatusState) {
 	t.Helper()
 	approval := newHarnessApprovalWorld(t, nil)
@@ -132,10 +136,12 @@ func TestSessionClaimParkedCalendar(t *testing.T) {
 	testSessionClaimParkedCalendar(t, "held")
 }
 
+// The former holder must suppress a queued calendar card after takeover.
 func TestSessionClaimParkedCalendarSuperseded(t *testing.T) {
 	testSessionClaimParkedCalendar(t, "superseded")
 }
 
+// Queue a reply under a valid lease and check ownership again at publication.
 func testSessionClaimParkedCalendar(t *testing.T, name string) {
 	t.Helper()
 	world, original, _, view, proposals := testCalendarParkedWake(t)

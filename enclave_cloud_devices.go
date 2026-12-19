@@ -80,8 +80,8 @@ func (self *enclaveCloudDevices) current(ctx context.Context, unusedScratch, unu
 	return err == nil && actual == self.data && ctx.Err() == nil
 }
 
-// Run the measured scratch recipe on its verified node. Requiring
-// the fixed source at both integrity commands prevents an override.
+// Both integrity commands must name the fixed scratch device before
+// the verified node can replace it in the measured recipe.
 func (self *enclaveCloudDevices) Run(ctx context.Context, argv []string, stdinKey, descriptorKey []byte) error {
 	if len(argv) < 2 || self.scratchRunner == nil {
 		return ErrEnclaveScratchFailed
