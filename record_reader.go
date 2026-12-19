@@ -944,6 +944,11 @@ func (self *RecordReader) Streams(logId Id) ([]*RecordReadStream, bool) {
 	return streams, log.complete
 }
 
+// A missing header has no kind, even when the caller requests kind zero.
+func (self *RecordReadEntry) matchesKind(kinds []RecordKind) bool {
+	return self != nil && self.Header != nil && self.Header.Header != nil && slices.Contains(kinds, self.Kind())
+}
+
 // The entries of kinds read at or after index from of the log's read order, each a copy, and the index to ask from
 // next: how a follower of a few kinds reads on without copying the log.
 func (self *RecordReader) EntriesOfKinds(logId Id, from int, kinds ...RecordKind) ([]*RecordReadEntry, int) {
@@ -955,7 +960,7 @@ func (self *RecordReader) EntriesOfKinds(logId Id, from int, kinds ...RecordKind
 	}
 	entries := []*RecordReadEntry{}
 	for _, entry := range log.ordered[min(max(from, 0), len(log.ordered)):] {
-		if slices.Contains(kinds, entry.Kind()) {
+		if entry.matchesKind(kinds) {
 			entries = append(entries, entry.clone())
 		}
 	}
@@ -1004,7 +1009,7 @@ func (self *recordInlineCursor) next() (*recordInlineRow, error) {
 		}
 		entry := self.remaining[0]
 		self.remaining = self.remaining[1:]
-		if entry.Body == nil || !slices.Contains(self.kinds, entry.Kind()) {
+		if !entry.matchesKind(self.kinds) || entry.Body == nil {
 			continue
 		}
 		self.row = recordInlineRow{header: entry.Header, state: entry.State, invalid: entry.BodyInvalid, body: entry.Body}

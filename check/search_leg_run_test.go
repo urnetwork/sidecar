@@ -120,6 +120,7 @@ func TestIosExtensionLegsRefuseSidecarOperations(t *testing.T) {
 	want := []string{
 		"TestForwardingLegKeepsTheSidecarUnenrolled",
 		"TestForwardingLegReadsWithoutSearchOrWriteRecovery",
+		"TestForwardingLegRefusesProgramShares",
 		"TestForwardingLegRefusesRecordAndPeerStreamStores",
 	}
 	if !slices.Equal(passed, want) {

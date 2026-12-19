@@ -1,2 +1,8 @@
 # vpn owns identifiers 37000–37999. Bump version when adding definitions.
-version: 1
+version: 2
+
+codes:
+  - {code: forwarding_on, number: 37000, severity: info}
+  - {code: forwarding_off, number: 37001, severity: info}
+  - {code: rules_changed, number: 37002, severity: info, fields: [count]}
+  - {code: rules_refused, number: 37003, severity: degraded, fields: [count]}

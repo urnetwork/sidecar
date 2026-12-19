@@ -309,7 +309,7 @@ func (self *urUpdateCheckResult) notes() []string {
 		notes = append(notes, urUpdateExpiredNote(self.state.Expires))
 	}
 	if self.clock.beforeSigned {
-		notes = append(notes, fmt.Sprintf("This computer's clock is %s behind: it is earlier than the newest release statement's signing, so ur judges by that time.", urUpdateDistance(self.clock.behind)))
+		notes = append(notes, fmt.Sprintf("This computer's clock is %s behind: it is earlier than the newest release statement's signing.", urUpdateDistance(self.clock.behind)))
 	} else if 0 < self.clock.behind {
 		notes = append(notes, fmt.Sprintf("This computer's clock is %s behind.", urUpdateDistance(self.clock.behind)))
 	}
@@ -324,12 +324,15 @@ func urUpdateExpiredNote(expires time.Time) string {
 	return fmt.Sprintf("The newest release statement ur can find expired on %s, so ur can't confirm it's up to date.", expires.UTC().Format(time.DateOnly))
 }
 
-// Prints what a check found, for the person.
-func (self *urUpdater) printCheck(result *urUpdateCheckResult) {
+// Print clock and expiry notes once, in the preview when it follows or here for a standalone check.
+func (self *urUpdater) printCheck(result *urUpdateCheckResult, preview bool) {
 	if result.newer() {
 		self.cli.printf("ur %s is out (this is %s)\n", result.version.text, result.running.text)
 	} else {
 		self.cli.printf("ur %s is the newest\n", result.running.text)
+	}
+	if preview {
+		return
 	}
 	for _, note := range result.notes() {
 		self.cli.printf("%s\n", note)
@@ -419,9 +422,7 @@ func (self *urUpdater) checkWith(ctx context.Context, running urUpdateVersion, s
 			state.Expires = sent.Expires
 		}
 	}
-	clock := self.host.now()
-	apiTime, apiKnown := self.host.apiTime(ctx)
-	result.clock = judgeUrUpdateClock(self.settings, clock, apiTime, apiKnown, state.Signed)
+	result.clock = self.releaseClock(ctx, state.Signed)
 	return result, nil
 }
 

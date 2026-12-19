@@ -104,14 +104,17 @@ func testPriceListSourceParts(t *testing.T, rows []*testPriceListSourceRow) map[
 	return parts
 }
 
-// A verified policy at at pinning every row under chutes.
-func testPriceListSourcePolicy(t *testing.T, at time.Time, rows []*testPriceListSourceRow, parts map[string]string) *sidecar.ComputePolicy {
+// A verified policy pinning the rows under Chutes, with optional signed measurements for the first model.
+func testPriceListSourcePolicy(t *testing.T, at time.Time, rows []*testPriceListSourceRow, parts map[string]string, bench ...sidecar.InferBenchCache) *sidecar.ComputePolicy {
 	t.Helper()
 	return testCatalogVerifiedTeePolicy(t, at, func(_ *sidecar.ComputePolicy, provider *sidecar.ComputePolicyProvider) {
 		provider.Id = string(ComputeProviderIdChutes)
 		provider.Models = []*sidecar.ComputePolicyModel{}
 		for _, row := range rows {
 			provider.Models = append(provider.Models, &sidecar.ComputePolicyModel{Model: parts[row.id], ProviderModelId: row.id})
+		}
+		if len(bench) > 0 {
+			provider.Models[0].BenchCache = bench
 		}
 	})
 }
@@ -456,5 +459,90 @@ func TestComputePriceListSourceRefusals(t *testing.T) {
 		if source, err := NewComputePriceListSource(args); err == nil || source != nil {
 			t.Errorf("%s: a source", label)
 		}
+	}
+}
+
+// A renewal prices the same cheapest verified CPU shape as the catalog,
+// even before there is an inference version. No cached quote survives a
+// seller change or a failed read.
+func TestComputePriceListRenewalFollowsTheCheapestCpu1(t *testing.T) {
+	ctx := context.Background()
+	offers := []*model.ComputePriceListShapeOffer{
+		{Provider: "large", ShapeId: "cpu-2", HourNanoUsd: 1},
+		{Provider: "gpu", ShapeId: "cpu-1", Gpu: true, HourNanoUsd: 2},
+		{Provider: "first", ShapeId: "cpu-1", HourNanoUsd: 6_000_000},
+		{Provider: "second", ShapeId: "cpu-1", HourNanoUsd: 4_000_000},
+	}
+	var readErr error
+	source, err := NewComputePriceListSource(&ComputePriceListSourceArgs{
+		testStore: &fakeComputeCatalogStore{},
+		testShapes: func(ctx context.Context, now time.Time) ([]*model.ComputePriceListShapeOffer, error) {
+			return offers, readErr
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int64) {
+		t.Helper()
+		price, ok, err := source.EnclaveHourNanoUsd(ctx, "cpu-1")
+		if err != nil || !ok || price != want {
+			t.Fatalf("renewal hour %d, offered %v, error %v, want %d", price, ok, err, want)
+		}
+	}
+	first, err := model.ComputeRetailPrice(model.DefaultComputeLedgerSettings(), model.ComputePriceClassHour, 4_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(first)
+	offers = offers[:3]
+	second, err := model.ComputeRetailPrice(model.DefaultComputeLedgerSettings(), model.ComputePriceClassHour, 6_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(second)
+	offers = offers[:2]
+	if _, ok, err := source.EnclaveHourNanoUsd(ctx, "cpu-1"); err != nil || ok {
+		t.Fatalf("missing CPU offer gave %v, %v", ok, err)
+	}
+	readErr = errors.New("price read unavailable")
+	if _, ok, err := source.EnclaveHourNanoUsd(ctx, "cpu-1"); !errors.Is(err, readErr) || ok {
+		t.Fatalf("failed read gave %v, %v", ok, err)
+	}
+}
+
+// Publishing a tier price list keeps the verified model's token-weighted
+// cache rate and the projected fallback for a model with no measurement.
+// A missing seller may be omitted from a public list. Renewals require the
+// complete live read, even under the same signed policy.
+func TestComputePriceListVerifiedBenchAndLiveShapeReads(t *testing.T) {
+	ctx := context.Background()
+	rows := testPriceListSourceRows()
+	policy := testPriceListSourcePolicy(t, sidecartest.DefaultClockStart(), rows, testPriceListSourceParts(t, rows),
+		sidecar.InferBenchCache{TaskType: "code", Strength: "strong", InputTokens: 1000, CachedTokens: 900},
+		sidecar.InferBenchCache{TaskType: "research", Strength: "weak", InputTokens: 3000, CachedTokens: 1500})
+	job := newTestCatalogTeeJob(t, policy, computeCatalogSections)
+	source := testPriceListSourceOver(t, job, func() *sidecar.ComputePolicy { return policy }, rows)
+	job.run(append([]*computeProviderCatalogRead{testPriceListSourceChutesRead(t, rows, nil)}, testPriceListSourceEnclaveReads(t)...)...)
+	read := source.shapes
+	unavailable := errors.New("a seller is unavailable")
+	source.shapes = func(ctx context.Context, now time.Time, renewal bool) ([]*model.ComputePriceListShapeOffer, error) {
+		if renewal {
+			return nil, unavailable
+		}
+		return read(ctx, now, false)
+	}
+	list, err := source.PriceList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if measured := testPriceListSourceModel(list, rows[0].id); measured == nil || !measured.CacheUseMeasured || measured.CacheUseBasisPoints != 6000 {
+		t.Errorf("weighted signed rate: %+v", measured)
+	}
+	if projected := testPriceListSourceModel(list, rows[1].id); projected == nil || projected.CacheUseMeasured || projected.CacheUseBasisPoints != 9000 {
+		t.Errorf("unmeasured fallback: %+v", projected)
+	}
+	if _, found, err := source.EnclaveHourNanoUsd(ctx, "cpu-1"); found || !errors.Is(err, unavailable) {
+		t.Errorf("a renewal with a missing seller: found %t, error %v", found, err)
 	}
 }

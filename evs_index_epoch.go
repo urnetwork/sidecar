@@ -148,7 +148,7 @@ func (self *indexEpochGuard) checkFiles(files []*indexPushFile, cut bool) error 
 					return errIndexEpochListed
 				}
 			}
-		case indexPathBucketShard, indexPathAllShard:
+		case indexPathBucketShard, indexPathAllShard, indexPathNamesShard:
 			if len(self.listed) == 0 {
 				continue
 			}

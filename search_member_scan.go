@@ -9,6 +9,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -196,6 +197,12 @@ func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *Searc
 		if err != nil {
 			return false
 		}
+		if repo.Kind == protocol.RepoKind_REPO_KIND_VAULT && row.fields[indexFieldFirstRegistered] == "turn" {
+			run := row.fields[indexFieldFirstRegistered+4]
+			prefix := "turn/" + run + "/"
+			return len(run) == 2*len(Id{}) && strings.HasPrefix(row.locator, prefix) && len(row.locator) == len(prefix)+2*len(Id{}) &&
+				membership()[name{ref: ref, path: "run/" + run}] == RecordKindRun
+		}
 		kind, ok := membership()[name{ref: ref, path: row.locator}]
 		return ok && kind != 0 && kind.String() == row.fields[indexFieldFirstRegistered]
 	}, valid
@@ -368,15 +375,20 @@ func (self *memberRecordSearchScan) card(card *memberScanCard) (*SearchScanDocum
 		}
 	}
 	reader.stateLock.Unlock()
-	doc, _, err := searchRunCardOf(&indexRunCardArgs{logKind: self.kind, entries: entries, runId: card.run, epoch: self.epoch,
-		erasedAtEpoch: func(*indexRecordEntry) bool { return false }, settings: DefaultIndexRecordSettings(), format: DefaultIndexFormatSettings()})
+	args := &indexRunCardArgs{logKind: self.kind, entries: entries, runId: card.run, epoch: self.epoch,
+		erasedAtEpoch: func(*indexRecordEntry) bool { return false }, settings: DefaultIndexRecordSettings(), format: DefaultIndexFormatSettings()}
+	doc, _, err := searchRunCardOf(args)
 	if errors.Is(err, errIndexCardVersionSpace) || doc == nil && err == nil {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &SearchScanDocument{RefId: self.ref, Kind: doc.Kind, Name: doc.Name, Version: doc.Version, TimeMs: latest, Signer: self.writer, Tainted: tainted || doc.Tainted, Documents: []*IndexDocument{doc}}, nil
+	turns, err := indexTurnDocuments(args, doc)
+	if err != nil {
+		return nil, err
+	}
+	return &SearchScanDocument{RefId: self.ref, Kind: doc.Kind, Name: doc.Name, Version: doc.Version, TimeMs: latest, Signer: self.writer, Tainted: tainted || doc.Tainted, Documents: append([]*IndexDocument{doc}, turns...)}, nil
 }
 
 // Reads only the next page of verified entries and run cards from the held reader.

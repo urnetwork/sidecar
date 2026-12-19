@@ -374,7 +374,13 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
-	defer closeFileSystem()
+	var activity *gitFileActivity
+	var succeeded bool
+	defer func() {
+		if err := closeFileSystem(); err == nil && succeeded && activity != nil {
+			activity.publish(call)
+		}
+	}()
 	run := call.Run()
 	if gitWorktreeUntrusted(fileSystem) {
 		// what an untrusted push brought into this worktree is read in a tainted run alone
@@ -403,6 +409,10 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		committer = &GitCommitter{ClientId: *clientId, Name: name}
 	}
 	agentId := call.AgentId()
+	if (parsed.Command == "mv" || parsed.Command == "rm") && callId != "" && call.ToolCallId() == callId {
+		activity = &gitFileActivity{GitFileSystem: fileSystem, workspace: workspace, dir: worktree, agentId: agentId}
+		fileSystem = activity
+	}
 	result := GitRun(ctx, &GitRunArgs{
 		FileSystem: fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Connect: connect,
 		CreateRepo: func(ctx context.Context, network string) (Id, error) { return Id{}, errGitToolInitNew },
@@ -417,5 +427,6 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
+	succeeded = result.ExitCode == 0
 	return &HarnessToolResult{Text: text, Details: details, Trust: HarnessToolTrusted}, nil
 }

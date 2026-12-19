@@ -532,7 +532,10 @@ func ComputeLedgerMigrations() []*operator.Migration {
 			`,
 		},
 	}, append(append(append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...), computeTierLedgerMigrations()...),
-		computeCreditExpiryMigrations()...)...)
+		append(computeCreditExpiryMigrations(), &operator.Migration{
+			Id:  "compute_op_x402_topup",
+			Sql: "CREATE INDEX compute_op_x402_topup ON compute_op (network_id, start_time) WHERE kind = 8",
+		})...)...)
 }
 
 // The overrun column (Q-BAL-16 by the owner, QD-1678; QD-1713), after the mismatch record's steps: what of a direct

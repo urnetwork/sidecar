@@ -1,5 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// A local workspace keeps the Harness clock, path restrictions and byte cap.
 package sidecar
 
 import (
@@ -9,7 +10,43 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
+
+// Both storage implementations timestamp files and newly created parent
+// folders from their own Harness, with or without an app host.
+func TestHarnessWorkspacePublicationClock(t *testing.T) {
+	clock := fixedClock{at: time.Unix(978307200, 0)}
+	harness := &Harness{clock: clock, workspaceParent: t.TempDir(), workspaceCap: 1024, settings: DefaultHarnessSettings()}
+	for _, host := range []HarnessHost{nil, &harnessTestHost{directory: t.TempDir(), mobile: true}} {
+		harness.SetHost(host)
+		args := harness.workspaceArgs()
+		disk, err := newHarnessWorkspace(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { disk.Remove() })
+		memory := newHarnessMemoryWorkspace(args)
+		for _, store := range []struct {
+			name  string
+			write func(string, []byte) (string, error)
+			names *workspaceNames
+		}{
+			{name: "disk", write: disk.WriteFile, names: &disk.names},
+			{name: "memory", write: memory.WriteFile, names: &memory.names},
+		} {
+			if _, err := store.write("notes/a.md", []byte("a")); err != nil {
+				t.Fatal(err)
+			}
+			paths := store.names.snapshot().paths
+			for _, path := range []string{"notes", "notes/a.md"} {
+				if row := paths[path]; row == nil || row.file.ChangedSeconds != clock.Now().Unix() {
+					t.Errorf("%s %s did not use the Harness clock", store.name, path)
+				}
+			}
+		}
+	}
+}
 
 // A workspace in a test's temp directory with cap, removed at the test's end.
 func newHarnessTestWorkspace(t *testing.T, capByteCount int64) *harnessWorkspace {

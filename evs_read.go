@@ -1104,16 +1104,33 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 		}
 		return info, nil
 	}
-	// reconstruct's steps with the push's provenance read between them: after the receipt gate and the content's
-	// checks, and before a byte reaches out, so a read that cannot say whose words these are returns none of them
+	// A search sink can require durable marks before body reconstruction.
+	// Obtain only the sealed metadata after its own receipt gate. Ordinary
+	// reads keep their existing order and size checks.
 	info := evsFileInfoOf(result.refId, result.head, verified)
+	gate, early := out.(interface {
+		admitEvsContent(context.Context, *EvsFileInfo) error
+	})
+	if early {
+		if err := self.client.preDecrypt(ctx, self.repoId, result.refId, nil); err != nil {
+			return nil, err
+		}
+		if info.Provenance, err = evsProvenanceRead(ctx, self, result, verified); err != nil {
+			return nil, err
+		}
+		if err := gate.admitEvsContent(ctx, info); err != nil {
+			return nil, err
+		}
+	}
 	content, fields, oid, err := self.reconstructContent(ctx, result, verified, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer content.Close()
-	if info.Provenance, err = evsProvenanceRead(ctx, self, result, verified); err != nil {
-		return nil, err
+	if !early {
+		if info.Provenance, err = evsProvenanceRead(ctx, self, result, verified); err != nil {
+			return nil, err
+		}
 	}
 	if err := self.checkMailRead(ctx, result, verified, content); err != nil {
 		return nil, err

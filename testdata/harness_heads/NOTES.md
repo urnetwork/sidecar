@@ -14,3 +14,5 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-lean` 919ef6c1b0b6b93b34d3c5e6f3704f62d0280b7d5785c1384c6f82d79962a333: Declare the thread tools and the requests tracked by work_plan. Each run on this head rewrites its cache once.
 - `local-guided` 54d95906f4acb657b61d50c4d3910b8701a630c2853a9a92f631d01ab4e8a10c: Declare the thread tools and the requests tracked by work_plan. Each run on this head rewrites its cache once.
 - `local-lean` 74d1386e5716203f8194f86127a2c4789b4e0b47458ab05023aa9f05b7dcc376: Declare the thread tools and the requests tracked by work_plan. Each run on this head rewrites its cache once.
+- `local-guided` a11d0320c0631be8f01f161ad5c43dee5cd59af427bcdf30078a6e5c0a2e1887: Expose file search by name and session history in the find tool. Each run on this head rewrites its cache once.
+- `local-lean` 1b03bb683ee753ebab32b537353962aadcfccdf7d9816fc2fceea1e55333a75d: Include find and rg in the default local lean tools for filename and content searches. Each run on this head rewrites its cache once.

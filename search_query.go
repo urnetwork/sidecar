@@ -3,7 +3,7 @@
 // The query grammar (§16.10's query row, §11.14's query row; D-EVS-55; SEARCH-M10-22). A query is at most 512 B and 16
 // terms after the index's own normalization. Words and "quoted phrases" are required substring terms, ANDed; a OR b
 // joins alternatives; -term excludes a hit only where this device confirms the term; field:text confines a term to
-// one doc-table field; an empty query with filters lists; there is no regex in v1. A term of 1-2 normalized bytes
+// one doc-table field; an empty query with filters lists; regex mode builds its groups in search_regex.go. A term of 1-2 normalized bytes
 // matches as a whole word through its space-padded trigrams (" a "; " go" and "go "), since fields are padded and
 // punctuation folds to spaces. A CJK run is one substring term, whose trigrams follow from UTF-8's disjoint lead and
 // continuation bytes: one character is one exact list, two characters four lists.
@@ -49,6 +49,8 @@ var searchQueryHeaderFields = map[string]int{
 // A parsed query, normalized by this build's normalizer 1: every group must hold, a group holding when one of its
 // alternatives does, and an excluded term drops a hit only where this device confirms it.
 type SearchQuery struct {
+	// A regex is required for confirmation, after its groups narrow the candidates.
+	regex    *rgCompiledPatterns
 	Groups   [][]*SearchTerm
 	Excluded []*SearchTerm
 }

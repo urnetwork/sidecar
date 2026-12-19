@@ -10,6 +10,10 @@
 //	              (SignedTransaction, Transaction.jwsRepresentation, the app's report), and the Server Notification V2
 //	              the store sends (ONE_TIME_CHARGE, SUBSCRIBED, DID_RENEW, DID_CHANGE_RENEWAL_PREF, REFUND), queued in
 //	              Notifications() until the test delivers it as {"signedPayload": …}
+//	billing retry FailRenewal (DID_FAIL_TO_RENEW/GRACE_PERIOD, no new transaction, the subscription in its billing
+//	              retry) and RecoverRenewal (DID_RENEW/BILLING_RECOVERY, the period billed at last); the compute tiers
+//	              sit in URnetwork Pro's subscription group (FakeAppStoreSettings.ProGroupId) above Pro, so a move up
+//	              is an Upgrade and down a Downgrade (§48.6)
 //	the app       a transaction stays unfinished until the app calls finish() (Finish), and the app reports each
 //	              unfinished transaction again at its next launch (Unfinished)
 //	Server API    GET /inApps/v1/transactions/{id}, GET /inApps/v2/history/{id} (by productType and sort, in pages
@@ -65,6 +69,9 @@ type FakeAppStoreSettings struct {
 	Environment string
 	// A subscription's period, in months: Apple's monthly plans.
 	SubscriptionPeriodMonths int
+	// A renewal's billing grace period, which Apple offers while it retries a failed charge: 16 days, its longest for a
+	// monthly plan.
+	BillingGrace time.Duration
 	// The transactions one history page holds: 20, the Server API's.
 	HistoryPageCount int
 	// How long a Server API bearer may live: Apple refuses one whose exp is more than 60 minutes after its iat.
@@ -73,6 +80,8 @@ type FakeAppStoreSettings struct {
 	Storefront   string
 	StorefrontId string
 	Currency     string
+	// URnetwork Pro's subscription group, which the compute tiers join above Pro (§48.6, D-TIER-18): synthetic.
+	ProGroupId string
 }
 
 // The defaults, the only place one is set.
@@ -82,11 +91,13 @@ func DefaultFakeAppStoreSettings() *FakeAppStoreSettings {
 		AppAppleId:               1000000001,
 		Environment:              "Production",
 		SubscriptionPeriodMonths: 1,
+		BillingGrace:             16 * 24 * time.Hour,
 		HistoryPageCount:         20,
 		BearerMaxLife:            60 * time.Minute,
 		Storefront:               "USA",
 		StorefrontId:             "143441",
 		Currency:                 "USD",
+		ProGroupId:               "urnetwork_pro",
 	}
 }
 
@@ -142,6 +153,8 @@ type fakeAppleRenewal struct {
 	appTransactionId      string
 	renewalDate           time.Time
 	startDate             time.Time
+	// in Apple's billing retry, the last renewal unbilled
+	billingRetry bool
 }
 
 // See the file header.
@@ -449,6 +462,10 @@ func (self *FakeAppStore) renewalClaims(renewal *fakeAppleRenewal, signedAt time
 		"renewalDate":                 renewal.renewalDate.UnixMilli(),
 		"appTransactionId":            renewal.appTransactionId,
 	}
+	if renewal.billingRetry {
+		claims["isInBillingRetryPeriod"] = true
+		claims["gracePeriodExpiresDate"] = renewal.renewalDate.Add(self.apple.BillingGrace).UnixMilli()
+	}
 	if renewal.appAccountToken != "" {
 		claims["appAccountToken"] = renewal.appAccountToken
 	}
@@ -615,6 +632,47 @@ func (self *FakeAppStore) Subscribe(purchase *FakeApplePurchase) (*FakeAppleTran
 func (self *FakeAppStore) Renew(originalTransactionId string) (*FakeAppleTransaction, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if renewal, ok := self.renewals[originalTransactionId]; ok && renewal.billingRetry {
+		return nil, fmt.Errorf("%w: the subscription is in its billing retry", ErrFakeStoreState)
+	}
+	return self.renewWithLock(originalTransactionId, "")
+}
+
+// The subscription's next renewal fails to bill: Apple's billing retry begins, with its grace period, and
+// DID_FAIL_TO_RENEW/GRACE_PERIOD is queued over the current period's transaction; no transaction is made.
+func (self *FakeAppStore) FailRenewal(originalTransactionId string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	latest := self.latestWithLock(originalTransactionId)
+	renewal, ok := self.renewals[originalTransactionId]
+	if latest == nil || !ok {
+		return ErrFakeStoreUnknown
+	}
+	if renewal.autoRenewStatus != 1 || renewal.billingRetry {
+		return fmt.Errorf("%w: auto-renew is off, or the billing retry runs already", ErrFakeStoreState)
+	}
+	renewal.billingRetry = true
+	return self.notifyWithLock("DID_FAIL_TO_RENEW", "GRACE_PERIOD", latest)
+}
+
+// The billing retry succeeds: the period FailRenewal left unbilled is billed at last, a new transaction from the last
+// period's end, and DID_RENEW/BILLING_RECOVERY queued.
+func (self *FakeAppStore) RecoverRenewal(originalTransactionId string) (*FakeAppleTransaction, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	renewal, ok := self.renewals[originalTransactionId]
+	if !ok {
+		return nil, ErrFakeStoreUnknown
+	}
+	if !renewal.billingRetry {
+		return nil, fmt.Errorf("%w: no billing retry runs", ErrFakeStoreState)
+	}
+	renewal.billingRetry = false
+	return self.renewWithLock(originalTransactionId, "BILLING_RECOVERY")
+}
+
+// A renewal's transaction and its DID_RENEW of subtype. Called with the lock.
+func (self *FakeAppStore) renewWithLock(originalTransactionId string, subtype string) (*FakeAppleTransaction, error) {
 	latest := self.latestWithLock(originalTransactionId)
 	renewal, ok := self.renewals[originalTransactionId]
 	if latest == nil || !ok {
@@ -642,7 +700,7 @@ func (self *FakeAppStore) Renew(originalTransactionId string) (*FakeAppleTransac
 	self.transactions = append(self.transactions, transaction)
 	renewal.productId = transaction.ProductId
 	renewal.renewalDate = transaction.ExpiresDate
-	if err := self.notifyWithLock("DID_RENEW", "", transaction); err != nil {
+	if err := self.notifyWithLock("DID_RENEW", subtype, transaction); err != nil {
 		return nil, err
 	}
 	return fakeAppleTransactionCopy(transaction), nil
@@ -898,11 +956,15 @@ func (self *FakeAppStore) serveSubscriptions(writer http.ResponseWriter, request
 		writeFakeAppleError(writer, http.StatusInternalServerError, 5000000, "The fake could not sign.")
 		return
 	}
-	// 1 active, 2 expired, 5 revoked, as Apple numbers them
+	// 1 active, 2 expired, 3 in billing retry, 4 in its grace period, 5 revoked, as Apple numbers them
 	status := 1
 	switch {
 	case !latest.RevocationDate.IsZero():
 		status = 5
+	case renewal.billingRetry && now.Before(latest.ExpiresDate.Add(self.apple.BillingGrace)):
+		status = 4
+	case renewal.billingRetry:
+		status = 3
 	case !now.Before(latest.ExpiresDate):
 		status = 2
 	}

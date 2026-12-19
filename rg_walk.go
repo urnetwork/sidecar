@@ -106,6 +106,8 @@ type rgWalkDisplayDirectory interface {
 // A source may charge bytes it consumed before deciding to withhold the body.
 // The count is in raw input bytes, up to the requested limit.
 type rgWalkRead struct {
+	// Verified bytes supplied entirely from the local pin cost no download.
+	cached    bool
 	content   []byte
 	byteCount int64
 }

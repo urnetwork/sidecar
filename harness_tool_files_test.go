@@ -84,7 +84,7 @@ func TestHarnessFileToolsMatchPiArguments(t *testing.T) {
 		"ls":    {properties: map[string]string{"path": "string", "limit": "number"}, required: nil},
 		"grep": {properties: map[string]string{"pattern": "string", "path": "string", "glob": "string", "ignoreCase": "boolean",
 			"literal": "boolean", "context": "number", "limit": "number"}, required: []string{"pattern"}},
-		"find": {properties: map[string]string{"pattern": "string", "path": "string", "limit": "number"}, required: []string{"pattern"}},
+		"find": {properties: map[string]string{"pattern": "string", "path": "string", "limit": "number", "everywhere": "boolean", "query": "string", "sort": "string", "untrusted": "string"}},
 	}
 	for name, shape := range want {
 		properties, required := harnessSchemaShape(t, tools[name].Schema())

@@ -1,5 +1,5 @@
 // `ur status`'s update lines and the console's hint line (DESIGN-COMPUTE §45.8, §45.10, §45.13; DESIGN-UI.md CN1), read
-// from the person's update state, so they need neither the daemon nor the network.
+// from the person's update state. Status reuses its daemon reply for clock skew when available.
 //
 //	update    "ur 0.4.3 is out (this is 0.4.2): ur update" while the floor names a release above the running one; an
 //	          expired statement, in §45.7's words; and the last check's failure, while no check passed after it.
@@ -23,14 +23,13 @@ import (
 
 // Prints `ur status`'s update lines after the daemon's, and answers callErr, the daemon's status call's error, or nil
 // where that error was only a daemon of another release, which a line names instead.
-func printUrUpdateStatus(ctx context.Context, cli *urCli, callErr error) error {
-	updater := cli.updater()
-	if line, ok := updater.skewLine(callErr); ok {
-		fmt.Fprintf(cli.stdout, "daemon:     %s\n", line)
+func (self *urUpdater) printStatus(callErr error, lines []string) error {
+	if line, ok := self.skewLine(callErr); ok {
+		self.cli.printf("daemon:     %s\n", line)
 		callErr = nil
 	}
-	for _, line := range updater.statusLines(ctx) {
-		fmt.Fprintf(cli.stdout, "update:     %s\n", line)
+	for _, line := range lines {
+		self.cli.printf("update:     %s\n", line)
 	}
 	return callErr
 }
@@ -51,7 +50,7 @@ func (self *urUpdater) skewLine(err error) (string, bool) {
 	return fmt.Sprintf("the daemon runs %s; ur is %s: it restarts when idle", refusal.Version, self.host.version), true
 }
 
-// The update lines: a newer release, an expired statement, and a last check that failed. None for a build from source.
+// Show new releases, expiry, clock skew and failed checks. None for a build from source.
 func (self *urUpdater) statusLines(ctx context.Context) []string {
 	running, err := parseUrUpdateVersion(self.host.version)
 	if err != nil {
@@ -65,12 +64,8 @@ func (self *urUpdater) statusLines(ctx context.Context) []string {
 	if floor, err := parseUrUpdateVersion(state.Floor); err == nil && 0 < floor.compare(running) {
 		lines = append(lines, fmt.Sprintf("ur %s is out (this is %s): ur update", floor.text, running.text))
 	}
-	if !state.Expires.IsZero() {
-		apiTime, apiKnown := self.host.apiTime(ctx)
-		if judgeUrUpdateClock(self.settings, self.host.now(), apiTime, apiKnown, state.Signed).now.After(state.Expires) {
-			lines = append(lines, urUpdateExpiredNote(state.Expires))
-		}
-	}
+	result := urUpdateCheckResult{state: state, clock: self.releaseClock(ctx, state.Signed)}
+	lines = append(lines, result.notes()...)
 	if !state.CheckedAt.IsZero() && state.GoodAt.Before(state.CheckedAt) {
 		lines = append(lines, fmt.Sprintf("the last check, at %s, failed: %s", state.CheckedAt.UTC().Format(time.DateTime+" UTC"), state.Result))
 	}
