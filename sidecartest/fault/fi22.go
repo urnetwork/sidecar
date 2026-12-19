@@ -65,6 +65,10 @@ const (
 	oracleIndexNormalizer    = 1
 	oracleIndexExtractor     = 1
 
+	// QD-2016 changes only the extractor for the separate mail root.
+	oracleIndexMailRoot      = 2
+	oracleIndexMailExtractor = 2
+
 	oracleIndexTypeSlot        = 1
 	oracleIndexTypeLargeEntry  = 2
 	oracleIndexTypeBucketShard = 3
@@ -802,7 +806,11 @@ func oracleIndexDecodeFramed(file *oracleIndexFile, plaintext []byte, settings *
 		return fmt.Errorf("has a header that %w", err)
 	}
 	file.header = header
-	if header.Format != oracleIndexFormatVersion || header.Normalizer != oracleIndexNormalizer || header.Extractor != oracleIndexExtractor ||
+	extractor := uint32(oracleIndexExtractor)
+	if file.path.root == oracleIndexMailRoot {
+		extractor = oracleIndexMailExtractor
+	}
+	if header.Format != oracleIndexFormatVersion || header.Normalizer != oracleIndexNormalizer || header.Extractor != extractor ||
 		header.UnicodeVersion == "" || header.TextModuleVersion == "" {
 		return errors.New("has a header naming no format, normalizer, extractor or tables")
 	}
