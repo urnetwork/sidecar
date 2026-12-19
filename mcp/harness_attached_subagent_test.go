@@ -145,6 +145,20 @@ func TestAttachedSubagentGrokOffers(t *testing.T) {
 			hook.ModelsCurrent == nil || !hook.ModelsCurrent(t.Context()) {
 			t.Fatalf("%s did not bind the session's own effort: %+v", path, hook.Models)
 		}
+		source.grok.modelIds[1] = "grok-2"
+		source.grok.session.effort = ""
+		observation.commands.bindSubagentModels(t.Context(), observation.relay, hook, path)
+		if hook.Effort != "current" || len(hook.Models) != 2 || hook.ModelsCurrent == nil {
+			t.Fatal("inherited an effort the session no longer reports")
+		}
+		source.grok.session.effort = "high"
+		source.onRead = func() { source.identity.generation = sidecar.NewId() }
+		observation.commands.bindSubagentModels(t.Context(), observation.relay, hook, path)
+		if hook.Effort != "current" || hook.Models == nil || len(hook.Models) != 0 || hook.ModelsCurrent != nil {
+			t.Fatal("retained an effort or models after losing the login")
+		}
+		source.onRead = nil
+		source.identity = source.grok.session.identity
 		for _, bad := range []string{"grok-1", "", "other/agent", "grok\ntext", "--option"} {
 			source.grok.modelIds[1] = bad
 			observation.commands.bindSubagentModels(t.Context(), observation.relay, hook, path)
