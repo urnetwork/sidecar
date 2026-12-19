@@ -38,6 +38,9 @@ type harnessCallResult struct {
 	readResult  bool
 	resumeError error
 	readback    harnessReadback
+	writtenPath string
+	// Typed invocation that produced the completed result, absent on a job receipt.
+	executed *HarnessPiToolCall
 	// A command's actual built-in for retention, redaction and billing.
 	commandTool string
 	toolCall    *HarnessPiToolCall
@@ -125,6 +128,11 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	resolvedCall := *toolCall
 	resolvedCall.Name, resolvedCall.Arguments = spec.Name, args
 	call := self.newLoopCall(run, &resolvedCall)
+	// The native plan report writes only to the staged copy of this run.
+	// Keep ordinary writes and item changes blocked until Go.
+	if work, ok := tool.(*harnessWorkTool); ok && spec.BuiltIn && work.name == AgentToolWorkPlan && run != self.run {
+		call.planFirst = false
+	}
 	defer self.harness.parked.release(call)
 	call.job = job
 	call.approvalWait = func(waiting bool) {
@@ -171,6 +179,8 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	result.taintJob = ran.taintJob
 	result.files = ran.files
 	result.readback = call.readback
+	result.writtenPath = ran.result.writtenPath
+	result.executed = &resolvedCall
 	result.text = ran.result.Text
 	result.details = ran.result.Details
 	result.keep = ran.keep
@@ -206,7 +216,16 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 		},
 		Workspace: self.workspace,
 	})
-	strong := !self.weakHarness()
+	// A parked call can be remade while the owner is reviewing a plan.
+	strong := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		call.planFirst = self.planning.required
+		call.enclaveDir = self.enclaveDir
+		return self.strength.effective() != HarnessStrengthWeak
+	}()
+	call.guidance = &self.guidance
+	call.guidanceBytes = self.harness.settings.RepositoryGuidanceByteCount
 	call.parseGates = self.controls.ParseGates.enabled(strong)
 	call.commandSyntax = self.controls.CommandSyntax.enabled(strong)
 	call.agent = self
@@ -399,6 +418,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				return nil, ctx.Err()
 			}
 			result := results[i]
+			if self.planning.required && toolCall.Name == AgentToolWorkItems && result == nil {
+				result = &harnessCallResult{toolCall: toolCall, isError: true, text: errHarnessPlanning.Error(), keep: true}
+			}
 			if work, ok := tool.(*harnessWorkTool); ok && result == nil {
 				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {
@@ -531,7 +553,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if err != nil {
 		return nil, err
 	}
-	self.amplifier.readback.add(result.readback)
+	self.recordOutcome(result)
 	self.noteContextEditAuthority(entry.Id(), result.authority)
 	shown := journaled
 	if !result.keep {

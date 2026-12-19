@@ -151,6 +151,12 @@ func (self *agentWorkRun) readyChildren() (uint64, []AgentWorkStep) {
 
 // Launch the ready frontier on the owning turn. A declined launch blocks only its dependents.
 func (self *harnessAgent) startReadySteps(ctx context.Context) error {
+	// A new prompt can resume with a ready step from the previous plan.
+	// Its launch stays read-only until the person accepts the current plan.
+	if self.planning.required {
+		return nil
+	}
+
 	goal, ready := self.run.work.readyChildren()
 	for _, step := range ready {
 		if err := ctx.Err(); err != nil {

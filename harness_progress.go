@@ -92,7 +92,7 @@ func (self *harnessAgent) costStop(billing string) uint64 {
 }
 
 // Consult the exact limits journaled with the final tool result before starting another turn.
-func (self *harnessAgent) checkProgress(ctx context.Context, meter *HarnessTurnMeter) *harnessRunEnd {
+func (self *harnessAgent) checkProgress(ctx context.Context, reviews *harnessStepReviews, meter *HarnessTurnMeter) *harnessRunEnd {
 	if meter == nil {
 		return nil
 	}
@@ -110,6 +110,8 @@ func (self *harnessAgent) checkProgress(ctx context.Context, meter *HarnessTurnM
 		self.progress.stalled = 0
 		if reason == HarnessStopCost {
 			self.progress.continued = true
+		} else {
+			reviews.consult(self, explanation+" Suggest a different approach.")
 		}
 		return nil
 	}

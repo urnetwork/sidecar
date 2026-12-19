@@ -233,6 +233,20 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	switch event.Type {
 	case HarnessEventAgentStart, HarnessEventTurnStart, HarnessEventTurnEnd:
 	case HarnessEventAgentEnd:
+		var attempts []HarnessAttempt
+		if event.Decode("attempts", &attempts) {
+			for _, attempt := range attempts {
+				self.noteWithLock(prefix, fmt.Sprintf("Attempt %d · %s · %s", attempt.Index, HarnessSanitizeLine(attempt.Status), harnessMeterMoney(attempt.NanoUsd)))
+			}
+		}
+		var remembered []HarnessMemoryEntry
+		if event.Decode("remembered", &remembered) {
+			for _, entry := range remembered {
+				if entry.Kind == harnessMemoryPreference {
+					self.noteWithLock(prefix, "Remembered: "+HarnessSanitizeLine(entry.Text)+" · Undo in Settings › Memory")
+				}
+			}
+		}
 		var status, detail string
 		if event.Decode("check", &status) {
 			event.Decode("checkDetail", &detail)

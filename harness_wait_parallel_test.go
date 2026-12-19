@@ -201,7 +201,18 @@ func TestHarnessParallelQuestionAfterTurn(t *testing.T) {
 	world.router.script(harnessToolsCall([3]string{"first", HarnessToolAskPerson, testHarnessAskArguments}),
 		harnessToolsCall([3]string{"second", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("pending"))
 	harnessPromptIdle(t, agent, "prepare a report")
-	log.until(t, HarnessEventAgentSettled)
+	seen := 0
+	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		if card := event.Question(); card != nil {
+			if !card.Working {
+				t.Fatal("an asynchronous question was shown as a blocking wait")
+			}
+			seen++
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("published %d questions", seen)
+	}
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +221,7 @@ func TestHarnessParallelQuestionAfterTurn(t *testing.T) {
 		t.Fatalf("two unanswered questions: %+v, %v", activity, err)
 	}
 	pending := world.harness.PendingQuestions(agent.Id(), runId)
-	if len(pending) != 2 {
+	if len(pending) != 2 || !pending[0].Working || !pending[1].Working {
 		t.Fatalf("questions: %+v", pending)
 	}
 	var receipt struct {
@@ -583,7 +594,7 @@ func TestHarnessParallelQuestionReopen(t *testing.T) {
 		t.Fatalf("unexpected re-execution while opening %d agents, %v", len(reopened), err)
 	}
 	restored := restarted.PendingQuestions(agent.Id(), runId)
-	if len(restored) != 1 || restored[0].Id != pending[0].Id {
+	if len(restored) != 1 || !restored[0].Working || restored[0].Id != pending[0].Id {
 		t.Fatalf("after reopening %+v", restored)
 	}
 	log := harnessCollect(t, reopened[0])

@@ -166,7 +166,7 @@ func (self *harnessAgentTool) Schema() []byte {
 
 // Parallel: each call reaches its own agent.
 func (self *harnessAgentTool) Mode() string {
-	if self.name == "mentor_ask" {
+	if self.name == "mentor_ask" || self.name == HarnessToolMemoryNote {
 		return HarnessToolSequential
 	}
 	return HarnessToolParallel

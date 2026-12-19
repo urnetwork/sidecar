@@ -1,0 +1,129 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// Only records commands. The two workers see disjoint directories and
+// the fake publishes only the selected patch. No process is executed.
+type harnessAttemptContainer struct {
+	stateLock sync.Mutex
+	roots     map[string]bool
+	clones    []string
+	applied   string
+}
+
+// Advertise the fixed workspace layout used in the test inventory.
+func (self *harnessAttemptContainer) Plan() *EnclaveContainerPlan { return nil }
+
+// Report a passing check in every copy. Distinct diffs force a tie break.
+func (self *harnessAttemptContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	cmd := spec.Argv[len(spec.Argv)-1]
+	result := &testHarnessBashProcess{exited: make(chan struct{})}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch {
+	case cmd == harnessEnvironmentProbe:
+		if spec.Dir == "" {
+			fmt.Fprint(spec.Stdout, "workspace\n")
+		}
+		fmt.Fprint(spec.Stdout, "go\nLinux\n")
+	case strings.HasPrefix(cmd, "git clone "):
+		fields := strings.Fields(cmd)
+		self.clones = append(self.clones, fields[len(fields)-1])
+	case cmd == "go test ./..." && strings.HasPrefix(spec.Dir, "/tmp/"):
+		self.roots[spec.Dir] = true
+	case strings.Contains(cmd, "git add -A"):
+		fmt.Fprint(spec.Stdout, "fixture patch from ", strings.Fields(cmd)[1])
+	case strings.Contains(cmd, "git apply --binary"):
+		self.applied = cmd
+	}
+	result.exit(0)
+	return result, nil
+}
+
+// Admission needs both the signed measurement and the available balance.
+func TestHarnessAttemptsPickPassingCopy(t *testing.T) {
+	for _, variant := range []string{"eligible", "disabled", "budget"} {
+		model := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+		model.HarnessStrength = HarnessStrengthStrong
+		model.Amplifiers = InferAmplifiers{ParallelAttempts: 2}
+		model.policyModel = &inferCatalogPolicyModel{provider: model.Provider, model: model.Model, kind: model.Kind, label: model.Label, defaultEffort: model.DefaultEffort, providerEffort: model.DefaultEffort, providerModelId: model.Remote.ProviderModelId, harnessStrength: model.HarnessStrength, amplifiers: model.Amplifiers}
+		router := newHarnessScriptedRouter(t, model)
+		container := &harnessAttemptContainer{roots: map[string]bool{}}
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash], HarnessToolAgentLaunch: harnessToolSpecs[HarnessToolAgentLaunch]}, &HarnessArgs{Container: container})
+		budget := harnessRunBudgetTestWorstCase * 8
+		if variant == "budget" {
+			budget = harnessRunBudgetTestWorstCase
+		}
+		agent := world.agent(t, &HarnessAgentSpec{Name: "planner", SingleAttempt: variant == "disabled", Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: budget}})
+		if variant == "eligible" {
+			router.script(harnessTextCall("first copy"), harnessTextCall("second copy"), harnessTextCall("2"))
+		}
+		router.script(harnessTextCall("Tests passed."))
+		events := harnessAmplifierPrompt(t, agent)
+		var attempts []HarnessAttempt
+		children := map[string]bool{}
+		for _, e := range events {
+			if e.Type == HarnessEventAgentSettled && e.Agent != agent.Id().String() {
+				children[e.Agent] = true
+			}
+			if e.Type == HarnessEventAgentEnd && e.Agent == agent.Id().String() {
+				e.Decode("attempts", &attempts)
+			}
+		}
+		if variant != "eligible" {
+			if len(children) != 0 || len(attempts) != 0 || len(container.clones) != 0 || len(router.made()) != 1 {
+				t.Fatalf("%s launched attempts %+v", variant, attempts)
+			}
+			continue
+		}
+		if len(children) != 2 || len(attempts) != 2 || attempts[0].Status != "passed" || attempts[1].Status != "selected" || attempts[0].Run == attempts[1].Run || attempts[0].NanoUsd != 1000 || attempts[1].NanoUsd != 1000 {
+			worker := agent.(*harnessAgent)
+			count, _ := worker.attemptBudget(t.Context())
+			t.Fatalf("attempt receipts %+v, eligible %d, profile %s, test %q, directory %q, copies %v, calls %d, stop %s", attempts,
+				count, worker.profile, worker.repositoryTest, worker.enclaveDir, container.clones, len(router.made()), worker.lastStopReason)
+		}
+		if len(container.roots) != 2 || len(container.clones) != 2 || !strings.Contains(container.applied, container.clones[1]) || len(router.made()) != 4 {
+			t.Fatalf("roots %v, copies %v, publish %q", container.roots, container.clones, container.applied)
+		}
+	}
+}
+
+// The child may finish another successful prompt before its parent chooses a
+// patch. A passing check belongs only to the prompt whose idle signal fired.
+func TestHarnessAttemptsRejectLaterVerdict(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{"write": harnessToolSpecs["write"]}, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	launch := func(file string) *harnessAttempt {
+		t.Helper()
+		body := fmt.Sprintf("{\"path\":%q,\"content\":\"{}\"}", file)
+		router.script(harnessToolsCall([3]string{file, "write", body}), harnessTextCall("Done"),
+			harnessTextCall(`[{"criterion":"valid object","met":true,"evidence":"{}"}]`))
+		idle, err := agent.promptWithIdle(t.Context(), HarnessPersonOrigin(), "Write "+file, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-idle:
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		}
+		return &harnessAttempt{agent: agent, idle: idle}
+	}
+	first := launch("one.json")
+	if !first.passed() {
+		t.Fatal("lost the first independent verdict")
+	}
+	second := launch("two.json")
+	if !second.passed() || first.passed() {
+		t.Fatal("a later successful prompt authorized an earlier attempt")
+	}
+}

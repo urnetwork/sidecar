@@ -29,6 +29,7 @@ type HarnessTurnMeter struct {
 	Parallel     *HarnessParallelMeter `json:"parallel,omitempty"`
 	Hedges       uint64                `json:"hedges,omitempty"`
 	HedgeNanoUsd uint64                `json:"hedgeNanoUsd,omitempty"`
+	Attempts     []HarnessAttempt      `json:"attempts,omitempty"`
 	// Measured policy on this turn. Stored so later model changes leave the rendered history intact.
 	WorkingShare   bool   `json:"workingShare,omitempty"`
 	TimingHint     bool   `json:"timingHint,omitempty"`
@@ -161,6 +162,9 @@ func (self *HarnessTurnMeter) text(share bool) string {
 	}
 	if self.CostLimitNanoUsd > 0 {
 		elapsed += " | cost stop " + harnessMeterMoney(self.CostLimitNanoUsd)
+	}
+	for _, attempt := range self.Attempts {
+		elapsed += fmt.Sprintf(" | attempt %d %s %s", attempt.Index, attempt.Status, harnessMeterMoney(attempt.NanoUsd))
 	}
 	if self.Attempt > 1 {
 		elapsed += fmt.Sprintf(" | attempt %d", self.Attempt)
@@ -495,6 +499,7 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	}
 	policy := self.amplifier.policy
 	settled.WorkingShare = policy.MeterShare
+	settled.Attempts = self.amplifier.parallel
 	settled.TimingHint = policy.TimingHint && self.weakHarness()
 	settled.MentorConsults = mentor.consults
 	settled.MentorNanoUsd = mentor.chargeNanoUsd

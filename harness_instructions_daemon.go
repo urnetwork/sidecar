@@ -12,24 +12,6 @@ import (
 	"errors"
 )
 
-const (
-	HarnessDaemonMethodInstructionsShow = "harness.instructions.show"
-	HarnessDaemonMethodInstructionsSet  = "harness.instructions.set"
-)
-
-// The network selected for a standing-instructions read.
-type HarnessInstructionsShowParams struct {
-	Network string `json:"network,omitempty"`
-}
-
-// The editor's vault, its starting text and the confirmed replacement.
-type HarnessInstructionsSetParams struct {
-	Network string  `json:"network,omitempty"`
-	VaultId Id      `json:"vault"`
-	Before  *string `json:"before"`
-	Text    *string `json:"text"`
-}
-
 // The request did not name the expected inputs. The error carries no text from the request.
 var errHarnessInstructionsDaemonParams = errors.New("invalid standing instructions request")
 

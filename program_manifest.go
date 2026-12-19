@@ -18,6 +18,8 @@ const programManifestFormat = 1
 // The execution fields stored for a program agent and covered by its standing approval.
 type programAgentSpec struct {
 	Hedge                   HarnessHedge   `json:"hedge,omitempty"`
+	SingleAttempt           bool           `json:"single_attempt,omitempty"`
+	PlanFirst               bool           `json:"plan_first,omitempty"`
 	Mentor                  string         `json:"mentor,omitempty"`
 	Fallback                string         `json:"fallback,omitempty"`
 	Test                    string         `json:"test,omitempty"`
@@ -49,7 +51,7 @@ func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
 	}
 	return programAgentSpec{
 		Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: spec.Profile, Tools: append([]string{}, spec.Tools...),
-		Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test, MentorLabelAcknowledged: spec.MentorLabelAcknowledged,
+		SingleAttempt: spec.SingleAttempt, PlanFirst: spec.PlanFirst, Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test, MentorLabelAcknowledged: spec.MentorLabelAcknowledged,
 		Budget: spec.Budget, Instructions: spec.Instructions,
 	}, nil
 }

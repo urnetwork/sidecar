@@ -21,7 +21,11 @@ type harnessRepositoryContainer interface {
 
 // A fixed inventory, without environment values or the contents of files.
 // A marker on the first line selects one of the built-in test commands.
-const harnessEnvironmentProbe = `if [[ -f go.mod ]]; then echo go
+const harnessEnvironmentProbe = `if [[ "$PWD" = / && -d /workspace/.git && ! -L /workspace ]]; then
+    cd /workspace || exit 1
+    echo workspace
+fi
+if [[ -f go.mod ]]; then echo go
 elif [[ -f package.json ]]; then echo node
 elif [[ -f pytest.ini || -f pyproject.toml || -f setup.cfg ]]; then echo python
 elif [[ -f Cargo.toml ]]; then echo rust
@@ -54,6 +58,7 @@ func (self *harnessAgent) enclaveCheck(ctx context.Context, command string, synt
 	}
 	call := NewHarnessCall(&HarnessCallArgs{Run: self.run, Profile: self.profile, ToolName: harnessToolBash})
 	call.commandSyntax = syntax
+	call.enclaveDir = self.enclaveDir
 	data, err := json.Marshal(map[string]string{"command": command})
 	if err != nil {
 		return nil, err
@@ -83,6 +88,14 @@ func (self *harnessAgent) noteEnvironment(ctx context.Context, messages *[]*Harn
 		return ctx.Err()
 	}
 	marker, inventory, _ := strings.Cut(output.Stdout, "\n")
+	if marker == "workspace" && self.enclaveDir == "" {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.enclaveDir = harnessAttemptSource
+		}()
+		marker, inventory, _ = strings.Cut(inventory, "\n")
+	}
 	switch marker {
 	case "go":
 		self.repositoryTest = "go test ./..."

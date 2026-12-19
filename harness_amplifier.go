@@ -38,6 +38,9 @@ type harnessRepeatedCall struct {
 
 // The state of one prompt, retained across foreground pauses.
 type harnessAmplifier struct {
+	rotation      harnessRotation
+	parallel      []HarnessAttempt
+	effort        InferEffort
 	readback      harnessReadback
 	policy        InferAmplifiers
 	start         *harnessTurnPoint
@@ -52,6 +55,8 @@ type harnessAmplifier struct {
 	files         map[string]bool
 	commands      map[[sha256.Size]byte]bool
 	checks        harnessOutcome
+	pages         map[string]string
+	pageBytes     int
 }
 
 // A new prompt starts a fresh check, even when it was queued as a follow-up.
@@ -145,7 +150,7 @@ func (self *harnessAgent) guardStop(ctx context.Context, reason, explanation str
 
 // Detect stuck work only after the results were journaled. A later identical
 // response gets a new turn and still spends the usual budget.
-func (self *harnessAgent) checkLoop(ctx context.Context, message *HarnessPiMessage, results []*HarnessPiMessage, messages *[]*HarnessPiMessage) *harnessRunEnd {
+func (self *harnessAgent) checkLoop(ctx context.Context, reviews *harnessStepReviews, message *HarnessPiMessage, results []*HarnessPiMessage, messages *[]*HarnessPiMessage) *harnessRunEnd {
 	guard := &self.amplifier
 	settings := self.harness.settings
 	calls := message.ToolCalls()
@@ -181,7 +186,7 @@ func (self *harnessAgent) checkLoop(ctx context.Context, message *HarnessPiMessa
 				break
 			}
 		}
-		text = self.stuckAdvice(ctx, text)
+		reviews.consult(self, text)
 		if err := self.steerAmplifier(ctx, point, text, messages); err != nil {
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}

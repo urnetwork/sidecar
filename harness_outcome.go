@@ -30,27 +30,30 @@ var harnessFileClaim = regexp.MustCompile("(?i)\\b(?:wrote|created|saved|updated
 // A definite report of test success, checked only against an actual test.
 var harnessTestClaim = regexp.MustCompile("(?i)\\b(?:tests (?:pass|passed|are passing)|all checks passed)\\b")
 
-// Record successful mutations only. Argument paths from refused tools do not
-// expand the set the checker opens.
-func (self *harnessAgent) recordOutcomes(message *HarnessPiMessage, results []*HarnessPiMessage) {
-	for index, call := range message.ToolCalls() {
-		if index >= len(results) || results[index].IsError() {
-			continue
+// The owning turn observes the native result after journaling the direct
+// response or a completed job's notice. A queued job has no result yet.
+func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
+	if result == nil || result.isError {
+		return
+	}
+	self.amplifier.readback.add(result.readback)
+	if result.writtenPath != "" {
+		if self.amplifier.files == nil {
+			self.amplifier.files = map[string]bool{}
 		}
+		self.amplifier.files[result.writtenPath] = true
+	}
+	if call := result.executed; call != nil {
 		switch call.Name {
-		case "bash":
+		case "web_fetch":
+			self.keepPage(call.Arguments, result.text)
+		case harnessToolBash:
 			var in harnessBashArgs
 			if json.Unmarshal(call.Arguments, &in) == nil && in.Command != nil {
+				if self.amplifier.commands == nil {
+					self.amplifier.commands = map[[sha256.Size]byte]bool{}
+				}
 				self.amplifier.commands[sha256.Sum256([]byte(*in.Command))] = true
-			}
-		case "apply_patch":
-			if edit, err := harnessParsePatch(call.Arguments); err == nil {
-				self.amplifier.files[edit.Path] = true
-			}
-		case "write", "edit":
-			var in struct{ Path string }
-			if json.Unmarshal(call.Arguments, &in) == nil && in.Path != "" {
-				self.amplifier.files[in.Path] = true
 			}
 		}
 	}
@@ -148,15 +151,23 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 
 // Allow one in-context repair per attempt. A new guided attempt starts at
 // the prompt's journal point, retaining evidence but no failed conversation.
-func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMessage, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
+func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStepReviews, message *HarnessPiMessage, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
 	guard := &self.amplifier
 	guard.checks = self.outcome(ctx, message.Text())
 	if ctx.Err() != nil {
 		return false, self.aborted()
 	}
 	if guard.checks.status != "failed" {
-		if self.spec.Mentor != "" {
-			question := "Check the answer against the task. Say PASS if it meets the criteria, otherwise give specific findings.\n" + HarnessUntrustedText("check", guard.checks.detail)
+		if evidence := self.rubricEvidence(message.Text()); evidence != "" {
+			guard.checks = self.judge(ctx, message.Text(), evidence)
+			if ctx.Err() != nil {
+				return false, self.aborted()
+			}
+			if guard.checks.status != "failed" {
+				return false, nil
+			}
+		} else if self.spec.Mentor != "" {
+			question := "Check the answer against the task. Say PASS if it meets the criteria, otherwise give specific findings.\n" + HarnessUntrustedText("check", guard.checks.detail) + self.intentSections() + "\nDoes this deliver the goal? Which expectations of the person are missing? Identify any ask marked answered in error." + "\n" + HarnessUntrustedText("answer", message.Text())
 			if advice, err := self.mentorAdvice(ctx, question, true); err == nil {
 				if err := self.steerAmplifier(ctx, nil, advice, messages); err != nil {
 					return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
@@ -166,8 +177,11 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMe
 				}
 			}
 		}
-		return false, nil
+		if guard.checks.status != "failed" {
+			return false, nil
+		}
 	}
+	self.memory.failure = guard.checks.detail
 	if guard.readback.different > 0 {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: guard.checks.detail}
 	}
@@ -207,7 +221,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMe
 			text += "\n" + HarnessUntrustedText("files touched", harnessEvidence(self.harness.settings, strings.Join(names, "\n")))
 		}
 	}
-	text = self.stuckAdvice(ctx, text)
+	reviews.consult(self, text)
 	if err := self.steerAmplifier(ctx, point, text, messages); err != nil {
 		return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 	}

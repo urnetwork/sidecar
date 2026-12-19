@@ -11,11 +11,13 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"time"
 	"unicode/utf8"
 )
 
 const (
-	harnessInstructionsKey = "instructions"
+	harnessInstructionsKey        = "instructions"
+	harnessInstructionsChangedKey = "instructions_changed_at"
 	// The renderer puts the skill first and the agent's spec instructions last.
 	harnessPersonInstructionsSection = "person_instructions"
 )
@@ -30,6 +32,7 @@ var (
 // The member's current text and the vault to which an edit applies. A zero
 // vault id means the sidecar has no member vault to read.
 type HarnessInstructions struct {
+	ChangedAt    time.Time `json:"changed_at,omitzero"`
 	mentors      *harnessMentorSettings
 	Text         string `json:"text"`
 	VaultId      Id     `json:"vault"`
@@ -70,6 +73,16 @@ func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructi
 	if defaults != nil {
 		return harnessInstructionsFromConfig(defaults, maxByteCount)
 	}
+	config, err := self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	return harnessInstructionsFromConfig(config, maxByteCount)
+}
+
+// Both standing instruction sources use the same verified owner, ACL,
+// active sidecar and member vault before and after the EVS read.
+func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
 	binding, err := self.harnessInstructionsReadBinding(ctx)
 	if err != nil {
 		return nil, err
@@ -88,15 +101,11 @@ func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructi
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
-	config, readErr := store.readAt(binding.ctx, place)
-	var instructions *HarnessInstructions
-	if readErr == nil {
-		instructions, readErr = harnessInstructionsFromConfig(config, maxByteCount)
-	}
+	config, readErr := store.readFileAt(binding.ctx, place, path)
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
-	return instructions, readErr
+	return config, readErr
 }
 
 // Matches the read to the bound device and its member's exact vault. The
@@ -144,7 +153,13 @@ func harnessInstructionsFromConfig(config *MemberHarnessConfigRead, maxByteCount
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessInstructions{mentors: harnessMentorFromConfig(config), Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount}, nil
+	var changed time.Time
+	if raw, ok := config.Key(harnessInstructionsChangedKey); ok {
+		if jsonv2.Unmarshal(raw, &changed) != nil {
+			changed = time.Time{}
+		}
+	}
+	return &HarnessInstructions{ChangedAt: changed, mentors: harnessMentorFromConfig(config), Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount}, nil
 }
 
 // Reads exactly one UTF-8 string. Strict decoding refuses lone surrogate escapes

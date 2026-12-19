@@ -56,6 +56,8 @@ const (
 
 // What a call returns (§7.5).
 type HarnessToolResult struct {
+	// The local file actually changed by a native write, edit or patch.
+	writtenPath string
 	// What the model reads.
 	Text string
 	// Structured JSON for the UI: a diff, a terminal transcript, a file listing.
@@ -109,18 +111,23 @@ var (
 type HarnessCall struct {
 	job *harnessJob
 	// Only the exact successful tool execution transfers these links.
-	files      atomic.Pointer[fileCallActivity]
-	readback   harnessReadback
-	run        *HarnessRun
-	agentId    Id
-	agentName  string
-	profile    HarnessProfile
-	toolCallId string
-	toolName   string
-	emit       func(event *HarnessEvent) error
-	ask        func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
-	attached   func() bool
-	workspace  *harnessWorkspace
+	files    atomic.Pointer[fileCallActivity]
+	readback harnessReadback
+	// A plan-first turn may execute only reads.
+	planFirst     bool
+	enclaveDir    string
+	guidance      *harnessRepositoryGuidance
+	guidanceBytes int64
+	run           *HarnessRun
+	agentId       Id
+	agentName     string
+	profile       HarnessProfile
+	toolCallId    string
+	toolName      string
+	emit          func(event *HarnessEvent) error
+	ask           func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
+	attached      func() bool
+	workspace     *harnessWorkspace
 	// Gates apply to calls from a turn, after tool admission.
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
@@ -344,6 +351,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	tier, err := harnessCallTier(call, tool, args)
 	if err != nil {
 		return nil, err
+	}
+	if call.planFirst && tier != HarnessToolTierRead {
+		return nil, errHarnessPlanning
 	}
 	if ctx.Value(harnessReadOnlyKey{}) != nil && tier != HarnessToolTierRead {
 		return nil, ErrHarnessToolTierInvalid

@@ -23,8 +23,30 @@ import (
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// Compactions between session handoffs. Non-positive disables this trigger.
+	RotationCompactionCount int
+	// Bounded file or page evidence for one rubric. Non-positive omits the judge.
+	RubricEvidenceByteCount int
+	// Maximum criteria a single jury can evaluate. Non-positive omits the judge.
+	RubricCriterionCount int
+	// Maximum bytes of repository instructions. Non-positive disables loading.
+	RepositoryGuidanceByteCount int64
+	// Number of the most relevant earlier tasks. Non-positive omits them.
+	MemoryRecallCount int
+	// Retained entries in the member's vault. Non-positive disables recording.
+	MemoryRecordCount int
+	// Bytes per preference and reminder. Non-positive admits none.
+	MemoryPreferenceByteCount int
+	// Bytes for all standing preferences. Non-positive omits them.
+	MemoryPreferencesByteCount int
+	// Bytes of task and evidence per checked result. Non-positive disables recording.
+	MemoryEvidenceByteCount int
 	// Maximum calls in one repeating cycle. Non-positive disables loop detection.
 	LoopCycleCount int
+	// Person's messages kept whole up to this many bytes. Zero always excerpts the middle messages.
+	PersonSummaryByteCount int
+	// Characters kept per middle message beyond the limit. Non-positive leaves only its source id.
+	PersonExcerptCharCount int
 	// Most recent results that stay whole when clearing. Non-positive keeps none by age.
 	ClearingKeepCount int
 	// Keep errors shorter than this many bytes. Non-positive keeps none by size.
@@ -329,7 +351,16 @@ func harnessHostBackstop() int {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		LoopCycleCount:          5,
+		RotationCompactionCount:     2,
+		RubricEvidenceByteCount:     16384,
+		RubricCriterionCount:        8,
+		RepositoryGuidanceByteCount: 8192,
+		MemoryRecallCount:           3,
+		MemoryRecordCount:           128,
+		MemoryPreferenceByteCount:   600,
+		MemoryPreferencesByteCount:  2048,
+		MemoryEvidenceByteCount:     1024,
+		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200,
 		ClearingKeepCount:       5,
 		ClearingErrorByteCount:  1024,
 		ClearingMinimumFraction: 0.25,

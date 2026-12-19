@@ -38,6 +38,12 @@ import (
 
 // §7.4's spec of an agent.
 type HarnessAgentSpec struct {
+	// Restricts a prompt to reads until the person accepts the plan.
+	PlanFirst bool
+	// Keep a single workspace when the bench suggests concurrent attempts.
+	SingleAttempt bool
+	// Set only by a native launch, never taken from an agent or user command.
+	attemptDir string
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
 	// Registered at start (§20.5); empty takes the harness config's default.
@@ -205,14 +211,21 @@ type harnessAgent struct {
 	// an item the loop paused before, when the app left the foreground
 	paused *harnessPause
 	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
-	workPlanReminder  agentWorkPlanReminder
-	lastGraphReminder string
+	workPlanReminder agentWorkPlanReminder
 	// Owned by the active prompt, including while it is parked.
 	amplifier harnessAmplifier
+	guidance  harnessRepositoryGuidance
 	// Set by the first enclave prompt and retained for subsequent checks.
 	environmentRead bool
 	repositoryTest  string
-	mentor          harnessMentor
+	enclaveDir      string
+	// Authenticated person messages, protected by stateLock.
+	memory            harnessMemoryPrompt
+	planning          harnessPlanning
+	personMessages    []harnessPersonMessage
+	personBytes       int
+	mentor            harnessMentor
+	lastGraphReminder string
 	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
 	questionPrompt harnessQuestionPromptPosition
 	// Read before publication and handed to the broker once reopening succeeds.
@@ -249,6 +262,8 @@ type harnessAgent struct {
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
+	// The completed prompt's independent check. Never read another agent's live amplifier.
+	lastCheckPassed bool
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
 	promptProgram *harnessPromptProgram
 }
@@ -455,6 +470,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	lifeCtx, lifeCancel := context.WithCancel(scheduled.modelContext(context.Background(), spec.Model))
 	agent := &harnessAgent{
 		reader:       start.reader,
+		enclaveDir:   spec.attemptDir,
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
@@ -473,7 +489,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		strength:    strength,
 		controls:    controls,
 		idle:        make(chan struct{}),
-		paths:       slices.Clone(start.paths), parent: start.parent, step: start.step,
+		parent:      start.parent, step: start.step, paths: slices.Clone(start.paths),
 		depth: max(start.depth, 1),
 	}
 	for _, name := range head.tools.names {
@@ -849,14 +865,25 @@ func (self *harnessAgent) Prompt(ctx context.Context, text string, images [][]by
 // Starts a run on text and images from origin, refused while running. Text from an origin that is not trusted taints
 // the run before the run starts, so a failed taint refuses the prompt.
 func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) error {
+	_, err := self.promptWithIdle(ctx, origin, text, images)
+	return err
+}
+
+// Bind a caller waiting for this particular prompt to its completion,
+// even if another prompt is admitted before the caller resumes.
+func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (<-chan struct{}, error) {
 	runCtx, err := self.startRun()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := self.admit(ctx, origin); err != nil {
 		self.endRun()
-		return err
+		return nil, err
 	}
+	// No run can finish and replace this channel before its owner is launched.
+	self.stateLock.Lock()
+	idle := self.idle
+	self.stateLock.Unlock()
 	record := self.promptProgramStart(origin, text)
 	go func() {
 		// a new session's prompt program is recorded before its run journals anything more, so the record's write
@@ -864,7 +891,7 @@ func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, t
 		self.recordPromptProgram(runCtx, record)
 		self.runPrompt(runCtx, &harnessInput{text: text, images: images, origin: origin})
 	}()
-	return nil
+	return idle, nil
 }
 
 // Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model.

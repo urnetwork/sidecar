@@ -61,8 +61,10 @@ type HarnessQuestionRequest struct {
 	Questions []HarnessQuestion `json:"questions"`
 	AskedAt   time.Time         `json:"asked_at"`
 	Deadline  time.Time         `json:"deadline,omitzero"`
-	Attended  bool              `json:"attended"`
-	Tainted   bool              `json:"tainted"`
+	// True when the model can work on independent steps while this card is pending.
+	Working  bool `json:"working,omitempty"`
+	Attended bool `json:"attended"`
+	Tainted  bool `json:"tainted"`
 }
 
 // Uses zero-based indices from the request. Only Other
@@ -375,6 +377,7 @@ type harnessQuestionWait struct {
 	callId           string
 	stopAttemptedKey string
 	done             chan struct{}
+	working          bool                       // active delivery mode, protected by the broker lock
 	ready            bool                       // protected by the broker lock
 	stopping         bool                       // protected by the broker lock
 	answer           *HarnessQuestionResolution // written before closing done
@@ -405,6 +408,7 @@ func (self *Harness) PendingQuestions(agentId Id, runId Id) []*HarnessQuestionRe
 			continue
 		}
 		request := wait.request
+		request.Working = wait.working
 		request.Questions = slices.Clone(request.Questions)
 		for i := range request.Questions {
 			question := &request.Questions[i]
@@ -470,7 +474,11 @@ func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn h
 			"waiting for an answer", AgentWorkAttentionQuestion, request.Id.String())
 		defer resumeWork()
 	}
+	// Report the actual delivery path, including any measured override. A
+	// recovered blocking call must not inherit a previous session's mode.
+	request.Working = asynchronous
 	self.stateLock.Lock()
+	wait.working = asynchronous
 	wait.ready = true
 	self.stateLock.Unlock()
 	self.emit(request.AgentId, NewHarnessQuestionEvent(request))
@@ -783,10 +791,13 @@ func (self *harnessQuestions) reopenReceipts(agent *harnessAgent) {
 			self.stateLock.Unlock()
 			continue
 		}
+		wait.working = true
 		wait.ready = true
 		self.active[wait.request.Id] = wait
+		request := wait.request
+		request.Working = true
 		self.stateLock.Unlock()
-		self.emit(agent.id, NewHarnessQuestionEvent(&wait.request))
+		self.emit(agent.id, NewHarnessQuestionEvent(&request))
 		self.watchAnswer(agent, wait)
 	}
 }

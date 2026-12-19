@@ -46,7 +46,6 @@ import (
 
 // The control methods' names (DESIGN §5.8's remote mode).
 const (
-	HarnessDaemonMethodMentor          = "harness.mentor"
 	HarnessDaemonMethodAgent           = "harness.agent"
 	HarnessDaemonMethodPrompt          = "harness.prompt"
 	HarnessDaemonMethodEvents          = "harness.events"
@@ -81,8 +80,10 @@ var (
 
 // harness.agent's params.
 type HarnessAgentParams struct {
-	Hedge   HarnessHedge `json:"hedge,omitempty"`
-	Network string       `json:"network,omitempty"`
+	Hedge         HarnessHedge `json:"hedge,omitempty"`
+	SingleAttempt bool         `json:"single_attempt,omitempty"`
+	PlanFirst     bool         `json:"plan_first,omitempty"`
+	Network       string       `json:"network,omitempty"`
 	// An open agent's id.
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
@@ -406,6 +407,21 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	}
 	methods := []*DaemonMethod{
 		{
+			Name: HarnessDaemonMethodMemory, Network: true, Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) || call.Sidecar == nil {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessMemoryParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.Edit == nil {
+					return call.Sidecar.HarnessMemory(ctx)
+				}
+				return call.Sidecar.EditHarnessMemory(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.Edit)
+			},
+		}, {
 			Name: HarnessDaemonMethodMentor, Network: true, Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				if !person(ctx, call) || call.Sidecar == nil {
@@ -414,6 +430,12 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				params := &HarnessMentorParams{}
 				if err := harnessDaemonParams(call, params); err != nil {
 					return nil, err
+				}
+				if params.Read {
+					if params.Model != "" || params.Agent != "" || params.Program != "" || params.AcknowledgeLabel {
+						return nil, ErrHarnessSpecInvalid
+					}
+					return call.Sidecar.HarnessMentors(ctx)
 				}
 				harness, err := source.harness(call)
 				if err != nil {
@@ -450,12 +472,12 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
-				if params.Hedge != "" || params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged {
+				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" {
 					if !person(ctx, call) {
 						return nil, ErrHarnessPersonOnly
 					}
 					if agent != nil {
-						return nil, fmt.Errorf("%w: hedging and pairing are set when opening a new agent", ErrHarnessSpecInvalid)
+						return nil, fmt.Errorf("%w: these settings apply only when opening a new agent", ErrHarnessSpecInvalid)
 					}
 				}
 				runBudget, err := harnessDaemonRunBudget(params.RunBudgetUsd)
@@ -488,7 +510,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					}
 				}
 				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
+					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
 				if err != nil {
 					return nil, err
 				}
