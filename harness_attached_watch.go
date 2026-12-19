@@ -199,6 +199,10 @@ func (self *AttachedHarnessWatch) Submit(ctx context.Context) (bool, error) {
 	if ctx.Err() != nil || row == nil || row.watch != self || row.registration != self.registration || row.relay != self.relay {
 		return false, errAttachedStale
 	}
+	vault, err := self.host.vault()
+	if err != nil || !self.host.holdsSession(ctx, vault, row) {
+		return false, errAttachedStale
+	}
 	if err := self.owner.Submit(ctx, self.relay.Process, program, []string{"send-message", self.session, "--", task.Text}); err != nil {
 		return false, err
 	}

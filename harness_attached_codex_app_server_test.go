@@ -68,6 +68,17 @@ func TestAttachedCodexAppServer(t *testing.T) {
 		t.Fatal("foreign session")
 	}
 	hook.Session = "session"
+	before, err := d.host.CodexThread(ctx, d.relay, hook, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.session.registration = NewId()
+	if models, err := before.Models(ctx, true); err == nil || models != nil || len(link.methods) != 0 {
+		t.Fatal("an earlier registration used the same app-server thread")
+	}
+	if err := before.Start(ctx); err == nil || len(link.methods) != 0 {
+		t.Fatal("the previous registration consumed a start")
+	}
 	app, err := d.host.CodexThread(ctx, d.relay, hook, link)
 	if err != nil {
 		t.Fatal(err)
