@@ -17,7 +17,7 @@ func testSkillReadHarnessTools() map[string]*HarnessToolSpec {
 
 // The names of the default set with the support switch off, as an unknown name's refusal lists them.
 const testSkillReadDefaultNames = "sidecar, sidecar-git, sidecar-approvals, sidecar-network, sidecar-sharing, " +
-	"sidecar-publish, sidecar-mail, sidecar-search, sidecar-calendar, sidecar-programs, sidecar-connections, " +
+	"sidecar-publish, sidecar-mail, sidecar-search, sidecar-models, sidecar-calendar, sidecar-programs, sidecar-connections, " +
 	"sidecar-enclaves"
 
 func TestSkillReadHarness(t *testing.T) {
@@ -28,7 +28,8 @@ func TestSkillReadHarness(t *testing.T) {
 	world.router.script(harnessToolsCall(
 		[3]string{"call_core", HarnessToolSkillRead, `{"name":"sidecar"}`},
 		[3]string{"call_git", HarnessToolSkillRead, `{"name":"sidecar-git"}`},
-		[3]string{"call_unknown", HarnessToolSkillRead, `{"name":"sidecar-models"}`},
+		[3]string{"call_models", HarnessToolSkillRead, `{"name":"sidecar-models"}`},
+		[3]string{"call_unknown", HarnessToolSkillRead, `{"name":"sidecar-not-installed"}`},
 	), harnessTextCall("Read the release instructions."))
 	agent := world.agent(t, &HarnessAgentSpec{Tools: []string{HarnessToolSkillRead}})
 	log := harnessCollect(t, agent)
@@ -45,6 +46,7 @@ func TestSkillReadHarness(t *testing.T) {
 	want := map[string]string{
 		"call_core":    testSkillReadFixture(t, "testdata/skill/sidecar.local.md"),
 		"call_git":     testSkillReadFixture(t, "testdata/skill/sidecar-git.md"),
+		"call_models":  testSkillReadFixture(t, "testdata/skill/sidecar-models.md"),
 		"call_unknown": "unknown skill (available skills: " + testSkillReadDefaultNames + ")",
 	}
 	for id, text := range want {

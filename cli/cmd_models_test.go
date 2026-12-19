@@ -64,10 +64,11 @@ func (self *testUrModelsStand) methods() []*sidecar.DaemonMethod {
 		sidecar.DaemonMethodModelsList, sidecar.DaemonMethodModelsPull, sidecar.DaemonMethodModelsRemove,
 		sidecar.DaemonMethodModelsSettings, sidecar.DaemonMethodModelsSet, sidecar.DaemonMethodModelsEgresses,
 		sidecar.DaemonMethodInferRun,
+		"runs.list", "runs.offers", "runs.start", "runs.steer", "runs.stop", "runs.answer",
 	} {
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name:    name,
-			Confirm: name == sidecar.DaemonMethodModelsSet,
+			Confirm: name == sidecar.DaemonMethodModelsSet || name == "runs.answer",
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				reply, notifications := func() (any, []any) {
 					self.stateLock.Lock()
@@ -190,6 +191,7 @@ func TestUrModelsListsLabelsAndLines(t *testing.T) {
 		want sidecar.InferModelsFilter
 	}{
 		{args: []string{"--local"}, want: sidecar.InferModelsFilter{Local: true}},
+		{args: []string{"--harness"}, want: sidecar.InferModelsFilter{Harness: true}},
 		{args: []string{"--tee"}, want: sidecar.InferModelsFilter{Tee: true}},
 		{args: []string{"--provider=chutes"}, want: sidecar.InferModelsFilter{Provider: "chutes"}},
 	} {
@@ -418,5 +420,49 @@ func TestUrModelsSettingsPrints(t *testing.T) {
 		if !strings.Contains(output.stdout.String(), want) {
 			t.Errorf("no %q in %s", want, output.stdout)
 		}
+	}
+}
+
+// A matching model name or a planted tools bit cannot turn an attached task
+// into a mapping offered to the harness gateway.
+func TestUrModelsAttachedOnly(t *testing.T) {
+	session := &sidecar.AttachedModelChoice{Model: "Opus 5.5", Harness: "Claude Code", Device: "laptop", Project: "project", Path: "hook"}
+	row := &sidecar.InferModelsEntry{Kind: sidecar.InferCatalogKindAttached, Attached: session,
+		Name: "harness/claude/opus", Names: []string{"harness/claude/opus"}, Efforts: []sidecar.InferEffort{"low", "high"}, Tools: true}
+	listing := &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{row}}
+	printed := strings.Join(urModelsListingLines(listing), " ")
+	if !strings.Contains(printed, "Opus 5.5 · Claude Code · project on laptop") || !strings.Contains(printed, "low|high") ||
+		!strings.Contains(printed, "hook") || !strings.Contains(printed, sidecar.ComputeUntrustedBegin) {
+		t.Fatal(printed)
+	}
+	if urGatewayCatalogEntry(listing, row.Name) != nil || len(urGatewayTierChoices(listing, &sidecar.InferModelsSettings{})) != 0 {
+		t.Fatal("gateway adopted a session")
+	}
+}
+
+// The bare filter and the older tier setting share a spelling. Each
+// form must still parse independently, including a space before the label.
+func TestUrModelsAttachedFlagAndTier(t *testing.T) {
+	for _, flag := range [][]string{{"--harness=codex"}, {"--harness", "codex"}} {
+		stand := &testUrModelsStand{replies: map[string][]any{
+			sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{}},
+			sidecar.DaemonMethodModelsSet:      {&sidecar.InferModelsSettings{}},
+		}}
+		cli, out, _ := testUrModelsCli(t, stand, "yes")
+		args := append([]string{"ur", "models", "set"}, flag...)
+		args = append(args, "--tier=model", "local-gemma-4-e2b-off")
+		if code := cli.main(t.Context(), args); code != urExitOk {
+			t.Fatalf("%v exited %d: %s", args, code, out.stderr)
+		}
+		calls, confirmed, params := stand.recorded()
+		set := &sidecar.DaemonModelsSetParams{}
+		last := len(calls) - 1
+		if last < 0 || calls[last] != sidecar.DaemonMethodModelsSet || !confirmed[last] || json.Unmarshal(params[last], set) != nil || set.Harness != "codex" || set.Tier != "model" || set.Model != "local-gemma-4-e2b-off" {
+			t.Fatalf("tier setting lost: %v %+v", calls, set)
+		}
+	}
+	cli, out, _ := testUrModelsCli(t, &testUrModelsStand{})
+	if code := cli.main(t.Context(), []string{"ur", "models", "--help"}); code != urExitOk || !strings.Contains(out.stdout.String(), " | --harness]") || !strings.Contains(out.stdout.String(), "--harness=<h>") {
+		t.Fatalf("missing public form %s", out.stdout)
 	}
 }

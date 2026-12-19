@@ -72,6 +72,9 @@ func TestGuardRefusesItsTable(t *testing.T) {
 
 		{name: "the vault's harness config read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "harness/config.json")},
 		{name: "the vault's harness config written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "harness/config.json"), refused: true},
+		{name: "device offers read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "offers/one.json")},
+		{name: "device offers write", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "offers/one.json"), refused: true},
+		{name: "device offers removal", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoDelete, "", "offers"), refused: true},
 		{name: "another vault path written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "notes/x")},
 
 		{name: "a mailbox's vault entry read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_MAILBOX, McpRepoRead, "", "vault/m1"), refused: true},

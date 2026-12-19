@@ -1,0 +1,18 @@
+{
+  "https://privacy.claude.com/en/articles/12109829-how-do-i-change-my-model-improvement-privacy-settings": "Privacy\nHelp Improve our AI models",
+  "https://code.claude.com/docs/en/data-usage": "We will train new models using data from Free, Pro, Max, and Ultra accounts when this setting is on.\n5-year retention period",
+  "https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training": "By default, we will not use your inputs or outputs from our commercial products (e.g. Claude for Work, Anthropic API, Claude Gov, etc.) to train our models.",
+  "https://help.openai.com/en/articles/7730893-data-controls-in-chatgpt": "Data controls\nOn personal workspaces with ChatGPT Free, Plus, or Pro, data sharing is enabled by default. You can turn off Improve the model for everyone.",
+  "https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance": "your ChatGPT model-training preference applies to your Codex conversations",
+  "https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites": "Using your ChatGPT plan in other apps and sites",
+  "https://help.openai.com/en/articles/8792828-chatgpt-business-overview": "OpenAI won’t train on your workspace’s data.",
+  "https://openai.com/enterprise-privacy/": "By default, we do not use your business data for training our models.",
+  "https://spacexsi.com/legal/faq": "to train our models.\nSettings, Data Controls, and select or deselect Improve the model.",
+  "https://grok.com/product/build": "Cursor is now Grok Build.\nZero data retention — No training on your data, by us or by any model provider.",
+  "https://spacexsi.com/legal/faq-enterprise": "No, we do not use your business data, including inputs (prompts) or outputs (answers), for training our models.",
+  "https://antigravity.google/docs/settings/": "The Enable Telemetry setting is located in the Settings panel under the Account section.\nIt's always off for business accounts.",
+  "https://antigravity.google/terms": "We use Interactions to evaluate, develop, and improve Google and Alphabet research.\nGoogle employees and contractors may access, view",
+  "https://docs.cloud.google.com/gemini/docs/discover/data-governance": "Gemini doesn't use your prompts or its responses as data to train its models.",
+  "https://ai.google.dev/gemini-api/terms": "Unpaid Services\nhuman reviewers may read\nPaid Services\nGoogle doesn't use your prompts",
+  "https://docs.github.com/en/copilot/how-tos/manage-your-account/manage-policies": "Copilot Free, Copilot Pro, Copilot Pro+, or Copilot Max\nAllow GitHub to use my data for AI model training\nDisabled\nGitHub does not use Copilot Business or Copilot Enterprise customer data to train AI models."
+}

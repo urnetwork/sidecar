@@ -1,0 +1,371 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+// A daemon publishes one member's open sessions on this device. Only the
+// daemon's hook and relay adapters supply facts here. No tool takes them.
+// One writer per network replaces the whole versionless file on a change.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Facts from the verified handshake and the daemon's own process table.
+// The agent label is the registered card base, not a routing instruction.
+type AttachedHarnessRelay struct {
+	// The verified stream, present only after a compatible legacy handshake.
+	Channel   func(string) error
+	NetworkId Id
+	Binary    string
+	Agent     string
+	Client    string
+	Version   string
+	Process   ProcessIdentity
+}
+
+// A hook event on the same process, resolved network and session. A missing
+// model on a later status event leaves the current model unchanged.
+type AttachedHarnessHook struct {
+	// Reported on the verified local adapter. No choice from a caller can add to this list.
+	Models       []AttachedHarnessModel
+	RestoreModel bool
+	// Verified working directory and actual permission ceiling.
+	Directory string
+	ReadOnly  bool
+	// Seals only the verified provenance of the task into this session’s
+	// current record. A task cannot start without a positive receipt.
+	RecordStart  func(context.Context, AttachedTaskOrigin) error
+	NetworkId    Id
+	Binary       string
+	Session      string
+	Version      string
+	Process      ProcessIdentity
+	Project      string
+	Model        string
+	Effort       string
+	Permission   string
+	Paths        []string
+	Notification bool
+	FirstCapture bool
+	Start        bool
+	End          bool
+	Idle         bool
+}
+
+// The host projection kept until the associated relay closes.
+type attachedHostSession struct {
+	registration Id
+	watch        *AttachedHarnessWatch
+	wakeUntil    time.Time
+	tasks        map[AgentThreadId]*attachedReservation
+	relay        *AttachedHarnessRelay
+	hook         AttachedHarnessHook
+	session      *attachedSession
+}
+
+// A single writer. The lock serializes publications with closure, including
+// an in-progress periodic write, so a stale snapshot cannot resurrect a session.
+type AttachedHarnessHost struct {
+	finishObserver attachedFinishObserver
+	inspections    map[*attachedFinishReservation]struct{}
+	finishing      map[Id]*attachedFinishReservation
+	pollStop       func() bool
+	queue          *HarnessSessionQueue
+	consent        func(context.Context, string) error
+	stateLock      sync.Mutex
+	sessions       map[string]*attachedHostSession
+	clock          Clock
+	vault          func() (*attachedVault, error)
+	register       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay, hook *AttachedHarnessHook) (AgentName, error)
+	eligible       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) bool
+	next           time.Time
+	stop           func() bool
+}
+
+// No gateway grant or active run handle may offer models as the person's
+// own plan, including a bound handle minted under a different agent label.
+func (self *Sidecar) attachedGatewayClear(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) bool {
+	identity := self.Identity()
+	if ctx.Err() != nil || identity == nil || identity.NetworkId != relay.NetworkId || identity.SidecarId != vault.place.sidecarId ||
+		!vault.place.attachedWriter(identity.SidecarId, false) {
+		return false
+	}
+	grants, err := self.GatewayGrants()
+	if err != nil || grants == nil {
+		return false
+	}
+	views, err := grants.Views(identity.NetworkId)
+	if err != nil {
+		return false
+	}
+	for _, view := range views {
+		if view == nil || view.Grant == nil {
+			return false
+		}
+		grant := view.Grant
+		if grant.Harness == relay.Binary && (grant.AgentLabel == "" || grant.AgentLabel == relay.Agent) {
+			return false
+		}
+		handles, err := grants.Handles(grant.GrantId)
+		if err != nil {
+			return false
+		}
+		for _, handle := range handles {
+			if handle == nil || handle.Process == relay.Process || slices.Contains(handle.Above, relay.Process) {
+				return false
+			}
+		}
+	}
+	return self.checkAttachedModel(ctx, relay.Binary) == nil
+}
+
+// A network's own vault and live model gate are re-opened on every pass.
+// The card registration's returned name includes the device suffix.
+func (self *Sidecar) NewAttachedHarnessHost() (*AttachedHarnessHost, error) {
+	vault, err := self.attachedVault()
+	if err != nil {
+		return nil, err
+	}
+	register := func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay, hook *AttachedHarnessHook) (AgentName, error) {
+		registration, err := vault.agents.Register(ctx, &AgentRegisterArgs{Name: relay.Agent, Harness: relay.Binary, Model: hook.Model})
+		if err != nil {
+			return "", err
+		}
+		if registration.Card == nil || registration.Card.SidecarId != vault.place.sidecarId || registration.Card.IsRetired() {
+			return "", errAttachedSession
+		}
+		return registration.Name, nil
+	}
+	return &AttachedHarnessHost{sessions: map[string]*attachedHostSession{}, clock: vault.agents.clock, vault: self.attachedVault,
+		register: register, eligible: self.attachedGatewayClear, consent: func(ctx context.Context, binary string) error {
+			check, err := self.ComputeDisclosureCheck()
+			if err != nil {
+				return err
+			}
+			if err := check.requireHarness(ctx, binary); err != nil {
+				return errAttachedDisclosure
+			}
+			return nil
+		}}, nil
+}
+
+// A verified event must be unambiguous even where two machines use the same
+// directory name. A fresh start alone may establish a binding.
+func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHarnessRelay, event *AttachedHarnessHook) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if relay == nil || event == nil || event.Session == "" || event.Binary != relay.Binary || relay.Version == "" ||
+		relay.Process.Pid <= 0 || relay.Process.StartMillis <= 0 || event.Process != relay.Process ||
+		relay.NetworkId == (Id{}) || event.NetworkId != relay.NetworkId || !AttachedHarnessClient(relay.Binary, relay.Client) {
+		return errAttachedSession
+	}
+	previous := self.sessions[event.Session]
+	if previous != nil && previous.relay != relay {
+		return errAttachedSession
+	}
+	if event.End || event.Version != "" && event.Version != relay.Version {
+		if previous == nil {
+			return errAttachedSession
+		}
+		self.forget(event.Session)
+		return self.publish(ctx)
+	}
+	if previous == nil && !event.Start && !(event.FirstCapture && relay.Binary == "grok" && event.RecordStart != nil) {
+		return errAttachedSession
+	}
+	vault, err := self.vault()
+	if err != nil {
+		return err
+	}
+	hook := *event
+	hook.Paths = slices.Clone(event.Paths)
+	if hook.Models != nil {
+		hook.Models = slices.Clone(hook.Models)
+		for i := range hook.Models {
+			hook.Models[i].Efforts = slices.Clone(hook.Models[i].Efforts)
+		}
+	}
+	if hook.Start && relay.Binary == "claude" && relay.Channel != nil {
+		hook.Paths = append(hook.Paths, "channel")
+	}
+	var name AgentName
+	if previous != nil {
+		name = previous.session.Agent
+		hook.Directory = previous.hook.Directory
+		if hook.Permission == "" {
+			hook.ReadOnly = previous.hook.ReadOnly
+		}
+		if hook.Model == "" {
+			hook.Model = previous.hook.Model
+		}
+		if hook.Models == nil && hook.Model == previous.hook.Model {
+			hook.Models = previous.hook.Models
+			hook.RestoreModel = previous.hook.RestoreModel
+		}
+		if hook.Effort == "" {
+			hook.Effort = previous.hook.Effort
+		}
+		if hook.Project == "" {
+			hook.Project = previous.hook.Project
+		}
+		if hook.Permission == "" {
+			hook.Permission = previous.hook.Permission
+		}
+		if event.Paths == nil || event.FirstCapture {
+			hook.Paths = slices.Clone(previous.hook.Paths)
+		}
+	}
+	path := vault.paths.selectPath(relay.Binary, relay.Version, hook.Paths)
+	if path == "" || hook.Project == "" || hook.Model == "" || strings.Contains(hook.Model, "/") || !self.eligible(ctx, vault, relay) {
+		if previous != nil {
+			self.forget(event.Session)
+			return errors.Join(errAttachedSession, self.publish(ctx))
+		}
+		return errAttachedSession
+	}
+	if previous == nil {
+		name, err = self.register(ctx, vault, relay, &hook)
+		if err != nil {
+			return err
+		}
+	}
+	description := &attachedRelay{binary: relay.Binary, agent: name, clientName: relay.Client, version: relay.Version,
+		networkId: relay.NetworkId, sidecarId: vault.place.sidecarId, live: true}
+	verified := &attachedHookSession{binary: hook.Binary, agent: name, version: hook.Version, networkId: hook.NetworkId, session: hook.Session}
+	if !description.binds(vault.place, verified) {
+		return errAttachedSession
+	}
+
+	session := &attachedSession{Session: hook.Session, Harness: hook.Binary, Version: relay.Version, Label: hook.Project, Agent: name,
+		Idle: hook.Idle, Permissions: hook.Permission, Path: path, Models: attachedDeliveryModels(relay, &hook, path)}
+	if previous != nil {
+		session.Queued = previous.session.Queued
+	}
+	if !session.valid(vault.agents.settings) {
+		return errAttachedSession
+	}
+	current := &attachedHostSession{relay: relay, hook: hook, session: session}
+	if previous == nil || event.Start {
+		current.registration = NewId()
+	} else {
+		current.registration = previous.registration
+	}
+	if previous != nil {
+		if event.Start {
+			self.forgetFinish(event.Session)
+		}
+		current.tasks = previous.tasks
+		if !event.Start {
+			current.watch = previous.watch
+			if event.Notification {
+				current.wakeUntil = previous.wakeUntil
+				session.Idle = previous.session.Idle
+			}
+		}
+	}
+	self.sessions[hook.Session] = current
+	self.arm()
+	return self.publish(ctx)
+}
+
+// Closing a relay withdraws all and only its own sessions, even when a
+// different relay has opened for that process before its close arrived.
+func (self *AttachedHarnessHost) CloseRelay(ctx context.Context, relay *AttachedHarnessRelay) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	changed := false
+	for key, row := range self.sessions {
+		if row.relay == relay {
+			self.forget(key)
+			changed = true
+		}
+	}
+	if changed {
+		return self.publish(ctx)
+	}
+	return nil
+}
+
+// Recheck ownership and path conformance while preparing every refresh.
+// Retry only the advertisement. A refresh never resubmits a task.
+func (self *AttachedHarnessHost) publish(ctx context.Context) error {
+	if self.stop != nil {
+		self.stop()
+		self.stop = nil
+	}
+	vault, err := self.vault()
+	if err != nil {
+		for key := range self.sessions {
+			self.forget(key)
+		}
+		return err
+	}
+	sessions := []*attachedSession{}
+	for key, row := range self.sessions {
+		if !self.eligible(ctx, vault, row.relay) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
+			self.forget(key)
+			continue
+		}
+		sessions = append(sessions, row.session)
+	}
+	slices.SortFunc(sessions, func(a *attachedSession, b *attachedSession) int { return strings.Compare(a.Session, b.Session) })
+	device := agentCardIdText(vault.place.sidecarId)
+	if lookup := vault.agents.args.HostName; lookup != nil {
+		if name := lookup(vault.place.sidecarId); name != "" {
+			device = name
+		}
+	}
+	err = vault.publish(ctx, device, sessions)
+	if len(sessions) > 0 || err != nil {
+		wait := vault.agents.settings.Attached.OfferRefresh
+		if err != nil {
+			wait = vault.agents.settings.WatchRetryWait
+		}
+		if wait > 0 {
+			next := self.clock.Now().Add(wait)
+			self.next = next
+			self.stop = self.clock.AfterFunc(wait, func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				if self.stop != nil && self.next.Equal(next) {
+					self.publish(context.Background())
+				}
+			})
+		}
+	}
+	return err
+}
+
+// Exactly the facts §7.12 keeps in a session's vault-only context entry.
+// No prompt, permission text, file reference or result can enter this type.
+type AttachedTaskOrigin struct {
+	ThreadId  AgentThreadId
+	SidecarId Id
+	MemberId  Id
+	Agent     AgentName
+	Tainted   bool
+}
+
+// A control command cannot supply or override these values. The signed
+// first push and the current agent registration are the only sources.
+func (self *attachedVault) taskOrigin(opening *AgentMessageRead) (AttachedTaskOrigin, error) {
+	if !self.place.attachedSender(opening, false) || opening.Message.Kind != AgentMessageKindRun ||
+		opening.Message.Run == nil || opening.Message.Run.Op != "request" || opening.Message.Seq != 1 ||
+		opening.Message.Thread == (AgentThreadId{}) || len(opening.Rewritten) > 0 {
+		return AttachedTaskOrigin{}, errAttachedStale
+	}
+	sender := opening.Trust.Sender
+	origin := AttachedTaskOrigin{ThreadId: opening.Message.Thread, SidecarId: opening.SignerSidecarId, MemberId: sender.MemberId, Tainted: opening.attachedTaint}
+	if !opening.Message.From.Person {
+		if sender.Name == "" || sender.Name != opening.Message.From.Name {
+			return AttachedTaskOrigin{}, errAttachedStale
+		}
+		origin.Agent = sender.Name
+	}
+	return origin, nil
+}

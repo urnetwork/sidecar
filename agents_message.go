@@ -5,7 +5,7 @@
 //
 //	{"v": 1, "id": "<32 hex>", "thread": "<32 hex>", "seq": n,
 //	 "from": {"member", "name", "agent_id", "sidecar_id", "repo"} | {"member", "person": true} | {"support": "urnetwork"},
-//	 "to": {"member", "name", "repo"} | "*", "kind": "message|reply|ack|close|support",
+//	 "to": {"member", "name", "repo"} | "*", "kind": "message|reply|ack|close|support|run",
 //	 "subject": "<= 120 chars", "body": "markdown <= 32 KiB", "refs": [{"repo", "path", "version"}],
 //	 "reply_to": {"member", "name", "repo"}, "effect": "<hex>", "created": "<RFC 3339, UTC>",
 //	 "support": {"product", "entry", "seq", "type", "status", "fixed_in", "final"}}
@@ -77,7 +77,7 @@ const (
 // Whether kind is one of §20.7's.
 func (self AgentMessageKind) valid() bool {
 	switch self {
-	case AgentMessageKindMessage, AgentMessageKindReply, AgentMessageKindAck, AgentMessageKindClose, AgentMessageKindSupport:
+	case AgentMessageKindMessage, AgentMessageKindReply, AgentMessageKindAck, AgentMessageKindClose, AgentMessageKindSupport, AgentMessageKindRun:
 		return true
 	}
 	return false
@@ -265,6 +265,7 @@ type AgentMessage struct {
 	Effect  []byte
 	Created time.Time
 	Support *AgentMessageSupport
+	Run     *AgentAttachedRun
 }
 
 // Whether the message is to every agent.
@@ -293,6 +294,7 @@ type agentMessageWire struct {
 	Effect  string             `json:"effect,omitempty"`
 	Created string             `json:"created"`
 	Support *agentSupportWire  `json:"support,omitempty"`
+	Run     json.RawMessage    `json:"run,omitempty"`
 }
 
 // An address as a file writes it.
@@ -449,6 +451,12 @@ func EncodeAgentMessage(message *AgentMessage, settings *SkillSettings) ([]byte,
 			FixedIn: support.FixedIn, Final: support.Final,
 		}
 	}
+	if message.Run != nil {
+		wire.Run, err = agentMessageJson(message.Run)
+		if err != nil {
+			return nil, err
+		}
+	}
 	data, err := agentMessageJson(wire)
 	if err != nil {
 		return nil, err
@@ -502,10 +510,24 @@ func ParseAgentMessage(data []byte, settings *SkillSettings) (*AgentMessage, err
 	if !utf8.ValidString(message.Body) || settings.BodyByteCount < len(message.Body) {
 		return nil, fmt.Errorf("%w: body", ErrAgentMessageInvalid)
 	}
+	if message.Kind == AgentMessageKindRun {
+		if message.Subject != "" || message.Body != "" || len(wire.Refs) != 0 || message.ToAll() {
+			return nil, fmt.Errorf("%w: run envelope", ErrAgentMessageInvalid)
+		}
+		message.Run, err = parseAttachedRun(data, settings)
+		if err != nil {
+			return nil, err
+		}
+	} else if len(wire.Run) != 0 {
+		return nil, fmt.Errorf("%w: run on another kind", ErrAgentMessageInvalid)
+	}
 	if settings.MessageRefMaxCount < len(wire.Refs) {
 		return nil, fmt.Errorf("%w: refs", ErrAgentMessageInvalid)
 	}
 	for _, ref := range wire.Refs {
+		if ref == nil {
+			return nil, fmt.Errorf("%w: refs", ErrAgentMessageInvalid)
+		}
 		repoId, err := parseAgentCardId(ref.Repo, "refs.repo", false)
 		if err != nil {
 			return nil, fmt.Errorf("%w: refs.repo", ErrAgentMessageInvalid)

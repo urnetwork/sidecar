@@ -1,6 +1,6 @@
 --- a/$HOME/.copilot/mcp-config.json
 +++ b/$HOME/.copilot/mcp-config.json
-@@ -5,6 +5,17 @@
+@@ -5,6 +5,19 @@
        "command": "/fixture/user-server",
        "args": ["--fixture"],
        "tools": ["*"]
@@ -10,6 +10,8 @@
 +      "args": [
 +        "mcp",
 +        "--harness",
++        "copilot",
++        "--agent",
 +        "copilot"
 +      ],
 +      "tools": [

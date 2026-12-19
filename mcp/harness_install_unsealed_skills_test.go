@@ -158,7 +158,7 @@ func TestGatewayRefreshKeepsPlainSkillEdit(t *testing.T) {
 // Both scopes of every current adapter render exactly the same selection the Core text advertises.
 func TestInstallReleaseSkillsPerHarness(t *testing.T) {
 	settings := sidecar.DefaultSidecarSettings()
-	settings.Skill.Installed = []string{sidecar.SupportSkillName, "sidecar-mail", "sidecar-approvals", sidecar.SkillGitName, sidecar.SkillName}
+	settings.Skill.Installed = []string{sidecar.SupportSkillName, "sidecar-mail", "sidecar-approvals", sidecar.SkillGitName, sidecar.SkillModelsName, sidecar.SkillName}
 	settings.Support.ServiceEnabled = true
 	// The release can gain additional area guides independently. Exercise every embedded row offered above.
 	set := sidecar.SkillSet(settings)
@@ -166,7 +166,7 @@ func TestInstallReleaseSkillsPerHarness(t *testing.T) {
 	for _, skill := range set {
 		want = append(want, skill.Name)
 	}
-	if len(want) < 3 || want[0] != sidecar.SkillName || want[1] != sidecar.SkillGitName || want[len(want)-1] != sidecar.SupportSkillName {
+	if !slices.Contains(want, sidecar.SkillModelsName) || len(want) < 3 || want[0] != sidecar.SkillName || want[1] != sidecar.SkillGitName || want[len(want)-1] != sidecar.SupportSkillName {
 		t.Fatalf("missing required fixture rows: %v", want)
 	}
 	for _, harness := range HarnessNames() {

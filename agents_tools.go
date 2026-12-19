@@ -178,6 +178,11 @@ var (
 
 // Who calls a tool: the session's agent, its run and its call. Each surface builds one per call.
 type AgentsToolCaller struct {
+	// Reads the calling run’s live service mark. An attached model outside
+	// the gateway cannot receive a limited-use request.
+	LimitedUse func() bool
+	// The one session chosen from a daemon listing. Only a local control command sets this.
+	attachedOffer string
 	// The session's agent: the Harness agent's registered name, an MCP session's label or the name it registered;
 	// "" for a session with none, which registers one first.
 	Agent string
@@ -232,6 +237,8 @@ type AgentsToolAnswer struct {
 
 // What the tools are built on.
 type AgentsToolsArgs struct {
+	// The local device's verified models, disclosures and attached agent routes.
+	attached *Sidecar
 	// The network's agents client, read at each call.
 	Client func() (*AgentsClient, error)
 	// The agents repo's search index, agent_find's (AgentFindArgs.Index); nil ranks by the scan alone.
@@ -259,7 +266,7 @@ func NewAgentsTools(args *AgentsToolsArgs) (*AgentsTools, error) {
 
 // The tools on this Sidecar: its agents client, and its search index for agent_find.
 func (self *Sidecar) AgentsTools() (*AgentsTools, error) {
-	return NewAgentsTools(&AgentsToolsArgs{Client: self.AgentsClient, Index: agentsSidecarIndex(self), SearchTeam: self.agentsSearchTeam})
+	return NewAgentsTools(&AgentsToolsArgs{attached: self, Client: self.AgentsClient, Index: agentsSidecarIndex(self), SearchTeam: self.agentsSearchTeam})
 }
 
 // agent_find's index on sidecar: its search over the agents repo alone, local, bounded by FindIndexWait, its hits'
@@ -1534,7 +1541,7 @@ func (self *AgentsTools) Call(ctx context.Context, name string, caller *AgentsTo
 
 // The tools in the Harness, for both profiles, each with the sidecar skill (§20.10, §7.5's agent_* row).
 func init() {
-	for _, spec := range AgentToolSpecs() {
+	for _, spec := range append(AgentToolSpecs(), AttachedTaskSpecs()...) {
 		RegisterHarnessTool(&HarnessToolSpec{
 			Name:     spec.Name,
 			Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave},
@@ -1642,7 +1649,14 @@ func (self *harnessAgentsTool) caller(call *HarnessCall, callId string) *AgentsT
 	caller := &AgentsToolCaller{
 		Agent: call.AgentName(), NameFixed: true, Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
 		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.TaintReasons,
-		Taint: func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
+		LimitedUse: run.LimitedUse,
+		Taint:      func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
+	}
+	if self.enclaveRequest(call) {
+		caller.Tainted = func() bool { return true }
+		caller.TaintReasons = func() []RunTaintReason {
+			return attachedEnclaveReasons(run.TaintReasons())
+		}
 	}
 	if self.spec.Name == AgentToolFind && self.network != nil {
 		caller.TeamSearch = func(ctx context.Context) (*AgentsTeamSearchAccess, error) {
@@ -1695,9 +1709,15 @@ func (self *harnessAgentsTool) resolve(ctx context.Context, call *HarnessCall, a
 // spec's tier. A send whose target cannot be read now runs W, where Execute reads it again and refuses an outward one
 // (ErrAgentSendOutward), so nothing outward runs ungated.
 func (self *harnessAgentsTool) RunTier(call *HarnessCall, args []byte) string {
+	if self.enclaveRequest(call) {
+		return HarnessToolTierOutward
+	}
 	run := call.Run()
 	if run == nil || !run.Tainted() {
 		return self.spec.Tier
+	}
+	if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
+		return HarnessToolTierOutward
 	}
 	if self.spec.Name == AgentToolBroadcast {
 		var broadcast AgentBroadcastToolArgs
@@ -1716,6 +1736,23 @@ func (self *harnessAgentsTool) RunTier(call *HarnessCall, args []byte) string {
 // Kind 24's use for an O call (HarnessOutwardTool): the send resolved again, its action built by the daemon, the send
 // itself the effect, kept for the call's Execute.
 func (self *harnessAgentsTool) Outward(ctx context.Context, call *HarnessCall, args []byte) (*HarnessAuthorizeRequest, error) {
+	if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
+		action, choices, err := self.tools.attachedWrite(ctx, self.caller(call, call.ToolCallId()), self.spec.Name, args)
+		if err != nil {
+			return nil, err
+		}
+		if len(choices) > 0 {
+			return nil, errAttachedAmbiguous
+		}
+		gated, err := action.approval()
+		if err != nil {
+			return nil, err
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.callSends[call] = gated
+		return gated.Request(), nil
+	}
 	resolved, err := self.resolve(ctx, call, args)
 	if err != nil {
 		return nil, err
@@ -1757,11 +1794,20 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		if err != nil {
 			return nil, err
 		}
-		result := agentSendToolResultOf(sent)
-		answer = &AgentsToolAnswer{Text: result.text(), Data: result}
+		if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
+			answer = attachedSent(sent)
+		} else {
+			result := agentSendToolResultOf(sent)
+			answer = &AgentsToolAnswer{Text: result.text(), Data: result}
+		}
 	} else {
 		var err error
-		if answer, err = self.tools.Call(ctx, self.spec.Name, self.caller(call, callId), args, HarnessUntrustedText); err != nil {
+		if attachedTaskName(self.spec.Name) {
+			answer, err = self.tools.AttachedTask(ctx, self.caller(call, callId), self.spec.Name, args, HarnessUntrustedText)
+		} else {
+			answer, err = self.tools.Call(ctx, self.spec.Name, self.caller(call, callId), args, HarnessUntrustedText)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -1799,6 +1845,7 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 	switch name {
 	case AgentToolWorkPlan:
 		tool.description = fmt.Sprintf("Replace your run's work plan with its goal and every step. Keep step ids stable. "+
+			"Set after to the ids a step needs, makes to its outputs and estimate to minutes. A step may request a child agent. "+
 			"Omit steps only for a goal with no steps. Use open_ended for ongoing work and a note for any blocked step. "+
 			"Optional intent fields describe the person's ask, what done looks like, what else to do or offer, and what remains unclear. "+
 			"A goal with intent is at most %d characters. Set goal to null and omit intent fields to clear the plan.", settings.IntentGoalCharCount)
@@ -1807,6 +1854,7 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 			`"steps":{"type":"array","maxItems":%d,"items":{"type":"object","properties":{`+
 			`"id":{"type":"string","pattern":%q,"maxLength":%d},"title":{"type":"string","maxLength":%d},`+
 			`"state":%s,"note":{"type":"string","maxLength":%d},`+
+			agentWorkGraphSchema+
 			`"count":{"type":"object","properties":{"done":{"type":"integer","minimum":0},"total":{"type":"integer","minimum":1},`+
 			`"unit":{"type":"string","maxLength":%d}},"required":["done","total"],"additionalProperties":false}},`+
 			`"required":["id","title","state"],"additionalProperties":false}}},"required":["goal"],"additionalProperties":false}`,

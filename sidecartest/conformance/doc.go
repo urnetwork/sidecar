@@ -21,6 +21,9 @@
 //	                each call recorded, so a test asserts what the model saw and where each call was recorded
 //	live.go         LiveHarness: Codex or Claude Code running under a temporary home with gateway settings, for
 //	                the compute rota's per-release run (§14.10); a host with no configured binary reads open
+//	training.go     CheckTrainingPages: compare the current visible text of every page in DefaultTrainingPages
+//	                with the claims in the disclosures. The rota reviews the returned K-136 questions at each cut.
+//	                Tests supply page text from local fixtures only (FL-9).
 //
 // The runner checks the wire contract a harness acts on, never a model's words: event order and shape, ids, usage's
 // integers, error codes. A transcript's version is part of its path, since its bytes are that release's. Open
