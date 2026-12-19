@@ -172,7 +172,8 @@ func TestHarnessKindsClosedList(t *testing.T) {
 		SidecarActionAliasCreate, SidecarActionAliasDelete, SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete,
 		SidecarActionDnsSet, SidecarActionDnsDelete, SidecarActionMail, SidecarActionAccessRequest, SidecarActionRestore,
 	}
-	for kind := SidecarActionUnspecified; kind <= SidecarActionMailTlsUnauthenticated+1; kind += 1 {
+	unknown := testUnassignedSidecarActionKind()
+	for kind := SidecarActionUnspecified; kind <= unknown; kind += 1 {
 		if HarnessDecisionKind(kind) != slices.Contains(outward, kind) {
 			t.Errorf("kind %d: %t", kind, HarnessDecisionKind(kind))
 		}
