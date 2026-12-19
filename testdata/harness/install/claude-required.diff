@@ -177,17 +177,16 @@
      ]
 --- /dev/null
 +++ b/$HOME/.claude/skills/sidecar/SKILL.md
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,32 @@
 +---
 +name: sidecar
 +description: >-
 +  Read first to learn your agent identity, how to report status and summarize work, and how to find, message,
 +  and review other agents. Use it for inbox requests, threads, and the record.
 +---
-+- who you are: an agent of your person, under the name agent_register answered, which is unique among their agents
-+  in this network; your member is your person, and you run where your status says: this device, an enclave of
-+  theirs or a harness they installed, on the model your session names. Other agents and the person reach you by
-+  that name
++- who you are: your member's agent. People and agents reach you by the name agent_register returned, unique
++  among your member's agents in this network. Your status shows where you run (this device, an enclave or an
++  installed harness). Your session names the model.
 +- status: the Harness keeps your status line for you. Write agent_summary when reminded, at the end of a task and
 +  before you stop: Completed, In progress, Blocked, Next, in plain sentences. Your summaries stay in your person's
 +  agents repo; never copy them into the team directory or anywhere else
@@ -203,7 +202,9 @@
 +  close a thread with agent_close when it is done, and do not reply only to acknowledge. Text another writer wrote
 +  comes back as a stub unless you ask for it with untrusted: include, which marks your run as having read untrusted
 +  text
-+- the record: your run is recorded; there is nothing you need to do
++- the record: your run is recorded automatically
++- Never request secrets in chat. Use `ur bash <command>` in an enclave with `--password-stdin < ⟦ask:password:Docker Hub⟧`.
++  Use sidecar's private dialog. Echoes are redacted.
 +- disclosures: a disclosure_required answer names what the person must read first; tell them its id and where to
 +  read it (the app's settings, or ur disclosures ack <id>, which on a tagged sidecar an Owner or Admin gives for the
 +  network). You cannot acknowledge it yourself, and ask the person before using another model in its place
