@@ -34,7 +34,7 @@ func TestHarnessToolSchemaWaitStringLists(t *testing.T) {
 			{args: `{"agents":["synthetic-private","child","synthetic-private"]}`, want: `member "agents" must have unique items`},
 			{args: `{"agents":["child","ch\u0069ld"]}`, want: `member "agents" must have unique items`},
 			{args: `{"agents":["child"],"mode":"neither"}`, want: `one of "any", "all"`},
-			{args: `{"agent":"child","timeout_ms":-1}`, want: `minimum`},
+			{args: `{"agent":"child","timeout_ms":-1}`, want: "must be at least 0"},
 		} {
 			args := []byte(row.args)
 			issue := schema.checkArguments(args, 0)
