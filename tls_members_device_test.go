@@ -427,6 +427,7 @@ func TestTlsMembersDeviceSessionCountsUnderMembers(t *testing.T) {
 	now := fixture.clock.Now()
 	value, err := fixture.front.sessions.sealSession(tlsFrontTestOrigin, &tlsSession{
 		memberId:        memberId,
+		userId:          NewId(),
 		issueTime:       now,
 		expireTime:      now.Add(fixture.settings.SessionLifetime),
 		deviceSidecarId: NewId(),

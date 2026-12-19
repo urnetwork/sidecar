@@ -19,7 +19,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// A Db whose connections answer the mismatch record's refusal query with refused, or refuse it where refused is nil,
+// A Db whose connections answer the provider pause query with refused, or refuse it where refused is nil,
 // and refuse every other statement; whose transactions refuse; counting every call and keeping each statement.
 type testDirectDb struct {
 	refused   *bool
@@ -44,7 +44,7 @@ type testDirectConn struct {
 
 func (self *testDirectConn) Query(ctx context.Context, sql string, args ...any) (operator.DbRows, error) {
 	self.db.sqls = append(self.db.sqls, sql)
-	if strings.Contains(sql, "FROM compute_direct_mismatch a") && self.db.refused != nil {
+	if strings.Contains(sql, "FROM compute_overrun_question") && self.db.refused != nil {
 		return &testDirectRows{values: []bool{*self.db.refused}}, nil
 	}
 	return nil, errTestLedgerDbRefused
@@ -148,15 +148,15 @@ func TestComputeDirectHoldRefusesBeforeAnyStore(t *testing.T) {
 	}
 }
 
-// Every direct hold asks the mismatch record first: a network it finds refused is answered mismatch and holds nothing;
+// Every direct hold checks the provider pause first. A paused provider holds nothing,
 // one it finds allowed is held by its script, and a row PostgreSQL refuses then voids the hold and answers capacity;
 // and a record that cannot say admits nothing, an error with no hold, as it does for a mismatch it cannot keep.
-func TestComputeDirectHoldAsksTheMismatchRecordFirst(t *testing.T) {
+func TestComputeDirectHoldAsksTheProviderQuestionFirst(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 
 	refused := newTestDirectEnv(testDirectRefused(true))
 	answer, err := ComputeDirectHold(refused, context.Background(), settings, testDirectRequest(settings))
-	if err != nil || answer.Admitted || answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalMismatch {
+	if err != nil || answer.Admitted || answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalProviderPaused {
 		t.Fatalf("a refused network: %+v, %v", answer, err)
 	}
 	if len(refused.redis.calls) != 0 {
@@ -179,7 +179,7 @@ func TestComputeDirectHoldAsksTheMismatchRecordFirst(t *testing.T) {
 	if !slices.Equal(allowed.redis.calls, []string{"compute-hold-direct", "compute-projection-void"}) {
 		t.Errorf("the scripts run were %v", allowed.redis.calls)
 	}
-	if len(allowed.db.sqls) == 0 || !strings.Contains(allowed.db.sqls[0], "FROM compute_direct_mismatch") {
+	if len(allowed.db.sqls) == 0 || !strings.Contains(allowed.db.sqls[0], "FROM compute_overrun_question") {
 		t.Errorf("the hold did not ask the record first: %v", allowed.db.sqls)
 	}
 
@@ -190,7 +190,7 @@ func TestComputeDirectHoldAsksTheMismatchRecordFirst(t *testing.T) {
 	if len(unknown.redis.calls) != 0 {
 		t.Errorf("a call the record could not judge reached Redis: %v", unknown.redis.calls)
 	}
-	if allowed, err := ComputeDirectAllowed(unknown, context.Background(), settings, testOpKeyId(0x11)); allowed || !errors.Is(err, errTestLedgerDbRefused) {
+	if allowed, err := ComputeDirectAllowed(unknown, context.Background(), settings, testOpKeyId(0x11), 2); allowed || !errors.Is(err, errTestLedgerDbRefused) {
 		t.Errorf("allowed by a record that cannot say: %v, %v", allowed, err)
 	}
 	_, err = ComputeDirectMismatch(unknown, context.Background(), settings, &ComputeDirectMismatchReport{
@@ -207,7 +207,7 @@ func TestComputeDirectHoldAsksTheMismatchRecordFirst(t *testing.T) {
 
 // The script's bounds: the declared model's worst case held, the provider's costliest the most a reservation takes, the
 // settings' exposure bound, and D-BAL-15's shortfall bound, the settings' DirectExposureNanoUsd, now that the record
-// keeps the mismatches whose refusal bounds it; a TEE call's is zero, its reservation its hold.
+// charges the network every overrun. A TEE call's is zero, its reservation its hold.
 func TestComputeDirectHoldAsksTheShortfallBound(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	request := testDirectRequest(settings).holdRequest()
@@ -227,12 +227,11 @@ func TestComputeDirectHoldAsksTheShortfallBound(t *testing.T) {
 	}
 }
 
-// A network whose direct calls are refused gets model_refused, reason mismatch, 403, as the broker's authorization
-// answers it, and no hold.
-func TestComputeDirectRefusalAnswersMismatch(t *testing.T) {
-	reply := ComputeRefusalAnswer(&ComputeRefusal{Reason: ComputeRefusalMismatch})
-	if reply.Status != http.StatusForbidden || reply.Code != "model_refused" || reply.Reason != "mismatch" || reply.RetryAfter != 0 {
-		t.Errorf("the mismatch refusal replies %+v", reply)
+// A provider paused by an unanswered question gets model_refused with no retry timer.
+func TestComputeDirectRefusalAnswersProviderPaused(t *testing.T) {
+	reply := ComputeRefusalAnswer(&ComputeRefusal{Reason: ComputeRefusalProviderPaused})
+	if reply.Status != http.StatusForbidden || reply.Code != "model_refused" || reply.Reason != "provider_paused" || reply.RetryAfter != 0 {
+		t.Errorf("the provider pause refusal replies %+v", reply)
 	}
 }
 

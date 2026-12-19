@@ -38,6 +38,12 @@ type programScheduleCatalog struct {
 	cached bool
 }
 
+// An entry with no readable header could conceal a newer grant, a revocation
+// or a second root. It cannot be dismissed as a different record kind.
+func programScheduleHasHeader(entry *RecordReadEntry) bool {
+	return entry != nil && entry.Header != nil && entry.Header.Header != nil
+}
+
 // Capture the journal before syncing so a concurrent push appears in at least one view.
 // Take the reader's entries, chain checks and completeness together, with a committed
 // disposition (including an erasure) taking precedence over the journal.
@@ -65,6 +71,7 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 		return nil, err
 	}
 	catalog := &programScheduleCatalog{head: journal.head, cached: cached}
+	auth := record.writer.auth()
 	err = reader.viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
 		if log == nil {
 			return
@@ -74,6 +81,10 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 		disputed := programScheduleDisputed(log, writer, journal)
 		catalog.complete = len(disputed) == 0 && programScheduleChainsComplete(log, writer, journal)
 		for _, entry := range log.ordered {
+			if !programScheduleHasHeader(entry) {
+				catalog.complete = false
+				continue
+			}
 			if entry.Kind() != RecordKindProgramSchedule {
 				continue
 			}
@@ -81,8 +92,18 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 				catalog.complete = false
 				continue
 			}
+			author := recordIdOf(entry.Header.Header.GetWriterSidecarId())
+			if _, merged := entry.SourceLogId(); merged {
+				// A merge has no verified runner stream at this vault's
+				// push pin. Do not infer that evidence from signed ids.
+				if _, ordinary := auth.Member(author); !ordinary {
+					catalog.complete = false
+					continue
+				}
+			}
 			version := &programScheduleVersion{
-				entryId: entry.EntryId, leaf: entry.Leaf, actionId: bytes.Clone(entry.Header.Header.GetActionId()),
+				writer: author, enclaveWriter: entry.Header.programRunner,
+				entryId: entry.EntryId, leaf: entry.Leaf, actionId: bytes.Clone(entry.Header.Header.GetActionId()), writtenMillis: entry.Header.Header.GetTimeMillis(),
 			}
 			if entry.State == RecordEntryLive && !entry.BodyInvalid && len(entry.Body) != 0 {
 				body := &protocol.ProgramScheduleBody{}
@@ -231,7 +252,9 @@ func (self *programScheduleCatalog) heads() (map[Id]*programScheduleVersion, err
 			return nil, ErrProgramStandingHistoryUnproved
 		}
 		heads[schedule] = version
+		chain := []*programScheduleVersion{}
 		for {
+			chain = append(chain, version)
 			remaining--
 			prior := version.body.GetReplaces()
 			if len(prior) == 0 {
@@ -242,6 +265,9 @@ func (self *programScheduleCatalog) heads() (map[Id]*programScheduleVersion, err
 				!bytes.Equal(version.body.GetProgramId(), heads[schedule].body.GetProgramId()) {
 				return nil, ErrProgramStandingHistoryUnproved
 			}
+		}
+		if !programCheckRunnerWriters(chain) {
+			return nil, ErrProgramStandingHistoryUnproved
 		}
 	}
 	if remaining != 0 {

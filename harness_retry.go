@@ -83,6 +83,11 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 		if ctx.Err() != nil {
 			return nil, self.aborted()
 		}
+		if self.run != nil && self.run.schedule != nil {
+			if stop := self.run.schedule.stopPlan(self.currentModel(), failure); stop != nil {
+				return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: stop.Error()}
+			}
+		}
 		switch {
 		case failure.Code == InferErrorModelRefused && failure.Reason == inferRefusedRuleSelectionChanged && !reselected:
 			// nothing was sent: the context is built again once from the model's current verified record, a model

@@ -23,24 +23,6 @@ type ConfigSequencerLimiter interface {
 	ChargeBase(context.Context, Id) error
 }
 
-// Orders a sidecar revocation's reasons, so a repeated revocation lands only
-// when its reason is stronger: compromise 4, lost and removed 3, unpaired 2,
-// reaped 1, any other 0.
-func ConfigRevokeReasonStrength(reason bridge.SidecarRevokeReason) int {
-	switch reason {
-	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE:
-		return 4
-	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:
-		return 3
-	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED:
-		return 2
-	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED:
-		return 1
-	default:
-		return 0
-	}
-}
-
 // Whether a statement type is outside the append limits (§7.9's append
 // limits, revocations exempt): the revocations, a suspension, a bridge
 // withdrawal and a recovery veto. Such a statement is checked for repeating a
@@ -135,9 +117,18 @@ func (self *ConfigSequencer) repeatedRevocation(ctx context.Context, network *co
 		if err != nil {
 			return 0, err
 		}
-		n := state.SidecarRow(id).GetRevokedAt()
+		row := state.SidecarRow(id)
+		n := row.GetRevokedAt()
 		if n == 0 {
 			return 0, nil
+		}
+		// A stronger reason can land after revoked_at. Prefer the row's strongest one, even after
+		// pruning. A compromise's since_n still needs the log entry.
+		if strength := ConfigRevokeReasonStrength(row.GetRevokeReason()); strength != 0 && revoke.GetSinceN() == 0 {
+			if strength < ConfigRevokeReasonStrength(revoke.GetReason()) {
+				return 0, nil
+			}
+			return n, nil
 		}
 		previous := &bridge.SidecarRevoke{Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED}
 		_, err = self.priorRevocation(ctx, network.id, n, kind, previous)

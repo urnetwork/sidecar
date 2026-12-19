@@ -19,6 +19,7 @@ package sidecar
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 )
 
 // The plans component's name among the Sidecar's compute components.
@@ -36,6 +37,8 @@ func init() {
 // The plans component on one Sidecar: its support log, the report its plan sources share, and its plan store, made
 // at first use, since the connection store it reads may construct after this component.
 type sidecarPlans struct {
+	// A managed task link owns no plan credentials.
+	google atomic.Pointer[googlePlanRegistration]
 	// Per-network, short-lived second account decisions. Only a random
 	// request id and a one-shot response channel live here, never a token.
 	decisionLock sync.Mutex

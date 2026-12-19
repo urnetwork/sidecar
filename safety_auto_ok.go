@@ -328,6 +328,11 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleInputsUnknown)
 		return ask(SafetyReasonInputsUnknown, "%s", strings.Join(runInputs.Unknown, "; "))
 	}
+	_, enclave := ctx.Value(approvalEnclaveContextKey{}).(*approvalEnclaveActor)
+	if enclave && !runInputs.nativeHarness {
+		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleInputsUnknown)
+		return ask(SafetyReasonInputsUnknown, "the enclave has no verified native Harness origin")
+	}
 	if args.Kind == SidecarActionSupportSend && !runInputs.nativeHarness {
 		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleInputsUnknown)
 		return ask(SafetyReasonInputsUnknown, "the support message's run has no verified native Harness origin")
@@ -386,6 +391,9 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	scoring, err := sources.Classifier.Scoring(ctx)
 	if err != nil {
 		return ask(SafetyReasonUnavailable, "%s", err)
+	}
+	if enclave && (scoring == nil || scoring.Set == nil || scoring.Set.Model == nil || !scoring.Set.Model.Auto || scoring.Set.Model.Name != SafetyModelPromptGuard86M) {
+		return ask(SafetyReasonUnavailable, "the enclave has no enabled 86M model")
 	}
 	verdict.Model, verdict.ModelSha256, verdict.Release = scoring.Set.Model.Name, scoring.Set.ModelSha256, scoring.Set.Release
 	verdict.Threshold = scoring.Set.Model.ThresholdBasisPoints

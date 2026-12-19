@@ -173,6 +173,10 @@ func (self *AclState) replayConsent() {
 		}
 		// every confirmation the history keeps, not only the newest of each kind (QD-1208)
 		for _, confirmation := range row.GetConfirmations() {
+			// A former pairing's confirmation cannot consent the full admission that replaced it.
+			if confirmation.GetAt() < admittedAt {
+				continue
+			}
 			switch confirmation.GetKind() {
 			case configConfirmAdmission, configConfirmOwner:
 				events = append(events, aclConsentEvent{

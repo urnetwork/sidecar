@@ -89,6 +89,8 @@ type ProgramPutArgs struct {
 	Source        RecordSource
 	Confirmed     bool
 	FirstPrompt   string
+	// Exact agent-to-model choices confirmed for this write, independent of archive input.
+	PlanModels map[string]string
 	// Refuses the write while this writer's journal holds a version of the program not yet published, so an edit on
 	// the published newest, such as a star, cannot drop it.
 	NoPending bool
@@ -96,6 +98,9 @@ type ProgramPutArgs struct {
 
 // The member's program view over their verified vault record.
 type ProgramStore struct {
+	// Only a schedule reader may resolve the daemon's verified agents'
+	// incarnation. Personal views and every program edit omit this id.
+	scheduleReader    Id
 	record            *SidecarRecord
 	settings          ProgramSettings
 	definitionStoreId Id
@@ -149,10 +154,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	if err := program.validateDefinition(&self.settings); err != nil {
 		return nil, err
 	}
-	body, err := programBodyOf(&program, args.Replaces, &self.settings)
-	if err != nil {
-		return nil, err
-	}
+	var previous *Program
 	self.record.programWriteLock.Lock()
 	defer self.record.programWriteLock.Unlock()
 	writer := self.record.writer
@@ -204,6 +206,14 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 			return nil, fmt.Errorf("%w: a version changes the program's kind", ErrProgramVersionConflict)
 		}
 		content = []*RecordContentRef{&predecessor.ref}
+		previous = predecessor.version.Program
+	}
+	if err := programPlanSelections(&program, previous, args.Source, args.PlanModels); err != nil {
+		return nil, err
+	}
+	body, err := programBodyOf(&program, args.Replaces, &self.settings)
+	if err != nil {
+		return nil, err
 	}
 	if !history.journalProved {
 		return nil, errors.Join(fmt.Errorf("%w: the writer's journal does not extend the verified vault history",
@@ -429,6 +439,11 @@ func (self *ProgramStore) readableVaultScope() (programVaultScope, error) {
 	writer := self.record.writer
 	auth := writer.auth()
 	memberId, member := auth.Member(writer.sidecarId)
+	if !member && self.scheduleReader != (Id{}) && self.scheduleReader == writer.sidecarId {
+		if owner, vault, ok := recordProgramRunnerVault(auth, self.scheduleReader); ok {
+			return programVaultScope{memberId: owner, vaultId: vault}, nil
+		}
+	}
 	if member {
 		vaultId, ok := auth.Vault(memberId)
 		if ok && !recordIsTeamLog(auth, vaultId) && auth.Consented(vaultId, writer.sidecarId) && auth.Reads(vaultId, writer.sidecarId) {
@@ -558,6 +573,11 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 				return
 			}
 			for _, entry := range log.ordered {
+				if !programScheduleHasHeader(entry) {
+					complete = false
+					clear(history.entries)
+					return
+				}
 				if entry.Kind() != RecordKindProgram {
 					continue
 				}
@@ -681,6 +701,12 @@ func (self *programHistory) addJournal(log *recordReadLog, writer Id, journal *p
 	return pinMatches && highest <= head.Seq && head == journal.head
 }
 
+// Only an exact digest can extend a verified chain. A short slice would
+// panic on conversion and a longer one could conceal a changed link.
+func programChainHeader(entry *RecordReadEntry) bool {
+	return programScheduleHasHeader(entry) && len(entry.Header.Header.GetPrevSha256()) == sha256.Size
+}
+
 // Checks the pin against the remaining writer headers. A missing file can explain a hole, but the exact pinned
 // leaf must survive and every retained adjacent pair must still link, including pairs that arrived out of order.
 func programLivePinAgrees(log *recordReadLog, chain *recordReadChain, head RecordChainHead, pin RecordChainHead) bool {
@@ -692,7 +718,7 @@ func programLivePinAgrees(log *recordReadLog, chain *recordReadChain, head Recor
 		return false
 	}
 	entry := log.leafEntries[pin.Leaf]
-	if entry == nil || entry.State != RecordEntryLive {
+	if !programChainHeader(entry) || entry.State != RecordEntryLive {
 		return false
 	}
 	for seq, leaf := range chain.seqLeafs {
@@ -700,7 +726,7 @@ func programLivePinAgrees(log *recordReadLog, chain *recordReadChain, head Recor
 			continue
 		}
 		entry := log.leafEntries[leaf]
-		if entry == nil || entry.State == RecordEntryForked || chain.forkedLeafs[leaf] {
+		if !programChainHeader(entry) || entry.State == RecordEntryForked || chain.forkedLeafs[leaf] {
 			return false
 		}
 		previous := [sha256.Size]byte(entry.Header.Header.GetPrevSha256())
@@ -717,7 +743,7 @@ func programVerifiedHead(log *recordReadLog, chain *recordReadChain, head Record
 	for seq := head.Seq + 1; seq != 0; seq++ {
 		leaf, held := chain.seqLeafs[seq]
 		entry := log.leafEntries[leaf]
-		if !held || chain.forkedLeafs[leaf] || chain.forkedLeafs[head.Leaf] || entry == nil || entry.State == RecordEntryForked ||
+		if !held || chain.forkedLeafs[leaf] || chain.forkedLeafs[head.Leaf] || !programChainHeader(entry) || entry.State == RecordEntryForked ||
 			[sha256.Size]byte(entry.Header.Header.GetPrevSha256()) != head.Leaf {
 			break
 		}
@@ -933,7 +959,7 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 		if err != nil {
 			return nil, err
 		}
-		body.Agents = append(body.Agents, &protocol.ProgramAgentBody{SpecJson: spec, Role: agent.Role})
+		body.Agents = append(body.Agents, &protocol.ProgramAgentBody{SpecJson: spec, Role: agent.Role, PlanModelPicked: agent.planModelPicked})
 	}
 	for _, edge := range program.Edges {
 		body.Edges = append(body.Edges, &protocol.ProgramEdgeBody{From: edge.From, To: edge.To, Kind: edge.Kind})
@@ -1020,7 +1046,7 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 	source := RecordSource(header.GetSource())
 	switch source {
 	case RecordSourceObserved:
-		if body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() || hasWork {
+		if slices.ContainsFunc(body.GetAgents(), func(agent *protocol.ProgramAgentBody) bool { return agent.GetPlanModelPicked() }) || body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() || hasWork {
 			return nil, ErrProgramInvalid
 		}
 	case RecordSourceApprover:
@@ -1104,7 +1130,10 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 			Hedge: definition.Hedge, Name: definition.Name, Model: definition.Model, Profile: definition.Profile,
 			Tools: definition.Tools, Budget: definition.Budget, Instructions: definition.Instructions,
 		}
-		program.Agents = append(program.Agents, ProgramAgent{Spec: spec, Role: agent.GetRole()})
+		if agent.GetPlanModelPicked() && !ProgramPlanModel(spec.Model) {
+			return nil, ErrProgramInvalid
+		}
+		program.Agents = append(program.Agents, ProgramAgent{Spec: spec, Role: agent.GetRole(), planModelPicked: agent.GetPlanModelPicked()})
 	}
 	for _, edge := range body.GetEdges() {
 		program.Edges = append(program.Edges, ProgramEdge{From: edge.GetFrom(), To: edge.GetTo(), Kind: edge.GetKind()})

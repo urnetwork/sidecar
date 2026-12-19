@@ -400,7 +400,7 @@ func (self *ServiceComponent) dispatch(ctx context.Context, effect *serviceWrite
 		return nil, serviceNotDone(serviceRefusal(ServiceCodeRefused, err, "this device cannot keep the approved call's record"))
 	}
 	testHookBarrier("oauth_action.sending.after", judgment.call.RepoId.String())
-	answer, sent, err := self.send(ctx, judgment, access)
+	answer, sent, err := self.send(ctx, judgment, access, effect.arguments)
 	testHookBarrier("oauth_action.answered.before", judgment.call.RepoId.String())
 	switch {
 	case err != nil && !sent:

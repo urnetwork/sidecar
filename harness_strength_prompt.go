@@ -6,8 +6,8 @@
 //
 //	strong  the skill section is the run's salt line then the sidecar skill, followed by the skills its tools come
 //	        with and the instructions; the profile's whole set where it fits the tool budget, else the small set
-//	weak    the skill section is the run's salt line, the §7.4 prompt verbatim, then the sidecar skill's core (§20.9);
-//	        the small set, bash where the profile serves it, context_edit and tools_load, within the tool budget
+//	weak    the skill section is the run's salt line, the §42.8 prompt verbatim, then the sidecar skill's core (§20.9);
+//	        ur and the profile's primitives and typed boundaries (§42.7), within the tool budget
 //
 // At either strength the person's standing instructions (§33.7) follow the skills; they are the person's text, not the skill,
 // so the tool budget does not count them. They are the same for every agent of the person's on a model and profile, so
@@ -26,14 +26,32 @@ import (
 	"slices"
 )
 
-// The weak prompt, verbatim from DESIGN-COMPUTE §7.4, which the sidecar skill's core follows.
-const harnessWeakPrompt = `You are an agent in the sidecar Harness: a loop that sends this conversation to you, runs the tools you
-call and adds their results. Nothing else is decided for you. How you approach the task and how you use
-your context are yours to manage. Tools that aren't listed load with tools_load. context_edit drops or
-shortens earlier tool results and summarizes finished work; the full record is kept either way. After
-each turn the Harness adds one line: the turn, the context in use, tokens and cost so far, the budget
-left, and the time elapsed. Some actions ask the person first. When the task is done, reply without
-calling a tool, and say what you produced and where.`
+// The same delegation guidance for both profiles and the launch tool (§42.14).
+const harnessDelegation = "Give a part of the work to a child only when it needs its own context, or when running it beside the rest finishes sooner."
+
+// The strong prompt's limits paragraph (§42.11) and the delegation guidance.
+const harnessStrongLimits = `The line after your tool results shows every limit that can end this run: its turns of the cap, its
+budget, its deadline, and its turns without progress once they count. The budget and time shown are
+the run's to use. If the task or environment is broken, use report_problem when available.
+Otherwise explain it in your result.` + "\n\n" + harnessDelegation
+
+// The weak prompt, verbatim from DESIGN-COMPUTE §42.8, which the sidecar skill's core follows.
+const harnessWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.
+Nothing else is decided for you: how you approach the task, the order of the work and how you use your
+context are yours to manage. ur runs sidecar's own commands with the CLI's arguments; ur help lists
+them. Give a part of the work to a child only when it needs its own context, or when running it beside
+the rest finishes sooner. context_edit drops or shortens earlier tool results and summarizes finished
+work; the full record is kept either way. Tools that aren't listed load with tools_load. After each turn
+the Harness adds one line: the turn of the run's cap, the context in use, tokens and cost so far, the
+budget left, the time used of the deadline with its phase, and the turns without progress once they
+count. Those are the limits that can end the run, and the budget and time shown are the run's to use.
+work_plan may mark each step's pass, 1 or later: steps marked 1 are delivered as soon as their checks
+pass, and once they are past due no later step starts until they are; later steps are kept only where
+the checks still pass. In the run's last part no new step starts, and at the deadline later steps stop.
+When you finish, the Harness runs the check the opening note names, and a failure comes back once. File
+what you leave open, a question or unmerged work, with thread_file, and say why. If the task or
+environment is broken, use report_problem when available. Otherwise explain it in your result.
+When the task is done, reply without calling a tool, and say what you produced and where.`
 
 // The tools weak harness declares beside the small set, each where the agent's profile serves it (§7.4): bash only in
 // an enclave's profile, context_edit and tools_load once their tracks register them.
@@ -43,19 +61,27 @@ const (
 	harnessToolToolsLoad   = "tools_load"
 )
 
-// The skill section's text after the salt line for strength: the sidecar skill for strong, the weak prompt and the
-// skill's core for weak.
+// Keep the same guidance in a parent and a restricted child. The tool set
+// enforces the ceiling. The prompt explains the fallback when reporting is unavailable.
 func harnessStrengthSkillText(strength HarnessStrength, skillText string) string {
 	if strength.effective() == HarnessStrengthWeak {
-		return harnessWeakPrompt + "\n\n" + skillText
+		return harnessWeakPrompt + "\n\n" + harnessWeakSkill(skillText)
 	}
-	return skillText
+	return skillText + "\n\n" + harnessStrongLimits
 }
 
-// The tools weak harness starts with: the small set, then its own additions, each named once.
-func harnessWeakToolNames(settings *HarnessSettings) []string {
-	names := slices.Clone(settings.SmallToolNames)
-	for _, name := range []string{harnessToolBash, harnessToolContextEdit, harnessToolToolsLoad} {
+// The profile's initial primitives. A measured typed-tool override restores the profile's small
+// typed set beside the boundaries. The registry and any explicit ceiling can only narrow these names.
+func harnessWeakToolNames(settings *HarnessSettings, profile HarnessProfile, typed bool) []string {
+	names := []string{harnessToolUr}
+	if typed {
+		names = append(names, settings.SmallToolNames...)
+	}
+	tools := []string{"read", "write", "edit"}
+	if profile == HarnessProfileEnclave {
+		tools = []string{harnessToolBash}
+	}
+	for _, name := range append(tools, HarnessToolAgentLaunch, HarnessToolAskPerson, AgentToolWorkPlan, HarnessToolThreadFile, HarnessToolReportProblem, harnessToolContextEdit, harnessToolToolsLoad) {
 		if !slices.Contains(names, name) {
 			names = append(names, name)
 		}
@@ -66,8 +92,8 @@ func harnessWeakToolNames(settings *HarnessSettings) []string {
 // The tools a weak agent in profile starts with (§7.4): harnessWeakToolNames each served by profile, under ceiling's
 // names where the spec gives any, together with the weak prompt and skill within budget. A ceiling naming a tool
 // profile does not serve is refused as for strong; the ceiling's other tools are left for tools_load.
-func newHarnessWeakToolSet(settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile, ceiling []string, skillText string, budget int64) (*harnessToolSet, error) {
-	names := harnessWeakToolNames(settings)
+func newHarnessWeakToolSet(settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile, typed bool, ceiling []string, skillText string, budget int64) (*harnessToolSet, error) {
+	names := harnessWeakToolNames(settings, profile, typed)
 	if 0 < len(ceiling) {
 		for _, name := range ceiling {
 			if _, _, ok := registry.Tool(name, profile); !ok {
@@ -85,6 +111,13 @@ func newHarnessWeakToolSet(settings *HarnessSettings, registry *HarnessToolRegis
 		if available, offered := tool.(HarnessToolAvailable); offered && !available.Available(context.Background()) {
 			continue
 		}
+		if name == harnessToolUr && !typed {
+			if skill := harnessUrSkill(registry, profile, ceiling); skill != nil {
+				owned := *spec
+				owned.Skill = skill
+				spec = &owned
+			}
+		}
 		set.add(name, tool, spec)
 	}
 	if tokens := set.tokens(settings, harnessStrengthSkillText(HarnessStrengthWeak, skillText)); budget < tokens {
@@ -94,11 +127,11 @@ func newHarnessWeakToolSet(settings *HarnessSettings, registry *HarnessToolRegis
 }
 
 // The tools an agent in profile starts with in strength, as the file header says.
-func newHarnessStrengthToolSet(settings *HarnessSettings, registry *HarnessToolRegistry, strength HarnessStrength, profile HarnessProfile, ceiling []string, skillText string, budget int64) (*harnessToolSet, error) {
+func newHarnessStrengthToolSet(settings *HarnessSettings, registry *HarnessToolRegistry, strength HarnessStrength, typed bool, profile HarnessProfile, ceiling []string, skillText string, budget int64) (*harnessToolSet, error) {
 	if strength.effective() == HarnessStrengthWeak {
-		return newHarnessWeakToolSet(settings, registry, profile, ceiling, skillText, budget)
+		return newHarnessWeakToolSet(settings, registry, profile, typed, ceiling, skillText, budget)
 	}
-	return newHarnessToolSet(settings, registry, profile, ceiling, skillText, budget)
+	return newHarnessToolSet(settings, registry, profile, ceiling, harnessStrengthSkillText(strength, skillText), budget)
 }
 
 // The first system message's sections for strength: the skill section with its salt line, the skills the tools come with,

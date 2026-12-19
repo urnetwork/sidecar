@@ -159,7 +159,7 @@ func TestComputeDeleteNetworkDeletesWhatGoesWithTheNetwork(t *testing.T) {
 				"compute_terms":           1,
 				"compute_auto_renew":      2,
 				"compute_abuse_hold":      1,
-				"compute_direct_mismatch": 3,
+				"compute_direct_mismatch": 3, "compute_overrun_question": 2,
 			},
 		}
 		deletedCounts, err := ComputeDeleteNetworkInTx(nil, context.Background(), tx, networkId)
@@ -168,7 +168,7 @@ func TestComputeDeleteNetworkDeletesWhatGoesWithTheNetwork(t *testing.T) {
 		}
 		testDeleteNetworkFenceThenRead(t, tx, networkId)
 		tables := testDeleteNetworkDeletedTables(tx.statements)
-		want := []string{"compute_terms", "compute_auto_renew", "compute_abuse_hold", "compute_direct_mismatch"}
+		want := []string{"compute_terms", "compute_auto_renew", "compute_abuse_hold", "compute_direct_mismatch", "compute_overrun_question"}
 		if !slices.Equal(tables, want) {
 			t.Fatalf("deleted from %v, want %v", tables, want)
 		}

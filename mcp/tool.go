@@ -290,6 +290,17 @@ func mcpRunTool[In, Out any](
 		return nil, nil, false, errMcpNoPolicy
 	}
 
+	if err := sidecar.CheckHumanInput(spec.Name, arguments); err != nil {
+		return nil, nil, false, errMcpInvalidArguments
+	}
+	if call.Session != nil && (spec.Name == "enclave_exec" || spec.Name == "service_call") {
+		call.Session.stateLock.Lock()
+		if call.Session.humanRuns == nil {
+			call.Session.humanRuns = map[[2]sidecar.Id]bool{}
+		}
+		call.Session.humanRuns[[2]sidecar.Id{call.NetworkId, call.RunId}] = true
+		call.Session.stateLock.Unlock()
+	}
 	in, uses, err := mcpDecodeInput[In](inResolved, arguments, spec.MultiUse)
 	if err != nil {
 		return nil, nil, false, err

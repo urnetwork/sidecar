@@ -28,6 +28,7 @@ type harnessJobs struct {
 
 // A single execution, still tied to its originating tool call after promotion.
 type harnessJob struct {
+	schedule   *programScheduledRun
 	early      *harnessEarlyRead
 	agent      *harnessAgent
 	call       *HarnessPiToolCall
@@ -89,6 +90,13 @@ func (self *harnessJobs) fillWithLock(limit int) {
 // This point is reached only after the ordinary approval, tier, profile
 // and key checks, directly before Execute. A parked call never starts a job.
 func (self *harnessJob) begin(ctx context.Context) error {
+	// A queued or promoted call may outlive the reporting turn. Acquire
+	// its reservation before publishing an id or admitting work.
+	schedule := self.agent.run.schedule
+	if err := schedule.enter(); err != nil {
+		return err
+	}
+	self.schedule = schedule
 	jobs := &self.agent.jobs
 	settings := self.agent.harness.settings
 	jobs.stateLock.Lock()
@@ -236,6 +244,9 @@ func (self *harnessJob) publishWithLock() {
 
 // Release capacity and deliver the result exactly once, either inline or as a new message.
 func (self *harnessJob) finish(result *harnessCallResult) {
+	// A delivered result must join the current prompt or start its own
+	// before the scheduler can settle this occurrence.
+	defer self.schedule.leave(nil)
 	jobs := &self.agent.jobs
 	visible := func() bool {
 		jobs.stateLock.Lock()

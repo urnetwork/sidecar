@@ -489,7 +489,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		return nil, err
 	}
 	strength := harnessRecordedStrength(path)
-	toolSet, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
+	controls, err := harnessRecordedSettings(path)
+	if err != nil {
+		return nil, err
+	}
+	toolSet, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
 	}
@@ -564,6 +568,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		lifeCancel:   lifeCancel,
 		model:        resolution.Name,
 		strength:     strength,
+		controls:     controls,
 		idle:         make(chan struct{}),
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,

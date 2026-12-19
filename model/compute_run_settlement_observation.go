@@ -101,6 +101,9 @@ func observeComputeRunSettlement(settings *ComputeLedgerSettings, expected compu
 	if err != nil {
 		return empty, err
 	}
+	if outcome.ServedId != "" && !computeOpTokenValid(outcome.ServedId, settings.CatalogIdMaxByteCount) {
+		return empty, fmt.Errorf("%w: invalid served model", ErrComputeOpArgs)
+	}
 	if op.Outcome != nil {
 		stored := *op.Outcome
 		stored.EndTime, stored.SettleTime = stored.EndTime.UTC(), stored.SettleTime.UTC()
@@ -180,7 +183,7 @@ func parseComputeRunSettlementOutcome(data []byte) (*ComputeOpOutcome, error) {
 	}
 	for name := range fields {
 		switch name {
-		case "units", "amount_nano_usd", "cost_nano_usd", "absorbed_nano_usd", "end_time", "settle_time":
+		case "served_id", "units", "amount_nano_usd", "cost_nano_usd", "absorbed_nano_usd", "end_time", "settle_time":
 		default:
 			return nil, malformed
 		}
@@ -190,6 +193,9 @@ func parseComputeRunSettlementOutcome(data []byte) (*ComputeOpOutcome, error) {
 	}
 	outcome, err := ParseComputeOpOutcome(data)
 	if err != nil {
+		return nil, malformed
+	}
+	if _, present := fields["served_id"]; present && outcome.ServedId == "" {
 		return nil, malformed
 	}
 	if outcome.AmountNanoUsd < 0 || computeLuaMaxExactInteger < outcome.AmountNanoUsd || outcome.CostNanoUsd < 0 ||

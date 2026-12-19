@@ -23,8 +23,7 @@
 //     with the time it passes) and the provider's lookup must answer it unknown, which releases its hold; in progress or
 //     finished is invalid, reason served, and a lookup that fails capacity, reason lookup (§6.6's retries);
 //  9. the settlement key (unavailable where the vault's file does not read);
-//  10. BAL's refusal of a network whose served models did not match twice in 30 days, or after a review (§9.11; model_refused,
-//     reason mismatch), then BAL's direct hold (ComputeDirectLedger): the declared model's worst case against the balance, a budget reservation
+//  10. BAL's provider pause (§44.7), then its direct hold against the balance and a budget reservation
 //     up to the provider's costliest worst case in every applicable budget, the exposure rule, and the operation row
 //     committed (§9.7), refusals answered insufficient_quota (balance, budget, held) or capacity; until BAL-M12-21's
 //     script lands the ledger refuses the path and every authorization answers capacity, reason ledger. On Community
@@ -82,9 +81,9 @@ const (
 	ComputeDirectRefusedCatalog = "catalog"
 	// model_refused: the policy's direct line pins no target, host or receiver for the model.
 	ComputeDirectRefusedPolicy = "policy"
-	// model_refused: BAL refuses the network's direct calls after a review or a second mismatch in 30 days (§9.11),
-	// never its enclaves or TEE calls.
-	ComputeDirectRefusedMismatch = "mismatch"
+	// The broker distinguishes an unanswered pause from the signed stop (§44.6–7).
+	ComputeDirectRefusedPaused  = "provider_paused"
+	ComputeDirectRefusedStopped = "provider_stopped"
 	// capacity: the provider's adapter is not enabled or gated here.
 	ComputeDirectCapacityProvider = "provider"
 	// capacity: K_P's signer is not installed, holds no hotkey for the provider, or did not sign.
@@ -448,6 +447,10 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		request.Unavailable()
 		return
 	}
+	if slices.Contains(rows.GetDirectStopped(), call.name.Provider) {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedStopped})
+		return
+	}
 	gate := sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, settings.infer())
 	if err := gate.Allows(parsed.GetModel(), sidecar.ComputeLabelNone); err != nil {
 		reason := string(sidecar.ComputeModelRuleFloor)
@@ -525,7 +528,7 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		id := caller.MemberId
 		memberId = &id
 	}
-	allowed, err := self.ledger().DirectAllowed(request.Ctx, caller.NetworkId)
+	allowed, err := self.ledger().DirectAllowed(request.Ctx, caller.NetworkId, providerCode)
 	switch {
 	case errors.Is(err, model.ErrComputeHoldPathUnbuilt):
 		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLedger, RetryAfter: settings.DirectCapacityRetryAfter})
@@ -534,7 +537,7 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		request.Unavailable()
 		return
 	case !allowed:
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedMismatch})
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedPaused})
 		return
 	}
 	held, err := self.ledger().Hold(request.Ctx, &ComputeDirectHoldRequest{

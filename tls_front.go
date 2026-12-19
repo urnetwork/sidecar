@@ -56,6 +56,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -236,8 +237,8 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 		CookiePartByteCount:        3840,
 		LinkCookieLifetime:         12 * time.Hour,
 		LinkTokenMaxByteCount:      4 * 1024,
-		VisitorTokenLifetime:       5 * time.Minute,
-		VisitorTokenReuse:          1 * time.Minute,
+		VisitorTokenLifetime:       tlsVisitorTokenMaxLifetime,
+		VisitorTokenReuse:          tlsVisitorTokenMaxReuse,
 		VisitorTokenCacheMaxCount:  4096,
 		InviteMaxCount:             DefaultAclTlsBlockSettings().InviteMaxCount,
 		ChargeGrantMaxByteCount:    DefaultTlsChargeGrantSettings().MaxByteCount,
@@ -280,6 +281,8 @@ func (self *TlsFrontSettings) validate() error {
 		return fmt.Errorf("%w: a tls front count is positive", errInvalidSettings)
 	case self.CookiePartByteCount != DefaultTlsFrontSettings().CookiePartByteCount:
 		return fmt.Errorf("%w: the cookie part width is fixed across listeners", errInvalidSettings)
+	case tlsVisitorTokenMaxLifetime < self.VisitorTokenLifetime || tlsVisitorTokenMaxReuse < self.VisitorTokenReuse:
+		return fmt.Errorf("%w: a visitor token exceeds its lifetime or reuse limit", errInvalidSettings)
 	case self.VisitorTokenLifetime < self.VisitorTokenReuse:
 		return fmt.Errorf("%w: a visitor token is reused within its life", errInvalidSettings)
 	case MaxCallTimeout < self.ChargeBindTimeout:
@@ -508,9 +511,15 @@ type TlsFrontArgs struct {
 	// The certificate this device presents for a visitor's server name, on its own key (Sidecar.TlsDeviceCertificate
 	// for the names that cover it).
 	Certificate func(serverName string) (*tls.Certificate, error)
-	// The tls namespace of this network's keychain.ur, which holds the root sessions are sealed under and visitor tokens
-	// signed under.
+	// The tls namespace of this network's keychain.ur, which holds the root sessions are sealed under.
 	Secrets SidecarSecrets
+	// Per-network private TLS directory on the desktop. Empty refuses signed-in proxy requests,
+	// except when an in-process service provides its own dialer and verifies using this front.
+	VisitorTokenDirectory string
+	// Explicitly binds a trusted in-process DialTarget to VerifyVisitorToken. Never set for a remote service.
+	VisitorTokenInProcess bool
+	// Supplies verified grant changes for immediate retirement without waiting for the next request.
+	visitorConfig *ConfigClient
 	// The edge-login issuer, SidecarSettings.AuthUrl: absolute, no trailing slash. Empty refuses every sign-in, under
 	// members, members-device, accounts and invited alike.
 	IssuerUrl string
@@ -570,6 +579,8 @@ type TlsFront struct {
 	charges   *tlsChargeBinds
 	reach     *tlsReachReceipts
 	http      *tlsHttpFront
+	// Successful visitor handshakes using an older group, for Publish (§13.7).
+	olderTlsSessionCount atomic.Uint64
 	// a visitor's dial failed, so the probe runs early
 	probeWake chan struct{}
 	// closed once runProbe has returned
@@ -607,9 +618,22 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 	if err != nil {
 		return nil, err
 	}
-	tokens, err := newTlsVisitorTokens(args.Secrets, settings)
-	if err != nil {
-		return nil, err
+	var service *TlsVisitorService
+	address, _ := netip.ParseAddrPort(target.LocalAddress)
+	if !args.VisitorTokenInProcess || args.DialTarget == nil || args.VisitorTokenDirectory != "" || (target.LocalAddress != tlsListenerTargetAddress && !address.Addr().IsLoopback()) {
+		service = &TlsVisitorService{Name: target.Name, LocalAddress: target.LocalAddress}
+		if !args.VisitorTokenInProcess && args.NetworkId != (Id{}) && filepath.Base(args.VisitorTokenDirectory) == args.NetworkId.String() {
+			service.Directory = args.VisitorTokenDirectory
+		}
+	}
+	tokens := newTlsVisitorTokens(settings, service)
+	if custom := args.Custom; custom != nil {
+		tokens.customWatch = func(origin string) <-chan struct{} {
+			if target.serves(tlsVisitorOrigin(origin, target)) {
+				return nil
+			}
+			return custom.CustomChanged()
+		}
 	}
 	dialTarget := args.DialTarget
 	if dialTarget == nil {
@@ -677,9 +701,15 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 	self.device = newTlsMembersDevice(self)
 	self.charges = &tlsChargeBinds{front: self}
 	self.http = newTlsHttpFront(self, args.Limits)
+	if args.visitorConfig != nil {
+		remove := args.visitorConfig.AddEntryCallback(func(entry *SidecarAuthorityEntry) {
+			self.wakeUpdates()
+		})
+		context.AfterFunc(frontCtx, remove)
+	}
 	go self.run()
 	go self.runProbe()
-	if self.updateTls != nil {
+	if self.updateTls != nil || args.Custom != nil || args.visitorConfig != nil || (service != nil && service.Directory != "") {
 		go self.runUpdates()
 	} else {
 		close(self.updatesDone)
@@ -771,8 +801,11 @@ func (self *TlsFront) runUpdates() {
 		}
 		now := self.clock.Now()
 		update, next := self.update(now)
+		if end := self.refreshVisitorTokens(update, now); !end.IsZero() && (next.IsZero() || end.Before(next)) {
+			next = end
+		}
 		retry := false
-		if !update.equal(sent) {
+		if self.updateTls != nil && !update.equal(sent) {
 			if err := self.updateTls(update); err != nil {
 				retry = true
 			} else {
@@ -911,13 +944,13 @@ func (self *TlsFront) Close() error {
 		return nil
 	}
 	self.cancel()
+	self.tokens.close()
 	err := self.listener.Close()
 	self.http.close()
 	for _, conn := range conns {
 		conn.reset(protocol.StreamResetCode_RST_CANCELLED)
 	}
 	self.reach.close()
-	self.tokens.close()
 	return err
 }
 
@@ -932,6 +965,12 @@ func (self *TlsFront) run() {
 		}
 		go self.serve(socketConn)
 	}
+}
+
+// The number of visitor sessions on this front that negotiated an older TLS
+// group (§13.7). No visitor or request data accompanies this local count.
+func (self *TlsFront) OlderTlsSessionCount() uint64 {
+	return self.olderTlsSessionCount.Load()
 }
 
 // One stream, from step 1 to its end.
@@ -958,6 +997,9 @@ func (self *TlsFront) serve(socketConn *SocketConn) {
 	defer conn.close()
 	if !conn.handshake(self.ctx) {
 		return
+	}
+	if conn.route != tlsFrontRouteAcme && !isServiceKeyExchangeGroup(conn.ConnectionState().CurveID) {
+		self.olderTlsSessionCount.Add(1)
 	}
 	switch conn.route {
 	case tlsFrontRouteRaw:

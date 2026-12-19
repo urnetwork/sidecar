@@ -30,6 +30,7 @@ func TestProgramProtoFields(t *testing.T) {
 		{message: &ProgramBody{}, name: "template_json", number: 16},
 		{message: &ProgramBody{}, name: "import_json", number: 17},
 		{message: &ProgramBody{}, name: "starting_prompt", number: 18},
+		{message: &ProgramAgentBody{}, name: "plan_model_picked", number: 3},
 		{message: &ProgramScheduleBody{}, name: "last_time_millis", number: 15},
 		{message: &ProgramScheduleBody{}, name: "narrowed_scope_json", number: 16},
 		{message: &ProgramShareBody{}, name: "revoked_millis", number: 12},

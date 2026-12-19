@@ -757,6 +757,17 @@ func (self *bridgePolicyState) servesExit(now time.Time) bool {
 	return false
 }
 
+// A sidecar's client can fall out of the compiled subjects after revocation
+// or belong to another island. Only an unmarked client can inherit the
+// untagged rows when there is no match (QD-1872).
+func (self *bridgePolicyState) sdkSubject(flow *connect.EgressFlow) *bridgePolicySubject {
+	subject := self.subjectByClientId[flow.SourceSubject]
+	if subject == nil && !flow.SourceSubjectSidecarHeld {
+		return self.otherClient
+	}
+	return subject
+}
+
 // The decision for one flow (bridge_egress.go's table, then this file's).
 func (self *bridgePolicyState) resolve(
 	profile BridgePolicyProfile,
@@ -795,10 +806,8 @@ func (self *bridgePolicyState) resolve(
 
 	var subject *bridgePolicySubject
 	if sdk {
-		subject = self.subjectByClientId[flow.SourceSubject]
-		if subject == nil {
-			subject = self.otherClient
-		} else if !subject.admitted {
+		subject = self.sdkSubject(flow)
+		if subject == nil || !subject.admitted {
 			return deny
 		}
 	} else {

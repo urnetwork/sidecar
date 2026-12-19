@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"encoding/json"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -25,7 +26,7 @@ func recordFileBodyKind(kind RecordKind) bool {
 // A local reader holds the kind's message separately from an agent's
 // signed wrapper. Check the committed original and the exact field source.
 // A body unavailable for inspection cannot be streamed as a raw opening.
-func recordFileBodyAllowed(auth RecordAuthView, entry *RecordReadEntry) bool {
+func recordFileBodyAllowed(auth RecordAuthView, entry *RecordReadEntry, record *SidecarRecord) bool {
 	if !recordFileBodyKind(entry.Kind()) || entry.State == RecordEntryErased {
 		return true
 	}
@@ -39,7 +40,7 @@ func recordFileBodyAllowed(auth RecordAuthView, entry *RecordReadEntry) bool {
 		Header: entry.SignedBytes, Salt: entry.Salt, Body: entry.CommittedBody(), Version: recordOpeningVersion(entry.Version),
 	})
 	return err == nil && len(opened.Salt) != 0 && opened.Header.Kind() == entry.Kind() &&
-		bytes.Equal(opened.Header.Bytes, entry.Header.Bytes) && recordFileOpeningAllowed(auth, opened, entry.Body)
+		bytes.Equal(opened.Header.Bytes, entry.Header.Bytes) && recordFileOpeningAllowed(auth, opened, entry.Body, record)
 }
 
 // The fields of an agent envelope or an opening occur once. A decoder
@@ -72,8 +73,25 @@ func recordFileEnvelope(body []byte, agent bool) bool {
 
 // Recheck the signed writer and read by the version the opening states.
 // An optional local field source must be the exact message that opens.
-func recordFileOpeningAllowed(auth RecordAuthView, opened *RecordOpened, fields []byte) bool {
+func recordFileOpeningAllowed(auth RecordAuthView, opened *RecordOpened, fields []byte, record *SidecarRecord) bool {
 	kind := opened.Header.Kind()
+	// Neither a packet nor a copy proves a piece's parent. Require the
+	// exact authenticated original and an independent local parent.
+	if kind == RecordKindSessionBlob && len(opened.Salt) != 0 && fields == nil {
+		if auth == nil || record == nil || record.reader == nil || record.writer == nil {
+			return false
+		}
+		logId := recordIdOf(opened.Header.Header.GetLogId())
+		if !auth.Reads(logId, record.writer.sidecarId) {
+			return false
+		}
+		id := recordIdOf(opened.Header.Header.GetEntryId())
+		local, _ := record.reader.EntriesOfKinds(logId, 0, RecordKindSessionEntry, RecordKindSessionBlob)
+		entry := recordDisclosurePieces(auth, logId, []Id{id}, local)[id]
+		return entry != nil && recordOpeningVersion(entry.Version) == recordOpeningVersion(opened.Version) &&
+			bytes.Equal(entry.SignedBytes, opened.SignedBytes) && bytes.Equal(entry.Salt, opened.Salt) &&
+			bytes.Equal(entry.CommittedBody(), opened.Body)
+	}
 	if !recordFileBodyKind(kind) || len(opened.Salt) == 0 {
 		return true
 	}
@@ -106,7 +124,7 @@ func recordFileOpeningAllowed(auth RecordAuthView, opened *RecordOpened, fields 
 				return false
 			}
 			inner, err := VerifyRecordOpening(opening)
-			if err != nil || inner.Header.Kind() == RecordKindCopy || !recordFileOpeningAllowed(auth, inner, nil) {
+			if err != nil || inner.Header.Kind() == RecordKindCopy || !recordFileOpeningAllowed(auth, inner, nil, record) {
 				return false
 			}
 			body = body[size+count:]
@@ -123,7 +141,22 @@ func recordFileOpeningAllowed(auth RecordAuthView, opened *RecordOpened, fields 
 	case *protocol.ToolCallBody:
 		return len(typed.Links) == 0
 	case *protocol.SessionEntryBody:
-		return len(typed.Links) == 0
+		// A shadowed item or unknown part can survive in the exact wire
+		// bytes even though it is absent from the decoded projection.
+		node := &protocol.SessionEntryBody{}
+		if (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, node) != nil {
+			return false
+		}
+		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(node)
+		return err == nil && bytes.Equal(encoded, body) && len(typed.Links) == 0 &&
+			(len(node.Item) == 0 || json.Valid(node.Item)) && (fields != nil || recordSessionOriginalAllowed(body))
 	}
 	return false
+}
+
+// An opening must contain the exact committed bytes. A detached redaction
+// can supply a query or export, but never an original in a disclosure.
+func recordSessionOriginalAllowed(body []byte) bool {
+	_, count, err := (scrubHistory{}).projectHistoryFields(RecordKindSessionEntry, body)
+	return err == nil && count == 0
 }

@@ -201,7 +201,7 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	}
 
 	// 2: a standing grant, in an untainted run alone, for an action that is no template
-	if !tainted && !isTemplate && self.standingCovers(action, stored, now) {
+	if !tainted && !isTemplate && !self.scheduled(ctx, action) && self.standingCovers(action, stored, now) {
 		effectRef, runErr := action.Effect.Run(ctx, nil)
 		action.Outcome = approvalOutcomeOfRun(effectRef, runErr, false)
 		return nil
@@ -308,7 +308,13 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 			return approvalId, nil
 		}
 	}
-	if self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
+	scheduled := self.scheduled(ctx, action)
+	if scheduled && !tainted && template == nil {
+		if id, decided, err := self.standingRequest(ctx, action, stored); err != nil || decided {
+			return id, err
+		}
+	}
+	if !scheduled && self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
 		// DESIGN-COMPUTE §27.9: the device's classifier decides first; an ask files below for the person
 		approvalId, decided, err := self.autoRequest(ctx, filed, filedStored, tainted)
 		if err != nil {
@@ -321,6 +327,9 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 	request, err := self.router.findOrFile(ctx, filed, filedStored, tainted)
 	if err != nil {
 		return Id{}, err
+	}
+	if scheduled {
+		return Id{}, &ApprovalPendingError{ApprovalId: request.ApprovalId()}
 	}
 	if storedSigned := self.harnessDecision(ctx, filed, request); storedSigned != nil {
 		harnessApprovalId, err := self.inbox.Receive(ctx, storedSigned)
@@ -567,4 +576,21 @@ func (self *ApprovalInbox) freshStatus(ctx context.Context, approvalId Id) (*App
 		}
 	}
 	return self.Status(approvalId)
+}
+
+// Only the local scheduler installs this marker. Its only effect at the
+// ordinary gate is to prohibit a general grant or an automated decision.
+type approvalScheduleContextKey struct{}
+
+// The current launch and its durable run file both carry the restriction.
+// A resumed call may have a new context. It still waits for a person.
+func (self *ApprovalGate) scheduled(ctx context.Context, action *SidecarAction) bool {
+	if ctx.Value(approvalScheduleContextKey{}) != nil {
+		return true
+	}
+	if action == nil || action.RunId == nil {
+		return false
+	}
+	view, ok := self.args.Runs.(interface{ RunScheduled(Id) bool })
+	return ok && view.RunScheduled(*action.RunId)
 }

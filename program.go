@@ -55,6 +55,8 @@ type Program struct {
 type ProgramAgent struct {
 	Spec HarnessAgentSpec
 	Role string
+	// Read only from an approver-authored personal record. Never exported.
+	planModelPicked bool
 }
 
 // A launch or message between named agents.

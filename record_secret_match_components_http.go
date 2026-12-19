@@ -10,3 +10,8 @@ package sidecar
 func loadSidecarComponentKeyCredentials(secrets SidecarSecrets) ([][]byte, error) {
 	return nil, nil
 }
+
+// This leg has no listener or published TLS front.
+func (self *Sidecar) tlsVisitorCredentials() [][]byte {
+	return nil
+}

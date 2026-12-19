@@ -1,0 +1,375 @@
+//go:build !ios_extension
+
+// QD-2051. The record writer tends one bounded page per pass. No device
+// reads another holder's log or adopts a Team member's private decisions.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A cursor belongs to one unchanged, complete, already verified reader.
+// It contains no open bodies and is never used as a holder confirmation.
+type scrubReviewPage struct {
+	log      *recordReadLog
+	revision uint64
+	count    int
+	from     int
+}
+
+// A Team notice waiting for an authenticated route. Keep it in memory
+// with the verified reader only. No value, HMAC, path, label or free text.
+type scrubTeamFlag struct {
+	entry     Id
+	field     string
+	recipient Id
+}
+
+// Owned by the serial record loop. A revision or grant change restarts
+// the pass, and first sightings are idempotent under the sealed list's key.
+type scrubRuleReview struct {
+	owner    *Sidecar
+	record   *SidecarRecord
+	list     *RedactionList
+	pin      *bridge.AuthPin
+	vault    scrubReviewPage
+	team     scrubReviewPage
+	decision uint64
+	flags    map[scrubTeamFlag]bool
+}
+
+// An ordinary enrolled reader wakes its writer after a pinned read. The
+// hook never opens a view or starts another sync. An unchanged sync sends
+// no wake, so a write pass cannot keep waking itself.
+func (self *SidecarRecord) wakeHistory() func(context.Context, Id) {
+	woken := map[Id]uint64{}
+	return func(ctx context.Context, repo Id) {
+		if ctx.Err() != nil {
+			return
+		}
+		writer, reader := self.writer, self.reader
+		auth := writer.auth()
+		vault, own := recordProgramVault(auth, writer.sidecarId)
+		team, _ := recordTeamLogs(auth)
+		if !own || repo != vault && (team == nil || repo != *team) {
+			return
+		}
+		reader.stateLock.Lock()
+		defer reader.stateLock.Unlock()
+		log := reader.logs[repo]
+		if log == nil || !log.complete {
+			return
+		}
+		if revision, seen := woken[repo]; seen && revision == log.searchRevision {
+			return
+		}
+		woken[repo] = log.searchRevision
+		writer.signal()
+	}
+}
+
+// A missing body, locked list or superseded view stays pending until the
+// next pass. Do not start a sync or hold the reader lock during inspection.
+func (self *scrubRuleReview) step(ctx context.Context) {
+	list := self.owner.historyList()
+	writer := self.record.writer
+	auth := writer.auth()
+	member, admitted := auth.Member(writer.sidecarId)
+	vault, ok := recordProgramVault(auth, writer.sidecarId)
+	pin := auth.Pin()
+	if ctx.Err() != nil || list == nil || pin == nil || !admitted || !ok || !auth.Reads(vault, writer.sidecarId) {
+		self.flags = nil
+		return
+	}
+	if self.list != list || !proto.Equal(self.pin, pin) {
+		*self = scrubRuleReview{owner: self.owner, record: self.record, list: list, pin: proto.Clone(pin).(*bridge.AuthPin)}
+	}
+	current := func(repo Id) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		records := &self.owner.records
+		records.stateLock.Lock()
+		same := records.record == self.record && records.redactions == list
+		records.stateLock.Unlock()
+		if !same {
+			return false
+		}
+		now := writer.auth()
+		who, active := now.Member(writer.sidecarId)
+		own, eligible := recordProgramVault(now, writer.sidecarId)
+		return active && who == member && eligible && own == vault && proto.Equal(now.Pin(), self.pin) &&
+			now.Reads(vault, writer.sidecarId) && now.Reads(repo, writer.sidecarId)
+	}
+	if !current(vault) {
+		self.flags = nil
+		return
+	}
+	list.stateLock.Lock()
+	list.historyWake = writer.wake
+	if list.loadWithLock() != nil {
+		list.stateLock.Unlock()
+		return
+	}
+	pending := list.file.RulesVersion < ScrubRulesVersion
+	revision, redacted := list.historyRevision, list.historyRedacted
+	list.stateLock.Unlock()
+	if pending {
+		self.rescan(ctx, vault, current)
+		return
+	}
+	team, _ := recordTeamLogs(auth)
+	config, verified := auth.(*configRecordAuth)
+	if team == nil || !redacted || !verified || !current(*team) {
+		self.flags = nil
+		list.stateLock.Lock()
+		list.teamDeliveryPending = false
+		list.stateLock.Unlock()
+		return
+	}
+	if self.decision != revision || self.flags == nil {
+		self.team = scrubReviewPage{}
+		self.flags = map[scrubTeamFlag]bool{}
+		self.decision = revision
+	}
+	self.teamPage(ctx, *team, member, config, current)
+}
+
+// Capture a stable page from resident bodies. A changed view resets the
+// cursor and discards its private projection before returning any row.
+func (self *scrubReviewPage) page(reader *RecordReader, repo Id, limit int) ([]*RecordReadEntry, bool, bool) {
+	reader.stateLock.Lock()
+	defer reader.stateLock.Unlock()
+	log := reader.logs[repo]
+	if log == nil || !log.complete {
+		return nil, false, false
+	}
+	changed := self.log != log || self.revision != log.searchRevision || self.count != len(log.ordered)
+	if changed {
+		*self = scrubReviewPage{log: log, revision: log.searchRevision, count: len(log.ordered)}
+	}
+	// Bound resident copies by the existing reader budget as well as the
+	// page length. A lease-owned blob or oversized body remains pending.
+	settings := reader.settings
+	if settings == nil {
+		settings = defaultSidecarRecordSettings()
+	}
+	left := int64(settings.ReadBodyByteCount)
+	rows := []*RecordReadEntry{}
+	for _, entry := range log.ordered[self.from:min(self.from+limit, self.count)] {
+		if entry == nil {
+			return nil, false, changed
+		}
+		if int64(len(entry.Body)) > left {
+			if len(rows) == 0 {
+				return nil, false, changed
+			}
+			break
+		}
+		left -= int64(len(entry.Body))
+		rows = append(rows, &RecordReadEntry{
+			LogId: entry.LogId, EntryId: entry.EntryId, Header: entry.Header, State: entry.State,
+			Body: bytes.Clone(entry.Body), BodyGeneric: entry.BodyGeneric, BodyInvalid: entry.BodyInvalid,
+		})
+	}
+	return rows, true, changed
+}
+
+// Do not advance a version over a changed reader.
+func (self *scrubReviewPage) current(reader *RecordReader, repo Id) bool {
+	reader.stateLock.Lock()
+	defer reader.stateLock.Unlock()
+	return self.log != nil && reader.logs[repo] == self.log && self.log.complete &&
+		self.log.searchRevision == self.revision && len(self.log.ordered) == self.count
+}
+
+// Inspect only complete, readable openings in this authorized held log.
+func scrubInspectEntry(repo Id, entry *RecordReadEntry, inspect func(string, []byte) error) error {
+	if entry.LogId != repo || entry.EntryId == (Id{}) || entry.Header == nil || entry.Header.Header == nil {
+		return errScrubHistoryUnreadable
+	}
+	if entry.State.KeyGone() {
+		return nil
+	}
+	if entry.State != RecordEntryLive || entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {
+		return errScrubHistoryUnreadable
+	}
+	_, _, err := (scrubHistory{inspect: inspect, preview: true}).projectHistoryFields(entry.Kind(), entry.Body)
+	return err
+}
+
+// The same stored HMAC identifies a match after an interrupted scan or a
+// restart. Existing decisions and user-entered names are never overwritten.
+func (self *scrubRuleReview) rescan(ctx context.Context, vault Id, current func(Id) bool) {
+	list := self.list
+	reader := self.record.reader
+	rows, ready, _ := self.vault.page(reader, vault, list.settings.HistoryPageCount)
+	if !ready {
+		return
+	}
+	for _, entry := range rows {
+		if ctx.Err() != nil || !current(vault) || !self.vault.current(reader, vault) {
+			return
+		}
+		var matches []scrubCandidate
+		err := scrubInspectEntry(vault, entry, func(_ string, text []byte) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			matches = append(matches, scrubFindCandidates(text, false, list.settings, nil)...)
+			return nil
+		})
+		if err != nil || !current(vault) || !self.vault.current(reader, vault) {
+			return
+		}
+		where := &RedactWhere{Place: entry.Kind().String()}
+		if run, err := IdFromBytes(entry.Header.Header.GetRunId()); err == nil && run != (Id{}) {
+			where.RunId = &run
+		}
+		if !list.reviewMatches(where, matches) {
+			return
+		}
+		self.vault.from++
+	}
+	if self.vault.from < self.vault.count {
+		self.record.writer.signal()
+		return
+	}
+	if !current(vault) || !self.vault.current(reader, vault) {
+		return
+	}
+	list.stateLock.Lock()
+	defer list.stateLock.Unlock()
+	previous := list.file.RulesVersion
+	list.file.RulesVersion = ScrubRulesVersion
+	list.dirty = true
+	if err := list.flushWithLock(); err != nil {
+		list.file.RulesVersion = previous
+		return
+	}
+	list.historyRevision++
+	self.vault = scrubReviewPage{}
+}
+
+// Retain only a new match's permitted metadata. No stale surrounding text
+// from an earlier record, and no synthetic destination or model exposure.
+func (self *RedactionList) reviewMatches(where *RedactWhere, matches []scrubCandidate) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	now := self.clock.Now()
+	for _, candidate := range matches {
+		if candidate.class == ScrubClassPii || len(candidate.value) == 0 {
+			continue
+		}
+		candidate.surroundings = ""
+		_, _, entry := self.considerWithLock(&candidate, where, false, now)
+		if entry == nil {
+			return false
+		}
+		if candidate.class == ScrubClassAlways && entry.State != RedactionStateRedact && !self.file.MandatoryHistory {
+			self.file.MandatoryHistory = true
+			self.historyRedacted = true
+			self.historyRevision++
+			self.dirty = true
+		}
+	}
+	return self.flushWithLock() == nil
+}
+
+// A field in the Team log can be flagged to the current admins and to
+// another author. Never infer a recipient from words inside an entry.
+func (self *RedactionList) prepareTeamFlags(repo, member, author Id, state *ConfigState, entry *RecordReadEntry) (map[scrubTeamFlag]bool, error) {
+	if state.Member(member) == nil || state.Member(author) == nil {
+		return nil, ErrRecordNotReader
+	}
+	recipients := []Id{}
+	for _, id := range state.MemberIds() {
+		if configAdminSignerRole(state.Member(id).GetRole()) || (id == author && author != member) {
+			recipients = append(recipients, id)
+		}
+	}
+	if len(recipients) == 0 {
+		return nil, ErrRecordNotReader
+	}
+	flags := map[scrubTeamFlag]bool{}
+	projection := scrubHistory{RedactionList: self}
+	err := scrubInspectEntry(repo, entry, func(field string, text []byte) error {
+		_, n, err := projection.projectHistory(text)
+		if err != nil || n == 0 {
+			return err
+		}
+		for _, recipient := range recipients {
+			if len(flags) >= self.settings.ListEntryCount {
+				return ErrRedactionListUnavailable
+			}
+			flags[scrubTeamFlag{entry: entry.EntryId, field: field, recipient: recipient}] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return flags, nil
+}
+
+// Work only over the current, held Team reader. On an erasure its
+// revision changes, so any affected notices disappear on the next pass.
+func (self *scrubRuleReview) teamPage(ctx context.Context, repo, member Id, auth *configRecordAuth, current func(Id) bool) {
+	reader, list := self.record.reader, self.list
+	rows, ready, changed := self.team.page(reader, repo, list.settings.HistoryPageCount)
+	if !ready {
+		self.flags = nil
+		return
+	}
+	if changed {
+		self.flags = map[scrubTeamFlag]bool{}
+	}
+	for _, entry := range rows {
+		if ctx.Err() != nil || !current(repo) || !self.team.current(reader, repo) {
+			self.flags = nil
+			return
+		}
+		if !entry.State.KeyGone() {
+			if entry.Header == nil || entry.Header.Header == nil {
+				return
+			}
+			writer, err := IdFromBytes(entry.Header.Header.GetWriterSidecarId())
+			if err != nil {
+				return
+			}
+			author, ok := auth.Member(writer)
+			if !ok {
+				return
+			}
+			flags, err := list.prepareTeamFlags(repo, member, author, auth.state, entry)
+			if err != nil || len(flags) > list.settings.ListEntryCount-len(self.flags) {
+				return
+			}
+			for flag := range flags {
+				self.flags[flag] = true
+			}
+		}
+		self.team.from++
+	}
+	if !current(repo) || !self.team.current(reader, repo) {
+		self.flags = nil
+		return
+	}
+	list.stateLock.Lock()
+	defer list.stateLock.Unlock()
+	if self.decision != list.historyRevision {
+		self.flags = nil
+		return
+	}
+	if self.team.from < self.team.count {
+		self.record.writer.signal()
+	}
+	if len(self.flags) != 0 || self.team.from == self.team.count {
+		list.teamDeliveryPending = len(self.flags) != 0
+	}
+}

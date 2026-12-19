@@ -56,7 +56,10 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 	}
 	order := []string{
 		"compute_charge_overrun", "compute_charge_day_cache_write", "compute_charge_total_cache_write", "compute_tier",
-		"compute_reserve", "compute_reserve_storage", "compute_paygo",
+		"compute_reserve", "compute_reserve_storage", "compute_paygo", "compute_account_credit_expire",
+		"compute_op_x402_topup", "compute_account_storage_warned_lead_days", "compute_account_storage_warned_time",
+		"compute_paygo_setup", "compute_paygo_usage", "compute_paygo_usage_period", "compute_paygo_sub",
+		"compute_charge_declared", "compute_overrun_question", "compute_op_binding", "compute_charge_binding",
 	}
 	for i, id := range order {
 		position, ok := index[id]
@@ -67,17 +70,8 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 			t.Errorf("the step %s does not follow %s", id, order[i-1])
 		}
 	}
-	// Keep the already linked credit, lookup and suspension steps in order before metered billing.
-	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] ||
-		index["compute_account_credit_expire"]+1 != index["compute_op_x402_topup"] ||
-		index["compute_op_x402_topup"]+1 != index["compute_account_storage_warned_lead_days"] ||
-		index["compute_account_storage_warned_lead_days"]+1 != index["compute_account_storage_warned_time"] ||
-		index["compute_account_storage_warned_time"]+1 != index["compute_paygo_setup"] ||
-		index["compute_paygo_setup"]+1 != index["compute_paygo_usage"] ||
-		index["compute_paygo_usage"]+1 != index["compute_paygo_usage_period"] ||
-		index["compute_paygo_usage_period"]+1 != index["compute_paygo_sub"] ||
-		index["compute_paygo_sub"] != len(steps)-1 {
-		t.Errorf("expected paygo, credit expiry, x402, storage warnings and metered billing at the end of the ledger")
+	if index[order[len(order)-1]] != len(steps)-1 {
+		t.Error("the ledger must end with the two binding budget columns")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)
 	for table, printed := range testComputePrintedTables {

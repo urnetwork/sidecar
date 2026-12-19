@@ -74,7 +74,7 @@ func supportServiceResultOf(err error) SupportLogPostResult {
 	var netError net.Error
 	var tlsError *tls.CertificateVerificationError
 	switch {
-	case errors.As(err, &tlsError):
+	case errors.Is(err, ErrServiceTlsUnavailable), errors.As(err, &tlsError):
 		return SupportLogPostResultTlsFailed
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netError) && netError.Timeout()):
 		return SupportLogPostResultTimeout
@@ -153,18 +153,25 @@ type supportService struct {
 	settings *SupportSettings
 }
 
-// A client over httpClient, nil for one of its own that verifies the host's certificate against the system's roots.
+// The operator and device both dial only the pinned host. No environment proxy
+// handles credentials or bodies, and the service TLS rule applies to every dial.
+func NewSupportServiceTransport(timeout time.Duration) http.RoundTripper {
+	return &serviceTlsTransport{transport: &http.Transport{
+		TLSClientConfig:     serviceTlsConfig(nil, DefaultServiceKeyExchangeSettings().Groups),
+		ForceAttemptHTTP2:   true,
+		TLSHandshakeTimeout: timeout,
+	}}
+}
+
+// Keep the caller's transport and timeouts without changing its redirect policy.
+// A redirect can carry the complete original message even if Go strips the token.
 func newSupportService(httpClient *http.Client, settings *SupportSettings) *supportService {
 	if httpClient == nil {
-		httpClient = &http.Client{
-			Transport: &http.Transport{
-				TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
-				ForceAttemptHTTP2:   true,
-				TLSHandshakeTimeout: settings.PostTimeout,
-			},
-		}
+		httpClient = &http.Client{Transport: NewSupportServiceTransport(settings.PostTimeout)}
 	}
-	return &supportService{client: httpClient, settings: settings}
+	client := *httpClient
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	return &supportService{client: &client, settings: settings}
 }
 
 // https://<host><path>, refusing a host that is no DNS name: the policy's host alone, over TLS alone.
@@ -222,6 +229,13 @@ func (self *supportService) call(ctx context.Context, method string, target stri
 		return nil, response.StatusCode, &supportServiceError{result: SupportLogPostResultRateLimited, status: response.StatusCode, retryAfter: retryAfter}
 	case response.StatusCode == http.StatusUnauthorized:
 		return nil, response.StatusCode, &supportServiceError{result: SupportLogPostResultUnauthorized, status: response.StatusCode}
+	case response.StatusCode == http.StatusForbidden:
+		var refusal struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(answer, &refusal) == nil && refusal.Error == string(SupportRefusalPaused) {
+			return nil, response.StatusCode, errors.Join(&supportServiceError{result: SupportLogPostResultClientError, status: response.StatusCode}, supportRefused(SupportRefusalPaused))
+		}
 	case 500 <= response.StatusCode:
 		return nil, response.StatusCode, &supportServiceError{result: SupportLogPostResultServerError, status: response.StatusCode}
 	}

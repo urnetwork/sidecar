@@ -10,7 +10,8 @@
 //	             generation gkm's upkeep keeps, a replaced or lapsed one until 30 days past its not_after (§10.5), and
 //	             a Delegation's reader seed (§7.8); each live agent subkey's Ed25519 seed and private key
 //	             (identity_agent.go, QD-1449); on a leg that runs them, the tls
-//	             component's device key, its pending successor and the front's session root, and every DKIM key smtp
+//	             component's device key, its pending successor, the front's session root, the visitor MAC keys held by
+//	             active listeners and publishes (QD-2170), and every DKIM key smtp
 //	             keeps (record_secret_match_components.go, QD-1449); the connect identity a client generation keeps
 //	             (§5.9's connect_identity): its seed and the keys that derive from it, the sequence certificate's key
 //	             and each provide secret key (record_secret_match_connect.go); and, on a leg that runs compute, the
@@ -199,6 +200,7 @@ func (self *Sidecar) SecretMatcher() (*SecretMatcher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("secret matcher: %w", err)
 	}
+	credentials = append(credentials, self.tlsVisitorCredentials()...)
 	connectCredentials, err := loadSidecarConnectIdentityCredentials(secrets)
 	credentials = append(credentials, connectCredentials...)
 	if err != nil {

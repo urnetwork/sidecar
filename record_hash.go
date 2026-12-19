@@ -228,7 +228,10 @@ func recordIdOf(value []byte) Id {
 
 // A RecordHeader with the bytes it was parsed from: an entry's Signed.body, which its signature and leaf cover.
 type StoredRecordHeader struct {
-	Header *protocol.RecordHeader
+	// Verified schedule runner, derived at the push pin. Never from
+	// the entry body and never part of its signed or hashed bytes.
+	programRunner bool
+	Header        *protocol.RecordHeader
 	// as received, never re-encoded
 	Bytes []byte
 }

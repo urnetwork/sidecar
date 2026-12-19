@@ -59,7 +59,7 @@ As of 2026-12-16: 487 new tests in thirty entries, 248 of them P0, 229 P1 and 10
 | [25](DESIGN-SECOND-PASS.md#25-the-prompt-cache-maximized-to-minimize-cost-co-135-co-136) | The prompt cache, maximized to minimize cost (CO-135 to CO-137) | CACHE-1 to CACHE-25 (25) | 11 | version 0: CACHE-1 to CACHE-3, CACHE-18 and CACHE-23 at M11; CACHE-4 to CACHE-6, CACHE-19 and CACHE-24 at M12a; CACHE-7, CACHE-8, CACHE-10, CACHE-12, CACHE-17 and CACHE-20 to CACHE-22 at M12b; CACHE-11 and CACHE-25 at M13b; wave 5. Second pass, wave 8: CACHE-9 and CACHE-13 to CACHE-16 | entry 21's [TEE-1](INTEGRATION.md#tee-1), its idle step | `patch35_cache.py` |
 | [26](DESIGN-SECOND-PASS.md#26-devices-mail-support-and-model-calls-after-the-december-decisions) | Devices, mail, support and model calls after the December decisions | DEC-1 to DEC-16 (16) | 11 | second pass, wave 8 | [MODEL-7](INTEGRATION.md#model-7), removal by another member | pending in e2e-plan |
 | [27](DESIGN-SECOND-PASS.md#27-peer-identity-tls-sign-in-and-sharing-programs) | Peer identity, TLS sign-in and sharing programs | MERGE-1 to MERGE-17 (17) | 14 | second pass, wave 8 | none | pending in e2e-plan |
-| [28](DESIGN-SECOND-PASS.md#28-first-release-choices-for-compute-mail-and-support) | First-release choices for compute, mail and support | SCOPE-1 to SCOPE-15 (15) | 10 | second pass, wave 8 | [MAIL-6](INTEGRATION.md#mail-6), [TOOL-3](INTEGRATION.md#tool-3), [ENC-1](INTEGRATION.md#enc-1), [SAFE-1](INTEGRATION.md#safe-1), [HELP-1](INTEGRATION.md#help-1), [HUMAN-6](DESIGN-SECOND-PASS.md#human-6) | pending in e2e-plan |
+| [28](DESIGN-SECOND-PASS.md#28-first-release-choices-for-compute-mail-and-support) | First-release choices for compute, mail and support | SCOPE-1 to SCOPE-15 (15) | 10 | second pass, wave 8 | [MAIL-6](INTEGRATION.md#mail-6), [TOOL-3](INTEGRATION.md#tool-3), [ENC-1](INTEGRATION.md#enc-1), [SAFE-1](INTEGRATION.md#safe-1), [HELP-1](INTEGRATION.md#help-1), [HUMAN-6](INTEGRATION.md#human-6) | pending in e2e-plan |
 | [29](DESIGN-SECOND-PASS.md#29-running-work-in-attached-harnesses-and-managing-integrations) | Running work in attached harnesses and managing integrations | ATTACH-1 to ATTACH-17 (17) | 11 | second pass, wave 8 | none | pending in e2e-plan |
 | [30](DESIGN-SECOND-PASS.md#30-launch-disclosures-team-accounts-and-android-mail) | Launch disclosures, team accounts and Android mail | NOTICE-1 to NOTICE-14 (14) | 11 | second pass, wave 8 | [MERGE-6](INTEGRATION.md#merge-6) | pending in e2e-plan |
 | **All** | | **487** | **248** | | | |
@@ -698,21 +698,21 @@ Each test links to its definition in INTEGRATION.md §10.10 or, until folded, to
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [SCOPE-1](DESIGN-SECOND-PASS.md#scope-1) | The member can end a connection from another platform | **P0** | second pass, on M13b | stack (two device platforms and fake providers) |
-| [SCOPE-2](DESIGN-SECOND-PASS.md#scope-2) | Mail access and sign-in permission are independent | **P0** | second pass, on M13a | stack (local MCP, mail and search fixtures) |
-| [SCOPE-3](DESIGN-SECOND-PASS.md#scope-3) | An older call is distinguishable from a current mismatch | **P0** | second pass, on M11 | stack (recorded calls and renderer fixtures) |
-| [SCOPE-4](DESIGN-SECOND-PASS.md#scope-4) | Enclave checks follow the provider’s actual guarantees | **P0** | second pass, on M14 | stack (fake cloud and room records) |
-| [SCOPE-5](DESIGN-SECOND-PASS.md#scope-5) | Each managing device signs in independently | P1 | second pass, on M14 | stack (two fake desktops and a test cloud) |
-| [SCOPE-6](DESIGN-SECOND-PASS.md#scope-6) | Integration skill edits and sealed configuration have separate effects | P1 | second pass, on M3 | stack (temporary harness files) |
-| [SCOPE-7](DESIGN-SECOND-PASS.md#scope-7) | An attached model belongs to one eligible session | **P0** | second pass, on M11 | stack (fake harnesses and clock) |
-| [SCOPE-8](DESIGN-SECOND-PASS.md#scope-8) | Independent runs have independent request prefixes | **P0** | second pass, on M12b | stack (synthetic remote request recorder) |
-| [SCOPE-9](DESIGN-SECOND-PASS.md#scope-9) | One automatic-approval policy applies to every kind | **P0** | second pass, on M13a | stack (test classifier and two member devices) |
-| [SCOPE-10](DESIGN-SECOND-PASS.md#scope-10) | Sharing and scheduling survive manifest-only import | P1 | second pass, on M13a | stack (island host and two test members) |
-| [SCOPE-11](DESIGN-SECOND-PASS.md#scope-11) | Provider accounting distinguishes payment, capacity and overrun | **P0** | second pass, on M12a | stack (simulated provider, wallet and accounting tables) |
-| [SCOPE-12](DESIGN-SECOND-PASS.md#scope-12) | Feature defaults grant no personal permission | **P0** | second pass, on M11 | stack (test network head and approval recorder) |
-| [SCOPE-13](DESIGN-SECOND-PASS.md#scope-13) | Registry changes preserve existing component codes | P1 | second pass, on M11 | stack (two fixture registries and canary drivers) |
-| [SCOPE-14](DESIGN-SECOND-PASS.md#scope-14) | A support conversation works with human triage alone | **P0** | second pass, on M13a | stack (local feedback service and test policy) |
-| [SCOPE-15](DESIGN-SECOND-PASS.md#scope-15) | The web client uses one engine for local inference and classification | P1 | second pass, on M13a | stack (local engine fixture and scripted browser) |
+| [SCOPE-1](INTEGRATION.md#scope-1) | The member can end a connection from another platform | **P0** | second pass, on M13b | stack (two device platforms and fake providers) |
+| [SCOPE-2](INTEGRATION.md#scope-2) | Mail access and sign-in permission are independent | **P0** | second pass, on M13a | stack (local MCP, mail and search fixtures) |
+| [SCOPE-3](INTEGRATION.md#scope-3) | An older call is distinguishable from a current mismatch | **P0** | second pass, on M11 | stack (recorded calls and renderer fixtures) |
+| [SCOPE-4](INTEGRATION.md#scope-4) | Enclave checks follow the provider’s actual guarantees | **P0** | second pass, on M14 | stack (fake cloud and room records) |
+| [SCOPE-5](INTEGRATION.md#scope-5) | Each managing device signs in independently | P1 | second pass, on M14 | stack (two fake desktops and a test cloud) |
+| [SCOPE-6](INTEGRATION.md#scope-6) | Integration skill edits and sealed configuration have separate effects | P1 | second pass, on M3 | stack (temporary harness files) |
+| [SCOPE-7](INTEGRATION.md#scope-7) | An attached model belongs to one eligible session | **P0** | second pass, on M11 | stack (fake harnesses and clock) |
+| [SCOPE-8](INTEGRATION.md#scope-8) | Independent runs have independent request prefixes | **P0** | second pass, on M12b | stack (synthetic remote request recorder) |
+| [SCOPE-9](INTEGRATION.md#scope-9) | One automatic-approval policy applies to every kind | **P0** | second pass, on M13a | stack (test classifier and two member devices) |
+| [SCOPE-10](INTEGRATION.md#scope-10) | Sharing and scheduling survive manifest-only import | P1 | second pass, on M13a | stack (island host and two test members) |
+| [SCOPE-11](INTEGRATION.md#scope-11) | Provider accounting distinguishes payment, capacity and overrun | **P0** | second pass, on M12a | stack (simulated provider, wallet and accounting tables) |
+| [SCOPE-12](INTEGRATION.md#scope-12) | Feature defaults grant no personal permission | **P0** | second pass, on M11 | stack (test network head and approval recorder) |
+| [SCOPE-13](INTEGRATION.md#scope-13) | Registry changes preserve existing component codes | P1 | second pass, on M11 | stack (two fixture registries and canary drivers) |
+| [SCOPE-14](INTEGRATION.md#scope-14) | A support conversation works with human triage alone | **P0** | second pass, on M13a | stack (local feedback service and test policy) |
+| [SCOPE-15](INTEGRATION.md#scope-15) | The web client uses one engine for local inference and classification | P1 | second pass, on M13a | stack (local engine fixture and scripted browser) |
 
 ### Entry 29. Running work in attached harnesses and managing integrations
 

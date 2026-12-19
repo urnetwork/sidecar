@@ -51,12 +51,15 @@ const (
 // One provider's three dollar totals for the day. NeedsReview applies to a comparable bill whose absolute gap
 // exceeds BillGapBasisPoints of the absolute charge total. A nonzero bill against zero charges needs review.
 type ComputeProviderReconcileDay struct {
-	Provider      ComputeProviderCode
-	CostNanoUsd   int64
-	PaidNanoUsd   int64
-	BilledNanoUsd *int64
-	BillBasis     ComputeReconcileBillBasis
-	NeedsReview   bool
+	// Aggregate direct overruns for the day. Neither a network identifier nor an expense.
+	OverrunCount   int64
+	OverrunNanoUsd int64
+	Provider       ComputeProviderCode
+	CostNanoUsd    int64
+	PaidNanoUsd    int64
+	BilledNanoUsd  *int64
+	BillBasis      ComputeReconcileBillBasis
+	NeedsReview    bool
 }
 
 // One provider's realized margin for a completed ISO week. MarginNanoUsd is cost less dollars paid. The rate is
@@ -118,11 +121,13 @@ type computeReconcileProviderDay struct {
 }
 
 type computeReconcileTotals struct {
-	daily      bool
-	cost       int64
-	paid       int64
-	weeklyCost big.Int
-	weeklyPaid big.Int
+	overrunCount   int64
+	overrunNanoUsd int64
+	daily          bool
+	cost           int64
+	paid           int64
+	weeklyCost     big.Int
+	weeklyPaid     big.Int
 }
 
 // Compares the caller's UTC day once it has closed as of asOf. An incomplete charge or payment window suppresses
@@ -204,6 +209,10 @@ func (self *GammaReconciler) Reconcile(ctx context.Context, day time.Time, asOf 
 		if err := add(row.Provider, row.Day, row.CostNanoUsd, seen, false); err != nil {
 			return nil, err
 		}
+		if total := totals[ComputeProviderCode(row.Provider)]; total != nil && row.Day.Equal(day) {
+			total.overrunCount = row.OverrunCount
+			total.overrunNanoUsd = row.OverrunNanoUsd
+		}
 	}
 	clear(seen)
 	for _, row := range paymentDays {
@@ -242,6 +251,7 @@ func (self *GammaReconciler) Reconcile(ctx context.Context, day time.Time, asOf 
 			}
 			billed, basis := self.bill(ctx, provider, day)
 			entry := ComputeProviderReconcileDay{
+				OverrunCount: total.overrunCount, OverrunNanoUsd: total.overrunNanoUsd,
 				Provider: provider, CostNanoUsd: total.cost, PaidNanoUsd: total.paid, BilledNanoUsd: billed, BillBasis: basis,
 			}
 			if billed != nil {

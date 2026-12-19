@@ -20,7 +20,8 @@ import (
 // are accepted in command arguments.
 const urPlanUsage = "  ur plan ls [--json] [--network=<net>]\n" +
 	"  ur plan connect (chatgpt | grok) [--network=<net>]\n" +
-	"  ur plan disconnect <id> [--network=<net>]\n" +
+	"  ur plan connect google [--on=<machine>] [--network=<net>]\n" +
+	"  ur plan disconnect <id> [--on=<machine>] [--network=<net>]\n" +
 	"  ur plan replace <id> [--network=<net>]\n" +
 	"  ur plan enclave <enclave-id> (on | off) [--network=<net>]\n" + urPlanGatewayUsage
 
@@ -46,6 +47,22 @@ func runUrPlan(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		for _, view := range views {
 			state := string(view.State)
+			if machine := view.Managed; machine != nil {
+				cli.printf("google  %s  %s  version %s  running %d  queued %d\n", sidecar.HarnessSanitizeLine(machine.ManagedHost), sidecar.HarnessSanitizeLine(machine.Account), sidecar.HarnessSanitizeLine(machine.Version), machine.Running, machine.Queued)
+				for _, limit := range machine.Limits {
+					cli.printf("  %s  %.0f%% of %s left, resets %s\n", sidecar.HarnessSanitizeLine(limit.Group), 100*limit.Left, sidecar.HarnessSanitizeLine(limit.Window), limit.Resets.UTC().Format(time.RFC3339))
+				}
+				if machine.Credits {
+					cli.printf("AI credits on: Google charges them past your plan's limit\n")
+				}
+				if machine.Workspace {
+					cli.printf("Your administrator sets the data terms for this Workspace account.\n")
+				}
+				if view.Waiting != "" {
+					cli.printf("  %s\n", sidecar.HarnessSanitizeLine(view.Waiting))
+				}
+				continue
+			}
 			if view.Waiting != "" {
 				state += " " + view.Waiting
 			}
@@ -63,6 +80,16 @@ func runUrPlan(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	if urOptionBool(options, "grok") {
 		args.Id = sidecar.PlanIdGrok
+	}
+	if urOptionBool(options, "google") {
+		args.Id = sidecar.PlanIdGoogle
+	}
+	args.Host = urOptionString(options, "--on")
+	if args.Id == sidecar.PlanIdGoogle && !urOptionBool(options, "replace") {
+		return runUrPlanGoogle(ctx, cli, args, urOptionBool(options, "disconnect"))
+	}
+	if args.Host != "" {
+		return errors.New("only Google AI uses a connected machine")
 	}
 	if args.Id != sidecar.PlanIdChatGpt && args.Id != sidecar.PlanIdGrok {
 		return errors.New("a plan is chatgpt or grok")

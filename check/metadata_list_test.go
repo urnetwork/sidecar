@@ -79,6 +79,30 @@ type metadataListAddition struct {
 // words, which CARCH-M12-01 published, with the seventeenth fold's (v75). Each entry here waits for the next fold.
 var metadataListAdditions = []metadataListAddition{
 	{
+		// connect-1 records the platform's sidecar mark alongside the source subject (QD-1872).
+		question: "bridge-d-acl-27-sdk-provider-sidecar-clients",
+		block:    "roles, principal, source subject and source network, the contract class",
+		list:     "roles, principal, source subject, whether that subject is a sidecar client (source_subject_sidecar_held), source network, the contract class",
+	},
+	{
+		// connect-1 includes the Redis retry record and its existing lifetime (QD-1965).
+		question: "connect-c13-subject-seal-request-replay",
+		block:    "the Redis contract-hole projection (existing)",
+		list:     "the Redis contract-hole projection (existing) and the Redis contract_create_request record for retries",
+	},
+	{
+		// connect-1 includes the Redis retry record and its existing lifetime (QD-1965).
+		question: "connect-c13-subject-seal-request-replay",
+		block:    "the contract-hole projection's client pairs",
+		list:     "the contract-hole projection's client pairs, and for a repeated CreateContract the client and request ids, request fingerprint, claim token or created contract facts and seals including the sidecar mark, only the presence of a window delegation",
+	},
+	{
+		// connect-1 includes the Redis retry record and its existing lifetime (QD-1965).
+		question: "connect-c13-subject-seal-request-replay",
+		block:    "projection keys with their contract, and in ops-3's bundles",
+		list:     "projection keys with their contract, and in ops-3's bundles, request claims 20 seconds and created request records one minute by default",
+	},
+	{
 		question: "CO-86", // §15.9.1, including CO-87 and CO-88
 		block:    "e customer's CNAME (§13.8's delegated DNS-01); SCIM changes awa",
 		list:     "e customer's CNAME (§13.8's delegated DNS-01), its mail delegation's state (none, copied or through Domain Connect) and time, its DNS host's Domain Connect provider id, read from the public _domainconnect record, and its DMARC management under Manage for me (off, managed or leaving), with the policy it started from, its step and since when (§15.9.1); SCIM changes awa",
@@ -276,6 +300,24 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "at most 24 h open; charge rows 90 days; prepaid USDC request rows 90 days after settlement or release; daily rollups",
 	},
 	{
+		// The one-use TEE grants and their receipts (compute-1, QD-1966).
+		question: "teep-device-broker-path-grant-store",
+		block:    "compute_usdc_request (MG-C2); Redis {cmp_<network_id>}",
+		list:     "compute_usdc_request and compute_tee_grant (MG-C2); Redis {cmp_<network_id>}",
+	},
+	{
+		// The one-use TEE grants and their receipts (compute-1, QD-1966).
+		question: "teep-device-broker-path-grant-store",
+		block:    "never a direct call's nonce or hash; per call against a prepaid USDC account:",
+		list:     "never a direct call's nonce or hash; for a TEE prepare, the provider-instance-nonce, public key and admission digests and grant times, then a network-request digest, recovery id, operation key, admitted terms, dispatch state, decision and finish time, never a raw key, prompt or answer; per call against a prepaid USDC account:",
+	},
+	{
+		// The one-use TEE grants and their receipts (compute-1, QD-1966).
+		question: "teep-device-broker-path-grant-store",
+		block:    "prepaid USDC request rows 90 days after settlement or release; daily rollups",
+		list:     "prepaid USDC request rows 90 days after settlement or release; unused TEE grants one day past expiry, pending operations through reconciliation, finished receipts 90 days; daily rollups",
+	},
+	{
 		// compute-7 stores the prepaid USDC account under its existing 7-year retention.
 		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
 		block:    "compute_provider_ledger, compute_gamma_op and compute_payout (MG-C2)",
@@ -286,6 +328,31 @@ var metadataListAdditions = []metadataListAddition{
 		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
 		block:    "(QD-1638); per provider, its id, kind, status and gate results and its hourly price reads; and each published version",
 		list:     "(QD-1638); the prepaid USDC account's newest balance in its own unit, with its account and unit ids; per provider, its id, kind, status and gate results and its hourly price reads; and each published version",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "(MG-C1); compute_usdc_request",
+		list:     "(MG-C1); compute_direct_usd_request and compute_usdc_request",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "once its usage matched; per direct provider",
+		list:     "once its usage matched; per call to a provider paid directly: request id, the nano-USD held and served; per direct provider",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "charge rows 90 days; prepaid USDC",
+		list:     "charge rows 90 days; direct USD request rows 90 days after settlement or release; prepaid USDC",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "compute_payout and compute_usdc_account (MG-C2)",
+		list:     "compute_payout, compute_usdc_account and compute_direct_usd_account (MG-C2)",
+	},
+	{
+		question: "teep-m12b-direct-usd-durable-store", // QD-1797
+		block:    "with its account and unit ids; per provider",
+		list:     "with its account and unit ids; the directly paid provider's account: its newest balance and whether its calls are paused, with its account id; per provider",
 	},
 	{
 		// QD-1569: the hosted log waits at its frozen pin until a paid renewal's hand-back completes.
@@ -377,6 +444,126 @@ var metadataListAdditions = []metadataListAddition{
 		question: "tls-signin-br5-atomic-refile-action",
 		block:    "and a dns action's name, type, value and ttl), a requested dial",
 		list:     "and a dns action's name, type, value and ttl, and for a TLS re-file its already-known predecessor grant id and opaque publication nonce as api-7 shows them, QD-1867), a requested dial",
+	},
+	{
+		// support-1's service: the feedback service in a process of its own (QD-1690) and its triage routes with sidecarctl support (QD-1691); SUP-M13-07
+		question: "simplify-plan-feedback-service-home", // QD-1690, QD-1691
+		block:    "service: the feedback service and the triage workspace, FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1)",
+		list:     "service: the feedback service, its own process in the server repo deployed by warp (QD-1690), its triage routes and sidecarctl support over them (QD-1691), FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1)",
+	},
+	{
+		// support-1's store: MG-F1's tables in server's Postgres, the bucket ops names for attachments' bytes, and the service's read counter and stream lease in Redis (QD-1690); SUP-M13-07
+		question: "simplify-plan-feedback-service-home", // QD-1690
+		block:    "store: FB's entries, their events and attachments (FB section 10.4)",
+		list:     "store: FB's entries, their events and attachments (FB section 10.4) in server's Postgres under a migration group of its own, MG-F1, as feedback_entry, feedback_event, feedback_thread and feedback_attachment, the attachments' bytes in the minio bucket ops names; Redis {fbread_<client_id>}, a token's reads in a minute, and {fbstream_<sidecar_id>}, the one event stream a sidecar holds",
+	},
+	{
+		// Keep unconfirmed object removals in support-1 until the bucket confirms absence. QD-1968.
+		question: "sup-m13-07-attachment-cleanup",
+		block:    "feedback_thread and feedback_attachment, the attachments",
+		list:     "feedback_thread, feedback_attachment and feedback_blob_cleanup, the attachments",
+	},
+	{
+		// A coalesced report keeps its own retry key for seven days. QD-1970.
+		question: "sup-m13-07-coalesced-report-retry",
+		block:    "feedback_thread, feedback_attachment and feedback_blob_cleanup, the attachments",
+		list:     "feedback_thread, feedback_attachment, feedback_coalesced_ref and feedback_blob_cleanup, the attachments",
+	},
+	{
+		// support-3's store: the counter's Redis family and its salt, each for 24 hours (QD-1690); SUP-M13-07
+		question: "simplify-plan-feedback-service-home", // QD-1690
+		block:    "store: a rate counter per salted bucket of source addresses",
+		list:     "store: a rate counter per salted bucket of source addresses, Redis {fbsrc_<bucket>}, the bucket an HMAC of the address's /24 or /48 under {fbsalt}, a random salt that lives as long as a counter",
+	},
+	{
+		// QD-1996. Triage attribution and pause state stay outside the member view.
+		question: "sup-m13-09-triage-state",
+		block:    "feedback_coalesced_ref and feedback_blob_cleanup, the attachments",
+		list:     "feedback_coalesced_ref, feedback_blob_cleanup and feedback_pause, the attachments",
+	},
+	{
+		// QD-1996. Triage attribution and pause state stay outside the member view.
+		question: "sup-m13-09-triage-state",
+		block:    "board links; every body, file, bundle and reply",
+		list:     "board links, operator-stated triage author and write identifier, submission pauses by network and optional agent with author and time; every body, file, bundle and reply",
+	},
+	{
+		// QD-1996. Triage attribution and pause state stay outside the member view.
+		question: "sup-m13-09-triage-state",
+		block:    "a client_ref 7 days; a subprocessor support:urnetwork",
+		list:     "a client_ref 7 days, triage author and write identifier until body removal, submission pauses until network removal subject to active holds; a subprocessor support:urnetwork",
+	},
+	{
+		// Keep the fixed category and period only, as the call is booked (§44.4).
+		question: "overrun-second-pass-budget", // QD-1979
+		block:    "the hold, the budget reservation, the catalog version",
+		list:     "the hold, the budget reservation, the category and period of the budget limiting a direct reservation, the catalog version",
+	},
+	{
+		// Keep the fixed category and period only, as the call is booked (§44.4).
+		question: "overrun-second-pass-budget", // QD-1979
+		block:    "what of a direct call's amount ran past its budget reservation, times;",
+		list:     "what of a direct call's amount ran past its budget reservation and the limiting budget's category and period when known, times;",
+	},
+	{
+		// The signed stop is distinct from the broker's unanswered pause (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "the providers allowed, the enclave shapes",
+		list:     "the providers allowed, the direct providers stopped, the enclave shapes",
+	},
+	{
+		// A mismatch alone is advisory. Only an unanswered repeat overrun pauses a provider.
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "a network's direct calls are refused on a reviewed mismatch or a second in 30 days (§9.11)",
+		list:     "a network's direct calls to one provider pause on its second unanswered overrun in 30 days (§44.7)",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "model or shape, units, amount, cost and what URnetwork absorbed of it",
+		list:     "model or shape (served id, and the declared id when different), units, amount, cost and what URnetwork absorbed of it",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "the pay as you go and budget raise routes",
+		list:     "the pay as you go, budget raise and provider decision routes",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup and compute_paygo_usage (MG-C1);",
+		list:     "compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup, compute_paygo_usage and compute_overrun_question (MG-C1);",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "the projection's budget amounts by subject id)",
+		list:     "the projection's budget amounts by subject id and per-provider pauses)",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "what each subject's budgets have spent this UTC day and month (§16.4)",
+		list:     "what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "the compute tiers and pay as you go (§48.5, §48.9)",
+		list:     "the compute tiers and pay as you go (§48.5, §48.9); pause a direct provider until answered (§44.7)",
+	},
+	{
+		// Direct provider decisions and the charges they explain (§44.6–7).
+		question: "overrun-second-pass-provider-state", // QD-1974
+		block:    "a day's counters a day, a month's a month\"",
+		list:     "a day's counters a day, a month's a month; provider questions for the network's life, deleted with the network\"",
+	},
+	{
+		// QD-1561 allows a rows-only reader to distinguish an unpairing from a permanent revocation.
+		question: "storage-plan-paired-row-reason",
+		block:    "admission, revocation and park positions,",
+		list:     "admission, revocation and park positions, the reason for a revocation (SidecarRow.revoke_reason, QD-1561),",
 	},
 }
 

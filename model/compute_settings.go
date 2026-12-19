@@ -208,7 +208,7 @@ type ComputeLedgerSettings struct {
 	// their shortfalls, how far past their budget reservations they may run, at most $5, an overrun its network is
 	// charged (Q-BAL-16 by the owner, QD-1678).
 	DirectExposureNanoUsd int64
-	// §9.11: a second direct-call mismatch within 30 days refuses a network's direct calls. Must be positive.
+	// §44.7: a second unanswered overrun within 30 days pauses that provider. Must be positive.
 	DirectMismatchWindow time.Duration
 	// compute-1's ttl for a direct-call mismatch (QD-1476): 400 days, as disputes, so a review finds it well past the
 	// window; compute_rollup_day deletes it after, and with its network before. Longer than DirectMismatchWindow.

@@ -130,6 +130,27 @@ func gateM2Cases(catalog *Catalog) map[string][]*GateTest {
 		}
 	}
 	cases[fs133.String()] = tests
+	// Run the same messages at their storage, delivery and policy boundaries,
+	// including the alarms and the release inventory that a fake cannot inspect.
+	cases["FS-150"] = append(gateConventionalTests(catalog.Case("FS-150", "")),
+		&GateTest{Repo: "sidecar", Package: ".", Names: []string{
+			"TestGkmUseDeliveryAndForgedReaderKey", "TestGkmLadderRefusesAMissingKey",
+			"TestParseGenRotateRefusesWhatItCannotVerify", "TestRecordReaderRefusesAForgedWriter",
+			"TestRecordIngestConsumesAForgedWriterUnrecorded", "TestPresenceDecisionNeedsTheDevicesSignature",
+			"TestSocketTicketMacIsWhatAdmits", "TestServiceTlsRefusesWeakKeyExchangeAndChains",
+			"TestSidecarSessionsOnX25519MLKEM768Alone", "TestTlsChainKeysAcceptedRefusesA256BitCurve",
+			"TestTlsFrontNegotiatesX25519MLKEM768First", "TestTlsFrontCountsOlderVisitorSessions",
+			"TestMailReceiverCountsOlderSenderSessions", "TestMailDirectListenerCountsAnOlderSender",
+		}},
+		&GateTest{Repo: "sidecar", Package: "./protocol/bridge", Names: []string{"TestShareCertSignedTakesOnlyDoubleKeys", "TestAShareRidesOnlyAShareSignersDelegation"}},
+		&GateTest{Repo: "sidecar", Package: "./gkmservice", Names: []string{"TestGkmReaderKeyRefusedUnlessTheUploadersOwn", "TestGkmReaderKeyUploadLandsAndReadsBack"}},
+		&GateTest{Repo: "sidecar", Package: "./evsservice", Names: []string{"TestPushRefusesAForeignSignatureBeforeAnyRead", "TestCheckSignatureAndTime"}},
+		&GateTest{Repo: "sidecar", Package: "./socketsservice", Names: []string{"TestGateCommunityClaimSignatureIsTheDialers", "TestSocketRegistrationsRefuseAForgedOrMismatchedClaim", "TestSocketFindJudgesFailedTicketsByTheLeaseKey"}},
+		&GateTest{Repo: "sidecar", Package: "./sidecartest/fault", Tags: "sidecar_testhooks", Names: []string{"TestFs102CommunityForged"}},
+		&GateTest{Repo: "sidecar", Package: "./check", Tags: "sidecar_check", Names: []string{"TestHygieneCurveUsesAreListed", "TestHygieneCurveUsesAllStillMatch", "TestHygieneCurveRowsAreSection26"}},
+		&GateTest{Repo: "server", Package: "./tlsedgehost", Stores: true, Names: []string{"TestEdgeClientsSessionsHoldX25519Mlkem768Alone"}},
+		&GateTest{Repo: "server", Package: "./smtpedgehost", Stores: true, Names: []string{"TestEdgeClientsSessionsHoldX25519Mlkem768Alone"}},
+	)
 	return cases
 }
 

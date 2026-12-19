@@ -56,7 +56,9 @@ func (self *harnessTurnRoute) open(ctx context.Context, selection *InferCatalogR
 	if _, ok := self.agent.harness.router.(harnessSelectionRouter); !ok {
 		expected = nil
 	}
-	events, err := self.router.inferObserved(child, &call, expected, &attempt.observed)
+	// Check each actual destination, including an alternate or a hedge.
+	checked := self.agent.liveCheckRequest(&call, selection)
+	events, err := self.router.inferObserved(child, checked, expected, &attempt.observed)
 	if err != nil {
 		cancel()
 		hold.release()
@@ -294,16 +296,7 @@ func (self *harnessAgent) turnRoute(ctx context.Context, request *InferRequest, 
 
 // Replay only the winner's preamble before joining its ordinary stream.
 func (self *harnessTurnAttempt) relay(ctx context.Context, agent *harnessAgent, first *InferEvent, receive func(*InferEvent)) {
-	if self.start != nil {
-		work := agent.beginWorkOperation("working on a turn", false)
-		defer work.finish()
-	}
-	for _, event := range []*InferEvent{self.start, self.attestation, self.usage, first} {
-		if event != nil {
-			receive(event)
-		}
-	}
-	agent.relayInferenceWork(ctx, self.events, "working on a turn", "K-6", receive)
+	agent.relayInferenceWork(ctx, self.events, "working on a turn", "K-6", receive, self.start, self.attestation, self.usage, first)
 }
 
 // Count dispatches independently of the charge that can arrive after cancellation.

@@ -292,6 +292,8 @@ type ComputeBalance struct {
 	// When the free balance expires, a year after the last credit added (DESIGN-SECOND-PASS.md §48.7, D-TIER-39): T7's
 	// and `ur compute status`'s "Credits expire Dec 16, 2027". nil while the rule is not in force.
 	CreditExpireTime *time.Time `json:"credit_expire_time,omitempty"`
+	// The hosted content deadline, only on a suspended billing contact's device (§48.11).
+	StorageDeleteTime *time.Time `json:"storage_delete_time,omitempty"`
 }
 
 // §9.8's two modes, as the balance and auto-renew routes answer them.
@@ -388,9 +390,11 @@ type ComputeChargeRow struct {
 	SidecarId Id  `json:"sidecar_id"`
 	AgentId   *Id `json:"agent_id"`
 	// Whom it counts to; nil for the network's own line.
-	MemberId  *Id    `json:"member_id"`
-	EnclaveId *Id    `json:"enclave_id"`
-	CatalogId string `json:"catalog_id"`
+	MemberId      *Id    `json:"member_id"`
+	EnclaveId     *Id    `json:"enclave_id"`
+	CatalogId     string `json:"catalog_id"`
+	DeclaredId    string `json:"declared_id,omitempty"`
+	BindingBudget string `json:"binding_budget,omitempty"`
 	// §4.6's provider code; 0 for none.
 	Provider int16        `json:"provider"`
 	Units    ComputeUnits `json:"units"`
@@ -624,6 +628,12 @@ type computeBalanceAnswer struct {
 	UpdateTimeMs     *int64                  `json:"update_time_ms"`
 	// Absent while the rule is not in force (§48.7).
 	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms"`
+	// Only the server may select a billing contact. Older answers omit the notice.
+	StorageDeleteTimeMs *int64 `json:"storage_delete_time_ms"`
+	StorageDeleteNotice bool   `json:"storage_delete_notice"`
+	StorageReserve      *struct {
+		HeldBytes int64 `json:"held_bytes"`
+	} `json:"storage_reserve"`
 }
 
 // The legacy renewal state nested in the balance reply.
@@ -745,6 +755,9 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	if answer.CreditExpireTimeMs != nil && *answer.CreditExpireTimeMs <= 0 {
 		return nil, computeReplyError(computeBalanceRoute, "a credit expiry that is no time")
 	}
+	if answer.StorageDeleteTimeMs != nil && (*answer.StorageDeleteTimeMs <= 0 || 9999 < computeTimeOf(*answer.StorageDeleteTimeMs).Year()) {
+		return nil, computeReplyError(computeBalanceRoute, "invalid storage deletion time")
+	}
 	if self.computeSettings().AnswerMaxRowCount < len(answer.AtRiskEnclaveIds) {
 		return nil, computeReplyError(computeBalanceRoute, "past %d enclaves", self.computeSettings().AnswerMaxRowCount)
 	}
@@ -772,6 +785,11 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	if answer.CreditExpireTimeMs != nil {
 		expire := computeTimeOf(*answer.CreditExpireTimeMs)
 		balance.CreditExpireTime = &expire
+	}
+	if answer.StorageDeleteNotice && answer.StorageDeleteTimeMs != nil && answer.StorageReserve != nil &&
+		0 < answer.StorageReserve.HeldBytes && balance.MayBuy && balance.State == ComputeAccountStateSuspended {
+		deadline := computeTimeOf(*answer.StorageDeleteTimeMs)
+		balance.StorageDeleteTime = &deadline
 	}
 	return balance, nil
 }
@@ -896,6 +914,8 @@ type computeChargeAnswer struct {
 	MemberId        *Id                `json:"member_id"`
 	EnclaveId       *Id                `json:"enclave_id"`
 	CatalogId       string             `json:"catalog_id"`
+	DeclaredId      string             `json:"declared_id,omitempty"`
+	BindingBudget   string             `json:"binding_budget,omitempty"`
 	Provider        *int16             `json:"provider"`
 	Units           ComputeUnits       `json:"units"`
 	AmountNanoUsd   *int64             `json:"amount_nano_usd"`
@@ -947,18 +967,24 @@ func (self *SidecarApi) ComputeCharges(ctx context.Context, cursor string) (*Com
 		if row.OverrunNanoUsd < 0 || max(*row.AmountNanoUsd, 0) < row.OverrunNanoUsd {
 			return nil, computeReplyError(computeChargesRoute, "charge %d's overrun past its amount", index)
 		}
+		if !computeBindingBudgetValid(row.BindingBudget) || row.BindingBudget != "" && row.OverrunNanoUsd <= 0 {
+			return nil, computeReplyError(computeChargesRoute, "charge %d binding budget", index)
+		}
+		if row.DeclaredId != "" && !computeCatalogIdValid(row.DeclaredId, settings) {
+			return nil, computeReplyError(computeChargesRoute, "charge %d declared model", index)
+		}
 		if row.CatalogId != "" && !computeCatalogIdValid(row.CatalogId, settings) {
 			return nil, computeReplyError(computeChargesRoute, "charge %d's catalog id", index)
 		}
 		charges.Charges = append(charges.Charges, &ComputeChargeRow{
-			ChargeId:        *row.ChargeId,
-			Kind:            *row.Kind,
-			SubjectRef:      *row.SubjectRef,
-			SidecarId:       *row.SidecarId,
-			AgentId:         computeIdCopy(row.AgentId),
-			MemberId:        computeIdCopy(row.MemberId),
-			EnclaveId:       computeIdCopy(row.EnclaveId),
-			CatalogId:       row.CatalogId,
+			ChargeId:   *row.ChargeId,
+			Kind:       *row.Kind,
+			SubjectRef: *row.SubjectRef,
+			SidecarId:  *row.SidecarId,
+			AgentId:    computeIdCopy(row.AgentId),
+			MemberId:   computeIdCopy(row.MemberId),
+			EnclaveId:  computeIdCopy(row.EnclaveId),
+			CatalogId:  row.CatalogId, DeclaredId: row.DeclaredId, BindingBudget: row.BindingBudget,
 			Provider:        *row.Provider,
 			Units:           row.Units,
 			AmountNanoUsd:   *row.AmountNanoUsd,

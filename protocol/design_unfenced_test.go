@@ -816,6 +816,8 @@ message InferSettleUsage {
 message InferSettleAnswer {
   InferSettleState state = 1; InferSettleUsage usage = 2; string served_model = 3; int64 provider_charge_nano_usd = 4;
   int64 charge_nano_usd = 5; int64 covered_nano_usd = 6; int64 retry_after_ms = 7;
+  // overrun-second-pass-usage, §44.4. URnetwork covers nothing.
+  int64 overrun_nano_usd = 8;
 }
 // DESIGN-COMPUTE.md §6.7's charge_mismatch on POST compute/v1/infer/dispute: compute-8's fields, the request id with
 // the device's and the provider's usage numbers, and the provider and the charge they name, which the design writes
@@ -1067,27 +1069,6 @@ enum AutoRule {
 // DESIGN-COMPUTE.md §29.10's standing decision basis (QD-1520).
 message StandingBasis { bytes approval_id = 1; bytes payload_sha256 = 2; }
 
-// sidecar/protocol/record.proto
-// DESIGN-COMPUTE.md §36.5's open thread, record kind 61 (Appendix D), which the fold of entry 4 gives as a field list
-// without numbers: numbered in the order written, the replaced version second as kind 58's is (QD-451, QD-1516;
-// question thr-thread-record-end-check-thread-body).
-message ThreadBody {
-  bytes thread_id = 1; bytes replaces = 2; uint32 kind = 3; uint32 what = 4; ThreadSource source = 5;
-  string title = 6; string why = 7; string next = 8; ThreadWhere where = 9; int64 opened_ms = 10;
-  int64 activity_ms = 11; int64 seen_ms = 12; uint32 state = 13; ThreadClose close = 14; uint32 waits_on = 15;
-  string default_choice = 16; bool found = 17; bool unverified = 18;
-}
-message ThreadSource {
-  uint32 kind = 1; bytes run_id = 2; string session = 3; string folder = 4; bytes sidecar_id = 5; string harness = 6;
-  string model = 7; bytes agent_id = 8;
-}
-message ThreadWhere {
-  string repository = 1; string branch = 2; repeated string paths = 3; string pull_request = 4; string message = 5;
-  bytes oid = 6; uint32 count = 7; string worktree = 8; bool at_risk = 9; int64 refs_read_ms = 10;
-  bytes fingerprint = 11;
-}
-message ThreadClose { uint32 by = 1; int64 at_ms = 2; uint32 evidence = 3; string text = 4; string who = 5; }
-
 // sidecar/protocol/program.proto
 // DESIGN-COMPUTE.md §29.13 (QD-1516): class action, sealed in the member's vault.
 message ProgramBody {
@@ -1114,6 +1095,7 @@ message ProgramBody {
 message ProgramAgentBody {
   bytes spec_json = 1;  // §7.4's HarnessAgentSpec in RFC 8785 canonical JSON
   string role = 2;
+  bool plan_model_picked = 3;  // personal selection for this program, agent and model (QD-2035)
 }
 
 message ProgramEdgeBody {
@@ -1160,17 +1142,6 @@ message ProgramShareBody {
   int64 created_millis = 11;
   int64 revoked_millis = 12;
 }
-
-// QD-1675: a device-only action's complete review text and the exact bytes its effect sends.
-message DeviceActionFields {
-  string tool = 1;
-  string target = 2;
-  string title = 3;
-  repeated string lines = 4;
-  bytes body = 5;
-  bytes body_sha256 = 6;
-  repeated string taint_reasons = 7;
-}
 `
 
 // This file's compute entries outside compute's own files (testComputeProtoFiles, whose declarations here need no
@@ -1192,11 +1163,9 @@ var testComputeEntryNames = []string{
 	"ApprovalNotice", "AutoReason", "AutoRule",
 	// DESIGN-COMPUTE.md §11.4 (testFenceAdditions)
 	"ProjectionRows.tag_claims",
-	// Program wire in record.proto (QD-1516, QD-1520, QD-1675).
+	// Program wire in record.proto (QD-1516, QD-1520).
 	"StandingBasis", "ApprovalDecision.basis", "ApprovalChannel.APPROVAL_CHANNEL_STANDING",
-	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id", "CanonicalAction.device_action",
-	// DESIGN-COMPUTE.md §36.5's open thread, record kind 61 (question thr-thread-record-end-check-thread-body)
-	"ThreadBody", "ThreadSource", "ThreadWhere", "ThreadClose",
+	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id",
 }
 
 // Fields the owner's answers add to messages the design fences, ahead of design-records' fold, each with the question
@@ -1209,10 +1178,10 @@ var testFenceAdditions = []struct {
 }{
 	// DESIGN-COMPUTE.md §11.4's claimed tag:enclave-<id>, kept in rows (ENC-M14-03)
 	{message: "ProjectionRows", field: testFenceField{name: "tag_claims", number: 11, typeName: "TagClaimRow", repeated: true}, question: "enc-m14-01-enclave-tag-atoms"},
-	{message: "CanonicalAction", field: testFenceField{name: "device_action", number: 90, typeName: "DeviceActionFields"}, question: "simplify-s-gov-6 (QD-1675)"},
 	{message: "ApprovalDecision", field: testFenceField{name: "basis", number: 17, typeName: "StandingBasis"}, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "program_id", number: 13, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "schedule_id", number: 14, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
+	{message: "AclComputeRows", field: testFenceField{name: "direct_stopped", number: 9, typeName: "string", repeated: true}, question: "overrun-second-pass-provider-state"},
 	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
 }
@@ -1228,13 +1197,7 @@ type testFenceReservedAddition struct {
 // Numbers the owner's answers reserve in messages the design fences, ahead of design-records' fold. Each joins the
 // reservations of the fence it extends, as testFenceAdditions' fields join its fields, and one the design comes to
 // write or reserve fails until its line here leaves.
-var testFenceReservedAdditions = []testFenceReservedAddition{
-	{message: "CanonicalAction", numbers: []int32{
-		91, 92, 93, 94, 95, 96, 97, 98, 99, 100,
-		101, 102, 103, 104, 105, 106, 107, 108, 109, 110,
-		111, 112, 113, 114, 115, 116, 117, 118, 119,
-	}, question: "simplify-s-gov-6 (QD-1675)"},
-}
+var testFenceReservedAdditions = []testFenceReservedAddition{}
 
 // Numbers an owner's answer reserves in an enum the design fences, ahead of design-records' fold, with the question or
 // decision that holds its answer.

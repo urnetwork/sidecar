@@ -31,6 +31,13 @@ type HarnessSettings struct {
 	// limit and this the most turns one prompt runs before the run ends with stop reason max_turns, a backstop against
 	// loops: 1,000 (Q-HARN-32). A weak run with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
 	WeakMaxTurnCount int
+	// Turns without a new result for a strong harness, and the lower bound for the weak model's
+	// measured backstop. ProgressHistoryCount limits the number of retained result digests.
+	NoProgressTurnCount     int
+	WeakNoProgressTurnCount int
+	ProgressHistoryCount    int
+	// Maximum file cards an agent can request through ur open, which only lists matches.
+	OpenCardCount int
 	// The tries a retryable failure (capacity, transport) gets after the first, each on the same model, never another
 	// (R-INFER-3): 3. Non-positive retries nothing.
 	RetryCount int
@@ -299,14 +306,18 @@ func harnessHostBackstop() int {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		MaxTurnCount:      100,
-		WeakMaxTurnCount:  1000,
-		RetryCount:        3,
-		RetryBase:         2 * time.Second,
-		HedgeSampleCount:  50,
-		HedgeHistoryCount: 200,
-		HedgeDelay:        30 * time.Second,
-		HeldRetryCount:    3,
+		MaxTurnCount:            100,
+		WeakMaxTurnCount:        1000,
+		NoProgressTurnCount:     10,
+		WeakNoProgressTurnCount: 30,
+		ProgressHistoryCount:    1024,
+		OpenCardCount:           5,
+		RetryCount:              3,
+		RetryBase:               2 * time.Second,
+		HeldRetryCount:          3,
+		HedgeSampleCount:        50,
+		HedgeHistoryCount:       200,
+		HedgeDelay:              30 * time.Second,
 
 		CompactionReserveTokenCount:    16384,
 		CompactionReserveFraction:      0.25,
@@ -322,7 +333,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		SmallToolNames: []string{
 			"read", "write", "edit", "ls", "find", "rg", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
-			HarnessToolResultRead, HarnessToolSkillRead, HarnessToolThreadFile, HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop,
+			HarnessToolResultRead, HarnessToolSkillRead, HarnessToolThreadFile, HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop, HarnessToolReportProblem,
 		},
 		SystemToolByteCount:    8 * 1024,
 		ToolsLoadNameCount:     64,

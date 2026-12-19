@@ -316,6 +316,37 @@ func urModelsSize(byteCount int64) string {
 	return fmt.Sprintf("%d bytes", byteCount)
 }
 
+// A signed row's measured choices in stable order, preserving explicitly disabled switches and exact
+// integer limits. The model and recorded run share this rendering but read different signed rows.
+func urHarnessSettingsLine(settings *sidecar.HarnessModelSettings) string {
+	if settings == nil {
+		return ""
+	}
+	encoded, err := json.Marshal(settings)
+	var fields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(encoded, &fields) != nil {
+		return ""
+	}
+	delete(fields, "measured_on")
+	var choices []string
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		value := string(fields[name])
+		switch value {
+		case "true":
+			value = "on"
+		case "false":
+			value = "off"
+		default:
+			value = strings.Trim(value, `"`)
+		}
+		choices = append(choices, name+"="+value)
+	}
+	if len(choices) == 0 {
+		return ""
+	}
+	return sidecar.HarnessSanitizeLine("settings measured " + settings.MeasuredOn + ": " + strings.Join(choices, ", "))
+}
+
 // The listing as the terminal shows it: a line a model, its disclosure line indented under it, then why no local or
 // remote model is offered, and the recommendation.
 func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
@@ -363,6 +394,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 				source = "frontier-class, not yet measured"
 			}
 			lines = append(lines, fmt.Sprintf("    harness: %s (%s)", entry.HarnessStrength, source), "    "+urHarnessStrengthExplanation)
+			if line := urHarnessSettingsLine(entry.HarnessSettings); line != "" {
+				lines = append(lines, "    "+line)
+			}
 		}
 		if entry.DisclosureLine != "" {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(entry.DisclosureLine))

@@ -77,7 +77,7 @@ func sidecarReadOnlySignAct(sidecarId Id, signedType bridge.SignedType, body []b
 		return ReadOnlyActWrap
 	case bridge.SignedType_SIGNED_GROUP_FORM:
 		return ReadOnlyActGroupInfoWrite
-	case bridge.SignedType_SIGNED_APPROVAL_DECISION, bridge.SignedType_SIGNED_APPROVAL_CANCEL:
+	case bridge.SignedType_SIGNED_APPROVAL_DECISION, bridge.SignedType_SIGNED_APPROVAL_CANCEL, bridge.SignedType_SIGNED_HUMAN_INPUT:
 		return ReadOnlyActApprovalDecision
 	case bridge.SignedType_SIGNED_SOCKET_REGISTRATION:
 		return ReadOnlyActSocketRegistration

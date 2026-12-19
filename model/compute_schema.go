@@ -94,7 +94,8 @@ func ComputeChargePartitionStatement(day time.Time) string {
 
 // MG-C1's ledger part, in order: what CSRV's group registration takes (CONTRACTS C-30). The direct-call mismatch
 // record's steps (QD-1476), compute_charge's overrun column (QD-1713), entries 23's and 25's steps, then entry 23's
-// credit expiry, the x402 top-up index and the two storage warning columns close it.
+// credit expiry, x402 lookup, storage warnings and metered billing. The direct provider decisions and reservation
+// details (§44) follow the metered billing steps.
 func ComputeLedgerMigrations() []*operator.Migration {
 	steps := []*operator.Migration{
 		{
@@ -542,7 +543,8 @@ func ComputeLedgerMigrations() []*operator.Migration {
 		Sql: "CREATE INDEX compute_op_x402_topup ON compute_op (network_id, start_time) WHERE kind = 8",
 	})
 	steps = append(steps, computeStorageSuspendMigrations()...)
-	return append(steps, computePaygoMigrations()...)
+	steps = append(steps, computePaygoMigrations()...)
+	return append(steps, computeOverrunMigrations()...)
 }
 
 // The overrun column (Q-BAL-16 by the owner, QD-1678; QD-1713), after the mismatch record's steps: what of a direct

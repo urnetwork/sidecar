@@ -1,0 +1,109 @@
+//go:build !ios_extension && !sidecar_http
+
+// The member's enclave directory (§11.7). A name belongs to the settings, including while a stopped
+// enclave has no admission. A directory entry only proposes a path. Each file goes through the same
+// writer and history judgments as a provisioning read before its name can select an enclave.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+var (
+	// No current settings have that name.
+	ErrEnclaveNameMissing = errors.New("no enclave has that name in this member's settings")
+	// Selecting by traversal order could act on a different enclave.
+	ErrEnclaveNameAmbiguous = errors.New("more than one enclave has that name in this member's settings")
+)
+
+// The sponsor's device store, using the same authority and vault as the member's harness config.
+func (self *Sidecar) EnclaveSettingsStore() (*EnclaveSettingsStore, error) {
+	models, err := self.models()
+	if err != nil {
+		return nil, err
+	}
+	return models.enclaves, nil
+}
+
+// The directory read available on an EvsRepo. A store with only file access cannot resolve names.
+type enclaveDirectoryVault interface {
+	List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error)
+}
+
+// Visits the member's current files at one directory head. Callers discard all results on error.
+// A removed file, an unrelated filename or an enclave's own write cannot add a name.
+func (self *EnclaveSettingsStore) walk(ctx context.Context, visit func(file *EnclaveSettingsFile) error) error {
+	place, err := self.place()
+	if err != nil {
+		return err
+	}
+	if !place.authority.ConfigWriter(place.sidecarId, place.memberId) {
+		return ErrEnclaveSettingsWriter
+	}
+	vault, ok := place.vault.(enclaveDirectoryVault)
+	if !ok {
+		return ErrEnclaveSettingsUnavailable
+	}
+	listing, err := vault.List(ctx, &EvsReadArgs{Path: strings.TrimSuffix(enclaveSettingsDirectory, "/"), Fresh: true})
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if listing == nil || listing.Offline != nil {
+		return ErrEnclaveSettingsUnavailable
+	}
+	for _, entry := range listing.Entries {
+		if entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE {
+			continue
+		}
+		name := string(entry.Name)
+		id, err := ParseId(strings.TrimSuffix(name, ".json"))
+		if err != nil || EnclaveSettingsPath(id) != enclaveSettingsDirectory+name {
+			continue
+		}
+		read, err := self.readAt(ctx, place, id)
+		if err != nil {
+			return err
+		}
+		if read.head != listing.HeadVersion {
+			return ErrEnclaveSettingsConflict
+		}
+		if read.File != nil {
+			if err := visit(read.File); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// The unique id behind a saved name. Never interpret the name itself as an id.
+func (self *EnclaveSettingsStore) ResolveName(ctx context.Context, name string) (Id, error) {
+	if strings.TrimSpace(name) == "" {
+		return Id{}, ErrEnclaveNameMissing
+	}
+	var id Id
+	err := self.walk(ctx, func(file *EnclaveSettingsFile) error {
+		if file.Name == name {
+			if id != (Id{}) {
+				return ErrEnclaveNameAmbiguous
+			}
+			id = file.EnclaveId
+		}
+		return nil
+	})
+	if err != nil {
+		return Id{}, err
+	}
+	if id == (Id{}) {
+		return Id{}, ErrEnclaveNameMissing
+	}
+	return id, nil
+}

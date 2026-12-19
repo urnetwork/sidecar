@@ -172,6 +172,8 @@ func urProgramImportSheetText(sheet *sidecar.ProgramImportReview) string {
 		fmt.Fprintf(&text, "  %s: %s\n", sidecar.HarnessSanitizeLine(agent.Name), sidecar.HarnessSanitizeLine(agent.Role))
 		model := sidecar.HarnessSanitizeLine(agent.Model)
 		switch {
+		case agent.PlanChoice:
+			model += " (choose this personal plan model or another model for this agent)"
 		case agent.ModelRefused:
 			model += " (refused here: pick another)"
 		case agent.Check != "":

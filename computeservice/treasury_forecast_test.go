@@ -319,19 +319,23 @@ func (self *testCostDayRows) Next() bool {
 	return self.index < len(self.costDays)
 }
 
+// Reconciliation and the forecast share the same cost and overrun aggregates.
 func (self *testCostDayRows) Scan(dest ...any) error {
-	if len(dest) != 4 {
+	if len(dest) != 6 {
 		return fmt.Errorf("a cost day scanned into %d columns", len(dest))
 	}
 	provider, providerOk := dest[0].(*int16)
 	day, dayOk := dest[1].(*time.Time)
 	costNanoUsd, costOk := dest[2].(*int64)
 	enclaveCostNanoUsd, enclaveCostOk := dest[3].(*int64)
-	if !providerOk || !dayOk || !costOk || !enclaveCostOk {
-		return fmt.Errorf("a cost day scanned into %T, %T, %T and %T", dest...)
+	overrunCount, countOk := dest[4].(*int64)
+	overrunNanoUsd, overrunOk := dest[5].(*int64)
+	if !providerOk || !dayOk || !costOk || !enclaveCostOk || !countOk || !overrunOk {
+		return fmt.Errorf("a cost day scanned into %T, %T, %T, %T, %T and %T", dest...)
 	}
 	costDay := self.costDays[self.index]
 	*provider, *day, *costNanoUsd, *enclaveCostNanoUsd = costDay.Provider, costDay.Day, costDay.CostNanoUsd, costDay.EnclaveCostNanoUsd
+	*overrunCount, *overrunNanoUsd = costDay.OverrunCount, costDay.OverrunNanoUsd
 	return nil
 }
 
@@ -370,9 +374,11 @@ func TestComputeTreasuryForecastsBoundEachProviderByItsMethod(t *testing.T) {
 	db := &testCostDayDb{}
 	for i := 1; i <= 7; i += 1 {
 		db.costDays = append(db.costDays, &model.ComputeProviderCostDay{
-			Provider:    int16(computeservice.ComputeProviderCodeEngy),
-			Day:         today.AddDate(0, 0, -i),
-			CostNanoUsd: 300 * testDollar,
+			Provider:       int16(computeservice.ComputeProviderCodeEngy),
+			Day:            today.AddDate(0, 0, -i),
+			CostNanoUsd:    300 * testDollar,
+			OverrunCount:   1,
+			OverrunNanoUsd: 2 * testDollar,
 		})
 	}
 	// today's charges are outside the window

@@ -649,6 +649,11 @@ func (self *computeNetworkDisclosureActor) remove(ctx context.Context, args *Com
 // Saves edit's change to the block on the actor's writer at its tip: into the document, through the policy save path,
 // or with no document into the block-alone record (the file header's act row).
 func (self *computeNetworkDisclosureActor) save(ctx context.Context, edit func(source []byte) ([]byte, error)) (*bridge.AuthPin, error) {
+	return self.saveChecked(ctx, edit, computeNetworkDisclosureRowsEqual)
+}
+
+// Saves a narrowly scoped edit only when its compiled policy has precisely the allowed changes.
+func (self *computeNetworkDisclosureActor) saveChecked(ctx context.Context, edit func(source []byte) ([]byte, error), accept func(*protocol.AclRows, *protocol.AclRows) bool) (*bridge.AuthPin, error) {
 	if self.writer == nil || self.tip == nil || self.tip.Head == nil {
 		return nil, fmt.Errorf("%w: this device runs no config writer for the network", ErrNetworkDisclosureRefused)
 	}
@@ -702,7 +707,7 @@ func (self *computeNetworkDisclosureActor) save(ctx context.Context, edit func(s
 	if err != nil {
 		return nil, err
 	}
-	if !computeNetworkDisclosureRowsEqual(before.Rows, after.Rows) {
+	if !accept(before.Rows, after.Rows) {
 		return nil, ErrNetworkDisclosureRowsChanged
 	}
 	after.ref = self.tip
@@ -712,11 +717,19 @@ func (self *computeNetworkDisclosureActor) save(ctx context.Context, edit func(s
 // Whether two compiles' rows are the same reach: equal, compute_rows read as unset where it holds only the defaults a
 // block that names nothing compiles to, which the broker applies to an unset one (§16.5).
 func computeNetworkDisclosureRowsEqual(a *protocol.AclRows, b *protocol.AclRows) bool {
+	return computeNetworkDisclosureRowsCompare(a, b, nil)
+}
+
+// Compare private copies so a permitted exception cannot erase a rule from the plan.
+func computeNetworkDisclosureRowsCompare(a, b *protocol.AclRows, strip func(*protocol.AclRows)) bool {
 	normal := func(rows *protocol.AclRows) *protocol.AclRows {
 		if rows == nil {
 			return &protocol.AclRows{}
 		}
 		normalized := proto.Clone(rows).(*protocol.AclRows)
+		if strip != nil {
+			strip(normalized)
+		}
 		if proto.Equal(normalized.GetComputeRows(), &protocol.AclComputeRows{SearchEnabled: true}) {
 			normalized.ComputeRows = nil
 		}

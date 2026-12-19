@@ -28,6 +28,7 @@ import (
 
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func init() {
@@ -51,6 +52,8 @@ type ComputeBalanceAnswer struct {
 	StorageReserve   *ComputeStorageReserveBody `json:"storage_reserve"`
 	// Unix milliseconds; absent outside a suspension.
 	StorageDeleteTimeMs *int64 `json:"storage_delete_time_ms,omitempty"`
+	// A verified owner or billing administrator with hosted bytes. A purchase grant alone never selects a recipient.
+	StorageDeleteNotice bool `json:"storage_delete_notice,omitempty"`
 	// When the free balance expires, Unix milliseconds (§48.7): T7's and `ur compute status`'s "Credits expire Dec 16,
 	// 2027"; absent while the rule is off.
 	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms,omitempty"`
@@ -101,6 +104,15 @@ func ComputeBalanceAnswerOf(balance *controller.ComputeBalanceState, autoRenew *
 	return answer
 }
 
+// Select the same billing contacts as the mail warning. Older servers
+// can supply the date alone, which does not authorize a device prompt.
+func (self *ComputeBalanceAnswer) forCaller(caller *ComputeApiCaller) *ComputeBalanceAnswer {
+	self.StorageDeleteNotice = self.StorageDeleteTimeMs != nil && self.State == model.ComputeAccountStateSuspended.String() &&
+		self.StorageReserve != nil && 0 < self.StorageReserve.HeldBytes &&
+		caller.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN)
+	return self
+}
+
 // The route's handler over the ledger's settings, nil taking the defaults.
 func NewComputeBalanceHandler(settings *model.ComputeLedgerSettings) ComputeApiHandler {
 	if settings == nil {
@@ -115,6 +127,6 @@ func NewComputeBalanceHandler(settings *model.ComputeLedgerSettings) ComputeApiH
 		if err != nil {
 			return nil, err
 		}
-		return ComputeBalanceAnswerOf(balance, autoRenew, caller.MayBuy(), controller.ComputeSalesOpen(env, ctx, caller.NetworkId)), nil
+		return ComputeBalanceAnswerOf(balance, autoRenew, caller.MayBuy(), controller.ComputeSalesOpen(env, ctx, caller.NetworkId)).forCaller(caller), nil
 	}
 }

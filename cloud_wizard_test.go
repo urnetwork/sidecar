@@ -869,7 +869,11 @@ func TestCloudShareRefusedAndSignInKeepsCredential(t *testing.T) {
 	if err := world.wizard.Share(t.Context(), NewId()); CloudErrorCode(err) != CloudCodeNotShared {
 		t.Fatalf("share: %v", err)
 	}
-	stackId := NewId()
+	created, err := world.wizard.Create(t.Context(), testCloudCreateParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stackId := created.Record.StackId
 	start, err := world.wizard.SignInBegin(t.Context(), &CloudSignInBeginArgs{Cloud: CloudGcp, StackId: stackId})
 	if err != nil || start.Url == "" || start.SignInId == (Id{}) {
 		t.Fatalf("begin: %+v, %v", start, err)

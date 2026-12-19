@@ -407,7 +407,7 @@ func TestGateM1SweepNamesItsItems(t *testing.T) {
 		}
 	}
 	for _, prefix := range []string{
-		"stage 1 and D-TEAM-14 enforced", "Required RPC after", "push resyncs after a resident restart", "envelope fuzzed",
+		"§22.8's rules on every row", "stage 1 and D-TEAM-14 enforced", "Required RPC after", "push resyncs after a resident restart", "envelope fuzzed",
 		"daemon on darwin, linux and windows", "typed signing", "the keystore result", "Q-TEST-6's descriptor lint",
 		"make check's rules", "§22.4's release fixture",
 	} {

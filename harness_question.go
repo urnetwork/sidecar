@@ -348,15 +348,19 @@ type harnessQuestionTurnKey struct{}
 
 // Binds a tool batch to its original prompt, active strength, and any recovered call.
 type harnessQuestionTurn struct {
-	id        string
-	prompt    harnessQuestionPromptPosition
-	strength  HarnessStrength
-	turnCount int
-	recovered *harnessQuestionRecord
+	id          string
+	prompt      harnessQuestionPromptPosition
+	strength    HarnessStrength
+	questionCap int64
+	turnCount   int
+	recovered   *harnessQuestionRecord
 }
 
 // Returns the question call limit for the active strength.
 func (self harnessQuestionTurn) limit(settings *HarnessSettings) int {
+	if self.questionCap > 0 {
+		return int(min(self.questionCap, int64(max(settings.QuestionStrongCallCount, settings.QuestionWeakCallCount))))
+	}
 	if self.strength == HarnessStrengthWeak {
 		return settings.QuestionWeakCallCount
 	}

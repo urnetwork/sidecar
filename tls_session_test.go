@@ -25,6 +25,7 @@ func (self *tlsFrontFixture) sealSession(t *testing.T, memberId Id) string {
 	return self.sealSessionOf(t, &tlsSession{
 		kind:       tlsSessionKindMembers,
 		memberId:   memberId,
+		userId:     NewId(),
 		networkId:  self.networkId,
 		issueTime:  now,
 		expireTime: now.Add(self.settings.SessionLifetime),

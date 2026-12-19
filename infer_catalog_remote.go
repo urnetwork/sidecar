@@ -193,6 +193,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	}
 	var strength HarnessStrength
 	var measured, frontier bool
+	var controls *HarnessModelSettings
 	var measuredOn string
 	var measuredCache []InferBenchCache
 	switch entry.Kind {
@@ -218,6 +219,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Label = provider.Label
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
 		entry.Remote.ServingCodeUnmeasured = provider.Label == ComputeLabelAp
+		controls = policyModel.HarnessSettings
 		frontier, measuredOn = policyModel.Frontier, policyModel.MeasuredOn
 		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier, policyModel.LegacyHarness)
 		measuredCache = policyModel.BenchCache
@@ -247,6 +249,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		}
 		entry.Label = ComputeLabelNone
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
+		controls = policyModel.HarnessSettings
 		frontier, measuredOn = policyModel.Frontier, policyModel.MeasuredOn
 		strength, measured, _ = inferHarnessStrength(policyModel.HarnessStrength, policyModel.Measured, measuredOn, frontier, policyModel.LegacyHarness)
 		measuredCache = policyModel.BenchCache
@@ -255,6 +258,14 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	}
 	// Only the verifier attaches a signature to a parsed policy.
 	if entry.remote() && 0 < len(policy.signature) {
+		if !controls.supports(entry.Efforts) {
+			return unusable("the measured effort is not available on this model")
+		}
+		providerEffort := entry.DefaultEffort
+		entry.HarnessSettings = controls.clone()
+		if controls != nil && controls.Effort != "" {
+			entry.DefaultEffort = controls.Effort
+		}
 		entry.HarnessStrength = strength
 		entry.Frontier, entry.Measured, entry.MeasuredOn = frontier, measured, measuredOn
 		entry.BenchCache = slices.Clone(measuredCache)
@@ -265,7 +276,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 			kind:            entry.Kind,
 			label:           entry.Label,
 			providerModelId: entry.Remote.ProviderModelId,
-			harnessStrength: entry.HarnessStrength, frontier: frontier, measured: measured, measuredOn: measuredOn,
+			providerEffort:  providerEffort, harnessSettings: controls.clone(), defaultEffort: entry.DefaultEffort, harnessStrength: entry.HarnessStrength, frontier: frontier, measured: measured, measuredOn: measuredOn,
 			benchCache: slices.Clone(measuredCache),
 		}
 	}

@@ -132,7 +132,7 @@ func (self *harnessSessionJournal) sessionNodeOf(store harnessSessionStore, node
 	// the root is the continuation's own: its parent named by the other run's node, never by its key in this run
 	root := &HarnessJournalNode{names: node.names, RunId: node.RunId, AgentId: node.AgentId, Entry: harnessSessionRootEntry(node.Entry), Tainted: node.Tainted,
 		Marks: node.Marks, Untrusted: node.Untrusted, Sender: node.Sender, Tool: node.Tool,
-		ProgramId: node.ProgramId}
+		ProgramId: node.ProgramId, scheduleId: node.scheduleId}
 	run, sessionNode, err := SessionNodeOfHarness(root, tool)
 	if err != nil {
 		return nil, nil, err
@@ -769,8 +769,9 @@ func (self *harnessRecorder) runWithLock(runId Id, agentId Id) *harnessRecordRun
 	return run
 }
 
-// text redacted by the capture's rules before it seals; where the redactor cannot be read, a marker in its place.
-func (self *harnessRecorder) redact(text string) string {
+// text redacted by the capture's rules before it seals, its new values asked in runId's card (DESIGN-COMPUTE §37.7);
+// where the redactor cannot be read, a marker in its place.
+func (self *harnessRecorder) redact(runId Id, place, text string) string {
 	if self.args.Redactor == nil {
 		return text
 	}
@@ -778,9 +779,12 @@ func (self *harnessRecorder) redact(text string) string {
 	if err != nil || redactor == nil {
 		return "[redacted: the redactor was not available]"
 	}
-	redacted, _ := redactor.Redact([]byte(text))
+	redacted, _ := redactor.RedactAt(&RedactWhere{RunId: &runId, Place: place}, []byte(text))
 	return string(redacted)
 }
+
+// Where a prompt's new value was first met, for its card. A format value.
+const harnessRecordRedactPlacePrompt = "prompt"
 
 // Writes one entry of the run, keeping its chain positions; a write that fails is the run's gap.
 func (self *harnessRecorder) append(ctx context.Context, runId Id, run *harnessRecordRun, draft *RecordDraft) {
@@ -895,7 +899,7 @@ func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournal
 	message := node.Entry.Message()
 	switch message.Role() {
 	case HarnessPiRoleUser:
-		run.prompts = append(run.prompts, self.redact(message.Text()))
+		run.prompts = append(run.prompts, self.redact(node.RunId, harnessRecordRedactPlacePrompt, message.Text()))
 		if !run.started {
 			run.started = true
 			self.writeContextWithLock(ctx, node.RunId, run, 1)

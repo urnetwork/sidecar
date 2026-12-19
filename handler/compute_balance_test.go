@@ -9,6 +9,7 @@ import (
 
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Report a suspended account’s deletion deadline in milliseconds and omit an absent deadline.
@@ -42,5 +43,50 @@ func TestComputeBalanceAnswersTheStorageDeleteTime(t *testing.T) {
 	}
 	if _, ok := fields["storage_delete_time_ms"]; ok {
 		t.Error("an active account answers a deletion day")
+	}
+}
+
+// A person allowed to buy by a grant still isn't a billing contact. The
+// ledger's actual hosted bytes, not the mere suspension, trigger a notice.
+func TestComputeBalanceStorageWarningRecipients(t *testing.T) {
+	deadline := time.Date(2027, time.January, 14, 9, 0, 0, 0, time.UTC)
+	balance := &controller.ComputeBalanceState{
+		State: model.ComputeAccountStateSuspended, StorageDeleteTime: &deadline,
+		StorageReserve: &controller.ComputeStorageReserveState{HeldBytes: 123},
+	}
+	autoRenew := &controller.ComputeAutoRenewState{Threshold: &controller.ComputeThresholdState{}, Monthly: &controller.ComputeMonthlyState{}}
+	notice := func(caller *ComputeApiCaller) bool {
+		// Give every caller the purchase grant to isolate the role check.
+		reply := ComputeBalanceAnswerOf(balance, autoRenew, true, false).forCaller(caller)
+		return reply.StorageDeleteNotice
+	}
+	for _, role := range []bridge.MemberRole{bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN} {
+		caller := testComputeMemberDevice(role)
+		if !notice(caller) {
+			t.Fatalf("no warning on a %v device with sales closed", role)
+		}
+		caller.Tagged = true
+		if notice(caller) {
+			t.Fatalf("warning on a tagged %v device", role)
+		}
+	}
+	for _, role := range []bridge.MemberRole{bridge.MemberRole_MEMBER_ROLE_ADMIN, bridge.MemberRole_MEMBER_ROLE_MEMBER, bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED} {
+		if notice(testComputeMemberDevice(role)) {
+			t.Errorf("a purchase grant exposed the warning to %v", role)
+		}
+	}
+	owner := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	balance.State = model.ComputeAccountStateActive
+	if notice(owner) {
+		t.Error("a stale date triggered a warning after a top-up")
+	}
+	balance.State = model.ComputeAccountStateSuspended
+	balance.StorageReserve.HeldBytes = 0
+	if notice(owner) {
+		t.Error("empty storage triggered a warning")
+	}
+	balance.StorageReserve = nil
+	if notice(owner) {
+		t.Error("a local store triggered a hosted warning")
 	}
 }

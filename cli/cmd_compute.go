@@ -13,6 +13,7 @@
 //	                                          caller with a harness process among its ancestors (§9.11); <code> -
 //	                                          takes the code from /dev/tty unechoed, out of argv
 //	ur compute auto-renew                     legacy status from the balance, read only
+//	ur compute providers                      direct providers and the choices to keep, stop or resume one
 //	ur compute charges                        a page of charges, each named on the device
 //	ur compute statement --month=<YYYY-MM>    a UTC month's statement and its lots
 //	ur compute refund <lot>                   a Stripe lot's unspent part (§9.12), confirmed on /dev/tty; an Owner's or a
@@ -79,7 +80,9 @@ func defaultUrComputeSettings() *urComputeSettings {
 // replaces.
 var (
 	urComputeCommandSettings = defaultUrComputeSettings()
-	urComputeWait            = func(ctx context.Context, timeout time.Duration) error {
+	// Compare the storage deadline with the clock at display time.
+	urComputeNow  = time.Now
+	urComputeWait = func(ctx context.Context, timeout time.Duration) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -123,7 +126,7 @@ var urComputeSubcommands = []*urComputeSubcommand{}
 // ur compute itself: its usage is its subcommands', rebuilt as each registers.
 var urComputeCommand = &urCommand{
 	name:    "compute",
-	summary: "the compute balance: status, buy, redeem, auto-renew, charges, statement, refund, budgets and spend",
+	summary: "the compute balance: status, buy, redeem, auto-renew, providers, charges, statement, refund, budgets and spend",
 	run:     runUrCompute,
 }
 
@@ -336,6 +339,10 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: urOptionString(options, "--network")}, false, balance); err != nil {
 		return err
 	}
+	if deadline := balance.StorageDeleteTime; deadline != nil &&
+		(balance.State != sidecar.ComputeAccountStateSuspended || !balance.MayBuy || !urComputeNow().Before(*deadline)) {
+		balance.StorageDeleteTime = nil
+	}
 	if on, _ := options["--json"].(bool); on {
 		return printUrComputeJson(cli, balance)
 	}
@@ -359,6 +366,14 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	if balance.IndexerDaysLeft != nil {
 		cli.printf("indexer    %d days of reserve and grace left\n", *balance.IndexerDaysLeft)
+	}
+	if deadline := balance.StorageDeleteTime; deadline != nil {
+		cli.printf("storage    Hosted files are read-only and due for deletion on %s.\n", deadline.UTC().Format(time.RFC3339))
+		if balance.SalesOpen {
+			cli.printf("           Add credits or move your files to local islands with ur storage migrate.\n")
+		} else {
+			cli.printf("           Move your files to local islands with ur storage migrate.\n")
+		}
 	}
 	if !balance.UpdateTime.IsZero() {
 		cli.printf("as of      %s, the last settlement\n", balance.UpdateTime.UTC().Format(time.RFC3339))
@@ -527,6 +542,12 @@ func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) e
 		// QD-1678): the part of it past the call's budget reservation is said under it (QD-1713)
 		if 0 < charge.OverrunNanoUsd {
 			cli.printf("  includes %s charged past the budget's room\n", sidecar.ComputeMoneyText(charge.OverrunNanoUsd))
+			printUrComputeBindingBudget(cli, charge.BindingBudget, row.Names.Agent, charge.OverrunNanoUsd)
+			declared := charge.DeclaredId
+			if declared == "" {
+				declared = charge.CatalogId
+			}
+			cli.printf("  %s reserved for %s, served %s, declared %s\n", sidecar.ComputeMoneyText(charge.AmountNanoUsd-charge.OverrunNanoUsd), urComputeName(row.Names.Agent), charge.CatalogId, declared)
 		}
 	}
 	if view.NextCursor != "" {

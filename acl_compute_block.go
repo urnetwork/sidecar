@@ -203,6 +203,8 @@ type AclComputeBlock struct {
 	AssuranceFloor protocol.ComputeAssurance
 	// Nil where left out; [`*`] for every provider.
 	Providers []string
+	// Direct path only. An empty list permits all providers passing the other gates.
+	DirectStopped []string
 	// Empty where left out: any.
 	ModelEgress AclComputeModelEgress
 	// 0 where left out: AP.
@@ -342,6 +344,11 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 				block.AssuranceFloor, err = self.readComputeAssurance(false)
 				return err
 			}
+		case "direct_stopped":
+			return func() (err error) {
+				block.DirectStopped, err = self.readComputeNamesAllowEmpty(settings.ProviderMaxCount, settings.ProviderMaxByteCount, false, aclComputeProviderSlug, true)
+				return err
+			}
 		case "providers":
 			return func() (err error) {
 				block.Providers, err = self.readComputeNames(settings.ProviderMaxCount, settings.ProviderMaxByteCount, true, aclComputeProviderSlug)
@@ -467,6 +474,11 @@ func aclComputeProviderSlug(text string) bool {
 // A list of names, each at most maxByteCount bytes and valid, none twice, at most maxCount; where every is allowed, `*`
 // alone stands for all. Never empty: a list naming nothing would read as no default.
 func (self *aclPolicyReader) readComputeNames(maxCount int, maxByteCount int, every bool, valid func(text string) bool) ([]string, error) {
+	return self.readComputeNamesAllowEmpty(maxCount, maxByteCount, every, valid, false)
+}
+
+// Only direct_stopped takes the empty list. It removes the last signed stop.
+func (self *aclPolicyReader) readComputeNamesAllowEmpty(maxCount int, maxByteCount int, every bool, valid func(text string) bool, emptyOk bool) ([]string, error) {
 	names, err := aclPolicyReadList(self, func(text string) (string, error) {
 		if every && text == aclComputeEvery {
 			return text, nil
@@ -475,7 +487,7 @@ func (self *aclPolicyReader) readComputeNames(maxCount int, maxByteCount int, ev
 			return "", aclPolicyRefusal("not a name this list takes")
 		}
 		return text, nil
-	}, false)
+	}, emptyOk)
 	if err != nil {
 		return nil, err
 	}

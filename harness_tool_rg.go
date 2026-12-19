@@ -498,8 +498,47 @@ func harnessRgResult(text string, status int, stop string) *HarnessToolResult {
 	return &HarnessToolResult{Text: text, Details: details, Trust: HarnessToolTrusted}
 }
 
-// Validates the whole request before resolving workspace authority.
+// Apply the live check before a rendered line, diagnostic or file name
+// reaches a tool event. An expanded marker still counts against the cap.
 func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+	result, err := self.searchInput(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	return self.projectResult(ctx, result)
+}
+
+// Direct terminal paths have no network. A network result must use its
+// own active redactor. Never transfer private fills across environments.
+func (self *harnessRgTool) projectResult(ctx context.Context, result *HarnessToolResult) (*HarnessToolResult, error) {
+	where := &RedactWhere{Place: "tool_result"}
+	if self.harness != nil {
+		if self.harness.liveCheck == nil {
+			return nil, ErrRedactionListUnavailable
+		}
+		var fills *ScrubRunFills
+		if call, ok := HarnessCallFromContext(ctx); ok && call.Run() != nil {
+			runId := call.Run().Id()
+			where.RunId = &runId
+			fills = call.Run().ScrubFills()
+		}
+		result.Text = self.harness.liveCheck.RedactText(result.Text, where, fills, nil)
+	} else if self.access != nil && self.access.Redactor != nil {
+		where.RunId = evsReadContextOf(ctx).RunId
+		text, _ := self.access.Redactor.RedactAt(where, []byte(result.Text))
+		result.Text = string(text)
+	} else {
+		return result, nil
+	}
+	visible := uint64(len(result.Text)) + harnessRgReplacementBytes(result.Text, utf8.DecodeRuneInString)
+	if self.settings.OutputByteCount < 0 || visible > uint64(self.settings.OutputByteCount) {
+		return nil, errHarnessDesignTooLarge
+	}
+	return result, nil
+}
+
+// Validates the whole request before resolving workspace authority.
+func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*HarnessToolResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

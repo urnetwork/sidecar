@@ -363,7 +363,16 @@ func (self *ProgramImport) Import(ctx context.Context, reviewId string, choices 
 	if err := program.Validate(&self.settings); err != nil {
 		return nil, err
 	}
-	ref, err := self.sources.put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true})
+	selected := map[string]string{}
+	for agent, model := range choices.Models {
+		if ProgramPlanModel(model) {
+			selected[agent] = model
+		}
+	}
+	if err := programPlanSelections(program, nil, RecordSourceApprover, selected); err != nil {
+		return nil, err
+	}
+	ref, err := self.sources.put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, PlanModels: selected})
 	if err != nil {
 		return nil, err
 	}

@@ -38,6 +38,7 @@ type testHarnessBashHostContainer struct {
 
 	stateLock sync.Mutex
 	groups    []int
+	commands  [][]string
 	// the bytes each stream has carried, and a channel that closes at the next write
 	written map[string]int
 	wrote   chan struct{}
@@ -74,6 +75,7 @@ func (self *testHarnessBashHostContainer) Exec(ctx context.Context, spec *sideca
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.commands = append(self.commands, slices.Clone(spec.Argv))
 	self.groups = append(self.groups, cmd.Process.Pid)
 	return &testHarnessBashHostProcess{cmd: cmd}, nil
 }
@@ -316,9 +318,21 @@ func TestHarnessBashFirstPathOnAnEnclaveHarness(t *testing.T) {
 	if !slices.Contains(agent.Run().TaintReasons(), sidecar.RunTaintEnclaveContainer) {
 		t.Errorf("the run's taint reasons are %v", agent.Run().TaintReasons())
 	}
-	if groups := container.processGroups(); len(groups) != 2 {
-		t.Errorf("%d commands ran, want the slow and the quick one", len(groups))
-	}
+	func() {
+		container.stateLock.Lock()
+		defer container.stateLock.Unlock()
+		commands := container.commands
+		if len(commands) != 4 {
+			t.Errorf("%d commands ran, want two checks and their two commands", len(commands))
+			return
+		}
+		for _, index := range []int{0, 2} {
+			run := commands[index+1]
+			if len(run) != 3 || !slices.Equal(commands[index], []string{"/bin/bash", "-n", "-c", run[2]}) {
+				t.Errorf("check and command %q", commands[index:index+2])
+			}
+		}
+	}()
 	// the slow command's stop bound, and the quick one's limit, each set from the clock as it stood then
 	for _, at := range []time.Time{started.Add(time.Second + settings.BashStopTimeout), started.Add(time.Second + settings.BashTimeout)} {
 		if pending := clock.PendingTimers(); slices.ContainsFunc(pending, at.Equal) {

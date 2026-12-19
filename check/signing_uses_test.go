@@ -374,9 +374,5 @@ func defaultCurveUses() map[string]curveUse {
 			question: "sig-old-out-unrowed-curves (6)",
 			why:      "a TLS-ALPN-01 challenge certificate's own key, read once by the CA's validator",
 		},
-		"tls_visitor_token.go ed25519": {
-			question: "QD-1781",
-			why:      "the TLS edge's visitor token still signs with Ed25519, though the owner chose an HS256 MAC under a per-endpoint shared secret; no track has built it yet",
-		},
 	}
 }

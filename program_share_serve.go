@@ -862,7 +862,21 @@ func (self *programShareSidecarSource) Shares(ctx context.Context) (*ProgramComm
 	if err != nil {
 		return nil, err
 	}
-	return store.CommunityShares(ctx)
+	scope, err := store.readableVaultScope()
+	if err != nil {
+		return nil, err
+	}
+	current, err := store.CommunityShares(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ref := self.sidecar.headCheckStoreRef()
+	// Filter the fresh projection only. Never rewrite or revoke a link
+	// because an issuer cannot attest to its current host binding.
+	current.Shares = slices.DeleteFunc(current.Shares, func(share *ProgramCommunityShare) bool {
+		return share == nil || !programShareHostProved(ref, scope.memberId, share.Body.GetHost())
+	})
+	return current, nil
 }
 
 // See programShareSource.

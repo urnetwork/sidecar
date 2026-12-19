@@ -259,3 +259,23 @@ func (self *configRecordAuth) Vault(memberId Id) (Id, bool) {
 func (self *configRecordAuth) AuditReaders(repoId Id, at time.Time) []Id {
 	return self.acl.AuditReaders(repoId, at)
 }
+
+// Resolve only an active agents' incarnation with a consented signer
+// and the actual read and write rights to the sponsor's own vault.
+// The record verifier supplies the historical snapshot at the push.
+// The scheduler supplies a fresh view for each operation.
+func (self *configRecordAuth) programRunnerVault(runner Id) (Id, Id, bool) {
+	if self == nil || runner == (Id{}) {
+		return Id{}, Id{}, false
+	}
+	row := self.state.SidecarRow(runner)
+	admission, ok := ConfigRowEnclaveAdmission(row)
+	if !ok || !admission.Agents || !self.acl.EvsMember(runner, admission.MemberId, self.at) {
+		return Id{}, Id{}, false
+	}
+	vault, ok := self.Vault(admission.MemberId)
+	if !ok || recordIsTeamLog(self, vault) {
+		return Id{}, Id{}, false
+	}
+	return admission.MemberId, vault, true
+}

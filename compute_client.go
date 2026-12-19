@@ -106,16 +106,19 @@ type ComputeClientArgs struct {
 
 // A Sidecar's compute client. Construct with NewComputeClient.
 type ComputeClient struct {
-	ctx           context.Context
-	cancel        context.CancelFunc
-	host          computeClientHost
-	settings      *ComputeClientSettings
-	inferSettings *InferSettings
-	sources       *ComputeLabelSources
-	clock         Clock
-	log           Logger
-	low           computeLowTracker
-	lowListeners  *CallbackList[ComputeLowListener]
+	ctx              context.Context
+	cancel           context.CancelFunc
+	host             computeClientHost
+	settings         *ComputeClientSettings
+	inferSettings    *InferSettings
+	sources          *ComputeLabelSources
+	clock            Clock
+	log              Logger
+	low              computeLowTracker
+	overrunNetworkId Id
+	overrunNotices   map[string]computeOverrunNotice
+	pausedProviders  []string
+	lowListeners     *CallbackList[ComputeLowListener]
 	// A read asked for by a hint, a resync or a refused hold: one waits at most, so a burst asks once.
 	asks chan struct{}
 	// Closed when the loop has returned; closed at once for a manual client.
@@ -124,6 +127,8 @@ type ComputeClient struct {
 	spendScopeGate chan struct{}
 
 	stateLock sync.Mutex
+	// Roles can change without an account version change. A newer read supersedes the old device warning.
+	balanceRead uint64
 	// How many client generations hold the compute push topic now.
 	pushHolders int
 	closed      bool
@@ -255,11 +260,31 @@ func (self *ComputeClient) Balance(ctx context.Context) (*ComputeBalance, error)
 	}
 	ctx, cancel := self.bounded(ctx)
 	defer cancel()
+	identity := self.host.currentIdentity()
+	_, epoch := api.currentBearer()
+	read := func() uint64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.balanceRead++
+		return self.balanceRead
+	}()
 	balance, err := api.ComputeBalance(ctx)
 	if err != nil {
 		return nil, err
 	}
 	self.observe(balance)
+	if deadline := balance.StorageDeleteTime; deadline != nil {
+		_, currentEpoch := api.currentBearer()
+		current := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return !self.closed && read == self.balanceRead
+		}()
+		if !current || ctx.Err() != nil || identity == nil || !computeSpendIdentityMatches(identity, self.host.currentIdentity()) ||
+			currentEpoch != epoch || !self.clock.Now().Before(*deadline) || !self.low.currentSuspension(balance.Version) {
+			balance.StorageDeleteTime = nil
+		}
+	}
 	return balance, nil
 }
 
@@ -954,6 +979,11 @@ func (self *ComputeClient) readBalance(ctx context.Context) error {
 		return nil
 	}
 	_, err := self.Balance(ctx)
+	if err == nil {
+		if _, ok := self.host.(*Sidecar); ok {
+			_, _ = self.Overruns(ctx, "")
+		}
+	}
 	return err
 }
 

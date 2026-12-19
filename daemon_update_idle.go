@@ -16,12 +16,12 @@ import (
 
 // Whether the daemon has been quiet for quiet: no session open, so no harness session, git transfer or socket stream;
 // none opened or closed and no request made for that long; no socket forward or live share held; and no storage job the
-// person started. A unit-run daemon answers too, since an update restarts every daemon, whatever runs it.
+// person started or cloud create in progress. A unit-run daemon answers too, since an update restarts every daemon.
 func (self *Daemon) Quiet(quiet time.Duration) bool {
 	quietAt, open := func() (time.Time, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.lastActivity.Add(quiet), 0 < len(self.sessions)
+		return self.lastActivity.Add(quiet), 0 < len(self.sessions) || 0 < self.cloudCreateCount
 	}()
 	if open || self.clock.Now().Before(quietAt) {
 		return false

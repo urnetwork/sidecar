@@ -457,7 +457,7 @@ func (self *agentWorkPlanReminder) reminded(settings *SkillSettings, count int) 
 func (self *harnessAgent) canRemindWorkPlan() bool {
 	settings := self.harness.skillSettings
 	reminder := &self.workPlanReminder
-	if self.weakHarness() || reminder.toolNotDeclared || settings.WorkPlanReminderTurnCount <= 0 ||
+	if !self.controls.PlanReminders.enabled(!self.weakHarness()) || reminder.toolNotDeclared || settings.WorkPlanReminderTurnCount <= 0 ||
 		settings.WorkPlanReminderMaxCount <= reminder.reminderCount {
 		return false
 	}

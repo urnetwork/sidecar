@@ -56,6 +56,8 @@ type approvalSpendPlan struct {
 	// the decisions the use spends on, each its Signed as stored, and their earliest not_after
 	decisions      [][]byte
 	notAfterMillis int64
+	// Only the sole decision on the first use can supply a run note.
+	automatic *approvalAutoReceipt
 	// step 3's stale: the run is tainted and the request was not
 	stale bool
 }
@@ -88,10 +90,15 @@ func (self *ApprovalGate) spend(ctx context.Context, action *SidecarAction, stor
 func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, approvalId Id,
 	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool) (*SidecarOutcome, error) {
 	kind := SidecarActionKind(stored.Action.GetKind())
+	standing, err := self.standingSpend(ctx, action, approvalId)
+	if err != nil {
+		return nil, err
+	}
+	enclave := self.enclaveSpend(ctx, action, approvalId)
 	plan, err := func() (*approvalSpendPlan, error) {
 		hold := self.args.Ledger.Hold(approvalId)
 		defer hold.Release()
-		return self.planWithHold(ctx, hold, action, stored, approvalId, actionId, effectKey, tainted)
+		return self.planWithHold(ctx, hold, action, stored, approvalId, actionId, effectKey, tainted, standing, enclave)
 	}()
 	if err != nil {
 		return nil, err
@@ -127,7 +134,7 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 // Steps 1 to 4 under the approval's mutex: the request binds this requester, run, agent and action; spendable; the
 // retry path where this action's use is reserved; step 3's refusals; and the Reserve.
 func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, action *SidecarAction, stored *StoredCanonicalAction, approvalId Id,
-	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool) (*approvalSpendPlan, error) {
+	actionId [sha256.Size]byte, effectKey [sha256.Size]byte, tainted bool, standing *programStandingDecision, enclave []byte) (*approvalSpendPlan, error) {
 	state, err := hold.State()
 	if err != nil {
 		return nil, err
@@ -189,7 +196,13 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		plan.decisions = append(plan.decisions, bytes.Clone(decision.stored))
 	}
 	input := &SpendInput{Action: request.Action, Spender: self.args.SidecarId, Now: now, Reserved: existing != nil}
-	budget, err := spendableSet(decisions, input, states, self.args.spendSettings().decisionSkew())
+	if standing != nil && (!approvalFiledIn(state) || action.RunId == nil || self.args.Runs.RunTainted(*action.RunId)) {
+		return nil, ErrApprovalRefused
+	}
+	if !approvalEnclaveSpendable(states, self.args.SidecarId, request, kept, now, enclave) {
+		return nil, ErrApprovalRefused
+	}
+	budget, err := spendableLocalSet(decisions, input, states, self.args.spendSettings().decisionSkew(), request, standing)
 	if err != nil {
 		return nil, err
 	}
@@ -253,6 +266,12 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 	}
 	plan.reserve = reserve
 	plan.retry = !created
+	if created && len(decisions) == 1 {
+		decision := decisions[0].Decision
+		if verdict := decision.GetAutoVerdict(); decision.GetChannel() == uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO) && decision.GetAuto() && verdict != nil {
+			plan.automatic = &approvalAutoReceipt{approvalId: approvalId, reason: verdict.GetReason(), score: verdict.GetScore()}
+		}
+	}
 	return plan, nil
 }
 
@@ -266,6 +285,7 @@ func (self *ApprovalGate) runEffect(ctx context.Context, action *SidecarAction, 
 	if err := self.recordOutcome(approvalId, plan.reserve, outcome, action.RunId); err != nil {
 		return nil, err
 	}
+	outcome.automatic = plan.automatic
 	return outcome, nil
 }
 
@@ -403,6 +423,9 @@ func (self *approvalFlights) do(ctx context.Context, key string, run func() (*Si
 		return nil, flight.err
 	}
 	outcome := *flight.outcome
+	if !leader {
+		outcome.automatic = nil
+	}
 	outcome.EffectRef = bytes.Clone(flight.outcome.EffectRef)
 	return &outcome, flight.err
 }

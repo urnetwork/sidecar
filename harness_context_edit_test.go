@@ -71,11 +71,15 @@ func newHarnessContextEditWorld(t *testing.T) *harnessStrengthTestWorld {
 			return &HarnessAuthorizeRequest{Kind: SidecarActionAliasCreate, Action: stored, PolicyRisk: SidecarRiskNormal,
 				AgentAskedRisk: SidecarRiskNormal, Effect: &harnessTestEffect{}}, nil
 		}}}
-	return newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{
+	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{
 		harnessToolContextEdit: harnessToolSpecs[harnessToolContextEdit],
 		"web_fetch":            harnessTestSpec(fetch, true, HarnessProfileLocal),
 		"git":                  harnessTestSpec(push, true, HarnessProfileLocal),
 	})
+	// Keep this fixture's direct fetch and git declarations under a measured typed-tool override.
+	world.measured = testHarnessSettingsPolicy(t, `"measured_on":"2026-12-14","typed_tools":true`)
+	world.check.policy.setPolicy(world.measured, nil)
+	return world
 }
 
 // The message of request answering callId, nil for none.

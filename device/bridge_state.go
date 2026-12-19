@@ -155,8 +155,12 @@ func (self *bridgeLocalReach) refusesFlow(profile BridgePolicyProfile, state *br
 	case flow.Principal != nil:
 		return self.refused[flow.Principal.Subject]
 	case !profile.principals():
-		subject := state.subjectByClientId[flow.SourceSubject]
-		return subject != nil && self.refused[subject.sidecarId]
+		subject := state.sdkSubject(flow)
+		if subject == nil {
+			// The publication has no subject row for this sidecar.
+			return state.posture.Enforcing()
+		}
+		return subject != state.otherClient && self.refused[subject.sidecarId]
 	}
 	return false
 }

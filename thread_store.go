@@ -103,7 +103,9 @@ type threadVersionLog interface {
 
 // The person's threads over their verified vault record.
 type ThreadStore struct {
-	log      threadVersionLog
+	log threadVersionLog
+	// The owner list and its current grant for a detached read.
+	history  func() (*RedactionList, error)
 	settings *ThreadSettings
 	clock    Clock
 
@@ -131,13 +133,20 @@ func NewThreadStore(record *SidecarRecord, settings *ThreadSettings, clock Clock
 			return nil, ErrThreadVaultUnavailable
 		}
 	} else {
-		redactor, err := NewRedactor(cryptorand.Reader)
-		if err != nil {
-			return nil, err
+		record.stateLock.Lock()
+		defer record.stateLock.Unlock()
+		if record.threadRedactor == nil {
+			redactor, err := NewRedactor(cryptorand.Reader)
+			if err != nil {
+				return nil, err
+			}
+			record.threadRedactor = redactor
 		}
-		log.redactor = redactor
+		log.redactor = record.threadRedactor
 	}
-	return newThreadStoreOn(log, settings, clock), nil
+	store := newThreadStoreOn(log, settings, clock)
+	store.history = log.historyList
+	return store, nil
 }
 
 // A store over log.
@@ -225,7 +234,12 @@ func (self *ThreadStore) List(ctx context.Context) ([]*ThreadVersion, error) {
 	if err != nil {
 		return nil, err
 	}
-	versions := slices.Collect(maps.Values(newest))
+	versions := []*ThreadVersion{}
+	for _, version := range newest {
+		if version != nil {
+			versions = append(versions, version)
+		}
+	}
 	slices.SortFunc(versions, func(a *ThreadVersion, b *ThreadVersion) int {
 		return a.Thread.Id.Cmp(b.Thread.Id)
 	})
@@ -246,11 +260,32 @@ func (self *ThreadStore) Get(ctx context.Context, id Id) (*ThreadVersion, error)
 }
 
 // Every thread's newest version, the reader's sync error apart from a failure to read at all.
+// A nil value reserves the identity of a withheld version until a verified safe replacement arrives.
 func (self *ThreadStore) newest(ctx context.Context) (map[Id]*ThreadVersion, error, error) {
+	versions, syncErr, err := self.versions(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	newest := threadNewestVersions(versions)
+	if err := self.projectThreads(newest); err != nil {
+		return nil, nil, err
+	}
+	return newest, syncErr, nil
+}
+
+// Verified versions plus this store's pending writes. A report requires the run's entire
+// history, including closed versions and superseded filings.
+func (self *ThreadStore) versions(ctx context.Context, reportRun *Id) (map[Id]*ThreadVersion, error, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	versions, syncErr, err := self.log.read(ctx, self.settings)
+	var versions map[Id]*ThreadVersion
+	var syncErr, err error
+	if log, ok := self.log.(*threadRecordLog); ok && reportRun != nil {
+		versions, syncErr, err = log.readForReport(ctx, self.settings, reportRun)
+	} else {
+		versions, syncErr, err = self.log.read(ctx, self.settings)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -266,7 +301,7 @@ func (self *ThreadStore) newest(ctx context.Context) (map[Id]*ThreadVersion, err
 			versions[entryId] = version.clone()
 		}
 	}()
-	return threadNewestVersions(versions), syncErr, nil
+	return versions, syncErr, nil
 }
 
 // The version of each thread that no other version of it replaces; of several, the later by time, then by entry id,
@@ -330,11 +365,32 @@ func (self *ThreadStore) Put(ctx context.Context, args *ThreadPutArgs) (*ThreadV
 	}()
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
+	if args != nil && args.Thread != nil && args.Thread.Id != (Id{}) {
+		// A caller cannot turn a redactor id into a different thread by
+		// omitting the predecessor or supplying its own copy.
+		newest, _, err := self.newest(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if held, present := newest[args.Thread.Id]; present && (held == nil || held.Thread.What == ThreadWhatRedacted) {
+			return nil, ErrThreadInvalid
+		}
+	}
 	return self.putWithLock(ctx, &notify, args)
 }
 
 // Put with writeLock held.
 func (self *ThreadStore) putWithLock(ctx context.Context, notify *func(), args *ThreadPutArgs) (*ThreadVersion, error) {
+	// Only a durable list change can open or close a redactor question.
+	if args != nil && (args.Thread != nil && args.Thread.What == ThreadWhatRedacted ||
+		args.Replaces != nil && (args.Replaces.Thread == nil || args.Replaces.Thread.What == ThreadWhatRedacted)) {
+		return nil, ErrThreadInvalid
+	}
+	return self.appendWithLock(ctx, notify, args)
+}
+
+// Append after checking the origin of a change. The caller holds writeLock.
+func (self *ThreadStore) appendWithLock(ctx context.Context, notify *func(), args *ThreadPutArgs) (*ThreadVersion, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -345,7 +401,9 @@ func (self *ThreadStore) putWithLock(ctx context.Context, notify *func(), args *
 	if err := thread.validate(self.settings); err != nil {
 		return nil, err
 	}
-	self.redactWords(thread)
+	if err := self.prepareThread(thread); err != nil {
+		return nil, err
+	}
 	var replaces *Id
 	if args.Replaces != nil {
 		if (args.Replaces.Thread.What == ThreadWhatEditorDraft) != (thread.What == ThreadWhatEditorDraft) {
@@ -395,10 +453,17 @@ func (self *ThreadStore) putWithLock(ctx context.Context, notify *func(), args *
 	}()
 	*notify = func() {
 		for _, listener := range listeners {
-			listener(version.clone())
+			fresh := version.clone()
+			if self.projectThread(fresh.Thread) == nil {
+				listener(fresh)
+			}
 		}
 	}
-	return version.clone(), nil
+	fresh := version.clone()
+	if err := self.projectThread(fresh.Thread); err != nil {
+		return nil, err
+	}
+	return fresh, nil
 }
 
 // Files a thread (§36.10's filed, §36.7's scan), one thread for one thing: see the file header. A filing with no id
@@ -406,6 +471,9 @@ func (self *ThreadStore) putWithLock(ctx context.Context, notify *func(), args *
 func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*ThreadFiling, error) {
 	if args == nil || args.Thread == nil {
 		return nil, fmt.Errorf("%w: no thread", ErrThreadInvalid)
+	}
+	if args.Thread.What == ThreadWhatRedacted {
+		return nil, ErrThreadInvalid
 	}
 	if args.Thread.What == ThreadWhatEditorDraft && (args.Agent || !args.Thread.isEditorDraft()) {
 		return nil, fmt.Errorf("%w: a draft must name the person's own sealed document", ErrThreadInvalid)
@@ -418,13 +486,44 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	}()
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	newest, _, err := self.newest(ctx)
+	filing := args.Thread.Clone()
+	var reportRun *Id
+	if filing.Kind == ThreadKindProblem && len(filing.Where.Fingerprint) != 0 {
+		reportRun = filing.Source.RunId
+		if reportRun == nil || !args.Agent || args.Source != RecordSourceObserved {
+			return nil, ErrThreadInvalid
+		}
+	}
+	versions, syncErr, err := self.versions(ctx, reportRun)
 	if err != nil {
 		return nil, err
 	}
+	if err := self.prepareThread(filing); err != nil {
+		return nil, err
+	}
+	if reportRun != nil {
+		if syncErr != nil {
+			return nil, syncErr
+		}
+		replay, err := self.problemReplayWithLock(versions, filing)
+		if err != nil {
+			return nil, err
+		}
+		if replay != nil {
+			if err := self.projectThread(replay.Version.Thread); err != nil {
+				return nil, err
+			}
+			return replay, nil
+		}
+	}
+	newest := threadNewestVersions(versions)
+	if err := self.projectThreads(newest); err != nil {
+		return nil, err
+	}
 	now := self.clock.Now().UnixMilli()
-	filing := args.Thread.Clone()
-	self.redactWords(filing)
+	if existing, present := newest[filing.Id]; present && (existing == nil || existing.Thread.What == ThreadWhatRedacted) {
+		return nil, ErrThreadInvalid
+	}
 	if existing := newest[filing.Id]; existing != nil &&
 		(existing.Thread.What == ThreadWhatEditorDraft) != (filing.What == ThreadWhatEditorDraft) {
 		return nil, fmt.Errorf("%w: a draft id belongs only to that draft", ErrThreadInvalid)
@@ -432,7 +531,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	key := filing.Key()
 	var counted, dropped *ThreadVersion
 	for _, version := range newest {
-		if version.Thread.Key() != key {
+		if version == nil || version.Thread.Key() != key {
 			continue
 		}
 		switch {
@@ -448,7 +547,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	}
 	if counted != nil {
 		merged, changed := threadMergeFiling(counted.Thread, filing, args.Agent, now, self.settings)
-		if filing.Kind == ThreadKindProblem && filing.Source.RunId != nil && (merged.Source.RunId == nil || *merged.Source.RunId != *filing.Source.RunId) {
+		if filing.Kind == ThreadKindProblem && filing.Source.RunId != nil && (reportRun != nil || merged.Source.RunId == nil || *merged.Source.RunId != *filing.Source.RunId) {
 			merged.Source = filing.Source
 			merged.ActivityMillis, merged.SeenMillis = now, now
 			changed = true
@@ -623,6 +722,12 @@ func ThreadVaultUnavailable(err error) bool {
 
 // Every verified kind-61 entry of the vault whose body reads as a thread.
 func (self *threadRecordLog) read(ctx context.Context, settings *ThreadSettings) (map[Id]*ThreadVersion, error, error) {
+	return self.readForReport(ctx, settings, nil)
+}
+
+// Erased or invalid entries still belong to their original run. Never reconstruct a report
+// quota from a partial history, and never retain an extra copy past vault erasure.
+func (self *threadRecordLog) readForReport(ctx context.Context, settings *ThreadSettings, reportRun *Id) (map[Id]*ThreadVersion, error, error) {
 	vaultId, err := self.vault()
 	if err != nil {
 		return nil, nil, err
@@ -635,20 +740,37 @@ func (self *threadRecordLog) read(ctx context.Context, settings *ThreadSettings)
 	entries, _ := reader.EntriesOfKinds(vaultId, 0, RecordKindThread)
 	versions := map[Id]*ThreadVersion{}
 	for _, entry := range entries {
+		required := reportRun != nil && (entry.Header == nil || bytes.Equal(entry.Header.Header.GetRunId(), reportRun[:]))
 		if entry.Header == nil || entry.Body == nil || entry.BodyInvalid || entry.State.KeyGone() {
+			if required {
+				return nil, nil, ErrThreadVaultUnavailable
+			}
 			continue
 		}
 		body := &protocol.ThreadBody{}
 		if proto.Unmarshal(entry.Body, body) != nil {
+			if required {
+				return nil, nil, ErrThreadVaultUnavailable
+			}
 			continue
 		}
 		thread, replaces, err := threadFromBody(body, settings)
 		if err != nil {
+			if required {
+				return nil, nil, ErrThreadVaultUnavailable
+			}
 			continue
 		}
 		writerId, err := IdFromBytes(entry.Header.Header.GetWriterSidecarId())
 		if err != nil {
+			if required {
+				return nil, nil, ErrThreadVaultUnavailable
+			}
 			continue
+		}
+		if reportRun != nil && thread.Kind == ThreadKindProblem && (required || *thread.Source.RunId == *reportRun) &&
+			(!required || *thread.Source.RunId != *reportRun || len(thread.Where.Fingerprint) == 0) {
+			return nil, nil, ErrThreadVaultUnavailable
 		}
 		versions[entry.EntryId] = &ThreadVersion{
 			Thread: thread, EntryId: entry.EntryId, Replaces: replaces, WriterSidecarId: writerId,

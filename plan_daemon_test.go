@@ -15,7 +15,7 @@ import (
 // invoked directly rather than through the daemon's mode dispatch.
 func TestPlanMethodsNotForMcpOrSocket(t *testing.T) {
 	methods := DaemonPlanMethods()
-	if len(methods) != 8 {
+	if len(methods) != 11 {
 		t.Fatalf("%d methods", len(methods))
 	}
 	for _, method := range methods {

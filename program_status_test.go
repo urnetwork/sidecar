@@ -254,6 +254,7 @@ func TestProgramStatusFromThisDevicesHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	events := harnessCollect(t, agent)
 	if err := agent.Prompt(ctx, "Migrate the repos.", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -261,6 +262,20 @@ func TestProgramStatusFromThisDevicesHarness(t *testing.T) {
 	for range 3 {
 		select {
 		case <-world.router.called:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	// The router announces a call before the Harness consumes its start.
+	// Only the third stream emits text. Wait for that operation to start
+	// before reading its measured activity, holding its terminal event.
+answerStarted:
+	for {
+		select {
+		case event := <-events.events:
+			if update := event.AssistantMessageEvent(); update != nil && update.Type == HarnessAssistantEventTextStart {
+				break answerStarted
+			}
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}

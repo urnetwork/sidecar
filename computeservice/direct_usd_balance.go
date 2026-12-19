@@ -26,9 +26,8 @@
 // settled ServedReflectedAfter before it. The provider's own usage record of each call is matched a day later, request
 // by request (direct_usd_reconcile.go).
 //
-// What production lacks (K-108, and the provider's written commitment): the provider, its adapter and the TEE path's
-// relay that would admit and settle through this account, and a durable store. No engine installs any of them yet
-// (ComputeEngine.directUsdAccount), so every call is refused capacity, reason provider, and nothing is held.
+// K-108 and the provider agreement remain external. Only a deployment with an
+// explicit account and stop reader can use the shared store.
 //
 // An account is safe for concurrent use: it holds nothing that changes, and its seams and store must be safe.
 
@@ -186,7 +185,7 @@ type computeDirectUsdAccountArgs struct {
 }
 
 // One deployment's account at the provider. See the file header.
-type computeDirectUsdAccount struct {
+type ComputeDirectUsdAccount struct {
 	settings       *ComputeDirectUsdSettings
 	payment        ComputeProviderPayment
 	now            func() time.Time
@@ -195,7 +194,7 @@ type computeDirectUsdAccount struct {
 }
 
 // An account over args, nil holding nothing. Settings that do not validate refuse it.
-func newComputeDirectUsdAccount(args *computeDirectUsdAccountArgs) (*computeDirectUsdAccount, error) {
+func newComputeDirectUsdAccount(args *computeDirectUsdAccountArgs) (*ComputeDirectUsdAccount, error) {
 	if args == nil {
 		args = &computeDirectUsdAccountArgs{}
 	}
@@ -206,7 +205,7 @@ func newComputeDirectUsdAccount(args *computeDirectUsdAccountArgs) (*computeDire
 	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
-	return &computeDirectUsdAccount{
+	return &ComputeDirectUsdAccount{
 		settings:       settings,
 		payment:        args.payment,
 		now:            args.now,
@@ -216,17 +215,17 @@ func newComputeDirectUsdAccount(args *computeDirectUsdAccountArgs) (*computeDire
 }
 
 // The account the settings configure, which every hold, settlement and balance must name.
-func (self *computeDirectUsdAccount) account() computeDirectUsdAccountRef {
+func (self *ComputeDirectUsdAccount) account() computeDirectUsdAccountRef {
 	return self.settings.account()
 }
 
 // Whether the account serves calls at all: a provider and account named, paid in the direct form, on a clock.
-func (self *computeDirectUsdAccount) configured() bool {
+func (self *ComputeDirectUsdAccount) configured() bool {
 	return self.account().valid() && computeDirectUsdPaymentForm(self.payment) == nil && self.now != nil
 }
 
 // Whether the payment stop stands, or cannot be read.
-func (self *computeDirectUsdAccount) stopped(ctx context.Context) bool {
+func (self *ComputeDirectUsdAccount) stopped(ctx context.Context) bool {
 	if self.paymentStopped == nil {
 		return true
 	}
@@ -236,7 +235,7 @@ func (self *computeDirectUsdAccount) stopped(ctx context.Context) bool {
 
 // Admits one new call under requestId, holding holdNanoUsd, the call's worst case at the provider's price: nil once
 // the store holds it, else the refusal, having held nothing.
-func (self *computeDirectUsdAccount) admit(ctx context.Context, requestId operator.Id, holdNanoUsd int64) *ComputeRefusal {
+func (self *ComputeDirectUsdAccount) Admit(ctx context.Context, requestId operator.Id, holdNanoUsd int64) *ComputeRefusal {
 	capacity := func(reason string, retryAfter time.Duration) *ComputeRefusal {
 		return &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: reason, RetryAfter: retryAfter}
 	}
@@ -282,7 +281,7 @@ func (self *computeDirectUsdAccount) admit(ctx context.Context, requestId operat
 // Settles one admitted call at servedNanoUsd, its cost to URnetwork as the broker charged it, whatever the stop, the
 // pause or the balance say now. An error is a cost below nothing, a store that did not answer, or one that holds no
 // hold for the request, the records left as they stood.
-func (self *computeDirectUsdAccount) settle(ctx context.Context, requestId operator.Id, servedNanoUsd int64) error {
+func (self *ComputeDirectUsdAccount) Settle(ctx context.Context, requestId operator.Id, servedNanoUsd int64) error {
 	if requestId == (operator.Id{}) || servedNanoUsd < 0 || self.now == nil {
 		return errComputeDirectUsdInput
 	}
@@ -294,19 +293,22 @@ func (self *computeDirectUsdAccount) settle(ctx context.Context, requestId opera
 
 // Releases an admitted call the provider never served, its hold dropped with no served cost. The caller decides it
 // was never served, as §6.6 releases a hold whose usage reads unknown past the call's window.
-func (self *computeDirectUsdAccount) release(ctx context.Context, requestId operator.Id) error {
+func (self *ComputeDirectUsdAccount) Release(ctx context.Context, requestId operator.Id) error {
 	if self.store == nil {
 		return errComputeDirectUsdNoStore
 	}
 	return self.store.release(ctx, self.account(), requestId)
 }
 
-// The engine's account at the provider paid directly, which the TEE path's admission and settlement of the provider's
-// calls ask: the engine's clock, and nothing else. No deployment names the provider, its payment, a stop reader or a
-// durable store yet, and ComputeEngineDeps carries none, so the account refuses every call, capacity, reason provider
-// (see the file header). An error is settings that do not validate, which the defaults always do.
-func (self *ComputeEngine) directUsdAccount() (*computeDirectUsdAccount, error) {
-	return newComputeDirectUsdAccount(&computeDirectUsdAccountArgs{
-		now: self.clock.Now,
-	})
+// The broker's approved account. The defaults name no provider, and without
+// an authority to read the chain stop every configured provider remains paused.
+func (self *ComputeEngine) DirectUsdAccount() (*ComputeDirectUsdAccount, error) {
+	args := &computeDirectUsdAccountArgs{now: self.clock.Now}
+	if install := self.deps.DirectUsd; install != nil && install.Settings != nil && self.settings.Providers != nil {
+		args.settings = install.Settings
+		args.payment = self.settings.Providers.Payment(install.Settings.Provider)
+		args.paymentStopped = install.PaymentStopped
+		args.store = &computeDirectUsdPostgresStore{env: self.Env(), now: self.clock.Now}
+	}
+	return newComputeDirectUsdAccount(args)
 }

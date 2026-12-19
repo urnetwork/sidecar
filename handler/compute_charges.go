@@ -67,6 +67,8 @@ type ComputeChargeBody struct {
 	MemberId        *operator.Id       `json:"member_id,omitempty"`
 	EnclaveId       *operator.Id       `json:"enclave_id,omitempty"`
 	CatalogId       string             `json:"catalog_id,omitempty"`
+	DeclaredId      string             `json:"declared_id,omitempty"`
+	BindingBudget   string             `json:"binding_budget,omitempty"`
 	Provider        int16              `json:"provider"`
 	Units           model.ComputeUnits `json:"units"`
 	AmountNanoUsd   int64              `json:"amount_nano_usd"`
@@ -181,6 +183,12 @@ func computeChargeBodyOf(charge *model.ComputeCharge) *ComputeChargeBody {
 	}
 	if charge.CatalogId != nil {
 		body.CatalogId = *charge.CatalogId
+	}
+	if charge.BindingBudget != nil && charge.OverrunNanoUsd > 0 {
+		body.BindingBudget = *charge.BindingBudget
+	}
+	if charge.DeclaredId != nil {
+		body.DeclaredId = *charge.DeclaredId
 	}
 	return body
 }

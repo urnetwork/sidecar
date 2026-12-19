@@ -819,6 +819,8 @@ func (self *Sidecar) Spool() (*Spool, error) {
 			return nil, err
 		}
 		self.records.spool = spool
+		// the person's redaction list, where this leg keeps one (scrub_sidecar.go)
+		self.attachRedactionsWithLock()
 	}
 	return self.records.spool, nil
 }

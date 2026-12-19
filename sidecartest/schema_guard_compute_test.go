@@ -25,6 +25,8 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyTable, Name: "compute_direct_mismatch"},
 		// a call's reservation against a prepaid USDC account (QD-1793)
 		{Kind: MetadataFamilyTable, Name: "compute_usdc_request"},
+		{Kind: MetadataFamilyTable, Name: "compute_direct_usd_request"},
+		{Kind: MetadataFamilyTable, Name: "compute_tee_grant"},
 	},
 	"compute-2": {
 		{Kind: MetadataFamilyRedis, Name: "{cmpk_}"}, {Kind: MetadataFamilyTable, Name: "compute_lot"},
@@ -46,7 +48,7 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 	},
 	"compute-6": {
 		{Kind: MetadataFamilyRedis, Name: "{cmp_}"}, {Kind: MetadataFamilyTable, Name: "compute_auto_renew"},
-		{Kind: MetadataFamilyTable, Name: "compute_budget_raise"},
+		{Kind: MetadataFamilyTable, Name: "compute_budget_raise"}, {Kind: MetadataFamilyTable, Name: "compute_overrun_question"},
 		// a network's compute tier and its pay as you go (DESIGN-SECOND-PASS.md §48.17, §48.19)
 		{Kind: MetadataFamilyTable, Name: "compute_tier"}, {Kind: MetadataFamilyTable, Name: "compute_paygo"},
 		{Kind: MetadataFamilyTable, Name: "compute_paygo_setup"}, {Kind: MetadataFamilyTable, Name: "compute_paygo_usage"},
@@ -58,6 +60,7 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyTable, Name: "compute_catalog_version"}, {Kind: MetadataFamilyTable, Name: "compute_provider_ledger"},
 		{Kind: MetadataFamilyTable, Name: "compute_gamma_op"}, {Kind: MetadataFamilyTable, Name: "compute_payout"},
 		{Kind: MetadataFamilyTable, Name: "compute_usdc_account"},
+		{Kind: MetadataFamilyTable, Name: "compute_direct_usd_account"},
 	},
 	"compute-8": {{Kind: MetadataFamilyTable, Name: "compute_dispute"}},
 	"compute-9": {{Kind: MetadataFamilyRedis, Name: "{cmpc_}"}},

@@ -339,6 +339,9 @@ func (self *serviceHarnessTool) Execute(ctx context.Context, callId string, args
 		return nil, err
 	}
 	env := serviceHarnessEnv(call)
+	env.bindHumanInput = func(input *HumanInput) {
+		call.Run().humanInput.Store(input)
+	}
 	if self.name == ServiceToolConnectionsList {
 		return component.Connections(ctx, env, args)
 	}
@@ -349,6 +352,7 @@ func (self *serviceHarnessTool) Execute(ctx context.Context, callId string, args
 func serviceHarnessEnv(call *HarnessCall) *ServiceToolEnv {
 	run := call.Run()
 	env := &ServiceToolEnv{
+		scheduled:    run.scheduleRestricted,
 		AgentId:      call.AgentId(),
 		RunId:        run.Id(),
 		Tainted:      run.Tainted,

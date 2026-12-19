@@ -27,10 +27,9 @@
 // it.
 //
 // The broker's prepare route answers protocol.InferPrepareAnswer, which names the authority and the nonces' lifetime;
-// inferTeePrepareAnswerOf reads it into the answer the admission takes. What stays open: the wire relays no beacon
-// evidence yet, so an answer naming the beacon authority refuses as one with none; no device client of the broker's TEE
-// routes is registered, so no TEE call constructs a path (infer_tee_path.go); and a provider's own beacon layout and
-// endpoints (K-104 to K-110).
+// inferTeePrepareAnswerOf reads it into the answer the admission takes, as the device client of the broker's TEE routes
+// (infer_tee_broker_client.go) asks it. What stays open: the wire relays no beacon evidence yet, so an answer naming the
+// beacon authority refuses as one with none; and a provider's own beacon layout and endpoints (K-104 to K-110).
 
 package sidecar
 
@@ -70,6 +69,9 @@ type inferTeePrepareAnswer struct {
 	NoncesExpire time.Time
 	// Under the beacon authority, the broker's beacon fetch of each instance it prepared; none under the device's.
 	Beacon []inferTeeBeaconEvidence
+	// The catalog version the broker client asked prepare under, which the call's invoke repeats, since the broker
+	// grants the nonces to that selection; 0 where the client asked under none.
+	CatalogVersion uint64
 }
 
 // Beacon evidence the authenticated prepare relays for one instance: the round as relayed, which the device verifies

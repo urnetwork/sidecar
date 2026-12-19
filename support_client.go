@@ -1290,12 +1290,17 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		return
 	}
 	if err != nil {
+		// a token the service refused goes, so the next pass exchanges again (SUP-M13-08)
+		forgetRefusedSupportToken(self.currentSources().Tokens, err)
 		result := supportServiceResultOf(err)
 		attempts := item.Attempts + 1
 		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || self.settings.RetryWindow <= now.Sub(item.windowStart())
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
 		if err := self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) {
 			stored.Hold = ""
+			if SupportRefusalOf(err) == SupportRefusalPaused {
+				stored.Hold = SupportHoldPaused
+			}
 			stored.Attempts = attempts
 			if givenUp {
 				stored.State = supportOutboxGivenUp
@@ -1398,6 +1403,7 @@ func (self *SupportClient) readEvents(owner supportWriteOwner) error {
 		return scopeErr
 	}
 	self.recordSupportReach(sources.generation, host, err == nil)
+	forgetRefusedSupportToken(sources.Tokens, err)
 	if err != nil {
 		self.log.Event(SupportLogCodeSupportStreamChanged, SupportLogFieldStreamState(SupportLogStreamStateFailed),
 			SupportLogFieldPostResult(supportServiceResultOf(err)))

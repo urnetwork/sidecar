@@ -12,6 +12,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Mirror the ref version the synthetic listing exposes.
@@ -41,6 +42,23 @@ func (self *testRgMcpNetwork) EvsRepo(id sidecar.Id) McpEvsRepo {
 // sees the trusted count and only a fenced include shows outside lines.
 func TestEvsRgPinnedTaint(t *testing.T) {
 	env := newTestEvsRepoEnv(t)
+	// The fixture's catalog uses an in-memory file store. Use a synthetic
+	// enrollment for the spool so it has the real sealed personal list.
+	net := sidecartest.NewNet(t.Context(), sidecartest.DefaultNetSettings())
+	defer net.Close()
+	device, err := net.AddSidecar("reader", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spool, err := device.Sidecar().Spool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.network.spool = spool
+	list, err := device.Sidecar().Redactions()
+	if err != nil {
+		t.Fatal(err)
+	}
 	env.daemon.hostNetwork(env.networkId, &testRgMcpNetwork{fakeMcpEvsNetwork: env.evs})
 	catalog := NewMcpCatalog(env.server.settings.Mcp, env.clock, nil)
 	addEvsRg(catalog)
@@ -65,6 +83,13 @@ func TestEvsRgPinnedTaint(t *testing.T) {
 	got = call("--ur-untrusted=include", "needle", target)
 	if !got.Untrusted || !strings.Contains(got.Text, "foreign.txt:needle outside") || !strings.Contains(got.Text, McpUntrustedBegin) || !env.taintedOnDisk(env.runId) {
 		t.Fatalf("include %+v", got)
+	}
+	if _, err := list.Redact([]byte("needle")); err != nil {
+		t.Fatal(err)
+	}
+	masked := call("--ur-untrusted=include", "needle", target)
+	if !masked.Untrusted || strings.Contains(masked.Text, "needle") || !strings.Contains(masked.Text, McpUntrustedBegin) || !strings.Contains(masked.Text, "[REDACTED:") {
+		t.Fatal("rg omitted taint or disclosed a redacted match")
 	}
 }
 

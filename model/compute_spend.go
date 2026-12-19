@@ -318,7 +318,7 @@ func ComputeChargesPageInTx(env operator.Env, ctx context.Context, tx operator.D
 	sqlArgs = append(sqlArgs, args.Limit+1)
 	rows, err := tx.Query(ctx, `
 		SELECT charge_id, kind, subject_ref, sidecar_id, agent_id, member_id, enclave_id, catalog_id, provider, units,
-			amount_nano_usd, absorbed_nano_usd, overrun_nano_usd, start_time, end_time, settle_time
+			amount_nano_usd, absorbed_nano_usd, overrun_nano_usd, start_time, end_time, settle_time, declared_id, binding_budget
 		FROM compute_charge
 		WHERE network_id = $1 AND start_time >= $2 AND (kind <> $3 OR start_time >= $4)`+filter+`
 		ORDER BY start_time DESC, charge_id DESC
@@ -334,7 +334,7 @@ func ComputeChargesPageInTx(env operator.Env, ctx context.Context, tx operator.D
 		var units []byte
 		err := rows.Scan(&charge.ChargeId, &kind, &charge.SubjectRef, &charge.SidecarId, &charge.AgentId, &charge.MemberId,
 			&charge.EnclaveId, &charge.CatalogId, &charge.Provider, &units, &charge.AmountNanoUsd, &charge.AbsorbedNanoUsd,
-			&charge.OverrunNanoUsd, &charge.StartTime, &charge.EndTime, &charge.SettleTime)
+			&charge.OverrunNanoUsd, &charge.StartTime, &charge.EndTime, &charge.SettleTime, &charge.DeclaredId, &charge.BindingBudget)
 		if err != nil {
 			return nil, err
 		}

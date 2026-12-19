@@ -67,6 +67,9 @@ func (self *harnessAgent) runBudgetChain() []*ComputeBudget {
 		chain = append(chain, &ComputeBudget{Name: ComputeBudgetNameRun, SubjectId: agent.run.Id(),
 			Period: ComputeBudgetPeriodRun, CapNanoUsd: agent.spec.Budget.RunNanoUsd, DeviceCounts: true})
 	}
+	if self != nil && self.run != nil {
+		return self.run.schedule.budgets(chain)
+	}
 	return chain
 }
 
@@ -124,6 +127,9 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 	refuse := func(message string) *InferError {
 		return &InferError{Code: InferErrorInsufficientQuota, Model: selection.Name, Reason: InferQuotaReasonBudget,
 			Budget: ComputeBudgetNameRun, Period: ComputeBudgetPeriodRun.String(), Message: message}
+	}
+	if self.run != nil && self.run.schedule != nil && (self.run.schedule.runNanoUsd == 0 || self.run.schedule.monthNanoUsd == 0) {
+		return nil, refuse("this schedule has no approved allowance for priced calls")
 	}
 	// the run's own room, as the person sees it; an ancestor's is another run's, which a refusal never states
 	short := func(room uint64, worstCase uint64) *InferError {

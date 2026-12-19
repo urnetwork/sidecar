@@ -71,19 +71,33 @@ func TestPlanConnectRefusedUnderHarness(t *testing.T) {
 	old := urConnectionsUnderHarness
 	defer func() { urConnectionsUnderHarness = old }()
 	urConnectionsUnderHarness = func(context.Context, *sidecar.DaemonCall) bool { return true }
-	guarded := 0
+	pending := map[string]bool{
+		sidecar.DaemonMethodPlanMachines:   true,
+		sidecar.DaemonMethodPlanSetup:      true,
+		sidecar.DaemonMethodPlanSandbox:    true,
+		sidecar.DaemonMethodPlanConnect:    true,
+		sidecar.DaemonMethodPlanReplace:    true,
+		sidecar.DaemonMethodPlanDisconnect: true,
+		sidecar.DaemonMethodPlanWait:       true,
+		sidecar.DaemonMethodPlanConfirm:    true,
+		sidecar.DaemonMethodPlanGateway:    true,
+		sidecar.DaemonMethodPlanEnclave:    true,
+	}
 	for _, method := range urPlanGatewayMethods(&urDaemonNetwork{}) {
 		if !method.Confirm {
 			continue
 		}
-		guarded++
+		if !pending[method.Name] {
+			t.Fatalf("unexpected or repeated guarded method %s", method.Name)
+		}
+		delete(pending, method.Name)
 		_, err := method.Handler(t.Context(), &sidecar.DaemonCall{Confirmed: true})
 		if !errors.Is(err, errUrConnectionsUnderHarness) {
 			t.Fatalf("%s: %v", method.Name, err)
 		}
 	}
-	if guarded != 6 {
-		t.Fatalf("%d guarded methods", guarded)
+	if len(pending) != 0 {
+		t.Fatalf("unguarded methods %v", pending)
 	}
 }
 

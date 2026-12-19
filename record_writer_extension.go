@@ -54,3 +54,8 @@ func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRout
 func sessionExportPii(redactor *Redactor, entry *RecordReadEntry) ([]byte, int, error) {
 	return nil, 0, fmt.Errorf("%w: this leg cannot hash a session body's addresses, so it exports none", ErrRecordExportArgs)
 }
+
+// A forwarding delegation has no authenticated session reader.
+func sessionExportPieces(auth RecordAuthView, logId Id, entries []*RecordReadEntry, local []*RecordReadEntry) map[*RecordReadEntry]bool {
+	return nil
+}

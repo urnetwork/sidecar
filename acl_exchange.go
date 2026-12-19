@@ -34,6 +34,25 @@
 // exchange judges §7.8's other scopes before it asks. A subject that is no sidecar holds no repo scope. A scope's id may
 // be in either of ParseId's forms; a granted scope is returned as it was asked.
 //
+// The feedback audience (DESIGN-COMPUTE §28.10, §28.11; FB section 5; SUP-M13-08) takes no repo scope but its own,
+// by who asks (AclFeedbackScopes), and names the member whose support thread the token files in:
+//
+//	a member's device   an untagged, consented device of a member, neither read_only nor paired: feedback:send,
+//	                    feedback:auto, feedback:read:own and feedback:read:member (scope=member, its member's whole
+//	                    conversation), filed in its member's thread
+//	an agents' enclave  a bit-3 incarnation inside its admission, consented through its sponsor's admission signer, is
+//	                    one of its sponsor's devices (CO-43): the same scopes, filed in its sponsor's thread
+//	a tagged sidecar    with a live sponsor: feedback:send and feedback:read:own (scope=mine), filed in its sponsor's
+//	                    thread; none while it has no sponsor (§28.11)
+//	the indexer enclave the network's, admitted with the two enclave tags and no member under the enclaves feature:
+//	                    feedback:auto alone, FB section 10.3's enumerated reports under the network's grant, in no
+//	                    member's thread
+//
+// Refused whole: a read_only device (D-TEAM-24 lists no support among what it may do), a paired device (D-ACL-29), a
+// forwarding client, an unconsented device, and anything with no member (an untagged admission whose member left, a
+// tagged one with no sponsor); and any sidecar the state does not hold in standing: revoked, parked, suspended or past
+// its not_after.
+//
 // Not on the ios_extension leg, whose forwarding role mints no token. Pure: nothing here does I/O or reads a clock.
 
 package sidecar
@@ -41,6 +60,7 @@ package sidecar
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -170,4 +190,134 @@ func AclExchangeScopes(state *ConfigState, request *AclExchangeRequest) (*AclExc
 		}
 	}
 	return grant, nil
+}
+
+// The feedback audience's scopes (FB section 5, DESIGN-COMPUTE §28.10): identifiers both ends spell alike.
+const (
+	// Posts the conversation's messages, tiers human, released and agent, their follow-ups and attachments; looks up a
+	// client_ref and deletes the sender's own items.
+	AclFeedbackScopeSend = "feedback:send"
+	// FB section 10.3's enumerated report, the auto tier's closed schema alone.
+	AclFeedbackScopeAuto = "feedback:auto"
+	// scope=mine: the items the token's sidecar sent and their events.
+	AclFeedbackScopeReadOwn = "feedback:read:own"
+	// scope=member: the whole conversation of the token's member, for a member's device.
+	AclFeedbackScopeReadMember = "feedback:read:member"
+)
+
+// Who asks for a feedback token, as the service files and reads its posts.
+type AclFeedbackSender int
+
+const (
+	// An untagged, consented device of a member.
+	AclFeedbackSenderDevice AclFeedbackSender = iota + 1
+	// An agents' enclave's incarnation, one of its sponsor's devices (CO-43).
+	AclFeedbackSenderEnclave
+	// A tagged sidecar with a live sponsor (§28.11).
+	AclFeedbackSenderTagged
+	// The network's indexer enclave, which sends enumerated reports alone.
+	AclFeedbackSenderIndexer
+)
+
+// The feedback scopes each sender may hold, in the order a grant lists them.
+var aclFeedbackSenderScopes = map[AclFeedbackSender][]string{
+	AclFeedbackSenderDevice:  {AclFeedbackScopeSend, AclFeedbackScopeAuto, AclFeedbackScopeReadOwn, AclFeedbackScopeReadMember},
+	AclFeedbackSenderEnclave: {AclFeedbackScopeSend, AclFeedbackScopeAuto, AclFeedbackScopeReadOwn, AclFeedbackScopeReadMember},
+	AclFeedbackSenderTagged:  {AclFeedbackScopeSend, AclFeedbackScopeReadOwn},
+	AclFeedbackSenderIndexer: {AclFeedbackScopeAuto},
+}
+
+// The feedback audience refused to the asker whole: no scope of it, whatever was asked.
+var ErrAclFeedbackRefused = errors.New("acl exchange: no feedback token for this sidecar")
+
+// What the feedback table grants.
+type AclFeedbackGrant struct {
+	// The granted scopes, a subset of the request's, in its order.
+	Scopes []string
+	// The scopes asked and not granted, in the request's order.
+	Refused []string
+	// Who asks.
+	Sender AclFeedbackSender
+	// The member whose thread the token files in: the device's member, an enclave's or a tagged sidecar's sponsor; zero
+	// for the indexer enclave, whose reports are the network's.
+	MemberId Id
+	// The log position the answer came from: the token's proj_v.
+	ProjVersion uint64
+}
+
+// The feedback scopes the newest verified state grants the request, per the file header's table, each scope judged
+// alone. ErrAclFeedbackRefused when the asker takes no feedback token; ErrAclExchangeScope for no state, no request or
+// another audience.
+func AclFeedbackScopes(state *ConfigState, request *AclExchangeRequest) (*AclFeedbackGrant, error) {
+	if state == nil || request == nil || request.Audience != AclTokenAudienceFeedback {
+		return nil, fmt.Errorf("%w: no state, no request or not the feedback audience", ErrAclExchangeScope)
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrAclExchangeScope, err)
+	}
+	if request.ForwardOnly || request.SidecarId == (Id{}) {
+		return nil, fmt.Errorf("%w: a forwarding client or a client bound to no sidecar", ErrAclFeedbackRefused)
+	}
+	sender, memberId, err := aclFeedbackSender(state, acl, request.SidecarId, request.Now)
+	if err != nil {
+		return nil, err
+	}
+	allowed := aclFeedbackSenderScopes[sender]
+	grant := &AclFeedbackGrant{Scopes: []string{}, Refused: []string{}, Sender: sender, MemberId: memberId, ProjVersion: state.Pin().GetVersion()}
+	for _, scope := range request.Scopes {
+		if slices.Contains(allowed, scope) && !slices.Contains(grant.Scopes, scope) {
+			grant.Scopes = append(grant.Scopes, scope)
+		} else {
+			grant.Refused = append(grant.Refused, scope)
+		}
+	}
+	return grant, nil
+}
+
+// Who the sidecar is to the feedback service at now, and whose thread it files in, or ErrAclFeedbackRefused.
+func aclFeedbackSender(state *ConfigState, acl *AclState, sidecarId Id, now time.Time) (AclFeedbackSender, Id, error) {
+	sidecar := acl.sidecarState(sidecarId)
+	if sidecar == nil || sidecar.facts == nil || sidecar.facts.Row == nil {
+		return 0, Id{}, fmt.Errorf("%w: the state holds no admission of the sidecar", ErrAclFeedbackRefused)
+	}
+	nowMs := now.UnixMilli()
+	row := sidecar.facts.Row
+	standing := !sidecar.revoked && !sidecar.parked && !sidecar.suspended && (sidecar.notAfterMs == 0 || nowMs < sidecar.notAfterMs)
+	switch {
+	case !standing:
+		return 0, Id{}, fmt.Errorf("%w: the sidecar is not in standing", ErrAclFeedbackRefused)
+	case sidecar.readOnly:
+		return 0, Id{}, fmt.Errorf("%w: a read_only device", ErrAclFeedbackRefused)
+	case sidecar.paired:
+		return 0, Id{}, fmt.Errorf("%w: a paired device", ErrAclFeedbackRefused)
+	}
+	if configRowEnclave(row) {
+		// an agents' enclave's incarnation: its sponsor's device while EvsMember holds it so (inside its admission, its
+		// sponsor's admission signer consented)
+		if acl.EvsMember(sidecarId, sidecar.memberId, now) {
+			return AclFeedbackSenderEnclave, sidecar.memberId, nil
+		}
+		return 0, Id{}, fmt.Errorf("%w: an enclave incarnation outside its admission", ErrAclFeedbackRefused)
+	}
+	if enclave, ok := ConfigRowEnclaveAdmission(row); ok && !enclave.Agents {
+		if !state.AuthFeatureOn(AuthFeatureEnclaves) || 0 < len(row.GetMemberId()) || row.GetCapabilities() != 0 {
+			return 0, Id{}, fmt.Errorf("%w: an indexer admission outside the enclaves feature", ErrAclFeedbackRefused)
+		}
+		return AclFeedbackSenderIndexer, Id{}, nil
+	}
+	if !sidecar.valid || sidecar.memberGone {
+		return 0, Id{}, fmt.Errorf("%w: no member", ErrAclFeedbackRefused)
+	}
+	if sidecar.tagged {
+		sponsorId, ok := state.Sponsor(sidecarId)
+		if !ok {
+			return 0, Id{}, fmt.Errorf("%w: a tagged sidecar with no sponsor", ErrAclFeedbackRefused)
+		}
+		return AclFeedbackSenderTagged, sponsorId, nil
+	}
+	if sidecar.memberId == (Id{}) || !acl.sidecarConsented(sidecar) {
+		return 0, Id{}, fmt.Errorf("%w: an unconsented device", ErrAclFeedbackRefused)
+	}
+	return AclFeedbackSenderDevice, sidecar.memberId, nil
 }

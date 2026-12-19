@@ -28,6 +28,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 )
 
 // How bash runs a command in the container: the shell's path there and its flag, the user, and the environment the
@@ -161,13 +163,64 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 	if err := call.Run().Taint(ctx, harnessContainerTaint); err != nil {
 		return nil, fmt.Errorf("the run's taint did not persist, so the command did not start: %w", err)
 	}
+	if strings.ContainsAny(*in.Command, humanOpen+humanClose) {
+		secure, ok := self.container.(interface {
+			HumanEnclaveHost
+			HumanInput() *HumanInput
+		})
+		if !ok {
+			return nil, ErrHumanInputEnclave
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := self.clock.AfterFunc(timeout, cancel)
+		defer stop()
+		input := secure.HumanInput()
+		if input != nil {
+			call.Run().humanInput.Store(input)
+		}
+		result, err := input.bash(ctx, secure, "", HumanInputRequest{RunId: call.Run().Id(), AgentId: call.AgentId(), Tool: "bash", Call: *in.Command, Tainted: call.Run().Tainted()})
+		if err != nil {
+			return nil, err
+		}
+		out, err := json.Marshal(result)
+		if err != nil {
+			return nil, ErrHumanInputEnclave
+		}
+		return &HarnessToolResult{Text: string(out), Details: out, Trust: HarnessToolUntrusted}, nil
+	}
+	if call.commandSyntax {
+		started := self.clock.Now()
+		check, err := self.executeCommand(ctx, []string{harnessBashShellPath, "-n", harnessBashShellFlag, *in.Command}, timeout)
+		if err != nil {
+			return nil, err
+		}
+		timeout -= self.clock.Now().Sub(started)
+		if check.timedOut || timeout <= 0 {
+			check.timedOut = true
+			return harnessBashOutcome(check)
+		}
+		if check.exitCode != 0 {
+			return harnessBashOutcome(check)
+		}
+	}
+	outcome, err := self.executeCommand(ctx, []string{harnessBashShellPath, harnessBashShellFlag, *in.Command}, timeout)
+	if err != nil {
+		return nil, err
+	}
+	return harnessBashOutcome(outcome)
+}
+
+// Execute with the same private-mark check and write-ahead taint already made by Execute.
+// Both passes run only in the agents' container under a single command timeout.
+func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, timeout time.Duration) (*harnessEnclaveProcessOutcome, error) {
 	capture := newHarnessEnclaveProcess(self.settings)
-	if call.job != nil {
+	if call, ok := HarnessCallFromContext(ctx); ok && call.job != nil {
 		call.job.watch(capture.snapshot)
 	}
 	process, err := self.container.Exec(ctx, &EnclaveContainerExec{
 		User:   harnessBashUser,
-		Argv:   []string{harnessBashShellPath, harnessBashShellFlag, *in.Command},
+		Argv:   argv,
 		Env:    []string{harnessBashHome},
 		Stdout: &capture.stdout,
 		Stderr: &capture.stderr,
@@ -180,6 +233,12 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 	if err != nil {
 		return nil, err
 	}
+
+	return outcome, nil
+}
+
+// A syntax failure is a command result and carries the same untrusted provenance and display limits.
+func harnessBashOutcome(outcome *harnessEnclaveProcessOutcome) (*HarnessToolResult, error) {
 	text, err := outcome.result()
 	if err != nil {
 		return nil, err

@@ -115,6 +115,11 @@ func harnessAwaitTargets(ctx context.Context, caller *harnessAgent, callId strin
 
 // Copy a settled answer and install all of its marks before the parent may read it.
 func harnessWaitAnswer(ctx context.Context, caller *harnessAgent, target *harnessAgent) (*harnessAgentOut, string, error) {
+	return harnessWaitAnswerForRun(ctx, caller.run, target)
+}
+
+// Install every mark on the caller's own run or on all runs bound to its terminal.
+func harnessWaitAnswerForRun(ctx context.Context, run *HarnessRun, target *harnessAgent) (*harnessAgentOut, string, error) {
 	out := &harnessAgentOut{Agent: target.id.String(), Name: target.name, Status: "settled"}
 	target.stateLock.Lock()
 	message, stopReason := target.lastMessage, target.lastStopReason
@@ -129,13 +134,13 @@ func harnessWaitAnswer(ctx context.Context, caller *harnessAgent, target *harnes
 		if err != nil {
 			marks = harnessMarkAll
 		}
-		if err := caller.run.Mark(ctx, marks); err != nil {
+		if err := run.Mark(ctx, marks); err != nil {
 			return nil, "", err
 		}
 	}
 	trust := HarnessToolTrusted
 	for _, thread := range out.LeftOpen {
-		if thread.Untrusted {
+		if thread.Untrusted && thread.Kind != "problem" {
 			trust = HarnessToolUntrusted
 		}
 	}

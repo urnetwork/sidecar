@@ -1376,6 +1376,9 @@ func (self *CloudGcpAdapter) endOpenSignIn(key Id, kept *cloudGcpSetupToken) {
 func (self *cloudGcpOpenSignIn) setupToken(ctx context.Context, clock Clock, redirectUrl string, lapse time.Time) (*cloudGcpSetupToken, error) {
 	self.exchangeLock.Lock()
 	defer self.exchangeLock.Unlock()
+	if !clock.Now().Before(lapse) {
+		return nil, fmt.Errorf("%w: the sign-in lapsed", errCloudGcpSignIn)
+	}
 	if self.token != nil {
 		return self.token, nil
 	}
@@ -1398,11 +1401,13 @@ func (self *cloudGcpOpenSignIn) setupToken(ctx context.Context, clock Clock, red
 	}
 	token, err := self.signIn.complete(ctx, redirectUrl)
 	self.signIn.close()
-	if self.stop != nil {
-		self.stop()
-	}
+	// Listing projects spends the code. The picker still owns this sign-in until EndSignIn or its timer.
 	if err != nil {
 		return nil, err
+	}
+	if !clock.Now().Before(lapse) {
+		token.erase()
+		return nil, fmt.Errorf("%w: the sign-in lapsed", errCloudGcpSignIn)
 	}
 	self.token = token
 	return token, nil
@@ -1463,8 +1468,16 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	read := &cloudGcpSignInAnswer{}
 	decoder := json.NewDecoder(strings.NewReader(answer))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(read); err != nil || decoder.More() {
+	if err := decoder.Decode(read); err != nil || decoder.Decode(new(any)) != io.EOF {
 		return nil, cloudRefusal(CloudCodeInvalid, `a Google sign-in's answer is {"redirect_url", "project"}`)
+	}
+	// Only an existing resource can supply the project when the host hands back just the redirect (QD-2045).
+	existingResource := read.Project == ""
+	if scope := start.scope; scope != nil && scope.account != "" {
+		if read.Project != "" && read.Project != scope.account {
+			return nil, cloudRefusal(CloudCodeSignIn, "the project is not this stack's")
+		}
+		read.Project = scope.account
 	}
 	if !cloudGcpIsProjectId(read.Project) {
 		return nil, cloudRefusal(CloudCodeInvalid, "no Google Cloud project was picked")
@@ -1487,12 +1500,18 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	}
 	setup := &cloudGcpSetup{token: setupToken, project: read.Project, projectNumber: number}
 	stackId := start.StackId()
+	credential := &CloudCredential{Cloud: CloudGcp, Account: read.Project}
+	if stackId != (Id{}) {
+		if credential, err = self.joinStack(ctx, stackId, setup, token, start, existingResource); err != nil {
+			return nil, err
+		}
+	}
+	if err := start.checkScope(ctx); err != nil {
+		return nil, err
+	}
 	kept = setupToken
 	self.keepSetup(stackId, setup)
-	if stackId == (Id{}) {
-		return &CloudCredential{Cloud: CloudGcp, Account: read.Project}, nil
-	}
-	return self.joinStack(ctx, stackId, setup, token, start)
+	return credential, nil
 }
 
 // An existing stack's sign-in on this device (QD-1670: each device that manages a stack signs in itself). Where the
@@ -1500,10 +1519,13 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 // CA made where it has none, and the credential names the stack. Where it holds none (a create that stopped before its
 // VM, or a delete that removed it), the credential this device keeps for the stack in that project stands, else one
 // naming the project alone, which CreateStack or Delete completes under the setup.
-func (self *CloudGcpAdapter) joinStack(ctx context.Context, stackId Id, setup *cloudGcpSetup, token []byte, start *CloudSignInStart) (*CloudCredential, error) {
+func (self *CloudGcpAdapter) joinStack(ctx context.Context, stackId Id, setup *cloudGcpSetup, token []byte, start *CloudSignInStart, existingResource bool) (*CloudCredential, error) {
 	instance, err := self.api.findInstance(ctx, token, setup.project, stackId)
 	if err != nil {
 		return nil, cloudGcpEngineError(err)
+	}
+	if instance == nil && existingResource {
+		return nil, cloudRefusal(CloudCodeSignIn, "the recorded VM no longer exists")
 	}
 	if instance == nil {
 		kept, err := self.args.Credentials.Get(stackId)
@@ -1519,18 +1541,33 @@ func (self *CloudGcpAdapter) joinStack(ctx context.Context, stackId Id, setup *c
 	if err != nil {
 		return nil, err
 	}
+	if scope := start.scope; scope != nil && stack.Region != scope.region {
+		return nil, cloudRefusal(CloudCodeSignIn, "the VM is in another region")
+	}
 	sidecarId, err := self.args.SidecarId()
 	if err != nil {
+		return nil, err
+	}
+	if start.scope != nil && start.scope.sidecarId != sidecarId {
+		return nil, cloudRefusal(CloudCodeSignIn, "the device changed during sign-in")
+	}
+	if err := start.checkScope(ctx); err != nil {
 		return nil, err
 	}
 	identity, err := self.args.Keyring.Identity(stackId, sidecarId, true)
 	if err != nil {
 		return nil, err
 	}
+	if err := start.checkScope(ctx); err != nil {
+		return nil, err
+	}
 	if start.recordDevice != nil {
 		if err := start.recordDevice(ctx, self.credentialOf(stack)); err != nil {
 			return nil, err
 		}
+	}
+	if err := start.checkScope(ctx); err != nil {
+		return nil, err
 	}
 	if err := self.api.addProvider(ctx, token, stack, identity.CaCertificateDer, identity.CertificateSha256); err != nil {
 		return nil, cloudGcpEngineError(err)

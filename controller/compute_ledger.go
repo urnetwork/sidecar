@@ -407,6 +407,9 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 	// the row, before anything can bind URnetwork to a provider for the call; bounded well inside the unconfirmed
 	// hold's age, so the confirm below follows its hold
 	row := computeHoldRow(effective, opKey, start, reserve)
+	if row.CostliestNanoUsd != nil && result.Line != nil {
+		row.BindingBudget = result.Line.BindingBudget()
+	}
 	inserted, stands, err := func() (bool, *model.ComputeOp, error) {
 		testHookBarrier("compute_ledger.row.before", opKey.String())
 		defer testHookBarrier("compute_ledger.row.after", opKey.String())
@@ -540,7 +543,8 @@ const (
 
 // What a settlement came to.
 type ComputeSettleAnswer struct {
-	State ComputeSettleState
+	OverrunNanoUsd int64
+	State          ComputeSettleState
 	// For settled and repeat: the outcome the row holds, its amount cut to the hold where a kind held at its worst case
 	// passed it, a direct call's the provider's whole charge, which its network is charged (QD-1678); its absorbed
 	// amount is zero.
@@ -577,7 +581,7 @@ func ComputeSettle(env operator.Env, ctx context.Context, settings *model.Comput
 		return nil, err
 	}
 	testHookBarrier("compute_ledger.outcome.before", request.OpKey.String())
-	moved, err := model.ComputeOpSettle(env, ctx, request.NetworkId, request.OpKey, direct, outcome)
+	moved, err := model.ComputeOpSettle(env, ctx, settings, request.NetworkId, request.OpKey, direct, outcome)
 	testHookBarrier("compute_ledger.outcome.after", request.OpKey.String())
 	if errors.Is(err, model.ErrComputeOpNotFound) {
 		return &ComputeSettleAnswer{State: ComputeSettleGone}, nil
@@ -595,11 +599,14 @@ func ComputeSettle(env operator.Env, ctx context.Context, settings *model.Comput
 	default:
 		return nil, fmt.Errorf("compute ledger: a settlement left its row %s", op.State)
 	}
-	answer := &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome}
+	answer := &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome, OverrunNanoUsd: model.ComputeOpOverrunNanoUsd(op)}
 	committedAt := op.Outcome.SettleTime
 	if moved.Moved {
 		answer.State = ComputeSettleSettled
 		committedAt = clock.Now()
+		if direct {
+			computeDirectSettled(env, ctx, op, moved.Overrun)
+		}
 	}
 	if settings.SettleScriptWindow < clock.Now().Sub(committedAt) {
 		// late: a booking may already have dropped this operation, and its memo gone; the drop counts it instead

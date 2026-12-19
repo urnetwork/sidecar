@@ -113,7 +113,7 @@ func (self *SessionPiExport) Export(ctx context.Context, args *SessionPiExportAr
 	if !args.Confirmed {
 		return nil, ErrRecordExportUnconfirmed
 	}
-	redactor := args.Redactor
+	redactor := self.record.exportRedactor(args.Redactor)
 	if redactor == nil {
 		var err error
 		if redactor, err = (&RecordExportArgs{}).piiRedactor(); err != nil {
@@ -177,6 +177,11 @@ func (self *SessionPiExport) Export(ctx context.Context, args *SessionPiExportAr
 			}
 		}
 		item, err := sessionItemRestore(itemNode.Body.GetItem(), itemNode.Body.GetParts(), itemNode.PartBytes, sessionPartRestoreDisplay)
+		if err != nil {
+			return nil, err
+		}
+		// Restore first so a large carry cannot survive as a detached part.
+		item, _, err = (scrubHistory{RedactionList: redactor.activeList()}).projectHistoryJson(item)
 		if err != nil {
 			return nil, err
 		}

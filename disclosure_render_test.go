@@ -34,7 +34,7 @@ func TestComputeDisclosureRenderOrder(t *testing.T) {
 
 	// the header names an AP provider as trusted, and no label for local
 	for id, header := range map[string]string{
-		"inference:chutes":  "inference:chutes · version 2 · AP: in a TEE, chutes trusted · asks nothing",
+		"inference:chutes":  "inference:chutes · version 3 · AP: in a TEE, chutes trusted · asks nothing",
 		"inference:local":   "inference:local · version 1 · asks nothing",
 		"enclave:hippius":   "enclave:hippius · version 1 · AP: in a TEE, hippius trusted · asks before creating one there",
 		"harness:grok":      "harness:grok · version 1 · none: not in a TEE · asks before the first run there",

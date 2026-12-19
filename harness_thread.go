@@ -170,6 +170,9 @@ type HarnessThreadView struct {
 	Unverified bool     `json:"unverified,omitempty"`
 	// its words come from a tainted run: shown as untrusted text
 	Untrusted bool `json:"untrusted,omitempty"`
+	// Distinct reporting runs, newest first, and whether the newest report blocked its run.
+	ProblemRunIds []string `json:"problemRunIds,omitempty"`
+	Blocks        bool     `json:"blocks,omitempty"`
 }
 
 // The names a thread's fields show by.
@@ -202,6 +205,12 @@ func harnessThreadViewOf(version *ThreadVersion) *HarnessThreadView {
 		Default: thread.DefaultChoice, State: harnessThreadStateNames[thread.State], WaitsOn: harnessThreadWaitsOnNames[thread.WaitsOn],
 		OpenedMs: thread.OpenedMillis, ActivityMs: thread.ActivityMillis, AtRisk: thread.Where.AtRisk, Found: thread.Found,
 		Unverified: thread.Unverified, Untrusted: version.Flagged,
+	}
+	if thread.Kind == ThreadKindProblem {
+		view.Blocks = thread.Next == harnessProblemBlocks
+		for _, run := range version.ProblemRunIds {
+			view.ProblemRunIds = append(view.ProblemRunIds, run.String())
+		}
 	}
 	if thread.Close != nil {
 		view.Closed = thread.Close.Text
@@ -536,7 +545,9 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 			continue
 		}
 		shown += 1
-		untrusted = untrusted || version.Flagged
+		if thread.Kind != ThreadKindProblem {
+			untrusted = untrusted || version.Flagged
+		}
 		lines = append(lines, harnessThreadLine(version, now, dropped))
 	}
 	if settings.ListMaxCount < shown {
@@ -632,9 +643,9 @@ func harnessThreadAge(age time.Duration) string {
 }
 
 // The thread paragraph is part of a strong run's core, so admission, journaling and later model
-// switches count the same bytes. Weak runs receive the protocol tools without this reminder.
-func (self *Harness) withThreadGuidance(strength HarnessStrength, skill string) string {
-	if taught := self.threadsTaught(); strength.effective() == HarnessStrengthStrong && taught != "" {
+// switches count the same bytes. The signed teaching switch overrides that default.
+func (self *Harness) withThreadGuidance(strength HarnessStrength, controls HarnessModelSettings, skill string) string {
+	if taught := self.threadsTaught(); controls.TaughtPrompt.enabled(strength.effective() == HarnessStrengthStrong) && taught != "" {
 		return taught + "\n\n" + skill
 	}
 	return skill

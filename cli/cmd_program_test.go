@@ -188,8 +188,13 @@ func TestUrProgramLsJson(t *testing.T) {
 		len(view.Running) != 0 || len(view.Favorites) != 0 {
 		t.Fatalf("ls --json = %s", stdout.String())
 	}
-	if !slices.Contains(view.Unavailable, sidecar.ProgramListUnavailable{Source: "schedules", Reason: "not_built"}) {
-		t.Fatalf("unbuilt schedules unnamed: %+v", view.Unavailable)
+	if view.Scheduled == nil || len(view.Scheduled) != 0 || slices.ContainsFunc(view.Unavailable, func(source sidecar.ProgramListUnavailable) bool {
+		return source.Source == "schedules"
+	}) {
+		t.Fatalf("the enrolled daemon did not read the empty schedule list: %s", stdout.String())
+	}
+	if !slices.Contains(view.Unavailable, sidecar.ProgramListUnavailable{Source: "spend", Reason: "unavailable"}) {
+		t.Fatalf("unavailable spend unnamed: %+v", view.Unavailable)
 	}
 	if strings.ContainsRune(stdout.String(), '\u202e') || strings.Contains(stdout.String(), "Synthetic instructions") {
 		t.Fatalf("ls --json printed a raw control or an agent's instructions: %q", stdout.String())
@@ -197,6 +202,10 @@ func TestUrProgramLsJson(t *testing.T) {
 	stdout.Reset()
 	if code := cli.main(world.ctx, []string{"ur", "program", "ls", "--running", "--json"}); code != urExitOk || stdout.String() != "[]\n" {
 		t.Fatalf("ls --running --json exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := cli.main(world.ctx, []string{"ur", "program", "ls", "--scheduled", "--json"}); code != urExitOk || stdout.String() != "[]\n" {
+		t.Fatalf("ls --scheduled --json exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
 	if code := cli.main(world.ctx, []string{"ur", "program", "ls", "--search=DIGEST"}); code != urExitOk {
@@ -214,8 +223,8 @@ func TestUrProgramLsJson(t *testing.T) {
 	}
 }
 
-// ur program registers ls, show, run, favorite, stop, notify, export, import, trust, share and unshare in its subcommand
-// table, rejects anything else, relays nothing through the native host, and asks on /dev/tty for a person's act only
+// Every program command, including templates and schedules, has a unique entry in the subcommand table.
+// The CLI refuses unknown commands, relays nothing through the native host, and asks on /dev/tty for a person's act only
 // where the daemon refuses it unconfirmed.
 func TestUrProgramSubcommandTable(t *testing.T) {
 	words := []string{}
@@ -226,7 +235,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	slices.Sort(words)
-	if !slices.Equal(words, []string{"export", "favorite", "import", "ls", "new", "notify", "run", "share", "show", "stop", "templates", "trust", "unshare", "update"}) {
+	if !slices.Equal(words, []string{"export", "favorite", "import", "ls", "new", "notify", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
 		t.Fatalf("ur program subcommands = %v", words)
 	}
 	func() {
@@ -240,7 +249,8 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 	for _, method := range []string{sidecar.DaemonMethodProgramList, sidecar.DaemonMethodProgramShow,
 		sidecar.DaemonMethodProgramFavorite, sidecar.DaemonMethodProgramStop, sidecar.DaemonMethodProgramRun,
 		sidecar.DaemonMethodProgramNotify, sidecar.DaemonMethodProgramFinishes,
-		sidecar.DaemonMethodProgramTemplatePreview, sidecar.DaemonMethodProgramTemplateInstall} {
+		sidecar.DaemonMethodProgramTemplatePreview, sidecar.DaemonMethodProgramTemplateInstall,
+		sidecar.DaemonMethodProgramScheduleReview, sidecar.DaemonMethodProgramSchedule, sidecar.DaemonMethodProgramUnschedule} {
 		if slices.Contains(nativeHostRelayedMethods, method) {
 			t.Fatalf("native-host relays %s", method)
 		}
@@ -340,9 +350,13 @@ func testUrProgramStatusList(t *testing.T, now time.Time) (*sidecar.ProgramList,
 		},
 		Agents:      func(ctx context.Context) ([]*sidecar.ProgramListAgent, error) { return nil, nil },
 		LocalAgents: func() ([]*sidecar.ProgramLocalAgent, error) { return []*sidecar.ProgramLocalAgent{local}, nil },
-		Tagged:      func() bool { return false },
-		SidecarId:   self,
-		Now:         func() time.Time { return now },
+		Threads: func(ctx context.Context) ([]*sidecar.ThreadVersion, error) {
+			thread := &sidecar.Thread{Id: sidecar.NewId(), State: sidecar.ThreadStateOpen, Kind: sidecar.ThreadKindProblem, Title: "Compiler missing", Why: "Cannot build", Where: sidecar.ThreadWhere{Message: program.Id.String()}}
+			return []*sidecar.ThreadVersion{{Thread: thread, Flagged: true, ProblemRunIds: []sidecar.Id{runId}}}, nil
+		},
+		Tagged:    func() bool { return false },
+		SidecarId: self,
+		Now:       func() time.Time { return now },
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -374,7 +388,7 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 		t.Fatalf("ls exit %d, stderr %q", code, stderr.String())
 	}
 	if want := "  ● Working  [########--] 1 of 2 steps finished  needs you (1)\n"; !strings.Contains(stdout.String(), want) ||
-		!strings.Contains(stdout.String(), program.Id.String()+"  prompt  Repo migration  1 of 1 running") {
+		!strings.Contains(stdout.String(), "1 problem") || !strings.Contains(stdout.String(), program.Id.String()+"  prompt  Repo migration  1 of 1 running") {
 		t.Fatalf("ls = %q", stdout.String())
 	}
 
@@ -384,6 +398,7 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 	}
 	text := stdout.String()
 	for _, want := range []string{
+		"Problem (untrusted text): Compiler missing — Cannot build (1 run)\n",
 		"Status: ● Working  [########--] 1 of 2 steps finished  needs you (1)  running go test\n",
 		"needs you (1) · oldest approval since 2026-12-15 12:00Z",
 		"Reported by the program · Migrate the repos\n  [Done] Scan\n",

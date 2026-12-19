@@ -322,6 +322,8 @@ type EnclaveSettingsRead struct {
 	// the path's newest version, which a write is made on: 0 where evs shows nothing of the path
 	base    uint64
 	vaultId Id
+	// The ref head at which History read the path. A name lookup must use one head throughout.
+	head uint64
 }
 
 // The sponsor's enclave settings in this network. See the file header.
@@ -406,6 +408,7 @@ func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSett
 	if err != nil {
 		return nil, err
 	}
+	read.head = history.HeadVersion
 	if 0 < len(history.Versions) {
 		read.base = history.Versions[0].Version
 	}

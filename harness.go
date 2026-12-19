@@ -22,6 +22,7 @@ package sidecar
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,6 +99,8 @@ type HarnessJournalNode struct {
 	// The run's program, on the run's root alone (§24.4, §29.5): a root agent's system message, a child's link back
 	// to its parent, or a continuation's first node. Nil on every other node and for a run of no program.
 	ProgramId *Id
+	// The matching native schedule, bound locally on a run's root only.
+	scheduleId *Id
 	// The verified record identity when this node is read back for a reopen.
 	recorded *sessionRecordedNode
 	// The original verified archive form, including references of restored parts.
@@ -277,6 +280,9 @@ type HarnessArgs struct {
 	// The agents' container an enclave's Harness starts its enclave-profile tools' processes in (harness_container.go):
 	// set, the Harness serves the enclave profile alone; nil, as on every device, the local profile alone.
 	Container HarnessContainer
+	// The person's redaction list where it applies, read at each model call (DESIGN-COMPUTE §37.8; scrub_live.go):
+	// nil, or answering nil, keeps ur's own formats alone from the model.
+	Redactions func() *RedactionList
 }
 
 // One subscriber: its queue and its goroutine.
@@ -480,6 +486,8 @@ type Harness struct {
 	container HarnessContainer
 	// the app's host, nil for none (harness_host.go)
 	host atomic.Pointer[harnessHostSlot]
+	// the check before every model call (DESIGN-COMPUTE §37.8; harness_scrub.go)
+	liveCheck *ScrubLiveCheck
 	// the events a view reads after the fact, nil until a view first asks (harness_view_log.go)
 	view atomic.Pointer[harnessViewLog]
 	// held across one emission: never stateLock
@@ -559,6 +567,11 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		subscribers:     newHarnessSubscribers(settings, log),
 		agents:          map[Id]*harnessAgent{},
 	}
+	liveCheck, err := NewScrubLiveCheck(args.Redactions, nil, cryptorand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	harness.liveCheck = liveCheck
 	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{harness: harness, Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
 	harness.parked = newHarnessParkedCalls(harness)

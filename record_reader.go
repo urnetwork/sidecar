@@ -1809,6 +1809,12 @@ func (self *RecordReader) openBodyWithSink(logId Id, writerId Id, entry *RecordR
 		self.raise(alarm, logId, &writerId)
 		return nil
 	}
+	// Until the owner has authenticated publication, read-back and
+	// purge confirmations, keep only the verified header. In particular
+	// do not materialize a body through the generic blob path.
+	if entry.Kind().reservedRedaction() {
+		return invalid(SidecarRecordAlarmBadEntry)
+	}
 	key, salt, err := RecordSlotRowSplit(row)
 	if err != nil {
 		return invalid(SidecarRecordAlarmBadEntry)

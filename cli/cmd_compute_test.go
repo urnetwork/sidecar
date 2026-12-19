@@ -30,14 +30,14 @@ type testUrComputeStand struct {
 }
 
 // The methods ur compute calls, Confirm where the root's are.
-var testUrComputeConfirmMethods = []string{sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeAutoRenewSet, sidecar.DaemonMethodComputeRefund}
+var testUrComputeConfirmMethods = []string{sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeAutoRenewSet, sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeAnswerOverrun}
 
 func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 	methods := []*sidecar.DaemonMethod{}
 	for _, name := range []string{
 		sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputePacks, sidecar.DaemonMethodComputeCheckout,
 		sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeAutoRenew, sidecar.DaemonMethodComputeAutoRenewSet,
-		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeSpend,
+		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun, sidecar.DaemonMethodComputeSpend,
 		sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgetRaise,
 	} {
 		methods = append(methods, &sidecar.DaemonMethod{
@@ -446,6 +446,18 @@ func TestUrComputeChargesSayWhatRanPastTheBudgetsRoom(t *testing.T) {
 	}
 }
 
+// The CLI names the exact limit, without guessing for an older charge.
+func TestUrComputeBindingBudget(t *testing.T) {
+	cli, output := testUrComputeCli(t, newTestUrComputeStand())
+	agent := &sidecar.ComputeDisplayName{Text: "builder", Trust: sidecar.ComputeNamePlain}
+	printUrComputeBindingBudget(cli, "agent_day", agent, 1_950_000_000)
+	printUrComputeBindingBudget(cli, "ceiling_day", nil, 150_000_000)
+	printUrComputeBindingBudget(cli, "", agent, 1)
+	if got := output.stdout.String(); got != "  $1.95 past builder's budget (daily)\n  $0.15 past device ceiling (daily)\n" {
+		t.Fatalf("binding budget %q", got)
+	}
+}
+
 // A raise files kind 21, prints the approval to decide, asks again each interval while it is pending, and ends once the
 // approved raise reached the broker; the current amount comes from the device's budgets, and with no budget view
 // nothing is filed.
@@ -557,6 +569,34 @@ func TestUrComputeBudgetListWaitsForItsView(t *testing.T) {
 	}
 }
 
+// A provider choice is confirmed on the terminal, refers to the revision
+// just displayed and cannot be inspected or changed by a harness caller.
+func TestUrComputeProviderChoice(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeOverruns] = []any{&sidecar.ComputeOverrunsView{CanAnswer: true, Providers: []*sidecar.ComputeProviderStatus{{Provider: "saygm", State: "paused", Open: true, Revision: 7}}}}
+	cli, output := testUrComputeCli(t, stand)
+	args := []string{"ur", "compute", "providers", "keep", "saygm", "--network=net-a"}
+	if code := cli.main(context.Background(), args); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	calls, confirmed, params := stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun}) || !slices.Equal(confirmed, []bool{false, true}) {
+		t.Fatalf("calls %v confirmed %v", calls, confirmed)
+	}
+	var choice sidecar.DaemonComputeOverrunParams
+	if err := json.Unmarshal(params[1], &choice); err != nil || choice.Provider != "saygm" || choice.Answer != "keep" || choice.Network != "net-a" || choice.Revision != 7 {
+		t.Fatalf("choice %s: %v", params[1], err)
+	}
+	stand.reset()
+	stand.underHarness = true
+	if code := cli.main(context.Background(), args); code == urExitOk {
+		t.Fatal("a harness answered")
+	}
+	if calls, _, _ := stand.recorded(); len(calls) > 0 {
+		t.Fatalf("the harness reached %v", calls)
+	}
+}
+
 // ur daemon serves each compute method once, on its call's network, redemption, auto-renew's change and refunds as
 // Confirm methods; a target that hosts no Sidecar serves none; and ur native-host relays none of them (QD-1253).
 func TestUrDaemonServesTheComputeMethodsOnce(t *testing.T) {
@@ -564,7 +604,7 @@ func TestUrDaemonServesTheComputeMethodsOnce(t *testing.T) {
 	for _, name := range []string{
 		sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeLow, sidecar.DaemonMethodComputePacks,
 		sidecar.DaemonMethodComputeCheckout, sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputeAutoRenew,
-		sidecar.DaemonMethodComputeAutoRenewSet, sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement,
+		sidecar.DaemonMethodComputeAutoRenewSet, sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,
 		sidecar.DaemonMethodComputeSpend, sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgetRaise,
 	} {
 		served := 0
@@ -602,5 +642,43 @@ func TestSpendViewShowsPlanRowsUnpriced(t *testing.T) {
 	charges, plans, ok := strings.Cut(out.stdout.String(), "Personal plans")
 	if !ok || !strings.Contains(charges, "$1.00") || strings.Contains(plans, "$") || !strings.Contains(plans, "grok-x  last 7 days 1 call, 11 tokens  all time 3 calls, 39 tokens") {
 		t.Fatalf("spend %q", out.stdout)
+	}
+}
+
+// A Stop decision must print each destination and every model that would stop
+// on the terminal, and carry exactly the displayed route revision.
+func TestUrComputeProviderStopPreview(t *testing.T) {
+	stand := newTestUrComputeStand()
+	target := "engy"
+	preview := &sidecar.ComputeProviderStopPreview{PolicyRevision: strings.Repeat("b", 64),
+		Models: []string{"saygm-glm-5.2-high", "saygm-glm-5.2-low"},
+		Moves:  []sidecar.ComputeProviderMove{{Model: "saygm-glm-5.2-high", Destination: &target}, {Model: "saygm-glm-5.2-low"}},
+	}
+	provider := &sidecar.ComputeProviderStatus{Provider: "saygm", State: "paused", Revision: 8, Open: true, StopPreview: preview}
+	stand.replies[sidecar.DaemonMethodComputeOverruns] = []any{&sidecar.ComputeOverrunsView{CanAnswer: true, Providers: []*sidecar.ComputeProviderStatus{provider}, VerifiedHardware: []string{"chutes"}}}
+	cli, output := testUrComputeCli(t, stand)
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	args := []string{"ur", "compute", "providers", "stop", "saygm"}
+	if code := cli.main(t.Context(), args); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	prompt := tty.written.String()
+	if !strings.Contains(prompt, "saygm-glm-5.2-high moves to engy\nsaygm-glm-5.2-low stops\nStop using SayGM") {
+		t.Fatalf("preview %q", prompt)
+	}
+	calls, confirmed, params := stand.recorded()
+	var posted sidecar.DaemonComputeOverrunParams
+	if len(calls) != 2 || !confirmed[1] || json.Unmarshal(params[1], &posted) != nil || posted.PolicyRevision != preview.PolicyRevision || posted.Revision != 8 || posted.Answer != "stop" {
+		t.Fatalf("posted %+v, calls %v", posted, calls)
+	}
+	stand.reset()
+	provider.StopPreview = nil
+	cli.openTty = func() (urTty, error) { t.Fatal("asked for a stop without a complete preview"); return nil, nil }
+	if code := cli.main(t.Context(), args); code == urExitOk {
+		t.Fatal("stopped without the impact")
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != 1 {
+		t.Fatalf("a missing preview reached %v", calls)
 	}
 }

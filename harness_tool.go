@@ -132,8 +132,13 @@ type HarnessCall struct {
 	parkedDialog *harnessParkedError
 	// A service or calendar batch can request an approval while preparing its one effect.
 	parkedRequest *harnessParkedError
-	resumingTier  string
-	dialogAnswer  *harnessDialogAnswer
+	// The secure worker hands the original response to only one checked call.
+	human        *harnessHumanPrompt
+	resumingTier string
+	dialogAnswer *harnessDialogAnswer
+	// Frozen from this run's strength and per-model measurements before the call.
+	parseGates    bool
+	commandSyntax bool
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of
@@ -331,6 +336,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if spec == nil || tool == nil || !slices.Contains(spec.Profiles, call.profile) {
 		return nil, fmt.Errorf("%w: %s in %s", ErrHarnessToolOutsideProfile, call.toolName, call.profile)
 	}
+	if err := CheckHumanInput(call.toolName, args); err != nil {
+		return nil, err
+	}
 	tier, err := harnessCallTier(call, tool, args)
 	if err != nil {
 		return nil, err
@@ -342,6 +350,16 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		return nil, ErrHarnessToolUngated
 	}
 	call.tier = tier
+	if call.run != nil && call.run.scheduleRestricted {
+		// The durable restriction survives a restart even when there is
+		// no active claim. Then no caller can use a standing permission.
+		if call.run.schedule != nil {
+			ctx = call.run.schedule.bind(ctx)
+		} else {
+			ctx = context.WithValue(ctx, approvalScheduleContextKey{}, call.run.Id())
+		}
+		ctx = harnessCallContext(ctx, call)
+	}
 	ctx, done := harnessObserveToolWork(ctx, call)
 	defer done()
 	if tier == HarnessToolTierOutward {

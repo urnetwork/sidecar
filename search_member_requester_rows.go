@@ -128,6 +128,10 @@ func (self *memberSearchSource) remoteRowsFor(ctx context.Context, state *Config
 // A signed stream copy fixes the entry's class, version, locator, signer and commit time. Only that class's current
 // searchable_days and an entry whose key still stands can admit a record claim.
 func (self *memberSearchSource) remoteRecordRows(ctx context.Context, repo Id, kind protocol.RepoKind) (func(SearchHit, time.Time) bool, func() bool) {
+	history := self.host.running.historyView(self.record, repo, kind)
+	if history.localOnly() {
+		return nil, nil
+	}
 	reader := self.record.Reader()
 	log, revision := self.wholeLog(ctx, repo)
 	if log == nil {
@@ -140,11 +144,17 @@ func (self *memberSearchSource) remoteRecordRows(ctx context.Context, repo Id, k
 	}
 	// a sync that changes nothing these rows read leaves the revision, and ends nothing (record_reader.go's search row)
 	valid := func() bool {
+		if !history.valid() {
+			return false
+		}
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
 		return log.searchRevision == revision
 	}
 	return func(hit SearchHit, now time.Time) bool {
+		if !history.valid() {
+			return false
+		}
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
 		if log.searchRevision != revision {

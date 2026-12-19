@@ -88,6 +88,8 @@ func harnessApprovalChannelName(channel protocol.ApprovalChannel) string {
 		return "harness"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO:
 		return "auto"
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_STANDING:
+		return "standing"
 	}
 	return "unknown"
 }
@@ -145,7 +147,8 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		return nil, ErrSidecarGateDenied
 	}
 	runId, agentId := self.runId, self.agentId
-	action, err := NewSidecarAction(request.Action, request.PolicyRisk, request.AgentAskedRisk, &runId, &agentId)
+	originRun, originAgent := self.commandOrigin()
+	action, err := NewSidecarAction(request.Action, request.PolicyRisk, request.AgentAskedRisk, originRun, originAgent)
 	if err != nil {
 		return nil, err
 	}
@@ -193,9 +196,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
 			if err == nil {
-				for _, approvalId := range announcedIds {
-					self.emitResolved(approvalId)
-				}
+				self.emitGateDecisions(action.Outcome, announcedIds)
 			} else if self.emitApprovalGateRefusals(err, announcedIds) {
 				err = fmt.Errorf("%w: %w", ErrHarnessApprovalRefused, err)
 			}
@@ -259,6 +260,31 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		}
 		// the gate may be able to spend the approval and run the effect now
 		setWaiting(false)
+	}
+}
+
+// A synchronous decision never opened a pending card. Its first use
+// supplies the note directly from the decision verified by the gate.
+// Still resolve any other approvals this call had announced earlier.
+func (self *HarnessRun) emitGateDecisions(outcome *SidecarOutcome, announced []Id) {
+	var immediate Id
+	if self.emit != nil && outcome != nil && outcome.automatic != nil {
+		note := outcome.automatic
+		immediate = note.approvalId
+		state := ApprovalStatusSpent
+		if !outcome.State.final() {
+			state = ApprovalStatusUncertain
+		}
+		score := float64(note.score) / safetyBasisPointsWhole
+		self.emit(self.agentId, NewHarnessApprovalResolvedEvent(&HarnessApprovalResolved{
+			ApprovalId: immediate, State: string(state), Channels: []string{"auto"},
+			Auto: &HarnessAutoVerdict{Reason: SafetyReason(note.reason).String(), Score: &score},
+		}))
+	}
+	for _, id := range announced {
+		if id != immediate {
+			self.emitResolved(id)
+		}
 	}
 }
 

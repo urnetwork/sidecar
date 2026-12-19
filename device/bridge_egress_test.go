@@ -511,7 +511,7 @@ func TestBridgeEgressSdkProviderSkipsRulesOneToThreeAndSix(t *testing.T) {
 	}
 }
 
-// Another client at an sdk provider, a sealed subject no row binds, holds BridgeRules.untagged's rows
+// Another client at an sdk provider, an unmarked subject no row binds, holds BridgeRules.untagged's rows
 // (bridge-m4-09-other-client-rows): under a document its exit rows pass it out under the zero subject's tag, while a
 // port no row holds, the LAN and the block stay denied and a revoked grant's row admits nothing; with no field it holds
 // none. A bound subject keeps its own rows, and a host never gives the untagged rows to a principal no row names.

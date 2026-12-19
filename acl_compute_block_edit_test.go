@@ -38,6 +38,46 @@ func testComputeEditInserted(before []byte, edited []byte, inserted string) bool
 	return false
 }
 
+// Stop and resume preserve disclosures, grants, comments and the floor.
+// An old document carries no stops. Removing the last one signs an empty list.
+func TestComputeBlockDirectStoppedEdit(t *testing.T) {
+	source := []byte(testComputeEditDocument)
+	if len(testComputeBlockParsed(t, string(source)).DirectStopped) != 0 {
+		t.Fatal("old document stopped a provider")
+	}
+	for _, provider := range []string{"saygm", "engy"} {
+		edited, err := editDirectStopped(source, provider, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if repeated, err := editDirectStopped(edited, provider, true); err != nil || !bytes.Equal(edited, repeated) {
+			t.Fatalf("retry %s: %v", provider, err)
+		}
+		source = edited
+	}
+	block := testComputeBlockParsed(t, string(source))
+	if !slices.Equal(block.DirectStopped, []string{"engy", "saygm"}) || len(block.Disclosures) != 1 || block.AssuranceFloor == 0 || !bytes.Contains(source, []byte("/* raised in March */")) {
+		t.Fatalf("changed other fields %s", source)
+	}
+	for _, provider := range []string{"engy", "saygm"} {
+		edited, err := editDirectStopped(source, provider, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source = edited
+	}
+	if len(testComputeBlockParsed(t, string(source)).DirectStopped) != 0 {
+		t.Fatalf("resume %s", source)
+	}
+	record, err := editDirectStopped(nil, "engy", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseAclComputeRecord(record); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An added, a replaced and a removed entry each change only its own bytes; the result parses with the entry as set.
 func TestComputeBlockDisclosureEditKeepsBytes(t *testing.T) {
 	source := []byte(testComputeEditDocument)

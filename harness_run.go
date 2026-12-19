@@ -131,21 +131,29 @@ type HarnessRunArgs struct {
 
 // One agent's run.
 type HarnessRun struct {
-	harness        *Harness
-	runId          Id
-	agentId        Id
-	billingAgentId *Id
-	runs           HarnessRunStore
-	gate           HarnessGate
-	approvals      HarnessApprovals
-	autoVerdicts   HarnessAutoVerdicts
-	emit           func(agentId Id, event *HarnessEvent) error
+	harness *Harness
+	// Set only from the local scheduler after a durable claim.
+	schedule *programScheduledRun
+	// A resumed file can retain the restriction without authority to proceed.
+	scheduleRestricted bool
+	runId              Id
+	agentId            Id
+	billingAgentId     *Id
+	runs               HarnessRunStore
+	gate               HarnessGate
+	approvals          HarnessApprovals
+	autoVerdicts       HarnessAutoVerdicts
+	emit               func(agentId Id, event *HarnessEvent) error
 	// the prompts the agent has started on in the run on this device
 	promptCount atomic.Uint64
 	// lazily populated by work_plan and work_items for this agent and run
 	work agentWorkRun
 	// the root run its calls name as their affinity: the run's own where it has no root
 	affinityRunId Id
+	// the markers the live check wrote in the run, with their values, in memory alone (DESIGN-COMPUTE §37.8)
+	fills ScrubRunFills
+	// Revoked on close, after all of this run's tool calls have settled.
+	humanInput atomic.Pointer[HumanInput]
 	// the row and deadline its parked calls wait under, nil for their kinds' (harness_wait_park.go)
 	parkPolicy atomic.Pointer[harnessParkPolicy]
 }
@@ -170,7 +178,17 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	if args.AffinityRunId != (Id{}) {
 		run.affinityRunId = args.AffinityRunId
 	}
-	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true})
+	run.schedule, _ = ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil
+	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Scheduled: scheduled})
+	run.scheduleRestricted = scheduled
+	if errors.Is(err, ErrRunExists) {
+		previous, readErr := args.Runs.Get(args.RunId)
+		if readErr != nil || previous == nil || scheduled && !previous.Scheduled {
+			return nil, ErrHarnessRunInvalid
+		}
+		run.scheduleRestricted = previous.Scheduled
+	}
 	if err != nil && !errors.Is(err, ErrRunExists) {
 		return nil, err
 	}
@@ -185,6 +203,11 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 		}
 	}
 	return run, nil
+}
+
+// The markers the live check wrote in the run, with their values (DESIGN-COMPUTE §37.8's fills row).
+func (self *HarnessRun) ScrubFills() *ScrubRunFills {
+	return &self.fills
 }
 
 // The run's id.
@@ -259,4 +282,14 @@ func (self *HarnessRun) Marks() (HarnessMark, error) {
 		return harnessMarkAll, err
 	}
 	return HarnessMarkOf(names), nil
+}
+
+// Only the outward request carries a clean schedule's reason to ask.
+// The run and any other message retain the actual taint state.
+func (self *HarnessRun) scheduledRequestReasons() []RunTaintReason {
+	reasons := self.TaintReasons()
+	if self.scheduleRestricted && len(reasons) == 0 && !self.Tainted() {
+		return []RunTaintReason{RunTaintReason(approvalScheduledScopeReason)}
+	}
+	return reasons
 }

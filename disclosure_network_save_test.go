@@ -13,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -336,5 +337,34 @@ func TestNetworkDisclosureRemoveNarrows(t *testing.T) {
 	remove("search:parallel")
 	if judged := world.judged(); len(judged) != 0 {
 		t.Fatalf("after the document's removal: %+v", judged)
+	}
+}
+
+// A stopped provider reaches a second reader through the signed config head.
+// Exercise a block-alone record and a policy document with an existing acknowledgment.
+func TestComputeOverrunStopOnVerifiedHead(t *testing.T) {
+	for _, withDocument := range []bool{false, true} {
+		world := newTestNetworkDisclosureSaveWorld(t)
+		if withDocument {
+			if _, err := sidecar.AclSave(world.ctx, world.ownerWriter, world.plan(testAclSavePolicyA)); err != nil {
+				t.Fatal(err)
+			}
+			world.ack("inference:engy")
+		}
+		for _, stop := range []bool{true, false} {
+			if err := world.parts().SetDirectStopped(world.ctx, "saygm", stop); err != nil {
+				t.Fatalf("document %v, stop %v: %v", withDocument, stop, err)
+			}
+			current, err := world.caughtUp(world.client).Acl()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if current.HasDocument() != withDocument || slices.Contains(current.Rows().GetComputeRows().GetDirectStopped(), "saygm") != stop {
+				t.Fatalf("document %v stop %v gave %v", withDocument, stop, current.Rows().GetComputeRows())
+			}
+			if withDocument && world.statement("inference:engy") == "" {
+				t.Fatal("lost the other provider's acknowledgment")
+			}
+		}
 	}
 }
