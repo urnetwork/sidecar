@@ -3366,9 +3366,9 @@ FS-128 §7,11  islands (owner decision 816): a Community network with no store i
               is served while the app runs (§3.6); W's survives a reload and is lost when the
               site's data is cleared, as the storage screen said beforehand; api, the exchange
               and every hosted store hold no log entry, proj/ object, projection row, {acl_}
-              key, evs or gkm object or token for the network, api no row naming a holder and no
-              mail_network row naming a mail receiver of it (owner decision 816's answer 23;
-              QD-1565), and no quota counts its
+              key, evs or gkm object or token for the network, api no row naming a holder and
+              no mail_network row naming a mail receiver of it (owner decision 816's answer
+              23; QD-1565), and no quota counts its
               stored bytes; ur storage status and Status report mode island with this device
               as holder on each; a device enrolled later starts an island of its own; twin:
               the same devices on Pro share one hosted store and one log
@@ -3810,8 +3810,9 @@ FS-148 §7,8   pairing of islands (owner decision 816's answer 19; D-TEAM-41, D-
               having verified its identity key, its full admission replacing its bit-5 one,
               while U compares the safety number as any joining device does (FS-129), after
               which D and E reach each other under the network store's policy alone, and with
-              a network store no device pairs. After removal to D alone, E has an unpaired island
-              until D and E compare and confirm again (QD-1682). From M7, with D the network's mail receiver and
+              a network store no device pairs. After removal to D alone, E has an unpaired
+              island until D and E compare and confirm again (QD-1682). From M7, with D the
+              network's mail receiver and
               no store indexer (answer 25; D-MAIL-22): E, paired with D, reads D's mailbox
               live by D's remote mail, POST /mail/v1/remote/<call> on D's evs/store, while D
               is online, keeping only a sealed cache within its cache cap and polling every 30

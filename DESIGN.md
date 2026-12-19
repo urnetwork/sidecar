@@ -1616,7 +1616,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v87; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v88; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2020,6 +2020,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v86, updated 2026-12-18 for entry 29 (QD-1703). This entry distinguishes the three Cathedral room launch fields from the broker’s first reply.
 # The create request carries the bootstrap and its hash. Only the hash belongs in compute-4.
 # v87, updated 2026-12-19 for balance stops (QD-2225, QD-2226). The two private compute-4 fields keep the existing lifecycle retention.
+# v88, updated 2026-12-19 for catalog claims (QD-2233). The published seller claims and tier terms keep compute-7’s existing retention.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -2819,7 +2820,7 @@ compute-6:
 compute-7:
   service: compute (K_P's signer and the catalog route) and taskworker (compute_provider_balance, compute_provider_prices, compute_reconcile)
   store: compute_provider, compute_provider_price, compute_catalog_version, compute_provider_ledger, compute_gamma_op, compute_payout, compute_usdc_account, compute_direct_usd_account and compute_chain_stop (MG-C2)
-  sees: "URnetwork's provider balances as each provider answers them, and its gamma deposits, mints, caps, spends and hotkeys (public on chain), with each top-up's TAO bought at the venue, its order, amount, dollars and price, and its withdrawal to the mint coldkey (QD-1636); URnetwork's payments to providers, each as the operator who made it recorded it: its provider, its method (card, TAO or USDC to a provider that takes no gamma, or gamma's top-up), the dollars paid, the payment's reference (a receipt, a venue's withdrawal or a transaction, public on chain), who recorded it and why, when it was paid and recorded, and when and for how many dollars the provider credited it, naming no user, network or device (owner decision 906; QD-1637); reconciliation's reviews of a provider's UTC day in dollars, each its gap, the job's note and an operator's close (QD-1638); the prepaid USDC or Chutes gamma account's newest balance in its own unit, with its account and unit ids; the directly paid provider's account: its newest balance and whether its calls are paused, with its account id; the latest payment stop, its id, revision, reason, operator and time, its clearing operators, key fingerprint and signature times, and the revision acknowledged by the search signer; per provider, its id, kind, status and gate results and its hourly price reads; and each published version of the remote catalog and when it was published, every model's provider, name, kind, label, efforts, limits, tools, modalities, license, provider model id and prices, a direct model's host, receiver and targets, the areas' sections, and each direct provider's costliest worst case (DESIGN-COMPUTE §6.3, §6.6; QD-1237)"
+  sees: "URnetwork's provider balances as each provider answers them, and its gamma deposits, mints, caps, spends and hotkeys (public on chain), with each top-up's TAO bought at the venue, its order, amount, dollars and price, and its withdrawal to the mint coldkey (QD-1636); URnetwork's payments to providers, each as the operator who made it recorded it: its provider, its method (card, TAO or USDC to a provider that takes no gamma, or gamma's top-up), the dollars paid, the payment's reference (a receipt, a venue's withdrawal or a transaction, public on chain), who recorded it and why, when it was paid and recorded, and when and for how many dollars the provider credited it, naming no user, network or device (owner decision 906; QD-1637); reconciliation's reviews of a provider's UTC day in dollars, each its gap, the job's note and an operator's close (QD-1638); the prepaid USDC or Chutes gamma account's newest balance in its own unit, with its account and unit ids; the directly paid provider's account: its newest balance and whether its calls are paused, with its account id; the latest payment stop, its id, revision, reason, operator and time, its clearing operators, key fingerprint and signature times, and the revision acknowledged by the search signer; per provider, its id, kind, status and gate results and its hourly price reads; and each published version of the remote catalog and when it was published, every model's provider, name, kind, label, efforts, limits, tools, modalities, license, provider model id and prices, the seller's claims about weights, holder, custodian and region, each tier's name (interactive or batch), completion window in seconds and prices for input, output and cached input (QD-2125, QD-2233), a direct model's host, receiver and targets, the areas' sections, and each direct provider's costliest worst case (DESIGN-COMPUTE §6.3, §6.6; QD-1237)"
   why: paying providers, in gamma by an operator's top-up or by an operator's recorded payment those that take none, and paging the compute rota before a provider's account runs low (DESIGN-COMPUTE §10.4, §10.5, §10.7, §10.10; QD-1636, QD-1637, QD-1638); one catalog every device lists and every remote charge is priced from (§6.3, §9.6)
   ttl: 7 years
   owner: DESIGN-COMPUTE §14.6 (§10)
@@ -31067,9 +31068,9 @@ FS-128 §7,11  islands (owner decision 816): a Community network with no store i
               is served while the app runs (§3.6); W's survives a reload and is lost when the
               site's data is cleared, as the storage screen said beforehand; api, the exchange
               and every hosted store hold no log entry, proj/ object, projection row, {acl_}
-              key, evs or gkm object or token for the network, api no row naming a holder and no
-              mail_network row naming a mail receiver of it (owner decision 816's answer 23;
-              QD-1565), and no quota counts its
+              key, evs or gkm object or token for the network, api no row naming a holder and
+              no mail_network row naming a mail receiver of it (owner decision 816's answer
+              23; QD-1565), and no quota counts its
               stored bytes; ur storage status and Status report mode island with this device
               as holder on each; a device enrolled later starts an island of its own; twin:
               the same devices on Pro share one hosted store and one log
@@ -31511,8 +31512,9 @@ FS-148 §7,8   pairing of islands (owner decision 816's answer 19; D-TEAM-41, D-
               having verified its identity key, its full admission replacing its bit-5 one,
               while U compares the safety number as any joining device does (FS-129), after
               which D and E reach each other under the network store's policy alone, and with
-              a network store no device pairs. After removal to D alone, E has an unpaired island
-              until D and E compare and confirm again (QD-1682). From M7, with D the network's mail receiver and
+              a network store no device pairs. After removal to D alone, E has an unpaired
+              island until D and E compare and confirm again (QD-1682). From M7, with D the
+              network's mail receiver and
               no store indexer (answer 25; D-MAIL-22): E, paired with D, reads D's mailbox
               live by D's remote mail, POST /mail/v1/remote/<call> on D's evs/store, while D
               is online, keeping only a sealed cache within its cache cap and polling every 30
@@ -32021,7 +32023,8 @@ M8       wake dispatch and token revisions (§18); receiver coverage and its   F
                                                                               22.9's OS backups row (owner decision
                                                                               816); FS-142's cloud case, FS-143 to
                                                                               FS-145 and 22.9's clouds row (owner
-                                                                              decision 817)
+                                                                              decision 817); FS-129's wakes
+                                                                              (QD-1562)
 M9       the SMTP server-state relation (§14); 22.10's M9 evidence; the       FS-31; FS-123; FS-42's M9 step (a
          send-capability and result model (§14, §15, §18); deposits' sender   revoked sender's DKIM selectors);
          retries to Community and a paired device's sends through the         FS-137's send and deposit cases and
@@ -33815,7 +33818,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v87, updated 2026-12-19 for balance stops), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v88, updated 2026-12-19 for catalog claims), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 
