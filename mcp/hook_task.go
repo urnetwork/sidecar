@@ -98,6 +98,14 @@ func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, r
 	if settings == nil {
 		settings = sidecar.DefaultSkillSettings()
 	}
+	if settings.Attached.WatchTimeout <= 0 || settings.WatchPassMinInterval <= 0 {
+		return nil, errHookTaskUnavailable
+	}
+	watch, err := host.BeginWatch(ctx, relay, request.Session)
+	if err != nil {
+		return nil, errHookTaskUnavailable
+	}
+	defer watch.Close(context.WithoutCancel(ctx))
 	deadline := self.clock.Now().Add(settings.Attached.WatchTimeout)
 	session := request.Session
 	for {
@@ -114,13 +122,13 @@ func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, r
 			return nil, errHookTaskUnavailable
 		}
 		route, err := host.Route(ctx, relay, session)
-		if err != nil {
+		if err != nil || !watch.Current(route) {
 			return nil, errHookTaskUnavailable
 		}
 		session = route.Session
 		switch route.Path {
-		case "monitor", "pull", "sidecar":
-			task, err := host.Next(ctx, relay, session, route.Path, true)
+		case "monitor", "pull":
+			task, err := watch.Next(ctx)
 			if err != nil {
 				return nil, errHookTaskUnavailable
 			}
@@ -128,7 +136,7 @@ func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, r
 				return &HookTaskReply{Version: 1, Session: session, Kind: "task", Text: task.Text}, nil
 			}
 		case "notification":
-			if route.Waiting {
+			if route.Waiting && watch.Wake() {
 				return &HookTaskReply{Version: 1, Session: session, Kind: "wake"}, nil
 			}
 		default:
@@ -185,6 +193,16 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 		return nil
 	}
 	switch event.Kind {
+	case HookEventNotification:
+		if event.Harness != "copilot" || active || event.HarnessEvent != "notification" {
+			return nil
+		}
+		next, err := host.Notification(ctx, relay, route.Session)
+		if err != nil || next == nil {
+			return nil
+		}
+		reply.Kind, reply.Text = "notification", next.Text
+		return reply
 	case HookEventUserPrompt:
 		if !active && route.Waiting {
 			reply.Kind = "waiting"
@@ -241,6 +259,11 @@ func (self *HookTaskReply) Answer(event *HookEvent, limit int64) []byte {
 	}
 	var answer any
 	switch self.Kind {
+	case "notification":
+		if self.Text == "" || self.Decision != "" || event.Harness != "copilot" || event.HarnessEvent != "notification" || event.Kind != HookEventNotification {
+			return nil
+		}
+		answer = map[string]string{"additionalContext": self.Text}
 	case "task":
 		if self.Text == "" || self.Decision != "" || event.Kind != HookEventStop || event.HarnessEvent == "SubagentStop" {
 			return nil
