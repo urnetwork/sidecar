@@ -303,6 +303,8 @@ type harnessAgent struct {
 	lastStopReason string
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
+	// The instant the isolated prompt became idle, under stateLock.
+	attemptIdleAt time.Time
 	// The completed prompt's independent check. Never read another agent's live amplifier.
 	lastCheckPassed bool
 	lastTypedPassed bool
@@ -1073,6 +1075,9 @@ func (self *harnessAgent) endRun() {
 	}
 	self.running = false
 	self.workEntryAgent().workActivity.setRunning(self.id, self.paused != nil)
+	if self.spec != nil && self.spec.attemptDir != "" {
+		self.attemptIdleAt = self.harness.clock.Now()
+	}
 	close(self.idle)
 	stopped, failed := self.lastStopReason, self.failedDelivery
 	self.providerChoice = nil
@@ -1282,6 +1287,12 @@ func (self *harnessAgent) Compact(ctx context.Context, instructions string) erro
 
 // Ends the run for good: its loop stops and its workspace is removed. The card stays (§20.7).
 func (self *harnessAgent) Close() {
+	self.closeAgent()
+}
+
+// Reports whether this caller took ownership of teardown. An isolated
+// checkout already closed elsewhere is never eligible for selection.
+func (self *harnessAgent) closeAgent() bool {
 	done := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1295,7 +1306,7 @@ func (self *harnessAgent) Close() {
 		return self.closeWorkDone
 	}()
 	if done == nil {
-		return
+		return false
 	}
 	self.lifeCancel()
 	idle := func() chan struct{} {
@@ -1340,6 +1351,7 @@ func (self *harnessAgent) Close() {
 		self.harness.openRunClosed(self)
 	}
 	self.lease.release()
+	return true
 }
 
 // Keeps the Harness's global views alive if this agent is already closing.
