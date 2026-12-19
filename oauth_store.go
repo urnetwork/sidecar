@@ -521,6 +521,9 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 	if err != nil {
 		return nil, err
 	}
+	if me.Platform == DeviceSealPlatformPage {
+		return nil, ErrConnectionRefused
+	}
 	if !self.repos.versionlessAdmitted() {
 		return nil, errConnectionVersionless
 	}
@@ -829,6 +832,10 @@ func (self *ConnectionStore) nextToken(ctx context.Context, args *ConnectionWrit
 		return nil, "", err
 	}
 	standing := connection.Token(args.ClientId)
+	if me.Platform == DeviceSealPlatformPage && (args.Source != ConnectionTokenRefreshed || standing == nil ||
+		!connection.pageServiceClient(definition)) {
+		return nil, "", ErrConnectionRefused
+	}
 	standingGeneration := uint64(0)
 	if standing != nil {
 		standingGeneration = standing.Generation
@@ -987,6 +994,12 @@ func (self *ConnectionStore) open(ctx context.Context, repoId Id, kind Connectio
 		return nil, ErrConnectionNotFound
 	}
 	connection := entry.Connection.Clone()
+	if me.Platform == DeviceSealPlatformPage && kind == ConnectionKindService {
+		definition, err := self.Definition(connection)
+		if err != nil || !connection.pageServiceClient(definition) {
+			return nil, ErrConnectionRefused
+		}
+	}
 	opened := &ConnectionOpened{RepoId: repoId, Version: entry.Version, Connection: connection, Entry: connection.TokenFor(me.Platform)}
 	// each value opened, or nil where none is sealed: the entry's refresh token, then the client secret
 	resealed := false
@@ -1074,7 +1087,7 @@ func (self *ConnectionStore) KeepExit(repoId Id) func(ctx context.Context, previ
 
 // Registers the store, which every Sidecar on a compute leg then constructs.
 func init() {
-	registerComputeComponent(connectionComponentName, newSidecarConnectionStore, (*ConnectionStore).close)
+	registerComputeComponent(connectionComponentName, newSidecarServiceStore, (*ConnectionStore).close)
 }
 
 // The store over sidecar's own DeviceSealer, with the keeper's seal settings, its evs and its services. Reads nothing

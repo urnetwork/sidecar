@@ -29,6 +29,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 )
 
 // The name connected services register their component under.
@@ -44,6 +45,7 @@ func init() {
 
 // Connected services' parts on one Sidecar.
 type oauthComponent struct {
+	page        atomic.Pointer[servicePageRegistration]
 	egress      *ServiceEgress
 	overlay     *serviceEgressOverlayHolder
 	definitions *ServicePolicyDefinitionSource

@@ -1,5 +1,6 @@
-// The loopback HTTPS server computetest's network fakes share (FakeCalendarServer, FakeParallel, FakeBase): one
-// listener on 127.0.0.1 that serves named hosts, each a synthetic .example name, under a test certificate authority
+// FakeCalendarServer, FakeParallel and FakeBase share an HTTPS server.
+// A loopback listener serves synthetic .example names. The page Worker uses
+// in-memory pipes. Each server has a private test certificate authority
 // whose keys come from the fake's seed. A client reaches a host through the fake's dialer (DialContext), which maps
 // each name it serves, on any port, to the listener, so a URL keeps the name and port 443 a real one would have and a
 // client's own checks of scheme and port run as they would; the authority's pool (RootCAs) is the only one that
@@ -142,10 +143,14 @@ func (self *fakeTlsAuthority) leaf(host string) (*tls.Certificate, error) {
 	return leaf, nil
 }
 
+// One test dial to the server chosen by the fake, after its host checks.
+type fakeServiceDial func(context.Context) (net.Conn, error)
+
 // One listener serving the hosts registered on it, each by its handler.
 type fakeHttpsServer struct {
 	authority *fakeTlsAuthority
 	server    *httptest.Server
+	dial      fakeServiceDial
 
 	connectionCount atomic.Uint64
 
@@ -163,7 +168,8 @@ func newFakeHttpsServer(seed string) (*fakeHttpsServer, error) {
 		authority:    authority,
 		hostHandlers: map[string]http.Handler{},
 	}
-	server := httptest.NewUnstartedServer(http.HandlerFunc(self.serveHttp))
+	server, dial := newFakeServiceServer(http.HandlerFunc(self.serveHttp))
+	self.dial = dial
 	server.Config.ErrorLog = log.New(io.Discard, "", 0)
 	server.Config.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
 		return context.WithValue(ctx, fakeConnectionIdKey{}, self.connectionCount.Add(1))
@@ -232,8 +238,7 @@ func (self *fakeHttpsServer) dialContext(ctx context.Context, network string, ad
 	if self.handler(host) == nil {
 		return nil, fmt.Errorf("%w: %q", ErrFakeHostUnserved, host)
 	}
-	var dialer net.Dialer
-	return dialer.DialContext(ctx, "tcp", self.server.Listener.Addr().String())
+	return self.dial(ctx)
 }
 
 // A client that reaches the hosts served and trusts the test authority alone, with no cookie jar, following no

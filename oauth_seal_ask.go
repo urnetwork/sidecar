@@ -398,6 +398,10 @@ func (self *DeviceSealKeeper) Sync(ctx context.Context) error {
 	// ask only for plans, as syncRepoOnce checks after parsing each file.
 	enumerate := planSealer(ctx, self.sealer)
 	me, err := enumerate.host.self()
+	if sidecarEnrolledPageLeg && errors.Is(err, ErrDeviceSealRefused) {
+		enumerate = servicePageSealer(self.sealer)
+		me, err = enumerate.host.self()
+	}
 	if err != nil {
 		return err
 	}
@@ -535,6 +539,10 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	result := &DeviceSealRepoSync{}
 	sealer := self.sealer
 	me, ownerId, err := sealer.member(repoId)
+	if sidecarEnrolledPageLeg && errors.Is(err, ErrDeviceSealRefused) {
+		sealer = servicePageSealer(self.sealer)
+		me, ownerId, err = sealer.member(repoId)
+	}
 	planOnly := errors.Is(err, ErrDeviceSealRefused)
 	if planOnly {
 		sealer = planSealer(ctx, self.sealer)
@@ -559,13 +567,30 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		return result, fmt.Errorf("%w: %s does not parse", errDeviceSealFormat, kind.FileName)
 	}
 	connection, isConnection := record.(*Connection)
-	plan := isConnection && connection.Kind == ConnectionKindPlan && connection.Plan != nil
+	plan := isConnection && connection != nil && connection.Kind == ConnectionKindPlan && connection.Plan != nil
 	if planOnly && !plan {
 		result.heldKnown = true
 		return result, nil
 	}
-	if plan {
-		sealer = planSealer(ctx, self.sealer)
+	if me.Platform == DeviceSealPlatformPage && !pageCanAsk(record) {
+		return result, nil
+	}
+	// Eligibility to enumerate a repo never authorizes an answer. Read
+	// the current admission again under the parsed record's own scope.
+	if plan || me.Platform == DeviceSealPlatformPage {
+		if plan {
+			sealer = planSealer(ctx, self.sealer)
+		} else {
+			sealer = servicePageSealer(self.sealer)
+		}
+		fresh, owner, err := sealer.member(repoId)
+		if err != nil {
+			return result, err
+		}
+		if owner != ownerId || fresh.SidecarId != me.SidecarId || fresh.Platform != me.Platform {
+			return result, ErrDeviceSealRefused
+		}
+		me = fresh
 	}
 	secrets := slices.DeleteFunc(slices.Clone(record.SealedSecrets()), func(secret *DeviceSealedSecret) bool { return secret == nil })
 	for _, secret := range secrets {
@@ -644,6 +669,9 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	for _, read := range asks {
 		if read.ask.SidecarId == me.SidecarId {
 			ownAsk = read
+			continue
+		}
+		if read.ask.Platform == DeviceSealPlatformPage && !pageCanAsk(record) {
 			continue
 		}
 		if !read.own() {
