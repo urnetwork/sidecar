@@ -798,6 +798,17 @@ func (self *bridgePolicyState) resolve(
 	if protocolNumber == 0 {
 		return deny
 	}
+	// A configured daemon's own port is reserved before shares, maps
+	// and listeners. Only the contract's identity key may open it.
+	deviceSsh := settings.DeviceSsh
+	attach := deviceSsh != nil && profile == BridgePolicyProfileHost &&
+		flow.Protocol == connect.IpProtocolTcp && flow.To.Port() == BridgeDeviceSshPort &&
+		self.hosted(flow.To.Addr().Unmap(), now)
+	if attach && (mode != protocol.ProvideMode_Network || forwardDelegationId != nil ||
+		!flow.SourceSubjectSidecarHeld || flow.SourceSubject == (connect.Id{}) || flow.SourceNetwork != self.networkId ||
+		deviceSsh.Endpoint == nil) {
+		return deny
+	}
 	// a host's FriendsAndFamily flow is a share's, which §17.9's row decides by its verified share alone; an sdk
 	// provider's, before C16 or after, passed above as Public
 	if mode == protocol.ProvideMode_FriendsAndFamily {
@@ -888,6 +899,22 @@ func (self *bridgePolicyState) resolve(
 		return deny
 	}
 	if !sdk {
+		if attach {
+			if subject.tagged || self.subjectByClientId[flow.SourceSubject] != subject {
+				return deny
+			}
+			var row *bridgePolicyReach
+			if !allowAll {
+				row = subject.allowDial(protocolNumber, port, now)
+				if row == nil {
+					return deny
+				}
+			}
+			ruleId := bridgeHostedRuleId(addr)
+			decision := admit(connect.EgressVerdictLocalTcp, netip.AddrPort{}, ruleId[:], row, BridgeReachKindForward)
+			decision.LocalTcp = deviceSsh.Endpoint
+			return decision
+		}
 		// rule 1
 		if policyMap := self.matchMap(addr, port, protocolNumber, now); policyMap != nil {
 			ruleId := policyMap.mapId

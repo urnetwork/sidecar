@@ -14,7 +14,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"google.golang.org/protobuf/proto"
 )
 
 // The only bytes available are in the sponsor's own history. The test
@@ -114,8 +116,20 @@ func (self *testHarnessRelease) authorize(ctx context.Context, action *SidecarAc
 	if decision == nil || !bytes.Equal(action.Canonical, self.request.Action.Bytes) {
 		return ErrSidecarGateDenied
 	}
-	spend := &ApprovalSpend{ApprovalId: testConfigId("approval"), Action: action.Canonical, Decisions: [][]byte{[]byte("decision")}}
-	_, err := action.Effect.Run(withApprovalSpend(ctx, spend), self.key)
+	id := testConfigId("approval")
+	payload := sha256.Sum256(action.Canonical)
+	body, err := proto.Marshal(&protocol.ApprovalDecision{ApprovalId: id.Bytes(), ApproverMemberId: self.view.SponsorId.Bytes(),
+		RequesterSidecarId: self.release.identity().Bytes(), PayloadSha256: payload[:], Channel: uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE),
+		Decision: uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE), Uses: 1})
+	if err != nil {
+		return err
+	}
+	stored, err := proto.Marshal(&bridge.Signed{Body: body})
+	if err != nil {
+		return err
+	}
+	spend := &ApprovalSpend{ApprovalId: id, Action: action.Canonical, Decisions: [][]byte{stored}}
+	_, err = action.Effect.Run(withApprovalSpend(ctx, spend), self.key)
 	return err
 }
 

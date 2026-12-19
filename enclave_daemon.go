@@ -109,8 +109,9 @@ type EnclaveDaemonService struct {
 
 // The two read-only vault results the agents' role consumes.
 type EnclaveDaemonSponsorSettings struct {
-	Enclave *EnclaveSettingsFile
-	Harness *MemberHarnessConfigRead
+	enclaveRead *EnclaveSettingsRead
+	Enclave     *EnclaveSettingsFile
+	Harness     *MemberHarnessConfigRead
 }
 
 // The agents' service dependencies. The settings callback remains the
@@ -844,7 +845,7 @@ func readEnclaveDaemonSponsorSettings(ctx context.Context, enclaveId Id, enclave
 	}
 	switch harnessRead.Source {
 	case MemberHarnessConfigSourceFile, MemberHarnessConfigSourceMissing:
-		return &EnclaveDaemonSponsorSettings{Enclave: enclaveRead.File, Harness: harnessRead}, nil
+		return &EnclaveDaemonSponsorSettings{Enclave: enclaveRead.File, Harness: harnessRead, enclaveRead: enclaveRead}, nil
 	default:
 		return nil, ErrHarnessConfigUnavailable
 	}

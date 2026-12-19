@@ -105,7 +105,10 @@ func TestHarnessListReadOnlySource(t *testing.T) {
 		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
 			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: enclave, Incarnation: 2, State: "running"}}, nil
 		},
-		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+		Observe: func(ctx context.Context, target RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			if target.EnclaveId != enclave {
+				t.Fatal("probed an unrelated host")
+			}
 			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
 		},
 		Manage: func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {

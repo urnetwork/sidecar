@@ -160,8 +160,14 @@ func (self *ProgramStore) programRunBinding(ctx context.Context, runId Id) (*pro
 // Views the first entry and the other session entries of this locally written run under the reader's locks.
 func (self *ProgramStore) viewProgramRun(ctx context.Context, vaultId Id, runId Id,
 	view func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error) error {
+	return self.viewProgramWriter(ctx, vaultId, self.record.writer.sidecarId, runId, view)
+}
+
+// QD-2074 also checks a remote parent in this member's authenticated
+// vault. Only that private verifier can select another writer.
+func (self *ProgramStore) viewProgramWriter(ctx context.Context, vaultId, writer, runId Id,
+	view func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error) error {
 	result := ErrProgramRunUnavailable
-	writer := self.record.writer.sidecarId
 	if err := self.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
 		if log == nil || !log.complete || log.pins == nil {
 			return
@@ -678,6 +684,11 @@ func (self *Harness) agentProgram(spec *HarnessAgentSpec, start *harnessAgentSta
 		return nil, false, fmt.Errorf("%w: the zero program", ErrHarnessSpecInvalid)
 	}
 	switch {
+	case start.remoteParent != "":
+		if start.parent != nil || spec.Parent == nil || spec.Program != start.remoteGroup || start.continuation != nil {
+			return nil, false, ErrHarnessSpecInvalid
+		}
+		return harnessProgramCopy(start.remoteGroup), false, nil
 	case start.parent != nil:
 		parentProgram := start.parent.spec.Program
 		if (spec.Program == nil) != (parentProgram == nil) || (spec.Program != nil && *spec.Program != *parentProgram) {

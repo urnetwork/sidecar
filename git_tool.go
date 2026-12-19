@@ -68,17 +68,27 @@ var (
 	errGitToolInitNew = errors.New("making a new repo needs the policy's leave, which agents are not given yet")
 )
 
-// Registers the git tool for the local profile, built in (§7.5's local column; the enclave runs its system git).
+// The measured Linux profile supplies its private per-call transport.
+var gitGuestTool func(*GitTool) HarnessTool
+
+// Local workspaces and the measured guest have distinct backends.
 func init() {
 	RegisterHarnessTool(&HarnessToolSpec{
 		Name:     HarnessToolGit,
-		Profiles: []HarnessProfile{HarnessProfileLocal},
+		Profiles: harnessFileProfiles(),
 		BuiltIn:  true,
 		New: func(harness *Harness) (HarnessTool, error) {
 			if harness == nil || harness.network == nil {
 				return nil, ErrHarnessToolOff
 			}
-			return NewGitTool(harness, nil), nil
+			tool := NewGitTool(harness, nil)
+			if harness.profile() == HarnessProfileEnclave {
+				if gitGuestTool == nil {
+					return nil, ErrHarnessToolOff
+				}
+				return gitGuestTool(tool), nil
+			}
+			return tool, nil
 		},
 	})
 }

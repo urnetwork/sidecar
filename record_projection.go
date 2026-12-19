@@ -395,6 +395,9 @@ func recordKindRaw(kind RecordKind) bool {
 
 // What record_query asks (RECORD.md section 5.6).
 type RecordQueryArgs struct {
+	// A native tool may verify the marks on the exact session node
+	// before projecting any of its fields. A stub has no body to mark.
+	sessionRead func(kind RecordKind, body []byte) error
 	// vault (the default), team, directory, or an R log's id.
 	Log   string
 	RunId *Id
@@ -639,6 +642,13 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 	// snapshot, after the reader has accepted any required taint.
 	var requested []*RecordReadEntry
 	for _, pick := range picks {
+		if !pick.row.Stub {
+			if args.sessionRead != nil && (pick.row.Kind == RecordKindSessionEntry || pick.row.Kind == RecordKindSessionBlob) {
+				if err := args.sessionRead(pick.row.Kind, pick.entry.Body); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if !pick.row.Stub && pick.row.Kind == RecordKindSessionBlob {
 			requested = append(requested, pick.entry)
 		}

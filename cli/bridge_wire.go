@@ -178,7 +178,9 @@ type urBridgeWireArgs struct {
 	ComponentSettings *sidecar.BridgeComponentSettings
 	// The measured enclave daemon's immutable default-egress restriction.
 	EnclaveEgressNone bool
-	Log               sidecar.Logger
+	// Only an agents' measured daemon supplies the dedicated endpoint.
+	EnclaveSsh *connect.EgressTcpEndpoint
+	Log        sidecar.Logger
 }
 
 // One network's bridge: the device role, its host and the component that feeds it.
@@ -216,6 +218,11 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	settings.LinkSign = self.sign
 	settings.LinkTargetKey = self.targetKey
 	settings.EnclaveEgressNone = args.EnclaveEgressNone
+	if !args.EnclaveEgressNone {
+		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.Sidecar.DeviceSshBinding(cancelCtx, args.NetworkId)}
+	} else if args.EnclaveSsh != nil {
+		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.EnclaveSsh}
+	}
 	if !args.EnclaveEgressNone && urBridgeResolverUpstream != nil {
 		settings.ResolverUpstream = urBridgeResolverUpstream(self.routed)
 	}

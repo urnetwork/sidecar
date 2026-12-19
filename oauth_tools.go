@@ -375,6 +375,9 @@ func serviceHarnessEnv(call *HarnessCall) *ServiceToolEnv {
 	}
 	if call.Profile() == HarnessProfileEnclave {
 		env.Ask = connectionEnclaveAsk(env.Ask)
+		if run.crossingRole() != nil {
+			env.crossing = call
+		}
 	}
 	return env
 }

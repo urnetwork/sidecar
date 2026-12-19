@@ -60,13 +60,13 @@ func init() {
 		construct := tool.new
 		RegisterHarnessTool(&HarnessToolSpec{
 			Name:     tool.name,
-			Profiles: []HarnessProfile{HarnessProfileLocal},
+			Profiles: harnessFileProfiles(),
 			BuiltIn:  true,
 			New: func(harness *Harness) (HarnessTool, error) {
 				if harness == nil || harness.settings == nil {
 					return nil, errors.New("a file tool needs the Harness's settings")
 				}
-				return construct(harness), nil
+				return harnessProfileFileTool(harness, construct(harness)), nil
 			},
 		})
 	}

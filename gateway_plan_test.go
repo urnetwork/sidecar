@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -57,6 +58,53 @@ func TestPlanGatewayOffByDefaultPerHarness(t *testing.T) {
 	first.caller.Store = reopened
 	if !first.caller.allowsPlan(PlanIdGrok) {
 		t.Fatal("switch lost at restart")
+	}
+}
+
+// A desktop approval cannot enable the same program in a container. A stale
+// switch, a local peer and an outdated caller must still fail the live check.
+func TestPlanGatewayDesktopSwitchExcludesContainers(t *testing.T) {
+	world := testPlanDesktop(t)
+	store := world.caller.Store
+	grant, _, err := store.Make(t.Context(), &GatewayGrantArgs{
+		Harness: world.caller.Grant.Harness, AgentLabel: "container", AgentId: NewId(), container: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := store.mint(t.Context(), grant.GrantId, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testPlanSwitch(t, world.caller, true)
+	container := world.callerOf(token)
+	if !world.caller.allowsPlan(PlanIdGrok) || !container.Grant.Container || len(container.Grant.Plans) != 0 {
+		t.Fatal("desktop switch applied to the wrong grants")
+	}
+	err = store.change(func(grants []*GatewayGrant, _ map[[sha256.Size]byte]*GatewayTokenRecord) ([]*GatewayGrant, error) {
+		for _, entry := range grants {
+			if entry.GrantId == grant.GrantId {
+				entry.Plans = []string{PlanIdGrok}
+				return grants, nil
+			}
+		}
+		return nil, ErrGatewayGrantUnknown
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	container = world.callerOf(token)
+	container.loopback = true
+	if len(container.Grant.Plans) != 1 || container.allowsPlan(PlanIdGrok) {
+		t.Fatal("container could use a stale switch")
+	}
+	container.Grant.Container = false
+	if container.allowsPlan(PlanIdGrok) {
+		t.Fatal("cached caller bypassed the live container grant")
+	}
+	testPlanSwitch(t, world.caller, false)
+	if world.caller.allowsPlan(PlanIdGrok) || len(world.callerOf(token).Grant.Plans) != 0 {
+		t.Fatal("turning the plan off left an active switch")
 	}
 }
 

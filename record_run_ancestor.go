@@ -18,26 +18,7 @@ import (
 // Every run file that reads, for the binder's index; a file that does not read is passed over, and reads tainted by
 // Tainted all the same. ErrSidecarStoreLocked while Locked.
 func (self *RunStore) List(ctx context.Context) ([]*RunFile, error) {
-	entries, err := self.store.List("")
-	if err != nil {
-		return nil, err
-	}
-	runs := []*RunFile{}
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		runId, err := ParseId(entry.Name)
-		if err != nil || runFileName(runId) != entry.Name {
-			continue
-		}
-		run, err := self.Get(runId)
-		if err != nil {
-			continue
-		}
-		runs = append(runs, run)
-	}
-	return runs, nil
+	return self.readableRuns(ctx)
 }
 
 // Whether this store holds a taint for runId, in memory or in its file. Unlike Tainted, a run with neither answers

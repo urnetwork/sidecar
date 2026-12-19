@@ -24,8 +24,8 @@ func (self *Sidecar) gatewayPlanDevice() bool {
 	return err == nil
 }
 
-// Change all existing grants of the named program on this device. Making or
-// updating a grant has no parameter that can enable an additional plan.
+// Enable only desktop grants of the named program. Turning a plan off
+// clears every matching grant, including any stale container entry.
 func (self *GatewayGrantStore) setPlan(ctx context.Context, origin SidecarActOrigin, args *DaemonPlanGatewayParams) error {
 	if args == nil || origin != SidecarActConfirmed || self.planDevice == nil || !self.planDevice() {
 		return ErrPlanSigninRefused
@@ -41,7 +41,7 @@ func (self *GatewayGrantStore) setPlan(ctx context.Context, origin SidecarActOri
 		}
 		found := false
 		for _, grant := range grants {
-			if grant.Harness != args.Harness || args.On && !grant.standsAt(now) {
+			if grant.Harness != args.Harness || args.On && (grant.Container || !grant.standsAt(now)) {
 				continue
 			}
 			found = true
@@ -109,12 +109,13 @@ func gatewayPlanLoopback(remote string) bool {
 
 // Read current authority, never the stale copy held by an in-flight request.
 func (self *GatewayCaller) allowsPlan(planId string) bool {
-	if self == nil || !self.loopback || !planLoginIdKnown(planId) || self.Store == nil || self.Grant == nil || self.Token == nil ||
+	if self == nil || !self.loopback || !planLoginIdKnown(planId) || self.Store == nil || self.Grant == nil || self.Grant.Container || self.Token == nil ||
 		len(self.Token.Sha256) != sha256.Size || self.Store.planDevice == nil || !self.Store.planDevice() {
 		return false
 	}
 	grant, _, err := self.Store.Authenticate([sha256.Size]byte(self.Token.Sha256))
-	return err == nil && grant.GrantId == self.Grant.GrantId && grant.Harness == self.Grant.Harness && slices.Contains(grant.Plans, planId)
+	return err == nil && !grant.Container && grant.GrantId == self.Grant.GrantId &&
+		grant.Harness == self.Grant.Harness && slices.Contains(grant.Plans, planId)
 }
 
 // Counters are per device, harness and subscription across all agent labels.

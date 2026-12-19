@@ -42,13 +42,20 @@ func (self *Daemon) HostProgramSchedules(networkId Id, host *ProgramScheduleHost
 	if !ok || local == nil || local.ConfigFollower() == nil {
 		return nil, ErrProgramScheduleRefused
 	}
-	return local.AddComponent(&programScheduleComponent{daemon: self, network: networkId, local: local, host: *host})
+	return local.AddComponent(&programScheduleComponent{
+		lifetime: self.ctx, network: networkId, local: local, host: *host,
+		hosted: func() bool {
+			current, ok := self.SidecarForNetwork(networkId)
+			return ok && current == local
+		},
+	})
 }
 
 // The current generation owns the subscriptions. Each worker counts
 // until its last timer or its final occurrence, including a pause.
 type programScheduleComponent struct {
-	daemon    *Daemon
+	lifetime  context.Context
+	hosted    func() bool
 	network   Id
 	local     *Sidecar
 	host      ProgramScheduleHost
@@ -129,14 +136,13 @@ func (self *programScheduleComponent) owns(generation *programScheduleGeneration
 	self.stateLock.Lock()
 	current := self.current == generation && !self.closed
 	self.stateLock.Unlock()
-	if !current || generation.ctx.Err() != nil || self.daemon.ctx.Err() != nil {
+	if !current || generation.ctx.Err() != nil || self.lifetime == nil || self.lifetime.Err() != nil {
 		return false
 	}
-	local, ok := self.daemon.SidecarForNetwork(self.network)
-	if !ok || local != self.local || local.isClosed() {
+	if self.hosted == nil || !self.hosted() || self.local.isClosed() {
 		return false
 	}
-	now := local.Identity()
+	now := self.local.Identity()
 	return now != nil && now.SidecarId == identity.SidecarId && now.NetworkId == identity.NetworkId && now.ClientId == identity.ClientId && now.Generation == identity.Generation
 }
 
@@ -144,7 +150,7 @@ func (self *programScheduleComponent) owns(generation *programScheduleGeneration
 // callbacks. The trigger, runner and durable claim are checked by Watch.
 func (self *programScheduleComponent) watch(generation *programScheduleGeneration, identity *SidecarIdentity) {
 	defer generation.cancel()
-	end := context.AfterFunc(self.daemon.ctx, generation.cancel)
+	end := context.AfterFunc(self.lifetime, generation.cancel)
 	defer end()
 	follower := self.local.ConfigFollower()
 	if follower == nil || !self.owns(generation, identity) {
@@ -184,7 +190,7 @@ func (self *programScheduleComponent) watch(generation *programScheduleGeneratio
 			self.host.Report(notice)
 		}
 	}
-	err = self.daemon.watchProgramSchedules(generation.ctx, self.network, run, report, current, func(delta int64) { generation.count.Add(delta) })
+	err = self.local.watchProgramSchedules(generation.ctx, run, report, current, func(delta int64) { generation.count.Add(delta) })
 	if err != nil && current() {
 		report(ProgramScheduleNotice{Err: ErrProgramScheduleRefused})
 	}

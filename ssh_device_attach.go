@@ -66,6 +66,8 @@ func (self *Sidecar) sshAttachIdentity() (*sshDeviceIdentity, error) {
 
 // Both registrations and the caller's identity must stand at one pin.
 type sshDeviceGrant struct {
+	// An enclave grant uses the independently admitted host key and role.
+	enclave   *sshEnclaveInstance
 	local     *sshDeviceIdentity
 	source    AclSubject
 	target    Id
@@ -104,7 +106,14 @@ func (self *sshDeviceGrant) verify() error {
 		return ErrSshDeviceKeyRefused
 	}
 	acl, err := state.Acl()
-	if err != nil || !acl.AllowsDeviceHarnessAttach(self.source, AclSidecarSubject(self.target), "agent", time.UnixMilli(at)) {
+	if err != nil {
+		return ErrHarnessRpcRefused
+	}
+	if self.enclave != nil {
+		if !self.enclave.permits(self, acl, time.UnixMilli(at)) {
+			return ErrHarnessRpcRefused
+		}
+	} else if !acl.AllowsDeviceHarnessAttach(self.source, AclSidecarSubject(self.target), "agent", time.UnixMilli(at)) {
 		return ErrHarnessRpcRefused
 	}
 	key := state.IdentityKey(self.source.Id)
@@ -148,14 +157,16 @@ func sshDeviceSession(command string) (Id, bool) {
 // One SSH channel carries one duplex codec. Closing interrupts the
 // underlying connection, including a caller blocked on a pending write.
 type sshDeviceLink struct {
-	channel ssh.Channel
-	conn    net.Conn
-	header  HarnessAttachHeader
-	once    sync.Once
-	stop    func() bool
-	idle    time.Duration
-	read    atomic.Uint64
-	written atomic.Uint64
+	launchOnly bool
+	grant      *sshDeviceGrant
+	channel    ssh.Channel
+	conn       net.Conn
+	header     HarnessAttachHeader
+	once       sync.Once
+	stop       func() bool
+	idle       time.Duration
+	read       atomic.Uint64
+	written    atomic.Uint64
 }
 
 // Keep the carried origin private from the consumer.
@@ -163,6 +174,14 @@ func (self *sshDeviceLink) Header() *HarnessAttachHeader {
 	header := self.header
 	if header.Origin != nil {
 		copy := *header.Origin
+		if copy.RunId != nil {
+			id := *copy.RunId
+			copy.RunId = &id
+		}
+		if copy.AgentId != nil {
+			id := *copy.AgentId
+			copy.AgentId = &id
+		}
 		header.Origin = &copy
 	}
 	return &header
@@ -200,8 +219,14 @@ func (self *sshDeviceLink) Close() error {
 
 // A link grants only its authenticated caller and its fixed peer.
 func (self *sshDeviceLink) sessionArgs(grant *sshDeviceGrant) *HarnessRemoteSessionArgs {
+	var guest Id
+	if grant.enclave != nil && grant.enclave.device == grant.target {
+		guest = grant.target
+	}
 	return &HarnessRemoteSessionArgs{
-		Link: self,
+		fileGuest:    guest,
+		Link:         self,
+		enclaveEntry: grant.enclave != nil,
 		Authorize: func(ctx context.Context, link HarnessAttachLink, peer Id) error {
 			if ctx.Err() != nil || link != self || peer != grant.source.Id {
 				return ErrHarnessRpcRefused

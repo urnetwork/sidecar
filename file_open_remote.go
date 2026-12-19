@@ -39,6 +39,7 @@ type FileSessionCaller = interface {
 
 // One admission, even when two subsequent sessions use the same label.
 type fileSessionHost struct {
+	guest  Id
 	caller FileSessionCaller
 	device Id
 	label  string
@@ -53,6 +54,9 @@ func (self *Sidecar) AttachFileSession(host string, caller FileSessionCaller) (f
 	}
 	registry := self.editors()
 	entry := &fileSessionHost{caller: caller, device: identity.SidecarId, label: host}
+	if link, ok := caller.(interface{ fileSessionGuest() Id }); ok {
+		entry.guest = link.fileSessionGuest()
+	}
 	registry.stateLock.Lock()
 	if registry.hosts == nil {
 		registry.hosts = map[string]*fileSessionHost{}
@@ -232,7 +236,14 @@ func (self *fileRemoteTarget) version(ctx context.Context, method, name string, 
 	if err := self.request(ctx, method, fields, wire); err != nil {
 		return nil, err
 	}
-	if _, ok := fileLinkIdentity(wire.File); !ok || wire.File.Where != 2 || wire.File.Path != name || wire.Name != name || len(wire.Bytes) > self.settings.ReadByteCount {
+	where := uint32(2)
+	if self.host.guest != (Id{}) {
+		where = 4
+		if !bytes.Equal(wire.File.GetSidecarId(), self.host.guest.Bytes()) {
+			return nil, ErrHarnessRpcMalformed
+		}
+	}
+	if _, ok := fileLinkIdentity(wire.File); !ok || wire.File.Where != where || wire.File.Path != name || wire.Name != name || len(wire.Bytes) > self.settings.ReadByteCount {
 		return nil, ErrHarnessRpcMalformed
 	}
 	if wire.Offset != nil || wire.Total != 0 {

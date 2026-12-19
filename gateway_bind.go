@@ -182,12 +182,29 @@ func (self *GatewayServer) BindCall(ctx context.Context, caller *GatewayCaller, 
 	if binder == nil {
 		return nil, ErrGatewayNoBinder
 	}
+	if self.container != nil && (caller == nil || caller.Token == nil || !self.container.permits(ctx, caller.NetworkId, caller.Grant, caller.Token)) {
+		return nil, ErrGatewayTokenUnknown
+	}
 	binding := &GatewayBinding{AgentId: caller.Grant.AgentId, GrantId: caller.Grant.GrantId}
 	handles := []*GatewayRunHandle{}
 	if handle := caller.Token.Handle; handle != nil {
 		runId, err := binder.BindRun(ctx, caller.Network, caller.Grant.Harness, handle, sessionId)
 		if err != nil {
 			return nil, err
+		}
+		if self.container != nil {
+			runs, err := caller.Network.Runs()
+			if err != nil {
+				return nil, err
+			}
+			run, err := runs.Get(runId)
+			if err != nil || run.NativeHarness || run.Harness != caller.Grant.Harness ||
+				run.ProcessId != handle.Process.Pid || run.ProcessStartMillis != handle.Process.StartMillis {
+				return nil, ErrEnclaveContainerCaller
+			}
+			if err := runs.Taint(ctx, runId, RunTaintEnclaveContainer); err != nil {
+				return nil, err
+			}
 		}
 		binding.RunId, binding.Handle = runId, handle.Key()
 		handles = append(handles, handle)
@@ -207,7 +224,7 @@ func (self *GatewayServer) BindCall(ctx context.Context, caller *GatewayCaller, 
 	if err != nil {
 		return nil, err
 	}
-	binding.Tainted, binding.Marks = union.Tainted, slices.Clone(union.Marks)
+	binding.Tainted, binding.Marks = self.container != nil || union.Tainted, slices.Clone(union.Marks)
 	return binding, nil
 }
 

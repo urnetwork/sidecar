@@ -82,6 +82,9 @@ type gatewayListenerAnswer struct {
 type gatewayListenerProofKey struct {
 	key      []byte
 	issuedAt time.Time
+	// The container can ask once per bound address, for this nonce alone.
+	nonce   []byte
+	pending []string
 }
 
 // The daemon's side of the proof: see the file header.
@@ -159,6 +162,13 @@ func (self *GatewayListenerProof) mac(keyId string, nonce []byte, address string
 	key, ok := self.keyIdKeys[keyId]
 	if !ok {
 		return nil, errGatewayListenerKeyUnknown
+	}
+	if key.nonce != nil {
+		n := slices.Index(key.pending, address)
+		if n < 0 || !hmac.Equal(key.nonce, nonce) {
+			return nil, errGatewayListenerKeyUnknown
+		}
+		key.pending = slices.Delete(key.pending, n, n+1)
 	}
 	return GatewayListenerMac(key.key, keyId, nonce, address), nil
 }
@@ -238,6 +248,15 @@ func ProveGatewayListener(ctx context.Context, settings *GatewaySettings, key *G
 	if _, err := io.ReadFull(random, nonce); err != nil {
 		return err
 	}
+	return proveGatewayListenerMac(ctx, settings, key.KeyId, address, nonce, func(mac []byte) bool {
+		return hmac.Equal(mac, GatewayListenerMac(keyBytes, key.KeyId, nonce, address))
+	})
+}
+
+// Both helpers use the same bounded, direct loopback request. The caller
+// supplies the check on the response, never a URL or a proxy.
+func proveGatewayListenerMac(ctx context.Context, settings *GatewaySettings, keyId string,
+	address string, nonce []byte, matches func([]byte) bool) error {
 	ctx, cancel := context.WithTimeout(ctx, settings.ListenerProofTimeout)
 	defer cancel()
 	dialer := &net.Dialer{}
@@ -252,7 +271,7 @@ func ProveGatewayListener(ctx context.Context, settings *GatewaySettings, key *G
 	}
 	defer transport.CloseIdleConnections()
 	query := url.Values{}
-	query.Set(gatewayListenerKeyIdParam, key.KeyId)
+	query.Set(gatewayListenerKeyIdParam, keyId)
 	query.Set(gatewayListenerNonceParam, base64.RawURLEncoding.EncodeToString(nonce))
 	target := &url.URL{Scheme: "http", Host: address, Path: GatewayListenerPath, RawQuery: query.Encode()}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
@@ -276,7 +295,7 @@ func ProveGatewayListener(ctx context.Context, settings *GatewaySettings, key *G
 		return fmt.Errorf("%w: %s's answer is no proof", ErrGatewayListenerUnproven, address)
 	}
 	mac, err := base64.RawURLEncoding.DecodeString(answer.Mac)
-	if err != nil || !hmac.Equal(mac, GatewayListenerMac(keyBytes, key.KeyId, nonce, address)) {
+	if err != nil || !matches(mac) {
 		return fmt.Errorf("%w: %s's answer is not the daemon's", ErrGatewayListenerUnproven, address)
 	}
 	return nil

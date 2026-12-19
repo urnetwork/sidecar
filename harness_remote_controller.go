@@ -22,6 +22,7 @@ type remoteHarnessFileHost interface {
 // Local sources for an app session. Open returns an already admitted link
 // and a grant check for this exact target. Watch observes local changes.
 type RemoteHarnessHost struct {
+	launch func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
 	// An agent can request current identifiers through this read-only source. It never opens a person's session.
 	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
 	Manage     func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)
@@ -33,7 +34,7 @@ type RemoteHarnessHost struct {
 
 // A read or a session must be admitted by the current observation.
 func (self *RemoteHarnessHost) valid() bool {
-	return self.Observe != nil || self.Open == nil && self.Manage == nil && self.ListAgents == nil
+	return self.Observe != nil || self.Open == nil && self.Manage == nil && self.ListAgents == nil && self.launch == nil
 }
 
 // Restrict the opening request to a known target and an existing session.
@@ -53,7 +54,7 @@ func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*Har
 // The host binds the transport to the current target and admission. A
 // detached binding must not authorize a later operation.
 func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, sessionId Id) (*HarnessRemoteSession, error) {
-	list, targets, host, err := self.remoteHarnessList(ctx)
+	list, targets, host, err := self.remoteHarnessList(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +145,11 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 // visible without substituting cached agent data for an unavailable reply.
 // Never open an unrelated target when the user selected one enclave.
 func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, live bool) (*RemoteHarnessList, error) {
-	list, targets, host, err := self.remoteHarnessList(ctx)
+	selected := ""
+	if enclave != "" {
+		selected = "enclave:" + enclave
+	}
+	list, targets, host, err := self.remoteHarnessList(ctx, selected)
 	if err != nil {
 		return nil, err
 	}

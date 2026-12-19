@@ -59,8 +59,9 @@ type HarnessSkill interface {
 
 // What an agent registers with.
 type HarnessAgentRegistration struct {
-	AgentId Id
-	RunId   Id
+	remoteParent AgentName
+	AgentId      Id
+	RunId        Id
 	// The name asked for; empty to take the harness config's default or one from the task.
 	Name    string
 	Model   string
@@ -498,6 +499,8 @@ type Harness struct {
 	runReader       HarnessRunReader
 	untaken         HarnessUntaken
 	programs        HarnessPrograms
+	// Installed only by the agents' daemon outside the container. Protected by stateLock.
+	programEntry func(context.Context, Id, *HarnessRpcCommand, func(context.Context) error) (*HarnessRpcResponse, error)
 	// the person's open threads, nil for none (harness_thread.go)
 	threads *harnessThreads
 	// the agents' container, nil on a device (harness_container.go)

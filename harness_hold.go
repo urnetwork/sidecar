@@ -64,6 +64,8 @@ func (self HarnessHoldPath) valid() bool {
 // A verified link between this push and the producing run. A subkey
 // signature can identify the agent but does not supply a run id.
 type HarnessHoldWriter struct {
+	Path         string
+	Version      uint64
 	TaintReasons []RunTaintReason
 	RepoId       Id
 	PushId       Id
@@ -171,14 +173,14 @@ func (self *HarnessHoldView) released(version HarnessHoldVersion) bool {
 
 // Without a verified match keep the version held. A claimed author or a
 // nearby timestamp cannot establish that two pushes came from the same run.
-func (self *HarnessHold) writer(ctx context.Context, id Id, version *EvsHistoryVersion) *HarnessHoldWriter {
+func (self *HarnessHold) writer(ctx context.Context, path HarnessHoldPath, version *EvsHistoryVersion) *HarnessHoldWriter {
 	provenance := version.Provenance
 	if self.Writer == nil || version.PushId == (Id{}) || version.SignerSidecarId == (Id{}) || provenance == nil ||
 		provenance.State != EvsProvenanceVerified || provenance.Refused || provenance.AgentId == nil || *provenance.AgentId == (Id{}) {
 		return nil
 	}
-	proof, err := self.Writer(ctx, id, version.PushId)
-	if err != nil || proof == nil || proof.RepoId != id || proof.PushId != version.PushId || proof.WriterId != version.SignerSidecarId ||
+	proof, err := self.Writer(ctx, path.RepoId, version.PushId)
+	if err != nil || proof == nil || proof.RepoId != path.RepoId || proof.Path != path.Path || proof.Version != version.Version || proof.PushId != version.PushId || proof.WriterId != version.SignerSidecarId ||
 		proof.AgentId != *provenance.AgentId || proof.RunId == (Id{}) || proof.SponsorId == (Id{}) {
 		return nil
 	}
@@ -199,7 +201,7 @@ func (self *HarnessHold) judge(ctx context.Context, view *HarnessHoldView, path 
 		return nil
 	}
 	held := &HarnessHeldVersion{PushId: version.PushId, HarnessHoldVersion: key, Ref: key.Ref(), WriterId: version.SignerSidecarId, ProvenanceKnown: known, Tainted: known && provenance.Tainted}
-	if proof := self.writer(ctx, path.RepoId, version); proof != nil {
+	if proof := self.writer(ctx, path, version); proof != nil {
 		if proof.SponsorId == view.SponsorId && proof.Container && proof.ReachesOut && !proof.Private {
 			return nil
 		}

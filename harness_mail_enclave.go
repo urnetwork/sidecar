@@ -85,8 +85,8 @@ func (self *Sidecar) mailCalendarEnclaveAllowed() bool {
 	return err == nil && !acl.Suspended(sidecarId) && !acl.Suspended(enclave.MemberId)
 }
 
-// Checks the crossing before an enclave run takes private data. Until the Harness installs the shared crossing
-// rule, the daemon cannot guarantee that a run holding private data is kept out of the container's tools.
+// The measured role checks the crossing on the durable private mark.
+// A host without a rule cannot read any mail or calendar data.
 func harnessMailCalendarUse(ctx context.Context, call *HarnessCall, hosted *Sidecar) error {
 	run := call.Run()
 	switch call.Profile() {
@@ -100,7 +100,7 @@ func harnessMailCalendarUse(ctx context.Context, call *HarnessCall, hosted *Side
 		if hosted == nil || !hosted.mailCalendarEnclaveAllowed() {
 			return errHarnessMailCalendarEnclave
 		}
-		if connectionEnclaveCrossing == nil {
+		if connectionEnclaveCrossing == nil && run.crossingRole() == nil {
 			return errHarnessMailCalendarCrossingUnavailable
 		}
 		if err := connectionEnclaveAdmit(ctx, call); err != nil {

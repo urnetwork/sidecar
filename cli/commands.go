@@ -191,6 +191,8 @@ type urLoginFunction func(ctx context.Context, cli *urCli, invite string) (authK
 
 // One ur process: its instance, its streams and the seams a test replaces. Every field is set by newUrCli.
 type urCli struct {
+	// The measured CLI has no desktop daemon fallback.
+	container bool
 	// Only an explicit --instance restricts the local doctor report to one instance.
 	instanceSelected  bool
 	statusNeedsDoctor bool
@@ -278,6 +280,11 @@ func newUrCli() *urCli {
 		pid:              os.Getpid(),
 		updateHost:       newUrUpdateHost(),
 		installSettings:  defaultUrInstallSettings(),
+	}
+	if urContainerSocketPath != "" {
+		cli.container = true
+		cli.socketPath = func(string) (string, error) { return urContainerSocketPath, nil }
+		cli.spawnDaemon = func([]string) error { return sidecar.ErrEnclaveContainerCaller }
 	}
 	cli.openSocketSession = cli.socketSession
 	cli.stdoutIsTerminal = func() bool { return isTerminal(os.Stdout) }
@@ -493,6 +500,9 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 	client, err := self.dialDaemon(ctx, socketPath, hello)
 	if err == nil {
 		return client, nil
+	}
+	if self.container {
+		return nil, err
 	}
 	if refusal := refused(err); refusal != nil {
 		return nil, refusal

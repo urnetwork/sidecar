@@ -1,0 +1,152 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+// An agents' daemon has exactly one attach endpoint, in its own
+// namespace. The bridge can deliver to it only after the measured
+// host and its enclave-profile Harness have both become ready.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"sync"
+
+	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/connect"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Reserve the bridge port while the daemon registers its key. The
+// signer is the client of the daemon's private host-key transport.
+type EnclaveSshBinding struct {
+	bridge    *sshDeviceBridge
+	guest     *EnclaveGuest
+	host      *sshEnclaveInstance
+	cancel    context.CancelFunc
+	stateLock sync.Mutex
+	local     *sshDeviceIdentity
+}
+
+// Bind to the actual measured boot, including the public host key it
+// generated. Indexers cannot reserve a Harness endpoint.
+func (self *Sidecar) NewEnclaveSshBinding(ctx context.Context, guest *EnclaveGuest, joined *EnclaveGuestJoined) (*EnclaveSshBinding, error) {
+	if self == nil || guest == nil || joined == nil || joined.SidecarId == (Id{}) ||
+		joined.Bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS || ctx.Err() != nil {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	network, err := IdFromBytes(joined.Bootstrap.GetNetworkId())
+	if err != nil || network == (Id{}) {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	enclave, err := IdFromBytes(joined.Bootstrap.GetEnclaveId())
+	if err != nil || enclave == (Id{}) || joined.Bootstrap.GetIncarnation() == 0 {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	guest.stateLock.Lock()
+	defer guest.stateLock.Unlock()
+	if guest.keys == nil || guest.keys.public == nil || len(guest.bootstrapBytes) == 0 ||
+		!bytes.Equal(guest.bootstrapBytes, joined.BootstrapBytes) || !proto.Equal(guest.bootstrap, joined.Bootstrap) {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	host := &sshEnclaveInstance{
+		id: enclave, device: joined.SidecarId, network: network, incarnation: joined.Bootstrap.GetIncarnation(),
+		keys: proto.Clone(guest.keys.public).(*protocol.EnclavePublicKeys), bootstrap: bytes.Clone(guest.bootstrapBytes),
+	}
+	serve, cancel := context.WithCancel(ctx)
+	binding := &sshDeviceBridge{owner: self, network: network, ctx: serve, enclave: true}
+	return &EnclaveSshBinding{bridge: binding, guest: guest, host: host, cancel: cancel}, nil
+}
+
+// The only ingress is the bridge's authenticated overlay flow.
+func (self *EnclaveSshBinding) Endpoint() *connect.EgressTcpEndpoint {
+	if self == nil {
+		return nil
+	}
+	return connect.NewEgressTcpEndpoint(self.bridge.accept)
+}
+
+// Publish no service until the exact signer and its registration agree.
+// Only the daemon's private signing channel holds the host secret.
+func (self *EnclaveSshBinding) Start(ctx context.Context, key crypto.Signer) (*EnclaveDaemonService, error) {
+	if self == nil || key == nil || ctx.Err() != nil {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	owner := self.bridge.owner
+	authority, ok := owner.authority().(*ConfigAuthority)
+	identity := owner.currentIdentity()
+	if !ok || authority == nil || authority.client == nil || identity == nil ||
+		identity.NetworkId != self.host.network || identity.SidecarId != self.host.device ||
+		owner.settings == nil || owner.settings.Ssh == nil || self.local != nil || self.bridge.ctx.Err() != nil {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	signer, err := ssh.NewSignerFromSigner(key)
+	registry := NewSshKeyRegistry(authority.client)
+	if err != nil || !self.host.matchesKey(registry, identity.SidecarId, signer.PublicKey()) {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	generation := identity.Generation
+	self.local = &sshDeviceIdentity{
+		network: self.host.network, device: self.host.device, signer: signer,
+		registry: registry, settings: owner.settings.Ssh,
+		active: func() bool {
+			current := owner.currentIdentity()
+			return ctx.Err() == nil && self.bridge.ctx.Err() == nil && current != nil &&
+				current.NetworkId == self.host.network && current.SidecarId == self.host.device &&
+				current.Generation == generation && owner.authority() == authority
+		},
+	}
+	stop := context.AfterFunc(ctx, self.cancel)
+	return &EnclaveDaemonService{Done: self.bridge.ctx.Done(), Close: func() {
+		stop()
+		self.Close()
+	}}, nil
+}
+
+// The registered host remains inaccessible until its Harness is
+// actually running outside the container. No local profile is accepted.
+func (self *EnclaveSshBinding) Enable() error {
+	if self == nil {
+		return ErrEnclaveDaemonUnavailable
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.local == nil || !self.local.active() {
+		return ErrEnclaveDaemonUnavailable
+	}
+	owner := self.bridge.owner
+	target, err := owner.Harness()
+	if err != nil || target == nil || target.profile() != HarnessProfileEnclave {
+		return ErrEnclaveDaemonUnavailable
+	}
+	record, err := owner.Record()
+	if err != nil || record == nil || record.Writer() == nil {
+		return ErrEnclaveDaemonUnavailable
+	}
+	self.bridge.stateLock.Lock()
+	defer self.bridge.stateLock.Unlock()
+	if self.bridge.endpoint != nil || !self.local.active() {
+		return ErrEnclaveDaemonUnavailable
+	}
+	self.bridge.endpoint = &SshDeviceEndpoint{
+		local: self.local, flow: self.bridge.flow, target: target, editor: owner,
+		writer: record.Writer(), clock: clockOrReal(owner.clock), enclave: self.host, quote: self.guest.quoteEvidence,
+	}
+	return nil
+}
+
+// Withdraw before joining all accepted sessions. No new session can
+// enter the wait group after cancellation is visible.
+func (self *EnclaveSshBinding) Close() {
+	if self == nil {
+		return
+	}
+	self.bridge.stateLock.Lock()
+	self.cancel()
+	self.bridge.endpoint = nil
+	self.bridge.stateLock.Unlock()
+	self.bridge.sessions.Wait()
+}

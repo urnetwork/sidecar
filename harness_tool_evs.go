@@ -301,6 +301,8 @@ func harnessEvsError(err error) error {
 	}
 	var conflict *EvsPathConflictError
 	switch {
+	case errors.Is(err, ErrHarnessVersionHeld):
+		return ErrHarnessVersionHeld
 	case errors.As(err, &conflict), errors.Is(err, ErrEvsPathMoved):
 		return errHarnessEvsConflict
 	case errors.Is(err, ErrEvsGitRef):
@@ -388,6 +390,7 @@ type harnessEvsListIn struct {
 
 // One child a listing names, MCP's.
 type harnessEvsEntryOut struct {
+	Held       bool   `json:"held,omitempty"`
 	Name       string `json:"name"`
 	Kind       string `json:"kind"`
 	Versioning string `json:"versioning,omitempty"`
@@ -425,6 +428,7 @@ type harnessEvsVersionOut struct {
 // evs_history's data, MCP's.
 type harnessEvsHistoryOut struct {
 	Guidance    string                  `json:"repository_guidance,omitempty"`
+	Held        bool                    `json:"held,omitempty"`
 	Path        string                  `json:"path"`
 	HeadVersion uint64                  `json:"head_version"`
 	Versions    []*harnessEvsVersionOut `json:"versions"`
@@ -441,6 +445,7 @@ type harnessEvsReadIn struct {
 // evs_read's data, MCP's.
 type harnessEvsReadOut struct {
 	Guidance        string `json:"repository_guidance,omitempty"`
+	Held            bool   `json:"held,omitempty"`
 	Path            string `json:"path"`
 	Version         uint64 `json:"version"`
 	CommitVersion   uint64 `json:"commit_version"`
@@ -547,6 +552,11 @@ func harnessEvsList(ctx context.Context, tool *harnessDesignTool, call *HarnessC
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(repoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
 		return nil, err
 	}
+	if harnessPrivateRepo(network.RepoKind(repoId)) {
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
+	}
 	repo, err := harnessEvsRepoOf(network, repoId)
 	if err != nil {
 		return nil, err
@@ -571,7 +581,7 @@ func harnessEvsList(ctx context.Context, tool *harnessDesignTool, call *HarnessC
 		if !in.IncludeIndex && (full == harnessEvsIndexName || strings.HasPrefix(full, harnessEvsIndexName+"/")) {
 			continue
 		}
-		shown := &harnessEvsEntryOut{Name: string(entry.Name), Kind: harnessEvsEntryKindName(entry.Kind)}
+		shown := &harnessEvsEntryOut{Held: entry.Held, Name: string(entry.Name), Kind: harnessEvsEntryKindName(entry.Kind)}
 		if entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY {
 			shown.Versioning = harnessEvsVersioningName(entry.Versioning)
 		}
@@ -600,6 +610,11 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(repoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
 		return nil, err
 	}
+	if harnessPrivateRepo(network.RepoKind(repoId)) {
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
+	}
 	repo, err := harnessEvsRepoOf(network, repoId)
 	if err != nil {
 		return nil, err
@@ -611,7 +626,7 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 	if err != nil {
 		return nil, harnessEvsError(err)
 	}
-	out := &harnessEvsHistoryOut{Path: path, HeadVersion: history.HeadVersion, Versions: []*harnessEvsVersionOut{}}
+	out := &harnessEvsHistoryOut{Held: history.Held, Path: path, HeadVersion: history.HeadVersion, Versions: []*harnessEvsVersionOut{}}
 	out.Guidance, err = result.guidance(ctx, network, repo, repoId, "")
 	if err != nil {
 		return nil, err
@@ -672,6 +687,8 @@ func harnessEvsReadOf(network harnessDesignNetwork, call *HarnessCall, in *harne
 func harnessEvsTrust(info *EvsFileInfo, ownSidecarId Id) string {
 	provenance := info.Provenance
 	switch {
+	case info.ContainerRead:
+		return harnessDesignTrustUntrusted
 	case provenance == nil || provenance.Tainted || provenance.Imported || provenance.Refused:
 		return harnessDesignTrustUntrusted
 	case info.SignerSidecarId == ownSidecarId:
@@ -745,6 +762,11 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(ref.RepoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
 		return nil, err
 	}
+	if harnessPrivateRepo(network.RepoKind(ref.RepoId)) {
+		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+			return nil, err
+		}
+	}
 	repo, err := harnessEvsRepoOf(network, ref.RepoId)
 	if err != nil {
 		return nil, err
@@ -797,7 +819,7 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 		}
 	}
 	result.Meter(int64(content.buffer.Len()))
-	out := &harnessEvsReadOut{
+	out := &harnessEvsReadOut{Held: info.Held,
 		Path:          ref.Path,
 		Version:       info.Version,
 		CommitVersion: info.CommitVersion,

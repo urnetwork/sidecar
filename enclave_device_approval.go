@@ -1,0 +1,112 @@
+//go:build !ios_extension && !sidecar_http
+
+// File a personal request on the sponsor's existing approval router.
+// A confirmation in the launch or release UI is never itself a grant.
+// Execution, reservation and signature checks stay with Authorize.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// One authenticated decision, with no automatic channel or standing
+// substitution. The gate rechecks the complete set before spending it.
+func (self *Sidecar) enclaveDeviceDecision(ctx context.Context, canonical []byte, runId, agentId *Id) (*bridge.Signed, error) {
+	stored, err := ParseStoredCanonicalAction(canonical)
+	if err != nil {
+		return nil, err
+	}
+	kind := SidecarActionKind(stored.Action.GetKind())
+	risk := SidecarRiskHigh
+	switch kind {
+	case SidecarActionEnclaveCreate:
+		if runId != nil || agentId != nil {
+			return nil, ErrSidecarGateDenied
+		}
+	case SidecarActionTaintedSend:
+		if stored.Action.GetTool() != harnessReleaseTool || runId == nil || agentId == nil || !self.RunTainted(*runId) {
+			return nil, ErrSidecarGateDenied
+		}
+		risk = SidecarRiskNormal
+	default:
+		return nil, ErrSidecarGateDenied
+	}
+	if err := self.authorizePolicy(kind); err != nil {
+		return nil, err
+	}
+	gate, err := self.ApprovalGate()
+	if err != nil {
+		return nil, err
+	}
+	action, err := NewSidecarAction(stored, risk, SidecarRiskNormal, runId, agentId)
+	if err != nil {
+		return nil, err
+	}
+	changed := make(chan struct{}, 1)
+	remove := gate.inbox.AddUpdateCallback(func(Id) {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	defer remove()
+	request, err := gate.router.FindOrFile(ctx, action)
+	if err != nil {
+		return nil, err
+	}
+	id := request.ApprovalId()
+	self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, ApprovalId: &id})
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		status, err := gate.inbox.freshStatus(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if current, err := self.ApprovalGate(); err != nil || current != gate {
+			return nil, ErrSidecarGateDenied
+		}
+		switch status.State {
+		case ApprovalStatusApproved:
+			state, err := gate.args.Ledger.State(id)
+			if err != nil || state == nil || !bytes.Equal(state.Request, request.Bytes) || len(state.Reserves) != 0 {
+				return nil, ErrSidecarGateDenied
+			}
+			decisions, denied := approvalKeptDecisions(state)
+			if denied || len(decisions) == 0 {
+				return nil, ErrSidecarGateDenied
+			}
+			for _, kept := range decisions {
+				switch protocol.ApprovalChannel(kept.decision.Decision.GetChannel()) {
+				case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
+				default:
+					return nil, ErrSidecarGateDenied
+				}
+			}
+			return decisions[0].decision.Signed, nil
+		case ApprovalStatusPending:
+			wait := min(gate.args.Settings.ApprovalPollInterval, status.NotAfter.Sub(gate.args.Clock.Now()))
+			if wait <= 0 {
+				return nil, ErrSidecarGateDenied
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-changed:
+			case <-gate.args.Clock.After(wait):
+			}
+		default:
+			return nil, ErrSidecarGateDenied
+		}
+	}
+}
+
+// A release binds the writer's run, distinct from its reviewing device.
+func (self *harnessDeviceRelease) DecideRelease(ctx context.Context, canonical []byte, runId Id, agentId Id) (*bridge.Signed, error) {
+	return self.owner.enclaveDeviceDecision(ctx, canonical, &runId, &agentId)
+}

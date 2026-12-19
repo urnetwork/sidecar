@@ -798,6 +798,17 @@ func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol
 // Only the initial Google Cloud boot supplies a binding step. Later challenges use fresh nonces with the same keys
 // and must leave the binding PCR unchanged.
 func (self *EnclaveGuest) evidence(ctx context.Context, nonce []byte, bindSnp func(keys *protocol.EnclavePublicKeys) error) (*protocol.EnclaveEvidenceAnswer, error) {
+	return self.challenge(ctx, nonce, nil, bindSnp)
+}
+
+// Only the authenticated SSH transport supplies the exchange hash. Consume the
+// nonce under the same lock as provisioning, then release it before quoting.
+func (self *EnclaveGuest) quoteEvidence(ctx context.Context, nonce, exchange []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+	return self.challenge(ctx, nonce, exchange, nil)
+}
+
+// A single nonce registry covers ordinary challenges, boot and SSH.
+func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte, bindSnp func(keys *protocol.EnclavePublicKeys) error) (*protocol.EnclaveEvidenceAnswer, error) {
 	var bootstrapSha256 [sha256.Size]byte
 	var public *protocol.EnclavePublicKeys
 	var keysSha256 [sha256.Size]byte
@@ -818,21 +829,33 @@ func (self *EnclaveGuest) evidence(ctx context.Context, nonce []byte, bindSnp fu
 		}
 		self.nonces[string(nonce)] = true
 		bootstrapSha256 = self.bootstrapSha256
-		public = proto.Clone(self.keys.public).(*protocol.EnclavePublicKeys)
-		keysSha256 = self.keys.keysSha256
+		if exchange == nil {
+			public = proto.Clone(self.keys.public).(*protocol.EnclavePublicKeys)
+			keysSha256 = self.keys.keysSha256
+		} else if len(exchange) == 0 || self.bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+			return ErrEnclaveGuestNonce
+		}
 		return nil
 	}()
 	if err != nil {
 		return nil, err
 	}
 	// setup over SSH's s is held with that form (QD-1634): none rides the report data
-	reportData, err := AttestReportDataEnclave(nonce, bootstrapSha256[:], keysSha256[:], nil)
+	var reportData [attestReportDataByteCount]byte
+	if exchange == nil {
+		reportData, err = AttestReportDataEnclave(nonce, bootstrapSha256[:], keysSha256[:], nil)
+	} else {
+		reportData, err = AttestReportDataEnclaveSession(nonce, exchange)
+	}
 	if err != nil {
 		return nil, err
 	}
 	quote, err := self.args.Quoter.Quote(ctx, reportData)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveGuestQuote, err)
+	}
+	if quote == nil || len(quote.Evidence) == 0 {
+		return nil, ErrEnclaveGuestQuote
 	}
 	if self.settings.Formats.EvidenceMaxByteCount < len(quote.Evidence) {
 		return nil, fmt.Errorf("%w: evidence of %d bytes", ErrEnclaveGuestQuote, len(quote.Evidence))

@@ -63,11 +63,14 @@ func (self *fileWorkspaceTarget) read(ctx context.Context, name string) (*fileEd
 	}
 	workspace := self.agent.workspace
 	snapshot := workspace.names.snapshot()
+	if snapshot.enclave && (self.agent.profile != HarnessProfileEnclave || snapshot.deviceId != self.device) {
+		return nil, ErrFileHostAway
+	}
 	row := snapshot.paths[name]
 	if row == nil || row.file.Kind != "file" {
 		return nil, errHarnessDesignNotAllowed
 	}
-	link := &protocol.FileLink{Kind: 7, Who: 1, Where: 2, SidecarId: snapshot.deviceId.Bytes(), FileId: row.file.FileId.Bytes(), Written: name, Path: name}
+	link := &protocol.FileLink{Kind: 7, Who: 1, Where: snapshot.where(), SidecarId: snapshot.deviceId.Bytes(), FileId: row.file.FileId.Bytes(), Written: name, Path: name}
 	version := &fileEditorVersion{path: name, link: link, location: self.agent.name, size: row.file.Size, changedSeconds: row.file.ChangedSeconds}
 	if row.file.Size > uint64(self.settings.ReadByteCount) {
 		version.viewOnly = "Can't be edited here yet"

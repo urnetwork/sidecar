@@ -258,6 +258,9 @@ func (self *GitRepository) resolveJournal(ctx context.Context) ([]*GitJournalRes
 			if head, err = repo.readHeadAlone(ctx, attempt.RefId, true); err != nil {
 				return nil, err
 			}
+			if err := self.evs.container.checkHead(ctx, head); err != nil {
+				return nil, err
+			}
 			heads[attempt.RefId] = head
 		}
 		resolution, err := self.judgeAttempt(ctx, repo, head, attempt, client.clock.Now())

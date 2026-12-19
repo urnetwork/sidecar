@@ -6,7 +6,10 @@
 
 package sidecar
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 // Shared storage outlives each individual agent using it.
 type harnessWorkspaceRef struct {
@@ -46,7 +49,7 @@ func (self *harnessWorkspaceRef) release() error {
 }
 
 // Implicit sharing requires a fixed read-only ceiling. Writers opt in explicitly.
-func (self *Harness) workspaceFor(start *harnessAgentStart, toolSet *harnessToolSet, explicitTools []string) (*harnessWorkspaceRef, error) {
+func (self *Harness) workspaceFor(ctx context.Context, start *harnessAgentStart, toolSet *harnessToolSet, explicitTools []string) (*harnessWorkspaceRef, error) {
 	if start.parent != nil {
 		// A dynamic profile may obtain more tools later. Only a fixed ceiling
 		// consisting entirely of reads can share implicitly.
@@ -61,7 +64,7 @@ func (self *Harness) workspaceFor(start *harnessAgentStart, toolSet *harnessTool
 			return start.parent.workspaceRef.acquire()
 		}
 	}
-	workspace, err := newHarnessWorkspace(self.workspaceArgs())
+	workspace, err := self.agentWorkspace(ctx)
 	if err != nil {
 		return nil, err
 	}

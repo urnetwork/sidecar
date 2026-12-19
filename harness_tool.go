@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,12 +126,15 @@ type HarnessCall struct {
 	agentId       Id
 	agentName     string
 	profile       HarnessProfile
-	toolCallId    string
-	toolName      string
-	emit          func(event *HarnessEvent) error
-	ask           func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
-	attached      func() bool
-	workspace     *harnessWorkspace
+	// The call's model arguments before any interactive reply, token or
+	// credential substitution by the service.
+	dispatchHash []byte
+	toolCallId   string
+	toolName     string
+	emit         func(event *HarnessEvent) error
+	ask          func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
+	attached     func() bool
+	workspace    *harnessWorkspace
 	// Gates apply to calls from a turn, after tool admission.
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
@@ -370,6 +374,11 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		if err := call.agent.deadlineTool(tier, spec, tool); err != nil {
 			return nil, err
 		}
+	}
+	if call.profile == HarnessProfileEnclave && call.run != nil && call.run.crossingRole() != nil {
+		hash := sha256.Sum256(args)
+		call.dispatchHash = hash[:]
+		ctx = harnessCallContext(ctx, call)
 	}
 	if call.run != nil && call.run.scheduleRestricted {
 		// The durable restriction survives a restart even when there is

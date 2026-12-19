@@ -227,7 +227,7 @@ func (self *harnessReleaseCurrent) readVersion(ctx context.Context, held *Harnes
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 || info.Provenance == nil || !info.Provenance.Tainted {
 		return nil, nil, ErrHarnessHoldUnavailable
 	}
-	proof := self.hold.writer(ctx, held.RepoId, &EvsHistoryVersion{PushId: info.PushId, SignerSidecarId: info.SignerSidecarId, Provenance: info.Provenance})
+	proof := self.hold.writer(ctx, HarnessHoldPath{RepoId: held.RepoId, Path: held.Path}, &EvsHistoryVersion{Version: held.Version, PushId: info.PushId, SignerSidecarId: info.SignerSidecarId, Provenance: info.Provenance})
 	if proof == nil || proof.AgentId != held.AgentId || proof.RunId != held.RunId || proof.SponsorId != self.sponsor || len(proof.TaintReasons) == 0 {
 		return nil, nil, ErrHarnessHoldUnavailable
 	}
@@ -375,7 +375,7 @@ type harnessReleaseEffect struct {
 func (self *harnessReleaseEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	previous := self.prepared
 	spend, ok := ApprovalSpendFromContext(ctx)
-	if !ok || spend.ApprovalId == (Id{}) || len(spend.Decisions) == 0 || !bytes.Equal(spend.Action, previous.action.Bytes) ||
+	if !ok || !harnessPersonSpend(spend, previous.action.Bytes, previous.current.device, previous.current.sponsor) ||
 		len(effectKey) != sha256.Size {
 		return nil, ErrSidecarEffectNotDone
 	}
@@ -485,11 +485,27 @@ func (self *Sidecar) HarnessRelease() (*HarnessRelease, error) {
 	if err != nil {
 		return nil, err
 	}
-	release := client.release.Load()
-	if release == nil {
+	if release := client.release.Load(); release != nil {
+		return release, nil
+	}
+	// An own-cloud enclave also has a sponsor, even before a broker
+	// catalog is available. Bind its local release reader independently.
+	client.launchLock.Lock()
+	defer client.launchLock.Unlock()
+	if release := client.release.Load(); release != nil {
+		return release, nil
+	}
+	store, err := self.EnclaveSettingsStore()
+	if err != nil || store == nil {
 		return nil, ErrHarnessHoldUnavailable
 	}
-	return release, nil
+	if _, err := store.place(); err != nil {
+		return nil, err
+	}
+	if _, err := self.installHarnessRelease(store, &harnessDeviceRelease{owner: self, store: store}); err != nil {
+		return nil, err
+	}
+	return client.release.Load(), nil
 }
 
 // A synchronous render only reads the local verified preview. No remote

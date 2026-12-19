@@ -153,6 +153,9 @@ func (self *Sidecar) fileExternal(ctx context.Context, id string, finished bool)
 		return nil, err
 	}
 	defer session.end()
+	if workspace, ok := editor.store.fileOpenTarget.(*fileWorkspaceTarget); ok && workspace.agent.workspace.HostPath() == "" {
+		return nil, ErrFileHostAway
+	}
 	target, ok := editor.store.fileOpenTarget.(fileInPlace)
 	if !ok || editor.external != finished || session.mine != nil || editor.store.checkpoint == nil {
 		return nil, ErrFileEditorReadOnly

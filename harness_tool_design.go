@@ -460,7 +460,11 @@ func (self *harnessSidecarNetwork) EvsRepo(repoId Id) harnessEvsRepo {
 	if client == nil {
 		return nil
 	}
-	return client.Repo(repoId)
+	repo := client.Repo(repoId)
+	if held := self.sidecar.HeldAgentRepo(repo); held != nil {
+		return held
+	}
+	return repo
 }
 
 // The evs effect over the client's repo.

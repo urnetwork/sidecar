@@ -435,6 +435,9 @@ func (self *Sidecar) searchTrustReader() *SearchTrustReader {
 
 // What one tool call runs with.
 type SearchToolEnv struct {
+	// A measured host rechecks the exact version before a snippet,
+	// path, cursor or hit identifier can reach the caller.
+	Visible func(context.Context, *SearchHitRef) bool
 	// The calling session, whose limits, cursors and hit ids the call takes.
 	Session Id
 	// Taints the call's run, fsynced, before untrusted text joins the result (D-MCP-16); nil refuses include.
@@ -890,6 +893,11 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	}
 	if env.Admit != nil {
 		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool { return !env.Admit(hit.Repo, hit.Path) })
+	}
+	if env.Visible != nil {
+		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool {
+			return !env.Visible(ctx, &SearchHitRef{RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind})
+		})
 	}
 	switch args.Sort {
 	case "path":

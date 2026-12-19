@@ -83,6 +83,7 @@ var (
 type GatewayGrant struct {
 	// Device-only switches. Grant creation cannot supply these.
 	Plans      []string `json:"plans,omitempty"`
+	Container  bool     `json:"container,omitempty"`
 	GrantId    Id       `json:"grant_id"`
 	Harness    string   `json:"harness"`
 	AgentLabel string   `json:"agent_label"`
@@ -172,6 +173,7 @@ type gatewayGrantFile struct {
 
 // What a grant is made or changed with. The agent's id is resolved before.
 type GatewayGrantArgs struct {
+	container     bool
 	Harness       string
 	AgentLabel    string
 	AgentId       Id
@@ -433,7 +435,7 @@ func (self *GatewayGrantStore) Make(ctx context.Context, args *GatewayGrantArgs)
 		index := slices.IndexFunc(grants, func(grant *GatewayGrant) bool {
 			return grant.Harness == args.Harness && grant.AgentLabel == args.AgentLabel
 		})
-		grant := &GatewayGrant{GrantId: NewId(), CreatedMillis: now.UnixMilli()}
+		grant := &GatewayGrant{GrantId: NewId(), CreatedMillis: now.UnixMilli(), Container: args.container}
 		if index < 0 {
 			if self.settings.GrantCount <= len(grants) {
 				return nil, fmt.Errorf("%w: a network holds at most %d grants", ErrGatewayGrantInvalid, self.settings.GrantCount)
@@ -442,7 +444,20 @@ func (self *GatewayGrantStore) Make(ctx context.Context, args *GatewayGrantArgs)
 			isNew = true
 		} else {
 			grant = grants[index]
-			if !grant.standsAt(now) || grant.AgentId != args.AgentId {
+			if grant.Container != args.container {
+				return nil, ErrGatewayGrantInvalid
+			}
+			if grant.Container && (!slices.Equal(grant.Models, args.Models) || grant.AgentId != args.AgentId) {
+				// Changing a container's authority never widens a token
+				// that was issued under an earlier set of sponsor settings.
+				for hash, record := range hashTokens {
+					if record.GrantId == grant.GrantId {
+						delete(hashTokens, hash)
+					}
+				}
+				grant.GrantId = NewId()
+			}
+			if grant.Container || !grant.standsAt(now) || grant.AgentId != args.AgentId {
 				grant.Plans = nil
 			}
 		}
@@ -563,6 +578,12 @@ func (self *GatewayGrantStore) Standing() (bool, error) {
 // Mints a token of grantId, the run handle handle, nil for an unbound one: its hash kept, fsynced, before the token is
 // answered, the grant's oldest token dropped past GrantTokenCount. The token is answered once and kept nowhere.
 func (self *GatewayGrantStore) Mint(ctx context.Context, grantId Id, handle *GatewayRunHandle) (string, *GatewayTokenRecord, error) {
+	return self.mint(ctx, grantId, handle, false)
+}
+
+// Only an authenticated container socket can mint for a container grant.
+// The store checks the provenance atomically with standing and issuance.
+func (self *GatewayGrantStore) mint(ctx context.Context, grantId Id, handle *GatewayRunHandle, container bool) (string, *GatewayTokenRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
@@ -579,7 +600,9 @@ func (self *GatewayGrantStore) Mint(ctx context.Context, grantId Id, handle *Gat
 		Handle:        handle.clone(),
 	}
 	err = self.change(func(grants []*GatewayGrant, hashTokens map[[sha256.Size]byte]*GatewayTokenRecord) ([]*GatewayGrant, error) {
-		if !slices.ContainsFunc(grants, func(grant *GatewayGrant) bool { return grant.GrantId == grantId && grant.standsAt(now) }) {
+		if !slices.ContainsFunc(grants, func(grant *GatewayGrant) bool {
+			return grant.GrantId == grantId && grant.Container == container && grant.standsAt(now)
+		}) {
 			return nil, ErrGatewayGrantUnknown
 		}
 		granted := [][sha256.Size]byte{}

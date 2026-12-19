@@ -47,7 +47,7 @@ func newTestHarnessHold() *testHarnessHold {
 	test := &testHarnessHold{
 		path: path, view: &HarnessHoldView{SponsorId: member, EnclaveId: fileId, DeviceId: guest, Incarnation: 1, Egress: "auto", Settings: settings},
 		history: &EvsHistory{Path: path.Path, RefId: testConfigId("main"), HeadVersion: 4, Whole: true, Versions: []*EvsHistoryVersion{newest, older}},
-		proof:   &HarnessHoldWriter{RepoId: repoId, PushId: newest.PushId, WriterId: writer, AgentId: agent, RunId: testConfigId("writer run"), SponsorId: member},
+		proof:   &HarnessHoldWriter{Path: path.Path, Version: newest.Version, RepoId: repoId, PushId: newest.PushId, WriterId: writer, AgentId: agent, RunId: testConfigId("writer run"), SponsorId: member},
 	}
 	test.hold = &HarnessHold{
 		Observe: func(context.Context) (*HarnessHoldView, error) { return test.view, nil },

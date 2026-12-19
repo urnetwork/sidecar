@@ -155,7 +155,11 @@ func (self *GatewayServer) authenticate(request *http.Request) (*GatewayCaller, 
 		grant, record, err := store.Authenticate(hash)
 		switch {
 		case err == nil:
-			return &GatewayCaller{loopback: gatewayPlanLoopback(request.RemoteAddr), NetworkId: hosted.NetworkId, Network: hosted.Network, Store: store, Grant: grant, Token: record}, 0, nil
+			if grant.Container != (self.container != nil) ||
+				self.container != nil && !self.container.permits(request.Context(), hosted.NetworkId, grant, record) {
+				return nil, http.StatusUnauthorized, ErrGatewayTokenUnknown
+			}
+			return &GatewayCaller{loopback: !grant.Container && gatewayPlanLoopback(request.RemoteAddr), NetworkId: hosted.NetworkId, Network: hosted.Network, Store: store, Grant: grant, Token: record}, 0, nil
 		case errors.Is(err, ErrGatewayTokenUnknown):
 		case errors.Is(err, ErrGatewayTokenExpired), errors.Is(err, ErrGatewayGrantUnknown):
 			return nil, http.StatusUnauthorized, fmt.Errorf("%s: run the harness's credential command for a new one", err)

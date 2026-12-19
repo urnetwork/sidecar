@@ -416,6 +416,11 @@ func (self *harnessAgent) closeLaterWorkspace() {
 // travel together if each has a check. Replacing a prior output stays a
 // single-file change, and every checked input must still match its base.
 func (self *harnessAgent) keepLater(files map[string][]byte) error {
+	// A measured workspace has no authority to remove a newly created
+	// file during rollback. Keep the slice separate before any mutation.
+	if self.workspace.names.enclave {
+		return errors.New("Offer this change separately. The workspace cannot undo a verified slice.")
+	}
 	d, state := &self.delivery, &self.deadline
 	state.lock.Lock()
 	base := state.base

@@ -167,14 +167,15 @@ func TestUrProgramRunInputs(t *testing.T) {
 		}
 	}
 
-	// a run in an enclave is refused not_built before the program's inputs are read
+	// A remote run reads the same inputs. This daemon has no verified enclave host.
 	stdout.Reset()
 	stderr.Reset()
-	if code := cli.main(t.Context(), []string{"ur", "program", "run", id, "--enclave=build-box"}); code == urExitOk ||
+	if code := cli.main(t.Context(), []string{"ur", "program", "run", id, "--enclave=build-box", "--input=goal=sales", "--input=week=2026-12-14", "--input=notes=" + notes}); code == urExitOk ||
 		!strings.Contains(stderr.String(), "not_built") {
 		t.Fatalf("run --enclave exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
-	if calls := fake.calls(); calls[len(calls)-1].Enclave != "build-box" || len(calls[len(calls)-1].Inputs) != 0 {
+	if calls := fake.calls(); calls[len(calls)-1].Enclave != "build-box" || len(calls[len(calls)-1].Inputs) != 3 ||
+		calls[len(calls)-1].Inputs["notes"] != "north: 12\nsouth: 9\n" {
 		t.Fatalf("program.run asked %+v for a run in an enclave", calls[len(calls)-1])
 	}
 }

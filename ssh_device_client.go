@@ -48,6 +48,9 @@ func (self *Sidecar) InstallSshDeviceHarnesses(host RemoteHarnessHost, dial SshD
 
 // Use the same caller, member and network observed during the listing.
 func (self *Sidecar) openSshDeviceHarness(ctx context.Context, target RemoteHarnessTarget, sessionId Id, dial SshDeviceDial) (*HarnessRemoteSessionArgs, error) {
+	if _, agent := HarnessCallFromContext(ctx); agent {
+		return nil, ErrHarnessRpcRefused
+	}
 	if target.scope == nil || !target.scope.Current() || target.DeviceId == (Id{}) ||
 		target.EnclaveId != (Id{}) || target.Incarnation != 0 || target.Name != "device:"+target.DeviceId.String() {
 		return nil, ErrHarnessRpcRefused
@@ -69,6 +72,21 @@ func (self *Sidecar) openSshDeviceHarness(ctx context.Context, target RemoteHarn
 // Sign only the carried person's origin for this authenticated channel.
 func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, deviceId Id, sessionId Id,
 	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error)) (*HarnessRemoteSessionArgs, error) {
+	return self.openDeviceChannel(ctx, conn, deviceId, sessionId, sign, HarnessPersonOrigin(), false)
+}
+
+// A probe stops immediately after the carried origin is accepted. A
+// signed run origin grants only the restricted management list.
+func (self *sshDeviceIdentity) openDeviceChannel(ctx context.Context, conn net.Conn, deviceId Id, sessionId Id,
+	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error), origin *HarnessOrigin, probe bool) (*HarnessRemoteSessionArgs, error) {
+	return self.openAttachChannel(ctx, conn, deviceId, sessionId, sign, origin, probe, nil, nil)
+}
+
+// Open the same restricted channel on a device or on an attested
+// incarnation. Both sides check the selected target before the origin.
+func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.Conn, deviceId Id, sessionId Id,
+	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error), origin *HarnessOrigin, probe bool,
+	enclave *sshEnclaveInstance, verifier *EnclaveVerifier) (*HarnessRemoteSessionArgs, error) {
 	if conn == nil {
 		return nil, ErrSshDeviceKeyRefused
 	}
@@ -81,18 +99,23 @@ func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, d
 		}
 	}()
 	idle := self.settings.SessionIdleTimeout
-	if idle <= 0 || sign == nil || ctx.Err() != nil || conn.SetDeadline(time.Now().Add(idle)) != nil {
+	if !sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || idle <= 0 || sign == nil || ctx.Err() != nil || conn.SetDeadline(time.Now().Add(idle)) != nil {
 		return nil, ErrSshDeviceKeyRefused
 	}
 	grant := &sshDeviceGrant{
 		local: self, source: AclSidecarSubject(self.device), target: deviceId, sourceKey: self.signer.PublicKey(),
+		enclave: enclave,
 	}
 	var hostKey ssh.PublicKey
 	config := &ssh.ClientConfig{
 		User: "agent", Auth: []ssh.AuthMethod{ssh.PublicKeys(self.signer)},
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			if err := self.registry.VerifyDeviceHostKey(deviceId, key); err != nil {
+			if enclave != nil {
+				if verifier == nil || !enclave.matchesKey(self.registry, deviceId, key) {
+					return ErrSshDeviceKeyRefused
+				}
+			} else if err := self.registry.VerifyDeviceHostKey(deviceId, key); err != nil {
 				return err
 			}
 			hostKey = key
@@ -113,15 +136,24 @@ func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, d
 			channel.Reject(ssh.Prohibited, "a device accepts no reverse channels")
 		}
 	}()
+	if enclave != nil {
+		if err := enclave.challenge(ctx, client, conn, verifier, self.settings); err != nil || grant.verify() != nil {
+			return nil, ErrEnclaveEvidenceInvalid
+		}
+	}
 	channel, requests, err := client.OpenChannel("session", nil)
 	if err != nil {
 		return nil, err
 	}
 	go ssh.DiscardRequests(requests)
-	statement, err := NewHarnessAttachOrigin(&HarnessAttachOriginArgs{
+	binding := &HarnessAttachOriginArgs{
 		NetworkId: self.network, SidecarId: self.device, DeviceSidecarId: deviceId, ExchangeHash: client.SessionID(),
-		Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin(),
-	})
+		Mode: HarnessAttachModeCarried, Origin: origin,
+	}
+	if enclave != nil {
+		binding.DeviceSidecarId, binding.EnclaveId, binding.Incarnation = Id{}, enclave.id, enclave.incarnation
+	}
+	statement, err := NewHarnessAttachOrigin(binding)
 	if err != nil {
 		return nil, err
 	}
@@ -136,8 +168,25 @@ func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, d
 	if accepted, err := channel.SendRequest("origin@ur.io", true, body); err != nil || !accepted {
 		return nil, ErrHarnessAttachOriginRefused
 	}
+	if probe {
+		return nil, grant.verify()
+	}
 	command := "ur harness rpc --manage"
-	if sessionId != (Id{}) {
+	_, launchOnly := ctx.Value(sshLaunchTarget{}).(Id)
+	if launchOnly {
+		if !sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || grant.verify() != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+		proof, err := sshLaunchProof(binding, sign)
+		if err != nil {
+			return nil, err
+		}
+		if accepted, err := channel.SendRequest(sshLaunchRequest, true, proof); err != nil || !accepted ||
+			!sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || grant.verify() != nil {
+			return nil, ErrHarnessAttachOriginRefused
+		}
+		command = sshLaunchCommand
+	} else if sessionId != (Id{}) {
 		command = "ur harness rpc --session " + sessionId.String()
 	}
 	if accepted, err := channel.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{Command: command})); err != nil || !accepted {
@@ -147,8 +196,8 @@ func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, d
 		return nil, err
 	}
 	link := &sshDeviceLink{
-		channel: channel, conn: conn, stop: stop, idle: idle,
-		header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin()},
+		channel: channel, conn: conn, stop: stop, idle: idle, launchOnly: launchOnly, grant: grant,
+		header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: origin},
 	}
 	keep = true
 	return link.sessionArgs(grant), nil
