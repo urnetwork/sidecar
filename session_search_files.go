@@ -134,6 +134,24 @@ type sessionSearchFiles struct {
 	paths  []string
 }
 
+// Bind one authorized lookup cache to this search and its own agent to
+// each run. A missing policy still permits the held-text search.
+func (self *Sidecar) sessionMemberFileSearch() func(*Id) sessionSearchFileMatcher {
+	access := self.sessionFileAccess()
+	if access == nil {
+		return nil
+	}
+	limit := DefaultFileFindSettings().LinkCount
+	return func(agent *Id) sessionSearchFileMatcher {
+		return &sessionSearchFiles{access: access, agent: agent, limit: limit}
+	}
+}
+
+// The native result keeps the bounded display order.
+func (self *sessionSearchFiles) resolvedPaths() []string {
+	return self.paths
+}
+
 // A mention by itself never authorizes a path. Unheld and revoked names
 // are absent even when the interface still shows the original text.
 func (self *sessionSearchFiles) add(ctx context.Context, link *protocol.FileLink) string {

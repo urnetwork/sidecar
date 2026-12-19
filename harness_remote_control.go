@@ -30,6 +30,8 @@ type HarnessRemoteParams struct {
 // Remote output contains a view reference, registered agents, their
 // events or an authorized roster. Never return credentials or the grant.
 type HarnessRemoteReply struct {
+	SshReview    *SshReview               `json:"ssh_review,omitempty"`
+	SshEvent     *SshTerminalEvent        `json:"ssh_event,omitempty"`
 	Key          *HarnessRemoteKeyPreview `json:"key,omitempty"`
 	Reconnecting bool                     `json:"reconnecting,omitempty"`
 	View         string                   `json:"view,omitempty"`
@@ -59,15 +61,17 @@ type HarnessRemoteCommand struct {
 // One UI connection. The active operations and caller teardown share
 // no locks with the transport's event callback.
 type HarnessRemoteControl struct {
-	key      *sshKeyReview
-	presence func(*Sidecar) SidecarPresenceCheck
-	settings *HarnessSettings
-	owner    context.Context
-	end      context.CancelFunc
-	core     *Sidecar
-	lock     sync.Mutex
-	closed   bool
-	views    map[Id]*harnessRemoteControlView
+	terminalOwner func(context.Context) bool
+	terminals     *sshPersonTerminals
+	key           *sshKeyReview
+	presence      func(*Sidecar) SidecarPresenceCheck
+	settings      *HarnessSettings
+	owner         context.Context
+	end           context.CancelFunc
+	core          *Sidecar
+	lock          sync.Mutex
+	closed        bool
+	views         map[Id]*harnessRemoteControlView
 }
 
 // A view's requested session is independent of its shared management
@@ -117,9 +121,14 @@ func (self *HarnessRemoteControl) Close() {
 	if self.end != nil {
 		self.end()
 	}
+	terminals := self.terminals
+	self.terminals = nil
 	entries := self.views
 	self.views = nil
 	self.lock.Unlock()
+	if terminals != nil {
+		terminals.close()
+	}
 	for _, view := range entries {
 		view.close()
 	}
@@ -320,6 +329,8 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		return nil, ErrHarnessRpcClosed
 	}
 	switch p.Operation {
+	case "ssh_preview", "ssh_open", "ssh_read", "ssh_write", "ssh_resize", "ssh_close":
+		return self.terminalCall(ctx, p)
 	case "register_key_preview", "register_key":
 		return self.deviceKey(ctx, p)
 	case "list":

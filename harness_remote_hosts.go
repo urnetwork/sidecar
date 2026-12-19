@@ -46,7 +46,7 @@ func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarn
 	}
 	source := HarnessHostSource{SidecarId: target.writer, Enclave: target.EnclaveId != (Id{}), Phone: target.EnclaveId == (Id{})}
 	source.Allowed = func(ctx context.Context) bool {
-		return target.scope.Current() && session.allowed(ctx)
+		return target.currentScope() && session.allowed(ctx)
 	}
 	source.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
 		if !source.Allowed(ctx) {
@@ -87,7 +87,7 @@ func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarn
 // A scheduler call is single-purpose on both sides. The host responds
 // with its own current sample. No other RPC or live session is exposed.
 func (self *Sidecar) schedulerHost(ctx context.Context, target RemoteHarnessTarget, dial, dialEnclave SshDeviceDial) (*HarnessHostSample, error) {
-	if target.writer == (Id{}) || target.scope == nil || !target.scope.Current() {
+	if target.writer == (Id{}) || target.scope == nil || !target.currentScope() {
 		return nil, ErrHarnessRpcRefused
 	}
 	ctx = context.WithValue(ctx, sshSchedulerTarget{}, target.writer)
@@ -115,7 +115,7 @@ func (self *Sidecar) schedulerHost(ctx context.Context, target RemoteHarnessTarg
 	args.target = target.writer
 	authorize := args.Authorize
 	args.Authorize = func(ctx context.Context, link HarnessAttachLink, peer Id) error {
-		if authorize == nil || !target.scope.Current() || peer != target.CallerId || !sshDeviceRunHosts(link, sshSchedulerOrigin(ctx, target.writer)) {
+		if authorize == nil || !target.currentScope() || peer != target.CallerId || !sshDeviceRunHosts(link, sshSchedulerOrigin(ctx, target.writer)) {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, peer)

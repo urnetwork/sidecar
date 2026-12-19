@@ -95,15 +95,16 @@ type ApprovalGateArgs struct {
 
 // §16.6's gate for one sidecar. Safe for concurrent use.
 type ApprovalGate struct {
-	args    *ApprovalArgs
-	inbox   *ApprovalInbox
-	router  *ApprovalRouter
-	grants  ApprovalStandingGrants
-	harness ApprovalHarnessEvidence
-	auto    ApprovalAutoEvidence
-	lookups func(kind SidecarActionKind) SidecarEffectLookup
-	log     Logger
-	flights *approvalFlights
+	args              *ApprovalArgs
+	inbox             *ApprovalInbox
+	router            *ApprovalRouter
+	grants            ApprovalStandingGrants
+	harness           ApprovalHarnessEvidence
+	auto              ApprovalAutoEvidence
+	lookups           func(kind SidecarActionKind) SidecarEffectLookup
+	cloudCreateLookup SidecarEffectLookup
+	log               Logger
+	flights           *approvalFlights
 	// one automatic decision per request at a time (record_gate_auto.go)
 	autoFlights *approvalAutoFlights
 }
@@ -150,8 +151,18 @@ func (self *ApprovalGate) Router() *ApprovalRouter {
 	return self.router
 }
 
-// The Lookup of kind, nil for none.
-func (self *ApprovalGate) lookup(kind SidecarActionKind) SidecarEffectLookup {
+// Own-cloud approvals spend a device-local instruction. They never reach
+// the broker's kind 19 lookup, including on restart.
+func (self *ApprovalGate) lookup(kind SidecarActionKind, canonical []byte) SidecarEffectLookup {
+	if kind == SidecarActionEnclaveCreate {
+		stored, err := ParseStoredCanonicalAction(canonical)
+		if err != nil {
+			return nil
+		}
+		if stored.Action.GetEnclave().GetRegion() != "" {
+			return self.cloudCreateLookup
+		}
+	}
 	if self.lookups == nil {
 		return nil
 	}
@@ -198,6 +209,18 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 			return err
 		}
 		completion.action = action
+	}
+
+	// A tool's machine launch must present its own single-use private
+	// request. No standing grant, similar action or template can replace it.
+	if launch, ok := action.Effect.(approvalToolLaunch); ok {
+		if action.Kind != SidecarActionEnclaveCreate || action.Risk != SidecarRiskHigh ||
+			action.Uses != 1 || isTemplate || template != nil || decision != nil || action.Detail != nil {
+			return ErrApprovalRefused
+		}
+		return launch.withLaunchReview(ctx, self, action, stored, tainted, func(id Id) error {
+			return self.spend(ctx, action, stored, id, tainted)
+		})
 	}
 
 	// 2: a standing grant, in an untainted run alone, for an action that is no template
@@ -505,6 +528,7 @@ func (self *Sidecar) installApprovalGate(sources *ApprovalGateSources, onlyIfAbs
 	if err != nil {
 		return nil, nil, err
 	}
+	gate.cloudCreateLookup = self.cloudCreateLookup
 	remove := self.installGate(gate, onlyIfAbsent)
 	if remove == nil {
 		return nil, nil, nil
@@ -596,4 +620,10 @@ func (self *ApprovalGate) scheduled(ctx context.Context, action *SidecarAction) 
 	}
 	view, ok := self.args.Runs.(interface{ RunScheduled(Id) bool })
 	return ok && view.RunScheduled(*action.RunId)
+}
+
+// Native launch continuation may only narrow the spender to the one
+// privately filed request for this invocation (QD-2120).
+type approvalToolLaunch interface {
+	withLaunchReview(context.Context, *ApprovalGate, *SidecarAction, *StoredCanonicalAction, bool, func(Id) error) error
 }

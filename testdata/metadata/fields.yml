@@ -797,6 +797,7 @@ unset:
   CanonicalAction.support: "DESIGN-COMPUTE §28.8: kind 27's, which reaches no server path"
   CanonicalAction.device_action: "DESIGN-COMPUTE §29.10 and §29.11 (QD-1675): kinds 28 and 29, which reach no server path"
   EnclaveFields.name: "DESIGN-COMPUTE §16.3: empty on kind 19, the one kind whose enclave a server sees, its name riding sealed in field 38"
+  EnclaveFields.region: "DESIGN-COMPUTE §16.3 and QD-1964: the signed region for provisioning on the person’s own cloud, handled on the device and refused by a UR purchase"
   # A version-2 decision is kind 25's and a version-3 decision channel 4's, and neither reaches a server gate, since
   # kinds 23 to 26 have none (DESIGN-COMPUTE §23.9, §27.9).
   ApprovalDecision.selected: "DESIGN-COMPUTE §23.9: version 2's, kind 25's alone, which no server gate takes"

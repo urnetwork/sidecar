@@ -184,6 +184,10 @@ func TestSshDeviceHostsAndLaunchExclusive(t *testing.T) {
 	target := NewId()
 	ctx := context.WithValue(t.Context(), harnessSchedulerAgent{}, agent)
 	ctx = context.WithValue(ctx, sshSchedulerTarget{}, target)
+	command := context.WithValue(ctx, sshCommandDialKey{}, &sshCommandDial{})
+	if sshSchedulerOrigin(command, target) != nil || sshLaunchAllowed(command, target, Id{}, HarnessRunOrigin(agent.run.Id(), agent.id, false), false) {
+		t.Fatal("a command cannot share the device scheduler origin")
+	}
 	if sshSchedulerOrigin(ctx, target) == nil {
 		t.Fatal("unavailable host origin")
 	}

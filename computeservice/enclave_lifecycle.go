@@ -51,6 +51,7 @@ func (self *EnclaveOrchestrator) Reconcile(ctx context.Context, ref EnclaveIncar
 		return read, err
 	}
 	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
+		reachable := self.installation.reachable(ctx)
 		record, err := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
 			if expired, err := self.expire(record); expired || err != nil {
 				return err
@@ -60,6 +61,9 @@ func (self *EnclaveOrchestrator) Reconcile(ctx context.Context, ref EnclaveIncar
 			}
 			callCtx, cancel := context.WithTimeout(ctx, self.settings.ProviderTimeout)
 			defer cancel()
+			if !reachable {
+				return ErrEnclaveProvider
+			}
 			vm, err := self.provider.VmStatus(callCtx, record.VmId)
 			if err != nil || vm == nil || vm.VmId != record.VmId {
 				return ErrEnclaveProvider
@@ -119,6 +123,9 @@ func (self *EnclaveOrchestrator) cleanup(ctx context.Context, lease *enclaveLeas
 		return record, releaseErr
 	}
 
+	if !record.VmGone && !self.installation.reachable(ctx) {
+		return record, errors.Join(ErrEnclaveProvider, releaseErr)
+	}
 	cleaned, err := self.store.change(ctx, lease, func(current *EnclaveRecord) error {
 		if current.State != record.State || current.VmId != record.VmId {
 			return ErrEnclaveConflict

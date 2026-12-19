@@ -134,7 +134,7 @@ func (self *harnessListTool) Execute(ctx context.Context, callId string, raw []b
 		return nil, ErrMemberTeamScopeRefused
 	}
 	for _, row := range list.Harnesses {
-		if !targets[row.Id].scope.Current() {
+		if !targets[row.Id].currentScope() {
 			return nil, ErrMemberTeamScopeRefused
 		}
 	}
@@ -176,7 +176,7 @@ func (self *harnessListTool) filter(ctx context.Context, list *RemoteHarnessList
 			continue
 		}
 		target := targets[row.Id]
-		if target.scope == nil || !target.scope.Current() || component.current() != host || ctx.Err() != nil {
+		if target.scope == nil || !target.currentScope() || component.current() != host || ctx.Err() != nil {
 			return ErrMemberTeamScopeRefused
 		}
 		agents, err := host.ListAgents(ctx, target)

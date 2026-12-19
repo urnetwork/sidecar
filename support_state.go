@@ -217,7 +217,8 @@ func (self *supportState) apply(event *SupportServiceEvent, now time.Time, maxCo
 	item.Final = event.Final
 	item.UpdatedMillis = max(item.UpdatedMillis, at.UnixMilli())
 	switch event.Type {
-	case "note":
+	case "note", "status", "fixed_in":
+		// A reply may accompany a status change (§28.5). Keep the sequence even when there is no text.
 		item.Messages = append(item.Messages, &supportItemMessage{Seq: event.Seq, Text: event.Note, Millis: at.UnixMilli(), Reply: true})
 	case "submitted", "followup":
 		message := &supportItemMessage{Seq: event.Seq, ClientRef: event.ClientRef, Agent: event.Agent, Tier: event.Tier, Text: event.Body, Millis: at.UnixMilli()}
@@ -233,7 +234,7 @@ func (self *supportState) apply(event *SupportServiceEvent, now time.Time, maxCo
 			item.Agents = append(item.Agents, event.Agent)
 		}
 	default:
-		// a status, a fixed_in, a link or a merge: its fields above, a seq held so it applies once
+		// Keep a sequence for the other events too, including attachments, so they apply once.
 		item.Messages = append(item.Messages, &supportItemMessage{Seq: event.Seq, Millis: at.UnixMilli(), Reply: true})
 	}
 	slices.SortFunc(item.Messages, func(a *supportItemMessage, b *supportItemMessage) int { return int(a.Seq) - int(b.Seq) })

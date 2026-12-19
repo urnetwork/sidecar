@@ -708,7 +708,7 @@ func (self *bridgeCompiler) names() map[string]uint32 {
 func (self *bridgeCompiler) identities(rules *bridge.BridgeRules) []*bridge.BridgeIdentity {
 	identities := []*bridge.BridgeIdentity{}
 	genesis := self.state.Genesis()
-	for _, subject := range rules.GetSubjects() {
+	for _, subject := range slices.Concat(rules.GetSubjects(), rules.GetHarnessCallers()) {
 		sidecarId := Id(subject.GetSidecarId())
 		row := self.state.SidecarRow(sidecarId)
 		identity := &bridge.BridgeIdentity{
@@ -724,7 +724,7 @@ func (self *bridgeCompiler) identities(rules *bridge.BridgeRules) []*bridge.Brid
 			identity.IdentityKeySha256 = bridgeCompileKeyHash(genesis.GetOwnerIdentityPublicKey())
 		}
 		// reachPass already checked that every subject stands at this pin. A dropped key cannot admit a delegation.
-		if forwarding := self.state.ForwardingDelegation(sidecarId); forwarding.GetKeyDroppedAt() == 0 &&
+		if forwarding := self.state.ForwardingDelegation(sidecarId); len(rules.GetHarnessCallers()) == 0 && forwarding.GetKeyDroppedAt() == 0 &&
 			len(forwarding.GetPubkeySha256()) == bridge.SigningKeyHashSize {
 			identity.ForwardDelegationId = bytes.Clone(forwarding.GetDelegationId())
 			identity.ForwardKeySha256 = bytes.Clone(forwarding.GetPubkeySha256())

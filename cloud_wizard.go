@@ -20,8 +20,7 @@
 //	enroll     GET /sidecar/identity/<id>, its binding verified, a first generation on this network, its safety number
 //	           the line's (cloud_create.go)
 //	evidence   an enclave's evidence lines, `ur-cloud-v1 evidence <i>/<n> <base64url>`, verified through the wizard's
-//	           CloudEnclaveProvider (cloud_enclave_create.go), which also made B and the nonce at the invite step; on a
-//	           wizard with none an enclave kind stops here, CLOUD_EVIDENCE, and nothing admits it
+//	           CloudEnclaveProvider (cloud_enclave_create.go), which made B and the nonce before kind 19
 //	admit      OpenCloudIndexerAdmission's approval, the person's admission card; create answers pending until the
 //	           person decides, and a rerun after their decision goes on; an enclave kind's admission and settings are
 //	           the provider's (cloud_enclave_create.go)
@@ -83,8 +82,8 @@ type CloudWizardArgs struct {
 	Credentials *CloudCredentialStore
 	// Mints the VM's invite; nil refuses create at its invite step.
 	Minter CloudInviteMinter
-	// Verifies, admits and provisions an enclave kind's VM (cloud_enclave_create.go). Nil: an enclave kind's VM is made
-	// with no B and create stops at its evidence, CLOUD_EVIDENCE.
+	// Verifies, admits and provisions an enclave kind's VM (cloud_enclave_create.go).
+	// Without a verifier create stops before the first invite.
 	Enclaves *CloudEnclaveProvider
 	// The overlay call to a verified enclave's sidecar, for its settings; nil calls over Sidecar's running dispatcher.
 	EnclaveCall func(ctx context.Context, verified *CloudEnclaveVerified) (CloudEnclaveCall, error)
@@ -113,6 +112,8 @@ type CloudWizard struct {
 	signIns map[Id]*CloudSignInStart
 	// the enclave creates' verified passes, admissions and sealed settings, by stack (cloud_enclave_create.go)
 	enclaveRuns map[Id]*cloudEnclaveRun
+	// The current personal disclosure at approval and provisioning.
+	enclaveDisclosure func(context.Context, string) (*ComputeDisclosureVerdict, error)
 }
 
 // A wizard on args.
@@ -148,6 +149,13 @@ func newCloudWizard(args *CloudWizardArgs, network cloudWizardNetwork) (*CloudWi
 	return &CloudWizard{
 		args: &copied, settings: settings, network: network, createGate: make(chan struct{}, 1),
 		creates: map[Id]cloudCreateProgress{}, signIns: map[Id]*CloudSignInStart{}, enclaveRuns: map[Id]*cloudEnclaveRun{},
+		enclaveDisclosure: func(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) {
+			check, err := copied.Sidecar.ComputeDisclosureCheck()
+			if err != nil {
+				return nil, err
+			}
+			return check.Check(ctx, id)
+		},
 	}, nil
 }
 
@@ -281,7 +289,7 @@ type CloudCreateResult struct {
 	Record *CloudStackRecord `json:"record"`
 	// A background create is running. Read Status for progress (QD-1858).
 	Running bool `json:"running,omitempty"`
-	// What the next step waits for: "" when every step is done, "admission" while the person's admission card is open,
+	// What the next step waits for: "" when every step is done, "approval" for kind 19, "admission" for admission,
 	// CloudPendingSignIn while the person makes the stack in their cloud's console.
 	Pending string `json:"pending,omitempty"`
 	// The console's sign-in a pending CloudPendingSignIn waits for: the page the app opens in the system browser, which
@@ -382,7 +390,16 @@ func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*
 		return nil, err
 	}
 	run := &cloudCreateRun{wizard: self, adapter: adapter}
-	defer run.invite.erase()
+	defer func() { run.invite.erase() }()
+	if cloudEnclaveKind(read.Record.Kind) && read.Record.Step != CloudStepDesignate {
+		stepCtx, cancel := context.WithTimeout(ctx, self.settings.StepTimeout)
+		held, pending, err := run.approveEnclave(stepCtx, read)
+		cancel()
+		if err != nil || pending != "" {
+			return &CloudCreateResult{Record: held.Record, Pending: pending}, err
+		}
+		read = held
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -456,6 +473,7 @@ func cloneCloudStackRecord(record *CloudStackRecord) *CloudStackRecord {
 	}
 	copied.Bootstrap = bytes.Clone(record.Bootstrap)
 	copied.Nonce = bytes.Clone(record.Nonce)
+	copied.EnclaveAction = bytes.Clone(record.EnclaveAction)
 	return &copied
 }
 
@@ -485,12 +503,14 @@ func (self *cloudCreateRun) step(ctx context.Context, step string, record *Cloud
 	switch step {
 	case CloudStepInvite:
 		testHookBarrier("cloud.create.invite", key)
-		if err := self.makeEnclaveBootstrap(record); err != nil {
-			return "", err
-		}
 		return "", self.mintInvite(ctx, record)
 	case CloudStepCreate:
 		testHookBarrier("cloud.create.create", key)
+		if cloudEnclaveKind(record.Kind) {
+			if _, err := self.reviewEnclave(ctx, record); err != nil {
+				return "", err
+			}
+		}
 		return self.createStack(ctx, record)
 	case CloudStepBoot:
 		testHookBarrier("cloud.create.boot", key)
@@ -540,7 +560,16 @@ func (self *cloudCreateRun) mintInvite(ctx context.Context, record *CloudStackRe
 	if err != nil {
 		return err
 	}
-	key, err := self.wizard.args.Minter.MintCloudInvite(ctx, settings.InviteLifetime)
+	var key *AuthKey
+	if record.Kind == CloudKindIndexerEnclave {
+		minter, ok := self.wizard.args.Minter.(CloudIndexerInviteMinter)
+		if !ok || record.EnclaveId == nil || *record.EnclaveId == (Id{}) {
+			return cloudRefusal(CloudCodeNotOffered, "the network indexer needs authority for its enclave tags")
+		}
+		key, err = minter.MintCloudIndexerInvite(ctx, settings.InviteLifetime, *record.EnclaveId)
+	} else {
+		key, err = self.wizard.args.Minter.MintCloudInvite(ctx, settings.InviteLifetime)
+	}
 	if err != nil {
 		return err
 	}
@@ -620,7 +649,8 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 		}
 		found = created
 	}
-	if found == nil || found.StackId != record.StackId || found.Cloud != record.Cloud {
+	if found == nil || found.StackId != record.StackId || found.Cloud != record.Cloud ||
+		(cloudEnclaveKind(record.Kind) && found.Region != record.Region) {
 		return "", fmt.Errorf("%w: the adapter answered another stack", ErrCloud)
 	}
 	record.Resources = found
@@ -1146,7 +1176,8 @@ func (self *Sidecar) cloudDesignate(ctx context.Context, record *CloudStackRecor
 	return self.DesignateIndexerSidecar(ctx, designation, SidecarActConfirmed, nil)
 }
 
-// What a host gives NewCloudWizardOn: its adapters and invite minter, and a hardware signer where it has one.
+// What a host gives NewCloudWizardOn. Without an explicit minter the wizard uses the enrolled device's
+// authority for an ordinary VM. A tagged network indexer requires an explicit CloudIndexerInviteMinter.
 type CloudWizardHostArgs struct {
 	Adapters map[string]CloudAdapter
 	Minter   CloudInviteMinter
@@ -1207,9 +1238,13 @@ func (self *Sidecar) newEnrolledCloudWizard(host *CloudWizardHostArgs) (*CloudWi
 	if err != nil {
 		return nil, err
 	}
+	minter := host.Minter
+	if minter == nil {
+		minter = &cloudDeviceInviteMinter{sidecar: self}
+	}
 	return NewCloudWizard(&CloudWizardArgs{
 		Sidecar: self, Adapters: host.Adapters, Stacks: stacks, Keyring: keyring, Credentials: NewCloudCredentialStore(secrets),
-		Minter: host.Minter, Enclaves: enclaves, Clock: self.clock, Settings: settings,
+		Minter: minter, Enclaves: enclaves, Clock: self.clock, Settings: settings,
 	})
 }
 

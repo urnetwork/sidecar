@@ -319,6 +319,9 @@ func CheckCanonicalActionForServer(action *StoredCanonicalAction) error {
 		return fmt.Errorf("%w: no action", ErrCanonicalActionInvalid)
 	}
 	kind := SidecarActionKind(action.Action.GetKind())
+	if action.Action.GetEnclave().GetRegion() != "" {
+		return fmt.Errorf("%w: own-cloud approval takes no server path", ErrCanonicalActionInvalid)
+	}
 	if action.Action.GetVersion() == canonicalActionVersionCompute && kind != SidecarActionEnclaveCreate && kind != SidecarActionComputeBudgetRaise {
 		return fmt.Errorf("%w: kind %d at version 5 takes no server path", ErrCanonicalActionInvalid, kind)
 	}

@@ -28,6 +28,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -312,6 +313,8 @@ func (self *Harness) NewAgent(ctx context.Context, spec *HarnessAgentSpec) (Harn
 // A continuation's starting context (§24.7, CTXH's continue and fork): the run and node the new run hangs from, the
 // rebuilt context's nodes in order, and the taint and marks the nodes it takes give it.
 type HarnessContinuation struct {
+	// Exact continuation use, never parsed from model or app arguments.
+	effect       []byte
 	ParentRunId  Id
 	ParentNodeId string
 	Nodes        []*HarnessPiEntry
@@ -643,6 +646,12 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// the whole start is prepared and its system messages checked before even the link is written: a last declaration
 	// that cannot fit in a redacted item leaves no child root without its system
 	entries := harnessPiSystemEntries(parentId, sections, toolRuns, now)
+	if continuation != nil && continuation.effect != nil {
+		if self.spec.Profile != HarnessProfileEnclave || len(entries) == 0 || !validContinuationEffectKey(continuation.effect) ||
+			entries[0].object.set("continuationEffectKey", hex.EncodeToString(continuation.effect)) != nil {
+			return ErrSessionContinueRefused
+		}
+	}
 	if err := self.checkSystemEntries(entries, parentRunId != nil); err != nil {
 		return err
 	}

@@ -353,10 +353,11 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		return self.compileFailed(through, err), 0 < opened
 	}
 	local := &BridgeCompileLocal{
-		SidecarId: self.args.SidecarId,
-		Bindings:  self.bindings.Snapshot(),
-		NameZones: self.args.NameZones,
-		Settings:  self.settings.Compile,
+		SidecarId:        self.args.SidecarId,
+		DedicatedHarness: bridgeSupportsDedicatedHarness(self.args.Sink),
+		Bindings:         self.bindings.Snapshot(),
+		NameZones:        self.args.NameZones,
+		Settings:         self.settings.Compile,
 	}
 	if self.args.PublishedNames != nil {
 		local.PublishedNames = self.args.PublishedNames()

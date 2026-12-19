@@ -92,16 +92,6 @@ func computeRouteDesign() []*ComputeRoute {
 	return routes
 }
 
-// The design routes whose owners have not landed their handlers: every one, at CSRV-M12-01. An area removes its
-// routes in the change that registers them.
-var computeRouteUnbuilt = []string{
-	ComputeRouteEnclaveCreate,
-	ComputeRouteEnclaveList,
-	ComputeRouteEnclaveGet,
-	ComputeRouteEnclaveEvidenceGet,
-	ComputeRouteEnclaveEvidencePost,
-	ComputeRouteEnclaveProvision,
-	ComputeRouteEnclaveStop,
-	ComputeRouteEnclaveStart,
-	ComputeRouteEnclaveDelete,
-}
+// Every design route now has a registered handler. Its engine may
+// still lack the installed dependency and must then refuse the request.
+var computeRouteUnbuilt = []string{}

@@ -175,6 +175,9 @@ message BridgeRules {
   // QD-1478 (question exit-own-addresses-egress-exit-link-delegation): the compute block's exits as links, by the
   // selector each tool's exits names, in-process as the rest; design-records folds it into §17.9's link targets.
   repeated BridgeRuleComputeExit compute_exits = 12;
+  // QD-2105. Only a matching private SSH consumer reads these optional witnesses.
+  repeated BridgeRuleEntry harness_targets = 13;
+  repeated BridgeRuleSubject harness_callers = 14;
 }
 message BridgeRuleComputeExit { string exit = 1; repeated BridgeRuleLink links = 2; }
 message BridgeRuleEntry {
@@ -690,7 +693,7 @@ message EnclaveBootstrap {
 }
 message EnclaveCreateRequest {
   string shape = 1; repeated string provider_preference = 2; EnclaveRole role = 3; bytes bootstrap = 4;
-  bytes bootstrap_sha256 = 5; repeated bytes decisions = 6; bytes action = 7;
+  bytes bootstrap_sha256 = 5; repeated bytes decisions = 6; bytes action = 7; uint32 start_authority = 8;
 }
 message EnclaveView {
   bytes enclave_id = 1; uint64 incarnation = 2; EnclaveState state = 3; int64 state_ms = 4; string shape = 5;
@@ -703,7 +706,7 @@ message EnclavePublicKeys {
 }
 message EnclaveEvidenceAnswer {
   bytes evidence = 1; repeated bytes gpu_evidence = 2; EnclavePublicKeys keys = 3; Signed setup_statement = 4;
-  bytes event_log = 5; bytes certificate_table = 6;
+  bytes event_log = 5; bytes certificate_table = 6; bytes identity_public_key = 7;
 }
 message EnclaveProvisionBundle {
   string auth_key = 1; bytes genesis_sha256 = 2; AuthPin head = 3; bytes enclave_settings = 4; bytes harness_config = 5;
@@ -730,6 +733,23 @@ message EnclaveModelOpen { string host = 1; }
 // launched without it (QD-1703).
 message EnclaveVmEvidencePost { bytes nonce = 1; bytes answer = 2; }
 message EnclaveVmEvidencePoll { bytes nonce = 1; bytes sealed_bundle = 2; bytes bootstrap = 3; }
+message EnclaveList {
+  repeated EnclaveView enclaves = 1;
+}
+message EnclaveProvisionRequest {
+  uint64 incarnation = 1;
+  bytes bootstrap_sha256 = 2;
+  bytes sealed_bundle = 3;
+  EnclaveReadyReport ready = 4;
+}
+message EnclaveReadyReport {
+  EnclaveRole role = 1;
+  bool host_key_verified = 2;
+  bool harness_serving = 3;
+  bool cards_taken_over = 4;
+  bool mail_receiver_up = 5;
+  bool search_up = 6;
+}
 
 // sidecar/protocol/infer.proto
 // DESIGN-COMPUTE.md §6.3's remote catalog, its fields, sources and version rows written as field lists without numbers:
@@ -1161,6 +1181,8 @@ var testComputeEntryNames = []string{
 	"TagClaimRow",
 	// QD-1478's compute exits as links, DESIGN-COMPUTE-AMENDMENTS.md's (bridge/bridge.proto)
 	"BridgeRules.compute_exits", "BridgeRuleComputeExit",
+	// QD-2105's private agents' enclave SSH witnesses.
+	"BridgeRules.harness_targets", "BridgeRules.harness_callers",
 	// DESIGN-COMPUTE §26.7's listeners rule (bridge/bridge.proto)
 	"BridgeRuleSubject.listener", "BridgeRuleSubject.addresses",
 	// DESIGN-COMPUTE.md §25.10's limited_use bit (evs.proto)

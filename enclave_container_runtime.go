@@ -171,6 +171,7 @@ func (self *enclaveNspawnRuntime) ExecCommand(plan *EnclaveContainerPlan, leader
 	return &EnclaveContainerCommand{
 		Argv:       argv,
 		Name:       enclaveSeccompShimName,
+		terminal:   spec.terminal,
 		Env:        env,
 		CgroupPath: plan.ExecCgroupPath,
 		CgroupLeaf: true,

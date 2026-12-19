@@ -65,10 +65,6 @@ const (
 	EnclaveTagNameAll    = "tag:enclave"
 	enclaveTagNamePrefix = "tag:enclave-"
 
-	// The person's own clouds, as B's cloud and the policy's provider name them (D-ENC-20): provider slugs.
-	EnclaveProviderGcp = "gcp"
-	EnclaveProviderAws = "aws"
-
 	enclaveBundleHpkeInfo  = "ur enclave bundle v1"
 	enclaveBundleAadDomain = "urnetwork-sidecar-v1/enclave-bundle"
 	// An X-Wing encapsulation's bytes (HPKE's MLKEM768X25519).
@@ -613,6 +609,9 @@ func CheckEnclaveEvidenceRequest(request *protocol.EnclaveEvidenceRequest, setti
 // ENC-M14-07's, which takes nothing here as verified, the certificate table included (ATTEST's SEV-SNP verifier holds it
 // to its own bound and reads it only where the report names a VLEK).
 func CheckEnclaveEvidenceResult(result *protocol.EnclaveEvidenceResult, settings *EnclaveFormatSettings) (*protocol.EnclaveBootstrap, error) {
+	if len(result.GetAnswer().GetIdentityPublicKey()) != 0 {
+		return nil, ErrEnclaveEvidenceInvalid
+	}
 	if err := CheckEnclaveEvidenceAnswer(result.GetAnswer(), settings); err != nil {
 		return nil, err
 	}
@@ -623,7 +622,7 @@ func CheckEnclaveEvidenceResult(result *protocol.EnclaveEvidenceResult, settings
 // and in bounds, its event log, certificate table and each GPU report in bounds, its keys in their form. Nothing in it
 // is taken as verified; EnclaveVerifier.Verify is what verifies it.
 func CheckEnclaveEvidenceAnswer(answer *protocol.EnclaveEvidenceAnswer, settings *EnclaveFormatSettings) error {
-	if answer == nil || len(answer.GetEvidence()) == 0 || settings.EvidenceMaxByteCount < len(answer.GetEvidence()) ||
+	if answer == nil || (len(answer.GetIdentityPublicKey()) != 0 && !enclaveProvisionIdentity(answer)) || len(answer.GetEvidence()) == 0 || settings.EvidenceMaxByteCount < len(answer.GetEvidence()) ||
 		settings.EvidenceMaxByteCount < len(answer.GetEventLog()) || settings.EvidenceMaxByteCount < len(answer.GetCertificateTable()) {
 		return fmt.Errorf("%w: no evidence in bounds", ErrEnclaveEvidenceInvalid)
 	}
@@ -657,4 +656,15 @@ func EnclaveAttachExpect(bootstrap *protocol.EnclaveBootstrap, callerSidecarId I
 		Incarnation:  bootstrap.GetIncarnation(),
 		ExchangeHash: bytes.Clone(exchangeHash),
 	}, nil
+}
+
+// QD-2075 discloses only the brokered boot's public double key. Its
+// fixed-width encoding and the 32-byte hash already in H must agree.
+func enclaveProvisionIdentity(answer *protocol.EnclaveEvidenceAnswer) bool {
+	key := answer.GetIdentityPublicKey()
+	if len(key) != bridge.SigningPublicKeySize || bytes.Equal(key, make([]byte, len(key))) {
+		return false
+	}
+	hash := bridge.SigningKeyHash(key)
+	return bytes.Equal(hash[:], answer.GetKeys().GetIdentityPublicKey())
 }

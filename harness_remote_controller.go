@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync"
 )
 
 // The file editor's optional person-only session binding (§39.18).
@@ -22,9 +23,10 @@ type remoteHarnessFileHost interface {
 // Local sources for an app session. Open returns an already admitted link
 // and a grant check for this exact target. Watch observes local changes.
 type RemoteHarnessHost struct {
-	scheduler func(context.Context, RemoteHarnessTarget) (*HarnessHostSample, error)
-	shared    bool // native SSH management has a single transport per target
-	launch    func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
+	scheduler   func(context.Context, RemoteHarnessTarget) (*HarnessHostSample, error)
+	enclaveDial SshDeviceDial
+	shared      bool // native SSH management has a single transport per target
+	launch      func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
 	// An agent can request current identifiers through this read-only source. It never opens a person's session.
 	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
 	Manage     func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)
@@ -82,7 +84,10 @@ func (self *RemoteHarnessListEntry) available() bool {
 // Pin discovery and opening to the same member, caller and target. The
 // transport has to check the exact grant again before each operation.
 func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHarnessHost, target RemoteHarnessTarget, sessionId Id) (*HarnessRemoteSession, error) {
-	if host == nil || target.scope == nil || !target.scope.Current() {
+	if target.scopeLock == nil {
+		target.scopeLock = new(sync.Mutex)
+	}
+	if host == nil || ctx.Err() != nil || !target.currentScope() {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
@@ -112,7 +117,7 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 		if caller != target.CallerId || authorize == nil {
 			return ErrHarnessRpcRefused
 		}
-		if component.current() != host || !target.scope.Current() {
+		if ctx.Err() != nil || component.current() != host || !target.currentScope() {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, caller)
@@ -228,7 +233,7 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 		row.Agents, row.Live = agents, true
 	}
 	for _, row := range list.Harnesses {
-		if !targets[row.Id].scope.Current() {
+		if !targets[row.Id].currentScope() {
 			return nil, ErrMemberTeamScopeRefused
 		}
 	}

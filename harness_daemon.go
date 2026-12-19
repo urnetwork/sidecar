@@ -226,6 +226,7 @@ type HarnessCloseReply struct {
 
 // What the methods are built on: the Harness a call reaches, and whether its caller runs under a harness.
 type harnessDaemonSource struct {
+	hosted       func() []DaemonNetwork
 	presence     func(*Sidecar) SidecarPresenceCheck
 	harness      func(call *DaemonCall) (*Harness, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
@@ -249,6 +250,7 @@ func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceChe
 		networks = hosted[0]
 	}
 	return harnessDaemonMethods(&harnessDaemonSource{
+		hosted:   networks,
 		presence: presence,
 		harness: func(call *DaemonCall) (*Harness, error) {
 			if call.Sidecar == nil {
@@ -423,7 +425,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
 	methods := []*DaemonMethod{
-		harnessRemoteDaemonMethod(person, source.presence),
+		harnessRemoteDaemonMethod(person, source.presence, source.hosted),
 		{
 			Name: HarnessDaemonMethodMemory, Network: true, Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -722,14 +724,15 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				if _, err := harnessDaemonAgent(harness, params.Agent); err != nil {
+				agent, err := harnessDaemonAgent(harness, params.Agent)
+				if err != nil {
 					return nil, err
 				}
 				if params.Response == nil {
 					return nil, ErrHarnessUiAnswerInvalid
 				}
 				// Respond refuses an acknowledgment, which only CTRUST's store records
-				return nil, harness.UiBroker().Respond(params.Response)
+				return nil, harness.UiBroker().RespondConfirmed(agent.Id(), params.Response, SidecarActConfirmed)
 			},
 		},
 		{

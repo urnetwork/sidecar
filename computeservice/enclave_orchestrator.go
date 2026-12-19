@@ -90,6 +90,8 @@ type EnclaveChainStop interface {
 // A create or start prepared by a caller that checked the request's device, disclosure, approval,
 // catalog and account allowance. The raw bootstrap and token stay in the call.
 type EnclaveLaunchRequest struct {
+	// An authenticated route can narrow admission again after a wait.
+	recheck             func(context.Context) error
 	NetworkId           sidecar.Id
 	SidecarId           sidecar.Id
 	Role                protocol.EnclaveRole
@@ -135,16 +137,19 @@ type enclaveLifecycleStore interface {
 
 // Acts on authenticated, authorized broker work. Safe for concurrent use.
 type EnclaveOrchestrator struct {
-	store       enclaveLifecycleStore
-	retention   *EnclaveStore
-	sweepCursor *atomic.Pointer[enclaveSweepCandidate]
-	redis       sidecar.Redis
-	provider    ComputeProvider
-	firstHold   EnclaveFirstHold
-	chainStop   EnclaveChainStop
-	monthly     EnclaveMonthReserve
-	clock       sidecar.Clock
-	settings    *EnclaveOrchestratorSettings
+	// Only an explicitly installed broker consults the deployment
+	// registry. Resolution happens outside lifecycle transactions.
+	installation *enclaveBrokerInstallation
+	store        enclaveLifecycleStore
+	retention    *EnclaveStore
+	sweepCursor  *atomic.Pointer[enclaveSweepCandidate]
+	redis        sidecar.Redis
+	provider     ComputeProvider
+	firstHold    EnclaveFirstHold
+	chainStop    EnclaveChainStop
+	monthly      EnclaveMonthReserve
+	clock        sidecar.Clock
+	settings     *EnclaveOrchestratorSettings
 }
 
 // Constructs the Cathedral orchestrator. Creation requires a first-hold implementation.
@@ -288,6 +293,9 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		}
 		return nil, ErrEnclavePaused
 	}
+	if !self.installation.accepts(ctx, request) {
+		return nil, ErrEnclaveProvider
+	}
 	record, err := self.store.accept(ctx, requested, start, enclaveLaunchLimits{
 		tier: self.settings.Enclave.Tiers.For(request.Tier), accountMax: request.AccountCpuMaxCount,
 		tryMaxCount: self.settings.Enclave.TryMaxCount,
@@ -317,17 +325,26 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		if current.State != enclaveRequested {
 			return current, nil
 		}
+		// Admission reads can wait on the primary. Sample the stop
+		// after those reads, immediately before each money boundary.
+		admissible := self.installation.accepts(ctx, request)
 		if self.paused(ctx) {
 			return nil, ErrEnclavePaused
 		}
 		// the month first, so the first interval is held from it (§48.13)
 		var reserveErr error
-		if reserveMonth {
+		if !admissible {
+			reserveErr = ErrEnclaveProvider
+		} else if reserveMonth {
 			reserveErr = self.monthly.Reserve(ctx, current)
 		}
 		holdErr := reserveErr
-		if reserveMonth && reserveErr == nil && self.paused(ctx) {
-			holdErr = ErrEnclavePaused
+		if reserveMonth && reserveErr == nil {
+			if !self.installation.accepts(ctx, request) {
+				holdErr = ErrEnclaveProvider
+			} else if self.paused(ctx) {
+				holdErr = ErrEnclavePaused
+			}
 		}
 		if holdErr == nil {
 			holdErr = self.firstHold.Hold(ctx, current)
@@ -338,7 +355,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 					return ErrEnclaveConflict
 				}
 				record.VmGone = true
-				if errors.Is(holdErr, ErrEnclavePaused) {
+				if errors.Is(holdErr, ErrEnclavePaused) || errors.Is(holdErr, ErrEnclaveProvider) {
 					return self.move(record, enclaveFailed, EnclaveCauseProvisioningRefused)
 				}
 				return self.move(record, enclaveFailed, EnclaveCauseFirstHold)
@@ -348,6 +365,9 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 			}
 			if errors.Is(holdErr, ErrEnclavePaused) {
 				return failed, errors.Join(ErrEnclavePaused, failErr)
+			}
+			if errors.Is(holdErr, ErrEnclaveProvider) {
+				return failed, errors.Join(ErrEnclaveProvider, failErr)
 			}
 			if errors.Is(reserveErr, ErrEnclaveReserveUnfunded) {
 				return failed, errors.Join(ErrEnclaveReserveUnfunded, failErr)
@@ -374,12 +394,13 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 
 		// Only this call has committed the requested to creating transition. A takeover may clean up,
 		// but has no path that retries this provider create, even if the answer is lost.
+		allowed := self.installation.accepts(ctx, request)
 		paused := self.paused(ctx)
 		created, createErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
 			if record.State != enclaveCreating || record.VmId != "" {
 				return ErrEnclaveConflict
 			}
-			if paused {
+			if paused || !allowed {
 				// The hold is reversible. Mark the room absent before
 				// releasing it so a replay cannot dispatch this claim.
 				record.VmGone = true

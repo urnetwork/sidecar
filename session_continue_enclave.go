@@ -7,6 +7,8 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"sync"
@@ -205,11 +207,29 @@ func NewSessionEnclaveContinue(continues *SessionContinue, store SidecarStore, c
 	return &SessionEnclaveContinue{continues: continues, current: current, decisions: decisions, decisionLock: &continues.harness.continuationLock}, nil
 }
 
+// All-zero, abbreviated and extended identifiers have no approval use.
+func validContinuationEffectKey(key []byte) bool {
+	return len(key) == sha256.Size && [sha256.Size]byte(key) != [sha256.Size]byte{}
+}
+
 // Commit before starting an agent. An uncertain outcome requires a new human decision.
-func (self *SessionEnclaveContinue) spend(id Id) error {
+func (self *SessionEnclaveContinue) spend(id Id, key []byte) error {
 	self.decisionLock.Lock()
 	defer self.decisionLock.Unlock()
-	name := id.String()
+	if id == (Id{}) || key != nil && !validContinuationEffectKey(key) {
+		return ErrSessionEnclaveConfirm
+	}
+	if err := self.recordDecision(id.String(), id.Bytes()); err != nil || key == nil {
+		return err
+	}
+	// A second write failing here burns the confirmation. Never infer
+	// permission to resume a partially recorded action.
+	return self.recordDecision(hex.EncodeToString(key), key)
+}
+
+// Both identifiers live in the same private store. Dashed ids cannot
+// collide with full-length lowercase keys.
+func (self *SessionEnclaveContinue) recordDecision(name string, value []byte) error {
 	if held, err := self.decisions.Open(name); err == nil {
 		held.Close()
 		return ErrSessionEnclaveReplay
@@ -221,7 +241,7 @@ func (self *SessionEnclaveContinue) spend(id Id) error {
 		return err
 	}
 	defer w.Close()
-	if _, err := w.Write(id.Bytes()); err != nil {
+	if _, err := w.Write(value); err != nil {
 		return err
 	}
 	return w.Commit()
@@ -230,6 +250,11 @@ func (self *SessionEnclaveContinue) spend(id Id) error {
 // Checks the authenticated caller and rebuilds the selected context in the
 // enclave. Neither the caller's plan nor a dialog supplies a context body.
 func (self *SessionEnclaveContinue) Receive(ctx context.Context, caller Id, origin SidecarActOrigin, plan SessionContinuePlan) (*SessionContinued, error) {
+	return self.receive(ctx, caller, origin, plan, nil)
+}
+
+// A key arrives only on the separately authenticated kind 24 path.
+func (self *SessionEnclaveContinue) receive(ctx context.Context, caller Id, origin SidecarActOrigin, plan SessionContinuePlan, key []byte) (*SessionContinued, error) {
 	if origin != SidecarActConfirmed || plan.Enclave == nil || plan.Enclave.ConfirmationId == (Id{}) {
 		return nil, ErrSessionEnclaveConfirm
 	}
@@ -244,7 +269,7 @@ func (self *SessionEnclaveContinue) Receive(ctx context.Context, caller Id, orig
 	if err := self.continues.checkTarget(current, caller); err != nil {
 		return nil, err
 	}
-	if err := self.spend(review.ConfirmationId); err != nil {
+	if err := self.spend(review.ConfirmationId, key); err != nil {
 		return nil, err
 	}
 	spec := &SessionContinueSpec{RunId: plan.RunId, At: plan.NodeId.String(), Act: plan.Act, Model: plan.Model, Name: review.AgentName}
@@ -267,6 +292,7 @@ func (self *SessionEnclaveContinue) Receive(ctx context.Context, caller Id, orig
 	if err := self.continues.checkTarget(current, caller); err != nil {
 		return nil, err
 	}
+	work.effect = key
 	work.plan.Enclave = &review
 	return self.continues.start(ctx, spec, work)
 }

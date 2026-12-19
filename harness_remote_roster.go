@@ -52,6 +52,7 @@ type RemoteHarnessTarget struct {
 	MemberId    Id
 	CallerId    Id
 	scope       *MemberTeamScope
+	scopeLock   *sync.Mutex
 	Name        string
 	DeviceId    Id
 	EnclaveId   Id
@@ -197,7 +198,8 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 	host := component.current()
 	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}}
 	targets := map[string]RemoteHarnessTarget{}
-	owner := RemoteHarnessTarget{NetworkId: identity.NetworkId, MemberId: member, CallerId: identity.SidecarId, scope: scope}
+	// All copies from this discovery check the same pinned enrollment.
+	owner := RemoteHarnessTarget{NetworkId: identity.NetworkId, MemberId: member, CallerId: identity.SidecarId, scope: scope, scopeLock: new(sync.Mutex)}
 	for _, row := range rows {
 		target := owner
 		target.Name = row.Id
@@ -284,7 +286,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 			}
 		}
 	}
-	if !scope.Current() || component.current() != host {
+	if !owner.currentScope() || component.current() != host {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
 	}
 	if err := ctx.Err(); err != nil {
@@ -345,4 +347,15 @@ func (self *Sidecar) WatchRemoteHarnesses(changed func()) func() {
 			detach()
 		}
 	})
+}
+
+// Serialize checks on one live target. Its scope uses a nonblocking
+// snapshot. Concurrent watcher and request checks must not invalidate
+// one another, and neither may reuse a previous authorization.
+func (self RemoteHarnessTarget) currentScope() bool {
+	if self.scopeLock != nil {
+		self.scopeLock.Lock()
+		defer self.scopeLock.Unlock()
+	}
+	return self.scope != nil && self.scope.Current()
 }

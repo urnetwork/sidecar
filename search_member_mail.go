@@ -89,3 +89,33 @@ func (self *SearchEngine) refreshScope(ctx context.Context, requested *Id) error
 	_, err := self.args.Scope.Repos(ctx)
 	return err
 }
+
+// Only the authenticated remote corpus can supply this witness. An
+// indexer never opens the owner's flags or joins the owner's groups.
+// The requester still filters each candidate on its own device.
+type memberSearchMailboxSeat func(*ConfigState, Id, Id) bool
+
+// Keep the ref's readiness and the original reader check. Only a
+// nonwriter with a live seat and an intact receipt can serve for the
+// owner. A missing view never triggers a fetch or a fallback.
+func (self *memberSearchSource) holdMailbox(repo *SearchScopeRepo, state *ConfigState, seat memberSearchMailboxSeat) {
+	var held func() bool
+	if seat == nil {
+		held = self.heldMail(repo.RepoId)
+	} else if repo.Readable && repo.Kind == protocol.RepoKind_REPO_KIND_MAILBOX && !repo.GroupInbox &&
+		repo.ReceiptRequired && !repo.receiptSkipped && state != nil {
+		guest, mailbox := self.record.writer.sidecarId, repo.RepoId
+		current := func() bool { return seat(state, guest, mailbox) }
+		if current() {
+			held = current
+		}
+	}
+	if held == nil {
+		for _, ref := range repo.Refs {
+			ref.Unbuilt = true
+		}
+		return
+	}
+	authorized := repo.valid
+	repo.valid = func() bool { return authorized() && held() }
+}

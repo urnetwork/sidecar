@@ -68,6 +68,10 @@ func TestSupportServicePauseAppearsOnTheUnsentMessage(t *testing.T) {
 		}
 		world.pass()
 		world.pass()
+		outbox, err := world.client.Outbox(t.Context())
+		if err != nil || len(outbox) != 1 || outbox[0].Hold != c.hold {
+			t.Fatal("the app's conversation omitted the sender pause")
+		}
 		stubs, err := world.client.List(&SupportListArgs{AgentName: "release-bot"})
 		if err != nil || len(stubs) != 1 || stubs[0].Status != "not_sent" || stubs[0].Hold != c.hold ||
 			!slices.Equal(stubs[0].NotSent, []string{result.ClientRef}) || fake.posts != 1 {

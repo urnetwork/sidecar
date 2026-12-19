@@ -1024,6 +1024,7 @@ func (self *BridgeComponent) compileNow() {
 			AnswerServedRoutes: self.args.ServedRoutes != nil,
 			// a daemon's egress leaves by the compute block's exits under exits (QD-1478)
 			LinkComputeExits: true,
+			DedicatedHarness: bridgeSupportsDedicatedHarness(sink),
 		}
 		if self.args.ModelExitIds != nil {
 			local.ModelExitIds = self.args.ModelExitIds(ctx)

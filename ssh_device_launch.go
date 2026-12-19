@@ -30,6 +30,9 @@ func sshLaunchRun(origin *HarnessOrigin) bool {
 func sshLaunchAllowed(ctx context.Context, target, session Id, origin *HarnessOrigin, probe bool) bool {
 	_, launch := ctx.Value(sshLaunchTarget{}).(Id)
 	_, hosts := ctx.Value(sshSchedulerTarget{}).(Id)
+	if command, ok := ctx.Value(sshCommandDialKey{}).(*sshCommandDial); ok {
+		return command != nil && !hosts && !launch && command.allowed(ctx, target, session, origin, probe)
+	}
 	if hosts {
 		return !launch && !probe && session == (Id{}) && sshSameHostRun(origin, sshSchedulerOrigin(ctx, target))
 	}
@@ -46,6 +49,9 @@ type sshLaunchTarget struct{}
 // Match the live run, agent and signer target immediately before every
 // dispatch. A closed run cannot borrow personal credentials.
 func sshLaunchOrigin(ctx context.Context, target Id) *HarnessOrigin {
+	if ctx.Value(sshCommandDialKey{}) != nil {
+		return nil
+	}
 	if _, ok := ctx.Value(sshSchedulerTarget{}).(Id); ok {
 		return nil
 	}
@@ -130,7 +136,7 @@ func sshDeviceRunLaunch(link HarnessAttachLink, origin *HarnessOrigin) bool {
 // Open the selected writer and only while its parent is current.
 func (self *Sidecar) launchChannel(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget, dial, dialEnclave SshDeviceDial) (*HarnessRemoteSession, error) {
 	ctx = context.WithValue(ctx, sshLaunchAgent{}, parent)
-	if target.writer == (Id{}) || target.scope == nil || !target.scope.Current() {
+	if target.writer == (Id{}) || target.scope == nil || !target.currentScope() {
 		return nil, ErrHarnessRpcRefused
 	}
 	ctx = context.WithValue(ctx, sshLaunchTarget{}, target.writer)
@@ -158,7 +164,7 @@ func (self *Sidecar) launchChannel(ctx context.Context, parent *harnessAgent, ta
 	opening := ctx
 	authorize := args.Authorize
 	args.Authorize = func(ctx context.Context, link HarnessAttachLink, peer Id) error {
-		if authorize == nil || !target.scope.Current() || peer != target.CallerId || !sshDeviceRunLaunch(link, sshLaunchOrigin(opening, target.writer)) {
+		if authorize == nil || !target.currentScope() || peer != target.CallerId || !sshDeviceRunLaunch(link, sshLaunchOrigin(opening, target.writer)) {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, peer)

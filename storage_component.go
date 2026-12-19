@@ -68,9 +68,16 @@ var errStorageNoDisk = errors.New("storage: no disk for the store")
 // No engines for the store: a host that set no StorageEngines holds no store (QD-1887).
 var errStorageNoEngines = errors.New("storage: this host has no storage engines, so it holds no store")
 
+// An enclave volume never holds an island or another network (QD-2184).
+// Its grant must still stand for the whole life of an open store.
+type storageIndexerVolume interface {
+	indexerHolds(networkId Id) bool
+}
+
 // The component.
 type storageComponent struct {
-	sidecar *Sidecar
+	volumeLock sync.Mutex
+	sidecar    *Sidecar
 	// nil on a host that set none: the limits half alone runs
 	engines SidecarStorageEngines
 	fs      StorageFs
@@ -198,7 +205,7 @@ func (self *storageComponent) limitsAnswered() {
 	if grace != nil {
 		grace.Check()
 	}
-	if open && self.holdsStores() {
+	if _, confined := self.fs.(storageIndexerVolume); !confined && open && self.holdsStores() {
 		// the proposal reads only this device's verified state and its sealed records
 		if _, err := self.sidecar.ProposeStorageMoves(context.Background()); err != nil {
 			self.sidecar.log.Warningf("[storage]the designated move was not recorded: %s", err)
@@ -240,13 +247,22 @@ func (self *storageComponent) closeGrace() {
 // The store this device holds, nil for none.
 func (self *storageComponent) Service() *StorageService {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.service
+	service := self.service
+	self.stateLock.Unlock()
+	if service != nil && !service.indexerCurrent() {
+		return nil
+	}
+	return service
 }
 
 // Opens the store the mode says this device holds, or closes the one it no longer does, and sets restricted sessions
 // by the mode. A host with no engines sets restricted sessions alone: it holds no store to open or close.
 func (self *storageComponent) reconcile() {
+	_, confined := self.fs.(storageIndexerVolume)
+	if confined {
+		self.volumeLock.Lock()
+		defer self.volumeLock.Unlock()
+	}
 	self.stateLock.Lock()
 	networkId := self.networkId
 	closed := self.closed
@@ -278,6 +294,9 @@ func (self *storageComponent) reconcile() {
 			self.sidecar.log.Warningf("[storage]the store did not open: %s", err)
 		}
 	}
+	if confined {
+		return
+	}
 	// Restore the island's evs/store listing and resume any unacknowledged hand-offs. A registration that cannot
 	// be made yet is tried at the next reconcile.
 	self.sidecar.islandPairings().syncListen()
@@ -301,6 +320,10 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	}
 	mode, holderId, _ := self.sidecar.storageModeAndHolder()
 	identity := self.sidecar.currentIdentity()
+	if volume, confined := self.fs.(storageIndexerVolume); confined &&
+		(mode != StorageModeNetwork || identity == nil || !volume.indexerHolds(identity.NetworkId)) {
+		return false, false, nil
+	}
 	switch mode {
 	case StorageModeIsland:
 		return true, false, nil
@@ -322,6 +345,9 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 func (self *storageComponent) openStore(networkId Id, network bool) error {
 	if !self.holdsStores() {
 		return errStorageNoEngines
+	}
+	if volume, confined := self.fs.(storageIndexerVolume); confined && (!network || !volume.indexerHolds(networkId)) {
+		return ErrStorageStoreUnreachable
 	}
 	if network && self.appHost {
 		return errStorageAppHostNetworkStore
@@ -367,20 +393,28 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		return err
 	}
 	// the pairing route, answered by the Sidecar's pairing engine, never the keyless service (storage_pair_route.go)
-	if err := self.sidecar.mountIslandPairing(service, network); err != nil {
-		service.Close()
-		return err
-	}
-	// remote mail for paired devices, answered by the Sidecar's mail client (mail_remote_server.go)
-	if err := self.sidecar.mountMailRemote(service, network); err != nil {
-		service.Close()
-		return err
+	if _, confined := self.fs.(storageIndexerVolume); !confined {
+		if err := self.sidecar.mountIslandPairing(service, network); err != nil {
+			service.Close()
+			return err
+		}
+		// Remote mail for paired devices is separate from network reception.
+		if err := self.sidecar.mountMailRemote(service, network); err != nil {
+			service.Close()
+			return err
+		}
 	}
 	// the migration driver's route, answered by the Sidecar's engine for an Owner's device (storage_migrate_remote.go)
-	closeDriver, err := self.sidecar.mountStoreMigrateDriver(service)
-	if err != nil {
+	closeDriver := func() {}
+	if _, confined := self.fs.(storageIndexerVolume); !confined {
+		closeDriver, err = self.sidecar.mountStoreMigrateDriver(service)
+		if err != nil {
+			service.Close()
+			return err
+		}
+	} else if !service.indexerCurrent() {
 		service.Close()
-		return err
+		return ErrStorageStoreUnreachable
 	}
 	var releaseHold func()
 	if network && self.sidecar.instance != nil {
