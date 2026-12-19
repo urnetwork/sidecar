@@ -20,6 +20,15 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// Distinguish a permanently restricted channel even after its grant
+// expires. Invalidating Join must never promote a session.
+func sshJoinedRun(link HarnessAttachLink) Id {
+	if native, ok := link.(*sshDeviceLink); ok && native != nil {
+		return native.joinOnly
+	}
+	return Id{}
+}
+
 // Local identity and non-exporting signer bound to the enrollment at open.
 type sshDeviceIdentity struct {
 	core     *Sidecar
@@ -164,6 +173,7 @@ type sshDeviceLink struct {
 	exchange   []byte
 	hostsOnly  bool
 	launchOnly bool
+	joinOnly   Id
 	grant      *sshDeviceGrant
 	channel    ssh.Channel
 	conn       net.Conn
@@ -259,13 +269,13 @@ func (self *sshDeviceLink) Close() error {
 // A link grants only its authenticated caller and its fixed peer.
 func (self *sshDeviceLink) sessionArgs(grant *sshDeviceGrant) *HarnessRemoteSessionArgs {
 	var guest Id
-	if grant.enclave != nil && grant.enclave.device == grant.target {
+	if self.joinOnly == (Id{}) && grant.enclave != nil && grant.enclave.device == grant.target {
 		guest = grant.target
 	}
 	return &HarnessRemoteSessionArgs{
 		fileGuest:    guest,
 		Link:         self,
-		enclaveEntry: grant.enclave != nil && len(grant.requested) == 0,
+		enclaveEntry: self.joinOnly == (Id{}) && grant.enclave != nil && len(grant.requested) == 0,
 		Authorize: func(ctx context.Context, link HarnessAttachLink, peer Id) error {
 			if ctx.Err() != nil || link != self || peer != grant.source.Id {
 				return ErrHarnessRpcRefused

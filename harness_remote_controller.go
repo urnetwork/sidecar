@@ -69,11 +69,28 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 	if err != nil {
 		return nil, err
 	}
+	holder := name
+	_, joining := ctx.Value(sshJoinTarget{}).(Id)
+	if joining {
+		name, err = sshJoinHarnessName(holder, targets)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rowIndex := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == name })
 	if rowIndex < 0 || !list.Harnesses[rowIndex].available() {
 		return nil, ErrRemoteHarnessUnavailable
 	}
-	return self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
+	opened, err := self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
+	if err != nil {
+		return nil, err
+	}
+	if joining {
+		// Keep event delivery bound to the identifier selected in T9. The
+		// authenticated target name is still used for the transport itself.
+		opened.targetName = holder
+	}
+	return opened, nil
 }
 
 // Open only an authorized and answering target.
@@ -117,10 +134,23 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 		if caller != target.CallerId || authorize == nil {
 			return ErrHarnessRpcRefused
 		}
-		if ctx.Err() != nil || component.current() != host || !target.currentScope() {
+		if ctx.Err() != nil || component.current() != host || !target.currentScope() ||
+			sshJoinedRun(link) != (Id{}) && !sshJoinTargetMatches(link, target) {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, caller)
+	}
+	joinOnly, joining := ctx.Value(sshJoinTarget{}).(Id)
+	if joining || sshJoinedRun(args.Link) != (Id{}) {
+		if !joining || joinOnly != sessionId || !sshJoinLink(args.Link, sessionId) || !sshJoinTargetMatches(args.Link, target) {
+			args.Link.Close()
+			return nil, ErrHarnessRpcRefused
+		}
+		// No editor, host registration or management channel on Join.
+		options.OnOpen = nil
+		options.fileGuest = Id{}
+		options.enclaveEntry = false
+		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeSession)
 	}
 	if sessionId == (Id{}) {
 		return newHarnessRemoteEndpoint(ctx, &options, HarnessRpcCaller, HarnessRpcModeManage)

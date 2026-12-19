@@ -186,6 +186,13 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 			self.runHosts && (cmd.Type != HarnessRpcHosts || explicit != nil || watch != nil || len(cmd.fields) != 0)) {
 		return nil, ErrHarnessRpcRefused
 	}
+	if join := sshJoinedRun(self.codec.link); join != (Id{}) {
+		check := *cmd
+		check.Origin = self.codec.Header().Origin
+		if self.codec.Mode() != HarnessRpcModeSession || !sshJoinLink(self.codec.link, self.sessionId) || !sshJoinCommandAllowed(&check) {
+			return nil, ErrHarnessRpcRefused
+		}
+	}
 	if cmd.Type == HarnessRpcContinue {
 		if self.codec.Mode() != HarnessRpcModeManage || commandType != HarnessRpcContinue ||
 			!self.enclaveEntry || self.runList || self.runHosts || self.runLaunch || !harnessSponsorPerson(self.codec.link) {

@@ -272,6 +272,7 @@ func TestPageRemoteClosedOperations(t *testing.T) {
 		`{"operation":"command","body":{"agent":"a","origin":"person"}}`,
 		`{"operation":"command","body":{"text":"","text":"other"}}`,
 		`{"operation":"join","body":{"session":"abc"}}`,
+		`{"operation":"join","harness":"device:10000000-0000-4000-8000-000000000001","body":{"session":"10000000-0000-4000-8000-000000000002"}}`,
 		`{"operation":"approve"}`,
 		`{"operation":"respond_ui","body":{"acknowledged":true}}`,
 		`{"operation":"watch","body":{"from":{"caller":3}}}`,
