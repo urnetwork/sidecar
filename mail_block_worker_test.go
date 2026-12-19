@@ -480,55 +480,54 @@ func TestMailBlockOldReceiverFilesOnlyInTrash(t *testing.T) {
 // outside the batch cannot authorize an unsubscribe or train the filter.
 func TestMailBlockSenderOutsideBatch(t *testing.T) {
 	for _, location := range []string{"archive", "trash", "old"} {
-		t.Run(location, func(t *testing.T) {
-			world, list, ref := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
-			client, ctx := world.client, t.Context()
-			if location == "old" {
-				client.clock = &mailTestClock{now: client.clock.Now().AddDate(0, 0, 61)}
-			} else {
-				yes := true
-				flags := &MailInboxFlags{Archive: &yes}
-				if location == "trash" {
-					flags = &MailInboxFlags{Trash: &yes}
-				}
-				if _, err := client.SetMessageFlags(ctx, []MailMessageRef{ref}, flags); err != nil {
-					t.Fatal(err)
-				}
+		t.Logf("Case %s", location)
+		world, list, ref := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+		client, ctx := world.client, t.Context()
+		if location == "old" {
+			client.clock = &mailTestClock{now: client.clock.Now().AddDate(0, 0, 61)}
+		} else {
+			yes := true
+			flags := &MailInboxFlags{Archive: &yes}
+			if location == "trash" {
+				flags = &MailInboxFlags{Trash: &yes}
 			}
-			batch, err := client.GetBlockBatch(ctx)
-			if err != nil || len(batch.Cards) != 0 {
-				t.Fatalf("outside message offered in batch %+v %v", batch, err)
-			}
-			preview, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "preview_sender", MessageId: &ref.Id})
-			if err != nil || preview.Batch == nil || len(preview.Batch.Cards) != 1 {
-				t.Fatalf("preview failed %v", err)
-			}
-			if book, err := client.blockBook(ctx); err != nil || len(book.decisions) != 0 || list.dialCount() != 0 {
-				t.Fatalf("cancelling the preview left a choice or contacted the list %v", err)
-			}
-			selected, err := client.BlockSender(ctx, ref.Id)
-			if err != nil || len(selected.Cards) != 1 {
-				t.Fatalf("explicit sender %+v %v", selected, err)
-			}
-			card := selected.Cards[0]
-			if card.Unsubscribe != "none" || card.Messages != 1 || list.dialCount() != 0 {
-				t.Fatalf("outside message prompted a request %+v", card)
-			}
-			book, err := client.blockBook(ctx)
-			if err != nil {
+			if _, err := client.SetMessageFlags(ctx, []MailMessageRef{ref}, flags); err != nil {
 				t.Fatal(err)
 			}
-			decision := book.decisions[card.Key]
-			if decision == nil || len(decision.Refs) != 0 || decision.Target != "" {
-				t.Fatalf("outside message offered to worker %+v", decision)
-			}
-			if err := client.DecideBlock(ctx, card.Key, "unsubscribe_block"); !errors.Is(err, ErrMailBlockChoice) {
-				t.Fatalf("accepted unsubscribe %v", err)
-			}
-			if err := client.DecideBlock(ctx, card.Key, "block"); err != nil {
-				t.Fatal(err)
-			}
-		})
+		}
+		batch, err := client.GetBlockBatch(ctx)
+		if err != nil || len(batch.Cards) != 0 {
+			t.Fatalf("outside message offered in batch %+v %v", batch, err)
+		}
+		preview, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "preview_sender", MessageId: &ref.Id})
+		if err != nil || preview.Batch == nil || len(preview.Batch.Cards) != 1 {
+			t.Fatalf("preview failed %v", err)
+		}
+		if book, err := client.blockBook(ctx); err != nil || len(book.decisions) != 0 || list.dialCount() != 0 {
+			t.Fatalf("cancelling the preview left a choice or contacted the list %v", err)
+		}
+		selected, err := client.BlockSender(ctx, ref.Id)
+		if err != nil || len(selected.Cards) != 1 {
+			t.Fatalf("explicit sender %+v %v", selected, err)
+		}
+		card := selected.Cards[0]
+		if card.Unsubscribe != "none" || card.Messages != 1 || list.dialCount() != 0 {
+			t.Fatalf("outside message prompted a request %+v", card)
+		}
+		book, err := client.blockBook(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decision := book.decisions[card.Key]
+		if decision == nil || len(decision.Refs) != 0 || decision.Target != "" {
+			t.Fatalf("outside message offered to worker %+v", decision)
+		}
+		if err := client.DecideBlock(ctx, card.Key, "unsubscribe_block"); !errors.Is(err, ErrMailBlockChoice) {
+			t.Fatalf("accepted unsubscribe %v", err)
+		}
+		if err := client.DecideBlock(ctx, card.Key, "block"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

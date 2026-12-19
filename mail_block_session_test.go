@@ -66,28 +66,27 @@ func TestMailBlockRefusesBeforeTheLastByteCommits(t *testing.T) {
 		{name: "from", header: "From: other@example.org, Blocked <blocked@example.org>", bdat: false},
 		{name: "domain", header: "From: member@a.b.sender.invalid", bdat: false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			world := testMailBlockWorld(t)
-			sender := world.open(testMailSessionIngress(t))
-			sender.envelope(testMailSessionAlice)
-			if reply := sender.expect("RCPT TO:<"+testMailSessionBob+">", 452); !strings.HasPrefix(reply, "4.5.3") {
-				t.Fatalf("split %s", reply)
+		t.Logf("Case %s", tc.name)
+		world := testMailBlockWorld(t)
+		sender := world.open(testMailSessionIngress(t))
+		sender.envelope(testMailSessionAlice)
+		if reply := sender.expect("RCPT TO:<"+testMailSessionBob+">", 452); !strings.HasPrefix(reply, "4.5.3") {
+			t.Fatalf("split %s", reply)
+		}
+		message := []byte(tc.header + "\r\nSubject: updates\r\n\r\nbody\r\n")
+		var code int
+		var reply string
+		if tc.bdat {
+			if _, err := fmt.Fprintf(sender.conn, "BDAT %d LAST\r\n%s", len(message), message); err != nil {
+				t.Fatal(err)
 			}
-			message := []byte(tc.header + "\r\nSubject: updates\r\n\r\nbody\r\n")
-			var code int
-			var reply string
-			if tc.bdat {
-				if _, err := fmt.Fprintf(sender.conn, "BDAT %d LAST\r\n%s", len(message), message); err != nil {
-					t.Fatal(err)
-				}
-				code, reply = sender.reply()
-			} else {
-				codes, replies := sender.data(message)
-				code, reply = <-codes, <-replies
-			}
-			if code != 550 || reply != "5.7.1 Delivery not authorized, message refused" || len(world.takenDeposits()) != 0 {
-				t.Fatalf("refusal %d %s, deposits %d", code, reply, len(world.takenDeposits()))
-			}
-		})
+			code, reply = sender.reply()
+		} else {
+			codes, replies := sender.data(message)
+			code, reply = <-codes, <-replies
+		}
+		if code != 550 || reply != "5.7.1 Delivery not authorized, message refused" || len(world.takenDeposits()) != 0 {
+			t.Fatalf("refusal %d %s, deposits %d", code, reply, len(world.takenDeposits()))
+		}
 	}
 }

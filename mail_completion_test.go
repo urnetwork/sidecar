@@ -176,52 +176,51 @@ func TestMailCompletionSend(t *testing.T) {
 // Address creation spends exactly once. Loss of authority, identity, target or a local withdrawal prevents it.
 func TestMailCompletionAddress(t *testing.T) {
 	for _, step := range []string{"approve", "withdraw", "grant", "mailbox", "wrong device", "denied", "expired", "restart"} {
-		t.Run(step, func(t *testing.T) {
-			host := newTestMailCompletionHost(t)
-			client, world := host.mail.client, host.world
-			var id Id
-			result, err := client.CreateAddressOnApproval(t.Context(), "letters", func(pending Id) {
-				id = pending
-				request := host.request(id, "Approving creates this address.")
-				switch step {
-				case "withdraw":
-					if !client.WithdrawApproval(id) || client.WithdrawApproval(id) {
-						t.Fatal("withdrawal not serialized")
-					}
-				case "grant":
-					host.mail.configAuthority.grant(host.mail.device)
-				case "mailbox":
-					for completion := range client.completions {
-						completion.mailboxId = NewId()
-					}
-				case "wrong device":
-					world.gate.args.SidecarId = NewId()
-				case "denied":
-					denial := world.decision(request, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 0)
-					if _, err := world.inbox.Receive(t.Context(), denial); err != nil {
-						t.Fatal(err)
-					}
-					return
-				case "expired":
-					world.clock.advance(48 * time.Hour)
-				case "restart":
-					world.open()
+		t.Logf("Case %s", step)
+		host := newTestMailCompletionHost(t)
+		client, world := host.mail.client, host.world
+		var id Id
+		result, err := client.CreateAddressOnApproval(t.Context(), "letters", func(pending Id) {
+			id = pending
+			request := host.request(id, "Approving creates this address.")
+			switch step {
+			case "withdraw":
+				if !client.WithdrawApproval(id) || client.WithdrawApproval(id) {
+					t.Fatal("withdrawal not serialized")
 				}
-				host.approve(request)
-			})
-			if id == (Id{}) {
-				t.Fatal("no address approval", err)
-			}
-			path, _ := MailAddressPath("letters@acme.root.example")
-			if step == "approve" {
-				if err != nil || result == nil || !result.Known || result.MailboxRepoId != host.mailboxId || host.mail.configRepo.versionCount(path) != 1 ||
-					len(world.state(id).Reserves) != 1 || client.WithdrawApproval(id) {
-					t.Fatalf("address result %+v, %v", result, err)
+			case "grant":
+				host.mail.configAuthority.grant(host.mail.device)
+			case "mailbox":
+				for completion := range client.completions {
+					completion.mailboxId = NewId()
 				}
-			} else if err == nil || result != nil || host.mail.configRepo.versionCount(path) != 0 || len(world.state(id).Reserves) != 0 {
-				t.Fatal("unexpected address action", result, err)
+			case "wrong device":
+				world.gate.args.SidecarId = NewId()
+			case "denied":
+				denial := world.decision(request, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 0)
+				if _, err := world.inbox.Receive(t.Context(), denial); err != nil {
+					t.Fatal(err)
+				}
+				return
+			case "expired":
+				world.clock.advance(48 * time.Hour)
+			case "restart":
+				world.open()
 			}
+			host.approve(request)
 		})
+		if id == (Id{}) {
+			t.Fatal("no address approval", err)
+		}
+		path, _ := MailAddressPath("letters@acme.root.example")
+		if step == "approve" {
+			if err != nil || result == nil || !result.Known || result.MailboxRepoId != host.mailboxId || host.mail.configRepo.versionCount(path) != 1 ||
+				len(world.state(id).Reserves) != 1 || client.WithdrawApproval(id) {
+				t.Fatalf("address result %+v, %v", result, err)
+			}
+		} else if err == nil || result != nil || host.mail.configRepo.versionCount(path) != 0 || len(world.state(id).Reserves) != 0 {
+			t.Fatal("unexpected address action", result, err)
+		}
 	}
 }
 
@@ -229,99 +228,104 @@ func TestMailCompletionAddress(t *testing.T) {
 // with a signed approval explicitly in hand, cannot reuse a withdrawn action after restart.
 func TestMailCompletionRefusal(t *testing.T) {
 	for _, step := range []string{"from", "to", "cc", "bcc", "roles", "subject", "body", "network", "member", "policy", "sender", "holder", "withdraw", "close", "cancel", "revoke", "denied", "expired", "harness"} {
-		t.Run(step, func(t *testing.T) {
-			host := newTestMailCompletionHost(t)
-			client, world := host.mail.client, host.world
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			var id Id
-			var signed []byte
-			result, err := client.SendOnApproval(ctx, testMailCompletionDraft(), func(pending Id) {
-				id = pending
-				request := host.request(id, "Approving sends this message.")
-				var completion *mailCompletion
-				for current := range client.completions {
-					completion = current
-				}
-				draft := completion.action.Effect.(*mailSendEffect).content.draft
-				switch step {
-				case "from":
-					draft.From = "other@acme.root.example"
-				case "to":
-					draft.To[0] = "changed@outside.example"
-				case "cc":
-					draft.Cc[0] = "changed@outside.example"
-				case "bcc":
-					draft.Bcc[0] = "changed@outside.example"
-				case "roles":
-					draft.Cc, draft.Bcc = nil, append(draft.Cc, draft.Bcc...)
-				case "subject":
-					draft.Subject = "Changed"
-				case "body":
-					draft.Text = "Changed"
-				case "network":
-					completion.networkId = NewId()
-				case "member":
-					completion.memberId = NewId()
-				case "policy":
-					host.refused = true
-				case "sender":
-					delete(host.parts.maySend, host.mail.device.String()+" "+testMailSendFrom)
-				case "holder":
-					holderId := NewId()
-					client.storageStateOverride = func() *SidecarStorageState {
-						return &SidecarStorageState{Mode: string(StorageModeIsland), Holder: "Laptop", HolderId: &holderId}
-					}
-				case "withdraw":
-					if !client.WithdrawApproval(id) {
-						t.Fatal("withdrawal failed")
-					}
-				case "close":
-					client.Close()
-				case "cancel":
-					cancel()
-				case "denied":
-					denial := world.decision(request, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 0)
-					if _, err := world.inbox.Receive(t.Context(), denial); err != nil {
-						t.Fatal(err)
-					}
-					return
-				case "expired":
-					world.clock.advance(48 * time.Hour)
-				case "harness":
-					attempt := world.decision(request, world.spend.laptop, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, 1)
-					if _, err := world.inbox.Receive(t.Context(), attempt); !errors.Is(err, ErrApprovalRefused) {
-						t.Fatal("harness accepted", err)
-					}
-					client.WithdrawApproval(id)
-					return
-				}
-				signed = host.approve(request)
-				if step == "revoke" {
-					delete(world.states.approvalCapable, [2]Id{world.spend.phone, world.spend.member})
-				}
-			})
-			if id == (Id{}) || err == nil || result != nil || len(world.state(id).Reserves) != 0 || len(host.parts.snapshot()) != 0 ||
-				len(host.events) != 2 || host.events[1].SendId != nil || host.events[1].ApprovalId == nil || *host.events[1].ApprovalId != id {
-				t.Fatal("unexpected use or event", err, result, host.events)
+		t.Logf("Case %s", step)
+		testMailCompletionRefusal(t, step)
+	}
+}
+
+// Cancel this request before starting another refusal case.
+func testMailCompletionRefusal(t *testing.T, step string) {
+	t.Helper()
+	host := newTestMailCompletionHost(t)
+	client, world := host.mail.client, host.world
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var id Id
+	var signed []byte
+	result, err := client.SendOnApproval(ctx, testMailCompletionDraft(), func(pending Id) {
+		id = pending
+		request := host.request(id, "Approving sends this message.")
+		var completion *mailCompletion
+		for current := range client.completions {
+			completion = current
+		}
+		draft := completion.action.Effect.(*mailSendEffect).content.draft
+		switch step {
+		case "from":
+			draft.From = "other@acme.root.example"
+		case "to":
+			draft.To[0] = "changed@outside.example"
+		case "cc":
+			draft.Cc[0] = "changed@outside.example"
+		case "bcc":
+			draft.Bcc[0] = "changed@outside.example"
+		case "roles":
+			draft.Cc, draft.Bcc = nil, append(draft.Cc, draft.Bcc...)
+		case "subject":
+			draft.Subject = "Changed"
+		case "body":
+			draft.Text = "Changed"
+		case "network":
+			completion.networkId = NewId()
+		case "member":
+			completion.memberId = NewId()
+		case "policy":
+			host.refused = true
+		case "sender":
+			delete(host.parts.maySend, host.mail.device.String()+" "+testMailSendFrom)
+		case "holder":
+			holderId := NewId()
+			client.storageStateOverride = func() *SidecarStorageState {
+				return &SidecarStorageState{Mode: string(StorageModeIsland), Holder: "Laptop", HolderId: &holderId}
 			}
-			if step == "withdraw" {
-				world.open()
-				fresh := testMailCompletionDraft()
-				_, err := client.SubmitSend(t.Context(), fresh)
-				next := world.pendingRequest(err)
-				if next.ApprovalId() == id || next.Request.GetVersion() != 2 {
-					t.Fatal("legacy request joined version 3")
-				}
-				fresh.Action.Decision = &bridge.Signed{}
-				if err := proto.Unmarshal(signed, fresh.Action.Decision); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := client.SubmitSend(t.Context(), fresh); !errors.Is(err, ErrApprovalRefused) || len(host.parts.snapshot()) != 0 {
-					t.Fatal("explicit presentation reused a withdrawn decision", err)
-				}
+		case "withdraw":
+			if !client.WithdrawApproval(id) {
+				t.Fatal("withdrawal failed")
 			}
-		})
+		case "close":
+			client.Close()
+		case "cancel":
+			cancel()
+		case "denied":
+			denial := world.decision(request, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 0)
+			if _, err := world.inbox.Receive(t.Context(), denial); err != nil {
+				t.Fatal(err)
+			}
+			return
+		case "expired":
+			world.clock.advance(48 * time.Hour)
+		case "harness":
+			attempt := world.decision(request, world.spend.laptop, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, 1)
+			if _, err := world.inbox.Receive(t.Context(), attempt); !errors.Is(err, ErrApprovalRefused) {
+				t.Fatal("harness accepted", err)
+			}
+			client.WithdrawApproval(id)
+			return
+		}
+		signed = host.approve(request)
+		if step == "revoke" {
+			delete(world.states.approvalCapable, [2]Id{world.spend.phone, world.spend.member})
+		}
+	})
+	if id == (Id{}) || err == nil || result != nil || len(world.state(id).Reserves) != 0 || len(host.parts.snapshot()) != 0 ||
+		len(host.events) != 2 || host.events[1].SendId != nil || host.events[1].ApprovalId == nil || *host.events[1].ApprovalId != id {
+		t.Fatal("unexpected use or event", err, result, host.events)
+	}
+	if step == "withdraw" {
+		world.open()
+		fresh := testMailCompletionDraft()
+		_, err := client.SubmitSend(t.Context(), fresh)
+		next := world.pendingRequest(err)
+		if next.ApprovalId() == id || next.Request.GetVersion() != 2 {
+			t.Fatal("legacy request joined version 3")
+		}
+		fresh.Action.Decision = &bridge.Signed{}
+		if err := proto.Unmarshal(signed, fresh.Action.Decision); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.SubmitSend(t.Context(), fresh); !errors.Is(err, ErrApprovalRefused) || len(host.parts.snapshot()) != 0 {
+			t.Fatal("explicit presentation reused a withdrawn decision", err)
+		}
 	}
 }
 
@@ -368,44 +372,43 @@ func TestMailCompletionVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, step := range []string{"mail", "address", "group", "template", "dns", "run", "agent", "taint", "summary", "zero", "two"} {
-		t.Run(step, func(t *testing.T) {
-			canonical := mail.Bytes
-			switch step {
-			case "address":
-				canonical = alias.Bytes
-			case "group":
-				canonical = group.Bytes
-			case "template":
-				canonical = template.Bytes
-			case "dns":
-				canonical = testRecordStored(t, testRecordDnsAction())
+		t.Logf("Case %s", step)
+		canonical := mail.Bytes
+		switch step {
+		case "address":
+			canonical = alias.Bytes
+		case "group":
+			canonical = group.Bytes
+		case "template":
+			canonical = template.Bytes
+		case "dns":
+			canonical = testRecordStored(t, testRecordDnsAction())
+		}
+		request := testRecordRequest(t, canonical)
+		request.Version, request.Uses = 3, 1
+		request.RunId, request.AgentId, request.Summary = nil, nil, ""
+		switch step {
+		case "run":
+			request.RunId = NewId().Bytes()
+		case "agent":
+			request.AgentId = NewId().Bytes()
+		case "taint":
+			request.Tainted = true
+		case "summary":
+			request.Summary = "agent supplied"
+		case "zero":
+			request.Uses = 0
+		case "two":
+			request.Uses = 2
+		}
+		_, err := ParseStoredApprovalRequest(testRecordStored(t, request))
+		if step == "mail" || step == "address" {
+			if err != nil {
+				t.Fatal(err)
 			}
-			request := testRecordRequest(t, canonical)
-			request.Version, request.Uses = 3, 1
-			request.RunId, request.AgentId, request.Summary = nil, nil, ""
-			switch step {
-			case "run":
-				request.RunId = NewId().Bytes()
-			case "agent":
-				request.AgentId = NewId().Bytes()
-			case "taint":
-				request.Tainted = true
-			case "summary":
-				request.Summary = "agent supplied"
-			case "zero":
-				request.Uses = 0
-			case "two":
-				request.Uses = 2
-			}
-			_, err := ParseStoredApprovalRequest(testRecordStored(t, request))
-			if step == "mail" || step == "address" {
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else if !errors.Is(err, ErrRecordStoredInvalid) {
-				t.Fatal("wrong shape accepted", err)
-			}
-		})
+		} else if !errors.Is(err, ErrRecordStoredInvalid) {
+			t.Fatal("wrong shape accepted", err)
+		}
 	}
 }
 
@@ -501,54 +504,59 @@ func TestMailCompletionNativeScope(t *testing.T) {
 // through Sidecar.Authorize, the real inbox, spend and alias creation. Neither route becomes a host gate.
 func TestMailCompletionNativeAddress(t *testing.T) {
 	for _, step := range []string{"approved", "stale", "replaced", "unavailable"} {
-		t.Run(step, func(t *testing.T) {
-			host := newTestMailCompletionHost(t)
-			world, client := host.world, host.mail.client
-			owner := &Sidecar{}
-			if step == "unavailable" {
-				if _, err := client.localCompletionGate(t.Context(), owner, client.binding.Engine); !errors.Is(err, ErrApprovalNoState) {
-					t.Fatal(err)
-				}
-				return
-			}
-			available := true
-			var id Id
-			completion, err := client.newCompletion(t.Context(), func(pending Id) {
-				id = pending
-				switch step {
-				case "stale":
-					available = false
-				case "replaced":
-					remove := owner.InstallGate(&testRecordingGate{})
-					t.Cleanup(remove)
-				}
-				host.approve(host.request(id, "Approving creates this address."))
-			})
-			if err != nil || completion == nil {
-				t.Fatal(err)
-			}
-			defer completion.remove()
-			completion.localPart = "letters"
-			completion.native = &mailNativeGate{owner: owner, gate: world.gate, current: func(engine *AclEngine) bool { return available && owner.mailGateAbsent() }}
-			config, err := client.mailConfig()
-			if err != nil {
-				t.Fatal(err)
-			}
-			client.binding.Gate = owner
-			config.gate = owner
-			ctx := context.WithValue(t.Context(), mailCompletionKey{}, completion)
-			address, err := client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "letters"})
-			if id == (Id{}) {
-				t.Fatal("no request", err)
-			}
-			if step == "approved" {
-				if err != nil || address == nil || !address.Known || len(world.state(id).Reserves) != 1 || !owner.mailGateAbsent() {
-					t.Fatal("private address", err)
-				}
-			} else if err == nil || address != nil || len(world.state(id).Reserves) != 0 {
-				t.Fatal("used stale native state")
-			}
-		})
+		t.Logf("Case %s", step)
+		testMailCompletionNativeAddress(t, step)
+	}
+}
+
+// Keep the private gate and pending completion local to one address attempt.
+func testMailCompletionNativeAddress(t *testing.T, step string) {
+	t.Helper()
+	host := newTestMailCompletionHost(t)
+	world, client := host.world, host.mail.client
+	owner := &Sidecar{}
+	if step == "unavailable" {
+		if _, err := client.localCompletionGate(t.Context(), owner, client.binding.Engine); !errors.Is(err, ErrApprovalNoState) {
+			t.Fatal(err)
+		}
+		return
+	}
+	available := true
+	var id Id
+	completion, err := client.newCompletion(t.Context(), func(pending Id) {
+		id = pending
+		switch step {
+		case "stale":
+			available = false
+		case "replaced":
+			remove := owner.InstallGate(&testRecordingGate{})
+			t.Cleanup(remove)
+		}
+		host.approve(host.request(id, "Approving creates this address."))
+	})
+	if err != nil || completion == nil {
+		t.Fatal(err)
+	}
+	defer completion.remove()
+	completion.localPart = "letters"
+	completion.native = &mailNativeGate{owner: owner, gate: world.gate, current: func(engine *AclEngine) bool { return available && owner.mailGateAbsent() }}
+	config, err := client.mailConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.binding.Gate = owner
+	config.gate = owner
+	ctx := context.WithValue(t.Context(), mailCompletionKey{}, completion)
+	address, err := client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "letters"})
+	if id == (Id{}) {
+		t.Fatal("no request", err)
+	}
+	if step == "approved" {
+		if err != nil || address == nil || !address.Known || len(world.state(id).Reserves) != 1 || !owner.mailGateAbsent() {
+			t.Fatal("private address", err)
+		}
+	} else if err == nil || address != nil || len(world.state(id).Reserves) != 0 {
+		t.Fatal("used stale native state")
 	}
 }
 
