@@ -1,0 +1,471 @@
+//go:build !ios_extension && !sidecar_http
+
+// Drop first binds an inventory, then seals it in the member's vault and verifies the committed copy
+// through the same reader as Restore. No model, hook or display string can invoke the holder's removal.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+)
+
+// File names and sizes are visible, contents and recovery data never are.
+type ThreadDropFile struct {
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	State string `json:"state"`
+}
+
+// The inventory the person is approving. Restore also shows its original deadline.
+type ThreadDropPreview struct {
+	Holder             string           `json:"holder"`
+	Repository         string           `json:"repository"`
+	Branch             string           `json:"branch,omitempty"`
+	Worktree           string           `json:"worktree,omitempty"`
+	Tip                string           `json:"tip,omitempty"`
+	Commits            []string         `json:"commits,omitempty"`
+	Stashes            []string         `json:"stashes,omitempty"`
+	Files              []ThreadDropFile `json:"files,omitempty"`
+	Inventory          string           `json:"inventory"`
+	ArchiveBytes       int64            `json:"archiveBytes"`
+	RestoreUntilMillis int64            `json:"restoreUntilMillis,omitempty"`
+}
+
+// A single holder's private operation journal. Persist each phase before the corresponding action.
+// The receipt links the immutable ciphertext and the exact thread's approval. ClosedMillis never moves.
+type threadDropJournal struct {
+	Receipt         threadArchiveReceipt
+	Phase           string
+	DroppedRevision Id
+	RemovingMillis  int64
+}
+
+// Private in-memory state of a single preview or application.
+type threadDropDecision struct {
+	journal  threadDropJournal
+	snapshot *threadDropSnapshot
+	raw      []byte
+}
+
+// An actor is constructed only inside the holder. Folder registration is checked on inspection and again on use.
+type threadDrops struct {
+	operationLock sync.Mutex
+	store         func() (*ThreadStore, error)
+	stateLock     sync.Mutex
+	wake          chan struct{}
+	resolve       threadArchiveResolve
+	local         threadFoldersLocal
+	clock         Clock
+	settings      *ThreadSettings
+	files         threadDropFiles
+}
+
+// Operations confined to the named holder and its registered folders.
+type threadDropFiles interface {
+	inspect(ctx context.Context, t *Thread) (*threadDropSnapshot, error)
+	remove(ctx context.Context, t *Thread, snapshot *threadDropSnapshot) error
+	restorable(ctx context.Context, t *Thread, snapshot *threadDropSnapshot) error
+	restore(ctx context.Context, t *Thread, snapshot *threadDropSnapshot) error
+}
+
+// A preexisting journal is never silently replaced. Each restoration cycle gets a new archive identity.
+const threadDropJournalPrefix = "thread-drop-"
+
+// Keep the sealed receipt under the same random identity across each phase.
+func (self *threadDropJournal) name() string {
+	return threadDropJournalPrefix + threadReviewId(self.Receipt.Label.Archive)
+}
+
+// Commit the next complete phase atomically before proceeding.
+func (self *threadDrops) save(j *threadDropJournal) error {
+	store, err := self.local.threadFoldersStore()
+	if err != nil {
+		return err
+	}
+	writer, err := store.Create(j.name())
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if err := json.NewEncoder(writer).Encode(j); err != nil {
+		return err
+	}
+	return writer.Commit()
+}
+
+// Consume to authenticated EOF. An incomplete file cannot supply a key or authority.
+func (self *threadDrops) journals() ([]*threadDropJournal, error) {
+	store, err := self.local.threadFoldersStore()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := store.List(threadDropJournalPrefix)
+	if err != nil {
+		return nil, err
+	}
+	var list []*threadDropJournal
+	for _, entry := range entries {
+		reader, err := store.Open(entry.Name)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := io.ReadAll(reader)
+		reader.Close()
+		if err != nil {
+			return nil, err
+		}
+		j := &threadDropJournal{}
+		if json.Unmarshal(raw, j) != nil || j.name() != entry.Name {
+			return nil, ErrThreadVaultUnavailable
+		}
+		list = append(list, j)
+	}
+	return list, nil
+}
+
+// The usable window starts on confirmed removal. Restore cannot reset it.
+func (self *threadDrops) cleanup(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	list, err := self.journals()
+	if err != nil {
+		return err
+	}
+	var pending error
+	expired := []*threadDropJournal{}
+	for _, j := range list {
+		r := &j.Receipt
+		if r.UntilMillis == 0 || self.clock.Now().UnixMilli() < r.UntilMillis {
+			continue
+		}
+		clear(r.Key)
+		r.Key = nil
+		if err := self.save(j); err != nil {
+			pending = errors.Join(pending, err)
+			continue
+		}
+		expired = append(expired, j)
+	}
+	for _, j := range expired {
+		if err := j.Receipt.expire(ctx, self.resolve, self.clock.Now()); err != nil {
+			pending = errors.Join(pending, err)
+			continue
+		}
+		store, err := self.local.threadFoldersStore()
+		if err != nil {
+			return errors.Join(err, pending)
+		}
+		pending = errors.Join(pending, store.Remove(j.name()))
+	}
+	return pending
+}
+
+// A drop of another device's work is a request, never a remote removal command. The holder must compare
+// the reviewed inventory before acting. Without one it asks the person for a fresh review on return.
+func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, choice *ThreadChoice) error {
+	drops := self.drops
+	if drops == nil {
+		return ErrThreadVaultUnavailable
+	}
+	drops.stateLock.Lock()
+	defer drops.stateLock.Unlock()
+	v := d.version
+	t := v.Thread
+	if t.Unverified || t.What == ThreadWhatUnreadable {
+		return ErrThreadReviewChanged
+	}
+	switch t.What {
+	case ThreadWhatUnpushed, ThreadWhatUnmerged, ThreadWhatWorktree, ThreadWhatStash, ThreadWhatUncommitted:
+	case ThreadWhatWorkspace:
+		if v.Flagged || v.Pending || v.Forked {
+			return ErrThreadReviewChanged
+		}
+	default:
+		return ErrThreadNeedsOwner
+	}
+	place, _, err := drops.resolve()
+	if err != nil {
+		return err
+	}
+	holder := v.WriterSidecarId
+	if t.Source.SidecarId != nil {
+		holder = *t.Source.SidecarId
+	}
+	if holder == (Id{}) {
+		return ErrThreadVaultUnavailable
+	}
+	holderName := threadReviewId(holder)
+	if holder != place.Holder {
+		if choice.ClosePull {
+			return ErrThreadNoSession
+		}
+		if choice.Verb != ThreadDrop {
+			return ErrThreadNoSession
+		}
+		d.preview.Lines = append(d.preview.Lines, "Drop waits for "+holderName, "Review the current inventory on that device before removal.")
+		d.preview.Loss = &ThreadDropPreview{Holder: holderName, Repository: t.Where.Repository}
+		return nil
+	}
+	j, err := drops.journals()
+	if err != nil {
+		return err
+	}
+	op := &threadDropDecision{}
+	d.work.drop = op
+	if choice.Verb == ThreadRestore {
+		for _, entry := range j {
+			if entry.Receipt.Label.Thread == t.Id && entry.DroppedRevision == v.EntryId && entry.Phase == "dropped" {
+				op.journal = *entry
+				break
+			}
+		}
+		receipt := &op.journal.Receipt
+		if receipt.Label.Place != place || receipt.ClosedMillis != t.Close.AtMillis || receipt.UntilMillis != time.UnixMilli(t.Close.AtMillis).Add(drops.settings.DroppedKept).UnixMilli() {
+			return ErrThreadNotFound
+		}
+		op.raw, err = receipt.read(ctx, drops.resolve, drops.clock.Now(), drops.settings.ArchiveByteCount)
+		if err != nil {
+			return err
+		}
+		op.snapshot, err = readThreadDropSnapshot(op.raw, t)
+		if err != nil {
+			return err
+		}
+		if err := drops.files.restorable(ctx, t, op.snapshot); err != nil {
+			return err
+		}
+		d.preview.Lines = append(d.preview.Lines, "Restore on "+holderName+" without replacing any existing work")
+	} else {
+		for _, entry := range j {
+			if entry.Receipt.Label.Thread == t.Id && !entry.Receipt.Restored && entry.Phase != "retired" {
+				return ErrThreadReviewChanged
+			}
+		}
+		op.snapshot, err = drops.files.inspect(ctx, t)
+		if err != nil {
+			return err
+		}
+		op.raw, err = json.Marshal(op.snapshot)
+		if err != nil || int64(len(op.raw)) > drops.settings.ArchiveByteCount {
+			return ErrThreadVaultUnavailable
+		}
+		if _, err := readThreadDropSnapshot(op.raw, t); err != nil {
+			return err
+		}
+		op.journal.Receipt.Label = threadArchiveLabel{Place: place, Thread: t.Id, Revision: v.EntryId, Inventory: sha256.Sum256(op.raw)}
+		d.preview.Lines = append(d.preview.Lines,
+			"Archive first. Ignored files are excluded.",
+			"Restore requires this same device and its protected local key ("+holderName+").",
+			"Losing this device or key can permanently lose this work. Restore ends 30 days after removal.")
+	}
+	loss := op.snapshot.Loss
+	loss.Holder = holderName
+	loss.Inventory = hex.EncodeToString(op.journal.Receipt.Label.Inventory[:])
+	loss.ArchiveBytes = int64(len(op.raw))
+	loss.RestoreUntilMillis = op.journal.Receipt.UntilMillis
+	d.preview.Loss = &loss
+	d.preview.Lines = append(d.preview.Lines, loss.Repository)
+	if loss.Branch != "" {
+		d.preview.Lines = append(d.preview.Lines, "Branch "+loss.Branch)
+	}
+	if loss.Worktree != "" {
+		d.preview.Lines = append(d.preview.Lines, "Worktree "+loss.Worktree)
+	}
+	for _, id := range loss.Commits {
+		d.preview.Lines = append(d.preview.Lines, "Unique commit "+id)
+	}
+	for _, id := range loss.Stashes {
+		d.preview.Lines = append(d.preview.Lines, "Stash "+id)
+	}
+	for _, file := range loss.Files {
+		d.preview.Lines = append(d.preview.Lines, fmt.Sprintf("%s  %s  %d bytes", file.State, file.Name, file.Size))
+	}
+	d.preview.Lines = append(d.preview.Lines, fmt.Sprintf("Archive uses %d bytes before encryption and padding", len(op.raw)))
+	if choice.Backlog != "" && t.Where.PullRequest != "" {
+		d.preview.Lines = append(d.preview.Lines, "The pull request will stay open. Close it on its host.")
+		return nil
+	}
+	return nil
+}
+
+// The current thread and a fresh reinspection both have to agree at the last possible moment. A failure
+// between the file operation and the record append leaves a durable receipt for reconciliation.
+func (self *threadWorkHost) applyDrop(ctx context.Context, d *threadDecision, choice *ThreadChoice) error {
+	drops := self.drops
+	if drops == nil || d.version == nil || d.preview.Loss == nil {
+		return ErrThreadInvalid
+	}
+	op := d.work.drop
+	v := d.version
+	if op == nil {
+		holder, err := threadReviewParseId(d.preview.Loss.Holder)
+		if err != nil || choice.Verb != ThreadDrop {
+			return ErrThreadInvalid
+		}
+		_, err = d.store.changeReviewed(ctx, v.Thread.Id, &v.EntryId, RecordSourceApprover, func(t *Thread) error {
+			t.Source.SidecarId = &holder
+			t.Next = "Drop waits for " + d.preview.Loss.Holder
+			return nil
+		})
+		return err
+	}
+	drops.operationLock.Lock()
+	defer drops.operationLock.Unlock()
+	defer func() {
+		select {
+		case drops.wake <- struct{}{}:
+		default:
+		}
+	}()
+	restoring := choice.Verb == ThreadRestore
+	if !restoring {
+		if err := drops.seal(ctx, op); err != nil {
+			return err
+		}
+	}
+	return drops.commitDrop(ctx, d, restoring)
+}
+
+// With the operation lock held, change exactly one inventory under the sealed archive receipt.
+func (self *threadDrops) commitDrop(ctx context.Context, d *threadDecision, restoring bool) error {
+	drops := self
+	op := d.work.drop
+	v := d.version
+	journal := &op.journal
+	receipt := &journal.Receipt
+	after, err := d.store.changeReviewed(ctx, v.Thread.Id, &v.EntryId, RecordSourceApprover, func(t *Thread) error {
+		drops.stateLock.Lock()
+		defer drops.stateLock.Unlock()
+		plain, err := receipt.read(ctx, drops.resolve, drops.clock.Now(), drops.settings.ArchiveByteCount)
+		if err != nil || !bytes.Equal(plain, op.raw) {
+			return errors.Join(err, ErrThreadVaultUnavailable)
+		}
+		snapshot, err := readThreadDropSnapshot(plain, t)
+		if err != nil {
+			return err
+		}
+		if restoring {
+			if !threadRestorable(t, drops.clock.Now(), drops.settings) || journal.DroppedRevision != v.EntryId {
+				return ErrThreadReviewChanged
+			}
+			if err := drops.files.restorable(ctx, t, snapshot); err != nil {
+				return err
+			}
+			journal.Phase = "restoring"
+			if err := drops.save(journal); err != nil {
+				return err
+			}
+			if err := drops.files.restore(ctx, t, snapshot); err != nil {
+				return err
+			}
+			journal.Phase = "reopening"
+			journal.applyRecord(t, true)
+		} else {
+			fresh, err := drops.files.inspect(ctx, t)
+			if err != nil {
+				return err
+			}
+			current, err := json.Marshal(fresh)
+			if err != nil || !bytes.Equal(current, plain) {
+				return ErrThreadReviewChanged
+			}
+			journal.Phase = "removing"
+			journal.RemovingMillis = drops.clock.Now().UnixMilli()
+			if err := drops.save(journal); err != nil {
+				return err
+			}
+			if _, _, err := receipt.open(ctx, drops.resolve); err != nil {
+				return err
+			}
+			if err := drops.files.remove(ctx, t, snapshot); err != nil {
+				return err
+			}
+			now := drops.clock.Now()
+			receipt.ClosedMillis = now.UnixMilli()
+			receipt.UntilMillis = now.Add(drops.settings.DroppedKept).UnixMilli()
+			journal.Phase = "removed"
+			journal.applyRecord(t, false)
+		}
+		t.ActivityMillis = max(t.ActivityMillis, drops.clock.Now().UnixMilli())
+		return drops.save(journal)
+	})
+	if err != nil {
+		return err
+	}
+	drops.stateLock.Lock()
+	defer drops.stateLock.Unlock()
+	if restoring {
+		journal.Phase = "restored"
+		receipt.Restored = true
+	} else {
+		journal.Phase = "dropped"
+		journal.DroppedRevision = after.EntryId
+	}
+	return drops.save(journal)
+}
+
+// Journal the holder key before upload. A partial write or incomplete authentication grants no removal.
+func (self *threadDrops) seal(ctx context.Context, op *threadDropDecision) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	j := &op.journal
+	journals, err := self.journals()
+	if err != nil {
+		return err
+	}
+	for _, prev := range journals {
+		if prev.Receipt.Label.Thread == j.Receipt.Label.Thread && !prev.Receipt.Restored && prev.Phase != "retired" {
+			return ErrThreadReviewChanged
+		}
+	}
+	j.Receipt.Label.Archive = NewId()
+	j.Phase = "writing"
+	if err := j.Receipt.create(ctx, self.resolve, op.raw, func() error { return self.save(j) }); err != nil {
+		return err
+	}
+	if err := self.save(j); err != nil {
+		return err
+	}
+	plain, err := j.Receipt.read(ctx, self.resolve, self.clock.Now(), self.settings.ArchiveByteCount)
+	if err != nil || !bytes.Equal(plain, op.raw) {
+		return errors.Join(err, ErrThreadVaultUnavailable)
+	}
+	j.Phase = "verified"
+	return self.save(j)
+}
+
+// Run at startup, each new close and the earliest future deadline. An offline cleanup retries at the
+// normal monitor interval while Restore is already barred. No periodic traffic without a pending receipt.
+func (self *threadDrops) nextCleanup(ctx context.Context) time.Time {
+	var next time.Time
+	if err := errors.Join(self.reconcile(ctx), self.cleanup(ctx)); err != nil {
+		next = self.clock.Now().Add(self.settings.FolderInterval)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	list, err := self.journals()
+	if err != nil {
+		return self.clock.Now().Add(self.settings.FolderInterval)
+	}
+	for _, j := range list {
+		if j.Receipt.UntilMillis == 0 {
+			continue
+		}
+		due := time.UnixMilli(j.Receipt.UntilMillis)
+		if !due.After(self.clock.Now()) {
+			continue
+		}
+		if next.IsZero() || due.Before(next) {
+			next = due
+		}
+	}
+	return next
+}

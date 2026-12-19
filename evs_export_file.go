@@ -530,6 +530,13 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			if len(pathNames) == 0 || bytes.Equal(pathNames[0], []byte(evsExportSkippedDirectory)) {
 				continue
 			}
+			// Keep archive names and bytes out of historical trees too, even after expiry.
+			if err := self.checkThreadArchive(ctx, string(bytes.Join(pathNames, []byte("/")))); err != nil {
+				if errors.Is(err, ErrEvsPathAbsent) {
+					continue
+				}
+				return nil, nil, err
+			}
 			if scan != nil {
 				written, line, err := self.exportFormat2File(ctx, writer, head, scan, statement, change, entry, fieldsKey, pathNames, state)
 				if err != nil {

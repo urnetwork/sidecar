@@ -402,7 +402,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	person := func(ctx context.Context, call *DaemonCall) bool {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
-	return []*DaemonMethod{
+	methods := []*DaemonMethod{
 		{
 			Name:    HarnessDaemonMethodAgent,
 			Network: true,
@@ -765,6 +765,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			},
 		},
 	}
+	return append(methods, threadDaemonMethods(source)...)
 }
 
 // Preserves the log's envelopes and sequences while withholding private reports.

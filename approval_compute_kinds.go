@@ -75,11 +75,13 @@ const (
 	// A person's confirmed one-click unsubscribe from a list that mailed them (DESIGN.md §15.9's Mail tools item 1;
 	// QD-1753): one POST of RFC 8058's fixed form to the list's https URL, bound to the stored message.
 	SidecarActionMailUnsubscribe SidecarActionKind = 30
+	// A person's approval of a Finish plan or a standing grant for one repository (§36.12, QD-1923).
+	SidecarActionThreadsFinish SidecarActionKind = 32
 )
 
 // Whether kind is one of §16.3's, which CanonicalAction version 5 alone holds.
 func approvalComputeKind(kind SidecarActionKind) bool {
-	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionMailUnsubscribe
+	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionMailUnsubscribe || kind == SidecarActionThreadsFinish
 }
 
 // CanonicalAction's field numbers version 5 names (§16.3), beside the rules file's.
@@ -247,6 +249,11 @@ var approvalComputeKindRows = []*CanonicalActionKindFields{
 		},
 		Versions: []uint32{canonicalActionVersionCompute},
 		Domains:  []protoreflect.FieldNumber{canonicalActionFieldHost},
+	},
+	{
+		Kind:     SidecarActionThreadsFinish,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
 	},
 }
 

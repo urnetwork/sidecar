@@ -583,9 +583,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		return err
 	}
 	if continuation == nil {
-		return self.journalProgramProblems(ctx)
+		if err := self.journalProgramProblems(ctx); err != nil {
+			return err
+		}
 	}
-	return nil
+	return self.journalThreadOpening(ctx, resolution)
 }
 
 // Checks every system message against the journal's item format before any is written, so a declaration that cannot

@@ -278,6 +278,8 @@ type HarnessArgs struct {
 	// The person's open threads (DESIGN-COMPUTE §36, harness_thread.go): nil leaves thread_file and threads_list
 	// failing closed and the end check filing nothing.
 	Threads HarnessThreads
+	// Trusted local work runner for Finish. A host without one leaves work open.
+	ThreadRunner ThreadFinishRunner
 	// The agents' container an enclave's Harness starts its enclave-profile tools' processes in (harness_container.go):
 	// set, the Harness serves the enclave profile alone; nil, as on every device, the local profile alone.
 	Container HarnessContainer
@@ -577,6 +579,9 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
 	harness.parked = newHarnessParkedCalls(harness)
 	harness.threads = newHarnessThreads(harness, args.Threads)
+	if harness.threads != nil {
+		harness.threads.work.runner = args.ThreadRunner
+	}
 	specs := args.Tools
 	if specs == nil {
 		specs = harnessToolSpecs

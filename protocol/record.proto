@@ -219,7 +219,7 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   reserved 71 to 79;
   SupportFields support = 80;               // 27 (DESIGN-COMPUTE §28.8): the whole message, rendered as untrusted text
   reserved 81 to 89;                        // kind 27's
-  DeviceActionFields device_action = 90;    // 28 and 29 (QD-1675): rendered whole as untrusted text
+  DeviceActionFields device_action = 90;    // 28, 29 and 32 (QD-1675, QD-1923): rendered whole as untrusted text
   reserved 91 to 119;
   // A publish's sign-in fields (§13.7; owner decisions 811 to 813), each set only at version 6, which a publish
   // setting either takes, or at a version-7 re-file: unset reads as false and as off.
@@ -471,6 +471,7 @@ enum SidecarActionKind {
   SIDECAR_ACTION_KIND_PROGRAM_SHARE = 28;
   SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE = 29;
   SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE = 30;   // a person's confirmed one-click unsubscribe (QD-1753)
+  SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // the person approves one plan or a repository policy (§36.12)
 }
 // ApprovalRequest.risk: numeric order is the max §5.4 takes, and an agent may only raise it.
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }

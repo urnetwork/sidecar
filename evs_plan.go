@@ -637,6 +637,13 @@ func (self *EvsClient) writeIdentity(ctx context.Context, planned *SidecarIdenti
 // Plans args' writes on the ref, from one verified read of the head, every written path and each parent directory
 // below the root. See the file header.
 func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWritePlan, error) {
+	for _, write := range args.Writes {
+		if write != nil {
+			if err := self.checkThreadArchive(ctx, write.Path); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if len(args.Writes) == 0 {
 		return nil, fmt.Errorf("%w: no path", ErrEvsWriteInvalid)
 	}

@@ -269,8 +269,8 @@ var harnessGuardRows = []harnessGuardRow{
 	{
 		refusal: newHarnessGuardRefusal(harnessGuardRowHarnessConfig, "the Harness never writes the vault's harness config: run ur install in your own terminal"),
 		refuses: func(target *harnessGuardTarget) bool {
-			return target.Kind == harnessTargetRepo && target.repoWrite() && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
-				strings.HasPrefix(target.Path, harnessGuardVaultHarnessPrefix)
+			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
+				(ThreadArchiveProtectedPath(target.Path) || target.repoWrite() && strings.HasPrefix(target.Path, harnessGuardVaultHarnessPrefix))
 		},
 	},
 	{
