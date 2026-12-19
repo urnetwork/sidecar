@@ -25,6 +25,8 @@ Each path component is ASCII, and §11.7 seals and tokenizes it like any other. 
 ```text
 <root>/settings                          versioned IndexSettings; every other file here is versionless (versioning 2)
 <root>/lock                              IndexLock
+<root>/n/m                               the names partition's IndexManifest
+<root>/n/<n>                             names shard n
 <root>/a/m                               the all partition's IndexManifest
 <root>/a/<n>                             all shard n, for n below 3,499
 <root>/a/<k>/<n>                         all shard n, from 3,499 on, with k = 3499 + ⌊(n - 3499) / 1000⌋
@@ -75,7 +77,7 @@ Every slot, large entry and shard is:
 ## Rows
 
 ```text
-row   = doc kind (1 B: 1 file, 2 mail, 3 record, 4 derived)
+row   = doc kind (1 B: 1 file, 2 mail, 3 record, 4 derived, 5 name)
         VByte flags
         VByte size
         VByte chunk
@@ -84,11 +86,15 @@ row   = doc kind (1 B: 1 file, 2 mail, 3 record, 4 derived)
         VByte expires
         ref_id (16 B, in ur/index only)
         text locator, text subject, text from, text to, text title
-        record and derived rows: text field 6, text field 7, ... text field 15
+        record, derived and name rows: text field 6, text field 7, ... text field 15
 text  = VByte length, then that many bytes
 ```
 
-A row is at most 2,048 B in all. Whether `ref_id` is there is not in the file: the reader knows its root. Field 5, the body, is never in a row. An empty field is one 0 byte. File and mail rows have no fields 6-15, since only §16.8 and §16.11 register any, and record and derived rows carry all ten by position, so no mask needs a canonical rule of its own.
+A row is at most 2,048 B in all. The root determines whether `ref_id` is present. Field 5, the body, is never in a row. An empty field is one 0 byte. File and mail rows omit fields 6–15. Record, derived and name rows carry all ten by position.
+
+**Names (QD-1943).** Only `n/` shards hold kind 5 and every row in them has that kind. The partition uses the all manifest and shard encodings, including keyed padding, without time buckets or tombstones. One row holds a complete path as its exact locator. The chunk number, started and expires are zero. Only the tainted and outside bits can be set. Fields 6 and 9 hold the file and writer ids respectively, each a nonzero 16-byte value encoded in 32 lowercase hex digits. Field 7 is `file`, `folder` or `link`. Field 8 lists the flags present in the order `hidden ignored binary`, separated by single spaces. All other text fields are empty. Only the normalized path contributes postings.
+
+Ordinary creation assigns a random id and a verified move carries it (§11.14). A full build of a live legacy path without a recorded id initializes it once under QD-2145. Take the first 16 bytes of HMAC-SHA256 under K_ref over `"UR evs 1.0 initial file id" || ref_id || u16be(len(path)) || path || u64be(version) || u64be(commit_version)`. Length counts bytes of the exact path. The versions are the effective entry version and the containing push's ref version at the pin.
 
 **Flags.** Bit 0 tainted, bit 1 outside, bit 2 private, bit n + 2 for field n cut (bit 3 subject through bit 17 field 15), and bit 18 for a locator that is not the exact path, because it was cut or held bytes that are not UTF-8. Bit 7 stays zero, and so do bits 8-17 on file and mail rows, and every bit from 19 on.
 

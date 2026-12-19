@@ -104,8 +104,8 @@ func (self *nativeIndexReplay) IndexPushes(ctx context.Context) ([]*SearchIndexP
 	return slices.Clone(self.pushes), nil
 }
 
-// The selected rows must give the oracle actual slots and, for the roll-up
-// row, the acquired/freed locks, manifests and a multi-block padded shard.
+// Both schedules publish names alongside the writer slots. Only the roll-up
+// schedule supplies locks, all manifests and a multi-block content shard.
 func (self *nativeIndexReplay) checkEvidence(net *Net, slots, rollUps int) error {
 	record := SearchRecordOf(net)
 	record.stateLock.Lock()
@@ -137,6 +137,9 @@ func (self *nativeIndexReplay) checkEvidence(net *Net, slots, rollUps int) error
 				multiBlockShard = true
 			}
 		}
+	}
+	if counts[oracleIndexPathNamesManifest] == 0 || counts[oracleIndexPathNamesShard] == 0 {
+		return fmt.Errorf("%s lacks a names manifest or shard", self.name)
 	}
 	if counts[oracleIndexPathSlot] != slots || counts[oracleIndexPathLock] != 2*rollUps ||
 		counts[oracleIndexPathAllManifest] != rollUps {

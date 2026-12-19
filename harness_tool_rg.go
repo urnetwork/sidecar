@@ -585,7 +585,15 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 	if err != nil {
 		return nil, err
 	}
-	root, err := rgWalkWorkspaceRoot(ctx, workspace, options, self.search.walk, len(operands) > 0)
+	var root rgWalkDirectory
+	if args.Mode == rgArgsModeFiles {
+		if err := workspace.usable(); err != nil {
+			return nil, err
+		}
+		root = workspace.names.snapshot().directory()
+	} else {
+		root, err = rgWalkWorkspaceRoot(ctx, workspace, options, self.search.walk, len(operands) > 0)
+	}
 	if err != nil {
 		return nil, err
 	}
