@@ -20,7 +20,7 @@
 //	from      the writer's word: a reader trusts the push's provenance and its signer's admission, never from
 //	          (agents_trust.go)
 //	support   a notice carries the enumerated fields alone, no subject, body or refs (§28.9, CO-45)
-//	read      v must be 1; fields a later release adds are passed over; a field out of its grammar or bound refuses the
+//	read      v is 1, or 2 for an addressed management instruction only (QD-2087); fields a later release adds are passed over; a field out of its grammar or bound refuses the
 //	          message, ErrAgentMessageInvalid, which names the field and never its value
 //
 // On the compute legs. Package-level functions are safe for concurrent use.
@@ -43,6 +43,35 @@ import (
 
 // The message format's version (§20.7).
 const AgentMessageVersion = 1
+
+// Older readers must refuse a management instruction even after reconnect or restart.
+const agentManagementVersion = 2
+
+// Reserve the entire namespace so mistyped and future markers never enter a normal inbox.
+func agentManagementSubject(subject string) bool {
+	return strings.HasPrefix(subject, "ur:manage:")
+}
+
+// The subject names one mode, agent and live session binding. It confers no authority.
+func parseAgentManagementSubject(subject string) (string, Id, string, bool) {
+	parts := strings.Split(subject, ":")
+	if len(parts) != 6 || parts[0] != "ur" || parts[1] != "manage" || parts[2] != "1" {
+		return "", Id{}, "", false
+	}
+	switch parts[3] {
+	case HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp:
+	default:
+		return "", Id{}, "", false
+	}
+	agent, err := parseAgentMessageHex16(parts[4], "agent")
+	if err != nil || agent == ([16]byte{}) {
+		return "", Id{}, "", false
+	}
+	if _, err := parseAgentMessageHex16(parts[5], "binding"); err != nil {
+		return "", Id{}, "", false
+	}
+	return parts[3], Id(agent), parts[5], true
+}
 
 // The domain of a message id derived from a key, and of a support notice's thread and id (§20.7, §28.9).
 const (
@@ -457,6 +486,9 @@ func EncodeAgentMessage(message *AgentMessage, settings *SkillSettings) ([]byte,
 			return nil, err
 		}
 	}
+	if agentManagementSubject(message.Subject) {
+		wire.V = agentManagementVersion
+	}
 	data, err := agentMessageJson(wire)
 	if err != nil {
 		return nil, err
@@ -481,7 +513,8 @@ func ParseAgentMessage(data []byte, settings *SkillSettings) (*AgentMessage, err
 	if decoder.More() {
 		return nil, fmt.Errorf("%w: bytes past the object", ErrAgentMessageInvalid)
 	}
-	if wire.V != AgentMessageVersion {
+	reserved := agentManagementSubject(wire.Subject)
+	if reserved && wire.V != agentManagementVersion || !reserved && wire.V != AgentMessageVersion {
 		return nil, fmt.Errorf("%w: version %d", ErrAgentMessageInvalid, wire.V)
 	}
 	message := &AgentMessage{Seq: wire.Seq, Kind: AgentMessageKind(wire.Kind), Subject: wire.Subject, Body: wire.Body}
@@ -581,6 +614,11 @@ func ParseAgentMessage(data []byte, settings *SkillSettings) (*AgentMessage, err
 		message.Support = &AgentMessageSupport{
 			Product: notice.Product, Entry: notice.Entry, Seq: notice.Seq, Type: notice.Type, Status: notice.Status,
 			FixedIn: notice.FixedIn, Final: notice.Final,
+		}
+	}
+	if reserved {
+		if _, _, _, ok := parseAgentManagementSubject(message.Subject); !ok || message.Kind != AgentMessageKindMessage || message.To == nil || message.Body == "" || message.Seq != 1 || len(message.Refs) != 0 {
+			return nil, fmt.Errorf("%w: management message", ErrAgentMessageInvalid)
 		}
 	}
 	return message, nil

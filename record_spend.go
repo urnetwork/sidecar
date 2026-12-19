@@ -448,6 +448,9 @@ func spendUnderRuleAt(decision *StoredApprovalDecision, rule SpendRule, action *
 func spendUnderRuleWithBasis(decision *StoredApprovalDecision, rule SpendRule, action *StoredCanonicalAction, state SpendState, standing *programStandingDecision) *SpendRefusal {
 	body := decision.Decision
 	approver := recordIdOf(body.GetApproverMemberId())
+	if action != nil && action.Action.GetVersion() == canonicalActionVersionHarnessGrant && !harnessGrantDecision(body) {
+		return spendRefuse(SpendRefusalEvidence, nil)
+	}
 	if !rule.Names(approver) && !rule.ClauseAdmin(approver) {
 		return spendRefuse(SpendRefusalApprover, nil)
 	}

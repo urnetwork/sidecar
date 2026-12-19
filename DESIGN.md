@@ -20391,7 +20391,9 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // 29, 38, 39 and 42 to 80, for 28 and 29 with field 90, for 30 with
                                             // fields 3, 5 and 44, and for kind 5 with field 49 (owner
                                             // decisions 737, 749); tls_publish uses 6 for 120 and 121 and 7 for
-                                            // re-filing with 122 and 123. Refuse unknown versions.
+                                            // re-filing with 122 and 123. Version 8 is kind 15's requested
+                                            // Harness grant alone, fields 8, 10, 11, 28 and 29, with scope
+                                            // false (QD-2084). Refuse unknown versions.
   bool scope = 13;                          // a multi-use template (16.6), which an agent asks for only through
                                             // mail_send's uses (owner decision 613)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
@@ -20769,7 +20771,9 @@ values     CanonicalAction.kind, ApprovalRequest.risk and ApprovalDecision.decis
 server     a CanonicalAction bound for a GrantActivate or a gate sets only kind, version, scope and the fields
            that path's gate sees: a grant 8, 10, 11, 28 and 29, version 4's also 38, sealed, and a share's
            40, a publish's also 5, 6, 7, 33 and 35; a version-3 access_request 8, 10, 11, 14, 26, 29 and 38;
-           a dns_* action 8 and 18 to 21; at version 5 only the broker's two, kind 19's create 38, sealed,
+           a version-8 access_request only fields 8, 10, 11, 28 and 29 for one requested Harness attachment
+           (QD-2083, QD-2084), scope false, one use, one source and one destination under a live requests rule.
+           A dns_* action takes 8 and 18 to 21; at version 5 only the broker's two, kind 19's create 38, sealed,
            39 and 42, and kind 21's raise 38, sealed, and 43, every other version-5 action taking no server
            path (DESIGN-COMPUTE.md §16.3); api, every reader's GrantActivate check and each gate parse the
            stored bytes and refuse any other set field, so a socket_listen's grant carries only its grant_dst's

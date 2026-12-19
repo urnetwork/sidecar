@@ -16,7 +16,7 @@ type HarnessRpcListAgentsAuthorize func(ctx context.Context, link HarnessAttachL
 // What a session the management endpoint does not admit is told: nothing of why, the origin, the grant or the Harness.
 const harnessRpcManageRefusal = "this session may not manage this Harness"
 
-// The receiving Harness's read-only management endpoint.
+// The receiving Harness management endpoint. Listing is independent of control.
 type HarnessRpcServer struct {
 	programEntry        HarnessRemoteHandler
 	harness             *Harness
@@ -71,6 +71,8 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 		return err
 	}
 
+	threads, endThreads := self.managementThreads(ctx, link, peer)
+	defer endThreads()
 	for {
 		command, err := codec.ReadCommand()
 		if _, answered := err.(*HarnessRpcRefusal); answered {
@@ -82,7 +84,7 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 		if err != nil {
 			return err
 		}
-		if err := self.serveManageCommand(ctx, codec, peer, command); err != nil {
+		if err := self.serveManageCommand(ctx, codec, peer, command, threads); err != nil {
 			return err
 		}
 	}
@@ -102,12 +104,22 @@ func (self *HarnessRpcServer) mayListAgents(ctx context.Context, link HarnessAtt
 
 // Parameterless list and host requests have separate grants.
 // A list grant alone authorizes no launch, even on a management link.
-func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *HarnessRpcCodec, peer Id, command *HarnessRpcCommand) error {
+func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *HarnessRpcCodec, peer Id, command *HarnessRpcCommand, threads *harnessThreadReceiver) error {
 	refuse := func(message string) error {
 		return codec.WriteResponse(NewHarnessRpcFailure(command.Id, command.Type, message))
 	}
+	if sshRequestedManagement(codec.link) && command.Type != HarnessRpcListAgents && command.Field("agent") == nil {
+		return refuse(harnessRpcManageRefusal)
+	}
 	if command.Type == HarnessRpcHosts {
 		return self.serveHosts(ctx, codec, peer, command)
+	}
+	if command.Field("agent") != nil && sshAgentManagement(codec.link) {
+		response, err := self.manageExisting(ctx, codec.link, peer, command, threads)
+		if err != nil || response == nil {
+			return refuse(harnessRpcManageRefusal)
+		}
+		return codec.WriteResponse(response)
 	}
 	if command.Type == HarnessRpcLaunchAgent && self.programEntry != nil {
 		if command.Origin == nil || command.Origin.Kind != HarnessOriginPerson || !self.mayListAgents(ctx, codec.link, peer) {
@@ -131,6 +143,9 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 	listing, err := self.harness.manageListAgents()
 	if err != nil {
 		return refuse("the agent list is unavailable")
+	}
+	if sshRequestedManagement(codec.link) {
+		harnessRequestedList(&listing)
 	}
 	response, err := NewHarnessRpcSuccess(command.Id, command.Type, listing)
 	if err != nil {

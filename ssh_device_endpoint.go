@@ -179,7 +179,7 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 			next.Reject(ssh.Prohibited, "one session per attach")
 		}
 	}()
-	link := &sshDeviceLink{channel: channel, conn: conn, stop: stop, idle: idle}
+	link := &sshDeviceLink{exchange: append([]byte(nil), server.SessionID()...), channel: channel, conn: conn, stop: stop, idle: idle, grant: grant}
 	defer link.Close()
 	return self.serveRequests(ctx, link, grant, server.SessionID(), requests)
 }
@@ -204,6 +204,7 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 	}
 	header, err := VerifyHarnessAttachOrigin(signed, grant.identity, expect)
 	if err != nil || header.Mode != HarnessAttachModeCarried || (!sshDeviceOriginAllowed(header.Origin, Id{}) && !sshLaunchRun(header.Origin)) ||
+		len(grant.requested) != 0 && (header.Origin == nil || header.Origin.Kind != HarnessOriginPerson) ||
 		self.checkFlow(ctx, link.conn, grant) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessAttachOriginRefused
@@ -241,7 +242,8 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		return ErrHarnessRpcRefused
 	}
 	sessionId, allowed := sshLaunchSession(exec.Command, link.launchOnly)
-	if !allowed || (!sshDeviceOriginAllowed(header.Origin, sessionId) && !sshDeviceRunLaunch(link, header.Origin)) || self.checkFlow(ctx, link.conn, grant) != nil {
+	if len(grant.requested) != 0 && (exec.Command != "ur harness rpc --manage" || link.launchOnly) ||
+		!allowed || (!sshDeviceOriginAllowed(header.Origin, sessionId) && !sshDeviceRunLaunch(link, header.Origin)) || self.checkFlow(ctx, link.conn, grant) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessRpcRefused
 	}
@@ -269,7 +271,7 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 	go ssh.DiscardRequests(requests)
 	args := &HarnessRemoteSessionArgs{
 		Link:         link,
-		enclaveEntry: self.enclave != nil,
+		enclaveEntry: self.enclave != nil && len(grant.requested) == 0,
 		Authorize: func(ctx context.Context, current HarnessAttachLink, peer Id) error {
 			if current != link || peer != grant.source.Id {
 				return ErrHarnessRpcRefused

@@ -180,6 +180,9 @@ func approvalKindName(kind SidecarActionKind) string {
 // (QD-729), egress_change's (QD-799) and a share's, which half it is and the other network (QD-820), and empty for a
 // kind whose fields say it themselves.
 func approvalRenderMeaning(action *protocol.CanonicalAction) string {
+	if aclHarnessGrantAction(action) {
+		return fmt.Sprintf("Allow device %x to manage existing agents on %s until %s. They can prompt, steer or stop agents using the sponsor’s budget. They cannot launch agents or open a shell.", action.GetSubject(), action.GetGrantDst()[0], time.UnixMilli(action.GetExpiresMillis()).UTC().Format(time.RFC3339Nano))
+	}
 	switch SidecarActionKind(action.GetKind()) {
 	case SidecarActionMailTlsUnauthenticated:
 		return fmt.Sprintf("Send mail to %s through a mail server that cannot be authenticated: an active URnetwork edge could read it",

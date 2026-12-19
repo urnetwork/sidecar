@@ -210,8 +210,8 @@ func ParseAclGrantDst(dst string) (*protocol.AclTarget, *protocol.AclPortRange, 
 	return nil, nil, fmt.Errorf("%w: grant_dst kind %q", ErrAclGrantFieldInvalid, kind)
 }
 
-// One grant_allow entry: §8.4's action name. DESIGN-COMPUTE §16.2's actions take no requested grant yet: a requested ssh
-// grant is the enclaves feature's (§16.5's ssh row; CACL-M14-01), and the rest are no request's, so each is refused.
+// An ordinary grant_allow entry. SSH belongs to the exact version-8
+// action alone and never passes this general parser.
 func ParseAclGrantAllow(allow string) (protocol.AclAction, error) {
 	for action := protocol.AclAction_ACL_ACTION_DIAL; action <= aclActionMax; action += 1 {
 		if !aclComputeAction(action) && aclActionName(action) == allow {
@@ -278,6 +278,13 @@ func ParseAclGrantAction(action *protocol.CanonicalAction) (*AclGrantAsk, error)
 			ask.Ports = append(ask.Ports, ports)
 		}
 	}
+	if action.GetVersion() == canonicalActionVersionHarnessGrant {
+		if !aclHarnessGrantAction(action) {
+			return nil, fmt.Errorf("%w: invalid Harness grant", ErrAclGrantFieldInvalid)
+		}
+		ask.Allow = []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}
+		return ask, nil
+	}
 	for _, allow := range action.GetGrantAllow() {
 		action, err := ParseAclGrantAllow(allow)
 		if err != nil {
@@ -320,6 +327,9 @@ func MatchAclRequest(state *AclState, ask *AclGrantAsk, now time.Time) (*AclRequ
 	}
 	for _, rule := range state.rows.GetRequests() {
 		if 0 < len(ask.RuleId) && !bytes.Equal(rule.GetRuleId(), ask.RuleId) {
+			continue
+		}
+		if ask.harnessRequest() && state.harnessRequestOwner(rule, ask, now) == (Id{}) {
 			continue
 		}
 		if !state.requestTakes(rule, requester, ask) {

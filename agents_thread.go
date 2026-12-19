@@ -62,6 +62,8 @@ var (
 
 // What a send asks.
 type AgentSendArgs struct {
+	// Set only by a verified remote Harness caller. The subject alone never enables a management send.
+	management bool
 	// The sender: the session's agent by its name, this sidecar's own card. Empty with Person.
 	From AgentName
 	// The member's own person (§20.7's kind (a)): only the device's input path sets it, ur agents send confirmed on
@@ -286,6 +288,9 @@ func (self *AgentsClient) personRepo(ctx context.Context, place *agentsPlace) (A
 
 // The send composed (see the file header): its sender, its recipient and the repo it lands in, its thread and seq.
 func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, all bool, kind AgentMessageKind) (*agentPreparedSend, error) {
+	if args == nil || args.management != agentManagementSubject(args.Subject) || args.management && (all || !args.Person || kind != AgentMessageKindMessage || args.Thread != (AgentThreadId{})) {
+		return nil, ErrAgentMessageInvalid
+	}
 	place, err := self.placeWithRepo()
 	if err != nil {
 		return nil, err
