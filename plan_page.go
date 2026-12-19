@@ -32,7 +32,7 @@ func planPagePurpose(secret *DeviceSealedSecret) bool {
 // Recheck the active Worker, its enrollment and current signed admission
 // at every seal use. Revocation also erases the enrollment's reader keys.
 func (self *Sidecar) planPageMember(me *deviceSealSelf) bool {
-	if !planPageLeg || me == nil || me.MemberId == nil || me.ReadOnly || !self.Admitted() {
+	if !sidecarEnrolledPageLeg || me == nil || me.MemberId == nil || me.ReadOnly || !self.Admitted() {
 		return false
 	}
 	plans, err := sidecarComputeComponent[sidecarPlans](self, planComponentName)
@@ -87,7 +87,7 @@ type PlanPageHost struct {
 // Register exactly one host on the Worker leg. Admission may arrive after
 // this component opens. All reads and writes check the live device then.
 func NewPlanPageHost(local *Sidecar) (*PlanPageHost, error) {
-	if local == nil || !planPageLeg {
+	if local == nil || !sidecarEnrolledPageLeg {
 		return nil, ErrDeviceSealRefused
 	}
 	plans, err := sidecarComputeComponent[sidecarPlans](local, planComponentName)

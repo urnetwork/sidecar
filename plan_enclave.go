@@ -212,7 +212,7 @@ func planSealer(ctx context.Context, base *DeviceSealer) *DeviceSealer {
 		ctx = context.Background()
 	}
 	sealer := &DeviceSealer{host: &planDeviceSealHost{deviceSealSidecarHost: host, ctx: ctx}, settings: base.settings, clock: base.clock}
-	if planPageLeg {
+	if sidecarEnrolledPageLeg {
 		sealer.pagePurpose = planPagePurpose
 	}
 	return sealer

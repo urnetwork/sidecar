@@ -379,7 +379,7 @@ func (self *ServiceComponent) Request(ctx context.Context, env *ConnectionReques
 	if err != nil {
 		return nil, err
 	}
-	if servicePageLeg || platform == DeviceSealPlatformPage {
+	if sidecarEnrolledPageLeg || platform == DeviceSealPlatformPage {
 		return nil, &ServiceToolError{
 			Code:   ServiceCodeConnectOnDevice,
 			Reason: "Connect this service in the app or with ur connect on your own device. The page cannot start a sign-in.",

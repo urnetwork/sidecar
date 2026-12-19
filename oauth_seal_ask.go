@@ -398,7 +398,7 @@ func (self *DeviceSealKeeper) Sync(ctx context.Context) error {
 	// ask only for plans, as syncRepoOnce checks after parsing each file.
 	enumerate := planSealer(ctx, self.sealer)
 	me, err := enumerate.host.self()
-	if servicePageLeg && errors.Is(err, ErrDeviceSealRefused) {
+	if sidecarEnrolledPageLeg && errors.Is(err, ErrDeviceSealRefused) {
 		enumerate = servicePageSealer(self.sealer)
 		me, err = enumerate.host.self()
 	}
@@ -539,7 +539,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	result := &DeviceSealRepoSync{}
 	sealer := self.sealer
 	me, ownerId, err := sealer.member(repoId)
-	if servicePageLeg && errors.Is(err, ErrDeviceSealRefused) {
+	if sidecarEnrolledPageLeg && errors.Is(err, ErrDeviceSealRefused) {
 		sealer = servicePageSealer(self.sealer)
 		me, ownerId, err = sealer.member(repoId)
 	}
