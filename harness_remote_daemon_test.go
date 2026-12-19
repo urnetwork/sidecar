@@ -105,7 +105,7 @@ func TestHarnessRemoteDaemonKey(t *testing.T) {
 	core, _, _, transport := newTestSshRegistration(t)
 	testSshComponent(t, core)
 	allowed := true
-	method := harnessRemoteDaemonMethod(func(context.Context, *DaemonCall) bool { return allowed }, nil, nil)
+	method := newHarnessDaemonRemote(func(context.Context, *DaemonCall) bool { return allowed }, nil, nil).method()
 	done := make(chan struct{})
 	defer close(done)
 	call := &DaemonCall{Sidecar: core, Network: "example", NetworkId: *core.NetworkId(), SessionDone: done, Confirmed: true, Hello: &DaemonHello{PeerPid: 18}}

@@ -27,6 +27,7 @@ type harnessDaemonRemote struct {
 	presence func(*Sidecar) SidecarPresenceCheck
 	lock     sync.Mutex
 	controls map[harnessDaemonRemoteOwner]*HarnessRemoteControl
+	reviews  map[*HarnessRemoteControl]harnessDeviceDecision
 	person   func(context.Context, *DaemonCall) bool
 }
 
@@ -68,6 +69,7 @@ func (self *harnessDaemonRemote) control(call *DaemonCall) *HarnessRemoteControl
 		cancel()
 		self.lock.Lock()
 		delete(self.controls, key)
+		delete(self.reviews, control)
 		self.lock.Unlock()
 		control.Close()
 	}()
@@ -88,7 +90,14 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 	if !self.admitted(ctx, call) {
 		return nil, ErrHarnessPersonOnly
 	}
-	result, err := control.Call(ctx, params)
+	var result any
+	var err error
+	switch params.Operation {
+	case HarnessDeviceManage, HarnessDeviceContinue:
+		result, err = self.device(ctx, call, control, params)
+	default:
+		result, err = control.Call(ctx, params)
+	}
 	if !self.admitted(ctx, call) {
 		return nil, ErrHarnessPersonOnly
 	}
@@ -98,10 +107,14 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 	return result, nil
 }
 
+// A single connection owns the read side and its confirmed dispatch.
+func newHarnessDaemonRemote(person func(context.Context, *DaemonCall) bool, presence func(*Sidecar) SidecarPresenceCheck, hosted func() []DaemonNetwork) *harnessDaemonRemote {
+	return &harnessDaemonRemote{reviews: map[*HarnessRemoteControl]harnessDeviceDecision{}, controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person, presence: presence, hosted: hosted}
+}
+
 // Use only the existing local, confirmed network control path.
-func harnessRemoteDaemonMethod(person func(context.Context, *DaemonCall) bool, presence func(*Sidecar) SidecarPresenceCheck, hosted func() []DaemonNetwork) *DaemonMethod {
-	server := &harnessDaemonRemote{controls: map[harnessDaemonRemoteOwner]*HarnessRemoteControl{}, person: person, presence: presence, hosted: hosted}
-	return &DaemonMethod{Name: HarnessDaemonMethodRemote, Network: true, Confirm: true, Handler: server.handle}
+func (self *harnessDaemonRemote) method() *DaemonMethod {
+	return &DaemonMethod{Name: HarnessDaemonMethodRemote, Network: true, Confirm: true, Handler: self.handle}
 }
 
 // Pin the confirmed control to the actual process. A recycled PID, an

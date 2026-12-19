@@ -34,14 +34,17 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	// the Harness in the terminal (§7.11), its RPC and management (§7.10), and its history (§24.6, §24.7, §24.10)
 	{form: "harness --agent --model --json", owner: "HARN-M11-09"},
 	{form: "harness --enclave", owner: "HARN-M14-03"},
+	{form: "harness --device", owner: "HARN-M14-08"},
 	{form: "harness rpc --session --new", owner: "HARN-M14-02"},
 	{form: "harness rpc --manage", owner: "HARN-M14-02"},
 	{form: "harness ls --enclave --live --json", owner: "HARN-M14-04"},
+	{form: "harness ls --device --live --json", owner: "HARN-M14-08"},
 	{form: "harness export", owner: "CTXH-M11-05"},
 	{form: "harness runs --agent --size", owner: "CTXH-M11-06"},
 	{form: "harness show --call", owner: "CTXH-M11-04"},
 	{form: "harness continue --at --model", owner: "CTXH-M11-05"},
 	{form: "harness continue --enclave", owner: "CTXH-M14-01"},
+	{form: "harness continue --device", owner: "HARN-M14-08"},
 	// the catalog, local models and the person's models key (§6.3, §6.5, §16.4)
 	{form: "models --local --tee --provider", owner: "INFER-M11-08"},
 	{form: "models show", owner: "HSTR-2"},

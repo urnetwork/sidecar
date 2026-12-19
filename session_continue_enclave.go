@@ -219,24 +219,24 @@ func (self *SessionEnclaveContinue) spend(id Id, key []byte) error {
 	if id == (Id{}) || key != nil && !validContinuationEffectKey(key) {
 		return ErrSessionEnclaveConfirm
 	}
-	if err := self.recordDecision(id.String(), id.Bytes()); err != nil || key == nil {
+	if err := recordContinuationDecision(self.decisions, id.String(), id.Bytes()); err != nil || key == nil {
 		return err
 	}
 	// A second write failing here burns the confirmation. Never infer
 	// permission to resume a partially recorded action.
-	return self.recordDecision(hex.EncodeToString(key), key)
+	return recordContinuationDecision(self.decisions, hex.EncodeToString(key), key)
 }
 
 // Both identifiers live in the same private store. Dashed ids cannot
 // collide with full-length lowercase keys.
-func (self *SessionEnclaveContinue) recordDecision(name string, value []byte) error {
-	if held, err := self.decisions.Open(name); err == nil {
+func recordContinuationDecision(decisions SidecarStore, name string, value []byte) error {
+	if held, err := decisions.Open(name); err == nil {
 		held.Close()
 		return ErrSessionEnclaveReplay
 	} else if !errors.Is(err, ErrSidecarStoreAbsent) {
 		return err
 	}
-	w, err := self.decisions.Create(name)
+	w, err := decisions.Create(name)
 	if err != nil {
 		return err
 	}

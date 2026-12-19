@@ -153,10 +153,15 @@ func harnessContinuationCommand(plan SessionContinuePlan) (*HarnessRpcCommand, e
 	if err != nil {
 		return nil, err
 	}
+	return harnessContinueSelectors(stamp, plan, plan.Enclave.AgentName)
+}
+
+// Both destination types carry only canonical selectors on the link.
+func harnessContinueSelectors(stamp string, plan SessionContinuePlan, agent string) (*HarnessRpcCommand, error) {
 	cmd := NewHarnessRpcCommand(stamp, HarnessRpcContinue)
 	if cmd.SetField("run", plan.RunId) != nil || cmd.SetField("at", plan.NodeId) != nil ||
 		cmd.SetField("act", plan.Act) != nil || cmd.SetField("model", plan.Model) != nil ||
-		plan.Enclave.AgentName != "" && cmd.SetField("agent", plan.Enclave.AgentName) != nil {
+		agent != "" && cmd.SetField("agent", agent) != nil {
 		return nil, ErrSessionEnclaveConfirm
 	}
 	return cmd, nil
@@ -165,11 +170,16 @@ func harnessContinuationCommand(plan SessionContinuePlan) (*HarnessRpcCommand, e
 // Require the exact version and canonical selectors at the receiver.
 // The authenticated peer supplies the person origin, never a line field.
 func harnessContinuationSpec(cmd *HarnessRpcCommand) (*SessionContinueSpec, Id, error) {
+	return harnessReadContinuation(cmd, "ur:continue:1:")
+}
+
+// The receiver supplies the exact domain for its own endpoint type.
+func harnessReadContinuation(cmd *HarnessRpcCommand, domain string) (*SessionContinueSpec, Id, error) {
 	if cmd == nil || cmd.Type != HarnessRpcContinue || harnessOriginCheck(cmd.Origin) != nil ||
 		cmd.Origin.Kind != HarnessOriginPerson {
 		return nil, Id{}, ErrSessionEnclaveConfirm
 	}
-	frame, ok := strings.CutPrefix(cmd.Id, "ur:continue:1:")
+	frame, ok := strings.CutPrefix(cmd.Id, domain)
 	text, digest, split := strings.Cut(frame, ":")
 	confirmation, valid := harnessWatchId(text)
 	if !ok || !split || !valid || len(digest) != 2*sha256.Size || strings.ToLower(digest) != digest {
@@ -245,6 +255,9 @@ func harnessContinuationFrame(cmd *HarnessRpcCommand) (*SessionContinueSpec, Id,
 // The guest checks admission before reading its own vault. Recompute the
 // review from that vault, then recheck it at the durable spend and start.
 func (self *HarnessRpcServer) continueHere(ctx context.Context, link HarnessAttachLink, peer Id, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+	if command != nil && strings.HasPrefix(command.Id, harnessDeviceContinuePrefix) {
+		return self.continueOnDevice(ctx, link, peer, command)
+	}
 	spec, confirmation, key, err := harnessContinuationFrame(command)
 	if err != nil || !self.mayListAgents(ctx, link, peer) {
 		return nil, ErrSessionContinueEnclave

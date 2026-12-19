@@ -1,0 +1,143 @@
+// The terminal pins a device from the signed roster (QD-1415). No
+// session bytes, history or SSH keys accompany these commands.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// Reuse one control connection for the review and confirmed request.
+type urHarnessDeviceClient interface {
+	Call(context.Context, string, any, bool, any) error
+}
+
+// An explicitly empty destination must never select the local machine.
+func urHarnessDeviceSelector(opts docopt.Opts) (string, error) {
+	device, selected := opts["--device"].(string)
+	enclave, other := opts["--enclave"].(string)
+	if selected && (other || device == "" || strings.TrimSpace(device) != device || strings.ContainsAny(device, "/\\:\x00\r\n")) ||
+		other && strings.TrimSpace(enclave) == "" {
+		return "", sidecar.ErrHarnessRpcRefused
+	}
+	return device, nil
+}
+
+// Only the two operations following tty consent take the confirmed path.
+func (self *urCli) deviceHarnessCall(ctx context.Context, client urHarnessDeviceClient, network, operation string, request *sidecar.HarnessDeviceRequest, out any) error {
+	body, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	params := &sidecar.HarnessRemoteParams{Network: network, Operation: operation, Body: body}
+	method := sidecar.HarnessDaemonMethodDeviceRead
+	confirmed := operation == sidecar.HarnessDeviceContinue || operation == sidecar.HarnessDeviceManage
+	if confirmed {
+		method = sidecar.HarnessDaemonMethodRemote
+	}
+	call, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
+	defer cancel()
+	return client.Call(call, method, params, confirmed, out)
+}
+
+// The display must identify the requested name or exact id.
+func urHarnessSelectedDevice(target sidecar.HarnessDeviceTarget, selector string) bool {
+	return target.Network != (sidecar.Id{}) && target.Member != (sidecar.Id{}) && target.Device != (sidecar.Id{}) &&
+		target.Caller != (sidecar.Id{}) && target.Device != target.Caller && selector != "" && (selector == target.Device.String() || selector == target.Name)
+}
+
+// Resolve locally, then ask before contacting the selected device.
+func (self *urCli) manageHarnessDevice(ctx context.Context, client urHarnessDeviceClient, tty urTty, network, device string) (string, *sidecar.HarnessRemoteReply, error) {
+	request := &sidecar.HarnessDeviceRequest{Selector: device}
+	target := &sidecar.HarnessDeviceTarget{}
+	if err := self.deviceHarnessCall(ctx, client, network, sidecar.HarnessDeviceSelect, request, target); err != nil {
+		return "", nil, err
+	}
+	if !urHarnessSelectedDevice(*target, device) {
+		return "", nil, sidecar.ErrHarnessRpcRefused
+	}
+	fmt.Fprintf(tty, "Attach to an existing agent on device %q (%s), network %q (%s)? [y/N] ", target.Name, target.Device, network, target.Network)
+	answer, err := tty.readLine()
+	if err != nil {
+		return "", nil, err
+	}
+	if !strings.EqualFold(answer, "y") && !strings.EqualFold(answer, "yes") {
+		return "", nil, sidecar.ErrHarnessRpcRefused
+	}
+	request.Target = target
+	reply := &sidecar.HarnessRemoteReply{}
+	if err := self.deviceHarnessCall(ctx, client, network, sidecar.HarnessDeviceManage, request, reply); err != nil {
+		return "", nil, err
+	}
+	return "device:" + target.Device.String(), reply, nil
+}
+
+// A remote continuation cannot start without the controlling terminal.
+func (self *urCli) continueHarnessDevice(ctx context.Context, network, device string, spec *sidecar.SessionContinueSpec) error {
+	tty, err := self.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	defer tty.Close()
+	dial, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
+	client, err := self.connectDaemon(dial, self.hello(sidecar.DaemonModeControl), nil)
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return self.confirmDeviceContinuation(ctx, client, tty, network, device, spec)
+}
+
+// Keep the destination, source, marks and model bound to this exact
+// review. There is no retry or local fallback.
+func (self *urCli) confirmDeviceContinuation(ctx context.Context, client urHarnessDeviceClient, tty urTty, network, device string, spec *sidecar.SessionContinueSpec) error {
+	request := &sidecar.HarnessDeviceRequest{Selector: device, Spec: spec}
+	review := &sidecar.HarnessDeviceReview{}
+	if err := self.deviceHarnessCall(ctx, client, network, sidecar.HarnessDevicePreview, request, review); err != nil {
+		return err
+	}
+	plan, target := review.Plan, review.Target
+	act := spec.Act
+	if act == "" {
+		act = sidecar.SessionContinueActContinue
+	}
+	if review.ConfirmationId == (sidecar.Id{}) || !urHarnessSelectedDevice(target, device) || plan.RunId != spec.RunId ||
+		plan.NodeId == (sidecar.Id{}) || plan.AgentId == (sidecar.Id{}) || plan.EntryId == (sidecar.Id{}) || plan.Model == "" ||
+		plan.Act != act || review.AgentName != spec.Name || spec.Model != "" && spec.Model != plan.Model ||
+		plan.Enclave != nil || plan.Live || plan.LiveUnknown != "" {
+		return sidecar.ErrSessionEnclaveConfirm
+	}
+	fmt.Fprintf(tty, "Device %q (%s) on network %q (%s)\nMember %s, caller %s\nSource agent %s, new name %q\n", target.Name, target.Device, network, target.Network, target.Member, target.Caller, plan.AgentId, review.AgentName)
+	fmt.Fprintf(tty, "Private: %t, tainted: %t, limited use: %t\n", plan.Private, plan.Tainted, plan.LimitedUse)
+	visible := plan
+	visible.Model = sidecar.HarnessSanitizeLine(visible.Model)
+	visible.PreviousModel = sidecar.HarnessSanitizeLine(visible.PreviousModel)
+	printUrHarnessContinuePlan(tty, &visible)
+	fmt.Fprintf(tty, "Start on device %s with model %q? [y/N] ", target.Device, plan.Model)
+	answer, err := tty.readLine()
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(answer, "y") && !strings.EqualFold(answer, "yes") {
+		self.printf("nothing was started\n")
+		return nil
+	}
+	request.Review = review
+	result := &sidecar.SessionContinued{}
+	if err := self.deviceHarnessCall(ctx, client, network, sidecar.HarnessDeviceContinue, request, result); err != nil {
+		return err
+	}
+	if result.Plan == nil || *result.Plan != plan || result.NewRunId == (sidecar.Id{}) || result.NewRunId == plan.RunId ||
+		result.AgentId == (sidecar.Id{}) || result.Name == "" {
+		return sidecar.ErrSessionContinueRefused
+	}
+	self.printf("agent %q (%s) runs %s on device %s, continuing run %s\n", result.Name, result.AgentId, result.NewRunId, target.Device, plan.RunId)
+	return nil
+}

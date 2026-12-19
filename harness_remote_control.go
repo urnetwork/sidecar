@@ -261,6 +261,12 @@ func (self *harnessRemoteControlView) read() ([]json.RawMessage, error) {
 // agent id, verified against the selected session. A plain management
 // login never opens an editor or authorizes a different session.
 func (self *HarnessRemoteControl) open(ctx context.Context, p *HarnessRemoteParams) (*HarnessRemoteReply, error) {
+	return self.openChecked(ctx, p, nil)
+}
+
+// A device selected by the terminal must still be the same member's
+// device at admission. Other operations retain their own authorization.
+func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRemoteParams, admit func(*HarnessManagement) bool) (*HarnessRemoteReply, error) {
 	if p.Harness == "" || p.View != "" {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -321,6 +327,9 @@ func (self *HarnessRemoteControl) open(ctx context.Context, p *HarnessRemotePara
 			view.close()
 		}
 	}()
+	if admit != nil && (link == nil || !admit(link)) {
+		return nil, ErrHarnessRpcRefused
+	}
 	result := &HarnessRemoteReply{View: view.id.String(), Joined: joining}
 	if session != (Id{}) {
 		if pack != nil {

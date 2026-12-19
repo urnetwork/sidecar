@@ -24,6 +24,16 @@ func sshAgentManagement(link HarnessAttachLink) bool {
 		h.Origin.Kind == HarnessOriginPerson && harnessOriginCheck(h.Origin) == nil
 }
 
+// Ordinary devices and measured enclaves never share a continuation domain.
+const harnessDeviceContinuePrefix = "ur:continue-device:1:"
+
+// Require a signed person grant to an ordinary device. A requested
+// cross-member grant or a command channel can never satisfy this check.
+func harnessDeviceManagement(link HarnessAttachLink) bool {
+	d, ok := link.(*sshDeviceLink)
+	return ok && harnessSponsorPerson(d) && d.grant.enclave == nil && d.grant.login == "" && d.grant.requested == nil
+}
+
 // Preserve only the opaque id and the activity state to list or wait on
 // another member's agent. Even sorting by a private name could reveal it.
 func harnessRequestedAgent(row HarnessManageAgent) HarnessManageAgent {
