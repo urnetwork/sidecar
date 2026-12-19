@@ -5829,6 +5829,14 @@ Every tool whose service needs a disclosure the person has not acknowledged answ
 
 ### 15.3 The sdk
 
+**Apple SDK dependencies (QD-2230).** Keep the extension’s entire dependency graph free of YAML. The full app may link `gopkg.in/yaml.v3` only through the native sidecar root for these three uses.
+
+- `harnessParseFile` in `harness_outcome_parse.go` checks the syntax of a completed file (§31.7).
+- `importDeclaredSkill` in `program_import_detect.go` checks a skill’s declared name and conflicts (§43.6).
+- `templateMergeConfig` in `program_template_preview.go` merges existing configuration for the reviewed migration (§41.7).
+
+Check the active graph and the functions that use the parser. Reject additional importers, renamed or wider uses, hidden calls through helpers and any extension dependency on YAML. SDK runtime code may neither import nor parse YAML. Check the license reader and its local list helpers separately as a unit that uses only the standard library. Refresh each app’s license catalog offline from its actual dependencies and keep sidecar’s declarations accurate for each build. Preserve license parity, notices, packaging, size, FIPS and release checks.
+
 When the corresponding screens are ready, `HarnessRuns()` supplies offers, start, list, steer, stop, answer and a listener for T4 and T19–T22. Multiple matches require a choice. Show where a prompt waits and preserve the full harness disclosure. A planned screen or controller cannot qualify an adapter.
 
 **Planned program controller (CA-120).** DESIGN §18.5 gives the proposed `Programs()` calls and review pairs. They enter the inventory only after SDK declaration.
@@ -23532,6 +23540,7 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 - **QD-2227 · Reopen after loss (§§11.4, 11.7, 20.5, 24.7, QD-2094).** Keep a separate sealed witness for each held-open run in its owner’s vault. Require verified loss and revocation, immediate successor admission, the original standing card, lease observation for the full term and one compare-and-swap against the verified path version. Start a fresh idle continuation with the same agent, card and restrictions. Test mixed open and closed runs, grouping, marks, changed or missing proof, contention and replay. This grants no restart, listener or external permission.
 - **QD-2228 · Continue on another device (§§7.10, 24.7, QD-1415, QD-2091–92).** Require a fresh personal terminal review of the exact device belonging to the same member, a distinct command id over signed management, independent plan reconstruction and durable one-use confirmation. Refuse ambiguous, missing, stale or changed targets, control identity, role or scope, unsupported peers, interrupted receipts and replay across restarts. Preserve separate enclave and kind 24 rules. No new tool, Worker or generic session authority.
 - **QD-2229 · Prove provider loss (§§11.11–12, 24.7, QD-2227).** Record the exact verified provider observation under kind 57 at revocation. Protective revocation proceeds even if recording fails. Require that signed observation, the signed LOST revocation and the later authorized admission independently before reopening. Check each missing or conflicting input and stale grants. Keep provisioning, restart authority and wire formats unchanged.
+- **QD-2230 · YAML in the full Apple app (§§15.3, 31.7, 41.7, 43.6, QD-2200).** Limit the existing parser to the three named native checks in §15.3. Keep YAML out of the extension graph and SDK runtime code. Check the license reader and its helpers independently. Retain all native features, offline per-app catalogs, original failures, independent repeats and merged checks. No new parser, download, site change or release approval.
 
 ## Appendix C. Glossary
 
