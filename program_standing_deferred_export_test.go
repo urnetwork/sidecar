@@ -64,3 +64,22 @@ func CheckScheduledJournalForTest(t *testing.T, record *SidecarRecord, journal *
 		t.Fatal("accepted a different schedule", err)
 	}
 }
+
+// An unreadable entry prevents a signed origin proof even if the surrounding
+// snapshot was previously complete. No storage or network is consulted.
+func TestProgramStandingMissingJournalHeaders(t *testing.T) {
+	for _, entry := range []*RecordReadEntry{nil, {}, {Header: &StoredRecordHeader{}}} {
+		if programScheduleHasHeader(entry) {
+			t.Fatal("catalog assumed an unreadable kind")
+		}
+		reader := &RecordReader{logs: map[Id]*recordReadLog{}}
+		vault := NewId()
+		log := reader.readLog(vault)
+		log.complete = true
+		log.ordered = []*RecordReadEntry{entry}
+		view := &programScheduleView{record: &SidecarRecord{reader: reader}, vaultId: vault, catalog: &programScheduleCatalog{revision: log.searchRevision}}
+		if err := view.scheduledRoot(t.Context(), NewId(), NewId(), NewId(), NewId()); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
+			t.Fatalf("missing header accepted or misclassified %v", err)
+		}
+	}
+}
