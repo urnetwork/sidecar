@@ -384,9 +384,7 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 // The only pick-up point for an idle adapter. The identity of the relay
 // comes from the current server's map, never a caller-supplied string.
 func (self *AttachedHarnessHost) Next(ctx context.Context, relay *AttachedHarnessRelay, name, path string, ready bool) (*AttachedDelivery, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.nextWithLock(ctx, relay, name, path, ready, nil)
+	return self.nextOnRoute(ctx, relay, name, path, ready, nil)
 }
 
 // Only the watcher that supplied this path may use it to start a run.

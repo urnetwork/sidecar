@@ -113,6 +113,11 @@ func (self *AttachedHarnessHost) Working(ctx context.Context, relay *AttachedHar
 func (self *AttachedHarnessHost) Complete(ctx context.Context, relay *AttachedHarnessRelay, name, path string, id AgentThreadId, text, reason, limit string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.completeWithLock(ctx, relay, name, path, id, text, reason, limit)
+}
+
+// Seal a terminal answer under the same lock as the attempted handoff.
+func (self *AttachedHarnessHost) completeWithLock(ctx context.Context, relay *AttachedHarnessRelay, name, path string, id AgentThreadId, text, reason, limit string) error {
 	vault, session, held, card, _, err := self.active(ctx, relay, name, path)
 	if err != nil {
 		return err

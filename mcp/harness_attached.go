@@ -26,14 +26,15 @@ type mcpAttachedKey struct {
 // Only the daemon holds these bindings. A relay can end before its hooks
 // do and SessionStart can precede initialization of its MCP client.
 type mcpAttachedBindings struct {
-	// No process adapter is installed without verified release evidence.
-	appOwner  sidecar.AttachedSessionCommand
-	watchers  map[<-chan struct{}]*attachedWatchConnection
-	queue     *sidecar.HarnessSessionQueue
-	stateLock sync.Mutex
-	hosts     map[sidecar.Id]*sidecar.AttachedHarnessHost
-	relays    map[*McpSession]*sidecar.AttachedHarnessRelay
-	starts    map[mcpAttachedKey]*sidecar.AttachedHarnessHook
+	// Each command is bound to one live relay and one confirmed installation.
+	commands     *attachedSessionCommands
+	observations map[*sidecar.AttachedHarnessRelay]*attachedObservationQueue
+	watchers     map[<-chan struct{}]*attachedWatchConnection
+	queue        *sidecar.HarnessSessionQueue
+	stateLock    sync.Mutex
+	hosts        map[sidecar.Id]*sidecar.AttachedHarnessHost
+	relays       map[*McpSession]*sidecar.AttachedHarnessRelay
+	starts       map[mcpAttachedKey]*sidecar.AttachedHarnessHook
 }
 
 // The two MCP handshake revisions represent clientInfo in different places.
@@ -74,8 +75,14 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 	}
 	key := mcpAttachedKey{network: networkId, process: session.caller.harness, binary: hello.Harness}
 	bindings := &self.attached
+	var observation *attachedObservation
 	bindings.stateLock.Lock()
-	defer bindings.stateLock.Unlock()
+	defer func() {
+		bindings.stateLock.Unlock()
+		if observation != nil {
+			observation.run(ctx)
+		}
+	}()
 	if session.attachedClosed {
 		return
 	}
@@ -132,7 +139,7 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 	bindings.relays[session] = relay
 	if event := bindings.starts[key]; event != nil {
 		delete(bindings.starts, key)
-		host.Observe(ctx, relay, event)
+		observation = bindings.observe(host, relay, event, self.settings.Ingest)
 	}
 }
 
@@ -160,6 +167,10 @@ func (self *mcpAttachedBindings) remove(ctx context.Context, session *McpSession
 	relay := self.relays[session]
 	if relay != nil {
 		delete(self.relays, session)
+		if queue := self.observations[relay]; queue != nil {
+			queue.end()
+			delete(self.observations, relay)
+		}
 		self.hosts[relay.NetworkId].CloseRelay(ctx, relay)
 	}
 }
@@ -185,9 +196,9 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 		Idle:         event.Kind == HookEventSessionStart || event.Kind == HookEventStop || event.Kind == HookEventNotification && ingestPayloadString(payload, "notification_type") == "idle_prompt"}
 	if event.attached != nil && event.attached.run.networkId == networkId && event.attached.run.runId != (sidecar.Id{}) {
 		hook.RecordStart = event.attached.start
-		// Grok has no SessionStart. Ingest has already admitted its first
+		// Grok and Codex lack SessionStart. Ingest has admitted the first
 		// captured event under the same no-start rule as hook_bind.
-		if event.Harness == "grok" && event.Model != "" && event.Cwd != "" && !event.Unknown && !event.Drifted {
+		if (event.Harness == "grok" || event.Harness == "codex") && !hook.End && event.Model != "" && event.Cwd != "" && !event.Unknown && !event.Drifted {
 			hook.FirstCapture = true
 		}
 	} else if !hook.End {
@@ -209,11 +220,17 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 		hook.Paths = []string{"hook"}
 	}
 	bindings := &self.attached
+	var observation *attachedObservation
 	bindings.stateLock.Lock()
-	defer bindings.stateLock.Unlock()
+	defer func() {
+		bindings.stateLock.Unlock()
+		if observation != nil {
+			observation.run(ctx)
+		}
+	}()
 	for _, relay := range bindings.relays {
 		if relay.Process == key.process && relay.Binary == key.binary && relay.NetworkId == networkId {
-			bindings.hosts[networkId].Observe(ctx, relay, hook)
+			observation = bindings.observe(bindings.hosts[networkId], relay, hook, self.settings.Ingest)
 			return
 		}
 	}

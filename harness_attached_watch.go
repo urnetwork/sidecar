@@ -1,5 +1,8 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// A bounded wait on a confirmed local registration. Only the verified
+// App owner may consume a task without returning it to the waiter.
+
 package sidecar
 
 import (
@@ -14,7 +17,7 @@ import (
 // cannot name a path or inherit a different process's waiter.
 type AttachedHarnessWatch struct {
 	registration Id
-	owner        AttachedSessionCommand
+	owner        AttachedAppCommand
 	program      string
 	host         *AttachedHarnessHost
 	relay        *AttachedHarnessRelay
@@ -28,17 +31,26 @@ func (self *AttachedHarnessHost) BeginWatch(ctx context.Context, relay *Attached
 	return self.beginWatch(ctx, relay, session, nil, nil)
 }
 
+// The App resolves its own conversation and project independently of
+// the MCP handshake. Neither value may come from the watch request.
+type AttachedAppCommand interface {
+	AttachedSessionCommand
+	Session() string
+	Directory() string
+}
+
 // A companion is a distinct verified process, never an alternative output
 // format for a pull. Production builds supply no unverified owner.
 func (self *AttachedHarnessHost) BeginAppWatch(ctx context.Context, relay *AttachedHarnessRelay, session string, owner AttachedSessionCommand) (*AttachedHarnessWatch, error) {
-	if relay == nil || relay.Binary != "agy" || owner == nil || !relay.Process.Known() || relay.Process.StartMillis <= 0 {
+	app, ok := owner.(AttachedAppCommand)
+	if session != "" || relay == nil || relay.Binary != "agy" || !ok || !relay.Process.Known() || relay.Process.StartMillis <= 0 {
 		return nil, errAttachedSession
 	}
-	return self.beginWatch(ctx, relay, session, owner, nil)
+	return self.beginWatch(ctx, relay, session, app, nil)
 }
 
 // Only the process owner can attest the conversation's local executable.
-func (self *AttachedHarnessHost) beginWatch(ctx context.Context, relay *AttachedHarnessRelay, session string, owner AttachedSessionCommand, prior *AttachedHarnessWatch) (*AttachedHarnessWatch, error) {
+func (self *AttachedHarnessHost) beginWatch(ctx context.Context, relay *AttachedHarnessRelay, session string, owner AttachedAppCommand, prior *AttachedHarnessWatch) (*AttachedHarnessWatch, error) {
 	route, err := self.Route(ctx, relay, session)
 	if err != nil {
 		return nil, err
@@ -69,6 +81,9 @@ func (self *AttachedHarnessHost) beginWatch(ctx context.Context, relay *Attached
 	if ctx.Err() != nil || row == nil || row.relay != relay || row.watch != nil || row.session.Path != "hook" || route.Path != "hook" || row.hook.RecordStart == nil {
 		return nil, errAttachedSession
 	}
+	if owner != nil && !self.appConversation(row, owner) {
+		return nil, errAttachedSession
+	}
 	vault, err := self.vault()
 	if err != nil || !self.holdsSession(ctx, vault, row) || !vault.paths.enabled(relay.Binary, relay.Version, path) {
 		return nil, errAttachedSession
@@ -90,6 +105,21 @@ func (self *AttachedHarnessHost) beginWatch(ctx context.Context, relay *Attached
 	return watch, nil
 }
 
+// Check uniqueness under the host lock, including on renewals and
+// after any process lookup outside that lock.
+func (self *AttachedHarnessHost) appConversation(row *attachedHostSession, owner AttachedAppCommand) bool {
+	if row == nil || row.session == nil || row.relay == nil || row.hook.Directory == "" ||
+		row.hook.Directory != owner.Directory() || row.session.Session != owner.Session() {
+		return false
+	}
+	for _, other := range self.sessions {
+		if other != row && other.relay == row.relay {
+			return false
+		}
+	}
+	return true
+}
+
 // Copy both the session and its advertised row. A periodic poll may
 // still hold a reference to an earlier snapshot.
 func (self *AttachedHarnessHost) watchPath(row *attachedHostSession, watch *AttachedHarnessWatch) {
@@ -100,6 +130,10 @@ func (self *AttachedHarnessHost) watchPath(row *attachedHostSession, watch *Atta
 	if watch != nil {
 		session.Path = watch.path
 		current.hook.Paths = append(current.hook.Paths, watch.path)
+	}
+	if current.hook.ModelPath != "" && current.hook.ModelPath != session.Path {
+		current.hook.clearAdapterModels()
+		session.Models = attachedDeliveryModels(current.relay, &current.hook, session.Path)
 	}
 	current.watch = watch
 	current.session = &session
@@ -116,7 +150,8 @@ func (self *AttachedHarnessWatch) Current(route *AttachedHarnessRoute) bool {
 	if err != nil || !self.host.holdsSession(context.Background(), vault, row) {
 		return false
 	}
-	return row != nil && row.watch == self && row.relay == self.relay && route != nil && route.Session == self.session && route.Path == self.path && slices.Contains(row.hook.Paths, self.path)
+	return row != nil && row.watch == self && row.relay == self.relay && (self.owner == nil || self.host.appConversation(row, self.owner)) &&
+		route != nil && route.Session == self.session && route.Path == self.path && slices.Contains(row.hook.Paths, self.path)
 }
 
 // A monitor exit never cancels an admitted turn. Its ordinary hook
@@ -134,12 +169,10 @@ func (self *AttachedHarnessWatch) Close(ctx context.Context) error {
 
 // A waiter's next poll cannot redirect itself to another live waiter.
 func (self *AttachedHarnessWatch) Next(ctx context.Context) (*AttachedDelivery, error) {
-	self.host.stateLock.Lock()
-	defer self.host.stateLock.Unlock()
 	if self.path == "notification" || self.path == "sidecar" || ctx.Err() != nil {
 		return nil, errAttachedSession
 	}
-	return self.host.nextWithLock(ctx, self.relay, self.session, self.path, true, self)
+	return self.host.nextOnRoute(ctx, self.relay, self.session, self.path, true, self)
 }
 
 // End the shell only when there is a queued task. The next matching
@@ -191,12 +224,16 @@ func (self *AttachedHarnessWatch) Submit(ctx context.Context) (bool, error) {
 	}
 	self.host.stateLock.Lock()
 	defer self.host.stateLock.Unlock()
+	row := self.host.sessions[self.session]
+	if !self.host.appConversation(row, self.owner) || row.watch != self || row.registration != self.registration {
+		return false, errAttachedStale
+	}
 	task, err := self.host.nextWithLock(ctx, self.relay, self.session, self.path, true, self)
 	if err != nil || task == nil {
 		return false, err
 	}
-	row := self.host.sessions[self.session]
-	if ctx.Err() != nil || row == nil || row.watch != self || row.registration != self.registration || row.relay != self.relay {
+	row = self.host.sessions[self.session]
+	if ctx.Err() != nil || !self.host.appConversation(row, self.owner) || row.watch != self || row.registration != self.registration || row.relay != self.relay {
 		return false, errAttachedStale
 	}
 	vault, err := self.host.vault()
@@ -204,7 +241,10 @@ func (self *AttachedHarnessWatch) Submit(ctx context.Context) (bool, error) {
 		return false, errAttachedStale
 	}
 	if err := self.owner.Submit(ctx, self.relay.Process, program, []string{"send-message", self.session, "--", task.Text}); err != nil {
-		return false, err
+		// The API may have received the task. Never retry or let an
+		// unrelated Stop turn this attempt into a successful answer.
+		self.host.completeWithLock(ctx, self.relay, self.session, self.path, task.Thread, "", "delivery_unknown", "")
+		return false, errAttachedStale
 	}
 	return true, nil
 }

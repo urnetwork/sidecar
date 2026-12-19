@@ -10,11 +10,25 @@ import (
 
 // A local capture replacing the installed API. Never execute a process.
 type testAttachedCommand struct {
-	path    string
-	process ProcessIdentity
-	sent    [][]string
+	session   string
+	directory string
+	uncertain bool
+	path      string
+	process   ProcessIdentity
+	sent      [][]string
 }
 
+// Supply a fixed conversation independently of the watch request.
+func (self *testAttachedCommand) Session() string {
+	return self.session
+}
+
+// Only this synthetic project is covered by the configuration proof.
+func (self *testAttachedCommand) Directory() string {
+	return self.directory
+}
+
+// Refuse replacement of the original process.
 func (self *testAttachedCommand) VerifiedPath(ctx context.Context, process ProcessIdentity, binary string) (string, error) {
 	if self.process != process {
 		return "", errAttachedSession
@@ -22,11 +36,15 @@ func (self *testAttachedCommand) VerifiedPath(ctx context.Context, process Proce
 	return self.path, nil
 }
 
+// Simulate a lost reply after the adapter received its one message.
 func (self *testAttachedCommand) Submit(ctx context.Context, process ProcessIdentity, path string, args []string) error {
 	if self.process != process || path != self.path {
 		return errAttachedSession
 	}
 	self.sent = append(self.sent, slices.Clone(args))
+	if self.uncertain {
+		return errAttachedStale
+	}
 	return nil
 }
 
@@ -83,7 +101,8 @@ func TestAttachedAppWatch(t *testing.T) {
 	if err := d.local.publish(ctx, "laptop", []*attachedSession{row}); err != nil {
 		t.Fatal(err)
 	}
-	owner := &testAttachedCommand{process: d.relay.Process, path: "/synthetic/agentapi"}
+	d.session.hook.Directory = "/synthetic/project"
+	owner := &testAttachedCommand{process: d.relay.Process, path: "/synthetic/agentapi", session: row.Session, directory: d.session.hook.Directory}
 	if _, err := d.host.BeginAppWatch(ctx, d.relay, "", owner); err == nil {
 		t.Fatal("open release admitted")
 	}
