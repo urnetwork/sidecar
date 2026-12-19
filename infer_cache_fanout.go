@@ -111,7 +111,7 @@ func (self *inferCacheFanout) head(call *InferCall, minimum int64) (inferCacheHe
 // Join an in-flight first call, or start one. A cancelled follower does
 // not release the others. The first timeout releases all of them.
 func (self *inferCacheFanout) enter(ctx context.Context, call *InferCall, p95 time.Duration) (func(), error) {
-	if self == nil || self.settings.MaxFirstTokenWait <= 0 {
+	if self == nil || self.settings.MaxFirstTokenWait <= 0 || call != nil && call.Request != nil && call.Request.cacheBypassFanout {
 		return nil, nil
 	}
 	key, ok := self.head(call, self.settings.MinPrefixTokens)
@@ -149,6 +149,12 @@ func (self *inferCacheFanout) enter(ctx context.Context, call *InferCall, p95 ti
 	remaining := active.limit - self.clock.Now().Sub(active.start)
 	if remaining <= 0 {
 		release()
+		return nil, ctx.Err()
+	}
+	if wait := call.Request.cacheWait; wait != nil {
+		if err := wait(ctx, active.start.Add(active.limit), active.done, release); err != nil {
+			return nil, err
+		}
 		return nil, ctx.Err()
 	}
 	stop := self.clock.AfterFunc(remaining, release)

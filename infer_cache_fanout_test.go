@@ -168,3 +168,50 @@ func TestInferCacheFanoutIsolation(t *testing.T) {
 		t.Fatal("completed head retained")
 	}
 }
+
+// The Harness observes a single follower's deadline. A hedge never
+// waits on its own first call, nor does it release that head for others.
+func TestInferCacheFanoutWait(t *testing.T) {
+	clock := newHarnessTestClock()
+	table := newInferCacheFanout(nil, clock)
+	run := NewId()
+	one := testInferCacheFanoutCall(run, 60000, "first")
+	first := clock.Now()
+	leader, err := table.enter(t.Context(), one, 7*time.Second)
+	if err != nil || leader == nil {
+		t.Fatal("leader", err)
+	}
+	defer leader()
+	follower := testInferCacheFanoutCall(run, 60000, "next")
+	waits := 0
+	follower.Request.cacheWait = func(ctx context.Context, deadline time.Time, done <-chan struct{}, release func()) error {
+		waits++
+		if !deadline.Equal(first.Add(7 * time.Second)) {
+			t.Fatalf("leader deadline %v", deadline)
+		}
+		select {
+		case <-done:
+			t.Fatal("released before the wait")
+		default:
+		}
+		release()
+		select {
+		case <-done:
+		default:
+			t.Fatal("deadline did not release the followers")
+		}
+		return nil
+	}
+	for _, hedge := range []bool{true, false} {
+		follower.Request.cacheBypassFanout = hedge
+		if end, err := table.enter(t.Context(), follower, 4*time.Second); err != nil || end != nil {
+			t.Fatalf("another leader on the same prefix %v %v", hedge, err)
+		}
+		if hedge && (waits != 0 || len(table.active) != 1) {
+			t.Fatal("hedge interfered with warmup")
+		}
+	}
+	if waits != 1 || len(table.active) != 0 {
+		t.Fatal("did not record a single follower")
+	}
+}

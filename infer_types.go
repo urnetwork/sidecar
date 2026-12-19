@@ -14,6 +14,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"math/bits"
 	"time"
@@ -180,6 +181,9 @@ type InferRequest struct {
 	// Catalog or measured first-token p95 for this model and prompt band.
 	// Never taken from a caller's JSON or persisted into a session.
 	cacheFirstTokenP95 time.Duration
+	// A hedge already waited on this prefix. A Harness follower records K-140.
+	cacheBypassFanout bool
+	cacheWait         func(context.Context, time.Time, <-chan struct{}, func()) error
 	// Local program and template identity for start-to-start prediction.
 	cacheProgramId Id
 	cacheTaskType  string
