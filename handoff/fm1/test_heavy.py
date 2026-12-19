@@ -1,5 +1,6 @@
 """Run the admission wrapper on private pools with synthetic commands."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import shutil
@@ -95,6 +96,39 @@ class AdmissionTest(unittest.TestCase):
         self.finish("two", two, 6)
         self.until(lambda: len(self.starts()) == 3)
         self.assertEqual(self.starts(), ["one", "two", "three"])
+        self.finish("three", three)
+
+    def test_finite_submission_waits_for_its_slot(self):
+        """A released caller keeps its original position and gate until command exit."""
+        one = self.start("one")
+        self.until(lambda: self.starts() == ["one"])
+        attempt = self.root / "finite"
+        runner = Path(__file__).with_name("check-run").resolve()
+        command = ('echo two >> starts\n'
+                   'while [ ! -e release-two ]; do (( SECONDS < 30 )) || exit 1; sleep 0.05; done\n'
+                   'exit 13')
+        try:
+            client = subprocess.run([runner, "--detach", attempt, "/bin/bash", self.runner,
+                                     "/bin/bash", "-c", command], env=dict(os.environ, HEAVY_POOL=""),
+                                    cwd=self.root, capture_output=True, text=True, timeout=15)
+            self.assertEqual(client.returncode, 0, client.stderr)
+            reply = json.loads(client.stdout)
+            self.assertEqual(reply["state"], "accepted")
+            queue = self.stack / "scratch/heavy-order"
+            self.until(lambda: any(queue.glob(f"waiting.arrival.{reply['pid']}.*")))
+            three = self.start("three")
+            self.queued(three)
+            self.assertEqual(self.starts(), ["one"])
+            self.finish("one", one)
+            self.until(lambda: len(self.starts()) == 2)
+            self.assertEqual(self.starts(), ["one", "two"])
+            self.assertFalse((attempt / "result.json").exists())
+        finally:
+            (self.root / "release-two").touch()
+        self.until(lambda: (attempt / "result.json").exists())
+        result = json.loads((attempt / "result.json").read_text())
+        self.assertEqual((result["state"], result["exit"]), ("finished", 13))
+        self.until(lambda: self.starts() == ["one", "two", "three"])
         self.finish("three", three)
 
     def test_live_capacity_and_pools(self):

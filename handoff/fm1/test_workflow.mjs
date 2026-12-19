@@ -18,6 +18,7 @@ for (const file of readdirSync(scripts)) {
 
 // Fail on unexpected calls, including retries of already delivered work.
 async function run(file, args, replies) {
+  const events = []
   const calls = []
   const agent = async (prompt, options) => {
     calls.push({prompt, ...options})
@@ -26,10 +27,10 @@ async function run(file, args, replies) {
     if (reply instanceof Error) throw reply
     return reply
   }
-  const result = await compile(file)(args, agent, () => {}, () => {},
+  const result = await compile(file)(args, agent, message => events.push(message), () => {},
     tasks => Promise.all(tasks.map(task => task())))
   assert.equal(replies.length, 0)
-  return {result, calls}
+  return {result, calls, events}
 }
 
 const args = {lane: '67-plans', expectItems: 1}
@@ -230,6 +231,17 @@ test('a malformed claim is read again before a batch number or member is used', 
   assert.equal(calls.filter(c => c.phase === 'Batch').length, 1)
 })
 
+test('case variants of reserved names never reach a writer', async () => {
+  const board = await run(lane, args, [
+    {...ready, items: [{...item, tracks: ['VaUlt']}]}, ready, report, receipt, done,
+  ])
+  assert.deepEqual(board.calls.map(c => c.phase), ['Load', 'Load', 'Deliver', 'Verify', 'Load'])
+  const queue = await run(lander, {}, [
+    {...claimed, tracks: ['VAULT']}, claimed, integrated, audited, finished,
+  ])
+  assert.deepEqual(queue.calls.map(c => c.phase), ['Claim', 'Claim', 'Batch', 'Verify', 'Claim'])
+})
+
 test('all roles inherit the host model at xhigh, ignoring old launch settings', async () => {
   const stale = {model: 'old-provider', effort: 'low'}
   const {calls} = await run(lane, {...args, ...stale}, [ready, report, receipt, done])
@@ -336,4 +348,146 @@ test('each direct entry point is generated from the same runner and role objecti
   for (const name of direct) {
     assert.equal(readFileSync(new URL(name + '.js', scripts), 'utf8'), render(name))
   }
+})
+
+test('unchanged waits stay quiet and a changed blocker still reaches the coordinator', async () => {
+  const waiting = (...waitFor) => ({...ready, items: [{...item, waitFor}]})
+  const {calls, events, result} = await run(lane, args, [
+    waiting('sdk', 'server'), waiting('server', 'sdk'), waiting('sdk'), waiting('sdk'),
+    ready, report, receipt, done,
+  ])
+  assert.equal(events.length, 2)
+  assert.match(events[0], /server/)
+  assert.match(events[1], /waiting for sdk$/)
+  assert.ok(calls.slice(1, 5).every(c => c.prompt.includes('--wait-minutes 9')))
+  assert.deepEqual(calls.filter(c => c.phase !== 'Load').map(c => c.phase), ['Deliver', 'Verify'])
+  assert.deepEqual(result.results.map(r => r.track), ['child'])
+})
+
+test('a dependency that returns after work resumed is a new blocker', async () => {
+  const waiting = {...ready, items: [{...item, waitFor: ['provider']}]}
+  const {events, calls} = await run(lane, args, [waiting, ready, report, receipt, waiting, done])
+  assert.deepEqual(events, Array(2).fill('67-plans waiting for provider'))
+  assert.equal(calls.filter(c => c.phase === 'Verify').length, 1)
+})
+
+test('delivery prompts relay events and keep complete evidence on disk', async () => {
+  const jobs = [
+    run(lane, args, [ready, report, receipt, done]),
+    run(lander, {}, [claimed, integrated, audited, finished]),
+    run(fold, {}, Array.from({length: 10}, (_, i) => checkedFold(i + 20))),
+    ...direct.map(name => {
+      const count = name === 'tip-fix-1200' ? 4 : 1
+      return run(name + '.js', {}, [...Array(count).fill(report), ...Array(count).fill(accepted)])
+    }),
+  ]
+  for (const {calls} of await Promise.all(jobs)) {
+    const writers = calls.filter(c => !['Load', 'Claim', 'Verify'].includes(c.phase))
+    assert.ok(writers.length)
+    for (const {prompt, effort} of writers) {
+      assert.equal(effort, 'xhigh')
+      assert.match(prompt, /long interruptible waits/)
+      assert.match(prompt, /changed blockers/)
+      assert.match(prompt, /full evidence on disk/)
+    }
+    assert.ok(calls.some(c => c.phase === 'Verify'))
+  }
+})
+
+test('private inputs permit implementation while delivery stays dependent', async () => {
+  const projected = {...item, waitFor: ['child-input'], implementationWaitFor: []}
+  const wait = {status: 'waiting', waitingOn: ['child-input'], ownerHolds: []}
+  const state = {...ready, items: [projected]}
+  const {calls, result} = await run(lane, {...args, waitMinutes: 0}, [state, wait, missing, state])
+  const prompt = calls.find(c => c.phase === 'Deliver').prompt
+  assert.match(prompt, /Implementation only/)
+  assert.match(prompt, /child-input/)
+  assert.match(prompt, /focused/)
+  assert.match(prompt, /queue/i)
+  assert.equal(result.stalled[0].track, 'child')
+})
+
+test('an outstanding implementation dependency still waits', async () => {
+  const held = {...item, waitFor: ['provider', 'child-input'], implementationWaitFor: ['provider']}
+  const {calls, events} = await run(lane, {...args, waitMinutes: 0}, [{...ready, items: [held]}])
+  assert.equal(calls.length, 1)
+  assert.deepEqual(events, ['67-plans waiting for provider'])
+})
+
+test('implementation resumes delivery when all original dependencies clear', async () => {
+  const projected = {...item, waitFor: ['input'], implementationWaitFor: []}
+  const wait = {status: 'waiting', waitingOn: ['input'], ownerHolds: []}
+  const {calls, result} = await run(lane, args, [
+    {...ready, items: [projected]}, wait, missing, ready, report, receipt, done,
+  ])
+  const work = calls.filter(c => c.phase === 'Deliver')
+  assert.match(work[0].prompt, /Implementation only/)
+  assert.match(work[1].prompt, /Finish child in lane/)
+  assert.equal(result.stalled.length, 0)
+  assert.equal(result.results.length, 2)
+})
+
+test('only the coordinator and lander can approve an early handoff, still outstanding', async () => {
+  const projected = {...item, waitFor: ['parent'], implementationWaitFor: []}
+  const {calls, result} = await run(lane, args, [{...ready, items: [projected]}, report, receipt, done])
+  assert.match(calls[1].prompt, /QD-2167/)
+  assert.match(calls[1].prompt, /coordinator and sole lander/)
+  assert.match(calls[2].prompt, /outstanding/)
+  assert.match(calls[2].prompt, /QD-2167/)
+  assert.equal(result.results[0].receipt.status, 'queued')
+})
+
+test('ordinary claims stop before an unready or split group and preserve earlier receipts', async () => {
+  const {calls} = await run(lander, {}, [claimed, integrated, audited, finished])
+  const claim = calls[0].prompt
+  assert.match(claim, /QD-2167/)
+  assert.match(claim, /receiving ancestry/)
+  assert.match(claim, /complete.*FIFO prefix/)
+  assert.match(claim, /--max N --minutes 0 --json/)
+  assert.match(claim, /QD-1999/)
+  assert.doesNotMatch(claim, /--max 30 --minutes 9/)
+  assert.match(calls[1].prompt, /recheck.*membership/i)
+})
+
+test('a replacement candidate gets early checks and a complete independent recovery audit', async () => {
+  const gap = {missing: ['route coverage'], evidence: 'old candidate superseded'}
+  const {calls} = await run(lander, {}, [claimed, integrated, gap, integrated, audited, finished])
+  const attempts = calls.filter(c => c.phase === 'Batch')
+  assert.equal(attempts.length, 2)
+  for (const {prompt} of attempts) {
+    assert.match(prompt, /early.*frozen/i)
+    assert.match(prompt, /QD-2201/)
+    assert.match(prompt, /QD-2202/)
+    assert.match(prompt, /complete replacement coverage/i)
+  }
+  assert.match(attempts[1].prompt, /route coverage/)
+  for (const c of calls.filter(c => c.phase === 'Verify')) {
+    assert.match(c.prompt, /three consecutive/i)
+    assert.match(c.prompt, /superseded/i)
+    assert.match(c.prompt, /full.*pass/i)
+  }
+})
+
+test('lane delivery and evidence review distinguish failures from blocked checks', async () => {
+  const {calls} = await run(lane, args, [ready, report, receipt, done])
+  assert.match(calls[1].prompt, /independent failures/i)
+  assert.match(calls[1].prompt, /disjoint.*parallel/i)
+  assert.match(calls[1].prompt, /QD-2201/)
+  assert.match(calls[2].prompt, /blocked checks/i)
+  assert.match(calls[2].prompt, /three consecutive/i)
+})
+
+test('only superseded pending work may retire with evidence and all checks retained', () => {
+  const guide = readFileSync(new URL('./LANES.md', import.meta.url), 'utf8')
+  assert.doesNotMatch(guide, /Let a live job finish\./)
+  assert.match(guide, /QD-2202/)
+  assert.match(guide, /Only the verified owner.*specifically authorized pending request/)
+  assert.match(guide, /still waiting without admission/)
+  assert.match(guide, /Stop on ambiguity, drift or admission/)
+  assert.match(guide, /each affected configuration/)
+  assert.match(guide, /Reset the affected count on failure or relevant change/)
+  assert.match(guide, /no acceptance credit/i)
+  assert.match(guide, /slots.*locks/i)
+  assert.match(guide, /existing comparable passes/i)
+  assert.match(guide, /three consecutive/i)
 })
