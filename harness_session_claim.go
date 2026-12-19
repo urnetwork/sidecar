@@ -61,6 +61,17 @@ type sessionClaimVault struct {
 	enrollment *Id
 	swapped    <-chan struct{}
 	admitted   func(write bool) bool
+	// Only a verified external session uses the attached namespace. The
+	// binding is rechecked independently of this vault's own authority.
+	attached func(context.Context) bool
+}
+
+// Never let an adapter collide with a native run having the same 16 bytes.
+func (self *sessionClaimVault) path(runId Id) string {
+	if self.attached != nil {
+		return "session-claims/attached/" + runId.String()
+	}
+	return sessionClaimPath(runId)
 }
 
 // Only the current device can name its session vault and store.
@@ -122,7 +133,7 @@ func (self *sessionClaimVault) read(ctx context.Context, runId Id, settings *Har
 		return nil, 0, ErrSessionClaimUnavailable
 	}
 	buffer := &approvalNoticeBuffer{limit: settings.SessionClaimByteCount}
-	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: sessionClaimPath(runId), Fresh: true, NoWait: true, MaxByteCount: int64(settings.SessionClaimByteCount)}, buffer)
+	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: self.path(runId), Fresh: true, NoWait: true, MaxByteCount: int64(settings.SessionClaimByteCount)}, buffer)
 	if ctx.Err() != nil || !self.current(false) {
 		return nil, 0, ErrSessionClaimUnavailable
 	}
@@ -149,7 +160,7 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 	ctx, _ = self.repo.Client().http.withQueueEndpoint(ctx)
 	data, err := json.Marshal(&claim)
 	if err != nil || len(data) > settings.SessionClaimByteCount || !self.current(true) ||
-		claim.Holder != self.device || ctx.Err() != nil {
+		claim.Holder != self.device || !claim.Released && self.attached != nil && !self.attached(ctx) || ctx.Err() != nil {
 		return 0, ErrSessionClaimUnavailable
 	}
 	versioning := EvsVersioningKeepSetting
@@ -157,7 +168,7 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 		versioning = EvsVersioningOff
 	}
 	result, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
-		Path: sessionClaimPath(claim.RunId), Content: bytes.NewReader(data), IfVersion: &version,
+		Path: self.path(claim.RunId), Content: bytes.NewReader(data), IfVersion: &version,
 		Options: &EvsWriteOptions{Versioning: versioning},
 	}}})
 	if err != nil || result == nil || len(result.PathVersions) != 1 || result.PathVersions[0] <= version ||
@@ -171,6 +182,7 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 // Only successive fresh reads of an unchanged version for a full local term
 // can establish expiry. Forgetting an observation merely starts a new wait.
 type sessionClaimObservation struct {
+	attached   bool
 	enrollment *Id
 	swapped    <-chan struct{}
 	vaultId    Id
@@ -206,7 +218,7 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 		return Id{}, version, nil
 	}
 	seen, ok := self.observations[runId]
-	if ok && seen.enrollment == vault.enrollment && seen.swapped == vault.swapped && seen.vaultId == vault.repo.RepoId() &&
+	if ok && seen.attached == (vault.attached != nil) && seen.enrollment == vault.enrollment && seen.swapped == vault.swapped && seen.vaultId == vault.repo.RepoId() &&
 		seen.version == version && seen.claim == *claim && !now.Before(seen.since) {
 		if now.Sub(seen.since) >= time.Duration(claim.DurationMillis)*time.Millisecond {
 			return Id{}, version, nil
@@ -225,7 +237,7 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 			delete(self.observations, oldest)
 		}
 		self.observations[runId] = sessionClaimObservation{
-			enrollment: vault.enrollment, swapped: vault.swapped, vaultId: vault.repo.RepoId(),
+			attached: vault.attached != nil, enrollment: vault.enrollment, swapped: vault.swapped, vaultId: vault.repo.RepoId(),
 			version: version, claim: *claim, since: now,
 		}
 	}

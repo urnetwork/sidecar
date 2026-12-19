@@ -33,6 +33,15 @@ func (self *harnessSessionClaims) acquire(ctx context.Context, runId Id) (*harne
 	if self == nil {
 		return nil, nil
 	}
+	vault, err := self.openCurrent()
+	if err != nil {
+		return nil, err
+	}
+	return self.acquireIn(ctx, runId, vault)
+}
+
+// Acquire on the exact enrollment and namespace checked by the caller.
+func (self *harnessSessionClaims) acquireIn(ctx context.Context, runId Id, vault *sessionClaimVault) (*harnessSessionLease, error) {
 	settings := self.settings
 	term := settings.SessionClaimDuration
 	if term < time.Millisecond || term > settings.SessionClaimMaxDuration || term%time.Millisecond != 0 ||
@@ -40,8 +49,7 @@ func (self *harnessSessionClaims) acquire(ctx context.Context, runId Id) (*harne
 		settings.SessionClaimObservationCount <= 0 || settings.SessionClaimTimeout <= 0 {
 		return nil, ErrSessionClaimUnavailable
 	}
-	vault, err := self.openCurrent()
-	if err != nil || !vault.current(true) {
+	if !vault.current(true) {
 		return nil, ErrSessionClaimUnavailable
 	}
 	attempt, stop := context.WithCancel(ctx)
@@ -222,7 +230,8 @@ func (self *harnessSessionLease) verify(ctx context.Context) bool {
 	stopWait := self.claims.clock.AfterFunc(self.claims.settings.SessionClaimTimeout, cancel)
 	defer stopWait()
 	claim, current, err := self.vault.read(operation, self.claim.RunId, self.claims.settings)
-	if err != nil || claim == nil || *claim != self.claim || current < version || !self.vault.current(true) || !self.live() {
+	if err != nil || claim == nil || *claim != self.claim || current < version || !self.vault.current(true) ||
+		self.vault.attached != nil && !self.vault.attached(operation) || operation.Err() != nil || !self.live() {
 		if ctx.Err() == nil {
 			self.cancel()
 		}

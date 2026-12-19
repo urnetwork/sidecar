@@ -1,0 +1,140 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+// An external session can be idle before there is any native run. QD-2166
+// names the same sealed claim across devices without exposing a session
+// label to storage. Acquiring it grants no native Join or resume authority.
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"strings"
+	"unicode/utf8"
+)
+
+// Exact authenticated bytes only. Neither a rotating process or device nor a
+// particular turn of the session may distinguish competing claimants.
+func attachedSessionClaimId(network, vault Id, harness, session string) (Id, error) {
+	if network == (Id{}) || vault == (Id{}) || attachedDisplayName(harness) == "" || !utf8.ValidString(session) ||
+		strings.TrimSpace(session) == "" || strings.Contains(session, "/") || uint64(len(session)) > 1<<32-1 {
+		return Id{}, ErrSessionClaimUnavailable
+	}
+	key := []byte("UR-ATTACHED-SESSION-CLAIM-1")
+	key = append(key, network[:]...)
+	key = append(key, vault[:]...)
+	for _, value := range []string{harness, session} {
+		key = binary.BigEndian.AppendUint32(key, uint32(len(value)))
+		key = append(key, value...)
+	}
+	sum := sha256.Sum256(key)
+	id := Id(sum[:16])
+	if id == (Id{}) {
+		return Id{}, ErrSessionClaimUnavailable
+	}
+	return id, nil
+}
+
+// The binding is immutable for the life of one registration. A hook with
+// the same display name cannot inherit the prior registration's lease.
+type attachedSessionClaim struct {
+	lease        *harnessSessionLease
+	relay        *AttachedHarnessRelay
+	registration Id
+	network      Id
+	member       Id
+	vault        Id
+	device       Id
+	process      ProcessIdentity
+	session      string
+	harness      string
+	client       string
+	version      string
+	agent        string
+}
+
+// Also used by the renewal goroutine, which cannot take the host lock:
+// shutdown holds that lock while joining the renewing writer.
+func (self *attachedSessionClaim) matches(vault *attachedVault, relay *AttachedHarnessRelay) bool {
+	return vault != nil && vault.place != nil && vault.vaultId == self.vault &&
+		vault.place.sidecarId == self.device && vault.place.memberId == self.member &&
+		relay == self.relay && relay.NetworkId == self.network && relay.Process == self.process &&
+		relay.Binary == self.harness && relay.Client == self.client && relay.Version == self.version &&
+		relay.Agent == self.agent && relay.Current != nil && relay.Current()
+}
+
+// Acquire before advertising or registering a new task destination. A
+// detached fixture without any member vault has no shared EVS namespace.
+func (self *AttachedHarnessHost) claimSession(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay, session string, registration Id) (*attachedSessionClaim, error) {
+	if vault == nil || vault.agents == nil || ctx.Err() != nil || self.eligible == nil {
+		return nil, ErrSessionClaimUnavailable
+	}
+	if self.claims == nil && vault.vaultId == (Id{}) {
+		return nil, nil
+	}
+	if self.claims == nil || vault.place == nil || vault.place.memberId == (Id{}) || registration == (Id{}) ||
+		relay == nil || !relay.Process.Known() || relay.Process.StartMillis <= 0 ||
+		!AttachedHarnessClient(relay.Binary, relay.Client) || checkAgentMessageSubject(session, vault.agents.settings.CardFieldMaxByteCount) != nil {
+		return nil, ErrSessionClaimUnavailable
+	}
+	id, err := attachedSessionClaimId(relay.NetworkId, vault.vaultId, relay.Binary, session)
+	if err != nil {
+		return nil, err
+	}
+	claim := &attachedSessionClaim{
+		relay: relay, registration: registration, network: relay.NetworkId, vault: vault.vaultId,
+		member: vault.place.memberId, device: vault.place.sidecarId, process: relay.Process,
+		session: session, harness: relay.Binary, client: relay.Client, version: relay.Version, agent: relay.Agent,
+	}
+	if !claim.matches(vault, relay) {
+		return nil, ErrSessionClaimUnavailable
+	}
+	source, err := self.claims.openCurrent()
+	if err != nil || source.device != claim.device || source.repo.RepoId() != claim.vault ||
+		source.repo.Client().NetworkId() != claim.network || source.attached != nil {
+		return nil, ErrSessionClaimUnavailable
+	}
+	// Do not change the native reader, even when both hosts share a client.
+	bound := *source
+	bound.attached = func(ctx context.Context) bool {
+		current, err := self.vault()
+		return err == nil && claim.matches(current, relay) && self.eligible(ctx, current, relay)
+	}
+	lease, err := self.claims.acquireIn(ctx, id, &bound)
+	if err != nil {
+		return nil, err
+	}
+	claim.lease = lease
+	return claim, nil
+}
+
+// Use the observed registration and a fresh signed version even if a
+// sleep kept the local renewal timer from advancing.
+func (self *AttachedHarnessHost) holdsSession(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {
+	if row == nil || row.session == nil || vault == nil || ctx.Err() != nil {
+		return false
+	}
+	claim := row.claim
+	if claim == nil {
+		return self.claims == nil && vault.vaultId == (Id{})
+	}
+	return row.registration == claim.registration && row.session.Session == claim.session &&
+		row.session.Harness == claim.harness && row.session.Version == claim.version &&
+		claim.matches(vault, row.relay) && claim.lease.verify(ctx)
+}
+
+// End only the exact current registration. A delayed cancellation from a
+// former lease cannot withdraw its successor or a new process's offers.
+func (self *AttachedHarnessHost) watchClaim(claim *attachedSessionClaim) {
+	if claim == nil {
+		return
+	}
+	context.AfterFunc(claim.lease.ctx, func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if row := self.sessions[claim.session]; row != nil && row.claim == claim {
+			self.forget(claim.session)
+			self.publish(context.Background())
+		}
+	})
+}

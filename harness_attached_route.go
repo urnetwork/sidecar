@@ -35,7 +35,7 @@ func (self *AttachedHarnessHost) Route(ctx context.Context, relay *AttachedHarne
 		return nil, errAttachedSession
 	}
 	vault, err := self.vault()
-	if err != nil || !self.eligible(ctx, vault, relay) {
+	if err != nil || !self.holdsSession(ctx, vault, row) || !self.eligible(ctx, vault, relay) {
 		return nil, errAttachedSession
 	}
 	offers, err := vault.offers(ctx)
@@ -56,6 +56,9 @@ func (self *AttachedHarnessHost) Route(ctx context.Context, relay *AttachedHarne
 				}
 				route.Active = id
 			}
+		}
+		if !self.holdsSession(ctx, vault, row) {
+			return nil, errAttachedStale
 		}
 		return route, nil
 	}

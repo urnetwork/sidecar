@@ -54,7 +54,7 @@ func testSessionClaimPair(t *testing.T, runId Id) (*evsTestWriter, *harnessSessi
 func testSessionClaimSealed(t *testing.T, writer *evsTestWriter, claim sessionClaim) {
 	t.Helper()
 	check := func(encoded []byte) {
-		if bytes.Contains(encoded, []byte(sessionClaimPath(claim.RunId))) ||
+		if bytes.Contains(encoded, []byte("session-claims/")) ||
 			bytes.Contains(encoded, []byte(claim.LeaseId.String())) || bytes.Contains(encoded, claim.LeaseId.Bytes()) ||
 			bytes.Contains(encoded, []byte("duration_ms")) {
 			t.Fatal("the store received clear claim material")

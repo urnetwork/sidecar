@@ -9,6 +9,7 @@ package mcp
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -124,6 +125,18 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 	}
 	relay := &sidecar.AttachedHarnessRelay{NetworkId: networkId, Binary: key.binary, Agent: hello.Agent,
 		Client: name, Version: version, Process: key.process}
+	// A hook's PID is neither fresh evidence of a live process nor a
+	// replacement for the daemon's authenticated stdio binding.
+	binding, closeBinding := context.WithCancel(context.Background())
+	session.attachedEnd = closeBinding
+	relay.Current = func() bool {
+		if binding.Err() != nil || self.processes == nil {
+			return false
+		}
+		process, err := self.processes.Process(key.process.Pid)
+		return err == nil && process != nil && process.Identity == key.process &&
+			strings.TrimSuffix(strings.ToLower(filepath.Base(process.Name)), ".exe") == key.binary && binding.Err() == nil
+	}
 	if method == "initialize" {
 		relay.Channel = self.claudeNotifier(session, request, answer, relay)
 	}
@@ -137,6 +150,10 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 // Drop the relay before a later hook can publish it again.
 func (self *mcpAttachedBindings) remove(ctx context.Context, session *McpSession) {
 	session.attachedClosed = true
+	if session.attachedEnd != nil {
+		session.attachedEnd()
+		session.attachedEnd = nil
+	}
 	relay := self.relays[session]
 	if relay != nil {
 		delete(self.relays, session)
