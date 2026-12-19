@@ -194,4 +194,18 @@ func TestSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T) {
 	if _, found := safetyAskReasonIn(vault, deviceId, NewId()); found {
 		t.Fatal("another approval gave a reason")
 	}
+	// An earlier reason cannot stand in for an ambiguous record from this same device and request.
+	body := &protocol.AutoVerdictBody{
+		ApprovalId: approvalId.Bytes(), ActionId: request.Request.GetActionId(), Verdict: uint32(SafetyVerdictAsk),
+		Reason: uint32(SafetyReasonRule), Rules: []uint32{17, 19},
+	}
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader.add(RecordKindAutoVerdict, 2, true, data)
+	reader.entries[len(reader.entries)-1].Header.Header.WriterSidecarId = deviceId.Bytes()
+	if _, found := safetyAskReasonIn(vault, deviceId, approvalId); found {
+		t.Fatal("an ambiguous verdict showed a reason")
+	}
 }

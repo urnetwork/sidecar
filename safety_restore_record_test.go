@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -31,6 +33,47 @@ func testSafetyVaultRecord(t *testing.T, record *sidecar.SidecarRecord) *sidecar
 		t.Fatal(err)
 	}
 	return vault
+}
+
+// Restoring a run cannot silently reach past an ambiguous rule and reuse the previous verdict's inputs.
+func TestSafetyVaultRecordRejectsAmbiguousTarget(t *testing.T) {
+	world := newTestRecordWorld(t)
+	record := world.device(true).open()
+	vault := testSafetyVaultRecord(t, record)
+	runId := sidecar.NewId()
+	action := sha256.Sum256([]byte("fixture"))
+	entry, err := sidecar.NewSafetyVerdictEntry(testSafetyAllowVerdict(), sidecar.NewId(), action[:], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record.Approvals().FileVerdict(entry, &runId); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if inputs, err := vault.RunInputs(t.Context(), runId); err != nil || len(inputs.Inputs) == 0 {
+		t.Fatalf("missing earlier inputs: %v", err)
+	}
+	entry.Body.Verdict, entry.Body.Reason = uint32(sidecar.SafetyVerdictAsk), uint32(sidecar.SafetyReasonRule)
+	entry.Body.Rules = []uint32{17, 19}
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(entry.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testRecordAppend(t, record, &sidecar.RecordDraft{
+		Kind: sidecar.RecordKindAutoVerdict, Source: sidecar.RecordSourceObserved, RunId: &runId,
+		ActionId: action[:], StoredBody: data,
+	})
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if inputs, err := vault.RunInputs(t.Context(), runId); inputs != nil || !errors.Is(err, sidecar.ErrSafetyVerdictInvalid) {
+		t.Fatalf("restored an ambiguous verdict: %v", err)
+	}
+	if shown, err := sidecar.SafetyReproducible(t.Context(), vault, runId, entry); shown != nil || !errors.Is(err, sidecar.ErrSafetyVerdictInvalid) {
+		t.Fatalf("replayed an ambiguous verdict: %v", err)
+	}
 }
 
 // A tool result kept whole reads again at its pointer on either device, and a verdict over it is reproducible; every

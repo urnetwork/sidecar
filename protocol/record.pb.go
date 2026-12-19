@@ -447,6 +447,9 @@ const (
 	AutoRule_AUTO_RULE_INPUTS_UNKNOWN    AutoRule = 14
 	AutoRule_AUTO_RULE_PRIVATE_DATA      AutoRule = 15
 	AutoRule_AUTO_RULE_ATTACHMENT        AutoRule = 16
+	AutoRule_AUTO_RULE_HARNESS_RUN       AutoRule = 17
+	AutoRule_AUTO_RULE_FLOOR             AutoRule = 18
+	AutoRule_AUTO_RULE_UNTRUSTED_TARGET  AutoRule = 19
 )
 
 // Enum value maps for AutoRule.
@@ -469,6 +472,9 @@ var (
 		14: "AUTO_RULE_INPUTS_UNKNOWN",
 		15: "AUTO_RULE_PRIVATE_DATA",
 		16: "AUTO_RULE_ATTACHMENT",
+		17: "AUTO_RULE_HARNESS_RUN",
+		18: "AUTO_RULE_FLOOR",
+		19: "AUTO_RULE_UNTRUSTED_TARGET",
 	}
 	AutoRule_value = map[string]int32{
 		"AUTO_RULE_UNSPECIFIED":       0,
@@ -488,6 +494,9 @@ var (
 		"AUTO_RULE_INPUTS_UNKNOWN":    14,
 		"AUTO_RULE_PRIVATE_DATA":      15,
 		"AUTO_RULE_ATTACHMENT":        16,
+		"AUTO_RULE_HARNESS_RUN":       17,
+		"AUTO_RULE_FLOOR":             18,
+		"AUTO_RULE_UNTRUSTED_TARGET":  19,
 	}
 )
 
@@ -10118,7 +10127,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x17AUTO_REASON_RUN_FLAGGED\x10\x06\x12\x1b\n" +
 	"\x17AUTO_REASON_UNAVAILABLE\x10\a\x12\x1e\n" +
 	"\x1aAUTO_REASON_INPUTS_UNKNOWN\x10\b\x12 \n" +
-	"\x1cAUTO_REASON_NOT_ACKNOWLEDGED\x10\t*\xde\x03\n" +
+	"\x1cAUTO_REASON_NOT_ACKNOWLEDGED\x10\t*\xae\x04\n" +
 	"\bAutoRule\x12\x19\n" +
 	"\x15AUTO_RULE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16AUTO_RULE_OTHER_MEMBER\x10\x01\x12\x1c\n" +
@@ -10137,7 +10146,10 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x15AUTO_RULE_FLAGGED_URL\x10\r\x12\x1c\n" +
 	"\x18AUTO_RULE_INPUTS_UNKNOWN\x10\x0e\x12\x1a\n" +
 	"\x16AUTO_RULE_PRIVATE_DATA\x10\x0f\x12\x18\n" +
-	"\x14AUTO_RULE_ATTACHMENT\x10\x10*\xc7\x01\n" +
+	"\x14AUTO_RULE_ATTACHMENT\x10\x10\x12\x19\n" +
+	"\x15AUTO_RULE_HARNESS_RUN\x10\x11\x12\x13\n" +
+	"\x0fAUTO_RULE_FLOOR\x10\x12\x12\x1e\n" +
+	"\x1aAUTO_RULE_UNTRUSTED_TARGET\x10\x13*\xc7\x01\n" +
 	"\x0fApprovalChannel\x12 \n" +
 	"\x1cAPPROVAL_CHANNEL_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17APPROVAL_CHANNEL_DEVICE\x10\x01\x12\x1d\n" +
