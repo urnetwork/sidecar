@@ -49,8 +49,9 @@ var pageWorkerFixtures = map[string][]string{
 		"policy.go", "policy_testhooks.go", "policy_untagged.go",
 		"provider.go", "provider_cache.go", "provider_direct.go",
 		"scripted_model.go", "stores.go", "stores_apple.go",
-		"stores_play.go", "stores_stripe.go", "web.go",
-		"web_resolver.go", "web_test.go",
+		"stores_play.go", "stores_stripe.go", "stores_stripe_paygo.go",
+		"stores_stripe_subscriptions.go", "web.go", "web_resolver.go",
+		"web_test.go",
 	},
 }
 
