@@ -84,7 +84,7 @@ func TestHarnessLaunchIndependentCapacity(t *testing.T) {
 	if settings.AgentWaitTimeout != 10*time.Minute || settings.AgentConcurrentCount != max(32, runtime.NumCPU()/2) {
 		t.Fatal("wrong default backstop or timeout")
 	}
-	harness := &Harness{workSlots: make(chan struct{}, settings.AgentConcurrentCount)}
+	harness := &Harness{settings: settings, clock: newHarnessTestClock(), workSlots: make(chan struct{}, settings.AgentConcurrentCount)}
 	parent := &harnessAgent{harness: harness}
 	child := &harnessAgent{harness: harness, parent: parent}
 	other := &harnessAgent{harness: harness}
