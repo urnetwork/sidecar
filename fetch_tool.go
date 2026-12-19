@@ -460,9 +460,13 @@ func (self *WebFetchTool) Outward(ctx context.Context, call *HarnessCall, args [
 		// the secret rule holds while the credentials cannot be read
 		secrets = nil
 	}
+	reasons := view.TaintReasons()
+	if call.run != nil && call.run.scheduleRestricted && !view.Tainted() && len(reasons) == 0 {
+		reasons = call.run.scheduledRequestReasons()
+	}
 	stored, err := FetchUnlistedUrlAction(&FetchUnlistedUrlActionArgs{
 		Url:          arguments.Url,
-		TaintReasons: view.TaintReasons(),
+		TaintReasons: reasons,
 		Secrets:      secrets,
 		Safety:       self.safety,
 	})
@@ -527,7 +531,7 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 			page = cached
 			break
 		}
-		if self.listing(call, view, arguments.Url, true) == FetchListingOutward {
+		if self.listing(call, view, arguments.Url, true) == FetchListingOutward || !call.scheduledFetchAllowed(ctx, arguments.Url) {
 			return nil, ErrWebFetchAskAgain
 		}
 		page, err = self.fetch(ctx, runId, call.AgentId(), arguments.Url)

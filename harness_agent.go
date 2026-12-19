@@ -129,6 +129,8 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
+	// Exact personal choices, inherited by a program’s children.
+	programPlans  map[string]string
 	parkedWorkers sync.WaitGroup
 	paths         []string
 	harness       *Harness
@@ -280,9 +282,11 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
-	step         *harnessStepReceipt
-	paths        []string
-	workspace    string
+	step      *harnessStepReceipt
+	paths     []string
+	workspace string
+	// Present only on a program’s checked entry.
+	programPlans map[string]string
 	continuation *HarnessContinuation
 	parent       *harnessAgent
 	depth        int
@@ -314,8 +318,25 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	default:
 		return nil, fmt.Errorf("%w: hedge must be auto, on or off", ErrHarnessSpecInvalid)
 	}
+	personal := start.programPlans
+	if start.parent != nil {
+		personal = start.parent.programPlans
+	}
+	if ProgramPlanModel(spec.Model) && (personal != nil || start.parent != nil || spec.Program != nil) && personal[spec.Name] != spec.Model {
+		return nil, ErrProgramPlanChoice
+	}
+	if list := self.liveCheck.activeList(); list != nil && list.settings.Environment != nil {
+		if err := list.NoteVariables(list.settings.Environment()); err != nil {
+			return nil, err
+		}
+	}
 	// Own the initial tool ceiling before startup callbacks.
-	toolCeiling := slices.Clone(spec.Tools)
+	scheduled, err := start.scheduled(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	ctx = scheduled.modelContext(ctx, spec.Model)
+	toolCeiling := scheduled.ceiling(spec.Tools)
 	// the enclave profile runs only in an enclave's Harness, outside the agents' container (harness_container.go)
 	profile, err := self.agentProfile(spec.Profile)
 	if err != nil {
@@ -352,7 +373,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
 	strength := self.selectionStrength(resolution)
 	skillText = self.withThreadGuidance(strength, skillText)
-	toolSet, err := newHarnessStrengthToolSet(self.settings, self.tools, strength, profile, toolCeiling, skillText,
+	toolSet, err := scheduled.toolSet(self.settings, self.tools, strength, profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
@@ -368,6 +389,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	agentId, runId := NewId(), NewId()
+	if scheduled != nil && start.parent == nil {
+		runId = scheduled.root
+	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program}
 	name, err := self.skill.Register(ctx, registration)
@@ -396,13 +420,14 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy := *spec
 	specCopy.Tools = toolCeiling
 	specCopy.Program = program
-	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	lifeCtx, lifeCancel := context.WithCancel(scheduled.modelContext(context.Background(), spec.Model))
 	agent := &harnessAgent{
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
 		name:         name,
 		spec:         &specCopy,
+		programPlans: personal,
 		profile:      profile,
 		run:          run,
 		workspace:    workspaceRef.workspace, workspaceRef: workspaceRef,
@@ -448,6 +473,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}()
 	// a restart takes the run up again (harness_reopen.go)
 	self.openRunStarted(agent)
+	if err := scheduled.register(agent); err != nil {
+		agent.Close()
+		return nil, err
+	}
 	// support_update reaches its agents once the client can be reached (harness_support.go)
 	self.listenSupport()
 	return agent, nil
@@ -667,6 +696,13 @@ func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessP
 		// first node (§24.4, §29.5)
 		programId := *program
 		node.ProgramId = &programId
+		if self.run != nil && self.run.schedule != nil {
+			schedule := self.run.schedule
+			if schedule.program != programId {
+				return ErrProgramScheduleRefused
+			}
+			node.scheduleId = &schedule.schedule
+		}
 	}
 	if err := self.harness.journal.Journal(ctx, node); err != nil {
 		return fmt.Errorf("the context did not journal, so nothing is sent: %w", err)
@@ -786,6 +822,9 @@ func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, t
 
 // Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model.
 func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin) error {
+	if origin != nil && origin.Kind == HarnessOriginSchedule && (origin.schedule == nil || self.run == nil || self.run.schedule != origin.schedule) {
+		return ErrProgramScheduleRefused
+	}
 	if origin.Trusted() {
 		return nil
 	}
@@ -817,6 +856,11 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 	case self.running:
 		return nil, ErrHarnessAgentRunning
 	}
+	if self.run != nil {
+		if err := self.run.schedule.enter(); err != nil {
+			return nil, err
+		}
+	}
 	self.running = true
 	self.workEntryAgent().workActivity.setRunning(self.id, true)
 	self.idle = make(chan struct{})
@@ -835,11 +879,19 @@ func (self *harnessAgent) endRun() {
 	self.running = false
 	self.workEntryAgent().workActivity.setRunning(self.id, self.paused != nil)
 	close(self.idle)
+	stopped := self.lastStopReason
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
 	self.stateLock.Unlock()
 	if input != nil {
 		go self.runPrompt(next, input)
+	}
+	if self.run != nil && self.run.schedule != nil {
+		var outcome error
+		if stopped != HarnessStopEnded {
+			outcome = ErrProgramScheduledStopped
+		}
+		self.run.schedule.leave(outcome)
 	}
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
@@ -954,6 +1006,12 @@ func (self *harnessAgent) SetModel(model string) error {
 
 // SetModel, naming who changed the model.
 func (self *harnessAgent) setModel(model string, changedBy string) error {
+	if ProgramPlanModel(model) && (self.programPlans != nil || self.parent != nil) && self.programPlans[self.spec.Name] != model {
+		return ErrProgramPlanChoice
+	}
+	if self.run != nil && self.run.schedule != nil && self.run.schedule.models[self.spec.Name] != model {
+		return ErrProgramScheduleRefused
+	}
 	ctx := self.lifeCtx
 	resolution, err := self.harness.modelEntry(ctx, model)
 	if err != nil {
@@ -1042,6 +1100,10 @@ func (self *harnessAgent) Close() {
 	self.jobs.workers.Wait()
 	self.retainUnreadJobs()
 	self.fileParallelThreads()
+	if self.run != nil {
+		self.run.ScrubFills().Clear()
+		self.run.humanInput.Swap(nil).EndRun(self.run.Id())
+	}
 	self.freezeWorkProgress("", true)
 	self.stateLock.Lock()
 	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)

@@ -96,6 +96,9 @@ type ProgramPutArgs struct {
 
 // The member's program view over their verified vault record.
 type ProgramStore struct {
+	// Only a schedule reader may resolve the daemon's verified agents'
+	// incarnation. Personal views and every program edit omit this id.
+	scheduleReader    Id
 	record            *SidecarRecord
 	settings          ProgramSettings
 	definitionStoreId Id
@@ -429,6 +432,11 @@ func (self *ProgramStore) readableVaultScope() (programVaultScope, error) {
 	writer := self.record.writer
 	auth := writer.auth()
 	memberId, member := auth.Member(writer.sidecarId)
+	if !member && self.scheduleReader != (Id{}) && self.scheduleReader == writer.sidecarId {
+		if owner, vault, ok := recordProgramRunnerVault(auth, self.scheduleReader); ok {
+			return programVaultScope{memberId: owner, vaultId: vault}, nil
+		}
+	}
 	if member {
 		vaultId, ok := auth.Vault(memberId)
 		if ok && !recordIsTeamLog(auth, vaultId) && auth.Consented(vaultId, writer.sidecarId) && auth.Reads(vaultId, writer.sidecarId) {
@@ -558,6 +566,11 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 				return
 			}
 			for _, entry := range log.ordered {
+				if !programScheduleHasHeader(entry) {
+					complete = false
+					clear(history.entries)
+					return
+				}
 				if entry.Kind() != RecordKindProgram {
 					continue
 				}
@@ -681,6 +694,12 @@ func (self *programHistory) addJournal(log *recordReadLog, writer Id, journal *p
 	return pinMatches && highest <= head.Seq && head == journal.head
 }
 
+// Only an exact digest can extend a verified chain. A short slice would
+// panic on conversion and a longer one could conceal a changed link.
+func programChainHeader(entry *RecordReadEntry) bool {
+	return programScheduleHasHeader(entry) && len(entry.Header.Header.GetPrevSha256()) == sha256.Size
+}
+
 // Checks the pin against the remaining writer headers. A missing file can explain a hole, but the exact pinned
 // leaf must survive and every retained adjacent pair must still link, including pairs that arrived out of order.
 func programLivePinAgrees(log *recordReadLog, chain *recordReadChain, head RecordChainHead, pin RecordChainHead) bool {
@@ -692,7 +711,7 @@ func programLivePinAgrees(log *recordReadLog, chain *recordReadChain, head Recor
 		return false
 	}
 	entry := log.leafEntries[pin.Leaf]
-	if entry == nil || entry.State != RecordEntryLive {
+	if !programChainHeader(entry) || entry.State != RecordEntryLive {
 		return false
 	}
 	for seq, leaf := range chain.seqLeafs {
@@ -700,7 +719,7 @@ func programLivePinAgrees(log *recordReadLog, chain *recordReadChain, head Recor
 			continue
 		}
 		entry := log.leafEntries[leaf]
-		if entry == nil || entry.State == RecordEntryForked || chain.forkedLeafs[leaf] {
+		if !programChainHeader(entry) || entry.State == RecordEntryForked || chain.forkedLeafs[leaf] {
 			return false
 		}
 		previous := [sha256.Size]byte(entry.Header.Header.GetPrevSha256())
@@ -717,7 +736,7 @@ func programVerifiedHead(log *recordReadLog, chain *recordReadChain, head Record
 	for seq := head.Seq + 1; seq != 0; seq++ {
 		leaf, held := chain.seqLeafs[seq]
 		entry := log.leafEntries[leaf]
-		if !held || chain.forkedLeafs[leaf] || chain.forkedLeafs[head.Leaf] || entry == nil || entry.State == RecordEntryForked ||
+		if !held || chain.forkedLeafs[leaf] || chain.forkedLeafs[head.Leaf] || !programChainHeader(entry) || entry.State == RecordEntryForked ||
 			[sha256.Size]byte(entry.Header.Header.GetPrevSha256()) != head.Leaf {
 			break
 		}

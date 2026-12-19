@@ -176,7 +176,9 @@ const (
 
 // What Share came to.
 type ProgramShareResult struct {
-	State string `json:"state"`
+	// If the host cannot be proved the share is saved but not served.
+	Warning ProgramCommunityServingWarning `json:"warning,omitempty"`
+	State   string                         `json:"state"`
 	// The approval kind 28 waits for, while pending.
 	ApprovalId *Id    `json:"approval_id,omitempty"`
 	ShareId    string `json:"share_id"`
@@ -187,8 +189,10 @@ type ProgramShareResult struct {
 
 // One of the member's active shares.
 type ProgramShareView struct {
-	ShareId   string `json:"share_id"`
-	ProgramId Id     `json:"program_id"`
+	// The original link stays in place while its host awaits verification.
+	Warning   ProgramCommunityServingWarning `json:"warning,omitempty"`
+	ShareId   string                         `json:"share_id"`
+	ProgramId Id                             `json:"program_id"`
 	// The share host's label, which a serving device registers.
 	Host         string    `json:"host"`
 	History      bool      `json:"history"`
@@ -241,6 +245,9 @@ type programShareHeld struct {
 
 // A member's program shares, as the file header says.
 type ProgramShares struct {
+	// The current store for local serving status. Synthetic sources
+	// without a store supply their review's warning directly.
+	storeRef  func() StorageStoreRef
 	record    func() (*SidecarRecord, error)
 	authorize func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	source    func(ctx context.Context, programId Id, daemon bool) (*ProgramShareSource, error)
@@ -329,6 +336,7 @@ func newSidecarProgramShares(sidecar *Sidecar) (*ProgramShares, error) {
 		return nil, err
 	}
 	shares.reviewed = sidecar.programReviewedShareSource
+	shares.storeRef = sidecar.headCheckStoreRef
 	shares.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramShare, shares.Lookup)
 	return shares, nil
 }
@@ -418,6 +426,9 @@ func (self *Sidecar) programReviewedShareSource(ctx context.Context, args *Progr
 		// the config's rows do not say which devices run ur daemon: this one, where it does
 		Daemon: func(sidecarId Id) bool { return daemon && sidecarId == deviceId },
 	})
+	if !programShareHostProved(ref, vault.memberId, host) {
+		serving = &ProgramCommunityServing{Warning: ProgramCommunityServingProofRequired}
+	}
 	return &ProgramShareSource{
 		Program: review.definition, archive: review.archive, Removed: sheet.removedByRule, Host: host, Zone: zone, Serving: serving,
 		Write: func(ctx context.Context, output io.Writer) error {
@@ -731,7 +742,7 @@ func (self *ProgramShares) Share(ctx context.Context, reviewId string, confirmed
 	// the person's own act, so the request's words are the daemon's title, never an agent's
 	action.Summary = checked.Action.GetDeviceAction().GetTitle()
 	action.Effect = &programShareEffect{shares: self, canonical: bytes.Clone(checked.Bytes)}
-	result := &ProgramShareResult{ShareId: held.approval.ShareId, Link: held.approval.Link}
+	result := &ProgramShareResult{ShareId: held.approval.ShareId, Link: held.approval.Link, Warning: held.sheet.Warning}
 	if err := self.authorize(ctx, action, nil); err != nil {
 		if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
 			approvalId := pending.ApprovalId
@@ -991,6 +1002,12 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 	if err != nil {
 		return nil, err
 	}
+	var ref StorageStoreRef
+	var member Id
+	if self.storeRef != nil {
+		ref = self.storeRef()
+		member, _ = record.writer.auth().Member(record.writer.sidecarId)
+	}
 	views := []*ProgramShareView{}
 	for _, tips := range catalog.tips() {
 		if len(tips) != 1 {
@@ -1001,7 +1018,11 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 		if body.GetRevokedMillis() != 0 || (programId != (Id{}) && !bytes.Equal(body.GetProgramId(), programId[:])) {
 			continue
 		}
-		views = append(views, &ProgramShareView{
+		var warning ProgramCommunityServingWarning
+		if self.storeRef != nil && !programShareHostProved(ref, member, body.GetHost()) {
+			warning = ProgramCommunityServingProofRequired
+		}
+		views = append(views, &ProgramShareView{Warning: warning,
 			ShareId: ProgramShareIdText(body.GetShareId()), ProgramId: recordIdOf(body.GetProgramId()), Host: body.GetHost(),
 			History: body.GetHistory(), AgentxSha256: hex.EncodeToString(body.GetAgentxSha256()), AgentxSize: body.GetAgentxSize(),
 			Created: time.UnixMilli(body.GetCreatedMillis()).UTC(), EntryId: tips[0].entryId,

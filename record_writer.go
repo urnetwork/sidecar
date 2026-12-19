@@ -937,6 +937,8 @@ type recordSpoolDraft struct {
 	// a session_blob's body past 1 MiB from its source in place of Body, which is then nil: never spooled
 	// (RecordDraft.BodyContent)
 	bodySource BlobSource
+	// An internal schedule result is never written to a spool.
+	programRunner bool
 	// A ProgramStore write must extend this exact audited head. The check is never spooled.
 	expectedHead *RecordChainHead
 	// A native model_call can only seal beside its verified assistant. This restriction is never spooled.
@@ -963,6 +965,15 @@ func (self *recordSpoolDraft) contentRefs() []*protocol.ContentRef {
 // The routes of a spooled draft now: its named log's, or its kind's (record_team.go).
 func (self *recordWriter) routesOf(draft *recordSpoolDraft) (*recordRoutes, error) {
 	auth := self.auth()
+	if draft.programRunner {
+		_, vault, ok := recordProgramRunnerVault(auth, self.sidecarId)
+		if !ok || draft.LogId == nil || *draft.LogId != vault || draft.requiredVault == nil || *draft.requiredVault != vault ||
+			draft.expectedHead == nil || RecordKind(draft.Kind) != RecordKindProgramSchedule || !draft.NoSession ||
+			draft.Source != uint32(RecordSourceObserved) || len(draft.ActionId) != 0 || len(draft.GrantId) != 0 || draft.AgentId != nil || draft.RunId != nil {
+			return nil, ErrRecordRouteNoLog
+		}
+		return &recordRoutes{vault: &recordRoute{logId: vault}, vaultEntry: true}, nil
+	}
 	if draft.LogId != nil {
 		return recordRoutesToLog(auth, self.sidecarId, RecordKind(draft.Kind), *draft.LogId)
 	}
@@ -1084,6 +1095,12 @@ func (self *recordWriter) appendModelCallInVault(draft *RecordDraft, vault Id) (
 
 // Appends through the ordinary draft path with an optional in-memory head or vault restriction.
 func (self *recordWriter) appendDraft(draft *RecordDraft, expectedHead *RecordChainHead, requiredVault *Id) ([]*RecordEntryRef, error) {
+	return self.appendScopedDraft(draft, expectedHead, requiredVault, false)
+}
+
+// Only the scheduler's checked result can select the runner route.
+// Public drafts, ordinary program changes and spool replay never do.
+func (self *recordWriter) appendScopedDraft(draft *RecordDraft, expectedHead *RecordChainHead, requiredVault *Id, programRunner bool) ([]*RecordEntryRef, error) {
 	if draft == nil {
 		return nil, fmt.Errorf("%w: no draft", ErrRecordDraftInvalid)
 	}
@@ -1123,6 +1140,7 @@ func (self *recordWriter) appendDraft(draft *RecordDraft, expectedHead *RecordCh
 		Body:        body,
 		bodySource:  bodySource,
 	}
+	spoolDraft.programRunner = programRunner
 	spoolDraft.expectedHead = expectedHead
 	spoolDraft.requiredVault = requiredVault
 	if draft.RunId != nil {

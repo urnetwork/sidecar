@@ -14,7 +14,8 @@
 //	          exists); its tools within that profile and its model's tool budget (tool_refused); and its budget within
 //	          the person's ceilings, the tightest day and month caps an agent of this device spends under (§16.4's device
 //	          check, CACL-M12-05; budget_limit). One refusal fails the run, naming the agent and why
-//	          (ProgramRunRefusedError); a check its own calls meet again (a balance, a budget's room now) does not
+//	          (ProgramRunRefusedError). An attended run can meet a transient check such as a balance at the next call.
+//	          A scheduled run stops on any model eligibility error before starting an agent.
 //	start     the entry agent starts on its spec with the program's id, so its run's root and its card name the program
 //	          (§29.5) and every agent it launches takes it; its instructions open its context after the sidecar skill,
 //	          and its first prompt carries the verified redacted task, the person's inputs or a start line where it asks for
@@ -202,6 +203,17 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		return nil, ErrProgramNotFound
 	}
 	program := version.Program
+	if err := checkProgramPlans(program); err != nil {
+		return nil, err
+	}
+	scheduled, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+	if scheduled != nil {
+		digest, err := ProgramManifestSha256(program)
+		if err != nil || !program.Trusted || program.Id != scheduled.program || version.EntryId != scheduled.version ||
+			ProgramSha256(digest) != scheduled.manifest || len(args.Inputs) != 0 {
+			return nil, ErrProgramScheduleRefused
+		}
+	}
 	// a manifest that fails Validate never starts
 	if err := program.Validate(&self.settings); err != nil {
 		return nil, err
@@ -238,10 +250,15 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	}
 	programId := program.Id
 	spec.Program = &programId
-	start := &harnessAgentStart{}
+	start := &harnessAgentStart{programPlans: programPlanModels(program)}
 	if !program.Trusted {
 		// written ahead when the run opens, before its first node or any prompt reaches the model
 		start.taintReasons = []RunTaintReason{RunTaintUntrustedProgram}
+	}
+	if scheduled != nil {
+		if err := scheduled.checkWindow(ctx); err != nil {
+			return nil, err
+		}
 	}
 	agent, err := harness.startAgent(ctx, &spec, start)
 	if err != nil {
@@ -253,8 +270,15 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	if args.started != nil {
 		args.started(harness, agent.Id())
 	}
-	// the inputs are the person's own
-	if err := agent.Prompt(ctx, prompt, nil); err != nil {
+	origin := HarnessPersonOrigin()
+	if scheduled != nil {
+		if err := scheduled.checkWindow(ctx); err != nil {
+			agent.Close()
+			return nil, err
+		}
+		origin = &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: scheduled}
+	}
+	if err := agent.PromptAs(ctx, origin, prompt, nil); err != nil {
 		agent.Close()
 		return nil, err
 	}
@@ -378,7 +402,17 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	if self.skill == nil {
 		return ErrHarnessSkillUnavailable
 	}
+	scheduled, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+	if scheduled != nil && scheduled.models[spec.Name] != spec.Model {
+		return ErrProgramScheduleRefused
+	}
+	ctx = scheduled.modelContext(ctx, spec.Model)
 	err := self.router.Check(ctx, &InferRequest{Model: spec.Model})
+	if scheduled != nil {
+		if stop := scheduledPlanError(spec.Model, err); stop != nil {
+			return stop
+		}
+	}
 	inferError := &InferError{}
 	if err != nil && errors.As(err, &inferError) {
 		switch inferError.Code {
@@ -395,6 +429,14 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 			}
 		}
 	}
+	// Only an attended run can recover from an inconclusive model
+	// check at the next prompt. An unattended one must stop here.
+	if scheduled != nil && err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		return refuse(ProgramRunRefusedModel, "The selected model is unavailable for this scheduled run. Check its access and limits.", err)
+	}
 	resolution, err := self.modelEntry(ctx, spec.Model)
 	if err != nil {
 		return refuse(ProgramRunRefusedModel, fmt.Sprintf("%s: the catalog does not name the model", spec.Model), err)
@@ -403,8 +445,10 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	if _, err := newHarnessStrengthToolSet(self.settings, self.tools, self.selectionStrength(resolution), profile,
-		slices.Clone(spec.Tools), skillText, harnessToolBudget(self.settings, resolution.Entry)); err != nil {
+	strength := self.selectionStrength(resolution)
+	skillText = self.withThreadGuidance(strength, skillText)
+	if _, err := scheduled.toolSet(self.settings, self.tools, strength, profile,
+		scheduled.ceiling(spec.Tools), skillText, harnessToolBudget(self.settings, resolution.Entry)); err != nil {
 		if errors.Is(err, ErrHarnessToolBudget) || errors.Is(err, ErrHarnessToolOutsideProfile) {
 			return refuse(ProgramRunRefusedTools, err.Error(), err)
 		}
@@ -420,7 +464,19 @@ func (self *Sidecar) ProgramRun() (*ProgramRun, error) {
 		return nil, err
 	}
 	return NewProgramRun(&ProgramRunSources{
-		Program:    store.Get,
+		Program: func(ctx context.Context, id Id) (*ProgramVersion, error) {
+			origin, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+			if origin == nil {
+				return store.Get(ctx, id)
+			}
+			if origin.runner != self || origin.program != id {
+				return nil, ErrProgramScheduleRefused
+			}
+			// Only this invocation reads the verified runner's program.
+			view := *store
+			view.scheduleReader = store.record.writer.sidecarId
+			return view.Get(ctx, id)
+		},
 		Harness:    self.Harness,
 		Ceilings:   self.programCeilingsSource(),
 		SupportLog: self.settings.SupportLog,

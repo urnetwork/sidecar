@@ -68,6 +68,7 @@ const harnessParkedNotice = "This hasn't happened yet. Go on with work that does
 
 // The before-hook's answer where the loop parks the call: the action waits for this person's approval.
 type harnessParkedError struct {
+	HumanId    Id
 	Dialog     *HarnessUiRequest
 	ApprovalId Id
 	Kind       SidecarActionKind
@@ -77,6 +78,9 @@ type harnessParkedError struct {
 
 // Names the approval it waits on.
 func (self *harnessParkedError) Error() string {
+	if self.HumanId != (Id{}) {
+		return harnessHumanWaitingOn
+	}
 	if self.Dialog != nil {
 		return "the call is parked on a " + string(self.Dialog.Method)
 	}
@@ -186,6 +190,7 @@ type harnessParkedCall struct {
 	spec      *HarnessToolSpec
 	tool      HarnessTool
 	toolCall  *HarnessPiToolCall
+	human     *harnessHumanPrompt
 }
 
 // Every agent's parked calls.
@@ -270,20 +275,27 @@ type harnessParkedAnswer struct {
 // Parks call, whose before-hook answered parked, and starts its watch on the agent's life. Answers the model's text.
 func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spec *HarnessToolSpec, tool HarnessTool,
 	toolCall *HarnessPiToolCall, parked *harnessParkedError) *harnessParkedAnswer {
+	if err := call.run.schedule.enter(); err != nil {
+		self.release(call)
+		return &harnessParkedAnswer{text: "The scheduled run stopped. This action did not run."}
+	}
 	now := self.harness.clock.Now()
 	row, expires := harnessParkedRowOf(parked.Kind), now.Add(self.harness.settings.ParkedCallTimeout)
 	if !parked.NotAfter.IsZero() {
 		expires = parked.NotAfter
 	}
 	waitingOn := ""
-	if parked.Dialog != nil {
+	if parked.HumanId != (Id{}) {
+		row = "K-100"
+		waitingOn = harnessHumanWaitingOn
+	} else if parked.Dialog != nil {
 		row = parked.Dialog.waitRow
 		waitingOn = parked.Dialog.waitingOn()
 	} else {
 		waitingOn = harnessParkedWaitingOn(self.harness, parked.ApprovalId, toolCall.Name)
 	}
 	if policy := call.run.parkPolicy.Load(); policy != nil {
-		if parked.Dialog == nil {
+		if parked.Dialog == nil && parked.HumanId == (Id{}) {
 			row = policy.row
 		}
 		expires = policy.expiresAt(now, expires)
@@ -295,7 +307,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		view: HarnessParkedCall{Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
-		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog, tier: call.tier,
+		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog, human: call.human, tier: call.tier,
 	}
 	self.stateLock.Lock()
 	delete(self.reservations, call)
@@ -331,12 +343,21 @@ func harnessParkedWaitingOn(harness *Harness, approvalId Id, toolName string) st
 // Watches entry's approval until it is decided or expires, remaking the call once it is approved, and tells the agent.
 func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 	ctx := entry.agent.workContext(entry.pending)
+	defer entry.agent.run.schedule.leave(nil)
 	defer entry.cancel()
 	defer self.forget(entry)
-	for entry.dialog != nil {
-		if self.watchDialog(ctx, entry) {
+	for entry.dialog != nil || entry.human != nil {
+		if entry.human != nil {
+			if self.watchHuman(ctx, entry) {
+				return
+			}
+		} else if self.watchDialog(ctx, entry) {
 			return
 		}
+	}
+	if self.harness.approvals == nil || entry.view.ApprovalId == (Id{}) {
+		self.settle(ctx, entry, HarnessParkedRefused, "the request is unavailable")
+		return
 	}
 	// each move of the approvals closes the current wait's ready, or is kept for the next wait where none waits
 	var movedLock sync.Mutex
@@ -356,6 +377,13 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 
 	var seen *ApprovalStatus
 	for {
+		if entry.human != nil {
+			if self.watchHuman(ctx, entry) {
+				return
+			}
+			seen = nil
+			continue
+		}
 		if entry.dialog != nil {
 			if self.watchDialog(ctx, entry) {
 				return
@@ -453,6 +481,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	call := entry.agent.newLoopCall(entry.agent.run, entry.toolCall)
 	call.parkable = func() bool { return true }
 	call.resumingTier = entry.tier
+	call.human = entry.human
+	entry.human = nil
 	call.dialogAnswer = entry.answer
 	entry.answer = nil
 	if entry.view.ApprovalId != (Id{}) {
@@ -496,6 +526,24 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	}
 	parked := (*harnessParkedError)(nil)
 	switch {
+	case errors.As(err, &parked) && parked.HumanId != (Id{}):
+		if call.human == nil || call.human.request.RequestId != parked.HumanId {
+			self.settle(ctx, entry, HarnessParkedRefused, "declined")
+			return true
+		}
+		self.stateLock.Lock()
+		entry.human = call.human
+		entry.dialog = nil
+		entry.view.ApprovalId = Id{}
+		entry.view.Row = "K-100"
+		entry.view.WaitingOn = harnessHumanWaitingOn
+		if parked.NotAfter.Before(entry.view.Expires) {
+			entry.view.Expires = parked.NotAfter
+		}
+		view := entry.view
+		self.stateLock.Unlock()
+		self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallParked, &view))
+		return false
 	case errors.As(err, &parked) && parked.Dialog != nil:
 		self.stateLock.Lock()
 		entry.dialog = parked.Dialog
@@ -572,7 +620,11 @@ func (self *harnessParkedCalls) settle(ctx context.Context, entry *harnessParked
 	entry.view.Outcome = outcome
 	view := entry.view
 	self.stateLock.Unlock()
+	limit := entry.agent.run.scheduledPauseExpired(&view, self.harness.clock.Now())
 	self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallResumed, &view))
+	if limit {
+		return
+	}
 	self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s, which waited on %s): %s", entry.toolCall.Id,
 		entry.toolCall.Name, view.WaitingOn, what))
 }

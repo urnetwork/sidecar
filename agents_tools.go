@@ -178,6 +178,8 @@ var (
 
 // Who calls a tool: the session's agent, its run and its call. Each surface builds one per call.
 type AgentsToolCaller struct {
+	// A native schedule applies the outward test even before an untrusted read.
+	scheduled bool
 	// The session's agent: the Harness agent's registered name, an MCP session's label or the name it registered;
 	// "" for a session with none, which registers one first.
 	Agent string
@@ -928,6 +930,7 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 	tainted := caller.tainted()
 	send := &AgentSendArgs{From: from, Subject: args.Subject, Body: args.Body, Refs: refs, RunId: caller.RunId,
 		ToolCallId: caller.ToolCallId, Tainted: tainted}
+	checkDestination := tainted || caller.scheduled
 	resolved := &agentsToolSend{client: client, send: send, tool: caller.tool(AgentToolSend)}
 	toAll := args.To == agentMessageToAll
 	inTeamInbox := false
@@ -957,10 +960,10 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 		switch {
 		case inTeamInbox:
 			// a reply in the Team inbox lands where every member's agents read: kind 24 from a tainted run (§20.10)
-			resolved.outward = tainted
+			resolved.outward = checkDestination
 		case repoId == place.agentsRepoId:
 			// a reply in a thread to all lands where every agent reads, as a broadcast does (§7.8)
-			outward, err := self.broadcastOutward(ctx, client, tainted)
+			outward, err := self.broadcastOutward(ctx, client, checkDestination)
 			if err != nil {
 				return nil, err
 			}
@@ -990,19 +993,19 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 		resolved.all = true
 	case send.ToAddress != nil && send.ToAddress.MemberId != place.memberId:
 		// another member's agent: kind 24 from a tainted run, whatever it runs on (§7.8)
-		resolved.outward = resolved.outward || HarnessSendIsOutward(tainted, &HarnessSendTarget{Kind: HarnessSendMemberAgent})
+		resolved.outward = resolved.outward || HarnessSendIsOutward(checkDestination, &HarnessSendTarget{Kind: HarnessSendMemberAgent})
 	case send.ToAddress != nil:
 		reach, err := self.sendReachOf(ctx, client, send.ToAddress.Name)
 		if err != nil {
 			return nil, err
 		}
-		resolved.reach(reach, tainted)
+		resolved.reach(reach, checkDestination)
 	default:
 		reach, err := self.sendReachOf(ctx, client, send.To)
 		if err != nil {
 			return nil, err
 		}
-		resolved.reach(reach, tainted)
+		resolved.reach(reach, checkDestination)
 	}
 	return resolved, nil
 }
@@ -1086,7 +1089,7 @@ func (self *AgentsTools) resolveBroadcast(ctx context.Context, caller *AgentsToo
 	tainted := caller.tainted()
 	var teamInboxId Id
 	if args.Scope == AgentFindScopeTeam {
-		teamInboxId, err = client.teamBroadcastInbox(ctx, tainted)
+		teamInboxId, err = client.teamBroadcastInbox(ctx, tainted || caller.scheduled)
 		if errors.Is(err, ErrAgentsTeamNetwork) {
 			return nil, fmt.Errorf("%w: %w", ErrAgentBroadcastScope, err)
 		}
@@ -1099,9 +1102,10 @@ func (self *AgentsTools) resolveBroadcast(ctx context.Context, caller *AgentsToo
 		return nil, err
 	}
 	tainted = caller.tainted()
-	outward := tainted && teamInboxId != (Id{})
+	checkDestination := tainted || caller.scheduled
+	outward := checkDestination && teamInboxId != (Id{})
 	if teamInboxId == (Id{}) {
-		outward, err = self.broadcastOutward(ctx, client, tainted)
+		outward, err = self.broadcastOutward(ctx, client, checkDestination)
 		if err != nil {
 			return nil, err
 		}
@@ -1641,7 +1645,7 @@ func (self *harnessAgentsTool) caller(call *HarnessCall, callId string) *AgentsT
 	run := call.Run()
 	caller := &AgentsToolCaller{
 		Agent: call.AgentName(), NameFixed: true, Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
-		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.TaintReasons,
+		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.scheduledRequestReasons, scheduled: run.scheduleRestricted,
 		Taint: func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
 	}
 	if self.spec.Name == AgentToolFind && self.network != nil {
@@ -1696,7 +1700,7 @@ func (self *harnessAgentsTool) resolve(ctx context.Context, call *HarnessCall, a
 // (ErrAgentSendOutward), so nothing outward runs ungated.
 func (self *harnessAgentsTool) RunTier(call *HarnessCall, args []byte) string {
 	run := call.Run()
-	if run == nil || !run.Tainted() {
+	if run == nil || !run.scheduleRestricted && !run.Tainted() {
 		return self.spec.Tier
 	}
 	if self.spec.Name == AgentToolBroadcast {
