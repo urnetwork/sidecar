@@ -51,6 +51,8 @@ var testCloudEnvironmentReaders = []string{
 	"cli/commands.go",
 	"cli/keychain_linux.go",
 	"cli/unit_linux.go",
+	// The Linux file editor uses only XDG_RUNTIME_DIR for its temporary directory.
+	"daemon_file_editor_copy_unix.go",
 	"daemon_socket_unix.go",
 	// the enclave's seccomp shim, which passes its whole environment on to the program it execs, reading no variable
 	"enclave_container_linux.go",
@@ -59,6 +61,8 @@ var testCloudEnvironmentReaders = []string{
 	// environment on to its exec into the confined image (INFER-M11-05)
 	"infer_engine_litert.go",
 	"mcp/restore_point.go",
+	// The Antigravity desktop passes only the fixed session names checked below.
+	"plan_google_process_unix.go",
 	"state_dir.go",
 }
 
@@ -118,6 +122,109 @@ func testCloudSourceFiles(t *testing.T, root string) map[string]string {
 	return sourceFilePaths
 }
 
+// The desktop reads one name at a time from a literal list. Check the
+// actual loop input and the call's binding before admitting this reader.
+// No fixture or check needs to look up any value from this process.
+func testCloudDesktopRead(loop *ast.RangeStmt) *ast.CallExpr {
+	names := []string{"PATH", "USER", "LANG", "LC_ALL", "TMPDIR", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"}
+	key, ok := loop.Value.(*ast.Ident)
+	if !ok || key.Name == "_" || loop.Tok != token.DEFINE || len(loop.Body.List) != 1 {
+		return nil
+	}
+	values, ok := loop.X.(*ast.CompositeLit)
+	if !ok || len(values.Elts) != len(names) {
+		return nil
+	}
+	for i, expr := range values.Elts {
+		name, ok := expr.(*ast.BasicLit)
+		if !ok || name.Kind != token.STRING || name.Value != strconv.Quote(names[i]) {
+			return nil
+		}
+	}
+	// The lookup occurs first, before any statement can change the key.
+	branch, ok := loop.Body.List[0].(*ast.IfStmt)
+	if !ok {
+		return nil
+	}
+	init, ok := branch.Init.(*ast.AssignStmt)
+	if !ok || len(init.Rhs) != 1 {
+		return nil
+	}
+	call, ok := init.Rhs[0].(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return nil
+	}
+	arg, ok := call.Args[0].(*ast.Ident)
+	if !ok || arg.Name != key.Name {
+		return nil
+	}
+	return call
+}
+
+// Each new reader gets exactly one reviewed read. An additional read,
+// dynamic variable name or inherited environment fails even in a listed file.
+func testCloudReviewedRead(file string, parsed *ast.File) bool {
+	var allowed *ast.SelectorExpr
+	var reads []*ast.SelectorExpr
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		switch item := node.(type) {
+		case *ast.SelectorExpr:
+			if pkg, ok := item.X.(*ast.Ident); ok && (pkg.Name == "os" || pkg.Name == "syscall") &&
+				slices.Contains([]string{"Getenv", "LookupEnv", "Environ", "ExpandEnv"}, item.Sel.Name) {
+				reads = append(reads, item)
+			}
+		case *ast.CallExpr:
+			if file == "daemon_file_editor_copy_unix.go" && len(item.Args) == 1 {
+				name, ok := item.Args[0].(*ast.BasicLit)
+				if ok && name.Kind == token.STRING && name.Value == strconv.Quote("XDG_RUNTIME_DIR") {
+					if access, ok := item.Fun.(*ast.SelectorExpr); ok && access.Sel.Name == "Getenv" {
+						allowed = access
+					}
+				}
+			}
+		case *ast.RangeStmt:
+			if file == "plan_google_process_unix.go" {
+				if call := testCloudDesktopRead(item); call != nil {
+					if access, ok := call.Fun.(*ast.SelectorExpr); ok && access.Sel.Name == "LookupEnv" {
+						allowed = access
+					}
+				}
+			}
+		}
+		return true
+	})
+	return len(reads) == 1 && reads[0] == allowed
+}
+
+func TestCloudReviewedEnvironmentNames(t *testing.T) {
+	const editor = "daemon_file_editor_copy_unix.go"
+	const desktop = "plan_google_process_unix.go"
+	const read = "os.Getenv(\"XDG_RUNTIME_DIR\")"
+	const loop = "for _, key := range []string{\"PATH\",\"USER\",\"LANG\",\"LC_ALL\",\"TMPDIR\",\"DISPLAY\",\"WAYLAND_DISPLAY\",\"DBUS_SESSION_BUS_ADDRESS\",\"XDG_RUNTIME_DIR\",\"XDG_CONFIG_HOME\",\"XDG_DATA_HOME\"} { if value, ok := os.LookupEnv(key); ok { use(value) } }"
+	for _, test := range []struct {
+		name, file, body string
+		accepted         bool
+	}{
+		{"runtime directory", editor, read, true},
+		{"desktop names", desktop, loop, true},
+		{"different name", editor, "os.Getenv(\"ACCESS_TOKEN\")", false},
+		{"variable editor name", editor, "os.Getenv(key)", false},
+		{"inherited environment", desktop, loop + "; os.Environ()", false},
+		{"changed entry", desktop, strings.Replace(loop, "LANG", "API_KEY", 1), false},
+		{"computed entry", desktop, strings.Replace(loop, "\"LANG\"", "name", 1), false},
+		{"reassigned key", desktop, strings.Replace(loop, "if value", "key = other; if value", 1), false},
+		{"unbound key", desktop, strings.Replace(loop, "LookupEnv(key)", "LookupEnv(other)", 1), false},
+	} {
+		parsed, err := parser.ParseFile(token.NewFileSet(), "fixture.go", "package fixture\nfunc read() { "+test.body+" }", parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("%s did not parse: %v", test.name, err)
+		}
+		if testCloudReviewedRead(test.file, parsed) != test.accepted {
+			t.Errorf("incorrect environment scope for %s", test.name)
+		}
+	}
+}
+
 // CC4, and QD-041's rule: nothing reads a key from the agent's environment. An environment holding an auth key's
 // prefix, in a value or a name, is one ur enrolls nothing under; an ordinary one is not. And in ur's own source the
 // environment is read only by the files listed, none of them by a name that says key, token, secret or password.
@@ -153,6 +260,9 @@ func TestNoKeyInAgentEnv(t *testing.T) {
 		parsed, err := parser.ParseFile(fileSet, sourceFilePaths[file], nil, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if (file == "daemon_file_editor_copy_unix.go" || file == "plan_google_process_unix.go") && !testCloudReviewedRead(file, parsed) {
+			t.Errorf("%s reads outside its reviewed environment names", file)
 		}
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			switch node := node.(type) {
