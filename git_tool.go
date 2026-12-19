@@ -436,7 +436,6 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
-	succeeded = result.ExitCode == 0
 	trust := HarnessToolTrusted
 	if result.ExitCode == 0 && call.guidance != nil && call.guidanceBytes > 0 && call.guidance.first("git:"+worktree) {
 		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
@@ -461,5 +460,6 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			break
 		}
 	}
+	succeeded = result.ExitCode == 0
 	return &HarnessToolResult{Text: text, Details: details, Trust: trust}, nil
 }

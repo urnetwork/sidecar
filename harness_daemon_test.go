@@ -874,8 +874,8 @@ func TestHarnessRunStaysOpenAfterViewCloses(t *testing.T) {
 	methods := newTestHarnessDaemonMethods(world, nil)
 	session := make(chan struct{})
 	view := &testHarnessCaller{pid: 100, confirmed: true, session: session}
-	agent, agentReply := testHarnessDaemonAgent(t, world, methods, view, &HarnessAgentParams{Name: "keeper", Model: harnessTestModel})
-	if !agentReply.Created || agentReply.Name != "keeper" {
+	agent, agentReply := testHarnessDaemonAgent(t, world, methods, view, &HarnessAgentParams{Name: "keeper", Task: "files", Model: harnessTestModel})
+	if !agentReply.Created || agentReply.Name != "keeper" || agentReply.Task != "files" {
 		t.Fatalf("agent %+v", agentReply)
 	}
 	runId := agent.Run().Id()
@@ -913,7 +913,7 @@ func TestHarnessRunStaysOpenAfterViewCloses(t *testing.T) {
 	// a later view finds the run by name and drives it on
 	next := &testHarnessCaller{pid: 100, confirmed: true}
 	found, foundReply := testHarnessDaemonAgent(t, world, methods, next, &HarnessAgentParams{Name: "keeper"})
-	if foundReply.Created || found.Id() != agent.Id() {
+	if foundReply.Created || found.Id() != agent.Id() || foundReply.Task != "files" {
 		t.Fatalf("the later view reached %+v", foundReply)
 	}
 	world.router.script(harnessTextCall("still here"))

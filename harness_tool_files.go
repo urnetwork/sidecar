@@ -559,11 +559,11 @@ func (self *harnessEditTool) Execute(ctx context.Context, callId string, args []
 	if err != nil {
 		return nil, err
 	}
-	return edit.execute(ctx)
+	return edit.execute(ctx, callId)
 }
 
 // Applies one validated edit in the workspace's mutation queue.
-func (self *harnessEditArgs) execute(ctx context.Context) (*HarnessToolResult, error) {
+func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*HarnessToolResult, error) {
 	edit := self
 	workspace, err := harnessCallWorkspace(ctx)
 	if err != nil {

@@ -100,16 +100,19 @@ func TestHarnessUrKeepsNativeSearchGrammar(t *testing.T) {
 	}
 }
 
-// The review command can reach only an admitted pairing. A registry name alone and another
+// The mentor command can reach only an admitted pairing. A registry name alone and another
 // agent's open pairing confer no authority.
-func TestHarnessUrReviewerUsesTheCallingAgentPair(t *testing.T) {
+func TestHarnessUrMentorUsesTheCallingAgentPair(t *testing.T) {
 	ur := harnessToolSpecs[harnessToolUr]
 	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{harnessToolUr: ur})
 	agent := world.agent(t, harnessStrengthTestWeakModel)
 	other := world.agent(t, harnessStrengthTestWeakModel)
-	command := []byte(`{"command":"ur reviewer ask 'Is this complete?'"}`)
+	command := []byte(`{"command":"ur mentor ask 'Is this complete?'"}`)
 	mentor := &harnessTestTool{name: "mentor_ask", tier: HarnessToolTierRead, schema: []byte(`{"type":"object","properties":{"question":{"type":"string"}},"required":["question"],"additionalProperties":false}`)}
 	agent.toolSet.add(mentor.name, mentor, &HarnessToolSpec{Name: mentor.name, BuiltIn: true, Profiles: []HarnessProfile{HarnessProfileLocal}})
+	if _, err := agent.urInvocation(t.Context(), ur, []byte(`{"command":"ur reviewer ask why"}`)); err == nil {
+		t.Fatal("a reviewer command acquired the paired mentor")
+	}
 	if _, err := other.urInvocation(t.Context(), ur, command); err == nil {
 		t.Fatal("unpaired agent could call a mentor")
 	}

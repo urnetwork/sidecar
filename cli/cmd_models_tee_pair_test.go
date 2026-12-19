@@ -119,6 +119,17 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 			if err := json.Unmarshal([]byte(raw), &listing); err != nil || listing.RemoteUnavailable != "" {
 				t.Fatalf("expected the available catalog: %s (%v)", raw, err)
 			}
+			if !teeOnly {
+				if listing.Picker == nil || listing.Picker.Task != "chat" {
+					t.Fatalf("unfiltered catalog has no Chat view: %s", raw)
+				}
+				for _, row := range want {
+					choice := listing.Picker.Entry(row.name)
+					if choice == nil || choice.Worker == nil || !choice.Worker.Signed || choice.Worker.DisclosureLine != row.disclosure {
+						t.Fatalf("picker lost signed disclosure for %s: %s", row.name, raw)
+					}
+				}
+			}
 			seen := map[string]bool{}
 			for _, row := range listing.Entries {
 				if row == nil || row.Remote == nil || seen[row.Provider] || !row.Signed || row.Unavailable != "" {

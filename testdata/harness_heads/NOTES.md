@@ -67,3 +67,4 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-weak` d2a9202f0a01cef2a11d4311ad65b5b89c9008a79e2252b6177ca1c10eb1b68a: Keep deadline phases and first-pass planning next to batching and early tool-return guidance. Each run on this head rewrites its cache once.
 - `local-strong` e1cf57764ccfde02a53aa8c23f443a76fa8e3e7175f37a05f5336f9fcdf845cd: Keep deadline phases and first-pass planning next to batching and early tool-return guidance. Each run on this head rewrites its cache once.
 - `local-weak` aefc5f724516495aa8f55922094e1666f62592c233f9f79af4829b403fe73f83: Keep deadline phases and first-pass planning next to batching and early tool-return guidance. Each run on this head rewrites its cache once.
+- `local-strong` 86d2460e2f7c75fc4e25648c58c9d3e07fb5b9f48474d7ddecef92cb68e44c4c: Expose file name and session history search in find. Each run on this head rewrites its cache once.

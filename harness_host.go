@@ -129,6 +129,14 @@ func HarnessAgentModel(agent HarnessAgent) string {
 	return inner.currentModel()
 }
 
+// The task type chosen for this session. An older session without a choice leaves it empty.
+func HarnessAgentTask(agent HarnessAgent) string {
+	if inner, ok := agent.(*harnessAgent); ok && inner.spec != nil {
+		return inner.spec.Task
+	}
+	return ""
+}
+
 // The strength the run started with, or empty for an agent from another host.
 func HarnessAgentStrength(agent HarnessAgent) HarnessStrength {
 	if inner, ok := agent.(*harnessAgent); ok {

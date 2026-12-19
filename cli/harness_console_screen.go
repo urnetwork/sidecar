@@ -14,19 +14,21 @@ import (
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	fileCommand string
-	settings    urHarnessConsoleSettings
-	view        *urHarnessView
-	input       urHarnessConsoleInputView
-	transcript  *urHarnessConsoleTranscript
-	scrollback  urHarnessConsoleScrollback
-	direction   int
-	pending     string
-	nextAgent   string
-	title       string
-	shortGuide  bool
-	answer      urHarnessConsoleFrame
-	threadPage  urHarnessThreadPage
+	fileCommand  string
+	settings     urHarnessConsoleSettings
+	view         *urHarnessView
+	input        urHarnessConsoleInputView
+	transcript   *urHarnessConsoleTranscript
+	scrollback   urHarnessConsoleScrollback
+	direction    int
+	pending      string
+	nextAgent    string
+	title        string
+	shortGuide   bool
+	modelTask    sidecar.PickerTask
+	pickerClosed bool
+	answer       urHarnessConsoleFrame
+	threadPage   urHarnessThreadPage
 }
 
 // A row must match the live request or agent as well as the action. Its displayed text is never a command.
@@ -111,6 +113,20 @@ func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessCo
 			return
 		}
 	}
+	// Ignore queued keys after leaving the picker until the draft is on screen.
+	// In particular a second Enter cannot submit a prompt alongside the pick.
+	if self.pickerClosed && event.key != urHarnessKeyDetach {
+		return
+	}
+	if input.frame.picker != nil && input.focus == urHarnessFocusTakeover {
+		switch event.key {
+		case urHarnessKeyEscape:
+			self.pickerClosed = true
+		case urHarnessKeyLeft, urHarnessKeyRight, urHarnessKeyUp, urHarnessKeyDown, urHarnessKeyEnter, urHarnessKeyClear, urHarnessKeyDetach:
+		default:
+			return
+		}
+	}
 	if event.key == urHarnessKeySearch || event.key == urHarnessKeyUp && input.focus == urHarnessFocusPrompt {
 		self.readHistory(ctx)
 	}
@@ -126,6 +142,24 @@ func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessCo
 		return
 	}
 	intent := input.apply(event)
+	if input.activePill.choice == "Model" && (intent.kind == urHarnessIntentOpenPill || intent.kind == urHarnessIntentChoose) {
+		if !self.view.person || input.activePill.subject != self.view.agent.Run {
+			input.prompt()
+			self.pickerClosed = true
+			return
+		}
+		previous := input.frame.picker
+		if err := input.pickerIntent(ctx, self.view.cli, self.view.network, self.modelTask, intent); err != nil {
+			input.prompt()
+			self.pickerClosed = true
+			input.frame.hint = err.Error()
+		} else if previous != nil && input.focus == urHarnessFocusPrompt {
+			self.pickerClosed = true
+			self.modelTask = previous.view.Task
+			input.frame.hint = "Saved for new " + self.modelTask.Label() + " runs. Use /model to switch this run."
+		}
+		return
+	}
 	switch intent.kind {
 	case urHarnessIntentPrompt:
 		if err := self.submit(ctx, intent.text); err != nil {
@@ -185,6 +219,10 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 		return view.markRead(ctx)
 	case strings.HasPrefix(line, "/model "):
 		return view.switchModel(ctx, view.agent.Agent, strings.TrimSpace(strings.TrimPrefix(line, "/model ")))
+	case strings.HasPrefix(line, "/plan "):
+		if view.running {
+			return fmt.Errorf("Wait for the active turn to finish before asking for a plan.")
+		}
 	case strings.HasPrefix(line, "/follow "):
 		mode = sidecar.HarnessPromptModeFollowUp
 		text = strings.TrimSpace(strings.TrimPrefix(line, "/follow "))
@@ -192,6 +230,9 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 		return fmt.Errorf("Use /help for commands, Stop to stop a turn, or Ctrl-D to leave.")
 	case view.running:
 		mode = sidecar.HarnessPromptModeSteer
+	}
+	if view.planFirst && mode == sidecar.HarnessPromptModePrompt && !strings.HasPrefix(line, "/plan ") {
+		text = "/plan " + text
 	}
 	params := &sidecar.HarnessPromptParams{Network: view.network, Agent: view.agent.Agent, Mode: mode, Text: text}
 	var reply sidecar.HarnessPromptReply
@@ -294,6 +335,10 @@ func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessCons
 	}
 	if frame.privateText != "" {
 		return frame.layoutPrivate(size)
+	}
+	self.pickerClosed = false
+	if input.focus == urHarnessFocusTakeover && input.activePill.choice == "Model" && frame.picker != nil && len(input.activeTakeoverRows()) > 0 {
+		return input.pickerLayout(size)
 	}
 	var rows []urHarnessConsoleChoice
 	var title string

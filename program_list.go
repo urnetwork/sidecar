@@ -216,6 +216,10 @@ type ProgramListShare struct {
 type ProgramListSources struct {
 	// Read only for an owner's program page, separate from the manifest.
 	refineSetting func(ctx context.Context, id Id) (*programRefinement, error)
+	// The signed member store used for a confirmed entry agent attempt change.
+	AttemptStore *ProgramStore
+	// Validate an entry combination against the same host and policy as its picker. Nil disables program edits.
+	ValidatePick func(context.Context, *InferModelsChange) error
 	// The member's verified threads. Only the owner sees the issue count or its text.
 	Threads func(ctx context.Context) ([]*ThreadVersion, error)
 	// The member's newest verified definitions, from their own vault alone (ProgramStore.List).
@@ -352,6 +356,8 @@ type ProgramPage struct {
 	// Elapsed seconds, from the signed definition.
 	DeadlineSeconds     uint64 `json:"deadline_seconds,omitempty"`
 	ItemDeadlineSeconds uint64 `json:"item_deadline_seconds,omitempty"`
+	// The saved choice, only when this member can edit the program on its host.
+	Pick *ProgramPick `json:"pick,omitempty"`
 	// One row per open problem of this program, including unattended runs.
 	Problems    []*HarnessThreadView `json:"problems,omitempty"`
 	Program     *ProgramListRow      `json:"program"`
@@ -846,6 +852,12 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 	if !self.tagged() {
 		page.TemplateUpdate = program.templateUpdate(version.EntryId)
 	}
+	if self.sources.ValidatePick != nil && self.sources.Put != nil && !self.tagged() {
+		page.Pick = programPickOf(version)
+		if page.Pick != nil && self.sources.AttemptStore == nil {
+			page.Pick.SingleAttempt = nil
+		}
+	}
 	page.Problems = harnessProgramProblems(read.problems, id)
 	page.Edges = append(page.Edges, program.Edges...)
 	page.Inputs = append(page.Inputs, program.Inputs...)
@@ -1104,6 +1116,8 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 		return nil, ErrProgramVaultUnavailable
 	}
 	sources := &ProgramListSources{
+		AttemptStore: store,
+		ValidatePick: self.validateModelPicks,
 		Threads: func(ctx context.Context) ([]*ThreadVersion, error) {
 			harness, err := self.Harness()
 			if err != nil {

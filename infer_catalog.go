@@ -898,6 +898,12 @@ func (self *InferCatalog) SearchEndpoint(id string) (*InferCatalogEntry, error) 
 // that is asked, and whose name resolves to a local entry the device may use. An empty name where none fits, or the
 // catalog has no device, so the bot tab offers credit and a remote model instead (§15.4).
 func (self *InferCatalog) Recommended() (string, *InferCatalogEntry) {
+	return self.localDefault(false)
+}
+
+// Keep the fitting device model visible in the picker after a policy change.
+// Only Recommended returns the model eligible for a new run.
+func (self *InferCatalog) localDefault(includeUnavailable bool) (string, *InferCatalogEntry) {
 	device := self.device
 	if device == nil {
 		return "", nil
@@ -907,6 +913,11 @@ func (self *InferCatalog) Recommended() (string, *InferCatalogEntry) {
 			device.MemoryByteCount < localDefault.MinMemoryByteCount ||
 			(localDefault.UnifiedMemory && !device.UnifiedMemory) {
 			continue
+		}
+		if includeUnavailable {
+			if entry := self.nameEntries[localDefault.Name]; entry != nil && entry.Kind == InferCatalogKindLocal {
+				return localDefault.Name, entry.clone()
+			}
 		}
 		resolution, err := self.Resolve(localDefault.Name, "")
 		if err != nil || resolution.Entry.Kind != InferCatalogKindLocal {

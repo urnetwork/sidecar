@@ -231,7 +231,12 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		return
 	}
 	switch event.Type {
-	case HarnessEventAgentStart, HarnessEventTurnStart, HarnessEventTurnEnd:
+	case HarnessEventAgentStart:
+		var warning string
+		if event.Decode("pick_warning", &warning) && warning != "" {
+			self.noteWithLock(prefix, HarnessSanitizeLine(warning))
+		}
+	case HarnessEventTurnStart, HarnessEventTurnEnd:
 	case HarnessEventAgentEnd:
 		var attempts []HarnessAttempt
 		if event.Decode("attempts", &attempts) {

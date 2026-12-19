@@ -65,10 +65,10 @@ func (self *testUrHarnessConsoleGuide) feed(text string) {
 
 // Both signed design blocks have the same bytes, including the final line feed.
 func TestUrHarnessConsoleGuideKeepsSignedWideText(t *testing.T) {
-	const wantDigest = "8b446f8ed3ceffe329ea7778ea1af4db58aacbd7bfb13d1919876cb0db3a0bc3"
+	const wantDigest = "ee0ef60fc0e40829908fd05bcd2ce757264ee8633d98cf362e9608542d9721fd"
 	for _, columns := range []int{132, 160} {
 		document := urHarnessConsoleGuideDocument(columns)
-		if got := fmt.Sprintf("%x", sha256.Sum256([]byte(document))); len(document) != 725 || got != wantDigest {
+		if got := fmt.Sprintf("%x", sha256.Sum256([]byte(document))); len(document) != 721 || got != wantDigest {
 			t.Fatalf("at %d columns got %d bytes with digest %s", columns, len(document), got)
 		}
 	}
@@ -116,7 +116,7 @@ func TestUrHarnessConsoleGuideReflowsInReadingOrder(t *testing.T) {
 			t.Fatalf("at %d columns got extra rows %q", columns, rows)
 		}
 		for _, unit := range []string{
-			"Model › Add a reviewer", "Harness, Agents, @name", "↓ pills",
+			"Model › Add a mentor", "Harness, Agents, @name", "↓ pills",
 			"Esc prompt", "Ctrl-C clear", "Ctrl-R search", "Ctrl-D leave",
 		} {
 			if !strings.Contains(document, unit) {
@@ -182,7 +182,7 @@ func TestUrHarnessConsoleGuideKeepsDocumentBeyondViewport(t *testing.T) {
 		t.Fatalf("got transcript viewport %q, want a short suffix of %q", visible, lines)
 	}
 	for _, topic := range []string{
-		"Reviewer", "Focus on delivery", "Mix and match models", "Coordinate across harnesses", "Private tools, built in",
+		"Mentor", "Focus on delivery", "Mix and match models", "Coordinate across harnesses", "Private tools, built in",
 	} {
 		if !strings.Contains(document, topic) {
 			t.Fatalf("the underlying document lost %q", topic)

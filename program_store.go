@@ -130,6 +130,12 @@ func (self *Sidecar) ProgramStore() (*ProgramStore, error) {
 // Appends a version to the direct journal. A first version requires a complete vault view. A confirmed edit uses a
 // proved predecessor from the journal or verified history. The reader sees a version once its stream is pushed.
 func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error) {
+	return self.put(ctx, args, nil)
+}
+
+// An optional review checks the current member and newest signed predecessor under
+// the program writer lock, immediately before the append at the captured journal head.
+func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review func(Id) error) (*RecordEntryRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -224,6 +230,11 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 		return link.isProgram && (link.program == nil || link.program.version == nil || link.program.version.Program.Id == program.Id)
 	}) {
 		return nil, fmt.Errorf("%w: a version of the program is not yet published", ErrProgramVersionConflict)
+	}
+	if review != nil {
+		if err := review(vaultId); err != nil {
+			return nil, err
+		}
 	}
 	refs, err := writer.appendAtHead(&RecordDraft{
 		Kind: RecordKindProgram, Source: args.Source, NoSession: true, Body: body, LogId: &vaultId, Content: content,
@@ -1144,7 +1155,7 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 		}
 		spec := HarnessAgentSpec{
 			Hedge: definition.Hedge, Name: definition.Name, Model: definition.Model, Profile: definition.Profile,
-			SingleAttempt: definition.SingleAttempt, PlanFirst: definition.PlanFirst, Mentor: definition.Mentor, Fallback: definition.Fallback, Test: definition.Test, MentorLabelAcknowledged: definition.MentorLabelAcknowledged,
+			Task: definition.Task, SingleAttempt: definition.SingleAttempt, PlanFirst: definition.PlanFirst, Mentor: definition.Mentor, Fallback: definition.Fallback, Test: definition.Test, MentorLabelAcknowledged: definition.MentorLabelAcknowledged,
 			Tools: definition.Tools, Budget: definition.Budget, Instructions: definition.Instructions,
 		}
 		if agent.GetPlanModelPicked() && !ProgramPlanModel(spec.Model) {

@@ -81,6 +81,7 @@ var (
 
 // harness.agent's params.
 type HarnessAgentParams struct {
+	Task          string       `json:"task,omitempty"`
 	Hedge         HarnessHedge `json:"hedge,omitempty"`
 	SingleAttempt bool         `json:"single_attempt,omitempty"`
 	PlanFirst     bool         `json:"plan_first,omitempty"`
@@ -103,6 +104,7 @@ type HarnessAgentParams struct {
 
 // harness.agent's reply.
 type HarnessAgentReply struct {
+	Task            string                `json:"task,omitempty"`
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	Agent           string                `json:"agent"`
 	Name            string                `json:"name"`
@@ -321,6 +323,7 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		model = inner.currentModel()
 	}
 	return &HarnessAgentReply{
+		Task:             HarnessAgentTask(agent),
 		Agent:            agent.Id().String(),
 		Name:             agent.Name(),
 		Run:              agent.Run().Id().String(),
@@ -501,7 +504,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return opened(agent, false), nil
 				}
 				model := params.Model
-				if model == "" {
+				_, member := harness.network.(*harnessSidecarNetwork)
+				if model == "" && (!member || !person(ctx, call)) {
 					catalog, err := harness.router.Catalog(ctx)
 					if err != nil {
 						return nil, err
@@ -510,7 +514,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
 					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
 				if err != nil {
 					return nil, err

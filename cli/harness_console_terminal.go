@@ -23,11 +23,14 @@ const (
 // Options already selected by the normal Harness command or bare dispatch.
 type urHarnessConsoleArgs struct {
 	// A file handoff crosses the raw-mode cleanup boundary only on success.
-	file      *urHarnessConsoleFile
-	instance  string
-	network   string
-	agentName string
-	modelName string
+	file        *urHarnessConsoleFile
+	instance    string
+	network     string
+	agentName   string
+	modelName   string
+	combination *urHarnessCombination
+	task        string
+	planFirst   bool
 }
 
 // An attached console entry with either a local terminal owner or an injected surface.

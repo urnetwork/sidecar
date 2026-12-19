@@ -113,5 +113,5 @@ func (self *harnessPatchTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
-	return edit.execute(ctx)
+	return edit.execute(ctx, callId)
 }

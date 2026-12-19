@@ -1,0 +1,185 @@
+// Render per-task recommendations and require consent before changing a saved choice.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// Every displayed id, route and disclosure is terminal-safe, including remote names.
+func urPickerRowLine(row *sidecar.InferPickerRow) string {
+	signed := row.Worker != nil && row.Worker.Signed && (row.Mentor == nil || row.Mentor.Signed)
+	name := urModelsName(row.Name, signed)
+	tag := row.Tag.Display
+	if tag == "" {
+		tag = row.Tag.Status
+	}
+	if row.Disabled != "" {
+		tag = row.Disabled
+	}
+	parts := []string{name, row.Price, row.Privacy}
+	if row.Id != row.Name {
+		parts = append(parts, urModelsName(row.Id, signed))
+	}
+	if tag != "" {
+		parts = append(parts, tag)
+	}
+	return sidecar.HarnessSanitizeLine(strings.Join(parts, " · "))
+}
+
+// The line view and console share the picker rows and their order.
+func urPickerLines(view *sidecar.InferPicker) []string {
+	lines := []string{view.Title}
+	if view.Baseline != "" {
+		lines = append(lines, view.Baseline)
+	}
+	for _, id := range view.Recommendations {
+		if row := view.Entry(id); row != nil {
+			lines = append(lines, urPickerRowLine(row), "  "+sidecar.HarnessSanitizeLine(row.Why))
+		}
+	}
+	group := ""
+	for _, row := range view.Rows {
+		if group != row.Group {
+			group = row.Group
+			lines = append(lines, sidecar.HarnessSanitizeLine(group))
+		}
+		mark := "  "
+		if row.Id == view.Pick {
+			mark = "✓ "
+		}
+		lines = append(lines, mark+urPickerRowLine(row))
+	}
+	return lines
+}
+
+// A detail is always derived from the row's published figures. Show all evidence
+// even when the capability gate has removed its multiple from the list.
+func urPickerDetail(row *sidecar.InferPickerRow) []string {
+	lines := []string{urPickerRowLine(row)}
+	if suggestion := row.SuggestedMentor; suggestion != nil {
+		if suggestion.Combination != "" {
+			lines = append(lines, "Suggested mentor · "+sidecar.HarnessSanitizeLine(suggestion.Combination))
+		}
+		lines = append(lines, sidecar.HarnessSanitizeLine(suggestion.Reason))
+		if suggestion.Tests != "" {
+			lines = append(lines, sidecar.HarnessSanitizeLine(suggestion.Tests))
+		}
+	}
+	tag := row.Tag
+	if tag.Detail != "" {
+		lines = append(lines, sidecar.HarnessSanitizeLine(tag.Detail))
+	}
+	if tag.Measured != "" {
+		lines = append(lines, fmt.Sprintf("Measured %s · %d tasks, %d rounds each", sidecar.HarnessSanitizeLine(tag.Measured), sidecar.DefaultPickerSettings().TaskCount, sidecar.DefaultPickerSettings().RoundCount))
+		if tag.Stale {
+			lines = append(lines, "Measured before a serving or task change. Measuring again.")
+		}
+	} else if tag.Projected {
+		lines = append(lines, fmt.Sprintf("Projected · %s to %s", sidecar.PickerMultiple(tag.Low), sidecar.PickerMultiple(tag.High)))
+	}
+	if tag.Source != "" {
+		lines = append(lines, "Source "+sidecar.HarnessSanitizeLine(tag.Source)+" · prices "+sidecar.HarnessSanitizeLine(tag.PriceDate),
+			fmt.Sprintf("Finishes %.0f%% against %.0f%% · %.2f against %.2f minutes per finished task", tag.Worker.Success*100, tag.Reference.Success*100, tag.Worker.MinutesPerPass, tag.Reference.MinutesPerPass),
+			fmt.Sprintf("Cost per finished task $%.6f against $%.6f", tag.Worker.NanoUsdPerPass/1e9, tag.Reference.NanoUsdPerPass/1e9))
+	}
+	for _, member := range []*sidecar.InferModelsEntry{row.Worker, row.Mentor} {
+		if member != nil {
+			lines = append(lines, urModelsListingLines(&sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{member}})...)
+		}
+	}
+	return lines
+}
+
+// Explicit task flags and combination details select this view. The normal
+// model catalog remains available to callers that request raw entries.
+func printUrPicker(cli *urCli, view *sidecar.InferPicker, id string, asJson bool) error {
+	var data any = view
+	var lines []string
+	if id != "" {
+		row := view.Entry(id)
+		if row == nil {
+			return sidecar.ErrInferModelUnknown
+		}
+		data = row
+		lines = urPickerDetail(row)
+	} else {
+		lines = urPickerLines(view)
+	}
+	if asJson {
+		encoded, err := json.Marshal(data)
+		if err != nil {
+			return err
+		}
+		_, err = cli.stdout.Write(sidecar.HarnessJsonTerminalSafe(append(encoded, '\n')))
+		return err
+	}
+	for _, line := range lines {
+		cli.printf("%s\n", sidecar.HarnessSanitizeLine(line))
+	}
+	return nil
+}
+
+// A single terminal-confirmed worker and companion for a newly opened run.
+// The ordinary model flag is still a plain model unless it names both.
+type urHarnessCombination struct {
+	pair         sidecar.PickerCombination
+	acknowledged bool
+}
+
+// Check the live host row before any console takes over the terminal. The
+// choice applies to one new run, without writing the member's task defaults.
+func (self *urCli) harnessCombination(ctx context.Context, network string, task string, model string) (*urHarnessCombination, error) {
+	if task != "" && sidecar.PickerTask(task).Label() == "" {
+		return nil, sidecar.ErrModelsKeyInvalid
+	}
+	if !strings.Contains(model, "+") {
+		return nil, nil
+	}
+	pair, ok := sidecar.ParsePickerCombination(model)
+	if !ok || task == "" || task == string(sidecar.PickerChat) || pair.Mentor == "" {
+		return nil, sidecar.ErrInferPickRequired
+	}
+	request := &sidecar.DaemonModelsListParams{Network: network, InferModelsFilter: sidecar.InferModelsFilter{Task: task}}
+	listing := &sidecar.InferModelsListing{}
+	if err := self.callDaemon(ctx, sidecar.DaemonMethodModelsList, request, false, listing); err != nil {
+		return nil, err
+	}
+	if listing.Picker == nil || string(listing.Picker.Task) != task {
+		return nil, sidecar.ErrInferPickRequired
+	}
+	row := listing.Picker.Entry(model)
+	if row == nil || row.Disabled != "" || row.Worker == nil || row.Mentor == nil || row.Role != pair.Role {
+		return nil, sidecar.ErrInferPickRequired
+	}
+	lines := append(urPickerDetail(row), "Use this combination for the new run?")
+	for i, line := range lines {
+		lines[i] = sidecar.HarnessSanitizeLine(line)
+	}
+	confirmed, err := confirmOnTty(self, strings.Join(lines, "\n"))
+	if err != nil {
+		return nil, err
+	}
+	if !confirmed {
+		return nil, sidecar.ErrHarnessPersonOnly
+	}
+	return &urHarnessCombination{pair: pair, acknowledged: row.Acknowledge}, nil
+}
+
+// A mentor and a fallback have different permissions. Never populate both.
+func (self *urHarnessCombination) apply(params *sidecar.HarnessAgentParams) {
+	if self == nil {
+		return
+	}
+	params.Model = self.pair.Worker
+	if self.pair.Role == "mentor" {
+		params.Mentor = self.pair.Mentor
+		params.MentorLabelAcknowledged = self.acknowledged
+	} else {
+		params.Fallback = self.pair.Mentor
+	}
+}

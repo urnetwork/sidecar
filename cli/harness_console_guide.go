@@ -7,7 +7,7 @@ import "strings"
 // The full welcome from the signed UI-34 and compute CO-62 designs.
 const urHarnessConsoleFullGuide = `Get more from your AI
 
-  Reviewer                    Pair a stronger model with a lesser one: it checks the work, at a small cost.   Model › Add a reviewer
+  Mentor                    Pair a stronger model with a lesser one: it checks the work, at a small cost.   Model › Add a mentor
   Focus on delivery           Results are checked before they count, and retried with what went wrong.       built in
   Mix and match models        Use any model, local, remote or in verified hardware, and switch any time.     Model
   Coordinate across harnesses Hand work to agents on your other machines and harnesses.                      Harness, Agents, @name
@@ -30,9 +30,11 @@ func urHarnessConsoleGuideDocument(columns int) string {
 		var units []string
 		switch {
 		case strings.HasPrefix(line, "  "):
-			// The signed rows start the explanation at byte 30.
-			// The longest topic leaves a single space before it.
-			const explanationStart = 30
+			// Keep the signed row spacing when the guide reflows.
+			explanationStart := 30
+			if strings.HasPrefix(line, "  Mentor ") {
+				explanationStart = 28
+			}
 			topic := strings.TrimSpace(line[:explanationStart])
 			explanation, destination, _ := strings.Cut(line[explanationStart:], "  ")
 			units = append([]string{topic}, strings.Fields(explanation)...)

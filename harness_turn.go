@@ -91,7 +91,12 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	}
 	defer self.releaseWorkSlot()
 	self.run.startPrompt()
-	self.emit(NewHarnessAgentStartEvent())
+	started := NewHarnessAgentStartEvent()
+	if !self.pickWarningShown && self.spec.pickWarning != "" {
+		started.fields.set("pick_warning", self.spec.pickWarning)
+		self.pickWarningShown = true
+	}
+	self.emit(started)
 	self.emit(NewHarnessTurnStartEvent())
 	newMessages := []*HarnessPiMessage{}
 	if err := self.noteEnvironment(ctx, &newMessages); err != nil {
