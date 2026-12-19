@@ -8,7 +8,7 @@
 //	         inference, enclave and connect taking any slug of lowercase ASCII letters, digits and inner hyphens
 //	         within IdSlugMaxByteCount. Listeners, approvals and support each have one id (listeners:publish,
 //	         approvals:auto, support:urnetwork), harness has the six attached harnesses' binary names (§7.12), and plan
-//	         has the two plans' ids, plan:chatgpt and plan:grok (§30.13).
+//	         has plan:chatgpt, plan:grok and plan:google (§30.13, §46.14).
 //	         §5.4's id list omits approvals:auto and inference:local, which §2.8 names, so the registry takes every
 //	         family §2.8 names
 //	text     the newest verified policy's disclosures line alone (§5.4, D-ATTEST-7), read through ComputeDisclosureSource,
@@ -66,7 +66,7 @@ const (
 	ComputeDisclosureFamilySupport ComputeDisclosureFamily = "support"
 	// Runs sent to an attached session, harness:<binary> (§7.12).
 	ComputeDisclosureFamilyHarness ComputeDisclosureFamily = "harness"
-	// A person's own ChatGPT or Grok plan, plan:<id> (§30.13).
+	// A person's own plan, plan:<id> (§30.13, §46.14).
 	ComputeDisclosureFamilyPlan ComputeDisclosureFamily = "plan"
 )
 
@@ -76,7 +76,7 @@ var computeDisclosureFixedSlugs = map[ComputeDisclosureFamily][]string{
 	ComputeDisclosureFamilyApprovals: {"auto"},
 	ComputeDisclosureFamilySupport:   {"urnetwork"},
 	ComputeDisclosureFamilyHarness:   {"claude", "codex", "grok", "agy", "gemini", "copilot"},
-	ComputeDisclosureFamilyPlan:      {PlanIdChatGpt, PlanIdGrok},
+	ComputeDisclosureFamilyPlan:      {PlanIdChatGpt, PlanIdGrok, PlanIdGoogle},
 }
 
 // The families that take any slug.

@@ -676,5 +676,31 @@
         ]
       }
     ]
+  },
+  {
+    "id": "plan:google",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "Runs tasks on your own Google AI plan, in Google's own Antigravity on your computer or in your enclave. Google reads everything in these tasks.",
+        "exposed": [
+          "Each task, and everything Antigravity reads, writes and runs for it, your files, the tools' results and the mail and calendar items it reads through sidecar, goes in plaintext to Google, under your account. Unless you turn off Enable Telemetry in Antigravity's settings, Google uses these conversations to improve its models, and its staff and contractors may read them.",
+          "For a Claude model in Antigravity, Anthropic reads them too, under its terms.",
+          "Your plan's limits and terms apply, and following them is up to you. Google's terms allow running its own Antigravity from another app, as this does. If Google's systems still flag your account, Google suspends your Antigravity access alone, and you can appeal.",
+          "Antigravity edits files and runs commands on the computer or in the enclave where it runs, each after your OK, unless you choose Accept edits for a run.",
+          "Anyone who can use that computer unlocked can use your plan there, and so can an agent you run.",
+          "Google sees the address of the computer or enclave that runs it."
+        ],
+        "private": [
+          "sidecar never holds your Google login: Antigravity keeps it where you signed in.",
+          "URnetwork's servers never see your tasks, the results or which model you use.",
+          "Only your own devices can send it a task. No other member of your network can use your plan."
+        ]
+      }
+    ]
   }
 ]

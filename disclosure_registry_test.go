@@ -370,6 +370,16 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 		}
 		version1[id] = texts[id]
 	}
+	// The managed plan's whole disclosure is a separate fence.
+	fences = testDisclosureDesignFences(t, design, "### 46.14 ")
+	if len(fences) != 1 {
+		t.Fatal("missing managed Google plan disclosure")
+	}
+	texts, _ = testDisclosureDesignParse(t, fences[0])
+	if texts["plan:google"] == nil {
+		t.Fatal("missing plan:google")
+	}
+	version1["plan:google"] = texts["plan:google"]
 	return version1
 }
 
@@ -523,7 +533,7 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 		"harness:claude", "harness:codex", "harness:grok", "harness:agy", "harness:gemini", "harness:copilot",
 		"enclave:hippius", "enclave:lium", "enclave:cathedral", "enclave:gcp", "enclave:aws",
 		"search:parallel", "connect:google", "connect:microsoft", "connect:custom",
-		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok",
+		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google",
 	}
 	regenerated := []*ComputePolicyDisclosure{}
 	for _, id := range order {
@@ -558,7 +568,7 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 	settings := DefaultComputeDisclosureSettings()
 	for _, text := range []string{
 		"search:parallel", "inference:local", "inference:chutes", "inference:engy-2", "enclave:hippius", "connect:google",
-		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok",
+		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount),
 	} {
 		id, err := ParseComputeDisclosureId(text, settings)
@@ -654,6 +664,7 @@ func TestComputeDisclosureAsks(t *testing.T) {
 		"support:urnetwork": {asks: true},
 		"plan:chatgpt":      {asks: true, label: ComputeLabelNone},
 		"plan:grok":         {asks: true, label: ComputeLabelNone},
+		"plan:google":       {asks: true, label: ComputeLabelNone},
 	} {
 		disclosure, err := registry.Disclosure(id)
 		if err != nil {

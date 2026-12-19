@@ -560,7 +560,7 @@ func NewInferCatalog(entries []*InferCatalogEntry, settings *InferSettings) (*In
 // ErrInferCatalogInvalid where an entry given from outside the release manifest calls itself local.
 func inferRefuseLocalEntries(entries []*InferCatalogEntry) error {
 	for _, entry := range entries {
-		if entry != nil && (entry.Kind == InferCatalogKindPlan || planLoginIdKnown(entry.Provider) || entry.plan != nil || entry.PlanName != "" || entry.ModelsAtMs != 0) {
+		if entry != nil && (entry.Kind == InferCatalogKindPlan || planLoginIdKnown(entry.Provider) || entry.Provider == PlanIdGoogle || entry.plan != nil || entry.PlanName != "" || entry.ModelsAtMs != 0) {
 			return fmt.Errorf("%w: a plan model outside the person's login", ErrInferCatalogInvalid)
 		}
 		if entry != nil && (entry.Kind == InferCatalogKindLocal || entry.Label == ComputeLabelLocal ||

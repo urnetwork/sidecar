@@ -65,7 +65,7 @@ func (self *Sidecar) reportPlanSwitches(ctx context.Context, end *PlanEnd, devic
 // capability, container socket handler or native-host relay.
 func DaemonPlanMethods() []*DaemonMethod {
 	methods := []*DaemonMethod{}
-	for _, name := range []string{DaemonMethodPlanList, DaemonMethodPlanConnect, DaemonMethodPlanReplace, DaemonMethodPlanDisconnect, DaemonMethodPlanWait, DaemonMethodPlanConfirm} {
+	for _, name := range []string{DaemonMethodPlanList, DaemonMethodPlanMachines, DaemonMethodPlanSetup, DaemonMethodPlanSandbox, DaemonMethodPlanConnect, DaemonMethodPlanReplace, DaemonMethodPlanDisconnect, DaemonMethodPlanWait, DaemonMethodPlanConfirm} {
 		methods = append(methods, &DaemonMethod{Name: name, Network: true, Confirm: name != DaemonMethodPlanList, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			answer, err := daemonPlanAction(ctx, name, call)
 			return answer, PlanControlError(err)
@@ -83,7 +83,16 @@ func daemonPlanAction(ctx context.Context, method string, call *DaemonCall) (any
 	if method == DaemonMethodPlanList {
 		return call.Sidecar.PlanViews(ctx)
 	}
-	if !call.Confirmed || !planLoginIdKnown(args.Id) {
+	if call.Confirmed && args.Id == PlanIdGoogle && method == DaemonMethodPlanMachines {
+		if args.Code != "" || args.Host != "" || args.SandboxEnabled != nil {
+			return nil, ErrPlanSigninRefused
+		}
+		return call.Sidecar.GooglePlanMachines(ctx, SidecarActConfirmed)
+	}
+	if call.Confirmed && args.Id == PlanIdGoogle {
+		return call.Sidecar.GooglePlanControl(ctx, SidecarActConfirmed, method, &args)
+	}
+	if !call.Confirmed || !planLoginIdKnown(args.Id) || args.Code != "" || args.Host != "" || args.SandboxEnabled != nil {
 		return nil, ErrPlanSigninRefused
 	}
 	switch method {

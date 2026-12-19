@@ -82,6 +82,9 @@ func (self ModelEgress) valid() bool {
 // An egress key and its choice by their syntax alone: the key is default or a remote provider's slug, never the local
 // provider, which sends nothing; the choice one this build knows.
 func checkModelEgressSyntax(provider string, egress ModelEgress) error {
+	if provider == PlanIdGoogle && egress != ModelEgressDevice && !strings.HasPrefix(string(egress), "enclave:") {
+		return fmt.Errorf("%w: %w", ErrModelsKeyInvalid, ErrGooglePlanMachineEgress)
+	}
 	if provider != harnessModelsFieldDefault && (provider == computeLocalProvider || !aclComputeProviderSlug(provider)) {
 		return fmt.Errorf("%w: egress names an invalid provider", ErrModelsKeyInvalid)
 	}
@@ -158,6 +161,12 @@ func (self *HarnessModelsKey) ModelEgressFor(provider string, plan bool) ModelEg
 // person's or a plan's default, leaves by auto (§30.8's ur.io paragraph). Empty for the local provider, which sends
 // nothing.
 func (self *HarnessModelsKey) modelEgressOnLeg(provider string, plan bool, page bool) ModelEgress {
+	if plan && provider == PlanIdGoogle {
+		if self != nil && self.Egress[provider] != "" {
+			return self.Egress[provider]
+		}
+		return ModelEgressDevice
+	}
 	if provider == computeLocalProvider {
 		return ""
 	}
