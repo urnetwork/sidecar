@@ -80,6 +80,8 @@ type ComputeEngineDeps struct {
 	// The block supplies authority and billing attribution separately
 	// from its provider registry. A partial installation stays dark.
 	EnclaveInstallation *ComputeEnclaveInstallation
+	// The host checks the compute quarantine before every background stop.
+	EnclaveRecoveryHeld func(context.Context) bool
 	// The newest verified authorization state (auth_state.go's over the process's AclGateCache). nil answers every
 	// sidecar route 503: nothing is honored without it.
 	AuthState ComputeAuthState
@@ -289,6 +291,7 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	mux.HandleFunc("/", self.serveUnrouted)
 	self.handler = mux
 	self.startChutesBalance()
+	self.startEnclaveBalanceStops()
 	return self, nil
 }
 

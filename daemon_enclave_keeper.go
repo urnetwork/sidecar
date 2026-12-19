@@ -81,7 +81,9 @@ func (self *daemonEnclaveKeeper) Attach(env *SidecarEnv) error {
 		}
 	}
 	unwatch := self.device.AddEventCallback(func(event SidecarEvent) {
-		if event.Kind == SidecarEventState && event.Generation == identity.Generation {
+		// A credit wakes a fresh review. The unsigned hint grants no authority.
+		funded := event.Kind == SidecarEventComputeLow && ComputeAccountState(event.Outcome).CanPay()
+		if (event.Kind == SidecarEventState || funded) && event.Generation == identity.Generation {
 			signal()
 		}
 	})
