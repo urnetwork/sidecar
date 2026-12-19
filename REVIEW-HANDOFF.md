@@ -25,6 +25,34 @@ release, account, provider, legal and hardware evidence separate.
 5. **Calendar and search.** Inspect the journal sequence used for each calendar card after a paused write.
    Exercise a shared search before the reader creates a personal vault. Verify that the indexer's receipt
    belongs to the reader and that revoking the share terminates the existing cursor.
+6. **Dispatch and retry.** Check that the MCP catalog offers one `enclave_exec` registration. Reject
+   ambiguous selectors before dispatch. Confirm that a failed continuation or uncertain delivery to an
+   attached client cannot silently send a second request. Review the selected model after reconnect.
+7. **Enclave accounting.** Match the accepted offer and interval boundaries to the durable receipt.
+   Race a delayed keeper against suspension and a second owner. Follow held funds through dispatch,
+   release and replay. Check the signed history before reopening a lost session.
+8. **Pairing and readers.** Distinguish an explicit unpairing from a lost device. Require the same
+   member and key and both fresh confirmations. Try duplicate JSON fields at several depths, including
+   escaped spellings of the same key. Check that the reader rejects the answer before returning any data.
+9. **Thread permissions.** Check all 25 method names against their network and confirmation requirements.
+   Verify that each thread operation rejects calls from an agent before looking up a Harness. Check the
+   four confirmation paths separately from personal reads and the network's device selection.
+10. **Mail records.** Trace the authoritative answer and cache grace period through both private resolvers.
+    Keep operator page timing distinct from user prompts. Test cancellation, recovery and two concurrent
+    affected names. Check that a copied resolver observation cannot corroborate itself.
+11. **Forwarding.** Review QD-2234 against the generated file list for each extension. Prove native cloud
+    recovery and an absent forwarding hook. Confirm that a user cannot act through the forwarding role.
+    Check Harness and MCP archive protections on both sides of the directory boundary.
+12. **Mail history.** Follow a failure and recovery through the pending migration, server, enrolled client
+    and Android display. Compare the current member and admin projections after a role change. Check
+    stale, duplicate and corrected observations independently from a recorded repair.
+13. **DMARC review.** Follow QD-2244 and QD-2245 from authenticated report intake to the Android
+    clipboard. Match an aggregate to its sealed home before trusting any sender. Verify uninterrupted
+    ownership and intake coverage across the entire review window. Try an incomplete first day and a
+    changed device. Approval permits one copy. Keep rollout disabled until the operator supplies evidence.
+14. **Hosted reads.** Verify that the relay reads the compiled policy for the signed base. Exercise the
+    temporary absence of local details with the existing ACL follower test. Recheck the denial after
+    revocation and reconnect.
 
 The delivery queue can advance while checks run. A landing receipt proves local ancestry. Acceptance also
 requires matching inputs, both applicable profiles, the named checks and a reviewed result. Keep failures and
