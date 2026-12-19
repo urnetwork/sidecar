@@ -20,6 +20,10 @@ func (self *AttachedHarnessHost) pollDelivery(ctx context.Context, candidate *at
 	relay := candidate.relay
 	session := candidate.session.Session
 	path := candidate.session.Path
+	if candidate.codex != nil && relay.Binary == "codex" && (path == "app-server" || path == "queue") {
+		self.pollCodex(ctx, candidate)
+		return
+	}
 	if path != "channel" || relay.Channel == nil {
 		self.Next(ctx, relay, session, path, false)
 		return
@@ -35,4 +39,19 @@ func (self *AttachedHarnessHost) pollDelivery(ctx context.Context, candidate *at
 	if relay.Channel(task.Text) != nil {
 		self.Complete(ctx, relay, session, path, task.Thread, "", "delivery_unknown", "")
 	}
+}
+
+// Return exact release evidence for a trusted process adapter. Inheriting
+// a stable fallback never authorizes a new model source or executable.
+func AttachedDeliveryPin(binary, version, path string) (string, bool) {
+	manifest, err := parseAttachedPaths(attachedRelease)
+	if err != nil || !manifest.enabled(binary, version, path) {
+		return "", false
+	}
+	for _, row := range manifest.Paths {
+		if row.Binary == binary && row.Version == version && row.Path == path && row.State == "pass" {
+			return row.Commit, true
+		}
+	}
+	return "", false
 }

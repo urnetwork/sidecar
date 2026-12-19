@@ -57,6 +57,8 @@ type AttachedHarnessHook struct {
 	Start        bool
 	End          bool
 	Idle         bool
+	// Authenticated on the original daemon peer, outside the host lock.
+	Codex *AttachedCodexDelivery
 }
 
 // The host projection kept until the associated relay closes.
@@ -69,6 +71,7 @@ type attachedHostSession struct {
 	relay        *AttachedHarnessRelay
 	hook         AttachedHarnessHook
 	session      *attachedSession
+	codex        *attachedCodexController
 }
 
 // A single writer. The lock serializes publications with closure, including
@@ -187,7 +190,7 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		self.forget(event.Session)
 		return self.publish(ctx)
 	}
-	if previous == nil && !event.Start && !(event.FirstCapture && relay.Binary == "grok" && event.RecordStart != nil) {
+	if previous == nil && !event.Start && !(event.FirstCapture && event.RecordStart != nil && (relay.Binary == "grok" || relay.Binary == "codex" && event.Codex != nil)) {
 		return errAttachedSession
 	}
 	vault, err := self.vault()
@@ -218,6 +221,16 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	var name AgentName
 	if previous != nil {
 		name = previous.session.Agent
+		hook.Codex = previous.hook.Codex
+		if previous.codex != nil {
+			for _, task := range previous.tasks {
+				if task.started {
+					// A temporary turn model cannot replace the user's settings.
+					hook.Model, hook.Effort = previous.hook.Model, previous.hook.Effort
+					break
+				}
+			}
+		}
 		hook.Directory = previous.hook.Directory
 		if hook.Permission == "" {
 			hook.ReadOnly = previous.hook.ReadOnly
@@ -296,11 +309,15 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	current := &attachedHostSession{relay: relay, hook: hook, session: session, registration: registration, claim: claim}
 	if previous != nil {
 		current.tasks = previous.tasks
+		current.codex = previous.codex
 		current.watch = previous.watch
 		if event.Notification {
 			current.wakeUntil = previous.wakeUntil
 			session.Idle = previous.session.Idle
 		}
+	}
+	if previous == nil && relay.Binary == "codex" && hook.Codex != nil {
+		current.codex = &attachedCodexController{delivery: *hook.Codex}
 	}
 	self.sessions[hook.Session] = current
 	installed = true

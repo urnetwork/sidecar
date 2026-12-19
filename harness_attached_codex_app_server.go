@@ -39,6 +39,7 @@ type AttachedCodexThread struct {
 	limit        string
 	canRestore   bool
 	requests     map[uint64]bool
+	maxByteCount int
 }
 
 // Refuse a peer that does not currently host this specific open thread.
@@ -56,7 +57,7 @@ func (self *AttachedHarnessHost) CodexThread(ctx context.Context, relay *Attache
 	if row == nil || row.relay != relay || row.session.Path != "app-server" || !self.holdsSession(ctx, vault, row) {
 		return nil, errAttachedSession
 	}
-	return &AttachedCodexThread{host: self, registration: row.registration, relay: relay, session: hook.Session, model: hook.Model, effort: hook.Effort, link: link}, nil
+	return &AttachedCodexThread{host: self, registration: row.registration, relay: relay, session: hook.Session, model: hook.Model, effort: hook.Effort, link: link, maxByteCount: vault.agents.settings.Attached.OfferMaxByteCount}, nil
 }
 
 // A thread id and process can survive a second registration. Bind the
@@ -94,7 +95,7 @@ func (self *AttachedCodexThread) exchange(ctx context.Context, method string, pa
 		Result   json.RawMessage `json:"result"`
 	}
 	strict := jsonv2.RejectUnknownMembers(true)
-	if len(response) > DefaultAttachedHarnessSettings().OfferMaxByteCount || jsonv2.Unmarshal(response, &reply, strict) != nil || reply.Protocol != "2.0" || reply.Id != self.request ||
+	if len(response) > self.maxByteCount || jsonv2.Unmarshal(response, &reply, strict) != nil || reply.Protocol != "2.0" || reply.Id != self.request ||
 		len(reply.Result) == 0 || string(reply.Result) == "null" || jsonv2.Unmarshal(reply.Result, result, strict) != nil || !self.current(ctx) {
 		return errAttachedSession
 	}
@@ -118,6 +119,9 @@ func (self *AttachedCodexThread) Models(ctx context.Context, canRestore bool) ([
 		} `json:"data"`
 	}
 	if err := self.exchange(ctx, "model/list", struct{}{}, &reply); err != nil {
+		if errors.Is(err, ErrAttachedCodexCurrentModel) && self.current(ctx) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	rows := []AttachedHarnessModel{}
@@ -126,7 +130,7 @@ func (self *AttachedCodexThread) Models(ctx context.Context, canRestore bool) ([
 		for _, effort := range model.Efforts {
 			item.Efforts = append(item.Efforts, effort.Effort)
 		}
-		if !attachedModelToken(item.Id) || len(item.Efforts) == 0 || slices.ContainsFunc(rows, func(row AttachedHarnessModel) bool { return row.Id == item.Id }) {
+		if !attachedModelToken(item.Id) || len(attachedEfforts(item.Efforts, []string{"low", "medium", "high", "xhigh", "max", "ultra"})) == 0 || slices.ContainsFunc(rows, func(row AttachedHarnessModel) bool { return row.Id == item.Id }) {
 			return nil, errAttachedSession
 		}
 		rows = append(rows, item)
@@ -145,7 +149,7 @@ func (self *AttachedCodexThread) Start(ctx context.Context) error {
 	if err != nil || route.Path != "app-server" || route.Active != (AgentThreadId{}) {
 		return errAttachedSession
 	}
-	task, err := self.host.Next(ctx, self.relay, self.session, "app-server", true)
+	task, err := self.host.nextRegistered(ctx, self.relay, self.session, "app-server", self.registration)
 	if err != nil || task == nil {
 		return err
 	}
@@ -183,6 +187,9 @@ func (self *AttachedCodexThread) Control(ctx context.Context) error {
 	if err != nil || action == nil {
 		return err
 	}
+	if action.Thread != self.task {
+		return errAttachedStale
+	}
 	switch action.Op {
 	case "steer":
 		return self.exchange(ctx, "turn/steer", map[string]any{"threadId": self.session, "expectedTurnId": self.turn, "input": []map[string]string{{"type": "text", "text": action.Text}}}, &struct{}{})
@@ -201,7 +208,7 @@ func (self *AttachedCodexThread) Changed(ctx context.Context, thread, turn, meth
 	}
 	switch method {
 	case "item/agentMessage/delta":
-		if len(value) > DefaultAttachedHarnessSettings().OfferMaxByteCount-len(self.last) {
+		if len(value) > self.maxByteCount-len(self.last) {
 			return errAttachedSession
 		}
 		self.last += value
