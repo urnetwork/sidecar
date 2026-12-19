@@ -24,7 +24,7 @@ F=../.stack/scratch/lanes/fm1
 
 Each unique track counts once. Only landed and verified records advance the bar. Deferred, blocked, waiting, queued and claimed tracks remain outstanding. The audit checks every recorded revision against its receiving branch, including older batch receipts. It lists non-code outcomes separately for review. Read the status and check the supporting evidence for each of these. A failed revision check or a malformed receipt needs investigation. Report administrative closures separately from delivered features. A missing receipt is new work. A damaged receipt needs repair before assignment.
 
-The optional `--pipeline` groups every outstanding track once. The bar and the JSON field `close` count tracks with a written handoff and exactly one queued or claimed entry. This count describes readiness for integration. It leaves all those tracks in the remaining total. Committed tracks have a recorded revision awaiting integration. Waiting tracks with revisions are shown separately because they can have outstanding dependencies or partial work. Review incomplete receipts before continuing. The JSON report names all members. Only the delivery audit verifies receiving branches.
+The optional `--pipeline` groups every outstanding track once. The bar and the JSON field `close` count tracks with a written handoff and exactly one queued or claimed entry. This count includes provisional handoffs awaiting parent delivery. It leaves all those tracks in the remaining total. Committed tracks have a recorded revision awaiting integration. Waiting tracks with revisions are shown separately because they can have outstanding dependencies or partial work. Review incomplete receipts before continuing. The JSON report names all members. Only the delivery audit verifies receiving branches.
 
 ## Continuous execution
 
@@ -41,7 +41,20 @@ Use Astra 6.3 xhigh throughout this run. `board-progress --codex` prints a JSON 
 
 QD-2121 keeps the two decisions separate. Each lane item retains all delivery dependencies in `waitFor`. The board reports inputs still needed for implementation in `implementationWaitFor`. By default, a pending predecessor with its own substantive branch changes can supply an isolated projection. Check the interface, exact source and ownership before using it. Unknown prerequisites, missing commit ancestry and holds stay blocked. An owner can specify an explicit subset of the delivery dependencies in the lane item when an interface is already available or an input must land first. Keep all original checks and refresh the board before delivery.
 
-Both Codex and the lane adapters identify provisional work. Start implementation and focused tests during unrelated verification. Save the source, pins, results and outstanding inputs. Wait to enqueue until the delivery conditions and the [lane checks](LANES.md#acceptance-checks) are met.
+Both Codex and the lane adapters identify provisional work. Start implementation and focused tests during unrelated verification. Save the source, pins, results and outstanding inputs. Complete the [lane checks](LANES.md#acceptance-checks) before enqueueing. Pending delivery normally means waiting. Only the coordinator and sole lander can jointly confirm a [provisional ordinary handoff](LANES.md#provisional-ordinary-handoffs-qd-2167).
+
+### Comparing provisional receipts
+
+The optional checkout script `review_provisional.py` compares the lander's frozen QD-2167 JSON report and independently recorded SHA-256 with the ordinary queue and Git. Run it from sidecar with an absolute workspace root. Use the original `verify` report before submission and its `queued` successor to confirm the reservation. For a proposed ordinary claim use the queued report and append `--claim N` with the exact reviewed prefix size. This command takes shared read locks and leaves the queue unchanged.
+
+```sh
+python3 -I -B handoff/fm1/review_provisional.py --root "$ROOT" "$report" "$sha256" \
+    --companion "$repo@$branch@$head" --atomic "$first,$second"
+```
+
+Repeat `--companion` for every companion ref with its full commit and `--atomic` for each required ordered set. For optional history outside `waitFor`, supply `--via "$track=$projection"` for each negative ancestry comparison. The named projection must be an observed, hash-bound TSV of repo, head and tree with verified ancestry. No alternative can satisfy a required dependency.
+
+The script expects the lander's reviewed `boundary`, `still_needed`, `earlier`, `paired`, `landed`, `individual`, source pins and `observed` receipt hashes. It follows unchanged earlier receipts into `done/` and verifies actual landed revisions before claim. A changed prefix or new member needs a fresh review. Keep both original reports and the evidence. The comparison always returns `authorized=false` on success. The coordinator and lander must still establish eligibility, coverage, group completeness, clean inputs and holds under [QD-2167](LANES.md#provisional-ordinary-handoffs-qd-2167).
 
 ### Progress reports
 
@@ -78,6 +91,7 @@ The December 18 review covered these sources for FINAL-MERGE1.
 ```sh
 python3 -I handoff/fm1/test_board.py
 python3 -I handoff/fm1/test_queue.py
+python3 -I handoff/fm1/test_provisional.py
 FM1_TEST_TOOLS=../.stack/tools python3 -I handoff/fm1/test_chain.py
 python3 -I handoff/fm1/test_item.py
 python3 -I handoff/fm1/test_answers.py

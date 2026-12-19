@@ -13,7 +13,7 @@ from pathlib import Path
 DONE = {"landed", "verified"}
 HELD = {"blocked", "deferred", "queued", "claimed"}
 ROLES = {
-    "lander": ("fm1-batch-lander", "Own batch integration and verification under FINALIZE2 §7. Resume claims before new work."),
+    "lander": ("fm1-batch-lander", "Own batch integration and verification under FINALIZE2 §7. Resume claims before new work. Apply LANES.md QD-2167 before claiming a new FIFO group."),
     "fold": ("design-second-pass-fold", "Resume the ordered fold, reconciliation and verification under QD-1958."),
     "server": ("main-merge-1216", "Complete the pinned server merge and verify each repository."),
     "android": ("land-android-merge", "Verify the server prerequisite and finish Android and localizations together."),
@@ -366,7 +366,7 @@ to the coordinator. Keep full evidence on disk."""
                 scope = f"Ready at dispatch: {', '.join(ready)}. " if ready else ""
                 if early:
                     scope += ("Implementation only: " + ". ".join(early)
-                              + ". Save the work and record waiting. Do not queue or close these members yet. ")
+                              + ". Record waiting. Do not queue pending work without a QD-2167 review by the coordinator and sole lander. Keep approved provisional handoffs outstanding. ")
                 tasks.append(assignment(lid, f"Deliver lane {lid}. {scope}"
                                         f"Refresh {self.fm}/board-progress --lane {lid} after each item. "
                                         f"Read {self.fm}/lanes/{lid}.json for scope, membership and checks. "

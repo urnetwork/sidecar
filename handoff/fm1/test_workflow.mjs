@@ -426,3 +426,25 @@ test('implementation resumes delivery when all original dependencies clear', asy
   assert.equal(result.stalled.length, 0)
   assert.equal(result.results.length, 2)
 })
+
+test('only the coordinator and lander can approve an early handoff, still outstanding', async () => {
+  const projected = {...item, waitFor: ['parent'], implementationWaitFor: []}
+  const {calls, result} = await run(lane, args, [{...ready, items: [projected]}, report, receipt, done])
+  assert.match(calls[1].prompt, /QD-2167/)
+  assert.match(calls[1].prompt, /coordinator and sole lander/)
+  assert.match(calls[2].prompt, /outstanding/)
+  assert.match(calls[2].prompt, /QD-2167/)
+  assert.equal(result.results[0].receipt.status, 'queued')
+})
+
+test('ordinary claims stop before an unready or split group and preserve earlier receipts', async () => {
+  const {calls} = await run(lander, {}, [claimed, integrated, audited, finished])
+  const claim = calls[0].prompt
+  assert.match(claim, /QD-2167/)
+  assert.match(claim, /receiving ancestry/)
+  assert.match(claim, /complete.*FIFO prefix/)
+  assert.match(claim, /--max N --minutes 0 --json/)
+  assert.match(claim, /QD-1999/)
+  assert.doesNotMatch(claim, /--max 30 --minutes 9/)
+  assert.match(calls[1].prompt, /recheck.*membership/i)
+})

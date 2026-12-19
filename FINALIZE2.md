@@ -535,9 +535,11 @@ During a long full check, the sole lander can use [ordered batches under QD-1999
 That path journals each batch separately and permits delivery only after all earlier batches reconcile.
 For the regular queue, follow these steps.
 
-1. Run `landq-batch-claim --max 30 --minutes 9 --json`. Check for a surviving lander before taking over.
-   JSON mode returns existing claims first. The next number is for a fresh batch. For resumed claims inspect
-   existing BATCH.md files, worktrees, logs, live jobs, receipts and receiving branches before writing.
+1. Check for a surviving lander. Resume existing claims first using their BATCH.md files, worktrees, logs,
+   live jobs, receipts and receiving branches. For a new claim verify the [QD-2167 boundaries](handoff/fm1/LANES.md#provisional-ordinary-handoffs-qd-2167).
+   Choose a complete eligible FIFO prefix of N members, at most 30. Run `landq-batch-claim --max N --minutes 0 --json`
+   with that count. Compare the returned members and order to the review before merging. Reconcile any discrepancy.
+   The next number is for a fresh batch.
 2. Create `land-batch-N` with the union of required repos. Merge each member in queue order with
    `--no-ff` and rerere enabled. Regenerate shared outputs including bindings, protocol and license catalogs.
 3. Qualify the exact combined candidate under QD-1959 and, where applicable,

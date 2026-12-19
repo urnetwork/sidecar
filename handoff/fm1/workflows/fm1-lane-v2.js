@@ -132,7 +132,7 @@ while (true) {
       while (true) {
         phase('Deliver')
         const report = await ask(`Objective
-${item.waitFor.length ? 'Implementation only. Check the exposed interface or private pins. Save work and record waiting. Do not queue or close until delivery dependencies resolve. Delivery waits for ' + item.waitFor.join(', ') + '.' : 'Finish the assigned work and its verification.'}
+${item.waitFor.length ? 'Implementation only. Check the exposed interface or private pins. Save work and record waiting. Queue a provisional handoff only after the coordinator and sole lander jointly verify QD-2167 under LANES.md. Keep delivery dependencies open. Delivery waits for ' + item.waitFor.join(', ') + '.' : 'Finish the assigned work and its verification.'}
 ${item.waitFor.length ? 'Implement' : 'Finish'} ${track} in lane ${lane}, item ${item.index} (${item.kind}). Check this member's live status, dependencies and existing work first. Its brief is in ${fm}/lanes/${lane}.json. Read ${fm}/LANES.md, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Use python3 -I ${fm}/item.py ${track} for the records.
 
 Deliverables
@@ -143,7 +143,7 @@ Meet the item's requirements and the applicable checks in LANES.md. Preserve man
 ${prior}`, {phase: 'Deliver', label, schema: outcome})
         if (!report) break
         phase('Verify')
-        const receipt = await ask(`Verify the actual state of ${track} with ${fm}/board-progress --verify ${track}. For implementation only, confirm the saved source and focused controls and retain unresolved delivery waits. Check the recorded status, handoff, commits, evidence of relevant passing checks and acceptance of the lane's objective. Report status queued, claimed, landed or verified only with corresponding evidence. Otherwise return the exact unresolved status and missing evidence. Read only.`,
+        const receipt = await ask(`Verify the actual state of ${track} with ${fm}/board-progress --verify ${track}. Confirm the saved source and controls. A provisional queue receipt remains outstanding. Check both reviews and pending dependencies under QD-2167. Check the recorded status, handoff, commits, evidence of relevant passing checks and acceptance of the lane's objective. Report status queued, claimed, landed or verified only with corresponding evidence. Otherwise return the exact unresolved status and missing evidence. Read only.`,
           {phase: 'Verify', label: label + ' verify', schema: proof})
         if (!receipt) {
           pending = {track, report}
