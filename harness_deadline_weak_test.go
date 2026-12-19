@@ -24,25 +24,41 @@ func (self *testWeakDeadlineRouter) Infer(ctx context.Context, request *InferReq
 	return self.harnessScriptedRouter.Infer(ctx, request)
 }
 
+// Bind every scripted turn to the same measured catalog entry that
+// selected the starting strength, including the explicit refusal setting.
+func (self *testWeakDeadlineRouter) inferObserved(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
+	if expected == nil || expected.Entry == nil || expected.Entry.HarnessStrength != HarnessStrengthWeak || !expected.Entry.Measured {
+		return nil, newInferError(InferErrorModelRefused, "missing measured weak selection")
+	}
+	return self.Infer(ctx, request)
+}
+
 // The weak default admits an early later step and preserves it across the due point. A
 // subsequent step must wait for first-pass delivery. An explicit stricter control applies early.
 func TestHarnessDeadlineWeakLaterWork(t *testing.T) {
 	for _, strict := range []bool{false, true} {
 		var reads atomic.Int64
-		inspect := harnessLoopTool("inspect", "", HarnessToolTierRead, func(context.Context, []byte) (*HarnessToolResult, error) {
+		inspect := harnessLoopTool("read", "", HarnessToolTierRead, func(context.Context, []byte) (*HarnessToolResult, error) {
 			reads.Add(1)
 			return &HarnessToolResult{Text: "read kept", Trust: HarnessToolTrusted}, nil
 		})
+		manifest := testInferManifest()
+		model := manifest.Models[0]
+		model.Measured = true
+		model.HarnessStrength = HarnessStrengthWeak
+		if strict {
+			model.HarnessSettings = &HarnessModelSettings{MeasuredOn: "2026-12-14", RefuseLater: HarnessSwitchOn}
+		}
 		scripted := newHarnessScriptedRouter(t)
+		scripted.catalog = testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
 		router := &testWeakDeadlineRouter{harnessScriptedRouter: scripted}
 		world := newHarnessTestWorld(t, scripted, map[string]*HarnessToolSpec{
 			AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], inspect.Name: inspect,
 		}, &HarnessArgs{Router: router})
 		t.Cleanup(func() { world.clock.Advance(time.Second) })
-		agent := world.agent(t, nil).(*harnessAgent)
-		agent.strength = HarnessStrengthWeak
-		if strict {
-			agent.controls.RefuseLater = HarnessSwitchOn
+		agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off"}).(*harnessAgent)
+		if !agent.weakHarness() || agent.controls.RefuseLater.enabled(false) != strict {
+			t.Fatal("the signed strength or refusal control did not reach the agent")
 		}
 		start := world.clock.Now()
 		if err := agent.canStartStep(AgentWorkStep{Id: "F", Pass: AgentWorkLater, Estimate: 1}, HarnessDeadline{}, start); err != nil {
@@ -93,7 +109,7 @@ func TestHarnessDeadlineWeakLaterWork(t *testing.T) {
 			}
 		}
 		scripted.script(work("initial", "todo", "todo"), work("early", "doing", "todo"), work("just-late", "doing", "doing"),
-			harnessToolsCall([3]string{"read", "inspect", "{}"}), work("late", "doing", "doing"),
+			harnessToolsCall([3]string{"read", "read", "{}"}), work("late", "doing", "doing"),
 			work("delivered", "doing", "doing"), harnessTextCall("Done."))
 		if err := agent.Prompt(t.Context(), "Release the report in 20 minutes", nil); err != nil {
 			t.Fatal(err)

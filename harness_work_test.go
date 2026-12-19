@@ -747,11 +747,13 @@ func TestHarnessWorkMaxItemBatchReopensThroughSessionJournal(t *testing.T) {
 	router := harnessWorkFollowUpRouter(t)
 	world := newHarnessRecordTestWorld(t, router, tools)
 	world.router = router.harnessScriptedRouter
+	world.harness.settings.SmallToolNames = append(world.harness.settings.SmallToolNames, AgentToolWorkItems)
 	world.harness.settings.RetryCount = 0
 	openRuns := newHarnessTestOpenRuns()
 	world.harness.openRuns = openRuns
 	t.Cleanup(func() { world.clock.Advance(time.Second) })
 	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Model: "local-gemma-4-e2b-off"})
+	harnessCheckWorkFollowUpTools(t, agent)
 	settings := DefaultAgentWorkSettings()
 	name := strings.Repeat("📦", settings.TitleCharCount-4) + `<&"\`
 	note := strings.Repeat("🛰", settings.NoteCharCount-4) + `<&"\`
@@ -1172,7 +1174,7 @@ func TestHarnessWorkReopenReplaysCurrentAndEarlierGoals(t *testing.T) {
 	if err != nil || before == nil || before.Revision != 4 {
 		t.Fatalf("before restart: %+v, %v", before, err)
 	}
-	restarted, err := NewHarness(&HarnessArgs{Router: world.harness.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+	restarted, err := NewHarness(&HarnessArgs{Settings: world.harness.settings, Router: world.harness.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
 		Clock: world.clock, Tools: map[string]*HarnessToolSpec{
 			AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], AgentToolWorkItems: harnessToolSpecs[AgentToolWorkItems],
 		}, TurnHooks: map[string]HarnessTurnHook{}, OpenRuns: openRuns,
@@ -1375,6 +1377,7 @@ func harnessWorkFollowUpRouter(t *testing.T) *harnessAskModeRouter {
 	model := manifest.Models[0]
 	model.Measured = true
 	model.HarnessStrength = HarnessStrengthWeak
+	model.HarnessSettings = &HarnessModelSettings{MeasuredOn: "2026-12-14", TypedTools: HarnessSwitchOn}
 	model.ContextWindow = 4 * 1024 * 1024
 	router := newHarnessScriptedRouter(t)
 	router.catalog = testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
@@ -1389,13 +1392,28 @@ func newHarnessWorkFollowUpWorld(t *testing.T, args *HarnessArgs) (*harnessTestW
 	}
 	router := harnessWorkFollowUpRouter(t)
 	args.Router = router
+	args.Settings = DefaultHarnessSettings()
+	args.Settings.SmallToolNames = append(args.Settings.SmallToolNames, AgentToolWorkItems)
 	world := newHarnessTestWorld(t, router.harnessScriptedRouter, map[string]*HarnessToolSpec{
 		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], AgentToolWorkItems: harnessToolSpecs[AgentToolWorkItems],
 	}, args)
 	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Model: "local-gemma-4-e2b-off"})
-	if !agent.(*harnessAgent).weakHarness() {
-		t.Fatal("the model was not admitted with its measured strength")
-	}
+	harnessCheckWorkFollowUpTools(t, agent)
 	t.Cleanup(func() { world.clock.Advance(time.Second) })
 	return world, agent
+}
+
+// Verify that the selected model is measured and the item reports reach
+// the native writer with both declarations available.
+func harnessCheckWorkFollowUpTools(t *testing.T, agent HarnessAgent) {
+	t.Helper()
+	native := agent.(*harnessAgent)
+	if !native.weakHarness() || !native.controls.TypedTools.enabled(false) {
+		t.Fatal("the model was not admitted with its measured typed profile")
+	}
+	for _, name := range []string{AgentToolWorkPlan, AgentToolWorkItems} {
+		if _, _, ok := native.toolSet.tool(name); !ok {
+			t.Fatalf("the typed profile did not declare %s", name)
+		}
+	}
 }
