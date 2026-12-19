@@ -23,20 +23,20 @@ func cathedralPolicyAllows(rows *protocol.AclComputeRows, shape string) bool {
 // Return the signed create rule to check against its device-only shape
 // restrictions. Starting an existing room uses separate sponsor, keeper
 // or indexer authority and does not confer a new create permission.
-func (state *ConfigState) CathedralLaunchRule(device Id, shape string, start bool, now time.Time) (Id, error) {
-	if state == nil || !state.AuthFeatureOn(AuthFeatureEnclaves|AuthFeatureComputePolicy) || device == (Id{}) || now.IsZero() {
+func (self *ConfigState) CathedralLaunchRule(device Id, shape string, start bool, now time.Time) (Id, error) {
+	if self == nil || !self.AuthFeatureOn(AuthFeatureEnclaves|AuthFeatureComputePolicy) || device == (Id{}) || now.IsZero() {
 		return Id{}, ErrSidecarGateDenied
 	}
-	row, ok := state.standingSidecar(device, now.UnixMilli())
+	row, ok := self.standingSidecar(device, now.UnixMilli())
 	member, ordinary := configRowMember(row)
-	if !ok || !ordinary || member == (Id{}) || configRowEnclave(row) || state.Parked(device) || state.Suspended(device) {
+	if !ok || !ordinary || member == (Id{}) || configRowEnclave(row) || self.Parked(device) || self.Suspended(device) {
 		return Id{}, ErrSidecarGateDenied
 	}
-	acl, err := state.Acl()
+	acl, err := self.Acl()
 	if err != nil || acl == nil || !acl.ConfigSigner(device, member) || !cathedralPolicyAllows(acl.ComputeRows(), shape) {
 		return Id{}, ErrSidecarGateDenied
 	}
-	if !acl.teamNetwork() && state.Member(member).GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER {
+	if !acl.teamNetwork() && self.Member(member).GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER {
 		return Id{}, ErrSidecarGateDenied
 	}
 	if start {
