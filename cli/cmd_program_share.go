@@ -12,8 +12,7 @@
 //	         written, refused, or the review expires; only then does stdout print the link
 //	unshare  program.unshare for one share, or --all of a program's: a revocation, no approval since it narrows
 //
-// --goal and --history are passed through and refused by the daemon until a piece for a goal (PROG-M13-09) and history
-// export are built.
+// --goal and --history use export's separate model, proposal, citation and binary choices before the approval.
 
 package main
 
@@ -85,17 +84,38 @@ func runUrProgramShare(ctx context.Context, cli *urCli, options docopt.Opts) err
 		return err
 	}
 	network := urOptionString(options, "--network")
+	selection, err := urProgramSelect(ctx, cli, network, id, urOptionString(options, "--goal"), urOptionBool(options, "--history"))
+	if err != nil {
+		return err
+	}
+	if selection == nil {
+		cli.printf("Nothing shared.\n")
+		return nil
+	}
+	id = selection.program
 	sheet := &sidecar.ProgramShareReview{}
-	reviewed, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramShareReview,
-		&sidecar.DaemonProgramShareReviewParams{Network: network, Program: id.String(), Goal: urOptionString(options, "--goal"),
-			History: urOptionBool(options, "--history")},
-		fmt.Sprintf("Review program %s for a share?", id), sheet)
+	params := &sidecar.DaemonProgramShareReviewParams{Network: network, Program: id.String(), History: selection.history, Proposal: selection.proposal, Citations: selection.citations}
+	reviewed, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramShareReview, params, fmt.Sprintf("Review program %s for a share?", id), sheet)
 	if err != nil {
 		return err
 	}
 	if !reviewed {
 		cli.printf("Nothing shared.\n")
 		return nil
+	}
+	again, err := selection.chooseFiles(cli, sheet.Binary)
+	if err != nil {
+		return err
+	}
+	if again {
+		params.Binary = selection.binary
+		sheet = &sidecar.ProgramShareReview{}
+		if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramShareReview, params, true, sheet); err != nil {
+			return err
+		}
+	}
+	if sheet.ProgramId != id || sheet.ReviewId == "" || !selection.matches(sheet.History, sheet.Goal, sheet.Binary) {
+		return fmt.Errorf("share sheet differs from the selected file")
 	}
 	tty, err := cli.openTty()
 	if err != nil {
@@ -193,6 +213,10 @@ func urProgramShareSheetText(sheet *sidecar.ProgramShareReview) string {
 		counts = append(counts, fmt.Sprintf("%s %d", sidecar.HarnessSanitizeLine(count.Category), count.Count))
 	}
 	fmt.Fprintf(&text, "Holds: %s\n", strings.Join(counts, ", "))
+	if sheet.Goal != "" {
+		fmt.Fprintf(&text, "Goal %s\n", sidecar.HarnessSanitizeLine(sheet.Goal))
+	}
+	urProgramBinaryLines(&text, sheet.Binary)
 	if sheet.History {
 		text.WriteString("History: included\n")
 	} else {

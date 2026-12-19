@@ -35,10 +35,13 @@ const (
 type DaemonProgramShareReviewParams struct {
 	Network string `json:"network,omitempty"`
 	Program string `json:"program"`
-	// A piece for this goal: refused until PROG-M13-09 is built.
+	// Legacy raw goal. A modern client sends the accepted proposal instead.
 	Goal string `json:"goal,omitempty"`
-	// The history with the share: refused until history export is built.
-	History bool `json:"history,omitempty"`
+	// The separately selected history, citations and files of this review.
+	History   bool     `json:"history,omitempty"`
+	Proposal  string   `json:"proposal,omitempty"`
+	Citations []string `json:"citations,omitempty"`
+	Binary    []string `json:"binary,omitempty"`
 }
 
 // program.share's params.
@@ -113,7 +116,7 @@ func programShareDaemonMethods(shares func(ctx context.Context, call *DaemonCall
 			if err != nil {
 				return nil, err
 			}
-			return component.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: params.Goal, History: params.History, daemon: true}, true)
+			return component.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: params.Goal, History: params.History, Proposal: params.Proposal, Citations: params.Citations, Binary: params.Binary, daemon: true}, true)
 		}},
 		{Name: DaemonMethodProgramShare, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramShareParams
