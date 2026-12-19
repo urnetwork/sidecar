@@ -146,22 +146,40 @@ func TestHarnessDeadlineCardHostRevocation(t *testing.T) {
 	clock := newHarnessTestClock()
 	id := Id{1}
 	sample := testHarnessHostSample(clock, id)
-	pool := testHarnessHostPool(t, clock, &sample).hosts
-	if len(pool.cardHosts(t.Context())) != 1 {
-		t.Fatal("authorized sample missing")
+	// Install the callback before registration. The card reads the active
+	// host, which owns its own copy of the source.
+	reads, revokeAt := 0, 0
+	source := HarnessHostSource{
+		SidecarId: id, Local: true, Enclave: true,
+		Sample: func(context.Context) (*HarnessHostSample, error) { return &sample, nil },
+		Allowed: func(ctx context.Context) bool {
+			reads++
+			return ctx.Err() == nil && (revokeAt == 0 || reads < revokeAt)
+		},
 	}
-	source := pool.sources[id]
-	reads := 0
-	source.Allowed = func(context.Context) bool { reads++; return reads == 1 }
-	pool.sources[id] = source
-	if len(pool.cardHosts(t.Context())) != 0 {
-		t.Fatal("revoked sample exposed")
+	pool, err := NewHarnessHostPool(DefaultHarnessSettings().Hosts, clock, source)
+	if err != nil {
+		t.Fatal(err)
 	}
-	source.Allowed = func(context.Context) bool { return true }
-	pool.sources[id] = source
+	if _, err := pool.refresh(t.Context(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	reads = 0
+	if got := pool.cardHosts(t.Context()); len(got) != 1 || got[0].SidecarId != id || reads != 2 {
+		t.Fatalf("authorized sample missing or unchecked: %d samples, %d checks", len(got), reads)
+	}
+	reads, revokeAt = 0, 2
+	if len(pool.cardHosts(t.Context())) != 0 || reads != 2 {
+		t.Fatalf("revoked sample exposed or recheck missed after %d checks", reads)
+	}
+	reads, revokeAt = 0, 1
+	if len(pool.cardHosts(t.Context())) != 0 || reads != 1 {
+		t.Fatalf("initial denial ignored after %d checks", reads)
+	}
+	reads, revokeAt = 0, 0
 	clock.Advance(pool.settings.MaximumAge + time.Nanosecond)
-	if len(pool.cardHosts(t.Context())) != 0 {
-		t.Fatal("stale sample exposed")
+	if len(pool.cardHosts(t.Context())) != 0 || reads != 1 {
+		t.Fatalf("stale sample exposed or grant not checked: %d checks", reads)
 	}
 }
 
