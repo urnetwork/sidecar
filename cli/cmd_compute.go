@@ -79,7 +79,9 @@ func defaultUrComputeSettings() *urComputeSettings {
 // replaces.
 var (
 	urComputeCommandSettings = defaultUrComputeSettings()
-	urComputeWait            = func(ctx context.Context, timeout time.Duration) error {
+	// Compare the storage deadline with the clock at display time.
+	urComputeNow  = time.Now
+	urComputeWait = func(ctx context.Context, timeout time.Duration) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -336,6 +338,10 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: urOptionString(options, "--network")}, false, balance); err != nil {
 		return err
 	}
+	if deadline := balance.StorageDeleteTime; deadline != nil &&
+		(balance.State != sidecar.ComputeAccountStateSuspended || !balance.MayBuy || !urComputeNow().Before(*deadline)) {
+		balance.StorageDeleteTime = nil
+	}
 	if on, _ := options["--json"].(bool); on {
 		return printUrComputeJson(cli, balance)
 	}
@@ -359,6 +365,14 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	if balance.IndexerDaysLeft != nil {
 		cli.printf("indexer    %d days of reserve and grace left\n", *balance.IndexerDaysLeft)
+	}
+	if deadline := balance.StorageDeleteTime; deadline != nil {
+		cli.printf("storage    Hosted files are read-only and due for deletion on %s.\n", deadline.UTC().Format(time.RFC3339))
+		if balance.SalesOpen {
+			cli.printf("           Add credits or move your files to local islands with ur storage migrate.\n")
+		} else {
+			cli.printf("           Move your files to local islands with ur storage migrate.\n")
+		}
 	}
 	if !balance.UpdateTime.IsZero() {
 		cli.printf("as of      %s, the last settlement\n", balance.UpdateTime.UTC().Format(time.RFC3339))

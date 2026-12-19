@@ -145,6 +145,13 @@ func (self *computeLowTracker) apply(balance *ComputeBalance, now time.Time) *Co
 	return self.notice.clone()
 }
 
+// A late response from before a top-up must not offer a deletion warning.
+func (self *computeLowTracker) currentSuspension(version uint64) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.known && self.version == version && self.state == ComputeAccountStateSuspended
+}
+
 // The newest notice raised, refreshed by every later read at its state, or nil before any.
 func (self *computeLowTracker) latest() *ComputeLowNotice {
 	self.stateLock.Lock()

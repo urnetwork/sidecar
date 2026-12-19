@@ -78,12 +78,12 @@ func testDirectHoldRequest(settings *ComputeLedgerSettings) *ComputeHoldRequest 
 func TestComputeDirectHoldAsksItsScript(t *testing.T) {
 	settings := DefaultComputeLedgerSettings()
 	request := testDirectHoldRequest(settings)
-	env := newTestDirectEnv(map[string][]string{"compute-hold-direct": {"taken", "0", "1764072000000", "2000000000"}})
+	env := newTestDirectEnv(map[string][]string{"compute-hold-direct": {"taken", "0", "1764072000000", "2000000000", "0"}})
 	result, err := ComputeProjectionHold(env, context.Background(), settings, request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Outcome != ComputeHoldTaken || result.ReserveNanoUsd != 2_000_000_000 || result.Time.UnixMilli() != 1764072000000 {
+	if result.Outcome != ComputeHoldTaken || result.Line != request.Lines[0] || result.ReserveNanoUsd != 2_000_000_000 || result.Time.UnixMilli() != 1764072000000 {
 		t.Errorf("the hold came to %+v", result)
 	}
 	if len(env.redis.calls) != 1 {
@@ -119,6 +119,8 @@ func TestComputeDirectHoldRefusesAnUnknownReply(t *testing.T) {
 	settings := DefaultComputeLedgerSettings()
 	request := testDirectHoldRequest(settings)
 	for _, reply := range [][]string{
+		{"taken", "0", "1764072000000", "2000000000", "2"},
+		{"taken", "0", "1764072000000", "2000000000", "-1"},
 		{"taken", "0", "1764072000000", "49999999"},
 		{"taken", "0", "1764072000000", "3000000001"},
 		{"taken", "0", "1764072000000"},
@@ -187,7 +189,7 @@ func TestComputeDirectScriptsReadOnlyDeclaredKeys(t *testing.T) {
 
 // BAL's part of MG-C1 ends with the mismatch record (QD-1476), the overrun column (QD-1713),
 // the tier and cache steps, credit expiry (D-TIER-39), the x402 top-up lookup, suspension warnings (D-TIER-25)
-// and metered billing.
+// metered billing and §44's provider questions and reservation details.
 // Each database must have the nine mismatch columns and the index its refusal reads.
 func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
 	declared := append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...)
@@ -200,6 +202,7 @@ func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
 	})
 	declared = append(declared, computeStorageSuspendMigrations()...)
 	declared = append(declared, computePaygoMigrations()...)
+	declared = append(declared, computeOverrunMigrations()...)
 	part := ComputeMigrationPart(ComputeMigrationGroupC1, ComputeMigrationOwnerBal)
 	if overrunIndex < 0 || len(part) < len(declared) {
 		t.Fatalf("BAL's part holds %d steps, expected at least %d", len(part), len(declared))
