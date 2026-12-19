@@ -321,7 +321,7 @@ func releaseRewriteSubpackages(content string, modulePath string, suffix string)
 
 // build/all/run.sh's rewrites of one .go file or Makefile of this repository, in its order.
 // sidecar_release_edit runs over the whole tree: smtpproof's subpackage pass, before the root's so that
-// smtpproof's paths take its own tag; the root's, connect's and glog's paths; then coretest's
+// smtpproof's paths take its own tag; the root's, connect's, glog's and quic-go's paths; then coretest's
 // subpackage pass, before operator-core's. Below smtpproof/, smtpproof_release_edit then runs the
 // exact pass of each module path it requires, and below cli/ and mlsinterop/ sidecar_cli_release_edit
 // does the same, which can still reach smtpproof's exact path there. relativePath is the file's slash
@@ -332,11 +332,12 @@ func releaseRewriteRepository(content string, relativePath string, suffix string
 	content = releaseRewritePath(content, sidecarBasePath, suffix)
 	content = releaseRewritePath(content, connectBasePath, suffix)
 	content = releaseRewritePath(content, glogBasePath, suffix)
+	content = releaseRewritePath(content, quicGoBasePath, suffix)
 	content = releaseRewriteSubpackages(content, operatorCoreTestBasePath, suffix)
 	content = releaseRewritePath(content, operatorCoreBasePath, suffix)
 	nestedModule, _, _ := strings.Cut(relativePath, "/")
 	if nestedModule == "smtpproof" || slices.Contains(untaggedModuleNames, nestedModule) {
-		for _, modulePath := range []string{smtpproofPath, sidecarBasePath, connectBasePath, glogBasePath, operatorCoreBasePath} {
+		for _, modulePath := range []string{smtpproofPath, sidecarBasePath, connectBasePath, glogBasePath, quicGoBasePath, operatorCoreBasePath} {
 			content = releaseRewriteExact(content, modulePath, suffix)
 		}
 	}
