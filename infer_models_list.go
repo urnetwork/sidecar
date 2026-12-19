@@ -26,9 +26,6 @@ import (
 	"slices"
 )
 
-// The tool's name, as the Harness registers it.
-const inferModelsListToolName = "models_list"
-
 // What the model reads of the tool.
 const inferModelsListDescription = "List the models this agent may call, local and remote, each with its label (local, " +
 	"A2, A1, AP or none), provider, efforts, context window, whether it calls tools, its prices per million tokens and " +
@@ -67,35 +64,6 @@ func newInferModelsListTool(harness *Harness) (HarnessTool, error) {
 type inferModelsListTool struct {
 	router   InferRouter
 	settings *InferSettings
-}
-
-// One model as models_list gives it.
-type inferModelsListEntry struct {
-	PlanName   string `json:"plan_name,omitempty"`
-	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
-	// The canonical name at its default effort, or the first effort the agent may call it at, plain or between the
-	// markers.
-	Name     string       `json:"name"`
-	Label    ComputeLabel `json:"label"`
-	Provider string       `json:"provider"`
-	// The efforts this agent may call it at.
-	Efforts       []InferEffort `json:"efforts"`
-	ContextWindow int64         `json:"context_window"`
-	Tools         bool          `json:"tools"`
-	// The catalog's strength for new runs and whether the bench decided it.
-	HarnessStrength HarnessStrength `json:"harness"`
-	Measured        bool            `json:"measured"`
-	// A remote model's prices per million tokens, in nano-USD; none for a local one, which is free (CO-9).
-	InputNanoUsdPerMillion       int64 `json:"input_nano_usd_per_million,omitempty"`
-	OutputNanoUsdPerMillion      int64 `json:"output_nano_usd_per_million,omitempty"`
-	CachedInputNanoUsdPerMillion int64 `json:"cached_input_nano_usd_per_million,omitempty"`
-	// Whether its provider's disclosure is acknowledged, or none is needed; false for a model labeled none that waits.
-	DisclosureAcknowledged bool `json:"disclosure_acknowledged"`
-}
-
-// models_list's answer.
-type inferModelsListAnswer struct {
-	Models []*inferModelsListEntry `json:"models"`
 }
 
 // See HarnessTool.
@@ -175,12 +143,13 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		}
 		listed := &inferModelsListEntry{
 			PlanName: entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
-			Label:                  entry.Label,
-			Provider:               entry.Provider,
-			Efforts:                []InferEffort{},
-			ContextWindow:          entry.ContextWindow,
-			Tools:                  entry.Tools,
-			HarnessStrength:        entry.HarnessStrength,
+			Label:           entry.Label,
+			Provider:        entry.Provider,
+			Efforts:         []InferEffort{},
+			ContextWindow:   entry.ContextWindow,
+			Tools:           entry.Tools,
+			HarnessStrength: entry.HarnessStrength,
+			HarnessSettings: entry.HarnessSettings.clone(), MeasuredOn: entry.MeasuredOn,
 			Measured:               entry.Measured,
 			DisclosureAcknowledged: true,
 		}

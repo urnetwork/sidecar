@@ -9,10 +9,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -36,15 +39,32 @@ where, or file it. Work you leave unmerged, a branch, a stash, or changes not co
 is finished only if the task asked for that; otherwise file it with thread_file and say why it's left.
 Never merge, push or delete work just to clear the list: the person decides with Finish or Drop.`
 
-// The weak prompt, verbatim from DESIGN-COMPUTE §7.4: a weak agent's skill section holds it after the salt line and
-// before the sidecar skill.
-const testHarnessStrengthWeakPrompt = `You are an agent in the sidecar Harness: a loop that sends this conversation to you, runs the tools you
-call and adds their results. Nothing else is decided for you. How you approach the task and how you use
-your context are yours to manage. Tools that aren't listed load with tools_load. context_edit drops or
-shortens earlier tool results and summarizes finished work; the full record is kept either way. After
-each turn the Harness adds one line: the turn, the context in use, tokens and cost so far, the budget
-left, and the time elapsed. Some actions ask the person first. When the task is done, reply without
-calling a tool, and say what you produced and where.`
+// Compare the exact local release text, including rewritten weak skill commands
+// and strong limit guidance. The fixture has no thread store. The local daemon
+// does, so its strong worker receives one more fixed paragraph.
+func testHarnessStrengthSystem(t *testing.T, strength sidecar.HarnessStrength) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "testdata", "harness_heads", "local-"+string(strength)+".txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := bytes.Cut(data, []byte("\n"))
+	var message struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(first, &message); err != nil {
+		t.Fatal(err)
+	}
+	salt, text := sidecar.InferCacheSaltCut(message.Content)
+	if message.Role != "system" || salt == "" || text == "" {
+		t.Fatalf("missing system text for %s", strength)
+	}
+	if strength == sidecar.HarnessStrengthStrong {
+		return testHarnessStrengthThreads + "\n\n" + text
+	}
+	return text
+}
 
 // The plan reminder a strong agent takes after five worked turns with no plan, at most twice a run (DESIGN-UI
 // Q-UI-101).
@@ -481,13 +501,17 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	// a prompt that keeps working: every call lists the workspace, so the run ends only at the turn cap
 	working := func(modelName string, prompt string) int {
 		turns := []*computetest.ScriptedTurn{}
+		toolName, toolArgs := "ls", "{}"
+		if modelName == testHarnessStrengthWeakName {
+			toolName, toolArgs = "ur", `{"command":"ls"}`
+		}
 		for i := range testHarnessStrengthMaxTurns {
 			match := &computetest.ScriptedMatch{Model: modelName}
 			if i == 0 {
 				match.UserText = prompt
 			}
 			turns = append(turns, &computetest.ScriptedTurn{Match: match,
-				ToolCalls: []*computetest.ScriptedToolCall{{Name: "ls", Arguments: "{}"}}, Usage: usage()})
+				ToolCalls: []*computetest.ScriptedToolCall{{Name: toolName, Arguments: toolArgs}}, Usage: usage()})
 		}
 		return script(turns...)
 	}
@@ -511,39 +535,15 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 		}
 		return kept
 	}
-	// weak: the small set, then bash, context_edit and tools_load, each where the local profile serves it (§7.4)
-	weakTools := served(append(slices.Clone(sidecar.DefaultHarnessSettings().SmallToolNames), "bash", "context_edit", "tools_load"))
+	// weak: the local profile's primitives (§42.7)
+	weakTools := served([]string{"ur", "read", "write", "edit", sidecar.HarnessToolAgentLaunch, sidecar.HarnessToolAskPerson, sidecar.AgentToolWorkPlan, "thread_file", "report_problem", "context_edit", "tools_load"})
 	// strong: the profile's whole set but the tools only a weak agent declares, which the window's tool budget holds
 	strongTools := slices.DeleteFunc(served(registry.Names(sidecar.HarnessProfileLocal)), func(name string) bool {
 		_, spec, _ := registry.Tool(name, sidecar.HarnessProfileLocal)
 		return spec.WeakOnly
 	})
-	if !slices.Contains(weakTools, "ls") || !slices.Contains(weakTools, sidecar.AgentToolWorkPlan) || len(strongTools) <= len(weakTools) {
+	if !slices.Contains(weakTools, "ur") || slices.Contains(weakTools, "ls") || !slices.Contains(weakTools, sidecar.AgentToolWorkPlan) || len(strongTools) <= len(weakTools) {
 		t.Fatalf("the sets to expect: weak %v, strong %v", weakTools, strongTools)
-	}
-	skillText, err := sidecar.SkillText(sidecar.SkillProfileLocal)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// the system text after the salt line: the skill section's text, then the skills the tools come with, by name
-	systemOf := func(first string, tools []string) string {
-		skills := map[string]string{}
-		for _, name := range tools {
-			_, spec, ok := registry.Tool(name, sidecar.HarnessProfileLocal)
-			if !ok || spec.Skill == nil {
-				continue
-			}
-			if _, held := skills[spec.Skill.Name]; !held {
-				skills[spec.Skill.Name] = spec.Skill.Text
-			}
-		}
-		texts := []string{first}
-		for _, name := range slices.Sorted(maps.Keys(skills)) {
-			if skills[name] != "" {
-				texts = append(texts, skills[name])
-			}
-		}
-		return strings.Join(texts, "\n\n")
 	}
 	// the system text a call received after its salt line, and its tools' names
 	received := func(call *computetest.ScriptedCall) (string, []string) {
@@ -608,14 +608,14 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	}
 
 	run("weak-agent", testHarnessStrengthWeakName, testHarnessStrengthWeakPin, sidecar.HarnessStrengthWeak,
-		systemOf(testHarnessStrengthWeakPrompt+"\n\n"+skillText, weakTools), weakTools, make([]int, testHarnessStrengthMaxTurns))
+		testHarnessStrengthSystem(t, sidecar.HarnessStrengthWeak), weakTools, make([]int, testHarnessStrengthMaxTurns))
 	// five worked turns, a reminder, one more, the second and last
 	run("strong-agent", testHarnessStrengthStrongName, testHarnessStrengthStrongPin, sidecar.HarnessStrengthStrong,
-		systemOf(testHarnessStrengthThreads+"\n\n"+skillText, strongTools), strongTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
+		testHarnessStrengthSystem(t, sidecar.HarnessStrengthStrong), strongTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
 
-	// The weak agent already has find. It loads agent_wait and checks the previous agent's completed run.
-	// The call alongside tools_load must be refused until the next turn declares agent_wait.
-	const loadPrompt = "Check whether strong-agent finished."
+	// The weak agent uses the restricted command for both a search and an agent wait.
+	// Loading either typed tool must leave its signed declarations unchanged.
+	const loadPrompt = "Find the notes and check whether strong-agent finished."
 	resultOf := func(call *computetest.ScriptedCall, callId string) string {
 		t.Helper()
 		for _, message := range call.Request.Messages {
@@ -626,39 +626,48 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 		t.Fatalf("the request carries no result for %s", callId)
 		return ""
 	}
-	if !slices.Contains(weakTools, "find") || !slices.Contains(strongTools, "find") ||
-		!slices.Contains(weakTools, "rg") || !slices.Contains(strongTools, "rg") {
-		t.Fatalf("search missing from the starting tools: weak %v, strong %v", weakTools, strongTools)
-	}
-	if slices.Contains(weakTools, "agent_wait") || !slices.Contains(strongTools, "agent_wait") {
-		t.Fatalf("agent_wait availability: weak %v, strong %v", weakTools, strongTools)
+	for _, name := range []string{"find", "rg", "agent_wait"} {
+		if slices.Contains(weakTools, name) || !slices.Contains(strongTools, name) {
+			t.Fatalf("%s availability: weak %v, strong %v", name, weakTools, strongTools)
+		}
 	}
 	loadFrom := script(
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName, UserText: loadPrompt},
-			ToolCalls: []*computetest.ScriptedToolCall{{Id: "load-1", Name: "tools_load", Arguments: `{"names":["agent_wait"]}`},
-				{Id: "early-wait", Name: "agent_wait", Arguments: `{"agent":"strong-agent"}`}}, Usage: usage()},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "load-1", Name: "tools_load", Arguments: `{"names":["find"]}`},
+				{Id: "load-wait", Name: "tools_load", Arguments: `{"names":["agent_wait"]}`},
+				{Id: "early-wait", Name: "agent_wait", Arguments: `{"agent":"strong-agent"}`},
+				{Id: "early-find", Name: "find", Arguments: `{"pattern":"*"}`}}, Usage: usage()},
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName},
-			ToolCalls: []*computetest.ScriptedToolCall{{Id: "wait-1", Name: "agent_wait", Arguments: `{"agent":"strong-agent"}`}}, Usage: usage()},
-		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName}, Text: []string{"The run finished."}, Usage: usage()})
-	if printed := view("loading-agent", testHarnessStrengthWeakName, "--plain", loadPrompt); !strings.Contains(printed, "The run finished.") {
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "wait-1", Name: "ur", Arguments: `{"command":"agents wait strong-agent"}`},
+				{Id: "find-1", Name: "ur", Arguments: `{"command":"find '*'"}`}}, Usage: usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName}, Text: []string{"Found them."}, Usage: usage()})
+	if printed := view("loading-agent", testHarnessStrengthWeakName, "--plain", loadPrompt); !strings.Contains(printed, "Found them.") {
 		t.Fatalf("the view did not show the answer:\n%s", printed)
 	}
 	loads := played(loadFrom, 3)
 	if _, sent := received(loads[0]); !slices.Equal(sent, weakTools) {
 		t.Fatalf("the loading agent's first tools: %v, want %v", sent, weakTools)
 	}
-	if loaded := resultOf(loads[1], "load-1"); !strings.Contains(loaded, "Loaded agent_wait") {
+	if loaded := resultOf(loads[1], "load-1"); !strings.Contains(loaded, "ur find") {
 		t.Fatalf("tools_load answered %q", loaded)
 	}
-	// the batch was admitted against the tools its turn offered, which did not hold agent_wait yet (§31.5); the daemon's
-	// results end with the run's status line
-	if early := resultOf(loads[1], "early-wait"); !strings.HasPrefix(early, `Use tools_load to load "agent_wait" before calling it.`+"\n") {
-		t.Fatalf("the same batch's agent_wait answered %q", early)
+	// Both requests must point to the restricted command. Neither can add a typed tool.
+	for _, id := range []string{"load-wait", "early-wait"} {
+		if answer := resultOf(loads[1], id); !strings.Contains(answer, "ur agents wait") {
+			t.Fatalf("the same batch's %s answered %q", id, answer)
+		}
+	}
+	if early := resultOf(loads[1], "early-find"); !strings.Contains(early, "ur find") {
+		t.Fatalf("the same batch's find answered %q", early)
 	}
 	for i, call := range loads[1:] {
-		if _, sent := received(call); !slices.Equal(sent, append(slices.Clone(weakTools), "agent_wait")) {
-			t.Fatalf("the loading agent's call %d tools: %v, want the weak set then agent_wait", i+2, sent)
+		if _, sent := received(call); !slices.Equal(sent, weakTools) {
+			t.Fatalf("the loading agent's call %d tools: %v, want only weak primitives", i+2, sent)
 		}
+	}
+	// find's own answer on the new agent's empty workspace
+	if found := resultOf(loads[2], "find-1"); !strings.HasPrefix(found, "No files found matching pattern\n") {
+		t.Fatalf("the next turn's find answered %q", found)
 	}
 	// The completed run reports the same turn cap observed at the terminal.
 	waited := resultOf(loads[2], "wait-1")
@@ -678,7 +687,7 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	const editPrompt = "List the workspace, then trim the listing."
 	editFrom := script(
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName, UserText: editPrompt},
-			ToolCalls: []*computetest.ScriptedToolCall{{Id: "ls-1", Name: "ls", Arguments: "{}"}}, Usage: usage()},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "ls-1", Name: "ur", Arguments: `{"command":"ls"}`}}, Usage: usage()},
 		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName},
 			ToolCalls: []*computetest.ScriptedToolCall{{Id: "edit-1", Name: "context_edit", Arguments: `{"op":"drop","ids":["ls-1"]}`}},
 			Usage:     usage()},
@@ -736,7 +745,7 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 	}
 	// The provider sees the new pin and the run's original prompt and tools.
 	system, sentTools := received(call)
-	if want := systemOf(testHarnessStrengthWeakPrompt+"\n\n"+skillText, weakTools); system != want {
+	if want := testHarnessStrengthSystem(t, sidecar.HarnessStrengthWeak); system != want {
 		t.Fatalf("the repinned call's system text:\n%s\nwant:\n%s", system, want)
 	}
 	if !slices.Equal(sentTools, weakTools) {

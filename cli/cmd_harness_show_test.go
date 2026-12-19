@@ -146,3 +146,20 @@ func TestUrHarnessShowRecordedStrength(t *testing.T) {
 		}
 	}
 }
+
+// HSTR-19. A later model selection leaves the original model's measured row in the run view.
+// A foreign row cannot replace a trusted one, even where it appears first.
+func TestUrHarnessShowRecordedSettings(t *testing.T) {
+	node := func(item string) *sidecar.SessionReadNode {
+		return &sidecar.SessionReadNode{Body: &protocol.SessionEntryBody{Type: uint32(sidecar.SessionNodeModelChange), Item: []byte(item)}}
+	}
+	foreign := node(`{"harnessStrength":"weak","harnessSettings":{"measured_on":"2026-12-12","parse_gates":true}}`)
+	foreign.Untrusted = true
+	initial := node(`{"harnessStrength":"weak","harnessSettings":{"measured_on":"2026-12-15","parse_gates":false,"command_syntax":true,"no_progress_turns":34}}`)
+	changed := node(`{"harnessStrength":"weak"}`)
+	view := &sidecar.SessionRunView{RunId: sidecar.NewId(), Nodes: []*sidecar.SessionReadNode{foreign, initial, changed}}
+	reply := urHarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
+	if got := urHarnessSettingsLine(reply.Settings); got != "settings measured 2026-12-15: command_syntax=on, no_progress_turns=34, parse_gates=off" {
+		t.Fatalf("recorded settings %q", got)
+	}
+}

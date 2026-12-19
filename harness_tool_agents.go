@@ -49,7 +49,7 @@ const (
 	harnessAgentLaunchDescription = "Launches a sub-agent in this Harness on a model from models_list, with instructions it starts on: " +
 		"name it for its task, give it the tools it needs (empty for its profile's set), and optionally a budget in USD per " +
 		"day, month and run, which comes out of yours. A model a rule refuses answers model_refused, one whose disclosure " +
-		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep."
+		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep. " + harnessDelegation
 	harnessAgentPromptDescription = "Sends an agent of this Harness a prompt, or with mode steer delivers it after its current turn, or with " +
 		"follow_up once it has no more work. A prompt to an agent at work is refused: steer or follow up instead."
 	harnessAgentWaitDescription = "Wait for agent or for agents with mode any or all. Return settled answers and those still working at timeout_ms (10 minutes by default). Answers from tainted runs remain untrusted."
@@ -178,6 +178,9 @@ func (self *harnessAgentTool) Execute(ctx context.Context, callId string, args [
 	call, ok := HarnessCallFromContext(ctx)
 	if !ok || call.Run() == nil {
 		return nil, errHarnessDesignNoRun
+	}
+	if call.Run().terminalCommand() && (self.name == HarnessToolAgentWait || self.name == HarnessToolAgentStop) {
+		return self.execute(ctx, self, call, nil, args)
 	}
 	caller, ok := self.harness.agentOf(call.AgentId())
 	if !ok || caller.isClosed() {
@@ -349,6 +352,9 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 		timeout = time.Duration(*in.TimeoutMs) * time.Millisecond
 	}
 	if in.Agents != nil || in.Mode != "" {
+		if caller == nil {
+			return nil, errHarnessAgentArguments
+		}
 		return harnessAgentWaitSet(ctx, tool, call, caller, in, timeout)
 	}
 	if in.Agent == "" {
@@ -358,15 +364,22 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if err != nil {
 		return nil, err
 	}
-	wait := &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: caller.run.Id(), AgentId: caller.id,
+	wait := &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: call.Run().Id(), AgentId: call.AgentId(),
 		Deadline: tool.harness.clock.Now().Add(timeout), On: "agent " + target.name, CallId: call.ToolCallId()}
 	settled := false
-	caller.yieldWorkSlot(ctx, func() {
+	waitForAgent := func(owner *Harness) {
 		target.stateLock.Lock()
 		idle := target.idle
 		target.stateLock.Unlock()
-		settled = tool.harness.Wait(ctx, wait, idle, nil) == nil
-	})
+		settled = owner.Wait(ctx, wait, idle, nil) == nil
+	}
+	if caller == nil {
+		// A terminal has no agent slot or subscriber. Use the same
+		// bounded K-32 wait without attributing it to a live worker.
+		waitForAgent(&Harness{clock: tool.harness.clock})
+	} else {
+		caller.yieldWorkSlot(ctx, func() { waitForAgent(tool.harness) })
+	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -374,7 +387,7 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if !settled {
 		return harnessAgentResult(out, HarnessToolTrusted)
 	}
-	answer, trust, err := harnessWaitAnswer(ctx, caller, target)
+	answer, trust, err := harnessWaitAnswerForRun(ctx, call.Run(), target)
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +409,7 @@ func harnessAgentStopCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if err != nil {
 		return nil, err
 	}
-	if call.Run().Tainted() && !target.launchedBy(caller) {
+	if call.Run().Tainted() && (caller == nil || !target.launchedBy(caller)) {
 		// another's agent from a tainted run: only the person's confirmation stops it
 		response, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Stop an agent?",
 			Message: fmt.Sprintf("An agent that read untrusted content asks to stop agent %s (%s), which it did not launch.", target.name, target.id)})

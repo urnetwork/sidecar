@@ -318,10 +318,10 @@ func TestThreadProseCheckIsPrecise(t *testing.T) {
 func TestThreadsTaughtOnlyInTheStrongHarness(t *testing.T) {
 	store, _ := newThreadTestStore(nil)
 	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
-	if !strings.HasPrefix(world.harness.withThreadGuidance(HarnessStrengthStrong, "skill"), harnessThreadsTaught) {
+	if !strings.HasPrefix(world.harness.withThreadGuidance(HarnessStrengthStrong, HarnessModelSettings{}, "skill"), harnessThreadsTaught) {
 		t.Fatal("the strong harness's prompt lacks §36.10's paragraph")
 	}
-	if strings.Contains(world.harness.withThreadGuidance(HarnessStrengthWeak, "skill"), "account for what you leave") {
+	if strings.Contains(world.harness.withThreadGuidance(HarnessStrengthWeak, HarnessModelSettings{}, "skill"), "account for what you leave") {
 		t.Fatal("a weak harness got §36.10's paragraph")
 	}
 	if without := newHarnessTestWorld(t, nil, nil, nil); without.harness.threadsTaught() != "" {

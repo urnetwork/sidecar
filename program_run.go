@@ -445,9 +445,9 @@ func (self *Harness) programAgentCheck(ctx context.Context, spec *HarnessAgentSp
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	strength := self.selectionStrength(resolution)
-	skillText = self.withThreadGuidance(strength, skillText)
-	if _, err := scheduled.toolSet(self.settings, self.tools, strength, profile,
+	strength, controls := self.selectionStrength(resolution), self.selectedSettings(resolution)
+	skillText = self.withThreadGuidance(strength, controls, skillText)
+	if _, err := scheduled.toolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile,
 		scheduled.ceiling(spec.Tools), skillText, harnessToolBudget(self.settings, resolution.Entry)); err != nil {
 		if errors.Is(err, ErrHarnessToolBudget) || errors.Is(err, ErrHarnessToolOutsideProfile) {
 			return refuse(ProgramRunRefusedTools, err.Error(), err)

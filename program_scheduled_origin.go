@@ -155,7 +155,7 @@ func (self *programScheduledRun) ceiling(tools []string) []string {
 
 // Build the model's declarations. For an explicitly empty scheduled
 // selection retain the prompt budget check without loading any tools.
-func (self *programScheduledRun) toolSet(settings *HarnessSettings, registry *HarnessToolRegistry, strength HarnessStrength, profile HarnessProfile, tools []string, skill string, budget int64) (*harnessToolSet, error) {
+func (self *programScheduledRun) toolSet(settings *HarnessSettings, registry *HarnessToolRegistry, strength HarnessStrength, typed bool, profile HarnessProfile, tools []string, skill string, budget int64) (*harnessToolSet, error) {
 	if self != nil && len(tools) == 0 {
 		empty := &harnessToolSet{}
 		if empty.tokens(settings, harnessStrengthSkillText(strength, skill)) > budget {
@@ -163,7 +163,7 @@ func (self *programScheduledRun) toolSet(settings *HarnessSettings, registry *Ha
 		}
 		return empty, nil
 	}
-	return newHarnessStrengthToolSet(settings, registry, strength, profile, tools, skill, budget)
+	return newHarnessStrengthToolSet(settings, registry, strength, typed, profile, tools, skill, budget)
 }
 
 // Charge the root and every child to the same run and the same schedule's

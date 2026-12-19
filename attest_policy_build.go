@@ -213,9 +213,11 @@ type ComputePolicyModelChange struct {
 	Model           string          `json:"model"`
 	ProviderModelId string          `json:"provider_model_id"`
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
-	Measured        bool            `json:"measured,omitempty"`
-	MeasuredOn      string          `json:"measured_on,omitempty"`
-	Frontier        bool            `json:"frontier,omitempty"`
+	// The bench measurements for this exact model pin (§42.9).
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	Measured        bool                  `json:"measured,omitempty"`
+	MeasuredOn      string                `json:"measured_on,omitempty"`
+	Frontier        bool                  `json:"frontier,omitempty"`
 	// Replacing a model pin requires measurements for that pin. No count
 	// from its predecessor follows it onto a different model.
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
@@ -715,7 +717,10 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
 		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId,
-			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, BenchCache: slices.Clone(change.BenchCache)}
+			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
+		if entry.HarnessSettings != nil {
+			note("model %s of %s: harness settings measured %s", entry.Model, provider.Id, entry.HarnessSettings.MeasuredOn)
+		}
 		if entry.Frontier || entry.Measured {
 			note("model %s of %s: frontier %t, harness %s, measured %t %s", entry.Model, provider.Id,
 				entry.Frontier, entry.HarnessStrength, entry.Measured, entry.MeasuredOn)
@@ -729,6 +734,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 					entry.HarnessStrength = held.HarnessStrength
 					entry.LegacyHarness = held.LegacyHarness
 					entry.Measured, entry.MeasuredOn, entry.Frontier = held.Measured, held.MeasuredOn, held.Frontier
+				}
+				if change.HarnessSettings == nil {
+					entry.HarnessSettings = provider.Models[index].HarnessSettings.clone()
 				}
 				if change.BenchCache == nil {
 					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)

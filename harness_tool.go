@@ -136,6 +136,9 @@ type HarnessCall struct {
 	human        *harnessHumanPrompt
 	resumingTier string
 	dialogAnswer *harnessDialogAnswer
+	// Frozen from this run's strength and per-model measurements before the call.
+	parseGates    bool
+	commandSyntax bool
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of

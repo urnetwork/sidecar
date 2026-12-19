@@ -164,6 +164,8 @@ type harnessAgent struct {
 	model     string
 	// the strength the context was built for (harness_strength_dispatch.go)
 	strength HarnessStrength
+	// Immutable for the lifetime of this run.
+	controls HarnessModelSettings
 	// the run's cache salt line, which a change in strength's skill section starts with
 	saltLine string
 	// the sections the run's strength changes gave, which a branch from before the newest carries
@@ -201,6 +203,8 @@ type harnessAgent struct {
 	reopenedQuestions []*harnessQuestionWait
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
+	// Owned by the prompt's turn worker.
+	progress harnessProgress
 	// The labeler of the agent's calls' cache misses and the planned breaks noted since its last call (entry 25 §50.5,
 	// D-CACHE-23; harness_cache_miss.go).
 	cacheMiss harnessCacheMissState
@@ -372,8 +376,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
 	strength := self.selectionStrength(resolution)
-	skillText = self.withThreadGuidance(strength, skillText)
-	toolSet, err := scheduled.toolSet(self.settings, self.tools, strength, profile, toolCeiling, skillText,
+	controls := self.selectedSettings(resolution)
+	skillText = self.withThreadGuidance(strength, controls, skillText)
+	toolSet, err := scheduled.toolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
@@ -438,6 +443,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		lifeCancel:  lifeCancel,
 		model:       resolution.Name,
 		strength:    strength,
+		controls:    controls,
 		idle:        make(chan struct{}),
 		paths:       slices.Clone(start.paths), parent: start.parent, step: start.step,
 		depth: max(start.depth, 1),
@@ -549,6 +555,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		}
 	}
 	change.object.set("harnessSource", source)
+	if self.controls.MeasuredOn != "" {
+		if err := change.object.set("harnessSettings", self.controls); err != nil {
+			return err
+		}
+	}
 	// each append is still its own; only the first system message can name a node of another run
 	if linkEntry != nil {
 		if err := self.journalWith(ctx, linkEntry, nil, false, ""); err != nil {
@@ -565,7 +576,13 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
 		return err
 	}
-	return self.journalOpening(ctx, continuation != nil)
+	if err := self.journalOpening(ctx, continuation != nil); err != nil {
+		return err
+	}
+	if continuation == nil {
+		return self.journalProgramProblems(ctx)
+	}
+	return nil
 }
 
 // Checks every system message against the journal's item format before any is written, so a declaration that cannot

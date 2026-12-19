@@ -80,7 +80,11 @@ func newHarnessToolsLoadWorld(t *testing.T, extra map[string]*HarnessToolSpec, o
 		return &HarnessToolResult{Text: "fetched", Trust: HarnessToolTrusted}, nil
 	}}
 	tools["web_fetch"] = harnessTestSpec(fetch, true, HarnessProfileLocal)
-	return newHarnessStrengthTestWorldWith(t, nil, tools)
+	// The fixture exercises additional typed declarations on a model measured to use them.
+	world := newHarnessStrengthTestWorldWith(t, nil, tools)
+	world.measured = testHarnessSettingsPolicy(t, `"measured_on":"2026-12-14","typed_tools":true`)
+	world.check.policy.setPolicy(world.measured, nil)
+	return world
 }
 
 // The tool result of callId on agent's run.

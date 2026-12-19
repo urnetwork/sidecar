@@ -240,6 +240,11 @@ func urProgramRowText(row *sidecar.ProgramListRow) string {
 	if 0 < len(places) {
 		parts = append(parts, "on "+strings.Join(places, ", "))
 	}
+	if row.ProblemCount == 1 {
+		parts = append(parts, "1 problem")
+	} else if row.ProblemCount > 1 {
+		parts = append(parts, fmt.Sprintf("%d problems", row.ProblemCount))
+	}
 	if row.SpendTodayNanoUsd != nil {
 		parts = append(parts, urProgramUsd(*row.SpendTodayNanoUsd)+" today")
 	}
@@ -493,6 +498,22 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			label = "Proposal"
 		}
 		cli.printf("%s to %s %s for %s\n", label, sidecar.HarnessSanitizeLine(update.Template), sidecar.HarnessSanitizeLine(update.Version), sidecar.HarnessSanitizeLine(update.Repository))
+	}
+	for _, problem := range page.Problems {
+		if problem == nil {
+			continue
+		}
+		trust := ""
+		if problem.Untrusted {
+			trust = " (untrusted text)"
+		}
+		runs := ""
+		if count := len(problem.ProblemRunIds); count == 1 {
+			runs = " (1 run)"
+		} else if count > 1 {
+			runs = fmt.Sprintf(" (%d runs)", count)
+		}
+		cli.printf("Problem%s: %s — %s%s\n", trust, sidecar.HarnessSanitizeLine(problem.Title), sidecar.HarnessSanitizeLine(problem.Why), runs)
 	}
 	if page.Program.Source != "" {
 		cli.printf("Source: %s\n", sidecar.HarnessSanitizeLine(page.Program.Source))

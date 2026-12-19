@@ -991,10 +991,10 @@ func harnessEvsWriteOutward(ctx context.Context, tool *harnessDesignTool, call *
 	if err != nil {
 		return nil, errHarnessEvsOutward
 	}
-	agentId := call.AgentId()
+	_, agentId := call.Run().commandOrigin()
 	effect := &EvsWriteEffect{
 		Path: plan.path, BaseVersion: plan.base, Remove: plan.remove, Message: plan.message, AgentLabel: call.AgentName(),
-		AgentId: &agentId, Tainted: call.Run().Tainted(), LimitedUse: call.Run().LimitedUse(), Versioning: plan.versioning,
+		AgentId: agentId, Tainted: call.Run().Tainted(), LimitedUse: call.Run().LimitedUse(), Versioning: plan.versioning,
 	}
 	if !plan.remove {
 		// the call's own bytes, which the gate's effect reads within HarnessRun.Authorize
@@ -1044,7 +1044,7 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	if err != nil {
 		return nil, err
 	}
-	agentId := call.AgentId()
+	_, agentId := call.Run().commandOrigin()
 	// the run's taint as this call finds it, before anything is written: what the push's provenance seals (QD-042)
 	tainted := call.Run().Tainted()
 	// and its limited_use mark, sealed beside the bit (DESIGN-COMPUTE §25.10)
@@ -1054,7 +1054,7 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 		write.Content = bytes.NewReader(plan.content)
 		write.Options = &EvsWriteOptions{Versioning: plan.versioning}
 	}
-	written, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, AgentId: &agentId, Tainted: tainted, LimitedUse: limitedUse})
+	written, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, AgentId: agentId, Tainted: tainted, LimitedUse: limitedUse})
 	if err == nil {
 		if !plan.remove {
 			kind := uint32(3)
@@ -1079,7 +1079,7 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 	// its content the same reader the file-mode write took, nil for a removal
 	committed, err := repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{
 		Path: plan.path, BaseVersion: plan.base, Content: write.Content, Remove: plan.remove, Message: plan.message,
-		AgentLabel: call.AgentName(), AgentId: &agentId, Tainted: tainted,
+		AgentLabel: call.AgentName(), AgentId: agentId, Tainted: tainted,
 	})
 	if err != nil {
 		return nil, harnessEvsError(err)

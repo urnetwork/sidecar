@@ -276,6 +276,7 @@ const (
 	RerunHarnessRelease RerunReason = "harness_release"
 	RerunFixtureRelease RerunReason = "fixture_release"
 	RerunTaskSetGrew    RerunReason = "task_set_grew"
+	RerunServingChanged RerunReason = "serving_changed"
 )
 
 // The reasons a measurement published under published must run again for current, in a fixed order; none where it
@@ -312,6 +313,9 @@ func RerunReasons(published Provenance, current Provenance) ([]RerunReason, erro
 	}
 	if len(TaskIds(published.Milestone)) < len(TaskIds(current.Milestone)) {
 		reasons = append(reasons, RerunTaskSetGrew)
+	}
+	if published.Serving != current.Serving {
+		reasons = append(reasons, RerunServingChanged)
 	}
 	return reasons, nil
 }

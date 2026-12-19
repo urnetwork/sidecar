@@ -199,7 +199,7 @@ type ThreadWhere struct {
 	// when the remote-tracking refs it was judged by were last written, Unix milliseconds, where the host was not
 	// read; 0 where it was
 	RefsReadMillis int64
-	// SHA-256 of the uncommitted state the thread names, for §36.9's again
+	// SHA-256 of uncommitted state for §36.9's again, or a problem's tool call identity (QD-1997).
 	Fingerprint []byte
 }
 
@@ -340,7 +340,8 @@ func threadRepositoryKey(repository string) string {
 // Whether the thing a dropped thread named stands as it was when it was dropped (§36.9's again): the same tip, stash
 // or uncommitted state. A thread with neither oid nor fingerprint stands as it was by its key alone.
 func (self *Thread) sameStateAs(other *Thread) bool {
-	if !bytes.Equal(self.Where.Fingerprint, other.Where.Fingerprint) {
+	// Two reports can describe the same dropped problem even when their calls differ.
+	if self.Kind != ThreadKindProblem && !bytes.Equal(self.Where.Fingerprint, other.Where.Fingerprint) {
 		return false
 	}
 	if self.Where.Oid == nil || other.Where.Oid == nil {
@@ -380,6 +381,8 @@ type ThreadSettings struct {
 	PathMaxCount int
 	// The most threads one thread_file call files: 20 (§7.5).
 	FileMaxCount int
+	// The most accepted problem reports across the run's agents, including closed threads (§42.15).
+	ProblemMaxCount int
 	// The most threads threads_list answers: 200; the rest are counted.
 	ListMaxCount int
 	// How often a thread seen again by a scan writes a version only for its seen time: a day.
@@ -424,6 +427,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		WhereMaxCharCount:   1024,
 		PathMaxCount:        64,
 		FileMaxCount:        20,
+		ProblemMaxCount:     5,
 		ListMaxCount:        200,
 		SeenRefresh:         24 * time.Hour,
 		RecentlyClosed:      7 * 24 * time.Hour,

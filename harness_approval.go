@@ -147,7 +147,8 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		return nil, ErrSidecarGateDenied
 	}
 	runId, agentId := self.runId, self.agentId
-	action, err := NewSidecarAction(request.Action, request.PolicyRisk, request.AgentAskedRisk, &runId, &agentId)
+	originRun, originAgent := self.commandOrigin()
+	action, err := NewSidecarAction(request.Action, request.PolicyRisk, request.AgentAskedRisk, originRun, originAgent)
 	if err != nil {
 		return nil, err
 	}

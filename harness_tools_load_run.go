@@ -184,6 +184,7 @@ func (self *harnessAgent) toolsLoadCoreSkill() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
+	skillText = self.harness.withThreadGuidance(HarnessStrengthWeak, self.controls, skillText)
 	return harnessStrengthSkillText(HarnessStrengthWeak, skillText), nil
 }
 
@@ -204,6 +205,11 @@ func (self *harnessAgent) toolsLoadBase(ctx context.Context, toolSet *harnessToo
 func (self *harnessAgent) acceptToolsLoad(ctx context.Context, requested []string) ([]string, []string, error) {
 	if !self.weakHarness() {
 		return nil, nil, errHarnessToolsLoadCaller
+	}
+	for _, name := range requested {
+		if hint := self.urHint(ctx, name); hint != "" {
+			return nil, nil, errors.New(hint)
+		}
 	}
 	selection, err := self.harness.modelEntry(ctx, self.currentModel())
 	if err != nil {

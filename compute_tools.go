@@ -42,13 +42,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The tools' names (§7.5, §15.2).
-const (
-	HarnessToolComputeBalance     = "compute_balance"
-	HarnessToolComputeSpend       = "compute_spend"
-	HarnessToolComputeBudgetRaise = "compute_budget_raise"
-)
-
 // The tools' descriptions, which the model reads: fixed by the build.
 const (
 	computeBalanceToolDescription = "Your compute budget: its caps for the day, month and run and what is left of them, and whether " +

@@ -367,6 +367,9 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 		if _, _, err := workspace.Stat(held); errors.Is(err, fs.ErrNotExist) {
 			kind = 4
 		}
+		if err := harnessFileSyntax(ctx, held, write.Content); err != nil {
+			return err
+		}
 		if err := workspace.writeWithMutation(held, []byte(write.Content)); err != nil {
 			return err
 		}
@@ -587,6 +590,9 @@ func (self *harnessEditTool) Execute(ctx context.Context, callId string, args []
 		written := edited
 		if crlf {
 			written = strings.ReplaceAll(edited, "\n", "\r\n")
+		}
+		if err := harnessFileSyntax(ctx, edit.Path, bom+written); err != nil {
+			return err
 		}
 		if err := workspace.writeWithMutation(held, []byte(bom+written)); err != nil {
 			return err

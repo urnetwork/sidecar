@@ -65,10 +65,10 @@ func TestScheduledAgentKeepsModelAndTools(t *testing.T) {
 	}
 	settings := DefaultHarnessSettings()
 	budget := harnessEstimateTokens(settings, len(harnessStrengthSkillText(HarnessStrengthWeak, "")))
-	if _, err := run.toolSet(settings, nil, HarnessStrengthWeak, HarnessProfileLocal, empty, "", budget-1); !errors.Is(err, ErrHarnessToolBudget) {
+	if _, err := run.toolSet(settings, nil, HarnessStrengthWeak, false, HarnessProfileLocal, empty, "", budget-1); !errors.Is(err, ErrHarnessToolBudget) {
 		t.Fatalf("empty selection skipped the prompt budget: %v", err)
 	}
-	set, err := run.toolSet(settings, nil, HarnessStrengthWeak, HarnessProfileLocal, empty, "", budget)
+	set, err := run.toolSet(settings, nil, HarnessStrengthWeak, false, HarnessProfileLocal, empty, "", budget)
 	if err != nil || len(set.names) != 0 {
 		t.Fatalf("empty approval gave default tools %+v, %v", set, err)
 	}
@@ -156,15 +156,15 @@ func TestScheduledPromptBudgetAtEachStrength(t *testing.T) {
 		strength HarnessStrength
 		prompt   string
 	}{
-		{strength: HarnessStrengthStrong, prompt: harnessThreadsTaught + "\n\n" + skill},
+		{strength: HarnessStrengthStrong, prompt: harnessThreadsTaught + "\n\n" + skill + "\n\n" + harnessStrongLimits},
 		{strength: HarnessStrengthWeak, prompt: harnessWeakPrompt + "\n\n" + skill},
 	} {
-		text := harness.withThreadGuidance(tc.strength, skill)
+		text := harness.withThreadGuidance(tc.strength, HarnessModelSettings{}, skill)
 		budget := harnessEstimateTokens(settings, len(tc.prompt))
-		if _, err := run.toolSet(settings, nil, tc.strength, HarnessProfileLocal, ceiling, text, budget-1); !errors.Is(err, ErrHarnessToolBudget) {
+		if _, err := run.toolSet(settings, nil, tc.strength, false, HarnessProfileLocal, ceiling, text, budget-1); !errors.Is(err, ErrHarnessToolBudget) {
 			t.Fatalf("one token short, got %v", err)
 		}
-		set, err := run.toolSet(settings, nil, tc.strength, HarnessProfileLocal, ceiling, text, budget)
+		set, err := run.toolSet(settings, nil, tc.strength, false, HarnessProfileLocal, ceiling, text, budget)
 		if err != nil || len(set.names) != 0 {
 			t.Fatalf("exact budget expanded approval: %+v, %v", set, err)
 		}

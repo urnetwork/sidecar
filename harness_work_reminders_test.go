@@ -177,7 +177,13 @@ func TestHarnessWorkPlanReminderRetryUsesTheSameEntry(t *testing.T) {
 
 // An open-ended plan suppresses reminders. Clearing requires five more turns, and goals never restore the cap.
 func TestHarnessWorkPlanReminderReportAndClear(t *testing.T) {
-	world := newHarnessTestWorld(t, nil, testWorkPlanReminderTools(), nil)
+	// Each page returns a fresh result. The no-progress stop still applies
+	// to repeating a page without doing new work.
+	tools := testWorkPlanReminderTools()
+	tools["lookup"] = harnessLoopTool("lookup", "", HarnessToolTierRead, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+		return &HarnessToolResult{Text: "example " + string(args), Trust: HarnessToolTrusted}, nil
+	})
+	world := newHarnessTestWorld(t, nil, tools, nil)
 	agent := world.agent(t, nil)
 	var calls []*harnessScriptedCall
 	add := func(name string, args string) {
@@ -185,7 +191,7 @@ func TestHarnessWorkPlanReminderReportAndClear(t *testing.T) {
 	}
 	work := func(count int) {
 		for range count {
-			add("lookup", "{}")
+			add("lookup", fmt.Sprintf(`{"page":%d}`, len(calls)+1))
 		}
 	}
 	work(4)

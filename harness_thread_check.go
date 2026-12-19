@@ -63,7 +63,7 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	checkCtx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
 	defer cancel()
 	gathered := self.threadsGather(checkCtx, *newMessages, false)
-	if !self.weakHarness() && !self.threadCheck.followUpSent {
+	if self.controls.RequireAsks.enabled(!self.weakHarness()) && !self.threadCheck.followUpSent {
 		if named := self.threadsUnfiled(checkCtx, gathered); 0 < len(named) {
 			if self.deliverThreadsFollowUp(ctx, harnessThreadsFollowUpText(named), newMessages) {
 				self.threadCheck.followUpSent = true
@@ -367,7 +367,7 @@ func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThre
 		if !thread.State.Counted() {
 			continue
 		}
-		if (thread.Source.RunId != nil && *thread.Source.RunId == runId) || keys[thread.Key()] {
+		if (thread.Source.RunId != nil && *thread.Source.RunId == runId) || slices.Contains(version.ProblemRunIds, runId) || keys[thread.Key()] {
 			views = append(views, harnessThreadViewOf(version))
 		}
 	}

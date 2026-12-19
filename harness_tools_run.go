@@ -34,6 +34,8 @@ import (
 type harnessCallResult struct {
 	files       *fileCallActivity
 	resumeError error
+	// A command's actual built-in for retention, redaction and billing.
+	commandTool string
 	toolCall    *HarnessPiToolCall
 	text        string
 	details     json.RawMessage
@@ -104,7 +106,21 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		return result
 	}
 	result.builtIn = spec.BuiltIn
-	call := self.newLoopCall(run, toolCall)
+	var command *harnessUrInvocation
+	if toolCall.Name == harnessToolUr {
+		resolved, err := self.urInvocation(ctx, spec, args)
+		if err != nil {
+			result.text = harnessBoundToolRefusal(err.Error(), self.harness.settings.ToolRefusalByteCount)
+			result.isError = true
+			return result
+		}
+		command = resolved
+		tool, spec, args = resolved.tool, resolved.spec, resolved.args
+		result.commandTool = spec.Name
+	}
+	resolvedCall := *toolCall
+	resolvedCall.Name, resolvedCall.Arguments = spec.Name, args
+	call := self.newLoopCall(run, &resolvedCall)
 	defer self.harness.parked.release(call)
 	call.job = job
 	call.approvalWait = func(waiting bool) {
@@ -124,19 +140,20 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		if job != nil {
 			job.update(partial.Text)
 		}
-		self.emit(NewHarnessToolExecutionUpdateEvent(toolCall.Id, toolCall.Name, toolCall.Arguments,
-			&HarnessToolResultPayload{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(partial.Text)}, Details: partial.Details}))
+		self.emit(harnessUrCard(NewHarnessToolExecutionUpdateEvent(toolCall.Id, toolCall.Name, toolCall.Arguments,
+			&HarnessToolResultPayload{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(partial.Text)}, Details: partial.Details}), toolCall, result.commandTool))
 	}
 	ran, err := harnessRunToolCall(ctx, call, spec, tool, args, update)
+	if err == nil && command != nil && command.model != "" {
+		err = command.selectModel(ran.result)
+	}
 	stopSlow()
 	durationMs := self.harness.clock.Now().Sub(started).Milliseconds()
 	result.durationMs = &durationMs
 	result.authority = harnessContextEditAuthorityOf(call)
 	if parked := (*harnessParkedError)(nil); errors.As(err, &parked) {
 		// §34.6: the call answers at once, and its result comes as a message once the person decides
-		held := *toolCall
-		held.Arguments = args
-		answer := self.harness.parked.park(self, call, spec, tool, &held, parked)
+		answer := self.harness.parked.park(self, call, spec, tool, &resolvedCall, parked)
 		result.text = answer.text
 		result.details = answer.details
 		return result
@@ -182,6 +199,9 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 		},
 		Workspace: self.workspace,
 	})
+	strong := !self.weakHarness()
+	call.parseGates = self.controls.ParseGates.enabled(strong)
+	call.commandSyntax = self.controls.CommandSyntax.enabled(strong)
 	call.agent = self
 	call.parkable = func() bool {
 		return self.harness.approvals != nil && self.harness.parked.reserve(call)
@@ -217,6 +237,9 @@ func (self *harnessAgent) modelToolChoices(ctx context.Context, admission *harne
 		return "This turn has no available tools."
 	}
 	if admission.strength == HarnessStrengthWeak && admission.schemas["tools_load"] != nil {
+		if hint := self.urHint(ctx, requested); hint != "" {
+			return hint
+		}
 		_, _, canLoad := self.toolSet.tool("tools_load")
 		if _, declared := admission.schemas[requested]; canLoad && !declared &&
 			(len(self.spec.Tools) == 0 || slices.Contains(self.spec.Tools, requested)) {
@@ -332,8 +355,8 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	emitEnd := func(result *harnessCallResult) {
 		emitLock.Lock()
 		defer emitLock.Unlock()
-		self.emit(NewHarnessToolExecutionEndEvent(result.toolCall.Id, result.toolCall.Name, result.payload(), result.isError,
-			result.durationMs))
+		self.emit(harnessUrCard(NewHarnessToolExecutionEndEvent(result.toolCall.Id, result.toolCall.Name, result.payload(), result.isError,
+			result.durationMs), result.toolCall, result.commandTool))
 	}
 	early := message.earlyReads
 	keys := self.batchKeys(toolCalls, results)
@@ -360,7 +383,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				}
 				return nil, err
 			}
-			self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
+			self.emit(self.toolStartEvent(ctx, toolCall))
 			var resultMessage *HarnessPiMessage
 			var err error
 			tool, _, _ := self.toolSet.tool(toolCall.Name)
@@ -416,7 +439,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		return nil, self.pause(ctx, message, toolCalls[len(early):], done, turnCount, nil)
 	}
 	for _, toolCall := range toolCalls[len(early):] {
-		self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
+		self.emit(self.toolStartEvent(ctx, toolCall))
 	}
 	// §34.6's keys: each call waits only for the earlier calls whose keys conflict with its own, in call order
 	var group sync.WaitGroup
@@ -469,6 +492,7 @@ func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCall
 
 // Writes the ordinary result entry before work state or result messages become visible.
 func (self *harnessAgent) journalToolResult(ctx context.Context, result *harnessCallResult, settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
+	self.progress.observe(result, self.harness.settings.ProgressHistoryCount)
 	var meter *HarnessTurnMeter
 	if settleMeter != nil {
 		meter = settleMeter()
@@ -484,6 +508,10 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		journaled.object.set(harnessResultCapMember, cut)
 	}
 	tool := &HarnessJournalTool{files: result.files, Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
+	if result.commandTool != "" {
+		tool.Name = result.commandTool
+		journaled.object.set("commandTool", result.commandTool)
+	}
 	if tool.BuiltIn && tool.Name == WebSearchToolName {
 		tool.billingAgentId = self.run.billingAgentId
 	}
@@ -526,7 +554,7 @@ func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*Harnes
 				return nil, err
 			}
 		} else {
-			self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
+			self.emit(self.toolStartEvent(ctx, toolCall))
 		}
 		result := &harnessCallResult{toolCall: toolCall, keep: true, isError: true,
 			text: "The response hit the output token limit. Shorten or split the tool call and try again."}

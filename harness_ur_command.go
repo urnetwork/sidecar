@@ -1,0 +1,319 @@
+//go:build !ios_extension && !sidecar_http
+
+// One ur invocation for a weak run (§42.7). A fixed table maps words to native tools. The registry, profile,
+// explicit ceiling and availability narrow that table for each call. Never resolve a program on PATH.
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// One command, its help line, the built-in that serves it, the positional argument names in order and the
+// one field that may take stdin. A missing built-in leaves the command out of the agent's help and dispatch.
+type harnessUrCommand struct {
+	name        string
+	usage       string
+	tool        string
+	positionals string
+	input       string
+}
+
+// Collects both parts of the command name before considering a single-word name.
+func harnessUrCommands() []harnessUrCommand {
+	return []harnessUrCommand{
+		{name: "rg", usage: "[options] <pattern> [path]", tool: "rg"},
+		{name: "grep", usage: "[-inF] <pattern> [path]", tool: "grep", positionals: "pattern path"},
+		{name: "find", usage: "<pattern> [--path <path>]", tool: "find", positionals: "pattern"},
+		{name: "ls", usage: "[path]", tool: "ls", positionals: "path"},
+		{name: "open", usage: "<path or words>", tool: "find", positionals: "pattern"},
+		{name: "search", usage: "<words>", tool: "search", positionals: "query"},
+		{name: "evs read", usage: "<path>", tool: "evs_read", positionals: "path"},
+		{name: "evs list", usage: "<path>", tool: "evs_list", positionals: "path"},
+		{name: "evs history", usage: "<path>", tool: "evs_history", positionals: "path"},
+		{name: "evs write", usage: "<path> [--base-version <n>] (contents in stdin)", tool: "evs_write", positionals: "path", input: "content"},
+		{name: "evs delete", usage: "<path> --base-version <n>", tool: "evs_delete", positionals: "path"},
+		{name: "record query", usage: "<log>", tool: "record_query", positionals: "log"},
+		{name: "record append", usage: "<kind> (text in stdin)", tool: "record_append", positionals: "kind", input: "text"},
+		{name: "mail list", usage: "[--unread] [--alias <address>]", tool: HarnessToolMailList},
+		{name: "mail read", usage: "<id>", tool: HarnessToolMailRead, positionals: "id"},
+		{name: "calendar list", usage: "--from <time> --to <time>", tool: CalendarToolList},
+		{name: "web-search", usage: "<query>... [--objective <text>] [--mode <mode>]", tool: WebSearchToolName},
+		{name: "git", usage: "<subcommand> [arguments]", tool: HarnessToolGit},
+		{name: "threads", usage: "[--where <place>]", tool: "threads_list"},
+		{name: "models show", usage: "<name>", tool: inferModelsListToolName},
+		{name: "models", usage: "[--filter <provider|local|tee>]", tool: inferModelsListToolName},
+		{name: "compute status", tool: HarnessToolComputeBalance},
+		{name: "compute spend", tool: HarnessToolComputeSpend},
+		{name: "agents ls", usage: "[--retired]", tool: AgentToolList},
+		{name: "agents find", usage: "<task>", tool: AgentToolFind, positionals: "task"},
+		{name: "agents inbox", tool: AgentToolInbox},
+		{name: "agents summary", usage: "<text>", tool: AgentToolSummary, positionals: "text"},
+		{name: "agents register", usage: "[name]", tool: AgentToolRegister, positionals: "name"},
+		{name: "agents close", tool: AgentToolClose},
+		{name: "agents wait", usage: "<agent>", tool: HarnessToolAgentWait, positionals: "agent"},
+		{name: "agents stop", usage: "<agent>", tool: HarnessToolAgentStop, positionals: "agent"},
+		{name: "harness ls", usage: "[--enclave <name>] [--live] [--untrusted <withhold|include>]", tool: "harness_list"},
+		{name: "harness models", usage: "[model]", tool: "harness_models", positionals: "model"},
+		{name: "harness runs", usage: "[--agent <label or id>] [--size]", tool: harnessToolRuns},
+		{name: "listeners", tool: ListenersToolName},
+		{name: "connections ls", tool: "connections_list"},
+		{name: "jobs read", usage: "<id> [--from <line>] [--lines <count>]", tool: "job_read", positionals: "id"},
+		{name: "jobs wait", usage: "<id>... --mode <any|all> --timeout-ms <n>", tool: "job_wait"},
+		{name: "jobs stop", usage: "<id>", tool: "job_stop", positionals: "id"},
+		{name: "result read", usage: "<id>", tool: HarnessToolResultRead, positionals: "id"},
+		{name: "skills read", usage: "<name>", tool: "skill_read", positionals: "name"},
+		{name: "memory note", usage: "<text> --why <reason> --how <application> --source <id|latest>", tool: "memory_note", positionals: "text"},
+		{name: "reviewer ask", usage: "<question>", tool: "mentor_ask", positionals: "question"},
+		{name: "support ls", tool: HarnessToolSupportList},
+		{name: "support read", usage: "<entry>", tool: HarnessToolSupportRead, positionals: "entry"},
+	}
+}
+
+// A stable help line that never includes untrusted input.
+func (self harnessUrCommand) help() string {
+	return strings.TrimSpace("ur " + self.name + " " + self.usage)
+}
+
+// Parse a single line into literal words. Quotes group words and backslash escapes a single literal. Refuse
+// shell operators, substitutions and unquoted wildcards. Stand-ins are reserved to their boundary tools.
+func harnessUrWords(line string) ([]string, error) {
+	invalid := errors.New("Use one command and its arguments. Quote words containing spaces. No shell operators, variables or globs. Try ur help.")
+	if !utf8.ValidString(line) || strings.ContainsAny(line, "\r\n⟦⟧") {
+		return nil, invalid
+	}
+	var quote rune
+	var word strings.Builder
+	var words []string
+	escaped := false
+	started := false
+	finish := func() {
+		if started {
+			words = append(words, word.String())
+			word.Reset()
+			started = false
+		}
+	}
+	for _, c := range line {
+		switch {
+		case c != '\t' && unicode.IsControl(c):
+			return nil, invalid
+		case escaped:
+			word.WriteRune(c)
+			escaped = false
+		case c == '\\' && quote != '\'':
+			started = true
+			escaped = true
+		case c == quote:
+			quote = 0
+		case quote != 0:
+			word.WriteRune(c)
+		case c == '\'' || c == '"':
+			started = true
+			quote = c
+		case c == ' ' || c == '\t':
+			finish()
+		case strings.ContainsRune("|<>;&$\x60*?[]()", c):
+			return nil, invalid
+		default:
+			started = true
+			word.WriteRune(c)
+		}
+	}
+	if quote != 0 || escaped {
+		return nil, invalid
+	}
+	finish()
+	if len(words) > 0 && words[0] == "ur" {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return nil, invalid
+	}
+	return words, nil
+}
+
+// Returns an explicit refusal for a person's command or a typed boundary. Check this before matching a
+// shorter command, so models set cannot be treated as models and no control action can be delegated.
+func harnessUrRefusal(words []string) error {
+	if len(words) == 0 {
+		return errors.New("Try ur help.")
+	}
+	name := words[0]
+	if len(words) > 1 {
+		name += " " + words[1]
+	}
+	switch words[0] {
+	case "approve", "approvals", "secrets", "redact", "connect", "install", "setup", "doctor":
+		return errors.New("Only the person can run that command.")
+	case "bash":
+		return errors.New("Use the bash tool in an enclave.")
+	case "ssh":
+		return errors.New("Use the ssh_exec tool.")
+	case "fetch":
+		return errors.New("Use the web_fetch tool.")
+	}
+	switch name {
+	case "models set", "program share":
+		return errors.New("Only the person can run that command.")
+	case "agents send", "agents broadcast", "agents prompt", "agents launch":
+		return fmt.Errorf("Use the agent_%s tool.", words[1])
+	case "service call", "calendar add", "calendar update", "calendar delete", "support send", "harness run", "harness continue", "enclave create", "enclave start", "enclave stop", "enclave delete":
+		return fmt.Errorf("Use the %s tool.", strings.ReplaceAll(name, " ", "_"))
+	}
+	return nil
+}
+
+// A command argument by the handler's declared type. Validate the full payload again against the schema
+// after converting argv. No option is copied through unless the handler actually declares it.
+func harnessUrValue(property *harnessToolSchema, word string) (any, bool) {
+	if property == nil {
+		return nil, false
+	}
+	if slices.Contains(property.types, "string") || slices.ContainsFunc(property.enum, func(choice harnessToolSchemaChoice) bool {
+		_, ok := choice.value.(string)
+		return ok
+	}) {
+		return word, true
+	}
+	return readHarnessToolSchemaJSON([]byte(word))
+}
+
+// Convert the arguments after the command name to the same JSON its typed tool takes. Reject duplicates,
+// including fields supplied both as flags and positionals. Git's own handler takes literal argv.
+func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, words []string, stdin *string, schema *harnessToolSchema, limit int) ([]byte, error) {
+	invalid := errors.New("Usage: " + self.help())
+	if schema == nil || (stdin != nil && (self.input == "" || strings.ContainsAny(*stdin, "⟦⟧"))) {
+		return nil, invalid
+	}
+	fields := map[string]any{}
+	switch {
+	case self.name == "git" || self.name == "rg" || self.name == "grep" && schema.properties["args"] != nil:
+		if len(words) == 0 {
+			return nil, invalid
+		}
+		fields["args"] = words
+	case self.name == "open":
+		if len(words) == 0 || strings.HasPrefix(words[0], "-") {
+			return nil, invalid
+		}
+		fields["pattern"] = strings.Join(words, " ")
+		fields["limit"] = harness.settings.OpenCardCount
+	case self.name == "models show":
+		if len(words) != 1 || words[0] == "" || strings.HasPrefix(words[0], "-") {
+			return nil, invalid
+		}
+	default:
+		positionals := strings.Fields(self.positionals)
+		flags := true
+		for len(words) > 0 {
+			word := words[0]
+			words = words[1:]
+			key := ""
+			if flags && word == "--" {
+				flags = false
+				continue
+			}
+			if flags && self.tool == "grep" && strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "--") && word != "-" {
+				for _, option := range word[1:] {
+					switch option {
+					case 'n':
+						// grep always prints line numbers.
+					case 'i':
+						fields["ignoreCase"] = true
+					case 'F':
+						fields["literal"] = true
+					default:
+						return nil, invalid
+					}
+				}
+				continue
+			}
+			if flags && strings.HasPrefix(word, "--") {
+				name, value, hasValue := strings.Cut(word[2:], "=")
+				key = strings.ReplaceAll(name, "-", "_")
+				switch {
+				case self.name == "jobs wait" && key == "ids":
+					return nil, invalid
+				case self.name == "agents ls" && key == "retired":
+					key = "include_retired"
+				case self.name == "calendar list" && key == "from":
+					key = "start"
+				case self.name == "calendar list" && key == "to":
+					key = "end"
+				case self.name == "web-search" && key != "mode" && key != "objective":
+					return nil, invalid
+				}
+				if self.tool == "grep" && key == "ignore_case" {
+					key = "ignoreCase"
+				}
+				property := schema.properties[key]
+				if property == nil {
+					return nil, invalid
+				}
+				switch {
+				case hasValue:
+					word = value
+				case slices.Contains(property.types, "boolean"):
+					word = "true"
+				case len(words) > 0:
+					word, words = words[0], words[1:]
+				default:
+					return nil, invalid
+				}
+			} else {
+				if self.name == "jobs wait" && (!flags || !strings.HasPrefix(word, "-")) {
+					if word == "" {
+						return nil, invalid
+					}
+					ids, _ := fields["ids"].([]string)
+					fields["ids"] = append(ids, word)
+					continue
+				}
+				if self.name == "web-search" && (!flags || !strings.HasPrefix(word, "-")) {
+					queries, _ := fields["queries"].([]string)
+					fields["queries"] = append(queries, word)
+					continue
+				}
+				if len(positionals) == 0 || flags && strings.HasPrefix(word, "-") {
+					return nil, invalid
+				}
+				key, positionals = positionals[0], positionals[1:]
+			}
+			if _, supplied := fields[key]; supplied || key == self.input {
+				return nil, invalid
+			}
+			value, ok := harnessUrValue(schema.properties[key], word)
+			if !ok {
+				return nil, invalid
+			}
+			fields[key] = value
+		}
+		if self.input != "" {
+			if stdin == nil || schema.properties[self.input] == nil {
+				return nil, invalid
+			}
+			fields[self.input] = *stdin
+		}
+	}
+	if strings.HasPrefix(self.name, "evs ") && schema.properties["repo"] != nil {
+		if err := harness.urEvsFields(ctx, self.name, fields); err != nil {
+			return nil, err
+		}
+	}
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return nil, invalid
+	}
+	if issue := schema.checkArguments(data, limit); issue != "" {
+		return nil, fmt.Errorf("%w. %s", invalid, issue)
+	}
+	return data, nil
+}
