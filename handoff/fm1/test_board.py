@@ -354,6 +354,20 @@ class BoardTest(unittest.TestCase):
         self.assertIn("land-batch-1", board(self.root).verification()["reconcile"])
         self.assertEqual(board(self.root).verification()["accepted"], [])
 
+    def test_verification_missing_receipt_keeps_local_members_pending(self):
+        folder, review, write, git = self.local_receipt()
+        for case in ["empty", "missing"]:
+            if case == "empty":
+                write(folder / "pending.json", {})
+            else:
+                folder.rename(folder.with_name("preserved"))
+            data = board(self.root).verification()
+            self.assertEqual(data["pending"], ["child"])
+            self.assertEqual(data["supplemental"], ["extra"])
+            self.assertEqual(data["accepted"], [])
+            self.assertIn("child", data["reconcile"])
+            self.assertIn("extra", data["reconcile"])
+
     def test_verification_explicit_proof_and_failed_attempts(self):
         folder, review, write, git = self.local_receipt()
         path = self.lanes / "02-active.json"

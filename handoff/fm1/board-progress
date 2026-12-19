@@ -412,6 +412,18 @@ class Board:
                     outstanding.update(local)
             except (ValueError, OSError, KeyError, AttributeError, TypeError, subprocess.CalledProcessError) as error:
                 reconcile[track] = str(error)
+        # Losing a side record must not erase a local landing from the pending count.
+        for path in sorted((self.state / "status").glob("*.json")):
+            member = path.stem
+            if excluded(member) or member in outstanding or member in accepted:
+                continue
+            try:
+                check(not path.is_symlink(), "linked status")
+                if self.status(member) == "landed" and "QD-2204" in self.records[member].get("line", ""):
+                    outstanding.add(member)
+                    reconcile[member] = "missing local landing evidence"
+            except (ValueError, OSError, AttributeError, TypeError) as error:
+                reconcile[member] = str(error)
         self.verification_report = dict(pending=sorted(outstanding & self.tracks.keys()),
                                         supplemental=sorted(outstanding - self.tracks.keys()),
                                         accepted=sorted(accepted - outstanding), reconcile=reconcile, attempts=attempts)
