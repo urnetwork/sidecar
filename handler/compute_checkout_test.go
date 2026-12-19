@@ -149,7 +149,7 @@ func TestComputeCheckoutRefusesBadRequestsAndUnbuiltModes(t *testing.T) {
 	}{
 		`{"tier":1}`: {http.StatusServiceUnavailable, ComputeApiRefusalUnavailable},
 		`{"tier":3}`: {http.StatusServiceUnavailable, ComputeApiRefusalUnavailable},
-		`{"credits":25,"auto_renew":"threshold"}`: {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},
+		`{"credits":25,"auto_renew":"threshold"}`: {http.StatusBadRequest, ComputeApiRefusalBadRequest},
 		`{"credits":5}`:   {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},
 		`{"credits":35}`:  {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},
 		`{"credits":500}`: {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},

@@ -111,6 +111,8 @@ type MailSessionRecipient struct {
 
 // What NewMailSessionServer builds on.
 type MailSessionArgs struct {
+	// The current receiver snapshot. No storage read may hold up RCPT.
+	blocks func(mailbox Id) *mailBlockSet
 	// The production receiver's signed mailbox configuration. Other hosts can supply Resolve.
 	mailConfig *MailConfig
 	// This receiver, which every deposit names.
@@ -332,6 +334,7 @@ func (self *MailSessionServer) resolve(ctx context.Context, address string) (*Ma
 
 // The replies a session gives. Fixed texts: nothing a lookup said reaches a sender.
 var (
+	mailSessionReplyBlocked       = &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: "Delivery not authorized, message refused"}
 	mailSessionReplyUnknown       = &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 1, 1}, Message: "No such recipient here"}
 	mailSessionReplyFull          = &smtp.SMTPError{Code: 452, EnhancedCode: smtp.EnhancedCode{4, 2, 2}, Message: "Mailbox full, try again later"}
 	mailSessionReplyTooMany       = &smtp.SMTPError{Code: 452, EnhancedCode: smtp.EnhancedCode{4, 5, 3}, Message: "Too many recipients, send the rest later"}
@@ -437,6 +440,7 @@ type MailSession struct {
 
 // One transaction: MAIL taken, its reverse path and options, and the recipients by repo in the order first named.
 type mailSessionTransaction struct {
+	blocks         *mailBlockSet
 	mailTaken      bool
 	mailFrom       string
 	requireTls     bool
@@ -525,6 +529,21 @@ func (self *MailSession) Rcpt(to string, options *smtp.RcptOptions) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	transaction := &self.transaction
+	if self.server.args.blocks != nil {
+		set := self.server.args.blocks(recipient.RepoId)
+		// A final DATA refusal applies to every RCPT in the transaction.
+		// Split before admitting a second mailbox when either has blocks.
+		if len(transaction.targets) > 0 && (transaction.blocks != nil || set != nil) &&
+			(len(transaction.targets) != 1 || transaction.targets[0].RepoId != recipient.RepoId) {
+			return mailSessionReplyTooMany
+		}
+		if len(transaction.targets) == 0 {
+			transaction.blocks = set
+		}
+		if transaction.blocks != nil && transaction.mailFrom != "" && transaction.blocks.blocksAddress(transaction.mailFrom) {
+			return mailSessionReplyBlocked
+		}
+	}
 	var target *MailDepositTarget
 	for _, held := range transaction.targets {
 		if held.RepoId == recipient.RepoId {
@@ -611,6 +630,11 @@ func (self *MailSession) Data(reader io.Reader) error {
 	}
 	if err := spool.finish(); err != nil {
 		return mailSessionReplyTryLater
+	}
+	// Both DATA and the last BDAT reach this point. Leave no deposit
+	// behind on refusal. Null reverse paths carry delivery notices.
+	if transaction.blocks != nil && transaction.mailFrom != "" && transaction.blocks.blocksHeader(spool.Reader(), DefaultMailAuthSettings().HeaderMaxByteCount) {
+		return mailSessionReplyBlocked
 	}
 	receiveTime := server.clock.Now()
 	state := self.stream.Tls.ConnectionState()

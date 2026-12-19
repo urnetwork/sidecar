@@ -10,7 +10,7 @@
 //	          continuation the continued run's. The router keeps one affinity's calls on one model where their prefix
 //	          is warm, the TEE path on the instance the first took (cache-affinity-pin-keys); only a hedge leaves it
 //	children  a launched child takes its parent's salt line (D-CACHE-9) and names its tools in its parent's order. On
-//	          its parent's model and mode, where its parent holds every tool it names, it takes its parent's head
+//	          its parent's model and strength, where its parent holds every tool it names, it takes its parent's head
 //	          (harnessChildHead): the system text its parent's tools give it, and on a form whose tools lead the
 //	          prefix, Messages and Responses, its parent's whole tool list, held to its own set by the Harness's tool
 //	          gate (modelToolRefusal refuses a call to a tool the agent's set does not hold) and by allowed_tools on
@@ -19,7 +19,7 @@
 //	settings  a run's request settings are fixed at its start: the Harness sets no tool_choice, schema, sampling,
 //	          output cap or reasoning on a turn, and its tools change only at a planned break. A change of effort on
 //	          the same model is a setting change, not a model change: a planned break labeled setting_change
-//	          (harness_mode_dispatch.go). Messages and Responses take it in-band through the journaled model change
+//	          (harness_strength_dispatch.go). Messages and Responses take it in-band through the journaled model change
 //	          and provider form (D-CACHE-27). No route of this build speaks them yet
 //	model     a change of model for price is taken only where it pays (HarnessModelSwitchCost.PaysOver, D-CACHE-29): the
 //	          input price gap over the run's remaining input, each model's input blended at the run's hit rate as
@@ -62,12 +62,12 @@ func (self *Harness) apiForm(resolution *InferCatalogResolution) InferApiForm {
 	return inferApiFormOf(resolution.Entry)
 }
 
-// What a launched child takes from its parent, read at the launch: its salt line, root run, model, mode and tools.
+// What a launched child takes from its parent, read at the launch: its salt line, root run, model, strength and tools.
 type harnessParentHead struct {
 	saltLine      string
 	affinityRunId Id
 	model         string
-	mode          HarnessMode
+	strength      HarnessStrength
 	tools         *harnessToolSet
 }
 
@@ -76,7 +76,7 @@ func (self *harnessAgent) parentHead() *harnessParentHead {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return &harnessParentHead{saltLine: self.saltLine, affinityRunId: self.run.AffinityRunId(), model: self.model,
-		mode: self.mode, tools: self.toolSet}
+		strength: self.strength, tools: self.toolSet}
 }
 
 // The tools an agent's start declares and the tools whose skills its system text carries: its own set for each, or
@@ -92,10 +92,10 @@ func harnessOwnHead(own *harnessToolSet) *harnessAgentHead {
 }
 
 // The head a launched child declares (the file header's children row), own being its own tool set: its parent's where
-// it runs on its parent's model and mode and its parent holds every tool it names, the whole list or its own subset by
+// it runs on its parent's model and strength and its parent holds every tool it names, the whole list or its own subset by
 // form; else its own.
-func (self *Harness) childHead(parent *harnessParentHead, resolution *InferCatalogResolution, mode HarnessMode, own *harnessToolSet) *harnessAgentHead {
-	if parent == nil || parent.tools == nil || parent.model != resolution.Name || parent.mode.effective() != mode.effective() {
+func (self *Harness) childHead(parent *harnessParentHead, resolution *InferCatalogResolution, strength HarnessStrength, own *harnessToolSet) *harnessAgentHead {
+	if parent == nil || parent.tools == nil || parent.model != resolution.Name || parent.strength.effective() != strength.effective() {
 		return harnessOwnHead(own)
 	}
 	for _, name := range own.names {

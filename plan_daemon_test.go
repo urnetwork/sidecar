@@ -1,0 +1,91 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+// The desktop plan controls are deliberately confined to control mode.
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// Every mutating method must itself refuse an unconfirmed call, even when
+// invoked directly rather than through the daemon's mode dispatch.
+func TestPlanMethodsNotForMcpOrSocket(t *testing.T) {
+	methods := DaemonPlanMethods()
+	if len(methods) != 8 {
+		t.Fatalf("%d methods", len(methods))
+	}
+	for _, method := range methods {
+		if !method.Network || method.Confirm != (method.Name != DaemonMethodPlanList) {
+			t.Fatalf("%s network=%v confirm=%v", method.Name, method.Network, method.Confirm)
+		}
+		if method.Confirm {
+			_, err := method.Handler(t.Context(), &DaemonCall{Sidecar: &Sidecar{}, Params: json.RawMessage(`{"id":"grok"}`)})
+			if !errors.Is(err, ErrPlanSigninRefused) {
+				t.Fatalf("%s unconfirmed: %v", method.Name, err)
+			}
+		}
+	}
+}
+
+// Only the local grant decides which harness may make a call. Remote
+// reports are read-only and the absence of a local seal stays visible.
+func TestPlanListNeverOpensAnAccount(t *testing.T) {
+	me, other := NewId(), NewId()
+	login := &PlanLogin{Id: PlanIdGrok, Egress: ModelEgressDevice, LimitedUntilMs: 1234, WaitAtLimit: true,
+		Reports: []PlanGatewayReport{{DeviceId: me, Harnesses: []string{HarnessModelsClaudeCode}}, {DeviceId: other, Harnesses: []string{HarnessModelsCodex}}}}
+	view := planViewOf(&Connection{Plan: login, Subject: "private-provider-id", State: ConnectionStateLimited, Account: &ConnectionAccount{Name: "Person", Tenant: "private-tenant"}}, me, nil)
+	raw, err := json.Marshal(view)
+	if err != nil || strings.Contains(string(raw), "private-") || len(view.Harnesses) != 0 || len(view.Reports) != 1 || view.Reports[0].DeviceId != other ||
+		view.Account != "Person" || view.Waiting != ErrPlanWaitingForDevice.Error() || view.Limit == nil || !view.Limit.Wait || view.Limit.ResetAtMs != 1234 {
+		t.Fatalf("view %s, %v", raw, err)
+	}
+	if err := PlanControlError(errors.New("a provider text containing a credential")); err != ErrPlanSigninRefused {
+		t.Fatalf("unexpected control error %v", err)
+	}
+}
+
+// Neither another plan nor a second attempt can consume this confirmation.
+func TestPlanSecondAccountDecisionIsBoundAndSingleUse(t *testing.T) {
+	plans := &sidecarPlans{}
+	page := &PlanPresentation{Id: PlanIdGrok, Standing: "A", New: "B"}
+	answer, err := plans.askPlanAccount(t.Context(), page, func(name string, value any) error {
+		if name != DaemonNotifyPlanSignin || value != page || page.Confirmation == "" {
+			t.Fatal("missing account confirmation")
+		}
+		if plans.answerPlanAccount(PlanIdChatGpt, page.Confirmation, true) == nil {
+			t.Fatal("another plan consumed the confirmation")
+		}
+		return plans.answerPlanAccount(page.Id, page.Confirmation, true)
+	})
+	if err != nil || answer != "replace" || plans.answerPlanAccount(page.Id, page.Confirmation, true) == nil {
+		t.Fatalf("answer %q, %v", answer, err)
+	}
+	confirmed := false
+	err = confirmPlanAccount(t.Context(), page.Id, &PlanSecondAccountError{PlanId: page.Id, Standing: page.Standing, New: page.New}, func(view *PlanPresentation) (string, error) {
+		if view.Standing != "A" || view.New != "B" {
+			t.Fatal("missing account names")
+		}
+		return "yes", nil
+	}, func(context.Context, SidecarActOrigin) (*PlanSigninResult, error) { confirmed = true; return nil, nil })
+	if !errors.Is(err, ErrConnectDeclined) || confirmed {
+		t.Fatalf("unexpected replacement, %v", err)
+	}
+}
+
+// No control mode of the container exposes a plan or stream method.
+func TestPlanEnclaveContainerSeesNoToken(t *testing.T) {
+	for _, mode := range []string{DaemonModeMcp, DaemonModeControl, DaemonModeHook} {
+		for _, method := range DaemonPlanMethods() {
+			if enclaveContainerSocketMethodAllowed(mode, method.Name) {
+				t.Fatalf("%s accepted %s", mode, method.Name)
+			}
+		}
+		if enclaveContainerSocketMethodAllowed(mode, enclaveModelTarget) {
+			t.Fatal("container accepted relay")
+		}
+	}
+}

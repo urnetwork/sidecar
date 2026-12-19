@@ -723,6 +723,8 @@ message EnclaveEvidenceResult {
 // (QD-1543), a design addition (cloud-enclave-provider).
 message EnclaveSettingsRequest { bytes sealed_bundle = 1; }
 message EnclaveSettingsResult { bytes sealed_bundle_sha256 = 1; }
+// plan-m14-01-enclave-model-stream (QD-2023)
+message EnclaveModelOpen { string host = 1; }
 // POST compute/v1/enclaves/{id}/evidence's body and long-poll answer, which §14.3 gives no body: the VM's post carries
 // the nonce its answer is for, and the poll a nonce or the sealed bundle (ENC-M14-10; QD-1243, QD-1246), or B for a room
 // launched without it (QD-1703).
@@ -912,7 +914,7 @@ enum DmarcVerdict {
 enum ArcVerdict { ARC_VERDICT_UNSPECIFIED = 0; ARC_NONE = 1; ARC_PASS = 2; ARC_FAIL = 3; ARC_INCOMPLETE = 4; }
 // §15.15's field list and kinds, with plan-MAIL-format-bytes#2's host.
 message MailHint { MailHintKind kind = 1; string host = 2; }
-enum MailHintKind { MAIL_HINT_KIND_UNSPECIFIED = 0; MAIL_HINT_DEPOSIT = 1; MAIL_HINT_RECEIVER_NEEDED = 2; }
+enum MailHintKind { MAIL_HINT_KIND_UNSPECIFIED = 0; MAIL_HINT_DEPOSIT = 1; MAIL_HINT_RECEIVER_NEEDED = 2; MAIL_HINT_RECORDS = 3; }
 // §15.7's deposit list.
 message MailDeposit {
   uint32 version = 1; MailIngress ingress = 2; MailAuthEvidence evidence = 3; bytes mail_from = 4;
@@ -1000,6 +1002,7 @@ message MailForward { string address = 1; repeated string burners = 2; uint64 ve
 message MailReverseAlias { string original_sender = 1; string burner_address = 2; }
 // The reverse aliases' key in vault/ and rcpt/'s record, which the answers to mail-m9-04-reverse-alias-key (QD-1095)
 // and mail-m9-01-recipient-approval-bytes (QD-1094) give with their numbers.
+message MailBlockKey { bytes key = 1; }
 message MailReverseAliasKey { bytes key = 1; }
 message MailRecipientApproval { string alias = 1; string recipient = 2; bytes decision = 3; bytes action = 4; }
 // §15.7's o/ row, §14's D-SMTP-18 and plan-SMTP-wire-gaps#4, with mail-proto-format-readings' approval_not_after.
@@ -1090,7 +1093,7 @@ message ThreadClose { uint32 by = 1; int64 at_ms = 2; uint32 evidence = 3; strin
 message ProgramBody {
   bytes program_id = 1;
   bytes replaces = 2;  // the prior entry id, empty on the first version
-  uint32 kind = 3;  // 1 prompt, 2 imported, 3 derived
+  uint32 kind = 3;  // 1 prompt, 2 imported, 3 derived, 4 template, 5 import
   string name = 4;
   string description = 5;
   bytes parent = 6;  // the source program id of a derived program
@@ -1103,6 +1106,8 @@ message ProgramBody {
   bool favorite = 13;
   bytes manifest_sha256 = 14;
   bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
+  bytes template_json = 16;  // QD-1944, canonical template definition for kind 4 alone
+  bytes import_json = 17;  // QD-1944, canonical import definition for kind 5 alone
   string starting_prompt = 18;  // prompt kind only, after whole-text record redaction (QD-1841, QD-2047)
 }
 
@@ -1272,6 +1277,7 @@ type testFenceValueAddition struct {
 // to write fails until its line here leaves.
 var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
+	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.
@@ -1369,16 +1375,20 @@ func testSecondPassWireFences(fences *testFences, fields []testSecondPassField, 
 	return &current, findings
 }
 
-// Fields owner decision 821 writes ahead of the named implementation tracks. The current name is empty for an
-// addition. A rename keeps the current field's number and type under test until the implementation lands.
-var testOwner821Fields = []struct {
+// A field owner decision 821 writes ahead of its implementation track: the message, the field as the fence writes it,
+// the current name (empty for an addition) and the track.
+type testOwner821Field struct {
 	message string
 	future  testFenceField
 	current string
 	track   string
-}{
-	{"SignedSocketTicket", testFenceField{name: "mac", number: 4, typeName: "bytes"}, "", "sig-tickets"},
 }
+
+// Fields owner decision 821 writes ahead of the named implementation tracks. A rename keeps the current field's
+// number and type under test until the implementation lands. Every one has landed (sig-tickets' SignedSocketTicket.mac
+// last), so the list is empty; TestWireDifferencesCatchPlantedFaults puts a landed line back to show that a line left
+// here after its field is declared fails.
+var testOwner821Fields = []testOwner821Field{}
 
 // Check the future shape against the written fence first. The ordinary two-way comparison then holds the
 // current wire to the exact remaining fields, so an early declaration or any other drift still fails.

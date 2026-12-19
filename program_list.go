@@ -153,6 +153,8 @@ type ProgramListAgent struct {
 	// The status's line of what the agent does, and its plan, nil for none (§20.6; UI-27).
 	Activity string
 	Work     *AgentWorkSnapshot
+	// A sealed wait on this member when the agent has not reported a plan.
+	WorkWaits *AgentStatusWaits
 }
 
 // One of this device's Harness agents, the ones Stop reaches.
@@ -240,9 +242,10 @@ type ProgramListPlace struct {
 
 // One program as T13's row shows it.
 type ProgramListRow struct {
-	Id   Id          `json:"id"`
-	Name string      `json:"name"`
-	Kind ProgramKind `json:"kind"`
+	TemplateOrigin string      `json:"template_origin,omitempty"`
+	Id             Id          `json:"id"`
+	Name           string      `json:"name"`
+	Kind           ProgramKind `json:"kind"`
 	// An import's source; a derived program's parent.
 	Source   string `json:"source,omitempty"`
 	Parent   *Id    `json:"parent,omitempty"`
@@ -318,15 +321,18 @@ type ProgramPageRun struct {
 	// were not read or the run names no run id.
 	Busy     AgentState             `json:"busy,omitempty"`
 	NeedsYou int                    `json:"needs_you,omitempty"`
+	Oldest   *AgentStatusWait       `json:"oldest,omitempty"`
 	Progress *ProgramStatusProgress `json:"progress,omitempty"`
 }
 
 // A program's page (T14). It carries no agent's instructions.
 type ProgramPage struct {
-	Program     *ProgramListRow    `json:"program"`
-	Description string             `json:"description"`
-	Entry       string             `json:"entry"`
-	Nodes       []*ProgramPageNode `json:"nodes"`
+	// A signed upgrade the person may preview. No update is automatic.
+	TemplateUpdate *ProgramTemplateUpdate `json:"template_update,omitempty"`
+	Program        *ProgramListRow        `json:"program"`
+	Description    string                 `json:"description"`
+	Entry          string                 `json:"entry"`
+	Nodes          []*ProgramPageNode     `json:"nodes"`
 	// The manifest's edges, then the launches its runs' cards show.
 	Edges  []ProgramEdge  `json:"edges"`
 	Inputs []ProgramInput `json:"inputs"`
@@ -489,6 +495,7 @@ type programLiveAgent struct {
 	activity   string
 	statusTime time.Time
 	work       *AgentWorkSnapshot
+	workWaits  *AgentStatusWaits
 	measured   *AgentWorkMember
 	local      *ProgramLocalAgent
 }
@@ -505,7 +512,7 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 			name: card.Name, agentId: card.AgentId, program: card.Program, parent: card.Parent, model: card.Model,
 			harness: card.Harness, state: card.State, runId: card.RunId, started: card.Started, retired: card.Retired,
 			running: self.statusRunning(card, read.now), place: self.placeOf(card.SidecarId, card.Host, card.Enclave),
-			activity: card.Activity, statusTime: card.StatusTime, work: card.Work,
+			activity: card.Activity, statusTime: card.StatusTime, work: card.Work, workWaits: card.WorkWaits,
 		}
 		agents = append(agents, agent)
 		if card.AgentId != (Id{}) {
@@ -561,7 +568,8 @@ func (self *ProgramList) placeOf(sidecarId Id, host string, enclave bool) Progra
 func (self *ProgramList) row(read *programListRead, version *ProgramVersion, agents []*programLiveAgent) *ProgramListRow {
 	program := version.Program
 	row := &ProgramListRow{
-		Id: program.Id, Name: program.Name, Kind: program.Kind, Source: program.Source, Parent: program.Parent,
+		TemplateOrigin: program.templateProvenance(),
+		Id:             program.Id, Name: program.Name, Kind: program.Kind, Source: program.Source, Parent: program.Parent,
 		Favorite: program.Favorite, Trusted: program.Trusted, Places: []ProgramListPlace{},
 		Schedule: read.schedules[program.Id],
 	}
@@ -789,6 +797,9 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 		Nodes: []*ProgramPageNode{}, Edges: []ProgramEdge{}, Inputs: []ProgramInput{},
 		Runs: []*ProgramPageRun{}, Schedule: read.schedules[id], Shares: []*ProgramListShare{},
 		Actions: programActions(program, self.tagged()), Unavailable: read.unavailable,
+	}
+	if !self.tagged() {
+		page.TemplateUpdate = program.templateUpdate(version.EntryId)
 	}
 	page.Edges = append(page.Edges, program.Edges...)
 	page.Inputs = append(page.Inputs, program.Inputs...)
@@ -1061,6 +1072,7 @@ func (self *Sidecar) programListAgents(ctx context.Context) ([]*ProgramListAgent
 		if status := agent.Status; status != nil && status.Status != nil {
 			row.State, row.StatusTime, row.RunId = status.State, status.Time, status.Status.RunId
 			row.Activity, row.Work = status.Status.Activity, status.Status.Work
+			row.WorkWaits = status.Status.WorkWaits.copy()
 		}
 		agents = append(agents, row)
 	}

@@ -15,7 +15,9 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
 - Every open track is in section 13, lane by lane, with the work already on its branch.
 - Assign ready **lanes** in Codex using Astra 6.3 xhigh for every role. Follow the
   [execution guide](handoff/fm1/README.md#continuous-execution). Continue independently, repair failures and
-  verify results by default. Send regular progress bars from `board-progress --bar` with done and remaining counts.
+  verify results by default. Follow [QD-2068 reporting](handoff/fm1/README.md#progress-reports).
+  Send a concise bar with completed and remaining counts when counts move, a meaningful result arrives
+  or a blocker changes. Keep full evidence on disk.
 - The lander merges everything queued into one batch, build-checks it once, and lands it on the `sidecar` branches.
 - Five **tip shards** test the newest `sidecar` tip in bulk, beside the lanes and the lander. A red shard is fixed
   forward by a small fix track.
@@ -426,7 +428,7 @@ The coordinator checks the live system from `ROOT/sidecar`. Reuse active helpers
 4. **ROOT checkouts.** Check each named repo in section 2.1 with `git -C ROOT/<repo> status --short --branch`.
    Expect clean checkouts on `sidecar`, except the four read-only main repos above. Identify any other writer
    through RUNS.md. Leave unrelated files and branch selections intact.
-5. **Progress.** Send the current bar from `ROOT/.stack/scratch/lanes/fm1/board-progress --bar`.
+5. **Progress.** Read the initial counts with `ROOT/.stack/scratch/lanes/fm1/board-progress --bar`.
 6. **Tip state.** Run `ROOT/.stack/scratch/lanes/fm1/tip-red`. Section 3.4 lists the reds open at the pause.
 7. **Questions.** Run `ROOT/.stack/scratch/lanes/fm1/unrecorded-questions` and record what it lists (section 11).
 8. **Log.** Append a dated status and recovery record to RUNS.md.
@@ -527,6 +529,9 @@ The queue lives in `ROOT/.stack/state/fm1/landq/`:
 
 Use `board-progress --codex --role lander` for the sole lander. Follow
 [delivery and verification](handoff/fm1/LANES.md#delivery-and-verification).
+During a long full check, the sole lander can use [ordered batches under QD-1999](handoff/fm1/ORDERED-BATCHES.md).
+That path journals each batch separately and permits delivery only after all earlier batches reconcile.
+For the regular queue, follow these steps.
 
 1. Run `landq-batch-claim --max 30 --minutes 9 --json`. Check for a surviving lander before taking over.
    JSON mode returns existing claims first. The next number is for a fresh batch. For resumed claims inspect
@@ -562,10 +567,17 @@ in bulk (QD-1830), each in its own worktree set (`ROOT/.tracks/tip-check-<shard>
 | `companions` | server, sdk and minio checks | 4-12 h |
 
 **Start a shard** under the coordinator’s supervision after confirming no existing copy is active.
+Use the direct command with [check-run](handoff/fm1/README.md#shard-recovery) and a fresh attempt path.
+Set S to ROOT/.stack and F to S/scratch/lanes/fm1. Check status from another terminal.
 
+```sh
+"$F/check-run" "$attempt" "$S/tools/tip-shard" root-plain
+"$F/check-run" --status "$attempt"
 ```
-ROOT/.stack/tools/tip-shard root-plain
-```
+
+QD-2007 protects each profile across revisions. A lost reporting process leaves its attempt unverified.
+While the profile remains active or inspection is uncertain, preserve the logs and worktree and monitor them
+before any restart. A later writer may belong to a different attempt.
 
 Each shard takes a slot from its own heavy-slot pool, `tip` (2 slots, `ROOT/.stack/state/heavy-slots-tip`), so shards
 never wait behind the lanes and the lanes never wait behind them. Run all five. Only two test at once and the others

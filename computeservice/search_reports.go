@@ -44,6 +44,15 @@ type ComputeSearchReportLoop struct {
 // No signer to pull from.
 var errComputeSearchNoSigner = errors.New("compute search: no signer client")
 
+// Reports remain with the signer until independently authorized recovery.
+var errComputeSearchRecovery = errors.New("compute search: report processing waits for recovery")
+
+// Search settlement runs outside the HTTP host. A missing decision cannot authorize a report.
+func (self *ComputeSearchAdmission) reportRecoveryHeld(ctx context.Context) bool {
+	held := self.engine.deps.SearchRecoveryHeld
+	return held == nil || ctx.Err() != nil || held(ctx)
+}
+
 // The loop for admission, started on the engine's context where a signer, {cmpa} and a poll interval stand.
 func newComputeSearchReportLoop(admission *ComputeSearchAdmission) *ComputeSearchReportLoop {
 	holder := make([]byte, admission.settings.LeaseHolderByteCount)
@@ -64,7 +73,9 @@ func (self *ComputeSearchReportLoop) run(ctx context.Context) {
 	engine := self.admission.engine
 	defer func() {
 		// a fresh context: the engine's has ended, and the lease is best given back, else it lapses at its ttl
-		self.admission.tickets.unlease(context.Background(), self.holder)
+		if !self.admission.reportRecoveryHeld(context.Background()) {
+			self.admission.tickets.unlease(context.Background(), self.holder)
+		}
 	}()
 	for {
 		select {
@@ -72,7 +83,7 @@ func (self *ComputeSearchReportLoop) run(ctx context.Context) {
 			return
 		case <-engine.clock.After(self.admission.settings.ReportPollInterval):
 		}
-		if _, err := self.Pull(ctx); err != nil && ctx.Err() == nil {
+		if _, err := self.Pull(ctx); err != nil && !errors.Is(err, errComputeSearchRecovery) && ctx.Err() == nil {
 			engine.metrics.alarms.Add(1, "search_report_pull")
 		}
 	}
@@ -83,6 +94,9 @@ func (self *ComputeSearchReportLoop) Pull(ctx context.Context) (*ComputeSearchPu
 	self.pullLock.Lock()
 	defer self.pullLock.Unlock()
 	admission := self.admission
+	if admission.reportRecoveryHeld(ctx) {
+		return nil, errComputeSearchRecovery
+	}
 	if admission.signer == nil {
 		return nil, errComputeSearchNoSigner
 	}
@@ -95,6 +109,9 @@ func (self *ComputeSearchReportLoop) Pull(ctx context.Context) (*ComputeSearchPu
 	}
 	if !held {
 		return &ComputeSearchPull{}, nil
+	}
+	if admission.reportRecoveryHeld(ctx) {
+		return nil, errComputeSearchRecovery
 	}
 	reports, err := admission.signer.Reports(ctx)
 	if err != nil {
@@ -109,6 +126,9 @@ func (self *ComputeSearchReportLoop) Pull(ctx context.Context) (*ComputeSearchPu
 			break
 		}
 		answer, err := admission.AnswerReport(ctx, report)
+		if errors.Is(err, errComputeSearchRecovery) {
+			return pull, err
+		}
 		if err != nil {
 			pull.FailedCount += 1
 			continue
@@ -116,6 +136,10 @@ func (self *ComputeSearchReportLoop) Pull(ctx context.Context) (*ComputeSearchPu
 		answers.Answers = append(answers.Answers, &protocol.SearchSignerAnswer{Ticket: report.GetTicket(), Answer: answer})
 	}
 	if 0 < len(answers.Answers) {
+		// The ticket records the committed answer. The next pull can return it without charging twice.
+		if admission.reportRecoveryHeld(ctx) {
+			return pull, errComputeSearchRecovery
+		}
 		if err := admission.signer.Answer(ctx, answers); err != nil {
 			// kept by ticket here: the next pull answers the same again, and books nothing twice
 			return pull, err

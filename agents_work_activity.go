@@ -222,6 +222,7 @@ func (self agentWorkTime) duration(at time.Time) time.Duration {
 
 // State for one registered agent. All fields are owned by the tree lock.
 type agentWorkActivityState struct {
+	planWait   string
 	running    bool
 	queued     bool
 	lastActive time.Time
@@ -270,7 +271,11 @@ func (self *agentWorkActivity) observeWithLock(at time.Time) time.Time {
 func (self *agentWorkActivity) setRunning(agentId Id, running bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.stateWithLock(agentId).running = running
+	state := self.stateWithLock(agentId)
+	state.running = running
+	if running {
+		state.planWait = ""
+	}
 }
 
 // Records steering and follow-up queues without reading their contents.
@@ -446,6 +451,10 @@ func (self *agentWorkActivity) member(agentId Id, at time.Time) (AgentWorkMember
 		return member, 0, self.clock.duration(at)
 	}
 	member.Running, member.LastActive = state.running, state.lastActive.UTC()
+	if state.planWait != "" {
+		member.Busy = AgentStateWaiting
+		member.Activity = state.planWait
+	}
 	if state.running || state.queued || 0 < len(state.operations) {
 		member.Busy = AgentStateWaiting
 	}
@@ -561,14 +570,10 @@ func harnessObserveWorkWait(ctx context.Context, runId, agentId Id, label string
 
 // Only the admitted stream interval is work. Infer can refuse before it
 // returns a stream, and a shared local engine can queue before sending Start.
-func (self *harnessAgent) inferWithWork(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, activity string, receive func(*InferEvent)) error {
-	return self.inferWithObservedWork(ctx, request, expected, activity, receive, nil)
-}
-
-// Relays a call with the same Work boundaries. A router that binds selections admits it only under expected, the
-// selection its context was built from, and carries its dispatch observation on the native path; another router
-// takes it as Infer does, its agents running guided (harness_mode_dispatch.go).
-func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, activity string, receive func(*InferEvent), observed *inferDispatchedCall) error {
+// A router that binds model selections accepts the request only under the
+// selection that rendered it and carries the native dispatch observation.
+func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *InferRequest, expected *InferCatalogResolution,
+	activity, waitRow string, receive func(*InferEvent), observed *inferDispatchedCall) error {
 	open := self.harness.router.Infer
 	if router, ok := self.harness.router.(harnessSelectionRouter); ok && (expected != nil || observed != nil) {
 		open = func(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
@@ -579,7 +584,7 @@ func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *In
 	if err != nil {
 		return err
 	}
-	self.relayInferenceWork(events, activity, receive)
+	self.relayInferenceWork(ctx, events, activity, waitRow, receive)
 	return nil
 }
 
@@ -600,14 +605,14 @@ func (self *harnessAgent) inferSelectedWithWork(ctx context.Context, request *In
 	if err != nil {
 		return err
 	}
-	self.relayInferenceWork(events, activity, receive)
+	self.relayInferenceWork(ctx, events, activity, "K-6", receive)
 	return nil
 }
 
 // Measures and forwards an accepted inference stream.
-func (self *harnessAgent) relayInferenceWork(events <-chan *InferEvent, activity string, receive func(*InferEvent)) {
+func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan *InferEvent, activity, waitRow string, receive func(*InferEvent)) {
 	var operation *agentWorkOperation
-	for event := range events {
+	take := func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			if operation == nil {
@@ -620,8 +625,44 @@ func (self *harnessAgent) relayInferenceWork(events <-chan *InferEvent, activity
 		}
 		receive(event)
 	}
-	if operation != nil {
-		operation.finish()
+	defer func() {
+		if operation != nil {
+			operation.finish()
+		}
+	}()
+	// Buffered responses need no wait. After the first gap, the router owns
+	// the stream deadline (the nonce limit or the TEE stall timer) and closes
+	// its event channel after delivering the terminal usage and outcome.
+	for {
+		select {
+		case event, ok := <-events:
+			if !ok {
+				return
+			}
+			take(event)
+		default:
+			ready := make(chan struct{})
+			var relay sync.WaitGroup
+			relay.Go(func() {
+				defer close(ready)
+				for event := range events {
+					take(event)
+				}
+			})
+			on := "the model's response"
+			if waitRow == "K-25" {
+				on = "the model's context summary"
+			}
+			wait := &HarnessWait{Row: waitRow, Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsAgent,
+				On: on, RunId: self.run.Id(), AgentId: self.id}
+			err := self.harness.Wait(ctx, wait, ready, nil)
+			// Cancellation must not race the router's terminal receipt.
+			relay.Wait()
+			if err != nil && ctx.Err() == nil {
+				self.harness.log.Warningf("[harness]the model stream wait did not register: %v", err)
+			}
+			return
+		}
 	}
 }
 
@@ -676,4 +717,11 @@ func (self *HarnessRpcWorkView) Activity() (AgentWorkActivity, error) {
 		return AgentWorkActivity{}, err
 	}
 	return self.harness.WorkActivity(self.agentId, self.runId)
+}
+
+// Keep a detached agent's wait visible until the person's next prompt.
+func (self *agentWorkActivity) setPlanWait(agentId Id, reason string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.stateWithLock(agentId).planWait = reason
 }

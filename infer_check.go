@@ -506,6 +506,9 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	if facts.keyErr != nil {
 		return "", "", nil, inferRefused(call, string(ComputeModelRuleAllow), "the models key does not read: %s", facts.keyErr)
 	}
+	if refused := inferAlternateRefusal(call, facts.key, self.settings); refused != nil {
+		return "", "", nil, refused
+	}
 	gate := NewComputeModelGate(facts.network, facts.key, self.settings)
 	if refused := inferModelGateRefusal(call, gate.Allows(call.Name, label)); refused != nil {
 		return "", "", nil, refused
@@ -618,6 +621,11 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		if entry.Kind == InferCatalogKindPlan {
 			if err := self.checkPlan(inferCheckWithoutAsking(ctx), call); err != nil {
 				refused = inferErrorOf(err)
+				// Keep the selector usable so the caller gets plan_limit with
+				// its deadline, or can acknowledge the current disclosure.
+				if refused.Code == InferErrorPlanLimit || refused.Code == InferErrorDisclosureRequired {
+					refused = nil
+				}
 			}
 		} else if entry.Kind == InferCatalogKindLocal {
 			refused = self.localRefusal(call, facts)
@@ -647,7 +655,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 			return entry
 		}
 		current := entry.clone()
-		current.HarnessMode = HarnessModeGuided
+		current.clearHarnessStrength()
 		return current
 	})
 }

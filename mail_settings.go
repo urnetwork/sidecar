@@ -64,6 +64,8 @@ type MailSettings struct {
 	// The most entries a list for one address reads through to fill a page (ur://mail/{alias}), so a mailbox of
 	// other mail costs a bounded read.
 	AddressScanMaxCount int
+	// The most one-use sends and address creations waiting in memory on this device (QD-2011).
+	ApprovalPendingMaxCount int
 	// How often the component looks again at what it runs: the mailbox, mailcfg and whether policy grants this
 	// device the receiver's listen. A change it hears of wakes it sooner.
 	CheckInterval time.Duration
@@ -108,6 +110,7 @@ func DefaultMailSettings() *MailSettings {
 		ReadHeaderValueMaxByteCount: 4 * 1024,
 		ReadHeaderMaxCount:          32,
 		AddressScanMaxCount:         4096,
+		ApprovalPendingMaxCount:     8,
 		CheckInterval:               5 * time.Minute,
 		UnboundCheckInterval:        30 * time.Second,
 		GroupWatchMaxCount:          64,
@@ -125,11 +128,11 @@ func DefaultMailSettings() *MailSettings {
 // Whether every value is in range.
 func (self *MailSettings) valid() bool {
 	return self != nil && self.Config != nil && self.Ingest != nil && self.Store != nil && self.Receive != nil && self.Imap != nil &&
-		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Codes.valid() && self.Burner.valid() &&
+		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Vault.blockSettings().valid() && self.Codes.valid() && self.Burner.valid() &&
 		(self.Inbox == nil || self.Inbox.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
 		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
-		0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
+		0 < self.ApprovalPendingMaxCount && 0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
 		0 < self.IndexerKeyTimeout
 }
 

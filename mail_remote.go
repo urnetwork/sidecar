@@ -504,6 +504,10 @@ func (self *MailClient) remoteFor(ctx context.Context) (*mailRemoteCall, error) 
 	case MailPlaceOnReceiver:
 		return nil, &MailOnReceiverError{Receiver: place.Receiver}
 	case MailPlaceRemote:
+		// A local one-use action loses its authority if its mailbox moves to another host while pending.
+		if mailCompletionOf(ctx) != nil {
+			return nil, ErrMailRemoteRefused
+		}
 		if place.Receiver == nil {
 			return nil, &MailOnReceiverError{}
 		}

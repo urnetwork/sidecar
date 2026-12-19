@@ -83,6 +83,8 @@ type MailApi interface {
 
 // What a MailClient works on. A nil field leaves what it serves refused.
 type MailBinding struct {
+	// Present only when the device may read the owner's contacts. Addresses never leave this device.
+	ContactAddresses func(context.Context) ([]string, error)
 	// The network's EvsClient.
 	Evs *EvsClient
 	// §8's verified state, through the device's own engine.
@@ -274,6 +276,7 @@ type MailClientArgs struct {
 
 // The mail on one device for one network. See the file header.
 type MailClient struct {
+	blocks    mailBlockCache
 	networkId Id
 	sidecarId Id
 	store     SidecarStore
@@ -295,6 +298,11 @@ type MailClient struct {
 
 	stateLock sync.Mutex
 	binding   *MailBinding
+	// One-use mail actions still able to be withdrawn on this device, under stateLock.
+	completions map[*mailCompletion]struct{}
+	// The embedded requester reuses one inbox per verified local binding. Never taken with stateLock held.
+	completionGateLock sync.Mutex
+	completionGate     *mailNativeGate
 	// a test's stand-ins, else the bound EvsClient's
 	partsOverride mailClientParts
 	// built over the binding, dropped when it changes
@@ -1205,6 +1213,10 @@ func (self *MailClient) closeParts() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closed = true
+		for completion := range self.completions {
+			close(completion.withdrawn)
+			delete(self.completions, completion)
+		}
 		config := self.config
 		self.config = nil
 		self.repos = nil

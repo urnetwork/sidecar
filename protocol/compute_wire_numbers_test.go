@@ -8,6 +8,8 @@ package protocol
 import (
 	"testing"
 
+	"google.golang.org/protobuf/reflect/protoreflect"
+
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -65,6 +67,32 @@ func TestComputeWireNumbers(t *testing.T) {
 	for _, c := range testComputeWireNumbers {
 		if name := locked[c.enum][c.number]; name != c.name {
 			t.Errorf("wire_lock.json holds %#x in %s as %q, want %s", c.number, c.enum, name, c.name)
+		}
+	}
+}
+
+// C-26 adds the exit without reusing either placement number. A future
+// descriptor or regenerated lock moving any of the three must fail.
+func TestComputeWireModelCallExit(t *testing.T) {
+	fields := (&ModelCallBody{}).ProtoReflect().Descriptor().Fields()
+	for number, name := range map[int32]string{16: "tier", 17: "seller_choice", 18: "exit"} {
+		field := fields.ByNumber(protoreflect.FieldNumber(number))
+		if field == nil || field.Kind() != protoreflect.StringKind || string(field.Name()) != name {
+			t.Fatalf("field %d does not hold %s", number, name)
+		}
+		found := false
+		for _, message := range testReadWireLock(t).Messages {
+			if message.Name != "urnetwork.sidecar.ModelCallBody" {
+				continue
+			}
+			for _, locked := range message.Fields {
+				if locked.Number == number && locked.Name == name && locked.Kind == "string" {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Errorf("wire lock lacks ModelCallBody.%s at %d", name, number)
 		}
 	}
 }

@@ -313,7 +313,7 @@ func (self *harnessSessionJournal) questionStopAt(ctx context.Context, runId Id,
 
 // The device's sealed store keeps questions between the call and its ordinary
 // session tool result. A prompt document holds at most the calls the larger
-// mode cap admits, in at most QuestionRecordByteCount bytes for each.
+// strength cap admits, in at most QuestionRecordByteCount bytes for each.
 // A per-run operation lock covers read, decide and commit.
 type harnessQuestionJournal struct {
 	open      *harnessStoreOpenRuns
@@ -348,10 +348,10 @@ func newHarnessQuestionJournal(openRuns HarnessOpenRuns, settings *HarnessSettin
 	return &harnessQuestionJournal{open: open, settings: settings, memory: map[Id]map[string][]byte{}}
 }
 
-// The most calls one prompt document holds: the larger of the two modes' caps, so a prompt
-// asked in either mode reads back.
+// The most calls one prompt document holds: the larger of the two strengths' caps, so a prompt
+// asked at either strength reads back.
 func (self *harnessQuestionJournal) recordCount() int {
-	return max(self.settings.QuestionGuidedCallCount, self.settings.QuestionLeanCallCount)
+	return max(self.settings.QuestionStrongCallCount, self.settings.QuestionWeakCallCount)
 }
 
 // The most bytes one prompt document takes, written or read.
@@ -457,10 +457,15 @@ func (self *harnessQuestionRecord) validResolution() bool {
 	}
 	switch answer.Source {
 	case HarnessQuestionPerson:
+		if answer.Why != "" {
+			return false
+		}
 		checked, err := checkHarnessQuestionAnswers(request.Questions, answer.Answers)
 		return request.Attended && err == nil && len(answer.Decisions) == 0 && reflect.DeepEqual(checked, answer.Answers)
 	case HarnessQuestionUnattended:
 		return !request.Attended && reflect.DeepEqual(answer, request.recommend(answer.At, answer.Source))
+	case HarnessQuestionWithdrawn:
+		return request.Attended && validHarnessQuestionText(answer.Why, 300, false) && len(answer.Answers) == 0 && len(answer.Decisions) == 0
 	case HarnessQuestionTimeout, HarnessQuestionCanceled:
 		return request.Attended && reflect.DeepEqual(answer, request.recommend(answer.At, answer.Source))
 	default:
@@ -507,11 +512,8 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 	runId := call.Run().Id()
 	unlock := lockHarnessQuestionRun(runId)
 	defer unlock()
-	self.stateLock.Lock()
-	busy := self.active[runId] != nil
-	self.stateLock.Unlock()
 	identity := harnessQuestionEntryOf(ctx, self.harness.journal, runId, turn.id)
-	if busy || !identity.valid() || call.ToolCallId() == "" || len(call.ToolCallId()) > self.harness.settings.QuestionCallIdByteCount {
+	if !identity.valid() || call.ToolCallId() == "" || len(call.ToolCallId()) > self.harness.settings.QuestionCallIdByteCount {
 		return nil, nil, ErrHarnessQuestionInvalid
 	}
 	prompt, err := self.journal.load(runId, turn.prompt)
@@ -561,7 +563,11 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 	}
 	wait := &harnessQuestionWait{request: record.Request, prompt: turn.prompt, turn: record.Turn, callId: record.CallId, done: make(chan struct{})}
 	self.stateLock.Lock()
-	self.active[runId] = wait
+	if self.active[wait.request.Id] != nil {
+		self.stateLock.Unlock()
+		return nil, nil, ErrHarnessQuestionInvalid
+	}
+	self.active[wait.request.Id] = wait
 	self.stateLock.Unlock()
 	return wait, record, nil
 }
@@ -569,18 +575,18 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 // Durably chooses a resolution before waking the tool.
 // If a previous commit was uncertain, its visible value still wins. Commit that
 // same value before exposing it to callers.
-func (self *harnessQuestions) resolve(wait *harnessQuestionWait, source HarnessQuestionSource, answers []HarnessQuestionAnswer) error {
+func (self *harnessQuestions) resolve(wait *harnessQuestionWait, source HarnessQuestionSource, answers []HarnessQuestionAnswer, why string) error {
 	runId := wait.request.RunId
 	unlock := lockHarnessQuestionRun(runId)
 	defer unlock()
 	self.stateLock.Lock()
-	pending := self.active[runId] == wait && wait.answer == nil && (!wait.stopping || source == HarnessQuestionCanceled)
+	pending := self.active[wait.request.Id] == wait && wait.answer == nil && (!wait.stopping || source == HarnessQuestionCanceled)
 	self.stateLock.Unlock()
 	if !pending {
 		return ErrHarnessQuestionNotPending
 	}
 	now := self.harness.clock.Now().UTC()
-	late := source == HarnessQuestionPerson && wait.request.expired(now)
+	late := (source == HarnessQuestionPerson || source == HarnessQuestionWithdrawn) && wait.request.expired(now)
 	if late {
 		source = HarnessQuestionTimeout
 	}
@@ -588,6 +594,9 @@ func (self *harnessQuestions) resolve(wait *harnessQuestionWait, source HarnessQ
 	if source == HarnessQuestionPerson {
 		answer = wait.request.resolution(now, source)
 		answer.Answers = answers
+	} else if source == HarnessQuestionWithdrawn {
+		answer = wait.request.resolution(now, source)
+		answer.Why = why
 	} else {
 		answer = wait.request.recommend(now, source)
 	}
@@ -932,6 +941,68 @@ func harnessQuestionLineage(runId Id, path []*HarnessJournalNode, identify func(
 	return prompts, turns
 }
 
+// The signed assistant turn and the question the deferred result identifies.
+type harnessQuestionReceiptKey struct {
+	turn     string
+	question Id
+}
+
+// A deferred question requires the signed receipt on the selected path, in
+// the matching batch. A side branch or an unmatched call id grants no reply.
+func harnessDeferredReceipts(agent *harnessAgent, path []*HarnessJournalNode, turns map[string]harnessQuestionPathTurn,
+	identify func(*HarnessJournalNode) harnessQuestionEntryIdentity) map[harnessQuestionReceiptKey]*HarnessPiMessage {
+	receipts := map[harnessQuestionReceiptKey]*HarnessPiMessage{}
+	var turn string
+	var batch []*HarnessPiToolCall
+	for _, node := range path {
+		if node == nil || node.Entry == nil || node.RunId != agent.run.Id() {
+			break
+		}
+		message := node.Entry.Message()
+		if message == nil || sessionHarnessIsSystem(node.Entry) {
+			continue
+		}
+		switch message.Role() {
+		case HarnessPiRoleAssistant:
+			batch = nil
+			turn = node.Entry.Id()
+			if turns[turn].node == node && identify(node).valid() {
+				if calls, err := harnessRecordedToolCalls(message); err == nil {
+					batch = calls
+				}
+			}
+		case HarnessPiRoleToolResult:
+			if len(batch) == 0 || batch[0].Id != message.ToolCallId() || batch[0].Name != message.ToolName() {
+				batch = nil
+				continue
+			}
+			batch = batch[1:]
+			if message.ToolName() != HarnessToolAskPerson || message.IsError() || node.Untrusted || node.AgentId != agent.id || !identify(node).valid() {
+				continue
+			}
+			var receipt struct {
+				Asked Id `json:"asked"`
+			}
+			if json.Unmarshal(message.Details(), &receipt) == nil && receipt.Asked != (Id{}) {
+				receipts[harnessQuestionReceiptKey{turn: turn, question: receipt.Asked}] = message
+			}
+		default:
+			batch = nil
+		}
+	}
+	return receipts
+}
+
+// Compare a native question receipt with the exact text and identifier made
+// by the broker, including the notice which accompanied the call.
+func (self *harnessQuestionRecord) hasReceipt(result *HarnessPiMessage) bool {
+	if !self.Request.Attended || result == nil || result.ToolCallId() != self.CallId {
+		return false
+	}
+	receipt := self.Request.asked()
+	return bytes.Equal(result.Details(), receipt.Details) && result.Text() == receipt.Text
+}
+
 // The sealed journal supplies the winning answer before its ordinary result.
 func (self *harnessQuestions) restore(ctx context.Context, agent *harnessAgent, path, nodes []*HarnessJournalNode) error {
 	runId := agent.run.Id()
@@ -950,9 +1021,10 @@ func (self *harnessQuestions) restore(ctx context.Context, agent *harnessAgent, 
 		return nil
 	}
 	inputs := self.safetyInputs()
+	receipts := harnessDeferredReceipts(agent, path, turns, identify)
 	var current *harnessQuestionPrompt
 	for _, position := range prompts {
-		if !position.Entry.valid() || inputs == nil && position != agent.questionPrompt {
+		if !position.Entry.valid() || (inputs == nil && len(receipts) == 0 && position != agent.questionPrompt) {
 			continue
 		}
 		prompt, err := self.journal.load(runId, position)
@@ -962,6 +1034,11 @@ func (self *harnessQuestions) restore(ctx context.Context, agent *harnessAgent, 
 		for i, record := range prompt.Records {
 			if matchesHarnessQuestionOnPath(agent, position, &record, turns[record.Turn.Key], identify) {
 				noteHarnessQuestionPersonWords(inputs, record.Resolution, position.Order, i+1)
+				key := harnessQuestionReceiptKey{turn: record.Turn.Key, question: record.Request.Id}
+				if record.Resolution == nil && record.hasReceipt(receipts[key]) {
+					agent.reopenedQuestions = append(agent.reopenedQuestions, &harnessQuestionWait{request: record.Request,
+						prompt: position, turn: record.Turn, callId: record.CallId, done: make(chan struct{})})
+				}
 			} else if position == agent.questionPrompt {
 				return ErrHarnessQuestionInvalid
 			}
@@ -1403,6 +1480,10 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 			if record.Resolution != nil && record.Resolution.Source == HarnessQuestionCanceled {
 				return nil
 			}
+			// A deferred answer is recorded separately from the tool's immediate receipt.
+			if record.hasReceipt(result) {
+				continue
+			}
 			var ordinary HarnessQuestionResolution
 			if json.Unmarshal(result.Details(), &ordinary) != nil || !reflect.DeepEqual(record.Resolution, &ordinary) ||
 				result.Text() != record.Resolution.toolResult().Text {
@@ -1472,12 +1553,12 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 
 // Adds the question's prompt and turn identity to the batch context.
 func harnessQuestionBatchTurn(ctx context.Context, message *HarnessPiMessage, prompt harnessQuestionPromptPosition,
-	mode HarnessMode, turnCount int, recovered *harnessQuestionRecord) (context.Context, bool) {
+	strength HarnessStrength, turnCount int, recovered *harnessQuestionRecord) (context.Context, bool) {
 	id := message.object.str(harnessQuestionTurnIdMember)
 	if id == "" || prompt.Entry.Key == "" || message.object.str(harnessQuestionPromptIdMember) != prompt.Entry.Key {
 		return ctx, false
 	}
-	turn := harnessQuestionTurn{id: id, prompt: prompt, mode: mode, turnCount: turnCount, recovered: recovered}
+	turn := harnessQuestionTurn{id: id, prompt: prompt, strength: strength, turnCount: turnCount, recovered: recovered}
 	return context.WithValue(ctx, harnessQuestionTurnKey{}, turn), recovered != nil
 }
 

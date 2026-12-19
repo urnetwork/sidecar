@@ -1,0 +1,120 @@
+//go:build !ios_extension && !sidecar_http
+
+// Provider selection from the person's model-failure offer (§7.4, §34.9).
+// The tool surface exposes neither this selection nor the mutation it can
+// authorize. Keep the one-call choice off the agent's persistent model.
+
+package sidecar
+
+import (
+	"context"
+	"slices"
+)
+
+const HarnessFailureAnotherProvider = "Another provider of this model"
+
+// One confirmed route for the next attempt on this exact model.
+type harnessProviderChoice struct {
+	model string
+	name  string
+}
+
+// Offer only callable providers of the same model and effort.
+func (self *harnessAgent) offerProviders(ctx context.Context) []string {
+	router := self.harness.turnRouter()
+	if router == nil {
+		return nil
+	}
+	checker, ok := router.checker.(*inferSourceChecker)
+	if !ok {
+		return nil
+	}
+	catalog := router.brokerCatalog(ctx)
+	primary, err := catalog.Resolve(self.currentModel(), "")
+	if err != nil || !primary.Entry.remote() || primary.Entry.Kind == InferCatalogKindPlan {
+		return nil
+	}
+	facts := checker.read(ctx, true)
+	names := []string{}
+	for _, entry := range catalog.Entries() {
+		if !entry.remote() || entry.Kind == InferCatalogKindPlan || entry.Provider == primary.Entry.Provider || entry.Model != primary.Entry.Model || entry.Label != primary.Entry.Label {
+			continue
+		}
+		route := &inferAlternate{name: entry.Name(primary.Effort), once: true}
+		if checker.alternateSelection(ctx, catalog, facts, primary, route) != nil {
+			names = append(names, route.name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// A settings edit made only after a confirmed "always". Append to the
+// current list inside the writer so a concurrent picker edit survives.
+func (self *Sidecar) rememberAlternate(ctx context.Context, model, name string) error {
+	change := &InferModelsChange{Alternates: map[string][]string{model: {name}}}
+	checked, err := self.inferAlternateChange(ctx, change)
+	if err != nil {
+		return err
+	}
+	_, err = self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(key *HarnessModelsKey) error {
+		previous := key.Alternates[model]
+		if err := checked(key); err != nil {
+			return err
+		}
+		if !slices.Contains(previous, name) {
+			previous = append(previous, name)
+		}
+		key.Alternates[model] = previous
+		return nil
+	})
+	return err
+}
+
+// Distinguish a one-time retry from an edit to the person's model settings.
+func (self *harnessAgent) pickProvider(ctx context.Context, names []string) (bool, *harnessRunEnd) {
+	model := self.currentModel()
+	choose := func(title string, options []string) string {
+		if len(options) == 0 {
+			return ""
+		}
+		answer, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: title, Options: options})
+		if err != nil || answer.Cancelled || answer.Value == nil || !slices.Contains(options, *answer.Value) {
+			return ""
+		}
+		return *answer.Value
+	}
+	name := choose(HarnessFailureAnotherProvider, names)
+	if name == "" {
+		return false, nil
+	}
+	switch choose("Use "+name+" for "+model+"?", []string{"once", "always"}) {
+	case "once":
+	case "always":
+		router, ok := self.harness.router.(*harnessSidecarRouter)
+		if !ok {
+			return false, nil
+		}
+		if err := router.sidecar.rememberAlternate(ctx, model, name); err != nil {
+			return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+		}
+	default:
+		return false, nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.providerChoice = &harnessProviderChoice{model: model, name: name}
+	return true, nil
+}
+
+// Consume the pending selection once, even if the agent has changed models.
+func (self *harnessAgent) takeProviderChoice(model string) string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	choice := self.providerChoice
+	self.providerChoice = nil
+	if choice == nil || model != choice.model {
+		return ""
+	}
+	return choice.name
+}

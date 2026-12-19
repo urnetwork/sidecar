@@ -102,7 +102,7 @@ budgets:
     limits: {ns_per_op: 50, allocs_per_op: 0}
     reviewed: ""
   - id: sockets-find
-    spec: "§22.5's §9 row: one script per Find"
+    spec: "§22.5's §9 row and QD-2052: one script per Find without eligible failed tickets"
     kind: path
     owner: SOCK-M5-17
     module: server
@@ -110,6 +110,16 @@ budgets:
     name: sockets.find
     settings: "socketsservice's Find on server's SocketStore, every feature on"
     limits: {postgres: 0, redis_calls: 1}
+    reviewed: ""
+  - id: sockets-find-reports
+    spec: "§22.5's §9 row and QD-2052: at most one lease read for all eligible reports, then one Pick"
+    kind: path
+    owner: SOCK-M5-17
+    module: server
+    package: socketshost
+    name: sockets.find.reports
+    settings: "Find carrying one or two eligible failed tickets on server's SocketStore"
+    limits: {postgres: 0, redis_calls: 2}
     reviewed: ""
   - id: quota-spend
     spec: "§22.5's §20 row: Spend atomic, no I/O"

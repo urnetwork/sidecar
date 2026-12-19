@@ -27,11 +27,18 @@ const (
 
 // Asks the person what to do about failure: true to call again, on whatever model they picked; else the run's end.
 func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
+	if failure.Code == InferErrorPlanLimit {
+		return self.planLimitChoice(ctx, failure)
+	}
 	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
 	if !self.harness.ui.Attached(self.run.Id()) {
 		return false, stop
 	}
 	options := []string{HarnessFailureRetry, HarnessFailureAnotherModel, HarnessFailureLocal}
+	providers := self.offerProviders(ctx)
+	if 0 < len(providers) {
+		options = append(options, HarnessFailureAnotherProvider)
+	}
 	message := failure.Message
 	if failure.Code == InferErrorInsufficientQuota {
 		switch failure.Reason {
@@ -52,7 +59,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		}
 	}
 	for {
-		response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{
+		response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{waitRow: "K-17",
 			Method:  HarnessUiSelect,
 			Title:   fmt.Sprintf("%s failed: %s", failure.Model, failure.Code),
 			Message: message,
@@ -70,6 +77,11 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		switch *response.Value {
 		case HarnessFailureRetry:
 			return true, nil
+		case HarnessFailureAnotherProvider:
+			picked, end := self.pickProvider(ctx, providers)
+			if end != nil || picked {
+				return picked, end
+			}
 		case HarnessFailureAnotherModel:
 			picked, end := self.pickModel(ctx, failure)
 			if end != nil {
@@ -119,7 +131,7 @@ func (self *harnessAgent) pickModel(ctx context.Context, failure *InferError) (b
 	if len(names) == 0 {
 		return false, nil
 	}
-	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect,
+	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{waitRow: "K-17", Method: HarnessUiSelect,
 		Title: "Another model", Options: names})
 	if err != nil || response.Cancelled || response.Value == nil {
 		if ctx.Err() != nil {

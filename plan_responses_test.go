@@ -29,7 +29,7 @@ data: {"type":"response.completed","sequence_number":2,"response":{"id":"one","m
 			usage = inferEventEmitted(event).Usage
 		}
 	})
-	if err != nil || usage == nil || usage.planReasoning == nil || usage.planExit != ModelEgressDevice {
+	if err != nil || usage == nil || usage.planReasoning == nil || usage.modelExit != ModelEgressDevice {
 		t.Fatalf("missing personal receipt: %v", err)
 	}
 	message := NewHarnessPiAssistantMessage(&HarnessPiAssistant{Provider: PlanIdGrok, Model: "grok-plain-off", Content: []*HarnessPiBlock{NewHarnessPiTextBlock("yes")}})

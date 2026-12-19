@@ -43,7 +43,7 @@ async function deliver(tracks, stage) {
   while (pending.length) {
     phase(stage)
     const reports = await parallel(pending.map(({track, correction}) => () => request(`Objective
-Finish ${track}. Read ${fm}/LANES.md, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Check status, existing work, running jobs and earlier evidence first. Reuse any proven result.
+Finish ${track}. Read ${fm}/LANES.md, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Check status, existing work, running jobs and earlier evidence first. Reuse any proven result. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
 
 Deliverables
 ${tracks[track]}${fixes}

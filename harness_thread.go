@@ -211,6 +211,7 @@ func harnessThreadViewOf(version *ThreadVersion) *HarnessThreadView {
 
 // Emits a version as a thread event on the stream of the agent that filed it, where that agent is this Harness's.
 func (self *harnessThreads) emit(version *ThreadVersion) {
+	self.harness.parked.dropThread(version)
 	agentId := version.Thread.Source.AgentId
 	if agentId == nil {
 		return
@@ -628,4 +629,13 @@ func harnessThreadAge(age time.Duration) string {
 		return fmt.Sprintf("%dh", int(age/time.Hour))
 	}
 	return fmt.Sprintf("%dd", int(age/(24*time.Hour)))
+}
+
+// The thread paragraph is part of a strong run's core, so admission, journaling and later model
+// switches count the same bytes. Weak runs receive the protocol tools without this reminder.
+func (self *Harness) withThreadGuidance(strength HarnessStrength, skill string) string {
+	if taught := self.threadsTaught(); strength.effective() == HarnessStrengthStrong && taught != "" {
+		return taught + "\n\n" + skill
+	}
+	return skill
 }

@@ -12,7 +12,7 @@
 //	ur compute redeem <code>                  a promotion code: confirmed on /dev/tty, a Confirm method, refused to a
 //	                                          caller with a harness process among its ancestors (§9.11); <code> -
 //	                                          takes the code from /dev/tty unechoed, out of argv
-//	ur compute auto-renew [threshold|monthly|off …]  §9.8's two modes, shown, or one changed after a yes on /dev/tty
+//	ur compute auto-renew                     legacy status from the balance, read only
 //	ur compute charges                        a page of charges, each named on the device
 //	ur compute statement --month=<YYYY-MM>    a UTC month's statement and its lots
 //	ur compute refund <lot>                   a Stripe lot's unspent part (§9.12), confirmed on /dev/tty; an Owner's or a
@@ -156,18 +156,15 @@ func init() {
 		{words: []string{"status"}, usage: "  ur compute status [--json] [--network=<net>]", run: runUrComputeStatus},
 		{
 			words: []string{"buy"},
-			usage: "  ur compute buy <usd> [--auto-renew=<mode>] [--network=<net>]\n" +
+			usage: "  ur compute buy <usd> [--network=<net>]\n" +
 				"  ur compute buy --tier=<tier> [--network=<net>]",
 			run: runUrComputeBuy,
 		},
 		{words: []string{"redeem"}, usage: "  ur compute redeem <code> [--network=<net>]", run: runUrComputeRedeem},
 		{
 			words: []string{"auto-renew"},
-			usage: "  ur compute auto-renew [--json] [--network=<net>]\n" +
-				"  ur compute auto-renew threshold [--below=<usd>] [--pack=<credits>] [--month-limit=<usd>] [--network=<net>]\n" +
-				"  ur compute auto-renew monthly <credits> [--network=<net>]\n" +
-				"  ur compute auto-renew off (threshold | monthly) [--network=<net>]",
-			run: runUrComputeAutoRenew,
+			usage: "  ur compute auto-renew [--json] [--network=<net>]",
+			run:   runUrComputeAutoRenew,
 		},
 		{words: []string{"charges"}, usage: "  ur compute charges [--cursor=<cursor>] [--json] [--network=<net>]", run: runUrComputeCharges},
 		{words: []string{"statement"}, usage: "  ur compute statement --month=<month> [--json] [--network=<net>]", run: runUrComputeStatement},
@@ -225,7 +222,7 @@ func (self *urComputeRefusalError) Error() string {
 func urComputeRefusalFix(code string) string {
 	switch code {
 	case "may_not_buy":
-		return "only an Owner, a Billing admin or a member the policy grants compute:buy buys, redeems or sets auto-renew (§9.10)"
+		return "only an Owner, a Billing admin or a member the policy grants compute:buy buys or redeems (§9.10)"
 	case "may_not_see":
 		return "your role sees no charges or spend: an Owner, Billing admin, Admin, Network admin, IT admin or Auditor sees the network's, a Member their own (§9.10)"
 	case "consented_device_required":
@@ -399,9 +396,9 @@ func urComputeOffReasonText(reason string) string {
 	case sidecar.ComputeAutoRenewOffAuthenticationRequired:
 		return "a top-up asked for the card's authentication: the emailed link turns it back on"
 	case sidecar.ComputeAutoRenewOffFailed:
-		return "three top-ups failed in a row: ur compute auto-renew threshold turns it back on"
+		return "three top-ups failed in a row. Manage pay as you go on the signed-in web page"
 	case sidecar.ComputeAutoRenewOffPayerLeft:
-		return "the member whose card it charged left or lost the right to buy: another saves a card with ur compute buy <usd> --auto-renew=threshold"
+		return "the paying member left or lost the right to buy. Manage pay as you go on the signed-in web page"
 	}
 	return reason
 }
@@ -428,13 +425,6 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 				settings.CreditMinNanoUsd/urComputeNanoUsdPerUsd, settings.CreditMaxNanoUsd/urComputeNanoUsdPerUsd)
 		}
 		args.Credits = credits
-		switch mode := urOptionString(options, "--auto-renew"); mode {
-		case "":
-		case string(sidecar.ComputeAutoRenewThreshold):
-			args.AutoRenew = sidecar.ComputeAutoRenewThreshold
-		default:
-			return fmt.Errorf("--auto-renew=%s: credits turn on threshold top-up alone; a compute tier is ur compute buy --tier=<mini|pro|ultra>", mode)
-		}
 	}
 	balance := &sidecar.ComputeBalance{}
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
@@ -504,72 +494,15 @@ func runUrComputeRedeem(ctx context.Context, cli *urCli, options docopt.Opts) er
 	return nil
 }
 
-// §9.8's modes, shown, or one changed after a yes on /dev/tty.
+// Read the legacy status only. The command accepts no renewal instructions.
 func runUrComputeAutoRenew(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
-	threshold, _ := options["threshold"].(bool)
-	monthly, _ := options["monthly"].(bool)
-	off, _ := options["off"].(bool)
-	if !threshold && !monthly {
-		autoRenew := &sidecar.ComputeAutoRenew{}
-		if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeAutoRenew, &sidecar.DaemonComputeParams{Network: network}, false, autoRenew); err != nil {
-			return err
-		}
-		if on, _ := options["--json"].(bool); on {
-			return printUrComputeJson(cli, autoRenew)
-		}
-		printUrComputeAutoRenew(cli, autoRenew)
-		return nil
-	}
-	change := &sidecar.ComputeAutoRenewChange{On: !off}
-	question := ""
-	switch {
-	case threshold:
-		change.Mode = sidecar.ComputeAutoRenewThreshold
-		if off {
-			question = "Turn threshold top-up off for this network? Charges already sent to Stripe stand."
-			break
-		}
-		var err error
-		if below := urOptionString(options, "--below"); below != "" {
-			if change.BelowNanoUsd, err = parseUrComputeUsd(below); err != nil {
-				return err
-			}
-		}
-		if pack := urOptionString(options, "--pack"); pack != "" {
-			if change.PackCredits, err = parseUrComputeCredits(pack); err != nil {
-				return err
-			}
-		}
-		if limit := urOptionString(options, "--month-limit"); limit != "" {
-			if change.MonthLimitNanoUsd, err = parseUrComputeUsd(limit); err != nil {
-				return err
-			}
-		}
-		question = "Turn threshold top-up on for this network, charging the card you saved for it?"
-	case monthly:
-		change.Mode = sidecar.ComputeAutoRenewMonthly
-		if off {
-			question = "Turn the monthly plan off for this network? Credits already granted stay."
-			break
-		}
-		credits, err := parseUrComputeCredits(urOptionString(options, "<credits>"))
-		if err != nil {
-			return err
-		}
-		change.Credits = credits
-		question = fmt.Sprintf("Turn the monthly plan on for this network at %d credits a month?", credits)
-	}
-	confirmed, err := confirmOnTty(cli, question)
-	if err != nil {
-		return err
-	}
-	if !confirmed {
-		return errors.New("not confirmed: auto-renew is as it was")
-	}
 	autoRenew := &sidecar.ComputeAutoRenew{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeAutoRenewSet, &sidecar.DaemonComputeAutoRenewSetParams{Network: network, ComputeAutoRenewChange: *change}, true, autoRenew); err != nil {
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeAutoRenew, &sidecar.DaemonComputeParams{Network: network}, false, autoRenew); err != nil {
 		return err
+	}
+	if on, _ := options["--json"].(bool); on {
+		return printUrComputeJson(cli, autoRenew)
 	}
 	printUrComputeAutoRenew(cli, autoRenew)
 	return nil
@@ -791,6 +724,18 @@ func urComputeDaysSum(days []*sidecar.ComputeSpendFigures) int64 {
 	return sum
 }
 
+// A personal subscription has counts only. Show the singular for one.
+func urPlanUsageText(count sidecar.PlanUsageCount) string {
+	calls, tokens := "calls", "tokens"
+	if count.Calls == 1 {
+		calls = "call"
+	}
+	if count.Tokens == 1 {
+		tokens = "token"
+	}
+	return fmt.Sprintf("%d %s, %d %s", count.Calls, calls, count.Tokens, tokens)
+}
+
 // A figure with its refunds beside, as §9.13 shows them.
 func urComputeFigureText(figures *sidecar.ComputeSpendFigures) string {
 	if figures == nil {
@@ -827,6 +772,15 @@ func printUrComputeSpend(cli *urCli, view *sidecar.ComputeSpendView) {
 			}
 			cli.printf("  %s  %s in all, %s in the %d days\n", urComputeName(row.Name), urComputeFigureText(row.Row.Total),
 				sidecar.ComputeMoneyText(urComputeDaysSum(row.Row.Days)), dayCount)
+		}
+	}
+	if len(view.Plans) > 0 {
+		cli.printf("Personal plans, included in your subscription\n")
+		for _, usage := range view.Plans {
+			if usage == nil {
+				continue
+			}
+			cli.printf("  %s  %s  last 7 days %s  all time %s\n", sidecar.HarnessSanitizeLine(usage.Plan), sidecar.HarnessSanitizeLine(usage.Model), urPlanUsageText(usage.SevenDays), urPlanUsageText(usage.AllTime))
 		}
 	}
 	for _, service := range view.WithoutCharge {

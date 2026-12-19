@@ -35,6 +35,9 @@ func newTestComputeDaemonWorld(t *testing.T) *testComputeDaemonWorld {
 			}
 			return http.StatusOK, fmt.Sprintf(`{"lot_id":%q,"credit_nano_usd":10000000000,"expire_time_ms":1797600000000}`, lotId)
 		},
+		"POST /compute/checkout": func(request *http.Request, body []byte) (int, string) {
+			return http.StatusOK, `{"url":"https://` + testComputeCheckoutHost + `/c/pay/cs_test_synthetic","expire_time_ms":1795003600000}`
+		},
 		"POST /compute/auto-renew": func(request *http.Request, body []byte) (int, string) {
 			return http.StatusOK, `{"threshold":{"on":true,"below_nano_usd":5000000000,"pack_credits":20,"month_limit_nano_usd":200000000000},"monthly":{"on":false}}`
 		},
@@ -85,9 +88,8 @@ func (self *testComputeDaemonWorld) call(t *testing.T, mode string, method strin
 	return dispatchTest(self.daemon, mode, string(line))
 }
 
-// Redemption and auto-renew's changes, and refunds, are Confirm methods: an unconfirmed control call, or a confirmed
-// one from mcp or hook, is refused before any route is called; a confirmed control call reaches its route and answers
-// its result, or api's refusal as a code. Every compute method acts on a network, and no other is a Confirm method.
+// Redemption, legacy renewal and refunds require confirmation. Only
+// redemption and refunds can proceed, even with a positive older broker.
 func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 	confirmed := []string{}
 	for _, method := range DaemonComputeMethods(nil) {
@@ -143,10 +145,15 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 	if err := json.Unmarshal(response.Result, redemption); err != nil || redemption.CreditNanoUsd != 10000000000 {
 		t.Errorf("redemption %s, %v", response.Result, err)
 	}
-	response = world.call(t, DaemonModeControl, DaemonMethodComputeAutoRenewSet, change, true)
-	autoRenew := &ComputeAutoRenew{}
-	if response.Error != nil || json.Unmarshal(response.Result, autoRenew) != nil || !autoRenew.Threshold.On {
-		t.Errorf("a confirmed change: %+v %s", response.Error, response.Result)
+	before := world.transport.requestCount()
+	for _, mode := range []ComputeAutoRenewMode{ComputeAutoRenewThreshold, ComputeAutoRenewMonthly} {
+		for _, on := range []bool{true, false} {
+			change.Mode, change.On = mode, on
+			response = world.call(t, DaemonModeControl, DaemonMethodComputeAutoRenewSet, change, true)
+			if response.Error == nil || world.transport.requestCount() != before {
+				t.Error("a confirmed legacy change succeeded or reached an older peer")
+			}
+		}
 	}
 	response = world.call(t, DaemonModeControl, DaemonMethodComputeRefund, refund, true)
 	if response.Error != nil {
@@ -169,6 +176,37 @@ func TestDaemonComputeMethodsConfirmRedeemAndAutoRenew(t *testing.T) {
 	response = world.call(t, DaemonModeControl, DaemonMethodComputeRedeem, map[string]string{"network": network, "code": "X", "extra": "secret-canary"}, true)
 	if response.Error == nil || strings.Contains(response.Error.Message, "secret-canary") {
 		t.Errorf("unknown params: %+v", response)
+	}
+}
+
+// A checkout can carry one reviewed purchase and its network. Refuse all
+// renewal fields, aliases and ambiguous purchases before reaching a broker.
+func TestDaemonComputeCheckoutRefusesLegacyRenewal(t *testing.T) {
+	world := newTestComputeDaemonWorld(t)
+	for _, fields := range []string{
+		`"credits":25,"auto_renew":"threshold"`, `"credits":25,"below_nano_usd":1`,
+		`"credits":25,"top_up_pack_credits":10`, `"credits":25,"month_limit_nano_usd":0`,
+		`"tier":1,"Auto_Renew":"monthly"`, `"credits":25,"credits":50`, `"tier":1,"tier":2`,
+		`"credits":25,"tier":0`, `"credits":25,"network":""`, `"CREDITS":50`,
+	} {
+		params := json.RawMessage(fmt.Sprintf(`{"network":%q,%s}`, world.networkId.String(), fields))
+		if response := world.call(t, DaemonModeControl, DaemonMethodComputeCheckout, params, false); response.Error == nil {
+			t.Errorf("accepted %s", fields)
+		}
+	}
+	if count := world.transport.requestCount(); count != 0 {
+		t.Fatalf("a refused checkout made %d calls", count)
+	}
+	for _, purchase := range []ComputeCheckoutArgs{{Credits: 25}, {Tier: ComputeTierMini}} {
+		params := &DaemonComputeCheckoutParams{Network: world.networkId.String(), ComputeCheckoutArgs: purchase}
+		response := world.call(t, DaemonModeControl, DaemonMethodComputeCheckout, params, false)
+		var checkout ComputeCheckout
+		if response.Error != nil || json.Unmarshal(response.Result, &checkout) != nil || checkout.Url == "" {
+			t.Errorf("valid checkout failed: %+v", response.Error)
+		}
+	}
+	if count := world.transport.requestCount(); count != 2 {
+		t.Fatalf("the valid purchases made %d calls, want two", count)
 	}
 }
 

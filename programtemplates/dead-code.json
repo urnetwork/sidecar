@@ -1,0 +1,105 @@
+{
+  "format": 1,
+  "kind": "template",
+  "id": "00000005-0000-0000-0000-000000000000",
+  "created": "2026-12-08T00:00:00Z",
+  "parent": null,
+  "source": "",
+  "name": "Dead-code sweep",
+  "description": "Remove obsolete code with independent evidence and owner review.",
+  "entry": "fixer",
+  "inputs": [],
+  "template": {
+    "id": "dead-code",
+    "version": "1.0",
+    "sha256": "",
+    "goal": "Remove obsolete code with independent evidence and owner review.",
+    "why": "Static reachability alone misses calls from other systems.",
+    "done": "Every deletion has outside evidence and owner review. Public interfaces are checked. Codemods are idempotent. Sweep again after each deletion.",
+    "task": "quick_fix",
+    "trigger": "weekly mon 06:00",
+    "prefix": "ur/dead-code/",
+    "run_nano_usd": 1000000000,
+    "month_nano_usd": 10000000000,
+    "checks": [
+      {
+        "language": "Go",
+        "tool": "deadcode",
+        "version": "0.53.0",
+        "licence": "BSD-3-Clause",
+        "command": [
+          "deadcode",
+          "-json",
+          "./..."
+        ],
+        "reader": "json",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "knip",
+        "version": "6.54.0",
+        "licence": "ISC",
+        "command": [
+          "knip",
+          "--reporter",
+          "json"
+        ],
+        "reader": "json",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "Python",
+        "tool": "vulture",
+        "version": "2.16",
+        "licence": "MIT",
+        "command": [
+          "vulture",
+          "."
+        ],
+        "reader": "paths",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "Rust",
+        "tool": "cargo-shear",
+        "version": "1.14.1",
+        "licence": "MIT",
+        "command": [
+          "cargo",
+          "shear"
+        ],
+        "reader": "paths",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      }
+    ],
+    "install": [
+      {
+        "language": "Any",
+        "path": ".ur/dead-code/env",
+        "strategy": "adopt",
+        "content": "DO_NOT_TRACK=1\nCI=true\nGOTOOLCHAIN=local\nGOTELEMETRY=off\nCARGO_NET_OFFLINE=true\nUV_OFFLINE=1\nNEXT_TELEMETRY_DISABLED=1\n"
+      },
+      {
+        "language": "Any",
+        "path": ".ur/dead-code/pins.json",
+        "strategy": "adopt",
+        "content": "{\n  \"deadcode\": \"0.53.0\",\n  \"knip\": \"6.54.0\",\n  \"vulture\": \"2.16\",\n  \"cargo-shear\": \"1.14.1\"\n}\n"
+      }
+    ],
+    "evals": []
+  },
+  "checks": "deadcode, knip, vulture, cargo-shear."
+}

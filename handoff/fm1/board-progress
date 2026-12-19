@@ -206,7 +206,9 @@ independent work. Apply recommendations and relay decisions for the ledger and d
 Acceptance
 Inspect actual results, diagnose failures, correct the cause and recheck. Confirm
 the handoff or delivery with {self.fm}/board-progress --verify <track> and check
-the underlying logs. Report exact evidence, remaining work and real holds to the coordinator."""
+the underlying logs. Report remaining work, real holds and exact evidence paths.
+Use long interruptible waits when idle. Relay concise results and changed blockers
+to the coordinator. Keep full evidence on disk."""
             return dict(task_name="fm1_" + key.replace("-", "_"), fork_turns="none",
                         model="gpt-6.3-astra", reasoning_effort="xhigh", message=message)
 

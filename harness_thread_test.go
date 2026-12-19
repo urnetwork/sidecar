@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
 
-// THR-1 to THR-4 and THR-13's end check at both strengths (INTEGRATION.md §11.3.24), over a scripted model: a guided run
+// THR-1 to THR-4 and THR-13's end check at both strengths (INTEGRATION.md §11.3.24), over a scripted model: a strong run
 // with a branch it left unpushed and a question in its last message gets one follow-up, files the branch, and the
-// Harness files the rest, marked found; a lean run gets no follow-up and the Harness files it all; neither loops; a
+// Harness files the rest, marked found; a weak run gets no follow-up and the Harness files it all; neither loops; a
 // stopped run's waiting question is filed; agent_end lists what was left. And thread_file's and threads_list's rules.
 
 package sidecar
@@ -28,14 +28,15 @@ type harnessThreadTestWorld struct {
 	clone  string
 }
 
-// Give one agent a thread store and a scripted model in the requested mode.
-func newHarnessThreadTestWorld(t *testing.T, lean bool) *harnessThreadTestWorld {
+// Give one agent a thread store and a scripted model in the requested strength.
+func newHarnessThreadTestWorld(t *testing.T, weak bool) *harnessThreadTestWorld {
 	t.Helper()
 	// the catalog's entry names the mode, as the verified record would
 	manifest := testInferManifest()
-	manifest.Models[0].HarnessMode = HarnessModeGuided
-	if lean {
-		manifest.Models[0].HarnessMode = HarnessModeLean
+	manifest.Models[0].Measured = true
+	manifest.Models[0].HarnessStrength = HarnessStrengthStrong
+	if weak {
+		manifest.Models[0].HarnessStrength = HarnessStrengthWeak
 	}
 	router := newHarnessScriptedRouter(t)
 	router.catalog = testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
@@ -48,8 +49,8 @@ func newHarnessThreadTestWorld(t *testing.T, lean bool) *harnessThreadTestWorld 
 	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Router: &harnessAskModeRouter{harnessScriptedRouter: router}, Threads: store})
 	agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off"})
 	native := agent.(*harnessAgent)
-	if native.leanMode() != lean {
-		t.Fatalf("the agent's mode is lean %v, want %v", native.leanMode(), lean)
+	if native.weakHarness() != weak {
+		t.Fatalf("the agent's strength is weak %v, want %v", native.weakHarness(), weak)
 	}
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	threadTestGit(t, filepath.Dir(remote), "init", "-q", "--bare", "-b", "main", remote)
@@ -105,8 +106,8 @@ func harnessThreadTestRequestHolds(request *InferRequest, text string) bool {
 	return err == nil && strings.Contains(string(encoded), text)
 }
 
-// A guided run gets one reminder before the harness files any remaining work.
-func TestThreadEndCheckGuidedSendsOneFollowUpThenFilesTheRest(t *testing.T) {
+// A strong run gets one reminder before the harness files any remaining work.
+func TestThreadEndCheckStrongSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, false)
 	filing := `{"threads":[{"kind":"work","title":"fix-cache: 1 commit not pushed","why":"the task asked for the fix, not the push","next":"push fix-cache","where":{"repository":"app","branch":"fix-cache"}}]}`
 	world.router.script(
@@ -158,8 +159,8 @@ func TestThreadEndCheckGuidedSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	}
 }
 
-// A lean run records open work without another model turn.
-func TestThreadEndCheckLeanFilesItselfWithoutAFollowUp(t *testing.T) {
+// A weak run records open work without another model turn.
+func TestThreadEndCheckWeakFilesItselfWithoutAFollowUp(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, true)
 	world.router.script(harnessTextCall("Done. Want me to push it?"))
 	log := harnessCollect(t, world.agent)
@@ -313,15 +314,14 @@ func TestThreadProseCheckIsPrecise(t *testing.T) {
 	}
 }
 
-// Expose the instructions only in guided mode with a working store.
+// Expose the instructions only in the strong harness with a working store.
 func TestThreadsTaughtOnlyInTheStrongHarness(t *testing.T) {
 	store, _ := newThreadTestStore(nil)
 	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
-	taught := world.harness.threadsTaught()
-	if !strings.HasPrefix(harnessModeSkillText(HarnessModeGuided, taught, "skill"), harnessThreadsTaught) {
+	if !strings.HasPrefix(world.harness.withThreadGuidance(HarnessStrengthStrong, "skill"), harnessThreadsTaught) {
 		t.Fatal("the strong harness's prompt lacks §36.10's paragraph")
 	}
-	if strings.Contains(harnessModeSkillText(HarnessModeLean, taught, "skill"), "account for what you leave") {
+	if strings.Contains(world.harness.withThreadGuidance(HarnessStrengthWeak, "skill"), "account for what you leave") {
 		t.Fatal("a weak harness got §36.10's paragraph")
 	}
 	if without := newHarnessTestWorld(t, nil, nil, nil); without.harness.threadsTaught() != "" {

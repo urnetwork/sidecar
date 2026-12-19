@@ -247,3 +247,47 @@ func TestRunCostUnchangedByNewFields(t *testing.T) {
 		t.Errorf("plain %v, extended %v", sum(plain), sum(extended))
 	}
 }
+
+// Exit 18 follows both placement fields. A receipt decoded through the
+// current schema keeps all three distinct, including an explicit plan exit.
+func TestModelCallExitGolden(t *testing.T) {
+	body, err := InferModelCall(&InferModelCallArgs{Call: &InferCall{Name: "grok-x", Entry: &InferCatalogEntry{Provider: "grok", Kind: InferCatalogKindPlan}}, Usage: &InferUsage{modelExit: "exit:studio", ChargeNanoUsd: 123}})
+	if err != nil || body.GetExit() != "exit:studio" || body.GetReportedMicroUsd() != 0 {
+		t.Fatalf("plan receipt %v, %v", body, err)
+	}
+	direct := &InferCall{Name: "engy-x", Entry: &InferCatalogEntry{Provider: "engy", Kind: InferCatalogKindDirect}, Egress: "auto:ca"}
+	body, err = InferModelCall(&InferModelCallArgs{Call: direct})
+	if err != nil || body.GetExit() != "auto:ca" {
+		t.Fatalf("direct receipt %v, %v", body, err)
+	}
+	raw, err := proto.Marshal(&protocol.ModelCallBody{Tier: "b", SellerChoice: "a", Exit: "device"})
+	if err != nil || !slices.Equal(raw, []byte{0x82, 1, 1, 'b', 0x8a, 1, 1, 'a', 0x92, 1, 6, 'd', 'e', 'v', 'i', 'c', 'e'}) {
+		t.Fatalf("placement and exit wire %x, %v", raw, err)
+	}
+}
+
+// Hook and local calls use no remote exit.
+func TestModelCallExitEmptyForLocal(t *testing.T) {
+	body, err := InferModelCall(&InferModelCallArgs{Call: &InferCall{Name: "local-x", Entry: &InferCatalogEntry{Provider: "local", Kind: InferCatalogKindLocal}, Egress: "device"}})
+	if err != nil || body.GetExit() != "" {
+		t.Fatalf("local exit %v, %v", body, err)
+	}
+	if recordModelCallValidate(&protocol.ModelCallBody{Exit: "device"}) == nil {
+		t.Fatal("hook claimed an exit")
+	}
+}
+
+// A legacy receipt with no choice is valid. A malformed selection cannot
+// be smuggled into the receipt via a provider's fields.
+func TestModelCallExitRefusesUnknownForm(t *testing.T) {
+	for _, choice := range []string{"unknown", "auto:USA", "exit:", "exit:other:name", "enclave:\n"} {
+		if recordModelCallValidate(&protocol.ModelCallBody{Route: RecordModelCallRouteDirect, Exit: choice}) == nil {
+			t.Errorf("accepted %q", choice)
+		}
+	}
+	for _, choice := range []string{"", "device", "auto", "auto:ca", "exit:home", "enclave:my node"} {
+		if err := recordModelCallValidate(&protocol.ModelCallBody{Route: RecordModelCallRouteDirect, Exit: choice}); err != nil {
+			t.Errorf("%q: %v", choice, err)
+		}
+	}
+}

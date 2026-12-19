@@ -158,6 +158,7 @@ const (
 	agentxAgentInstructionsMember
 	agentxSessionMember
 	agentxBlobMember
+	agentxInstallMember
 )
 
 // Holds the original digest of one member and retains the body only for definition and review members.
@@ -187,7 +188,7 @@ func agentxMemberOf(name string, directory bool, settings *ProgramSettings, skil
 	}
 	if directory {
 		switch strings.TrimSuffix(name, "/") {
-		case "agents", "sessions", "files":
+		case "agents", "sessions", "files", "install":
 			return agentxMember{kind: agentxDirectory}, nil
 		}
 		return agentxMember{}, agentxRefusal("unlisted archive directory")
@@ -215,6 +216,10 @@ func agentxMemberOf(name string, directory bool, settings *ProgramSettings, skil
 	case "sessions":
 		if strings.HasSuffix(base, ".jsonl") {
 			kind, agent = agentxSessionMember, strings.TrimSuffix(base, ".jsonl")
+		}
+	case "install":
+		if templatePath(base) {
+			return agentxMember{kind: agentxInstallMember}, nil
 		}
 	case "files":
 		if _, ok := agentxSha256(base); ok {
@@ -460,6 +465,7 @@ type agentxManifest struct {
 	Entry       string                   `json:"entry"`
 	Inputs      agentxList[ProgramInput] `json:"inputs"`
 	Files       agentxInventory          `json:"files"`
+	Template    jsontext.Value           `json:"template"`
 	Work        agentxWorkValue          `json:"work"`
 }
 
@@ -532,6 +538,7 @@ type agentxGraph struct {
 
 // The spec file carries the definition fields other than name and instructions.
 type agentxAgentSpec struct {
+	Hedge   HarnessHedge   `json:"hedge,omitempty"`
 	Model   string         `json:"model"`
 	Profile HarnessProfile `json:"profile"`
 	Tools   []string       `json:"tools"`
@@ -661,6 +668,10 @@ func agentxProgram(manifest *agentxManifest, graph agentxGraph, members map[stri
 		Id: id, Kind: manifest.Kind, Name: manifest.Name, Description: manifest.Description,
 		Source: manifest.Source, Entry: manifest.Entry, Inputs: manifest.Inputs.values,
 	}
+	definition.Template, err = readAgentxTemplate(manifest.Template, members, settings)
+	if err != nil {
+		return nil, err
+	}
 	if manifest.Parent != nil {
 		parent, err := ParseId(*manifest.Parent)
 		if err != nil {
@@ -690,7 +701,7 @@ func agentxProgram(manifest *agentxManifest, graph agentxGraph, members map[stri
 			return nil, err
 		}
 		definition.Agents = append(definition.Agents, ProgramAgent{Spec: HarnessAgentSpec{
-			Name: name, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
+			Hedge: spec.Hedge, Name: name, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
 			Budget: spec.Budget, Instructions: instructions,
 		}, Role: spec.Role})
 	}

@@ -44,6 +44,7 @@ const harnessModelsKeyName = "models"
 // The models key's fields (§16.4).
 const (
 	harnessModelsFieldDefault    = "default"
+	harnessModelsFieldAlternates = "alternates"
 	harnessModelsFieldAllow      = "allow"
 	harnessModelsFieldTeeOnly    = "tee_only"
 	harnessModelsFieldSignInMail = "sign_in_mail"
@@ -95,6 +96,8 @@ type HarnessModelsAgent struct {
 type HarnessModelsKey struct {
 	// The default model, a canonical name; empty for none.
 	Default string
+	// Other providers the person chose, in order, by canonical model name (§34.9).
+	Alternates map[string][]string
 	// The globs every model a call runs must match one of; nil is every model, empty is none.
 	Allow []string
 	// The person's floor of AP: no remote model below it.
@@ -128,6 +131,10 @@ func (self *HarnessModelsKey) McpMailOn() bool {
 func (self *HarnessModelsKey) Clone() *HarnessModelsKey {
 	clone := *self
 	clone.Egress = maps.Clone(self.Egress)
+	clone.Alternates = maps.Clone(self.Alternates)
+	for model, names := range self.Alternates {
+		clone.Alternates[model] = slices.Clone(names)
+	}
 	if self.McpMail != nil {
 		on := *self.McpMail
 		clone.McpMail = &on
@@ -192,6 +199,10 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 		switch member.key {
 		case harnessModelsFieldDefault:
 			if key.Default, err = limits.name(value(member), "default"); err != nil {
+				return nil, nil, err
+			}
+		case harnessModelsFieldAlternates:
+			if key.Alternates, err = limits.alternates(value(member)); err != nil {
 				return nil, nil, err
 			}
 		case harnessModelsFieldAllow:
@@ -403,6 +414,9 @@ func checkHarnessModelsKey(key *HarnessModelsKey, settings *ModelsKeySettings, i
 	if key == nil {
 		return fmt.Errorf("%w: no key", ErrModelsKeyInvalid)
 	}
+	if err := limits.checkAlternates(key.Alternates); err != nil {
+		return err
+	}
 	if key.Default != "" {
 		if err := limits.checkName(key.Default, "default"); err != nil {
 			return err
@@ -479,6 +493,9 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 	if key.Default != "" {
 		add(harnessModelsFieldDefault, harnessModelsJson(key.Default))
 	}
+	if 0 < len(key.Alternates) {
+		add(harnessModelsFieldAlternates, harnessModelsJson(key.Alternates))
+	}
 	if key.Allow != nil {
 		add(harnessModelsFieldAllow, harnessModelsJson(key.Allow))
 	}
@@ -529,6 +546,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 			set(nil, harnessModelsFieldAllow)
 		} else {
 			set(harnessModelsJson(now.Allow), harnessModelsFieldAllow)
+		}
+	}
+	if !maps.EqualFunc(was.Alternates, now.Alternates, slices.Equal[[]string]) {
+		if len(now.Alternates) == 0 {
+			set(nil, harnessModelsFieldAlternates)
+		} else {
+			set(harnessModelsJson(now.Alternates), harnessModelsFieldAlternates)
 		}
 	}
 	if was.TeeOnly != now.TeeOnly {
@@ -715,6 +739,13 @@ func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, erro
 	models, err := self.models()
 	if err != nil {
 		return nil, err
+	}
+	if self.webFetchEnclave() {
+		config, err := self.modelEnclaveConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return readHarnessModelsKey(config, models.settings, models.infer), nil
 	}
 	return ReadHarnessModelsKey(ctx, models.store, models.settings, models.infer)
 }

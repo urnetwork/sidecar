@@ -276,7 +276,7 @@ func TestHarnessContinuationReplacesTheSkillList(t *testing.T) {
 			set.skills = []*HarnessToolSkill{list}
 			want += "\n\n" + list.Text
 		}
-		sections := harnessModeSections(HarnessModeGuided, saltLine, "", "current core", set, "", true)
+		sections := harnessStrengthSections(HarnessStrengthStrong, saltLine, "current core", set, "", true)
 		system, _, _, err := sessionHarnessSystem([]*SessionRenderItem{parent, item(sections)})
 		if err != nil || system != want {
 			t.Errorf("continued prompt with reader %t: %q (%v), want %q", withReader, system, err, want)

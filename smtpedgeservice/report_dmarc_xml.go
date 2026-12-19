@@ -5,8 +5,8 @@
 // each kept value to ReportAggregateValueMaxByteCount. Elements are matched by local name, so RFC 9990's
 // namespace and RFC 7489's lack of one parse alike.
 //
-// Rows whose source_ip is not a sending address are dropped here, at parse: third-party IPs are never
-// stored (§2.8 smtp-5), and only URnetwork's own sends are counted.
+// Only sending addresses enter the platform counters. A managed policy
+// additionally uses masked source prefixes, never the original address.
 
 package smtpedgeservice
 
@@ -24,6 +24,8 @@ import (
 
 // What an aggregate report says of URnetwork's sends.
 type SmtpAggregateRows struct {
+	// Transient until the verified reporter and token owner are known.
+	sources []SmtpDmarcSource
 	// SmtpAggregateKind*.
 	Kind string
 	// As the reporter wrote it.
@@ -35,6 +37,16 @@ type SmtpAggregateRows struct {
 	Rows []*SmtpAggregateRow
 	// DMARC rows dropped for a source IP outside the sending set.
 	DroppedRowCount int
+}
+
+// An aligned authentication result for a source prefix (§2.8 smtp-5).
+type SmtpDmarcSource struct {
+	Domain         string
+	Prefix         netip.Prefix
+	MessageCount   uint64
+	DkimPass       bool
+	SpfPass        bool
+	OverrideReason string
 }
 
 // One row kept: a DMARC record from a sending address, or a TLS-RPT policy.
@@ -80,16 +92,17 @@ func smtpXmlDeclaresDtd(data []byte) bool {
 
 // One record's values as they are met.
 type smtpDmarcRecord struct {
-	sourceIp     string
-	count        string
-	disposition  string
-	dkimAligned  string
-	spfAligned   string
-	headerFrom   string
-	dkimDomain   string
-	dkimSelector string
-	dkimResult   string
-	spfResult    string
+	sourceIp       string
+	overrideReason string
+	count          string
+	disposition    string
+	dkimAligned    string
+	spfAligned     string
+	headerFrom     string
+	dkimDomain     string
+	dkimSelector   string
+	dkimResult     string
+	spfResult      string
 	// Whether the first auth_results dkim and spf have closed, so later ones are skipped.
 	dkimClosed bool
 	spfClosed  bool
@@ -112,13 +125,36 @@ func parseSmtpDmarcXml(data []byte, settings *SmtpEdgeSettings) (*SmtpAggregateR
 	var value *string
 	finishRecord := func() {
 		address, err := netip.ParseAddr(strings.TrimSpace(record.sourceIp))
-		if err != nil || !settings.isSendingAddress(address) {
+		if err != nil || address.Zone() != "" {
 			rows.DroppedRowCount += 1
 			return
 		}
 		count, err := strconv.ParseUint(strings.TrimSpace(record.count), 10, 64)
 		domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(record.headerFrom)), ".")
 		if err != nil || !settings.ldhName(domain) {
+			rows.DroppedRowCount += 1
+			return
+		}
+		address = address.Unmap()
+		bits := 48
+		if address.Is4() {
+			bits = 24
+		}
+		override := strings.ToLower(strings.TrimSpace(record.overrideReason))
+		switch override {
+		case "", "forwarded", "mailing_list", "trusted_forwarder", "local_policy", "sampled_out":
+		default:
+			override = "other"
+		}
+		if count > 0 {
+			rows.sources = append(rows.sources, SmtpDmarcSource{
+				Domain: domain, Prefix: netip.PrefixFrom(address, bits).Masked(), MessageCount: count,
+				DkimPass:       strings.EqualFold(strings.TrimSpace(record.dkimAligned), "pass"),
+				SpfPass:        strings.EqualFold(strings.TrimSpace(record.spfAligned), "pass"),
+				OverrideReason: override,
+			})
+		}
+		if !settings.isSendingAddress(address) {
 			rows.DroppedRowCount += 1
 			return
 		}
@@ -153,6 +189,8 @@ func parseSmtpDmarcXml(data []byte, settings *SmtpEdgeSettings) (*SmtpAggregateR
 			return &record.sourceIp
 		case "feedback>record>row>count":
 			return &record.count
+		case "feedback>record>row>policy_evaluated>reason>type":
+			return &record.overrideReason
 		case "feedback>record>row>policy_evaluated>disposition":
 			return &record.disposition
 		case "feedback>record>row>policy_evaluated>dkim":

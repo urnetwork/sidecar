@@ -36,7 +36,7 @@ func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
 			return &HarnessToolResult{Text: "Wrote the report.", Trust: HarnessToolTrusted}, nil
 		})
 	liveSafety := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
-	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns, QuestionSafetyInputs: func() (*SafetyInputs, error) {
+	world := newHarnessAskAndWaitWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns, QuestionSafetyInputs: func() (*SafetyInputs, error) {
 		return liveSafety, nil
 	}})
 	agent := world.agent(t, &HarnessAgentSpec{Name: "question-keeper"})
@@ -201,7 +201,7 @@ func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType
 			writes.Add(1)
 			return &HarnessToolResult{Text: "Wrote.", Trust: HarnessToolTrusted}, nil
 		})
-	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: newOpenRuns()})
+	world := newHarnessAskAndWaitWorld(t, nil, tools, &HarnessArgs{OpenRuns: newOpenRuns()})
 	agent := world.agent(t, nil).(*harnessAgent)
 	runId := agent.run.Id()
 	t.Cleanup(world.harness.UiBroker().AttachPerson(runId))
@@ -398,7 +398,7 @@ func TestHarnessAskPersonFailedTimeoutCommitLeavesDurableWait(t *testing.T) {
 			siblingCalls.Add(1)
 			return &HarnessToolResult{Text: "Wrote the report.", Trust: HarnessToolTrusted}, nil
 		})
-	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{Settings: settings, OpenRuns: openRuns})
+	world := newHarnessAskAndWaitWorld(t, nil, tools, &HarnessArgs{Settings: settings, OpenRuns: openRuns})
 	agent := world.agent(t, nil)
 	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
 	log := harnessCollect(t, agent)
@@ -470,7 +470,7 @@ func TestHarnessAskPersonRestoreChecksArchivedBlocks(t *testing.T) {
 			}
 			openRuns := &harnessStoreOpenRuns{store: openStore}
 			tools := testHarnessAskTools()
-			world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns})
+			world := newHarnessAskAndWaitWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns})
 			agent := world.agent(t, nil).(*harnessAgent)
 			runId := agent.run.Id()
 			now := world.clock.Now()
@@ -691,7 +691,7 @@ func TestHarnessAskPersonReopenChecksNativeParts(t *testing.T) {
 }
 
 func TestHarnessAskPersonRecoveryRejectsMismatchedOrDuplicateResults(t *testing.T) {
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), nil)
 	agent := world.agent(t, nil).(*harnessAgent)
 	log := harnessCollect(t, agent)
 	world.router.script(harnessToolsCall([3]string{"mismatch", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Done."))
@@ -739,7 +739,7 @@ func TestHarnessAskPersonRecoveryRejectsMismatchedOrDuplicateResults(t *testing.
 }
 
 func TestHarnessAskPersonRecoveryIgnoresInvalidStopNotes(t *testing.T) {
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), nil)
 	agent := world.agent(t, nil).(*harnessAgent)
 	runId := agent.run.Id()
 	t.Cleanup(world.harness.UiBroker().AttachPerson(runId))
@@ -843,7 +843,7 @@ func TestHarnessAskPersonReopenDoesNotContinueACompletedOrLaterPrompt(t *testing
 		return instance.Store(&testNetworkId).Directory("harness", "harness")
 	}}
 	tools := testHarnessAskTools()
-	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns})
+	world := newHarnessAskAndWaitWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns})
 	first := world.agent(t, &HarnessAgentSpec{Name: "failed-next-call"})
 	second := world.agent(t, &HarnessAgentSpec{Name: "later-prompt"})
 	for _, agent := range []HarnessAgent{first, second} {
@@ -1513,7 +1513,7 @@ func TestHarnessAskPersonAbortPreservesStopAfterSealFailure(t *testing.T) {
 			followingWrites.Add(1)
 			return &HarnessToolResult{Text: "Wrote the report.", Trust: HarnessToolTrusted}, nil
 		})
-	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns})
+	world := newHarnessAskAndWaitWorld(t, nil, tools, &HarnessArgs{OpenRuns: openRuns})
 	agent := world.agent(t, nil)
 	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
 	world.journal.gate = func(node *HarnessJournalNode) error {
@@ -1669,11 +1669,11 @@ func testHarnessQuestionDocumentJson(t *testing.T, document *harnessQuestionProm
 	return string(encoded)
 }
 
-// A prompt holds as many of the largest calls §33.5 allows as the larger mode cap admits, in the device's sealed
-// store and in memory, and reads every one back, with the default caps and with a lean cap the bench raised.
+// A prompt holds as many of the largest calls §33.5 allows as the larger strength cap admits, in the device's sealed
+// store and in memory, and reads every one back, with the default caps and with a weak cap the bench raised.
 func TestHarnessAskPersonLargestPromptReadsBack(t *testing.T) {
 	benchSettings := DefaultHarnessSettings()
-	benchSettings.QuestionLeanCallCount = 7
+	benchSettings.QuestionWeakCallCount = 7
 	for _, settings := range []*HarnessSettings{DefaultHarnessSettings(), benchSettings} {
 		for _, journal := range []*harnessQuestionJournal{newHarnessQuestionJournal(nil, settings), testHarnessQuestionStoreJournal(t, settings)} {
 			names := make([]string, journal.recordCount())
@@ -1698,7 +1698,7 @@ func TestHarnessAskPersonLargestPromptReadsBack(t *testing.T) {
 	}
 }
 
-// The journal refuses, before writing, a document it could not read back: one call past the larger mode cap, or
+// The journal refuses, before writing, a document it could not read back: one call past the larger strength cap, or
 // calls past their bytes. The document it had stays. A stored document past the bound reads as invalid.
 func TestHarnessAskPersonJournalRefusesWhatItCouldNotReadBack(t *testing.T) {
 	settings := DefaultHarnessSettings()
@@ -1761,7 +1761,7 @@ func TestHarnessAskPersonJournalRefusesWhatItCouldNotReadBack(t *testing.T) {
 func TestHarnessAskPersonCallIdFollowsItsBound(t *testing.T) {
 	settings := DefaultHarnessSettings()
 	settings.QuestionCallIdByteCount = len("ask-within")
-	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
 	agent := world.agent(t, nil).(*harnessAgent)
 	log := harnessCollect(t, agent)
 	world.router.script(harnessToolsCall([3]string{"ask-past-the-bound", HarnessToolAskPerson, testHarnessAskArguments}))

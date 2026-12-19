@@ -131,7 +131,7 @@ func (self *MailConfig) authorize(ctx context.Context, canonical *protocol.Canon
 		Summary:   args.Summary,
 		Effect:    effect,
 	}
-	if err := self.gate.Authorize(ctx, action, args.Decision); err != nil {
+	if err := self.gate.Authorize(mailCompletionAction(ctx, action), action, args.Decision); err != nil {
 		return nil, err
 	}
 	outcome := action.Outcome

@@ -67,13 +67,17 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 			t.Errorf("the step %s does not follow %s", id, order[i-1])
 		}
 	}
-	// The x402 index follows credit expiry, then both storage warnings. Existing migration ids keep their order.
+	// Keep the already linked credit, lookup and suspension steps in order before metered billing.
 	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] ||
 		index["compute_account_credit_expire"]+1 != index["compute_op_x402_topup"] ||
 		index["compute_op_x402_topup"]+1 != index["compute_account_storage_warned_lead_days"] ||
 		index["compute_account_storage_warned_lead_days"]+1 != index["compute_account_storage_warned_time"] ||
-		index["compute_account_storage_warned_time"] != len(steps)-1 {
-		t.Errorf("expected the paygo, credit expiry, x402 and storage warning steps at the end of the ledger")
+		index["compute_account_storage_warned_time"]+1 != index["compute_paygo_setup"] ||
+		index["compute_paygo_setup"]+1 != index["compute_paygo_usage"] ||
+		index["compute_paygo_usage"]+1 != index["compute_paygo_usage_period"] ||
+		index["compute_paygo_usage_period"]+1 != index["compute_paygo_sub"] ||
+		index["compute_paygo_sub"] != len(steps)-1 {
+		t.Errorf("expected paygo, credit expiry, x402, storage warnings and metered billing at the end of the ledger")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)
 	for table, printed := range testComputePrintedTables {

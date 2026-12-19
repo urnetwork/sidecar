@@ -10,14 +10,14 @@
 //	compute.checkout         a Checkout url for a pack or the monthly plan; the person pays in the browser
 //	compute.redeem           a promotion code: Confirm (D-CORE-13)
 //	compute.auto_renew       §9.8's two modes
-//	compute.auto_renew.set   one mode's change: Confirm
+//	compute.auto_renew.set   legacy Confirm method, always refused locally
 //	compute.charges          a page of charges, named on the device
 //	compute.statement        a month's statement, named on the device
 //	compute.spend            §9.13's recent UTC spend and all-time totals by one dimension, named on the device
 //	compute.refund           a Stripe lot's unspent part: Confirm, an act on money only a person takes
 //	compute.budget.raise     kind 21 through the gate, approval_pending until a person decides
 //
-// Redemption, auto-renew's changes and refunds run only from a control call whose ur confirmed on /dev/tty or in an
+// Redemptions and refunds run only from a control call whose ur confirmed on /dev/tty or in an
 // app's UI, never from mcp or hook; `ur compute redeem` also refuses a caller with a harness process among its
 // ancestors (§9.11), which the command checks before it calls. A budget raise is not a Confirm method: kind 21's
 // approval is the gate's, decided on an approval-capable device, and the caller's word adds nothing.
@@ -31,9 +31,12 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // The methods.
@@ -140,11 +143,54 @@ type DaemonComputeLowReply struct {
 
 // What the compute methods act through: a nil Client takes the call's Sidecar's ComputeClient.
 type DaemonComputeBackends struct {
-	Client func(sidecar *Sidecar) (*ComputeClient, error)
+	// Peer ancestry, evaluated by the control daemon outside the client lock.
+	Personal func(context.Context, *DaemonCall) bool
+	Client   func(sidecar *Sidecar) (*ComputeClient, error)
 }
 
 // The params of a call that do not decode, or of an unbound call: the text names nothing they held.
 var errDaemonComputeParams = errors.New("the compute params do not decode")
+
+// Only the exact checkout wire keys are valid. Go's ordinary struct decoder
+// accepts repeated and case-insensitive names, which could replace a reviewed
+// amount or hide an instruction to set up billing at an older peer.
+func daemonComputeCheckoutValid(body []byte) bool {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return false
+	}
+	var network, purchase bool
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		switch key {
+		case "network":
+			if network {
+				return false
+			}
+			network = true
+			value, err := decoder.Token()
+			if _, ok := value.(string); err != nil || !ok {
+				return false
+			}
+		case "credits", "tier":
+			var amount int64
+			if purchase || decoder.Decode(&amount) != nil || amount <= 0 {
+				return false
+			}
+			purchase = true
+		default:
+			return false
+		}
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') || !purchase {
+		return false
+	}
+	_, err := decoder.Token()
+	return err == io.EOF
+}
 
 // The daemon's compute methods over backends, each on its call's network; redeem, auto_renew.set and refund Confirm
 // methods (the file header). The daemon's composition registers them with RegisterMethod.
@@ -226,6 +272,9 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 			Name:    DaemonMethodComputeCheckout,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !daemonComputeCheckoutValid(call.Params) {
+					return nil, errDaemonComputeParams
+				}
 				params := &DaemonComputeCheckoutParams{}
 				client, err := open(call, params)
 				if err != nil {
@@ -269,12 +318,7 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if !call.Confirmed {
 					return nil, errDaemonComputeUnconfirmed
 				}
-				params := &DaemonComputeAutoRenewSetParams{}
-				client, err := open(call, params)
-				if err != nil {
-					return nil, err
-				}
-				return answer(client.SetAutoRenew(ctx, &params.ComputeAutoRenewChange))
+				return nil, computeRenewalUnavailable()
 			},
 		},
 		{
@@ -314,7 +358,8 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(client.spendRecent(ctx, by, nil))
+				personal := call.Hello != nil && call.Hello.Mode == DaemonModeControl && call.Agent == nil && backends.Personal != nil && backends.Personal(ctx, call)
+				return answer(client.readRecentSpend(ctx, by, computeSpendReadOptions{personal: personal}))
 			},
 		},
 		{

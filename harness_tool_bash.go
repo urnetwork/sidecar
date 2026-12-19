@@ -88,7 +88,7 @@ type harnessBashTool struct {
 
 var _ HarnessTool = (*harnessBashTool)(nil)
 
-// The registered name, which lean mode also declares where the profile serves it (harness_mode_prompt.go).
+// The registered name, which weak harness also declares where the profile serves it (harness_strength_prompt.go).
 func (self *harnessBashTool) Name() string {
 	return harnessToolBash
 }
@@ -162,6 +162,9 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 		return nil, fmt.Errorf("the run's taint did not persist, so the command did not start: %w", err)
 	}
 	capture := newHarnessEnclaveProcess(self.settings)
+	if call.job != nil {
+		call.job.watch(capture.snapshot)
+	}
 	process, err := self.container.Exec(ctx, &EnclaveContainerExec{
 		User:   harnessBashUser,
 		Argv:   []string{harnessBashShellPath, harnessBashShellFlag, *in.Command},

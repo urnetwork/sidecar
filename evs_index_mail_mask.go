@@ -18,6 +18,7 @@ import (
 type indexMailMask struct {
 	output   io.Writer
 	window   int
+	context  int
 	pending  []byte
 	start    int
 	asked    bool
@@ -29,7 +30,9 @@ type indexMailMask struct {
 }
 
 // The longest direction around a code, plus room for its word, the candidate and its surrounding punctuation.
-const indexMailMaskContext = 2 * (mailCodeAfterByteCount + mailCodeBeforeByteCount)
+func (self *MailSignInSettings) indexMailMaskContext() int {
+	return 2 * (self.CodeAfterByteCount + self.CodeBeforeByteCount)
+}
 
 // Extractor 2 (QD-2067) learns the first code of the body and any opening code cued by the subject.
 // Only these two short strings pass from classification to indexing. The header code comes from the header itself.
@@ -71,12 +74,14 @@ func (self *indexMailMask) rememberCode(code string) {
 // The header asks for a sign-in link even when that link is relayed by an unrelated click host. Its last words
 // may also identify a code right at the start of the message.
 func newIndexMailMask(subject []byte, settings *IndexFormatSettings) *indexMailMask {
+	context := mailSignInRules.indexMailMaskContext()
 	mask := &indexMailMask{
-		window: max(indexMailMaskContext, settings.MailMaskWindowByteCount),
-		asked:  mailSignInRules.asks(string(subject)),
+		context: context,
+		window:  max(context, settings.MailMaskWindowByteCount),
+		asked:   mailSignInRules.asks(string(subject)),
 	}
 	if 0 < len(subject) {
-		mask.pending = append(mask.pending, subject[max(0, len(subject)-indexMailMaskContext+1):]...)
+		mask.pending = append(mask.pending, subject[max(0, len(subject)-context+1):]...)
 		mask.pending = append(mask.pending, '\n')
 		mask.start = len(mask.pending)
 	}
@@ -99,9 +104,9 @@ func (self *indexMailMask) write(text []byte) {
 		if take == room {
 			end := self.start + self.window
 			self.consume(end, false)
-			kept := copy(self.pending, self.pending[end-indexMailMaskContext:])
+			kept := copy(self.pending, self.pending[end-self.context:])
 			self.pending = self.pending[:kept]
-			self.start = indexMailMaskContext
+			self.start = self.context
 		}
 	}
 }
@@ -142,7 +147,7 @@ func indexMailFirstCode(raw []byte, start int, end int) string {
 	words := mailCodeWordSpans(lower)
 	if len(words) > 0 {
 		for _, candidate := range mailCodeCandidates(text) {
-			if start <= candidate.start && candidate.start < end && mailCodeAccepted(lower, words, candidate) {
+			if start <= candidate.start && candidate.start < end && mailSignInRules.mailCodeAccepted(lower, words, candidate) {
 				return strings.Clone(candidate.code)
 			}
 		}
@@ -209,7 +214,7 @@ func (self *indexMailMask) mask(end int, final bool) []byte {
 	words := mailCodeWordSpans(lower)
 	if 0 < len(words) {
 		for _, candidate := range mailCodeCandidates(text) {
-			if mailCodeAccepted(lower, words, candidate) {
+			if mailSignInRules.mailCodeAccepted(lower, words, candidate) {
 				blank(candidate.start, candidate.end)
 			}
 		}

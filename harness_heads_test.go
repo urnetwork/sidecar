@@ -4,7 +4,7 @@
 // It renders the head of every fixture model, strength and profile twice, under two clocks, run ids, time zones,
 // locales, host names and workspace paths, and compares the bytes as the Chat Completions half sends them; then it
 // compares each head with its golden in testdata/harness_heads. The heads are the release's: every built-in tool the
-// registry holds, the sidecar skill's own text for the profile, and the fixture policy's lean direct model and guided
+// registry holds, the sidecar skill's own text for the profile, and the fixture policy's weak direct model and strong
 // TEE model.
 //
 //	moved   a head that differs from its golden fails, naming the head and the first byte that moved, unless the
@@ -89,16 +89,16 @@ var harnessHeadsRenders = []*harnessHeadsRender{
 // A Harness of profile with tools (nil for every built-in tool) and skill, on the fixture policy's router and a session
 // journal, its clock moved by render's shift.
 func newHarnessHeadsWorld(t *testing.T, profile HarnessProfile, render *harnessHeadsRender, skill HarnessSkill,
-	tools map[string]*HarnessToolSpec) *harnessModeTestWorld {
+	tools map[string]*HarnessToolSpec) *harnessStrengthTestWorld {
 	t.Helper()
-	check, measured, _ := testInferHarnessModeCheck(t)
+	check, measured, _ := testInferHarnessStrengthCheck(t)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(_ *Sidecar) (*sidecarInfer, error) {
 		return &sidecarInfer{router: check.router}, nil
 	}, nil)
 	host.compute.Store(newSidecarComputeComponents(host, []*sidecarComputeRegistration{registration}))
 	t.Cleanup(host.closeComputeComponents)
-	router := &harnessModeTestRouter{harnessSidecarRouter: &harnessSidecarRouter{sidecar: host}}
+	router := &harnessStrengthTestRouter{harnessSidecarRouter: &harnessSidecarRouter{sidecar: host}}
 	instance, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	store, err := instance.Store(&testNetworkId).Directory(sessionComponentName, sessionComponentName)
 	if err != nil {
@@ -114,7 +114,7 @@ func newHarnessHeadsWorld(t *testing.T, profile HarnessProfile, render *harnessH
 	if err != nil {
 		t.Fatal(err)
 	}
-	journal := &harnessModeTestJournal{
+	journal := &harnessStrengthTestJournal{
 		HarnessContextJournal: newHarnessSessionJournal(func() (harnessSessionStore, error) { return sessions, nil }),
 	}
 	clock := newHarnessTestClock()
@@ -132,7 +132,7 @@ func newHarnessHeadsWorld(t *testing.T, profile HarnessProfile, render *harnessH
 		t.Fatal(err)
 	}
 	t.Cleanup(harness.Close)
-	return &harnessModeTestWorld{check: check, measured: measured, router: router, journal: journal, record: record, runs: runs,
+	return &harnessStrengthTestWorld{check: check, measured: measured, router: router, journal: journal, record: record, runs: runs,
 		openRuns: openRuns, harness: harness}
 }
 
@@ -156,8 +156,8 @@ func harnessHeadsOf(t *testing.T, render *harnessHeadsRender, skill HarnessSkill
 			name     string
 			strength string
 			path     *testInferPath
-		}{{name: harnessModeTestLeanModel, strength: "lean", path: world.check.direct},
-			{name: harnessModeTestGuidedModel, strength: "guided", path: world.check.tee}} {
+		}{{name: harnessStrengthTestWeakModel, strength: "weak", path: world.check.direct},
+			{name: harnessStrengthTestStrongModel, strength: "strong", path: world.check.tee}} {
 			started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: model.name, Budget: &HarnessBudget{Id: NewId()},
 				Instructions: "Instructions of this agent's own, which open its first message."})
 			if err != nil {
@@ -287,8 +287,8 @@ func TestHarnessHeadsCatchADateAndAMap(t *testing.T) {
 		dated = append(dated, harnessHeadsOf(t, render, harnessHeadsDatedSkill{now: now}, map[string]*HarnessToolSpec{
 			"read": harnessToolSpecs["read"]}))
 	}
-	at, was, now := harnessHeadsFirstMove(dated[0]["local-guided"], dated[1]["local-guided"])
-	if bytes.Equal(dated[0]["local-guided"], dated[1]["local-guided"]) || !strings.Contains(was, "2026") || !strings.Contains(now, "2028") {
+	at, was, now := harnessHeadsFirstMove(dated[0]["local-strong"], dated[1]["local-strong"])
+	if bytes.Equal(dated[0]["local-strong"], dated[1]["local-strong"]) || !strings.Contains(was, "2026") || !strings.Contains(now, "2028") {
 		t.Fatalf("the dated head did not move: byte %d, %q and %q", at, was, now)
 	}
 
@@ -299,7 +299,7 @@ func TestHarnessHeadsCatchADateAndAMap(t *testing.T) {
 	world.check.tee.script = world.check.direct.script
 	heads := map[string]bool{}
 	for range 8 {
-		started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessModeTestGuidedModel, Budget: &HarnessBudget{Id: NewId()}})
+		started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessStrengthTestStrongModel, Budget: &HarnessBudget{Id: NewId()}})
 		if err != nil {
 			t.Fatal(err)
 		}

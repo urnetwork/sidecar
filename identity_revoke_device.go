@@ -125,23 +125,24 @@ func (self *Sidecar) InstallRevokeEffects(effects SidecarRevokeEffects) func() {
 	if _, ok := effects.(SidecarCloudRevokeEffects); ok {
 		enrollment = self.cloudRevokeEnrollment()
 	}
-	effectsVersion := func() uint64 {
+	localInstallation := func() uint64 {
 		self.revokePlans.stateLock.Lock()
 		defer self.revokePlans.stateLock.Unlock()
 		self.revokePlans.effects = effects
+		self.revokePlans.localInstallation++
 		self.revokePlans.effectsVersion++
 		self.revokePlans.cloudEffectEnrollment = enrollment
 		if enrollment.identity != nil {
 			self.revokePlans.cloudKnownEnrollment = enrollment
 		}
-		return self.revokePlans.effectsVersion
+		return self.revokePlans.localInstallation
 	}()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			self.revokePlans.stateLock.Lock()
 			defer self.revokePlans.stateLock.Unlock()
-			if self.revokePlans.effectsVersion == effectsVersion {
+			if self.revokePlans.localInstallation == localInstallation {
 				self.revokePlans.effects = nil
 				self.revokePlans.effectsVersion++
 				self.revokePlans.cloudEffectEnrollment = deviceCloudEnrollment{}

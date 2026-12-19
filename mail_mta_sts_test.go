@@ -74,8 +74,8 @@ func testMtaStsGet(handler http.Handler, method string, host string, path string
 	return recorder
 }
 
-// The body is a valid RFC 8461 policy, mode enforce, max_age a week, mx the zone's mail host, served as text/plain;
-// and its id is the one the dns writer puts in _mta-sts, since both compute it from MtaStsPolicy's text.
+// The body is a valid RFC 8461 policy, with mode enforce, a two-week max_age and the zone's mail host.
+// Its id must match the DNS record because both paths hash the policy text.
 func TestMailMtaStsHandlerServesAValidPolicy(t *testing.T) {
 	handler := NewMailMtaStsHandler(testMtaStsZones, nil)
 	recorder := testMtaStsGet(handler, http.MethodGet, "mta-sts.acme.root.example", "/.well-known/mta-sts.txt")
@@ -87,7 +87,7 @@ func TestMailMtaStsHandlerServesAValidPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v in %q", err, body)
 	}
-	if mode != "enforce" || maxAge != 7*24*3600 || len(mxs) != 1 || mxs[0] != "mx.acme.root.example" {
+	if mode != "enforce" || maxAge != 14*24*3600 || len(mxs) != 1 || mxs[0] != "mx.acme.root.example" {
 		t.Errorf("mode %s, max_age %d, mx %v", mode, maxAge, mxs)
 	}
 	if want := MtaStsPolicyId(MtaStsPolicy("mx.acme.root.example.", nil), nil); MtaStsPolicyId(body, nil) != want {

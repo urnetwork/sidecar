@@ -209,9 +209,13 @@ type ComputePolicyProfileChange struct {
 
 // One catalog model's provider id put under a TEE provider (Chutes: a chute_id).
 type ComputePolicyModelChange struct {
-	Provider        string `json:"provider"`
-	Model           string `json:"model"`
-	ProviderModelId string `json:"provider_model_id"`
+	Provider        string          `json:"provider"`
+	Model           string          `json:"model"`
+	ProviderModelId string          `json:"provider_model_id"`
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	Measured        bool            `json:"measured,omitempty"`
+	MeasuredOn      string          `json:"measured_on,omitempty"`
+	Frontier        bool            `json:"frontier,omitempty"`
 	// Replacing a model pin requires measurements for that pin. No count
 	// from its predecessor follows it onto a different model.
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
@@ -710,11 +714,22 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		if provider == nil {
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
-		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId, BenchCache: slices.Clone(change.BenchCache)}
+		entry := &ComputePolicyModel{Model: change.Model, ProviderModelId: change.ProviderModelId,
+			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, BenchCache: slices.Clone(change.BenchCache)}
+		if entry.Frontier || entry.Measured {
+			note("model %s of %s: frontier %t, harness %s, measured %t %s", entry.Model, provider.Id,
+				entry.Frontier, entry.HarnessStrength, entry.Measured, entry.MeasuredOn)
+		}
 		if index := slices.IndexFunc(provider.Models, func(held *ComputePolicyModel) bool { return held.Model == change.Model }); 0 <= index {
 			note("model %s of %s: its provider id %s, was %s", change.Model, provider.Id, change.ProviderModelId, provider.Models[index].ProviderModelId)
 			if provider.Models[index].ProviderModelId == change.ProviderModelId {
-				entry.HarnessMode = provider.Models[index].HarnessMode
+				// A cache-only update on the same provider pin preserves the signed strength.
+				if change.HarnessStrength == "" && !change.Measured && change.MeasuredOn == "" && !change.Frontier {
+					held := provider.Models[index]
+					entry.HarnessStrength = held.HarnessStrength
+					entry.LegacyHarness = held.LegacyHarness
+					entry.Measured, entry.MeasuredOn, entry.Frontier = held.Measured, held.MeasuredOn, held.Frontier
+				}
 				if change.BenchCache == nil {
 					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)
 				}
@@ -827,6 +842,13 @@ func (self *ComputePolicyBuilder) applyDisclosure(policy *ComputePolicy, previou
 	}
 	if disclosure.SinceMs != 0 {
 		return "", refuse("since_ms is the build's to set, from the signing or the version before")
+	}
+	// A changed disclosure must be ready to show in each supplied language before it reaches a signing
+	// sitting. This includes the per-harness training setting in §47.8.
+	for index, text := range disclosure.Locales {
+		if fault := computeDisclosureTextFault(text); fault != "" {
+			return "", refuse("text %d: %s", index+1, fault)
+		}
 	}
 	applied := ""
 	switch change.Change {

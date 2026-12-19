@@ -552,7 +552,9 @@ type ComputeSpendViewLine struct {
 // §9.13's spend view as the device shows it: each charge kind's line with its named rows, every service together, the
 // window's UTC days and their bounds, the holds apart, and the services that cost nothing.
 type ComputeSpendView struct {
-	By ComputeSpendBy `json:"by"`
+	// Local account rows. These are outside Lines, AllDays and AllTotal.
+	Plans []*PlanUsage   `json:"plans,omitempty"`
+	By    ComputeSpendBy `json:"by"`
 	// The window's UTC days, oldest first, the last today so far (Q-BAL-8).
 	Days []string `json:"days"`
 	// The window's bounds: the first day's start and the last day's end, both midnight UTC.

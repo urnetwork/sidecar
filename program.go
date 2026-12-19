@@ -16,6 +16,7 @@ import (
 type ProgramKind string
 
 const (
+	ProgramKindTemplate ProgramKind = "template"
 	ProgramKindPrompt   ProgramKind = "prompt"
 	ProgramKindImported ProgramKind = "imported"
 	ProgramKindDerived  ProgramKind = "derived"
@@ -44,7 +45,8 @@ type Program struct {
 	Agents         []ProgramAgent
 	Edges          []ProgramEdge
 	Inputs         []ProgramInput
-	DeclaredWork   *AgentWorkPlan `json:"-"`
+	Template       *ProgramTemplate `json:"template,omitempty"`
+	DeclaredWork   *AgentWorkPlan   `json:"-"`
 	Trusted        bool
 	Favorite       bool
 }
@@ -90,6 +92,9 @@ func (self *Program) validateDefinition(settings *ProgramSettings) error {
 	}
 	if !self.startingPromptValid(settings) {
 		return fmt.Errorf("%w: invalid starting prompt", ErrProgramInvalid)
+	}
+	if _, err := self.templateBytes(settings); err != nil {
+		return err
 	}
 	if self.Kind == ProgramKindDerived && self.Parent == nil ||
 		self.Parent != nil && (*self.Parent == (Id{}) || *self.Parent == self.Id) {
@@ -202,7 +207,7 @@ func programPlainText(value string, multiline bool) bool {
 	return true
 }
 
-// The fixed QD-1516 record numbers for the three kinds.
+// The fixed record numbers from QD-1516 and QD-1944.
 func programKindNumber(kind ProgramKind) uint32 {
 	switch kind {
 	case ProgramKindPrompt:
@@ -211,6 +216,8 @@ func programKindNumber(kind ProgramKind) uint32 {
 		return 2
 	case ProgramKindDerived:
 		return 3
+	case ProgramKindTemplate:
+		return 4
 	}
 	return 0
 }

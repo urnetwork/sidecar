@@ -6,6 +6,8 @@
 //	    the catalog for this device and policy by canonical name: each model's label, efforts, whether this device may
 //	    use it and why not, a local model's file and whether it is pulled, and its provider's disclosure line from the
 //	    newest verified policy, none where the policy has none; the local model §6.5's defaults recommend
+//	ur models show <name>
+//	    catalog details and where the model's harness strength came from
 //	ur models pull <name>
 //	    a local model and, on a desktop, its engine's files: progress by chunks done, resumed where a cut left it, and a
 //	    chunk that fails its check every time stopping with download_corrupt naming it (CO-49); the pull runs in the
@@ -23,6 +25,7 @@
 //	    a change to the models key: printed, then taken on a yes at /dev/tty, refused without a terminal and, by the
 //	    daemon, to a caller with a harness process among its ancestors (DESIGN §5.8); a Confirm method, never MCP.
 //	    --mcp-mail=off keeps mail and calendars from every MCP session (QD-1658)
+//	    --alternate model=entry,entry names other providers of that model. model= removes that list
 //	    --egress sets the default remote model route unless --provider names one provider (DESIGN-COMPUTE §30.8)
 //
 // Every name and label printed comes from a signed source, the release manifest for a local model and the newest
@@ -51,15 +54,16 @@ import (
 
 // ur models's forms.
 const urModelsUsage = "  ur models [--local | --tee | --provider=<p>] [--json] [--network=<net>]\n" +
+	"  ur models show <name> [--network=<net>]\n" +
 	"  ur models pull <name> [--network=<net>]\n" +
 	"  ur models remove <name> [--network=<net>]\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
-	"  ur models set [--default=<name>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--network=<net>]\n" +
+	"  ur models set [--default=<name>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--alternate=<model_entries>] [--network=<net>]\n" +
 	"  ur models set --harness=<h> --tier=<t> <name> [--network=<net>]\n" +
 	"  ur models set --egress=<choice> [--provider=<p>] [--network=<net>]"
 
 // A model set changes nothing.
-var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --mcp-mail, --allow, --egress or a harness's tier")
+var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --mcp-mail, --allow, --alternate, --egress or a harness's tier")
 
 // The daemon could not identify the network to show and use for an egress change.
 var errUrModelsEgressNetwork = errors.New("the daemon did not identify the requested network for this model egress change")
@@ -265,6 +269,18 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsList, params, false, listing); err != nil {
 		return err
 	}
+	if urOptionBool(options, "show") {
+		name, _ := options.String("<name>")
+		for _, entry := range listing.Entries {
+			if name != "" && (entry.Name == name || entry.Alias == name || slices.Contains(entry.Names, name)) {
+				for _, line := range urModelsListingLines(&sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{entry}}) {
+					cli.printf("%s\n", line)
+				}
+				return nil
+			}
+		}
+		return sidecar.ErrInferModelUnknown
+	}
 	if jsonOut {
 		encoded, err := json.Marshal(listing)
 		if err != nil {
@@ -336,6 +352,18 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			parts = append(parts, "recommended here")
 		}
 		lines = append(lines, strings.Join(parts, "  "))
+		if entry.Signed && entry.HarnessStrength != "" {
+			source := "not yet measured"
+			switch {
+			case entry.Measured && entry.MeasuredOn != "":
+				source = "measured " + sidecar.HarnessSanitizeLine(entry.MeasuredOn)
+			case entry.Measured:
+				source = "measured"
+			case entry.Frontier:
+				source = "frontier-class, not yet measured"
+			}
+			lines = append(lines, fmt.Sprintf("    harness: %s (%s)", entry.HarnessStrength, source), "    "+urHarnessStrengthExplanation)
+		}
 		if entry.DisclosureLine != "" {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(entry.DisclosureLine))
 		}
@@ -442,6 +470,9 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 		mcpMail = "on"
 	}
 	lines = append(lines, "tee_only: "+teeOnly, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail)
+	for _, name := range slices.Sorted(maps.Keys(settings.Alternates)) {
+		lines = append(lines, fmt.Sprintf("alternates %s: %s", sidecar.HarnessSanitizeLine(name), sidecar.HarnessSanitizeLine(strings.Join(settings.Alternates[name], ", "))))
+	}
 	for _, provider := range slices.Sorted(maps.Keys(settings.Egress)) {
 		lines = append(lines, fmt.Sprintf("egress %s: %s", sidecar.HarnessSanitizeLine(provider),
 			sidecar.HarnessSanitizeLine(string(settings.Egress[provider]))))
@@ -560,6 +591,20 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 		allow := slices.Clone(globs)
 		params.Allow = &allow
 	}
+	if value, err := options.String("--alternate"); err == nil {
+		model, entries, found := strings.Cut(value, "=")
+		if !found || model == "" {
+			return nil, errors.New("--alternate takes model=entry[,entry...] or model= to remove the list")
+		}
+		names := []string{}
+		if entries != "" {
+			names = strings.Split(entries, ",")
+			if slices.Contains(names, "") {
+				return nil, errors.New("--alternate names an empty entry")
+			}
+		}
+		params.Alternates = map[string][]string{model: names}
+	}
 	if harness, _ := options.String("--harness"); harness != "" {
 		params.Harness = harness
 		params.Tier, _ = options.String("--tier")
@@ -595,6 +640,9 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 	}
 	if params.Default != nil {
 		change("default", now.Default, *params.Default)
+	}
+	for _, name := range slices.Sorted(maps.Keys(params.Alternates)) {
+		change("alternates "+sidecar.HarnessSanitizeLine(name), strings.Join(now.Alternates[name], ", "), strings.Join(params.Alternates[name], ", "))
 	}
 	if params.TeeOnly != nil {
 		change("tee_only", onOff(now.TeeOnly), onOff(*params.TeeOnly))

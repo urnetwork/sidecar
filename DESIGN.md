@@ -19649,8 +19649,15 @@ multi-use    a decision with uses > 1 binds a template, a CanonicalAction with s
              daemon-built fields, and the approver signs that count as uses: an app's Decide (§18.5) approves
              the request as shown, and ur approve --uses defaults to it, another count refused or narrowed as
              before, above 1 only for a template and never above the request's; the field is
-             ApprovalRequest.uses = 18 at the request's version 2, which every request is filed at, an approver
-             that knows only version 1 refusing version 2 whole, and a version-1 template names no count, so an
+             ApprovalRequest.uses = 18 at the request's default version 2. The sole exception is version 3
+             (QD-2011), with the same fields and exactly one use, when a person opts in to completing a
+             mail send or creating a personal address on approval. No group, template, agent or run qualifies.
+             The trusted display says before approval that approving sends the message or creates the address.
+             Only the live action on the requesting device may spend that device or presence decision, once.
+             If the native SDK has no installed host gate, this exact call alone may supply the same gate to
+             Sidecar.Authorize (QD-2025), under the current verified config, policy, ledger and lookups.
+             The host never exposes that gate to another action or replaces an installed gate.
+             An older approver refuses an unknown version whole. A version-1 template names no count, so an
              app lists deny alone for it (owner decision 574); an agent asks for a template only through
              mail_send's uses, 2 or more, for which the daemon builds one of the call's from_alias and
              recipients, to, cc and bcc the allowed set, with no body hash or preview, and every other O tool

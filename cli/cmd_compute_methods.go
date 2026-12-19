@@ -36,7 +36,9 @@ func urComputeMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if _, ok := target.(*urDaemonNetwork); !ok {
 		return nil
 	}
-	return urComputeGuardMethods(sidecar.DaemonComputeMethods(nil))
+	return urComputeGuardMethods(sidecar.DaemonComputeMethods(&sidecar.DaemonComputeBackends{
+		Personal: func(ctx context.Context, call *sidecar.DaemonCall) bool { return !urComputeUnderHarness(ctx, call) },
+	}))
 }
 
 // methods with compute.redeem refused under a harness before its handler runs; the rest as they are.

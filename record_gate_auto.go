@@ -212,7 +212,7 @@ func (self *ApprovalRouter) findOrRecord(ctx context.Context, action *SidecarAct
 	if waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now()); waiting != nil {
 		return waiting.request, waiting.filed, nil
 	}
-	request, err := self.newRequest(action, stored, tainted, uses)
+	request, err := self.newRequest(action, stored, tainted, uses, approvalRequestVersion2)
 	if err != nil {
 		return nil, false, err
 	}

@@ -270,7 +270,7 @@ func smtpDkimSignSource(wire *SmtpWireMessage, args *SmtpDkimSignArgs) (BlobSour
 		return nil, errors.New("smtp dkim: nothing to sign")
 	}
 	selector := args.Signer.DkimSelector()
-	if !smtpDkimSelectorForm(selector) || args.Signer.DkimDomain() != wire.headerFromDomain {
+	if !smtpDkimSelectorForm(strings.TrimSuffix(selector, ".ur")) || args.Signer.DkimDomain() != wire.headerFromDomain {
 		return nil, errors.New("smtp dkim: the signer is not the message's selector")
 	}
 	if !smtpXUrRefForm(args.Issued.XUrRef) || !smtpFeedbackIdForm(args.Issued.FeedbackId) {

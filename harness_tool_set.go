@@ -30,7 +30,7 @@ var (
 	errHarnessToolTextInvalid    = errors.New("the tool catalog contains invalid UTF-8")
 	errHarnessToolSkillReserved  = errors.New("the tool skill uses a reserved system section")
 	errHarnessToolSkillConflict  = errors.New("the tool skills have different text for the same system section")
-	errHarnessToolLoadMode       = errors.New("tool loading requires a lean selection with tool support")
+	errHarnessToolLoadMode       = errors.New("tool loading requires a weak selection with tool support")
 	errHarnessToolLoadSnapshot   = errors.New("tool loading requires the preceding declaration snapshot")
 )
 
@@ -45,7 +45,7 @@ func harnessEstimateTokens(settings *HarnessSettings, byteCount int) int64 {
 
 // The tokens one tool's declaration takes in a request: its name, description and schema.
 func harnessToolTokens(settings *HarnessSettings, tool HarnessTool) int64 {
-	return harnessEstimateTokens(settings, len(tool.Name())+len(tool.Description())+len(tool.Schema()))
+	return harnessEstimateTokens(settings, len(tool.Name())+len(tool.Description())+len(harnessJobSchema(tool)))
 }
 
 // The tool budget of a model: the catalog's where it gives one, else ToolBudgetFraction of its window; 0 where there
@@ -70,24 +70,24 @@ type harnessToolSet struct {
 	specs []*HarnessToolSpec
 	// the skills the tools come with, each once, in the order their first tool is declared
 	skills []*HarnessToolSkill
-	// Declarations captured by a strict proposal. A guided set keeps live tool references.
+	// Declarations captured by a strict proposal. A strong set keeps live tool references.
 	declarations []HarnessPiTool
 	coreSkill    string
 	// whether the profile's whole set did not fit and the small set was taken
 	small bool
 }
 
-// Which tools a selection requires. An empty ceiling allows all tools in the profile. A selection that is not lean
-// leaves out the tools only a lean agent declares.
+// Which tools a selection requires. An empty ceiling allows all tools in the profile. A selection that is not weak
+// leaves out the tools only a weak agent declares.
 type harnessToolSelection struct {
 	ceiling           []string
 	requireRegistered bool
 	requireAvailable  bool
 	deferDeclarations bool
-	lean              bool
+	weak              bool
 }
 
-// Builds a fresh ordered set from the current registry, with the live cost for guided selection.
+// Builds a fresh ordered set from the current registry, with the live cost for strong selection.
 func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
 	names []string, skillText string, selection harnessToolSelection) (*harnessToolSet, int64, error) {
 	set := &harnessToolSet{}
@@ -109,15 +109,15 @@ func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry
 			}
 			continue
 		}
-		if spec.LeanOnly && !selection.lean {
-			// guided never declares a lean-only tool, even one its ceiling names: the ceiling serves both modes
+		if spec.WeakOnly && !selection.weak {
+			// strong never declares a weak-only tool, even one its ceiling names: the ceiling serves both strengths
 			continue
 		}
 		if available, conditional := tool.(HarnessToolAvailable); conditional && !available.Available(ctx) {
 			if selection.requireAvailable {
 				return nil, 0, fmt.Errorf("%w: %q", errHarnessToolUnavailable, name)
 			}
-			// Guided selection leaves tools out while their feature is unavailable.
+			// Strong selection leaves tools out while their feature is unavailable.
 			continue
 		}
 		set.names = append(set.names, name)
@@ -192,7 +192,7 @@ func (self *harnessToolSet) tokens(settings *HarnessSettings, skillText string) 
 }
 
 // The set's tools, then other's not among them, in order: a later system message can add a tool but never takes one
-// back, so a mode change declares both. Small only where both are.
+// back, so a change in strength declares both. Small only where both are.
 func (self *harnessToolSet) union(other *harnessToolSet) *harnessToolSet {
 	set := &harnessToolSet{small: self.small && other.small}
 	for _, from := range []*harnessToolSet{self, other} {
@@ -274,7 +274,7 @@ func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previ
 			}
 			declaration.Parameters = bytes.Clone(declaration.Parameters)
 		} else {
-			schema := tool.Schema()
+			schema := harnessJobSchema(tool)
 			if schema == nil {
 				// A nil RawMessage in a Pi declaration is recorded as JSON null.
 				schema = []byte("null")
@@ -301,7 +301,7 @@ func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previ
 // The first capture from live tools is provisional. The turn loop owns proving, journaling and activating it.
 func (self *harnessToolSet) prepareLoad(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
 	ceiling, requested []string, skillText string, budget int64) (*harnessToolSet, error) {
-	selection := harnessToolSelection{ceiling: ceiling, requireRegistered: true, requireAvailable: true, deferDeclarations: true, lean: true}
+	selection := harnessToolSelection{ceiling: ceiling, requireRegistered: true, requireAvailable: true, deferDeclarations: true, weak: true}
 	names := slices.Concat(self.names, requested)
 	set, _, err := selectHarnessTools(ctx, settings, registry, profile, names, skillText, selection)
 	if err != nil {
@@ -328,8 +328,8 @@ type harnessToolLoadPatch struct {
 // Prepares one request against the last accepted proposal. The caller owns the verified selection, the original
 // ceiling and the binding of the preceding snapshot to the active system entries. No dispatch or journal changes here.
 func (self *harnessToolSet) prepareLoadPatch(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
-	ceiling, requested []string, selection *InferCatalogResolution) (*harnessToolLoadPatch, error) {
-	if selection == nil || selection.Entry == nil || selection.Entry.HarnessMode != HarnessModeLean || !selection.Entry.Tools {
+	ceiling, requested []string, selection *InferCatalogResolution, strength HarnessStrength) (*harnessToolLoadPatch, error) {
+	if selection == nil || selection.Entry == nil || strength != HarnessStrengthWeak || !selection.Entry.Tools {
 		return nil, errHarnessToolLoadMode
 	}
 	if self == nil || self.declarations == nil || len(self.names) != len(self.declarations) {

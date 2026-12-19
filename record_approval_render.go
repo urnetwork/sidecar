@@ -326,6 +326,13 @@ func RenderApprovalRequestDetail(request *StoredApprovalRequest, detail *protoco
 	}
 	render := approvalRenderHead(request)
 	render.Meaning = approvalRenderMeaning(action)
+	if request.Request.GetVersion() == approvalRequestVersion3 {
+		if SidecarActionKind(action.GetKind()) == SidecarActionMail {
+			render.Meaning = "Approving sends this message. " + render.Meaning
+		} else {
+			render.Meaning = "Approving creates this address. " + render.Meaning
+		}
+	}
 	message := action.ProtoReflect()
 	for _, number := range setFieldNumbers(message) {
 		switch number {

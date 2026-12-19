@@ -24,13 +24,6 @@ import (
 	"unicode/utf8"
 )
 
-// How far around a code word a code may sit, in bytes: after it ("your verification code for Example is 123456"),
-// and before it ("123456 is your code"). Pattern values, as the set is.
-const (
-	mailCodeAfterByteCount  = 64
-	mailCodeBeforeByteCount = 24
-)
-
 // The words that say a code follows or precedes, lowercase, matched where no letter touches them. "code" covers
 // "verification code", "security code", "login code" and the rest.
 var mailCodeWords = []string{
@@ -96,7 +89,7 @@ func mailCodeIn(text string) string {
 		return ""
 	}
 	for _, candidate := range mailCodeCandidates(text) {
-		if mailCodeAccepted(lower, wordSpans, candidate) {
+		if mailSignInRules.mailCodeAccepted(lower, wordSpans, candidate) {
 			return candidate.code
 		}
 	}
@@ -104,10 +97,10 @@ func mailCodeIn(text string) string {
 }
 
 // The code finder takes the first accepted candidate. The search index must mask every one.
-func mailCodeAccepted(lower string, wordSpans [][2]int, candidate mailCodeCandidate) bool {
+func (self *MailSignInSettings) mailCodeAccepted(lower string, wordSpans [][2]int, candidate mailCodeCandidate) bool {
 	for _, span := range wordSpans {
-		after := span[1] <= candidate.start && candidate.start-span[1] <= mailCodeAfterByteCount
-		before := candidate.end <= span[0] && span[0]-candidate.end <= mailCodeBeforeByteCount
+		after := span[1] <= candidate.start && candidate.start-span[1] <= self.CodeAfterByteCount
+		before := candidate.end <= span[0] && span[0]-candidate.end <= self.CodeBeforeByteCount
 		if after || before {
 			return !mailCodeRefused(lower, candidate)
 		}

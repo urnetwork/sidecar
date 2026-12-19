@@ -9,6 +9,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,8 @@ type CloudSignInStart struct {
 	// the stack the sign-in is for, and the adapter's state
 	stackId      Id
 	adapterState any
+	// The wizard records a provider identity before authorization, while the sign-in still owns this stack.
+	recordDevice func(context.Context, *CloudCredential) error
 }
 
 // The adapter's state, set by its BeginSignIn.

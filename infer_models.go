@@ -64,16 +64,21 @@ type InferModelsEntry struct {
 	Label    ComputeLabel     `json:"label"`
 	Efforts  []InferEffort    `json:"efforts"`
 	// The effort an alias runs at where the request names none.
-	DefaultEffort InferEffort `json:"default_effort"`
-	ContextWindow int64       `json:"context_window"`
-	MaxOutput     int64       `json:"max_output"`
-	Tools         bool        `json:"tools"`
-	HarnessMode   HarnessMode `json:"harness_mode,omitempty"`
+	DefaultEffort   InferEffort     `json:"default_effort"`
+	ContextWindow   int64           `json:"context_window"`
+	MaxOutput       int64           `json:"max_output"`
+	Tools           bool            `json:"tools"`
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	Measured   bool   `json:"measured"`
+	MeasuredOn string `json:"measured_on,omitempty"`
+	// Only the signed policy can mark a closed, top-tier model.
+	Frontier         bool            `json:"frontier,omitempty"`
+	StructuredOutput bool            `json:"structured_output"`
+	Modalities       []InferModality `json:"modalities"`
+	License          string          `json:"license,omitempty"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
-	BenchCache       []InferBenchCache `json:"bench_cache,omitempty"`
-	StructuredOutput bool              `json:"structured_output"`
-	Modalities       []InferModality   `json:"modalities"`
-	License          string            `json:"license,omitempty"`
+	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// Why this device may not use it; empty when it may (§6.3).
 	Unavailable string `json:"unavailable,omitempty"`
 	// Its provider's disclosure (§2.8), and that disclosure's one line from the newest verified policy, empty where the
@@ -162,18 +167,18 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		}
 		listed := &InferModelsEntry{
 			PlanName: entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
-			Name:             entry.Name(entry.DefaultEffort),
-			Names:            entry.Names(),
-			Alias:            entry.Alias(),
-			Provider:         entry.Provider,
-			Kind:             entry.Kind,
-			Label:            entry.Label,
-			Efforts:          slices.Clone(entry.Efforts),
-			DefaultEffort:    entry.DefaultEffort,
-			ContextWindow:    entry.ContextWindow,
-			MaxOutput:        entry.MaxOutput,
-			Tools:            entry.Tools,
-			HarnessMode:      entry.HarnessMode,
+			Name:            entry.Name(entry.DefaultEffort),
+			Names:           entry.Names(),
+			Alias:           entry.Alias(),
+			Provider:        entry.Provider,
+			Kind:            entry.Kind,
+			Label:           entry.Label,
+			Efforts:         slices.Clone(entry.Efforts),
+			DefaultEffort:   entry.DefaultEffort,
+			ContextWindow:   entry.ContextWindow,
+			MaxOutput:       entry.MaxOutput,
+			Tools:           entry.Tools,
+			HarnessStrength: entry.HarnessStrength, Measured: entry.Measured, MeasuredOn: entry.MeasuredOn, Frontier: entry.Frontier,
 			StructuredOutput: entry.StructuredOutput,
 			Modalities:       slices.Clone(entry.Modalities),
 			License:          entry.License,
@@ -184,7 +189,8 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			Signed:           entry.Kind == InferCatalogKindLocal,
 		}
 		if entry.policyChanged(policy) {
-			listed.HarnessMode = HarnessModeGuided
+			listed.HarnessStrength = HarnessStrengthStrong
+			listed.Measured, listed.MeasuredOn, listed.Frontier = false, "", false
 			if listed.Unavailable == "" {
 				listed.Unavailable = inferPolicyChangedMessage
 			}
@@ -387,7 +393,8 @@ func inferModelsPublicationProfiles(entry *InferCatalogEntry, policy *ComputePol
 // The person's models key as the lists show it (§16.4): models.settings's and models.set's answer, an app's
 // Models().Settings.
 type InferModelsSettings struct {
-	Default string `json:"default,omitempty"`
+	Default    string              `json:"default,omitempty"`
+	Alternates map[string][]string `json:"alternates,omitempty"`
 	// The globs every model must match one of; null for every model, [] for none.
 	Allow      []string `json:"allow"`
 	TeeOnly    bool     `json:"tee_only"`
@@ -411,6 +418,7 @@ type InferModelsSettings struct {
 func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *InferModelsSettings {
 	settings := &InferModelsSettings{
 		Default:    key.Default,
+		Alternates: key.Alternates,
 		Allow:      key.Allow,
 		TeeOnly:    key.TeeOnly,
 		SignInMail: string(key.SignInMailMode()),
@@ -449,7 +457,9 @@ func (self *InferModelEgressChange) Check() error {
 type InferModelsChange struct {
 	// The default model, a canonical name; empty removes it.
 	Default *string `json:"default,omitempty"`
-	TeeOnly *bool   `json:"tee_only,omitempty"`
+	// Replace a model's list of approved providers. An empty list removes that model's alternates.
+	Alternates map[string][]string `json:"alternates,omitempty"`
+	TeeOnly    *bool               `json:"tee_only,omitempty"`
 	// withhold or allow.
 	SignInMail *string `json:"sign_in_mail,omitempty"`
 	// Whether MCP sessions may read mail and calendars (QD-1658).
@@ -466,7 +476,7 @@ type InferModelsChange struct {
 
 // Whether the change changes nothing.
 func (self *InferModelsChange) Empty() bool {
-	return self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
+	return self.Default == nil && len(self.Alternates) == 0 && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
 		self.Egress == nil && self.Harness == "" && self.Tier == "" && self.Model == ""
 }
 
@@ -480,6 +490,19 @@ func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
 			key.Egress = map[string]ModelEgress{}
 		}
 		key.Egress[egress.Provider] = egress.Choice
+	}
+	for name, alternates := range self.Alternates {
+		if alternates == nil {
+			return fmt.Errorf("%w: a model's alternates must be a list", ErrModelsKeyInvalid)
+		}
+		if len(alternates) == 0 {
+			delete(key.Alternates, name)
+			continue
+		}
+		if key.Alternates == nil {
+			key.Alternates = map[string][]string{}
+		}
+		key.Alternates[name] = slices.Clone(alternates)
 	}
 	if self.Default != nil {
 		key.Default = *self.Default
@@ -529,7 +552,15 @@ func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChan
 	if change == nil || change.Empty() {
 		return nil, fmt.Errorf("%w: no change", ErrModelsKeyInvalid)
 	}
-	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, change.Apply)
+	apply := change.Apply
+	if 0 < len(change.Alternates) {
+		checked, err := self.inferAlternateChange(ctx, change)
+		if err != nil {
+			return nil, err
+		}
+		apply = checked
+	}
+	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, apply)
 	if err != nil {
 		return nil, err
 	}

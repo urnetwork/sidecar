@@ -112,8 +112,11 @@ type ComputeEngineDeps struct {
 	// through SecretFile, none where that does not read, so every search answers capacity; the ledger's search calls,
 	// nil taking BAL's over Env; and {cmpa}'s instance's persistence as the host reads it (CONFIG GET save and
 	// appendonly), nil leaving it unsure, so every search answers capacity.
-	SearchSigner          SearchSignerClient
-	SearchLedger          ComputeSearchLedger
+	SearchSigner SearchSignerClient
+	SearchLedger ComputeSearchLedger
+	// The host's current restore and incident quarantine decision for the independent report loop.
+	// Without a decision no report can be leased, processed or acknowledged.
+	SearchRecoveryHeld    func(ctx context.Context) bool
 	AdmissionsPersistence func(ctx context.Context) (*ComputeRedisPersistence, error)
 	// The evidence tunnel's (ATTEST-M14-03, tunnel.go): ENC's orchestrator, which gives an enclave's setup address while
 	// its incarnation is creating or attesting, nil refusing every setup address; and what the tunnel resolves and dials

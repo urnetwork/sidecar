@@ -53,6 +53,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -593,6 +594,12 @@ func (self *ProgramStanding) build(version *ProgramVersion, request *ProgramStan
 		RunBudget:   ProgramStandingBudget{Period: approvalComputeBudgetPeriodRun, Amount: run},
 		MonthBudget: ProgramStandingBudget{Period: approvalComputeBudgetPeriodMonth, Amount: month},
 	}
+	if program.Template != nil {
+		approval.Template = program.templateApproval()
+		if approval.Template == nil {
+			return nil, ErrProgramStandingInvalid
+		}
+	}
 	if request.Previous != nil {
 		approval.Widens = ProgramStandingWidens(request.Previous, approval)
 	}
@@ -1067,6 +1074,9 @@ func (self *ProgramStanding) check(ctx context.Context, store *ProgramStore, app
 	}
 	if changed {
 		return &ProgramStandingStart{Verdict: ProgramStandingChanged, Version: current, Reason: "the program changed since its approval"}, nil
+	}
+	if !reflect.DeepEqual(approval.Template, current.Program.templateApproval()) {
+		return &ProgramStandingStart{Verdict: ProgramStandingNotCovered, Reason: "the template scope differs from its approval"}, nil
 	}
 	if !current.Program.Trusted {
 		return &ProgramStandingStart{Verdict: ProgramStandingNotCovered, Reason: "the program is no longer trusted"}, nil

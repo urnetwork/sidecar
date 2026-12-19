@@ -219,8 +219,6 @@ barrier compute.tunnel.upgrade.after computeservice/tunnel.go
 barrier compute.tunnel.upgrade.before computeservice/tunnel.go
 barrier compute_abuse_hold.commit.after controller/compute_abuse_hold.go
 barrier compute_abuse_hold.commit.before controller/compute_abuse_hold.go
-barrier compute_auto_renew.charge.after controller/compute_auto_renew.go
-barrier compute_auto_renew.charge.before controller/compute_auto_renew.go
 barrier compute_book.commit.after controller/compute_book.go
 barrier compute_book.commit.before controller/compute_book.go
 barrier compute_book.drop.after controller/compute_book.go
@@ -1468,6 +1466,7 @@ secret service_token api_routes_core.go
 secret share_secret socket_share.go
 secret smtp_x_ur_ref_key smtpedgeservice/attribution.go
 secret smtp_x_ur_ref_key smtpedgeservice/issue.go
+secret socket_ticket_lease_key socketsservice/registrations.go
 secret socket_ticket_seed socketsservice/ticket_keys.go
 secret spool_private_key record_spool.go
 secret spool_private_key record_spool_locked.go
