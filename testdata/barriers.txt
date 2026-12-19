@@ -1300,9 +1300,11 @@ secret KEK_e mls_engine.go
 secret K_agent_label agents_label.go
 secret K_dep evs_slot.go
 secret K_keychain_wrap keys_root.go
+secret K_live scrub_live.go
 secret K_local keys_keychain.go
 secret K_mxc_day mxedgeservice/closed_handshake.go
 secret K_pass keys_unlock.go
+secret K_r scrub_list.go
 secret K_redact record_redact.go
 secret K_seal socket_name.go
 secret K_sock socket_key_ring.go
@@ -1431,6 +1433,7 @@ secret path_secret mls_welcome.go
 secret program.export.review program_export_sheet.go
 secret program.import.review program_import.go
 secret program.page.schedule.review program_page_leg.go
+secret program.schedule.review program_schedule_sheet.go
 secret program.share.review program_share.go
 secret pushservice.apns_key pushservice/wake_vendor_apns.go
 secret pushservice.apns_provider_token pushservice/wake_vendor_apns.go
