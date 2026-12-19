@@ -52,6 +52,7 @@ type RemoteHarnessTarget struct {
 	MemberId    Id
 	CallerId    Id
 	scope       *MemberTeamScope
+	scopeLock   *sync.Mutex
 	Name        string
 	DeviceId    Id
 	EnclaveId   Id
@@ -345,4 +346,15 @@ func (self *Sidecar) WatchRemoteHarnesses(changed func()) func() {
 			detach()
 		}
 	})
+}
+
+// Serialize checks on one live target. Its scope uses a nonblocking
+// snapshot. Concurrent watcher and request checks must not invalidate
+// one another, and neither may reuse a previous authorization.
+func (self RemoteHarnessTarget) currentScope() bool {
+	if self.scopeLock != nil {
+		self.scopeLock.Lock()
+		defer self.scopeLock.Unlock()
+	}
+	return self.scope != nil && self.scope.Current()
 }

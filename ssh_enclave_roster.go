@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -95,7 +96,10 @@ func sshEnclaveFromSettings(file *EnclaveSettingsFile, target RemoteHarnessTarge
 // sponsor checks precede dialing. The receiving endpoint repeats them.
 func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHarnessTarget, session Id,
 	origin *HarnessOrigin, probe bool, dial SshDeviceDial) (*HarnessRemoteSessionArgs, error) {
-	if target.EnclaveId == (Id{}) || target.writer == (Id{}) || target.scope == nil || !target.scope.Current() ||
+	if target.scopeLock == nil {
+		target.scopeLock = new(sync.Mutex)
+	}
+	if target.EnclaveId == (Id{}) || target.writer == (Id{}) || target.scope == nil || !target.currentScope() ||
 		dial == nil || !strings.HasPrefix(target.Name, "enclave:") || !sshLaunchAllowed(ctx, target.writer, session, origin, probe) {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -135,14 +139,18 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 		local: local, enclave: instance, source: AclSidecarSubject(local.device), target: target.writer,
 		sourceKey: local.signer.PublicKey(), targetKey: key,
 	}
-	if grant.verify() != nil || !target.scope.Current() {
+	if grant.verify() != nil || !target.currentScope() {
 		return nil, ErrHarnessRpcRefused
 	}
-	conn, err := dial(ctx, target.NetworkId, target.writer)
+	// Carry the already verified admission only to the private
+	// connection, never to the caller or to a public socket.
+	allowed := func() bool { return target.currentScope() && grant.verify() == nil }
+	private := context.WithValue(ctx, sshEnclaveWindowKey{}, &sshEnclaveWindow{core: self, network: target.NetworkId, device: target.writer, allowed: allowed})
+	conn, err := dial(private, target.NetworkId, target.writer)
 	if err != nil {
 		return nil, err
 	}
-	if conn == nil || !target.scope.Current() || grant.verify() != nil {
+	if conn == nil || !target.currentScope() || grant.verify() != nil {
 		if conn != nil {
 			conn.Close()
 		}
@@ -150,3 +158,15 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	}
 	return local.openAttachChannel(ctx, conn, target.writer, session, self.SignHarnessAttachOrigin, origin, probe, instance, verifier)
 }
+
+// Only the signed enclave entry above may authorize a private window.
+type sshEnclaveWindow struct {
+	core    *Sidecar
+	network Id
+	device  Id
+	allowed func() bool
+}
+
+// The typed marker carries no authority itself. The value contains
+// the live verifier and cannot serve as a comparable context key.
+type sshEnclaveWindowKey struct{}

@@ -286,6 +286,7 @@ func (self *bridgeCompiler) build() *bridge.BridgeRules {
 	rules.Untagged = self.untagged
 	rules.Shares, self.shareKeys = self.hostedShares()
 	rules.ComputeExits = self.computeExits()
+	self.harnessRules(rules)
 	return rules
 }
 

@@ -213,9 +213,11 @@ func (self *Bridge) closeRefusedReachFlows(state *bridgePolicyState, limit *brid
 	if limit.pending {
 		narrowed.posture = PosturePending
 	} else {
+		narrowed.harnessBySidecarId = maps.Clone(state.harnessBySidecarId)
 		narrowed.subjectBySidecarId = maps.Clone(state.subjectBySidecarId)
 		for peer := range limit.refused {
 			delete(narrowed.subjectBySidecarId, peer)
+			delete(narrowed.harnessBySidecarId, peer)
 		}
 	}
 	now := self.clock.Now()
