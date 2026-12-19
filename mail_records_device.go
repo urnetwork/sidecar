@@ -195,6 +195,7 @@ func (self *MailClient) mailRecordApproval(preview string) string {
 // Rebuild transitions oldest first so a downgraded warning between identical
 // wrong results reveals neither an extra timestamp nor the admin-only reason.
 func (self *MailDomain) memberHistory() {
+	self.VerifiedSince = 0
 	self.Management, self.Stage, self.Hold, self.Since = "", "", "", 0
 	for _, row := range self.Records {
 		if row.Reason == "dmarc_weakened" {

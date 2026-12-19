@@ -298,6 +298,10 @@ type MailClient struct {
 
 	stateLock sync.Mutex
 	binding   *MailBinding
+	// A review belongs to one device and binding. A new request consumes
+	// the previous offer before any report is read.
+	guidedSequence uint64
+	guidedReview   *mailGuidedReview
 	// One-use mail actions still able to be withdrawn on this device, under stateLock.
 	completions map[*mailCompletion]struct{}
 	// The embedded requester reuses one inbox per verified local binding. Never taken with stateLock held.
@@ -454,6 +458,7 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		if accept != nil && !accept(&copied) {
 			return false
 		}
+		self.guidedReview = nil
 		if self.binding != nil && self.binding.Evs == copied.Evs && self.binding.Engine == copied.Engine {
 			// the same repos and state: keep what is built, take the rest
 			self.binding = &copied

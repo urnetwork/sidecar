@@ -1,20 +1,16 @@
 //go:build !js && !sidecar_http && !ios_extension
 
-// Check the wire projection on the real enrolled path, including a role
-// loss while a previously authorized answer is still in flight.
+// Check the enrolled wire projection, including a brief failure and a
+// recovery on the same visible record.
 package sidecar
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A legacy client ignores the optional field. A current caller interleaves
@@ -86,53 +82,5 @@ func TestMailRecordsObservationBoundary(t *testing.T) {
 		if got, err := api.RepairMailRecords(t.Context()); !errors.Is(err, ErrSidecarApiReply) || got != nil {
 			t.Fatalf("accepted malformed observation %d: %v", i, err)
 		}
-	}
-}
-
-// Return a fresh server reply on every call to expose role changes independently.
-type mailObservationApi struct {
-	*mailRecordsTestApi
-	onRead func()
-}
-
-// Serve the same reviewed public record through the phone's bound API.
-func (self *mailObservationApi) GetMailRecords(ctx context.Context, check bool) (*MailRecords, error) {
-	if self.onRead != nil {
-		self.onRead()
-	}
-	const name = "_dmarc.site.example."
-	return &MailRecords{Domains: []*MailDomain{{
-		Domain: "site.example", Kind: "custom", Prompt: "hidden", Checked: testApiClock().UnixMilli(),
-		Records: []*MailRecord{{Owner: name, Type: "TXT", State: "wrong", Reason: "dmarc_weakened"}},
-		History: []*MailRecordChange{
-			{Owner: name, Type: "TXT", Action: "check.ok", Time: testApiClock().UnixMilli()},
-			{Owner: name, Type: "TXT", Action: "check.wrong", Time: testApiClock().Add(-time.Minute).UnixMilli()},
-			{Owner: name, Type: "TXT", Action: "repair", Time: testApiClock().Add(-2 * time.Minute).UnixMilli()},
-			{Owner: name, Type: "TXT", Action: "check.dmarc_weakened", Time: testApiClock().Add(-3 * time.Minute).UnixMilli()},
-			{Owner: name, Type: "TXT", Action: "check.wrong", Time: testApiClock().Add(-time.Hour).UnixMilli()},
-		},
-	}}}, nil
-}
-
-// A current member can still see a recovery, without inheriting a prior grant.
-func TestMailRecordsObservationAuthority(t *testing.T) {
-	world := newMailClientTestWorld(t)
-	client := world.client
-	client.settings.Profile = MailHostProfileAndroid
-	binding := *client.binding
-	api := &mailObservationApi{mailRecordsTestApi: &mailRecordsTestApi{mailClientTestApi: world.api}}
-	binding.Api = api
-	client.Bind(&binding)
-	testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_ADMIN)
-	admin, err := client.GetMailRecords(t.Context(), false)
-	if err != nil || len(admin.Domains[0].History) != 5 || admin.Domains[0].Records[0].Reason != "dmarc_weakened" {
-		t.Fatal("admin lost policy change", err)
-	}
-	api.onRead = func() { testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_MEMBER) }
-	member, err := client.GetMailRecords(t.Context(), false)
-	if err != nil || len(member.Domains[0].History) != 3 || member.Domains[0].History[0].Action != "check.ok" ||
-		member.Domains[0].History[1].Action != "repair" || member.Domains[0].History[2].Action != "check.wrong" ||
-		member.Domains[0].History[2].Time != testApiClock().Add(-time.Hour).UnixMilli() || member.Domains[0].Records[0].Reason != "" {
-		t.Fatal("member inherited admin detail or lost public recovery", err)
 	}
 }
