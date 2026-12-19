@@ -538,7 +538,10 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 // publish grant on its owner, else DNS-01 when the customer delegated _acme-challenge.<host> to the account's
 // acme name; "" for none (17.2.9).
 func (self *TlsCustomDomainOrderer) challengePath(ctx context.Context, account *TlsCustomAccount, row *TlsCertRecord) string {
-	if row.HostReady && self.deps.Alpn != nil && self.deps.Devices.Holds443(row.Owner) {
+	if (row.Owner == tlsSystemPublishHost) != (row.CustomHost == tlsSystemPublishHost+"."+account.Domain) {
+		return ""
+	}
+	if row.Owner != tlsSystemPublishHost && row.HostReady && self.deps.Alpn != nil && self.deps.Devices.Holds443(row.Owner) {
 		local, live := self.deps.Alpn.(interface {
 			CanServe(ctx context.Context, host, owner string) bool
 		})
@@ -574,6 +577,12 @@ func (self *TlsCustomDomainOrderer) checkRow(account *TlsCustomAccount, row *Tls
 	set, err := TlsCustomIdentifierSet(host, self.deps.Roots)
 	if err != nil || host != row.CustomHost || (host != account.Domain && !strings.HasSuffix(host, "."+account.Domain)) {
 		return TlsCustomReasonCsr
+	}
+	if (row.Owner == tlsSystemPublishHost) != (host == tlsSystemPublishHost+"."+account.Domain) {
+		return TlsCustomReasonCsr
+	}
+	if row.Owner == tlsSystemPublishHost && row.NetworkId != self.deps.Devices.NetworkId() {
+		return TlsCustomReasonAttestation
 	}
 	identityPublicKey, granted := self.deps.Devices.Device(row.SidecarId, row.Owner)
 	if identityPublicKey == nil || !granted {
@@ -2013,6 +2022,9 @@ func (self *sidecarTlsCustomDevices) Device(sidecarId Id, ownerLabel string) ([]
 	admission := authority.Admission(sidecarId)
 	if admission == nil || admission.Row == nil || admission.Row.GetRevokedAt() != 0 || admission.Row.GetParkedAt() != 0 {
 		return nil, false
+	}
+	if ownerLabel == tlsSystemPublishHost {
+		return admission.IdentityKey, self.state().mayReceiveMailPolicy(self.networkId, sidecarId, self.sidecar.clock.Now())
 	}
 	return admission.IdentityKey, self.granted(sidecarId, ownerLabel, tlsCustomPublishPorts)
 }

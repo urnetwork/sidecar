@@ -91,6 +91,11 @@ func (self *DnsClient) notice(hints *dnsHints, notice PushNotice) {
 			return false
 		}
 		self.stale = true
+		self.mailPolicyGeneration++
+		if !notice.Resync && self.mailPolicyMinVersion < notice.Version {
+			self.mailPolicyMinVersion = notice.Version
+		}
+		self.notifyMailPolicyWithLock()
 		return true
 	}()
 	if !stale {

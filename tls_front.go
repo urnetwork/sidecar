@@ -799,8 +799,16 @@ func (self *TlsFront) runUpdates() {
 		if self.custom != nil {
 			changed = self.custom.CustomChanged()
 		}
+		var zoneChanged <-chan struct{}
+		var cutoff time.Time
+		if mail, ok := self.custom.(*mailMtaStsHosts); ok {
+			_, zoneChanged, cutoff = mail.snapshot()
+		}
 		now := self.clock.Now()
 		update, next := self.update(now)
+		if !cutoff.IsZero() && (next.IsZero() || cutoff.Before(next)) {
+			next = cutoff
+		}
 		if end := self.refreshVisitorTokens(update, now); !end.IsZero() && (next.IsZero() || end.Before(next)) {
 			next = end
 		}
@@ -826,6 +834,7 @@ func (self *TlsFront) runUpdates() {
 		select {
 		case <-self.ctx.Done():
 		case <-changed:
+		case <-zoneChanged:
 		case <-self.updateWake:
 		case <-at:
 		}
