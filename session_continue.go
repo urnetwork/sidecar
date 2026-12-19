@@ -298,6 +298,8 @@ type sessionContinueNode struct {
 
 // What planning a continuation found.
 type sessionContinueWork struct {
+	// Only set by the successor after consuming the predecessor's claim.
+	reopen *sessionEnclaveTransfer
 	// Populated only after an admitted kind 24 continuation consumes the key.
 	effect []byte
 	plan   *SessionContinuePlan
@@ -842,7 +844,11 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 		continuation.Marks |= HarnessMarkLimitedUse
 	}
 	agentSpec := &HarnessAgentSpec{Name: spec.Name, Model: plan.Model, Profile: HarnessProfileLocal, Program: work.program}
-	if plan.Enclave != nil {
+	if work.reopen != nil {
+		continuation.reopen = work.reopen
+		agentSpec = work.reopen.held.spec()
+		agentSpec.Model = plan.Model
+	} else if plan.Enclave != nil {
 		agentSpec.Profile = HarnessProfileEnclave
 		parent := plan.AgentId
 		agentSpec.Parent = &parent
