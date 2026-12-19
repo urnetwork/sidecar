@@ -97,7 +97,7 @@ func (self *AgentsTools) attachedWrite(ctx context.Context, caller *AgentsToolCa
 		if vault.decode(data, request) != nil {
 			return nil, nil, errAttachedInput
 		}
-		choices, err := source.attachedChoices(ctx, vault)
+		choices, err := source.attachedTaskChoices(ctx, vault, request.Model)
 		if err != nil {
 			return nil, nil, err
 		}

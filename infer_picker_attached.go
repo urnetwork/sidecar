@@ -39,18 +39,7 @@ func (self *InferModelsEntry) attachedRefused() bool {
 func (self *InferModelsEntry) attachedReason() string {
 	choice := self.Attached
 	if self.attachedRefused() {
-		switch self.RefusedBy {
-		case ComputeModelRuleFloor:
-			return "Your team allows models in a TEE or on your device"
-		case ComputeModelRuleTeeOnly:
-			return "TEE only is on"
-		case ComputeModelRuleProvider:
-			return "Your team doesn't allow " + attachedDisplayName(choice.Binary)
-		case ComputeModelRuleAllow:
-			return "Check your allowed models"
-		default:
-			return "Model unavailable"
-		}
+		return attachedRefusalLabel(choice.Binary, self.RefusedBy)
 	}
 	if choice.Closed || self.Unavailable == "session closed" {
 		return "Session closed"

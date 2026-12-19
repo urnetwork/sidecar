@@ -195,12 +195,19 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		}
 	}
 	path := vault.paths.selectPath(relay.Binary, relay.Version, hook.Paths)
-	if path == "" || hook.Project == "" || hook.Model == "" || strings.Contains(hook.Model, "/") || self.eligible(ctx, vault, relay) != nil {
+	if path == "" || hook.Project == "" || hook.Model == "" || strings.Contains(hook.Model, "/") {
 		if previous != nil {
 			self.forget(event.Session)
 			return errors.Join(errAttachedSession, self.publish(ctx))
 		}
 		return errAttachedSession
+	}
+	if err := self.eligible(ctx, vault, relay); err != nil {
+		if previous == nil {
+			return err
+		}
+		retired := self.retireIneligible(ctx, vault, previous, err)
+		return errors.Join(err, retired, self.publish(ctx))
 	}
 	if previous == nil {
 		name, err = self.register(ctx, vault, relay, &hook)
@@ -269,9 +276,14 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 		return err
 	}
 	sessions := []*attachedSession{}
+	var retired error
 	for key, row := range self.sessions {
-		if self.eligible(ctx, vault, row.relay) != nil || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
+		if !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
 			self.forget(key)
+			continue
+		}
+		if err := self.eligible(ctx, vault, row.relay); err != nil {
+			retired = errors.Join(retired, self.retireIneligible(ctx, vault, row, err))
 			continue
 		}
 		sessions = append(sessions, row.session)
@@ -301,7 +313,7 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			})
 		}
 	}
-	return err
+	return errors.Join(retired, err)
 }
 
 // Exactly the facts §7.12 keeps in a session's vault-only context entry.

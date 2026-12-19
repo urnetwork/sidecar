@@ -185,7 +185,7 @@ func (self *Sidecar) reviewAttached(ctx context.Context, choice *AttachedModelCh
 // The review is for one exact issuer, agent, session, effort and current
 // disclosure, even if two similarly named sessions are available.
 func (self *Sidecar) startAttachedPerson(ctx context.Context, vault *attachedVault, request *attachedStart) (*attachedStartResult, error) {
-	choices, err := self.attachedChoices(ctx, vault)
+	choices, err := self.attachedTaskChoices(ctx, vault, request.Model)
 	if err != nil {
 		return nil, err
 	}
@@ -274,21 +274,25 @@ func (self *Sidecar) AttachedRunAsPerson(ctx context.Context, method string, inp
 	switch method {
 	case "runs.offers", "runs.list":
 		if method == "runs.offers" {
-			choices, readErr := self.attachedChoices(ctx, vault)
-			if readErr != nil {
-				return nil, readErr
-			}
-			choices = attachedVisibleChoices(choices, func(binary string) error {
-				return self.checkAttachedModel(ctx, binary)
-			})
 			if len(input) != 0 {
 				match := &attachedSearch{}
 				if err := vault.decode(input, match); err != nil {
 					return nil, err
 				}
-				choices, err = match.find(choices)
+				choices, readErr := self.attachedTaskChoices(ctx, vault, match.Model)
+				if readErr != nil {
+					return nil, readErr
+				}
+				result, err = match.find(choices)
+			} else {
+				choices, readErr := self.attachedChoices(ctx, vault)
+				if readErr != nil {
+					return nil, readErr
+				}
+				result = attachedVisibleChoices(choices, func(binary string) error {
+					return self.checkAttachedModel(ctx, binary)
+				})
 			}
-			result = choices
 		} else {
 			if len(input) != 0 {
 				return nil, errAttachedInput
@@ -342,6 +346,32 @@ func (self *Sidecar) AttachedRunAsPerson(ctx context.Context, method string, inp
 		return nil, err
 	}
 	return json.Marshal(result)
+}
+
+// The same closed search serves a task, an explicit terminal search and
+// a tool. The broad directory instead silently omits prohibited sessions.
+func (self *Sidecar) attachedTaskChoices(ctx context.Context, vault *attachedVault, selector string) ([]*AttachedModelChoice, error) {
+	gate, err := self.attachedGate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := gate.attachedSelector(selector); err != nil {
+		return nil, err
+	}
+	choices, err := self.attachedChoices(ctx, vault)
+	if err != nil {
+		return nil, err
+	}
+	// The directory read may span a policy change. Never match a hidden
+	// model by its alias, its project, its effort or an old offer id.
+	gate, err = self.attachedGate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := gate.attachedSelector(selector); err != nil {
+		return nil, err
+	}
+	return attachedVisibleChoices(choices, gate.allowsAttached), nil
 }
 
 // Personal offers hide refused sessions before matching a name or

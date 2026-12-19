@@ -138,7 +138,7 @@ func (self *AttachedHarnessHost) checkTask(ctx context.Context, vault *attachedV
 	task := msg.Run
 	if card.hostId != vault.place.sidecarId || !vault.place.attachedWriter(card.hostId, false) ||
 		task.Offer != agentCardIdText(card.hostId)+"/"+row.Session || row.Agent != msg.To.Name || session.hook.RecordStart == nil ||
-		!vault.paths.enabled(row.Harness, row.Version, row.Path) || self.eligible(ctx, vault, session.relay) != nil || self.consent == nil {
+		!vault.paths.enabled(row.Harness, row.Version, row.Path) || self.eligible == nil || self.consent == nil {
 		return errAttachedStale
 	}
 	if _, err := vault.taskOrigin(card.opening); err != nil {
@@ -152,6 +152,9 @@ func (self *AttachedHarnessHost) checkTask(ctx context.Context, vault *attachedV
 	}) {
 		return errAttachedSession
 	}
+	if err := self.eligible(ctx, vault, session.relay); err != nil {
+		return err
+	}
 	return self.consent(ctx, row.Harness)
 }
 
@@ -159,7 +162,10 @@ func (self *AttachedHarnessHost) checkTask(ctx context.Context, vault *attachedV
 // is no longer reachable. No subsequent approval can reuse this attempt.
 func (self *AttachedHarnessHost) refuse(ctx context.Context, vault *attachedVault, session *attachedHostSession, card *attachedCard, cause error) error {
 	code, reason := "model_refused", "The current model or session policy does not permit this task."
+	refusal, blocked := errors.AsType[*AttachedModelRefusal](cause)
 	switch {
+	case blocked:
+		reason = refusal.reason()
 	case errors.Is(cause, ErrHarnessSessionQueueFull):
 		code, reason = "queue_full", "The session queue is full."
 	case errors.Is(cause, errAttachedDisclosure):
@@ -341,6 +347,11 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 	session.session.Queued = session.waiting()
 	if err := session.hook.RecordStart(ctx, origin); err != nil {
 		return nil, errors.Join(err, self.refuse(ctx, vault, session, card, err))
+	}
+	// The record hook can outlive the previous policy read. Check again
+	// before a start receipt or task text can leave this process.
+	if err := self.checkTask(ctx, vault, session, card); err != nil {
+		return nil, self.refuse(ctx, vault, session, card, err)
 	}
 	if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "started", Path: session.session.Path}, AgentMessageId{}); err != nil {
 		self.release(session, id)

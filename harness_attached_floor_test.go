@@ -9,6 +9,27 @@ import (
 	"testing"
 )
 
+// A recording callback may outlive the last admission. The permission
+// to seal provenance does not let new work through a changed floor.
+func TestAttachedPolicyChangesDuringRecording(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}
+	d.host.eligible = func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error {
+		return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
+	}
+	d.session.hook.RecordStart = func(ctx context.Context, origin AttachedTaskOrigin) error {
+		key.Key.TeeOnly = true
+		return nil
+	}
+	if d.next(t, true) != nil || !key.Key.TeeOnly || len(d.session.tasks) != 0 {
+		t.Fatal("a new receipt bypassed policy")
+	}
+	card := d.card(t)
+	if card.started || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: TEE only is on") {
+		t.Fatalf("wrong final state %s: %q", card.State, card.Reason)
+	}
+}
+
 // A phone has submitted a request through a real signed thread. The laptop
 // changes policy independently before the daemon can hand off any text.
 func TestAttachedQueuedFloorChange(t *testing.T) {
