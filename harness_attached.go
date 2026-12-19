@@ -70,6 +70,9 @@ func (self *agentsPlace) attachedSender(read *AgentMessageRead, personOnly bool)
 	if trust.Deposited || !trust.FromVerified || sender.SidecarId != read.SignerSidecarId || sender.MemberId != self.memberId {
 		return false
 	}
+	if _, enclave := self.authority.EnclaveOf(sender.SidecarId); enclave && !attachedEnclaveMessage(read) {
+		return false
+	}
 	if read.Message.From.Person {
 		return trust.Class == AgentMessageTrustPerson && sender.AgentId == nil && self.attachedWriter(sender.SidecarId, false)
 	}

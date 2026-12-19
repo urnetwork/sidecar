@@ -213,7 +213,7 @@ func (self *AgentsTools) AttachedTask(ctx context.Context, caller *AgentsToolCal
 		}
 		return attachedUntrusted(ctx, caller, matches, fence)
 	}
-	if name != "harness_run_stop" && caller.tainted() {
+	if name != "harness_run_stop" && action.args.Tainted {
 		if caller.Authorize == nil {
 			return nil, ErrAgentSendOutward
 		}
