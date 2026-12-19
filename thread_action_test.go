@@ -346,7 +346,7 @@ func TestThreadDaemonRequiresPersonForEveryBoundary(t *testing.T) {
 	methods := newTestHarnessDaemonMethods(world.world, map[int64]bool{11: true})
 	user := &testHarnessCaller{pid: 17}
 	harness := &testHarnessCaller{pid: 11, confirmed: true}
-	for _, name := range []string{ThreadDaemonList, ThreadDaemonWatch, ThreadDaemonPreview, ThreadDaemonApply, ThreadDaemonFolder, ThreadDaemonFolders, ThreadDaemonPolicies, ThreadDaemonRevoke, ThreadDaemonWeekly, ThreadDaemonAck} {
+	for _, name := range []string{ThreadDaemonList, ThreadDaemonWatch, ThreadDaemonPreview, ThreadDaemonApply, ThreadDaemonFolder, ThreadDaemonFolders, ThreadDaemonFolderCoverage, ThreadDaemonPolicies, ThreadDaemonRevoke, ThreadDaemonWeekly, ThreadDaemonAck} {
 		method := methods[name]
 		if method == nil || !method.Network {
 			t.Fatalf("missing network method %s", name)
