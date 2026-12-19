@@ -31,6 +31,7 @@ type programImportImage struct {
 	switches map[programImportRevision][]ProgramImportSwitch
 }
 
+// Scope reviewed switches to the source and its digest.
 type programImportRevision struct {
 	source string
 	digest ProgramSha256
@@ -70,6 +71,7 @@ type programImportProvider struct {
 	image    *programImportImage
 }
 
+// Resolve import support from this device's enrolled launcher.
 func (self *Sidecar) programImportServices() (*programImportProvider, error) {
 	launch, err := self.EnclaveLauncher()
 	if err != nil {
@@ -102,6 +104,7 @@ func enrolledProgramImports(member *Sidecar, launch *EnclaveLauncher) (*programI
 	return &programImportProvider{programImportLiveProvider: source, programImportRuntimeProvider: source, source: source, host: host, launcher: launch, image: frozen}, nil
 }
 
+// Invalidate the review if the enrolled launcher, provisioner or image inventory changes.
 func (self *programImportProvider) current(member *Sidecar) error {
 	if self == nil || member == nil || self.launcher == nil || self.host == nil || self.image == nil || self.source == nil {
 		return ErrProgramImportUnavailable
@@ -205,6 +208,7 @@ func (self *programImportOwner) GatewayModel(ctx context.Context, harness, task,
 	return name, self.current(ctx)
 }
 
+// Check the name, repository, monthly ceiling and permission to create a remote enclave.
 func (self *programImportOwner) AllowProgram(ctx context.Context, name, repo string, budget uint64) error {
 	if err := self.current(ctx); err != nil {
 		return err
@@ -226,6 +230,7 @@ func (self *programImportOwner) AllowProgram(ctx context.Context, name, repo str
 	return self.current(ctx)
 }
 
+// Copy the enrolled image's skill list so a caller cannot change the review.
 func (self *programImportOwner) ImageSkills(ctx context.Context) []string {
 	if self.current(ctx) != nil {
 		return nil
@@ -233,6 +238,7 @@ func (self *programImportOwner) ImageSkills(ctx context.Context) []string {
 	return slices.Clone(self.provider.image.skills)
 }
 
+// Return a copy of the reviewed switches for this exact source and digest.
 func (self *programImportOwner) ImportSwitches(ctx context.Context, source string, digest ProgramSha256) []ProgramImportSwitch {
 	if self.current(ctx) != nil {
 		return nil
@@ -240,6 +246,7 @@ func (self *programImportOwner) ImportSwitches(ctx context.Context, source strin
 	return slices.Clone(self.provider.image.switches[programImportRevision{source: source, digest: digest}])
 }
 
+// Expose the member's policy only while the owner can read the installation.
 func (self *programImportOwner) FeaturedPolicyGate() *ComputePolicyGate {
 	if self.readable(context.Background()) != nil {
 		return nil

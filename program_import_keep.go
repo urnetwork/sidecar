@@ -53,7 +53,7 @@ func (self *ProgramImportNoticeScope) notice(ref *ProgramImportReference, warnin
 		Version   Id                        `json:"version"`
 		Reference ProgramSha256             `json:"reference"`
 		Warning   *ProgramFeaturedDelisting `json:"warning"`
-	}{self.MemberId, self.DeviceId, self.EntryId, identity, warning}
+	}{Member: self.MemberId, Device: self.DeviceId, Version: self.EntryId, Reference: identity, Warning: warning}
 	raw, err := programCanonicalJson(binding)
 	if err != nil {
 		return nil, nil, err

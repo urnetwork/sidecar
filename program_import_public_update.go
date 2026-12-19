@@ -174,6 +174,7 @@ func programImportComparison(data []byte, source *importSource, previous, next s
 	return entries, nil
 }
 
+// Check the forge comparison against both revisions and the import size limits.
 func (self *programImportOwner) ImportCommits(ctx context.Context, source, previous, next string) ([]ProgramImportCommit, error) {
 	target, err := programImportCompareURL(source, previous, next)
 	if err != nil {
