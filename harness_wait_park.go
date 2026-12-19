@@ -192,6 +192,7 @@ func (self *HarnessRun) ParkUnderFor(row string, limit time.Duration) error {
 
 // One parked call and what remaking it needs.
 type harnessParkedCall struct {
+	calendar *calendarParkedSource
 	// The first registered kind 31 wait stays personal even if the
 	// original effect subsequently needs its own independent approval.
 	failedDelivery *HarnessReview
@@ -337,6 +338,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	}
 	pending, cancel := context.WithCancel(agent.lifeCtx)
 	entry := &harnessParkedCall{
+		calendar:   captureCalendarParkedSource(agent, tool),
 		mailOrigin: call.mailOrigin, mailPending: call.mailPending,
 		reviewRequired: call.reviewRequired, review: call.review,
 		enclaveLaunch: call.enclaveLaunch,
@@ -599,6 +601,9 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			result.text = ran.result.Text
 			result.keep = ran.keep
 			result.untrusted = ran.result.Trust == HarnessToolUntrusted
+			if result.keep && entry.calendar != nil {
+				result.calendarProposals = entry.agent.bindCalendarProposals(entry.tool, result, ran.result.calendarProposals)
+			}
 		}
 		return result
 	}
@@ -689,7 +694,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		self.emit(entry.agent.id, newHarnessParkedEvent(HarnessEventCallResumed, &view))
 		self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s) changed what it would do since the person saw it, "+
 			"so it did not run: it waits on a new approval showing what changed, %s.", entry.toolCall.Id, entry.toolCall.Name,
-			view.WaitingOn))
+			view.WaitingOn), nil)
 		return false
 	case err != nil:
 		if !entry.timer.available() {
@@ -702,8 +707,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	if answer.keep {
 		text = answer.text
 	}
-	self.settle(ctx, entry, HarnessParkedRan, succeeded+harnessParkedResultText(text,
-		self.harness.settings.ParkedResultByteCount))
+	self.settleWithCalendar(ctx, entry, HarnessParkedRan, succeeded+harnessParkedResultText(text,
+		self.harness.settings.ParkedResultByteCount), answer.calendarProposals)
 	return true
 }
 
@@ -721,6 +726,11 @@ func harnessParkedResultText(text string, limit int) string {
 
 // Ends entry with outcome: call_resumed, and the message.
 func (self *harnessParkedCalls) settle(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string) {
+	self.settleWithCalendar(ctx, entry, outcome, what, nil)
+}
+
+// Only a kept, verified result can accompany the one message reporting the final outcome.
+func (self *harnessParkedCalls) settleWithCalendar(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string, proposals *calendarProposalProjection) {
 	self.stateLock.Lock()
 	if entry.view.Outcome == HarnessParkedWithdrawn {
 		self.stateLock.Unlock()
@@ -734,18 +744,21 @@ func (self *harnessParkedCalls) settle(ctx context.Context, entry *harnessParked
 	if limit {
 		return
 	}
-	self.tell(ctx, entry, fmt.Sprintf("[sidecar] Your call %s (%s, which waited on %s): %s", entry.toolCall.Id,
-		entry.toolCall.Name, view.WaitingOn, what))
+	text := fmt.Sprintf("[sidecar] Your call %s (%s, which waited on %s): %s", entry.toolCall.Id,
+		entry.toolCall.Name, view.WaitingOn, what)
+	self.tell(ctx, entry, text, entry.calendar.delivery(view, text, proposals))
 }
 
 // Tells the agent between turns, logging a message that does not reach it.
-func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCall, text string) {
+func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCall, text string, calendar *calendarParkedDelivery) {
 	// The call_resumed event is the receipt. Do not launch another
 	// turn to report an independent verdict or a person's decision.
 	if entry.failedDelivery != nil || ctx.Err() != nil {
 		return
 	}
-	if err := entry.agent.deliverLater(ctx, text); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
+	agent := entry.agent
+	origin := HarnessRunOrigin(agent.run.Id(), agent.id, agent.run.Tainted())
+	if err := agent.deliverWake(ctx, &harnessQueued{wake: true, origin: origin, text: text, calendar: calendar}); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 		self.harness.log.Warningf("[harness]a parked call's result did not reach its agent: %v", err)
 	}
 }

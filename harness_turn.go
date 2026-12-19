@@ -159,9 +159,8 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.startMeter(entry.Timestamp())
 	self.startAmplifier()
 	self.recordOutcome(self.jobs.consume(input.job))
-	self.emit(NewHarnessMessageStartEvent(message))
-	self.emit(NewHarnessMessageEndEvent(message))
-	newMessages = append(newMessages, message)
+	seq := self.emitDeliveredMessage(message, &newMessages)
+	input.calendar.publish(ctx, self, input.origin, message, seq)
 	if plan {
 		if err := self.beginPlan(ctx, &newMessages); err != nil {
 			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
@@ -391,16 +390,21 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 			self.startAmplifier()
 		}
 		self.recordOutcome(self.jobs.consume(item.job))
-		self.emitDeliveredMessage(message, newMessages)
+		seq := self.emitDeliveredMessage(message, newMessages)
+		item.calendar.publish(ctx, self, item.origin, message, seq)
 	}
 	return nil
 }
 
-// Emits a steering message once it is in the journal.
-func (self *harnessAgent) emitDeliveredMessage(message *HarnessPiMessage, newMessages *[]*HarnessPiMessage) {
+// Return the original message_end stamp only after the message is in the journal.
+func (self *harnessAgent) emitDeliveredMessage(message *HarnessPiMessage, newMessages *[]*HarnessPiMessage) uint64 {
 	self.emit(NewHarnessMessageStartEvent(message))
-	self.emit(NewHarnessMessageEndEvent(message))
+	seq, err := self.harness.publishEventByOrigin(self.id, NewHarnessMessageEndEvent(message), nil, false, false)
+	if err != nil {
+		self.harness.log.Warningf("[harness]an event did not emit: %v", err)
+	}
 	*newMessages = append(*newMessages, message)
+	return seq
 }
 
 // The turns of one run, from a fresh prompt or from where a pause left them, until no work remains: what it came to.
