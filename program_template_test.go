@@ -161,11 +161,15 @@ func TestProgramTemplateLockAdditions(t *testing.T) {
 		}
 	}
 	source := `{"lockfileVersion":3,"packages":{"":{"name":"acme"}}}`
-	updated := `{"lockfileVersion":3,"packages":{"":{"name":"acme"},"node_modules/new":{"version":"1.0.0","resolved":"https://registry.npmjs.org/new/-/new-1.0.0.tgz","integrity":"sha512-` + strings.Repeat("A", 86) + `=="}}}`
+	updated := `{"lockfileVersion":3,"packages":{"":{"name":"acme"},"node_modules/new":{"version":"1.0.0","resolved":"` + templateNpmRegistry + `new/-/new-1.0.0.tgz","integrity":"sha512-` + strings.Repeat("A", 86) + `=="}}}`
 	if !templateLockAddsOnly("package-lock.json", source, updated) {
 		t.Fatal("npm addition refused")
 	}
-	for _, bad := range []string{strings.Replace(updated, "acme", "changed", 1), strings.Replace(updated, `"version"`, `"hasInstallScript":true,"version"`, 1)} {
+	for _, bad := range []string{
+		strings.Replace(updated, "acme", "changed", 1),
+		strings.Replace(updated, `"version"`, `"hasInstallScript":true,"version"`, 1),
+		strings.Replace(updated, templateNpmRegistry, "https://registry.example/", 1),
+	} {
 		if templateLockAddsOnly("package-lock.json", source, bad) {
 			t.Fatal("accepted changed npm lock")
 		}

@@ -237,6 +237,10 @@ func defaultCurveUses() map[string]curveUse {
 			row: "presence",
 			why: "the browser authenticator's presence key, a P-256 point, beside the deciding device's double signature",
 		},
+		"presence_credential.go p-256": {
+			row: "presence",
+			why: "checks the current device's WebAuthn public key before listing its live presence key ID (D-MCP-43)",
+		},
 		"protocol/bridge/delegation.go ed25519": {
 			row: "session",
 			why: "a window delegation's window_client_public_key, a ClientKey: connect's own ClientKey proof, on which nothing rests alone",

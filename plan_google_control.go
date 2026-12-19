@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// The sign-in relay accepts only this exact accounts host, without port or suffix.
+const googlePlanSignInHost = "accounts.google.com"
+
 // The sign-in address printed by the pinned release. Never use a page
 // URL, a redirect given by the requesting app or an install command here.
 func googlePlanSignInUrl(text string) bool {
@@ -24,7 +27,7 @@ func googlePlanSignInUrl(text string) bool {
 	if err != nil || query.Has("code") || query.Has("access_token") || query.Has("refresh_token") || query.Has("id_token") {
 		return false
 	}
-	return address.Scheme == "https" && address.Host == "accounts.google.com" &&
+	return address.Scheme == "https" && address.Host == googlePlanSignInHost &&
 		address.User == nil && address.Fragment == "" && address.Path != "" && !strings.ContainsAny(text, "\r\n\t")
 }
 

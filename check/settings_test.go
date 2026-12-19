@@ -268,6 +268,8 @@ func defaultCheckSettings() *checkSettings {
 		sidecarPageExcludedComputeFiles: map[string]string{},
 
 		generatedFileTests: map[string]string{
+			// Appendix K's wait register, checked against the table and its decided amendments.
+			"harness_wait_register.go": "TestHarnessWaitRegisterIsCurrent",
 			// mail_operators.yml's list as Go (plan-MAIL-small-readings#18)
 			"mail_operators_gen.go": "TestMailOperatorsGenIsCurrent",
 			// HTML's named character references as Go, from testdata/index/conformance/entities.json (DESIGN-DETAILS 11.2.6)
