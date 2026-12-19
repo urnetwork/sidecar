@@ -28,6 +28,13 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
+// With a thread store, the guided agent receives the open work instructions (§36.10).
+const testHarnessModeThreads = `Before you finish, account for what you leave. Put every question for the person through ask_person,
+never only in your last message. In your last plan, mark each of the person's asks answered, saying
+where, or file it. Work you leave unmerged, a branch, a stash, or changes not committed or not pushed,
+is finished only if the task asked for that; otherwise file it with thread_file and say why it's left.
+Never merge, push or delete work just to clear the list: the person decides with Finish or Drop.`
+
 // The lean prompt, verbatim from DESIGN-COMPUTE §7.4: a lean agent's skill section holds it after the salt line and
 // before the sidecar skill.
 const testHarnessModeLeanPrompt = `You are an agent in the sidecar Harness: a loop that sends this conversation to you, runs the tools you
@@ -602,7 +609,7 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 		systemOf(testHarnessModeLeanPrompt+"\n\n"+skillText, leanTools), leanTools, make([]int, testHarnessModeMaxTurns))
 	// five worked turns, a reminder, one more, the second and last
 	run("guided-agent", testHarnessModeGuidedName, testHarnessModeGuidedPin, sidecar.HarnessModeGuided,
-		systemOf(skillText, guidedTools), guidedTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
+		systemOf(testHarnessModeThreads+"\n\n"+skillText, guidedTools), guidedTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
 
 	// a lean agent loads a tool at the terminal (HARNESS-MODES's runtime contracts): its model calls tools_load for
 	// find, a guided-set tool the lean set leaves out, and find in the same batch, which is not declared yet; the next
