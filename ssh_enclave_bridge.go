@@ -30,9 +30,24 @@ type EnclaveSshBinding struct {
 	commands  sshCommandHost
 }
 
-// Bind to the actual measured boot, including the public host key it
-// generated. Indexers cannot reserve a Harness endpoint.
-func (self *Sidecar) NewEnclaveSshBinding(ctx context.Context, guest *EnclaveGuest, joined *EnclaveGuestJoined) (*EnclaveSshBinding, error) {
+// Both launch paths answer daemon challenges through the same measured
+// state that signs a session challenge for the bridge.
+type EnclaveEvidenceSource interface {
+	Evidence(context.Context, []byte) (*protocol.EnclaveEvidenceAnswer, error)
+}
+
+// Only the two measured boot paths can supply the host key and nonce
+// history. An evidence responder alone cannot reserve an endpoint.
+func (self *Sidecar) NewEnclaveSshBinding(ctx context.Context, source EnclaveEvidenceSource, joined *EnclaveGuestJoined) (*EnclaveSshBinding, error) {
+	var guest *EnclaveGuest
+	switch boot := source.(type) {
+	case *EnclaveGuest:
+		guest = boot
+	case *EnclaveGuestCloud:
+		if boot != nil {
+			guest = boot.guest
+		}
+	}
 	if self == nil || guest == nil || joined == nil || joined.SidecarId == (Id{}) ||
 		joined.Bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS || ctx.Err() != nil {
 		return nil, ErrEnclaveDaemonUnavailable

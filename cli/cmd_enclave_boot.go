@@ -59,9 +59,7 @@ const (
 type urEnclaveBootState struct {
 	Instance *sidecar.SidecarInstance
 	Sidecar  *sidecar.Sidecar
-	Guest    interface {
-		Evidence(context.Context, []byte) (*protocol.EnclaveEvidenceAnswer, error)
-	}
+	Guest    sidecar.EnclaveEvidenceSource
 	// The one follower that authenticated the own-cloud settings exchange.
 	Follower *sidecar.SidecarConfigFollower
 	Firewall *sidecar.EnclaveHostFirewall
