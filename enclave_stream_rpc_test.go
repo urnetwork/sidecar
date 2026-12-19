@@ -1,5 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
+// Exercise the fixed-size relay and the negotiated SSH origin using the
+// same RPC framing as the guest and the host.
 package sidecar
 
 import (
