@@ -545,6 +545,11 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		}
 		return true
 	}
+	// Remaking bypasses invokeCall. The approval and the invocation keys cannot
+	// prove a suspended device still holds the session after another device took over.
+	if entry.agent.lease != nil && !entry.agent.sessionHeld(ctx) {
+		return true
+	}
 	if !self.harness.clock.Now().Before(entry.view.Expires) {
 		self.settle(ctx, entry, HarnessParkedExpired, expired)
 		return true
@@ -757,6 +762,10 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 		return
 	}
 	agent := entry.agent
+	// A denial can also wake a suspended agent, without going through remake.
+	if agent.lease != nil && !agent.sessionHeld(ctx) {
+		return
+	}
 	origin := HarnessRunOrigin(agent.run.Id(), agent.id, agent.run.Tainted())
 	if err := agent.deliverWake(ctx, &harnessQueued{wake: true, origin: origin, text: text, calendar: calendar}); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 		self.harness.log.Warningf("[harness]a parked call's result did not reach its agent: %v", err)
