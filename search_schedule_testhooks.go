@@ -351,21 +351,22 @@ func (self *SearchTestWorld) writeShards(ctx context.Context, store indexRefStor
 			})
 		}
 	}
-	return self.commitShards(ctx, store, at, partition, shardDocuments)
+	root := (&indexView{repoKind: self.kind}).writeRoot()
+	return self.commitShards(ctx, store, at, partition, shardDocuments, root)
 }
 
 // File and mail fixtures commit the same signed shards in doc key order.
-func (self *SearchTestWorld) commitShards(ctx context.Context, store indexRefStore, at time.Time, partition *SearchTestPartition, shardDocuments []*indexShardDocument) error {
+func (self *SearchTestWorld) commitShards(ctx context.Context, store indexRefStore, at time.Time, partition *SearchTestPartition, shardDocuments []*indexShardDocument, root *indexViewRoot) error {
 	slices.SortFunc(shardDocuments, func(a *indexShardDocument, b *indexShardDocument) int {
 		return bytes.Compare(a.key[:], b.key[:])
 	})
 	header := func() *protocol.IndexFileHeader {
 		if partition.All {
-			header := indexNewFileHeader(indexFileAllShard, indexLinkedTables())
+			header := root.newFileHeader(indexFileAllShard, indexLinkedTables())
 			header.PadGeneration = self.padKey.generation
 			return header
 		}
-		header := indexNewFileHeader(indexFileBucketShard, indexLinkedTables())
+		header := root.newFileHeader(indexFileBucketShard, indexLinkedTables())
 		header.BucketStartDay = partition.StartDay
 		header.BucketDays = indexDefaultWindowDays
 		header.PadGeneration = self.padKey.generation
@@ -392,10 +393,10 @@ func (self *SearchTestWorld) commitShards(ctx context.Context, store indexRefSto
 			return err
 		}
 		n := uint32(len(manifest.Shards))
-		path := self.paths().allShard(n)
+		path := root.paths.allShard(n)
 		shard := &protocol.IndexShard{N: n, Docs: uint32(len(batch))}
 		if !partition.All {
-			path = self.paths().bucketShard(partition.StartDay, n)
+			path = root.paths.bucketShard(partition.StartDay, n)
 		} else {
 			first, last := indexDayOf(int64(batch[0].timeSeconds)*1000), indexDayOf(int64(batch[0].timeSeconds)*1000)
 			for _, document := range batch {
@@ -413,9 +414,9 @@ func (self *SearchTestWorld) commitShards(ctx context.Context, store indexRefSto
 			return err
 		}
 	}
-	manifestPath := self.paths().bucketManifest(partition.StartDay)
+	manifestPath := root.paths.bucketManifest(partition.StartDay)
 	if partition.All {
-		manifestPath = self.paths().allManifest()
+		manifestPath = root.paths.allManifest()
 	}
 	encoded, err := indexMarshalSmall(manifest)
 	if err != nil {

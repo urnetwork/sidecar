@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // What an installed index writer judges and may do.
@@ -146,8 +148,26 @@ func WriteSearchTestEvsMailArchive(ctx context.Context, repo *EvsRepo, throughDa
 	return writeSearchTestEvsArchive(ctx, repo, nil, throughDay, nil, batches)
 }
 
+// Only a mail repo takes extracted mail. File previews cannot stand in
+// for a masked posting under the current mail root.
+func searchTestArchiveRoot(kind protocol.RepoKind, groupInbox bool, mail bool) (*indexViewRoot, error) {
+	root := (&indexView{repoKind: kind, groupInbox: groupInbox}).writeRoot()
+	if (root.number == indexMailRootNumber) != mail {
+		return nil, errors.New("archive rows do not match the repo")
+	}
+	return root, nil
+}
+
 // The writer signs each archive with the live repo key.
 func writeSearchTestEvsArchive(ctx context.Context, repo *EvsRepo, refName []byte, throughDay uint32, documents []*SearchTestDocument, batches []*SearchTestMailBatch) error {
+	kind, groupInbox, err := repo.indexRepoKind()
+	if err != nil {
+		return err
+	}
+	root, err := searchTestArchiveRoot(kind, groupInbox, len(batches) > 0)
+	if err != nil {
+		return err
+	}
 	store := newIndexEvsStore(repo, refName, false)
 	refId, err := store.refId(ctx)
 	if err != nil {
@@ -178,7 +198,7 @@ func writeSearchTestEvsArchive(ctx context.Context, repo *EvsRepo, refName []byt
 		if err != nil {
 			return err
 		}
-		return fixture.commitShards(ctx, store, repo.client.clock.Now(), partition, shards)
+		return fixture.commitShards(ctx, store, repo.client.clock.Now(), partition, shards, root)
 	}
 	return fixture.writeShards(ctx, store, repo.client.clock.Now(), partition, documents, nil)
 }
