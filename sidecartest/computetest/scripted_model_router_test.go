@@ -289,7 +289,9 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 		t.Fatalf("the reply was %q", reply)
 	}
 	contextTokens := uint64(20)
-	wantMeter := &sidecar.HarnessTurnMeter{PromptTurn: 1, TurnCap: 100, Turn: 1, ContextTokens: &contextTokens,
+	// The fake clock never advances. Keep both typed receipts and their
+	// rendered part accountable for the measured zero interval.
+	wantMeter := &sidecar.HarnessTurnMeter{Parallel: &sidecar.HarnessParallelMeter{}, PromptTurn: 1, TurnCap: 100, Turn: 1, ContextTokens: &contextTokens,
 		ContextWindow:  32 * 1024,
 		RunInputTokens: 20, RunOutputTokens: 5, Billing: "local"}
 	if !reflect.DeepEqual(resultMeter, wantMeter) || !reflect.DeepEqual(usageMeter, wantMeter) {
@@ -345,7 +347,7 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 	if original == nil || original.Kind != sidecar.InferPartText || original.Text != "the answer is 42" {
 		t.Fatalf("the original tool part changed: %+v", original)
 	}
-	const wantMeterPart = "\n[sidecar] turn 1 of 100 | context 20 of 32.8K | in 20 (cached 0, 0%) out 5 | local, no charge | 0 s"
+	const wantMeterPart = "\n[sidecar] turn 1 of 100 | context 20 of 32.8K | in 20 (cached 0, 0%) out 5 | local, no charge | 0 s | parallel 0.0"
 	if meter == nil || meter.Kind != sidecar.InferPartText || meter.Text != wantMeterPart {
 		t.Fatalf("the Harness's meter is not a separate tool-result part: %+v", meter)
 	}
