@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The common report format used by the SMTP intake and
 // the on-device reader. Only a reader supplies a repository drop key.
 package sidecar

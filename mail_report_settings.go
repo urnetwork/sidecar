@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Common intake and device bounds for a single report.
 package sidecar
 
