@@ -5,6 +5,7 @@ package fault
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -19,6 +20,36 @@ func fs17Run(t *testing.T, builder Builder) {
 	defer net.Close()
 	if result := Run(t.Context(), builder(net), net); result.Err != nil {
 		t.Fatalf("%s", result)
+	}
+}
+
+// Neither a fetch's relative timeout nor a scheduled callback at the same
+// instant proves that the proof request has armed its wait. A canceled context
+// makes the absence check immediate without advancing the fake clock.
+func TestFs17TimeoutWaitsForTheProofRequestDeadline(t *testing.T) {
+	net := sidecartest.NewNet(t.Context(), nil)
+	defer net.Close()
+	start := net.Clock().Now()
+	at := start.Add(fs17Settings.HeadCheckTimeout)
+	net.Clock().After(fs17Settings.HeadCheckTimeout)
+	net.Clock().AfterFuncAt(at, func() {})
+	timeout := fs17CallTimesOut("d")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := timeout.Action(ctx, net); !errors.Is(err, context.Canceled) || !net.Clock().Now().Equal(start) {
+		t.Fatalf("moved without a request: clock %s, error %v", net.Clock().Now(), err)
+	}
+	deadline := net.Clock().AfterAt(at)
+	if err := timeout.Action(t.Context(), net); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case fired := <-deadline:
+		if !fired.Equal(at) || !net.Clock().Now().Equal(at) {
+			t.Fatalf("deadline %s, clock %s, want %s", fired, net.Clock().Now(), at)
+		}
+	default:
+		t.Fatal("request deadline did not fire")
 	}
 }
 

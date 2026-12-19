@@ -74,6 +74,9 @@ type BridgeCompileLocal struct {
 	// targets Sidecar.SignWindowDelegation signs for. A daemon's component sets it; a VPN component runs no egress
 	// (owner decision 197), leaves it false, and so signs for none of them.
 	LinkComputeExits bool
+	// Named devices the person selected for model calls. The compile still requires
+	// an internet route permission and a current exit advertisement for each one.
+	ModelExitIds []Id
 	// The consuming device proves it handles the separate restricted SSH policy (QD-2105).
 	DedicatedHarness bool
 	// The sources whose reach the compile answers, nil for every sidecar's: a listeners viewer's badge compiles a host's

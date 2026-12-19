@@ -253,19 +253,6 @@ func (self *Sidecar) computeConfigMemberNames(ctx context.Context) (map[Id]strin
 	return names, nil
 }
 
-// The client names the config's head gives (§7.7).
-func (self *Sidecar) computeConfigSidecarNames(ctx context.Context) (map[Id]string, error) {
-	state, head, ok := self.computeConfigHead()
-	if !ok {
-		return map[Id]string{}, nil
-	}
-	table, err := head.Names()
-	if err != nil {
-		return nil, err
-	}
-	return ConfigNames(table, state.Rows().GetSidecars(), state.TeamScopeLabels())
-}
-
 // The catalog this device sees, each canonical name, alias and search id of each entry, a local or TEE entry's
 // vouched for by a signed source (the release's manifest, the signed policy), a direct entry's and a search
 // endpoint's not (§9.13).

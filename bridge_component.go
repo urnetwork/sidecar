@@ -183,6 +183,8 @@ type BridgeComponentArgs struct {
 	RepoKeyAt func(generation uint64) *EvsRepoKey
 	// AclFollower's local policy, nil with no document or before it compiles.
 	AclLocal func() *AclLocalPolicy
+	// Devices selected by name in the person's model settings, nil for none.
+	ModelExitIds func(context.Context) []Id
 	// Takes every advertiser's subnet routes in force at each state the component compiles that the device role then
 	// holds in force, for the host's AclEngine (AclEngine.InstallRoutes; owner decision 575), so ur bridge's previews
 	// and MCP's acl_check answer a route rule that names no prefix by the routes the device role enforces: a state the
@@ -260,6 +262,8 @@ type BridgeComponent struct {
 
 	// work run hands its goroutine: a device role, a catch-up's request
 	requests chan func()
+	// Local selection changes share the compile's normal coalescing and rate limit.
+	modelExitsChanged chan time.Time
 	// moves when the entry callback adds to pending
 	tip          *MonitorValue[uint64]
 	removeEntry  func()
@@ -335,20 +339,21 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 	}
 	cancelCtx, cancel := context.WithCancel(ctx)
 	self := &BridgeComponent{
-		args:         args,
-		settings:     settings,
-		clock:        clock,
-		log:          loggerOrDefault(args.Log),
-		ctx:          cancelCtx,
-		cancel:       cancel,
-		done:         make(chan struct{}),
-		requests:     make(chan func()),
-		tip:          NewMonitorValue[uint64](0),
-		bindings:     NewBridgeBindingCache(settings.BindingRetainTimeout, settings.BindingMaxCount),
-		bindingsWake: make(chan struct{}, 1),
-		bindingsDone: make(chan struct{}),
-		compileRetry: settings.CompileRetryInterval,
-		parts:        args.parts,
+		args:              args,
+		settings:          settings,
+		clock:             clock,
+		log:               loggerOrDefault(args.Log),
+		ctx:               cancelCtx,
+		cancel:            cancel,
+		done:              make(chan struct{}),
+		requests:          make(chan func()),
+		modelExitsChanged: make(chan time.Time, 1),
+		tip:               NewMonitorValue[uint64](0),
+		bindings:          NewBridgeBindingCache(settings.BindingRetainTimeout, settings.BindingMaxCount),
+		bindingsWake:      make(chan struct{}, 1),
+		bindingsDone:      make(chan struct{}),
+		compileRetry:      settings.CompileRetryInterval,
+		parts:             args.parts,
 	}
 	if self.parts == nil {
 		self.parts = defaultBridgeProviderParts(settings)
@@ -759,11 +764,25 @@ func (self *BridgeComponent) run() {
 		case work := <-self.requests:
 			work()
 		case <-tipChanged:
+		case at := <-self.modelExitsChanged:
+			self.wantCompileAt(at)
 		case at := <-pairedChanged:
 			self.holdPairedReach(self.currentSink())
 			self.wantCompileAt(at)
 		case <-compileAt:
 		}
+	}
+}
+
+// Request a fresh read of the person's selections. A write or an unavailable
+// named target can signal while the bridge is already compiling.
+func (self *BridgeComponent) RefreshModelExits() {
+	if self == nil || self.args.ModelExitIds == nil {
+		return
+	}
+	select {
+	case self.modelExitsChanged <- self.clock.Now():
+	default:
 	}
 }
 
@@ -1006,6 +1025,9 @@ func (self *BridgeComponent) compileNow() {
 			// a daemon's egress leaves by the compute block's exits under exits (QD-1478)
 			LinkComputeExits: true,
 			DedicatedHarness: bridgeSupportsDedicatedHarness(sink),
+		}
+		if self.args.ModelExitIds != nil {
+			local.ModelExitIds = self.args.ModelExitIds(ctx)
 		}
 		if self.args.DaemonListeners != nil {
 			local.DaemonListeners = self.args.DaemonListeners()

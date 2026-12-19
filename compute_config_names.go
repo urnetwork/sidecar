@@ -1,10 +1,13 @@
 //go:build !ios_extension && !sidecar_http
 
-// The cached display names and state must describe the same head
-// on native devices and on the page.
+// The model exit selector and the native spend view use the same verified
+// names, including the names a page can use to choose a device (§30.8).
 package sidecar
 
-import "bytes"
+import (
+	"bytes"
+	"context"
+)
 
 // The verified config state and the head its base names, cached on this device, for the config's names; false while
 // either is not held, or the log is forked.
@@ -30,4 +33,17 @@ func (self *Sidecar) computeConfigHead() (*ConfigState, *ConfigHead, bool) {
 		}
 	}
 	return state, head, head != nil
+}
+
+// The client names the config's head gives (§7.7).
+func (self *Sidecar) computeConfigSidecarNames(ctx context.Context) (map[Id]string, error) {
+	state, head, ok := self.computeConfigHead()
+	if !ok {
+		return map[Id]string{}, nil
+	}
+	table, err := head.Names()
+	if err != nil {
+		return nil, err
+	}
+	return ConfigNames(table, state.Rows().GetSidecars(), state.TeamScopeLabels())
 }

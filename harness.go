@@ -118,6 +118,8 @@ type HarnessJournalNode struct {
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built
 // in, whether its details said keep: false, which only a built-in's honors, and SRCH's stub of a web search.
 type HarnessJournalTool struct {
+	// In-memory links for this execution only.
+	files      *fileCallActivity
 	Name       string
 	BuiltIn    bool
 	KeepFalse  bool
