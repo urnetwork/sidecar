@@ -15,7 +15,7 @@ const (
 	harnessCacheLongerKey  = "cache_longer"
 	HarnessCacheLongerAuto = "auto"
 	HarnessCacheLongerOff  = "off"
-	HarnessCacheLongerLine = "Keeps a cached prompt at a provider up to an hour where that saves money. OpenAI may keep it up to 24 hours in GPU-local storage and Gemini up to 12 hours on SSD on their own. Off asks them for the shortest."
+	HarnessCacheLongerLine = "Keeps a cached prompt at a provider up to an hour where that saves money. OpenAI may keep it up to 24 hours in GPU-local storage and Gemini up to 12 hours on SSD on their own; Off asks them for the shortest."
 )
 
 // Unknown values and unreadable settings allow only the shortest retention.

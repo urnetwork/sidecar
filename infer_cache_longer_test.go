@@ -113,7 +113,7 @@ func TestInferCacheLongerDaemon(t *testing.T) {
 	}
 	off := HarnessCacheLongerOff
 	after, err := core.InferSetModels(t.Context(), &InferModelsChange{CacheLonger: &off})
-	if err != nil || after.CacheLonger != off || after.CacheLongerLine == "" {
+	if err != nil || after.CacheLonger != off || after.CacheLongerLine != HarnessCacheLongerLine {
 		t.Fatalf("confirmed app choice %v %v", after, err)
 	}
 	if got := core.HarnessCacheLonger(t.Context()); got != HarnessCacheLongerOff {
