@@ -4,7 +4,11 @@
 // a wait from another socket, a reused terminal or a different relay.
 package mcp
 
-import "github.com/urnetwork/sidecar"
+import (
+	"context"
+
+	"github.com/urnetwork/sidecar"
+)
 
 // A request is outstanding until the bounded poll returns and the hook
 // path has been restored. An uncertain call cannot be repeated.
@@ -17,11 +21,24 @@ type attachedWatchConnection struct {
 	closed  bool
 }
 
+// Only the first request binds an owner. Renewals reuse the original
+// checked image, directory and login through the host's watcher.
+func (self *mcpAttachedBindings) appOwner(ctx context.Context, relay *sidecar.AttachedHarnessRelay) (sidecar.AttachedAppCommand, error) {
+	owner, err := self.commands.Bind(ctx, relay, "sidecar")
+	app, ok := owner.(sidecar.AttachedAppCommand)
+	if err != nil || !ok || app.Session() == "" || app.Directory() == "" {
+		return nil, errHookTaskUnavailable
+	}
+	return app, nil
+}
+
 // Bind the App without accepting a conversation from the command line.
 // Renewals on either protocol repeat the exact session learned on that
 // connection. An ordinary monitor may narrow its first lookup by session.
 func (self *mcpAttachedBindings) claimWatch(done <-chan struct{}, relay *sidecar.AttachedHarnessRelay, request *HookTaskRequest) (*attachedWatchConnection, error) {
-	if done == nil || relay == nil || request == nil || request.Sidecar && (relay.Binary != "agy" || self.appOwner == nil) {
+	if done == nil || relay == nil || request == nil ||
+		request.Sidecar && (request.Version != 2 || request.Wait || relay.Binary != "agy" || self.commands.release(relay, "sidecar") == nil) ||
+		!request.Sidecar && (request.Version != 1 || !request.Wait) {
 		return nil, errHookTaskUnavailable
 	}
 	self.stateLock.Lock()

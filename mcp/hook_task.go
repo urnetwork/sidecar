@@ -123,7 +123,11 @@ func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, r
 	if connection.watch != nil {
 		watch, err = connection.watch.Renew(ctx)
 	} else if request.Sidecar {
-		watch, err = host.BeginAppWatch(ctx, relay, request.Session, self.attached.appOwner)
+		app, bindErr := self.attached.appOwner(ctx, relay)
+		if bindErr != nil {
+			return nil, errHookTaskUnavailable
+		}
+		watch, err = host.BeginAppWatch(ctx, relay, "", app)
 	} else {
 		watch, err = host.BeginWatch(ctx, relay, request.Session)
 	}

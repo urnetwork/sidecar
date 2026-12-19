@@ -245,6 +245,8 @@ func NewMcpServer(daemon McpDaemon, settings *McpServerSettings) *McpServer {
 		serverSessions:      map[*gomcp.ServerSession]*McpSession{},
 	}
 	self.binder = newRunBinder(self)
+	self.attached.commands = newAttachedSessionCommands(processes)
+	self.attached.commands.binder = self.binder
 	registered := func() McpClaimsInstructions {
 		mcpClaimsInstructionsRegistered.stateLock.Lock()
 		defer mcpClaimsInstructionsRegistered.stateLock.Unlock()

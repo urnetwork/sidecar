@@ -40,12 +40,13 @@ const agyHookHarness = "agy"
 // so `ur install` refuses it as not in this release, while `ur hook agy` and the daemon read its events.
 func init() {
 	registerMcpHarness(mcpHarness{
-		name:        "Antigravity",
-		hook:        &agyHookAdapter{},
-		hookAnswer:  AgyHookAnswer,
-		install:     &agyInstallAdapter{},
-		ownModels:   "the models Google serves it",
-		installNote: "Antigravity's CLI, App and IDE share ~/.gemini/config, so this one install covers all three\n",
+		name:       "Antigravity",
+		hook:       &agyHookAdapter{},
+		hookAnswer: AgyHookAnswer,
+		install:    &agyInstallAdapter{},
+		ownModels:  "the models Google serves it",
+		installNote: "Antigravity's CLI, App and IDE share ~/.gemini/config, so this one install covers all three.\n" +
+			"The optional App companion would keep a background process running to deliver approved tasks to the current conversation. This install leaves it off.\n",
 		// no evidence event until §16.6 names one (harness-plan-evidence-events)
 		toolInputOutput: agyToolInputOutput,
 		telemetryNone:   "§16.7 names no OpenTelemetry exporter setting of Antigravity's, so its model calls are not recorded",

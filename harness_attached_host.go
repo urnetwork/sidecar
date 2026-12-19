@@ -34,8 +34,10 @@ type AttachedHarnessRelay struct {
 // model on a later status event leaves the current model unchanged.
 type AttachedHarnessHook struct {
 	// Reported on the verified local adapter. No choice from a caller can add to this list.
-	Models       []AttachedHarnessModel
-	RestoreModel bool
+	ModelPath     string
+	ModelsCurrent func(context.Context) bool
+	Models        []AttachedHarnessModel
+	RestoreModel  bool
 	// Verified working directory and actual permission ceiling.
 	Directory string
 	ReadOnly  bool
@@ -225,7 +227,12 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		if hook.Model == "" {
 			hook.Model = previous.hook.Model
 		}
+		if hook.ModelPath != "" && event.Directory != previous.hook.Directory {
+			hook.clearAdapterModels()
+		}
 		if hook.Models == nil && hook.Model == previous.hook.Model {
+			hook.ModelPath = previous.hook.ModelPath
+			hook.ModelsCurrent = previous.hook.ModelsCurrent
 			hook.Models = previous.hook.Models
 			hook.RestoreModel = previous.hook.RestoreModel
 		}
@@ -243,6 +250,9 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		}
 	}
 	path := vault.paths.selectPath(relay.Binary, relay.Version, hook.Paths)
+	if hook.ModelPath != "" && (hook.ModelPath != path || hook.ModelsCurrent == nil) {
+		hook.clearAdapterModels()
+	}
 	if path == "" || hook.Project == "" || hook.Model == "" || strings.Contains(hook.Model, "/") {
 		if previous != nil {
 			self.forget(event.Session)
@@ -373,11 +383,7 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			next := self.clock.Now().Add(wait)
 			self.next = next
 			self.stop = self.clock.AfterFunc(wait, func() {
-				self.stateLock.Lock()
-				defer self.stateLock.Unlock()
-				if self.stop != nil && self.next.Equal(next) {
-					self.publish(context.Background())
-				}
+				self.refreshModels(next)
 			})
 		}
 	}
