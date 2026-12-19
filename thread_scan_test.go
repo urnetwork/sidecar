@@ -18,13 +18,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"google.golang.org/protobuf/proto"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Runs stock git in dir, isolated from the host's config, failing the test where it fails.
@@ -298,59 +293,6 @@ func TestThreadFindRepositoriesSkipsHiddenAndDependencyFolders(t *testing.T) {
 	if !slices.Equal(found, want) {
 		t.Fatalf("found %v, want %v", found, want)
 	}
-}
-
-// A store over memory, its versions written through the body's encoding as the vault's are.
-type threadTestLog struct {
-	stateLock sync.Mutex
-	writer    Id
-	clock     Clock
-	versions  map[Id]*ThreadVersion
-	// each body as encoded, for the check that nothing reads in the clear
-	bodies [][]byte
-}
-
-// Give the store a private version log controlled by the supplied clock.
-func newThreadTestStore(clock Clock) (*ThreadStore, *threadTestLog) {
-	log := &threadTestLog{writer: NewId(), clock: clockOrReal(clock), versions: map[Id]*ThreadVersion{}}
-	return newThreadStoreOn(log, nil, clock), log
-}
-
-// Copy each thread so a reader cannot edit the stored version.
-func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (map[Id]*ThreadVersion, error, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	versions := map[Id]*ThreadVersion{}
-	for entryId, version := range self.versions {
-		copied := *version
-		copied.Thread = version.Thread.Clone()
-		versions[entryId] = &copied
-	}
-	return versions, nil, nil
-}
-
-// Round-trip the wire body before retaining the new version and its predecessor.
-func (self *threadTestLog) append(ctx context.Context, thread *Thread, replaces *Id, source RecordSource) (Id, Id, error) {
-	encoded, err := proto.Marshal(threadBodyOf(thread, replaces))
-	if err != nil {
-		return Id{}, Id{}, err
-	}
-	body := &protocol.ThreadBody{}
-	if err := proto.Unmarshal(encoded, body); err != nil {
-		return Id{}, Id{}, err
-	}
-	read, readReplaces, err := threadFromBody(body, DefaultThreadSettings())
-	if err != nil {
-		return Id{}, Id{}, err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	entryId := NewId()
-	self.versions[entryId] = &ThreadVersion{
-		Thread: read, EntryId: entryId, Replaces: readReplaces, WriterSidecarId: self.writer, TimeMillis: self.clock.Now().UnixMilli(),
-	}
-	self.bodies = append(self.bodies, encoded)
-	return entryId, self.writer, nil
 }
 
 // The counted threads of a store by their key, and the closed ones.

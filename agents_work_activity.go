@@ -574,6 +574,8 @@ func harnessObserveWorkWait(ctx context.Context, runId, agentId Id, label string
 // selection that rendered it and carries the native dispatch observation.
 func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *InferRequest, expected *InferCatalogResolution,
 	activity, waitRow string, receive func(*InferEvent), observed *inferDispatchedCall) error {
+	// Mask the request before either router can dispatch it.
+	request = self.liveCheckRequest(request, expected)
 	open := self.harness.router.Infer
 	if router, ok := self.harness.router.(harnessSelectionRouter); ok && (expected != nil || observed != nil) {
 		open = func(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
@@ -601,6 +603,7 @@ func (self *harnessAgent) inferSelectedWithWork(ctx context.Context, request *In
 	if !ok || router == nil {
 		return newInferError(InferErrorModelRefused, "the Harness router cannot bind the selected model")
 	}
+	request = self.liveCheckRequest(request, expected)
 	events, err := router.infer(ctx, request, expected)
 	if err != nil {
 		return err
@@ -610,8 +613,9 @@ func (self *harnessAgent) inferSelectedWithWork(ctx context.Context, request *In
 }
 
 // Measures and forwards an accepted inference stream.
-func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan *InferEvent, activity, waitRow string, receive func(*InferEvent)) {
+func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan *InferEvent, activity, waitRow string, receive func(*InferEvent), prefix ...*InferEvent) {
 	var operation *agentWorkOperation
+	stream := self.newScrubStream(receive)
 	take := func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
@@ -623,13 +627,21 @@ func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan 
 				operation.finish()
 			}
 		}
-		receive(event)
+		stream.accept(event)
 	}
 	defer func() {
+		stream.flush()
 		if operation != nil {
 			operation.finish()
 		}
 	}()
+	// A hedge can return the winner's first token separately. Keep a
+	// single redaction stream across that boundary and its next delta.
+	for _, event := range prefix {
+		if event != nil {
+			take(event)
+		}
+	}
 	// Buffered responses need no wait. After the first gap, the router owns
 	// the stream deadline (the nonce limit or the TEE stall timer) and closes
 	// its event channel after delivering the terminal usage and outcome.

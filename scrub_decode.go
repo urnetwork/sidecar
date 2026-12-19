@@ -1,0 +1,448 @@
+// The redactor's decoding (DESIGN-COMPUTE §37.5's decodes row; D-SCRUB-1, Q-SCRUB-8): base64 at any offset inside a
+// longer base64 string, percent encoding, hex, JSON and unicode escapes, HTML entities and UTF-16, nested up to
+// ScrubSettings.DecodeDepth, before matching, as gitleaks and TruffleHog decode. Each decoded byte keeps the span of
+// the original text it came from, so a match inside a decoded form is redacted where its encoded bytes stand, and the
+// encoded form never survives beside its marker.
+//
+// Every decoder is code alone over bytes: no model, no network. Their output together is bounded by
+// ScrubSettings.DecodeByteMultiple times the text's length, past which the rest is matched only as written.
+
+package sidecar
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/hex"
+	"regexp"
+	"strconv"
+	"unicode/utf16"
+	"unicode/utf8"
+)
+
+// The forms a decoding names, for a coverage reader. Format values.
+const (
+	scrubFormBase64  = "base64"
+	scrubFormPercent = "percent"
+	scrubFormHex     = "hex"
+	scrubFormEscape  = "escape"
+	scrubFormHtml    = "html"
+	scrubFormUtf16   = "utf16"
+)
+
+// Runs the base64 and hex decoders try. The run's least length is a setting, checked after the match.
+var (
+	scrubBase64RunPattern  = regexp.MustCompile(`[A-Za-z0-9+/_-]+={0,2}`)
+	scrubHexRunPattern     = regexp.MustCompile(`[0-9A-Fa-f]+`)
+	scrubPercentRunPattern = regexp.MustCompile(`[^\s"'<>]*%[0-9A-Fa-f]{2}[^\s"'<>]*`)
+	scrubHtmlEntityPattern = regexp.MustCompile(`&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|amp|lt|gt|quot|apos|#39);`)
+)
+
+// One decoded form of part of a text: its bytes, and for each byte the span of the original text it came from.
+type scrubDecoded struct {
+	data []byte
+	// for data[i], the original text's bytes starts[i] up to ends[i]
+	starts []int32
+	ends   []int32
+	// the encodings peeled to reach it, outermost first
+	forms []string
+}
+
+// The original span data[start:end] came from.
+func (self *scrubDecoded) sourceSpan(start int, end int) (int, int) {
+	return int(self.starts[start]), int(self.ends[end-1])
+}
+
+// The text as written, as the decoding every other starts from.
+func scrubIdentity(text []byte) *scrubDecoded {
+	starts := make([]int32, len(text))
+	ends := make([]int32, len(text))
+	for i := range text {
+		starts[i] = int32(i)
+		ends[i] = int32(i + 1)
+	}
+	return &scrubDecoded{data: text, starts: starts, ends: ends}
+}
+
+// What one text's decodings may still spend.
+type scrubDecodeBudget struct {
+	remaining int
+}
+
+// Takes byteCount from the budget: false, and nothing taken, past it.
+func (self *scrubDecodeBudget) take(byteCount int) bool {
+	if self.remaining < byteCount {
+		return false
+	}
+	self.remaining -= byteCount
+	return true
+}
+
+// Every decoded form of text to settings' depth, each different from what it was decoded from, outermost first; the
+// text as written is not among them.
+func scrubDecodeAll(text []byte, settings *ScrubSettings) []*scrubDecoded {
+	if settings.DecodeDepth <= 0 || settings.DecodeByteMultiple <= 0 || len(text) == 0 {
+		return nil
+	}
+	budget := &scrubDecodeBudget{remaining: settings.DecodeByteMultiple * len(text)}
+	decoded := []*scrubDecoded{}
+	layer := []*scrubDecoded{scrubIdentity(text)}
+	for depth := 0; depth < settings.DecodeDepth && 0 < len(layer); depth += 1 {
+		next := []*scrubDecoded{}
+		for _, outer := range layer {
+			next = append(next, scrubDecodeOnce(outer, settings, budget)...)
+		}
+		decoded = append(decoded, next...)
+		layer = next
+	}
+	return decoded
+}
+
+// The decodings one layer down from outer.
+func scrubDecodeOnce(outer *scrubDecoded, settings *ScrubSettings, budget *scrubDecodeBudget) []*scrubDecoded {
+	minRun := settings.DecodeMinRunByteCount
+	if minRun <= 0 {
+		minRun = 16
+	}
+	decoded := []*scrubDecoded{}
+	add := func(form string, data []byte, starts []int32, ends []int32) {
+		if len(data) == 0 || !budget.take(len(data)) {
+			return
+		}
+		forms := append(append([]string{}, outer.forms...), form)
+		decoded = append(decoded, &scrubDecoded{data: data, starts: starts, ends: ends, forms: forms})
+	}
+	text := outer.data
+	// hex first: a hex run is base64's alphabet too, and its hex reading is the likelier
+	hexSpans := map[[2]int]bool{}
+	for _, span := range scrubHexRunPattern.FindAllIndex(text, -1) {
+		start, end := span[0], span[1]
+		if end-start < minRun {
+			continue
+		}
+		end -= (end - start) % 2
+		data := make([]byte, (end-start)/2)
+		if _, err := hex.Decode(data, text[start:end]); err != nil {
+			continue
+		}
+		starts := make([]int32, len(data))
+		ends := make([]int32, len(data))
+		for i := range data {
+			starts[i], ends[i] = outer.starts[start+2*i], outer.ends[start+2*i+1]
+		}
+		hexSpans[[2]int{span[0], span[1]}] = true
+		add(scrubFormHex, data, starts, ends)
+	}
+	for _, span := range scrubBase64RunPattern.FindAllIndex(text, -1) {
+		start, end := span[0], span[1]
+		if end-start < minRun || hexSpans[[2]int{start, end}] {
+			continue
+		}
+		run := bytes.TrimRight(text[start:end], "=")
+		// the run's own alignment first; a run cut mid-quantum reads at one of the other three
+		for offset := 0; offset < 4; offset += 1 {
+			data, starts, ends := scrubDecodeBase64(run[min(offset, len(run)):], outer, start+offset)
+			if len(data) == 0 {
+				continue
+			}
+			add(scrubFormBase64, data, starts, ends)
+			if settings.DecodePrintableFraction <= scrubPrintableFraction(data) {
+				break
+			}
+		}
+	}
+	for _, span := range scrubPercentRunPattern.FindAllIndex(text, -1) {
+		data, starts, ends := scrubDecodePercent(text[span[0]:span[1]], outer, span[0])
+		add(scrubFormPercent, data, starts, ends)
+	}
+	if bytes.IndexByte(text, '\\') >= 0 {
+		if data, starts, ends, changed := scrubDecodeEscapes(text, outer); changed {
+			add(scrubFormEscape, data, starts, ends)
+		}
+	}
+	if bytes.IndexByte(text, '&') >= 0 && scrubHtmlEntityPattern.Match(text) {
+		data, starts, ends := scrubDecodeHtml(text, outer)
+		add(scrubFormHtml, data, starts, ends)
+	}
+	if bytes.IndexByte(text, 0) >= 0 {
+		for _, littleEndian := range []bool{true, false} {
+			for _, run := range scrubUtf16Runs(text, littleEndian, minRun/2) {
+				data, starts, ends := scrubDecodeUtf16(text[run[0]:run[1]], outer, run[0], littleEndian)
+				add(scrubFormUtf16, data, starts, ends)
+			}
+		}
+	}
+	return decoded
+}
+
+// run read as base64, its first character at outer's index at, with each byte's span: the characters that carry its
+// bits. Both alphabets are read, and a trailing partial quantum is dropped.
+func scrubDecodeBase64(run []byte, outer *scrubDecoded, at int) ([]byte, []int32, []int32) {
+	usable := len(run) - len(run)%4
+	if len(run)%4 == 2 || len(run)%4 == 3 {
+		usable = len(run)
+	}
+	if usable < 4 {
+		return nil, nil, nil
+	}
+	normalized := bytes.Map(func(r rune) rune {
+		switch r {
+		case '-':
+			return '+'
+		case '_':
+			return '/'
+		}
+		return r
+	}, run[:usable])
+	data, err := base64.RawStdEncoding.DecodeString(string(normalized))
+	if err != nil || len(data) == 0 {
+		return nil, nil, nil
+	}
+	starts := make([]int32, len(data))
+	ends := make([]int32, len(data))
+	for i := range data {
+		first := at + (i*8)/6
+		last := min(at+(i*8+7)/6, at+usable-1)
+		starts[i], ends[i] = outer.starts[first], outer.ends[last]
+	}
+	return data, starts, ends
+}
+
+// run with each %XX read as its byte; every other byte as written.
+func scrubDecodePercent(run []byte, outer *scrubDecoded, at int) ([]byte, []int32, []int32) {
+	data := make([]byte, 0, len(run))
+	starts := make([]int32, 0, len(run))
+	ends := make([]int32, 0, len(run))
+	for i := 0; i < len(run); {
+		if run[i] == '%' && i+2 < len(run) && scrubIsHex(run[i+1]) && scrubIsHex(run[i+2]) {
+			value, _ := strconv.ParseUint(string(run[i+1:i+3]), 16, 8)
+			data = append(data, byte(value))
+			starts, ends = append(starts, outer.starts[at+i]), append(ends, outer.ends[at+i+2])
+			i += 3
+			continue
+		}
+		data = append(data, run[i])
+		starts, ends = append(starts, outer.starts[at+i]), append(ends, outer.ends[at+i])
+		i += 1
+	}
+	return data, starts, ends
+}
+
+// text with JSON's and unicode's backslash escapes read: \" \\ \/ \b \f \n \r \t, \uXXXX (with surrogate pairs) and
+// \xXX. changed is false where nothing was an escape.
+func scrubDecodeEscapes(text []byte, outer *scrubDecoded) ([]byte, []int32, []int32, bool) {
+	data := make([]byte, 0, len(text))
+	starts := make([]int32, 0, len(text))
+	ends := make([]int32, 0, len(text))
+	changed := false
+	appendRun := func(value []byte, first int, last int) {
+		for range value {
+			starts, ends = append(starts, outer.starts[first]), append(ends, outer.ends[last])
+		}
+		data = append(data, value...)
+	}
+	for i := 0; i < len(text); {
+		if text[i] != '\\' || i+1 == len(text) {
+			appendRun(text[i:i+1], i, i)
+			i += 1
+			continue
+		}
+		switch next := text[i+1]; next {
+		case '"', '\\', '/', '\'':
+			appendRun([]byte{next}, i, i+1)
+			i += 2
+			changed = true
+		case 'b', 'f', 'n', 'r', 't':
+			appendRun([]byte{scrubControlEscape(next)}, i, i+1)
+			i += 2
+			changed = true
+		case 'u':
+			code, ok := scrubHexValue(text, i+2, 4)
+			if !ok {
+				appendRun(text[i:i+1], i, i)
+				i += 1
+				continue
+			}
+			last := i + 5
+			r := rune(code)
+			if utf16.IsSurrogate(r) {
+				if low, ok := scrubHexValue(text, i+8, 4); ok && i+7 < len(text) && text[i+6] == '\\' && text[i+7] == 'u' {
+					r = utf16.DecodeRune(r, rune(low))
+					last = i + 11
+				}
+			}
+			appendRun(utf8.AppendRune(nil, r), i, last)
+			i = last + 1
+			changed = true
+		case 'x':
+			code, ok := scrubHexValue(text, i+2, 2)
+			if !ok {
+				appendRun(text[i:i+1], i, i)
+				i += 1
+				continue
+			}
+			appendRun([]byte{byte(code)}, i, i+3)
+			i += 4
+			changed = true
+		default:
+			appendRun(text[i:i+1], i, i)
+			i += 1
+		}
+	}
+	return data, starts, ends, changed
+}
+
+// text with each HTML entity scrubHtmlEntityPattern names read as its character.
+func scrubDecodeHtml(text []byte, outer *scrubDecoded) ([]byte, []int32, []int32) {
+	data := make([]byte, 0, len(text))
+	starts := make([]int32, 0, len(text))
+	ends := make([]int32, 0, len(text))
+	at := 0
+	for _, span := range scrubHtmlEntityPattern.FindAllIndex(text, -1) {
+		for i := at; i < span[0]; i += 1 {
+			data = append(data, text[i])
+			starts, ends = append(starts, outer.starts[i]), append(ends, outer.ends[i])
+		}
+		entity := string(text[span[0]+1 : span[1]-1])
+		var value []byte
+		switch entity {
+		case "amp":
+			value = []byte("&")
+		case "lt":
+			value = []byte("<")
+		case "gt":
+			value = []byte(">")
+		case "quot":
+			value = []byte("\"")
+		case "apos", "#39":
+			value = []byte("'")
+		default:
+			number := entity[1:]
+			base := 10
+			if number[0] == 'x' || number[0] == 'X' {
+				number, base = number[1:], 16
+			}
+			code, err := strconv.ParseUint(number, base, 32)
+			if err != nil || utf8.MaxRune < code {
+				value = text[span[0]:span[1]]
+			} else {
+				value = utf8.AppendRune(nil, rune(code))
+			}
+		}
+		for range value {
+			starts, ends = append(starts, outer.starts[span[0]]), append(ends, outer.ends[span[1]-1])
+		}
+		data = append(data, value...)
+		at = span[1]
+	}
+	for i := at; i < len(text); i += 1 {
+		data = append(data, text[i])
+		starts, ends = append(starts, outer.starts[i]), append(ends, outer.ends[i])
+	}
+	return data, starts, ends
+}
+
+// A pair of bytes that encodes printable ASCII or line whitespace.
+// Preserve line breaks inside multiline values such as PEM blocks.
+func scrubUtf16Pair(a byte, b byte, littleEndian bool) bool {
+	if !littleEndian {
+		a, b = b, a
+	}
+	return b == 0 && (0x20 <= a && a < 0x7f || a == '\t' || a == '\r' || a == '\n')
+}
+
+// The spans of text that read as UTF-16 of printable text, in the byte order given, at least minChars code units.
+func scrubUtf16Runs(text []byte, littleEndian bool, minChars int) [][2]int {
+	runs := [][2]int{}
+	minChars = max(minChars, 4)
+	for parity := 0; parity < 2; parity += 1 {
+		for i := parity; i+1 < len(text); {
+			start := i
+			for i+1 < len(text) && scrubUtf16Pair(text[i], text[i+1], littleEndian) {
+				i += 2
+			}
+			end := i
+			i += 2
+			if end-start < 2*minChars {
+				continue
+			}
+			// The interior of a run also reads in the other byte order,
+			// shifted one byte. That drops its first and last characters,
+			// turning a UUID into a match or changing a marker's rule.
+			if 0 < start && end < len(text) &&
+				scrubUtf16Pair(text[start-1], text[start], !littleEndian) &&
+				scrubUtf16Pair(text[end-1], text[end], !littleEndian) {
+				continue
+			}
+			runs = append(runs, [2]int{start, end})
+		}
+	}
+	return runs
+}
+
+// run read as UTF-16 in the byte order given, its first byte at outer's index at.
+func scrubDecodeUtf16(run []byte, outer *scrubDecoded, at int, littleEndian bool) ([]byte, []int32, []int32) {
+	data := make([]byte, 0, len(run)/2)
+	starts := make([]int32, 0, len(run)/2)
+	ends := make([]int32, 0, len(run)/2)
+	for i := 0; i+1 < len(run); i += 2 {
+		value := run[i]
+		if !littleEndian {
+			value = run[i+1]
+		}
+		data = append(data, value)
+		starts, ends = append(starts, outer.starts[at+i]), append(ends, outer.ends[at+i+1])
+	}
+	return data, starts, ends
+}
+
+// The byte a JSON control escape's letter stands for: b, f, n, r or t.
+func scrubControlEscape(letter byte) byte {
+	switch letter {
+	case 'b':
+		return '\b'
+	case 'f':
+		return '\f'
+	case 'n':
+		return '\n'
+	case 'r':
+		return '\r'
+	}
+	return '\t'
+}
+
+// Whether b is a hex digit.
+func scrubIsHex(b byte) bool {
+	return ('0' <= b && b <= '9') || ('a' <= b && b <= 'f') || ('A' <= b && b <= 'F')
+}
+
+// The value of text[at:at+count] read as hex, false where it is short or not hex.
+func scrubHexValue(text []byte, at int, count int) (uint64, bool) {
+	if len(text) < at+count {
+		return 0, false
+	}
+	for _, b := range text[at : at+count] {
+		if !scrubIsHex(b) {
+			return 0, false
+		}
+	}
+	value, err := strconv.ParseUint(string(text[at:at+count]), 16, 32)
+	return value, err == nil
+}
+
+// The share of data's bytes that are printable ASCII or whitespace, or part of valid UTF-8 beyond ASCII.
+func scrubPrintableFraction(data []byte) float64 {
+	if len(data) == 0 {
+		return 0
+	}
+	printable := 0
+	for i := 0; i < len(data); {
+		r, size := utf8.DecodeRune(data[i:])
+		switch {
+		case r == utf8.RuneError && size <= 1:
+		case r == '\n' || r == '\r' || r == '\t' || (0x20 <= r && r < 0x7f) || 0x7f < r:
+			printable += size
+		}
+		i += max(size, 1)
+	}
+	return float64(printable) / float64(len(data))
+}
