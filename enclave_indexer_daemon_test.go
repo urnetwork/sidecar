@@ -5,7 +5,6 @@
 package sidecar
 
 import (
-	"context"
 	"errors"
 	"net/netip"
 	"testing"
