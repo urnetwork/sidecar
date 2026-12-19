@@ -188,49 +188,53 @@ func TestProgramEvalDraftRefusalPrecedesRead(t *testing.T) {
 		tasks = append(tasks, ProgramEvalTask{Name: name, Module: name, BaseCommit: "base-" + name})
 	}
 	for _, where := range []string{"spend", "no crossing", "declined crossing", "canceled"} {
-		t.Run(where, func(t *testing.T) {
-			plan, err := NewProgramEvalDraftPlan(tasks, "Run the checks.", "synthetic", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			source := &ProgramEvalDraftSources{
-				AdmitSpend: func(context.Context, ProgramEvalDraftPreview) error {
-					if where == "canceled" {
-						t.Fatal("admitted a canceled plan")
-					}
-					if where == "spend" {
-						return ErrHarnessApprovalRefused
-					}
-					return nil
-				},
-				AsWritten: func(ctx context.Context, task ProgramEvalTask, index int) (*ProgramEvalTrajectory, error) {
-					if where == "spend" {
-						t.Fatal("read metadata despite denied spend")
-					}
-					return &ProgramEvalTrajectory{Run: NewId(), Snapshot: testEvalSnapshot(task), Private: true, Read: func(context.Context) (string, string, error) {
-						t.Fatal("opened a private trajectory after refusal")
-						return "", "", ErrProgramEvalEvidence
-					}}, nil
-				},
-				Draft: func(context.Context, string, string, string, string) (string, error) {
-					t.Fatal("started a drafting session after refusal")
-					return "", ErrProgramEvalEvidence
-				},
-			}
-			if where == "declined crossing" {
-				source.Cross = func(context.Context, Id, string) error { return ErrHarnessApprovalRefused }
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			want := ErrHarnessApprovalRefused
+		testProgramEvalDraftRefusalPrecedesRead(t, tasks, where)
+	}
+}
+
+// Cancel the draft context before trying the next refusal.
+func testProgramEvalDraftRefusalPrecedesRead(t *testing.T, tasks []ProgramEvalTask, where string) {
+	t.Helper()
+	plan, err := NewProgramEvalDraftPlan(tasks, "Run the checks.", "synthetic", nil)
+	if err != nil {
+		t.Fatal(where, err)
+	}
+	source := &ProgramEvalDraftSources{
+		AdmitSpend: func(context.Context, ProgramEvalDraftPreview) error {
 			if where == "canceled" {
-				cancel()
-				want = context.Canceled
+				t.Fatal(where, "admitted a canceled plan")
 			}
-			if drafts, err := plan.Drafts(ctx, source); !errors.Is(err, want) || len(drafts) != 0 {
-				t.Fatalf("drafts=%+v err=%v", drafts, err)
+			if where == "spend" {
+				return ErrHarnessApprovalRefused
 			}
-		})
+			return nil
+		},
+		AsWritten: func(ctx context.Context, task ProgramEvalTask, index int) (*ProgramEvalTrajectory, error) {
+			if where == "spend" {
+				t.Fatal(where, "read metadata despite denied spend")
+			}
+			return &ProgramEvalTrajectory{Run: NewId(), Snapshot: testEvalSnapshot(task), Private: true, Read: func(context.Context) (string, string, error) {
+				t.Fatal(where, "opened a private trajectory after refusal")
+				return "", "", ErrProgramEvalEvidence
+			}}, nil
+		},
+		Draft: func(context.Context, string, string, string, string) (string, error) {
+			t.Fatal(where, "started a drafting session after refusal")
+			return "", ErrProgramEvalEvidence
+		},
+	}
+	if where == "declined crossing" {
+		source.Cross = func(context.Context, Id, string) error { return ErrHarnessApprovalRefused }
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	want := ErrHarnessApprovalRefused
+	if where == "canceled" {
+		cancel()
+		want = context.Canceled
+	}
+	if drafts, err := plan.Drafts(ctx, source); !errors.Is(err, want) || len(drafts) != 0 {
+		t.Fatalf("%s: drafts=%+v err=%v", where, drafts, err)
 	}
 }
 

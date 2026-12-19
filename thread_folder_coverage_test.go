@@ -36,38 +36,59 @@ func (self *threadCoverageOwner) threadFolderOwner() (threadArchivePlace, error)
 // An unsupported host returns unavailable on registered folders. It never supplies an empty
 // count, and an authority or device change withholds even the old path names.
 func TestThreadFolderCoverageOwner(t *testing.T) {
-	for _, name := range []string{"unsupported", "denied", "holder", "member", "vault", "anonymous"} {
-		t.Run(name, func(t *testing.T) {
-			place := threadArchivePlace{Member: NewId(), Vault: NewId(), Holder: NewId()}
-			local := &threadCoverageOwner{initial: place, final: place}
-			switch name {
-			case "denied":
-				local.denied = true
-			case "holder":
-				local.final.Holder = NewId()
-			case "member":
-				local.final.Member = NewId()
-			case "vault":
-				local.final.Vault = NewId()
-			case "anonymous":
-				local.initial.Member = Id{}
-			}
-			monitor := &ThreadMonitor{ctx: t.Context(), loaded: true, local: local, requests: make(chan threadMonitorRequest),
-				folders: map[string]map[string]threadFolderFinding{"/only": {}}}
-			go func() { request := <-monitor.requests; request.result <- request.perform(request.ctx) }()
-			rows, err := monitor.FolderCoverage(t.Context())
-			if name != "unsupported" {
-				if !errors.Is(err, ErrThreadVaultUnavailable) || rows != nil {
-					t.Fatal("leaked registration after authority change")
-				}
-				return
-			}
-			raw, encodeErr := json.Marshal(rows)
-			if err != nil || encodeErr != nil || len(rows) != 1 || rows[0].State != "unavailable" || rows[0].Path != "/only" ||
-				strings.Contains(string(raw), "files") || strings.Contains(string(raw), "repositories") {
-				t.Fatal("unsupported host inferred empty index", string(raw), err)
-			}
-		})
+	checkThreadFolderCoverageOwner(t, "unsupported")
+}
+
+func TestThreadFolderCoverageOwnerDenied(t *testing.T) {
+	checkThreadFolderCoverageOwner(t, "denied")
+}
+
+func TestThreadFolderCoverageOwnerChangedHolder(t *testing.T) {
+	checkThreadFolderCoverageOwner(t, "holder")
+}
+
+func TestThreadFolderCoverageOwnerChangedMember(t *testing.T) {
+	checkThreadFolderCoverageOwner(t, "member")
+}
+
+func TestThreadFolderCoverageOwnerChangedVault(t *testing.T) {
+	checkThreadFolderCoverageOwner(t, "vault")
+}
+
+func TestThreadFolderCoverageOwnerAnonymous(t *testing.T) {
+	checkThreadFolderCoverageOwner(t, "anonymous")
+}
+
+func checkThreadFolderCoverageOwner(t *testing.T, name string) {
+	t.Helper()
+	place := threadArchivePlace{Member: NewId(), Vault: NewId(), Holder: NewId()}
+	local := &threadCoverageOwner{initial: place, final: place}
+	switch name {
+	case "denied":
+		local.denied = true
+	case "holder":
+		local.final.Holder = NewId()
+	case "member":
+		local.final.Member = NewId()
+	case "vault":
+		local.final.Vault = NewId()
+	case "anonymous":
+		local.initial.Member = Id{}
+	}
+	monitor := &ThreadMonitor{ctx: t.Context(), loaded: true, local: local, requests: make(chan threadMonitorRequest),
+		folders: map[string]map[string]threadFolderFinding{"/only": {}}}
+	go func() { request := <-monitor.requests; request.result <- request.perform(request.ctx) }()
+	rows, err := monitor.FolderCoverage(t.Context())
+	if name != "unsupported" {
+		if !errors.Is(err, ErrThreadVaultUnavailable) || rows != nil {
+			t.Fatal("leaked registration after authority change")
+		}
+		return
+	}
+	raw, encodeErr := json.Marshal(rows)
+	if err != nil || encodeErr != nil || len(rows) != 1 || rows[0].State != "unavailable" || rows[0].Path != "/only" ||
+		strings.Contains(string(raw), "files") || strings.Contains(string(raw), "repositories") {
+		t.Fatal("unsupported host inferred empty index", string(raw), err)
 	}
 }
 

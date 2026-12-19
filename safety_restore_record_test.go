@@ -37,8 +37,11 @@ func testSafetyVaultRecord(t *testing.T, record *sidecar.SidecarRecord) *sidecar
 
 // Restoring a run cannot silently reach past an ambiguous rule and reuse the previous verdict's inputs.
 func TestSafetyVaultRecordRejectsAmbiguousTarget(t *testing.T) {
-	t.Run("harness", func(t *testing.T) { testSafetyVaultRecordRejectsAmbiguousTarget(t, 17) })
-	t.Run("floor", func(t *testing.T) { testSafetyVaultRecordRejectsAmbiguousTarget(t, 18) })
+	testSafetyVaultRecordRejectsAmbiguousTarget(t, 17)
+}
+
+func TestSafetyVaultRecordRejectsAmbiguousTargetFloor(t *testing.T) {
+	testSafetyVaultRecordRejectsAmbiguousTarget(t, 18)
 }
 
 func testSafetyVaultRecordRejectsAmbiguousTarget(t *testing.T, rule uint32) {

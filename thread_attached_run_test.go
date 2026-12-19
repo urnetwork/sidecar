@@ -336,150 +336,260 @@ func newThreadAttachedCheckout(t *testing.T, change string) (*Harness, *ThreadSt
 }
 
 func TestThreadAttachedFinish(t *testing.T) {
-	for _, name := range []string{"single", "batch", "folder", "fresh", "drifted", "save changes", "pull", "decline connection", "failed", "missing hook", "different process", "extra argument", "changed owner", "duplicate hook", "refused prompt", "no merge", "wrong content", "revoked claim", "lost response", "wrong merge"} {
-		t.Run(name, func(t *testing.T) {
-			ctx := t.Context()
-			h, store, v, driver, approvals := newThreadAttachedCheckout(t, name)
-			choice := &ThreadChoice{Verb: ThreadFinish, Practice: ThreadFinishMerge, Id: threadReviewId(v.Thread.Id)}
-			if name == "batch" {
-				choice.All = true
-				choice.Repository = v.Thread.Where.Repository
-				choice.Id = ""
+	checkThreadAttachedFinish(t, "single")
+}
+
+func TestThreadAttachedFinishBatch(t *testing.T) {
+	checkThreadAttachedFinish(t, "batch")
+}
+
+func TestThreadAttachedFinishFolder(t *testing.T) {
+	checkThreadAttachedFinish(t, "folder")
+}
+
+func TestThreadAttachedFinishFreshSession(t *testing.T) {
+	checkThreadAttachedFinish(t, "fresh")
+}
+
+func TestThreadAttachedFinishDriftedBranch(t *testing.T) {
+	checkThreadAttachedFinish(t, "drifted")
+}
+
+func TestThreadAttachedFinishSaveChanges(t *testing.T) {
+	checkThreadAttachedFinish(t, "save changes")
+}
+
+func TestThreadAttachedFinishPullRequest(t *testing.T) {
+	checkThreadAttachedFinish(t, "pull")
+}
+
+func TestThreadAttachedFinishConnectionDeclined(t *testing.T) {
+	checkThreadAttachedFinish(t, "decline connection")
+}
+
+func TestThreadAttachedFinishChecksFail(t *testing.T) {
+	checkThreadAttachedFinish(t, "failed")
+}
+
+func TestThreadAttachedFinishMissingHook(t *testing.T) {
+	checkThreadAttachedFinish(t, "missing hook")
+}
+
+func TestThreadAttachedFinishDifferentProcess(t *testing.T) {
+	checkThreadAttachedFinish(t, "different process")
+}
+
+func TestThreadAttachedFinishExtraArgument(t *testing.T) {
+	checkThreadAttachedFinish(t, "extra argument")
+}
+
+func TestThreadAttachedFinishChangedOwner(t *testing.T) {
+	checkThreadAttachedFinish(t, "changed owner")
+}
+
+func TestThreadAttachedFinishDuplicateHook(t *testing.T) {
+	checkThreadAttachedFinish(t, "duplicate hook")
+}
+
+func TestThreadAttachedFinishPromptRefused(t *testing.T) {
+	checkThreadAttachedFinish(t, "refused prompt")
+}
+
+func TestThreadAttachedFinishMissingMerge(t *testing.T) {
+	checkThreadAttachedFinish(t, "no merge")
+}
+
+func TestThreadAttachedFinishWrongContent(t *testing.T) {
+	checkThreadAttachedFinish(t, "wrong content")
+}
+
+func TestThreadAttachedFinishRevokedClaim(t *testing.T) {
+	checkThreadAttachedFinish(t, "revoked claim")
+}
+
+func TestThreadAttachedFinishLostResponse(t *testing.T) {
+	checkThreadAttachedFinish(t, "lost response")
+}
+
+func TestThreadAttachedFinishWrongMerge(t *testing.T) {
+	checkThreadAttachedFinish(t, "wrong merge")
+}
+
+func checkThreadAttachedFinish(t *testing.T, name string) {
+	t.Helper()
+	ctx := t.Context()
+	h, store, v, driver, approvals := newThreadAttachedCheckout(t, name)
+	choice := &ThreadChoice{Verb: ThreadFinish, Practice: ThreadFinishMerge, Id: threadReviewId(v.Thread.Id)}
+	if name == "batch" {
+		choice.All = true
+		choice.Repository = v.Thread.Where.Repository
+		choice.Id = ""
+	}
+	if name == "pull" || name == "decline connection" {
+		choice.Practice = ThreadFinishPull
+	}
+	preview, err := h.PreviewThread(ctx, choice)
+	if err != nil || preview.Plan == nil || len(preview.Plan.Items) != 1 {
+		t.Fatal("recorded preview unavailable", err)
+	}
+	again, err := h.PreviewThread(ctx, choice)
+	if err != nil || again.Digest != preview.Digest || driver.starts != 0 || *approvals != 0 {
+		t.Fatal("unstable or active preview", err)
+	}
+	step := preview.Plan.Items[0]
+	if (name == "drifted") != step.Update || (name == "fresh") != (step.Session == "fresh-session") {
+		t.Fatal("location or drift mismatch")
+	}
+	if h.threads.work.runner.Prepare(ctx, step, nil) == nil || driver.starts != 0 {
+		t.Fatal("unconfirmed execution")
+	}
+	if name == "revoked claim" {
+		driver.beforePush = func() error {
+			_, err := store.Change(ctx, v.Thread.Id, RecordSourceApprover, func(row *Thread) error {
+				row.State = ThreadStateOpen
+				row.Next = "withdrawn by owner"
+				return nil
+			})
+			return err
+		}
+	}
+	err = h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed)
+	final, getErr := store.Get(ctx, v.Thread.Id)
+	if getErr != nil || final == nil || *approvals != 1 || driver.starts != 1 || driver.stops != 1 {
+		t.Fatal("missing guarded execution", getErr, *approvals, driver.starts, driver.stops, err)
+	}
+	switch name {
+	case "single", "batch", "folder", "fresh", "drifted", "save changes":
+		if err != nil || final.Thread.State != ThreadStateFinished || driver.pushes != 1 || driver.checksRun != 2 ||
+			(driver.approvals == 0) != (name == "batch") || len(driver.commands) != len(step.Commands()) {
+			t.Fatal("unverified finish", driver.pushes, driver.checksRun, driver.approvals, err)
+		}
+		for i, args := range step.Commands() {
+			if !slices.Equal(driver.commands[i], args) {
+				t.Fatal("command order")
 			}
-			if name == "pull" || name == "decline connection" {
-				choice.Practice = ThreadFinishPull
-			}
-			preview, err := h.PreviewThread(ctx, choice)
-			if err != nil || preview.Plan == nil || len(preview.Plan.Items) != 1 {
-				t.Fatal("recorded preview unavailable", err)
-			}
-			again, err := h.PreviewThread(ctx, choice)
-			if err != nil || again.Digest != preview.Digest || driver.starts != 0 || *approvals != 0 {
-				t.Fatal("unstable or active preview", err)
-			}
-			step := preview.Plan.Items[0]
-			if (name == "drifted") != step.Update || (name == "fresh") != (step.Session == "fresh-session") {
-				t.Fatal("location or drift mismatch")
-			}
-			if h.threads.work.runner.Prepare(ctx, step, nil) == nil || driver.starts != 0 {
-				t.Fatal("unconfirmed execution")
-			}
-			if name == "revoked claim" {
-				driver.beforePush = func() error {
-					_, err := store.Change(ctx, v.Thread.Id, RecordSourceApprover, func(row *Thread) error {
-						row.State = ThreadStateOpen
-						row.Next = "withdrawn by owner"
-						return nil
-					})
-					return err
-				}
-			}
-			err = h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed)
-			final, getErr := store.Get(ctx, v.Thread.Id)
-			if getErr != nil || final == nil || *approvals != 1 || driver.starts != 1 || driver.stops != 1 {
-				t.Fatal("missing guarded execution", getErr, *approvals, driver.starts, driver.stops, err)
-			}
-			switch name {
-			case "single", "batch", "folder", "fresh", "drifted", "save changes":
-				if err != nil || final.Thread.State != ThreadStateFinished || driver.pushes != 1 || driver.checksRun != 2 ||
-					(driver.approvals == 0) != (name == "batch") || len(driver.commands) != len(step.Commands()) {
-					t.Fatal("unverified finish", driver.pushes, driver.checksRun, driver.approvals, err)
-				}
-				for i, args := range step.Commands() {
-					if !slices.Equal(driver.commands[i], args) {
-						t.Fatal("command order")
-					}
-				}
-			case "pull":
-				if err != nil || final.Thread.WaitsOn != ThreadWaitsOnReviewer || final.Thread.Where.PullRequest == "" || driver.pushes != 1 || driver.approvals != 2 {
-					t.Fatal("pull not held for review", err)
-				}
-			default:
-				if err == nil || final.Thread.State != ThreadStateOpen {
-					t.Fatal("failure not left open", err)
-				}
-				if (driver.pushes == 1) != (name == "lost response" || name == "wrong merge" || name == "decline connection") {
-					t.Fatal("wrong publication count", driver.pushes)
-				}
-				if name == "revoked claim" && final.Thread.Next != "withdrawn by owner" {
-					t.Fatal("new decision overwritten")
-				}
-				if name == "failed" && final.Thread.Next != "tests fail: 2" {
-					t.Fatal("missing check failure")
-				}
-			}
-			if driver.spent != nil {
-				proof := driver.proof
-				if allowed, err := driver.spent(proof.Source.Process, proof.Run, proof.Session, proof.Directory, step.Commands()[0]); allowed || err == nil {
-					t.Fatal("hook survived")
-				}
-			}
-			if h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed) == nil || driver.starts != 1 {
-				t.Fatal("replayed the old operation")
-			}
-		})
+		}
+	case "pull":
+		if err != nil || final.Thread.WaitsOn != ThreadWaitsOnReviewer || final.Thread.Where.PullRequest == "" || driver.pushes != 1 || driver.approvals != 2 {
+			t.Fatal("pull not held for review", err)
+		}
+	default:
+		if err == nil || final.Thread.State != ThreadStateOpen {
+			t.Fatal("failure not left open", err)
+		}
+		if (driver.pushes == 1) != (name == "lost response" || name == "wrong merge" || name == "decline connection") {
+			t.Fatal("wrong publication count", driver.pushes)
+		}
+		if name == "revoked claim" && final.Thread.Next != "withdrawn by owner" {
+			t.Fatal("new decision overwritten")
+		}
+		if name == "failed" && final.Thread.Next != "tests fail: 2" {
+			t.Fatal("missing check failure")
+		}
+	}
+	if driver.spent != nil {
+		proof := driver.proof
+		if allowed, err := driver.spent(proof.Source.Process, proof.Run, proof.Session, proof.Directory, step.Commands()[0]); allowed || err == nil {
+			t.Fatal("hook survived")
+		}
+	}
+	if h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed) == nil || driver.starts != 1 {
+		t.Fatal("replayed the old operation")
 	}
 }
 
 func TestThreadAttachedChangedPreview(t *testing.T) {
-	for _, name := range []string{"offline", "busy", "replaced", "alias", "authority", "destination", "changed tip", "detached source", "wrong holder"} {
-		t.Run(name, func(t *testing.T) {
-			ctx := t.Context()
-			h, store, v, driver, approvals := newThreadAttachedCheckout(t, name)
-			choice := &ThreadChoice{Verb: ThreadFinish, Practice: ThreadFinishMerge, Id: threadReviewId(v.Thread.Id)}
-			preview, err := h.PreviewThread(ctx, choice)
-			if name == "offline" || name == "busy" {
-				if err != nil || preview == nil || preview.Plan != nil || preview.Blocked == "" || driver.starts != 0 {
-					t.Fatal("an unavailable session was offered", err)
-				}
-				return
+	checkThreadAttachedPreview(t, "offline")
+}
+
+func TestThreadAttachedChangedPreviewBusy(t *testing.T) {
+	checkThreadAttachedPreview(t, "busy")
+}
+
+func TestThreadAttachedChangedPreviewReplacedFolder(t *testing.T) {
+	checkThreadAttachedPreview(t, "replaced")
+}
+
+func TestThreadAttachedChangedPreviewFolderAlias(t *testing.T) {
+	checkThreadAttachedPreview(t, "alias")
+}
+
+func TestThreadAttachedChangedPreviewAuthority(t *testing.T) {
+	checkThreadAttachedPreview(t, "authority")
+}
+
+func TestThreadAttachedChangedPreviewDestination(t *testing.T) {
+	checkThreadAttachedPreview(t, "destination")
+}
+
+func TestThreadAttachedChangedPreviewBranchTip(t *testing.T) {
+	checkThreadAttachedPreview(t, "changed tip")
+}
+
+func TestThreadAttachedChangedPreviewDetachedSource(t *testing.T) {
+	checkThreadAttachedPreview(t, "detached source")
+}
+
+func TestThreadAttachedChangedPreviewWrongHolder(t *testing.T) {
+	checkThreadAttachedPreview(t, "wrong holder")
+}
+
+func checkThreadAttachedPreview(t *testing.T, name string) {
+	t.Helper()
+	ctx := t.Context()
+	h, store, v, driver, approvals := newThreadAttachedCheckout(t, name)
+	choice := &ThreadChoice{Verb: ThreadFinish, Practice: ThreadFinishMerge, Id: threadReviewId(v.Thread.Id)}
+	preview, err := h.PreviewThread(ctx, choice)
+	if name == "offline" || name == "busy" {
+		if err != nil || preview == nil || preview.Plan != nil || preview.Blocked == "" || driver.starts != 0 {
+			t.Fatal("an unavailable session was offered", err)
+		}
+		return
+	}
+	if err != nil || preview.Plan == nil {
+		t.Fatal("preview", err)
+	}
+	switch name {
+	case "wrong holder", "detached source":
+		bad := v.clone()
+		if name == "wrong holder" {
+			bad.WriterSidecarId = NewId()
+		} else {
+			bad.Thread.Source.Session = "other"
+		}
+		if _, err := h.threads.work.runner.Inspect(ctx, bad, ThreadFinishMerge); err == nil {
+			t.Fatal("foreign producer")
+		}
+		return
+	case "authority":
+		driver.generation = NewId()
+	case "destination":
+		driver.destination = "repo.invalid/changed"
+	case "changed tip":
+		if _, err := driver.git.Commit(ctx, &GitCommitArgs{Messages: []string{"changed"}, Committer: driver.identity, AllowEmpty: true}); err != nil {
+			t.Fatal(err)
+		}
+	case "alias", "replaced":
+		old := filepath.Join(t.TempDir(), "prior")
+		if err := os.Rename(driver.repo, old); err != nil {
+			t.Fatal(err)
+		}
+		if name == "alias" {
+			if err := os.Symlink(old, driver.repo); err != nil {
+				t.Fatal(err)
 			}
-			if err != nil || preview.Plan == nil {
-				t.Fatal("preview", err)
+		} else {
+			if err := os.Mkdir(driver.repo, 0700); err != nil {
+				t.Fatal(err)
 			}
-			switch name {
-			case "wrong holder", "detached source":
-				bad := v.clone()
-				if name == "wrong holder" {
-					bad.WriterSidecarId = NewId()
-				} else {
-					bad.Thread.Source.Session = "other"
-				}
-				if _, err := h.threads.work.runner.Inspect(ctx, bad, ThreadFinishMerge); err == nil {
-					t.Fatal("foreign producer")
-				}
-				return
-			case "authority":
-				driver.generation = NewId()
-			case "destination":
-				driver.destination = "repo.invalid/changed"
-			case "changed tip":
-				if _, err := driver.git.Commit(ctx, &GitCommitArgs{Messages: []string{"changed"}, Committer: driver.identity, AllowEmpty: true}); err != nil {
-					t.Fatal(err)
-				}
-			case "alias", "replaced":
-				old := filepath.Join(t.TempDir(), "prior")
-				if err := os.Rename(driver.repo, old); err != nil {
-					t.Fatal(err)
-				}
-				if name == "alias" {
-					if err := os.Symlink(old, driver.repo); err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					if err := os.Mkdir(driver.repo, 0700); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			if h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed) == nil || *approvals != 0 || driver.starts != 0 {
-				t.Fatal("stale preview spent")
-			}
-			item, err := store.Get(ctx, v.Thread.Id)
-			if err != nil || item.Thread.State != ThreadStateOpen {
-				t.Fatal("stale preview lost work", err)
-			}
-		})
+		}
+	}
+	if h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed) == nil || *approvals != 0 || driver.starts != 0 {
+		t.Fatal("stale preview spent")
+	}
+	item, err := store.Get(ctx, v.Thread.Id)
+	if err != nil || item.Thread.State != ThreadStateOpen {
+		t.Fatal("stale preview lost work", err)
 	}
 }
 
@@ -487,109 +597,146 @@ func TestThreadAttachedChangedPreview(t *testing.T) {
 // against exactly the first branch's verified merge. The adapter never
 // contacts a host or runs the displayed commands outside this process.
 func TestThreadAttachedOrderedBatch(t *testing.T) {
-	for _, name := range []string{"ordered", "known conflict", "refused resolution", "new conflict", "changed closure", "failed recheck", "changed publication", "redirected target", "destination CAS", "replaced source"} {
-		t.Run(name, func(t *testing.T) {
-			ctx := t.Context()
-			h, store, first, driver, approvals := newThreadAttachedCheckout(t, name)
-			repo := driver.git
-			switchTo := func(branch string, newBranch bool) {
-				t.Helper()
-				if _, err := repo.Switch(ctx, branch, newBranch, ""); err != nil {
-					t.Fatal(err)
-				}
-			}
-			save := func(file, content string) EvsGitOid {
-				t.Helper()
-				threadTestWrite(t, driver.repo, file, content+"\n")
-				if err := repo.Add(ctx, &GitAddArgs{Paths: []string{file}}); err != nil {
-					t.Fatal(err)
-				}
-				result, err := repo.Commit(ctx, &GitCommitArgs{Messages: []string{"change"}, Committer: driver.identity})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return result.Oid
-			}
-			switchTo("main", false)
-			switchTo("follow", true)
-			file := "next"
-			if name == "new conflict" {
-				file = "feature"
-			}
-			follow := save(file, "different")
-			known := name == "known conflict" || name == "refused resolution"
-			if known {
-				switchTo("main", false)
-				base := save("next", "reviewed conflict")
-				driver.heads.Target = threadAttachedHead{Commit: base, Revision: NewId()}
-			}
-			switchTo("work", false)
-			second := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "follow", Source: first.Thread.Source,
-				Where: ThreadWhere{Repository: driver.repo, Branch: "follow", Oid: &follow}})
-			choice := &ThreadChoice{Verb: ThreadFinish, All: true, Repository: driver.repo, Practice: ThreadFinishMerge}
-			preview, err := h.PreviewThread(ctx, choice)
-			if err != nil || preview == nil || preview.Plan == nil || len(preview.Plan.Items) != 2 {
-				t.Fatal("missing batch", err)
-			}
-			initial, next := preview.Plan.Items[0], preview.Plan.Items[1]
-			if initial.Thread != threadReviewId(first.Thread.Id) || next.Thread != threadReviewId(second.Thread.Id) || !next.follows(initial) ||
-				!slices.Equal(next.Commands()[0], []string{"git", "merge", "--no-edit", "refs/heads/main"}) || next.Conflict != known || initial.Conflict {
-				t.Fatal("invalid order or reviewed sequence")
-			}
-			driver.afterFirst = func() error {
-				switch name {
-				case "changed closure":
-					_, err := store.Change(ctx, first.Thread.Id, RecordSourceApprover, func(t *Thread) error {
-						t.Next = "later decision"
-						return nil
-					})
-					return err
-				case "changed publication":
-					driver.heads.Target.Revision = NewId()
-				case "replaced source":
-					return repo.refs.Update(GitBranchPrefix+"follow", driver.heads.Target.Commit, &follow)
-				}
+	checkThreadAttachedOrderedBatch(t, "ordered")
+}
+
+func TestThreadAttachedOrderedBatchKnownConflict(t *testing.T) {
+	checkThreadAttachedOrderedBatch(t, "known conflict")
+}
+
+func TestThreadAttachedOrderedBatchRefusedResolution(t *testing.T) {
+	checkThreadAttachedOrderedBatch(t, "refused resolution")
+}
+
+func TestThreadAttachedOrderedBatchNewConflict(t *testing.T) {
+	checkThreadAttachedOrderedBatch(t, "new conflict")
+}
+
+func TestThreadAttachedOrderedBatchChangedClosure(t *testing.T) {
+	checkThreadAttachedOrderedBatch(t, "changed closure")
+}
+
+func TestThreadAttachedOrderedBatchFailedRecheck(t *testing.T) {
+	checkThreadAttachedOrderedBatch(t, "failed recheck")
+}
+
+func TestThreadAttachedOrderedBatchChangedPublication(t *testing.T) {
+	checkThreadAttachedOrderedBatch(t, "changed publication")
+}
+
+func TestThreadAttachedOrderedBatchRedirectedTarget(t *testing.T) {
+	checkThreadAttachedOrderedBatch(t, "redirected target")
+}
+
+func TestThreadAttachedOrderedBatchDestinationRace(t *testing.T) {
+	checkThreadAttachedOrderedBatch(t, "destination CAS")
+}
+
+func TestThreadAttachedOrderedBatchReplacedSource(t *testing.T) {
+	checkThreadAttachedOrderedBatch(t, "replaced source")
+}
+
+func checkThreadAttachedOrderedBatch(t *testing.T, name string) {
+	t.Helper()
+	ctx := t.Context()
+	h, store, first, driver, approvals := newThreadAttachedCheckout(t, name)
+	repo := driver.git
+	switchTo := func(branch string, newBranch bool) {
+		t.Helper()
+		if _, err := repo.Switch(ctx, branch, newBranch, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save := func(file, content string) EvsGitOid {
+		t.Helper()
+		threadTestWrite(t, driver.repo, file, content+"\n")
+		if err := repo.Add(ctx, &GitAddArgs{Paths: []string{file}}); err != nil {
+			t.Fatal(err)
+		}
+		result, err := repo.Commit(ctx, &GitCommitArgs{Messages: []string{"change"}, Committer: driver.identity})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Oid
+	}
+	switchTo("main", false)
+	switchTo("follow", true)
+	file := "next"
+	if name == "new conflict" {
+		file = "feature"
+	}
+	follow := save(file, "different")
+	known := name == "known conflict" || name == "refused resolution"
+	if known {
+		switchTo("main", false)
+		base := save("next", "reviewed conflict")
+		driver.heads.Target = threadAttachedHead{Commit: base, Revision: NewId()}
+	}
+	switchTo("work", false)
+	second := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "follow", Source: first.Thread.Source,
+		Where: ThreadWhere{Repository: driver.repo, Branch: "follow", Oid: &follow}})
+	choice := &ThreadChoice{Verb: ThreadFinish, All: true, Repository: driver.repo, Practice: ThreadFinishMerge}
+	preview, err := h.PreviewThread(ctx, choice)
+	if err != nil || preview == nil || preview.Plan == nil || len(preview.Plan.Items) != 2 {
+		t.Fatal("missing batch", err)
+	}
+	initial, next := preview.Plan.Items[0], preview.Plan.Items[1]
+	if initial.Thread != threadReviewId(first.Thread.Id) || next.Thread != threadReviewId(second.Thread.Id) || !next.follows(initial) ||
+		!slices.Equal(next.Commands()[0], []string{"git", "merge", "--no-edit", "refs/heads/main"}) || next.Conflict != known || initial.Conflict {
+		t.Fatal("invalid order or reviewed sequence")
+	}
+	driver.afterFirst = func() error {
+		switch name {
+		case "changed closure":
+			_, err := store.Change(ctx, first.Thread.Id, RecordSourceApprover, func(t *Thread) error {
+				t.Next = "later decision"
 				return nil
-			}
-			err = h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed)
-			one, err1 := store.Get(ctx, first.Thread.Id)
-			two, err2 := store.Get(ctx, second.Thread.Id)
-			if err1 != nil || err2 != nil || *approvals != 1 || driver.stops != driver.starts || driver.approvals != 0 ||
-				one.Thread.State != ThreadStateFinished || one.Thread.Close == nil || driver.pushes < 1 {
-				t.Fatal("first merge", err1, err2, *approvals, driver.starts, driver.stops, driver.pushes, err)
-			}
-			if name == "ordered" || name == "known conflict" {
-				if err != nil || two.Thread.State != ThreadStateFinished || driver.starts != 2 || driver.pushes != 2 || driver.checksRun != 4 || driver.heads.Target.Commit != driver.published ||
-					two.Thread.Close == nil || two.Thread.Close.Text != "Merged "+driver.published.String() {
-					t.Fatal("missing linked merge", driver.starts, driver.pushes, driver.checksRun, err)
-				}
-				merge, err := repo.objects.ReadCommit(ctx, driver.published)
-				if err != nil || len(merge.ParentOids) != 2 || one.Thread.Close.Text != "Merged "+merge.ParentOids[0].String() {
-					t.Fatal("wrong predecessor", err)
-				}
-				updated, err := repo.objects.ReadCommit(ctx, merge.ParentOids[1])
-				if err != nil || len(updated.ParentOids) != 2 || updated.ParentOids[0] != follow || updated.ParentOids[1] != merge.ParentOids[0] {
-					t.Fatal("wrong update", err)
-				}
-			} else if err == nil || driver.pushes != 1 || two.Thread.State != ThreadStateOpen || name == "failed recheck" && driver.starts != 1 {
-				t.Fatal("unsafe linked merge", driver.starts, driver.pushes, err)
-			}
-			if name != "ordered" && name != "known conflict" {
-				starts, checks := 1, 2
-				if name == "refused resolution" || name == "redirected target" || name == "destination CAS" {
-					starts = 2
-				}
-				if name == "destination CAS" {
-					checks = 3
-				}
-				if driver.starts != starts || driver.checksRun != checks {
-					t.Fatal("wrong refusal stage", driver.starts, driver.checksRun, err)
-				}
-			}
-			started := driver.starts
-			if h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed) == nil || started != driver.starts || *approvals != 1 {
-				t.Fatal("batch replay")
-			}
-		})
+			})
+			return err
+		case "changed publication":
+			driver.heads.Target.Revision = NewId()
+		case "replaced source":
+			return repo.refs.Update(GitBranchPrefix+"follow", driver.heads.Target.Commit, &follow)
+		}
+		return nil
+	}
+	err = h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed)
+	one, err1 := store.Get(ctx, first.Thread.Id)
+	two, err2 := store.Get(ctx, second.Thread.Id)
+	if err1 != nil || err2 != nil || *approvals != 1 || driver.stops != driver.starts || driver.approvals != 0 ||
+		one.Thread.State != ThreadStateFinished || one.Thread.Close == nil || driver.pushes < 1 {
+		t.Fatal("first merge", err1, err2, *approvals, driver.starts, driver.stops, driver.pushes, err)
+	}
+	if name == "ordered" || name == "known conflict" {
+		if err != nil || two.Thread.State != ThreadStateFinished || driver.starts != 2 || driver.pushes != 2 || driver.checksRun != 4 || driver.heads.Target.Commit != driver.published ||
+			two.Thread.Close == nil || two.Thread.Close.Text != "Merged "+driver.published.String() {
+			t.Fatal("missing linked merge", driver.starts, driver.pushes, driver.checksRun, err)
+		}
+		merge, err := repo.objects.ReadCommit(ctx, driver.published)
+		if err != nil || len(merge.ParentOids) != 2 || one.Thread.Close.Text != "Merged "+merge.ParentOids[0].String() {
+			t.Fatal("wrong predecessor", err)
+		}
+		updated, err := repo.objects.ReadCommit(ctx, merge.ParentOids[1])
+		if err != nil || len(updated.ParentOids) != 2 || updated.ParentOids[0] != follow || updated.ParentOids[1] != merge.ParentOids[0] {
+			t.Fatal("wrong update", err)
+		}
+	} else if err == nil || driver.pushes != 1 || two.Thread.State != ThreadStateOpen || name == "failed recheck" && driver.starts != 1 {
+		t.Fatal("unsafe linked merge", driver.starts, driver.pushes, err)
+	}
+	if name != "ordered" && name != "known conflict" {
+		starts, checks := 1, 2
+		if name == "refused resolution" || name == "redirected target" || name == "destination CAS" {
+			starts = 2
+		}
+		if name == "destination CAS" {
+			checks = 3
+		}
+		if driver.starts != starts || driver.checksRun != checks {
+			t.Fatal("wrong refusal stage", driver.starts, driver.checksRun, err)
+		}
+	}
+	started := driver.starts
+	if h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed) == nil || started != driver.starts || *approvals != 1 {
+		t.Fatal("batch replay")
 	}
 }

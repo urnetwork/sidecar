@@ -71,51 +71,52 @@ func TestHarnessReviewDeliveryBinding(t *testing.T) {
 // unavailability result, never a kind-31 prompt.
 func TestHarnessReviewDeliveryCheck(t *testing.T) {
 	const pass = `{"pass":true,"severity":"none","criteria":["Correct?"],"reasons":[]}`
+	testHarnessReviewDeliveryCheck(t, []string{pass}, false)
+}
+
+func TestHarnessReviewDeliveryCheckNoRepairLeft(t *testing.T) {
 	const fail = `{"pass":false,"severity":"major","criteria":["Correct?"],"reasons":[{"criterion":"Correct?","finding":"wrong","evidence":"line 2"}]}`
-	for _, tc := range []struct {
-		name    string
-		replies []string
-		failed  bool
-	}{
-		{name: "pass", replies: []string{pass}},
-		{name: "no repair left", replies: []string{fail}, failed: true},
-		{name: "unavailable", replies: []string{"malformed", "malformed"}, failed: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			world := newHarnessTestWorld(t, nil, nil, nil)
-			agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: 3 * harnessRunBudgetTestWorstCase}}).(*harnessAgent)
-			selection, err := agent.harness.modelEntry(t.Context(), agent.currentModel())
-			if err != nil {
-				t.Fatal(err)
-			}
-			budget, err := agent.reserveReview(selection)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer budget.close()
-			agent.startAmplifier()
-			agent.amplifier.attempts = agent.harness.settings.CheckAttemptCount
-			calls := 0
-			state := &harnessDeliveryReviewer{agent: agent, model: selection, budget: budget, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
-				if expected != selection || calls >= len(tc.replies) || request.ToolChoice != "none" || len(request.Tools) != 0 || len(request.Messages) != 2 {
-					t.Fatal("review escaped isolated request")
-				}
-				receive(&InferEvent{Kind: InferEventText, Text: tc.replies[calls]})
-				receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{ChargeNanoUsd: harnessRunBudgetTestCharge}})
-				receive(&InferEvent{Kind: InferEventEnd})
-				calls++
-				return nil
-			}}
-			state.task.Task.Request = "answer the question"
-			messages := []*HarnessPiMessage{}
-			retry, end := state.delivery(t.Context(), "the answer", nil, &messages)
-			if retry || (end != nil) != tc.failed || calls != len(tc.replies) || len(messages) > 0 {
-				t.Fatalf("retry=%t end=%v calls=%d", retry, end, calls)
-			}
-			if len(tc.replies) > 1 && state.last != nil {
-				t.Fatal("malformation became an override")
-			}
-		})
+	testHarnessReviewDeliveryCheck(t, []string{fail}, true)
+}
+
+func TestHarnessReviewDeliveryCheckUnavailable(t *testing.T) {
+	testHarnessReviewDeliveryCheck(t, []string{"malformed", "malformed"}, true)
+}
+
+func testHarnessReviewDeliveryCheck(t *testing.T, replies []string, failed bool) {
+	t.Helper()
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: 3 * harnessRunBudgetTestWorstCase}}).(*harnessAgent)
+	selection, err := agent.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget, err := agent.reserveReview(selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer budget.close()
+	agent.startAmplifier()
+	agent.amplifier.attempts = agent.harness.settings.CheckAttemptCount
+	calls := 0
+	state := &harnessDeliveryReviewer{agent: agent, model: selection, budget: budget, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+		if expected != selection || calls >= len(replies) || request.ToolChoice != "none" || len(request.Tools) != 0 || len(request.Messages) != 2 {
+			t.Fatal("review escaped isolated request")
+		}
+		receive(&InferEvent{Kind: InferEventText, Text: replies[calls]})
+		receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{ChargeNanoUsd: harnessRunBudgetTestCharge}})
+		receive(&InferEvent{Kind: InferEventEnd})
+		calls++
+		return nil
+	}}
+	state.task.Task.Request = "answer the question"
+	messages := []*HarnessPiMessage{}
+	retry, end := state.delivery(t.Context(), "the answer", nil, &messages)
+	if retry || (end != nil) != failed || calls != len(replies) || len(messages) > 0 {
+		t.Fatalf("retry=%t end=%v calls=%d", retry, end, calls)
+	}
+	if len(replies) > 1 && state.last != nil {
+		t.Fatal("malformation became an override")
 	}
 }
 

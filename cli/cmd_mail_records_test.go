@@ -62,52 +62,91 @@ func (self *testUrMailRecordsTarget) mailFlagsClient(_ context.Context, network 
 	return self.client, nil
 }
 
+// A plain read shows the returned record and performs no repair.
+func TestUrMailRecordsConfirmations(t *testing.T) {
+	testUrMailRecordsConfirmation(t, testUrMailRecordsCase{name: "read", actions: []string{"read"}})
+}
+
+// Checking records performs no repair.
+func TestUrMailRecordsConfirmationsCheck(t *testing.T) {
+	testUrMailRecordsConfirmation(t, testUrMailRecordsCase{name: "check", args: []string{"--check"}, actions: []string{"check"}})
+}
+
+// A dry run stops after the repair preview.
+func TestUrMailRecordsConfirmationsPreview(t *testing.T) {
+	testUrMailRecordsConfirmation(t, testUrMailRecordsCase{name: "preview", args: []string{"fix", "--dry-run"}, actions: []string{"preview"}})
+}
+
+// An empty answer declines the repair.
+func TestUrMailRecordsConfirmationsDefaultNo(t *testing.T) {
+	testUrMailRecordsConfirmation(t, testUrMailRecordsCase{name: "no", args: []string{"fix"}, answers: []string{""}, actions: []string{"preview"}})
+}
+
+// Interactive repair fails closed without a terminal.
+func TestUrMailRecordsConfirmationsNoTerminal(t *testing.T) {
+	testUrMailRecordsConfirmation(t, testUrMailRecordsCase{name: "no terminal", args: []string{"fix"}, fail: true, actions: []string{"preview"}})
+}
+
+// Separate approvals permit the repair and key substitution.
+func TestUrMailRecordsConfirmationsApproveBoth(t *testing.T) {
+	testUrMailRecordsConfirmation(t, testUrMailRecordsCase{name: "approved", args: []string{"fix"}, answers: []string{"y", "y"}, actions: []string{"preview", "apply", "replace"}})
+}
+
+// Declining key substitution leaves the ordinary repair approved.
+func TestUrMailRecordsConfirmationsOrdinaryOnly(t *testing.T) {
+	testUrMailRecordsConfirmation(t, testUrMailRecordsCase{name: "ordinary only", args: []string{"fix"}, answers: []string{"y", "n"}, actions: []string{"preview", "apply"}})
+}
+
+// Scripted approval covers only the ordinary repair.
+func TestUrMailRecordsConfirmationsWithYes(t *testing.T) {
+	testUrMailRecordsConfirmation(t, testUrMailRecordsCase{name: "yes", args: []string{"fix", "--yes"}, actions: []string{"preview", "apply"}})
+}
+
+// A harness ancestor cannot authorize even a scripted repair.
+func TestUrMailRecordsConfirmationsHarnessAncestor(t *testing.T) {
+	testUrMailRecordsConfirmation(t, testUrMailRecordsCase{name: "ancestor", args: []string{"fix", "--yes"}, underHarness: true, fail: true})
+}
+
+// A daemon refusal stops a scripted repair after its preview.
+func TestUrMailRecordsConfirmationsDaemonRefusal(t *testing.T) {
+	testUrMailRecordsConfirmation(t, testUrMailRecordsCase{name: "daemon", args: []string{"fix", "--yes"}, denied: true, fail: true, actions: []string{"preview"}})
+}
+
+// One mailbox command and its permitted daemon actions.
+type testUrMailRecordsCase struct {
+	name                       string
+	args, answers, actions     []string
+	denied, underHarness, fail bool
+}
+
 // A dry run, a default No, an absent terminal and a harness ancestor can
 // approve nothing. Even --yes cannot apply the separate key substitution.
-func TestUrMailRecordsConfirmations(t *testing.T) {
-	for _, test := range []struct {
-		name                       string
-		args, answers, actions     []string
-		denied, underHarness, fail bool
-	}{
-		{name: "read", actions: []string{"read"}},
-		{name: "check", args: []string{"--check"}, actions: []string{"check"}},
-		{name: "preview", args: []string{"fix", "--dry-run"}, actions: []string{"preview"}},
-		{name: "no", args: []string{"fix"}, answers: []string{""}, actions: []string{"preview"}},
-		{name: "no terminal", args: []string{"fix"}, fail: true, actions: []string{"preview"}},
-		{name: "approved", args: []string{"fix"}, answers: []string{"y", "y"}, actions: []string{"preview", "apply", "replace"}},
-		{name: "ordinary only", args: []string{"fix"}, answers: []string{"y", "n"}, actions: []string{"preview", "apply"}},
-		{name: "yes", args: []string{"fix", "--yes"}, actions: []string{"preview", "apply"}},
-		{name: "ancestor", args: []string{"fix", "--yes"}, underHarness: true, fail: true},
-		{name: "daemon", args: []string{"fix", "--yes"}, denied: true, fail: true, actions: []string{"preview"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			target := &testUrMailRecordsTarget{client: &testUrMailRecordsClient{}, refused: test.denied}
-			daemon := startTestControlDaemon(t, target, nil)
-			cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-			tty := &testTty{lines: slices.Clone(test.answers)}
-			cli.openTty = func() (urTty, error) {
-				if test.answers == nil {
-					return nil, errUrNoTty
-				}
-				return tty, nil
-			}
-			cli.updateHost.underHarness = func(context.Context, *urCli, *urUpdateSettings) (bool, error) { return test.underHarness, nil }
-			args := append([]string{"ur", "mail", "records"}, test.args...)
-			code := cli.main(t.Context(), append(args, "--network=acct"))
-			if (code != urExitOk) != test.fail || !slices.Equal(target.client.calls(), test.actions) {
-				t.Fatalf("exit %d: %s, calls %v", code, stderr.String(), target.client.calls())
-			}
-			if strings.Contains(stdout.String(), "\x1b") {
-				t.Fatal("terminal escape in preview")
-			}
-			if len(test.answers) > 0 && strings.Count(tty.written.String(), "Apply these 2 fixes?") != 1 {
-				t.Fatalf("prompt %q", tty.written.String())
-			}
-			if test.name == "read" && !strings.Contains(stdout.String(), "TXT  wrong") {
-				t.Fatalf("missing record %q", stdout.String())
-			}
-		})
+func testUrMailRecordsConfirmation(t *testing.T, test testUrMailRecordsCase) {
+	t.Helper()
+	target := &testUrMailRecordsTarget{client: &testUrMailRecordsClient{}, refused: test.denied}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: slices.Clone(test.answers)}
+	cli.openTty = func() (urTty, error) {
+		if test.answers == nil {
+			return nil, errUrNoTty
+		}
+		return tty, nil
+	}
+	cli.updateHost.underHarness = func(context.Context, *urCli, *urUpdateSettings) (bool, error) { return test.underHarness, nil }
+	args := append([]string{"ur", "mail", "records"}, test.args...)
+	code := cli.main(t.Context(), append(args, "--network=acct"))
+	if (code != urExitOk) != test.fail || !slices.Equal(target.client.calls(), test.actions) {
+		t.Fatalf("exit %d: %s, calls %v", code, stderr.String(), target.client.calls())
+	}
+	if strings.Contains(stdout.String(), "\x1b") {
+		t.Fatal("terminal escape in preview")
+	}
+	if len(test.answers) > 0 && strings.Count(tty.written.String(), "Apply these 2 fixes?") != 1 {
+		t.Fatalf("prompt %q", tty.written.String())
+	}
+	if test.name == "read" && !strings.Contains(stdout.String(), "TXT  wrong") {
+		t.Fatalf("missing record %q", stdout.String())
 	}
 }
 

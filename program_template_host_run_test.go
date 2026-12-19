@@ -83,103 +83,107 @@ func (self *testTemplateCheckGuest) Retain(ctx context.Context, target ProgramTe
 // retries, and require the private result's direct successor after writes.
 func TestProgramTemplateEnrolledChecks(t *testing.T) {
 	for _, mode := range []string{"clean", "empty", "retry", "stale", "cell", "other version", "rollback", "observation", "after observation", "tampered", "broken", "suppression", "policy", "deleted", "revoke", "escape", "alias", "prefix", "git"} {
-		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-			defer cancel()
-			run, tools := testTemplateRepair(mode)
-			for i := range run.checks {
-				run.checks[i].Language = "Go"
+		testProgramTemplateEnrolledChecks(t, mode)
+	}
+}
+
+// Give each checkout its own deadline and receipt.
+func testProgramTemplateEnrolledChecks(t *testing.T, mode string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	run, tools := testTemplateRepair(mode)
+	for i := range run.checks {
+		run.checks[i].Language = "Go"
+	}
+	run.template.Checks = run.checks
+	selection := run.template.Selection
+	selection.ScheduleId = NewId()
+	program := &Program{Id: NewId(), Template: run.template, Agents: []ProgramAgent{{}}}
+	start := &ProgramScheduledStart{RunId: NewId(), ApprovalId: NewId(), Version: &ProgramVersion{Program: program, EntryId: NewId()}, Approval: run.approval}
+	scope := ProgramTemplateRunScope{RunnerId: NewId(), ProgramId: program.Id, EntryId: start.Version.EntryId, RunId: start.RunId, ApprovalId: start.ApprovalId,
+		ScheduleId: selection.ScheduleId, Repository: selection.Repository, Base: "verified", Model: selection.Model}
+	run.approval.Schedule = ProgramStandingSchedule{ScheduleId: scope.ScheduleId, RunnerSidecarId: scope.RunnerId}
+	preview := &ProgramTemplatePreview{ToolPins: run.pins, Checks: run.checks}
+	repo := &ProgramTemplateRepository{Files: maps.Clone(run.guard.base), RunnerId: scope.RunnerId, Model: scope.Model, Base: scope.Base}
+	repo.Files["api/user.go"] = ""
+	target := ProgramTemplateCheckout{Scope: scope, Template: run.template.Id, ReleaseSha256: run.template.Sha256, Revision: NewId()}
+	base := &ProgramTemplateRunBase{Scope: scope, Files: maps.Clone(run.guard.base),
+		Cell: ProgramTemplateCell{Template: target.Template, Manifest: target.ReleaseSha256, Model: scope.Model}}
+	guest := &testTemplateCheckGuest{testTemplateGuest: &testTemplateGuest{templateTestRunWork: tools, target: target}, base: base, remaining: 90}
+	committed := Id{}
+	valid := func(ctx context.Context, observed Id) error {
+		if observed != committed || mode == "after observation" && committed != (Id{}) {
+			return ErrProgramStandingHistoryUnproved
+		}
+		return ctx.Err()
+	}
+	work := &programTemplateRun{private: guest, files: maps.Clone(repo.Files), limit: start.Approval.RunBudget.Amount,
+		programTemplateGuest: programTemplateGuest{target: target, guest: guest, settings: run.settings, pins: run.pins, checks: run.checks, recheck: valid}}
+	switch mode {
+	case "empty":
+		guest.base.Files["api/user.go"] = "fixed"
+	case "stale":
+		guest.target.Revision = NewId()
+	case "cell":
+		guest.base.Cell.Manifest = "other"
+	case "other version":
+		guest.base.Scope.EntryId = NewId()
+	case "rollback":
+		if _, _, err := work.Meter(ctx, scope); err != nil {
+			t.Fatal(mode, err)
+		}
+		guest.remaining++
+	}
+	repo.OpenChecks = func(ctx context.Context, asked ProgramTemplateRunScope) (ProgramTemplateRunWorkspace, error) {
+		access, _ := ctx.Value(programTemplateRunKey{}).(*programTemplateRunAccess)
+		if access == nil || access.preview != preview || access.start != start || asked != scope {
+			t.Fatal(mode, "unbound launch")
+		}
+		return work, nil
+	}
+	observe := func(ctx context.Context, items []templateObservation) (Id, error) {
+		if len(items) != 1 || !items[0].Fixed || items[0].FindingId == (Id{}) || committed != (Id{}) {
+			t.Fatal(mode, "wrong health delta")
+		}
+		if mode == "observation" {
+			return Id{}, ErrProgramVersionConflict
+		}
+		committed = NewId()
+		return committed, ctx.Err()
+	}
+	err := run.settings.runTemplateWorkspace(ctx, start, repo, preview, func(ctx context.Context) error { return ctx.Err() }, observe)
+	if !guest.closed || work.Close() != nil {
+		t.Fatal(mode, "did not close exactly once")
+	}
+	switch mode {
+	case "clean", "retry", "empty":
+		if err != nil || guest.receipt == nil || guest.receipt.ObservedEntryId != committed {
+			t.Fatal(mode, "missing verified review", err)
+		}
+		if mode == "empty" {
+			if committed != (Id{}) || guest.receipt.Candidate != nil || len(tools.requests) != 0 {
+				t.Fatal(mode, "unnecessary action")
 			}
-			run.template.Checks = run.checks
-			selection := run.template.Selection
-			selection.ScheduleId = NewId()
-			program := &Program{Id: NewId(), Template: run.template, Agents: []ProgramAgent{{}}}
-			start := &ProgramScheduledStart{RunId: NewId(), ApprovalId: NewId(), Version: &ProgramVersion{Program: program, EntryId: NewId()}, Approval: run.approval}
-			scope := ProgramTemplateRunScope{RunnerId: NewId(), ProgramId: program.Id, EntryId: start.Version.EntryId, RunId: start.RunId, ApprovalId: start.ApprovalId,
-				ScheduleId: selection.ScheduleId, Repository: selection.Repository, Base: "verified", Model: selection.Model}
-			run.approval.Schedule = ProgramStandingSchedule{ScheduleId: scope.ScheduleId, RunnerSidecarId: scope.RunnerId}
-			preview := &ProgramTemplatePreview{ToolPins: run.pins, Checks: run.checks}
-			repo := &ProgramTemplateRepository{Files: maps.Clone(run.guard.base), RunnerId: scope.RunnerId, Model: scope.Model, Base: scope.Base}
-			repo.Files["api/user.go"] = ""
-			target := ProgramTemplateCheckout{Scope: scope, Template: run.template.Id, ReleaseSha256: run.template.Sha256, Revision: NewId()}
-			base := &ProgramTemplateRunBase{Scope: scope, Files: maps.Clone(run.guard.base),
-				Cell: ProgramTemplateCell{Template: target.Template, Manifest: target.ReleaseSha256, Model: scope.Model}}
-			guest := &testTemplateCheckGuest{testTemplateGuest: &testTemplateGuest{templateTestRunWork: tools, target: target}, base: base, remaining: 90}
-			committed := Id{}
-			valid := func(ctx context.Context, observed Id) error {
-				if observed != committed || mode == "after observation" && committed != (Id{}) {
-					return ErrProgramStandingHistoryUnproved
-				}
-				return ctx.Err()
+		} else if committed == (Id{}) || guest.receipt.Candidate["api/user.go"] != "fixed" || guest.receipt.Fixed != 1 {
+			t.Fatal(mode, "wrong candidate")
+		}
+	default:
+		if err == nil || guest.receipt != nil {
+			t.Fatal("accepted unsupported work", mode)
+		}
+		switch mode {
+		case "escape", "alias", "prefix", "git":
+			if tools.checks != len(run.checks) || len(tools.requests) != 1 || committed != (Id{}) {
+				t.Fatal(mode, "unsafe candidate reached the checker", tools.checks)
 			}
-			work := &programTemplateRun{private: guest, files: maps.Clone(repo.Files), limit: start.Approval.RunBudget.Amount,
-				programTemplateGuest: programTemplateGuest{target: target, guest: guest, settings: run.settings, pins: run.pins, checks: run.checks, recheck: valid}}
-			switch mode {
-			case "empty":
-				guest.base.Files["api/user.go"] = "fixed"
-			case "stale":
-				guest.target.Revision = NewId()
-			case "cell":
-				guest.base.Cell.Manifest = "other"
-			case "other version":
-				guest.base.Scope.EntryId = NewId()
-			case "rollback":
-				if _, _, err := work.Meter(ctx, scope); err != nil {
-					t.Fatal(err)
-				}
-				guest.remaining++
-			}
-			repo.OpenChecks = func(ctx context.Context, asked ProgramTemplateRunScope) (ProgramTemplateRunWorkspace, error) {
-				access, _ := ctx.Value(programTemplateRunKey{}).(*programTemplateRunAccess)
-				if access == nil || access.preview != preview || access.start != start || asked != scope {
-					t.Fatal("unbound launch")
-				}
-				return work, nil
-			}
-			observe := func(ctx context.Context, items []templateObservation) (Id, error) {
-				if len(items) != 1 || !items[0].Fixed || items[0].FindingId == (Id{}) || committed != (Id{}) {
-					t.Fatal("wrong health delta")
-				}
-				if mode == "observation" {
-					return Id{}, ErrProgramVersionConflict
-				}
-				committed = NewId()
-				return committed, ctx.Err()
-			}
-			err := run.settings.runTemplateWorkspace(ctx, start, repo, preview, func(ctx context.Context) error { return ctx.Err() }, observe)
-			if !guest.closed || work.Close() != nil {
-				t.Fatal("did not close exactly once")
-			}
-			switch mode {
-			case "clean", "retry", "empty":
-				if err != nil || guest.receipt == nil || guest.receipt.ObservedEntryId != committed {
-					t.Fatal("missing verified review", err)
-				}
-				if mode == "empty" {
-					if committed != (Id{}) || guest.receipt.Candidate != nil || len(tools.requests) != 0 {
-						t.Fatal("unnecessary action")
-					}
-				} else if committed == (Id{}) || guest.receipt.Candidate["api/user.go"] != "fixed" || guest.receipt.Fixed != 1 {
-					t.Fatal("wrong candidate")
-				}
-			default:
-				if err == nil || guest.receipt != nil {
-					t.Fatal("accepted unsupported work", mode)
-				}
-				switch mode {
-				case "escape", "alias", "prefix", "git":
-					if tools.checks != len(run.checks) || len(tools.requests) != 1 || committed != (Id{}) {
-						t.Fatal("unsafe candidate reached the checker", tools.checks)
-					}
-				}
-				if mode == "tampered" && tools.checks != 0 {
-					t.Fatal("checker ran before inventory verification")
-				}
-			}
-			if _, _, err := work.Meter(ctx, scope); err == nil {
-				t.Fatal("renewed closed meter")
-			}
-		})
+		}
+		if mode == "tampered" && tools.checks != 0 {
+			t.Fatal(mode, "checker ran before inventory verification")
+		}
+	}
+	if _, _, err := work.Meter(ctx, scope); err == nil {
+		t.Fatal(mode, "renewed closed meter")
 	}
 }
 
@@ -239,80 +243,84 @@ func (self *testTemplateInstallGuest) Commit(ctx context.Context, target Program
 // change a staged path, retry an ambiguous commit or publish extra changes.
 func TestProgramTemplateEnrolledInstall(t *testing.T) {
 	for _, mode := range []string{"clean", "lost", "wrong receipt", "extra", "revoke", "changed command", "telemetry", "other branch", "baseline", "staging alias"} {
-		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-			defer cancel()
-			run, tools := testTemplateRepair(mode)
-			preview := &ProgramTemplatePreview{Template: "guardrails", Name: "Guardrails", Version: "1", Prefix: "ur/guardrails/", Hosted: true,
-				Baseline: ".ur/guardrails/baseline", Checks: run.checks[:1], ToolPins: run.pins, Files: []ProgramTemplateChange{{Path: "a.cfg", After: "safe"}}}
-			target := ProgramTemplateCheckout{Scope: ProgramTemplateRunScope{ProgramId: NewId(), ScheduleId: NewId()}, InstallEntryId: NewId(), Revision: NewId()}
-			guest := &testTemplateInstallGuest{testTemplateGuest: &testTemplateGuest{templateTestRunWork: tools, target: target}}
-			work := &programTemplateInstall{private: guest, preview: preview, programTemplateGuest: programTemplateGuest{
-				target: target, guest: guest, settings: run.settings, checks: preview.Checks, pins: preview.ToolPins,
-				recheck: func(ctx context.Context, observed Id) error { return ctx.Err() }}}
-			defer work.Close()
-			result := &ProgramTemplateResult{Program: target.Scope.ProgramId, Schedule: target.Scope.ScheduleId}
-			if mode == "staging alias" {
-				work.base = map[string]string{"A.CFG": "protected"}
-				work.verified = maps.Clone(run.pins)
-				if err := work.Prepare(ctx, work.planned()); err == nil || guest.staged != nil {
-					t.Fatal("staged shadowed file")
-				}
-				return
-			}
-			if mode == "changed command" || mode == "telemetry" {
-				check := templateGuestCheck(preview.Checks[0])
-				work.verified = maps.Clone(run.pins)
-				if err := work.Prepare(ctx, work.planned()); err != nil {
-					t.Fatal(err)
-				}
-				env := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1"}
-				if mode == "changed command" {
-					check.Command = []string{"changed"}
-				} else {
-					env["DO_NOT_TRACK"] = "0"
-				}
-				if _, _, err := work.Check(ctx, check, run.pins["lint@1"], env); err == nil || guest.checks != 0 {
-					t.Fatal("unreviewed invocation")
-				}
-				return
-			}
-			if mode == "other branch" {
-				work.checked = 1
-				work.files = work.planned()
-				result.Branch = "main"
-				if err := work.Deliver(ctx, &ProgramTemplateDelivery{Branch: "main", Result: *result}); err == nil || guest.writes != 0 {
-					t.Fatal("wrong destination")
-				}
-				return
-			}
-			err := run.settings.firstTemplateRun(ctx, work, preview, result, func() error { return nil })
-			switch mode {
-			case "baseline":
-				if err == nil || guest.writes != 0 || guest.checks != 1 || work.files != nil {
-					t.Fatal("accepted a shadow baseline")
-				}
-			case "revoke":
-				if err == nil || guest.writes != 0 {
-					t.Fatal("lost host accepted")
-				}
-			case "lost":
-				if !errors.Is(err, context.Canceled) {
-					t.Fatal(err)
-				}
-				recovered, err := work.Receipt(ctx)
-				if err != nil || recovered == nil || *recovered != *result || guest.writes != 1 {
-					t.Fatal("lost the commit", err)
-				}
-			case "wrong receipt":
-				if err == nil {
-					t.Fatal("unverified commit")
-				}
-			default:
-				if err != nil || guest.writes != 1 || result.Parked != (mode == "extra") {
-					t.Fatal("install", err)
-				}
-			}
-		})
+		testProgramTemplateEnrolledInstall(t, mode)
+	}
+}
+
+// Close each installation before releasing its deadline.
+func testProgramTemplateEnrolledInstall(t *testing.T, mode string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	run, tools := testTemplateRepair(mode)
+	preview := &ProgramTemplatePreview{Template: "guardrails", Name: "Guardrails", Version: "1", Prefix: "ur/guardrails/", Hosted: true,
+		Baseline: ".ur/guardrails/baseline", Checks: run.checks[:1], ToolPins: run.pins, Files: []ProgramTemplateChange{{Path: "a.cfg", After: "safe"}}}
+	target := ProgramTemplateCheckout{Scope: ProgramTemplateRunScope{ProgramId: NewId(), ScheduleId: NewId()}, InstallEntryId: NewId(), Revision: NewId()}
+	guest := &testTemplateInstallGuest{testTemplateGuest: &testTemplateGuest{templateTestRunWork: tools, target: target}}
+	work := &programTemplateInstall{private: guest, preview: preview, programTemplateGuest: programTemplateGuest{
+		target: target, guest: guest, settings: run.settings, checks: preview.Checks, pins: preview.ToolPins,
+		recheck: func(ctx context.Context, observed Id) error { return ctx.Err() }}}
+	defer work.Close()
+	result := &ProgramTemplateResult{Program: target.Scope.ProgramId, Schedule: target.Scope.ScheduleId}
+	if mode == "staging alias" {
+		work.base = map[string]string{"A.CFG": "protected"}
+		work.verified = maps.Clone(run.pins)
+		if err := work.Prepare(ctx, work.planned()); err == nil || guest.staged != nil {
+			t.Fatal(mode, "staged shadowed file")
+		}
+		return
+	}
+	if mode == "changed command" || mode == "telemetry" {
+		check := templateGuestCheck(preview.Checks[0])
+		work.verified = maps.Clone(run.pins)
+		if err := work.Prepare(ctx, work.planned()); err != nil {
+			t.Fatal(mode, err)
+		}
+		env := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1"}
+		if mode == "changed command" {
+			check.Command = []string{"changed"}
+		} else {
+			env["DO_NOT_TRACK"] = "0"
+		}
+		if _, _, err := work.Check(ctx, check, run.pins["lint@1"], env); err == nil || guest.checks != 0 {
+			t.Fatal(mode, "unreviewed invocation")
+		}
+		return
+	}
+	if mode == "other branch" {
+		work.checked = 1
+		work.files = work.planned()
+		result.Branch = "main"
+		if err := work.Deliver(ctx, &ProgramTemplateDelivery{Branch: "main", Result: *result}); err == nil || guest.writes != 0 {
+			t.Fatal(mode, "wrong destination")
+		}
+		return
+	}
+	err := run.settings.firstTemplateRun(ctx, work, preview, result, func() error { return nil })
+	switch mode {
+	case "baseline":
+		if err == nil || guest.writes != 0 || guest.checks != 1 || work.files != nil {
+			t.Fatal(mode, "accepted a shadow baseline")
+		}
+	case "revoke":
+		if err == nil || guest.writes != 0 {
+			t.Fatal(mode, "lost host accepted")
+		}
+	case "lost":
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(mode, err)
+		}
+		recovered, err := work.Receipt(ctx)
+		if err != nil || recovered == nil || *recovered != *result || guest.writes != 1 {
+			t.Fatal(mode, "lost the commit", err)
+		}
+	case "wrong receipt":
+		if err == nil {
+			t.Fatal(mode, "unverified commit")
+		}
+	default:
+		if err != nil || guest.writes != 1 || result.Parked != (mode == "extra") {
+			t.Fatal(mode, "install", err)
+		}
 	}
 }

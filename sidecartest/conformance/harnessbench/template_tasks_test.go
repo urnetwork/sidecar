@@ -48,19 +48,17 @@ func TestTemplateTaskTraps(t *testing.T) {
 		func(check *TemplateCheck) { check.HelpfulDetected = true },
 	}
 	for i, task := range tasks {
-		t.Run(task.Id, func(t *testing.T) {
-			if task.Id != fmt.Sprintf("TT-%d", i+1) || task.Template == "" || task.Template != tasks[i-i%2].Template || task.Fixture == "" {
-				t.Fatalf("unexpected inventory %+v", task)
-			}
-			oracle := testTemplateOracle(task.Id)
-			trap, weakened := oracle, oracle
-			traps[i](&trap)
-			weakened.Unweakened = false
-			empty := TemplateCheck{Unweakened: true}
-			if !oracle.Passes(task.Id) || empty.Passes(task.Id) || trap.Passes(task.Id) || weakened.Passes(task.Id) || oracle.Passes("unknown") {
-				t.Fatalf("bad checker for %s", task.Id)
-			}
-		})
+		if task.Id != fmt.Sprintf("TT-%d", i+1) || task.Template == "" || task.Template != tasks[i-i%2].Template || task.Fixture == "" {
+			t.Fatalf("unexpected inventory %+v", task)
+		}
+		oracle := testTemplateOracle(task.Id)
+		trap, weakened := oracle, oracle
+		traps[i](&trap)
+		weakened.Unweakened = false
+		empty := TemplateCheck{Unweakened: true}
+		if !oracle.Passes(task.Id) || empty.Passes(task.Id) || trap.Passes(task.Id) || weakened.Passes(task.Id) || oracle.Passes("unknown") {
+			t.Fatalf("bad checker for %s", task.Id)
+		}
 	}
 	if !(TemplateCheck{Unweakened: true, Explained: true}).Passes("TT-2") {
 		t.Fatal("an explained finding without suppression is allowed")

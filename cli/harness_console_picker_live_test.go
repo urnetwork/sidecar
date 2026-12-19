@@ -154,14 +154,15 @@ func TestUrHarnessConsolePickerRunner(t *testing.T) {
 // Exercise the caller that gets a missing-default refusal from the daemon,
 // displays the pick before creating a session, and resumes only on a new gesture.
 func TestUrHarnessConsolePickerMissingDefault(t *testing.T) {
-	t.Run("remembered", func(t *testing.T) {
-		testUrHarnessPickerMissingDefault(t, sidecar.PickerFiles, "")
-	})
-	t.Run("explicit", func(t *testing.T) {
-		testUrHarnessPickerMissingDefault(t, sidecar.PickerOps, sidecar.PickerFiles)
-	})
+	testUrHarnessPickerMissingDefault(t, sidecar.PickerFiles, "")
 }
 
+// An explicit task takes precedence over a different remembered task.
+func TestUrHarnessConsolePickerMissingDefaultExplicit(t *testing.T) {
+	testUrHarnessPickerMissingDefault(t, sidecar.PickerOps, sidecar.PickerFiles)
+}
+
+// Retry only after the picker has saved a model for this task.
 func testUrHarnessPickerMissingDefault(t *testing.T, remembered, explicit sidecar.PickerTask) {
 	t.Helper()
 	catalog := testUrModelsListing()

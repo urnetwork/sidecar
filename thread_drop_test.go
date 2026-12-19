@@ -484,96 +484,101 @@ func TestThreadFirstBacklogVerifiesEveryArchiveBeforeDroppingAny(t *testing.T) {
 
 // Inspect the reflog order and index with stock Git. A Drop of either must preserve the other.
 func TestThreadDropStashAndWorkingChanges(t *testing.T) {
-	for _, kind := range []ThreadWhat{ThreadWhatStash, ThreadWhatUncommitted} {
-		t.Run(harnessThreadWhatNames[kind], func(t *testing.T) {
-			ctx := t.Context()
-			root, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			repo := filepath.Join(root, "repo")
-			threadTestGit(t, root, "init", "-q", "-b", "main", repo)
-			git := func(args ...string) string { return threadTestGit(t, repo, args...) }
-			threadTestWrite(t, repo, ".gitignore", "build.cache\n")
-			threadTestWrite(t, repo, "file", "initial\n")
-			git("add", ".")
-			git("commit", "-q", "-m", "Initial")
-			base := git("rev-parse", "HEAD")
-			for _, name := range []string{"first", "middle", "last"} {
-				threadTestWrite(t, repo, "file", name+"\n")
-				git("stash", "push", "-qm", name)
-			}
-			stashes := git("stash", "list", "--format=%H")
-			middle := strings.TrimSpace(git("rev-parse", "stash@{1}"))
-			threadTestWrite(t, repo, "file", "staged\n")
-			git("add", "file")
-			threadTestWrite(t, repo, "file", "unstaged\n")
-			threadTestWrite(t, repo, "extra", "untracked\n")
-			threadTestWrite(t, repo, "build.cache", "ignored\n")
-			before := git("status", "--porcelain")
-			h, store, _ := threadDropFixture(t, root)
-			scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repo})
-			if err != nil || scan.Unverified != nil {
-				t.Fatalf("scan %v %v", scan, err)
-			}
-			var row *Thread
-			for _, finding := range scan.Findings {
-				if finding.What == kind && (kind != ThreadWhatStash || finding.Where.Oid.String() == middle) {
-					row = finding
-				}
-			}
-			if row == nil {
-				t.Fatal("missing thread")
-			}
-			row.Source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
-			v := threadActionFixture(t, store, row)
-			choice := &ThreadChoice{Id: threadReviewId(v.Thread.Id), Verb: ThreadDrop}
-			apply := func() {
-				t.Helper()
-				p, err := h.PreviewThread(ctx, choice)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(p.Loss.Stashes) != 3 {
-					t.Fatalf("stash refs %#v", p.Loss)
-				}
-				if err := h.ApplyThread(ctx, choice, p.Digest, SidecarActConfirmed); err != nil {
-					t.Fatal(err)
-				}
-			}
-			apply()
-			remaining := git("stash", "list", "--format=%H")
-			read := func(name string) string {
-				t.Helper()
-				data, err := os.ReadFile(filepath.Join(repo, name))
-				if err != nil {
-					t.Fatal(err)
-				}
-				return string(data)
-			}
-			if kind == ThreadWhatStash {
-				if remaining != strings.Replace(stashes, middle+"\n", "", 1) || git("status", "--porcelain") != before || read("extra") != "untracked\n" {
-					t.Fatal("wrong stash or checkout changed")
-				}
-			} else {
-				if remaining != stashes || git("status", "--porcelain") != "" || read("file") != "initial\n" {
-					t.Fatal("wrong working tree or stashes changed")
-				}
-				threadTestWrite(t, repo, "extra", "late edit\n")
-				choice.Verb = ThreadRestore
-				if _, err := h.PreviewThread(ctx, choice); err == nil {
-					t.Fatal("restoration would overwrite a later edit")
-				}
-				if err := os.Remove(filepath.Join(repo, "extra")); err != nil {
-					t.Fatal(err)
-				}
-			}
-			choice.Verb = ThreadRestore
-			apply()
-			if git("rev-parse", "HEAD") != base || git("stash", "list", "--format=%H") != stashes || git("show", ":file") != "staged\n" ||
-				git("status", "--porcelain") != before || read("file") != "unstaged\n" || read("extra") != "untracked\n" || read("build.cache") != "ignored\n" {
-				t.Fatal("restoration did not return the original index, files and stash order")
-			}
-		})
+	checkThreadDropStashAndWorkingChanges(t, ThreadWhatStash)
+}
+
+func TestThreadDropWorkingChangesKeepsStashes(t *testing.T) {
+	checkThreadDropStashAndWorkingChanges(t, ThreadWhatUncommitted)
+}
+
+func checkThreadDropStashAndWorkingChanges(t *testing.T, kind ThreadWhat) {
+	t.Helper()
+	ctx := t.Context()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "repo")
+	threadTestGit(t, root, "init", "-q", "-b", "main", repo)
+	git := func(args ...string) string { return threadTestGit(t, repo, args...) }
+	threadTestWrite(t, repo, ".gitignore", "build.cache\n")
+	threadTestWrite(t, repo, "file", "initial\n")
+	git("add", ".")
+	git("commit", "-q", "-m", "Initial")
+	base := git("rev-parse", "HEAD")
+	for _, name := range []string{"first", "middle", "last"} {
+		threadTestWrite(t, repo, "file", name+"\n")
+		git("stash", "push", "-qm", name)
+	}
+	stashes := git("stash", "list", "--format=%H")
+	middle := strings.TrimSpace(git("rev-parse", "stash@{1}"))
+	threadTestWrite(t, repo, "file", "staged\n")
+	git("add", "file")
+	threadTestWrite(t, repo, "file", "unstaged\n")
+	threadTestWrite(t, repo, "extra", "untracked\n")
+	threadTestWrite(t, repo, "build.cache", "ignored\n")
+	before := git("status", "--porcelain")
+	h, store, _ := threadDropFixture(t, root)
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repo})
+	if err != nil || scan.Unverified != nil {
+		t.Fatalf("scan %v %v", scan, err)
+	}
+	var row *Thread
+	for _, finding := range scan.Findings {
+		if finding.What == kind && (kind != ThreadWhatStash || finding.Where.Oid.String() == middle) {
+			row = finding
+		}
+	}
+	if row == nil {
+		t.Fatal("missing thread")
+	}
+	row.Source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
+	v := threadActionFixture(t, store, row)
+	choice := &ThreadChoice{Id: threadReviewId(v.Thread.Id), Verb: ThreadDrop}
+	apply := func() {
+		t.Helper()
+		p, err := h.PreviewThread(ctx, choice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Loss.Stashes) != 3 {
+			t.Fatalf("stash refs %#v", p.Loss)
+		}
+		if err := h.ApplyThread(ctx, choice, p.Digest, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply()
+	remaining := git("stash", "list", "--format=%H")
+	read := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(repo, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if kind == ThreadWhatStash {
+		if remaining != strings.Replace(stashes, middle+"\n", "", 1) || git("status", "--porcelain") != before || read("extra") != "untracked\n" {
+			t.Fatal("wrong stash or checkout changed")
+		}
+	} else {
+		if remaining != stashes || git("status", "--porcelain") != "" || read("file") != "initial\n" {
+			t.Fatal("wrong working tree or stashes changed")
+		}
+		threadTestWrite(t, repo, "extra", "late edit\n")
+		choice.Verb = ThreadRestore
+		if _, err := h.PreviewThread(ctx, choice); err == nil {
+			t.Fatal("restoration would overwrite a later edit")
+		}
+		if err := os.Remove(filepath.Join(repo, "extra")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	choice.Verb = ThreadRestore
+	apply()
+	if git("rev-parse", "HEAD") != base || git("stash", "list", "--format=%H") != stashes || git("show", ":file") != "staged\n" ||
+		git("status", "--porcelain") != before || read("file") != "unstaged\n" || read("extra") != "untracked\n" || read("build.cache") != "ignored\n" {
+		t.Fatal("restoration did not return the original index, files and stash order")
 	}
 }

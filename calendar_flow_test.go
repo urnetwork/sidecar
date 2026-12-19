@@ -23,9 +23,15 @@ import (
 
 // CF-17 (see the file header).
 func TestCalendarFlowCf17(t *testing.T) {
-	t.Run("default", func(t *testing.T) { testCalendarFlowCf17(t, false, false) })
-	t.Run("inline", func(t *testing.T) { testCalendarFlowCf17(t, true, false) })
-	t.Run("denied", func(t *testing.T) { testCalendarFlowCf17(t, false, true) })
+	testCalendarFlowCf17(t, false, false)
+}
+
+func TestCalendarFlowCf17Inline(t *testing.T) {
+	testCalendarFlowCf17(t, true, false)
+}
+
+func TestCalendarFlowCf17Denied(t *testing.T) {
+	testCalendarFlowCf17(t, false, true)
 }
 
 // Keep the inline transcript. A parked call first reports the ticket and only later the gate's answer.

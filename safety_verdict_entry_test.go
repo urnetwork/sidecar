@@ -234,8 +234,11 @@ func TestSafetyVerdictEntryRefusals(t *testing.T) {
 // The verdict is journaled in the requester's vault, in the request's log, kind 56, and the retry path finds it there,
 // the same bytes, where no decision came; another approval's finds none.
 func TestSafetyVerdictEntryFoundByTheRetryPath(t *testing.T) {
-	t.Run("harness", func(t *testing.T) { testSafetyVerdictEntryFoundByTheRetryPath(t, 17) })
-	t.Run("floor", func(t *testing.T) { testSafetyVerdictEntryFoundByTheRetryPath(t, 18) })
+	testSafetyVerdictEntryFoundByTheRetryPath(t, 17)
+}
+
+func TestSafetyVerdictEntryFoundByTheRetryPathFloor(t *testing.T) {
+	testSafetyVerdictEntryFoundByTheRetryPath(t, 18)
 }
 
 func testSafetyVerdictEntryFoundByTheRetryPath(t *testing.T, rule uint32) {

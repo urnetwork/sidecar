@@ -40,117 +40,142 @@ func (self *threadTestPull) Run(ctx context.Context, key []byte) ([]byte, error)
 }
 
 func TestThreadPullCloseAsksSeparatelyAndNeverFollowsAnUnverifiedConnection(t *testing.T) {
-	for _, scenario := range []string{"default", "offline", "wrong member", "stale", "denied", "revoked", "confirmed"} {
-		t.Run(scenario, func(t *testing.T) {
-			h, store, evs := threadDropFixture(t, t.TempDir())
-			ctx := t.Context()
-			v := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatPullRequest, Title: "Check PR", WaitsOn: ThreadWaitsOnReviewer,
-				Source: ThreadSource{Kind: ThreadSourceFolder, Folder: "work"}, Where: ThreadWhere{Repository: "work", Branch: "topic", PullRequest: "#12"}})
-			host := &threadTestPull{member: evs.place.Member, holder: evs.place.Holder, connection: NewId(), revision: "a"}
-			h.threads.work.runner = host
-			approvals := 0
-			h.threads.work.approve = func(ctx context.Context, action *SidecarAction) error {
-				approvals++
-				if action.Kind != SidecarActionServiceWrite || action.AgentId != nil || action.RunId != nil {
-					t.Fatal("expected one separate connection write")
-				}
-				if scenario == "denied" {
-					return ErrSidecarApprovalAuthority
-				}
-				if _, err := action.Effect.Run(ctx, nil); !errors.Is(err, ErrSidecarEffectNotDone) {
-					t.Fatal("spent without a key")
-				}
-				id := NewId()
-				key := ApprovalEffectKey(id, ApprovalActionId(id, action.Canonical))
-				ctx = withApprovalSpend(ctx, &ApprovalSpend{ApprovalId: id, Action: action.Canonical})
-				if _, err := action.Effect.Run(ctx, []byte("other")); !errors.Is(err, ErrSidecarEffectNotDone) {
-					t.Fatal("spent another key")
-				}
-				if scenario == "revoked" {
-					host.offline = true
-				}
-				ref, err := action.Effect.Run(ctx, key[:])
-				if err == nil {
-					action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: ref}
-				}
-				return err
+	checkThreadPullClose(t, "confirmed")
+}
+
+func TestThreadPullCloseRequiresExplicitAction(t *testing.T) {
+	checkThreadPullClose(t, "default")
+}
+
+func TestThreadPullCloseOffline(t *testing.T) {
+	checkThreadPullClose(t, "offline")
+}
+
+func TestThreadPullCloseWrongMember(t *testing.T) {
+	checkThreadPullClose(t, "wrong member")
+}
+
+func TestThreadPullCloseStaleRevision(t *testing.T) {
+	checkThreadPullClose(t, "stale")
+}
+
+func TestThreadPullCloseDenied(t *testing.T) {
+	checkThreadPullClose(t, "denied")
+}
+
+func TestThreadPullCloseRevoked(t *testing.T) {
+	checkThreadPullClose(t, "revoked")
+}
+
+func checkThreadPullClose(t *testing.T, scenario string) {
+	t.Helper()
+	h, store, evs := threadDropFixture(t, t.TempDir())
+	ctx := t.Context()
+	v := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatPullRequest, Title: "Check PR", WaitsOn: ThreadWaitsOnReviewer,
+		Source: ThreadSource{Kind: ThreadSourceFolder, Folder: "work"}, Where: ThreadWhere{Repository: "work", Branch: "topic", PullRequest: "#12"}})
+	host := &threadTestPull{member: evs.place.Member, holder: evs.place.Holder, connection: NewId(), revision: "a"}
+	h.threads.work.runner = host
+	approvals := 0
+	h.threads.work.approve = func(ctx context.Context, action *SidecarAction) error {
+		approvals++
+		if action.Kind != SidecarActionServiceWrite || action.AgentId != nil || action.RunId != nil {
+			t.Fatal("expected one separate connection write")
+		}
+		if scenario == "denied" {
+			return ErrSidecarApprovalAuthority
+		}
+		if _, err := action.Effect.Run(ctx, nil); !errors.Is(err, ErrSidecarEffectNotDone) {
+			t.Fatal("spent without a key")
+		}
+		id := NewId()
+		key := ApprovalEffectKey(id, ApprovalActionId(id, action.Canonical))
+		ctx = withApprovalSpend(ctx, &ApprovalSpend{ApprovalId: id, Action: action.Canonical})
+		if _, err := action.Effect.Run(ctx, []byte("other")); !errors.Is(err, ErrSidecarEffectNotDone) {
+			t.Fatal("spent another key")
+		}
+		if scenario == "revoked" {
+			host.offline = true
+		}
+		ref, err := action.Effect.Run(ctx, key[:])
+		if err == nil {
+			action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: ref}
+		}
+		return err
+	}
+	c := &ThreadChoice{Verb: ThreadDrop, Id: threadReviewId(v.Thread.Id)}
+	if scenario == "offline" {
+		host.offline = true
+	}
+	if scenario == "wrong member" {
+		host.member = NewId()
+	}
+	p, err := h.PreviewThread(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scenario == "offline" || scenario == "wrong member" {
+		if p.ClosePullAvailable {
+			t.Fatal("unverified close")
+		}
+		c.ClosePull = true
+		if _, err = h.PreviewThread(ctx, c); err == nil {
+			t.Fatal("forced a close")
+		}
+		c.ClosePull = false
+	} else {
+		if !p.ClosePullAvailable || approvals != 0 || host.writes != 0 {
+			t.Fatal("wrong default")
+		}
+		if scenario != "default" {
+			c.ClosePull = true
+			if err = h.ApplyThread(ctx, c, p.Digest, SidecarActConfirmed); err == nil {
+				t.Fatal("old digest enabled extra write")
 			}
-			c := &ThreadChoice{Verb: ThreadDrop, Id: threadReviewId(v.Thread.Id)}
-			if scenario == "offline" {
-				host.offline = true
-			}
-			if scenario == "wrong member" {
-				host.member = NewId()
-			}
-			p, err := h.PreviewThread(ctx, c)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if scenario == "offline" || scenario == "wrong member" {
-				if p.ClosePullAvailable {
-					t.Fatal("unverified close")
-				}
-				c.ClosePull = true
-				if _, err = h.PreviewThread(ctx, c); err == nil {
-					t.Fatal("forced a close")
-				}
-				c.ClosePull = false
-			} else {
-				if !p.ClosePullAvailable || approvals != 0 || host.writes != 0 {
-					t.Fatal("wrong default")
-				}
-				if scenario != "default" {
-					c.ClosePull = true
-					if err = h.ApplyThread(ctx, c, p.Digest, SidecarActConfirmed); err == nil {
-						t.Fatal("old digest enabled extra write")
-					}
-					p, err = h.PreviewThread(ctx, c)
-					if err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			if scenario == "stale" {
-				host.revision = "b"
-			}
-			err = h.ApplyThread(ctx, c, p.Digest, SidecarActConfirmed)
-			if scenario == "stale" {
-				if !errors.Is(err, ErrThreadReviewChanged) || approvals != 0 || host.writes != 0 {
-					t.Fatal("new revision accepted", err)
-				}
-				return
-			}
-			if scenario == "denied" || scenario == "revoked" {
-				if err == nil || approvals != 1 || host.writes != 0 {
-					t.Fatal("declined service write ran", err)
-				}
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			if scenario == "confirmed" {
-				if approvals != 1 || host.writes != 1 {
-					t.Fatal("confirmed close missing")
-				}
-			} else if host.writes != 0 || !c.ClosePull && approvals != 0 {
-				t.Fatal("unselected close")
-			}
-			saved, err := store.Get(ctx, v.Thread.Id)
-			if err != nil || saved.Thread.State != ThreadStateDropped || len(evs.body) > 0 {
-				t.Fatal("wrong Drop scope", err)
-			}
-			c.Verb, c.ClosePull = ThreadRestore, false
 			p, err = h.PreviewThread(ctx, c)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = h.ApplyThread(ctx, c, p.Digest, SidecarActConfirmed); err != nil {
-				t.Fatal(err)
-			}
-			reopened, err := store.Get(ctx, v.Thread.Id)
-			if err != nil || reopened.Thread.State != ThreadStateOpen || reopened.Thread.WaitsOn != ThreadWaitsOnReviewer {
-				t.Fatal("Restore changed the reviewer", err)
-			}
-		})
+		}
+	}
+	if scenario == "stale" {
+		host.revision = "b"
+	}
+	err = h.ApplyThread(ctx, c, p.Digest, SidecarActConfirmed)
+	if scenario == "stale" {
+		if !errors.Is(err, ErrThreadReviewChanged) || approvals != 0 || host.writes != 0 {
+			t.Fatal("new revision accepted", err)
+		}
+		return
+	}
+	if scenario == "denied" || scenario == "revoked" {
+		if err == nil || approvals != 1 || host.writes != 0 {
+			t.Fatal("declined service write ran", err)
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if scenario == "confirmed" {
+		if approvals != 1 || host.writes != 1 {
+			t.Fatal("confirmed close missing")
+		}
+	} else if host.writes != 0 || !c.ClosePull && approvals != 0 {
+		t.Fatal("unselected close")
+	}
+	saved, err := store.Get(ctx, v.Thread.Id)
+	if err != nil || saved.Thread.State != ThreadStateDropped || len(evs.body) > 0 {
+		t.Fatal("wrong Drop scope", err)
+	}
+	c.Verb, c.ClosePull = ThreadRestore, false
+	p, err = h.PreviewThread(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.ApplyThread(ctx, c, p.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.Get(ctx, v.Thread.Id)
+	if err != nil || reopened.Thread.State != ThreadStateOpen || reopened.Thread.WaitsOn != ThreadWaitsOnReviewer {
+		t.Fatal("Restore changed the reviewer", err)
 	}
 }
 

@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"math"
 	"slices"
@@ -71,15 +72,21 @@ func TestProgramImportChargesRequireCurrentIdentity(t *testing.T) {
 		"running":     func(c *ProgramImportCharges) { c.RunningNanoUsd = nil },
 		"overflow":    func(c *ProgramImportCharges) { *c.RunningNanoUsd, *c.ModelNanoUsd = math.MaxUint64, 1 },
 	} {
-		t.Run(name, func(t *testing.T) {
-			f := &importTransitionFixture{t: t}
-			s := f.stopped()
-			change(f.charges)
-			if err := s.Begin(t.Context(), true); !errors.Is(err, ErrProgramImportChanged) ||
-				s.Phase() != "stopped" || !slices.Equal(f.events, []string{"capacity"}) {
-				t.Fatal(err, s.Phase(), f.events)
-			}
-		})
+		testProgramImportChargesRequireCurrentIdentity(t, name, change)
+	}
+}
+
+// Each start uses a separate charge authority and request lifetime.
+func testProgramImportChargesRequireCurrentIdentity(t *testing.T, name string, change func(*ProgramImportCharges)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f := &importTransitionFixture{t: t}
+	s := f.stopped()
+	change(f.charges)
+	if err := s.Begin(ctx, true); !errors.Is(err, ErrProgramImportChanged) ||
+		s.Phase() != "stopped" || !slices.Equal(f.events, []string{"capacity"}) {
+		t.Fatal(name, err, s.Phase(), f.events)
 	}
 }
 
