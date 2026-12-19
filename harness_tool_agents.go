@@ -49,7 +49,7 @@ const (
 	harnessAgentLaunchDescription = "Launches a sub-agent in this Harness on a model from models_list, with instructions it starts on: " +
 		"name it for its task, give it the tools it needs (empty for its profile's set), and optionally a budget in USD per " +
 		"day, month and run, which comes out of yours. A model a rule refuses answers model_refused, one whose disclosure " +
-		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep. " + harnessDelegation
+		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep. " + harnessDelegation + " " + harnessBatchReminder + " " + harnessParallelGuidance
 	harnessAgentPromptDescription = "Sends an agent of this Harness a prompt, or with mode steer delivers it after its current turn, or with " +
 		"follow_up once it has no more work. A prompt to an agent at work is refused: steer or follow up instead."
 	harnessAgentWaitDescription = "Wait for agent or for agents with mode any or all. Return settled answers and those still working at timeout_ms (10 minutes by default). Answers from tainted runs remain untrusted."
@@ -63,9 +63,10 @@ var (
 		`"name":{"type":"string","description":"The sub-agent's name, for its task."},` +
 		`"model":{"type":"string","description":"A model's canonical name, from models_list."},` +
 		`"instructions":{"type":"string","description":"What it is to do: its first prompt."},` +
+		`"answer_schema":{"type":"object","description":"Closed answer with booleans, bounded numbers, dates or string enums."},` +
 		`"tools":{"type":"array","items":{"type":"string"},"description":"Its tools; empty for its profile's set."},` +
 		`"intent":{"type":"object","properties":{` + agentWorkIntentSchema(DefaultAgentWorkSettings()) + `},"additionalProperties":false},` +
-		`"paths":{"type":"array","items":{"type":"string"}},` +
+		`"deadline":{"type":"string","format":"date-time"},"paths":{"type":"array","items":{"type":"string"}},` +
 		`"workspace":{"type":"string","enum":["branch","shared"]},` +
 		`"hedge":{"type":"string","enum":["auto","on","off"]},` +
 		`"where":{"type":"string","enum":["local"],"description":"local: in this Harness."},` +
@@ -112,7 +113,7 @@ func init() {
 			tier: HarnessToolTierWrite, execute: harnessAgentPromptCall},
 		{name: HarnessToolAgentWait, description: harnessAgentWaitDescription, schema: harnessAgentWaitSchema,
 			tier: HarnessToolTierRead, execute: harnessAgentWaitCall},
-		{name: HarnessToolJobRead, description: "Read output from your job, optionally starting at a one-based line.", schema: []byte(harnessJobReadSchema),
+		{name: HarnessToolJobRead, description: "Read output from your job, optionally starting at a one-based line. Never poll. Its result comes as a message.", schema: []byte(harnessJobReadSchema),
 			tier: HarnessToolTierRead, execute: harnessJobReadCall},
 		{name: HarnessToolJobWait, description: "Wait for any or all named jobs, returning completed results at the timeout.", schema: []byte(harnessJobWaitSchema),
 			tier: HarnessToolTierRead, execute: harnessJobWaitCall},
@@ -165,6 +166,9 @@ func (self *harnessAgentTool) Schema() []byte {
 
 // Parallel: each call reaches its own agent.
 func (self *harnessAgentTool) Mode() string {
+	if self.name == "mentor_ask" || self.name == HarnessToolMemoryNote {
+		return HarnessToolSequential
+	}
 	return HarnessToolParallel
 }
 
@@ -227,17 +231,36 @@ func harnessNanoUsdOf(usd float64) uint64 {
 	return uint64(math.Floor(usd * 1e9))
 }
 
+// Omission inherits the parent limit. A supplied deadline must name a real instant.
+type harnessLaunchDeadline time.Time
+
+// Decode the same timestamp admitted by the offered schema even on direct tool calls.
+func (self *harnessLaunchDeadline) UnmarshalJSON(raw []byte) error {
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return errHarnessAgentArguments
+	}
+	at, ok := harnessToolDateTime(text)
+	if !ok {
+		return errHarnessAgentArguments
+	}
+	*self = harnessLaunchDeadline(at)
+	return nil
+}
+
 // agent_launch's arguments.
 type harnessAgentLaunchIn struct {
-	Intent       json.RawMessage `json:"intent,omitempty"`
-	Paths        []string        `json:"paths,omitempty"`
-	Workspace    string          `json:"workspace,omitempty"`
-	Hedge        HarnessHedge    `json:"hedge,omitempty"`
-	Name         string          `json:"name"`
-	Model        string          `json:"model"`
-	Instructions string          `json:"instructions"`
-	Tools        []string        `json:"tools,omitempty"`
-	Where        string          `json:"where,omitempty"`
+	AnswerSchema json.RawMessage       `json:"answer_schema,omitempty"`
+	Intent       json.RawMessage       `json:"intent,omitempty"`
+	Deadline     harnessLaunchDeadline `json:"deadline,omitzero"`
+	Paths        []string              `json:"paths,omitempty"`
+	Workspace    string                `json:"workspace,omitempty"`
+	Hedge        HarnessHedge          `json:"hedge,omitempty"`
+	Name         string                `json:"name"`
+	Model        string                `json:"model"`
+	Instructions string                `json:"instructions"`
+	Tools        []string              `json:"tools,omitempty"`
+	Where        string                `json:"where,omitempty"`
 	Budget       *struct {
 		Day   float64 `json:"day,omitempty"`
 		Month float64 `json:"month,omitempty"`
@@ -269,7 +292,7 @@ func harnessAgentLaunchCall(ctx context.Context, tool *harnessAgentTool, call *H
 	if err := harnessDesignArgs(args, in); err != nil {
 		return nil, errHarnessAgentArguments
 	}
-	spec := &HarnessLaunchSpec{Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
+	spec := &HarnessLaunchSpec{Deadline: time.Time(in.Deadline), AnswerSchema: in.AnswerSchema, Intent: in.Intent, Paths: in.Paths, Workspace: in.Workspace, Hedge: in.Hedge, Name: in.Name, Model: in.Model, Instructions: in.Instructions, Tools: in.Tools, Where: in.Where}
 	if in.Budget != nil {
 		spec.Budget = &HarnessBudget{DayNanoUsd: harnessNanoUsdOf(in.Budget.Day), MonthNanoUsd: harnessNanoUsdOf(in.Budget.Month),
 			RunNanoUsd: harnessNanoUsdOf(in.Budget.Run)}
@@ -301,7 +324,14 @@ func harnessAgentPromptCall(ctx context.Context, tool *harnessAgentTool, call *H
 		return nil, err
 	}
 	// the calling run's origin, its taint read now, as its Harness keeps it
-	origin := HarnessRunOrigin(call.Run().Id(), caller.id, call.Run().Tainted())
+	typed := caller.reader != nil && caller.parent == target
+	if typed {
+		in.Text, err = caller.readerAnswer(ctx, target, in.Text)
+		if err != nil {
+			return nil, err
+		}
+	}
+	origin := HarnessRunOrigin(call.Run().Id(), caller.id, !typed && call.Run().Tainted())
 	mode := in.Mode
 	switch mode {
 	case "", harnessAgentPromptModePrompt:
@@ -387,7 +417,7 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if !settled {
 		return harnessAgentResult(out, HarnessToolTrusted)
 	}
-	answer, trust, err := harnessWaitAnswerForRun(ctx, call.Run(), target)
+	answer, trust, err := harnessWaitAnswerForRun(ctx, call.Run(), caller, target)
 	if err != nil {
 		return nil, err
 	}

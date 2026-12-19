@@ -1,0 +1,287 @@
+// A synthetic SN64 service verifies the exact signed wire body, sender, receiver and nonce.
+// Every request is consumed in memory. No production account or external host is used.
+package computeservice
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// Fixed test material. Altering the publisher must stop the next signature.
+type testChutesGamma struct {
+	key              ed25519.PrivateKey
+	account          GammaAccountId
+	service          GammaAccountId
+	config           *GammaTreasuryConfig
+	documents        int
+	signed           int
+	lastNonce        int64
+	badBalance       string
+	publisherChanged bool
+}
+
+// Public synthetic accounts and one test-only signing key.
+func newTestChutesGamma(t *testing.T) *testChutesGamma {
+	t.Helper()
+	seed := sha256.Sum256([]byte("chutes test payer"))
+	api := &testChutesGamma{key: ed25519.NewKeyFromSeed(seed[:]), service: GammaAccountId{9}}
+	copy(api.account[:], api.key.Public().(ed25519.PublicKey))
+	cold := GammaAccountId{8}
+	config, err := ParseGammaTreasuryConfig([]byte(fmt.Sprintf(`mint_coldkey: %s
+providers:
+  chutes:
+    method: gamma
+    netuid: 64
+    service_hotkey: %s
+    api_key_hotkey: %s
+    floor_usd: 200
+`, cold.Ss58(), api.service.Ss58(), api.account.Ss58())), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.config = config
+	return api
+}
+
+// Never issue credentials for another provider.
+func (self *testChutesGamma) Hotkey(provider ComputeProviderId) (*ComputeHotkey, error) {
+	if provider != ComputeProviderIdChutes {
+		return nil, errors.New("another provider")
+	}
+	return &ComputeHotkey{Ss58: self.account.Ss58(), PublicKey: self.account[:], Scheme: ComputeBtauthSchemeEd25519}, nil
+}
+
+// Sign only request authorizations under the synthetic K_P.
+func (self *testChutesGamma) SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte) ([]byte, error) {
+	if provider != ComputeProviderIdChutes || !strings.HasPrefix(string(message), "btauth/1\n") {
+		return nil, errors.New("not an SN64 authorization")
+	}
+	self.signed++
+	return ed25519.Sign(self.key, message), ctx.Err()
+}
+
+// The receiver reconstructs btauth/1 from the HTTP request without using the broker's message builder.
+func (self *testChutesGamma) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Body != nil {
+		defer request.Body.Close()
+	}
+	if request.Header.Get("Authorization") != "" {
+		return nil, errors.New("gamma sent an API key")
+	}
+	reply := func(body string) (*http.Response, error) {
+		return &http.Response{Request: request, StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}
+	if request.URL.String() == computeChutesGammaServices {
+		if request.Method != http.MethodGet || request.Header.Get(ComputeBtauthHeaderSignature) != "" {
+			return nil, errors.New("signed public document request")
+		}
+		self.documents++
+		service := self.service
+		if self.publisherChanged {
+			service[0]++
+		}
+		return reply(fmt.Sprintf(`{"publishers":[{"netuid":64,"hotkey":%q}],"payments":[{"type":"gamma","signature":"btauth/1","balance":%q}]}`, service.Ss58(), computeChutesGammaBalance))
+	}
+	var body []byte
+	if request.Body != nil {
+		data, err := io.ReadAll(request.Body)
+		if err != nil {
+			return nil, err
+		}
+		body = data
+	}
+	nonce := request.Header.Get(ComputeBtauthHeaderNonce)
+	value, err := strconv.ParseInt(nonce, 10, 64)
+	if err != nil || value <= self.lastNonce {
+		return nil, errors.New("repeated or missing nonce")
+	}
+	self.lastNonce = value
+	digest := sha256.Sum256(body)
+	message := strings.Join([]string{"btauth/1", "ed25519", request.Method, request.URL.RequestURI(), hex.EncodeToString(digest[:]), nonce, self.account.Ss58(), self.service.Ss58()}, "\n")
+	signature, err := hex.DecodeString(strings.TrimPrefix(request.Header.Get(ComputeBtauthHeaderSignature), "0x"))
+	if err != nil || request.Header.Get(ComputeBtauthHeaderHotkey) != self.account.Ss58() || request.Header.Get(ComputeBtauthHeaderReceiver) != self.service.Ss58() ||
+		request.Header.Get(ComputeBtauthHeaderCrypto) != "ed25519" || request.Header.Get(ComputeBtauthHeaderVersion) != ComputeBtauthVersion ||
+		!ed25519.Verify(self.account[:], []byte(message), signature) {
+		return nil, errors.New("unverified request")
+	}
+	switch request.URL.Path {
+	case "/gamma/balance":
+		if request.URL.String() != computeChutesGammaBalance || request.Method != http.MethodGet {
+			return nil, errors.New("balance redirected")
+		}
+		if self.badBalance != "" {
+			return reply(self.badBalance)
+		}
+		return reply(fmt.Sprintf(`{"hotkey":%q,"balance_micro":12345}`, self.account.Ss58()))
+	case "/e2e/instances/chute-test-0001":
+		return reply(`{"instances":[{"instance_id":"first","e2e_pubkey":"Aw==","nonces":["same","second"]}]}`)
+	case "/e2e/invoke":
+		if string(body) != "sealed" {
+			return nil, errors.New("changed envelope")
+		}
+		response, _ := reply("answer")
+		response.Header.Set(testChutesTeeInvocationId, "served")
+		return response, nil
+	}
+	return nil, errors.New("unexpected request")
+}
+
+// Construct the actual registry adapter over the signed fixture policy.
+func (self *testChutesGamma) provider(t *testing.T, w *testTeeRelay) *chutesProvider {
+	t.Helper()
+	pinTestChutesTeeRoute(w)
+	settings := DefaultComputeChutesProviderSettings()
+	settings.Tee = testChutesTeeSettings()
+	settings.Gamma = self.config
+	args := &ComputeProviderArgs{
+		paymentStopped: func(context.Context) (bool, error) { return false, nil },
+		Settings:       DefaultComputeProviderSettings(), Policy: func() *sidecar.ComputePolicy { return w.policy },
+		HttpClient: &http.Client{Transport: self}, HotkeySigner: self, Clock: sidecartest.NewFakeClock(w.now),
+		Credentials: func() ([]byte, error) { t.Fatal("gamma read USDC credentials"); return nil, nil },
+	}
+	provider, err := newChutesProvider(args, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return provider
+}
+
+// Balance, instance list and opaque invocation each use their own signed request on one fixed clock.
+func TestChutesGammaEachRelaySignsTheWireBody(t *testing.T) {
+	w := newTestTeeRelay(t)
+	api := newTestChutesGamma(t)
+	provider := api.provider(t, w)
+	payment := provider.Payment()
+	if payment.Method != ComputeProviderPaymentGamma || payment.ServiceHotkey != api.service.Ss58() || payment.ApiKeyHotkey != api.account.Ss58() || payment.Netuid != 64 {
+		t.Fatalf("payment %+v", payment)
+	}
+	ctx := t.Context()
+	balance, err := provider.Balance(ctx)
+	if err != nil || balance != 12_345_000 {
+		t.Fatalf("balance %d: %v", balance, err)
+	}
+	keys, err := provider.InstanceKeys(ctx, w.pinned.modelId)
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("keys %+v: %v", keys, err)
+	}
+	stream, err := provider.Invoke(ctx, &ComputeInvoke{ModelId: w.pinned.modelId, InstanceId: "first", E2eNonce: "same", Envelope: []byte("sealed")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream.Body.Close()
+	if api.documents != 3 || api.signed != 3 || stream.RequestId != "served" {
+		t.Fatalf("documents %d, signatures %d, request %s", api.documents, api.signed, stream.RequestId)
+	}
+}
+
+// A changed service or account fails closed, including at a gate just checked. No implicit fallback.
+func TestChutesGammaGateRechecksPublisher(t *testing.T) {
+	api := newTestChutesGamma(t)
+	provider := api.provider(t, newTestTeeRelay(t))
+	account := computeUsdcAccountRef{provider: ComputeProviderIdChutes, accountId: api.account.Ss58(), unitId: ComputeChutesGammaUnit}
+	if err := provider.checkAccount(t.Context(), account); err != nil {
+		t.Fatal(err)
+	}
+	api.publisherChanged = true
+	if err := provider.checkAccount(t.Context(), account); err == nil || api.documents != 2 {
+		t.Fatal("reused a stale publisher")
+	}
+	if _, err := provider.Balance(t.Context()); err == nil || api.signed != 0 {
+		t.Fatal("signed after rotation")
+	}
+	provider.settings.UsdcFallback = true
+	if provider.Payment().Method != ComputeProviderPaymentNone || provider.settings.Validate() == nil {
+		t.Fatal("two simultaneous payment methods")
+	}
+	provider.settings.Gamma = nil
+	if err := provider.checkAccount(t.Context(), account); err == nil {
+		t.Fatal("USDC reused a gamma balance")
+	}
+	provider.settings.UsdcFallback = false
+	if provider.Payment().Method != ComputeProviderPaymentNone {
+		t.Fatal("fallback without approval")
+	}
+}
+
+// A malformed or wrong-account response may never replenish the account. Explicit zero remains a reading.
+func TestChutesGammaBalanceNamesTheHotkey(t *testing.T) {
+	api := newTestChutesGamma(t)
+	provider := api.provider(t, newTestTeeRelay(t))
+	for _, answer := range []string{`{}`, `{"hotkey":"other","balance_micro":123}`, fmt.Sprintf(`{"hotkey":%q,"balance_micro":9223372036854775807}`, api.account.Ss58()), `{}{}`} {
+		api.badBalance = answer
+		if _, err := provider.Balance(t.Context()); err == nil {
+			t.Fatalf("accepted %s", answer)
+		}
+	}
+	api.badBalance = fmt.Sprintf(`{"hotkey":%q,"balance_micro":0}`, api.account.Ss58())
+	if value, err := provider.Balance(t.Context()); err != nil || value != 0 {
+		t.Fatalf("zero %d: %v", value, err)
+	}
+}
+
+// Two calls race the last eight units. The unsuccessful hold pages once, creates no second
+// reservation, and cannot consume a USDC balance. No provider or signer runs on either reservation.
+func TestChutesGammaConcurrentHoldsPageOnCapacity(t *testing.T) {
+	api := newTestChutesGamma(t)
+	ref := computeUsdcAccountRef{provider: ComputeProviderIdChutes, accountId: api.account.Ss58(), unitId: ComputeChutesGammaUnit}
+	ledger := newTestComputeUsdcAccount(ComputeProviderIdChutes)
+	ledger.ref = ref
+	ledger.exposure.account = ref
+	now := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC)
+	policy := testChutesUsdcTeePolicy(now)
+	evidence := computeChutesUsdcEvidence{account: ref, expiresAt: now.Add(time.Hour)}
+	settings := DefaultComputeChutesUsdcSettings()
+	settings.AccountId = ref.accountId
+	settings.UnitId = ref.unitId
+	store := newTestChutesUsdcStore(ledger)
+	account, err := newComputeChutesUsdcAccount(&computeChutesUsdcAccountArgs{
+		settings: settings, now: func() time.Time { return now }, policy: func() *sidecar.ComputePolicy { return policy }, store: store,
+		verifyAccount: func(context.Context, computeUsdcAccountRef, time.Time) (computeChutesUsdcEvidence, error) {
+			return evidence, nil
+		},
+		verifyTechnicalGate: func(context.Context, computeUsdcAccountRef, *sidecar.ComputePolicyProvider, time.Time) (computeChutesUsdcEvidence, error) {
+			return evidence, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pages atomic.Int64
+	account.pageGamma = func() { pages.Add(1) }
+	if err := account.observeGamma(t.Context(), nil, 8, now); err != nil {
+		t.Fatal(err)
+	}
+	replies := make(chan *ComputeRefusal, 2)
+	for range 2 {
+		go func() {
+			replies <- account.admit(t.Context(), sidecar.NewId(), 8)
+		}()
+	}
+	refusals := 0
+	for range 2 {
+		if answer := <-replies; answer != nil {
+			if answer.Code != ComputeRefusalCapacity || answer.RetryAfter <= 0 {
+				t.Fatalf("refusal %+v", answer)
+			}
+			refusals++
+		}
+	}
+	exposure, count := store.exposure()
+	if pages.Load() != 1 || refusals != 1 || count != 1 || exposure.heldUnits != 8 {
+		t.Fatalf("pages %d refusals %d holds %d units %d", pages.Load(), refusals, count, exposure.heldUnits)
+	}
+}

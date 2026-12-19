@@ -97,6 +97,7 @@ func (self *Sidecar) sessionSearchDeviceMatches(network *Id, device Id) bool {
 
 // The one member vault and signed authorization view for a search.
 type sessionSearchScope struct {
+	files  *sessionSearchAccess
 	vault  Id
 	member Id
 	device Id
@@ -180,6 +181,7 @@ func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFil
 	if query.Empty() {
 		return nil, sessionSearchWitness{}, errSessionSearchQuery
 	}
+	memberSearch := scope != nil
 	reader := self.record.SessionReader()
 	if scope == nil {
 		current, err := reader.searchScope()
@@ -252,7 +254,14 @@ func (self *SessionStorage) search(ctx context.Context, filter *SessionSearchFil
 			incomplete.StoppedEarly = true
 			break
 		}
-		matches, seenText, partial, err := sessionSearchMatch(searchCtx, view, normalizer, query)
+		var files *sessionSearchFiles
+		if memberSearch {
+			files = &sessionSearchFiles{access: scope.files, agent: run.size.AgentId, limit: DefaultFileFindSettings().LinkCount}
+		}
+		matches, seenText, partial, err := sessionSearchMatchFiles(searchCtx, view, normalizer, query, files)
+		if files != nil {
+			run.size.FilePaths = files.paths
+		}
 		if err != nil {
 			if searchCtx.Err() == nil {
 				return nil, sessionSearchWitness{}, err
@@ -566,6 +575,12 @@ func (self sessionSearchMatcher) Write(text []byte) (int, error) {
 
 // Uses the common normalizer and query grammar. Phrases stay within contiguous held text.
 func sessionSearchMatch(ctx context.Context, view *SessionRunView, normalizer *indexNormalizer, query *SearchQuery) (matched, seenText, partial bool, err error) {
+	return sessionSearchMatchFiles(ctx, view, normalizer, query, nil)
+}
+
+// The same verified, retained and held items supply both text and
+// folder-relative links. Unavailable parts never contribute names.
+func sessionSearchMatchFiles(ctx context.Context, view *SessionRunView, normalizer *indexNormalizer, query *SearchQuery, files *sessionSearchFiles) (matched, seenText, partial bool, err error) {
 	sink := sessionSearchMatcher{ctx: ctx, searchNeedleSink: searchNewNeedleSink(query)}
 	partial = view.unheld
 	readItems := map[Id]bool{}
@@ -601,6 +616,13 @@ func sessionSearchMatch(ctx context.Context, view *SessionRunView, normalizer *i
 		}
 		segments, incomplete := sessionSearchText(item.Source, SessionNodeType(body.GetType()), text, unheldParts)
 		partial = partial || incomplete
+		if files != nil && !incomplete && len(unheldParts) == 0 && item.Source == RecordSourceObserved && len(segments) > 0 {
+			for _, link := range body.GetLinks() {
+				if path := files.add(ctx, link); path != "" {
+					segments = append(segments, path)
+				}
+			}
+		}
 		for _, segment := range segments {
 			if segment == "" {
 				continue

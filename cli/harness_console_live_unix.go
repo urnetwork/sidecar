@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -20,7 +21,7 @@ func (self *urCli) liveHarnessConsole() *urHarnessConsole {
 		state, err := unix.IoctlGetTermios(int(input.Fd()), urHarnessConsoleReadTermios)
 		return err == nil && state.Lflag&unix.ICANON != 0 && state.Lflag&unix.ECHO != 0 && self.getenv("TERM") != "dumb"
 	}
-	return newUrHarnessConsoleLocal(owner, self.runHarnessConsole)
+	return self.fileConsole(newUrHarnessConsoleLocal(owner, self.runHarnessConsole))
 }
 
 // Only the poll worker touches the watched connection while attached. Display state stays on the main loop.
@@ -58,14 +59,30 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 	if err := self.callDaemon(ctx, urHarnessConsoleSessionMethod, &urHarnessConsoleSessionParams{Network: args.network}, true, &resume); err != nil {
 		resume = urHarnessConsoleSession{}
 	}
-	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Watch: true}
-	if args.agentName == "" && args.modelName == "" {
+	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Task: args.task, Watch: true}
+	args.combination.apply(params)
+	if args.agentName == "" && args.modelName == "" && args.task == "" {
 		params.Agent = resume.Agent
+	}
+	if args.file != nil && args.file.agent != "" {
+		// Returning from the file view reattaches the same agent. It cannot start a different task or pair.
+		params = &sidecar.HarnessAgentParams{Network: args.network, Agent: args.file.agent, Watch: true}
+	}
+	if params.Agent == "" && params.Task == "" && resume.Task.Label() != "" {
+		params.Task = string(resume.Task)
 	}
 	shortGuide := resume.ShortGuide
 	for {
-		view := &urHarnessView{cli: self, network: args.network, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}}
+		view := &urHarnessView{planFirst: args.planFirst, cli: self, network: args.network, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}}
 		client, err := view.openEventSession(ctx, params, view.agent)
+		if err != nil && urHarnessConsoleNeedsPick(params, err) {
+			task, err := self.pickBeforeRun(ctx, terminal, &size, input, args.network, sidecar.PickerTask(params.Task), defaultUrHarnessConsoleSettings().escapeTimeout)
+			if task == "" || err != nil {
+				return err
+			}
+			params.Task = string(task)
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -78,22 +95,32 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 			texts, view.acker = urHarnessDisclosureEntry(self, args.network)
 		}
 		view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: settings, Out: transcript, Disclosures: texts})
-		screen := &urHarnessLiveScreen{view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
+		screen := &urHarnessLiveScreen{modelTask: sidecar.PickerTask(view.agent.Task), view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
 		screen.input.privacy = &urHarnessConsolePrivacy{ctx: ctx, cli: self, network: args.network}
 		frame := &screen.input.frame
 		frame.sessionName = view.agent.Name
 		frame.contextShare = view.agent.Model
 		frame.hint = self.takeUpdateHint()
+		if args.file != nil && args.file.notice != "" {
+			frame.hint = args.file.notice
+			args.file.notice = ""
+		}
 		if resume.Agent == view.agent.Agent && resume.Run == view.agent.Run {
+			if resume.Task != "" {
+				screen.modelTask = resume.Task
+			}
 			frame.insertPaste(resume.Draft)
 		}
 		err = screen.attach(ctx, client, terminal, &size, input)
 		if err != nil {
 			return err
 		}
-		save := &urHarnessConsoleSessionParams{Network: args.network, Save: &urHarnessConsoleSession{Agent: view.agent.Agent, Run: view.agent.Run, Draft: frame.draft}}
+		save := &urHarnessConsoleSessionParams{Network: args.network, Save: &urHarnessConsoleSession{Agent: view.agent.Agent, Run: view.agent.Run, Task: screen.modelTask, Draft: frame.draft}}
 		if err := view.call(ctx, urHarnessConsoleSessionMethod, save, nil); err != nil && frame.draft != "" {
 			return errors.New("left the run open but the daemon could not keep this draft")
+		}
+		if screen.fileCommand != "" && args.file != nil {
+			args.file.agent, args.file.words = view.agent.Agent, screen.fileCommand
 		}
 		if screen.nextAgent == "" {
 			return nil
@@ -118,12 +145,13 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 	defer decoder.close()
 	self.input.lifetime = decoder.lifetime
 	self.refreshPills(ctx)
+	threadFeed := self.view.threadFeed(ctx)
 	var escape <-chan time.Time
 	var decision *urHarnessConsoleEscapeDecision
 	resizes := terminal.resizes
 	receive := func(event *urHarnessConsoleInputEvent) {
 		self.receive(ctx, event)
-		if self.nextAgent != "" {
+		if self.nextAgent != "" || self.fileCommand != "" {
 			decoder.close()
 		}
 	}
@@ -149,6 +177,12 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 				return err
 			}
 			*size = next
+		case review, ok := <-threadFeed:
+			if !ok {
+				threadFeed = nil
+				continue
+			}
+			self.threadSnapshot(review)
 		case poll, ok := <-polls:
 			if !ok {
 				return ctx.Err()

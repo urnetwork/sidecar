@@ -16,28 +16,34 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Run the actual terminal with only the fixture's private daemon and update state.
+func testUrHarnessBareConsoleChild(t *testing.T, path string) {
+	t.Helper()
+	ctx, _, _ := testUrHarnessConsoleUnixChildContext(t, path)
+	scenario := os.Getenv(testUrHarnessConsoleUnixCase)
+	cli, _, stderr := newTestUrCli(scenario)
+	state := t.TempDir()
+	cli.updateHost = &urUpdateHost{version: testUpdateOld, now: func() time.Time { return testUpdateStart }, stateDirectory: func(*urCli) (string, error) { return state, nil }}
+	if err := cli.updater().writeState(&urUpdateState{Floor: testUpdateNew}); err != nil {
+		t.Fatal(err)
+	}
+	cli.stdin = os.Stdin
+	cli.stdout = testUrHarnessConsoleLocalOpen(t, path, os.O_WRONLY)
+	cli.stdinIsTerminal = func() bool { return isTerminal(os.Stdin) }
+	cli.stdoutIsTerminal = func() bool { return isTerminal(cli.stdout.(*os.File)) }
+	args := []string{"ur"}
+	if scenario == "help" {
+		args = append(args, "--help")
+	}
+	if code := cli.main(ctx, args); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+}
+
 // Exercise the production owner and runner with the actual controlling terminal and a private daemon socket.
 func TestBareUrConsoleOnPty(t *testing.T) {
 	if path := os.Getenv(testUrHarnessConsoleUnixPty); path != "" {
-		ctx, _, _ := testUrHarnessConsoleUnixChildContext(t, path)
-		scenario := os.Getenv(testUrHarnessConsoleUnixCase)
-		cli, _, stderr := newTestUrCli(scenario)
-		state := t.TempDir()
-		cli.updateHost = &urUpdateHost{version: testUpdateOld, now: func() time.Time { return testUpdateStart }, stateDirectory: func(*urCli) (string, error) { return state, nil }}
-		if err := cli.updater().writeState(&urUpdateState{Floor: testUpdateNew}); err != nil {
-			t.Fatal(err)
-		}
-		cli.stdin = os.Stdin
-		cli.stdout = testUrHarnessConsoleLocalOpen(t, path, os.O_WRONLY)
-		cli.stdinIsTerminal = func() bool { return isTerminal(os.Stdin) }
-		cli.stdoutIsTerminal = func() bool { return isTerminal(cli.stdout.(*os.File)) }
-		args := []string{"ur"}
-		if scenario == "help" {
-			args = append(args, "--help")
-		}
-		if code := cli.main(ctx, args); code != urExitOk {
-			t.Fatalf("exit %d: %s", code, stderr)
-		}
+		testUrHarnessBareConsoleChild(t, path)
 		return
 	}
 	fake := newTestUrHarnessDaemon()

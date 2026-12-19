@@ -1,0 +1,299 @@
+//go:build !ios_extension && !sidecar_http
+
+// The first accepted plan fixes the scope. The run owns its time and
+// counted results, including when a later plan repeats an old estimate.
+package sidecar
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// An investigation cannot earn an unattended extension (§35.9).
+var harnessInvestigation = regexp.MustCompile(`(?i)\b(investigate|explore|find (out |why|whether)|diagnose|research|figure out|look into|discover)\b`)
+
+// A private projection of accepted declarations, never a status publication.
+func (self *agentWorkRun) deadlinePlan() (*AgentWorkPlan, *agentWorkIntent) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.current == nil {
+		return nil, nil
+	}
+	plan := &AgentWorkPlan{Goal: self.current.goal, OpenEnded: self.current.openEnded}
+	for _, item := range self.current.steps {
+		plan.Steps = append(plan.Steps, item.step)
+	}
+	return plan, self.current.intent.clone()
+}
+
+// Keep dependencies among the remaining nodes only.
+func (self *harnessAgent) remainingPass() *AgentWorkPlan {
+	plan, _ := self.run.work.deadlinePlan()
+	remaining := &AgentWorkPlan{}
+	if plan == nil {
+		return remaining
+	}
+	open := map[string]bool{}
+	for _, step := range plan.Steps {
+		if step.Pass != AgentWorkLater && step.State != AgentWorkDone {
+			open[step.Id] = true
+			remaining.Steps = append(remaining.Steps, step)
+		}
+	}
+	for i, step := range remaining.Steps {
+		remaining.Steps[i].After = slices.DeleteFunc(slices.Clone(step.After), func(id string) bool { return !open[id] })
+	}
+	return remaining
+}
+
+// Saturate when a declaration names more minutes than a duration can hold.
+func (self *harnessAgent) correctedDuration(minutes int) time.Duration {
+	return harnessCorrectedMinutes(minutes, self.controls.DeadlineEstimatePercent)
+}
+
+// Apply a measured percentage with saturation for untrusted minute counts.
+func harnessCorrectedMinutes(minutes, percent int) time.Duration {
+	if minutes <= 0 {
+		return 0
+	}
+	if percent == 0 {
+		percent = 100
+	}
+	if int64(minutes) > math.MaxInt64/int64(time.Minute/100)/int64(percent) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(minutes) * (time.Minute / 100) * time.Duration(percent)
+}
+
+// No model text can move a bound by restating it in work_plan.
+var errHarnessFirstPass = errors.New("write what you understood first: work_plan's goal, done, first_pass and deadline")
+
+// Whether the checked plan contains the minimum private declaration.
+func harnessDeadlineIntent(plan *AgentWorkPlan, intent *agentWorkIntent, reading HarnessDeadline) bool {
+	return plan != nil && harnessWorkPlanHasIntent(plan.Goal, intent) && len(intent.FirstPass) > 0 &&
+		(reading.Due.IsZero() || strings.TrimSpace(intent.Deadline) != "")
+}
+
+// A weak model keeps its own order only while the first pass remains on schedule.
+func (self *harnessAgent) canStartStep(step AgentWorkStep, reading HarnessDeadline, now time.Time) error {
+	if reading.Revision == 0 {
+		return nil
+	}
+	if reading.Phase == "stop" || reading.Phase == "wrap-up" {
+		return errors.New("finish the step in hand and deliver what works now")
+	}
+	if step.Pass != AgentWorkLater {
+		return nil
+	}
+	if reading.Phase == "Overdue" || reading.Phase == "finalize" {
+		return errors.New("leave later work for the next run")
+	}
+	weak := self.weakHarness()
+	if reading.FirstReady.IsZero() && weak && reading.BehindMinutes > 0 {
+		return errors.New("the first pass is due: deliver it before later work")
+	}
+	if reading.FirstReady.IsZero() && (!weak || self.controls.RefuseLater.enabled(false)) {
+		open := self.remainingPass()
+		ids := make([]string, 0, len(open.Steps))
+		for _, pending := range open.Steps {
+			ids = append(ids, pending.Id)
+		}
+		if len(ids) == 0 {
+			return errors.New("finish the first pass first: the checks are open")
+		}
+		return fmt.Errorf("finish the first pass first: steps %s are open", strings.Join(ids, ", "))
+	}
+	if !reading.Due.IsZero() && (step.Estimate <= 0 || now.Add(self.correctedDuration(step.Estimate)).After(reading.FinalizeAt)) {
+		return errors.New("this later item would not finish before finalize")
+	}
+	return nil
+}
+
+// Inspect the staged declaration before committing a receipt. A rejection
+// preserves the visible plan and cannot satisfy the first-write gate.
+func (self *harnessAgent) checkDeadlinePlan(next *agentWorkRun) error {
+	now := self.harness.clock.Now()
+	reading := self.deadlineSnapshot(now)
+	if reading.Revision == 0 {
+		return nil
+	}
+	plan, intent := next.deadlinePlan()
+	current, _ := self.run.work.deadlinePlan()
+	state := &self.deadline
+	state.lock.Lock()
+	scope := state.scope
+	state.lock.Unlock()
+	cuts := self.permittedCuts(current, plan, now)
+	if scope != nil && intent != nil && len(intent.FirstPass) > 0 {
+		items := slices.DeleteFunc(slices.Clone(scope.FirstPass), func(id string) bool { return cuts[id] })
+		if !slices.Equal(scope.FirstPass, intent.FirstPass) && !slices.Equal(items, intent.FirstPass) {
+			return errors.New("keep the agreed first-pass order")
+		}
+	}
+	if scope != nil && (plan == nil || intent != nil && intent.Done != "" && intent.Done != scope.Done) {
+		return errors.New("keep the agreed first pass and checks, or ask to change them")
+	}
+	if plan == nil {
+		return nil
+	}
+	previous := map[string]AgentWorkStep{}
+	if current != nil {
+		for _, step := range current.Steps {
+			previous[step.Id] = step
+		}
+	}
+	for _, step := range plan.Steps {
+		old := previous[step.Id]
+		if step.State == AgentWorkDoing && old.State != AgentWorkDoing {
+			if err := self.canStartStep(step, reading, now); err != nil {
+				return err
+			}
+		}
+		if scope != nil && old.Id != "" && old.Pass != AgentWorkLater &&
+			(step.Pass == AgentWorkLater && !cuts[step.Id] || step.State == AgentWorkSkipped || !slices.Equal(step.Makes, old.Makes)) {
+			return errors.New("keep the agreed first-pass outputs")
+		}
+		delete(previous, step.Id)
+	}
+	if scope != nil {
+		for _, step := range previous {
+			if step.Pass != AgentWorkLater && step.State != AgentWorkDone {
+				return errors.New("keep each open first-pass step in the plan")
+			}
+		}
+	}
+	return nil
+}
+
+// Only journaled work can release a first write or propose a time. Keep
+// the corrected estimate independent of what the agent called its deadline.
+func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
+	plan, intent := self.run.work.deadlinePlan()
+	if plan == nil {
+		return
+	}
+	remaining := self.remainingPass()
+	graph, err := remaining.Graph()
+	if err != nil {
+		return
+	}
+	pathEstimate := self.correctedPath(remaining)
+	minutes := harnessDueMinutes(pathEstimate)
+	settings := self.deadlineSettings()
+	recheckChildren := false
+	defer func() {
+		if recheckChildren {
+			self.boundDescendants(now)
+		}
+	}()
+	state := &self.deadline
+	state.lock.Lock()
+	defer state.lock.Unlock()
+	reading := state.current
+	if reading.Revision == 0 {
+		return
+	}
+	if state.scope == nil && harnessDeadlineIntent(plan, intent, reading) {
+		state.scope = intent.clone()
+		reading.FirstCount = len(intent.FirstPass)
+		reading.LaterCount = len(intent.Later)
+	}
+	if reading.RemainingMinutes != minutes {
+		state.reviewNeeded = true
+	}
+	if state.scope != nil && len(state.cuts) > 0 {
+		state.scope = state.scope.clone()
+		for _, cut := range state.cuts {
+			state.scope.FirstPass = slices.DeleteFunc(state.scope.FirstPass, func(name string) bool { return name == cut.Step })
+		}
+		reading.FirstCount = len(state.scope.FirstPass)
+		reading.FirstChecked = min(reading.FirstChecked, reading.FirstCount)
+	}
+	reading.RemainingMinutes = minutes
+	if reading.EstimateMinutes == 0 && intent != nil && (intent.Estimate > 0 || minutes > 0) {
+		estimate := pathEstimate
+		if estimate <= 0 || intent.Estimate > 0 && graph.Estimate < intent.Estimate {
+			estimate = self.correctedDuration(intent.Estimate)
+		}
+		reading.EstimateMinutes = harnessDueMinutes(estimate)
+		if reading.RemainingMinutes == 0 && len(remaining.Steps) > 0 {
+			reading.RemainingMinutes = reading.EstimateMinutes
+		}
+		if reading.Source == HarnessDeadlineDefault && settings.ProposalMultiple > 0 && settings.ProposalCap > 0 {
+			window := settings.ProposalCap
+			if estimate < window/time.Duration(settings.ProposalMultiple) {
+				window = estimate * time.Duration(settings.ProposalMultiple)
+			}
+			reading.Due = reading.Requested.Add(window)
+			reading.Source = HarnessDeadlineProposal
+			recheckChildren = true
+		}
+	}
+	if reading != state.current {
+		self.setDeadlineWithLock(reading, now)
+	}
+}
+
+// Resolve capability from the original authenticated profile (QD-2024).
+// A smaller tool set selected by an agent cannot turn the gate off.
+func (self *harnessAgent) needsFirstPlan() bool {
+	if self.restrictedProgram || self.weakHarness() && !self.controls.RequirePasses.enabled(false) {
+		return false
+	}
+	_, _, present := self.harness.tools.Tool(AgentToolWorkPlan, self.profile)
+	return present
+}
+
+// Run this after resolving the tool's actual tier and any ur command. Reads
+// remain available. Native work_plan itself is the route to the first receipt.
+func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool HarnessTool) error {
+	now := self.harness.clock.Now()
+	reading := self.deadlineSnapshot(now)
+	if reading.Revision == 0 {
+		return nil
+	}
+	if reading.Phase == "stop" {
+		return errors.New("the run reached its deadline")
+	}
+	if tier == HarnessToolTierRead {
+		return nil
+	}
+	if item := self.activeItemClock(now); item.Phase == "stop" && !harnessWorkToolName(spec.Name) {
+		return errors.New("the item deadline has passed, report its status and move to the next item")
+	}
+	if !reading.FirstReady.IsZero() {
+		if native, ok := tool.(*harnessWorkTool); ok && native.name == AgentToolWorkPlan {
+			return nil
+		}
+		if tier == HarnessToolTierWrite {
+			switch spec.Name {
+			case "write", "edit", "apply_patch":
+				if self.checkingWorkspace() == self.workspace {
+					return errors.New("the first pass is checked, take the next later item before editing it")
+				}
+			}
+		}
+	}
+	if tier != HarnessToolTierWrite {
+		return nil
+	}
+	if native, ok := tool.(*harnessWorkTool); ok && native.name == AgentToolWorkPlan && spec.BuiltIn && spec.Name == AgentToolWorkPlan {
+		return nil
+	}
+	state := &self.deadline
+	state.lock.Lock()
+	hasPlan := state.scope != nil
+	state.lock.Unlock()
+	if !hasPlan && self.needsFirstPlan() {
+		return errHarnessFirstPass
+	}
+	if spec.Name == HarnessToolAgentLaunch && reading.Phase == "wrap-up" {
+		return errors.New("finish the step in hand before delivery")
+	}
+	return nil
+}

@@ -1,0 +1,427 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
+
+// THR-8 through THR-11. The same actions as the daemon over sealed-shaped records and a synthetic host.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func threadActionFixture(t *testing.T, store *ThreadStore, thread *Thread) *ThreadVersion {
+	t.Helper()
+	filed, err := store.File(t.Context(), &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filed.Version
+}
+
+func TestThreadReviewDecisionRequiresExactCurrentPerson(t *testing.T) {
+	clock := newHarnessTestClock()
+	store, _ := newThreadTestStore(clock)
+	h := &Harness{threads: &harnessThreads{store: store}}
+	ctx := t.Context()
+	waiting := threadActionFixture(t, store, &Thread{Kind: ThreadKindQuestion, What: ThreadWhatProse, Title: "Should we update?", Source: ThreadSource{Kind: ThreadSourceRun}})
+	threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "A branch", Where: ThreadWhere{Repository: "app", Branch: "work"}, WaitsOn: ThreadWaitsOnReviewer})
+	clock.Advance(8 * 24 * time.Hour)
+	review, err := h.ThreadReview(ctx)
+	if err != nil || !review.Amber || review.Questions != 1 || review.Work != 1 || len(review.Groups) != 2 || review.Groups[1].Rows[0].Amber {
+		t.Fatalf("review %#v %v", review, err)
+	}
+	choice := &ThreadChoice{Verb: ThreadDrop, Id: threadReviewId(waiting.Thread.Id)}
+	preview, err := h.PreviewThread(ctx, choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		if err := h.ApplyThread(ctx, choice, preview.Digest, origin); !errors.Is(err, ErrSidecarActMode) {
+			t.Fatalf("origin %d: %v", origin, err)
+		}
+	}
+	if _, err := store.Change(ctx, waiting.Thread.Id, RecordSourceObserved, func(t *Thread) error { t.Title = "Different question"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); !errors.Is(err, ErrThreadReviewChanged) {
+		t.Fatalf("stale approval: %v", err)
+	}
+	preview, err = h.PreviewThread(ctx, choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); err == nil {
+		t.Fatal("replay")
+	}
+	review, err = h.ThreadReview(ctx)
+	if err != nil || review.Amber || review.Questions != 0 || review.Work != 1 || review.Groups[1].Kind != "dropped" {
+		t.Fatalf("after drop %#v %v", review, err)
+	}
+	choice.Verb = ThreadRestore
+	clock.Advance(10 * 24 * time.Hour)
+	preview, err = h.PreviewThread(ctx, choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(20 * 24 * time.Hour)
+	if err := h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); !errors.Is(err, ErrThreadNotFound) {
+		t.Fatalf("restore exactly at expiry: %v", err)
+	}
+}
+
+func TestThreadReviewShowsWholeRecommendedAnswer(t *testing.T) {
+	n := 1
+	q := &HarnessQuestionRequest{Id: NewId(), RunId: NewId(), AgentId: NewId(), AskedAt: time.Now(), Tainted: true,
+		Questions: []HarnessQuestion{{Question: "Which?", Header: "Pick", Recommended: &n, Options: []HarnessQuestionOption{{Label: "A", Description: "First"}, {Label: "B", Description: "Full answer", Preview: "Visible detail"}}}}}
+	d := &threadDecision{}
+	c := &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(q.Id), Recommended: true}
+	if err := d.liveQuestion(q, c); err != nil {
+		t.Fatal(err)
+	}
+	if !d.preview.Untrusted || !slices.Equal(d.preview.Lines, []string{"Which?", "B", "Full answer", "Visible detail"}) || len(d.preview.Answers) != 1 ||
+		!slices.Equal(d.preview.Answers[0].Choices, []int{1}) {
+		t.Fatalf("incomplete recommendation %#v", d.preview)
+	}
+	q.Questions[0].Recommended = nil
+	if err := d.liveQuestion(q, c); !errors.Is(err, ErrHarnessQuestionAnswer) {
+		t.Fatalf("invented answer: %v", err)
+	}
+}
+
+// Even a live grant cannot be widened by aliases, repeated arguments or shell syntax.
+func TestThreadFinishHookRequiresBoundLiteralCommand(t *testing.T) {
+	step := testingThreadFinishStep()
+	commands := step.Commands()
+	ctx, cancel := context.WithCancel(t.Context())
+	permit := newThreadFinishPermit(ctx, step, commands)
+	run, _ := threadReviewParseId(step.Run)
+	if permit.Allow(NewId(), step.Session, step.Repository, commands[0]) || permit.Allow(run, "another", step.Repository, commands[0]) ||
+		permit.Allow(run, step.Session, step.Repository+"/.", commands[0]) || permit.Allow(run, step.Session, step.Repository, commands[1]) ||
+		permit.Allow(run, step.Session, step.Repository, []string{strings.Join(commands[0], " ")}) ||
+		permit.Allow(run, step.Session, step.Repository, append(slices.Clone(commands[0]), "--force")) {
+		t.Fatal("broadened hook grant")
+	}
+	if !permit.Allow(run, step.Session, step.Repository, commands[0]) || permit.Allow(run, step.Session, step.Repository, commands[0]) {
+		t.Fatal("missing single use")
+	}
+	cancel()
+	if permit.Allow(run, step.Session, step.Repository, commands[1]) {
+		t.Fatal("permit survived cancellation")
+	}
+}
+
+// Inspect records no effect, and the runner exercises the same permits an authenticated attached session uses.
+type threadRecordedRunner struct {
+	stateLock sync.Mutex
+	calls     map[string][]string
+	fail      string
+	missing   bool
+	started   chan string
+	proceed   chan struct{}
+}
+
+func (self *threadRecordedRunner) note(s ThreadFinishStep, what string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.calls[s.Repository] = append(self.calls[s.Repository], s.Branch+" "+what)
+}
+func (self *threadRecordedRunner) Inspect(ctx context.Context, v *ThreadVersion, practice string) (*ThreadFinishStep, error) {
+	if self.missing {
+		return nil, ErrThreadNoSession
+	}
+	s := testingThreadFinishStep()
+	s.Thread, s.Version, s.Run = threadReviewId(v.Thread.Id), threadReviewId(v.EntryId), threadReviewId(v.Thread.Id)
+	s.Repository, s.Branch = v.Thread.Where.Repository, v.Thread.Where.Branch
+	s.Destination = "git.example/" + s.Repository
+	s.Conflict = s.Branch == "second"
+	if practice != "" {
+		s.Practice = practice
+	}
+	return &s, nil
+}
+func (self *threadRecordedRunner) Prepare(ctx context.Context, step ThreadFinishStep, permit *ThreadFinishPermit) error {
+	self.note(step, "prepare")
+	run, _ := threadReviewParseId(step.Run)
+	if !permit.Allow(run, step.Session, step.Repository, step.Commands()[0]) {
+		return ErrThreadInvalid
+	}
+	if self.started != nil && step.Branch == "first" {
+		self.started <- step.Repository
+		select {
+		case <-self.proceed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+func (self *threadRecordedRunner) Check(ctx context.Context, step ThreadFinishStep) (int, error) {
+	self.note(step, "check")
+	if step.Branch == self.fail {
+		return 2, nil
+	}
+	return 0, nil
+}
+func (self *threadRecordedRunner) Publish(ctx context.Context, step ThreadFinishStep, permit *ThreadFinishPermit) (*ThreadFinishEvidence, error) {
+	self.note(step, "publish")
+	run, _ := threadReviewParseId(step.Run)
+	for _, argv := range step.Commands()[1:] {
+		if !permit.Allow(run, step.Session, step.Repository, argv) {
+			return nil, ErrThreadInvalid
+		}
+	}
+	if step.Practice == ThreadFinishPull {
+		return &ThreadFinishEvidence{PullRequest: "example/23"}, nil
+	}
+	oid := EvsGitOid{1, 2, 3}
+	return &ThreadFinishEvidence{Commit: &oid, Merged: true}, nil
+}
+
+func threadTestGate(calls *int) func(context.Context, *SidecarAction) error {
+	return func(ctx context.Context, action *SidecarAction) error {
+		*calls++
+		if action.Kind != SidecarActionThreadsFinish || action.RunId != nil || action.AgentId != nil {
+			return ErrThreadInvalid
+		}
+		approval := NewId()
+		key := ApprovalEffectKey(approval, ApprovalActionId(approval, action.Canonical))
+		ctx = withApprovalSpend(ctx, &ApprovalSpend{ApprovalId: approval, Action: action.Canonical})
+		ref, err := action.Effect.Run(ctx, key[:])
+		if err != nil {
+			return err
+		}
+		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: ref}
+		return nil
+	}
+}
+
+func TestThreadFinishBatchChecksEveryBranchUnderOneApproval(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	clock := newHarnessTestClock()
+	store, _ := newThreadTestStore(clock)
+	approvals := 0
+	runner := &threadRecordedRunner{calls: map[string][]string{}, started: make(chan string, 2), proceed: make(chan struct{}), fail: "second"}
+	h := &Harness{threads: &harnessThreads{store: store, work: threadWorkHost{runner: runner, approve: threadTestGate(&approvals)}}}
+	file := func(repo, branch string) *ThreadVersion {
+		clock.Advance(time.Second)
+		return threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "Branch " + branch, Where: ThreadWhere{Repository: repo, Branch: branch}})
+	}
+	file("app", "first")
+	second := file("app", "second")
+	file("api", "first")
+	all := &ThreadChoice{Verb: ThreadFinish, All: true}
+	preview, err := h.PreviewThread(ctx, all)
+	if err != nil || preview.Plan == nil || len(preview.Plan.Items) != 3 || !preview.Plan.Items[1].Conflict || len(runner.calls) != 0 {
+		t.Fatalf("preview %+v %v", preview, err)
+	}
+	complete := make(chan error, 1)
+	go func() { complete <- h.ApplyThread(ctx, all, preview.Digest, SidecarActConfirmed) }()
+	for range 2 {
+		select {
+		case <-runner.started:
+		case err := <-complete:
+			t.Fatalf("returned before both repositories started: %v", err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("two repositories did not run concurrently")
+		}
+	}
+	close(runner.proceed)
+	if err := <-complete; err == nil || !strings.Contains(err.Error(), "tests fail: 2") {
+		t.Fatalf("failure lost: %v", err)
+	}
+	if approvals != 1 || !slices.Equal(runner.calls["app"], []string{"first prepare", "first check", "first publish", "first check", "second prepare", "second check"}) {
+		t.Fatalf("approvals %d calls %v", approvals, runner.calls)
+	}
+	held, err := store.Get(ctx, second.Thread.Id)
+	if err != nil || held.Thread.State != ThreadStateOpen || held.Thread.Next != "tests fail: 2" {
+		t.Fatalf("failed thread %+v %v", held, err)
+	}
+}
+
+func TestThreadFinishStandingScopePullAndRevoke(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	ctx := t.Context()
+	approvals := 0
+	runner := &threadRecordedRunner{calls: map[string][]string{}}
+	h := &Harness{threads: &harnessThreads{store: store, work: threadWorkHost{runner: runner, approve: threadTestGate(&approvals)}}}
+	file := func(branch string) *ThreadChoice {
+		v := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: branch, Where: ThreadWhere{Repository: "web", Branch: branch}})
+		return &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(v.Thread.Id)}
+	}
+	first := file("one")
+	first.Always = true
+	runner.missing = true
+	if p, err := h.PreviewThread(ctx, first); err != nil || p.Blocked == "" || p.Digest != "" {
+		t.Fatalf("no session %v %v", p, err)
+	}
+	runner.missing = false
+	apply := func(choice *ThreadChoice) {
+		t.Helper()
+		p, err := h.PreviewThread(ctx, choice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.ApplyThread(ctx, choice, p.Digest, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(first)
+	apply(file("two"))
+	if approvals != 1 {
+		t.Fatalf("standing decision lost after %d approvals", approvals)
+	}
+	policies, err := h.ThreadFinishPolicies()
+	if err != nil || len(policies) != 1 {
+		t.Fatalf("policies: %#v %v", policies, err)
+	}
+	if err := h.RevokeThreadFinish(policies[0], SidecarActHook); err == nil {
+		t.Fatal("hook revoked approval")
+	}
+	if err := h.RevokeThreadFinish(policies[0], SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	after, err := h.ThreadFinishPolicies()
+	if err != nil || len(after) != 1 || after[0].Standing || after[0].Repository != policies[0].Repository || after[0].Practice != policies[0].Practice {
+		t.Fatalf("practice after revocation %v %v", after, err)
+	}
+	third := file("three")
+	third.Practice = ThreadFinishPull
+	apply(third)
+	if approvals != 2 {
+		t.Fatal("revoked standing approval still in effect")
+	}
+	id, _ := threadReviewParseId(third.Id)
+	held, err := store.Get(ctx, id)
+	if err != nil || held.Thread.WaitsOn != ThreadWaitsOnReviewer || held.Thread.State != ThreadStateFinishing ||
+		held.Thread.Where.PullRequest != "example/23" || held.Thread.Age(store.Now()) != 0 {
+		t.Fatalf("waiting pull %#v %v", held, err)
+	}
+}
+
+func TestThreadProblemReviewPreservesRunIdsAndNeedsPerson(t *testing.T) {
+	ctx := t.Context()
+	store, _ := newThreadTestStore(nil)
+	h := &Harness{threads: &harnessThreads{store: store}}
+	first, second := NewId(), NewId()
+	problem := func(run Id) *ThreadVersion {
+		return threadActionFixture(t, store, &Thread{Kind: ThreadKindProblem, Title: "Retry needed", Source: ThreadSource{Kind: ThreadSourceRun, RunId: &run}, Where: ThreadWhere{Message: "program"}})
+	}
+	problem(first)
+	p := problem(second)
+	review, err := h.ThreadReview(ctx)
+	if err != nil || review.Problems != 1 || len(review.Groups) != 1 {
+		t.Fatalf("review %#v %v", review, err)
+	}
+	row := review.Groups[0].Rows[0]
+	if !slices.Equal(row.ProblemRunIds, []string{threadReviewId(second), threadReviewId(first)}) || row.Count != 2 {
+		t.Fatalf("run scope %#v", row)
+	}
+	c := &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(p.Thread.Id)}
+	preview, err := h.PreviewThread(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, c, preview.Digest, SidecarActMcp); err == nil {
+		t.Fatal("MCP closed a problem")
+	}
+	if err := h.ApplyThread(ctx, c, preview.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := store.Get(ctx, p.Thread.Id); err != nil || current.Thread.State != ThreadStateFinished || current.Thread.Close.By != ThreadCloserPerson {
+		t.Fatal("the person could not mark a grouped problem fixed")
+	}
+}
+
+func TestThreadDaemonRequiresPersonForEveryBoundary(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, true)
+	methods := newTestHarnessDaemonMethods(world.world, map[int64]bool{11: true})
+	user := &testHarnessCaller{pid: 17}
+	harness := &testHarnessCaller{pid: 11, confirmed: true}
+	for _, name := range []string{ThreadDaemonList, ThreadDaemonWatch, ThreadDaemonPreview, ThreadDaemonApply, ThreadDaemonFolder, ThreadDaemonFolders, ThreadDaemonPolicies, ThreadDaemonRevoke, ThreadDaemonWeekly, ThreadDaemonAck} {
+		method := methods[name]
+		if method == nil || !method.Network {
+			t.Fatalf("missing network method %s", name)
+		}
+		if err := harness.call(method, &ThreadDaemonParams{}, nil); !errors.Is(err, ErrHarnessPersonOnly) {
+			t.Fatalf("harness crossed %s: %v", name, err)
+		}
+	}
+	v := threadActionFixture(t, world.store, &Thread{Kind: ThreadKindQuestion, What: ThreadWhatProse, Title: "Release now?", Source: ThreadSource{Kind: ThreadSourceRun}})
+	request := &ThreadDaemonParams{Choice: &ThreadChoice{Id: threadReviewId(v.Thread.Id), Verb: ThreadDrop}}
+	sheet := &ThreadPreview{}
+	if err := user.call(methods[ThreadDaemonPreview], request, sheet); err != nil || sheet.Digest == "" {
+		t.Fatalf("preview %v %v", sheet, err)
+	}
+	request.Digest = sheet.Digest
+	if err := user.call(methods[ThreadDaemonApply], request, nil); !errors.Is(err, ErrHarnessPersonOnly) {
+		t.Fatalf("unconfirmed %v", err)
+	}
+	user.confirmed = true
+	if err := user.call(methods[ThreadDaemonApply], request, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := user.call(methods[ThreadDaemonApply], request, nil); err == nil {
+		t.Fatal("replayed")
+	}
+	review := &ThreadReview{}
+	if err := user.call(methods[ThreadDaemonList], &ThreadDaemonParams{}, review); err != nil || review.Questions != 0 || len(review.Groups) != 1 || review.Groups[0].Kind != "dropped" {
+		t.Fatalf("review %v %v", review, err)
+	}
+}
+
+// An unborn branch can gain a HEAD between indexing and review. A later
+// matching branch name cannot supply the missing version of the saved work.
+func TestThreadFinishRequiresTheRecordedWorktreeHead(t *testing.T) {
+	ctx := t.Context()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, release, err := NewGitOsFileSystem(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := release(); err != nil {
+			t.Error(err)
+		}
+	})
+	repo, err := InitGitRepository(ctx, &GitInitArgs{FileSystem: fs, Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := &ThreadVersion{EntryId: NewId(), Thread: &Thread{Id: NewId(), Kind: ThreadKindWork,
+		State: ThreadStateOpen, What: ThreadWhatUncommitted, Title: "Uncommitted files",
+		Source: ThreadSource{Kind: ThreadSourceFolder, Folder: root},
+		Where:  ThreadWhere{Repository: root, Worktree: root, Branch: "topic"}}}
+	location := &ThreadFinishLocation{Run: NewId(), Checkout: root, Target: "main"}
+	result, err := repo.Commit(ctx, &GitCommitArgs{Messages: []string{"later"}, AllowEmpty: true, Committer: &GitCommitter{ClientId: NewId(), Name: "recorded"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Switch(ctx, "topic", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	threadTestWrite(t, root, "draft.txt", "local\n")
+	for _, what := range []ThreadWhat{ThreadWhatUncommitted, ThreadWhatWorktree} {
+		version.Thread.What = what
+		if step, err := ThreadInspectFinish(ctx, version, location, ThreadFinishMerge, nil); step != nil || !errors.Is(err, ErrThreadReviewChanged) {
+			t.Fatalf("missing saved tip admitted for %v, step %v, err %v", what, step, err)
+		}
+	}
+	version.Thread.What = ThreadWhatUncommitted
+	version.Thread.Where.Oid = &result.Oid
+	step, err := ThreadInspectFinish(ctx, version, location, ThreadFinishMerge, nil)
+	if err != nil || step == nil || step.Tip != result.Oid.String() || !slices.Equal(step.Commit, []string{"draft.txt"}) {
+		t.Fatal("recorded head", step, err)
+	}
+}

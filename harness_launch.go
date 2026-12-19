@@ -42,6 +42,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Where a child runs: this Harness. enclave:<name> is HARN-M14-04's.
@@ -101,9 +102,15 @@ var (
 
 // What a launch asks (§7.9's agent_launch).
 type HarnessLaunchSpec struct {
-	Intent    json.RawMessage
-	Paths     []string
-	Workspace string
+	Deadline time.Time
+	// Internal only, set by the parent after creating an enclave copy.
+	attemptDir  string
+	attemptTest string
+	// A closed answer schema from the parent. Empty requests ordinary text.
+	AnswerSchema json.RawMessage
+	Intent       json.RawMessage
+	Paths        []string
+	Workspace    string
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
 	// Registered at start (§20.5).
@@ -131,7 +138,7 @@ func (self *harnessAgent) workCapacity() chan struct{} {
 		if count < harnessHostBackstop() {
 			root.runSlots = self.harness.workSlots
 		} else {
-			root.runSlots = make(chan struct{}, count)
+			root.runSlots = make(chan struct{}, max(count, self.harness.hosts.logicalCores()/2))
 		}
 	})
 	return root.runSlots
@@ -140,56 +147,12 @@ func (self *harnessAgent) workCapacity() chan struct{} {
 // Takes one of the Harness's work slots for the agent's prompt, waiting its turn past AgentConcurrentCount, until ctx
 // ends. ErrHarnessNoWorkSlots where none may work, ctx's error where it ended first. Each agent holds at most one.
 func (self *harnessAgent) takeWorkSlot(ctx context.Context) error {
-	slots := self.workCapacity()
-	if cap(slots) == 0 {
-		return ErrHarnessNoWorkSlots
-	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		changed := func() chan struct{} {
-			self.harness.stateLock.Lock()
-			defer self.harness.stateLock.Unlock()
-			select {
-			case slots <- struct{}{}:
-				return nil
-			default:
-				if self.harness.workSlotChanged == nil {
-					self.harness.workSlotChanged = make(chan struct{})
-				}
-				return self.harness.workSlotChanged
-			}
-		}()
-		if changed == nil {
-			break
-		}
-		wait := &HarnessWait{Row: "K-33", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: self.run.Id(), AgentId: self.id, On: "a free agent slot"}
-		if err := self.harness.Wait(ctx, wait, changed, nil); err != nil {
-			return err
-		}
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.workSlotHeld = true
-	return nil
+	return self.waitForWork(ctx, false)
 }
 
-// Takes a work slot as takeWorkSlot does, telling the agent's status it waits only where every slot is taken: a run
-// that starts at once publishes its turn and its first operation, never a wait it did not have.
+// Publish a wait only if the prompt does not start at once.
 func (self *harnessAgent) takeWorkSlotObserved(ctx context.Context) error {
-	if slots := self.workCapacity(); 0 < cap(slots) {
-		select {
-		case slots <- struct{}{}:
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.workSlotHeld = true
-			return nil
-		default:
-		}
-	}
-	self.workActivityChanged()
-	return self.takeWorkSlot(ctx)
+	return self.waitForWork(ctx, true)
 }
 
 // Gives the agent's work slot back, where it holds one.
@@ -404,9 +367,23 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	default:
 		return nil, &HarnessLaunchError{Code: HarnessLaunchWhereRefused, Message: "where is local"}
 	}
+	reader, err := harnessCompileReader(spec.AnswerSchema, self.settings.ReaderValueCount)
+	if err != nil {
+		return nil, err
+	}
 	parent, ok := self.agentOf(parentId)
 	if !ok || parent.isClosed() {
 		return nil, ErrHarnessAgentUnknown
+	}
+	now := self.clock.Now()
+	parentDue := parent.deadlineSnapshot(now)
+	if !parentDue.WrapAt.IsZero() && (!now.Before(parentDue.WrapAt) || !spec.Deadline.IsZero() && spec.Deadline.After(parentDue.WrapAt)) ||
+		!spec.Deadline.IsZero() && !now.Before(spec.Deadline) {
+		return nil, fmt.Errorf("%w: a child must finish before its parent wraps up", ErrHarnessSpecInvalid)
+	}
+	later, err := parent.childPass(spec.Paths, step, parentDue, now)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrHarnessSpecInvalid, err)
 	}
 	depth := parent.depth + 1
 	if self.settings.AgentDepthCount < depth {
@@ -447,10 +424,10 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 		tools = harnessParentOrder(parentHead.tools.names, spec.Tools)
 	}
 	// the child takes its parent's program and no other: a launch names none (§29.5)
-	childSpec := &HarnessAgentSpec{Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
+	childSpec := &HarnessAgentSpec{laterStep: later, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
-		step: step, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
+		reader: reader, step: step, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
 		link:       &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
 		parentHead: parentHead,
 	})

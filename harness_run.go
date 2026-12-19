@@ -131,7 +131,8 @@ type HarnessRunArgs struct {
 
 // One agent's run.
 type HarnessRun struct {
-	harness *Harness
+	readerTargets harnessReaderTargets
+	harness       *Harness
 	// Set only from the local scheduler after a durable claim.
 	schedule *programScheduledRun
 	// A resumed file can retain the restriction without authority to proceed.

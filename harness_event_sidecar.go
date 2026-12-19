@@ -33,9 +33,11 @@ const (
 	HarnessEventUiRequest        HarnessEventType = "ui_request"
 	HarnessEventUiResponse       HarnessEventType = "ui_response"
 	HarnessEventWorkUpdate       HarnessEventType = "work_update"
+	HarnessEventHosts            HarnessEventType = "hosts"
 	HarnessEventJobStart         HarnessEventType = "job_start"
 	HarnessEventJobUpdate        HarnessEventType = "job_update"
 	HarnessEventJobEnd           HarnessEventType = "job_end"
+	HarnessEventLoop             HarnessEventType = "loop"
 )
 
 // The work update's agent is in the event envelope. A nil Work clears the goal.
@@ -83,6 +85,18 @@ func (self *HarnessEvent) WorkUpdate() *HarnessWorkUpdate {
 // It preserves event sequences and other tool calls in mixed messages.
 func (self *HarnessEvent) WithholdWork() *HarnessEvent {
 	switch self.Type {
+	case HarnessEventWait, HarnessEventCallParked, HarnessEventCallResumed, HarnessEventJobStart, HarnessEventJobUpdate, HarnessEventJobEnd:
+		event := self.Clone()
+		for _, name := range []string{"wait", "parked", "run", "job", "call", "tool", "status", "error", "queuedMs", "elapsedMs", "why", "output", "stopReason", "revision"} {
+			event.fields.remove(name)
+		}
+		event.fields.set("withheld", true)
+		return event
+	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventSkeleton, HarnessEventPlanCut:
+		event := newHarnessEventOf(self.Type, "withheld", true)
+		event.Agent = self.Agent
+		event.Seq = self.Seq
+		return event
 	case HarnessEventWorkUpdate:
 		event := self.Clone()
 		event.fields.remove("work")
@@ -113,6 +127,10 @@ func (self *HarnessEvent) WithholdWork() *HarnessEvent {
 		}
 	case HarnessEventMessageStart, HarnessEventMessageEnd, HarnessEventTurnEnd, HarnessEventAgentEnd:
 		event := self
+		if self.Field("longWaits") != nil {
+			event = self.Clone()
+			event.fields.remove("longWaits")
+		}
 		edit := func(name string, value any) {
 			if event == self {
 				event = self.Clone()
@@ -245,6 +263,7 @@ func NewHarnessAttestationEvent(model string, label ComputeLabel, result *protoc
 // the cache's reads and writes by lifetime as the provider reported them, its output and reasoning, and its charge; the
 // run's total charge, in nano-USD; and the call's cache miss as the device labeled it.
 type HarnessUsage struct {
+	Parallel     *HarnessParallelMeter
 	Model        string
 	InputTokens  uint64
 	OutputTokens uint64
@@ -270,6 +289,9 @@ func NewHarnessUsageEvent(usage *HarnessUsage) *HarnessEvent {
 		"reasoningTokens", usage.ReasoningTokens, "chargeNanoUsd", usage.ChargeNanoUsd, "runNanoUsd", usage.RunNanoUsd)
 	if usage.CacheMiss != nil {
 		event.SetField(harnessCacheMissMember, usage.CacheMiss)
+	}
+	if usage.Parallel != nil {
+		event.SetField("parallel", usage.Parallel)
 	}
 	if usage.TurnMeter != nil {
 		event.SetField(harnessTurnMeterMember, usage.TurnMeter)

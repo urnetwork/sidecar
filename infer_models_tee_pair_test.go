@@ -74,7 +74,13 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 	})
 	routerWorld.router.remoteCatalog = remote
 	core := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}
+	// The complete JSON listing now reads the member's Chat choice. Use
+	// the synthetic member's in-memory store beside the synthetic policy.
+	member := newTestMemberConfigWorld(t)
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(sidecarModelsComponentName, func(core *Sidecar) (*sidecarModels, error) {
+			return &sidecarModels{sidecar: core, settings: member.settings, infer: member.infer, store: member.store}, nil
+		}, nil),
 		newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
 			return &ComputeAttest{store: world.policyStore, gate: world.gate}, nil
 		}, nil),

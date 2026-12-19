@@ -1,6 +1,6 @@
 # Program progress wireframes: T25, T26, T27 and D4
 
-[progress-wireframes.html](progress-wireframes.html) draws four screens of UI-27 and UI-28 with synthetic fixtures:
+[progress-wireframes.html](progress-wireframes.html) shows UI-27, UI-28 and UI-45 with synthetic fixtures, including
 a program's plan (T25), a plan in the run (T26), a step's items (T27) and the desktop menu's Programs submenu (D4).
 Open it in a browser. It loads nothing from outside: its content security policy allows only its own inline style and
 script and `data:` images. The selectors at the top pick a screen, a fixture and a status read (Ready, Loading or
@@ -12,24 +12,23 @@ the build's ledger revision for track program-progress-ui-design). The rest of t
 its browser inspection, brought up to date. [PROGRESS-HANDOFF.md](../../PROGRESS-HANDOFF.md) says what the build does
 for these screens, and [UI-HANDOFF.md](../../UI-HANDOFF.md) Appendix A.3 maps them to the sdk.
 
-These are browser excerpts in English, not the platform drawings. DESIGN-UI.md's Next item 7 still asks for UI-27's
-screens in [ui-app.html](ui-app.html), T13 and T14 among them, and the native geometry, type and colors stay with the
-platform drawings.
+The original inspection and image hashes below describe the December 4 version. This revision adds the parallel
+and deadline states and the desktop menu’s Left open row from second-pass entries 1, 3 and 4 (QD-1838).
+See [Run progress](ui-app.html#run-progress) for the phone and wide views in context.
 
-## What the design added since
+## Parallel work, deadlines and Left open
 
-The page predates the second pass's entries 1, 3 and 4, folded into DESIGN-UI.md on 2026-12-15 (QD-1838). Where they
-differ, DESIGN-UI.md's rows govern, and the page draws none of this:
-
-- **T25.** With a deadline, the steps sit under First pass and Later, each with its estimate, the skeleton's steps
-  marked, Later's order draggable, each cut with why ("Cut: OAuth login → later; 40 min behind") and Move back, and
-  "First pass ready at 2:14 pm" once delivered (COMPUTE §35, CO-69). Steps whose needs are met show together under
-  Doing, a step that needs others reads "after 2, 3", the plan marks its critical path, and a failed step blocks only
-  the steps after it (COMPUTE §34, CO-67).
-- **T26.** The card says "2 running at once" where that's true, and a cut with why.
-- **D1.** A Left open row follows Programs (UI-45; COMPUTE §36.11). The page shows D4 alone.
-
-DESIGN-UI.md's Next items 10 to 12 list those mocks.
+- In T25 and T26 select **Parallel steps**. The skeleton is marked, steps 2 and 3 work at the same time and step
+  4 waits for both. T25 marks the critical path and shows estimates under First pass and Later. In **Dependency
+  failed**, validation blocks its dependants while the independent form step continues.
+- Select **A cut and its reason**. T26 shows the cut and “2 running at once”. Open the card to see the same T25
+  plan. Drag steps under Later, or use their Earlier and Later buttons with a keyboard or touch. Move back returns
+  OAuth login to First pass and updates the estimate and critical path. The review log announces each change.
+  Selecting a different fixture resets the example.
+- Choose **First pass delivered** to see “First pass ready at 2:14 pm” and open the delivered version from T25.
+  The activity selector still covers pending and failed status reads independently of the reported plan.
+- In the desktop menu choose **D1 · Left open**. Programs opens D4 and the following row routes to T35.
+  Signed out, these program and thread controls are absent.
 
 ## Screens
 
@@ -123,7 +122,7 @@ Checked on 2026-12-16 at sidecar `67a5fdcba` and sdk `75c6466e`. Re-check before
   gives no place to a running program that is wholly Offline with nothing waiting: keep it in the list, show Offline,
   and leave its place to the shared menu projection.
 
-## Browser inspection
+## Original browser inspection
 
 | Excerpt | What was checked |
 |---|---|

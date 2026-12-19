@@ -362,6 +362,7 @@ func urProgramWaitText(hint *sidecar.AgentStatusWait) string {
 // A status in one line: its dot, its bar and words, how many runs run, and Needs you with its count.
 func urProgramStatusText(status *sidecar.ProgramStatus) string {
 	parts := []string{urProgramBusyText(status.Busy), urProgramProgressText(&status.Progress, status.NeedsYou)}
+	parts = append(parts, urHarnessParallelStatus(status.RunningCount, status.NeedsYou, status.Waits)...)
 	if 1 < status.RunsRunning {
 		parts = append(parts, fmt.Sprintf("%d runs running", status.RunsRunning))
 	}

@@ -350,6 +350,9 @@ func harnessRenderNodes(path []*harnessSessionNode, recorded bool) ([]*SessionRe
 	nodes := make([]*SessionRenderNode, 0, len(path))
 	for _, node := range path {
 		renderNode := &SessionRenderNode{NodeId: node.journaled.NodeId, Type: SessionNodeTypeOfPi(node.node.Entry.Type())}
+		if node.node.fileEdit != nil {
+			renderNode.Type = SessionNodeFileEdit
+		}
 		if recorded {
 			renderNode.Item = node.journaled.Item
 			renderNode.Parts = node.journaled.Parts

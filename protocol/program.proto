@@ -23,6 +23,8 @@ message ProgramBody {
   bytes template_json = 16;  // QD-1944, canonical template definition for kind 4 alone
   bytes import_json = 17;  // QD-1944, canonical import definition for kind 5 alone
   string starting_prompt = 18;  // prompt kind only, after whole-text record redaction (QD-1841, QD-2047)
+  uint64 deadline_seconds = 19;  // QD-2046, from a program run's start
+  uint64 item_deadline_seconds = 20;  // QD-2046, per item of an open-ended program
 }
 
 message ProgramAgentBody {

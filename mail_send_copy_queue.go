@@ -110,7 +110,7 @@ func (self *MailClient) pushSentChange(ctx context.Context, store mailStore, cha
 	}
 	outcomePath, _ := MailOutcomePath(change.EffectKey)
 	content := BlobConcat(bytes.NewReader(mailOutboxFilePrefix(change.Signed)), sendable)
-	return self.keepSentCopy(ctx, store, change.SendId, message, nil, change.From, change.Time, false,
+	return self.keepSentCopy(ctx, store, change.SendId, message, nil, change.From, change.Time, false, nil,
 		&mailStoreWrite{Path: entryPath, Source: content, CreateOnce: true},
 		&mailStoreWrite{Path: outcomePath, Content: change.Outcomes, CreateOnce: true})
 }

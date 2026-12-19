@@ -1509,11 +1509,15 @@ func (self *SidecarApi) ComputePromoRedeem(ctx context.Context, code string) (*C
 	}, nil
 }
 
-// The refusal code err carries, a *SidecarApiError's, or "" for none: what a surface shows with its fix.
+// The API or paid broker refusal a device can act on. An operator pause carries no balance.
 func ComputeRefusalCodeOf(err error) string {
 	var apiErr *SidecarApiError
 	if errors.As(err, &apiErr) {
 		return apiErr.Code
+	}
+	var serviceErr *ComputeServiceError
+	if errors.As(err, &serviceErr) && serviceErr.Code == ComputeRefusalPaused {
+		return ComputeRefusalPaused
 	}
 	return ""
 }

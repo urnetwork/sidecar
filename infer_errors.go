@@ -17,6 +17,9 @@ import (
 	"fmt"
 )
 
+// A pause affects paid requests only, on every device including the web build.
+const ComputeRefusalPaused = "paused"
+
 // What went wrong (§6.4).
 type InferErrorCode string
 
@@ -25,6 +28,8 @@ const (
 	InferErrorTeeUnverified InferErrorCode = "tee_unverified"
 	// The provider is at capacity, or its account cannot cover the hold, with a retry time where one is known.
 	InferErrorCapacity InferErrorCode = "capacity"
+	// Operators paused paid calls. Offer the person's plan or a local model.
+	InferErrorPaused InferErrorCode = ComputeRefusalPaused
 	// An explicitly selected model exit could not open before its wait expired.
 	InferErrorEgressUnavailable InferErrorCode = "egress_unavailable"
 	// A login or the person's tier cannot serve this model.

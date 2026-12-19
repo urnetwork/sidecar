@@ -189,6 +189,9 @@ type searchSignerStore interface {
 	applyBlock(ctx context.Context, block *searchSignerBlockApply) (*searchSignerBlockApplied, error)
 	recordStop(ctx context.Context, stop *searchSignerPosition, now time.Time) error
 	clearStop(ctx context.Context) error
+	// Read the operator revision and independent watcher stop together on the isolated primary.
+	// A newer decision over the broker link advances only the operator revision.
+	operatorRevision(ctx context.Context, revision *int64) (int64, bool, error)
 	facilitators(ctx context.Context) ([]sidecar.WebSearchAddress, error)
 	addFacilitator(ctx context.Context, address sidecar.WebSearchAddress, now time.Time) error
 
@@ -733,4 +736,33 @@ func (self *pgSearchSignerStore) prune(ctx context.Context, nonceBefore time.Tim
 		return 0, err
 	}
 	return deleted, nil
+}
+
+// Keep just the latest operator decision. The conditional update takes the same lock across every signer host.
+// An old message returns the newer revision. An absent row never grants permission to sign.
+func (self *pgSearchSignerStore) operatorRevision(ctx context.Context, revision *int64) (int64, bool, error) {
+	var current, automatic int64
+	err := self.db.Tx(ctx, func(tx operator.DbTx) error {
+		if revision != nil {
+			if _, err := tx.Exec(ctx, `UPDATE search_signer_operator_stop SET revision=$1,
+                reason=CASE WHEN $1::bigint % 2 = 1 THEN 'operator' ELSE '' END
+                WHERE singleton AND revision < $1`, *revision); err != nil {
+				return err
+			}
+		}
+		ok, err := searchSignerQueryInts(ctx, tx, `
+			SELECT revision,
+				CASE WHEN EXISTS (SELECT 1 FROM search_signer_cursor WHERE name = $1) THEN 1 ELSE 0 END
+			FROM search_signer_operator_stop
+			WHERE singleton
+		`, []any{searchSignerCursorStop}, &current, &automatic)
+		if err != nil {
+			return err
+		}
+		if !ok || current < 0 {
+			return errors.New("search signer operator decision is missing")
+		}
+		return nil
+	}, operator.DbIsolationReadCommitted)
+	return current, automatic != 0, err
 }

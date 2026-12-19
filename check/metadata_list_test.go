@@ -350,9 +350,34 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "compute_payout, compute_usdc_account and compute_direct_usd_account (MG-C2)",
 	},
 	{
+		question: "gamma-m12-16-signer-operator-revision", // QD-2004
+		block:    "search_signer_facilitator and search_signer_screen (MG-S1, in its own database)",
+		list:     "search_signer_facilitator, search_signer_screen and search_signer_operator_stop (MG-S1, in its own database)",
+	},
+	{
+		question: "gamma-m12-16-signer-operator-revision", // QD-2004
+		block:    "attributed and unattributed counts and values, all without a network; a sanctions record",
+		list:     "attributed and unattributed counts and values, all without a network; the current operator stop revision and its reason operator while stopped, independent of the signer's own safety stops; a sanctions record",
+	},
+	{
+		question: "gamma-m12-16-signer-operator-revision", // QD-2004
+		block:    "the signer's day totals 7 years; sanctions records",
+		list:     "the signer's day totals 7 years; the operator stop only at its current revision for the life of the control; sanctions records",
+	},
+	{
+		question: "plans30-stop-flag-home", // QD-1738
+		block:    "compute_usdc_account and compute_direct_usd_account (MG-C2)",
+		list:     "compute_usdc_account, compute_direct_usd_account and compute_chain_stop (MG-C2)",
+	},
+	{
 		question: "teep-m12b-direct-usd-durable-store", // QD-1797
 		block:    "with its account and unit ids; per provider",
 		list:     "with its account and unit ids; the directly paid provider's account: its newest balance and whether its calls are paused, with its account id; per provider",
+	},
+	{
+		question: "plans30-two-operators", // QD-1738, QD-1739
+		block:    "whether its calls are paused, with its account id; per provider",
+		list:     "whether its calls are paused, with its account id; the latest payment stop, its id, revision, reason, operator and time, its clearing operators, key fingerprint and signature times, and the revision acknowledged by the search signer; per provider",
 	},
 	{
 		// QD-1569: the hosted log waits at its frozen pin until a paid renewal's hand-back completes.
@@ -564,6 +589,21 @@ var metadataListAdditions = []metadataListAddition{
 		question: "storage-plan-paired-row-reason",
 		block:    "admission, revocation and park positions,",
 		list:     "admission, revocation and park positions, the reason for a revocation (SidecarRow.revoke_reason, QD-1561),",
+	},
+	{
+		question: "chutes-gamma-first-prepaid-units", // QD-2020
+		block:    "per call against a prepaid USDC account",
+		list:     "per call against a prepaid USDC or Chutes gamma account",
+	},
+	{
+		question: "chutes-gamma-first-prepaid-units", // QD-2020
+		block:    "prepaid USDC request rows",
+		list:     "prepaid USDC or Chutes gamma request rows",
+	},
+	{
+		question: "chutes-gamma-first-prepaid-units", // QD-2020
+		block:    "the prepaid USDC account's newest balance",
+		list:     "the prepaid USDC or Chutes gamma account's newest balance",
 	},
 }
 

@@ -65,7 +65,7 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 		if overflow {
 			return errHarnessNothingToCompact
 		}
-		_, keep := harnessCompactionThresholds(self.harness.settings, selection.Entry.ContextWindow)
+		_, keep := harnessWorkingBudget(self.harness.settings, selection.Entry)
 		cut := harnessCompactionCut(nodes, keep)
 		lead := harnessCompactionLeadOf(self.harness.settings, nodes, threshold)
 		if cut <= lead.pinned || self.contextStrength() != self.harness.selectionStrength(selection) {
@@ -80,7 +80,7 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 		self.summaries.Go(func() {
 			defer close(pending.done)
 			defer cancel()
-			pending.text, pending.err = self.summarizeFrom(self.workContext(background), instruction, selection, leaf, system)
+			pending.text, pending.err = self.advisoryFrom(self.workContext(background), instruction, selection, harnessAdvisorySummary, leaf, system, nil)
 		})
 		return nil
 	}
@@ -110,7 +110,7 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 		return nil
 	}
 	self.emit(NewHarnessCompactionStartEvent(reason))
-	if err := self.installSummary(ctx, reason, nodes, pending.lead, pending.cut, pending.text, leaf, system, pending.branch, tokens); err != nil {
+	if err := self.installSummary(ctx, reason, nodes, pending.lead, pending.cut, pending.text+self.boundedIntentSections(threshold), leaf, system, pending.branch, tokens); err != nil {
 		return err
 	}
 	self.noteCacheBreak(InferCacheBreakCompaction)

@@ -57,7 +57,7 @@ func TestPickerTagCommitments(t *testing.T) {
 	cell := sidecar.PickerMeasurement{Task: sidecar.PickerChat, Combination: "worker", Bench: "fixture", Date: "2026-12-17",
 		Worker: sidecar.PickerSetup{Provider: "fixture", Serving: "v1", Strength: "strong", Quantization: "test", Effort: "high"}}
 	invalid := cell
-	invalid.Combination = "worker+review:other"
+	invalid.Combination = "worker+mentor:other"
 	if err := bench.Measure(t.Context(), invalid, fixtures, nil, run); err == nil || calls != 0 || bench.SpentNanoUsd != 0 {
 		t.Fatal("charged a provider for a pair without a mentor setup")
 	}
@@ -101,7 +101,7 @@ func TestPickerTagMeasurementOwnsSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	setup := sidecar.PickerSetup{Provider: "fixture", Serving: "v1", Strength: "strong", Quantization: "test", Effort: "high"}
-	cell := sidecar.PickerMeasurement{Task: sidecar.PickerFiles, Combination: "worker+review:other", Bench: "fixture", Date: "2026-12-17",
+	cell := sidecar.PickerMeasurement{Task: sidecar.PickerFiles, Combination: "worker+mentor:other", Bench: "fixture", Date: "2026-12-17",
 		Worker: setup, Mentor: &setup, Trials: make([]sidecar.PickerTrial, 0, 24)}
 	calls := 0
 	run := func(ctx context.Context, task TagFixture, measurement sidecar.PickerMeasurement, round int64, limit int64) (TagTrial, error) {

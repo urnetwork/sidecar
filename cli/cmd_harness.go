@@ -47,7 +47,7 @@ import (
 )
 
 // ur harness's own forms.
-const urHarnessUsage = "  ur harness [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]\n" +
+const urHarnessUsage = "  ur harness [--task=<type>] [--plan] [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]\n" +
 	"  ur harness --enclave=<name> [--plain | --json] [--network=<net>]"
 
 var (
@@ -146,18 +146,24 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network, _ := options.String("--network")
 	name, _ := options.String("--agent")
 	model, _ := options.String("--model")
+	task, _ := options.String("--task")
+	combination, err := cli.harnessCombination(ctx, network, task, model)
+	if err != nil {
+		return err
+	}
 	runBudget, _ := options.String("--run-budget")
+	planFirst, _ := options.Bool("--plan")
 	jsonOut, _ := options.Bool("--json")
 	plain, _ := options.Bool("--plain")
 	// the full-screen console names no run budget, so a budgeted agent opens in the line view
 	if !plain && !jsonOut && runBudget == "" {
-		if handled, err := cli.tryHarnessConsole(ctx, urHarnessConsoleArgs{network: network, agentName: name, modelName: model}); handled {
+		if handled, err := cli.tryHarnessConsole(ctx, urHarnessConsoleArgs{network: network, agentName: name, modelName: model, task: task, planFirst: planFirst, combination: combination}); handled {
 			return err
 		}
 	}
 
 	// the person's input comes from /dev/tty; with none, lines come from stdin, an unknown run's
-	view := &urHarnessView{cli: cli, network: network, json: jsonOut, settled: make(chan struct{}, 1)}
+	view := &urHarnessView{planFirst: planFirst, cli: cli, network: network, json: jsonOut, settled: make(chan struct{}, 1)}
 	tty, err := cli.openTty()
 	if err == nil {
 		defer tty.Close()
@@ -175,8 +181,9 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	agent := &sidecar.HarnessAgentReply{}
 	params := &sidecar.HarnessAgentParams{
-		Network: network, Name: name, Model: model, Watch: view.person, RunBudgetUsd: runBudget,
+		Network: network, Name: name, Task: task, Model: model, Watch: view.person, RunBudgetUsd: runBudget,
 	}
+	combination.apply(params)
 	client, err := view.openEventSession(ctx, params, agent)
 	if err != nil {
 		return err
@@ -207,10 +214,11 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 
 // One view of an agent: its input, its renderer or raw output, and what it tracks of the run.
 type urHarnessView struct {
-	cli     *urCli
-	network string
-	agent   *sidecar.HarnessAgentReply
-	json    bool
+	planFirst bool
+	cli       *urCli
+	network   string
+	agent     *sidecar.HarnessAgentReply
+	json      bool
 	// input read from /dev/tty, so its calls carry the person's confirmation
 	person bool
 	input  func() (string, error)
@@ -284,6 +292,14 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	self.questions.ready = make(chan struct{}, 1)
+	// Print the first status with the welcome before any run events. Even an immediate
+	// result followed by /quit gets the same transcript on every line-renderer route.
+	threadFeed := self.threadFeed(ctx)
+	if threadFeed != nil {
+		if review, ok := <-threadFeed; ok {
+			self.notice(urHarnessThreadBadge(review, false))
+		}
+	}
 	eventsDone := make(chan error, 1)
 	go func() {
 		eventsDone <- self.events(ctx, client)
@@ -326,6 +342,12 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	}
 	for {
 		select {
+		case review, ok := <-threadFeed:
+			if !ok {
+				threadFeed = nil
+				continue
+			}
+			self.notice(urHarnessThreadBadge(review, false))
 		case err := <-eventsDone:
 			return ended(err)
 		case <-inputDone:
@@ -578,11 +600,23 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 	}
 	trimmed := strings.TrimSpace(line)
 	prompt := func(mode string, text string) error {
+		if self.planFirst && mode == sidecar.HarnessPromptModePrompt && !strings.HasPrefix(text, "/plan ") {
+			text = "/plan " + text
+		}
 		params := &sidecar.HarnessPromptParams{Network: self.network, Agent: agentId, Text: text, Mode: mode}
 		return self.call(ctx, sidecar.HarnessDaemonMethodPrompt, params, &sidecar.HarnessPromptReply{})
 	}
 	switch {
 	case trimmed == "":
+		return urHarnessContinue, nil
+	case trimmed == "/threads":
+		review, err := self.threadRead(ctx, "")
+		if err != nil {
+			return urHarnessContinue, err
+		}
+		for _, text := range urThreadsLines(review) {
+			self.notice(text)
+		}
 		return urHarnessContinue, nil
 	case trimmed == "/quit":
 		return urHarnessLeave, nil
@@ -595,7 +629,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		}
 		if self.person {
 			help += "\n/redact reads a string with echo off and asks once before redacting it"
-			help += "\n/read marks the last mail summary's messages read"
+			help += "\n/threads shows open work and questions\n/read marks the last mail summary's messages read"
 		}
 		self.notice(help)
 		return urHarnessContinue, nil

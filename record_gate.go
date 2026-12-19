@@ -186,7 +186,7 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	isTemplate := stored.Action.GetScope()
 
 	// 1: the run's taint, now
-	tainted := action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
+	tainted := action.readerTarget || action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
 
 	// Validate the live opt-in even when a standing grant may make a decision unnecessary.
 	completion := mailCompletionOf(ctx)
@@ -202,6 +202,9 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 
 	// 2: a standing grant, in an untainted run alone, for an action that is no template
 	if !tainted && !isTemplate && !self.scheduled(ctx, action) && self.standingCovers(action, stored, now) {
+		if action.mayReserve != nil && !action.mayReserve(Id{}) {
+			return ErrApprovalRefused
+		}
 		effectRef, runErr := action.Effect.Run(ctx, nil)
 		action.Outcome = approvalOutcomeOfRun(effectRef, runErr, false)
 		return nil
@@ -309,12 +312,12 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 		}
 	}
 	scheduled := self.scheduled(ctx, action)
-	if scheduled && !tainted && template == nil {
+	if scheduled && !action.readerTarget && !tainted && template == nil {
 		if id, decided, err := self.standingRequest(ctx, action, stored); err != nil || decided {
 			return id, err
 		}
 	}
-	if !scheduled && self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
+	if !scheduled && !action.readerTarget && self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
 		// DESIGN-COMPUTE §27.9: the device's classifier decides first; an ask files below for the person
 		approvalId, decided, err := self.autoRequest(ctx, filed, filedStored, tainted)
 		if err != nil {
@@ -328,7 +331,7 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 	if err != nil {
 		return Id{}, err
 	}
-	if scheduled {
+	if scheduled || action.readerTarget {
 		return Id{}, &ApprovalPendingError{ApprovalId: request.ApprovalId()}
 	}
 	if storedSigned := self.harnessDecision(ctx, filed, request); storedSigned != nil {

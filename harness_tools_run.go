@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 )
 
 // What one call came to.
@@ -35,7 +36,12 @@ type harnessCallResult struct {
 	// Only a successfully marked native result has this execution witness.
 	taintJob    *harnessJob
 	files       *fileCallActivity
+	readResult  bool
 	resumeError error
+	readback    harnessReadback
+	writtenPath string
+	// Typed invocation that produced the completed result, absent on a job receipt.
+	executed *HarnessPiToolCall
 	// A command's actual built-in for retention, redaction and billing.
 	commandTool string
 	toolCall    *HarnessPiToolCall
@@ -123,6 +129,28 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	resolvedCall := *toolCall
 	resolvedCall.Name, resolvedCall.Arguments = spec.Name, args
 	call := self.newLoopCall(run, &resolvedCall)
+	if call.ToolName() == HarnessToolSkillRead {
+		call.taught, _ = ctx.Value(harnessTeacherPackKey{}).(HarnessTeacherPack)
+	}
+	if self.laterCall(tool, args) {
+		if job != nil {
+			job.later = true
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		call.timer = self.watchLater(cancel)
+		defer call.timer.close()
+		if !call.timer.available() {
+			result.isError, result.text = true, "Later work stopped at the deadline."
+			return result
+		}
+	}
+	// The native plan report writes only to the staged copy of this run.
+	// Keep ordinary writes and item changes blocked until Go.
+	if work, ok := tool.(*harnessWorkTool); ok && spec.BuiltIn && work.name == AgentToolWorkPlan && run != self.run {
+		call.planFirst = false
+	}
 	defer self.harness.parked.release(call)
 	call.job = job
 	call.approvalWait = func(waiting bool) {
@@ -153,6 +181,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	durationMs := self.harness.clock.Now().Sub(started).Milliseconds()
 	result.durationMs = &durationMs
 	result.authority = harnessContextEditAuthorityOf(call)
+	result.readResult = err == nil && call.tier == HarnessToolTierRead && result.authority == harnessContextEditOrdinary
 	if parked := (*harnessParkedError)(nil); errors.As(err, &parked) {
 		// §34.6: the call answers at once, and its result comes as a message once the person decides
 		answer := self.harness.parked.park(self, call, spec, tool, &resolvedCall, parked)
@@ -167,6 +196,9 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	}
 	result.taintJob = ran.taintJob
 	result.files = ran.files
+	result.readback = call.readback
+	result.writtenPath = ran.result.writtenPath
+	result.executed = &resolvedCall
 	result.text = ran.result.Text
 	result.details = ran.result.Details
 	result.keep = ran.keep
@@ -200,9 +232,19 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 		Attached: func() bool {
 			return self.harness.ui.Attached(self.run.Id())
 		},
-		Workspace: self.workspace,
+		Workspace: self.checkingWorkspace(),
 	})
-	strong := !self.weakHarness()
+	// Capture the current planning requirement and enclave checkout even
+	// when remaking a parked call while a person reviews the plan.
+	strong := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		call.planFirst = self.planning.required
+		call.enclaveDir = self.enclaveDir
+		return self.strength.effective() != HarnessStrengthWeak
+	}()
+	call.guidance = &self.guidance
+	call.guidanceBytes = self.harness.settings.RepositoryGuidanceByteCount
 	call.parseGates = self.controls.ParseGates.enabled(strong)
 	call.commandSyntax = self.controls.CommandSyntax.enabled(strong)
 	call.agent = self
@@ -340,6 +382,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		// declarations, which its reopened context renders, admit what is left of it
 		admission = newHarnessToolSetAdmission(self.toolSet, self.contextStrength())
 	}
+	ctx = context.WithValue(ctx, harnessTeacherPackKey{}, admission.taught)
 	results := make([]*harnessCallResult, len(toolCalls))
 	for index, toolCall := range toolCalls {
 		if recovered := turn.recovered; recovered != nil && recovered.CallId == toolCall.Id && toolCall.Name == HarnessToolAskPerson {
@@ -395,6 +438,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				return nil, ctx.Err()
 			}
 			result := results[i]
+			if self.planning.required && toolCall.Name == AgentToolWorkItems && result == nil {
+				result = &harnessCallResult{toolCall: toolCall, isError: true, text: errHarnessPlanning.Error(), keep: true}
+			}
 			if work, ok := tool.(*harnessWorkTool); ok && result == nil {
 				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {
@@ -502,6 +548,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	}
 	timestampMs := self.harness.clock.Now().UnixMilli()
 	journaled := result.message(timestampMs, true)
+	journaled.readResult = result.readResult
 	if meter != nil {
 		journaled.object.set(harnessTurnMeterMember, meter)
 	}
@@ -526,11 +573,14 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if err != nil {
 		return nil, err
 	}
+	self.recordOutcome(result)
+	self.observeItemArrivals(tool.Name, result, time.UnixMilli(timestampMs))
 	self.noteContextEditAuthority(entry.Id(), result.authority)
 	shown := journaled
 	if !result.keep {
 		shown = NewHarnessPiToolResultMessage(result.toolCall.Id, result.toolCall.Name,
 			[]*HarnessPiBlock{NewHarnessPiTextBlock(result.text)}, result.details, result.isError, timestampMs)
+		shown.readResult = result.readResult
 		if meter != nil {
 			shown.object.set(harnessTurnMeterMember, meter)
 		}

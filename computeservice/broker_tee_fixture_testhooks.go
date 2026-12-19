@@ -55,9 +55,11 @@ func SetComputeTeeFixture(deps *ComputeEngineDeps, args *ComputeTeeFixtureArgs) 
 	}
 	settings := DefaultComputeChutesProviderSettings()
 	settings.Tee.InvocationIdHeader = "X-Test-Invocation"
+	settings.UsdcFallback = true
 	policy := func() *sidecar.ComputePolicy { return args.Policy }
 	chutes, err := newChutesProvider(&ComputeProviderArgs{
-		Settings: DefaultComputeProviderSettings(), Policy: policy, Clock: args.Clock, HttpClient: &http.Client{Transport: args.Transport},
+		paymentStopped: func(context.Context) (bool, error) { return false, nil },
+		Settings:       DefaultComputeProviderSettings(), Policy: policy, Clock: args.Clock, HttpClient: &http.Client{Transport: args.Transport},
 		Credentials: func() ([]byte, error) { return []byte("api_key: fixture-key\n"), nil },
 	}, settings)
 	if err != nil {
@@ -88,6 +90,7 @@ func SetComputeTeeFixture(deps *ComputeEngineDeps, args *ComputeTeeFixtureArgs) 
 	if err != nil {
 		return nil, err
 	}
+	deps.testPaymentStopped = func(context.Context) (bool, error) { return false, nil }
 	deps.Policy = policy
 	deps.testTee = &computeTeeBroker{settings: *settings.Broker, now: args.Clock.Now, account: account, adapter: adapter, operations: self, authority: self}
 	return self, nil

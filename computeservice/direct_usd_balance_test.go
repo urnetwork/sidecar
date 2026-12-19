@@ -795,6 +795,15 @@ func TestComputeDirectUsdStaleBalanceRefusesCapacity(t *testing.T) {
 	world.requireCapacity(world.call(testComputeId("two-missed-reads")), ComputeDirectUsdCapacityAccountStale, "30")
 }
 
+// Only a global stop carries paused as its code. An account transfer still refuses capacity.
+func (self *testDirectUsdWorld) requirePaused(recorder *httptest.ResponseRecorder) {
+	self.t.Helper()
+	requireComputeRefusal(self.t, recorder, http.StatusServiceUnavailable, ComputeRefusalPaused)
+	if testComputeRefusalReason(recorder) != "" || recorder.Header().Get("Retry-After") != "900" {
+		self.t.Fatalf("unexpected pause %s", recorder.Body.String())
+	}
+}
+
 // TEEP-6 step 5: while the payment stop stands, or cannot be read, the provider's calls answer paused and nothing is
 // held; clearing it resumes them.
 func TestComputeDirectUsdPaymentStopPausesCalls(t *testing.T) {
@@ -802,13 +811,13 @@ func TestComputeDirectUsdPaymentStopPausesCalls(t *testing.T) {
 	world.readBalance(1500 * testDirectUsdDollar)
 
 	world.stopped = true
-	world.requireCapacity(world.call(testComputeId("stopped")), ComputeDirectUsdCapacityPaused, "900")
+	world.requirePaused(world.call(testComputeId("stopped")))
 	world.stopped, world.stopErr = false, errTestDirectUsd
-	world.requireCapacity(world.call(testComputeId("stop-unread")), ComputeDirectUsdCapacityPaused, "900")
+	world.requirePaused(world.call(testComputeId("stop-unread")))
 	world.stopErr = nil
 	world.noStopReader = true
 	world.rebuild()
-	world.requireCapacity(world.call(testComputeId("no-stop-reader")), ComputeDirectUsdCapacityPaused, "900")
+	world.requirePaused(world.call(testComputeId("no-stop-reader")))
 	exposure, _ := world.store.state()
 	if exposure.heldNanoUsd != 0 || exposure.unreflectedNanoUsd != 0 {
 		t.Fatalf("a stopped call held %+v", exposure)

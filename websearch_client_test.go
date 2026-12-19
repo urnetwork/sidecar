@@ -781,6 +781,26 @@ func TestWebSearchClientRetrySameAuthorization(t *testing.T) {
 	}
 }
 
+// A payment stop after the unpaid offer ends this search immediately,
+// before a signature, a paid retry, a settlement or a catalog refresh.
+func TestPausedWebSearchStopsBeforeRetry(t *testing.T) {
+	world := newTestWebSearchWorld(t, nil)
+	world.broker.refusals = []*sidecar.ComputeServiceError{{
+		Route: "POST /v1/search/authorize", Status: http.StatusServiceUnavailable,
+		Code: sidecar.ComputeRefusalPaused, RetryAfter: 15 * time.Minute,
+	}}
+	_, err := world.client.Search(t.Context(), testWebSearchQuery())
+	var refusal *sidecar.WebSearchError
+	if !errors.As(err, &refusal) || refusal.Code != sidecar.WebSearchCodePaused || refusal.RetryAfter != 15*time.Minute ||
+		refusal.Message != "Paid search is paused. Continue without web search." {
+		t.Fatalf("lost payment pause: %v", err)
+	}
+	if world.policy.refreshes != 0 || len(world.broker.requests) != 1 || len(world.broker.answers) != 0 || len(testWebSearchPaid(world.parallel.Requests())) != 0 ||
+		len(world.parallel.Settlements()) != 0 || world.budget.released != 1 {
+		t.Fatal("retried, signed, paid or kept the hold after a payment stop")
+	}
+}
+
 // The broker's refusals answer as the search's, nothing paid and the hold released: search_off, insufficient_quota,
 // rate_limited with its time, payee_refused, capacity; catalog_stale fetches the catalog and asks once more.
 func TestWebSearchClientBrokerRefusals(t *testing.T) {

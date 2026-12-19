@@ -218,11 +218,11 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 			MessagesType: gatewayErrorTypePermission,
 			Message:      message,
 		}
-	case InferErrorCapacity:
+	case InferErrorCapacity, InferErrorPaused:
 		capacity := &gatewayError{
 			Status:       http.StatusServiceUnavailable,
 			Type:         gatewayErrorTypeServer,
-			Code:         string(InferErrorCapacity),
+			Code:         string(inferError.Code),
 			MessagesType: gatewayErrorTypeOverloaded,
 			Message:      message,
 		}

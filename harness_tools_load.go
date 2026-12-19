@@ -87,7 +87,7 @@ func (self *harnessToolLoadProjection) render(view *SessionRunView, call *protoc
 			return nil, errHarnessToolLoadRender
 		}
 		entry, err := sessionHarnessEntryOf(body.GetItem())
-		if err != nil || entry.Id() == "" || seen[entry.Id()] || SessionNodeTypeOfPi(entry.Type()) != SessionNodeType(body.GetType()) {
+		if err != nil || entry.Id() == "" || seen[entry.Id()] || !SessionNodeType(body.GetType()).MatchesPi(entry) {
 			return nil, errHarnessToolLoadRender
 		}
 		seen[entry.Id()] = true

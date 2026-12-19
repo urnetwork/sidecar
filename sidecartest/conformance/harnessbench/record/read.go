@@ -112,6 +112,8 @@ type ModelCall struct {
 // The verified checkpoint and the observations it held. Incomplete marks recorded gaps or unavailable fields.
 // A checkpoint is historical evidence and does not establish that no other action was attempted.
 type Observation struct {
+	// The last original result's authenticated run counters, absent in old recordings.
+	Parallel       *sidecar.HarnessParallelMeter `json:"Parallel,omitempty"`
 	Checkpoint     Checkpoint
 	HarnessVersion string
 	Gaps           []string
@@ -626,7 +628,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 		return fmt.Errorf("%w: session item did not restore", ErrCheckpointInvalid)
 	}
 	pi := &sidecar.HarnessPiEntry{}
-	if json.Unmarshal(item, pi) != nil || pi.Type() == "" || uint32(sidecar.SessionNodeTypeOfPi(pi.Type())) != body.GetType() {
+	if json.Unmarshal(item, pi) != nil || pi.Type() == "" || !sidecar.SessionNodeType(body.GetType()).MatchesPi(pi) {
 		return fmt.Errorf("%w: session item does not match its recorded type", ErrCheckpointInvalid)
 	}
 	redactedOrStubbed := node.fact.Redactions != 0 || node.fact.Stubs != 0
@@ -674,6 +676,9 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 			self.observeIdenticalToolCallStreak(item, blocks)
 		}
 	case sidecar.HarnessPiRoleToolResult:
+		if meter := message.TurnMeter(); meter != nil && meter.Parallel != nil {
+			self.result.Parallel = meter.Parallel
+		}
 		var isError *bool
 		if raw := message.Field("isError"); raw != nil && json.Unmarshal(raw, &isError) != nil {
 			return fmt.Errorf("%w: the tool result outcome does not parse", ErrCheckpointInvalid)

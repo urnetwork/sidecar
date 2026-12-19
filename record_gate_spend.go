@@ -224,6 +224,14 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		plan.stale = true
 		return plan, nil
 	}
+	if action.readerTarget {
+		for _, decision := range decisions {
+			if approvalChannelAuto(decision) || protocol.ApprovalChannel(decision.Decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS {
+				plan.stale = true
+				return plan, nil
+			}
+		}
+	}
 	if tainted && !states.RuleNamesHarness(request.Action) {
 		for _, decision := range decisions {
 			if protocol.ApprovalChannel(decision.Decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS {
@@ -259,6 +267,9 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 	}
 
 	// 4: the Reserve, fsynced before the mutex is released
+	if action.mayReserve != nil && !action.mayReserve(approvalId) {
+		return nil, ErrApprovalRefused
+	}
 	payloadSha256 := stored.PayloadSha256()
 	reserve, created, err := hold.ReserveUse(stored.Bytes, actionId[:], payloadSha256[:], effectKey[:], budget.Uses)
 	if err != nil {

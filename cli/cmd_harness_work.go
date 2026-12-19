@@ -143,11 +143,12 @@ func (self *urHarnessWorkView) sampleEstimate(sample *sidecar.HarnessWorkEstimat
 
 // Prints current measured activity and progress as a single status line.
 func (self *urHarnessWorkView) showStatus(notice func(string)) {
-	if self.latest == nil {
+	if self.latest == nil && (self.activity == nil || self.activity.RunningCount < 2 && len(self.activity.Waits) == 0) {
 		return
 	}
 	var progress *sidecar.AgentWorkProgress
-	if plan := self.latest.Work; plan != nil {
+	if self.latest != nil && self.latest.Work != nil {
+		plan := self.latest.Work
 		progress = plan.Progress
 		if progress == nil {
 			// An older native view supplies plan counts without a timed sample.
@@ -308,6 +309,7 @@ func urHarnessWorkStatus(activity *sidecar.AgentWorkActivity, progress *sidecar.
 		}
 		if word != "" {
 			parts = append(parts, word)
+			parts = append(parts, urHarnessParallelStatus(activity.RunningCount, activity.NeedsYou, activity.Waits)...)
 		}
 		if detail := sidecar.HarnessSanitizeLine(activity.Activity); detail != "" && !strings.EqualFold(detail, word) {
 			parts = append(parts, detail)
@@ -411,4 +413,22 @@ func (self *urHarnessView) earlierWork(ctx context.Context, cursor string) error
 	}
 	self.notice(strings.Join(lines, "\n"))
 	return nil
+}
+
+// Keep the needs count visible while other work advances and summarize
+// waits that reached a minute. The card itself appears at the start.
+func urHarnessParallelStatus(running, needs int, waits []sidecar.HarnessWaitRecord) []string {
+	var parts []string
+	if 0 < running && 0 < needs {
+		parts = append(parts, fmt.Sprintf("%d waiting on you", needs))
+	}
+	if 1 < running {
+		parts = append(parts, fmt.Sprintf("%d running", running))
+	}
+	for _, wait := range waits {
+		if mins := wait.DurationMs / time.Minute.Milliseconds(); 0 < mins {
+			parts = append(parts, fmt.Sprintf("waiting on %s · %d min", sidecar.HarnessSanitizeLine(wait.On), mins))
+		}
+	}
+	return parts
 }

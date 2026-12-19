@@ -1,0 +1,389 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Exercise model selection and disclosure against synthetic local and remote catalogs.
+package sidecar
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// The versions of member config this device reads and writes preserve the choice
+// independently of default, agent and harness preferences.
+func TestInferPickerModelPicks(t *testing.T) {
+	settings, infer := DefaultModelsKeySettings(), DefaultInferSettings()
+	raw := json.RawMessage(`{"default":"local-gemma-4-e4b-off","picks":{"files":"local-gemma-4-e4b-off+mentor:chutes-qwen3.8-27b-tee-high","chat":"local-gemma-4-e4b-off"}}`)
+	key, warnings, err := ParseHarnessModelsKey(raw, true, settings, infer)
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("parse %v %v", warnings, err)
+	}
+	clone := key.Clone()
+	if err := (&InferModelsChange{Picks: map[string]string{"chat": ""}}).Apply(clone); err != nil {
+		t.Fatal(err)
+	}
+	if len(clone.Picks) != 1 || len(key.Picks) != 2 || clone.Default != key.Default || len(harnessModelsKeyEdits(key, clone)) != 1 {
+		t.Fatal("changed an unrelated setting")
+	}
+	read, _, err := ParseHarnessModelsKey(harnessModelsKeyJson(clone), true, settings, infer)
+	if err != nil || read.Picks["files"] != key.Picks["files"] {
+		t.Fatalf("round-trip %+v, %v", read, err)
+	}
+	for _, input := range []string{`{"picks":{"chat":"a+b"}}`, `{"picks":{"chat":"local-gemma-4-e4b-off+mentor:chutes-qwen3.8-27b-tee-high"}}`, `{"picks":{"other":"local-gemma-4-e4b-off"}}`, `{"picks":null}`} {
+		if _, _, err := ParseHarnessModelsKey([]byte(input), true, settings, infer); err == nil {
+			t.Fatalf("accepted %s", input)
+		}
+	}
+}
+
+// A malformed task or pair fails before reading the catalog or editing a
+// valid sibling preference. Emptying a known task preserves alternates.
+func TestInferPickerBatchPreflight(t *testing.T) {
+	const id = "local-gemma-4-e4b-off"
+	for task, choice := range map[string]string{"": id, "unknown": "", "chat": id + "+mentor:engy-worker-high", "files": "worker+"} {
+		change := &InferModelsChange{Picks: map[string]string{"ops": id, task: choice}}
+		if _, err := (&Sidecar{}).InferSetModels(t.Context(), change); !errors.Is(err, ErrModelsKeyInvalid) {
+			t.Fatalf("task %q preflight: %v", task, err)
+		}
+		key := &HarnessModelsKey{}
+		if err := change.Apply(key); !errors.Is(err, ErrModelsKeyInvalid) || len(key.Picks) != 0 {
+			t.Fatalf("task %q mutated another preference: %+v, %v", task, key.Picks, err)
+		}
+	}
+	key := &HarnessModelsKey{Picks: map[string]string{"files": id}, Alternates: map[string][]string{"engy-worker-high": {"chutes-worker-high"}}}
+	change := &InferModelsChange{Picks: map[string]string{"files": ""}}
+	if err := change.Apply(key); err != nil || len(key.Picks) != 0 || len(key.Alternates["engy-worker-high"]) != 1 {
+		t.Fatalf("clearing a task changed the provider policy: %+v, %v", key, err)
+	}
+}
+
+// The host's own local model stays visible and a lost choice cannot silently become another model.
+func TestInferPickerHostAvailability(t *testing.T) {
+	local := &InferModelsEntry{Name: "local-gemma-4-e4b-off", Kind: InferCatalogKindLocal, Label: ComputeLabelLocal, Signed: true, Unavailable: "team policy"}
+	remote := &InferModelsEntry{Name: "chutes-qwen3.8-27b-tee-high", Kind: InferCatalogKindTee, Label: ComputeLabelAp, Signed: true}
+	blocked := &InferModelsEntry{Name: "engy-glm-5.2-high", Kind: InferCatalogKindDirect, Label: ComputeLabelNone, Signed: true, Unavailable: "not connected"}
+	listing := &InferModelsListing{Recommended: local.Name, Entries: []*InferModelsEntry{remote, local, blocked}}
+	view, err := BuildInferPicker(listing, nil, PickerFiles, false, "")
+	if err != nil || len(view.Rows) != 2 || !view.Rows[0].Own || view.Rows[0].Disabled == "" || !view.Rows[0].Free || view.Rows[0].Tag.Status != "No tag yet" || len(view.Recommendations) > 0 {
+		t.Fatalf("availability %+v %v", view, err)
+	}
+	listing.Picker, err = BuildInferPicker(listing, nil, PickerFiles, true, blocked.Name)
+	if err != nil || len(listing.Picker.Rows) != 3 {
+		t.Fatalf("all %+v %v", listing.Picker, err)
+	}
+	settings := &InferModelsSettings{Default: remote.Name, Picks: map[string]string{"files": blocked.Name}}
+	spec := &HarnessAgentSpec{Task: "files"}
+	if _, err := inferTaskSpec(spec, settings, listing); !errors.Is(err, ErrInferPickRequired) {
+		t.Fatalf("lost choice switched silently: %v", err)
+	}
+	local.Unavailable = ""
+	listing.Picker.Entry(local.Name).Disabled = ""
+	delete(settings.Picks, "files")
+	chosen, err := inferTaskSpec(spec, settings, listing)
+	if err != nil || chosen.Model != remote.Name {
+		t.Fatalf("default %+v %v", chosen, err)
+	}
+	settings.Default = ""
+	chosen, err = inferTaskSpec(spec, settings, listing)
+	if err != nil || chosen.Model != local.Name || chosen.Mentor != "" {
+		t.Fatalf("local %+v %v", chosen, err)
+	}
+	listing.Picker.Entry(local.Name).Disabled = "Can't do files and data"
+	if _, err := inferTaskSpec(spec, settings, listing); !errors.Is(err, ErrInferPickRequired) {
+		t.Fatalf("a gated local model started %v", err)
+	}
+	listing.Recommended = ""
+	if _, err := inferTaskSpec(spec, settings, listing); !errors.Is(err, ErrInferPickRequired) {
+		t.Fatalf("paid implicit default %v", err)
+	}
+}
+
+// Equal displayed tags use the private route before cost, independently of unrounded rank.
+func TestInferPickerTies(t *testing.T) {
+	direct := &InferPickerRow{Group: "Providers that see your work", Tag: PickerTag{Display: "4.0× · projected", Ratio: 4.08}}
+	local := &InferPickerRow{Group: "On this device", Tag: PickerTag{Display: "4.0×", Ratio: 4.01}}
+	if inferPickerCompare(local, direct) >= 0 {
+		t.Fatal("unrounded comparison displaced the private row")
+	}
+}
+
+// An unavailable local default remains visible. A saved model which has disappeared
+// entirely remains a disabled row and cannot become a paid implicit default.
+func TestInferPickerLostDefault(t *testing.T) {
+	settings := DefaultInferSettings()
+	device := &InferDeviceCapabilities{Class: InferDeviceClassDesktop, MemoryByteCount: 48 * 1024 * 1024 * 1024, UnifiedMemory: true}
+	own := settings.LocalDefaults[0].Name
+	local := &InferCatalogEntry{Kind: InferCatalogKindLocal, Unavailable: "policy"}
+	catalog := &InferCatalog{device: device, settings: settings, nameEntries: map[string]*InferCatalogEntry{own: local}}
+	deviceModel, _ := catalog.localDefault(true)
+	if deviceModel != own {
+		t.Fatal("lost device model")
+	}
+	const missing = "engy-unavailable-high"
+	listing := &InferModelsListing{deviceModel: deviceModel, Entries: []*InferModelsEntry{
+		{Name: own, Kind: InferCatalogKindLocal, Unavailable: local.Unavailable},
+		{Name: "engy-other-high", Kind: InferCatalogKindDirect, Signed: true},
+	}}
+	view, err := BuildInferPicker(listing, nil, PickerChat, false, missing)
+	if err != nil || len(view.Rows) != 3 || !view.Rows[0].Own || view.Rows[0].Disabled != "policy" || view.Entry(missing) == nil || view.Entry(missing).Disabled == "" {
+		t.Fatalf("lost picks %+v %v", view, err)
+	}
+	listing.Recommended = listing.Entries[1].Name
+	if _, err := inferTaskSpec(&HarnessAgentSpec{}, &InferModelsSettings{}, listing); !errors.Is(err, ErrInferPickRequired) {
+		t.Fatalf("paid model chosen without a pick %v", err)
+	}
+}
+
+// A public test release with a stronger plan mentor and two eligible pairs.
+func testPickerTable(t *testing.T, worker string, mentor string) *PickerTable {
+	t.Helper()
+	const baseline = "baseline"
+	price := PickerPrice{NanoUsd: PickerClasses{Fresh: 10, Output: 100}}
+	release := PickerRelease{
+		Version: "fixture", Analysis: "v3.1", Baseline: baseline, BaselineName: "Opus 5.5",
+		BaselineSetup: PickerSetup{Provider: "test", Serving: "one", Quantization: "test", Effort: "high", Strength: "weak"},
+		PriceDate:     "2026-12-01", PriceSource: "fixture", Rates: PickerReferenceRates(price.NanoUsd, 100_000_000),
+		Models: []PickerModel{
+			{Id: baseline, Route: "direct", Provider: "test", Serving: "one", Price: price},
+			{Id: worker, Route: "tee", Provider: "chutes", Open: true, Serving: "one", Price: price},
+			{Id: mentor, Route: "plan", Provider: "chatgpt", Family: "openai", Serving: "one", Price: price},
+		},
+	}
+	project := func(id string, success int64, paired bool) {
+		calls := PickerCounts{
+			Worker: PickerUsage{Tokens: PickerClasses{Fresh: 1000}, ActiveMs: 700}, ElapsedMs: 1000, Passed: true,
+			Useful: PickerUseful{Tokens: PickerClasses{Fresh: 1000}, Calls: 1, ActiveMs: 700},
+		}
+		if paired {
+			calls.Mentor = PickerUsage{Tokens: PickerClasses{Output: 100}}
+		}
+		estimate := PickerEstimate{SuccessPpm: success, Counts: calls}
+		release.Projections = append(release.Projections, PickerProjection{Task: PickerFiles, Combination: id, Source: "fixture", Low: estimate, Central: estimate, High: estimate})
+	}
+	project(baseline, 900000, false)
+	project(worker, 700000, false)
+	project(mentor, 900000, false)
+	for _, role := range []string{"mentor", "fallback"} {
+		project(worker+"+"+role+":"+mentor, 920000, true)
+	}
+	table, err := NewPickerTable(release, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return table
+}
+
+// The agent gets useful comparisons and local pricing without the member's
+// saved picks, disclosure prose or the option to name a mentor in a launch.
+func TestInferPickerAgentModelList(t *testing.T) {
+	const worker = "chutes-qwen3.8-27b-tee-high"
+	table := testPickerTable(t, worker, "chatgpt-gpt-6.2-sol-high")
+	world := newTestInferCheckWorld(t, nil)
+	tool, ctx := testInferModelsListTool(world, NewId())
+	tool.table = func() (*PickerTable, error) { return table, nil }
+	answer, result := testInferModelsList(t, tool, ctx, "")
+	if len(answer.Models) == 0 || !answer.Models[0].Free || !answer.Models[0].Local || strings.Contains(result.Text, "picks") || strings.Contains(result.Text, "+mentor:") {
+		t.Fatalf("wrong view %s", result.Text)
+	}
+	for _, model := range answer.Models {
+		if len(model.Tags) != len(PickerTasks()) || model.Tags[PickerChat].Status != "No tag yet" || model.Free != (model.Label == ComputeLabelLocal) {
+			t.Fatalf("missing tasks or pricing %+v", model)
+		}
+	}
+	for _, model := range answer.Models {
+		if model.Name == worker {
+			tag := model.Tags[PickerFiles]
+			if !tag.Projected || !strings.Contains(tag.Display, "projected") || tag.Measured != "" {
+				t.Fatalf("missing projection %+v", tag)
+			}
+			return
+		}
+	}
+	t.Fatal("the router's worker was not listed")
+}
+
+// Hosts offering the same model get separate rows, even if their display names match.
+func TestInferPickerWholeTaskMachines(t *testing.T) {
+	const model = "google-gemini-high"
+	entry := &InferModelsEntry{Name: model, Provider: "google", Kind: "plan", Signed: true}
+	first, second := NewId().String(), NewId().String()
+	view := &InferPicker{Task: PickerFiles}
+	view.addWholeTask(entry, first, "Desktop", false)
+	if len(view.Rows) != 0 {
+		t.Fatal("a managed session appeared as an ordinary model")
+	}
+	for _, machine := range []string{first, second, first} {
+		view.addWholeTask(entry, machine, "Desktop", true)
+	}
+	if len(view.Rows) != 2 || view.Entry(model) != nil {
+		t.Fatalf("unexpected managed choices %+v", view.Rows)
+	}
+	for _, machine := range []string{first, second} {
+		id := model + "@" + machine
+		row := view.Entry(id)
+		if row == nil || row.Worker.Name != model || row.Name != model+" on Desktop" || !row.WholeTask ||
+			row.Disabled == "" || row.Mentor != nil || row.Tag.Display != "" || row.Tag.Combination != id {
+			t.Fatalf("invalid whole-task row %+v", row)
+		}
+	}
+}
+
+// A matching name alone cannot make a host offer a benchmarked model or a mentor.
+func TestInferPickerWholeTaskAndAttachedNames(t *testing.T) {
+	const worker = "chutes-qwen3.8-27b-tee-high"
+	const offer = "google-gemini-high"
+	table := testPickerTable(t, worker, offer)
+	for _, candidate := range []*InferModelsEntry{
+		{Name: offer, Provider: "google", Kind: "plan", Signed: true},
+		{Name: offer, Provider: "attached", Kind: "harness", Signed: true},
+		{Name: offer, Provider: "unverified", Kind: InferCatalogKindDirect},
+	} {
+		listing := &InferModelsListing{Entries: []*InferModelsEntry{
+			{Name: worker, Provider: "chutes", Kind: InferCatalogKindTee, Signed: true},
+			candidate,
+		}}
+		view, err := BuildInferPicker(listing, table, PickerFiles, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := view.Entry(offer)
+		if len(view.Rows) != 2 || row == nil || row.Tag.Display != "" || row.Tag.Recommended || row.SuggestedMentor != nil {
+			t.Fatalf("unexpected offers for %s: %+v", candidate.Provider, row)
+		}
+		if candidate.Provider == "google" {
+			if !row.WholeTask || row.Disabled == "" || row.Group != "Your plans" || row.Price != "On your Google AI plan" {
+				t.Fatalf("missing managed-plan explanation %+v", row)
+			}
+			listing.Picker = view
+			if _, err := inferTaskSpec(&HarnessAgentSpec{Task: "files"}, &InferModelsSettings{Picks: map[string]string{"files": offer}}, listing); !errors.Is(err, ErrInferPickRequired) {
+				t.Fatalf("accepted a managed session for ordinary inference: %v", err)
+			}
+		}
+	}
+}
+
+// A paired choice belongs to the least private route. The same gesture
+// configures exactly its mentor or fallback. Losing the plan disables it.
+func TestInferPickerPlanPair(t *testing.T) {
+	const worker = "chutes-qwen3.8-27b-tee-high"
+	const mentor = "chatgpt-gpt-6.2-sol-high"
+	table := testPickerTable(t, worker, mentor)
+	var err error
+	plan := &InferModelsEntry{Name: mentor, Provider: "chatgpt", Kind: InferCatalogKind("plan"), Label: ComputeLabelNone, DisclosureId: "plan:chatgpt", Signed: true}
+	listing := &InferModelsListing{Entries: []*InferModelsEntry{
+		{Name: worker, Provider: "chutes", Kind: InferCatalogKindTee, Label: ComputeLabelAp, Signed: true},
+		plan,
+	}}
+	listing.Picker, err = BuildInferPicker(listing, table, PickerFiles, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"mentor", "fallback"} {
+		id := worker + "+" + role + ":" + mentor
+		row := listing.Picker.Entry(id)
+		if row == nil || !row.Acknowledge || row.Group != "Your plans" || row.Price != "per token + your ChatGPT plan" || row.Tag.Worker.NanoUsd != 20000 ||
+			role == "mentor" && !strings.Contains(row.Privacy, "OpenAI sees what it reviews") {
+			t.Fatalf("missing disclosure or list price %+v", row)
+		}
+		spec, err := inferTaskSpec(&HarnessAgentSpec{Task: "files"}, &InferModelsSettings{Picks: map[string]string{"files": id}}, listing)
+		if err != nil || spec.Model != worker || (spec.Mentor == mentor) != (role == "mentor") || (spec.Fallback == mentor) != (role == "fallback") {
+			t.Fatalf("incomplete pair %+v %v", spec, err)
+		}
+	}
+	plan.Unavailable = "Sign in to ChatGPT to use it"
+	hidden, err := BuildInferPicker(listing, table, PickerFiles, false, "")
+	if err != nil || len(hidden.Rows) != 1 || hidden.Rows[0].Id != worker {
+		t.Fatalf("disconnected plan visible %+v %v", hidden, err)
+	}
+}
+
+// A below-threshold pick can run after the person chooses it. The advisory
+// attaches to its first start, without entering any prompt seen by the model.
+func TestInferPickerWarningOnce(t *testing.T) {
+	const warning = "Not recommended for hard bugs"
+	row := &InferPickerRow{Id: harnessTestModel, Tag: PickerTag{Task: PickerHardBug, Status: warning, Worker: PickerMetrics{Success: 0.2}, Reference: PickerMetrics{Success: 0.9}}}
+	listing := &InferModelsListing{Picker: &InferPicker{Rows: []*InferPickerRow{row}}}
+	spec, err := inferTaskSpec(&HarnessAgentSpec{Task: "hard_bug", Name: "fixture"}, &InferModelsSettings{Picks: map[string]string{"hard_bug": row.Id}}, listing)
+	if err != nil || spec.pickWarning != warning {
+		t.Fatalf("lost advisory %+v %v", spec, err)
+	}
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, spec)
+	router.script(harnessTextCall("first"), harnessTextCall("second"))
+	for i := range 2 {
+		warned := 0
+		for _, event := range harnessAmplifierPrompt(t, agent) {
+			var line string
+			if event.Type == HarnessEventAgentStart && event.Decode("pick_warning", &line) && line == warning {
+				warned++
+			}
+		}
+		if warned != 1-i {
+			t.Fatalf("turn %d got %d advisories", i, warned)
+		}
+	}
+	for _, request := range router.made() {
+		data, err := json.Marshal(request.Messages)
+		if err != nil || strings.Contains(string(data), warning) {
+			t.Fatalf("picker leaked into the prompt: %v", err)
+		}
+	}
+}
+
+// Display prices only from an authenticated remote model. The tag's frozen
+// weight remains independent of this currently offered price.
+func TestInferPickerPricesAndRanks(t *testing.T) {
+	for rank, want := range map[int]string{1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 11: "11th", 12: "12th", 13: "13th", 22: "22nd"} {
+		if got := inferPickerRank(rank); got != want {
+			t.Errorf("rank %d reads %s", rank, got)
+		}
+	}
+	entry := &InferModelsEntry{Kind: InferCatalogKindTee, Signed: true, Remote: &InferRemoteModel{InputNanoUsdPerMillion: 30_000_000, OutputNanoUsdPerMillion: 1_250_000_000}}
+	_, _, price := inferPickerMember(entry)
+	if price != "per token · $0.03 in / $1.25 out per M" {
+		t.Fatalf("price %q", price)
+	}
+	entry.Signed = false
+	_, _, price = inferPickerMember(entry)
+	if strings.Contains(price, "$") {
+		t.Fatalf("untrusted price %q", price)
+	}
+	first := &InferPickerRow{Id: "a", Tag: PickerTag{Worker: PickerMetrics{NanoUsdPerPass: 100}}}
+	last := &InferPickerRow{Id: "b"}
+	if inferPickerCompare(first, last) >= 0 {
+		t.Fatal("untagged names reordered by cost")
+	}
+}
+
+// A measured recommendation may describe both arms. A projection,
+// fallback or stale observation cannot be called a test result.
+func TestInferPickerMentorSuggestion(t *testing.T) {
+	worker := &InferPickerRow{Id: "worker", Worker: &InferModelsEntry{Signed: true, Kind: InferCatalogKindLocal}, Tag: PickerTag{Source: "bench", Measured: "2026-12-17", Worker: PickerMetrics{Success: 0.83, NanoUsdPerPass: 100}}}
+	mentor := &InferPickerRow{Id: "worker+mentor:expert", Mentor: &InferModelsEntry{}, Tag: PickerTag{Source: "bench", Projected: true, Display: "19× · projected", Worker: PickerMetrics{Success: 0.85, NanoUsdPerPass: 110}}}
+	fallback := &InferPickerRow{Id: "worker+fallback:expert", Mentor: mentor.Mentor}
+	view := &InferPicker{Task: PickerFiles, Rows: []*InferPickerRow{worker, mentor, fallback}}
+	ranked := []*InferPickerRow{fallback, mentor}
+	view.suggestMentors(ranked)
+	if worker.SuggestedMentor == nil || worker.SuggestedMentor.Combination != mentor.Id || worker.SuggestedMentor.Tests != "" || view.Pick != "" {
+		t.Fatalf("projection became a pick or a test claim %+v", worker.SuggestedMentor)
+	}
+	mentor.Tag.Measured = "2026-12-17"
+	mentor.Tag.Projected = false
+	view.suggestMentors(ranked)
+	for _, part := range []string{"85%", "83%", "10% more"} {
+		if !strings.Contains(worker.SuggestedMentor.Tests, part) {
+			t.Fatalf("missing %s in %s", part, worker.SuggestedMentor.Tests)
+		}
+	}
+	mentor.Tag.Stale = true
+	view.suggestMentors(ranked)
+	if worker.SuggestedMentor.Tests != "" {
+		t.Fatal("stale comparison")
+	}
+	view.suggestMentors(nil)
+	if worker.SuggestedMentor.Combination != "" || worker.SuggestedMentor.Reason == "" {
+		t.Fatal("missing reason for an absent pair")
+	}
+}

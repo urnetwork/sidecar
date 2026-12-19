@@ -1,0 +1,142 @@
+//go:build !ios_extension && !sidecar_http && !js && !android && !ios && !sdk_mobile_bind
+
+// Scripted container results exercise the registered tool and real plan
+// gates. The fixture never starts a shell.
+package sidecar
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// One synchronous scripted process per invocation, owned by the test loop.
+type testDeadlineCheckout struct {
+	tree             string
+	changedTest      bool
+	writesDuringTest bool
+	testCalls        int
+	commands         []string
+	dirs             []string
+}
+
+// Emulate Git object receipts, test execution and one new-file change.
+func (self *testDeadlineCheckout) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	command := spec.Argv[len(spec.Argv)-1]
+	self.commands = append(self.commands, command)
+	self.dirs = append(self.dirs, spec.Dir)
+	process := &testHarnessBashProcess{exited: make(chan struct{})}
+	status := 0
+	switch {
+	case command == "make test":
+		if spec.Argv[1] != "-n" {
+			self.testCalls++
+			if self.writesDuringTest {
+				self.tree = strings.Repeat("b", 40)
+			}
+		}
+	case !strings.HasPrefix(command, harnessCheckoutStart):
+		status = 1
+	case strings.Contains(command, "Original checks"):
+		fmt.Fprintln(spec.Stdout, strings.Repeat("a", 40))
+		fmt.Fprintln(spec.Stdout, strings.Repeat("d", 40))
+	case strings.Contains(command, "g update-ref") || strings.Contains(command, "/workspace update-ref"):
+		fmt.Fprintln(spec.Stdout, strings.Repeat("e", 40))
+	case strings.Contains(command, "g write-tree"):
+		fmt.Fprintln(spec.Stdout, self.tree)
+	case strings.Contains(command, "--diff-filter=a"):
+		if self.changedTest || !strings.Contains(command, harnessCheckoutTests) {
+			status = 1
+		}
+	case strings.Contains(command, "--name-status -z"):
+		fmt.Fprint(spec.Stdout, "A\x00extra.json\x00")
+	case strings.Contains(command, "--raw "):
+		fmt.Fprintln(spec.Stdout, ":000000 100644 0000000 ddddddd A\textra.json")
+	case strings.Contains(command, "g clone ") || strings.Contains(command, "rm -rf -- /tmp/ur-later-"):
+	default:
+		status = 1
+	}
+	process.exit(status)
+	return process, nil
+}
+
+// A first pass cannot borrow a success from a replaced test, or save
+// different bytes from those that were checked.
+func TestHarnessDeadlineCheckoutOriginalGate(t *testing.T) {
+	container := &testDeadlineCheckout{tree: strings.Repeat("c", 40), changedTest: true}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+		harnessToolBash:   harnessToolSpecs[harnessToolBash],
+	}, &HarnessArgs{Container: container})
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.enclaveDir = harnessAttemptSource
+	agent.spec.Test = "make test"
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	agent.startAmplifier()
+	ctx := t.Context()
+	if err := agent.freezeCheckout(ctx); err != nil || agent.delivery.checkout == nil {
+		t.Fatalf("initial checkout: %v", err)
+	}
+	if checks := agent.deliveryChecks(ctx, ""); checks.status != "failed" || container.testCalls != 0 {
+		t.Fatalf("accepted changed test %+v", checks)
+	}
+	container.changedTest = false
+	container.writesDuringTest = true
+	if checks := agent.deliveryChecks(ctx, ""); checks.status != "failed" || container.testCalls != 1 {
+		t.Fatalf("accepted changing output %+v", checks)
+	}
+	container.writesDuringTest = false
+	if checks := agent.deliveryChecks(ctx, ""); checks.status != "passed" || container.testCalls != 2 {
+		t.Fatalf("stable tree refused %+v", checks)
+	}
+	c := agent.delivery.checkout
+	branch := "ur/" + agent.run.Id().String() + "/first"
+	if _, err := agent.checkpointOutputs(ctx, branch, nil); err != nil || c.candidate != strings.Repeat("e", 40) {
+		t.Fatalf("branch %q, commit %q: %v", branch, c.candidate, err)
+	}
+	c.parent = c.candidate
+	if err := agent.openLaterWorkspace(ctx); err != nil || c.directory == "" || c.directory != agent.enclaveDir {
+		t.Fatalf("later checkout %q, %v", c.directory, err)
+	}
+	candidate := c.directory
+	agent.delivery.laterStep = AgentWorkStep{Makes: []string{"extra.json"}}
+	if checks := agent.deliveryChecks(ctx, ""); checks.status != "passed" || !agent.checkoutSlice(ctx) {
+		t.Fatalf("new verified file: %+v", checks)
+	}
+	agent.delivery.laterStep.Makes = []string{"unrelated.json"}
+	if agent.checkoutSlice(ctx) {
+		t.Fatal("admitted unrelated file")
+	}
+	agent.closeCheckout(ctx)
+	if agent.enclaveDir != harnessAttemptSource || !strings.Contains(container.commands[len(container.commands)-1], "rm -rf -- "+candidate) {
+		t.Fatal("checkout not restored")
+	}
+	before := len(container.commands)
+	if _, err := agent.commitCheckout(ctx, "ur/unsafe/first; echo injected"); err == nil || len(container.commands) != before {
+		t.Fatal("non-generated ref reached the container")
+	}
+	for _, dir := range container.dirs {
+		if dir != harnessAttemptSource && dir != candidate {
+			t.Fatalf("unexpected directory %q", dir)
+		}
+	}
+}
+
+// Git output cannot insert a revision expression or a shell token. An
+// ordinary local profile cannot borrow a container tool.
+func TestHarnessDeadlineCheckoutRejectsAuthority(t *testing.T) {
+	for _, raw := range []string{"", strings.Repeat("0", 40), strings.Repeat("f", 39) + ";", strings.Repeat("a", 40) + "\nextra"} {
+		if _, err := harnessCheckoutOid(raw); err == nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	agent.delivery.checkout = &harnessDeadlineCheckout{}
+	agent.enclaveDir = harnessAttemptSource
+	if _, err := agent.checkoutCommand(t.Context(), "g write-tree"); err == nil {
+		t.Fatal("local shell was reachable")
+	}
+}

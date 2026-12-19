@@ -93,12 +93,16 @@ func testDeviceActionRequest(t *testing.T, stored *StoredCanonicalAction) *Store
 	approvalId := Id(bytes.Repeat([]byte{0x29}, recordIdByteCount))
 	actionId := ApprovalActionId(approvalId, stored.Bytes)
 	payloadSha256 := ApprovalPayloadSha256(stored.Bytes)
+	summary := "Schedule program Morning digest"
+	if stored.Action.GetKind() == uint32(SidecarActionThreadsFinish) {
+		summary = stored.Action.GetDeviceAction().GetTitle()
+	}
 	request, err := ParseStoredApprovalRequest(testRecordStored(t, &protocol.ApprovalRequest{
 		ApprovalId:         approvalId[:],
 		ActionId:           actionId[:],
 		CanonicalAction:    stored.Bytes,
 		PayloadSha256:      payloadSha256[:],
-		Summary:            "Schedule program Morning digest",
+		Summary:            summary,
 		Risk:               uint32(protocol.SidecarRisk_SIDECAR_RISK_NORMAL),
 		RequesterSidecarId: bytes.Repeat([]byte{0x55}, recordIdByteCount),
 		Approvers:          [][]byte{bytes.Repeat([]byte{0x66}, recordIdByteCount)},
@@ -330,7 +334,10 @@ func TestKind28CardShowsCountsAndRemoved(t *testing.T) {
 	for _, broken := range []func(share *ProgramShareApproval){
 		func(share *ProgramShareApproval) { share.Link = "http://xn--bcher-kva.example/abcd2345" },
 		func(share *ProgramShareApproval) { share.Link = "https://xn--bcher-kva.example/abcd2345?x=1" },
-		func(share *ProgramShareApproval) { share.ShareId = "ABCD2345"; share.Link = "https://xn--bcher-kva.example/ABCD2345" },
+		func(share *ProgramShareApproval) {
+			share.ShareId = "ABCD2345"
+			share.Link = "https://xn--bcher-kva.example/ABCD2345"
+		},
 		func(share *ProgramShareApproval) { share.Goal = "" },
 		func(share *ProgramShareApproval) {
 			share.Counts = []*ProgramShareCount{{Category: "messages", Count: 1}, {Category: "agents", Count: 1}}

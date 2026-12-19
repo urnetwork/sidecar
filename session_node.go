@@ -28,6 +28,7 @@ const (
 	SessionNodeCustom              SessionNodeType = 7
 	SessionNodeCustomMessage       SessionNodeType = 8
 	SessionNodeLink                SessionNodeType = 9
+	SessionNodeFileEdit            SessionNodeType = SessionNodeType(recordSessionFileEdit)
 )
 
 // The node type of a Pi v3 entry type (§7.7, §24.4): Pi's types by their own, the Harness's link, and every other entry
@@ -52,6 +53,18 @@ func SessionNodeTypeOfPi(entryType HarnessPiEntryType) SessionNodeType {
 		return SessionNodeLink
 	}
 	return SessionNodeCustom
+}
+
+// A signed file edit renders as a custom message. A caller's arbitrary
+// custom message cannot stand in for the native editor's journal event.
+func (self SessionNodeType) MatchesPi(entry *HarnessPiEntry) bool {
+	if entry == nil {
+		return false
+	}
+	if self == SessionNodeFileEdit {
+		return entry.Type() == HarnessPiEntryCustomMessage && entry.object.str("customType") == "file_edit"
+	}
+	return self == SessionNodeTypeOfPi(entry.Type())
 }
 
 // The form the record keeps a tool result in (§24.9's exceptions).
@@ -96,6 +109,7 @@ type SessionRun struct {
 
 // One node to journal.
 type SessionNode struct {
+	fileEdit *fileAgentNotice
 	// The owning workspace at journal time, outside the rendered item.
 	names *workspaceNames
 	// The node's key within its run, by which later nodes name it as their parent: the Harness's Pi entry id. Unique in
@@ -138,8 +152,10 @@ func (self *SessionNode) check() error {
 	switch {
 	case self.Key == "":
 		return fmt.Errorf("%w: no key", ErrSessionNodeRefused)
-	case self.Type < SessionNodeMessage || SessionNodeLink < self.Type:
+	case self.Type < SessionNodeMessage || SessionNodeFileEdit < self.Type:
 		return fmt.Errorf("%w: node type %d", ErrSessionNodeRefused, self.Type)
+	case self.Type == SessionNodeFileEdit && (self.fileEdit == nil || self.fileEdit.link == nil || self.FromHarness):
+		return fmt.Errorf("%w: file edit without a native editor", ErrSessionNodeRefused)
 	case len(self.Item) == 0:
 		return fmt.Errorf("%w: no item", ErrSessionNodeRefused)
 	case self.Stubs < 0:
@@ -172,6 +188,13 @@ func SessionNodeOfHarness(node *HarnessJournalNode, tool *SessionToolResult) (*S
 	run := &SessionRun{RunId: node.RunId, AgentId: &agentId, Tainted: node.Tainted || node.Untrusted, Marks: uint32(node.Marks)}
 	sessionNode := &SessionNode{names: node.names, Key: node.Entry.Id(), Type: SessionNodeTypeOfPi(node.Entry.Type()), Item: item, Tool: tool,
 		ProgramId: node.ProgramId, scheduleId: node.scheduleId}
+	if node.fileEdit != nil {
+		if node.Untrusted || !SessionNodeFileEdit.MatchesPi(node.Entry) || node.fileEdit.link.GetWho() != 1 || node.fileEdit.link.GetKind() != 3 {
+			return nil, nil, fmt.Errorf("%w: invalid file edit", ErrSessionNodeRefused)
+		}
+		sessionNode.Type = SessionNodeFileEdit
+		sessionNode.fileEdit = node.fileEdit
+	}
 	if parentId, ok := node.Entry.ParentId(); ok && node.ParentRunId == nil {
 		sessionNode.ParentKey = parentId
 	}

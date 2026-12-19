@@ -47,19 +47,21 @@ type agentxPreparedFile struct {
 
 // Holds the archive fields in their writer order.
 type agentxWrittenManifest struct {
-	Format      int               `json:"format"`
-	Id          string            `json:"id"`
-	Kind        ProgramKind       `json:"kind"`
-	Name        string            `json:"name"`
-	Description string            `json:"description"`
-	Created     string            `json:"created"`
-	Parent      *string           `json:"parent"`
-	Source      string            `json:"source"`
-	Entry       string            `json:"entry"`
-	Inputs      []ProgramInput    `json:"inputs"`
-	Files       map[string]string `json:"files"`
-	Template    jsontext.Value    `json:"template,omitzero"`
-	Work        jsontext.Value    `json:"work,omitzero"`
+	Deadline     uint64            `json:"deadline,omitzero"`
+	ItemDeadline uint64            `json:"item_deadline,omitzero"`
+	Format       int               `json:"format"`
+	Id           string            `json:"id"`
+	Kind         ProgramKind       `json:"kind"`
+	Name         string            `json:"name"`
+	Description  string            `json:"description"`
+	Created      string            `json:"created"`
+	Parent       *string           `json:"parent"`
+	Source       string            `json:"source"`
+	Entry        string            `json:"entry"`
+	Inputs       []ProgramInput    `json:"inputs"`
+	Files        map[string]string `json:"files"`
+	Template     jsontext.Value    `json:"template,omitzero"`
+	Work         jsontext.Value    `json:"work,omitzero"`
 }
 
 // Keeps the entered graph order and the declared edges.
@@ -448,6 +450,7 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 		path := "agents/" + spec.Name
 		specMember, err := writer.jsonMember(path+".json", agentxAgentSpec{
 			Hedge: spec.Hedge, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
+			Task: spec.Task, SingleAttempt: spec.SingleAttempt, PlanFirst: spec.PlanFirst, Mentor: spec.Mentor, Fallback: spec.Fallback, Test: spec.Test,
 			Budget: spec.Budget, Role: agent.Role,
 		})
 		if err != nil {
@@ -481,7 +484,9 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 		return err
 	}
 	manifest := agentxWrittenManifest{
-		Format: 1, Id: program.Id.String(), Kind: program.Kind, Name: program.Name,
+		Deadline:     uint64(program.Deadline / time.Second),
+		ItemDeadline: uint64(program.ItemDeadline / time.Second),
+		Format:       1, Id: program.Id.String(), Kind: program.Kind, Name: program.Name,
 		Description: program.Description, Created: string(createdText), Source: program.Source,
 		Entry: program.Entry, Inputs: program.Inputs, Files: make(map[string]string, len(members)-1), Work: work,
 	}

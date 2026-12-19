@@ -15,7 +15,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The account and exclusive expiry established by either of K-112's independent checks.
+// The account and exclusive expiry established by either independent Chutes check.
 type ComputeTeeEligibility struct {
 	AccountId string
 	UnitId    string
@@ -54,7 +54,7 @@ type ComputeTeeBill struct {
 	Units    int64
 }
 
-// K-112 authorities supplied by the deployment. A test supplies synthetic answers under the
+// G-PROV-chutes or K-112 authorities supplied by the deployment. A test supplies synthetic answers under the
 // same checks. The account and technical checks authenticate their own account bindings.
 // Quote checks the provider contract for the signed model and catalog version. The other
 // methods bind and read the pre-dispatch identity, and price its usage independently.
@@ -68,7 +68,7 @@ type ComputeTeeAuthority interface {
 	Usage(context.Context, string) (*ComputeUsage, error)
 }
 
-// The optional installation. The deployment leaves this nil pending K-112. Configuration
+// The optional installation. The deployment leaves this nil pending its payment and technical gates. Configuration
 // alone enables no adapter, which still needs its deployment switch and a gated provider row.
 type ComputeTeeInstallation struct {
 	Account   *ComputeChutesUsdcSettings
@@ -193,6 +193,9 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 		return refused, errComputeTeeRefused
 	}
 	quote, err := self.installation.Authority.Quote(ctx, self.route.modelId, version.Version)
+	if self.account.account().unitId == ComputeChutesGammaUnit && quote.NanoUsdPerUnit != 1 {
+		return refused, errComputeTeeRefused
+	}
 	if err != nil || quote.Until.IsZero() || quote.NanoUsdPerUnit <= 0 || quote.ReserveUnits <= 0 ||
 		quote.ReserveUnits > math.MaxInt64/quote.NanoUsdPerUnit {
 		return refused, errComputeTeeRefused

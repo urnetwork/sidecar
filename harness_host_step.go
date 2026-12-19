@@ -1,0 +1,188 @@
+//go:build !ios_extension && !sidecar_http
+
+// Only independent, already permitted work can leave a host. Every
+// launch still goes through the receiving Harness's admission, origin,
+// depth, tool and budget checks in its own management session.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+)
+
+// The native reporter identifies the exact run on a carried-origin link.
+type harnessSchedulerAgent struct{}
+
+// A transport owns the remote handles and their terminal state. Its
+// completion callback fires once, including for an already settled launch.
+type harnessPlacedChild interface {
+	Checked() bool
+	Cancel()
+	onDone(func())
+	parentAnswer(context.Context) (*HarnessOrigin, string, error)
+}
+
+// The caller cannot select a remote principal, model hint or tool grant
+// by filling out a host sample.
+type harnessStepLauncher func(context.Context, *harnessAgent, *HarnessLaunchSpec) (harnessPlacedChild, error)
+
+// Local branches and private or tainted state stay where they are. A
+// tool-less declaration inherits an unknown default set, so it stays too.
+func (self *harnessAgent) portableStep(step AgentWorkStep) bool {
+	if step.Agent == nil || step.Agent.Workspace != "" || len(step.After) > 0 || len(step.Makes) > 0 ||
+		len(step.Agent.Tools) == 0 || self.run.Tainted() || !self.remotePromptGroup() ||
+		len(step.Agent.AnswerSchema) == 0 {
+		return false
+	}
+	if marks, err := self.run.Marks(); err != nil || marks != 0 {
+		return false
+	}
+	for _, name := range step.Agent.Tools {
+		self.stateLock.Lock()
+		tool, spec, ok := self.toolSet.tool(name)
+		self.stateLock.Unlock()
+		if !ok || !spec.BuiltIn || !slices.Contains(spec.Profiles, self.profile) {
+			return false
+		}
+		if name == AgentToolWorkPlan {
+			continue
+		}
+		if _, variable := tool.(HarnessRunTier); variable || tool.Tier() != HarnessToolTierRead {
+			return false
+		}
+	}
+	return true
+}
+
+// Read a stale link only for a real candidate. Authorization is checked
+// before the request, at the reader, at reservation and again on use.
+func (self *harnessAgent) stepTargets(ctx context.Context, step AgentWorkStep) []harnessHostTarget {
+	pool := self.harness.hosts
+	var targets []harnessHostTarget
+	for _, source := range pool.sourceSnapshot() {
+		if source.Local {
+			targets = append(targets, harnessHostTarget{id: source.SidecarId})
+			continue
+		}
+		if source.launch == nil || source.Enclave != (self.profile == HarnessProfileEnclave) || !source.Allowed(ctx) {
+			continue
+		}
+		pool.stateLock.Lock()
+		host := pool.activeHostWithLock(source)
+		refresh := host != nil && (!host.reachable || pool.clock.Now().Sub(host.sample.At) > pool.settings.MaximumAge)
+		pool.stateLock.Unlock()
+		if host == nil {
+			continue
+		}
+		if refresh {
+			run := context.WithValue(ctx, harnessSchedulerAgent{}, self)
+			if _, err := pool.refresh(run, source, false); err != nil {
+				continue
+			}
+		}
+		targets = append(targets, harnessHostTarget{id: source.SidecarId, transfer: int64(len(step.Agent.Instructions))})
+	}
+	return targets
+}
+
+// A new private launch borrows turn cancellation only until the remote
+// acknowledges it. Its parent lifetime and the original wrap-up still bind it.
+func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepReceipt, step AgentWorkStep, spec *HarnessLaunchSpec) (bool, error) {
+	if self.harness.hosts == nil || self.lifeCtx == nil || !self.portableStep(step) {
+		return false, nil
+	}
+	reader, err := harnessCompileReader(spec.AnswerSchema, self.harness.settings.ReaderValueCount)
+	if err != nil || reader == nil {
+		return true, errHarnessReaderSchema
+	}
+	targets := self.stepTargets(ctx, step)
+	if len(targets) < 2 {
+		return false, nil
+	}
+	started := self.harness.clock.Now()
+	reading := self.deadlineSnapshot(started)
+	later, err := self.childPass(nil, receipt, reading, started)
+	if err != nil {
+		return true, err
+	}
+	plan, _ := self.run.work.deadlinePlan()
+	work := harnessHostWork{kind: "independent child", targets: targets, short: step.Estimate == 1,
+		on: HarnessWait{RunId: self.run.Id(), AgentId: self.id, Holds: HarnessWaitHoldsAgent}}
+	if later {
+		work.rank = harnessHostLater
+	}
+	if plan != nil {
+		if graph, err := plan.Graph(); err == nil {
+			work.critical = slices.Contains(graph.CriticalPath, step.Id)
+		}
+	}
+	life, cancel := context.WithCancel(self.lifeCtx)
+	stopTurn := context.AfterFunc(ctx, cancel)
+	defer stopTurn()
+	limit := self.watchChildLimit(cancel)
+	lease, err := self.harness.reserveHost(life, work)
+	if err != nil {
+		limit.close()
+		cancel()
+		return true, err
+	}
+	release := func() {
+		limit.close()
+		lease.close()
+		cancel()
+	}
+	source := lease.host.source
+	if source.Local {
+		release()
+		return false, nil
+	}
+	if source.launch == nil || ctx.Err() != nil || !limit.available() || !source.Allowed(lease.ctx) || !self.portableStep(step) {
+		release()
+		return true, errors.New("child placement authorization expired")
+	}
+	remote := *spec
+	remote.Deadline = self.deadlineSnapshot(self.harness.clock.Now()).WrapAt
+	if item := self.activeItemClock(self.harness.clock.Now()); !item.Due.IsZero() && (remote.Deadline.IsZero() || item.Due.Before(remote.Deadline)) {
+		remote.Deadline = item.Due
+	}
+	child, err := source.launch(lease.ctx, self, &remote)
+	if err != nil || child == nil {
+		release()
+		return true, errors.New("the remote host refused the child")
+	}
+	stopTurn()
+	stopCancel := context.AfterFunc(lease.ctx, child.Cancel)
+	child.onDone(sync.OnceFunc(func() {
+		defer release()
+		stopCancel()
+		self.receiveHostStep(receipt, source, child, lease.ctx, limit, reader)
+	}))
+	return true, nil
+}
+
+// Failed checks or lost authorization must never pass an authored answer
+// to the parent. Its ordinary step journal rejects late or duplicate results.
+func (self *harnessAgent) receiveHostStep(receipt *harnessStepReceipt, source HarnessHostSource, child harnessPlacedChild, ctx context.Context, limit *harnessTimedAction, reader *harnessReaderSchema) {
+	if self.lifeCtx.Err() != nil {
+		return
+	}
+	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
+	state := AgentWorkFailed
+	text := "A plan child did not return a usable answer."
+	if child.Checked() && limit.available() && source.Allowed(ctx) && ctx.Err() == nil {
+		caller, answer, err := child.parentAnswer(ctx)
+		canonical, _, check := reader.answer(answer)
+		if err == nil && check == nil && caller != nil && caller.Tainted && caller.Kind == HarnessOriginRun &&
+			caller.RunId != nil && *caller.RunId != (Id{}) && caller.AgentId != nil && *caller.AgentId != (Id{}) &&
+			answer != "" && limit.available() && source.Allowed(ctx) && ctx.Err() == nil {
+			origin = caller
+			state = AgentWorkDone
+			text = "Child answer\n" + canonical
+		}
+	}
+	if err := self.deliverStepMessage(self.lifeCtx, origin, text, receipt.finish(state)); err != nil && self.harness.log != nil {
+		self.harness.log.Warningf("[harness] unable to deliver remote child result")
+	}
+}

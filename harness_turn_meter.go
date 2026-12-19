@@ -26,8 +26,17 @@ const (
 // usage event carry the same snapshot. ContextTokens is nil when the model
 // returned no usage. A nil BudgetLeft means no applicable balance was observed.
 type HarnessTurnMeter struct {
-	Hedges       uint64 `json:"hedges,omitempty"`
-	HedgeNanoUsd uint64 `json:"hedgeNanoUsd,omitempty"`
+	Clock        *HarnessDeadlineMeter `json:"clock,omitempty"`
+	Parallel     *HarnessParallelMeter `json:"parallel,omitempty"`
+	Hedges       uint64                `json:"hedges,omitempty"`
+	HedgeNanoUsd uint64                `json:"hedgeNanoUsd,omitempty"`
+	Attempts     []HarnessAttempt      `json:"attempts,omitempty"`
+	// Measured policy on this turn. Stored so later model changes leave the rendered history intact.
+	WorkingShare   bool   `json:"workingShare,omitempty"`
+	TimingHint     bool   `json:"timingHint,omitempty"`
+	Attempt        int    `json:"attempt,omitempty"`
+	MentorConsults int    `json:"mentorConsults,omitempty"`
+	MentorNanoUsd  uint64 `json:"mentorNanoUsd,omitempty"`
 	// Turn remains cumulative for accounting. PromptTurn is the counter that the cap bounds.
 	PromptTurn       int                 `json:"promptTurn,omitempty"`
 	TurnCap          int                 `json:"turnCap,omitempty"`
@@ -71,7 +80,7 @@ func (self *HarnessPiMessage) TurnMeter() *HarnessTurnMeter {
 func harnessReadTurnMeter(raw json.RawMessage) *HarnessTurnMeter {
 	meter := &HarnessTurnMeter{}
 	if json.Unmarshal(raw, meter) != nil || meter.Turn == 0 || meter.ElapsedMs < 0 || meter.Stalled < 0 || meter.StallLimit < 0 ||
-		meter.PromptTurn < 0 || meter.TurnCap < 0 {
+		meter.PromptTurn < 0 || meter.TurnCap < 0 || !meter.Clock.valid() || !meter.Parallel.valid() {
 		return nil
 	}
 	switch meter.Billing {
@@ -146,8 +155,26 @@ func (self *HarnessTurnMeter) text(share bool) string {
 	if share {
 		cached += fmt.Sprintf(", %d%%", InferCacheHitPercent(self.RunCachedTokens, self.RunInputTokens))
 	}
-	if 0 < self.Hedges {
-		budget += fmt.Sprintf(" | hedges %d (%s)", self.Hedges, harnessMeterMoney(self.HedgeNanoUsd))
+	if self.Clock != nil {
+		elapsed = self.Clock.text()
+	}
+	if self.WorkingShare && self.ContextTokens != nil && self.ContextWindow > 0 {
+		elapsed += fmt.Sprintf(" | working budget %d%%", InferCacheHitPercent(*self.ContextTokens, self.ContextWindow))
+	}
+	if self.TimingHint {
+		elapsed += " | edit your context near 85% of your working budget"
+	}
+	if self.CostLimitNanoUsd > 0 {
+		elapsed += " | cost stop " + harnessMeterMoney(self.CostLimitNanoUsd)
+	}
+	for _, attempt := range self.Attempts {
+		elapsed += fmt.Sprintf(" | attempt %d %s %s", attempt.Index, attempt.Status, harnessMeterMoney(attempt.NanoUsd))
+	}
+	if self.Attempt > 1 {
+		elapsed += fmt.Sprintf(" | attempt %d", self.Attempt)
+	}
+	if self.MentorConsults > 0 {
+		elapsed += fmt.Sprintf("\nmentor %d consults, %s", self.MentorConsults, harnessMeterMoney(self.MentorNanoUsd))
 	}
 	turn := strconv.FormatUint(self.Turn, 10)
 	if self.TurnCap > 0 {
@@ -158,6 +185,13 @@ func (self *HarnessTurnMeter) text(share bool) string {
 	}
 	if self.Stalled > 0 && self.StallLimit > 0 {
 		elapsed += fmt.Sprintf(" | no progress %d of %d", self.Stalled, self.StallLimit)
+	}
+
+	if self.Parallel != nil {
+		elapsed += self.Parallel.text()
+	}
+	if 0 < self.Hedges {
+		elapsed += fmt.Sprintf(" | hedges %d (%s)", self.Hedges, harnessMeterMoney(self.HedgeNanoUsd))
 	}
 	return fmt.Sprintf(harnessMeterLinePrefix+"%s | context %s of %s | in %s (cached %s) out %s | %s%s | %s",
 		turn, contextText, harnessMeterTokens(self.ContextWindow, 0),
@@ -320,6 +354,14 @@ func harnessPiUsageOf(usage *InferUsage) *HarnessPiUsage {
 // What has been observed over the run, including compaction and failed calls.
 // An agent holds this under stateLock and restores it before opening the run.
 type harnessMeterAccounting struct {
+	// Set only when this agent observes the run from its start. A reopened journal
+	// without the original entry model must not become an assumed plain baseline.
+	entryModel   string
+	completed    time.Time
+	refined      bool
+	charged      bool
+	incomplete   bool
+	previous     *HarnessParallelMeter
 	hedges       uint64
 	hedgeNanoUsd uint64
 	started      time.Time
@@ -344,6 +386,11 @@ func (self *harnessMeterAccounting) add(usage *InferUsage) {
 func (self *harnessAgent) countUsage(usage *InferUsage, answered bool) uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if usage == nil {
+		self.meter.incomplete = true
+	} else {
+		self.meter.charged = true
+	}
 	self.meter.add(usage)
 	if answered {
 		self.meter.turns += 1
@@ -363,6 +410,7 @@ func (self *harnessAgent) startMeter(at time.Time) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.meter.started.IsZero() {
+		self.meter.entryModel = self.model
 		self.meter.started = at
 	}
 }
@@ -396,7 +444,12 @@ func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 	})
 	for _, node := range nodes {
 		entry := node.Entry
-		if entry.Type() == HarnessPiEntryUsage && entry.object.str("kind") == harnessCompactionUsageKind {
+		if entry.Type() == HarnessPiEntryUsage {
+			switch entry.object.str("kind") {
+			case harnessCompactionUsageKind, "mentor", "judge", "protocol", "probe":
+			default:
+				continue
+			}
 			usage := &InferUsage{}
 			if entry.object.decode(harnessResponseUsageMember, usage) {
 				meter.add(usage)
@@ -429,6 +482,9 @@ func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 			// A settled result is also a durable checkpoint. It can carry
 			// paid usage whose separate retry or compaction node was lost.
 			if settled := message.TurnMeter(); settled != nil {
+				if settled.Parallel != nil && meter.turns <= settled.Turn {
+					meter.previous = settled.Parallel
+				}
 				meter.turns = max(meter.turns, settled.Turn)
 				meter.hedges = max(meter.hedges, settled.Hedges)
 				meter.hedgeNanoUsd = max(meter.hedgeNanoUsd, settled.HedgeNanoUsd)
@@ -455,12 +511,24 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	at := self.harness.clock.Now()
 	self.stateLock.Lock()
 	meter := self.meter
+	mentor := self.mentor
 	self.stateLock.Unlock()
 	settled := &HarnessTurnMeter{
 		Turn: meter.turns, PromptTurn: promptTurn, TurnCap: max(0, self.turnCap()), ContextWindow: response.ContextWindow, Billing: response.Billing,
-		Hedges: meter.hedges, HedgeNanoUsd: meter.hedgeNanoUsd,
+		Clock:    self.deadlineMeter(at),
+		Parallel: self.parallelMeter(at),
+		Hedges:   meter.hedges, HedgeNanoUsd: meter.hedgeNanoUsd,
 		RunInputTokens: meter.usage.InputTokens, RunCachedTokens: meter.usage.CachedTokens,
 		RunOutputTokens: meter.usage.OutputTokens, RunNanoUsd: meter.usage.ChargeNanoUsd,
+	}
+	policy := self.amplifier.policy
+	settled.WorkingShare = policy.MeterShare
+	settled.Attempts = self.amplifier.parallel
+	settled.TimingHint = policy.TimingHint && self.weakHarness()
+	settled.MentorConsults = mentor.consults
+	settled.MentorNanoUsd = mentor.chargeNanoUsd
+	if self.amplifier.attempts > 1 {
+		settled.Attempt = self.amplifier.attempts
 	}
 	if response.Call != nil {
 		contextTokens := response.Call.InputTokens
@@ -494,6 +562,9 @@ func (self *harnessAgent) emitResponseUsage(model string, response *harnessRespo
 	usage := &HarnessUsage{Model: model, RunNanoUsd: response.RunNanoUsd, TurnMeter: meter}
 	if meter != nil {
 		usage.RunNanoUsd = meter.RunNanoUsd
+		usage.Parallel = meter.Parallel
+	} else {
+		usage.Parallel = self.parallelMeter(self.harness.clock.Now())
 	}
 	if call := response.Call; call != nil {
 		usage.InputTokens, usage.OutputTokens = call.InputTokens, call.OutputTokens

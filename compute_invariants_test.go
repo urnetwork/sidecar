@@ -608,7 +608,7 @@ var computeInvariantMatrix = []*computeInvariant{
 				pkg:       "computeservice",
 				tests:     []string{"TestGammaVenueWithdrawsOnlyToTheColdkey", "TestNoRouteAnswersTreasuryState"},
 				milestone: computeMilestoneM12b,
-				task:      "GAMMA-M12-04",
+				task:      "GAMMA-M12-16",
 			},
 			{
 				area:      "SRCH",

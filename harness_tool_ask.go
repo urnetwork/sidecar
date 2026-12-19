@@ -116,6 +116,9 @@ func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, ar
 		return nil, ErrHarnessRunInvalid
 	}
 	turn.prompt.Entry = prompt
+	if answer := call.agent.deadlineQuestion(questions); answer != nil {
+		return answer, nil
+	}
 	return self.harness.questions.ask(ctx, call, turn, questions)
 }
 

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/urnetwork/sidecar"
 	"golang.org/x/sys/windows"
 )
 
@@ -63,7 +64,7 @@ func TestUrHarnessInstructionsWindowsEditDirectory(t *testing.T) {
 	} {
 		descriptor, err := windows.GetNamedSecurityInfo(current.path, windows.SE_FILE_OBJECT,
 			windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-		if err != nil || !urHarnessInstructionsWindowsOwnerOnly(descriptor, user.User.Sid, current.directory) {
+		if err != nil || !sidecar.FileEditorOwnerOnly(descriptor, user.User.Sid, current.directory) {
 			t.Fatalf("unexpected Windows edit permissions for directory=%v: %v", current.directory, err)
 		}
 	}
@@ -92,7 +93,7 @@ func TestUrHarnessInstructionsWindowsEditAclRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s descriptor: %v", row.name, err)
 		}
-		if urHarnessInstructionsWindowsOwnerOnly(descriptor, user.User.Sid, row.directory) {
+		if sidecar.FileEditorOwnerOnly(descriptor, user.User.Sid, row.directory) {
 			t.Fatalf("%s unexpectedly admitted plaintext", row.name)
 		}
 	}

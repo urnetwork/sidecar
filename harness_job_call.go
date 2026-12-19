@@ -19,7 +19,8 @@ func harnessJobEligible(name string) bool {
 		return false
 	// These operations commit on the owning turn or already have an
 	// asynchronous receipt. The call never detaches its journal mutation.
-	case AgentToolWorkPlan, AgentToolWorkItems, HarnessToolAskPerson, "context_edit", "tools_load":
+	case AgentToolWorkPlan, AgentToolWorkItems, HarnessToolAskPerson, "context_edit", "tools_load",
+		harnessToolUr, HarnessToolMemoryNote, "mentor_ask", HarnessToolReportProblem:
 		return false
 	}
 	return true
@@ -93,7 +94,7 @@ func (self *harnessAgent) runClaimedCall(ctx context.Context, run *HarnessRun, c
 		}
 		return self.invokeCall(ctx, run, call, args, job)
 	}
-	if !harnessJobEligible(call.Name) || self.harness.settings.JobForegroundLimit <= 0 || self.harness.settings.JobConcurrentCount <= 0 {
+	if !harnessJobEligible(call.Name) || !self.jobsEnabled() {
 		return invoke(ctx, nil)
 	}
 	return self.runJobCall(ctx, call, background, invoke)

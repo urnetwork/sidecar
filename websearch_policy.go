@@ -79,6 +79,7 @@ const (
 	WebSearchCodeRateLimited        = "rate_limited"
 	WebSearchCodePayeeRefused       = "payee_refused"
 	WebSearchCodeCapacity           = "capacity"
+	WebSearchCodePaused             = ComputeRefusalPaused
 	WebSearchCodeCatalogStale       = "catalog_stale"
 	WebSearchCodeBadOffer           = "bad_offer"
 	WebSearchCodeRefused            = "refused"

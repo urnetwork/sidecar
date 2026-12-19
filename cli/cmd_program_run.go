@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/docopt/docopt-go"
@@ -33,7 +34,7 @@ import (
 func init() {
 	registerUrProgramSubcommand(&urProgramSubcommand{
 		words: []string{"run"},
-		usage: "  ur program run <program> [--input=<input>...] [--enclave=<name>] [--json] [--network=<net>]",
+		usage: "  ur program run <program> [--input=<input>...] [--deadline=<time>] [--enclave=<name>] [--json] [--network=<net>]",
 		run:   runUrProgramRun,
 	})
 }
@@ -45,6 +46,13 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 		return err
 	}
 	network := urOptionString(options, "--network")
+	var deadline time.Time
+	if value := urOptionString(options, "--deadline"); value != "" {
+		deadline, err = time.Parse(time.RFC3339, value)
+		if err != nil || deadline.IsZero() {
+			return fmt.Errorf("%w: --deadline takes a timestamp with its time zone", sidecar.ErrProgramInvalid)
+		}
+	}
 	inputs := map[string]string{}
 	for _, raw := range urOptionStrings(options, "--input") {
 		name, value, ok := strings.Cut(raw, "=")
@@ -57,6 +65,9 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 		inputs[name] = value
 	}
 	enclave := urOptionString(options, "--enclave")
+	if enclave != "" && !deadline.IsZero() {
+		return fmt.Errorf("%w: --deadline cannot be sent to an enclave", sidecar.ErrProgramInvalid)
+	}
 	if enclave == "" {
 		// the inputs the program asks for, from its page; a run in an enclave is refused before any is read
 		page := &sidecar.ProgramPage{}
@@ -68,7 +79,7 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 			return err
 		}
 	}
-	params := &sidecar.DaemonProgramRunParams{Network: network, Program: id.String(), Inputs: inputs, Enclave: enclave}
+	params := &sidecar.DaemonProgramRunParams{Deadline: deadline, Network: network, Program: id.String(), Inputs: inputs, Enclave: enclave}
 	result := &sidecar.ProgramRunResult{}
 	done, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramRun, params, fmt.Sprintf("Run program %s?", id), result)
 	if err != nil {

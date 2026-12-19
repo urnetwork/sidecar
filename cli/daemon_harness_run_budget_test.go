@@ -245,7 +245,7 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 				match.UserText = prompt
 			}
 			turns = append(turns, &computetest.ScriptedTurn{Match: match,
-				ToolCalls: []*computetest.ScriptedToolCall{{Name: "ur", Arguments: fmt.Sprintf(`{"command":"ls --limit=%d"}`, i+1)}}, Usage: usage()})
+				ToolCalls: []*computetest.ScriptedToolCall{testHarnessStrengthListing(testHarnessStrengthWeakName, i+1)}, Usage: usage()})
 		}
 		if finish {
 			turns = append(turns, &computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessStrengthWeakName},

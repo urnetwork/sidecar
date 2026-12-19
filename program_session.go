@@ -720,6 +720,7 @@ func (self *harnessAgent) promptProgramStart(origin *HarnessOrigin, text string)
 	}
 	entry := HarnessAgentSpec{
 		Name: self.name, Model: self.model, Profile: self.profile, Tools: slices.Clone(self.spec.Tools),
+		Task: self.spec.Task, SingleAttempt: self.spec.SingleAttempt, PlanFirst: self.spec.PlanFirst, Mentor: self.spec.Mentor, Fallback: self.spec.Fallback, Test: self.spec.Test, MentorLabelAcknowledged: self.spec.MentorLabelAcknowledged,
 		Instructions: self.spec.Instructions,
 	}
 	if budget := self.spec.Budget; budget != nil {
@@ -729,7 +730,7 @@ func (self *harnessAgent) promptProgramStart(origin *HarnessOrigin, text string)
 	self.stateLock.Unlock()
 	start, err := self.harness.programs.CapturePromptProgram(text, entry.Name)
 	if err != nil || start == nil || start.startingPrompt == "" {
-		self.finishPromptProgram()
+		self.finishPromptProgram(nil)
 		return nil
 	}
 	start.ProgramId, start.RunId, start.Entry = *self.spec.Program, self.run.Id(), entry
@@ -741,8 +742,13 @@ func (self *harnessAgent) promptProgramStart(origin *HarnessOrigin, text string)
 }
 
 // Clears the in-memory and sealed marks after the first version lands or a terminal refusal.
-func (self *harnessAgent) finishPromptProgram() {
+func (self *harnessAgent) finishPromptProgram(verified *ProgramPromptStart) {
 	self.stateLock.Lock()
+	// Clearing pending state also happens on terminal refusal. A QD-2074
+	// group is eligible only after this exact trusted first version lands.
+	self.ordinaryPrompt = self.ordinaryPrompt && verified != nil && verified.Trusted &&
+		self.promptProgram != nil && self.promptProgram.start == verified &&
+		self.spec.Program != nil && *self.spec.Program == verified.ProgramId && self.run.Id() == verified.RunId
 	self.promptProgram = nil
 	self.stateLock.Unlock()
 	self.harness.openRunPromptUpdate(self, nil)
@@ -759,7 +765,11 @@ func (self *harnessAgent) recordPromptProgram(ctx context.Context, start *Progra
 		self.harness.log.Warningf("[harness]a session's program was not recorded, its next prompt tries again")
 		return
 	}
-	self.finishPromptProgram()
+	if err != nil {
+		self.finishPromptProgram(nil)
+		return
+	}
+	self.finishPromptProgram(start)
 }
 
 // The Program of each agent of a Sidecar's Harness: the session's records in the member's vault, through its

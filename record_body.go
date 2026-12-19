@@ -35,6 +35,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
@@ -130,6 +131,8 @@ type RecordBodySettings struct {
 	TranscriptLinkCount int
 	// Bytes each spelling in a file link may take. Zero permits no text.
 	FileLinkPathByteCount int
+	// Maximum bytes of a file export destination name. Zero omits it.
+	FileTargetByteCount int
 	// DESIGN-COMPUTE §28.12's support_message: a message's or a reply's text, in bytes: 64 KiB, the most of one event
 	// the support client reads (SupportSettings.EventMaxByteCount), past a message's 16 KiB and room for a reply support
 	// wrote.
@@ -217,6 +220,7 @@ func DefaultRecordBodySettings() *RecordBodySettings {
 		FileLinkCount:             256,
 		TranscriptLinkCount:       1024,
 		FileLinkPathByteCount:     512,
+		FileTargetByteCount:       64,
 
 		SupportTextByteCount:       64 * 1024,
 		SupportAgentLabelByteCount: 192,
@@ -530,9 +534,8 @@ func recordValidateLinks(links []*protocol.FileLink, limit int, settings *Record
 	return nil
 }
 
-// SessionEntryBody.type's last value, 9 link: 1 message to 9 link, as §24.5's fence numbers them (session_node.go
-// names each).
-const recordSessionNodeTypeLast uint32 = 9
+// Last session node type on every leg, including those without the editor.
+const recordSessionFileEdit uint32 = 10
 
 // SessionEntryBody.marks' bits: 0 limited_use (§25.10), 1 private (§7.8). Any other bit is no mark.
 const recordSessionMarkBits uint32 = 1<<0 | 1<<1
@@ -556,7 +559,7 @@ func recordSessionEntryValidate(body *protocol.SessionEntryBody) error {
 		recordBodyRule(len(body.GetScheduleId()) == 0 || len(body.GetProgramId()) != 0, "a schedule without a program"),
 		recordBodyRule(len(body.GetProgramId()) == 0 || len(body.GetParentNodeId()) == 0 || len(body.GetParentRunId()) != 0,
 			"a program id on a node with a parent in this run"),
-		recordBodyRule(1 <= body.GetType() && body.GetType() <= recordSessionNodeTypeLast, "session node type %d", body.GetType()),
+		recordBodyRule(1 <= body.GetType() && body.GetType() <= recordSessionFileEdit, "session node type %d", body.GetType()),
 		recordBodyRule(len(body.GetItem()) <= settings.SessionItemByteCount, "a session item of %d bytes", len(body.GetItem())),
 		recordBodyRule(len(body.GetParts()) <= settings.SessionPartCount, "%d session parts", len(body.GetParts())),
 		recordBodyRule(recordBodyLength(body.GetItemSha256(), recordHashByteCount, false), "item_sha256 of %d bytes", len(body.GetItemSha256())),
@@ -565,6 +568,12 @@ func recordSessionEntryValidate(body *protocol.SessionEntryBody) error {
 		recordBodyRule(!sameAs || (len(body.GetItem()) == 0 && len(body.GetParts()) == 0), "a same_as node holding an item or parts"),
 		recordBodyRule(sameAs || len(body.GetItem()) != 0, "a session node with no item and no same_as"),
 		recordBodyRule(body.GetMarks()&^recordSessionMarkBits == 0, "session marks %#x", body.GetMarks()),
+	}
+	if body.GetType() == recordSessionFileEdit {
+		// A person's write has exactly one link unless redaction removed it.
+		links := body.GetLinks()
+		valid := len(links) == 1 && links[0].GetWho() == 1 && links[0].GetKind() == 3
+		checks = append(checks, recordBodyRule(valid || len(links) == 0 && body.GetRedactions() > 0, "file edit without a person write"))
 	}
 	for _, part := range body.GetParts() {
 		checks = append(checks, recordSessionPartValidate(settings, part))
@@ -910,6 +919,11 @@ func RecordBodyValidateStored(kind RecordKind, stored []byte) error {
 	if !ok {
 		return nil
 	}
+	if kind == RecordKindContext {
+		if err := recordContextRunWire(stored, true); err != nil {
+			return err
+		}
+	}
 	if err := proto.Unmarshal(stored, body); err != nil {
 		return fmt.Errorf("%w: a body that does not parse as %s: %v", ErrRecordBodyOverCap, proto.MessageName(body), err)
 	}
@@ -966,6 +980,28 @@ func recordCoordinationValidate(kind RecordKind, body *protocol.CoordinationBody
 	)
 }
 
+// A protobuf reader merges two occurrences of a singular message. Count the run before it merges them.
+// The unknown fields of an already decoded context must carry neither a second run nor the old draft (QD-1989).
+func recordContextRunWire(stored []byte, allowRun bool) error {
+	for 0 < len(stored) {
+		number, wireType, size := protowire.ConsumeField(stored)
+		if size < 0 {
+			return fmt.Errorf("%w: malformed context field", ErrRecordBodyOverCap)
+		}
+		switch number {
+		case 18:
+			if !allowRun || wireType != protowire.BytesType {
+				return fmt.Errorf("%w: duplicate or malformed context run", ErrRecordBodyOverCap)
+			}
+			allowRun = false
+		case 19, 20, 21:
+			return fmt.Errorf("%w: reserved context field %d", ErrRecordBodyOverCap, number)
+		}
+		stored = stored[size:]
+	}
+	return nil
+}
+
 // context.
 func recordContextValidate(body *protocol.ContextBody) error {
 	settings := DefaultRecordBodySettings()
@@ -984,6 +1020,18 @@ func recordContextValidate(body *protocol.ContextBody) error {
 		recordBodyRule(recordBodyLength(body.GetConfigSha256(), recordHashByteCount, true), "config_sha256 of %d bytes", len(body.GetConfigSha256())),
 		recordBodyRule(recordBodyLength(body.GetContinuesRunId(), recordIdByteCount, true), "continues_run_id of %d bytes", len(body.GetContinuesRunId())),
 		recordBodyRule(recordBodyLength(body.GetContinuesEntryId(), recordIdByteCount, true), "continues_entry_id of %d bytes", len(body.GetContinuesEntryId())),
+	}
+	if unknown := body.ProtoReflect().GetUnknown(); 0 < len(unknown) {
+		checks = append(checks, recordContextRunWire(unknown, false))
+	}
+	if run := body.GetRun(); run != nil {
+		checks = append(checks,
+			recordBodyRule(body.GetStage() == 2, "attached task outside stage 2"),
+			recordBodyRule(len(run.GetThreadId()) == recordIdByteCount, "run thread_id of %d bytes", len(run.GetThreadId())),
+			recordBodyRule(len(run.GetSidecarId()) == recordIdByteCount, "run sidecar_id of %d bytes", len(run.GetSidecarId())),
+			recordBodyRule(len(run.GetMemberId()) == recordIdByteCount, "run member_id of %d bytes", len(run.GetMemberId())),
+			recordBodyRule(run.GetAgent() == "" || recordAgentLabelPattern.MatchString(run.GetAgent()), "invalid asking agent label"),
+		)
 	}
 	for _, sessionId := range body.GetSessionIds() {
 		checks = append(checks, recordBodyRule(len(sessionId) <= settings.SessionIdByteCount, "a session id of %d bytes", len(sessionId)))
@@ -1022,7 +1070,7 @@ func recordChangeValidate(body *protocol.ChangeBody) error {
 		checks = append(checks,
 			recordBodyRule(recordBodyLength(path.GetBeforeSha256(), recordHashByteCount, true), "before_sha256 of %d bytes", len(path.GetBeforeSha256())),
 			recordBodyRule(recordBodyLength(path.GetAfterSha256(), recordHashByteCount, true), "after_sha256 of %d bytes", len(path.GetAfterSha256())),
-			recordBodyRule(path.GetAttribution() <= 3, "attribution %d", path.GetAttribution()),
+			recordBodyRule(path.GetAttribution() <= 4, "attribution %d", path.GetAttribution()),
 			recordBodyRule(recordBodyLength(path.GetBlobEntryId(), recordIdByteCount, true), "blob_entry_id of %d bytes", len(path.GetBlobEntryId())),
 		)
 	}
@@ -1190,7 +1238,7 @@ var recordKindsProjected = []RecordKind{
 // record.proto's V: marks, by message and field name: what T's projection leaves empty. record_body_test.go holds this
 // table to record.proto's comments.
 var recordTeamStrippedFields = map[protoreflect.FullName][]protoreflect.Name{
-	"urnetwork.sidecar.ContextBody":        {"branch", "title", "truncations", "prompts"},
+	"urnetwork.sidecar.ContextBody":        {"branch", "title", "truncations", "prompts", "run"},
 	"urnetwork.sidecar.InstructionFile":    {"name"},
 	"urnetwork.sidecar.ChangedPath":        {"path", "blob_entry_id"},
 	"urnetwork.sidecar.PermissionBody":     {"tool_name", "arguments_sha256"},

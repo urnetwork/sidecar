@@ -884,6 +884,9 @@ enum SearchReportAnswer {
 }
 message SearchSignerAnswer { bytes ticket = 1; SearchReportAnswer answer = 2; }
 message SearchSignerAnswers { repeated SearchSignerAnswer answers = 1; }
+// QD-2004 and QD-2147. Both directions must distinguish no decision from revision zero.
+message SearchSignerOperatorStop { optional int64 revision = 1; }
+message SearchSignerOperatorAnswer { optional int64 revision = 1; bool automatic_stop = 2; }
 message SearchSignerDayRequest { int64 day_s = 1; }
 message SearchSignerDay {
   int64 day_s = 1; uint64 issued_count = 2; uint64 issued_value = 3; uint64 settled_count = 4; uint64 settled_value = 5;
@@ -1062,7 +1065,8 @@ enum AutoRule {
   AUTO_RULE_OWN_DEFINITION = 4; AUTO_RULE_INTERACTIVE = 5; AUTO_RULE_CONTINUE_RUN = 6;
   AUTO_RULE_PRIVATE_CONTAINER = 7; AUTO_RULE_AMOUNT = 8; AUTO_RULE_SECRET = 9; AUTO_RULE_HIDDEN_TEXT = 10;
   AUTO_RULE_NEW_DESTINATION = 11; AUTO_RULE_AUDIENCE = 12; AUTO_RULE_FLAGGED_URL = 13; AUTO_RULE_INPUTS_UNKNOWN = 14;
-  AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16;
+  AUTO_RULE_PRIVATE_DATA = 15; AUTO_RULE_ATTACHMENT = 16; AUTO_RULE_HARNESS_RUN = 17;
+  AUTO_RULE_FLOOR = 18; AUTO_RULE_UNTRUSTED_TARGET = 19;
 }
 
 // sidecar/protocol/record.proto
@@ -1090,6 +1094,8 @@ message ProgramBody {
   bytes template_json = 16;  // QD-1944, canonical template definition for kind 4 alone
   bytes import_json = 17;  // QD-1944, canonical import definition for kind 5 alone
   string starting_prompt = 18;  // prompt kind only, after whole-text record redaction (QD-1841, QD-2047)
+  uint64 deadline_seconds = 19;  // QD-2046, from a program run's start
+  uint64 item_deadline_seconds = 20;  // QD-2046, per item of an open-ended program
 }
 
 message ProgramAgentBody {
@@ -1289,15 +1295,19 @@ type testSecondPassMessage struct {
 // file that declares one early fails, and so does a fence that stops writing it, until its line here leaves, as
 // testOwner821Fields' do.
 var testSecondPassFields = []testSecondPassField{
-	// Entry 9, files a person shared or exported (DESIGN-COMPUTE.md §39.19).
-	{"DisclosureBody", testFenceField{name: "destination", number: 12, typeName: "uint32"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "target", number: 13, typeName: "string"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "file", number: 14, typeName: "FileLink"}, "entry 9"},
+	// Entry 15, the approved import in version 5's sealed detail (QD-1950).
+	{"CanonicalActionDetail5", testFenceField{name: "import", number: 5, typeName: "ImportFields"}, "entry 15"},
 }
 
 // Messages a folded entry of DESIGN-SECOND-PASS.md writes whole ahead of the second pass's implementation, each with
 // the file its fence places it in and its entry. Each must stay undeclared until its line here leaves.
-var testSecondPassMessages = []testSecondPassMessage{}
+var testSecondPassMessages = []testSecondPassMessage{
+	// Entry 15, import details (QD-1950). The corresponding field above moves with these messages.
+	{"ImportFields", "protocol/record.proto", "entry 15"},
+	{"ImportEnv", "protocol/record.proto", "entry 15"},
+	{"ImportLicence", "protocol/record.proto", "entry 15"},
+	{"FeaturedRef", "protocol/record.proto", "entry 15"},
+}
 
 // Holds testSecondPassFields and testSecondPassMessages to the fences as written and returns the copy the two-way
 // comparison reads: the pending fields left out of their messages, and the pending messages marked so.

@@ -16,6 +16,7 @@ import (
 
 // The available session and draft presentation. A cursor is a count of runes before it.
 type urHarnessConsoleFrame struct {
+	picker          *urHarnessConsolePicker
 	review          *urHarnessPrivateReview
 	privateStart    int
 	privateText     string
@@ -29,6 +30,9 @@ type urHarnessConsoleFrame struct {
 	hint            string
 	focusedPill     string
 	needsYouCount   int
+	threadShown     bool
+	threads         *sidecar.ThreadReview
+	threadHint      string
 	running         bool
 }
 
@@ -162,6 +166,9 @@ func (self urHarnessConsoleFrame) layoutViewport(
 	if self.privateText != "" {
 		return self.layoutPrivate(size)
 	}
+	if self.picker != nil {
+		return self.picker.layout(size)
+	}
 	if !scrollback.reading && direction >= 0 {
 		return self.layout(size, transcript)
 	}
@@ -183,6 +190,9 @@ type urHarnessConsoleLayout struct {
 	transcriptRows int
 	cursorRow      int
 	cursorColumn   int
+	amberRow       int
+	amberLabel     string
+	amberAges      map[int]string
 }
 
 // Paints at absolute cells, since raw mode disables output newline processing.
@@ -191,6 +201,18 @@ func (self urHarnessConsoleLayout) screen() string {
 	output.WriteString("\x1b[2J")
 	for row, line := range self.rows {
 		if line != "" {
+			// Add styling only after sanitizing and clipping. The first age is a typed
+			// prefix, so a title quoting the age cannot choose which part to color.
+			if age := self.amberAges[row]; age != "" {
+				if where := strings.Index(line, age); where >= 0 {
+					line = line[:where] + "\x1b[38;5;214m" + age + "\x1b[0m" + line[where+len(age):]
+				}
+			}
+			if self.amberLabel != "" && row == self.amberRow {
+				if where := strings.LastIndex(line, self.amberLabel); where >= 0 {
+					line = line[:where] + "\x1b[38;5;214m" + self.amberLabel + "\x1b[0m" + line[where+len(self.amberLabel):]
+				}
+			}
 			fmt.Fprintf(&output, "\x1b[%d;1H%s", row+1, line)
 		}
 	}
@@ -205,6 +227,9 @@ func (self *urHarnessConsoleLayout) placeTranscript(visible []string) {
 
 // Paints the ordinary bounded tail using the console's measured regions.
 func (self urHarnessConsoleFrame) layout(size urHarnessConsoleSize, transcript string) urHarnessConsoleLayout {
+	if self.picker != nil {
+		return self.picker.layout(size)
+	}
 	result := self.layoutRegions(size)
 	if pageRows := result.transcriptRows; pageRows > 0 {
 		// Each logical line takes at least one row. Only the last ones can reach this frame.
@@ -221,6 +246,9 @@ func (self urHarnessConsoleFrame) layoutRegions(size urHarnessConsoleSize) urHar
 		rows: make([]string, size.rows), cursorRow: 1, cursorColumn: 1,
 	}
 	hint := sidecar.HarnessSanitizeLine(self.hint)
+	if hint == "" && self.threadHint != "" {
+		hint = self.threadHint + " · /threads"
+	}
 	if hint == "" {
 		hint = "Esc prompt · Ctrl-C clear · ↓ pills · Ctrl-D leave"
 	}
@@ -279,6 +307,15 @@ func (self urHarnessConsoleFrame) layoutRegions(size urHarnessConsoleSize) urHar
 		result.rows[pageRows+promptHeight] = urHarnessConsoleClip(hint, size.columns)
 	}
 	copy(result.rows[size.rows-footerHeight:], footer)
+	if self.threadShown && self.threads != nil && self.threads.Amber {
+		label := urHarnessThreadBadge(self.threads, size.columns-1 < 45)
+		for i := size.rows - footerHeight; i < size.rows; i++ {
+			if strings.Contains(result.rows[i], label) {
+				result.amberRow = i
+				result.amberLabel = label
+			}
+		}
+	}
 	if footerHeight != 0 && footerFirst <= focusRow && focusRow < footerFirst+footerHeight {
 		result.cursorRow = size.rows - footerHeight + focusRow - footerFirst + 1
 		result.cursorColumn = focusColumn
@@ -310,12 +347,17 @@ func (self urHarnessConsoleFrame) footer(columns int) ([]string, int, int) {
 	if self.running {
 		pills = append(pills, "Stop")
 	}
+	threadBadge := ""
+	if self.threadShown {
+		threadBadge = urHarnessThreadBadge(self.threads, columns < 45)
+		pills = append(pills, threadBadge)
+	}
 	heading := strings.TrimSpace(sidecar.HarnessSanitizeLine(self.sessionName + " " + self.contextShare))
 	rows := []string{}
 	line := urHarnessConsoleClip(heading, columns)
 	focusRow, focusColumn := -1, 1
 	for _, pill := range pills {
-		focused := self.focusedPill == pill || (self.focusedPill == "Needs you" && strings.HasPrefix(pill, "Needs you "))
+		focused := self.focusedPill == pill || self.focusedPill == urHarnessThreadsPill && pill == threadBadge || (self.focusedPill == "Needs you" && strings.HasPrefix(pill, "Needs you "))
 		label := "[" + pill + "]"
 		if focused {
 			label = "<" + pill + ">"

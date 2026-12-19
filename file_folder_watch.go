@@ -153,9 +153,13 @@ func (self *Sidecar) watchFilePaths(folder, home, canonical string, expected fs.
 		self.removeFileFolder(index)
 		return err
 	}
+	editors := self.editors()
+	editors.stateLock.Lock()
+	native := editors.nativeFolder
+	editors.stateLock.Unlock()
 	go func() {
 		defer self.removeFileFolder(index)
-		index.observe(ctx, self.clock, store, watch, func() bool {
+		index.observe(ctx, self.clock, store, native, watch, func() bool {
 			held := self.Identity()
 			return held != nil && held.SidecarId == identity.SidecarId && held.NetworkId == identity.NetworkId
 		})
@@ -306,7 +310,7 @@ func (self *fileFolderBatch) take() string {
 
 // Wait for quiet only once. A busy folder cannot starve the next scan.
 // A stopped watch or a missed report cannot disable the periodic repair.
-func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarStore, watch func(string, func(string)) (func(), error), current func() bool) {
+func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarStore, native FileFolderEventSource, watch func(string, func(string)) (func(), error), current func() bool) {
 	settings := DefaultFileFindSettings()
 	path := filepath.FromSlash(self.root)
 	root, err := os.OpenRoot(path)
@@ -320,19 +324,28 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 	}
 	batch := &fileFolderBatch{pending: make(chan struct{}, 1)}
 	warning := "Folder uses periodic rescans"
-	if watch != nil {
-		stop, err := watch(path, batch.changed)
-		if err == nil && stop != nil {
-			defer stop()
-			warning = ""
-		}
-	}
 	hash := sha256.Sum256([]byte(self.deviceId.String() + "/" + self.root))
 	key := hex.EncodeToString(hash[:])
+	var stop func()
+	var checkpoint func() func()
+	if native != nil {
+		stop, checkpoint, _ = native(store, key, path, settings, batch.changed)
+	}
+	if stop == nil && watch != nil {
+		stop, _ = watch(path, batch.changed)
+	}
+	if stop != nil {
+		defer stop()
+		warning = ""
+	}
 	prior := readFolderHints(store, key)
 	dir := "."
 	var repair <-chan time.Time
 	for ctx.Err() == nil && current() {
+		var commitCursor func()
+		if checkpoint != nil {
+			commitCursor = checkpoint()
+		}
 		live, err := os.Lstat(path)
 		if err != nil || !os.SameFile(before, live) {
 			return
@@ -356,7 +369,7 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 		} else {
 			next := workspace.names.snapshot()
 			if prior != nil {
-				restoreFolderIds(next, prior)
+				restoreFolderIds(root, next, prior)
 				prior = nil
 			}
 			if !current() || ctx.Err() != nil {
@@ -364,8 +377,10 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 			}
 			self.names.publishScan(snapshot, next.paths, next.ignores, next.gitRoots, func(string) bool { return true })
 			self.status(true, warning)
-			if err := writeFolderHints(store, key, next); err != nil {
+			if err := writeFolderHints(root, store, key, next); err != nil {
 				self.status(true, "Folder cache unavailable")
+			} else if commitCursor != nil {
+				commitCursor()
 			}
 		}
 		if repair == nil {
@@ -411,7 +426,7 @@ func readFolderHints(store SidecarStore, key string) []*fileFolderHint {
 }
 
 // Durable metadata, never file contents or an unsealed host path.
-func writeFolderHints(store SidecarStore, key string, snapshot *workspaceSnapshot) error {
+func writeFolderHints(root *os.Root, store SidecarStore, key string, snapshot *workspaceSnapshot) error {
 	writer, err := store.Create(key)
 	if err != nil {
 		return err
@@ -419,7 +434,7 @@ func writeFolderHints(store SidecarStore, key string, snapshot *workspaceSnapsho
 	defer writer.Close()
 	encoder := json.NewEncoder(writer)
 	for _, row := range snapshot.paths {
-		hint := folderHint(row)
+		hint := folderHint(root, row)
 		if hint != nil {
 			if err := encoder.Encode(hint); err != nil {
 				return err
@@ -431,7 +446,7 @@ func writeFolderHints(store SidecarStore, key string, snapshot *workspaceSnapsho
 
 // Check device and inode together with the size and nanosecond stamp.
 // Hard links are ambiguous across moves, so prefer an exact path.
-func restoreFolderIds(snapshot *workspaceSnapshot, hints []*fileFolderHint) {
+func restoreFolderIds(root *os.Root, snapshot *workspaceSnapshot, hints []*fileFolderHint) {
 	type fingerprint struct {
 		device, inode, size uint64
 		nanos               int64
@@ -445,7 +460,7 @@ func restoreFolderIds(snapshot *workspaceSnapshot, hints []*fileFolderHint) {
 		ids[key(hint)] = append(ids[key(hint)], hint.File)
 	}
 	for name, row := range snapshot.paths {
-		hint := folderHint(row)
+		hint := folderHint(root, row)
 		if hint == nil {
 			continue
 		}
@@ -454,7 +469,7 @@ func restoreFolderIds(snapshot *workspaceSnapshot, hints []*fileFolderHint) {
 			old := snapshot.paths[match.Path]
 			var previous *fileFolderHint
 			if old != nil {
-				previous = folderHint(old)
+				previous = folderHint(root, old)
 			}
 			if name == match.Path || len(matches) == 1 && (previous == nil || key(previous) != key(hint)) {
 				row.file.FileId = match.FileId
@@ -467,11 +482,14 @@ func restoreFolderIds(snapshot *workspaceSnapshot, hints []*fileFolderHint) {
 
 // Platforms without a stable native id retain the names only in memory.
 // A link is recorded but never opened to identify its target.
-func folderHint(row *fileCandidate) *fileFolderHint {
+func folderHint(root *os.Root, row *fileCandidate) *fileFolderHint {
 	if row.info == nil || row.info.Mode()&fs.ModeSymlink != 0 {
 		return nil
 	}
 	device, inode := folderDiskId(row.info)
+	if inode == 0 && fileFolderDiskId != nil {
+		device, inode = fileFolderDiskId(root, row.file.Path, row.info)
+	}
 	if inode == 0 {
 		return nil
 	}

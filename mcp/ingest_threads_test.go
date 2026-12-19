@@ -99,3 +99,33 @@ func TestThreadRecordedCodexFirstEvent(t *testing.T) {
 		t.Fatalf("first event: %+v", activity)
 	}
 }
+
+func TestThreadRecordedSessionToolSource(t *testing.T) {
+	env := newIngestTestEnv(t)
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	env.writeTranscript("one", "")
+	if err := harness.SessionStart("one", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf(sidecartest.FakeHarnessClaudeCode, "one")
+	source, ok := env.ingest.threadSource(env.networkId, runId)
+	if !ok || source.Session != "one" || source.Folder != env.cwd || source.Harness != claudeHookHarness {
+		t.Fatalf("wrong run binding %+v", source)
+	}
+	if _, ok := env.ingest.threadSource(env.networkId, sidecar.NewId()); ok {
+		t.Fatal("unrecorded run accepted")
+	}
+	if _, ok := env.ingest.threadSource(sidecar.NewId(), runId); ok {
+		t.Fatal("other network accepted")
+	}
+	run, err := env.ingest.runFor(t.Context(), env.network, env.networkId, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.runLock.Lock()
+	run.state.EndedMillis = 1
+	run.runLock.Unlock()
+	if _, ok := env.ingest.threadSource(env.networkId, runId); ok {
+		t.Fatal("ended run accepted")
+	}
+}

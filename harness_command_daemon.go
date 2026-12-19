@@ -42,7 +42,7 @@ func harnessTerminalCommand(words []string) (harnessUrCommand, bool) {
 	case "evs read", "evs list", "evs history", "evs write", "evs delete",
 		"record query", "record append", "mail list", "mail read", "calendar list", "agents find",
 		"agents summary", "agents register", "agents close", "agents wait", "agents stop", "harness models",
-		"jobs read", "jobs wait", "jobs stop", "result read", "skills read", "memory note", "reviewer ask", "support ls", "support read":
+		"jobs read", "jobs wait", "jobs stop", "result read", "skills read", "memory note", "mentor ask", "support ls", "support read":
 	default:
 		return harnessUrCommand{}, false
 	}
@@ -114,7 +114,7 @@ func HarnessCommandDaemonMethod(hosted func() []DaemonNetwork) *DaemonMethod {
 }
 
 // The run view exists only during this call. A terminal without a run can still read a skill or
-// write to the person's repository but cannot reach a job, retained result, memory or reviewer.
+// write to the person's repository but cannot reach a job, retained result, memory or mentor.
 func (self *Harness) terminalCommand(ctx context.Context, params *HarnessCommandParams, bound []*RunFile, identity *SidecarAgent) (*HarnessCommandReply, error) {
 	command, ok := harnessTerminalCommand(params.Words)
 	if !ok || params.Stdin != nil && (!utf8.ValidString(*params.Stdin) || command.input == "") {
@@ -125,7 +125,7 @@ func (self *Harness) terminalCommand(ctx context.Context, params *HarnessCommand
 			return nil, errHarnessDaemonParams
 		}
 	}
-	if len(bound) == 0 && slices.Contains([]string{"jobs", "result", "memory", "reviewer"}, params.Words[0]) {
+	if len(bound) == 0 && slices.Contains([]string{"jobs", "result", "memory", "mentor"}, params.Words[0]) {
 		return nil, errHarnessCommandNoRun
 	}
 	runs := &harnessCommandRuns{HarnessRunStore: self.runs}

@@ -450,6 +450,11 @@ func (self *EvsRepo) erasureVersions(ctx context.Context, refName []byte, path s
 // such as one ending at a removal or at a version that names the one it replaced, is short: ErrEvsSlotKeysIncomplete,
 // with no list.
 func (self *EvsRepo) SlotKeysOf(ctx context.Context, refName []byte, paths []string) ([]*EvsErasedKey, error) {
+	for _, path := range paths {
+		if err := self.checkThreadArchive(ctx, path); err != nil {
+			return nil, err
+		}
+	}
 	keys := []*EvsErasedKey{}
 	named := map[Id]bool{}
 	for _, path := range paths {

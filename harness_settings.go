@@ -23,6 +23,59 @@ import (
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// Per-host sample cadence, headroom and placement settings (§35).
+	Hosts HarnessHostSettings
+	// Maximum bytes of a run-only refinement and its fenced trajectory evidence.
+	RefineByteCount int
+	// Upper bound on copy-only worker turns for each reference or probe.
+	RefineTurnCount int
+	// Per-run limits and the person's preferred zone (§35).
+	Deadline HarnessDeadlineSettings
+	// Compactions between session handoffs. Non-positive disables this trigger.
+	RotationCompactionCount int
+	// Bounded file or page evidence for one rubric. Non-positive omits the judge.
+	RubricEvidenceByteCount int
+	// Maximum criteria a single jury can evaluate. Non-positive omits the judge.
+	RubricCriterionCount int
+	// Maximum bytes of repository instructions. Non-positive disables loading.
+	RepositoryGuidanceByteCount int64
+	// Number of the most relevant earlier tasks. Non-positive omits them.
+	MemoryRecallCount int
+	// Retained entries in the member's vault. Non-positive disables recording.
+	MemoryRecordCount int
+	// Bytes per preference and reminder. Non-positive admits none.
+	MemoryPreferenceByteCount int
+	// Bytes for all standing preferences. Non-positive omits them.
+	MemoryPreferencesByteCount int
+	// Bytes of task and evidence per checked result. Non-positive disables recording.
+	MemoryEvidenceByteCount int
+	// Maximum calls in one repeating cycle. Non-positive disables loop detection.
+	LoopCycleCount int
+	// Person's messages kept whole up to this many bytes. Zero always excerpts the middle messages.
+	PersonSummaryByteCount int
+	// Characters kept per middle message beyond the limit. Non-positive leaves only its source id.
+	PersonExcerptCharCount int
+	// Most recent results that stay whole when clearing. Non-positive keeps none by age.
+	ClearingKeepCount int
+	// Keep errors shorter than this many bytes. Non-positive keeps none by size.
+	ClearingErrorByteCount int
+	// Minimum working budget share to recover in a batch. Zero accepts every saving.
+	ClearingMinimumFraction float64
+	// Consecutive repetitions per detection, guided and lean. Below two disables.
+	LoopRepeatCount     int
+	WeakLoopRepeatCount int
+	// Continuations of a cut final answer per prompt. Non-positive allows none.
+	AnswerContinuationCount int
+	// Total verification attempts, including the first. Below one gives only the initial check.
+	CheckAttemptCount int
+	// Bytes of check output included in one prompt or event. Non-positive omits evidence.
+	CheckEvidenceByteCount int
+	// Consults per run including the reserved delivery consult. Non-positive disables.
+	MentorConsultCount int
+	// Closed values in a reader's schema. Non-positive refuses readers.
+	ReaderValueCount int
+	// Target fingerprints per run. Non-positive or full forces person approval.
+	ReaderTargetCount int
 	// §7.4's loop. The most turns one prompt runs before the run ends with stop reason max_turns: 100 (Pi has no cap),
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
 	// sets no cap, as Pi has none.
@@ -306,11 +359,49 @@ func harnessHostBackstop() int {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		MaxTurnCount:            100,
-		WeakMaxTurnCount:        1000,
+		Hosts: HarnessHostSettings{
+			SampleInterval: 5 * time.Second, WriteInterval: 5 * time.Minute, MaximumAge: 10 * time.Second,
+			LocalityWait: 5 * time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,
+			MemoryMargin: .10, StorageMargin: .10, PeakMargin: .15, OomMargin: .20, OomExtraBytes: 100 << 20,
+			ThreadWeight: .25, CpuTarget: .95, LowerTarget: .50, BatteryThreshold: .30, WriterFraction: .75, WriterLimit: 24,
+			PersonIdle: 5 * time.Minute, EngineSlowdown: .10, FitPassCount: 3,
+			PrefetchBytes: 4 << 20, PrefetchEntries: 32,
+		},
+		RefineByteCount: 16 * 1024,
+		RefineTurnCount: 3,
+		Deadline: HarnessDeadlineSettings{
+			Default: time.Hour, ProposalCap: 4 * time.Hour, ProposalMultiple: 2,
+			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,
+			WrapPercent: 10, GracePercent: 25, HighPercent: 70, FinalizePercent: 30,
+			ReminderPercent: 20, DriftTurns: 3, SkeletonPercent: 20, ReviewPercent: 25, ReviewTimePercent: 10,
+			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, NotifyFirstPass: true, CheckReservePercent: 10,
+		},
+		RotationCompactionCount:     2,
+		RubricEvidenceByteCount:     16384,
+		RubricCriterionCount:        8,
+		RepositoryGuidanceByteCount: 8192,
+		MemoryRecallCount:           3,
+		MemoryRecordCount:           128,
+		MemoryPreferenceByteCount:   600,
+		MemoryPreferencesByteCount:  2048,
+		MemoryEvidenceByteCount:     1024,
+		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200,
+		ClearingKeepCount:       5,
+		ClearingErrorByteCount:  1024,
+		ClearingMinimumFraction: 0.25,
+		ProgressHistoryCount:    1024,
+		LoopRepeatCount:         3,
+		WeakLoopRepeatCount:     5,
 		NoProgressTurnCount:     10,
 		WeakNoProgressTurnCount: 30,
-		ProgressHistoryCount:    1024,
+		AnswerContinuationCount: 2,
+		CheckAttemptCount:       3,
+		CheckEvidenceByteCount:  4096,
+		MentorConsultCount:      5,
+		ReaderValueCount:        32,
+		ReaderTargetCount:       1024,
+		MaxTurnCount:            100,
+		WeakMaxTurnCount:        1000,
 		OpenCardCount:           5,
 		RetryCount:              3,
 		RetryBase:               2 * time.Second,

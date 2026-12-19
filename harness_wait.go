@@ -186,7 +186,7 @@ func renderHarnessWait(event *HarnessEvent) ([]string, error) {
 		return nil, ErrHarnessEventInvalid
 	}
 	if record.Phase == HarnessWaitPhaseStart {
-		line := fmt.Sprintf("Waiting on %s (%s, %s)", record.On, record.Cause, record.Row)
+		line := fmt.Sprintf("Waiting on %s (%s, %s, holds %s)", record.On, record.Cause, record.Row, record.Holds)
 		if !record.Deadline.IsZero() {
 			line += fmt.Sprintf(" until %s: %s", record.Deadline.UTC().Format(time.RFC3339), record.Default)
 		}
@@ -300,7 +300,7 @@ func (self *Harness) RunWaits(runId Id) *HarnessRunWaits {
 // earlier holder's release, the local fsync, or the next free agent slot.
 func (self harnessWaitRow) eventDeadline() bool {
 	switch self.row {
-	case "K-6", "K-19", "K-20", "K-23", "K-25", "K-26", "K-33":
+	case "K-6", "K-19", "K-20", "K-23", "K-25", "K-26", "K-33", "K-91", "K-92", "K-97":
 		return true
 	}
 	return false
@@ -313,11 +313,11 @@ func (self harnessWaitRow) allows(holds HarnessWaitHolds) bool {
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
 	case "K-13":
 		return holds == HarnessWaitHoldsRun
-	case "K-5", "K-24", "K-6", "K-7", "K-8", "K-17", "K-18", "K-25", "K-32", "K-33":
+	case "K-5", "K-24", "K-6", "K-7", "K-8", "K-17", "K-18", "K-25", "K-32", "K-33", "K-92":
 		return holds == HarnessWaitHoldsAgent
-	case "K-19", "K-20", "K-21", "K-22", "K-23", "K-26", "K-29", "K-30", "K-54", "K-56", "K-57", "K-58", "K-59", "K-65", "K-74", "K-81":
+	case "K-19", "K-20", "K-21", "K-22", "K-23", "K-26", "K-29", "K-30", "K-54", "K-56", "K-57", "K-58", "K-59", "K-65", "K-74", "K-81", "K-91", "K-102":
 		return holds == HarnessWaitHoldsCall
-	case "K-55":
+	case "K-55", "K-97", "K-98":
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
 	case "K-86":
 		return holds == HarnessWaitHoldsRun || holds == HarnessWaitHoldsCall
@@ -376,9 +376,18 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	record := &HarnessWaitRecord{Phase: HarnessWaitPhaseStart, Row: checked.Row, Cause: checked.Cause, On: checked.On,
 		Holds: checked.Holds, Deadline: checked.Deadline, Default: checked.Default, RunId: checked.RunId,
 		CallId: checked.CallId, Started: started}
+	// Keep this exact entry through close, even if its agent is retired.
+	var activity *agentWorkActivity
+	var limit <-chan struct{}
+	var timer *harnessTimedAction
 	// Standalone gate and dialog callers have a clock but no agent subscriber.
 	if self.waits != nil {
 		self.waits.open(record, self.settings.WaitRunCount)
+		if agent, ok := self.agentOf(checked.AgentId); ok && agent.run.Id() == checked.RunId {
+			activity = &agent.workEntryAgent().workActivity
+			activity.openParallelWait(record)
+			limit, timer = agent.waitLimit(ctx, checked)
+		}
 		self.emitWait(checked.AgentId, record)
 	}
 
@@ -397,8 +406,11 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		ended, answer = HarnessWaitCanceled, ctx.Err()
 	case <-deadline:
 		ended = HarnessWaitDeadline
+	case <-limit:
+		ended, answer = HarnessWaitDeadline, ErrHarnessWaitDeadline
 	}
 	stop()
+	timer.close()
 
 	end := *record
 	end.Phase = HarnessWaitPhaseEnd
@@ -407,9 +419,15 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	end.DurationMs = elapsed.Milliseconds()
 	if self.waits != nil {
 		self.waits.close(&end, elapsed, self.settings.WaitRunCount)
+		if activity != nil {
+			activity.closeParallelWait(&end, elapsed)
+		}
 		self.emitWait(checked.AgentId, &end)
 	}
 	if ended == HarnessWaitDeadline {
+		if answer != nil {
+			return answer
+		}
 		if atDeadline == nil {
 			return fmt.Errorf("%w: %s", ErrHarnessWaitDeadline, checked.On)
 		}

@@ -91,6 +91,10 @@ const (
 // One harness hook event, as every adapter reads its harness's payload (§16.7). Paths, prompts and commands are the
 // person's own and stay local; nothing here is logged.
 type HookEvent struct {
+	// Local only. The binder verifies the kernel-reported process and
+	// its earlier binding independently of the payload (QD-2031).
+	fileCaller     sidecar.ProcessIdentity
+	fileReply      *HookFileReply
 	Harness        string
 	AdapterVersion int
 	// The harness's own name for the event.
@@ -370,7 +374,12 @@ func (self *McpServer) DaemonMethods() []*sidecar.DaemonMethod {
 					return nil, hookPayloadError("params")
 				}
 			}
-			return nil, self.HandleHook(ctx, call.Hello, call.NetworkId, call.Sidecar, params)
+			reply := &HookFileReply{}
+			err := self.handleHook(ctx, call.Hello, call.NetworkId, call.Sidecar, params, reply)
+			if err != nil || len(reply.Saves) == 0 {
+				return nil, err
+			}
+			return reply, nil
 		},
 	}}
 }
@@ -378,6 +387,11 @@ func (self *McpServer) DaemonMethods() []*sidecar.DaemonMethod {
 // One hook event of hello's harness on a network: read, bound, tainted for a web tool and noted, all before the
 // answer. An error fails the ack, which `ur hook` passes over, failing open.
 func (self *McpServer) HandleHook(ctx context.Context, hello *sidecar.DaemonHello, networkId sidecar.Id, network McpNetwork, params *HookEventParams) error {
+	return self.handleHook(ctx, hello, networkId, network, params, nil)
+}
+
+// Only the daemon can return a save notice to a verified prompt.
+func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHello, networkId sidecar.Id, network McpNetwork, params *HookEventParams, reply *HookFileReply) error {
 	adapter, ok := HookAdapterFor(hello.Harness)
 	if !ok {
 		return hookPayloadError("harness")
@@ -392,6 +406,9 @@ func (self *McpServer) HandleHook(ctx context.Context, hello *sidecar.DaemonHell
 			return gapErr
 		}
 		return err
+	}
+	if HookAcceptsFileSaves(event) {
+		event.fileReply = reply
 	}
 	// the caller's hello rides with the event: the directory lifecycle reads the session's claims from it
 	if err := self.binder.ingestEvent(withHookHello(ctx, hello), network, networkId, adapter, caller, event, params.Payload); err != nil {

@@ -1,0 +1,224 @@
+//go:build !ios_extension && !sidecar_http
+
+// Open the exact authorized name or the same identity carried over a
+// rename. Text or history never extends a caller's authority.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A target that was checked against the current enrollment. Each operation
+// rechecks authority. Save holds only the precise version the person saw.
+type fileOpenTarget interface {
+	read(ctx context.Context, name string) (*fileEditorVersion, error)
+	save(ctx context.Context, base *fileEditorVersion, content []byte) (*fileEditorVersion, error)
+}
+
+// Native hosts resolve only mounted folders and their own workspaces.
+var fileLocalOpen func(*Sidecar, string, *FileEditorSettings) (fileOpenTarget, error)
+
+// A general EVS file. A branch is resolved as an opaque ref name, never
+// as a directory that can redirect to a second authority.
+type fileEvsTarget struct {
+	sidecar  *Sidecar
+	settings *FileEditorSettings
+	device   Id
+	repoId   Id
+	remote   string
+	ref      string
+	git      bool
+}
+
+// A catalog remote must match a whole authority. Never accept a path in
+// a mailbox, a record stream or one of the repo's own internal folders.
+func (self *Sidecar) fileTarget(agentId, name string, settings *FileEditorSettings) (fileOpenTarget, error) {
+	identity := self.Identity()
+	if identity == nil {
+		return nil, errHarnessDesignNotAllowed
+	}
+	network := &harnessSidecarNetwork{sidecar: self}
+	match, err := network.SecretMatcher()
+	if err != nil || match([]byte(name)) {
+		return nil, errHarnessDesignNotAllowed
+	}
+	if !strings.HasPrefix(name, "ur://") {
+		if agentId != "" {
+			return self.fileWorkspace(agentId, settings)
+		}
+		if fileLocalOpen == nil {
+			return nil, errHarnessDesignNotAllowed
+		}
+		return fileLocalOpen(self, name, settings)
+	}
+	kinds := map[Id]protocol.RepoKind{}
+	for _, id := range network.RepoIds() {
+		if network.RepoKind(id) == protocol.RepoKind_REPO_KIND_GENERAL {
+			kinds[id] = protocol.RepoKind_REPO_KIND_GENERAL
+		}
+	}
+	for id, remote := range network.EvsRepoRemotes(kinds) {
+		suffix, ok := strings.CutPrefix(name, remote.Url)
+		if !ok || remote.Url == "" || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
+			continue
+		}
+		prefix := remote.Url
+		var ref string
+		if named, ok := strings.CutPrefix(suffix, "@"); ok {
+			namedRef, relative, slash := strings.Cut(named, "/")
+			if !slash || !indexNameAllowed(namedRef) {
+				return nil, errHarnessDesignNotAllowed
+			}
+			ref = namedRef
+			prefix += "@" + ref
+			suffix = "/" + relative
+		}
+		relative, ok := strings.CutPrefix(suffix, "/")
+		if !ok || !indexNameAllowed(relative) {
+			continue
+		}
+		target := &fileEvsTarget{sidecar: self, settings: settings, device: identity.SidecarId, repoId: id, remote: prefix, ref: ref, git: remote.RefMode == "git"}
+		return target, nil
+	}
+	return nil, errHarnessDesignNotAllowed
+}
+
+// Check the action and the path as the corresponding file operation would.
+func (self *fileEvsTarget) authorize(ctx context.Context, name string, write bool) (*EvsRepo, string, error) {
+	relative, ok := strings.CutPrefix(name, self.remote+"/")
+	identity := self.sidecar.Identity()
+	if !ok || !indexNameAllowed(relative) || identity == nil || identity.SidecarId != self.device {
+		return nil, "", errHarnessDesignNotAllowed
+	}
+	network := &harnessSidecarNetwork{sidecar: self.sidecar}
+	if network.RepoKind(self.repoId) != protocol.RepoKind_REPO_KIND_GENERAL {
+		return nil, "", errHarnessDesignNotAllowed
+	}
+	action, operation := protocol.AclAction_ACL_ACTION_READ, harnessRepoRead
+	if write {
+		if self.git {
+			return nil, "", ErrFileEditorReadOnly
+		}
+		action, operation = protocol.AclAction_ACL_ACTION_WRITE, harnessRepoWrite
+	}
+	if err := harnessDesignAllow(network, self.sidecar.clock.Now(), harnessDesignRepoAccess(self.repoId, action)); err != nil {
+		return nil, "", err
+	}
+	target := harnessEvsTarget(ctx, network, self.repoId, operation, relative)
+	if self.ref != "" {
+		target.Ref = self.ref
+	}
+	if err := harnessGuard([]harnessGuardTarget{target}); err != nil {
+		return nil, "", err
+	}
+	client := self.sidecar.EvsClient()
+	if client == nil {
+		return nil, "", ErrFileHostAway
+	}
+	return client.Repo(self.repoId), relative, nil
+}
+
+// An offline holder can leave a waiting checkpoint. A refusal cannot.
+func fileEvsEditError(err error) error {
+	var offline *EvsHolderOfflineError
+	var conflict *EvsPathConflictError
+	switch {
+	case errors.As(err, &offline):
+		return ErrFileHostAway
+	case errors.Is(err, ErrEvsPathMoved), errors.As(err, &conflict):
+		return ErrFileVersionChanged
+	default:
+		return err
+	}
+}
+
+// Bind a card and its bytes to the same verified head. Never disclose the
+// name, digest or author of a target which fails the post-read check.
+func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVersion, error) {
+	repo, relative, err := self.authorize(ctx, name, false)
+	if err != nil {
+		return nil, err
+	}
+	ref := []byte(self.ref)
+	names, err := repo.FileNames(ctx, ref, self.git)
+	if err != nil {
+		return nil, fileEvsEditError(err)
+	}
+	for _, file := range names.Files {
+		if file.Path != relative || file.Kind != "file" || file.FileId == (Id{}) {
+			continue
+		}
+		if _, _, err := self.authorize(ctx, name, false); err != nil {
+			return nil, err
+		}
+		link := &protocol.FileLink{Kind: 7, Who: 1, Where: 1, Path: relative, Written: relative, FileId: file.FileId.Bytes(), RepoId: self.repoId.Bytes(), RefId: names.RefId.Bytes(), Version: file.Version}
+		held := &fileEditorVersion{path: name, link: link, location: self.remote, size: file.Size, changedSeconds: file.ChangedSeconds, writer: file.WriterId.String()}
+		if file.Size > uint64(self.settings.ReadByteCount) {
+			held.viewOnly = "Can't be edited here yet"
+			return held, nil
+		}
+		out := &fileBoundedContent{limit: self.settings.ReadByteCount}
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{RefName: ref, Path: relative, Fresh: true, MaxByteCount: int64(self.settings.ReadByteCount), NoWait: true}, out)
+		if err != nil {
+			return nil, fileEvsEditError(err)
+		}
+		if info == nil || info.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE || info.Mode == 0o120000 || info.RefId != names.RefId || info.Version != file.Version || info.HeadVersion != names.HeadVersion || info.Size != uint64(out.buffer.Len()) {
+			return nil, ErrFileVersionChanged
+		}
+		if _, _, err := self.authorize(ctx, name, false); err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(out.buffer.Bytes())
+		link.Sha256 = sum[:]
+		held.token, held.data, held.size = fileVersionToken(link), out.buffer.Bytes(), info.Size
+		held.changedSeconds, held.writer = info.Time.Unix(), info.SignerSidecarId.String()
+		if self.git {
+			held.viewOnly = "Read only"
+		}
+		return held, nil
+	}
+	if names.Coverage != "" {
+		return nil, ErrFileHostAway
+	}
+	return nil, errHarnessDesignNotAllowed
+}
+
+// A copy is create-only. A save uses the caller's exact version without
+// the Community queue substituting a later, unrelated write.
+func (self *fileEvsTarget) save(ctx context.Context, base *fileEditorVersion, content []byte) (*fileEditorVersion, error) {
+	repo, relative, err := self.authorize(ctx, base.path, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > self.settings.EditByteCount || fileEditorDecode(content, self.settings).reason != "" {
+		return nil, ErrFileEditorReadOnly
+	}
+	write := &EvsPathWrite{Path: relative, Content: bytes.NewReader(content)}
+	if base.token == "" {
+		write.IfVersion = new(uint64)
+	} else {
+		if base.link == nil || base.link.Version == 0 || base.link.Path != relative || !bytes.Equal(base.link.RepoId, self.repoId[:]) || fileVersionToken(base.link) != base.token {
+			return nil, ErrFileVersionChanged
+		}
+		version := base.link.Version
+		write.IfBaseVersion = &version
+	}
+	result, err := repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: []byte(self.ref), Writes: []*EvsPathWrite{write}})
+	if err != nil {
+		return nil, fileEvsEditError(err)
+	}
+	latest, err := self.read(ctx, base.path)
+	if err != nil {
+		return nil, err
+	}
+	if result == nil || len(result.PathVersions) != 1 || latest.link.Version != result.PathVersions[0] || !bytes.Equal(latest.data, content) {
+		return nil, ErrFileVersionChanged
+	}
+	return latest, nil
+}

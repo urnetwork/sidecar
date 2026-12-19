@@ -65,7 +65,7 @@ func (self *webSearchComputeBroker) ReportOutcomes(ctx context.Context, request 
 // The broker's codes a search answers as its own; the rest read as capacity.
 var webSearchBrokerCodes = []string{
 	WebSearchCodeSearchOff, WebSearchCodeInsufficientQuota, WebSearchCodeRateLimited, WebSearchCodePayeeRefused,
-	WebSearchCodeCapacity, WebSearchCodeCatalogStale,
+	WebSearchCodeCapacity, WebSearchCodeCatalogStale, WebSearchCodePaused,
 }
 
 // The broker's refusal as the search's, and true; false for an error that is no refusal, a request that never reached

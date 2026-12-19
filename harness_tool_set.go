@@ -45,7 +45,8 @@ func harnessEstimateTokens(settings *HarnessSettings, byteCount int) int64 {
 
 // The tokens one tool's declaration takes in a request: its name, description and schema.
 func harnessToolTokens(settings *HarnessSettings, tool HarnessTool) int64 {
-	return harnessEstimateTokens(settings, len(tool.Name())+len(tool.Description())+len(harnessJobSchema(tool)))
+	set := harnessToolSet{noJobs: !settings.jobsEnabled()}
+	return harnessEstimateTokens(settings, len(tool.Name())+len(tool.Description())+len(set.schema(tool)))
 }
 
 // The tool budget of a model: the catalog's where it gives one, else ToolBudgetFraction of its window; 0 where there
@@ -65,9 +66,11 @@ func harnessToolBudget(settings *HarnessSettings, entry *InferCatalogEntry) int6
 
 // One agent's tools, in the order a request declares them.
 type harnessToolSet struct {
-	names []string
-	tools []HarnessTool
-	specs []*HarnessToolSpec
+	// The admitted model or host disabled jobs, including the background parameter.
+	noJobs bool
+	names  []string
+	tools  []HarnessTool
+	specs  []*HarnessToolSpec
 	// the skills the tools come with, each once, in the order their first tool is declared
 	skills []*HarnessToolSkill
 	// Declarations captured by a strict proposal. A strong set keeps live tool references.
@@ -90,7 +93,7 @@ type harnessToolSelection struct {
 // Builds a fresh ordered set from the current registry, with the live cost for strong selection.
 func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
 	names []string, skillText string, selection harnessToolSelection) (*harnessToolSet, int64, error) {
-	set := &harnessToolSet{}
+	set := &harnessToolSet{noJobs: !settings.jobsEnabled()}
 	tokens := harnessEstimateTokens(settings, len(skillText))
 	seen := map[string]bool{}
 	skills := map[string]bool{}
@@ -99,6 +102,12 @@ func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry
 			continue
 		}
 		seen[name] = true
+		if set.noJobs && harnessJobControl(name) {
+			if selection.requireAvailable {
+				return nil, 0, fmt.Errorf("%w: %s", ErrHarnessToolOff, name)
+			}
+			continue
+		}
 		if len(selection.ceiling) > 0 && !slices.Contains(selection.ceiling, name) {
 			return nil, 0, fmt.Errorf("%w: %q", errHarnessToolOutsideCeiling, name)
 		}
@@ -194,7 +203,7 @@ func (self *harnessToolSet) tokens(settings *HarnessSettings, skillText string) 
 // The set's tools, then other's not among them, in order: a later system message can add a tool but never takes one
 // back, so a change in strength declares both. Small only where both are.
 func (self *harnessToolSet) union(other *harnessToolSet) *harnessToolSet {
-	set := &harnessToolSet{small: self.small && other.small}
+	set := &harnessToolSet{noJobs: self.noJobs, small: self.small && other.small}
 	for _, from := range []*harnessToolSet{self, other} {
 		for i, name := range from.names {
 			set.add(name, from.tools[i], from.specs[i])
@@ -206,7 +215,7 @@ func (self *harnessToolSet) union(other *harnessToolSet) *harnessToolSet {
 // The set's tools that ceiling names, in the set's order, with the skills they come with: what a run whose head lists
 // more, a launched child's (harness_cache_affinity.go), may call.
 func (self *harnessToolSet) within(ceiling []string) *harnessToolSet {
-	set := &harnessToolSet{small: self.small}
+	set := &harnessToolSet{noJobs: self.noJobs, small: self.small}
 	for i, name := range self.names {
 		if slices.Contains(ceiling, name) {
 			set.add(name, self.tools[i], self.specs[i])
@@ -274,7 +283,7 @@ func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previ
 			}
 			declaration.Parameters = bytes.Clone(declaration.Parameters)
 		} else {
-			schema := harnessJobSchema(tool)
+			schema := self.schema(tool)
 			if schema == nil {
 				// A nil RawMessage in a Pi declaration is recorded as JSON null.
 				schema = []byte("null")

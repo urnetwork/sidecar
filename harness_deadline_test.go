@@ -1,0 +1,404 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+// Scripted model turns and an explicit clock exercise first-pass authority,
+// proposal correction and the hard stop with no provider or real account.
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// DUE-1. Only the person's request sets a time. The model cannot replace
+// it by putting another time in a work_plan tool call.
+func TestHarnessDeadlinePersonBeforeFirstWrite(t *testing.T) {
+	var writes atomic.Int64
+	edit := harnessLoopTool("edit", "", HarnessToolTierWrite, func(context.Context, []byte) (*HarnessToolResult, error) {
+		writes.Add(1)
+		return &HarnessToolResult{Text: "changed", Trust: HarnessToolTrusted}, nil
+	})
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], edit.Name: edit,
+	}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	started := world.clock.Now()
+	const plan = `{"goal":"Fix login","done":"Login test passes","first_pass":["fix"],"deadline":"tomorrow","estimate":12,"later":[{"text":"cleanup","kind":"offer","why":"readability"}],"steps":[{"id":"fix","title":"Fix login","state":"doing","estimate":12,"makes":["login.go"]}]}`
+	world.router.script(harnessToolsCall([3]string{"before", "edit", `{"path":"login.go"}`}),
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}),
+		harnessToolsCall([3]string{"after", "edit", `{"path":"login.go"}`}), harnessTextCall("Done."))
+	harnessPromptIdle(t, agent, "Fix the login bug in 20 minutes")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := world.router.made()
+	if len(calls) != 4 || writes.Load() != 1 || !strings.Contains(testHarnessAskToolText(t, calls[1], "before"), "first_pass") {
+		t.Fatalf("write gate %d model calls and %d writes", len(calls), writes.Load())
+	}
+	reading, err := world.harness.Deadline(agent.id, agent.run.Id())
+	if err != nil || reading.Source != HarnessDeadlinePerson || !reading.Due.Equal(started.Add(20*time.Minute)) || reading.LaterCount != 1 {
+		t.Fatalf("deadline %+v, %v", reading, err)
+	}
+	zone := time.FixedZone("local", -6*60*60)
+	now := time.Date(2026, time.March, 21, 15, 0, 0, 0, zone)
+	for text, span := range map[string]time.Duration{"By 5 pm": 2 * time.Hour, "in an hour": time.Hour, "in 1 day": 24 * time.Hour} {
+		if due := harnessRequestDeadline(text, now.UTC(), zone); !due.Equal(now.Add(span)) {
+			t.Fatalf("%s became %v", text, due)
+		}
+	}
+}
+
+// DUE-2. A proposal has exactly one correction, a cap and explicit removal.
+func TestHarnessDeadlineCorrectedProposal(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	agent.controls.DeadlineEstimatePercent = 125
+	now := world.clock.Now()
+	const plan = `{"goal":"Sort notes","done":"Notes are in folders","first_pass":["sort"],"deadline":"propose","estimate":12,"steps":[{"id":"sort","title":"File notes","state":"doing","estimate":12,"makes":["folders"]}]}`
+	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, plan})
+	reading, err := world.harness.Deadline(agent.id, agent.run.Id())
+	if err != nil || reading.Source != HarnessDeadlineProposal || reading.EstimateMinutes != 15 || !reading.Due.Equal(now.Add(30*time.Minute)) {
+		t.Fatalf("proposal %+v, %v", reading, err)
+	}
+	initial := agent.deadlineMeter(now.Add(8 * time.Minute))
+	if text := initial.text(); text != "8 of 30 min · first pass 0 of 1 · about 15 min for it" {
+		t.Fatalf("meter %s", text)
+	}
+	extended, err := world.harness.ChangeDeadline(t.Context(), agent.id, agent.run.Id(), HarnessDeadlineChange{Extend: 15 * time.Minute})
+	if err != nil || !extended.Due.Equal(now.Add(45*time.Minute)) || initial.Window != 30 || extended.Source != HarnessDeadlinePerson {
+		t.Fatalf("extended %+v, earlier %+v, %v", extended, initial, err)
+	}
+	removed, err := world.harness.ChangeDeadline(t.Context(), agent.id, agent.run.Id(), HarnessDeadlineChange{Remove: true})
+	if err != nil || !removed.Due.IsZero() || agent.deadlineMeter(now) != nil {
+		t.Fatalf("removed %+v, %v", removed, err)
+	}
+	if _, err := world.harness.ChangeDeadline(t.Context(), agent.id, agent.run.Id(), HarnessDeadlineChange{}); err == nil {
+		t.Fatal("omitted action removed a deadline")
+	}
+	harnessWorkPrompt(t, world, agent, [3]string{"long", AgentToolWorkPlan, strings.ReplaceAll(plan, ":12", ":180")})
+	reading, err = world.harness.Deadline(agent.id, agent.run.Id())
+	if err != nil || !reading.Due.Equal(now.Add(4*time.Hour)) {
+		t.Fatalf("proposal cap %+v, %v", reading, err)
+	}
+}
+
+// DUE-3, DUE-6 and DUE-9. Finalize and wrap-up are enforced on the host,
+// and the phase-only framing cannot bypass either limit.
+func TestHarnessDeadlineTiersAndLaterCutoff(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	start := world.clock.Now()
+	agent.startDeadline(&harnessInput{requested: start, text: "in one hour", origin: HarnessPersonOrigin()})
+	later := AgentWorkStep{Id: "polish", Pass: AgentWorkLater, Estimate: 15}
+	if err := agent.canStartStep(later, agent.deadlineSnapshot(start), start); err == nil {
+		t.Fatal("later work started before the first pass")
+	}
+	agent.deadline.lock.Lock()
+	agent.deadline.current.FirstReady = start.Add(20 * time.Minute)
+	agent.deadline.lock.Unlock()
+	at := start.Add(30 * time.Minute)
+	if err := agent.canStartStep(later, agent.deadlineSnapshot(at), at); err == nil {
+		t.Fatal("later work would overrun finalize")
+	}
+	later.Estimate = 10
+	if err := agent.canStartStep(later, agent.deadlineSnapshot(at), at); err != nil {
+		t.Fatal(err)
+	}
+	for minute, phase := range map[int]string{42: "finalize", 54: "wrap-up", 60: "stop"} {
+		now := start.Add(time.Duration(minute) * time.Minute)
+		reading := agent.deadlineSnapshot(now)
+		if reading.Phase != phase || agent.canStartStep(later, reading, now) == nil {
+			t.Fatalf("minute %d: %+v", minute, reading)
+		}
+	}
+	agent.controls.DeadlineClock = "phase"
+	if got := agent.deadlineMeter(start.Add(54 * time.Minute)).text(); got != "wrap-up" {
+		t.Fatal(got)
+	}
+	for span, window := range map[time.Duration]time.Duration{5 * time.Minute: time.Minute, 4 * time.Hour: 10 * time.Minute} {
+		reading, err := agent.changeDeadline(start, HarnessDeadlineChange{Due: start.Add(span)})
+		if err != nil || reading.Due.Sub(reading.WrapAt) != window {
+			t.Fatalf("%v: %+v, %v", span, reading, err)
+		}
+	}
+}
+
+// DUE-10. A grace is a single interval for the known remaining critical
+// path. Missing outputs, investigations and excessive work fail closed.
+func TestHarnessDeadlineGraceKnownPath(t *testing.T) {
+	for _, task := range []struct {
+		title   string
+		minutes int
+		makes   string
+		grace   bool
+	}{
+		{title: "update tests", minutes: 7, makes: "login_test.go", grace: true},
+		{title: "find why tests flake", minutes: 7, makes: "notes", grace: false},
+		{title: "update tests", minutes: 14, makes: "login_test.go", grace: false},
+		{title: "update tests", minutes: 7, grace: false},
+	} {
+		world, value := newHarnessWorkEventWorld(t, nil)
+		agent := value.(*harnessAgent)
+		start := world.clock.Now()
+		agent.startDeadline(&harnessInput{requested: start, text: "in 40 minutes", origin: HarnessPersonOrigin()})
+		step := AgentWorkStep{Id: "tests", Title: task.title, Estimate: task.minutes, State: AgentWorkDoing}
+		if task.makes != "" {
+			step.Makes = []string{task.makes}
+		}
+		work := &agent.run.work
+		work.stateLock.Lock()
+		work.current = &agentWorkGoal{goal: "login", steps: []agentWorkStepState{{step: step}}}
+		work.stateLock.Unlock()
+		world.clock.Advance(40 * time.Minute)
+		end := agent.deadlineBoundary(t.Context())
+		reading := agent.deadlineSnapshot(world.clock.Now())
+		if !task.grace {
+			if end == nil || !reading.GraceEnd.IsZero() {
+				t.Fatalf("unexpected grace for %+v: %+v", task, reading)
+			}
+			continue
+		}
+		if end != nil || reading.Phase != "Overdue" || !reading.GraceEnd.Equal(start.Add(50*time.Minute)) {
+			t.Fatalf("grace %+v, end %+v", reading, end)
+		}
+		world.clock.Advance(10 * time.Minute)
+		if agent.deadlineBoundary(t.Context()) == nil {
+			t.Fatal("grace repeated")
+		}
+	}
+}
+
+// DUE-4 and DUE-5. A real work plan and a real file mutation precede
+// independent checks. The later change is admitted only as a follow-up.
+func TestHarnessDeadlineDeliversBeforeLaterItem(t *testing.T) {
+	var notices atomic.Int64
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+	}, &HarnessArgs{FirstPassWake: func() { notices.Add(1) }})
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	const plan = `{"goal":"Prepare the report","done":"The report parses","first_pass":["report"],"estimate":8,"deadline":"20 minutes","later":[{"text":"Index","kind":"do","why":"navigation"},{"text":"Archive","kind":"offer","why":"backup"}],"steps":[{"id":"report","title":"Report","state":"doing","makes":["report.json"],"estimate":8},{"id":"index","title":"Index","state":"todo","pass":"later","estimate":1,"makes":["index.json"]}]}`
+	world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}),
+		harnessToolsCall([3]string{"write-report", "write", `{"path":"report.json","content":"{}"}`}),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, strings.Replace(plan, `"state":"doing"`, `"state":"done"`, 1)}),
+		harnessTextCall("The report is ready."),
+		harnessTextCall(`[{"criterion":"report parses","met":true,"evidence":"{}"}]`),
+		harnessToolsCall([3]string{"write-index", "write", `{"path":"index.json","content":"[]"}`}),
+		harnessTextCall("The index is ready."),
+	)
+	harnessPromptIdle(t, agent, "Prepare the report in 20 minutes")
+	events := log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := world.router.made()
+	if len(calls) != 7 {
+		t.Fatalf("expected six model turns and one independent check, got %d calls", len(calls))
+	}
+	check, err := json.Marshal(calls[4].Messages)
+	if err != nil || len(calls[4].Tools) != 0 || !strings.Contains(string(check), "Grade the result.") || !strings.Contains(string(check), "report.json") {
+		t.Fatalf("unexpected first-pass check %s, %v", check, err)
+	}
+	if result := testHarnessAskToolText(t, calls[6], "write-index"); !strings.Contains(result, "Successfully wrote") {
+		t.Fatalf("index write failed: %s", result)
+	}
+	green, later := 0, 0
+	for i, event := range events {
+		switch event.Type {
+		case HarnessEventFirstPass:
+			var result HarnessPassResult
+			var run string
+			if !event.Decode("run", &run) || run != agent.run.Id().String() || event.Agent != agent.id.String() {
+				t.Fatalf("notice crossed run or agent: %s %s", run, event.Agent)
+			}
+			if green != 0 || !event.Decode("first_pass", &result) || !result.Notice || result.Stage != "delivered" || result.Checkpoint == "" || world.journal.node(agent.run.Id(), result.Checkpoint) == nil {
+				t.Fatalf("delivery %+v", result)
+			}
+			green = i
+		case HarnessEventLaterStep:
+			var result HarnessPassResult
+			if !event.Decode("later_step", &result) || result.Stage != "kept" {
+				t.Fatalf("later %+v", result)
+			}
+			later = i
+		}
+	}
+	if green == 0 || green >= later || notices.Load() != 1 {
+		t.Fatalf("first=%d later=%d notices=%d calls=%d", green, later, notices.Load(), len(world.router.made()))
+	}
+	for name, want := range map[string]string{"report.json": "{}", "index.json": "[]"} {
+		data, _, err := agent.workspace.ReadFile(name, agent.workspace.CapByteCount())
+		if err != nil || string(data) != want {
+			t.Fatalf("%s returned %q, %v", name, data, err)
+		}
+	}
+}
+
+// A failed later item never lands on top of the verified state, including
+// a candidate that silently replaces one of the original checks.
+func TestHarnessDeadlineLaterRollback(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	agent.startAmplifier()
+	for name, text := range map[string]string{"out.json": "{}", "base_test.go": "package p"} {
+		if _, err := agent.workspace.WriteFile(name, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := agent.freezeChecks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for i, defect := range []string{"syntax", "changed test", "past limit"} {
+		if err := agent.openLaterWorkspace(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		agent.delivery.laterActive = i + 1
+		w := agent.checkingWorkspace()
+		if w == agent.workspace {
+			t.Fatal("later candidate shared the delivery")
+		}
+		content := "[]"
+		if defect == "syntax" {
+			content = "["
+		}
+		if _, err := w.WriteFile("out.json", []byte(content)); err != nil {
+			t.Fatal(err)
+		}
+		agent.amplifier.files["out.json"] = true
+		if defect == "changed test" {
+			if _, err := w.WriteFile("base_test.go", []byte("package q")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if defect == "past limit" {
+			world.clock.Advance(time.Hour)
+		}
+		if err := agent.finishLater(t.Context(), "", false); err != nil {
+			t.Fatal(err)
+		}
+		if result := agent.delivery.results[i]; result.Stage != "tried, not kept" || result.Checkpoint == "" || !strings.Contains(result.Branch, "/tried/") {
+			t.Fatalf("%s: %+v", defect, result)
+		}
+		if data, _, err := agent.workspace.ReadFile("out.json", agent.workspace.CapByteCount()); err != nil || string(data) != "{}" {
+			t.Fatalf("%s touched original %q %v", defect, data, err)
+		}
+	}
+}
+
+// DUE-15. A priced later call that would fit the nominal budget must
+// leave the final checks' reserve unspent, without opening a ledger hold.
+func TestHarnessDeadlineReservesFinalCheckRoom(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	cap := uint64(harnessRunBudgetTestWorstCase)
+	newAgent := func(later bool) *harnessAgent {
+		return world.agent(t, &HarnessAgentSpec{laterStep: later, Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: cap}}).(*harnessAgent)
+	}
+	first, later := newAgent(false), newAgent(true)
+	selection := &InferCatalogResolution{Name: harnessTestModel, Entry: testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)}
+	hold, refused := first.admitRunBudget(selection)
+	if refused != nil || hold == nil {
+		t.Fatalf("first pass lost its budget: %v", refused)
+	}
+	hold.release()
+	if hold, refused = later.admitRunBudget(selection); hold != nil || refused == nil || refused.Reason != InferQuotaReasonBudget {
+		t.Fatalf("later budget admission: %v %v", hold, refused)
+	}
+	if world.runBudgets.holds() != 0 || world.runBudgets.room(later.run.Id(), cap) != cap {
+		t.Fatal("a refused later call charged the ledger")
+	}
+}
+
+// An independent read still uses the selected checkout. Neither fresh
+// dispatch nor a parked call can shed the person's planning restriction.
+func TestHarnessDeadlineLoopCallPreservesPlan(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	agent.stateLock.Lock()
+	agent.planning.required = true
+	agent.enclaveDir = "/tmp/ur-attempt-test"
+	agent.stateLock.Unlock()
+	call := agent.newLoopCall(agent.run, &HarnessPiToolCall{Id: "original", Name: "write"})
+	if !call.planFirst || call.enclaveDir != "/tmp/ur-attempt-test" || call.workspace != agent.workspace {
+		t.Fatal("the approved workspace or planning gate changed")
+	}
+	agent.stateLock.Lock()
+	agent.planning.required = false
+	agent.enclaveDir = ""
+	agent.stateLock.Unlock()
+	next := agent.newLoopCall(agent.run, &HarnessPiToolCall{Id: "original", Name: "write"})
+	if next.planFirst || next.enclaveDir != "" || !call.planFirst || call.enclaveDir == "" {
+		t.Fatal("one invocation changed another's planning snapshot")
+	}
+}
+
+// Check native provenance separately from a flagged run, and use the
+// verified sequence when two deliveries arrive in reverse order.
+func TestHarnessDeadlineReopenOrderAndTrust(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	runId := agent.run.Id()
+	now := world.clock.Now()
+	node := func(run Id, revision uint64) *HarnessJournalNode {
+		reading := HarnessDeadline{Run: run, Requested: now, Due: now.Add(time.Duration(revision) * time.Hour),
+			Source: HarnessDeadlinePerson, Revision: revision}
+		data, err := json.Marshal(reading)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), "", now, harnessDeadlineEntry, data)
+		return &HarnessJournalNode{AgentId: agent.id, RunId: runId, Tainted: true, Entry: entry, recordSequence: revision}
+	}
+	restore := func(nodes ...*HarnessJournalNode) (*harnessAgent, error) {
+		recovered := &harnessAgent{harness: world.harness, id: agent.id, run: agent.run}
+		return recovered, recovered.restoreDeadline(nodes)
+	}
+	first, second := node(runId, 1), node(runId, 2)
+	recovered, err := restore(second, first)
+	if err != nil || recovered.deadline.current.Revision != 2 || !recovered.deadline.current.Due.Equal(now.Add(2*time.Hour)) {
+		t.Fatalf("tainted run lost its native deadline: %+v, %v", recovered.deadline.current, err)
+	}
+	untrusted, foreign, reversed := node(runId, 3), node(runId, 3), node(runId, 1)
+	untrusted.Untrusted = true
+	foreign.untrustedAccounting = true
+	reversed.recordSequence = 3
+	for _, bad := range []*HarnessJournalNode{untrusted, foreign, node(NewId(), 3), reversed, second} {
+		if _, err := restore(first, second, bad); !errors.Is(err, ErrHarnessReopenUnread) {
+			t.Fatalf("invalid native deadline reopened: %v", err)
+		}
+	}
+}
+
+// A previous goal cannot release an item's first write on the next
+// person prompt. The same update succeeds on a fresh, complete plan.
+func TestHarnessDeadlineFirstWriteNativeItems(t *testing.T) {
+	world, agent := newHarnessWorkEventWorld(t, nil)
+	const plan = `{"goal":"Review boxes","done":"Report each box","first_pass":["box"],"deadline":"in an hour","steps":[{"id":"box","title":"Review","state":"doing"}]}`
+	const report = `{"step":"box","items":[{"id":"a","name":"First box","state":"done"}]}`
+	harnessWorkPrompt(t, world, agent, [3]string{"prior", AgentToolWorkPlan, plan})
+	harnessWorkPrompt(t, world, agent, [3]string{"refused", AgentToolWorkItems, report})
+	calls := world.router.made()
+	if len(calls) != 4 || !strings.Contains(testHarnessAskToolText(t, calls[3], "refused"), "first_pass") {
+		t.Fatalf("the previous plan released an item update on a new prompt, %d calls", len(calls))
+	}
+	current, err := world.harness.WorkState(agent.Id(), agent.Run().Id())
+	if err != nil || current == nil || current.Revision != 1 {
+		t.Fatalf("the refused update affected the plan: %+v, %v", current, err)
+	}
+	harnessWorkPrompt(t, world, agent, [3]string{"current", AgentToolWorkPlan, plan},
+		[3]string{"accepted", AgentToolWorkItems, report})
+	page, err := world.harness.WorkItems(agent.Id(), agent.Run().Id(), HarnessWorkItemQuery{Step: "box"})
+	if err != nil || page == nil || len(page.Items) != 1 || page.Items[0].Id != "a" {
+		t.Fatalf("a complete first plan did not release the item: %+v, %v", page, err)
+	}
+}

@@ -25,9 +25,9 @@
 //     non-empty envelope within EnvelopeMaxByteCount (invalid, reason request): a missing, repeated, padded,
 //     non-canonical or oversized header refuses before it is decoded, and an oversized envelope before the stream
 //     opens;
-//  3. the caller's admission of the header's exact selection, asked once before the stream opens, so a refusal is an
-//     ordinary answer (capacity);
-//  4. the stream: computeTeeBroker.invoke spends the one grant the header names, holds, sends the envelope unread to the
+//  3. the caller's admission of the exact selection, one-use grant and both holds before the stream opens.
+//     A short account answers capacity with the retry time. A payment pause releases the holds before dispatch.
+//  4. the stream: computeTeeBroker.invoke sends the envelope unread to the
 //     signed invoke route alone, relays the provider's answer (a streamed call's frames byte for byte; a buffered
 //     call's answer read whole within AnswerMaxByteCount as one e2e_buffered event of its unpadded base64url, QD-1832)
 //     and settles from the provider's authenticated usage; then, and only then, the one ur_usage event with the
@@ -47,6 +47,7 @@ package computeservice
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"math"
 	"net/http"
@@ -136,6 +137,10 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 		return
 	}
 	stale := &ComputeRefusal{Code: ComputeRefusalCatalogStale, Reason: ComputeTeeStalePolicy}
+	if refusal := engine.paymentPause(request.Ctx); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
 	broker := engine.teeRouteBroker(request.Ctx, caller, tee)
 	if broker == nil {
 		request.RefuseCode(ComputeRefusalCapacity)
@@ -220,6 +225,10 @@ func serveComputeInferTee(request *ComputeRequest) {
 		request.Refuse(invalid)
 		return
 	}
+	if refusal := engine.paymentPause(request.Ctx); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
 	broker := engine.teeRouteBroker(request.Ctx, caller, tee)
 	if broker == nil {
 		request.RefuseCode(ComputeRefusalCapacity)
@@ -229,10 +238,31 @@ func serveComputeInferTee(request *ComputeRequest) {
 		request.Refuse(broker.capacity())
 		return
 	}
+	ctx, cancel := context.WithTimeout(request.Ctx, broker.settings.InvokeTimeout)
+	defer cancel()
+	admitted, refusal, err := broker.admitInvocation(ctx, tee, header, parsed.GetEnvelope(), request)
+	if refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
+	if err != nil {
+		// Spent, unknown and ambiguous grants retain the same empty response, with no retry signal.
+		_ = downstream.serve(func(*ComputeStream) error { return err })
+		return
+	}
+	// An opening flush failure leaves both reservations with this handler. Once invoke takes
+	// ownership, its durable dispatch record alone decides whether to release or reconcile.
+	defer func() {
+		if admitted != nil {
+			_ = broker.beforeSend(ctx, admitted.op, true)
+		}
+	}()
 	var charge *computeTeeCharge
-	err := downstream.serve(func(stream *ComputeStream) error {
+	err = downstream.serve(func(stream *ComputeStream) error {
+		attempt := admitted
+		admitted = nil
 		var err error
-		charge, err = broker.invoke(request.Ctx, tee, header, parsed.GetEnvelope(), stream)
+		charge, err = broker.invoke(ctx, attempt, stream)
 		if err != nil {
 			return err
 		}

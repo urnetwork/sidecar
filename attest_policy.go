@@ -282,6 +282,8 @@ type ComputePolicyModel struct {
 	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Measured amplifier settings travel with the signed row.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 }
@@ -389,6 +391,8 @@ type ComputePolicyDirectModel struct {
 	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Measured amplifier settings travel with the signed row.
+	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
 	// The aliases its gate recorded.
@@ -673,6 +677,9 @@ func (self *computePolicyJsonWalk) value(target reflect.Type, path string, depth
 	}
 	for target.Kind() == reflect.Pointer {
 		target = target.Elem()
+	}
+	if target == reflect.TypeFor[HarnessTeacherPack]() {
+		target = reflect.TypeFor[HarnessTeacherContent]()
 	}
 	if target == reflect.TypeFor[HarnessSwitch]() {
 		target = reflect.TypeFor[bool]()

@@ -443,3 +443,16 @@ func TestSearchSignerCheckDayAroundMidnight(t *testing.T) {
 		t.Fatalf("the day after midnight came to %+v, %v", result, err)
 	}
 }
+
+// The existing search payer cannot ask its independent funder for a refill during an operator stop.
+func TestSearchSignerRefillRefused(t *testing.T) {
+	funder := &testFloatFunder{}
+	world := newTestFloatWorld(t, funder, 10_000)
+	if _, err := world.world.Signer().OperatorStop(world.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	result := testRefill(t, world)
+	if _, calls := funder.made(); !result.Stopped || result.Withdrawals != 0 || calls != 0 {
+		t.Fatalf("refill during stop %+v with %d calls", result, calls)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -47,8 +48,12 @@ type Program struct {
 	Inputs         []ProgramInput
 	Template       *ProgramTemplate `json:"template,omitempty"`
 	DeclaredWork   *AgentWorkPlan   `json:"-"`
-	Trusted        bool
-	Favorite       bool
+	// From the actual start, after any signed schedule window.
+	Deadline time.Duration `json:"-"`
+	// An open-ended program's bound from each individual arrival.
+	ItemDeadline time.Duration `json:"-"`
+	Trusted      bool
+	Favorite     bool
 }
 
 // One agent in the definition and the short role the graph displays.
@@ -98,6 +103,9 @@ func (self *Program) validateDefinition(settings *ProgramSettings) error {
 	if _, err := self.templateBytes(settings); err != nil {
 		return err
 	}
+	if err := self.checkDeadlines(); err != nil {
+		return err
+	}
 	if self.Kind == ProgramKindDerived && self.Parent == nil ||
 		self.Parent != nil && (*self.Parent == (Id{}) || *self.Parent == self.Id) {
 		return fmt.Errorf("%w: invalid parent", ErrProgramInvalid)
@@ -128,6 +136,17 @@ func (self *Program) validateDefinition(settings *ProgramSettings) error {
 		agentNames[spec.Name] = true
 		if strings.TrimSpace(spec.Model) == "" || !programPlainText(spec.Model, false) || !utf8.ValidString(spec.Instructions) {
 			return fmt.Errorf("%w: invalid agent model or instructions", ErrProgramInvalid)
+		}
+		if spec.MentorLabelAcknowledged && spec.Mentor == "" || spec.Mentor == spec.Model || spec.Fallback == spec.Model {
+			return fmt.Errorf("%w: invalid mentor or fallback", ErrProgramInvalid)
+		}
+		for _, model := range []string{spec.Mentor, spec.Fallback} {
+			if model != "" && (!programPlainText(model, false) || strings.TrimSpace(model) == "") {
+				return fmt.Errorf("%w: invalid mentor or fallback model", ErrProgramInvalid)
+			}
+		}
+		if spec.Test != "" && (spec.Profile != HarnessProfileEnclave || !programPlainText(spec.Test, false)) {
+			return fmt.Errorf("%w: invalid enclave test command", ErrProgramInvalid)
 		}
 		if spec.Profile != HarnessProfileLocal && spec.Profile != HarnessProfileEnclave {
 			return fmt.Errorf("%w: invalid agent profile", ErrProgramInvalid)

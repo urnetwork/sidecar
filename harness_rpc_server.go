@@ -20,6 +20,7 @@ const harnessRpcManageRefusal = "this session may not manage this Harness"
 type HarnessRpcServer struct {
 	harness             *Harness
 	authorizeListAgents HarnessRpcListAgentsAuthorize
+	authorizeHosts      HarnessRpcListAgentsAuthorize
 }
 
 // Binds a receiving server to its local Harness and the transport's list authorization.
@@ -98,10 +99,13 @@ func (self *HarnessRpcServer) mayListAgents(ctx context.Context, link HarnessAtt
 	return open && ctx.Err() == nil
 }
 
-// Answers only the parameterless list request. Other operations stay behind their own future grants.
+// Parameterless list and host requests have separate grants.
 func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *HarnessRpcCodec, peer Id, command *HarnessRpcCommand) error {
 	refuse := func(message string) error {
 		return codec.WriteResponse(NewHarnessRpcFailure(command.Id, command.Type, message))
+	}
+	if command.Type == HarnessRpcHosts {
+		return self.serveHosts(ctx, codec, peer, command)
 	}
 	if command.Type != HarnessRpcListAgents {
 		return refuse("this Harness management operation is unavailable")
@@ -151,4 +155,47 @@ func (self *HarnessRpcCodec) RefuseHello(message string) error {
 	}
 	self.WriteResponse(NewHarnessRpcFailure(id, commandType, message))
 	return self.end(ErrHarnessRpcRefused)
+}
+
+// A native host opts into reporting before serving. List permission alone
+// never discloses capacity, even on an admitted management connection.
+func (self *HarnessRpcServer) AllowHosts(authorize HarnessRpcListAgentsAuthorize) {
+	self.authorizeHosts = authorize
+}
+
+// Both the original list grant and the current host grant are required.
+func (self *HarnessRpcServer) mayReadHosts(ctx context.Context, codec *HarnessRpcCodec, peer Id) bool {
+	header := codec.Header()
+	return self.authorizeHosts != nil && codec.Mode() == HarnessRpcModeManage &&
+		header.Mode == HarnessAttachModeCarried && header.SidecarId == peer &&
+		harnessOriginCheck(header.Origin) == nil && header.Origin.Kind == HarnessOriginPerson &&
+		self.authorizeHosts(ctx, codec.link, peer, self.harness) == nil && self.mayListAgents(ctx, codec.link, peer)
+}
+
+// Read the local host only. There is no fan-out, path or selectable target.
+func (self *HarnessRpcServer) serveHosts(ctx context.Context, codec *HarnessRpcCodec, peer Id, command *HarnessRpcCommand) error {
+	refuse := func() error {
+		return codec.WriteResponse(NewHarnessRpcFailure(command.Id, command.Type, harnessRpcManageRefusal))
+	}
+	if len(command.fields) != 0 || harnessOriginCheck(command.Origin) != nil ||
+		command.Origin.Kind != HarnessOriginPerson || !self.mayReadHosts(ctx, codec, peer) {
+		return refuse()
+	}
+	sample, err := self.harness.hosts.localSample(ctx)
+	if err != nil {
+		return refuse()
+	}
+	response, err := NewHarnessRpcSuccess(command.Id, command.Type, sample)
+	if err != nil {
+		return refuse()
+	}
+	data, err := response.MarshalJSON()
+	if err != nil || !self.mayReadHosts(ctx, codec, peer) {
+		return refuse()
+	}
+	err = codec.writeLine(data)
+	if errors.Is(err, ErrHarnessRpcLineTooLong) {
+		return refuse()
+	}
+	return err
 }

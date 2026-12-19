@@ -56,6 +56,8 @@ const (
 
 // What a call returns (§7.5).
 type HarnessToolResult struct {
+	// The local file actually changed by a native write, edit or patch.
+	writtenPath string
 	// What the model reads.
 	Text string
 	// Structured JSON for the UI: a diff, a terminal transcript, a file listing.
@@ -107,19 +109,29 @@ var (
 // the call's id, Emit for the tool's cards and Ask for a ui_request, and whether a person watches. Built by the loop
 // for each call; safe for concurrent use.
 type HarnessCall struct {
-	job *harnessJob
 	// Only the exact successful tool execution transfers these links.
-	files      atomic.Pointer[fileCallActivity]
-	run        *HarnessRun
-	agentId    Id
-	agentName  string
-	profile    HarnessProfile
-	toolCallId string
-	toolName   string
-	emit       func(event *HarnessEvent) error
-	ask        func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
-	attached   func() bool
-	workspace  *harnessWorkspace
+	files atomic.Pointer[fileCallActivity]
+	// Only a native remake sets this id. The model may reuse its own call id.
+	parkedInvocation Id
+	timer            *harnessTimedAction
+	job              *harnessJob
+	readback         harnessReadback
+	// A plan-first turn may execute only reads.
+	planFirst     bool
+	enclaveDir    string
+	guidance      *harnessRepositoryGuidance
+	guidanceBytes int64
+	run           *HarnessRun
+	agentId       Id
+	agentName     string
+	profile       HarnessProfile
+	toolCallId    string
+	toolName      string
+	emit          func(event *HarnessEvent) error
+	ask           func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
+	attached      func() bool
+	workspace     *harnessWorkspace
+	// Gates apply to calls from a turn, after tool admission.
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
 	// Whether the loop parks the call once its action waits for a person (harness_wait_park.go), nil for never.
@@ -137,6 +149,7 @@ type HarnessCall struct {
 	resumingTier string
 	dialogAnswer *harnessDialogAnswer
 	// Frozen from this run's strength and per-model measurements before the call.
+	taught        HarnessTeacherPack
 	parseGates    bool
 	commandSyntax bool
 	// the O tier's gate outcome, set by the before-hook before Execute
@@ -343,6 +356,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if err != nil {
 		return nil, err
 	}
+	if call.planFirst && tier != HarnessToolTierRead {
+		return nil, errHarnessPlanning
+	}
 	if ctx.Value(harnessReadOnlyKey{}) != nil && tier != HarnessToolTierRead {
 		return nil, ErrHarnessToolTierInvalid
 	}
@@ -350,6 +366,11 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		return nil, ErrHarnessToolUngated
 	}
 	call.tier = tier
+	if call.agent != nil && call.resumingTier == "" {
+		if err := call.agent.deadlineTool(tier, spec, tool); err != nil {
+			return nil, err
+		}
+	}
 	if call.run != nil && call.run.scheduleRestricted {
 		// The durable restriction survives a restart even when there is
 		// no active claim. Then no caller can use a standing permission.
@@ -360,8 +381,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		}
 		ctx = harnessCallContext(ctx, call)
 	}
-	ctx, done := harnessObserveToolWork(ctx, call)
-	defer done()
+	if err := call.waitForFileEdit(ctx, tool, args); err != nil {
+		return nil, err
+	}
 	if tier == HarnessToolTierOutward {
 		call.gated.Store(true)
 		outward, ok := tool.(HarnessOutwardTool)
@@ -387,12 +409,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if update == nil {
 		update = func(*HarnessToolUpdate) {}
 	}
-	if call.job != nil {
-		if err := call.job.begin(ctx); err != nil {
-			return nil, err
-		}
-	}
-	result, err := tool.Execute(harnessCallContext(ctx, call), call.toolCallId, args, update)
+	result, err := call.executeOnHost(ctx, tool, args, update)
 	if call.parkedRequest != nil {
 		return nil, call.parkedRequest
 	}

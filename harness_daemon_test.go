@@ -105,7 +105,7 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		if !method.Network {
 			t.Errorf("%s acts on no one network", method.Name)
 		}
-		wantConfirm := method.Name == HarnessDaemonMethodRespondUi || method.Name == HarnessDaemonMethodRespondQuestion || method.Name == HarnessDaemonMethodClose
+		wantConfirm := method.Name == HarnessDaemonMethodDeadline || method.Name == HarnessDaemonMethodMemory || method.Name == HarnessDaemonMethodMentor || method.Name == HarnessDaemonMethodRespondUi || method.Name == HarnessDaemonMethodRespondQuestion || method.Name == HarnessDaemonMethodClose
 		if method.Confirm != wantConfirm {
 			t.Errorf("%s: Confirm %t", method.Name, method.Confirm)
 		}
@@ -118,8 +118,8 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 			t.Errorf("%s with no Sidecar: %v", method.Name, err)
 		}
 	}
-	want := []string{HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
-		HarnessDaemonMethodRespondUi, HarnessDaemonMethodRespondQuestion, HarnessDaemonMethodModelSwitch, HarnessDaemonMethodClose}
+	want := []string{HarnessDaemonMethodMemory, HarnessDaemonMethodMentor, HarnessDaemonMethodAgent, HarnessDaemonMethodPrompt, HarnessDaemonMethodEvents, HarnessDaemonMethodWorkEarlier,
+		HarnessDaemonMethodRespondUi, HarnessDaemonMethodRespondQuestion, HarnessDaemonMethodDeadline, HarnessDaemonMethodModelSwitch, HarnessDaemonMethodClose}
 	if !slices.Equal(names, want) {
 		t.Fatalf("methods %v, want %v", names, want)
 	}
@@ -647,7 +647,8 @@ func TestHarnessDaemonWorkClearKeepsMeasuredActivity(t *testing.T) {
 				return nil, ctx.Err()
 			}
 		}}
-	ask := &harnessTestTool{name: askName, tier: HarnessToolTierWrite,
+	// The fixture only asks a question. It never edits the cleared workspace.
+	ask := &harnessTestTool{name: askName, tier: HarnessToolTierRead,
 		execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 			call, _ := HarnessCallFromContext(ctx)
 			_, err := call.Ask(ctx, &HarnessUiRequest{Method: HarnessUiConfirm, Message: "Proceed?"})
@@ -753,6 +754,31 @@ func TestHarnessDaemonWorkClearKeepsMeasuredActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(AgentStateIdle, false)
+}
+
+// A question can still run after the person clears the plan. A write needs a new first pass.
+func TestHarnessDaemonWorkClearRefusesWrite(t *testing.T) {
+	write := harnessLoopTool("edit", "", HarnessToolTierWrite, func(context.Context, []byte) (*HarnessToolResult, error) {
+		t.Error("a write reached execution after the plan was cleared")
+		return nil, ErrHarnessRunInvalid
+	})
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], write.Name: write,
+	}, nil)
+	agent := world.agent(t, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	harnessWorkPrompt(t, world, agent,
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Review entries","steps":[]}`},
+		[3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
+	harnessWorkPrompt(t, world, agent, [3]string{"blocked", "edit", `{"path":"notes"}`})
+	calls := world.router.made()
+	if len(calls) != 4 || !strings.Contains(testHarnessAskToolText(t, calls[3], "blocked"), "first_pass") {
+		t.Fatalf("expected a fresh plan before editing, got %d calls", len(calls))
+	}
+	state, err := world.harness.WorkState(agent.Id(), agent.Run().Id())
+	if err != nil || state == nil || state.Revision != 2 || state.Work != nil {
+		t.Fatalf("the refused write changed the cleared plan: %+v, %v", state, err)
+	}
 }
 
 // History pages require the person's confirmation and an exact agent/run pair.
@@ -874,8 +900,8 @@ func TestHarnessRunStaysOpenAfterViewCloses(t *testing.T) {
 	methods := newTestHarnessDaemonMethods(world, nil)
 	session := make(chan struct{})
 	view := &testHarnessCaller{pid: 100, confirmed: true, session: session}
-	agent, agentReply := testHarnessDaemonAgent(t, world, methods, view, &HarnessAgentParams{Name: "keeper", Model: harnessTestModel})
-	if !agentReply.Created || agentReply.Name != "keeper" {
+	agent, agentReply := testHarnessDaemonAgent(t, world, methods, view, &HarnessAgentParams{Name: "keeper", Task: "files", Model: harnessTestModel})
+	if !agentReply.Created || agentReply.Name != "keeper" || agentReply.Task != "files" {
 		t.Fatalf("agent %+v", agentReply)
 	}
 	runId := agent.Run().Id()
@@ -913,7 +939,7 @@ func TestHarnessRunStaysOpenAfterViewCloses(t *testing.T) {
 	// a later view finds the run by name and drives it on
 	next := &testHarnessCaller{pid: 100, confirmed: true}
 	found, foundReply := testHarnessDaemonAgent(t, world, methods, next, &HarnessAgentParams{Name: "keeper"})
-	if foundReply.Created || found.Id() != agent.Id() {
+	if foundReply.Created || found.Id() != agent.Id() || foundReply.Task != "files" {
 		t.Fatalf("the later view reached %+v", foundReply)
 	}
 	world.router.script(harnessTextCall("still here"))
@@ -1111,5 +1137,41 @@ func TestHarnessUntrustedSteerTaintsWhenQueued(t *testing.T) {
 	})
 	if !fenced {
 		t.Errorf("the injected steer read as %q", texts)
+	}
+}
+
+// A clock can only be changed by a person looking at that run's current card.
+func TestHarnessDaemonDeadlineRefusesStaleOrAgentActions(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil)
+	world.router.script(harnessTextCall("Ready"))
+	harnessPromptIdle(t, agent, "Please finish in 20 minutes")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	method := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})[HarnessDaemonMethodDeadline]
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	params := &HarnessDeadlineParams{Agent: agent.Id().String()}
+	clock := &HarnessDeadline{}
+	if err := person.call(method, params, clock); err != nil || clock.Run != agent.Run().Id() || clock.Revision == 0 {
+		t.Fatalf("clock %+v, %v", clock, err)
+	}
+	params.Change = &HarnessDeadlineChange{Revision: clock.Revision, Extend: 15 * time.Minute}
+	params.Run = NewId()
+	if err := person.call(method, params, nil); err == nil {
+		t.Fatal("accepted a card from another run")
+	}
+	params.Run = clock.Run
+	for _, caller := range []*testHarnessCaller{{pid: 100}, {pid: 200, confirmed: true}} {
+		if err := caller.call(method, params, nil); !errors.Is(err, ErrHarnessPersonOnly) {
+			t.Fatalf("deadline caller %+v got %v", caller, err)
+		}
+	}
+	var changed HarnessDeadline
+	if err := person.call(method, params, &changed); err != nil || !changed.Due.Equal(clock.Due.Add(15*time.Minute)) {
+		t.Fatalf("change %+v, %v", changed, err)
+	}
+	if err := person.call(method, params, nil); err == nil {
+		t.Fatal("accepted a repeated extension")
 	}
 }

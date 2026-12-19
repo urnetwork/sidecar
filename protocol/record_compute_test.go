@@ -1,5 +1,5 @@
-// The version-5 action and approval extensions, read from the registered descriptors. The field numbers,
-// types and reservations in DESIGN-COMPUTE §§16.3, 23.9, 25.10, 27.9, 28.8 and 29.10 stay exact here as in
+// The version-5 action and approval extensions and attached context, read from their descriptors. Field numbers,
+// types and reservations in DESIGN-COMPUTE §§7.12, 16.3, 23.9, 25.10, 27.9, 28.8 and 29.10 stay exact here as in
 // the fence guard. The descriptor also keeps the version-6 publish fields from QD-1510.
 
 package protocol
@@ -219,13 +219,14 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 		28: "SIDECAR_ACTION_KIND_PROGRAM_SHARE",
 		29: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
 		30: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE",
+		32: "SIDECAR_ACTION_KIND_THREADS_FINISH",
 	}
 	for number, name := range wantKinds {
 		if SidecarActionKind_name[number] != name {
 			t.Errorf("kind %d is %q", number, SidecarActionKind_name[number])
 		}
 	}
-	if len(SidecarActionKind_name) != 31 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
+	if len(SidecarActionKind_name) != 32 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
 		t.Errorf("SidecarActionKind holds %d values", len(SidecarActionKind_name))
 	}
 }
@@ -260,11 +261,35 @@ func TestApprovalDecisionVersions2Through4Descriptor(t *testing.T) {
 
 // §27.9's AutoVerdict, field for field as its fence writes it.
 func TestAutoVerdictDescriptor(t *testing.T) {
+	if AutoRule_AUTO_RULE_HARNESS_RUN != 17 || AutoRule_AUTO_RULE_FLOOR != 18 || AutoRule_AUTO_RULE_UNTRUSTED_TARGET != 19 {
+		t.Error("the attached harness, support floor and untrusted target rules must remain distinct")
+	}
 	testComputeMessageFields(t, testRecordProtoPath, "AutoVerdict", 1, protowire.MaxValidNumber, []string{
 		"1 verdict uint32", "2 reason uint32", "3 score uint32", "4 threshold uint32", "5 model string",
 		"6 model_sha256 bytes", "7 inputs_sha256 bytes", "8 windows uint32", "9 run_count uint32", "10 day_count uint32",
 	})
 	if len(testComputeReserved(testComputeMessage(t, testRecordProtoPath, "AutoVerdict"))) != 0 {
 		t.Error("AutoVerdict reserves a number")
+	}
+}
+
+// A single vault-only object carries the requesting identity. The flat draft cannot reclaim a name or tag (QD-1989).
+func TestRecordAttachedRunDescriptor(t *testing.T) {
+	testComputeMessageFields(t, testRecordProtoPath, "ContextBody", 17, 21, []string{
+		"17 prompts repeated string", "18 run AttachedRun",
+	})
+	testComputeMessageFields(t, testRecordProtoPath, "AttachedRun", 1, protowire.MaxValidNumber, []string{
+		"1 thread_id bytes", "2 sidecar_id bytes", "3 member_id bytes", "4 agent string", "5 tainted bool",
+	})
+	message := testComputeMessage(t, testRecordProtoPath, "ContextBody")
+	for _, number := range []protoreflect.FieldNumber{19, 20, 21} {
+		if !message.ReservedRanges().Has(number) {
+			t.Errorf("unreserved context tag %d", number)
+		}
+	}
+	for _, name := range []protoreflect.Name{"run_thread", "asked_sidecar_id", "asked_agent_label", "asked_tainted"} {
+		if !message.ReservedNames().Has(name) {
+			t.Errorf("unreserved context name %s", name)
+		}
 	}
 }

@@ -460,3 +460,17 @@ func (self *harnessMemoryDirectory) ReadDir(count int) ([]fs.DirEntry, error) {
 	self.unread = self.unread[taken:]
 	return entries, nil
 }
+
+// Roll back one candidate creation while the caller still owns its path.
+func (self *harnessMemoryWorkspace) undoCreatedFile(held string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.removed {
+		return ErrHarnessWorkspaceRemoved
+	}
+	if entry := self.entries[held]; entry != nil && !entry.directory {
+		self.heldByteCount -= harnessMemoryEntryByteCount(held, entry)
+		delete(self.entries, held)
+	}
+	return nil
+}

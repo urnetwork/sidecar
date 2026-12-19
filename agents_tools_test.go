@@ -94,7 +94,7 @@ func TestHarnessWorkReportsUseTheCallingRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	test.world.router.script(harnessToolsCall(
-		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Private goal","steps":[{"id":"step","title":"<b>Plain text</b>","state":"doing"}]}`},
+		[3]string{"plan", AgentToolWorkPlan, `{"goal":"Private goal","done":"The item is checked","first_pass":["step"],"deadline":"propose","estimate":12,"steps":[{"id":"step","title":"<b>Plain text</b>","state":"doing","estimate":12,"makes":["item"]}]}`},
 		[3]string{"items", AgentToolWorkItems, `{"step":"step","items":[{"id":"item","name":"Private item","state":"done"}]}`},
 	), harnessTextCall("done"))
 	harnessPromptIdle(t, agent, "Keep track of this work")

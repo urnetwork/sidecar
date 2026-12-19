@@ -700,6 +700,9 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 		return nil, label, err
 	}
 	label := judgment.call.Label
+	if env.verifyOnly != nil && !harnessSameResource(env.verifyOnly, judgment.call) {
+		return nil, label, serviceRefusal(ServiceCodeRefused, nil, "no matching read for this change")
+	}
 	if err := self.admit(env, judgment.call, false); err != nil {
 		return nil, label, err
 	}
@@ -721,20 +724,27 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 	}
 	// as the run reads now: one that took taint while the token was fetched, or while its rates were taken, asks for
 	// approval
-	outward := env.writeNeedsReview(ctx, judgment.call)
+	readerTarget := func() bool { return env.readerTarget != nil && env.readerTarget(judgment.call) }
+	outward := env.writeNeedsReview(ctx, judgment.call) || readerTarget()
 	if !outward {
 		if err := self.admit(env, judgment.call, true); err != nil {
 			return nil, label, err
 		}
 		testHookBarrier("oauth_service_call.send.before", judgment.call.RepoId.String())
-		outward = env.writeNeedsReview(ctx, judgment.call)
+		outward = env.writeNeedsReview(ctx, judgment.call) || readerTarget()
 	}
 	if outward {
 		access.Clear()
 		result, err := self.writeOutward(ctx, env, judgment, arguments)
+		if err == nil {
+			self.verifyMutation(ctx, env, judgment.call, arguments, result)
+		}
 		return result, label, serviceUnavailableError(err, label, judgment.definition.Name)
 	}
 	result, err := self.writeNow(ctx, judgment, access, arguments)
+	if err == nil {
+		self.verifyMutation(ctx, env, judgment.call, arguments, result)
+	}
 	return result, label, serviceUnavailableError(err, label, judgment.definition.Name)
 }
 
@@ -833,9 +843,13 @@ func (self *ServiceComponent) writeOutward(ctx context.Context, env *ServiceTool
 	if matcher, err := self.secrets(); err == nil && matcher != nil {
 		secrets = matcher
 	}
+	reasons := env.requestReasons(ctx)
+	if len(reasons) == 0 && env.readerTarget != nil && env.readerTarget(call) {
+		reasons = []RunTaintReason{RunTaintUntrustedData}
+	}
 	stored, err := ServiceWriteAction(&ServiceWriteActionArgs{
 		Call:         call,
-		TaintReasons: env.requestReasons(ctx),
+		TaintReasons: reasons,
 		Secrets:      secrets,
 		Safety:       self.safety,
 	})

@@ -102,6 +102,8 @@ type Sidecar struct {
 	search atomic.Value
 	// Enrolled device's attached folders (§39.5). Other legs do not index host paths.
 	fileFolders atomic.Value
+	// File editors are held on enrolled devices only.
+	fileEditors atomic.Value
 	// Forwarding's setup for the app's VPN component, which a host installs (bridge_setup_forward.go). Held as any, as
 	// search is: the forwarding leg sets up nothing.
 	forwardingSetup atomic.Value
@@ -222,7 +224,12 @@ const (
 
 // One outward action on its way through §5.4's gate (I-8).
 type SidecarAction struct {
-	Kind SidecarActionKind
+	// Additional local refusal immediately before a fresh use. Never authorizes.
+	mayReserve func(Id) bool
+	// A typed value from a tainted reader selected this action's destination.
+	// Applies only to this action and never grants authority or changes its bytes.
+	readerTarget bool
+	Kind         SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.

@@ -13,6 +13,7 @@
 //	directory       every evs call on the team directory but evs_repos naming it and a search reading its index
 //	writes          evs_write and evs_delete on repos of kind config, mailcfg, secret and directory
 //	harness config  evs_write and evs_delete on a vault's harness/ path (QD-104)
+//	editor draft    every access to the person’s drafts in their vault
 //	mailbox vault   every evs and search call on a mailbox's vault/ family, its directory and shards as well as its
 //	                entries (QD-673)
 //	inbox settings  the member's private preferences in the mailbox (QD-1727)
@@ -141,6 +142,8 @@ const (
 	harnessGuardRowDirectory       = "directory"
 	harnessGuardRowWrites          = "writes"
 	harnessGuardRowHarnessConfig   = "harness config"
+	harnessGuardRowEditorDraft     = "editor draft"
+	harnessGuardRowHostStatus      = "host status"
 	harnessGuardRowMailboxVault    = "mailbox vault"
 	harnessGuardRowInboxSettings   = "inbox settings"
 	harnessGuardRowRecipients      = "recipients"
@@ -267,8 +270,20 @@ var harnessGuardRows = []harnessGuardRow{
 	{
 		refusal: newHarnessGuardRefusal(harnessGuardRowHarnessConfig, "the Harness never writes the vault's harness config: run ur install in your own terminal"),
 		refuses: func(target *harnessGuardTarget) bool {
-			return target.Kind == harnessTargetRepo && target.repoWrite() && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
-				strings.HasPrefix(target.Path, harnessGuardVaultHarnessPrefix)
+			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
+				(ThreadArchiveProtectedPath(target.Path) || target.repoWrite() && strings.HasPrefix(target.Path, harnessGuardVaultHarnessPrefix))
+		},
+	},
+	{
+		refusal: newHarnessGuardRefusal(harnessGuardRowEditorDraft, "the Harness never reaches editor drafts"),
+		refuses: func(target *harnessGuardTarget) bool {
+			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && harnessGuardFamily(target.Path, "drafts")
+		},
+	},
+	{
+		refusal: newHarnessGuardRefusal(harnessGuardRowHostStatus, "host reports are private to the person"),
+		refuses: func(target *harnessGuardTarget) bool {
+			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && harnessGuardFamily(target.Path, "hosts")
 		},
 	},
 	{
