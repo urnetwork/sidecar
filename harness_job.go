@@ -336,7 +336,9 @@ func (self *harnessAgent) runJobCall(ctx context.Context, call *HarnessPiToolCal
 		job.finish(execute(jobCtx, job))
 	})
 	result := <-job.foreground
-	if result.untrusted {
+	// The inline result already has a persisted read on this exact job.
+	// A published view or independently constructed result has no witness.
+	if result.untrusted && result.taintJob != job {
 		if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
 			return &harnessCallResult{toolCall: call, isError: true, keep: true, text: "The job's untrusted output could not be marked."}
 		}
