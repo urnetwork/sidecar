@@ -58,6 +58,11 @@ func TestUrProgramRefineRequiresTtyAndReviewedCost(t *testing.T) {
 	}
 	tty := &testTty{lines: []string{"n", "yes", "yes"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
+	for _, tail := range [][]string{{"on", "--model=synthetic", "--model=other"}, {"off", "--model=synthetic"}} {
+		if code := cli.main(t.Context(), append(args[:4:4], tail...)); code == urExitOk || tty.written.Len() != 0 || updates.Load() != 0 {
+			t.Fatal("an ambiguous model choice reached the review")
+		}
+	}
 	harness.Store(true)
 	if code := cli.main(t.Context(), args); code == urExitOk || updates.Load() != 0 || tty.written.Len() != 0 {
 		t.Fatal("a harness caller reached owner confirmation")

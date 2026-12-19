@@ -28,7 +28,16 @@ func runUrProgramRefine(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return err
 	}
 	on := urOptionBool(options, "on")
-	params := &sidecar.DaemonProgramRefineParams{Program: id.String(), Network: urOptionString(options, "--network"), On: &on, Model: urOptionString(options, "--model")}
+	// Program import accepts several model assignments, so docopt stores
+	// this shared option as a list even for the single refining model.
+	models := urOptionStrings(options, "--model")
+	if len(models) > 1 || len(models) == 1 && (!on || strings.TrimSpace(models[0]) == "") {
+		return sidecar.ErrProgramInvalid
+	}
+	params := &sidecar.DaemonProgramRefineParams{Program: id.String(), Network: urOptionString(options, "--network"), On: &on}
+	if len(models) == 1 {
+		params.Model = models[0]
+	}
 	view := &sidecar.ProgramRefineView{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramRefine, params, false, view); err != nil {
 		return err
