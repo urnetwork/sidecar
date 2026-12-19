@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -363,6 +364,7 @@ func harnessAllExclusive(keys [][]HarnessToolKey) bool {
 }
 
 // Even a serial turn shares keys with an action resuming after approval.
+// A nil result means the key came free while the app was in the background.
 func (self *harnessAgent) runSerialCall(ctx context.Context, call *HarnessPiToolCall, keys []HarnessToolKey) *harnessCallResult {
 	claim := self.workspaceRef.keyQueue.reserve(keys, call.Id)
 	release := func() { self.workspaceRef.keyQueue.release(claim) }
@@ -370,14 +372,23 @@ func (self *harnessAgent) runSerialCall(ctx context.Context, call *HarnessPiTool
 		release()
 		return &harnessCallResult{toolCall: call, text: err.Error(), isError: true, keep: true}
 	}
+	if !self.foreground() {
+		release()
+		return nil
+	}
 	return self.runClaimedCall(ctx, self.run, call, release)
 }
 
-// Runs a turn's tool calls as the file header says, answering their results in call order. done holds results a
-// paused batch already settled, which are kept. errHarnessBackgrounded where the app left the foreground before a call
-// started, the batch paused with its current prompt's turn count.
+// Runs a turn's tool calls as the file header says, answering their results in call order. A pause keeps both
+// the journaled prefix and any later calls that settled ahead of an unfinished one.
+// Return errHarnessBackgrounded at an item boundary with the prompt's turn count intact.
 func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessage, toolCalls []*HarnessPiToolCall,
-	done []*HarnessPiMessage, turnCount int, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
+	resume *harnessPause, turnCount int, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
+	var done []*HarnessPiMessage
+	var announced []*harnessCallResult
+	if resume != nil {
+		done, announced = resume.results, resume.announced
+	}
 	if message.StopReason() == HarnessPiStopLength {
 		return self.failTruncated(ctx, toolCalls, message.earlyReads, settleMeter)
 	}
@@ -394,6 +405,10 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	ctx = context.WithValue(ctx, harnessTeacherPackKey{}, admission.taught)
 	results := make([]*harnessCallResult, len(toolCalls))
 	for index, toolCall := range toolCalls {
+		if index < len(announced) && announced[index] != nil {
+			results[index] = announced[index]
+			continue
+		}
 		if recovered := turn.recovered; recovered != nil && recovered.CallId == toolCall.Id && toolCall.Name == HarnessToolAskPerson {
 			// the recovered question was admitted before its record was written
 			continue
@@ -415,7 +430,16 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	}
 	early := message.earlyReads
 	keys := self.batchKeys(toolCalls, results)
-	if questionBatch || self.batchTurnWide(toolCalls, results) || harnessAllExclusive(keys) {
+	// Only a parallel batch can have several starts outstanding.
+	if len(announced) <= 1 && (questionBatch || self.batchTurnWide(toolCalls, results) || harnessAllExclusive(keys)) {
+		pauseAt := func(i int, started []*harnessCallResult) error {
+			message.earlyReads = nil
+			err := self.pause(ctx, message, toolCalls[i:], done, turnCount, turn.recovered, started)
+			if err != errHarnessBackgrounded {
+				self.harness.questions.stopCall(ctx, turn, toolCalls[i], nil)
+			}
+			return err
+		}
 		for i, toolCall := range toolCalls {
 			if i < len(early) {
 				early[i].finished.Wait()
@@ -431,14 +455,12 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				return nil, ctx.Err()
 			}
 			if !self.foreground() {
-				message.earlyReads = nil
-				err := self.pause(ctx, message, toolCalls[i:], done, turnCount, turn.recovered)
-				if err != errHarnessBackgrounded {
-					self.harness.questions.stopCall(ctx, turn, toolCall, nil)
-				}
-				return nil, err
+				return nil, pauseAt(i, announced)
 			}
-			self.emit(self.toolStartEvent(ctx, toolCall))
+			if len(announced) == 0 {
+				self.emit(self.toolStartEvent(ctx, toolCall))
+			}
+			announced = nil
 			var resultMessage *HarnessPiMessage
 			var err error
 			tool, _, _ := self.toolSet.tool(toolCall.Name)
@@ -455,6 +477,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			} else {
 				if result == nil {
 					result = self.runSerialCall(ctx, toolCall, keys[i])
+					if result == nil {
+						return nil, pauseAt(i, []*harnessCallResult{nil})
+					}
 				}
 				_, question := tool.(*harnessAskPersonTool)
 				if question && ctx.Err() != nil {
@@ -494,15 +519,18 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		if len(early) == len(toolCalls) {
 			return done, nil
 		}
-		return nil, self.pause(ctx, message, toolCalls[len(early):], done, turnCount, nil)
+		return nil, self.pause(ctx, message, toolCalls[len(early):], done, turnCount, nil, announced)
 	}
-	for _, toolCall := range toolCalls[len(early):] {
+	for _, toolCall := range toolCalls[max(len(early), len(announced)):] {
 		self.emit(self.toolStartEvent(ctx, toolCall))
 	}
 	// §34.6's keys: each call waits only for the earlier calls whose keys conflict with its own, in call order
+	// Once a call gives up its reservation to pause, a successor cannot
+	// overtake it, even if the app comes back before this group joins.
+	var suspended atomic.Bool
 	var group sync.WaitGroup
 	for i, toolCall := range toolCalls {
-		if i < len(early) {
+		if i < len(early) || i < len(announced) && announced[i] != nil {
 			continue
 		}
 		claim := self.workspaceRef.keyQueue.reserve(keys[i], toolCall.Id)
@@ -512,6 +540,11 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				release()
 				results[i] = &harnessCallResult{toolCall: toolCall, text: err.Error(), isError: true, keep: true}
 			} else if results[i] == nil {
+				if suspended.Load() || !self.foreground() {
+					suspended.Store(true)
+					release()
+					return
+				}
 				results[i] = self.runClaimedCall(ctx, self.run, toolCall, release)
 			} else {
 				release()
@@ -525,6 +558,10 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	}
 	group.Wait()
 	for i, result := range results {
+		if result == nil {
+			message.earlyReads = nil
+			return nil, self.pause(ctx, message, toolCalls[i:], done, turnCount, nil, results[i:])
+		}
 		resultMessage, err := self.persistResult(ctx, result, meterFor(i))
 		if err != nil {
 			return nil, err
@@ -638,13 +675,13 @@ func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*Harnes
 
 // Keeps the prompt's turn count and any unfinished tool calls together for Resume.
 func (self *harnessAgent) pause(ctx context.Context, message *HarnessPiMessage, remaining []*HarnessPiToolCall, done []*HarnessPiMessage, turnCount int,
-	recoveredQuestion *harnessQuestionRecord) error {
+	recoveredQuestion *harnessQuestionRecord, announced []*harnessCallResult) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if _, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn); questionBatch {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		// Abort and parking a question's batch share a lock. A parked
 		// batch has no active run until Resume claims it again.
 		if self.cancelRun != nil {
@@ -656,7 +693,20 @@ func (self *harnessAgent) pause(ctx context.Context, message *HarnessPiMessage, 
 		close(self.paused.foreground)
 	}
 	foreground := make(chan struct{})
-	self.paused = &harnessPause{foreground: foreground, turnCount: turnCount, message: message, remaining: remaining, results: done, recoveredQuestion: recoveredQuestion}
+	self.paused = &harnessPause{foreground: foreground, turnCount: turnCount, message: message,
+		remaining: remaining, results: done, recoveredQuestion: recoveredQuestion, announced: announced}
+	if batch, ok := ctx.Value(harnessReviewBatchKey{}).(harnessReviewBatch); ok {
+		self.paused.reviewer = self.reviewer
+		self.paused.reviewed = harnessReviewBatch{}
+		for i, call := range remaining {
+			if i < len(announced) && announced[i] != nil {
+				continue
+			}
+			if binding := batch[call.Id]; binding != nil {
+				self.paused.reviewed[call.Id] = binding
+			}
+		}
+	}
 	self.parkedWorkers.Go(func() {
 		wait := &HarnessWait{Row: "K-13", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsRun,
 			On: "the app to return to the foreground", RunId: self.run.Id(), AgentId: self.id}
