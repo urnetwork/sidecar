@@ -70,7 +70,7 @@ func (self *AttachedHarnessHost) beginWatch(ctx context.Context, relay *Attached
 		return nil, errAttachedSession
 	}
 	vault, err := self.vault()
-	if err != nil || !vault.paths.enabled(relay.Binary, relay.Version, path) {
+	if err != nil || !self.holdsSession(ctx, vault, row) || !vault.paths.enabled(relay.Binary, relay.Version, path) {
 		return nil, errAttachedSession
 	}
 	watch := &AttachedHarnessWatch{owner: owner, program: program, registration: row.registration, host: self, relay: relay, session: route.Session, path: path}
@@ -112,6 +112,10 @@ func (self *AttachedHarnessWatch) Current(route *AttachedHarnessRoute) bool {
 	self.host.stateLock.Lock()
 	defer self.host.stateLock.Unlock()
 	row := self.host.sessions[self.session]
+	vault, err := self.host.vault()
+	if err != nil || !self.host.holdsSession(context.Background(), vault, row) {
+		return false
+	}
 	return row != nil && row.watch == self && row.relay == self.relay && route != nil && route.Session == self.session && route.Path == self.path && slices.Contains(row.hook.Paths, self.path)
 }
 
@@ -148,7 +152,7 @@ func (self *AttachedHarnessWatch) Wake() bool {
 		return false
 	}
 	vault, err := self.host.vault()
-	if err != nil {
+	if err != nil || !self.host.holdsSession(context.Background(), vault, row) {
 		return false
 	}
 	row.wakeUntil = self.host.clock.Now().Add(vault.agents.settings.Attached.WatchTimeout)

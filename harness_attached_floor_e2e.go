@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,6 +23,7 @@ func (recordedFloorClock) AfterFunc(time.Duration, func()) func() bool {
 // A transcript for the session, the asking phone and its current signed thread.
 // Tests exercise the actual dispatch queue and read replies from the sender.
 type RecordedFloorSession struct {
+	live         atomic.Bool
 	host         *AttachedHarnessHost
 	relay        *AttachedHarnessRelay
 	phone        *Sidecar
@@ -66,8 +68,18 @@ func NewRecordedFloorSessionForTest(phone, laptop *Sidecar, registration *AgentR
 		Idle: true, Permissions: "ask", Path: "hook",
 		Models: []*attachedModel{{Id: "claude-opus-5-5", Name: "Opus 5.5", Efforts: []string{"low", "max"}, By: "subagent"}},
 	}
-	relay := &AttachedHarnessRelay{NetworkId: target.NetworkId, Binary: row.Harness, Agent: string(row.Agent), Version: row.Version}
+	relay := &AttachedHarnessRelay{NetworkId: target.NetworkId, Binary: row.Harness, Agent: string(row.Agent), Version: row.Version,
+		Client: "claude-code", Process: ProcessIdentity{Pid: 73, StartMillis: 91}}
 	fixture := &RecordedFloorSession{host: host, relay: relay, phone: phone, registration: registration, session: row}
+	fixture.live.Store(true)
+	relay.Current = fixture.live.Load
+	host.register = func(_ context.Context, vault *attachedVault, seen *AttachedHarnessRelay, hook *AttachedHarnessHook) (AgentName, error) {
+		if seen != relay || hook.Session != row.Session || hook.Process != relay.Process || registration.Card.SidecarId != vault.place.sidecarId ||
+			registration.Card.IsRetired() || !fixture.live.Load() {
+			return "", errAttachedStale
+		}
+		return registration.Name, nil
+	}
 	host.vault = func() (*attachedVault, error) {
 		vault, err := laptop.attachedVault()
 		if err != nil {
@@ -127,18 +139,20 @@ func (self *RecordedFloorSession) Picker(ctx context.Context, all bool) (*InferP
 func (self *RecordedFloorSession) SendLegacy(ctx context.Context) error {
 	// A floor can retire the recording while the request waits. Only a
 	// new synthetic turn may reopen it. Never reuse a prior reservation.
-	self.host.stateLock.Lock()
-	if self.host.sessions[self.session.Session] == nil {
-		self.host.sessions[self.session.Session] = &attachedHostSession{
-			session: self.session, relay: self.relay, hook: AttachedHarnessHook{
-				RecordStart: func(context.Context, AttachedTaskOrigin) error {
-					self.recorded++
-					return nil
-				},
-			},
-		}
+	row := self.session
+	model := row.Models[0]
+	hook := &AttachedHarnessHook{
+		NetworkId: self.relay.NetworkId, Process: self.relay.Process, Binary: row.Harness, Version: row.Version, Session: row.Session,
+		Project: row.Label, Permission: row.Permissions, Model: model.Id, Effort: "max", Start: true, Idle: true, Paths: []string{row.Path},
+		Models: []AttachedHarnessModel{{Id: model.Id, Name: model.Name, Efforts: model.Efforts}},
+		RecordStart: func(context.Context, AttachedTaskOrigin) error {
+			self.recorded++
+			return nil
+		},
 	}
-	self.host.stateLock.Unlock()
+	if err := self.host.Observe(ctx, self.relay, hook); err != nil {
+		return err
+	}
 	sender, err := self.phone.attachedVault()
 	if err != nil {
 		return err
@@ -187,6 +201,7 @@ func (self *RecordedFloorSession) Turn(ctx context.Context, idle bool) (state, r
 
 // Withdraw only this isolated relay.
 func (self *RecordedFloorSession) Close(ctx context.Context) error {
+	self.live.Store(false)
 	return self.host.CloseRelay(ctx, self.relay)
 }
 

@@ -97,10 +97,11 @@ func (self *attachedSession) valid(settings *SkillSettings) bool {
 
 // One verified network and its standing member vault, obtained anew before use.
 type attachedVault struct {
-	place  *agentsPlace
-	agents *AgentsClient
-	repo   AgentsRepoAccess
-	paths  *attachedPathManifest
+	vaultId Id
+	place   *agentsPlace
+	agents  *AgentsClient
+	repo    AgentsRepoAccess
+	paths   *attachedPathManifest
 }
 
 // Open the vault belonging to the live member, or to an admitted agents’ enclave’s sponsor.
@@ -129,7 +130,7 @@ func (self *Sidecar) attachedVault() (*attachedVault, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &attachedVault{place: place, agents: agents, repo: repo, paths: paths}, nil
+	return &attachedVault{vaultId: id, place: place, agents: agents, repo: repo, paths: paths}, nil
 }
 
 // The one vault path this daemon may replace.

@@ -49,6 +49,7 @@ type attachedFinishObserver interface {
 // An inspection has no queue claim. Joining a changed checkout, session
 // or enrollment requires an independent review and new receipt.
 type attachedFinishReservation struct {
+	claim                     *attachedSessionClaim
 	Run, Device               Id
 	Session, Directory, Where string
 	host                      *AttachedHarnessHost
@@ -104,7 +105,7 @@ func (self *AttachedHarnessHost) finishBinding(ctx context.Context, target attac
 	}
 	vault, err := self.vault()
 	if err != nil || target.Device != vault.place.sidecarId || !vault.place.attachedWriter(target.Device, false) ||
-		self.eligible == nil || self.eligible(ctx, vault, row.relay) != nil || !vault.paths.enabled(row.relay.Binary, row.relay.Version, row.session.Path) ||
+		!self.holdsSession(ctx, vault, row) || !vault.paths.enabled(row.relay.Binary, row.relay.Version, row.session.Path) ||
 		self.consent == nil || self.consent(ctx, harness) != nil {
 		return nil, empty, errAttachedSession
 	}
@@ -200,6 +201,9 @@ func (self *attachedFinishReservation) currentWithLock(ctx context.Context) erro
 	if err := self.host.finishObserver.current(ctx, self.proof); err != nil {
 		return err
 	}
+	if self.claim != nil && !self.claim.lease.verify(ctx) {
+		return errAttachedStale
+	}
 	return ctx.Err()
 }
 
@@ -219,6 +223,25 @@ func (self *attachedFinishReservation) begin(ctx context.Context) error {
 			self.closeWithLock()
 			return errAttachedStale
 		}
+	}
+	if self.proof.Source.Fresh {
+		vault, err := self.host.vault()
+		if err != nil {
+			self.closeWithLock()
+			return err
+		}
+		self.claim, err = self.host.claimSession(ctx, vault, self.relay, self.proof.Session, NewId())
+		if err != nil {
+			self.closeWithLock()
+			return err
+		}
+		if self.claim != nil {
+			context.AfterFunc(self.claim.lease.ctx, self.close)
+		}
+	}
+	if err := self.currentWithLock(ctx); err != nil {
+		self.closeWithLock()
+		return err
 	}
 	if err := self.host.finishObserver.begin(ctx, self.proof); err != nil {
 		self.closeWithLock()
@@ -258,6 +281,9 @@ func (self *attachedFinishReservation) closeWithLock() {
 			delete(self.host.finishing, self.proof.Run)
 		}
 		self.host.releaseFinish(self.proof)
+		if self.claim != nil {
+			self.claim.lease.release()
+		}
 	}
 }
 

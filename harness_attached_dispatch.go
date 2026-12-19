@@ -93,6 +93,9 @@ func (self *AttachedHarnessHost) forget(name string) {
 		self.release(session, id)
 	}
 	delete(self.sessions, name)
+	if session.claim != nil {
+		session.claim.lease.release()
+	}
 }
 
 // A host can answer only its own authenticated agent's direct thread.
@@ -134,6 +137,9 @@ func (self *attachedVault) reply(ctx context.Context, card *attachedCard, respon
 // All dispatches, including a queued turn, recheck the device, model,
 // effort, release path, recipient, assurance and disclosure.
 func (self *AttachedHarnessHost) checkTask(ctx context.Context, vault *attachedVault, session *attachedHostSession, card *attachedCard) error {
+	if !self.holdsRegistration(ctx, vault, session) {
+		return errAttachedStale
+	}
 	row := session.session
 	msg := card.opening.Message
 	task := msg.Run
@@ -162,6 +168,10 @@ func (self *AttachedHarnessHost) checkTask(ctx context.Context, vault *attachedV
 // A failed check never transfers task text. Release even when the issuer
 // is no longer reachable. No subsequent approval can reuse this attempt.
 func (self *AttachedHarnessHost) refuse(ctx context.Context, vault *attachedVault, session *attachedHostSession, card *attachedCard, cause error) error {
+	if !self.holdsRegistration(ctx, vault, session) {
+		self.release(session, card.opening.Message.Thread)
+		return errAttachedStale
+	}
 	code, reason := "model_refused", "The current model or session policy does not permit this task."
 	refusal, blocked := errors.AsType[*AttachedModelRefusal](cause)
 	switch {
@@ -358,6 +368,10 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 		self.release(session, id)
 		return nil, err
 	}
+	if !self.holdsSession(ctx, vault, session) {
+		self.release(session, id)
+		return nil, errAttachedStale
+	}
 	held.last = self.clock.Now()
 	task := card.opening.Message.Run
 	text := task.Task
@@ -391,6 +405,10 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 	vault, err := self.vault()
 	if err != nil {
 		return nil, err
+	}
+	if !self.holdsRegistration(ctx, vault, session) {
+		self.forget(name)
+		return nil, errors.Join(errAttachedStale, self.publish(ctx))
 	}
 	before := session.waiting()
 	defer func() {

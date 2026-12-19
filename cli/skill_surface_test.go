@@ -198,7 +198,11 @@ func TestSkillModelsMatchTheMcpCatalog(t *testing.T) {
 			t.Fatal("missing attached command", name)
 		}
 	}
-	for _, name := range []string{"models_list", "harness_models_list", "infer", "harness_run_answer"} {
+	if !sidecar.HarnessToolRegistered("models_list") || slices.Contains(names, "models_list") ||
+		!strings.Contains(text, "Only the native Harness provides `models_list`.") {
+		t.Fatal("the native model directory was missing or advertised over MCP")
+	}
+	for _, name := range []string{"harness_models_list", "infer", "harness_run_answer"} {
 		if slices.Contains(names, name) || strings.Contains(text, "`"+name+"`") {
 			t.Fatal("unreviewed instruction", name)
 		}

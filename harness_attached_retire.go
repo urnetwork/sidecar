@@ -14,7 +14,8 @@ import (
 func (self *AttachedHarnessHost) retireIneligible(ctx context.Context, vault *attachedVault, row *attachedHostSession, cause error) error {
 	defer self.forget(row.session.Session)
 	refusal, blocked := errors.AsType[*AttachedModelRefusal](cause)
-	if !blocked || refusal.binary != row.session.Harness || !vault.place.attachedWriter(vault.place.sidecarId, false) {
+	if !blocked || refusal.binary != row.session.Harness || !vault.place.attachedWriter(vault.place.sidecarId, false) ||
+		!self.holdsRegistration(ctx, vault, row) {
 		return nil
 	}
 	cards, err := row.inbox(ctx, vault)
@@ -32,6 +33,9 @@ func (self *AttachedHarnessHost) retireIneligible(ctx context.Context, vault *at
 		}
 		if _, err := vault.taskOrigin(opening); err != nil {
 			continue
+		}
+		if !self.holdsRegistration(ctx, vault, row) {
+			return errors.Join(failed, errAttachedStale)
 		}
 		if card.withdrawing {
 			if held != nil {

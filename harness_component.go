@@ -364,6 +364,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if err != nil {
 		return nil, err
 	}
+	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings}
 	if hasObserver {
 		observed.bind(harness)
 	}
@@ -404,7 +405,7 @@ func (self *Sidecar) Harness() (*Harness, error) {
 			// the runs a daemon held open when it stopped are taken up again (harness_reopen.go)
 			go func() {
 				if _, err := component.harness.Reopen(self.ctx); err != nil {
-					self.log.Warningf("[harness]runs were not reopened: %v", err)
+					self.log.Warningf("[harness]runs were not reopened")
 				}
 			}()
 		}

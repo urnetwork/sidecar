@@ -1,0 +1,248 @@
+//go:build !ios_extension && !sidecar_http
+
+// The holder's local fence starts before its CAS. A delayed write can cost
+// the holder its lease. It can never extend the time that an observer must
+// wait to take the same version. All times are on one harness's clock.
+package sidecar
+
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+// One successful acquisition, through shutdown or loss of authority.
+type harnessSessionLease struct {
+	claims *harnessSessionClaims
+	vault  *sessionClaimVault
+	claim  sessionClaim
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   chan struct{}
+
+	stateLock  sync.Mutex
+	version    uint64
+	start      time.Time
+	until      time.Time
+	stopExpiry func() bool
+}
+
+// Explicitly isolated harnesses have no sidecar or shared vault. Every
+// Sidecar installs a claim source, even before its first enrollment.
+func (self *harnessSessionClaims) acquire(ctx context.Context, runId Id) (*harnessSessionLease, error) {
+	if self == nil {
+		return nil, nil
+	}
+	vault, err := self.openCurrent()
+	if err != nil {
+		return nil, err
+	}
+	return self.acquireIn(ctx, runId, vault)
+}
+
+// Acquire on the exact enrollment and namespace checked by the caller.
+func (self *harnessSessionClaims) acquireIn(ctx context.Context, runId Id, vault *sessionClaimVault) (*harnessSessionLease, error) {
+	settings := self.settings
+	term := settings.SessionClaimDuration
+	if term < time.Millisecond || term > settings.SessionClaimMaxDuration || term%time.Millisecond != 0 ||
+		settings.SessionClaimRenewAfter <= 0 || settings.SessionClaimRenewAfter >= term ||
+		settings.SessionClaimObservationCount <= 0 || settings.SessionClaimTimeout <= 0 {
+		return nil, ErrSessionClaimUnavailable
+	}
+	if !vault.current(true) {
+		return nil, ErrSessionClaimUnavailable
+	}
+	attempt, stop := context.WithCancel(ctx)
+	defer stop()
+	stopWait := self.clock.AfterFunc(settings.SessionClaimTimeout, stop)
+	defer stopWait()
+	holder, version, err := self.observe(attempt, vault, runId)
+	if err != nil {
+		return nil, err
+	}
+	if holder != (Id{}) {
+		return nil, &SessionClaimHeldError{Holder: holder}
+	}
+	claim := sessionClaim{Format: 1, RunId: runId, Holder: vault.device, LeaseId: NewId(), DurationMillis: term.Milliseconds()}
+	start := self.clock.Now()
+	written, err := vault.write(attempt, claim, version, settings)
+	if err != nil {
+		// A competing first writer that won the CAS also has a name.
+		if winner, _, readErr := self.observe(attempt, vault, runId); readErr == nil && winner != (Id{}) {
+			return nil, &SessionClaimHeldError{Holder: winner}
+		}
+		return nil, err
+	}
+	lifetime, cancel := context.WithCancel(context.Background())
+	lease := &harnessSessionLease{claims: self, vault: vault, claim: claim, ctx: lifetime, cancel: cancel, done: make(chan struct{})}
+	if !lease.install(start, written) {
+		cancel()
+		return nil, ErrSessionClaimUnavailable
+	}
+	go lease.maintain()
+	return lease, nil
+}
+
+// A renewal can move the fence only while the previous lease is live. A
+// deadline on the clock remains armed even while the network call blocks.
+func (self *harnessSessionLease) install(start time.Time, version uint64) bool {
+	until := start.Add(time.Duration(self.claim.DurationMillis) * time.Millisecond)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	now := self.claims.clock.Now()
+	if self.ctx.Err() != nil || sessionLeaseElapsed(start, now, until) ||
+		self.version != 0 && (version <= self.version || start.Before(self.start) || sessionLeaseElapsed(self.start, now, self.until)) {
+		return false
+	}
+	if self.stopExpiry != nil {
+		self.stopExpiry()
+	}
+	self.version, self.start, self.until = version, start, until
+	self.stopExpiry = ClockAfterFuncAtAsync(self.claims.clock, until, func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.version == version {
+			self.cancel()
+		}
+	})
+	return true
+}
+
+// A local admission fence. A stopped elapsed clock during sleep cannot extend the wall deadline.
+func (self *harnessSessionLease) live() bool {
+	if self == nil {
+		return true
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	now := self.claims.clock.Now()
+	return self.ctx.Err() == nil && !sessionLeaseElapsed(self.start, now, self.until)
+}
+
+// A lease belongs to one agent for its entire open life. An unattached
+// harness cannot infer ownership from a matching device id.
+func (self *harnessSessionLease) lifetime() (context.Context, context.CancelFunc) {
+	if self == nil {
+		return context.WithCancel(context.Background())
+	}
+	return context.WithCancel(self.ctx)
+}
+
+// Keeps an idle or busy session reserved until loss or close.
+func (self *harnessSessionLease) maintain() {
+	defer close(self.done)
+	defer self.cancel()
+	for {
+		self.stateLock.Lock()
+		renewAt := self.start.Add(self.claims.settings.SessionClaimRenewAfter)
+		version := self.version
+		self.stateLock.Unlock()
+		select {
+		case <-self.ctx.Done():
+			return
+		case <-self.vault.swapped:
+			return
+		case <-ClockAfterAt(self.claims.clock, renewAt):
+		}
+		if !self.verify(self.ctx) {
+			return
+		}
+		start := self.claims.clock.Now()
+		operation, cancel := context.WithCancel(self.ctx)
+		stopWait := self.claims.clock.AfterFunc(self.claims.settings.SessionClaimTimeout, cancel)
+		next, err := self.vault.write(operation, self.claim, version, self.claims.settings)
+		stopWait()
+		cancel()
+		if err != nil || !self.install(start, next) {
+			return
+		}
+	}
+}
+
+// Call after the last work stopped. A failed release falls back to expiry.
+// Never look up a new version to clear, even for the same device.
+func (self *harnessSessionLease) release() {
+	if self == nil {
+		return
+	}
+	self.cancel()
+	<-self.done
+	self.stateLock.Lock()
+	self.stopExpiry()
+	version := self.version
+	self.stateLock.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopWait := self.claims.clock.AfterFunc(self.claims.settings.SessionClaimTimeout, cancel)
+	defer stopWait()
+	prior, current, err := self.vault.read(ctx, self.claim.RunId, self.claims.settings)
+	if err != nil || prior == nil || *prior != self.claim || current != version {
+		return
+	}
+	released := self.claim
+	released.Released = true
+	_, _ = self.vault.write(ctx, released, version, self.claims.settings)
+}
+
+// Admission also checks for a shutdown while a claim or journal write was
+// pending. A late result must not leave an agent renewing after Close.
+func (self *Harness) publishSessionAgent(agent *harnessAgent) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return ErrHarnessClosed
+	}
+	if !agent.lease.live() {
+		return ErrSessionClaimUnavailable
+	}
+	self.agents[agent.id] = agent
+	return nil
+}
+
+// Cancellation ends work immediately and then drains the agent.
+func (self *harnessAgent) closeOnLeaseLoss() {
+	if self.lease != nil {
+		context.AfterFunc(self.lease.ctx, self.Close)
+	}
+}
+
+// Stop at the earlier bound. Some monotonic clocks pause while a device
+// sleeps. A backward wall jump is also reason to reestablish ownership.
+func sessionLeaseElapsed(start, now, until time.Time) bool {
+	return now.Before(start) || !now.Before(until) ||
+		now.Round(0).Before(start.Round(0)) || !now.Round(0).Before(until.Round(0))
+}
+
+// A fresh check before resuming, executing work or granting Join. In
+// particular, a sleeping device may have lost its entire local term. A
+// concurrent renewal by this very lease can only raise the path version.
+func (self *harnessSessionLease) verify(ctx context.Context) bool {
+	if self == nil || !self.live() || ctx.Err() != nil {
+		return false
+	}
+	self.stateLock.Lock()
+	version := self.version
+	self.stateLock.Unlock()
+	operation, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(self.ctx, cancel)
+	defer stop()
+	stopWait := self.claims.clock.AfterFunc(self.claims.settings.SessionClaimTimeout, cancel)
+	defer stopWait()
+	claim, current, err := self.vault.read(operation, self.claim.RunId, self.claims.settings)
+	if err != nil || claim == nil || *claim != self.claim || current < version || !self.vault.current(true) ||
+		self.vault.attached != nil && !self.vault.attached(operation) || operation.Err() != nil || !self.live() {
+		if ctx.Err() == nil {
+			self.cancel()
+		}
+		return false
+	}
+	return true
+}
+
+// A receiver already authenticated for a session must additionally verify
+// the current authority of the exact open agent before exposing the run.
+func (self *harnessAgent) sessionHeld(ctx context.Context) bool {
+	return self != nil && self.lease != nil && self.run != nil && self.run.Id() == self.lease.claim.RunId &&
+		self.lease.verify(ctx) && !self.isClosed()
+}

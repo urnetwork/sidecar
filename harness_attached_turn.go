@@ -32,7 +32,7 @@ func (self *AttachedHarnessHost) active(ctx context.Context, relay *AttachedHarn
 		return nil, nil, nil, nil, nil, err
 	}
 	card, thread, err := active.latest(ctx, vault)
-	if err != nil || card.finished() || !card.started || active.key != session.key() {
+	if err != nil || card.finished() || !card.started || active.key != session.key() || !self.holdsSession(ctx, vault, session) {
 		return nil, nil, nil, nil, nil, errAttachedStale
 	}
 	return vault, session, active, card, thread, nil

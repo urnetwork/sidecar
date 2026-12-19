@@ -146,6 +146,7 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
+	lease *harnessSessionLease
 	// Accessed only by the serialized turn loop.
 	pickWarningShown bool
 	reader           *harnessReaderSchema
@@ -423,6 +424,16 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	agentId, runId := NewId(), NewId()
+	lease, err := self.sessionClaims.acquire(ctx, runId)
+	if err != nil {
+		return nil, err
+	}
+	published := false
+	defer func() {
+		if !published {
+			lease.release()
+		}
+	}()
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program}
 	name, err := self.skill.Register(ctx, registration)
@@ -451,10 +462,11 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy := *spec
 	specCopy.Tools = toolCeiling
 	specCopy.Program = program
-	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	lifeCtx, lifeCancel := lease.lifetime()
 	agent := &harnessAgent{
 		reader:       start.reader,
 		enclaveDir:   spec.attemptDir,
+		lease:        lease,
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
@@ -499,13 +511,15 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if start.parent == nil || workspaceRef != start.parent.workspaceRef {
 		workspaceRef.finish = agent.closeThreadWorkspace
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.agents[agentId] = agent
-	}()
+	if err := self.publishSessionAgent(agent); err != nil {
+		workspaceRef.release()
+		lifeCancel()
+		return nil, err
+	}
+	published = true
 	// a restart takes the run up again (harness_reopen.go)
 	self.openRunStarted(agent)
+	agent.closeOnLeaseLoss()
 	// support_update reaches its agents once the client can be reached (harness_support.go)
 	self.listenSupport()
 	return agent, nil
@@ -894,6 +908,8 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 	switch {
 	case self.closed:
 		return nil, ErrHarnessAgentClosed
+	case !self.lease.live():
+		return nil, ErrSessionClaimUnavailable
 	case self.running:
 		return nil, ErrHarnessAgentRunning
 	}
@@ -937,6 +953,9 @@ func (self *harnessAgent) FollowUp(text string) {
 
 // Queues text from origin for after the current turn, the run tainted first where origin is not trusted.
 func (self *harnessAgent) SteerAs(ctx context.Context, origin *HarnessOrigin, text string) error {
+	if !self.lease.live() {
+		return ErrSessionClaimUnavailable
+	}
 	if err := self.admit(ctx, origin); err != nil {
 		return err
 	}
@@ -952,6 +971,9 @@ func (self *harnessAgent) SteerAs(ctx context.Context, origin *HarnessOrigin, te
 
 // Queues text from origin for when no work remains, the run tainted first where origin is not trusted.
 func (self *harnessAgent) FollowUpAs(ctx context.Context, origin *HarnessOrigin, text string) error {
+	if !self.lease.live() {
+		return ErrSessionClaimUnavailable
+	}
 	if err := self.admit(ctx, origin); err != nil {
 		return err
 	}
@@ -1084,6 +1106,9 @@ func (self *harnessAgent) currentModel() string {
 
 // Compacts the context now, while idle.
 func (self *harnessAgent) Compact(ctx context.Context, instructions string) error {
+	if self.lease != nil && !self.lease.verify(ctx) {
+		return ErrSessionClaimUnavailable
+	}
 	runCtx, err := self.startRun()
 	if err != nil {
 		return err
@@ -1145,7 +1170,10 @@ func (self *harnessAgent) Close() {
 	// a launched child's parent hears it exited (harness_launch.go)
 	self.harness.childClosed(self)
 	// a closed run is not reopened (harness_reopen.go)
-	self.harness.openRunClosed(self)
+	if self.lease.live() {
+		self.harness.openRunClosed(self)
+	}
+	self.lease.release()
 }
 
 // Keeps the Harness's global views alive if this agent is already closing.

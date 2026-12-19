@@ -2,9 +2,8 @@
 
 package sidecar
 
-// The direct path on a running Sidecar (INFER-M12-03): registered for the direct kind and built for the Sidecar's router
-// over its own seams, it fails closed while what it needs has not landed: with no compute policy held the gate refuses,
-// with no provider half the provider is refused, and FETCH's egress, unlanded, opens no window, so nothing leaves.
+// A running Sidecar refuses direct inference before authorization if its policy has lapsed,
+// the provider has no adapter or the selected route is unavailable (INFER-M12-03, §30.8).
 
 import (
 	"context"
@@ -95,16 +94,33 @@ func TestDirectPathOnASidecarFailsClosed(t *testing.T) {
 	if InferErrorCodeOf(err) != InferErrorModelRefused || !strings.Contains(err.Error(), "reaches no provider") {
 		t.Fatalf("with no half: %v", err)
 	}
-	// with a half, the bare one and this build's own engy half (PROV-M12-02) alike, FETCH's egress has not landed: no
-	// window opens, so nothing reaches the broker or the provider
-	for _, halves := range []map[string]InferProviderHalfConstructor{
+	// A legacy call uses auto and reports capacity. An explicit choice keeps the
+	// same route but reports egress_unavailable. Exercise the Sidecar's real
+	// route checks through the entire wait without sleeping.
+	clock := &testModelExitClock{}
+	path.egress.clock = clock
+	want := (&ModelEgressUnavailable{Choice: ModelEgressAuto}).Error()
+	for i, halves := range []map[string]InferProviderHalfConstructor{
 		{"engy": func(settings *InferSettings) (InferProviderHalf, error) { return testDirectBareHalf{}, nil }},
 		inferProviderHalfRegistrations,
 	} {
 		SetInferDirectPathHalvesForTest(path, halves)
-		err = path.Infer(context.Background(), call, emit)
-		if InferErrorCodeOf(err) != InferErrorCapacity || !strings.Contains(err.Error(), "no egress") {
-			t.Fatalf("with no egress: %v", err)
+		for _, test := range []struct {
+			choice ModelEgress
+			code   InferErrorCode
+		}{
+			{code: InferErrorCapacity},
+			{choice: ModelEgressAuto, code: InferErrorEgressUnavailable},
+		} {
+			call.Egress = test.choice
+			start := clock.Now()
+			err = path.Infer(context.Background(), call, emit)
+			if refused, ok := err.(*InferError); !ok || refused.Code != test.code || refused.Message != want {
+				t.Fatalf("half %d, choice %q: want %s for unavailable auto, got %v", i, test.choice, test.code, err)
+			}
+			if waited := clock.Now().Sub(start); waited != path.egress.settings.EgressWaitMax {
+				t.Fatalf("half %d, choice %q: waited %v, want %v", i, test.choice, waited, path.egress.settings.EgressWaitMax)
+			}
 		}
 	}
 }

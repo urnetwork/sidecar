@@ -29,6 +29,8 @@ var harnessParityMcpRows = map[string]string{
 	"MCP never writes a repo of this kind":                                                                                  "writes",
 	"MCP never writes the vault's harness config: run ur install in your own terminal":                                      "harness config",
 	"MCP never reaches a mailbox's vault entries":                                                                           "mailbox vault",
+	"only the device daemon accesses session leases":                                                                        "session leases",
+	"only the device daemon writes session offers":                                                                          "session offers",
 	"MCP never reaches approved-recipient records":                                                                          "recipients",
 	"MCP never reaches a mailbox's mail through evs: use mail_list and mail_read":                                           "mail",
 	"an agents' inbox takes messages only: use agent_send, agent_broadcast and agent_close":                                 "agents' inbox",
@@ -84,6 +86,9 @@ func harnessParityCorpus() []*harnessParityCase {
 	paths := []string{
 		"", "a", "a/b.txt", ".ur-index", ".ur-index/x", "x/.ur-index/y",
 		"harness", "harness/", "harness/claude.json", "x/harness/y",
+		"session-claims", "session-claims/", "session-claims/x", "session-claims/attached/x", "x/session-claims", "session-claims-old",
+		"./session-claims", "/session-claims/x", "x/../session-claims/y", "session-claims/../notes",
+		"offers", "offers/", "offers/one.json", "offers-old",
 		"vault", "vault/ab", "vault/ab/entry", "vaults", "x/vault",
 		"rcpt", "rcpt/ab", "rcpts", "x/rcpt",
 		"m", "m/202612/ab/x", "ms", "x/m", "r/202612/ab/x", "i", "i/202612/1", "f/202612/1", "fx",

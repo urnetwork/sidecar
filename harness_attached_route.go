@@ -38,7 +38,7 @@ func (self *AttachedHarnessHost) Route(ctx context.Context, relay *AttachedHarne
 		return nil, errAttachedSession
 	}
 	vault, err := self.vault()
-	if err != nil {
+	if err != nil || !self.holdsRegistration(ctx, vault, row) {
 		return nil, errAttachedSession
 	}
 	if err := self.eligible(ctx, vault, relay); err != nil {
@@ -63,6 +63,9 @@ func (self *AttachedHarnessHost) Route(ctx context.Context, relay *AttachedHarne
 				}
 				route.Active = id
 			}
+		}
+		if !self.holdsSession(ctx, vault, row) {
+			return nil, errAttachedStale
 		}
 		return route, nil
 	}

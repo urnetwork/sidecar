@@ -334,7 +334,7 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 			return self.reopen(ctx, run)
 		}()
 		if err != nil {
-			self.log.Warningf("[harness]a run was not reopened: %v", err)
+			self.log.Warningf("[harness]a run was not reopened")
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -364,6 +364,18 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if self.journal == nil {
 		return nil, ErrHarnessJournalUnavailable
 	}
+	// Only the original daemon reaches here through its sealed registry.
+	// Acquiring a lease by itself never restores a run.
+	lease, err := self.sessionClaims.acquire(ctx, open.RunId)
+	if err != nil {
+		return nil, err
+	}
+	published := false
+	defer func() {
+		if !published {
+			lease.release()
+		}
+	}()
 	nodes, err := self.runReader.Nodes(ctx, open.RunId)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
@@ -539,8 +551,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if maxTurns == 0 {
 		maxTurns = self.settings.MaxTurnCount
 	}
-	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	lifeCtx, lifeCancel := lease.lifetime()
 	agent := &harnessAgent{
+		lease:        lease,
 		harness:      self,
 		id:           open.AgentId,
 		statusCardId: open.StatusCardId,
@@ -637,11 +650,13 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		agent.parkedWorkers.Add(1)
 		defer agent.parkedWorkers.Done()
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.agents[agent.id] = agent
-	}()
+	if err := self.publishSessionAgent(agent); err != nil {
+		workspace.Remove()
+		lifeCancel()
+		return nil, err
+	}
+	published = true
+	agent.closeOnLeaseLoss()
 	if restoredWork {
 		agent.workChanged()
 	}
