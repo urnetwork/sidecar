@@ -76,6 +76,36 @@ func TestEveryHostFileIsOffTheHttpLeg(t *testing.T) {
 	}
 }
 
+// The support files are a compute family. The forwarding extension and the HTTP Worker share vault clients,
+// but their no-op logging methods belong with the other stand-ins on those legs.
+func TestSupportFilesKeepToTheirLegs(t *testing.T) {
+	extension := build.Default
+	extension.GOOS = "ios"
+	extension.GOARCH = "arm64"
+	extension.CgoEnabled = true
+	extension.BuildTags = []string{"sdk_mobile_bind", "ios_extension", "ios"}
+	legs := []build.Context{sidecarHttpBuildContext(), extension}
+	supportFileCount := 0
+	for _, goFile := range rootGoFiles(t) {
+		if !strings.HasPrefix(goFile, "support_") || strings.HasSuffix(goFile, "_test.go") {
+			continue
+		}
+		supportFileCount += 1
+		for _, leg := range legs {
+			matched, err := leg.MatchFile(".", goFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if matched {
+				t.Errorf("%s builds with %v", goFile, leg.BuildTags)
+			}
+		}
+	}
+	if supportFileCount == 0 {
+		t.Error("no support_ files")
+	}
+}
+
 func TestOnlyFilesOffTheHttpLegNameConnect(t *testing.T) {
 	buildContext := sidecarHttpBuildContext()
 	fileSet := token.NewFileSet()
