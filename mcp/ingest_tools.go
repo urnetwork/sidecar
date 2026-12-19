@@ -108,6 +108,15 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 		paths = append(paths, path)
 	}
 	input, output := ingestToolInputOutput(event, payload)
+	if event.ToolServer == "" && event.ToolName == "Read" && len(paths) == 0 {
+		if file := hookObjectString(input, "file_path"); file != "" && filepath.Clean(file) == file {
+			held := self.cardPathWithLock(ctx, run, redactor, file)
+			if len(held) <= sidecar.DefaultRecordBodySettings().FileLinkPathByteCount && filepath.IsLocal(filepath.FromSlash(held)) {
+				paths = append(paths, held)
+				self.touchWithLock(run, held)
+			}
+		}
+	}
 	input = self.redact(ctx, run, redactor, input)
 	output = self.redact(ctx, run, redactor, output)
 	input, output, truncated := self.cutToolBodyWithLock(ctx, run, input, output)
