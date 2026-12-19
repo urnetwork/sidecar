@@ -115,6 +115,8 @@ var _ ApproverLog = (*RecordApprovals)(nil)
 
 // One request as an approver's device lists it.
 type SidecarRequestItem struct {
+	// App-only equality evidence. The paired control method carries it separately.
+	ReviewBinding string `json:"-"`
 	// The zero Id for a request shown refused, whose bytes did not check.
 	ApprovalId Id
 	LogId      Id
@@ -134,6 +136,8 @@ type SidecarRequestItem struct {
 
 // What a person decided on a request.
 type SidecarRequestDecision struct {
+	// The exact pending delivery the person reviewed in the app. Never signed itself.
+	ReviewBinding string `json:"-"`
 	// SidecarDecisionApprove or SidecarDecisionDeny.
 	Decision string
 	// How many distinct actions an approval covers (D-MCP-11): 0 approves the request as shown, the count it names
@@ -435,6 +439,14 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 		return nil, err
 	}
 	items := []*SidecarRequestItem{}
+	counts := map[Id]int{}
+	if approvalHostApp(self.host) {
+		for _, waiting := range pending {
+			if waiting.Request != nil {
+				counts[waiting.Request.ApprovalId()]++
+			}
+		}
+	}
 	for _, waiting := range pending {
 		item := &SidecarRequestItem{LogId: waiting.LogId, EntryId: waiting.EntryId, Decisions: []string{}}
 		if waiting.Refused != nil || waiting.Request == nil {
@@ -457,6 +469,14 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 			// what it could not show or check it may only refuse
 			item.Decisions = []string{SidecarDecisionDeny}
 		}
+		if render.Kind == SidecarActionDeliveryReview && approvalHostApp(self.host) {
+			if counts[item.ApprovalId] == 1 && detailErr == nil && nameErr == nil && len(item.Decisions) != 0 {
+				item.ReviewBinding = self.deliveryBinding(waiting, render, identity, own, item.Channel)
+			}
+			if item.ReviewBinding == "" {
+				item.Decisions = []string{}
+			}
+		}
 		items = append(items, item)
 	}
 	return items, nil
@@ -468,10 +488,20 @@ func (self *ApprovalApprover) find(ctx context.Context, approvalId Id) (*RecordP
 	if err != nil {
 		return nil, err
 	}
+	var found *RecordPendingApproval
 	for _, waiting := range pending {
 		if waiting.Request != nil && waiting.Request.ApprovalId() == approvalId {
-			return waiting, nil
+			if !approvalHostApp(self.host) {
+				return waiting, nil
+			}
+			if found != nil {
+				return nil, ErrSidecarApprovalUnknown
+			}
+			found = waiting
 		}
+	}
+	if found != nil {
+		return found, nil
 	}
 	return nil, fmt.Errorf("%w: %s", ErrSidecarApprovalUnknown, approvalId)
 }
@@ -511,6 +541,17 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	}
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE && check == nil {
 		return ErrApprovalOwnRequest
+	}
+
+	delivery := approvalHostApp(self.host) && SidecarActionKind(request.Action.Action.GetKind()) == SidecarActionDeliveryReview
+	if delivery || decision.ReviewBinding != "" {
+		if !delivery || decision.ReviewBinding == "" || decision.Selected != nil || decision.Uses != 0 {
+			return ErrSidecarApprovalDecision
+		}
+		render, _, err := self.render(ctx, request)
+		if err != nil || self.deliveryBinding(waiting, render, identity, own, channel) != decision.ReviewBinding {
+			return ErrSidecarApprovalUnknown
+		}
 	}
 
 	// a calendar write's events the person left on (§23.9), none for any other kind or a denial
@@ -583,6 +624,29 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	storedSigned, err := proto.Marshal(signed)
 	if err != nil {
 		return err
+	}
+	if delivery {
+		// A presence prompt can outlast the request or its authority.
+		still, _, _, err := self.standing()
+		if err != nil || !proto.Equal(pin, still.Pin()) || ctx.Err() != nil {
+			return ErrSidecarApprovalNotEligible
+		}
+		items, err := self.Pending(ctx)
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, item := range items {
+			if item.ApprovalId == approvalId {
+				if found || item.ReviewBinding != decision.ReviewBinding || !slices.Contains(item.Decisions, decision.Decision) {
+					return ErrSidecarApprovalUnknown
+				}
+				found = true
+			}
+		}
+		if !found || ctx.Err() != nil {
+			return ErrSidecarApprovalUnknown
+		}
 	}
 	_, err = self.log.FileDecision(ctx, waiting.LogId, storedSigned, nil)
 	return err
