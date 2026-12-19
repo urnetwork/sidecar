@@ -9,7 +9,7 @@
 #             fault.RegisterInvariant, so fault.FI(n) answers its check, and until it does fault.FI(n)
 #             fails closed. FI-31 to FI-35, owner decisions 816's and 817's, name the tasks question
 #             storage-plan-task-ids gives them (QD-1575).
-# rows        FS-1 to FS-150, each with §22.8's owning sections, checks (FI ids with their clause letter,
+# rows        FS-1 to FS-151, each with §22.8's owning sections, checks (FI ids with their clause letter,
 #             invariants, and named checks such as "hint SLO", WK1-WK4 and D-PROTO-8) and tiers, and its
 #             cases.
 # cases       the parts of a row a gate reports one by one, so a gate can report one part without
@@ -19,7 +19,8 @@
 #             (owner decision 816; FI-34). community-forged is the part of it where the holder lies.
 #   gates     where the case must pass: Mn-out at milestone n's exit review, M6-in at M6's entry
 #             (FS-46's escrow run on M4's build), every-out at each Gn-out (FS-55), next-cluster
-#             before place_new names a new metadata cluster (§23.6's last row).
+#             before place_new names a new metadata cluster (§23.6's last row). FS-151's second-pass-m9
+#             belongs to MAILDNS in INTEGRATION.md §10. The M9 exit in §23.6 keeps its own cases.
 #   later_of  the case passes at the later of its gates, which §23.6 lists at both: "once M10's Gn-out
 #             has passed" at the earlier gate, "unless M5's ... exit follows" at M10.
 #   tiers     the case's tiers when narrower than its row's: a +T4 row's T4 is its app-host and wake
@@ -539,7 +540,7 @@ rows:
       - {gates: [M5-out]}
       - {name: forged, gates: [M5-out], tiers: [T2], forged: true}
       # a sleeping phone's wake: the route that asks for it, POST /sidecar/hint, lands at M8 (§6.18, §9.17)
-      - {name: wakes, gates: [M8-out], question: storage-plan-phasing}
+      - {name: wakes, gates: [M8-out]}
       - {name: search, gates: [M10-out]}
   - id: FS-130
     sections: [11]
@@ -647,3 +648,4 @@ rows:
       - {gates: [M2-out]}
       - {name: hello, gates: [M1-out]}
       - {name: tokens, gates: [M1-out]}
+  - {id: FS-151, sections: [12, 14, 15], checks: [I-2, I-14, I-15], tiers: [T2, T3], cases: [{gates: [second-pass-m9]}]}

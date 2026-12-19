@@ -201,6 +201,9 @@ const designLastMilestone = 10
 // and FS-142's other enclave providers at M14, each at its gate (owner decision 816), with DESIGN-COMPUTE.md §18's
 // suites").
 func designGates(text string) map[string]bool {
+	if text == "second pass, on M9" {
+		return map[string]bool{GateSecondPassM9: true}
+	}
 	gates := map[string]bool{}
 	for _, match := range designGateRangePattern.FindAllStringSubmatch(text, -1) {
 		from, _ := strconv.Atoi(match[1])
@@ -234,9 +237,10 @@ func TestDesignGatesSetComputeMilestonesAside(t *testing.T) {
 	for text, want := range map[string][]string{
 		"M2-out; app hosts at M8-out; ur.io at M13a-out":                   {"M2-out", "M8-out"},
 		"M5-out; mail at M7-out; listeners at M13a-out; attach at M14-out": {"M5-out", "M7-out"},
-		"M5 to M8 per step": {"M5-out", "M6-out", "M7-out", "M8-out"},
-		"M6-in":             {"M6-in"},
-		"M9 to M12":         {"M10-out", "M9-out"},
+		"M5 to M8 per step":  {"M5-out", "M6-out", "M7-out", "M8-out"},
+		"M6-in":              {"M6-in"},
+		"M9 to M12":          {"M10-out", "M9-out"},
+		"second pass, on M9": {GateSecondPassM9},
 	} {
 		if got := sortedKeys(designGates(text)); !slices.Equal(got, want) {
 			t.Errorf("%q reads as %v, want %v", text, got, want)
@@ -426,7 +430,8 @@ func catalogGateRowIds(catalog *Catalog, gate string) map[string]bool {
 	return rowIds
 }
 
-// Each gate's rows are §23.6's, the M2 list is §22.10's too, and a gate holds a row's case list, never
+// Each milestone's rows are §23.6's. §22.8 gives FS-151 its own second pass on M9 (QD-1838).
+// The M2 list is §22.10's too, and a gate holds a row's case list, never
 // a row as one milestone: FS-19's runs, FS-47's §21 and mail cases and the later-of cases each sit at
 // the gates §23.6 names. A row a question sets at a gate ahead of §23.6 fails here once §23.6 names it there.
 func TestCatalogMatchesGateMap(t *testing.T) {
@@ -437,11 +442,16 @@ func TestCatalogMatchesGateMap(t *testing.T) {
 	}
 	for _, gate := range catalog.Gates() {
 		want := outRows[gate]
+		source := "§23.6"
+		if gate == GateSecondPassM9 {
+			source = "§22.8's second pass"
+			want = map[string]bool{"FS-151": true}
+		}
 		if strings.HasSuffix(gate, "-in") {
 			want = inRows[gate]
 		}
 		if got := catalogGateRowIds(catalog, gate); !mapsEqual(got, want) {
-			t.Errorf("%s: catalog %v, §23.6 %v", gate, sortedRowIds(got), sortedRowIds(want))
+			t.Errorf("%s: catalog %v, %s %v", gate, sortedRowIds(got), source, sortedRowIds(want))
 		}
 	}
 	for gate, want := range outRows {
@@ -563,23 +573,16 @@ func staleQuestionsForTest(catalog *Catalog, named func(rowId string, gate strin
 	return stale
 }
 
-// FS-129's phone clause is the one gate set ahead of the design (question storage-plan-phasing, QD-1562). §22.8 and §23.6
-// put the whole row at M5's exit, but the route that wakes a sleeping phone, POST /sidecar/hint, lands at M8 (§6.18,
-// §9.17). So the wakes case is M8's on both tiers and reads missing there until its tests exist, M5 shows it only as not
-// yet due, and the row's other cases stay where the design puts them. The M8 row lists the sleeping-phone clause on
-// the platforms that build it.
+// §22.8 and §23.6 place FS-129's wakes at M8 with POST /sidecar/hint (§6.18, §9.17, QD-1562).
+// M5 shows the case as due later. M8 names both tiers and the sleeping-phone clause on the platforms that build it.
 func TestCatalogGatesFs129sWakesAtM8(t *testing.T) {
 	catalog := DefaultCatalog()
-	names := []string{}
-	for _, testCase := range questionCasesForTest(catalog) {
-		names = append(names, fmt.Sprintf("%s at %v by %s", testCase, testCase.Gates, testCase.Question))
-	}
-	if want := []string{"FS-129's wakes at [M8-out] by storage-plan-phasing"}; !slices.Equal(names, want) {
-		t.Fatalf("gates set ahead of the design: %q, want %q", names, want)
+	if cases := questionCasesForTest(catalog); len(cases) != 0 {
+		t.Fatalf("gates set ahead of the design: %v", cases)
 	}
 	wakes := catalog.Case("FS-129", "wakes")
-	if !slices.Equal(wakes.Tiers(), []Tier{TierT2, TierT3}) || wakes.Forged() || wakes.LaterOf || wakes.Open != "" {
-		t.Errorf("FS-129's wakes: %+v", wakes)
+	if wakes == nil || !slices.Equal(wakes.Gates, []string{"M8-out"}) || !slices.Equal(wakes.Tiers(), []Tier{TierT2, TierT3}) || wakes.Forged() || wakes.LaterOf || wakes.Open != "" {
+		t.Fatalf("FS-129's wakes: %+v", wakes)
 	}
 	for caseName, gate := range map[string]string{"": "M5-out", "forged": "M5-out", "search": "M10-out"} {
 		if testCase := catalog.Case("FS-129", caseName); testCase == nil || !slices.Equal(testCase.Gates, []string{gate}) || testCase.Question != "" {
@@ -587,14 +590,19 @@ func TestCatalogGatesFs129sWakesAtM8(t *testing.T) {
 		}
 	}
 
-	// the design naming the row at M8 is found, and its other gates are not taken for it
+	// Restore the former marker on a private copy. Only M8 makes that marker stale.
+	former, err := ParseCatalog(catalogYaml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	former.Case("FS-129", "wakes").Question = "storage-plan-phasing"
 	named := func(namedGate string) func(rowId string, gate string) bool {
 		return func(rowId string, gate string) bool { return rowId == "FS-129" && gate == namedGate }
 	}
-	if stale := staleQuestionsForTest(catalog, named("M8-out")); !slices.Equal(stale, []string{"FS-129's wakes at M8-out, by storage-plan-phasing"}) {
+	if stale := staleQuestionsForTest(former, named("M8-out")); !slices.Equal(stale, []string{"FS-129's wakes at M8-out, by storage-plan-phasing"}) {
 		t.Errorf("a fold that names FS-129 at M8: %q", stale)
 	}
-	if stale := staleQuestionsForTest(catalog, named("M5-out")); 0 < len(stale) {
+	if stale := staleQuestionsForTest(former, named("M5-out")); 0 < len(stale) {
 		t.Errorf("FS-129 at M5 alone: %q", stale)
 	}
 
@@ -737,20 +745,58 @@ func TestCatalogHoldsTheTierRulesReruns(t *testing.T) {
 	}
 }
 
-func TestCatalogHolds150RowsAnd35Invariants(t *testing.T) {
+// Every row resolves by its exact number, including the last one.
+func TestCatalogHolds151RowsAnd35Invariants(t *testing.T) {
 	catalog := DefaultCatalog()
-	if len(catalog.Rows) != 150 || len(catalog.Invariants) != 35 {
+	if len(catalog.Rows) != 151 || len(catalog.Invariants) != 35 {
 		t.Fatalf("%d rows, %d invariants", len(catalog.Rows), len(catalog.Invariants))
 	}
-	for n := 1; n <= 150; n += 1 {
+	for n := 1; n <= len(catalog.Rows); n += 1 {
 		if row := catalog.Row(fmt.Sprintf("FS-%d", n)); row == nil || row.Number != n {
 			t.Errorf("FS-%d: %v", n, row)
 		}
 	}
-	for _, rowId := range []string{"FS-0", "FS-151", "FS-01", "FS-x", "fs-1"} {
+	for _, rowId := range []string{"FS-0", "FS-152", "FS-01", "FS-x", "fs-1"} {
 		if catalog.Row(rowId) != nil {
 			t.Errorf("%s resolved", rowId)
 		}
+	}
+}
+
+// The mail records check needs a builder on each tier in the second pass. A registration on T2
+// leaves T3 missing. Keep the fixture in a private registry so it cannot satisfy the actual gate.
+func TestCatalogMailRecordsSecondPass(t *testing.T) {
+	catalog := DefaultCatalog()
+	row := catalog.Row("FS-151")
+	if row == nil || !slices.Equal(row.Sections, []int{12, 14, 15}) || !slices.Equal(row.Checks, []string{"I-2", "I-14", "I-15"}) || len(row.Cases) != 1 {
+		t.Fatalf("FS-151: %+v", row)
+	}
+	testCase := row.Cases[0]
+	tiers := []Tier{TierT2, TierT3}
+	if testCase.Name != "" || !slices.Equal(testCase.Tiers(), tiers) || !slices.Equal(testCase.Gates, []string{GateSecondPassM9}) || testCase.AtGate("M9-out") {
+		t.Fatalf("FS-151's case: %+v", testCase)
+	}
+	registry := newRegistry(catalog)
+	build := func(net *Net) *Schedule { return &Schedule{Id: "FS-151"} }
+	if _, err := registry.register(row.Id, "", []Tier{TierT4}, build); err == nil || !strings.Contains(err.Error(), "the case runs on [T2 T3]") {
+		t.Fatalf("FS-151 on T4: %v", err)
+	}
+	for _, tier := range tiers {
+		if missing := registry.missing(GateSecondPassM9, tier); !slices.Equal(missing, []*Case{testCase}) {
+			t.Fatalf("missing on %s before registration: %v", tier, missing)
+		}
+		registration, err := registry.register(row.Id, "", []Tier{tier}, build)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if registry.lookup(row.Id, "", tier) != registration || len(registry.missing(GateSecondPassM9, tier)) != 0 {
+			t.Fatalf("FS-151 missing after registration on %s", tier)
+		}
+	}
+	clauses := newClauseRegistry(catalog)
+	clause, err := clauses.register(row.Id, "", "restore", build, ClauseOnT3("./sidecart3"))
+	if err != nil || !slices.Equal(clause.Tiers, tiers) || clauses.lookup(row.Id, "restore") != clause {
+		t.Fatalf("FS-151 restore clause: %+v %v", clause, err)
 	}
 }
 
@@ -823,12 +869,13 @@ func TestCatalogRefusesWhatItCannotHold(t *testing.T) {
 		{data: plant("{id: FI-2, name:", "{id: FI-1, name:"), want: "invariant 2 is \"FI-1\""},
 		{data: plant("tiers: [T3], cases: [{gates: [M2-out]}]", "tiers: [T3], cases: [{gates: [M2-out], flavor: x}]"), want: "field flavor not found"},
 		{data: plant("tiers: [T3], cases: [{gates: [M2-out]}]", "tiers: [T3], cases: [{gates: [M11-out]}]"), want: "names gate \"M11-out\""},
+		{data: plant("gates: [second-pass-m9]", "gates: [second-pass-m8]"), want: "names gate \"second-pass-m8\""},
 		{data: plant("tiers: [T3], cases: [{gates: [M2-out]}]", "tiers: [T5], cases: [{gates: [M2-out]}]"), want: "names tier \"T5\""},
 		{data: plant("tiers: [T3], cases: [{gates: [M2-out]}]", "tiers: [T3], cases: [{gates: [M2-out], tiers: [T2]}]"), want: "which its row does not name"},
 		{data: plant("tiers: [T3], cases: [{gates: [M2-out]}]", "tiers: [T3], cases: [{gates: [M2-out, M3-out]}]"), want: "later_of goes with two gates"},
 		{data: plant("oracle: TEST-M2-03}", "oracle: somebody}"), want: "names no task"},
 		{data: plant("{name: production, gates: [M3-out], open: production}", "{name: production, gates: [M3-out], open: hope}"), want: "waits on \"hope\""},
-		{data: plant("question: storage-plan-phasing", "question: QD 1562"), want: "\"QD 1562\" is no question's name"},
+		{data: plant("gates: [M8-out]", "gates: [M8-out], question: QD 1562"), want: "\"QD 1562\" is no question's name"},
 		{data: plant("rows:\n", "rows:\n\t"), want: "holds a tab"},
 		{data: append(bytes.Clone(catalogYaml), []byte("---\nrows: []\n")...), want: "second document"},
 	} {
@@ -850,7 +897,7 @@ func TestRegistrationRefusesWhatTheCatalogDoesNotHold(t *testing.T) {
 		builder  Builder
 		want     string
 	}{
-		{rowId: "FS-151", tiers: both, builder: build, want: "no such row"},
+		{rowId: "FS-152", tiers: both, builder: build, want: "no such row"},
 		{rowId: "FS-25", caseName: "dns-route", tiers: []Tier{TierT2}, builder: build, want: "the case runs on [T3]"},
 		{rowId: "FS-19", caseName: "", tiers: both, builder: build, want: "no case \"\""},
 		{rowId: "FS-19", caseName: "grnat", tiers: both, builder: build, want: "no case \"grnat\""},
