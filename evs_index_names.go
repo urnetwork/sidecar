@@ -44,6 +44,19 @@ func newFileIdentity() Id {
 	return id
 }
 
+// A full build bootstraps paths predating their first names row (QD-2145).
+// Bind the exact live version at the pin, independently of builder and time.
+func initialIndexFileIdentity(refKey []byte, refId Id, path string, version uint64, commitVersion uint64) Id {
+	mac := hmac.New(sha256.New, refKey)
+	mac.Write([]byte("UR evs 1.0 initial file id"))
+	mac.Write(refId[:])
+	mac.Write(binary.BigEndian.AppendUint16(nil, uint16(len(path))))
+	mac.Write([]byte(path))
+	mac.Write(binary.BigEndian.AppendUint64(nil, version))
+	mac.Write(binary.BigEndian.AppendUint64(nil, commitVersion))
+	return Id(mac.Sum(nil)[:indexIdByteCount])
+}
+
 // Use a separate label and no chunk number, including for an empty file.
 func indexNameKey(refKey []byte, refId Id, name string) [indexIdByteCount]byte {
 	mac := hmac.New(sha256.New, refKey)

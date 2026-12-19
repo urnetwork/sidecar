@@ -6,11 +6,72 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// Fix the QD-2145 layout independently of the builder. The UTF-8 path is
+// measured in bytes and a recreation still differs if its version restarts.
+func TestIndexNamesLegacyIdentity(t *testing.T) {
+	key := bytes.Repeat([]byte{7}, 32)
+	ref := Id{1}
+	path := "legacy/résumé.md"
+	id := initialIndexFileIdentity(key, ref, path, 5, 19)
+	if hex.EncodeToString(id[:]) != "115cd49009b6705d7b7a94ada5493a55" {
+		t.Fatalf("initial identity %x", id[:])
+	}
+	for _, other := range []Id{
+		initialIndexFileIdentity(bytes.Repeat([]byte{8}, 32), ref, path, 5, 19),
+		initialIndexFileIdentity(key, Id{2}, path, 5, 19),
+		initialIndexFileIdentity(key, ref, path+"x", 5, 19),
+		initialIndexFileIdentity(key, ref, path, 6, 19),
+		initialIndexFileIdentity(key, ref, path, 5, 20),
+	} {
+		if other == id || other == (Id{}) {
+			t.Fatalf("other version or scope received identity %x", other[:])
+		}
+	}
+}
+
+// The first build writes the identity it derived. A subsequent edit retains
+// it even though the path and commit versions have both changed.
+func TestIndexBuildKeepsLegacyIdentity(t *testing.T) {
+	world := testNewBackfillWorld(true)
+	writer := evsTestId("legacy writer")
+	ref := world.content.RefId()
+	path := "notes.txt"
+	read := func(builder Id) *FileName {
+		t.Helper()
+		if outcome, err := world.builderOf(t, builder).Build(t.Context()); err != nil || outcome.committed == nil {
+			t.Fatalf("build failed: %v", err)
+		}
+		_, names, err := world.view(t).readNames(t.Context(), world.refKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names[indexNameKey(world.refKey, ref, path)]
+	}
+	first := world.commit(t, writer, nil, testContentChange{path: path, content: []byte("first")})
+	id := initialIndexFileIdentity(world.refKey, ref, path, 1, first.version)
+	if name := read(evsTestId("builder a")); name == nil || name.FileId != id || name.Version != 1 {
+		t.Fatalf("initial name: %+v", name)
+	}
+	world.commit(t, writer, nil, testContentChange{path: path, content: []byte("next")})
+	if name := read(evsTestId("builder b")); name == nil || name.FileId != id || name.Version != 2 {
+		t.Fatalf("revised name: %+v", name)
+	}
+	world.commit(t, writer, nil, testContentChange{path: path})
+	if name := read(evsTestId("builder a")); name != nil {
+		t.Fatalf("removed name: %+v", name)
+	}
+	world.commit(t, writer, nil, testContentChange{path: path, content: []byte("first")})
+	if name := read(evsTestId("builder b")); name == nil || name.FileId == id || name.FileId == (Id{}) {
+		t.Fatalf("recreated name: %+v", name)
+	}
+}
 
 // A path revision keeps identity. A deletion and fresh creation never do.
 func TestIndexNamesRevisionsAndReplacement(t *testing.T) {
