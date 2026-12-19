@@ -45,6 +45,7 @@ func (self *harnessAgent) reviewChoice(ctx context.Context) (*harnessReviewChoic
 	spec := self.spec
 	choice := spec.Reviewer
 	disclosure := spec.ReviewerDisclosure
+	binding := ""
 	setup := harnessReviewSetup{program: self.reviewStart.program, schedule: self.reviewStart.schedule != "", launched: spec.Parent != nil}
 	if preferences := self.harness.reviewSettings; preferences != nil {
 		config, err := preferences(ctx)
@@ -57,10 +58,12 @@ func (self *harnessAgent) reviewChoice(ctx context.Context) (*harnessReviewChoic
 		if saved, found := config.agents[spec.Name]; found && choice == nil && !setup.launched && !setup.program {
 			choice = &saved.Reviewer
 			disclosure = saved.Disclosure
+			binding = saved.PlanBinding
 		}
 		if setup.launched || choice == nil && !setup.program {
 			setup.defaultChoice = &config.defaultChoice.Reviewer
 			disclosure = config.defaultChoice.Disclosure
+			binding = config.defaultChoice.PlanBinding
 		}
 	}
 	setup.choice = choice
@@ -68,10 +71,11 @@ func (self *harnessAgent) reviewChoice(ctx context.Context) (*harnessReviewChoic
 	if !resolved.On {
 		return nil, nil
 	}
-	if !harnessReviewChoiceValid(&resolved, disclosure) {
+	current := &harnessReviewChoice{Reviewer: resolved, Disclosure: disclosure.clone(), PlanBinding: binding}
+	if !current.valid() {
 		return nil, ErrHarnessReviewUnavailable
 	}
-	return &harnessReviewChoice{Reviewer: resolved, Disclosure: disclosure.clone()}, nil
+	return current, nil
 }
 
 // Named approval binds the same person, model, label and currently
@@ -93,7 +97,8 @@ func harnessReviewDisclosed(sidecar *Sidecar, selection *InferCatalogResolution,
 // The run's own current model and grants remain authoritative.
 func (self *harnessAgent) selectReviewer(ctx context.Context, choice *harnessReviewChoice) (*harnessReviewPick, error) {
 	names := append(slices.Clone(self.reviewStart.workers), self.currentModel())
-	pick, err := self.harness.selectDeliveryReviewer(ctx, self.spec, names, self.run, choice, self.reviewStart.standing)
+	personal := !self.reviewStart.program && self.reviewStart.schedule == "" && self.reviewStart.standing == nil
+	pick, err := self.harness.selectDeliveryReviewer(ctx, self.spec, names, self.run, choice, self.reviewStart.standing, personal)
 	if err != nil {
 		return nil, err
 	}
@@ -106,14 +111,14 @@ func (self *harnessAgent) selectReviewer(ctx context.Context, choice *harnessRev
 // The device's recommended local worker can also qualify. Its display
 // preference supplies no evidence for the task, signature or live route.
 func harnessReviewCandidate(row *InferPickerRow, task PickerTask) bool {
-	return row != nil && row.Worker != nil && row.Worker.pickerBenchMember() && row.Worker.Unavailable == "" &&
+	return row != nil && row.Worker != nil && row.Worker.Kind != InferCatalogKindPlan && row.Worker.pickerBenchMember() && row.Worker.Unavailable == "" &&
 		row.Mentor == nil && row.Disabled == "" && !row.WholeTask && !row.Tag.Disabled && row.Tag.Task == task
 }
 
 // Read the live single-worker rows. A pair's success includes its
 // mentor, which this model will not have while grading the delivery.
 func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAgentSpec, names []string, run *HarnessRun, choice *harnessReviewChoice,
-	appointment *harnessReviewAppointment) (*harnessReviewPick, error) {
+	appointment *harnessReviewAppointment, personal bool) (*harnessReviewPick, error) {
 	member, ok := self.network.(*harnessSidecarNetwork)
 	if !ok || member.sidecar == nil || self.router == nil || spec == nil || choice == nil || !choice.Reviewer.On {
 		return nil, ErrHarnessReviewUnavailable
@@ -127,12 +132,13 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 		return nil, ErrHarnessReviewUnavailable
 	}
 	workers := []*InferCatalogResolution{}
+	policy := member.sidecar.inferCurrentPolicy()
 	for _, name := range names {
 		worker, err := self.modelEntry(ctx, name)
 		if err != nil || harnessReviewPrivacy(worker) == 0 {
 			return nil, ErrHarnessReviewUnavailable
 		}
-		workers = append(workers, worker)
+		workers = append(workers, harnessReviewWorker(worker, policy))
 	}
 	var mentor *InferCatalogResolution
 	if spec.Mentor != "" {
@@ -140,11 +146,21 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 		if err != nil {
 			return nil, err
 		}
+		mentor = harnessReviewWorker(mentor, policy)
+	}
+	if ProgramPlanModel(choice.Reviewer.Model) {
+		if !personal || !choice.valid() || appointment != nil || run == nil {
+			return nil, ErrHarnessReviewUnavailable
+		}
+		if _, err := self.modelEntry(ctx, choice.Reviewer.Model); err != nil {
+			return nil, err
+		}
 	}
 	offers := []harnessReviewOffer{}
 	var short []harnessReviewOffer
 	for _, row := range listing.Picker.Rows {
-		if !harnessReviewCandidate(row, PickerTask(task)) {
+		plan := harnessReviewPlanRow(row, PickerTask(task))
+		if (!plan && !harnessReviewCandidate(row, PickerTask(task))) || plan && (!personal || appointment != nil || run == nil) {
 			continue
 		}
 		name := row.Worker.Name
@@ -170,7 +186,41 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 			return worker.Entry.DisclosureId() != "" && selection.Entry.DisclosureId() == worker.Entry.DisclosureId() && selection.Entry.Label == worker.Entry.Label
 		})
 		offer := harnessReviewOffer{selection: selection, success: row.Tag.Worker.Success, disclosed: disclosed, acknowledged: harnessReviewDisclosed(member.sidecar, selection, choice.Disclosure)}
+		if selection.Entry.Kind == InferCatalogKindPlan {
+			if !plan || selection.Entry.Provider != row.Worker.Provider || selection.Alias {
+				continue
+			}
+			family, binding := selection.Entry.planReviewFamily(member.sidecar.inferCurrentPolicy())
+			if family == "" || binding == "" {
+				continue
+			}
+			if choice.Reviewer.Model != "auto" && (choice.PlanBinding != binding || !offer.acknowledged) {
+				return nil, ErrHarnessReviewAcknowledgment
+			}
+			offer.disclosed = harnessReviewSameLogin(workers, selection)
+			if choice.Reviewer.Model == "auto" && !offer.disclosed {
+				continue
+			}
+			offer.planFamily = family
+			table, err := member.sidecar.pickerTable()
+			if err != nil {
+				return nil, ErrHarnessReviewUnavailable
+			}
+			if table != nil {
+				tag := table.Lookup(PickerTask(task), selection.Name)
+				if tag.Disabled || tag.Task != PickerTask(task) {
+					continue
+				}
+				offer.success = tag.Worker.Success
+			}
+			admitted = inferCheckWithoutAsking(admitted)
+		} else if plan {
+			continue
+		}
 		if err := self.router.Check(admitted, check); err != nil {
+			if plan && choice.Reviewer.Model != "auto" {
+				return nil, err
+			}
 			var refusal *InferError
 			if run != nil && errors.As(err, &refusal) && refusal.Code == InferErrorInsufficientQuota && refusal.Reason == InferQuotaReasonBudget {
 				short = append(short, offer)
@@ -249,6 +299,13 @@ func (self *harnessAgent) beginDeliveryReview(ctx context.Context, request strin
 		return harnessReviewReservationError(err)
 	}
 	state := &harnessDeliveryReviewer{agent: self, model: pick.selection, budget: budget, dispatch: self.reviewDispatch}
+	if pick.selection.Entry.Kind == InferCatalogKindPlan {
+		state.plan = &harnessReviewPlan{model: pick.selection, choice: *choice}
+		if !state.plan.current(ctx, self) {
+			budget.close()
+			return ErrHarnessReviewUnavailable
+		}
+	}
 	state.task.Task.Request = request
 	state.task.Task.Goal = self.reviewStart.goal
 	state.task.Task.Schedule = self.reviewStart.schedule
@@ -281,6 +338,9 @@ func (self *harnessAgent) resumeDeliveryReview(ctx context.Context) error {
 	}
 	pick, err := self.selectReviewer(ctx, choice)
 	if err != nil || pick == nil || pick.selection == nil || pick.selection.Entry == nil || !inferModelSelectionMatches(prior.model, pick.selection) {
+		return ErrHarnessReviewUnavailable
+	}
+	if !prior.plan.current(ctx, self) {
 		return ErrHarnessReviewUnavailable
 	}
 	reserve, err := self.reserveReviewAfter(pick.selection, prior.budget)

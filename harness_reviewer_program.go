@@ -91,7 +91,7 @@ func (self *Sidecar) programReviewer(ctx context.Context, harness *Harness, spec
 		}
 		ctx = origin.role(spec.Name).context(ctx)
 	}
-	pick, err := harness.selectDeliveryReviewer(ctx, spec, names, nil, &choice, nil)
+	pick, err := harness.selectDeliveryReviewer(ctx, spec, names, nil, &choice, nil, false)
 	if err != nil {
 		return ProgramStandingReviewer{}, err
 	}

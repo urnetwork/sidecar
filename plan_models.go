@@ -32,6 +32,8 @@ type planSelection struct {
 	repoId  Id
 	version uint64
 	modelId string
+	// A private witness for independent review, never a public catalog signature.
+	review string
 }
 
 // Company identifiers arrive without any trust. Strip no instructions from
@@ -76,6 +78,7 @@ func (self *planPath) entries(selection *planSelection, definition *PlanDefiniti
 		}
 		binding := *selection
 		binding.modelId = model.Id
+		binding.review = ""
 		efforts := slices.Clone(model.Efforts)
 		if len(efforts) == 0 {
 			efforts = []InferEffort{InferEffortOff}
@@ -133,7 +136,7 @@ func (self *planPath) join(ctx context.Context, base *InferCatalog, provider str
 				continue
 			}
 		}
-		rows := self.entries(selection, definition, entry.Connection.Plan)
+		rows := self.planLoginEntries(selection, definition, entry)
 		if len(rows) == 0 {
 			continue
 		}
