@@ -396,3 +396,41 @@ func testHarnessJobDeclaration(t *testing.T, schema []byte) []byte {
 	}
 	return want
 }
+
+// The job samples progress on its Harness clock. Changing the cadence
+// moves the first update without affecting the foreground timeout.
+func TestHarnessJobProgressInterval(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	if settings.JobProgressInterval != 5*time.Second {
+		t.Fatalf("default progress interval %v", settings.JobProgressInterval)
+	}
+	settings.JobProgressInterval = 37 * time.Millisecond
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Settings: settings})
+	agent := world.agent(t, nil).(*harnessAgent)
+	job := &harnessJob{agent: agent, id: "job", slot: true, call: &HarnessPiToolCall{Id: "call", Name: "work"}}
+	agent.jobs.stateLock.Lock()
+	start := job.eventWithLock()
+	agent.jobs.stateLock.Unlock()
+	if start == nil || start.Type != HarnessEventJobStart {
+		t.Fatalf("start event %+v", start)
+	}
+	defer func() {
+		agent.jobs.stateLock.Lock()
+		defer agent.jobs.stateLock.Unlock()
+		if job.stopProgress != nil {
+			job.stopProgress()
+		}
+	}()
+	job.update("working")
+	world.clock.Advance(settings.JobProgressInterval - time.Nanosecond)
+	agent.jobs.stateLock.Lock()
+	before := job.revision
+	agent.jobs.stateLock.Unlock()
+	world.clock.Advance(time.Nanosecond)
+	agent.jobs.stateLock.Lock()
+	after, output := job.revision, job.lastOutput
+	agent.jobs.stateLock.Unlock()
+	if before != 1 || after != 2 || output != "working" {
+		t.Fatalf("job revisions %d and %d with output %q", before, after, output)
+	}
+}

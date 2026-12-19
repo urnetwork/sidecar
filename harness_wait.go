@@ -420,7 +420,7 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	if self.waits != nil {
 		self.waits.close(&end, elapsed, self.settings.WaitRunCount)
 		if activity != nil {
-			activity.closeParallelWait(&end, elapsed)
+			activity.closeParallelWait(&end, elapsed, self.settings.longWaitThreshold())
 		}
 		self.emitWait(checked.AgentId, &end)
 	}

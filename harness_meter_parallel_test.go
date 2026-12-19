@@ -151,3 +151,40 @@ func TestHarnessParallelMeterRejectsForgedCounters(t *testing.T) {
 		}
 	}
 }
+
+// Waits only enter a result past the exact threshold. A terminal accepts
+// the last whole millisecond because truncation loses sub-millisecond time.
+func TestHarnessParallelMeterWaitThreshold(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	if settings.LongWaitThreshold != 2*time.Minute {
+		t.Fatalf("default wait threshold %v", settings.LongWaitThreshold)
+	}
+	settings.LongWaitThreshold = 37 * time.Millisecond
+	for _, elapsed := range []time.Duration{37 * time.Millisecond, 37*time.Millisecond + time.Nanosecond} {
+		activity := &agentWorkActivity{}
+		wait := &HarnessWaitRecord{Id: 1, On: "test host", Cause: HarnessWaitHost, DurationMs: elapsed.Milliseconds()}
+		activity.openParallelWait(wait)
+		activity.closeParallelWait(wait, elapsed, settings.longWaitThreshold())
+		got := activity.resultWaits()
+		if elapsed == settings.LongWaitThreshold {
+			if len(got) != 0 {
+				t.Fatal("wait at the threshold appeared in the result")
+			}
+			continue
+		}
+		if len(got) != 1 || got[0].DurationMs != 37 {
+			t.Fatalf("wait after the threshold %+v", got)
+		}
+		got = append(got, HarnessWaitRecord{Id: 2, On: "short wait", DurationMs: 36})
+		event := newHarnessEventOf(HarnessEventAgentEnd, "longWaits", got)
+		var out bytes.Buffer
+		NewHarnessTerminalRenderer(&HarnessTerminalRendererArgs{Out: &out, Settings: settings}).Render(t.Context(), event)
+		if !strings.Contains(out.String(), "Waited 37 ms on test host") || strings.Contains(out.String(), "short wait") {
+			t.Fatalf("custom wait threshold %q", out.String())
+		}
+	}
+	settings.LongWaitThreshold = 0
+	if settings.longWaitThreshold() != 2*time.Minute {
+		t.Fatal("older settings lost the default wait threshold")
+	}
+}

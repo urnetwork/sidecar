@@ -282,8 +282,10 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		}
 		var waits []HarnessWaitRecord
 		if event.Decode("longWaits", &waits) {
+			// The event carries whole milliseconds, so a wait just past the threshold can round down to it.
+			threshold := self.settings.longWaitThreshold().Milliseconds()
 			for _, wait := range waits {
-				if wait.DurationMs >= (2 * time.Minute).Milliseconds() {
+				if wait.DurationMs >= threshold {
 					self.noteWithLock(prefix, fmt.Sprintf("Waited %s on %s", harnessWaitTime(wait.DurationMs), HarnessSanitizeLine(wait.On)))
 				}
 			}
