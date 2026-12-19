@@ -16,6 +16,7 @@ import (
 // The run keeps only the latest reports. These are native UI events,
 // never a system message or a model-visible tool.
 type harnessHostReporter struct {
+	sampled   map[*harnessHostAttachment]bool
 	stateLock sync.Mutex
 	agent     *harnessAgent
 	ctx       context.Context
@@ -52,9 +53,18 @@ func (self *harnessHostReporter) tick() {
 	if save {
 		self.nextWrite = now.Add(pool.settings.WriteInterval)
 	}
+	// The reporter may outlive multiple connections to the same device.
+	for link := range self.sampled {
+		if link.ctx.Err() != nil {
+			delete(self.sampled, link)
+		}
+	}
 	var samples []HarnessHostSample
 	for _, source := range pool.sourceSnapshot() {
-		sample, err := pool.refresh(self.ctx, source, save)
+		if !self.needsHost(source) {
+			continue
+		}
+		sample, err := pool.refresh(context.WithValue(self.ctx, harnessSchedulerAgent{}, self.agent), source, save)
 		if sample != nil && source.Allowed(self.ctx) {
 			samples = append(samples, sample.clone())
 		}
@@ -182,4 +192,45 @@ func (self *Harness) jobLimit() int {
 		return max(count, self.hosts.logicalCores())
 	}
 	return count
+}
+
+// Read each authorized link at admission and continue polling only while
+// this run holds or requests capacity there. A second link gets a fresh read.
+func (self *harnessHostReporter) needsHost(source HarnessHostSource) bool {
+	if source.attachment == nil {
+		return true
+	}
+	if source.attachment.ctx.Err() != nil {
+		return false
+	}
+	if self.sampled == nil {
+		self.sampled = map[*harnessHostAttachment]bool{}
+	}
+	if !self.sampled[source.attachment] {
+		self.sampled[source.attachment] = true
+		return true
+	}
+	pool := self.agent.harness.hosts
+	run := self.agent.run.Id()
+	pool.stateLock.Lock()
+	defer pool.stateLock.Unlock()
+	host := pool.activeHostWithLock(source)
+	if host == nil {
+		return false
+	}
+	for lease := range host.active {
+		if lease.request.work.on.RunId == run {
+			return true
+		}
+	}
+	for _, request := range pool.queue {
+		if request.work.on.RunId == run {
+			for _, target := range request.work.targets {
+				if target.id == source.SidecarId {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

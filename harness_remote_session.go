@@ -18,6 +18,7 @@ type HarnessRemoteHandler func(context.Context, *HarnessRpcCommand) (*HarnessRpc
 // Both endpoints require the current grant for the verified person on
 // this exact link. Close must interrupt any in-flight read or write.
 type HarnessRemoteSessionArgs struct {
+	target         Id
 	targetName     string
 	sessionId      Id
 	receivingAgent *harnessAgent
@@ -35,6 +36,7 @@ type HarnessRemoteSessionArgs struct {
 // The calling end of one native session. A single request occupies the
 // link until its matching response or closure. Waiting calls may cancel.
 type HarnessRemoteSession struct {
+	target       Id
 	life         context.Context
 	targetName   string
 	sessionId    Id
@@ -45,6 +47,7 @@ type HarnessRemoteSession struct {
 	authorize    func(context.Context, HarnessAttachLink, Id) error
 	peer         Id
 	runList      bool
+	runHosts     bool
 	runLaunch    bool
 	busy         chan struct{}
 	closed       chan struct{}
@@ -60,7 +63,7 @@ func (self *HarnessRemoteSession) allowed(ctx context.Context) bool {
 	return ctx.Err() == nil && self.codec.endedErr() == nil && self.peer != (Id{}) &&
 		header.SidecarId == self.peer && header.Mode == HarnessAttachModeCarried &&
 		harnessOriginCheck(header.Origin) == nil &&
-		(header.Origin.Kind == HarnessOriginPerson || self.runList && sshDeviceRunList(self.codec.link, header.Origin) || self.runLaunch && sshDeviceRunLaunch(self.codec.link, header.Origin)) &&
+		self.validOrigin(header.Origin) &&
 		self.authorize(ctx, self.codec.link, self.peer) == nil && ctx.Err() == nil && self.codec.endedErr() == nil
 }
 
@@ -71,10 +74,11 @@ func newHarnessRemoteEndpoint(ctx context.Context, args *HarnessRemoteSessionArg
 	}
 	codec := NewHarnessRpcCodec(args.Link, role, args.Settings)
 	session := &HarnessRemoteSession{
-		life: ctx, targetName: args.targetName, sessionId: args.sessionId, codec: codec, authorize: args.Authorize, peer: codec.Header().SidecarId,
+		life: ctx, targetName: args.targetName, sessionId: args.sessionId, target: args.target, codec: codec, authorize: args.Authorize, peer: codec.Header().SidecarId,
 		enclaveEntry: args.enclaveEntry && mode == HarnessRpcModeManage && codec.Header().Origin != nil && codec.Header().Origin.Kind == HarnessOriginPerson,
 		runLaunch:    mode == HarnessRpcModeManage && sshDeviceRunLaunch(args.Link, codec.Header().Origin),
 		runList:      mode == HarnessRpcModeManage && sshDeviceRunList(args.Link, codec.Header().Origin),
+		runHosts:     mode == HarnessRpcModeManage && sshDeviceRunHosts(args.Link, codec.Header().Origin),
 		busy:         make(chan struct{}, 1), closed: make(chan struct{}),
 	}
 	if args.enclaveEntry && mode == HarnessRpcModeSession && codec.Header().Origin != nil &&
@@ -158,7 +162,7 @@ func (self *HarnessRemoteSession) Call(ctx context.Context, cmd *HarnessRpcComma
 	return self.call(ctx, cmd, HarnessRpcListAgents)
 }
 
-// Internal management operations name just their own command. A restricted run can list only.
+// A management channel admits only its negotiated command.
 func (self *HarnessRemoteSession) call(ctx context.Context, cmd *HarnessRpcCommand, commandType string) (*HarnessRpcResponse, error) {
 	return self.callAddressed(ctx, cmd, commandType, nil)
 }
@@ -172,12 +176,13 @@ func (self *HarnessRemoteSession) callAddressed(ctx context.Context, cmd *Harnes
 // stream while this command still holds the transport request slot.
 func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRpcCommand, commandType string, explicit *harnessManagementAddress, watch *harnessRemoteEventStream) (*HarnessRpcResponse, error) {
 	if self.runLaunch && (commandType != HarnessRpcLaunchAgent && commandType != HarnessRpcManageSubscribe) || cmd == nil || cmd.Origin != nil ||
-		self.codec.Mode() == HarnessRpcModeManage && (cmd.Type != commandType || self.runList && cmd.Type != HarnessRpcListAgents) {
+		self.codec.Mode() == HarnessRpcModeManage && (cmd.Type != commandType || self.runList && cmd.Type != HarnessRpcListAgents ||
+			self.runHosts && (cmd.Type != HarnessRpcHosts || explicit != nil || watch != nil || len(cmd.fields) != 0)) {
 		return nil, ErrHarnessRpcRefused
 	}
 	if cmd.Type == HarnessRpcContinue {
 		if self.codec.Mode() != HarnessRpcModeManage || commandType != HarnessRpcContinue ||
-			!self.enclaveEntry || self.runList || self.runLaunch || !harnessSponsorPerson(self.codec.link) {
+			!self.enclaveEntry || self.runList || self.runHosts || self.runLaunch || !harnessSponsorPerson(self.codec.link) {
 			return nil, ErrHarnessRpcRefused
 		}
 	} else if cmd.Field("agent") != nil {
@@ -255,3 +260,23 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 // Only the caller's verified agents' transport sets this identity, once
 // for this session. An ordinary device and a management link return zero.
 func (self *HarnessRemoteSession) fileSessionGuest() Id { return self.fileGuest }
+
+// A person has no run-only mode. A carried run can use exactly one
+// verified management capability on this connection.
+func (self *HarnessRemoteSession) validOrigin(origin *HarnessOrigin) bool {
+	if origin == nil || self.runHosts && self.runLaunch || self.runList && (self.runHosts || self.runLaunch) {
+		return false
+	}
+	if origin.Kind == HarnessOriginPerson {
+		if device, ok := self.codec.link.(*sshDeviceLink); ok && (device == nil || device.hostsOnly || device.launchOnly) {
+			return false
+		}
+		return !self.runHosts && !self.runLaunch && !self.runList
+	}
+	if self.codec.Mode() != HarnessRpcModeManage || self.enclaveEntry {
+		return false
+	}
+	return self.runHosts && sshDeviceRunHosts(self.codec.link, origin) ||
+		self.runLaunch && sshDeviceRunLaunch(self.codec.link, origin) ||
+		self.runList && sshDeviceRunList(self.codec.link, origin)
+}

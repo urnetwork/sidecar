@@ -54,7 +54,7 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 	}
 	if self == nil || header == nil || header.Mode != HarnessAttachModeCarried || header.SidecarId == (Id{}) ||
 		harnessOriginCheck(header.Origin) != nil ||
-		(header.Origin.Kind != HarnessOriginPerson && (sessionId != (Id{}) || !sshDeviceRunList(args.Link, header.Origin))) ||
+		(header.Origin.Kind != HarnessOriginPerson && (sessionId != (Id{}) || !sshDeviceRunList(args.Link, header.Origin) && !sshDeviceRunHosts(args.Link, header.Origin))) ||
 		args.Authorize == nil || args.Authorize(ctx, args.Link, header.SidecarId) != nil {
 		return ErrHarnessRpcRefused
 	}
@@ -67,6 +67,22 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		})
 		if err != nil {
 			return err
+		}
+		// Only the authenticated SSH endpoint supplies this target from
+		// a current device or sponsor admission. Listing alone grants no sample.
+		if args.target != (Id{}) && (header.Origin.Kind == HarnessOriginPerson || sshDeviceRunHosts(args.Link, header.Origin)) {
+			id := args.target
+			server.AllowHosts(func(ctx context.Context, link HarnessAttachLink, peer Id, target *Harness) error {
+				if target != self || self.hosts == nil || link != args.Link || peer != header.SidecarId ||
+					args.Authorize(ctx, link, peer) != nil {
+					return ErrHarnessRpcRefused
+				}
+				source, ok := self.hosts.sources[id]
+				if !ok || !source.Local || !source.Allowed(ctx) {
+					return ErrHarnessRpcRefused
+				}
+				return nil
+			})
 		}
 		if args.enclaveEntry && header.Origin.Kind == HarnessOriginPerson && self.profile() == HarnessProfileEnclave {
 			server.programEntry = func(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {

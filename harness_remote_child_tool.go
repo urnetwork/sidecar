@@ -17,6 +17,17 @@ func (self *Harness) launchOnRemote(ctx context.Context, caller *harnessAgent, s
 	if !ok || call.Run() != caller.run || call.AgentId() != caller.id || call.ToolName() != HarnessToolAgentLaunch {
 		return nil, ErrHarnessRpcRefused
 	}
+	// An omitted child deadline inherits only the time still available
+	// before its parent's wrap-up, including an active item cutoff.
+	if spec.Deadline.IsZero() {
+		wrap, current := caller.remoteChildWrapAt(self.clock.Now())
+		if !current {
+			return nil, ErrHarnessRpcRefused
+		}
+		bounded := *spec
+		bounded.Deadline = wrap
+		spec = &bounded
+	}
 	_, targets, _, err := network.sidecar.remoteHarnessList(ctx, spec.Where)
 	if err != nil {
 		return nil, err

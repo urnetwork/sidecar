@@ -63,7 +63,7 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 	header := codec.Header()
 	peer := header.SidecarId
 	if peer == (Id{}) || header.Mode != HarnessAttachModeCarried || harnessOriginCheck(header.Origin) != nil ||
-		(header.Origin.Kind != HarnessOriginPerson && !sshDeviceRunList(link, header.Origin)) || !self.mayListAgents(ctx, link, peer) {
+		(header.Origin.Kind != HarnessOriginPerson && !sshDeviceRunList(link, header.Origin) && !sshDeviceRunHosts(link, header.Origin)) || !self.mayListAgents(ctx, link, peer) {
 		codec.RefuseHello(harnessRpcManageRefusal)
 		return ErrHarnessRpcRefused
 	}
@@ -85,6 +85,13 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 		}
 		if err != nil {
 			return err
+		}
+		// Keep the single-purpose link out of both management intercepts.
+		if sshDeviceRunHosts(link, header.Origin) && command.Type != HarnessRpcHosts {
+			if err := codec.WriteResponse(NewHarnessRpcFailure(command.Id, command.Type, harnessRpcManageRefusal)); err != nil {
+				return err
+			}
+			continue
 		}
 		if command.Type == HarnessRpcUiResponse {
 			if err := sender.answer(ctx, command); err != nil {
@@ -121,6 +128,11 @@ func (self *HarnessRpcServer) mayListAgents(ctx context.Context, link HarnessAtt
 func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *HarnessRpcCodec, peer Id, command *HarnessRpcCommand, threads *harnessThreadReceiver) error {
 	refuse := func(message string) error {
 		return codec.WriteResponse(NewHarnessRpcFailure(command.Id, command.Type, message))
+	}
+	// A signed capacity request cannot be repurposed as another
+	// management operation, even before decoding an optional address.
+	if sshDeviceRunHosts(codec.link, codec.Header().Origin) && command.Type != HarnessRpcHosts {
+		return refuse(harnessRpcManageRefusal)
 	}
 	if command.Type == HarnessRpcContinue {
 		response, err := self.continueHere(ctx, codec.link, peer, command)
@@ -219,9 +231,9 @@ func (self *HarnessRpcServer) AllowHosts(authorize HarnessRpcListAgentsAuthorize
 // Both the original list grant and the current host grant are required.
 func (self *HarnessRpcServer) mayReadHosts(ctx context.Context, codec *HarnessRpcCodec, peer Id) bool {
 	header := codec.Header()
-	return self.authorizeHosts != nil && codec.Mode() == HarnessRpcModeManage &&
+	return self.authorizeHosts != nil && !sshRequestedManagement(codec.link) && codec.Mode() == HarnessRpcModeManage &&
 		header.Mode == HarnessAttachModeCarried && header.SidecarId == peer &&
-		harnessOriginCheck(header.Origin) == nil && header.Origin.Kind == HarnessOriginPerson &&
+		harnessOriginCheck(header.Origin) == nil && (header.Origin.Kind == HarnessOriginPerson || sshDeviceRunHosts(codec.link, header.Origin)) &&
 		self.authorizeHosts(ctx, codec.link, peer, self.harness) == nil && self.mayListAgents(ctx, codec.link, peer)
 }
 
@@ -231,7 +243,7 @@ func (self *HarnessRpcServer) serveHosts(ctx context.Context, codec *HarnessRpcC
 		return codec.WriteResponse(NewHarnessRpcFailure(command.Id, command.Type, harnessRpcManageRefusal))
 	}
 	if len(command.fields) != 0 || harnessOriginCheck(command.Origin) != nil ||
-		command.Origin.Kind != HarnessOriginPerson || !self.mayReadHosts(ctx, codec, peer) {
+		command.Origin.Kind != HarnessOriginPerson && !sshDeviceRunHosts(codec.link, command.Origin) || !self.mayReadHosts(ctx, codec, peer) {
 		return refuse()
 	}
 	sample, err := self.harness.hosts.localSample(ctx)

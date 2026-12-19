@@ -109,7 +109,7 @@ func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSe
 		return err
 	}
 	start.remoteGroup = group
-	spec := &HarnessAgentSpec{Name: offer.Name, Model: offer.Model, Profile: self.profile(), Tools: offer.Tools,
+	spec := &HarnessAgentSpec{Deadline: offer.Deadline, Name: offer.Name, Model: offer.Model, Profile: self.profile(), Tools: offer.Tools,
 		Parent: header.Origin.AgentId, Budget: offer.Budget, MaxTurnCount: offer.Turns, Program: group}
 	child, err := self.startAgent(ctx, spec, start)
 	if err != nil {

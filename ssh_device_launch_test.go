@@ -97,6 +97,12 @@ func TestSshDeviceLaunchOneChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := entry.(*harnessAgent)
+	now := left.harness.clock.Now()
+	parent.startDeadline(&harnessInput{requested: now, text: "in 20 minutes", origin: HarnessPersonOrigin()})
+	wrap, ok := parent.remoteChildWrapAt(now)
+	if !ok || wrap.IsZero() {
+		t.Fatal("no parent cutoff")
+	}
 	if err := source.WriteStatus(t.Context(), &AgentStatusWrite{Name: "planner", Status: &AgentStatus{
 		State: AgentStateWorking, RunId: parent.run.Id(), Activity: "planning", Updated: cards.now()}}); err != nil {
 		t.Fatal(err)
@@ -128,8 +134,18 @@ func TestSshDeviceLaunchOneChild(t *testing.T) {
 		}
 	}
 
-	offer, err := left.harness.childOffer(ctx, parent, &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel,
-		Instructions: "Summarize this task", Tools: []string{AgentToolList}})
+	request := &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel,
+		Instructions: "Summarize this task", Tools: []string{AgentToolList}}
+	if _, err := left.harness.childOffer(ctx, parent, request); !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Fatal("silently omitted deadline")
+	}
+	request.Deadline = wrap
+	request.Workspace = "shared"
+	if _, err := left.harness.childOffer(ctx, parent, request); !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Fatal("accepted workspace sharing")
+	}
+	request.Workspace = ""
+	offer, err := left.harness.childOffer(ctx, parent, request)
 	if err != nil {
 		t.Fatal(err)
 	}

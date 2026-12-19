@@ -76,8 +76,8 @@ func (self *sshDeviceIdentity) openSession(ctx context.Context, conn net.Conn, d
 	return self.openDeviceChannel(ctx, conn, deviceId, sessionId, sign, HarnessPersonOrigin(), false)
 }
 
-// A probe stops immediately after the carried origin is accepted. A
-// signed run origin grants only the restricted management list.
+// A probe stops immediately after the carried origin is accepted. A run
+// origin alone grants only the restricted management list.
 func (self *sshDeviceIdentity) openDeviceChannel(ctx context.Context, conn net.Conn, deviceId Id, sessionId Id,
 	sign func(*protocol.HarnessAttachOrigin) (*bridge.Signed, error), origin *HarnessOrigin, probe bool) (*HarnessRemoteSessionArgs, error) {
 	return self.openAttachChannel(ctx, conn, deviceId, sessionId, sign, origin, probe, nil, nil)
@@ -176,8 +176,25 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		return nil, grant.verify()
 	}
 	command := "ur harness rpc --manage"
+	_, hostsOnly := ctx.Value(sshSchedulerTarget{}).(Id)
 	_, launchOnly := ctx.Value(sshLaunchTarget{}).(Id)
-	if launchOnly {
+	if launchOnly && hostsOnly || (launchOnly || hostsOnly) && len(grant.requested) != 0 {
+		return nil, ErrHarnessRpcRefused
+	}
+	if hostsOnly {
+		if sessionId != (Id{}) || !sshSameHostRun(origin, sshSchedulerOrigin(ctx, deviceId)) || grant.verify() != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+		proof, err := sshHostsProof(binding, sign)
+		if err != nil {
+			return nil, err
+		}
+		if accepted, err := channel.SendRequest(sshHostsRequest, true, proof); err != nil || !accepted ||
+			!sshSameHostRun(origin, sshSchedulerOrigin(ctx, deviceId)) || grant.verify() != nil {
+			return nil, ErrHarnessAttachOriginRefused
+		}
+		command = sshHostsCommand
+	} else if launchOnly {
 		if !sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || grant.verify() != nil {
 			return nil, ErrHarnessRpcRefused
 		}
@@ -200,9 +217,20 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		return nil, err
 	}
 	link := &sshDeviceLink{exchange: append([]byte(nil), client.SessionID()...),
-		channel: channel, conn: conn, stop: stop, idle: idle, launchOnly: launchOnly, grant: grant,
+		channel: channel, conn: conn, stop: stop, idle: idle, hostsOnly: hostsOnly, launchOnly: launchOnly, grant: grant,
 		header: HarnessAttachHeader{SidecarId: self.device, Mode: HarnessAttachModeCarried, Origin: origin},
 	}
 	keep = true
-	return link.sessionArgs(grant), nil
+	args := link.sessionArgs(grant)
+	if hostsOnly {
+		args.target = deviceId
+		authorize := args.Authorize
+		args.Authorize = func(ctx context.Context, current HarnessAttachLink, peer Id) error {
+			if !sshDeviceRunHosts(current, sshSchedulerOrigin(ctx, deviceId)) {
+				return ErrHarnessRpcRefused
+			}
+			return authorize(ctx, current, peer)
+		}
+	}
+	return args, nil
 }

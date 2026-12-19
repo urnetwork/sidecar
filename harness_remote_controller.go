@@ -22,8 +22,9 @@ type remoteHarnessFileHost interface {
 // Local sources for an app session. Open returns an already admitted link
 // and a grant check for this exact target. Watch observes local changes.
 type RemoteHarnessHost struct {
-	shared bool // native SSH management has a single transport per target
-	launch func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
+	scheduler func(context.Context, RemoteHarnessTarget) (*HarnessHostSample, error)
+	shared    bool // native SSH management has a single transport per target
+	launch    func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
 	// An agent can request current identifiers through this read-only source. It never opens a person's session.
 	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
 	Manage     func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)
@@ -104,6 +105,7 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	options := *args
+	options.target = target.writer
 	options.targetName, options.sessionId = target.Name, sessionId
 	authorize := options.Authorize
 	options.Authorize = func(ctx context.Context, link HarnessAttachLink, caller Id) error {
@@ -146,6 +148,26 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 				}
 			}, nil
 		}
+	}
+	// Keep status ownership exactly as long as this session's other
+	// registrations. The management transport above never invokes this hook.
+	previous := options.OnOpen
+	options.OnOpen = func(session *HarnessRemoteSession) (func(), error) {
+		var disconnect func()
+		if previous != nil {
+			var err error
+			disconnect, err = previous(session)
+			if err != nil || disconnect == nil {
+				return disconnect, err
+			}
+		}
+		detach := self.attachRemoteHost(host, target, session)
+		return func() {
+			detach()
+			if disconnect != nil {
+				disconnect()
+			}
+		}, nil
 	}
 	return NewHarnessRemoteSession(ctx, &options)
 }

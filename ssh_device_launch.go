@@ -28,7 +28,12 @@ func sshLaunchRun(origin *HarnessOrigin) bool {
 
 // Refuse a change to a roster, session or person from a launch request.
 func sshLaunchAllowed(ctx context.Context, target, session Id, origin *HarnessOrigin, probe bool) bool {
-	if _, launch := ctx.Value(sshLaunchTarget{}).(Id); launch {
+	_, launch := ctx.Value(sshLaunchTarget{}).(Id)
+	_, hosts := ctx.Value(sshSchedulerTarget{}).(Id)
+	if hosts {
+		return !launch && !probe && session == (Id{}) && sshSameHostRun(origin, sshSchedulerOrigin(ctx, target))
+	}
+	if launch {
 		return !probe && session == (Id{}) && sshSameLaunchRun(origin, sshLaunchOrigin(ctx, target))
 	}
 	return sshDeviceOriginAllowed(origin, session)
@@ -41,6 +46,9 @@ type sshLaunchTarget struct{}
 // Match the live run, agent and signer target immediately before every
 // dispatch. A closed run cannot borrow personal credentials.
 func sshLaunchOrigin(ctx context.Context, target Id) *HarnessOrigin {
+	if _, ok := ctx.Value(sshSchedulerTarget{}).(Id); ok {
+		return nil
+	}
 	agent, _ := ctx.Value(sshLaunchAgent{}).(*harnessAgent)
 	writer, _ := ctx.Value(sshLaunchTarget{}).(Id)
 	if ctx.Err() != nil || writer == (Id{}) || writer != target || agent == nil || agent.run == nil || agent.harness == nil || agent.lifeCtx == nil || agent.lifeCtx.Err() != nil {
@@ -112,7 +120,7 @@ func sshLaunchSession(command string, proof bool) (Id, bool) {
 // second exchange proof. Copying the origin into an arbitrary link fails.
 func sshDeviceRunLaunch(link HarnessAttachLink, origin *HarnessOrigin) bool {
 	device, ok := link.(*sshDeviceLink)
-	if !ok || device == nil || !device.launchOnly {
+	if !ok || device == nil || !device.launchOnly || device.hostsOnly || sshRequestedManagement(link) {
 		return false
 	}
 	header := device.Header()

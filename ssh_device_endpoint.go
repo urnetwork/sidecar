@@ -222,12 +222,15 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		}
 		return nil
 	}
-	if request.Type == sshLaunchRequest {
-		if !request.WantReply || !sshVerifyLaunchProof(request.Payload, grant.identity, expect, header) || self.checkFlow(ctx, link.conn, grant) != nil {
+	if request.Type == sshHostsRequest || request.Type == sshLaunchRequest {
+		hosts := request.Type == sshHostsRequest
+		if len(grant.requested) != 0 || !request.WantReply || hosts && !sshVerifyHostsProof(request.Payload, grant.identity, expect, header) ||
+			!hosts && !sshVerifyLaunchProof(request.Payload, grant.identity, expect, header) ||
+			self.checkFlow(ctx, link.conn, grant) != nil {
 			request.Reply(false, nil)
 			return ErrHarnessAttachOriginRefused
 		}
-		link.launchOnly = true
+		link.hostsOnly, link.launchOnly = hosts, !hosts
 		if err := request.Reply(true, nil); err != nil {
 			return err
 		}
@@ -241,8 +244,8 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		request.Reply(false, nil)
 		return ErrHarnessRpcRefused
 	}
-	sessionId, allowed := sshLaunchSession(exec.Command, link.launchOnly)
-	if len(grant.requested) != 0 && (exec.Command != "ur harness rpc --manage" || link.launchOnly) ||
+	sessionId, allowed := sshVerifiedSession(exec.Command, link)
+	if len(grant.requested) != 0 && (exec.Command != "ur harness rpc --manage" || link.launchOnly || link.hostsOnly) ||
 		!allowed || (!sshDeviceOriginAllowed(header.Origin, sessionId) && !sshDeviceRunLaunch(link, header.Origin)) || self.checkFlow(ctx, link.conn, grant) != nil {
 		request.Reply(false, nil)
 		return ErrHarnessRpcRefused
@@ -270,6 +273,7 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 	}
 	go ssh.DiscardRequests(requests)
 	args := &HarnessRemoteSessionArgs{
+		target:       grant.target,
 		Link:         link,
 		enclaveEntry: self.enclave != nil && len(grant.requested) == 0,
 		Authorize: func(ctx context.Context, current HarnessAttachLink, peer Id) error {
