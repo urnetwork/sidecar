@@ -9,10 +9,15 @@ package fault
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -111,7 +116,7 @@ func fs150VerifyVisitor(ctx context.Context, world *Net, reject bool) error {
 			store.Delete(name)
 		}
 	}()
-	publish := func() (*sidecar.TlsFront, string, error) {
+	publish := func(withoutHandoff string) (*sidecar.TlsFront, string, error) {
 		settings := sidecar.DefaultTlsFrontSettings()
 		settings.TargetProbeInterval = 0
 		listener := sidecar.NewTlsFrontTestListener(sidecar.NewId())
@@ -127,10 +132,29 @@ func fs150VerifyVisitor(ctx context.Context, world *Net, reject bool) error {
 		if err != nil {
 			return nil, "", err
 		}
+		if withoutHandoff != "" {
+			claims, err := front.VerifyVisitorToken(fs150VisitorOrigin, withoutHandoff, now)
+			if claims != nil || !errors.Is(err, sidecar.ErrTlsVisitorToken) {
+				front.Close()
+				return nil, "", errors.New("a service accepted a bearer before private delivery")
+			}
+		}
 		token, err := listener.VisitorToken(front, fs150VisitorOrigin, userId, visitorNetworkId, now.Add(time.Hour))
 		if err != nil {
 			front.Close()
 			return nil, "", err
+		}
+		response := httptest.NewRecorder()
+		if err := listener.VisitorKeyResponse(front, fs150VisitorHost, response); err != nil {
+			front.Close()
+			return nil, "", err
+		}
+		if response.Code != http.StatusNotFound || response.Body.String() != "Not Found\n" ||
+			len(response.Header()) != 3 || !slices.Equal(response.Header().Values("Cache-Control"), []string{"no-store"}) ||
+			!slices.Equal(response.Header().Values("Content-Type"), []string{"text/plain; charset=utf-8"}) ||
+			!slices.Equal(response.Header().Values("X-Content-Type-Options"), []string{"nosniff"}) {
+			front.Close()
+			return nil, "", errors.New("the retired visitor key route did not return the private 404")
 		}
 		return front, token, nil
 	}
@@ -140,7 +164,7 @@ func fs150VerifyVisitor(ctx context.Context, world *Net, reject bool) error {
 			claims.Issuer == fs150VisitorOrigin && claims.Audience == fs150VisitorOrigin && claims.ClientId == "" &&
 			claims.Route == "required" && claims.Charge == "none" && claims.IssuedAt == now.Unix() && claims.ExpireAt == end.Unix()
 	}
-	front, token, err := publish()
+	front, token, err := publish("")
 	if err != nil {
 		return err
 	}
@@ -151,6 +175,12 @@ func fs150VerifyVisitor(ctx context.Context, world *Net, reject bool) error {
 	if !reject {
 		return nil
 	}
+	// No desktop directory was delivered. Even this otherwise valid bearer
+	// must leave the independent service with no identity.
+	missing := &sidecar.TlsVisitorService{Name: fs150VisitorName, LocalAddress: "127.0.0.1:8080", Origin: fs150VisitorOrigin}
+	if claims, err := missing.VerifyVisitorToken(token, now); claims != nil || !errors.Is(err, sidecar.ErrTlsVisitorToken) {
+		return errors.New("a missing private handoff authorized a desktop service")
+	}
 	refused := func(service *sidecar.TlsFront, origin string, bearer string, at time.Time) bool {
 		claims, err := service.VerifyVisitorToken(origin, bearer, at)
 		return claims == nil && errors.Is(err, sidecar.ErrTlsVisitorToken)
@@ -158,6 +188,13 @@ func fs150VerifyVisitor(ctx context.Context, world *Net, reject bool) error {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return errors.New("the visitor service did not receive a compact JWT")
+	}
+	legacy, err := fs150LegacyVisitor(parts[1])
+	if err != nil {
+		return err
+	}
+	if !refused(front, fs150VisitorOrigin, legacy, now) {
+		return errors.New("the service accepted a legacy visitor token")
 	}
 	tag, err := base64.RawURLEncoding.Strict().DecodeString(parts[2])
 	if err != nil || len(tag) != 32 {
@@ -171,7 +208,7 @@ func fs150VerifyVisitor(ctx context.Context, world *Net, reject bool) error {
 	if !refused(front, fs150VisitorOrigin+":8443", token, now) || !refused(front, fs150VisitorOrigin, token, end) {
 		return errors.New("the service accepted a different origin or the exclusive expiry")
 	}
-	other, second, err := publish()
+	other, second, err := publish(token)
 	if err != nil {
 		return err
 	}
@@ -189,4 +226,23 @@ func fs150VerifyVisitor(ctx context.Context, world *Net, reject bool) error {
 		return errors.New("closing one front must retire exactly its own generation")
 	}
 	return nil
+}
+
+// The retired profile with the very same claims. A disposable, independent
+// fixture signs it and checks the signature before the service refuses it.
+func fs150LegacyVisitor(payload string) (string, error) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	defer clear(private)
+	encode := base64.RawURLEncoding.EncodeToString
+	thumbprint := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + encode(public) + `"}`))
+	header := `{"alg":"EdDSA","typ":"JWT","kid":"` + encode(thumbprint[:]) + `"}`
+	input := encode([]byte(header)) + "." + payload
+	signature := ed25519.Sign(private, []byte(input))
+	if !ed25519.Verify(public, []byte(input), signature) {
+		return "", errors.New("invalid legacy visitor fixture")
+	}
+	return input + "." + encode(signature), nil
 }

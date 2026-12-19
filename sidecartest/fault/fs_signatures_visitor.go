@@ -13,7 +13,7 @@ func fs150VisitorService(reject bool) Builder {
 	return func(net *Net) *Schedule {
 		schedule := &Schedule{Id: "FS-150 visitor service", Tiers: []Tier{TierT2, TierT3}}
 		if reject {
-			schedule.Refuses = "a visitor token with a damaged tag, a different service or origin, an expired lifetime or a retired generation"
+			schedule.Refuses = "a missing handoff, a legacy visitor token, a damaged tag, the wrong service or origin, expiry or a retired generation"
 		}
 		schedule.Steps = []*Step{{Actor: "service", Action: func(ctx context.Context, net *Net) error {
 			return fs150VerifyVisitor(ctx, net, reject)
