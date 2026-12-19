@@ -17236,6 +17236,10 @@ fails      a check that won't run or read on this repository stops the install b
 
 The install is the person's act, never an agent's (Q-PROG-8): no tool and no MCP call installs a template. The preview writes nothing, and `--dry-run` prints it alone.
 
+**Two separate choices (T51, QD-2152 and QD-2153).** Resolve the delivery reviewer for every agent. An explicit choice sends both `reviewer_model` and the person’s fresh `reviewer_quote`. Omitting both selects Auto on first install and preserves the verified personal choice, including off, on an update. Missing or ambiguous prior authority stops the update. Show each agent’s actual reviewer, label, same-family warning, disclosure, price and maximum hold for two checks. Include the exact `reviewers` cards in the preview digest and the signed approval. Recheck the quote before any installation write and the cards and scope at filing, approval and use. Retain the person’s existing spec choice and disclosure. Auto stays within the approved privacy and disclosure limits.
+
+For evals, only the person’s separate `draft_model` selects a drafting recipient. Drafts start off. Show the additional maximum cost per run for drafting and held-out comparisons, the model, its label and its own required disclosure. Bind that `drafts` quote and choice to the preview, installed version and kind 29. A worker, reviewer, imported program or earlier acknowledgment conveys no drafting consent. Recheck the offer and recipient against current authority at confirmation and use. Check both budgets without integer wrap, including both reviewer holds for every agent. A changed or unavailable input requires fresh proof. Keep the configured size limits for requests, actions and text.
+
 ### 41.8 A run: detect, check, fix, deliver
 
 Every run of a template, scheduled or started by the person, does the same. Its steps are the Harness's code wherever they can be:
@@ -17517,6 +17521,10 @@ done       each rule's report holds its tasks, runs, arms, interval, verdict and
 ```
 
 The person's own rules get the same measurement as a template's: this is how a rule anyone adds is measured before it is trusted (R-TMPL-8).
+
+**Changing drafts on an installed eval (T14, QD-2161).** Only the verified person may open this settings review. The private `Preview` and `Install` requests use `draft_change: true`, `template: "evals"`, `update: false`, the exact `program_id` and `entry_id`. Select a model explicitly, or turn drafts off by omitting it on this change. The entry id makes an older host refuse the operation. Bind the current installed release and its verified prior receipt, the unambiguous program version, idle active schedule head, signed terms and pending approval to the new review. Keep the previously approved run and month limits. An increase requires a separate ordinary budget approval.
+
+At confirmation verify the same predecessors and scope. Save the approver’s replacement with the chosen model and review digest, recompute its installed origin and retain every installed file, health mark and other setting. Require fresh kind 29 for that schedule. Keep the `draft_change` marker inside the sealed selection and approval. It authorizes no installation, branch, push, pull request or immediate run. A pending retry must still match the same signed spend. Verify the current head through final admission and preserve the trigger, prior run and due clock. Hold work on any unapproved revision. Only the original installation receipt can support verified recurring checks.
 
 ### 41.20 Measuring templates before they ship
 
@@ -23611,6 +23619,7 @@ For a design-records track to fold, each with the section of this document that 
 | §22 | — | §18 | §18 |
 | §23.4 | M0-M10 | M11-M16 | §19 |
 | §5.4 `SidecarActionKind` | this document's 19-27 | also 28 `program_share` and 29 `program_schedule` | §16.3, §29.10, §29.11 |
+| §5.4 kind 29 template settings | `program_schedule` | bind the personal drafting and reviewer terms separately. A settings-only change to eval drafts requires fresh approval for the same schedule and grants no installation or launch. | §§29.10, 41.7, 41.19, QD-2152, QD-2153, QD-2161 (applied) |
 | §5.4 `SidecarActionKind` | this document's 19-29 | 30 `mail_unsubscribe` (applied, QD-1861), 31 `delivery_review` and 32 `threads_finish` (QD-1923) | §16.3, §36.12, §49.8 |
 | §6.11's `SignedType` registry | proposed purpose `program-export` | withdrawn by QD-1642. Identify the file by SHA-256. Import agents and instructions only (QD-1645). | §29.8 (applied) |
 | §9.4's host grammar, §13.9's `ValidateListen` | `mta-sts` reserved for its system publish | also every `programs-` label, a member's program share host, registered only by the member's own devices and agents' enclave | §29.11 (applied) |
