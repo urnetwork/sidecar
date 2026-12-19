@@ -102,6 +102,11 @@ func (self *SearchSync) moreMissing(repoId Id, refId Id) ([]*SearchSyncWanted, *
 		return nil, nil, err
 	}
 	manifest, plan := self.state(ref)
+	current := indexRepoRoot(ref.args.repoKind, ref.args.groupInbox)
+	if current == indexMailRootNumber && (manifest == nil || !manifest.readyForRoot(current) ||
+		plan != nil && plan.Root != manifest.Root) {
+		return nil, nil, nil
+	}
 	if manifest == nil && plan == nil {
 		return nil, nil, nil
 	}

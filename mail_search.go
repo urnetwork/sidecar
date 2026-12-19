@@ -366,15 +366,18 @@ func (self *MailClient) SearchJoinSource() SearchJoinSource {
 // the mailbox and the group repos its r/ references name, which a host without the text confirms a hit against.
 func (self *MailClient) SearchDisplay() *SearchMailDisplay {
 	return &SearchMailDisplay{View: func(repoId Id) *MailView {
-		join, err := self.searchJoin()
-		if err != nil || !slices.Contains(join.Repos(), repoId) {
-			return nil
+		// A hit may only select a view already held. Even a mailbox lookup can need a new binding.
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if view := self.views[repoId]; view != nil {
+			return view
 		}
-		view, err := self.view()
-		if err != nil {
-			return nil
+		for mailboxId, join := range self.searchJoins {
+			if slices.Contains(join.Repos(), repoId) {
+				return self.views[mailboxId]
+			}
 		}
-		return view
+		return nil
 	}}
 }
 
