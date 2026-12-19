@@ -439,3 +439,30 @@ func TestUrModelsAttachedOnly(t *testing.T) {
 		t.Fatal("gateway adopted a session")
 	}
 }
+
+// The bare filter and the older tier setting share a spelling. Each
+// form must still parse independently, including a space before the label.
+func TestUrModelsAttachedFlagAndTier(t *testing.T) {
+	for _, flag := range [][]string{{"--harness=codex"}, {"--harness", "codex"}} {
+		stand := &testUrModelsStand{replies: map[string][]any{
+			sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{}},
+			sidecar.DaemonMethodModelsSet:      {&sidecar.InferModelsSettings{}},
+		}}
+		cli, out, _ := testUrModelsCli(t, stand, "yes")
+		args := append([]string{"ur", "models", "set"}, flag...)
+		args = append(args, "--tier=model", "local-gemma-4-e2b-off")
+		if code := cli.main(t.Context(), args); code != urExitOk {
+			t.Fatalf("%v exited %d: %s", args, code, out.stderr)
+		}
+		calls, confirmed, params := stand.recorded()
+		set := &sidecar.DaemonModelsSetParams{}
+		last := len(calls) - 1
+		if last < 0 || calls[last] != sidecar.DaemonMethodModelsSet || !confirmed[last] || json.Unmarshal(params[last], set) != nil || set.Harness != "codex" || set.Tier != "model" || set.Model != "local-gemma-4-e2b-off" {
+			t.Fatalf("tier setting lost: %v %+v", calls, set)
+		}
+	}
+	cli, out, _ := testUrModelsCli(t, &testUrModelsStand{})
+	if code := cli.main(t.Context(), []string{"ur", "models", "--help"}); code != urExitOk || !strings.Contains(out.stdout.String(), " | --harness]") || !strings.Contains(out.stdout.String(), "--harness=<h>") {
+		t.Fatalf("missing public form %s", out.stdout)
+	}
+}
