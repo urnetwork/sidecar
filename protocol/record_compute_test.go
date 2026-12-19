@@ -260,6 +260,9 @@ func TestApprovalDecisionVersions2Through4Descriptor(t *testing.T) {
 
 // §27.9's AutoVerdict, field for field as its fence writes it.
 func TestAutoVerdictDescriptor(t *testing.T) {
+	if AutoRule_AUTO_RULE_HARNESS_RUN != 17 || AutoRule_AUTO_RULE_FLOOR != 18 || AutoRule_AUTO_RULE_UNTRUSTED_TARGET != 19 {
+		t.Error("the attached harness, support floor and untrusted target rules must remain distinct")
+	}
 	testComputeMessageFields(t, testRecordProtoPath, "AutoVerdict", 1, protowire.MaxValidNumber, []string{
 		"1 verdict uint32", "2 reason uint32", "3 score uint32", "4 threshold uint32", "5 model string",
 		"6 model_sha256 bytes", "7 inputs_sha256 bytes", "8 windows uint32", "9 run_count uint32", "10 day_count uint32",
