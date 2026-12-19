@@ -37,8 +37,9 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 	t.Helper()
 	ctx := t.Context()
 	infer, _, _ := testInferHarnessStrengthCheck(t)
-	// The approval controls exercise a typed fixture lookup, admitted by this model's signed switch.
-	measured := testHarnessSettingsPolicy(t, `"measured_on":"2026-12-14","typed_tools":true`)
+	// Both signed controls require the typed lookup to return its own result.
+	// A parked lookup would return a notice and send the result separately.
+	measured := testHarnessSettingsPolicy(t, `"measured_on":"2026-12-14","typed_tools":true,"park_calls":false`)
 	infer.policy.setPolicy(measured, nil)
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(*Sidecar) (*sidecarInfer, error) {
@@ -161,6 +162,9 @@ func harnessEditSignedRun(t *testing.T, approval bool) (*protocol.ToolCallBody, 
 	}
 	pending, resolved := 0, 0
 	for _, event := range seen {
+		if event.Type == HarnessEventCallParked {
+			t.Fatal("the lookup parked despite the model's signed setting")
+		}
 		if event.Type != HarnessEventApprovalPending && event.Type != HarnessEventApprovalResolved {
 			continue
 		}
@@ -216,6 +220,7 @@ func harnessEditSignedLinks(t *testing.T, rows []testHarnessStrongRow, calls []*
 	var models, tools, resultRows, assistantRows []testHarnessStrongRow
 	var messages []*HarnessPiMessage
 	var user *protocol.SessionEntryBody
+	var revision uint64
 	for _, row := range rows {
 		h := row.header
 		if !bytes.Equal(h.GetRunId(), runId.Bytes()) || !bytes.Equal(h.GetAgentId(), agentId.Bytes()) {
@@ -223,15 +228,25 @@ func harnessEditSignedLinks(t *testing.T, rows []testHarnessStrongRow, calls []*
 		}
 		switch b := row.body.(type) {
 		case *protocol.SessionEntryBody:
-			if !bytes.Equal(b.GetParentNodeId(), previous.GetNodeId()) ||
-				SessionNodeCheck(b, &SessionNodeCheckArgs{ParentChainSha256: previous.GetChainSha256()}) != nil {
-				t.Fatal("the signed session chain changed")
+			if err := SessionNodeCheck(b, &SessionNodeCheckArgs{ParentChainSha256: previous.GetChainSha256()}); err != nil || !bytes.Equal(b.GetParentNodeId(), previous.GetNodeId()) {
+				t.Fatalf("the signed session chain changed at %d: %v", h.GetSeq(), err)
 			}
-			previous = b
 			var pi HarnessPiEntry
 			if json.Unmarshal(b.GetItem(), &pi) != nil || pi.Type() == harnessPiContextEdit {
 				t.Fatal("unexpected stored edit")
 			}
+			// A clock change is signed against the current leaf but is a
+			// side branch. It cannot parent a model input or response.
+			var kind string
+			if pi.Type() == HarnessPiEntryCustom && json.Unmarshal(pi.Field("customType"), &kind) == nil && kind == harnessDeadlineEntry {
+				var reading HarnessDeadline
+				if json.Unmarshal(pi.Field("data"), &reading) != nil || reading.Run != runId || reading.Revision != revision+1 {
+					t.Fatal("the signed deadline branch changed")
+				}
+				revision = reading.Revision
+				continue
+			}
+			previous = b
 			msg := pi.Message()
 			if msg == nil {
 				continue
@@ -254,6 +269,9 @@ func harnessEditSignedLinks(t *testing.T, rows []testHarnessStrongRow, calls []*
 		case *protocol.ToolCallBody:
 			tools = append(tools, row)
 		}
+	}
+	if revision == 0 {
+		t.Fatal("missing signed deadline branch")
 	}
 	if len(assistants) != 3 || len(models) != 3 || len(tools) != 2 || len(results) != 2 || user == nil || system == nil {
 		t.Fatal("missing or duplicate signed model and tool receipts")
