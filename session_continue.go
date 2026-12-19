@@ -596,6 +596,15 @@ func (self *RecordReader) sessionEntryAgent(logId Id, entryId Id) (Id, bool) {
 // Whether the run is live, and its state: its agent running in this Harness, else its status (SessionRunLiveness).
 func (self *SessionContinue) liveness(ctx context.Context, agentId Id, runId Id) (AgentState, error) {
 	if self.harness != nil {
+		if self.harness.sessionClaims != nil {
+			free, err := self.harness.sessionClaims.available(ctx, runId)
+			if err != nil {
+				return "", err
+			}
+			if !free {
+				return AgentStateWorking, nil
+			}
+		}
 		for _, agent := range self.harness.Agents() {
 			if agent.Run().Id() == runId && agent.Running() {
 				return AgentStateWorking, nil
