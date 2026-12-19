@@ -25,6 +25,10 @@ type mcpAttachedKey struct {
 // Only the daemon holds these bindings. A relay can end before its hooks
 // do and SessionStart can precede initialization of its MCP client.
 type mcpAttachedBindings struct {
+	// No process adapter is installed without verified release evidence.
+	appOwner  sidecar.AttachedSessionCommand
+	watchers  map[<-chan struct{}]*attachedWatchConnection
+	queue     *sidecar.HarnessSessionQueue
 	stateLock sync.Mutex
 	hosts     map[sidecar.Id]*sidecar.AttachedHarnessHost
 	relays    map[*McpSession]*sidecar.AttachedHarnessRelay
@@ -52,7 +56,7 @@ func attachedClientInfo(method string, request gomcp.Request) (string, string) {
 
 // Pin the ordinary MCP handshake to the caller read from the peer. A
 // missing word on an old installation preserves its ordinary tools only.
-func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession, method string, request gomcp.Request) {
+func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession, method string, request gomcp.Request, answer gomcp.Result) {
 	hello := &session.hello
 	if hello.Harness == "" || hello.Agent == "" || session.agentErr != nil || session.agent == nil || session.agent.Label != hello.Agent ||
 		!session.caller.harness.Known() || session.caller.harness.StartMillis <= 0 {
@@ -99,6 +103,12 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 		if bindings.hosts == nil {
 			bindings.hosts = map[sidecar.Id]*sidecar.AttachedHarnessHost{}
 		}
+		if bindings.queue == nil {
+			bindings.queue = sidecar.NewHarnessSessionQueue(nil)
+		}
+		if err := host.BindQueue(bindings.queue); err != nil {
+			return
+		}
 		bindings.hosts[networkId] = host
 	}
 	if bindings.relays == nil {
@@ -114,6 +124,9 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 	}
 	relay := &sidecar.AttachedHarnessRelay{NetworkId: networkId, Binary: key.binary, Agent: hello.Agent,
 		Client: name, Version: version, Process: key.process}
+	if method == "initialize" {
+		relay.Channel = self.claudeNotifier(session, request, answer, relay)
+	}
 	bindings.relays[session] = relay
 	if event := bindings.starts[key]; event != nil {
 		delete(bindings.starts, key)
@@ -147,10 +160,16 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 	key := mcpAttachedKey{network: networkId, process: caller.harness, binary: event.Harness}
 	hook := &sidecar.AttachedHarnessHook{NetworkId: networkId, Process: key.process, Binary: event.Harness, Session: event.SessionId,
 		Model: event.Model, Permission: event.PermissionMode, End: event.Kind == HookEventSessionEnd,
-		Start: event.Kind == HookEventSessionStart && event.Start == HookStartFresh,
-		Idle:  event.Kind == HookEventSessionStart || event.Kind == HookEventStop || event.Kind == HookEventNotification && ingestPayloadString(payload, "notification_type") == "idle_prompt"}
+		Notification: event.Kind == HookEventNotification && event.Harness == "copilot",
+		Start:        event.Kind == HookEventSessionStart && event.Start == HookStartFresh,
+		Idle:         event.Kind == HookEventSessionStart || event.Kind == HookEventStop || event.Kind == HookEventNotification && ingestPayloadString(payload, "notification_type") == "idle_prompt"}
 	if event.attached != nil && event.attached.run.networkId == networkId && event.attached.run.runId != (sidecar.Id{}) {
 		hook.RecordStart = event.attached.start
+		// Grok has no SessionStart. Ingest has already admitted its first
+		// captured event under the same no-start rule as hook_bind.
+		if event.Harness == "grok" && event.Model != "" && event.Cwd != "" && !event.Unknown && !event.Drifted {
+			hook.FirstCapture = true
+		}
 	} else if !hook.End {
 		// A locked, drifted or unbound event cannot establish or renew
 		// a task route. Withdraw any preceding offer on that binding.
@@ -162,8 +181,11 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 	}
 	if event.Cwd != "" {
 		hook.Project = filepath.Base(event.Cwd)
+		if filepath.IsAbs(event.Cwd) && filepath.Clean(event.Cwd) == event.Cwd {
+			hook.Directory = event.Cwd
+		}
 	}
-	if hook.Start {
+	if hook.Start || hook.FirstCapture {
 		hook.Paths = []string{"hook"}
 	}
 	bindings := &self.attached
@@ -178,7 +200,7 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 	if hook.End {
 		delete(bindings.starts, key)
 	}
-	if !hook.Start {
+	if !hook.Start && !hook.FirstCapture {
 		return
 	}
 	if bindings.starts == nil {

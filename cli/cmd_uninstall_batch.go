@@ -257,6 +257,9 @@ func (self *urRemovalRow) preview(cli *urCli) error {
 			fmt.Fprintln(&out, "the gateway's default: restored")
 		}
 	}
+	for _, path := range self.plan.RetainedPluginFiles {
+		fmt.Fprintf(&out, "keeping changed Claude plugin file %q\n", path)
+	}
 	for _, path := range self.plan.RetainedSkills {
 		fmt.Fprintf(&out, "keeping edited skill %q (kept: changed since ur wrote it)\n", path)
 	}

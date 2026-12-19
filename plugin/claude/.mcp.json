@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ur": {
+      "command": "{{ur}}",
+      "args": ["{{args}}"]
+    }
+  }
+}

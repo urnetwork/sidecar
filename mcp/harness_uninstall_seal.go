@@ -19,6 +19,7 @@ import (
 
 // One removal. The transactional user install keeps its original journal and recovery path.
 type HarnessRemoval struct {
+	RetainedPluginFiles          []string
 	RetainedSkills, SharedSkills []string
 	Gateway                      *HarnessGateway
 	GatewayRemoved               bool
@@ -167,6 +168,13 @@ func (self *HarnessRemoval) prepare(adapter harnessInstallAdapter, earlier []str
 	for _, file := range seal.Locations.files(adapter, seal.Home, seal.ProjectDirectory) {
 		if err := self.config(file); err != nil {
 			return fmt.Errorf("%s: %w", file.path, err)
+		}
+	}
+	if seal.Plugin {
+		for _, file := range claudePluginFiles(seal.Home) {
+			if err := self.pluginFile(file); err != nil {
+				return err
+			}
 		}
 	}
 	return self.skills(adapter, earlier)
@@ -379,6 +387,11 @@ func (self *HarnessRemoval) apply(file *HarnessFilePlan) error {
 		read = project.readFile
 	}
 	check := func() error {
+		if _, ok := file.file.kind.(*claudePluginFile); ok {
+			if err := harnessCheckSkillPath(file.Path); err != nil {
+				return err
+			}
+		}
 		target, err := harnessInstallTarget(file.Path)
 		if err != nil || target != file.target {
 			return harnessConfigError("the destination changed after the preview")

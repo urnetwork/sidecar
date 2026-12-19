@@ -27,6 +27,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"path"
@@ -324,6 +325,8 @@ type HookHolds func(ctx context.Context, network McpNetwork, networkId sidecar.I
 
 // hook.event's params: the payload as the harness wrote it, or, past Ingest.PayloadByteCount, its size alone.
 type HookEventParams struct {
+	Attached  *HookTaskRequest `json:"attached,omitempty"`
+	reply     *HookTaskReply
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	ByteCount int64           `json:"byte_count"`
 	Oversize  bool            `json:"oversize,omitempty"`
@@ -376,12 +379,43 @@ func (self *McpServer) DaemonMethods() []*sidecar.DaemonMethod {
 					return nil, hookPayloadError("params")
 				}
 			}
+			if params.Attached != nil {
+				if jsonv2.Unmarshal(call.Params, params, jsonv2.RejectUnknownMembers(true)) != nil || !params.validTask() {
+					return nil, hookPayloadError("attached")
+				}
+				if params.Attached.Sidecar {
+					// A version 1 reader refuses version 2 before it can poll.
+					// Keep even an explicit false wait or empty payload out.
+					var app struct {
+						Attached struct {
+							Version uint32 `json:"version"`
+							Sidecar bool   `json:"sidecar"`
+							Session string `json:"session,omitempty"`
+						} `json:"attached"`
+						ByteCount int64 `json:"byte_count"`
+					}
+					if jsonv2.Unmarshal(call.Params, &app, jsonv2.RejectUnknownMembers(true)) != nil || call.Hello == nil || call.Hello.Harness != "agy" {
+						return nil, hookPayloadError("attached")
+					}
+					return self.waitTask(ctx, call, params.Attached)
+				}
+				if params.Attached.Wait {
+					return self.waitTask(ctx, call, params.Attached)
+				}
+			}
 			reply := &HookFileReply{}
-			err := self.handleHook(ctx, call.Hello, call.NetworkId, call.Sidecar, params, reply)
-			if err != nil || len(reply.Saves) == 0 {
+			if err := self.handleHook(ctx, call.Hello, call.NetworkId, call.Sidecar, params, reply); err != nil {
 				return nil, err
 			}
-			return reply, nil
+			// UserPromptSubmit can report only a pending turn. A save
+			// takes precedence over that hint and consumes no task.
+			if len(reply.Saves) > 0 {
+				return reply, nil
+			}
+			if params.reply != nil {
+				return params.reply, nil
+			}
+			return nil, nil
 		},
 	}}
 }
@@ -418,6 +452,9 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 	}
 	self.noteHookStatus(network, hello, adapter, event)
 	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload)
+	if params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar {
+		params.reply = self.taskAtHook(ctx, hello, networkId, event, params.Payload)
+	}
 	return nil
 }
 

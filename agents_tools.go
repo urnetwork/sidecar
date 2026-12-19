@@ -1672,6 +1672,12 @@ func (self *harnessAgentsTool) caller(call *HarnessCall, callId string) *AgentsT
 		LimitedUse: run.LimitedUse,
 		Taint:      func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
 	}
+	if self.enclaveRequest(call) {
+		caller.Tainted = func() bool { return true }
+		caller.TaintReasons = func() []RunTaintReason {
+			return attachedEnclaveReasons(run.scheduledRequestReasons())
+		}
+	}
 	if self.spec.Name == AgentToolFind && self.network != nil {
 		caller.TeamSearch = func(ctx context.Context) (*AgentsTeamSearchAccess, error) {
 			matches, err := self.network.SecretMatcher()
@@ -1723,6 +1729,9 @@ func (self *harnessAgentsTool) resolve(ctx context.Context, call *HarnessCall, a
 // spec's tier. A send whose target cannot be read now runs W, where Execute reads it again and refuses an outward one
 // (ErrAgentSendOutward), so nothing outward runs ungated.
 func (self *harnessAgentsTool) RunTier(call *HarnessCall, args []byte) string {
+	if self.enclaveRequest(call) {
+		return HarnessToolTierOutward
+	}
 	run := call.Run()
 	if run == nil || !run.scheduleRestricted && !run.Tainted() && !run.readerTargets.any() {
 		return self.spec.Tier

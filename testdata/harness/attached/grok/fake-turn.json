@@ -1,0 +1,10 @@
+{
+  "event": {
+    "conversation_id": "fake-session",
+    "hook_event_name": "stop"
+  },
+  "answer": {
+    "decision": "block",
+    "reason": "local synthetic task"
+  }
+}

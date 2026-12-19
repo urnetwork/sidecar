@@ -88,6 +88,9 @@ func (self *AgentsTools) attachedWrite(ctx context.Context, caller *AgentsToolCa
 		return nil, nil, err
 	}
 	args := &AgentSendArgs{RunId: caller.RunId, ToolCallId: caller.ToolCallId, Tainted: caller.tainted()}
+	if _, enclave := vault.place.authority.EnclaveOf(vault.place.sidecarId); enclave && name != "harness_run_stop" && !args.Tainted {
+		return nil, nil, ErrAgentSendOutward
+	}
 	run := &AgentAttachedRun{}
 	action := &attachedAction{vault: vault, caller: caller, args: args}
 	var id string
@@ -116,7 +119,7 @@ func (self *AgentsTools) attachedWrite(ctx context.Context, caller *AgentsToolCa
 		}
 		args.To = choice.offer.session.Agent
 		run = &AgentAttachedRun{Op: "request", Model: choice.Name, Offer: choice.offer.name(), Effort: choice.Effort,
-			WhenBusy: request.WhenBusy, Task: request.Task, Dir: request.Dir, ReadOnly: request.ReadOnly}
+			WhenBusy: choice.busyChoice(request.WhenBusy), Task: request.Task, Dir: request.Dir, ReadOnly: request.ReadOnly}
 		action.choice = choice
 	case "harness_run_steer":
 		steer := &AttachedTaskSteer{}
@@ -218,6 +221,11 @@ func (self *AgentsTools) attachedWrite(ctx context.Context, caller *AgentsToolCa
 		}
 		if err := caller.attachedAllowed(); err != nil {
 			return err
+		}
+		// A new mark cannot invalidate the provenance checked before review
+		// and still let the previously prepared message leave.
+		if args.Tainted != caller.tainted() {
+			return ErrAgentSendOutward
 		}
 		opening := action.opening
 		if opening == nil {

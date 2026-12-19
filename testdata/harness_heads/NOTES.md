@@ -72,3 +72,7 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-weak` 01ac3a62ec47c20e30d818ab538aaa66603ab1e5a2f09beb69886b6ef2efe2d7: Show the child answer schema, questions and job controls alongside parallel work and deadline guidance. Each run on this head rewrites its cache once.
 - `local-strong` 75a799b7262e7291983d2118bf5c5bd32eefdf8c608f88d04df35dd9130e026f: Show the child answer schema, questions and job controls alongside parallel work and deadline guidance. Each run on this head rewrites its cache once.
 - `local-weak` 1f0983d30594f864e8c09e96b32afcbd9c221a086f7c631a3de1762a90060537: Show the child answer schema, questions and job controls alongside parallel work and deadline guidance. Each run on this head rewrites its cache once.
+- `enclave-strong` ee7e43ffab579830a2b5c652ca2d9d5eaf50666b933528057ecea012f14cf550: List the attached models guide in each Harness skill inventory. Each run on this head rewrites its cache once.
+- `enclave-weak` 36a3cc72ade66ff314e0452aa2b397c71cf634232de35f93fc4b09a9439d053f: List the attached models guide in each Harness skill inventory. Each run on this head rewrites its cache once.
+- `local-strong` d5b0d87c543a40a06830ad94721d708415b4f098d459451b3554262818a0bf85: List the attached models guide in each Harness skill inventory. Each run on this head rewrites its cache once.
+- `local-weak` 92fa0607417f6c20770ed2ac6b9fdaf17b2a12541d6926cf9bee5c942f04a89e: List the attached models guide in each Harness skill inventory. Each run on this head rewrites its cache once.

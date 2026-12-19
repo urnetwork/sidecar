@@ -116,12 +116,12 @@ func (self *urRunCommand) choose(offers []*sidecar.AttachedModelChoice) (*sideca
 func (self *urRunCommand) start(ctx context.Context, options docopt.Opts) error {
 	search := &sidecar.DaemonRunSearch{Model: urOptionString(options, "--model"), Effort: urOptionString(options, "--effort"), On: urOptionString(options, "--on")}
 	input := &sidecar.DaemonRunStart{Task: urOptionString(options, "<task>"), Dir: urOptionString(options, "--dir"), ReadOnly: urOptionBool(options, "--read-only"), WhenBusy: urOptionString(options, "--when-busy")}
-	switch input.WhenBusy {
-	case "", "auto", "queue":
-	case "new":
-		input.WhenBusy = "new_session"
-	default:
-		return errors.New("--when-busy takes auto, new or queue")
+	if input.WhenBusy != "" {
+		choice, err := sidecar.ParseHarnessWhenBusy(input.WhenBusy)
+		if err != nil {
+			return err
+		}
+		input.WhenBusy = string(choice)
 	}
 	var offers []*sidecar.AttachedModelChoice
 	if err := self.call(ctx, "runs.offers", search, false, &offers); err != nil {
