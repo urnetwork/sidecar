@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><a href="#accounts-devices-closed">Android · Closed</a><span>Connect · Account · Leaderboard · Support</span><a href="#accounts-devices-open">Open</a><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#storage">Storage and moves</a><a href="#pairing">Pairing and local mail</a><a href="#cloud">In your own cloud</a><a href="#harness-runs">Runs in an open harness</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#storage">Storage and moves</a><a href="#pairing">Pairing and local mail</a><a href="#cloud">In your own cloud</a><a href="#harness-runs">Runs in an open harness</a><a href="#console-states">Inside the console</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -14722,6 +14722,184 @@ Private
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>T22 · CO-52 · COMPUTE §§6.4 and 7.12</small><strong id="harness-runs-notices-title">Six disclosures in Settings</strong>Keep a separate acknowledgement for each harness on each network. Reading this list grants no permission.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="console-states">
+<header>
+<h2>Inside the console</h2>
+<p>Switch between keyboard states below. These are terminal drawings. Use the keyboard to pick a drawing without sending commands to a shell.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Inside the console">
+<a href="#console-states-welcome"><b>CN2</b>Welcome and /guide</a>
+<a href="#console-states-prompt"><b>CN1</b>At the prompt</a>
+<a href="#console-states-history"><b>CN3</b>Up to history</a>
+<a href="#console-states-search"><b>CN4</b>Ctrl-R to search</a>
+<a href="#console-states-empty"><b>CN4</b>No matches</a>
+<a href="#console-states-model"><b>CN5</b>Model takeover</a>
+<a href="#console-states-request"><b>CN6</b>A request waiting</a>
+<a href="#console-states-stop"><b>CN7</b>Stop all or one</a>
+<a href="#console-states-back"><b>CN8</b>Return after Ctrl-D</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet ex-wide" id="console-states-welcome" aria-labelledby="console-states-welcome-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Welcome and /guide</h3>
+<pre class="ex-term">Get more from your AI
+
+  Mentor                    Pair a stronger model with a lesser one: it checks the work, at a small cost.   Model › Add a mentor
+  Focus on delivery           Results are checked before they count, and retried with what went wrong.       built in
+  Mix and match models        Use any model, local, remote or in verified hardware, and switch any time.     Model
+  Coordinate across harnesses Hand work to agents on your other machines and harnesses.                      Harness, Agents, @name
+  Private tools, built in     Encrypted files, mail and calendar your agents use, at no extra charge.        built in
+
+↓ pills · Esc prompt · Ctrl-C clear · Ctrl-R search · Ctrl-D leave · /guide</pre>
+</div>
+</div>
+<figcaption><small>CN2 · UI-32 and UI-34 · COMPUTE §7.11</small><strong id="console-states-welcome-title">Welcome and /guide</strong>Keep the five routes in scrollback. /guide repeats this welcome.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="console-states-prompt" aria-labelledby="console-states-prompt-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>At the prompt</h3>
+<pre class="ex-term">Release  ·  sidecar  ·  dana-laptop
+
+Working · Reading notes
+Two changes need review.
+
+› Compare the release notes▏
+2 open threads here · Esc prompt · Ctrl-C clear · ↓ pills · Ctrl-D leave
+[Release · 62%]  [Model]  [Harness]  [Agents]  [Balance]
+[Needs you (1)]  [Stop]  [2 questions · 3 unmerged]</pre>
+</div>
+</div>
+<figcaption><small>CN1 · UI-32 and UI-34 · COMPUTE §7.11</small><strong id="console-states-prompt-title">At the prompt</strong>The active prompt owns the cursor. Down reaches the pills, Left and Right move between them, and Enter opens the selected pill.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="console-states-history" aria-labelledby="console-states-history-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Up to history</h3>
+<pre class="ex-term">History  ·  08 Dec  ·  Docs session
+
+› Find the latest build notes▏
+↑ older · ↓ newer · Enter send · Esc restore draft
+
+[Release · 62%]  [Model]  [Harness]  [Agents]  [Balance]
+[Needs you (1)]  [Stop]  [2 questions · 3 unmerged]</pre>
+</div>
+</div>
+<figcaption><small>CN3 · UI-32 and UI-34 · COMPUTE §7.11</small><strong id="console-states-history-title">Up to history</strong>Up and Down move one entry at a time. Escape restores the unsent draft. A redaction command and its text never appear here.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="console-states-search" aria-labelledby="console-states-search-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Ctrl-R to search</h3>
+<pre class="ex-term">Search history  ·  build▏
+
+› 08 Dec  Docs      Find the latest build notes
+  06 Dec  Release   Which build passed?
+
+› Compare the release notes
+↑ ↓ choose · Enter put in prompt · Esc restore draft</pre>
+</div>
+</div>
+<figcaption><small>CN4 · UI-32 and UI-34 · COMPUTE §7.11</small><strong id="console-states-search-title">Ctrl-R to search</strong>Newest matches come first. Enter copies into the prompt. A second, deliberate send is required to run the selected text.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="console-states-empty" aria-labelledby="console-states-empty-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>No matches</h3>
+<pre class="ex-term">Search history  ·  lighthouse▏
+
+No matching prompts.
+
+› Compare the release notes
+Esc restore draft</pre>
+</div>
+</div>
+<figcaption><small>CN4 · UI-32 and UI-34 · COMPUTE §7.11</small><strong id="console-states-empty-title">No matches</strong>Keep the current draft and selection. Clearing a query does not send anything.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="console-states-model" aria-labelledby="console-states-model-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Model takeover</h3>
+<pre class="ex-term">Model
+For: Quick fixes
+
+› Qwen3.8 27B                         Selected
+    Add a mentor
+  Gemma 4 31B
+
+↑ ↓ choose · Enter select
+Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN5 · UI-32 and UI-34 · COMPUTE §7.11</small><strong id="console-states-model-title">Model takeover</strong>A takeover uses the available window and keeps the last line visible. The full model detail appears in CN18.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="console-states-request" aria-labelledby="console-states-request-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>A request waiting</h3>
+<pre class="ex-term">Needs you (1)                                     /dev/tty
+Release · sidecar on dana-laptop
+The agent wants to send release-notes.md to dev@example.com.
+Review the attachment before sending.
+
+› Review
+  Don’t send
+
+↑ ↓ choose · Enter open
+Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN6 · UI-32 and UI-34 · COMPUTE §7.11</small><strong id="console-states-request-title">A request waiting</strong>Open the exact approval on a controlling terminal. Keep the prompt pending if a terminal or the person’s authorization is unavailable.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="console-states-stop" aria-labelledby="console-states-stop-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Stop all or one</h3>
+<pre class="ex-term">Stop
+› Entire turn                         $0.19
+    Compare changes                   $0.08
+    Check links                       $0.06
+    Format report                     $0.05
+
+↑ ↓ choose · Enter stop selected
+Esc prompt</pre>
+</div>
+</div>
+<figcaption><small>CN7 · UI-32 and UI-34 · COMPUTE §7.11</small><strong id="console-states-stop-title">Stop all or one</strong>Enter on the first row stops the turn and its sub-agents. An arrow chooses one. Escape and Ctrl-C do not stop work.</figcaption>
+</figure>
+<figure class="ex-sheet ex-wide" id="console-states-back" aria-labelledby="console-states-back-title">
+<div class="ex-art">
+<div class="ex-rail"><span>ur  /  Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Return after Ctrl-D</h3>
+<pre class="ex-term">Release  ·  sidecar  ·  dana-laptop
+
+Completed · Collected two releases
+Working · Checking links
+Working · Formatting report
+
+› Compare the release notes▏
+2 agents still working · Esc prompt · Ctrl-C clear · ↓ pills · Ctrl-D leave
+[Release · 62%]  [Model]  [Harness]  [Agents]  [Balance]
+[Needs you (1)]  [Stop]  [2 questions · 3 unmerged]</pre>
+</div>
+</div>
+<figcaption><small>CN8 · UI-32 and UI-34 · COMPUTE §7.11</small><strong id="console-states-back-title">Return after Ctrl-D</strong>Leaving the console keeps agents running. Reopening restores the current session and draft.</figcaption>
 </figure>
 </div>
 </div>
