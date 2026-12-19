@@ -16,8 +16,13 @@ const (
 	urEnclaveReleaseMethod = "enclave.release"
 )
 
-// With no refs this command only lists the held inventory.
+// Only release accepts a selection of refs.
 func init() {
+	registerUrEnclaveSubcommand(&urEnclaveSubcommand{
+		words: []string{"held"},
+		usage: "  ur enclave held <name> [--network=<net>]",
+		run:   runUrEnclaveHeld,
+	})
 	registerUrEnclaveSubcommand(&urEnclaveSubcommand{
 		words: []string{"release"},
 		usage: "  ur enclave release <name> [<ref>...] [--network=<net>]",
@@ -87,27 +92,32 @@ func urEnclaveReleaseMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{method(urEnclaveHeldMethod, false), method(urEnclaveReleaseMethod, true)}
 }
 
-// The terminal displays metadata only. The separate approval shows the text.
-func runUrEnclaveRelease(ctx context.Context, cli *urCli, options docopt.Opts) error {
+// The inventory command cannot pass a selection or prompt for a release.
+func runUrEnclaveHeld(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	_, err := urShowEnclaveHeld(ctx, cli, options, nil)
+	return err
+}
+
+// Display metadata only after the resolved name and stable id agree.
+func urShowEnclaveHeld(ctx context.Context, cli *urCli, options docopt.Opts, refs []string) (*urEnclaveReleaseParams, error) {
 	network, name := urOptionString(options, "--network"), urOptionString(options, "<name>")
 	id, err := urResolveEnclaveId(ctx, cli, network, name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	request := &urEnclaveReleaseParams{Network: network, EnclaveId: id}
 	list := &sidecar.HarnessReleaseList{}
 	if err := cli.callDaemon(ctx, urEnclaveHeldMethod, request, false, list); err != nil {
-		return err
+		return nil, err
 	}
 	if !list.Matches(name, id) {
-		return sidecar.ErrEnclaveSettingsConflict
+		return nil, sidecar.ErrEnclaveSettingsConflict
 	}
-	refs, _ := options["<ref>"].([]string)
 	shown := list.Held
 	if len(refs) != 0 {
 		shown, err = list.Select(refs)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if len(shown) == 0 {
@@ -120,11 +130,21 @@ func runUrEnclaveRelease(ctx context.Context, cli *urCli, options docopt.Opts) e
 		}
 		cli.printf("%s  %s  %s  version %d  %s\n", version.Ref, version.RepoId, sidecar.HarnessSanitizeLine(version.Path), version.Version, status)
 	}
-	if len(refs) == 0 {
-		return nil
+	request.List, request.Refs = list, refs
+	return request, nil
+}
+
+// With no refs, display the same metadata as held. Only an explicit selection
+// and tty confirmation can request a separate approval showing the text.
+func runUrEnclaveRelease(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	refs, _ := options["<ref>"].([]string)
+	request, err := urShowEnclaveHeld(ctx, cli, options, refs)
+	if err != nil || len(refs) == 0 {
+		return err
 	}
+	list := request.List
 	question := fmt.Sprintf("Request a separate release approval for %d held versions on %s (%s, incarnation %d, device %s)?",
-		len(shown), sidecar.HarnessSanitizeLine(name), id, list.Incarnation, list.GuestId)
+		len(refs), sidecar.HarnessSanitizeLine(list.Name), list.EnclaveId, list.Incarnation, list.GuestId)
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
@@ -133,10 +153,9 @@ func runUrEnclaveRelease(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("Versions remain held.\n")
 		return nil
 	}
-	request.List, request.Refs = list, refs
 	if err := cli.callDaemon(ctx, urEnclaveReleaseMethod, request, true, &struct{}{}); err != nil {
 		return err
 	}
-	cli.printf("Release submitted for enclave %s.\n", id)
+	cli.printf("Release submitted for enclave %s.\n", list.EnclaveId)
 	return nil
 }
