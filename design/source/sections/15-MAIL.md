@@ -629,6 +629,8 @@ state     mail_dns_check, a row per record a domain's set holds: network, domain
           failure, the last check and pass, the failure count, and the last fix with its time and who made it,
           server, device or person; public DNS facts the check can't keep without; while the domain is the
           network's, and a departed custom domain's for 90 days (§2.8 dns-1)
+history   mail_dns_observation, the UTC check time and a bounded result for each committed check, kept for
+          at most 30 days and only while the parent check remains current (§2.8 dns-1, QD-2243)
 events    SidecarEvent mail_records (§5.4): a domain's prompt changed, a fix was made, or a key this device
           holds is missing or isn't its own; MailHint RECORDS (3) on the mail push topic, from the server, so a
           network's sending and receiving sidecars check their keys and post again (15.15)
@@ -639,6 +641,8 @@ admin     each repair, each fix and each managed step or hold is an admin event 
 alarms    the rota (§19.8): a shared name failing, or the repair breaker tripping, pages; a network's repair
           failing twice, or a day's canary failing at one provider, warns
 ```
+
+**Check history (B21, QD-2243).** For each unambiguous record the caller can see, the optional history shows at most the 32 most recent state changes, including recoveries. Repeated results do not displace a transition. For a custom domain’s `_dmarc` TXT record the stored codes `dmarc_weakened` and `wrong` correspond to the response and caller actions `check.dmarc_weakened` and `check.wrong` respectively. Only administrators may see the weakening. Other members see `check.wrong` in both cases, without a reason. Apply these visibility rules before selecting changes. The enrolled client validates the history before showing it. An older client can ignore it. Keep departed records and expired observations out of every read. Observation writes leave admin events, fix attribution and alarm timing unchanged.
 
 **Fixing a network's zones (D-MAILDNS-11).** What URnetwork writes, URnetwork fixes:
 - **Its own records, at once (CO-87).** A row the set calls for and the zone lacks, or holds with another value, is written again through §12.6's one transaction, as the hourly reconcile repairs edge addresses (12.7). Each repair is an admin event and shows in Burner settings' history, "Fixed by URnetwork today: TLS reports record". A row that's present but an edge doesn't serve is the edges' fault, an operators' alarm (§19.8), never a rewrite.
@@ -763,7 +767,7 @@ departure  a domain that leaves the network keeps its managed record answering i
 - A managed DMARC record sits under the network's own label, keyed by the domain's own token, so no other network's ramp ever answers for the domain.
 
 **Who sees what.**
-- **URnetwork's servers** read DNS, which is public, and what they already keep: §14.8's aggregate counts, §14.4's send results and `SmtpOutcome`'s reply codes. They add `mail_dns_check`, public facts about the records, and, for a custom domain under Manage for me, its senders' /24s or /48s with their counts and results. Nothing reads mail, or a report's content beyond those.
+- **URnetwork's servers** read DNS, which is public, and what they already keep: §14.8's aggregate counts, §14.4's send results and `SmtpOutcome`'s reply codes. They add `mail_dns_check`, public facts about the records, `mail_dns_observation`, the check times and result codes for up to 30 days, and, for a custom domain under Manage for me, its senders' /24s or /48s with their counts and results. Nothing reads mail, or a report's content beyond those.
 - **A custom domain's DNS host and its parents** see URnetwork's authoritative queries for its mail names (§2.8 ext-16), and through Domain Connect the template and its values, the `_dmarc` CNAME of Manage for me among them, which the domain's administrator applies in their own account.
 - **Public resolvers** see a device's zone watch ask for the network's own mail names, never a burner label (ext-3).
 - **The canary's mailboxes** see only URnetwork's own test mail.
@@ -1175,6 +1179,10 @@ mail_dns_check(network_id, domain, owner, rrtype, state, reason, first_fail_time
   fail_count, fixed_time, fixed_by) -- the mail records check (15.9.1): a row per record of a mail domain's set, a
 --   URnetwork zone's or a custom domain's; state ok, propagating, missing, wrong, unreachable, bogus, by_design
 --   or note; fixed_by server, device or person; while the domain is the network's, a departed custom domain's 90 days
+mail_dns_observation(network_id, domain, owner, rrtype, checked_at, result) -- QD-2243, pending
+--   primary key (network_id, domain, owner, rrtype, checked_at), UTC checked_at and bounded result
+--   the first four fields reference mail_dns_check with cascade on delete. No backfill or DNS answers.
+--   The worker removes observations on departure or at 30 days, whichever comes first.
 mail_connection_record(network_id, start_time, byte_count, result) -- router sessions, 10 s batches; no sender
 --   address or burner label (§2.8 mx-2)
 -- rows: mail_network until mail is turned off or the network is deleted; mail_host_key 30 days after
