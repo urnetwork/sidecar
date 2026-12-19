@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -334,5 +335,42 @@ func TestHarnessDeadlineLoopCallPreservesPlan(t *testing.T) {
 	next := agent.newLoopCall(agent.run, &HarnessPiToolCall{Id: "original", Name: "write"})
 	if next.planFirst || next.enclaveDir != "" || !call.planFirst || call.enclaveDir == "" {
 		t.Fatal("one invocation changed another's planning snapshot")
+	}
+}
+
+// Check native provenance separately from a flagged run, and use the
+// verified sequence when two deliveries arrive in reverse order.
+func TestHarnessDeadlineReopenOrderAndTrust(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	runId := agent.run.Id()
+	now := world.clock.Now()
+	node := func(run Id, revision uint64) *HarnessJournalNode {
+		reading := HarnessDeadline{Run: run, Requested: now, Due: now.Add(time.Duration(revision) * time.Hour),
+			Source: HarnessDeadlinePerson, Revision: revision}
+		data, err := json.Marshal(reading)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), "", now, harnessDeadlineEntry, data)
+		return &HarnessJournalNode{AgentId: agent.id, RunId: runId, Tainted: true, Entry: entry, recordSequence: revision}
+	}
+	restore := func(nodes ...*HarnessJournalNode) (*harnessAgent, error) {
+		recovered := &harnessAgent{harness: world.harness, id: agent.id, run: agent.run}
+		return recovered, recovered.restoreDeadline(nodes)
+	}
+	first, second := node(runId, 1), node(runId, 2)
+	recovered, err := restore(second, first)
+	if err != nil || recovered.deadline.current.Revision != 2 || !recovered.deadline.current.Due.Equal(now.Add(2*time.Hour)) {
+		t.Fatalf("tainted run lost its native deadline: %+v, %v", recovered.deadline.current, err)
+	}
+	untrusted, foreign, reversed := node(runId, 3), node(runId, 3), node(runId, 1)
+	untrusted.Untrusted = true
+	foreign.untrustedAccounting = true
+	reversed.recordSequence = 3
+	for _, bad := range []*HarnessJournalNode{untrusted, foreign, node(NewId(), 3), reversed, second} {
+		if _, err := restore(first, second, bad); !errors.Is(err, ErrHarnessReopenUnread) {
+			t.Fatalf("invalid native deadline reopened: %v", err)
+		}
 	}
 }

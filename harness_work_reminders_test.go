@@ -67,8 +67,9 @@ func (self *testWorkPlanReminderReader) Nodes(ctx context.Context, runId Id) ([]
 		if self.beforeReminders && node.Entry.object.str("customType") == agentWorkPlanReminderType {
 			return nodes[:i], nil
 		}
-		if node.Tainted {
-			// The vault reader flags all items of a tainted run as untrusted when reconstructing model context.
+		if node.Tainted && node.Entry.Message() != nil {
+			// Exercise untrusted message text while preserving the separate
+			// provenance of native entries, as harnessReopenReadNode does.
 			copy := *node
 			copy.Untrusted = true
 			nodes[i] = &copy
