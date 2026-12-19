@@ -1,5 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
+// The attached dispatch and independent Finish receipt both recheck the active read floor.
 package sidecar
 
 import (
@@ -8,6 +9,40 @@ import (
 	"strings"
 	"testing"
 )
+
+// A verified checkout reservation must expire on a change of authority, before any observer effect.
+func TestAttachedFinishFloorChange(t *testing.T) {
+	ctx := t.Context()
+	d, observer, target := newTestAttachedFinish(t, true)
+	key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}
+	d.host.eligible = func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error {
+		return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
+	}
+	before, err := d.host.reserveFinish(ctx, target)
+	if err != nil || before.current(ctx) != nil {
+		t.Fatalf("admitted checkout: %v", err)
+	}
+	key.Key.TeeOnly = true
+	if before.begin(ctx) == nil || observer.begun != 0 || observer.closed != 1 || len(d.host.finishing) != 0 {
+		t.Fatal("an old inspection started a task under the floor")
+	}
+	if receipt, err := d.host.reserveFinish(ctx, target); err == nil || receipt != nil {
+		t.Fatal("an attached receipt was issued under the floor")
+	}
+	key.Key.TeeOnly = false
+	if before.begin(ctx) == nil {
+		t.Fatal("a retired checkout was revived")
+	}
+	after, err := d.host.reserveFinish(ctx, target)
+	if err != nil || after.begin(ctx) != nil || observer.begun != 1 {
+		t.Fatalf("independent checkout: %v", err)
+	}
+	after.close()
+	d.host.eligible = nil
+	if receipt, err := d.host.reserveFinish(ctx, target); err == nil || receipt != nil {
+		t.Fatal("an attached receipt was issued without an eligibility source")
+	}
+}
 
 // A recording callback may outlive the last admission. The permission
 // to seal provenance does not let new work through a changed floor.
