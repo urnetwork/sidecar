@@ -565,6 +565,30 @@ func (self islandPairingHarnessHeld) File(ctx context.Context) error {
 	return self(ctx)
 }
 
+// A harness with a verified island log can distinguish an explicit unpairing from
+// other revocations. A host that reports only a revoked bit stays closed.
+type islandPairingHarnessLog interface {
+	PairingConfig() *ConfigState
+}
+
+// Require the verified row to match the harness's network, paired key and member.
+// The real Sidecar reads its authority directly in islandPairingAdmission.
+func islandPairingHarnessUnpaired(host IslandPairingHost, peerId Id, hash [bridge.SigningKeyHashSize]byte) bool {
+	log, ok := host.(islandPairingHarnessLog)
+	if !ok {
+		return false
+	}
+	state := log.PairingConfig()
+	networkId, holderId, key := host.Identity()
+	if state == nil || state.NetworkId() != networkId || !state.IdentityKeyMatches(holderId, key) {
+		return false
+	}
+	member, ok := configRowMember(state.SidecarRow(holderId))
+	row := state.SidecarRow(peerId)
+	return ok && configUnpairedAdmission(row, peerId) && row.GetRevokedAt() <= state.n &&
+		bytes.Equal(row.GetIdentityKeySha256(), hash[:]) && bytes.Equal(row.GetMemberId(), member.Bytes())
+}
+
 // The pairing of host's island on clock; settings may be nil. Close ends its retries.
 func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSettings, host IslandPairingHost) *IslandPairingHarness {
 	harness := &IslandPairingHarness{host: host, changes: make(chan struct{}, 1)}
@@ -583,6 +607,7 @@ func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSetting
 				identityKeySha256: keySha256,
 				standing:          standing && !revoked,
 				revoked:           revoked,
+				unpaired:          revoked && !standing && islandPairingHarnessUnpaired(host, peerId, keySha256),
 				other:             keySha256 != ([bridge.SigningKeyHashSize]byte{}) && !standing && !revoked,
 			}
 		},
