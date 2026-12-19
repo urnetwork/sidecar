@@ -536,7 +536,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	call.resumingTier = entry.tier
 	call.human = entry.human
 	entry.human = nil
-	call.dialogAnswer = entry.answer
+	previousAnswer := entry.answer
+	call.dialogAnswer = previousAnswer
 	entry.answer = nil
 	if entry.view.ApprovalId != (Id{}) {
 		call.announcedApprovals = []Id{entry.view.ApprovalId}
@@ -580,6 +581,13 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		err = errors.New(answer.text)
 	}
 	parked := (*harnessParkedError)(nil)
+	// The same call can park first on K-30 and then on the separate
+	// one-use approval. Preserve only the exact confirmed review.
+	if previousAnswer != nil && previousAnswer.request != nil && previousAnswer.response != nil &&
+		previousAnswer.request.continuationReview != "" && previousAnswer.request.continuationReview == previousAnswer.response.continuationReview &&
+		errors.As(err, &parked) && parked.ApprovalId != (Id{}) {
+		entry.answer = previousAnswer
+	}
 	switch {
 	case errors.As(err, &parked) && parked.HumanId != (Id{}):
 		if call.human == nil || call.human.request.RequestId != parked.HumanId {
@@ -802,6 +810,9 @@ func (self *HarnessCall) parkDialog(request *HarnessUiRequest) (*HarnessUiRespon
 			return answer.response, nil
 		}
 	} else if !self.agent.harness.parked.reserve(self) {
+		if dialog.continuationReview != "" {
+			return nil, ErrSessionEnclaveConfirm
+		}
 		return nil, nil
 	}
 	self.parkedDialog = &harnessParkedError{Dialog: &dialog}
