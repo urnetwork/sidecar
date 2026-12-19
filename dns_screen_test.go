@@ -202,13 +202,14 @@ func TestScreenNameNeverAllowsTheReservedBlock(t *testing.T) {
 // of §12.7's system hosts nor URnetwork's own allows as a host under every facts, nothing known
 // included, while it stays denied as a name; www, api, status, login and sidecar, which is reserved as
 // a name only (owner decision 818), are among them. The rest stay denied as hosts too: mail, mx and
-// mta-sts by §12.7's table, URnetwork's five brands by the brand rule.
+// mta-sts by §12.7's table, mcp as the MCP enclave's name (DESIGN-MCP.md §51.9), URnetwork's five
+// brands by the brand rule.
 func TestScreenHostAllowsTheReservedBlockInTheZone(t *testing.T) {
 	factsSet := append(testScreenFactsSet(), nil)
 	allowedForms := []string{}
 	for _, form := range testScreenReservedForms(t) {
 		brand := dnsScreenList.nameBrands[form]
-		kept := slices.Contains(screenZoneSystemHosts, form) || (brand != nil && brand.sealed)
+		kept := slices.Contains(screenZoneSystemHosts, form) || form == screenZoneMcpHost || (brand != nil && brand.sealed)
 		for _, facts := range factsSet {
 			hostVerdict := ScreenHost(form, facts)
 			switch {
@@ -246,8 +247,11 @@ func TestScreenHostKeepsSection127sOwners(t *testing.T) {
 	if !slices.Equal(slices.Sorted(slices.Values(screenZoneSystemHosts)), slices.Sorted(slices.Values(mailZoneRefusedLabels))) {
 		t.Fatalf("system hosts %v, mail's zone labels %v", screenZoneSystemHosts, mailZoneRefusedLabels)
 	}
+	if slices.Contains(mailZoneRefusedLabels, screenZoneMcpHost) {
+		t.Fatalf("mcp is the MCP enclave's name, not one of mail's zone labels %v", mailZoneRefusedLabels)
+	}
 	owners := slices.Concat(screenZoneSystemHosts, []string{
-		"otter-4821", "a-0000", "_dmarc", "_acme-challenge", "_mta-sts", "_domainkey", "_note", "*", "@",
+		screenZoneMcpHost, "otter-4821", "a-0000", "_dmarc", "_acme-challenge", "_mta-sts", "_domainkey", "_note", "*", "@",
 	})
 	factsSet := append(testScreenFactsSet(), nil)
 	for _, owner := range owners {
@@ -529,7 +533,7 @@ func checkScreenFacts(screen func(string, *ScreenFacts) ScreenVerdict, name stri
 func checkScreenHost(name string, allDomains []string) string {
 	factsSet := append(testScreenFactsSet(), nil)
 	shapeBroken := !isDnsLowerLdhLabel(name) || (4 <= len(name) && name[2:4] == "--")
-	if shapeBroken || slices.Contains(screenZoneSystemHosts, name) || IsWordNumberDnsLabel(name) {
+	if shapeBroken || slices.Contains(screenZoneSystemHosts, name) || name == screenZoneMcpHost || IsWordNumberDnsLabel(name) {
 		for _, facts := range factsSet {
 			if verdict := ScreenHost(name, facts); verdict != ScreenVerdictDeny {
 				return "a host every facts must deny was " + verdict.String()

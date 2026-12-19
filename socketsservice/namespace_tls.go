@@ -9,7 +9,8 @@
 //	client    URnetwork-run (D-TLS-1): no sidecar, which neither a platform client nor §18's hosted device holds
 //	          (SOCK.md reading 7, D-SDK-12), or a sidecar bound to a hosted device (TlsListenFacts.HostedSidecarIds)
 //	port      other than TlsNamespaceSettings.Ports, 443, 8443, 8883 and 5671 (R-TLS-9)
-//	host      mta-sts but on §13.9's system publish, below; a scope host, <label>.<scope>, whose scope the
+//	host      mta-sts but on §13.9's system publish, below; mcp but from the network's MCP enclave (DESIGN-MCP.md §51.9),
+//	          validateMcpEnclavePublish; a scope host, <label>.<scope>, whose scope the
 //	          projection does not hold or, in a member scope, whose sidecar is no consented device of the scope's
 //	          member (TLS-M6-03; Q-TLS-3, owner decision 126), as SetScopeConsent's source answers, every scope host
 //	          refused while the hooks hold none; a host §13.5 maps to no listener of the network's: one §12.7's
@@ -98,8 +99,11 @@ import (
 // Identifiers the tls/ namespace reads: the ALPN id of a TLS-ALPN-01 responder (RFC 8737), the host only §13.9's
 // system publish takes, and §20.5's tier names as QuotaLimits.Tier gives them.
 const (
-	tlsNamespaceAlpnAcme      = "acme-tls/1"
-	tlsNamespaceSystemHost    = "mta-sts"
+	tlsNamespaceAlpnAcme   = "acme-tls/1"
+	tlsNamespaceSystemHost = "mta-sts"
+	// The network's MCP enclave's own name and its one port (DESIGN-MCP.md §51.9): https://mcp.<label>.<root>/mcp.
+	tlsNamespaceMcpHost       = "mcp"
+	tlsNamespaceMcpPort       = "443"
 	tlsNamespaceApexHost      = "@"
 	tlsNamespaceTierCommunity = "free"
 	tlsNamespaceTierPro       = "pro"
@@ -250,6 +254,10 @@ type TlsListenFacts struct {
 	// unlapsed, for a row of a custom host mapped to the owner, by its claim sequence. Empty until TLS-M6-05's model
 	// reads them.
 	AcmeClaims []*TlsListenAcmeClaim `json:"acme_claims,omitempty"`
+	// The sidecars of the network's MCP enclave's incarnations (DESIGN-MCP.md §51.7, §51.9; Q-AG-18, D-AG-15), the
+	// only ones that may register tls/443/mcp. Empty in a network with no MCP enclave, and until the facts source reads
+	// them: the closed direction.
+	McpEnclaveSidecarIds []connect.Id `json:"mcp_enclave_sidecar_ids,omitempty"`
 }
 
 // A custom host or alias a sidecar holds a certificate for, on the owner its host maps to (17.2.10).
@@ -350,6 +358,11 @@ func (self *TlsListenFacts) Certified(sidecarId connect.Id, host string, now tim
 // Whether the sidecar is bound to a client URnetwork runs (D-TLS-1).
 func (self *TlsListenFacts) hosted(sidecarId connect.Id) bool {
 	return slices.Contains(self.HostedSidecarIds, sidecarId)
+}
+
+// Whether sidecarId is the network's MCP enclave's.
+func (self *TlsListenFacts) mcpEnclave(sidecarId connect.Id) bool {
+	return slices.Contains(self.McpEnclaveSidecarIds, sidecarId)
 }
 
 // Whether the network takes probation's limits: on probation, or restricted (§21.7).
@@ -760,6 +773,10 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 		}
 		return self.validateSystemPublish(check, sidecarId)
 	}
+	if host == tlsNamespaceMcpHost {
+		// the network's MCP enclave's own name, which no member, device or daemon publishes
+		return self.validateMcpEnclavePublish(check, sidecarId, port)
+	}
 	screenHost, scope, scoped := strings.Cut(host, ".")
 	if !scoped {
 		screenHost = host
@@ -1131,6 +1148,38 @@ func (self *TlsNamespaceHooks) validateSystemPublish(check *SocketListenCheck, s
 		return tlsListenRefused("no unexpired certificate for the network's pair")
 	}
 	// no custom name or claim rides the system publish
+	check.Registration.CertifiedNames, check.Registration.AcmeNames = nil, nil
+	return nil
+}
+
+// The network's MCP enclave's own name, tls/443/mcp (DESIGN-MCP.md §51.9; Q-AG-18, D-AG-15; AGENT-27): the one
+// exception to §13.7's refusal of a daemon's MCP port and R-TLS-5's "no agent control panels", so it admits only a
+// sidecar of the network's MCP enclave (TlsListenFacts.McpEnclaveSidecarIds), on 443, serving http through its own TLS
+// front, in a network that publishes, holding an unexpired certificate whose key it made. Like the system publish it
+// takes no publish grant, time box or screen, since the name is the system's, and no custom name or claim rides it.
+// Every other sidecar's tls/<port>/mcp, a device's daemon's above all, is refused.
+func (self *TlsNamespaceHooks) validateMcpEnclavePublish(check *SocketListenCheck, sidecarId connect.Id, port string) error {
+	if port != tlsNamespaceMcpPort {
+		return tlsListenRefused("the MCP enclave's name on another port")
+	}
+	if check.Registration.AppMode != socketDefaultTlsAppMode {
+		return tlsListenRefused("the MCP enclave's name serves http")
+	}
+	now := self.clock.Now()
+	facts, loaded := self.facts(check.NetworkId, now)
+	if !loaded {
+		return fmt.Errorf("%w: no listen facts yet", ErrSocketListenUnavailable)
+	}
+	switch {
+	case !facts.mcpEnclave(sidecarId):
+		return tlsListenRefused("the MCP enclave's name from a sidecar that is not the network's MCP enclave")
+	case facts.hosted(sidecarId):
+		return tlsListenRefused("a URnetwork-run client")
+	case !facts.Standing.Known() || facts.Standing == sidecar.AbuseStandingSuspended:
+		return tlsListenRefused("no publishing in the network's standing")
+	case !facts.Certified(sidecarId, tlsNamespaceMcpHost, now):
+		return tlsListenRefused("no unexpired certificate")
+	}
 	check.Registration.CertifiedNames, check.Registration.AcmeNames = nil, nil
 	return nil
 }
