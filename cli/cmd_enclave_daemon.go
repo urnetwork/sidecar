@@ -17,12 +17,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The Harness and indexer use separate role services.
-// None of these hooks starts a general daemon control socket.
-var (
-	urEnclaveStartIndexer func(context.Context, *sidecar.Sidecar, netip.Addr) (*sidecar.EnclaveDaemonIndexer, error)
-)
-
 // One Harness hosted outside the agents' container, with the port the container reaches through its own socket.
 type urEnclaveHarness struct {
 	Host       sidecar.EnclaveContainerSocketHost
@@ -229,11 +223,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 			},
 		}
 	}
-	if urEnclaveStartIndexer != nil {
-		args.StartIndexer = func(ctx context.Context, address netip.Addr) (*sidecar.EnclaveDaemonIndexer, error) {
-			return urEnclaveStartIndexer(ctx, running, address)
-		}
-	}
+	bindUrEnclaveIndexer(args, running)
 	daemon, err = sidecar.NewEnclaveDaemon(args)
 	if err != nil {
 		return err

@@ -34,8 +34,9 @@ func (self *daemonSearchRemoteHost) designated() bool {
 	if err != nil || !ok {
 		return false
 	}
-	_, standing := state.standingSidecar(selfId, self.running.clock.Now().UnixMilli())
-	return standing && searchRemoteServesSearch(state, selfId, self.services)
+	now := max(state.timeMs, self.running.clock.Now().UnixMilli())
+	_, standing := state.standingSidecar(selfId, now)
+	return standing && searchRemoteServesSearchAt(state, selfId, self.services, now)
 }
 
 // The underlying verified Hello identifies the requester. Bind its identity key to the current
