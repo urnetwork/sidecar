@@ -186,6 +186,8 @@ type HarnessSettings struct {
 	ToolCallSlowAfter time.Duration
 	// The foreground and active job limits of a single agent (§34.6).
 	JobForegroundLimit time.Duration
+	// Interval between progress checks for a running job. Non-positive uses the default.
+	JobProgressInterval time.Duration
 	// Active job slots per agent. Extra invocations retain their call ids while queued.
 	JobConcurrentCount int
 	// The largest head and tail a job exposes in a summary message, in bytes.
@@ -220,6 +222,8 @@ type HarnessSettings struct {
 	// §34.5's wait helper: the most runs whose waits the Harness keeps for their meters and cards, 256, the run first
 	// seen dropped first once none of its waits is open. Below 1 keeps one.
 	WaitRunCount int
+	// A completed wait longer than this appears in the run result. Non-positive uses the default.
+	LongWaitThreshold time.Duration
 	// §34.6's parked calls (D-PAR-2): whether a call that needs the person parks, answering at once while the agent
 	// goes on, rather than holding its agent on approval_pending. On by default for every model (§34.1); the bench
 	// turns it off for a model where results that come later cost it more than Q-AMP-1's margin (§34.12).
@@ -459,6 +463,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
 		JobForegroundLimit:      30 * time.Second,
+		JobProgressInterval:     5 * time.Second,
 		JobConcurrentCount:      max(8, runtime.NumCPU()),
 		JobExcerptByteCount:     4096,
 		ToolRefusalByteCount:    1024,
@@ -472,6 +477,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		Threads:                 DefaultThreadSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 		WaitRunCount:            256,
+		LongWaitThreshold:       2 * time.Minute,
 		ParkCalls:               true,
 		ParkedCallTimeout:       24 * time.Hour,
 		ParkedCallCount:         64,
@@ -562,4 +568,12 @@ func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 		DeviceLabelByteCount: 63,
 		CommitCount:          3,
 	}
+}
+
+// Collection and terminal display use the same threshold, including for older settings.
+func (self *HarnessSettings) longWaitThreshold() time.Duration {
+	if self.LongWaitThreshold <= 0 {
+		return DefaultHarnessSettings().LongWaitThreshold
+	}
+	return self.LongWaitThreshold
 }

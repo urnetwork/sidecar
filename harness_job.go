@@ -196,7 +196,7 @@ func (self *harnessJob) watch(snapshot func() string) {
 	self.snapshot = snapshot
 }
 
-// The same five-second cadence covers native streams and tools reporting
+// The same progress interval covers native streams and tools reporting
 // partial results. A completion cancels the timer and sends the end at once.
 func (self *harnessJob) progress() {
 	jobs := &self.agent.jobs
@@ -382,7 +382,11 @@ func (self *harnessJob) eventWithLock() *HarnessEvent {
 	}
 	view, _ := self.viewWithLock()
 	if self.slot && !self.stopped && self.stopProgress == nil {
-		self.stopProgress = self.agent.harness.clock.AfterFunc(5*time.Second, self.progress)
+		interval := self.agent.harness.settings.JobProgressInterval
+		if interval <= 0 {
+			interval = DefaultHarnessSettings().JobProgressInterval
+		}
+		self.stopProgress = self.agent.harness.clock.AfterFunc(interval, self.progress)
 	}
 	output := view.SoFar
 	if view.Result != "" && (output == "" || !self.stopped) {
