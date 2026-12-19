@@ -108,7 +108,11 @@ func TestScrubSessionExportReasoning(t *testing.T) {
 	}
 	// A direct name or copy is sufficient for an ordinary raw query.
 	// Never expose the provider-only item by its node or by a piece id.
-	projection := testRecordProjection(t, world.record, 16)
+	_, reader, _ := world.openOn(t, run.RunId)
+	if _, err := reader.Reader().FetchBodies(t.Context(), world.world.vaultId, nil); err != nil {
+		t.Fatal(err)
+	}
+	projection := testRecordProjection(t, reader, 16)
 	for _, entry := range held {
 		if entry.Kind() != sidecar.RecordKindSessionEntry && entry.Kind() != sidecar.RecordKindSessionBlob {
 			continue
@@ -122,7 +126,7 @@ func TestScrubSessionExportReasoning(t *testing.T) {
 		switch id {
 		case publicId:
 			if row.Stub || row.Fields["content"] != hex.EncodeToString([]byte(ordinary)) {
-				t.Error("unrelated named piece withheld")
+				t.Errorf("unrelated named piece withheld: %s, %s, %s, %d bytes", row.StubReason, row.Trust, row.State, row.BodyByteCount)
 			}
 		case privateId:
 			if !row.Stub || row.Fields != nil {
@@ -136,15 +140,15 @@ func TestScrubSessionExportReasoning(t *testing.T) {
 				t.Error("named node retained private reasoning or its old opening")
 			}
 		}
-		if id == publicId {
+	}
+	// A vault does not issue a team disclosure packet. Its own confirmed
+	// Open is the operation that would supply an original to that packet.
+	for _, entry := range held {
+		if entry.Kind() != sidecar.RecordKindSessionEntry && hex.EncodeToString(entry.EntryId.Bytes()) != privateId {
 			continue
 		}
 		ids := []sidecar.Id{entry.EntryId}
-		args := &sidecar.RecordDiscloseArgs{LogId: world.world.vaultId, EntryIds: ids}
-		if plan, err := world.record.Disclosure().Plan(t.Context(), args); !errors.Is(err, sidecar.ErrRecordDisclosureArgs) || plan != nil {
-			t.Error("signed disclosure preview did not refuse private reasoning", err)
-		}
-		if out, err := world.record.Disclosure().Open(t.Context(), &sidecar.RecordOpenArgs{EntryIds: ids, Confirmed: true}); !errors.Is(err, sidecar.ErrRecordDisclosureArgs) || out != nil {
+		if out, err := reader.Disclosure().Open(t.Context(), &sidecar.RecordOpenArgs{EntryIds: ids, Confirmed: true}); !errors.Is(err, sidecar.ErrRecordDisclosureArgs) || out != nil {
 			t.Error("a private reasoning opening was available", err)
 		}
 	}
