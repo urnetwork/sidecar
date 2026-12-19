@@ -491,3 +491,26 @@ test('only superseded pending work may retire with evidence and all checks retai
   assert.match(guide, /existing comparable passes/i)
   assert.match(guide, /three consecutive/i)
 })
+
+test('local landing advances FIFO with verification outstanding', async () => {
+  const {calls, result} = await run(lander, {}, [
+    claimed, integrated, audited, {...claimed, tracks: ['next']}, {landed: ['next']}, audited, finished,
+  ])
+  assert.equal(result.batches.length, 2)
+  for (const {prompt} of calls.filter(c => c.phase === 'Batch')) {
+    assert.match(prompt, /QD-2205/)
+    assert.match(prompt, /verification pending/i)
+    assert.match(prompt, /rollback/i)
+    assert.doesNotMatch(prompt, /Repair failures before landing|No landing with incomplete coverage/)
+  }
+  assert.match(calls[2].prompt, /verification-QD2204/)
+})
+
+test('a direct landing still awaiting qualification stays outstanding without repeating a merge', async () => {
+  const receipt = {status: 'landed', evidence: 'example@1234567', missing: ['verification pending']}
+  const {calls, result} = await run('tip-fix-0640.js', {}, [report, receipt])
+  assert.equal(calls.length, 2)
+  assert.match(calls[0].prompt, /QD-2204/)
+  assert.deepEqual(result.completed, [])
+  assert.equal(result.outstanding[0].proof, receipt)
+})

@@ -280,6 +280,104 @@ class BoardTest(unittest.TestCase):
         git("commit", "-qm", "work")
         return git, git("rev-parse", "HEAD")
 
+    def local_receipt(self, direct=False):
+        """Simulate one real fast-forward and preserve the original backup and local receipt."""
+        import hashlib
+
+        def write(path, value):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(value if isinstance(value, str) else json.dumps(value))
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        git, head = self.project("child")
+        before = git("rev-parse", "sidecar")
+        git("switch", "-q", "sidecar")
+        git("merge", "--ff-only", head)
+        scope = "extra" if direct else "land-batch-1"
+        members = ["extra"] if direct else ["child", "extra"]
+        directory = self.root / ".stack/scratch" / scope / "verification-QD2204"
+        archive = {}
+        for stage, rev in (("before", before), ("after", head)):
+            ref = f"refs/fm1/qd2204/{scope}/{stage}"
+            git("update-ref", ref, rev)
+            archive[stage] = dict(ref=ref, revision=rev, tree=git("rev-parse", rev + "^{tree}"))
+        backups = write(directory / "backups.json", {"sample": archive})
+        targets = {"sample": head}
+        pending = dict(decision="QD-2204", local_only=True, track=scope, targets=targets,
+                       backups_sha256=backups, verified=False, pending="both profiles")
+        if not direct:
+            pending["members"] = members
+        receipt = write(directory / "pending.json", pending)
+        log = write(directory / "track-land.log" if direct else directory.parent / "land-1.log",
+                    "track-land exit=0\n")
+        landing = dict(local=True, track=scope, targets=targets, receipt=receipt, verified=False, log=log)
+        if not direct:
+            landing["members"] = members
+        landed = write(directory / "landed.json", landing)
+        for member in members:
+            record(self.status, member, "landed", "QD-2204 verification pending", "sample@" + head)
+        review = dict(track=scope, verified=True, receipt=receipt, landing=landed, members=members,
+                      targets=targets, coverage="all individual, combined and final checks reviewed",
+                      full="two", attempts={})
+        return directory, review, write, git
+
+    def test_verification_ancestry_can_unblock_source(self):
+        folder, review, write, git = self.local_receipt()
+        snapshot = json.loads(self.dispatch("--json", "--verification"))
+        self.assertEqual((snapshot["done"], snapshot["remaining"]), (2, 2))
+        self.assertEqual(snapshot["verification"]["pending"], ["child"])
+        self.assertEqual(snapshot["verification"]["supplemental"], ["extra"])
+        self.assertIn("move", self.dispatch("--ready"))
+        self.assertIn("1 board, 1 supplemental", self.dispatch("--bar", "--verification"))
+        self.assertEqual(self.dispatch("--verify", "child").strip(), "child landed")
+        self.assertEqual(self.dispatch("--ready"), self.dispatch("--ready", "--verification"))
+        git("commit", "-qm", "later delivery", "--allow-empty")
+        self.assertEqual(board(self.root).verification()["pending"], ["child"])
+
+    def test_verification_direct_and_partial(self):
+        folder, review, write, git = self.local_receipt(True)
+        data = board(self.root).verification()
+        self.assertEqual(data["pending"], [])
+        self.assertEqual(data["supplemental"], ["extra"])
+        (folder / "landed.json").rename(folder / "preserved")
+        data = board(self.root).verification()
+        self.assertIn("extra", data["reconcile"])
+        self.assertEqual(data["accepted"], [])
+
+    def test_verification_stale_or_incomplete_fails_closed(self):
+        folder, review, write, git = self.local_receipt()
+        write(folder / "accepted.json", review)
+        self.assertIn("land-batch-1", board(self.root).verification()["reconcile"])
+        write(folder / "accepted.json", dict(review, targets={"sample": "1"*40}))
+        self.assertEqual(board(self.root).verification()["pending"], ["child"])
+        git("update-ref", "refs/fm1/qd2204/land-batch-1/after", git("rev-parse", "HEAD^"))
+        self.assertIn("land-batch-1", board(self.root).verification()["reconcile"])
+        self.assertEqual(board(self.root).verification()["accepted"], [])
+
+    def test_verification_explicit_proof_and_failed_attempts(self):
+        folder, review, write, git = self.local_receipt()
+        path = self.lanes / "02-active.json"
+        lane = json.loads(path.read_text())
+        lane["items"][1]["acceptanceWaitFor"] = ["child"]
+        write(path, lane)
+        self.assertNotIn("02-active ready: move", self.dispatch("--ready"))
+        for key, code in (("one", 1), ("two", 0)):
+            attempt = folder / "attempts" / key
+            review["attempts"][key] = dict(
+                result=write(attempt / "result.json", dict(state="finished", exit=code)),
+                log=write(attempt / "output.log", "fail" if code else "checked all cases"))
+        self.assertEqual(board(self.root).verification()["pending"], ["child"])
+        write(folder / "accepted.json", dict(review, full="one"))
+        self.assertEqual(board(self.root).verification()["accepted"], [])
+        write(folder / "accepted.json", review)
+        result = board(self.root).verification()
+        self.assertEqual(result["accepted"], ["child", "extra"])
+        self.assertEqual(result["pending"], [])
+        self.assertIn("02-active ready: move", self.dispatch("--ready"))
+        write(folder / "attempts/one/output.log", "edited")
+        self.assertEqual(board(self.root).verification()["pending"], ["child"])
+        self.assertNotIn("02-active ready: move", self.dispatch("--ready"))
+
     def test_delivery_wait_preserves_usable_projection(self):
         """A real local input releases implementation only. A missing pin never does."""
         git, rev = self.project("child")

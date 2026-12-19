@@ -46,7 +46,7 @@ Deliverables
 ${tracks[track]}${fixes}
 
 Acceptance
-Diagnose failures on current pins, correct the cause, check sibling paths and retest. Apply the individual checks for direct delivery in LANES.md. Land qualified work with track-land --merge and record done with all repo revisions. Return commits, executed checks, evidence paths and exact holds.
+Diagnose failures on current pins, correct the cause, check sibling paths and retest. Apply the individual checks for direct delivery in LANES.md. For prepared direct work coordinate guarded local track-land --merge with the sole lander under QD-2204. Keep the named pending record, rollback refs and exact pins. Record local ancestry and continue all required checks in parallel. Return commits, executed checks, evidence paths and exact holds.
 ${correction}`, {phase: stage, label: track})))
 
     phase('Verify')
@@ -55,11 +55,11 @@ ${correction}`, {phase: stage, label: track})))
       const {track, seen} = member
       let proof
       for (let attempt = 1; attempt <= 3; attempt++) {
-        const reply = await request(`Read only. Run ${fm}/board-progress --verify ${track}. Verify ancestry and actual log results against ${fm}/LANES.md and this objective: ${tracks[track]}${fixes} Include repo@commit and test evidence for success. List exact gaps under missing. For active work, dependencies or external holds, return waiting or blocked and name them.`,
+        const reply = await request(`Read only. Run ${fm}/board-progress --verify ${track}. Verify ancestry and actual log results against ${fm}/LANES.md and this objective: ${tracks[track]}${fixes} Include repo@commit and test evidence for success. For local landing with verification pending return landed with each outstanding check under missing. Keep the receipt and do not repeat the merge. List exact gaps under missing. For active work, dependencies or external holds, return waiting or blocked and name them.`,
           {phase: 'Verify', label: 'verify ' + track + ' ' + attempt, schema})
         if (!reply || typeof reply.evidence !== 'string' || !reply.evidence.trim() ||
             !Array.isArray(reply.missing) || !reply.missing.every(s => typeof s === 'string' && s.trim())) continue
-        if (reply.missing.length && ['waiting', 'blocked', 'incomplete'].includes(reply.status) ||
+        if (reply.missing.length && ['waiting', 'blocked', 'incomplete', 'landed'].includes(reply.status) ||
             !reply.missing.length && ['verified', 'landed'].includes(reply.status) &&
             /[a-zA-Z0-9_.-]+@[0-9a-f]{7,40}\b/.test(reply.evidence)) {
           proof = reply

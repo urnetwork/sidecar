@@ -274,8 +274,17 @@ def inspect(root, review, args):
     check = Path(review["individual"]["receipt"])
     require(str(check) in observed and check.is_relative_to(scratch / member), "missing individual evidence")
     result = board["read"](check)
-    require(result["state"] == "finished" and type(result["exit"]) is int and result["exit"] == 0,
-            "individual check incomplete")
+    obligations = []
+    if review["individual"].get("verification_pending") is True:
+        obligations = result.get("pending")
+        require(result.get("verified") is False and result.get("track") == member
+                and result.get("pins") == review["pins"] and result.get("owner", "").strip()
+                and isinstance(obligations, list) and obligations
+                and all(isinstance(item, str) and item.strip() for item in obligations),
+                "invalid individual pending evidence")
+    else:
+        require(result["state"] == "finished" and type(result["exit"]) is int and result["exit"] == 0,
+                "individual check incomplete")
     require(args.companion, "missing companion proof")
     companions = {}
     for value in args.companion:
@@ -382,7 +391,7 @@ def inspect(root, review, args):
     require(not via and not comparisons, "unused alternative evidence")
     require((claimed, pending) == (ordering(queue / "claimed"), ordering(queue)), "FIFO changed during review")
     return dict(member=member, phase="before-claim" if claim else review["mode"],
-                read_only=True, authorized=False, sha256=args.sha256,
+                read_only=True, authorized=False, sha256=args.sha256, verification_pending=obligations,
                 projected=count, qualified=False, waits=[t for t in waits if not live.ready(t)],
                 earlier_pending=[t for t in prefix if t in earlier and not live.ready(t)],
                 paired=paired["track"] if paired else None)

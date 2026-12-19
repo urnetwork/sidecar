@@ -529,6 +529,10 @@ The queue lives in `ROOT/.stack/state/fm1/landq/`:
 | `failed/<track>.json` and `<track>.reason` | Dropped twice and pending diagnosis and repair. |
 | `BATCH-MODE` | A marker file that keeps the batch mode on. Leave it. |
 
+QD-2204 and QD-2205 apply to all current and incoming prepared queue entries. Follow
+[local landing and acceptance](handoff/fm1/LANES.md#local-landing-and-acceptance-qd-2204-and-qd-2205).
+Merge locally in FIFO order as soon as safe and verify exact inputs in parallel. Preserve every obligation
+for acceptance. Only actual ancestry advances source dependencies. Keep explicit acceptance holds open.
 Use `board-progress --codex --role lander` for the sole lander. Follow
 [delivery and verification](handoff/fm1/LANES.md#delivery-and-verification).
 During a long full check, the sole lander can use [ordered batches under QD-1999](handoff/fm1/ORDERED-BATCHES.md).
@@ -546,12 +550,12 @@ For the regular queue, follow these steps.
    and [pending-check procedure](handoff/fm1/LANES.md#superseded-pending-checks-qd-2202).
    Qualify the exact combined candidate under QD-1959 and, where applicable,
    [QD-1993](handoff/fm1/LANES.md#shared-full-landcheck-qd-1993). Never land an incomplete member.
-   Rebuild a fresh candidate without all changes from any dropped member. Correct errors and rerun affected
-   verification before landing. Record the final candidate, per-member results, conflicts and corrections in BATCH.md.
+   For an unsafe member stop in order. Preserve recoverable preimages and the pending verification record.
+   Correct failures and rerun affected checks in parallel with continued local integration. Record the final candidate, per-member results, conflicts and corrections in BATCH.md.
 4. Land with `track-land --merge`. Verify ancestry in each repository. Record each landed member with its
    revisions, apply its task-draft lines once and move its claim to done/. Reconcile interrupted steps from actual
    evidence. Recheck `board-progress --verify <track>` before moving on.
-5. Keep claiming while eligible work remains. A quiet queue alone does not end the run.
+5. Keep claiming while eligible work remains. Report board counts and verification pending separately. A quiet queue alone does not end the run.
 
 **Recovery.** Preserve the original membership and failed evidence. Requeue a dropped member once. On a second
 drop, preserve the receipt and reason in failed/ and record committed-not-landed. Assign the repair on its
@@ -561,7 +565,7 @@ candidate. Repeating a write requires evidence of a specific gap.
 
 ## 8. Tip checks: testing in bulk, beside the landing
 
-After the required pre-landing checks, five **tip shards** continuously test the newest `sidecar` tip
+Alongside local integration and verification, five **tip shards** continuously test the newest `sidecar` tip
 in bulk (QD-1830), each in its own worktree set (`ROOT/.tracks/tip-check-<shard>`):
 
 | Shard | What it runs | Typical time |

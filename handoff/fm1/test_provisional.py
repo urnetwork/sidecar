@@ -115,6 +115,21 @@ class Provisional(unittest.TestCase):
             self.assertFalse(json.loads(result.stdout)["authorized"])
             return json.loads(result.stdout)
 
+    def test_queued_verification_pending_retains_obligations(self):
+        check = self.review["individual"]
+        pending = dict(track="member", owner="lane-01", pins=self.review["pins"],
+                       pending=["plain and hooks", "final review"], verified=False)
+        archive = self.observe(self.result.parent / "pending.json", pending)
+        check.update(receipt=str(archive), verification_pending=True)
+        self.assertEqual(self.check()["verification_pending"], pending["pending"])
+        self.submitted()
+        self.check("--claim", "2", error="FIFO")
+        self.receive()
+        self.assertEqual(self.check("--claim", "2")["verification_pending"], pending["pending"])
+        for field, value in (("pins", {}), ("track", "parent"), ("pending", []), ("verified", True), ("owner", "")):
+            self.observe(archive, dict(pending, **{field: value}))
+            self.check("--claim", "2", error="individual")
+
     def test_reservation_is_separate_from_landing(self):
         self.check()
         self.submitted()

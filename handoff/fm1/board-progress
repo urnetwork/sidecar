@@ -190,7 +190,14 @@ class Board:
         if dep.startswith("commit:"):
             _, repo, rev = dep.split(":")
             return ancestor(self.root, repo, rev)
-        return self.status(dep) in DONE
+        if self.status(dep) not in DONE:
+            return False
+        if "QD-2204" in self.records[dep].get("line", ""):
+            try:
+                self.verify(dep)
+            except (ValueError, OSError):
+                return False
+        return True
 
     def projection(self, dep):
         """A private pin is a candidate input. It never satisfies the delivery condition."""
@@ -239,12 +246,16 @@ class Board:
             if not active:
                 continue
             item = self.lanes[lid]["items"][i]
-            waits = [d for d in item.get("waitFor", []) if not self.ready(d)]
+            acceptance = item.get("acceptanceWaitFor", [])
+            if not isinstance(acceptance, list) or not set(acceptance) <= set(item.get("waitFor", [])):
+                raise ValueError(f"{lid}: acceptanceWaitFor must be a subset of waitFor")
+            waits = [d for d in item.get("waitFor", []) if not self.ready(d)
+                     or d in acceptance and d not in self.verification()["accepted"]]
             required = item.get("implementationWaitFor")
             if required is not None and (not isinstance(required, list)
                                          or any(dep not in item.get("waitFor", []) for dep in required)):
                 raise ValueError(f"{lid}: implementationWaitFor must be a subset of waitFor")
-            blockers = [dep for dep in waits if item.get("waitInPlace")
+            blockers = [dep for dep in waits if item.get("waitInPlace") or dep in acceptance
                         or dep.startswith("commit:") or dep not in self.tracks
                         or self.tracks[dep] in {"blocked", "deferred"}
                         or (dep in required if required is not None else not self.projection(dep))]
@@ -299,6 +310,113 @@ class Board:
                 result["errors"][track] = str(error)
         return result
 
+    def verification(self):
+        """Report the separate QD-2204 evidence without changing board statuses or granting acceptance."""
+        if hasattr(self, "verification_report"):
+            return self.verification_report
+        scope = self.root / ".stack/scratch"
+        outstanding, accepted, reconcile, attempts = set(), set(), {}, {}
+
+        def check(ok, message):
+            if not ok:
+                raise ValueError(message)
+
+        def digest(path):
+            check(path.is_file() and not path.is_symlink(), f"missing or linked {path.name}")
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        def check_landing(folder, track, ticket, members):
+            heads = ticket["targets"]
+            check(ticket["decision"] == "QD-2204" and ticket["local_only"] is True
+                  and ticket["verified"] is False and ticket["track"] == track and heads, "wrong pending record")
+            archive = folder / "backups.json"
+            check(digest(archive) == ticket["backups_sha256"], "backup digest changed")
+            backups = read(archive)
+            check(heads.keys() == backups.keys(), "missing repo")
+            for repo, head in heads.items():
+                base = backups[repo]["before"]["revision"]
+                check(backups[repo]["after"]["revision"] == head, "changed target")
+                for phase, rev in (("before", base), ("after", head)):
+                    item = backups[repo][phase]
+                    ref = f"refs/fm1/qd2204/{track}/{phase}"
+                    check(item["ref"] == ref and re.fullmatch("[a-f0-9]{40}", rev)
+                          and git(self.root / name(repo), "rev-parse", ref, ref + "^{tree}") == [rev, item["tree"]],
+                          f"{repo} backup mismatch")
+                check(ancestor(self.root, repo, base, head) and ancestor(self.root, repo, head), f"{repo} ancestry")
+            digest(folder / "landed.json")
+            landing = read(folder / "landed.json")
+            log = folder.parent / "land-1.log" if "members" in ticket else folder / "track-land.log"
+            check(landing["receipt"] == digest(folder / "pending.json") and landing["log"] == digest(log)
+                  and landing["targets"] == heads and landing["track"] == track and landing["local"] is True
+                  and landing["verified"] is False and landing.get("members", [track]) == members
+                  and log.read_bytes().endswith(b"track-land exit=0\n"), "landing evidence changed")
+            for member in members:
+                check(self.status(member) == "landed", f"reconcile {member}")
+                refs = " ".join(self.records[member]["commits"]).split()
+                check(refs and set(refs) <= {f"{k}@{v}" for k, v in heads.items()}, f"wrong pins for {member}")
+
+        def review(folder, track, ticket, members):
+            base = folder / "attempts"
+            observed, successes = {}, set()
+            if base.exists():
+                check(base.is_dir() and not base.is_symlink(), "unexpected attempt path")
+                for step in sorted(base.iterdir()):
+                    key = name(step.name)
+                    check(step.is_dir() and not step.is_symlink(), "invalid attempt")
+                    result = step / "result.json"
+                    if result.is_file():
+                        observed[key] = dict(result=digest(result), log=digest(step / "output.log"))
+                        record = read(result)
+                        if record.get("state") == "finished" and type(record.get("exit")) is int and record["exit"] == 0:
+                            successes.add(key)
+                    else:
+                        observed[key] = None
+            attempts[track] = dict(successful=sorted(successes), other=sorted(observed.keys() - successes),
+                                   original=ticket["pending"])
+            verdict = folder / "accepted.json"
+            if not verdict.exists():
+                return False
+            check(not verdict.is_symlink(), "linked verdict")
+            proof = read(verdict)
+            check(proof["verified"] is True and proof["track"] == track
+                  and proof["receipt"] == digest(folder / "pending.json")
+                  and proof["landing"] == digest(folder / "landed.json") and proof["members"] == members
+                  and proof["targets"] == ticket["targets"] and proof["coverage"].strip()
+                  and proof["attempts"] == observed and all(observed.values()) and proof["full"] in successes
+                  and (base / proof["full"] / "output.log").stat().st_size, "acceptance proof mismatch")
+            return True
+
+        for directory in sorted(scope.iterdir()):
+            track = directory.name
+            if excluded(track) or not re.fullmatch(r"[a-zA-Z0-9][\w.-]*", track):
+                continue
+            folder = directory / "verification-QD2204"
+            if not folder.exists():
+                continue
+            try:
+                check(not folder.is_symlink(), "linked evidence directory")
+                if not (folder / "pending.json").exists() and not (folder / "landed.json").exists():
+                    continue
+                digest(folder / "pending.json")
+                ticket = read(folder / "pending.json")
+                members = ticket.get("members", [track])
+                check(isinstance(members, list) and members and len(set(members)) == len(members)
+                      and all(name(member) for member in members), "bad membership")
+                local = {m for m in members if self.status(m) == "landed"}
+                try:
+                    check_landing(folder, track, ticket, members)
+                    if review(folder, track, ticket, members):
+                        accepted.update(local)
+                        local = set()
+                finally:
+                    outstanding.update(local)
+            except (ValueError, OSError, KeyError, AttributeError, TypeError, subprocess.CalledProcessError) as error:
+                reconcile[track] = str(error)
+        self.verification_report = dict(pending=sorted(outstanding & self.tracks.keys()),
+                                        supplemental=sorted(outstanding - self.tracks.keys()),
+                                        accepted=sorted(accepted - outstanding), reconcile=reconcile, attempts=attempts)
+        return self.verification_report
+
     def pipeline(self):
         """Classify each outstanding receipt once without inferring that its tests passed."""
         groups = dict(claimed=[], queued=[], committed=[], waiting_with_commits=[],
@@ -341,6 +459,10 @@ work moving during long checks within the 20-lane, heavy and compile limits. App
 and relay decisions for the ledger and design.
 
 Acceptance
+Under QD-2204 and QD-2205 merge all prepared queued work locally in FIFO order, including new
+arrivals. Use one lander. Preserve rollback refs, journal, inputs and actual receiving ancestry.
+Continue checks and disjoint corrections in parallel. Report local landing with verification pending
+separately from acceptance verified. Use --bar --verification and retain explicit acceptance holds.
 Keep all delivery dependencies, both profiles and the full final pass. Share expensive
 checks only where LANES.md allows and exact inputs and coverage match. Collect independent failures,
 repair disjoint causes in parallel and prove three consecutive individual passes per failing test
@@ -380,6 +502,7 @@ to the coordinator. Keep full evidence on disk."""
         left = self.total - self.done
         details = ", ".join(f"{n} {s}" for s, n in self.counts.most_common() if s not in DONE)
         pipeline = self.pipeline() if args.pipeline else None
+        verification = self.verification() if getattr(args, "verification", False) else None
         progress = self.implementation(args.implementation) if args.implementation else None
         if pipeline is not None:
             close = len(pipeline["claimed"]) + len(pipeline["queued"])
@@ -390,6 +513,8 @@ to the coordinator. Keep full evidence on disk."""
                 summary.update(pipeline=pipeline, close=close)
             if progress is not None:
                 summary["implementation"] = progress
+            if verification is not None:
+                summary["verification"] = verification
             print(json.dumps(summary))
             return
         if args.bar:
@@ -399,6 +524,13 @@ to the coordinator. Keep full evidence on disk."""
               f'{self.counts["verified"]} verified); {left} remaining'
               + (f' · {close} close to landing' if pipeline is not None else '')
               + (": " + details if left else ""))
+        if verification is not None and not (args.launch or args.ready):
+            print("Local landing, verification pending — "
+                  f"{len(verification['pending'])} board, {len(verification['supplemental'])} supplemental. "
+                  f"{len(verification['accepted'])} with acceptance evidence. "
+                  f"{len(verification['reconcile'])} receipts to reconcile.")
+            for track, error in verification["reconcile"].items():
+                print(track, error)
         if progress is not None:
             print(f"{len(progress['evidence'])} of {left} open tracks with implementation evidence")
             for group, label in (("missing", "without source evidence"), ("uncertain", "requiring review")):
@@ -440,6 +572,8 @@ def main():
     cli.add_argument("--role", choices=ROLES, help="print an explicit dedicated assignment with --codex")
     cli.add_argument("--pipeline", action="store_true",
                      help="group remaining tracks by receipt and queue evidence")
+    cli.add_argument("--verification", action="store_true",
+                     help="show local landings awaiting separate verification")
     cli.add_argument("--implementation", nargs="?", const=True, metavar="REVIEW.json",
                      help="inspect original changes and optional reviewed companion evidence")
     cli.add_argument("--lane", help="show outstanding items for one workflow")
@@ -447,6 +581,8 @@ def main():
     cli.add_argument("--watch", type=int, metavar="SECONDS", help="refresh periodically")
     cli.add_argument("--wait-minutes", type=int, default=0, help="wait for ready work within --lane")
     args = cli.parse_args()
+    if args.verification and any((args.audit, args.verify, args.codex, args.lane)):
+        cli.error("--verification is a progress report")
     if args.implementation and any((args.audit, args.verify, args.codex, args.lane, args.watch)):
         cli.error("--implementation is a one-time progress report")
     if args.role and (not args.codex or args.lane):
