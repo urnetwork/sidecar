@@ -1,0 +1,412 @@
+// A read-only projection for an export while history still holds an earlier
+// value. The original commitment cannot verify changed bytes. As for the PII
+// export, a changed line carries masked fields without the opening or salt.
+// This never claims the vault copy or a disconnected device has been purged.
+package sidecar
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"strings"
+	"unicode/utf8"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A private export must not stream an uninspected opening.
+var errScrubHistoryUnreadable = errors.New("redaction: this body cannot be checked for an export")
+
+// A supplied redactor takes precedence. Follow jobs recover the current
+// spool's redactor, never a saved key or a saved list of decisions.
+func (self *SidecarRecord) exportRedactor(given *Redactor) *Redactor {
+	if given != nil || self == nil || self.writer == nil {
+		return given
+	}
+	if spool, ok := self.writer.spool.(interface{ Redactor() *Redactor }); ok {
+		return spool.Redactor()
+	}
+	return nil
+}
+
+// A preview uses a temporary list with only the supplied value. An export
+// also removes opaque reasoning and mandatory matches.
+type scrubHistory struct {
+	*RedactionList
+	preview bool
+	// Memory can retain a candidate only after an explicit Keep.
+	keptOnly bool
+	// Only a local owner preview collects affected repository identifiers.
+	fileNames map[Id]bool
+	// An authorized background pass inspects these same decoded fields
+	// without materializing or exporting changed openings.
+	inspect func(string, []byte) error
+	field   string
+}
+
+// Applies the list to an earlier body without opening questions, adding
+// model destinations, creating fills, or treating an export as a new sighting.
+func (self scrubHistory) projectHistory(text []byte) ([]byte, int, error) {
+	if self.inspect != nil {
+		return text, 0, self.inspect(self.field, text)
+	}
+	if len(text) == 0 || self.RedactionList == nil {
+		return text, 0, nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.loadWithLock(); err != nil {
+		return nil, 0, err
+	}
+	out, n := self.projectHistoryWithLock(text)
+	return out, n, nil
+}
+
+// A caller holding the list lock can also update earlier question cards.
+func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
+	spans := []scrubSpan{}
+	for _, candidate := range scrubFindCandidates(text, false, self.settings, self.windowCandidatesWithLock) {
+		entry := candidate.entry
+		if entry == nil {
+			entry = self.lookupWithLock(candidate.value)
+		}
+		if self.keptOnly {
+			if candidate.class != ScrubClassAlways && entry != nil && entry.Class != ScrubClassAlways && entry.State == RedactionStateKept {
+				continue
+			}
+		} else if (self.preview || candidate.class != ScrubClassAlways) && (entry == nil || entry.State != RedactionStateRedact) {
+			continue
+		}
+		rule := candidate.rule
+		if entry != nil {
+			rule = entry.Rule
+		}
+		spans = append(spans, scrubSpan{start: candidate.start, end: candidate.end, rule: rule, class: candidate.class, marker: self.markerWithLock(rule, candidate.value)})
+	}
+	if len(spans) == 0 {
+		return text, 0
+	}
+	out, matches := scrubApply(text, spans)
+	return out, len(matches)
+}
+
+// An earlier question's surrounding text may contain a later redaction.
+// Replace that text under the same lock and in the same write as the answer.
+func (self *RedactionList) redactSurroundingsWithLock() {
+	projection := scrubHistory{RedactionList: self}
+	for _, entry := range self.entries {
+		if entry.Surroundings == "" {
+			continue
+		}
+		if masked, n := projection.projectHistoryWithLock([]byte(entry.Surroundings)); n > 0 {
+			entry.Surroundings = string(masked)
+		}
+	}
+}
+
+// A session's opaque provider reasoning cannot be inspected, so an export
+// leaves it out. Read the keys before building a map. Otherwise a duplicate
+// key could hide a match from the scan and release an unchanged opening.
+func (self scrubHistory) projectHistoryJson(data []byte) ([]byte, int, error) {
+	if !json.Valid(data) || !utf8.Valid(data) {
+		return nil, 0, errScrubHistoryUnreadable
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	count := 0
+	rewrite := func(text string) (string, error) {
+		out, n, err := self.projectHistory([]byte(text))
+		count += n
+		return string(out), err
+	}
+	var walk func() (any, error)
+	walk = func() (any, error) {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, errScrubHistoryUnreadable
+		}
+		switch token {
+		case json.Delim('{'):
+			out := map[string]any{}
+			seen := map[string]bool{}
+			for decoder.More() {
+				name, err := decoder.Token()
+				key, ok := name.(string)
+				if err != nil || !ok || seen[key] {
+					return nil, errScrubHistoryUnreadable
+				}
+				seen[key] = true
+				switch strings.ToLower(key) {
+				case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent":
+					var opaque json.RawMessage
+					if decoder.Decode(&opaque) != nil {
+						return nil, errScrubHistoryUnreadable
+					}
+					if !self.preview {
+						count++
+					}
+					continue
+				}
+				redacted, err := rewrite(key)
+				if err != nil {
+					return nil, err
+				}
+				if _, exists := out[redacted]; exists {
+					return nil, errScrubHistoryUnreadable
+				}
+				out[redacted], err = walk()
+				if err != nil {
+					return nil, err
+				}
+			}
+			if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
+				return nil, errScrubHistoryUnreadable
+			}
+			return out, nil
+		case json.Delim('['):
+			items := []any{}
+			for decoder.More() {
+				item, err := walk()
+				if err != nil {
+					return nil, err
+				}
+				items = append(items, item)
+			}
+			if end, err := decoder.Token(); err != nil || end != json.Delim(']') {
+				return nil, errScrubHistoryUnreadable
+			}
+			return items, nil
+		}
+		if text, ok := token.(string); ok {
+			return rewrite(text)
+		}
+		// A number can be a code. Preserve the JSON type unless it is
+		// replaced with a marker, including for booleans and null.
+		raw, err := json.Marshal(token)
+		if err != nil {
+			return nil, errScrubHistoryUnreadable
+		}
+		clean, n, err := self.projectHistory(raw)
+		if err != nil || n == 0 {
+			return token, err
+		}
+		count += n
+		return string(clean), nil
+	}
+	clean, err := walk()
+	if err != nil {
+		return nil, 0, err
+	}
+	if count == 0 {
+		return data, 0, nil
+	}
+	encoded, err := json.Marshal(clean)
+	return encoded, count, err
+}
+
+// A link is an identity. Replacing its text while keeping its file id
+// would still offer a path back to the original spelling.
+func (self scrubHistory) dropLink(link *protocol.FileLink) (bool, error) {
+	if link == nil || len(link.ProtoReflect().GetUnknown()) != 0 {
+		return false, errScrubHistoryUnreadable
+	}
+	for _, text := range []string{link.Written, link.Path} {
+		_, n, err := self.projectHistory([]byte(text))
+		if err != nil {
+			return false, err
+		}
+		if n != 0 {
+			if self.fileNames != nil && link.Where == 1 {
+				if repo, err := IdFromBytes(link.RepoId); err == nil && repo != (Id{}) {
+					self.fileNames[repo] = true
+				}
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Decode each transcript line separately so that JSON escapes cannot keep
+// a spelling searchable. A plain line follows the same rules as plain text.
+func (self scrubHistory) projectHistoryLines(data []byte) ([]byte, int, error) {
+	var out bytes.Buffer
+	count := 0
+	for line := range bytes.Lines(data) {
+		var clean []byte
+		var n int
+		var err error
+		if json.Valid(line) {
+			clean, n, err = self.projectHistoryJson(line)
+		} else {
+			clean, n, err = self.projectHistory(line)
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		out.Write(clean)
+		if bytes.HasSuffix(line, []byte("\n")) && !bytes.HasSuffix(clean, []byte("\n")) {
+			out.WriteByte('\n')
+		}
+		count += n
+	}
+	return out.Bytes(), count, nil
+}
+
+// Rewrites a detached message. A caller owns the original signed opening and
+// never reuses it for a changed result. Unknown payloads fail closed.
+func (self scrubHistory) projectHistoryMessage(message protoreflect.Message) (int, error) {
+	if len(message.GetUnknown()) != 0 {
+		return 0, errScrubHistoryUnreadable
+	}
+	total := 0
+	var failed error
+	project := func(field protoreflect.FieldDescriptor, value protoreflect.Value) protoreflect.Value {
+		switch field.Kind() {
+		case protoreflect.MessageKind, protoreflect.GroupKind:
+			n, err := self.projectHistoryMessage(value.Message())
+			total += n
+			failed = err
+		case protoreflect.StringKind, protoreflect.BytesKind:
+			var data []byte
+			if field.Kind() == protoreflect.StringKind {
+				data = []byte(value.String())
+			} else {
+				data = value.Bytes()
+			}
+			var out []byte
+			var n int
+			switch {
+			case field.Kind() == protoreflect.BytesKind && field.Name() == "lines":
+				out, n, failed = self.projectHistoryLines(data)
+			case field.Kind() == protoreflect.BytesKind && (field.Name() == "item" || field.Name() == "params" ||
+				field.Name() == "input" || field.Name() == "output" || field.Name() == "payload") && json.Valid(data):
+				out, n, failed = self.projectHistoryJson(data)
+			default:
+				out, n, failed = self.projectHistory(data)
+			}
+			if failed != nil || n == 0 {
+				return value
+			}
+			total += n
+			if field.Kind() == protoreflect.StringKind {
+				return protoreflect.ValueOfString(string(out))
+			}
+			return protoreflect.ValueOfBytes(out)
+		}
+		return value
+	}
+	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+		self.field = string(field.FullName())
+		switch {
+		case field.IsMap():
+			values := value.Map()
+			values.Range(func(key protoreflect.MapKey, item protoreflect.Value) bool {
+				if field.MapKey().Kind() == protoreflect.StringKind {
+					_, n, err := self.projectHistory([]byte(key.String()))
+					if n > 0 || err != nil {
+						failed = errScrubHistoryUnreadable
+						return false
+					}
+				}
+				values.Set(key, project(field.MapValue(), item))
+				return failed == nil
+			})
+		case self.inspect == nil && field.IsList() && field.Message() != nil && field.Message().FullName() == (&protocol.FileLink{}).ProtoReflect().Descriptor().FullName():
+			values := value.List()
+			keep := 0
+			for i := 0; i < values.Len(); i++ {
+				link, _ := values.Get(i).Message().Interface().(*protocol.FileLink)
+				drop, err := self.dropLink(link)
+				if err != nil {
+					failed = err
+					return false
+				}
+				if drop {
+					total++
+					continue
+				}
+				values.Set(keep, values.Get(i))
+				keep++
+			}
+			values.Truncate(keep)
+		case field.IsList():
+			values := value.List()
+			for i := 0; i < values.Len() && failed == nil; i++ {
+				values.Set(i, project(field, values.Get(i)))
+			}
+		default:
+			message.Set(field, project(field, value))
+		}
+		return failed == nil
+	})
+	return total, failed
+}
+
+// Decodes the record's own kind and re-takes a changed blob's hash and size.
+// A detached projection is not a new signed record and cannot be published as one.
+func (self scrubHistory) projectHistoryFields(kind RecordKind, body []byte) (map[string]any, int, error) {
+	var message proto.Message
+	if signedBody, _, ok := kind.NewSignedBody(); ok {
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(body, signed); err != nil {
+			return nil, 0, errScrubHistoryUnreadable
+		}
+		message = signedBody
+		body = signed.GetBody()
+	} else {
+		message, _ = kind.NewBody()
+	}
+	if message == nil || proto.Unmarshal(body, message) != nil {
+		return nil, 0, errScrubHistoryUnreadable
+	}
+	count, err := self.projectHistoryMessage(message.ProtoReflect())
+	if err != nil || count == 0 {
+		return nil, count, err
+	}
+	switch typed := message.(type) {
+	case *protocol.BlobBody:
+		sum := sha256.Sum256(typed.Content)
+		typed.Sha256 = sum[:]
+		typed.Size = uint64(len(typed.Content))
+		typed.Redacted = true
+	case *protocol.SessionEntryBody:
+		// A changed export is detached from its signed ancestry.
+		typed.ItemSha256 = nil
+		typed.ChainSha256 = nil
+	case *protocol.SessionBlobBody:
+		// A single piece cannot authenticate the other pieces.
+		typed.PartSha256 = nil
+	case *protocol.ModelCallBody:
+		if typed.Context != nil {
+			typed.Context.Exact = false
+			typed.Context.RequestSha256 = nil
+		}
+	}
+	return recordExportFields(message.ProtoReflect()), count, nil
+}
+
+// Read memory against the current personal list, without new questions,
+// sightings, destinations or fills. Withhold the detached copy on logout.
+func (self *Redactor) projectDetached(text []byte) ([]byte, int, error) {
+	if self == nil {
+		return nil, 0, ErrRedactionListUnavailable
+	}
+	list := self.activeList()
+	if list == nil {
+		return nil, 0, ErrRedactionListUnavailable
+	}
+	clean, n, err := (scrubHistory{RedactionList: list, keptOnly: true}).projectHistory(text)
+	if err != nil {
+		return nil, 0, err
+	}
+	if self.activeList() != list {
+		return nil, 0, ErrRedactionListUnavailable
+	}
+	return clean, n, nil
+}

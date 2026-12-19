@@ -146,7 +146,10 @@ func (self *ThreadStore) reconcileRedactions(ctx context.Context, list *Redactio
 		return syncErr
 	}
 	for _, question := range questions {
-		previous := newest[question.id]
+		previous, reserved := newest[question.id]
+		if reserved && previous == nil {
+			return ErrThreadInvalid
+		}
 		if previous != nil {
 			held := previous.Thread
 			if previous.Forked || previous.WriterSidecarId != deviceId || held.What != ThreadWhatRedacted ||

@@ -103,7 +103,9 @@ type threadVersionLog interface {
 
 // The person's threads over their verified vault record.
 type ThreadStore struct {
-	log      threadVersionLog
+	log threadVersionLog
+	// The owner list and its current grant for a detached read.
+	history  func() (*RedactionList, error)
 	settings *ThreadSettings
 	clock    Clock
 
@@ -137,7 +139,9 @@ func NewThreadStore(record *SidecarRecord, settings *ThreadSettings, clock Clock
 		}
 		log.redactor = redactor
 	}
-	return newThreadStoreOn(log, settings, clock), nil
+	store := newThreadStoreOn(log, settings, clock)
+	store.history = log.historyList
+	return store, nil
 }
 
 // A store over log.
@@ -225,7 +229,12 @@ func (self *ThreadStore) List(ctx context.Context) ([]*ThreadVersion, error) {
 	if err != nil {
 		return nil, err
 	}
-	versions := slices.Collect(maps.Values(newest))
+	versions := []*ThreadVersion{}
+	for _, version := range newest {
+		if version != nil {
+			versions = append(versions, version)
+		}
+	}
 	slices.SortFunc(versions, func(a *ThreadVersion, b *ThreadVersion) int {
 		return a.Thread.Id.Cmp(b.Thread.Id)
 	})
@@ -246,6 +255,7 @@ func (self *ThreadStore) Get(ctx context.Context, id Id) (*ThreadVersion, error)
 }
 
 // Every thread's newest version, the reader's sync error apart from a failure to read at all.
+// A nil value reserves the identity of a withheld version until a verified safe replacement arrives.
 func (self *ThreadStore) newest(ctx context.Context) (map[Id]*ThreadVersion, error, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
@@ -266,7 +276,11 @@ func (self *ThreadStore) newest(ctx context.Context) (map[Id]*ThreadVersion, err
 			versions[entryId] = version.clone()
 		}
 	}()
-	return threadNewestVersions(versions), syncErr, nil
+	newest := threadNewestVersions(versions)
+	if err := self.projectThreads(newest); err != nil {
+		return nil, nil, err
+	}
+	return newest, syncErr, nil
 }
 
 // The version of each thread that no other version of it replaces; of several, the later by time, then by entry id,
@@ -337,7 +351,7 @@ func (self *ThreadStore) Put(ctx context.Context, args *ThreadPutArgs) (*ThreadV
 		if err != nil {
 			return nil, err
 		}
-		if held := newest[args.Thread.Id]; held != nil && held.Thread.What == ThreadWhatRedacted {
+		if held, present := newest[args.Thread.Id]; present && (held == nil || held.Thread.What == ThreadWhatRedacted) {
 			return nil, ErrThreadInvalid
 		}
 	}
@@ -366,7 +380,9 @@ func (self *ThreadStore) appendWithLock(ctx context.Context, notify *func(), arg
 	if err := thread.validate(self.settings); err != nil {
 		return nil, err
 	}
-	self.redactWords(thread)
+	if err := self.prepareThread(thread); err != nil {
+		return nil, err
+	}
 	var replaces *Id
 	if args.Replaces != nil {
 		if (args.Replaces.Thread.What == ThreadWhatEditorDraft) != (thread.What == ThreadWhatEditorDraft) {
@@ -416,10 +432,17 @@ func (self *ThreadStore) appendWithLock(ctx context.Context, notify *func(), arg
 	}()
 	*notify = func() {
 		for _, listener := range listeners {
-			listener(version.clone())
+			fresh := version.clone()
+			if self.projectThread(fresh.Thread) == nil {
+				listener(fresh)
+			}
 		}
 	}
-	return version.clone(), nil
+	fresh := version.clone()
+	if err := self.projectThread(fresh.Thread); err != nil {
+		return nil, err
+	}
+	return fresh, nil
 }
 
 // Files a thread (§36.10's filed, §36.7's scan), one thread for one thing: see the file header. A filing with no id
@@ -448,8 +471,10 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	}
 	now := self.clock.Now().UnixMilli()
 	filing := args.Thread.Clone()
-	self.redactWords(filing)
-	if existing := newest[filing.Id]; existing != nil && existing.Thread.What == ThreadWhatRedacted {
+	if err := self.prepareThread(filing); err != nil {
+		return nil, err
+	}
+	if existing, present := newest[filing.Id]; present && (existing == nil || existing.Thread.What == ThreadWhatRedacted) {
 		return nil, ErrThreadInvalid
 	}
 	if existing := newest[filing.Id]; existing != nil &&
@@ -459,7 +484,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	key := filing.Key()
 	var counted, dropped *ThreadVersion
 	for _, version := range newest {
-		if version.Thread.Key() != key {
+		if version == nil || version.Thread.Key() != key {
 			continue
 		}
 		switch {

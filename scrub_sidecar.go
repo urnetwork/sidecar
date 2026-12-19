@@ -8,6 +8,15 @@
 
 package sidecar
 
+import (
+	"context"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
 // The list's directory and its class in the sealed store. Format values.
 const (
 	redactionDirectoryName = "redaction"
@@ -82,4 +91,98 @@ func (self *Sidecar) activeRedactions() *RedactionList {
 		return nil
 	}
 	return list
+}
+
+// Counts only bodies already held here and readable by this device. The
+// list alone remains usable before a vault has been bound or unlocked.
+func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*RedactionPreview, error) {
+	if !self.RedactionsPersonal() {
+		return nil, ErrRedactionsTagged
+	}
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	preview, err := list.Preview(value)
+	if err != nil {
+		return nil, err
+	}
+	record, err := self.Record()
+	if err != nil {
+		return preview, ctx.Err()
+	}
+	auth := record.writer.auth()
+	route, err := recordVaultRoute(auth, record.writer.sidecarId)
+	if err != nil || !auth.Reads(route.logId, record.writer.sidecarId) {
+		return preview, ctx.Err()
+	}
+	err = preview.scanHistory(ctx, value, list.Settings(), func(ctx context.Context, from int, limit int) ([]*RecordReadEntry, int, error) {
+		return record.reader.EntriesPage(ctx, route.logId, from, limit)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(preview.fileNames) != 0 {
+		current := record.writer.auth()
+		config, ok := current.(*configRecordAuth)
+		if ok {
+			repos := map[Id]protocol.RepoKind{}
+			for id := range preview.fileNames {
+				repo := config.state.Repo(id)
+				if repo.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL && current.Reads(id, record.writer.sidecarId) {
+					repos[id] = repo.GetKind()
+				}
+			}
+			remotes := self.EvsRepoRemotes(nil, repos)
+			preview.fileWarnings(value, list, remotes, func(repo Id) bool { return record.writer.auth().Reads(repo, record.writer.sidecarId) })
+		}
+	}
+	if !record.writer.auth().Reads(route.logId, record.writer.sidecarId) {
+		return nil, ErrRecordNotReader
+	}
+	return preview, nil
+}
+
+// The label comes from the owner's installed network, never from an
+// untrusted file path. Withhold even that when it includes a protected value.
+func (self *RedactionPreview) fileWarnings(value []byte, list *RedactionList, remotes map[Id]EvsRepoRemote, readable func(Id) bool) {
+	temporary, err := NewRedactionList(&RedactionListArgs{Settings: list.Settings()})
+	if err != nil {
+		return
+	}
+	if _, err := temporary.Redact(value); err != nil {
+		return
+	}
+	current := scrubHistory{RedactionList: list}
+	selected := scrubHistory{RedactionList: temporary, preview: true}
+	for repo := range self.fileNames {
+		remote := remotes[repo].Url
+		parsed, err := ParseGitRemoteUrl(remote)
+		if err != nil || parsed.RepoId != repo || parsed.String() != remote || strings.IndexFunc(remote, unicode.IsControl) >= 0 ||
+			selected.historyName(remote) != remote || current.historyName(remote) != remote || !readable(repo) {
+			continue
+		}
+		self.FileRepositories = append(self.FileRepositories, remote)
+	}
+	slices.Sort(self.FileRepositories)
+}
+
+// Apply the owner's confirmed value even when some history is unavailable.
+// A later local preview can add warnings but cannot roll back that decision.
+func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionDecided, error) {
+	if !self.RedactionsPersonal() {
+		return nil, ErrRedactionsTagged
+	}
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	decided, err := list.Redact(value)
+	if err != nil {
+		return nil, err
+	}
+	if preview, err := self.PreviewRedaction(ctx, value); err == nil && self.historyList() == list {
+		decided.FileRepositories = preview.FileRepositories
+	}
+	return decided, nil
 }

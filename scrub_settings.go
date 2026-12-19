@@ -51,6 +51,8 @@ type ScrubSettings struct {
 	// new value is sealed as its marker and still asked about, failing closed; the live check sends it as written
 	// either way, as CO-75 has it (question scrub-redactor-live-check-keep-until-answered).
 	KeepNewValuesUntilAnswered bool
+	// The most detached local entries a history preview reads at once.
+	HistoryPageCount int
 	// The most entries the list keeps: 65,536, a bound on its file; a value met past it is asked about and redacted
 	// at seal, failing closed, and never remembered.
 	ListEntryCount int
@@ -80,6 +82,7 @@ func DefaultScrubSettings() *ScrubSettings {
 		ExactMinByteCount:          8,
 		ExactVariableSuffixes:      []string{"_TOKEN", "_KEY", "_SECRET", "_PASSWORD"},
 		KeepNewValuesUntilAnswered: false,
+		HistoryPageCount:           64,
 		ListEntryCount:             65536,
 		ListByteCount:              32 * 1024 * 1024,
 		SeenAgainCount:             16,
@@ -116,6 +119,9 @@ func (self *ScrubSettings) validate() error {
 	}
 	if self.DecodePrintableFraction < 0 || 1 < self.DecodePrintableFraction {
 		return fmt.Errorf("%w: DecodePrintableFraction %v is outside 0 to 1", errInvalidSettings, self.DecodePrintableFraction)
+	}
+	if self.HistoryPageCount <= 0 {
+		return fmt.Errorf("%w: a redaction history page needs room for an entry", errInvalidSettings)
 	}
 	if self.ListEntryCount <= 0 || self.ListByteCount <= 0 {
 		return fmt.Errorf("%w: the list needs room for an entry", errInvalidSettings)

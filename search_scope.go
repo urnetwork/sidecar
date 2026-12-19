@@ -41,6 +41,8 @@ type SearchScopeRepo struct {
 	Readable bool
 	// Whether this verified host view still stands when a page or hit reference is opened.
 	valid func() bool
+	// Local owner history must be folded here before matching.
+	privateScan bool
 	// The row types and locators the signed repo class can put in its index.
 	acceptRow func(*indexRow) bool
 	// It may only deposit to it.
@@ -194,7 +196,7 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 				if ref.IndexOff {
 					reason = SearchExcludedIndexOff
 				}
-				if breadth != SearchBreadthRepo {
+				if breadth != SearchBreadthRepo && !repo.privateScan {
 					refId := ref.RefId
 					excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, RefId: &refId, Reason: reason})
 					continue

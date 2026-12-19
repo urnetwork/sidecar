@@ -125,6 +125,10 @@ func (self *memberSearchSource) wholeLog(ctx context.Context, repo Id) (*recordR
 // A verified reader supplies the per-class searchable lifetime and the current liveness of each stream's
 // documents. A card requires every contributing copy to stand under its own class's policy.
 func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *SearchScopeRepo) (func(*indexRow) bool, func() bool) {
+	history := self.host.running.historyView(self.record, repo.RepoId, repo.Kind)
+	if history.localOnly() {
+		return nil, nil
+	}
 	reader := self.record.Reader()
 	log, revision := self.wholeLog(ctx, repo.RepoId)
 	if log == nil {
@@ -133,6 +137,9 @@ func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *Searc
 	// a sync that changes nothing these rows read leaves the revision, and ends nothing (record_reader.go's search row)
 	var unreadable atomic.Bool
 	valid := func() bool {
+		if !history.valid() {
+			return false
+		}
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
 		return !unreadable.Load() && log.searchRevision == revision
@@ -193,6 +200,9 @@ func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *Searc
 		return members
 	})
 	return func(row *indexRow) bool {
+		if !history.valid() {
+			return false
+		}
 		ref, err := IdFromBytes(row.refId)
 		if err != nil {
 			return false
@@ -233,6 +243,7 @@ func (self memberFileSearchScan) SearchScan(ctx context.Context, after uint64, v
 
 // The record scan retains the local reader's positions and revisions. Plaintext is cloned one entry at a time.
 type memberRecordSearchScan struct {
+	history     *memberHistoryView
 	record      *SidecarRecord
 	log         *recordReadLog
 	writer, ref Id
@@ -260,7 +271,11 @@ func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, ki
 	record := self.record
 	reader := record.Reader()
 	retention := record.Retention()
-	scan := &memberRecordSearchScan{record: record, ref: ref, kind: kind, day: retention.settings.Day}
+	history := self.host.running.historyView(record, repo, kind)
+	if !history.valid() {
+		return nil, nil
+	}
+	scan := &memberRecordSearchScan{record: record, ref: ref, kind: kind, day: retention.settings.Day, history: history}
 	var erased bool
 	err := reader.viewSynced(ctx, repo, nil, func(log *recordReadLog) {
 		if log == nil || !log.complete {
@@ -316,6 +331,9 @@ func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, ki
 // A changed read or erasure invalidates every page of this scan; a sync that changes nothing the scan reads, held
 // incomplete as it runs, does not (record_reader.go's search row).
 func (self *memberRecordSearchScan) valid() bool {
+	if !self.history.valid() {
+		return false
+	}
 	reader := self.record.Reader()
 	reader.stateLock.Lock()
 	defer reader.stateLock.Unlock()
@@ -375,6 +393,13 @@ func (self *memberRecordSearchScan) card(card *memberScanCard) (*SearchScanDocum
 		}
 	}
 	reader.stateLock.Unlock()
+	for _, entry := range entries {
+		body, err := self.history.body(entry.kind(), entry.body)
+		if err != nil {
+			return nil, err
+		}
+		entry.body = body
+	}
 	args := &indexRunCardArgs{logKind: self.kind, entries: entries, runId: card.run, epoch: self.epoch,
 		erasedAtEpoch: func(*indexRecordEntry) bool { return false }, settings: DefaultIndexRecordSettings(), format: DefaultIndexFormatSettings()}
 	doc, _, err := searchRunCardOf(args)
@@ -395,6 +420,9 @@ func (self *memberRecordSearchScan) card(card *memberScanCard) (*SearchScanDocum
 func (self *memberRecordSearchScan) SearchScan(ctx context.Context, after uint64, visit func(uint64, *SearchScanDocument) (bool, error)) error {
 	reader := self.record.Reader()
 	for i := after; i < uint64(self.length+len(self.cards)); i++ {
+		if !self.history.valid() {
+			return ErrSearchCursorExpired
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -402,6 +430,9 @@ func (self *memberRecordSearchScan) SearchScan(ctx context.Context, after uint64
 			doc, err := self.card(&self.cards[i-uint64(self.length)])
 			if err != nil {
 				return err
+			}
+			if !self.valid() {
+				return ErrSearchCursorExpired
 			}
 			more, err := visit(i+1, doc)
 			if err != nil || !more {
@@ -423,6 +454,9 @@ func (self *memberRecordSearchScan) SearchScan(ctx context.Context, after uint64
 		doc, err := self.document(copied)
 		if err != nil {
 			return err
+		}
+		if !self.valid() {
+			return ErrSearchCursorExpired
 		}
 		more, err := visit(i+1, doc)
 		if err != nil || !more {
@@ -453,7 +487,11 @@ func (self *memberRecordSearchScan) document(entry *RecordReadEntry) (*SearchSca
 	if err != nil || signer == (Id{}) {
 		return nil, nil
 	}
-	raw := &indexRecordEntry{entryId: entry.EntryId, header: entry.Header.Header, path: newest.Path, version: newest.Version, body: entry.Body}
+	body, err := self.history.body(entry.Kind(), entry.Body)
+	if err != nil {
+		return nil, err
+	}
+	raw := &indexRecordEntry{entryId: entry.EntryId, header: entry.Header.Header, path: newest.Path, version: newest.Version, body: body}
 	d, err := indexRecordEntryDocument(raw, nil, DefaultIndexRecordSettings())
 	if err != nil {
 		return nil, err

@@ -244,6 +244,15 @@ func (self *memberSearchSource) Repos(ctx context.Context) ([]*SearchScopeRepo, 
 		if !repo.Readable || indexRepoExcluded(repo.Kind) {
 			continue
 		}
+		history := self.host.running.historyView(self.record, id, repo.Kind)
+		if history != nil {
+			if history.unavailable {
+				continue
+			}
+			authorized := repo.valid
+			repo.valid = func() bool { return authorized() && history.valid() }
+			repo.privateScan = history.localOnly()
+		}
 		repo.ReceiptRequired = aclRepoKindOwnerBound(repo.Kind) && !rights.Has(AclEvsWrite)
 		repo.Refs, err = self.refs(repo, len(row.GetPrefixRules()) == 0, live)
 		if err != nil {
@@ -435,7 +444,7 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 		refs[id] = ref
 	}
 	defaultFileRef := memberSearchDefaultFileRef(repo.Kind)
-	if memberSearchCompanion(repo.Kind) {
+	if memberSearchCompanion(repo.Kind) && !repo.privateScan {
 		index, err := EvsRefId(key, EvsIndexRefName)
 		if err != nil {
 			return nil, err
@@ -497,7 +506,7 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 	}
 	out := make([]*SearchScopeRef, 0, len(refs))
 	for _, r := range refs {
-		if unrestricted && (r.Companion || defaultFileRef != "" && (!memberSearchRecordKind(repo.Kind) || r.Name == defaultFileRef)) {
+		if unrestricted && !repo.privateScan && (r.Companion || defaultFileRef != "" && (!memberSearchRecordKind(repo.Kind) || r.Name == defaultFileRef)) {
 			live[[2]Id{repo.RepoId, r.indexId()}] = true
 			if err := self.follow(repo, r); err != nil {
 				return nil, err

@@ -22,9 +22,17 @@ func addEvsRg(catalog *McpCatalog) {
 		if !ok {
 			return nil, errMcpEvsUnavailable
 		}
+		spool, err := network.Spool()
+		if err != nil || spool == nil || spool.Redactor() == nil {
+			return nil, errMcpEvsUnavailable
+		}
+		matcher, err := network.SecretMatcher()
+		if err != nil || matcher == nil {
+			return nil, errMcpMatcher
+		}
 		result.SetSource("evs:rg")
 		result.Member()
-		access := &sidecar.RgAccess{Now: mcpCallNow(call), Taint: result.Untrusted, Fence: result.Fence, Mark: func(ctx context.Context, mark sidecar.HarnessMark) error {
+		access := &sidecar.RgAccess{Now: mcpCallNow(call), Redactor: spool.Redactor(), Secret: matcher.Matches, Taint: result.Untrusted, Fence: result.Fence, Mark: func(ctx context.Context, mark sidecar.HarnessMark) error {
 			if mark == sidecar.HarnessMarkLimitedUse {
 				return call.Mark(ctx, "limited_use")
 			}

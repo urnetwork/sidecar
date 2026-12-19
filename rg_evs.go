@@ -38,12 +38,14 @@ type RgRepo struct {
 
 // Caller-specific boundaries. An external harness accepts only evs paths.
 type RgAccess struct {
-	Fence  func(string) string
-	Repos  []*RgRepo
-	Taint  func(context.Context) error
-	Mark   func(context.Context, HarnessMark) error
-	Secret func([]byte) bool
-	Now    time.Time
+	// The selected daemon or attached session supplies its own spool.
+	Redactor *Redactor
+	Fence    func(string) string
+	Repos    []*RgRepo
+	Taint    func(context.Context) error
+	Mark     func(context.Context, HarnessMark) error
+	Secret   func([]byte) bool
+	Now      time.Time
 }
 
 // Device read budgets. A zero budget refuses a content search.
