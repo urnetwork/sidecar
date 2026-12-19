@@ -17,6 +17,7 @@
 //	paired        such a sidecar whose admission carries SIDECAR_CAPABILITY_PAIRED (bit 5): an island's admission of a
 //	              device it is paired with, for reach alone, which reaches the pairing route's unpair and reach forms
 //	              and, on the mail receiver's island, §15.4's remote mail, never an evs, gkm or log route (the pair row)
+//	joining       a paired device at the network store, its projection and own full admission alone (QD-2028)
 //	member device a client the store does not admit, on an island, that api does not list as tagged or ephemeral: another
 //	              island's device, which an island's holder refuses all but the pairing route while its person has
 //	              pairing open (§7.9's island and pair rows; D-ACL-27, D-ACL-28)
@@ -27,10 +28,9 @@
 //
 // The classifier refuses a peer every route, with ErrStoragePeerRefused, when it names another network or no client,
 // when the store admits its sidecar under another identity key, and when that admission no longer stands: a revoked,
-// parked, suspended or expired sidecar loses even the pre-admission routes (§6.4's local stores rule). Until the rows
-// carry a revocation's reason (storage-plan-paired-row-reason, SidecarRow.revoke_reason), an unpaired device's
-// revoked bit-5 admission refuses it as any revocation does, closed, rather than reading it as a member device that may
-// pair again. A state the gate has not loaded is no answer: ErrStoragePeerUnknown, which the stream server answers
+// parked, suspended or expired sidecar loses even the pre-admission routes (§6.4's local stores rule).
+// Only a same-key, explicitly unpaired island device may start a fresh pairing. After designation the network
+// store may instead take a standing bit-5 peer to its join check alone (QD-2028). A state the gate has not loaded is no answer: ErrStoragePeerUnknown, which the stream server answers
 // unavailable.
 //
 // Which classes reach which routes is the service's route table (StorageRouteAccess); this file only sorts. Nothing
@@ -62,6 +62,8 @@ const (
 	StoragePeerPaired
 	// A live agents' incarnation with the sponsor's verified vault rights.
 	StoragePeerAgentsVault
+	// A retired island pairing at the designated network store, pending its full admission.
+	StoragePeerJoining
 )
 
 // The class's name in a trace.
@@ -77,6 +79,8 @@ func (self StoragePeerClass) String() string {
 		return "paired"
 	case StoragePeerAgentsVault:
 		return "agents_vault"
+	case StoragePeerJoining:
+		return "joining"
 	}
 	return fmt.Sprintf("StoragePeerClass(%d)", int(self))
 }
@@ -97,6 +101,8 @@ type StoragePeer struct {
 	Class StoragePeerClass
 	// The store's log position n its class was judged at.
 	Position uint64
+	// The exact chain position checked again on the log route for a joining peer.
+	joinAt *bridge.AuthPin
 	// The holder's own sidecar, calling its service in process (§11.13.1's socket row): no stream, no Hello.
 	InProcess bool
 	// api's word on the peer's client, which the stream server asks before the store judges it (GET
@@ -188,6 +194,10 @@ func (self *StoragePeerClassifier) Classify(peer *StoragePeer) (*StoragePeer, er
 	classified := peer.clone()
 	classified.Class = class
 	classified.Position = snapshot.Pin.GetVersion()
+	classified.joinAt = nil
+	if class == StoragePeerJoining {
+		classified.joinAt = snapshot.Config.Pin()
+	}
 	return classified, nil
 }
 
@@ -208,7 +218,36 @@ func (self *StoragePeerClassifier) classifyAt(snapshot *AclGateSnapshot, peer *S
 			return 0, fmt.Errorf("%w: a binding whose key is not the admission's", ErrStoragePeerRefused)
 		}
 		if snapshot.Acl.HoldsSponsorVault(peer.SidecarId, now) {
+			// A pairing and an agents' vault admission can never name the same peer.
+			if configRowPaired(row) {
+				return 0, ErrStoragePeerRefused
+			}
 			return StoragePeerAgentsVault, nil
+		}
+		if configRowPaired(row) {
+			id := peer.SidecarId
+			member, ok := configRowMember(row)
+			if peer.Tagged || !configPairedAdmissionRow(row, id) || row.GetLiveSince() > state.n ||
+				!ok || state.members[member] == nil || snapshot.Acl.Suspended(member) || snapshot.Acl.Suspended(id) ||
+				state.n != snapshot.Pin.GetVersion() || !state.OnChain(snapshot.Pin) {
+				return 0, ErrStoragePeerRefused
+			}
+			network := self.deps.NetworkStore != nil && self.deps.NetworkStore(state)
+			if network || row.GetRevokedAt() != 0 {
+				if peer.InProcess || !configIdentityKeyValid(peer.IdentityPublicKey) {
+					return 0, ErrStoragePeerRefused
+				}
+				if network && storagePairedJoinStands(state, id, peer.IdentityPublicKey, now) {
+					return StoragePeerJoining, nil
+				}
+				if _, designated := state.StoreIndexer(); !network && !designated && configUnpairedAdmission(row, id) && row.GetRevokedAt() <= state.n {
+					return StoragePeerMemberDevice, nil
+				}
+				return 0, ErrStoragePeerRefused
+			}
+			if _, designated := state.StoreIndexer(); designated {
+				return 0, ErrStoragePeerRefused
+			}
 		}
 		if !storageSidecarStanding(state, snapshot.Acl, peer.SidecarId, now) {
 			return 0, fmt.Errorf("%w: an admission that no longer stands", ErrStoragePeerRefused)
@@ -226,6 +265,25 @@ func (self *StoragePeerClassifier) classifyAt(snapshot *AclGateSnapshot, peer *S
 		return StoragePeerUnadmitted, nil
 	}
 	return StoragePeerMemberDevice, nil
+}
+
+// The route independently checks the serving holder's verified designation and api's client
+// binding against this same tip.
+func storagePairedJoinStands(state *ConfigState, id Id, key []byte, now time.Time) bool {
+	if state == nil || state.base == nil || !configIdentityKeyValid(key) || !state.IdentityKeyMatches(id, key) {
+		return false
+	}
+	row, standing := state.standingSidecar(id, now.UnixMilli())
+	if !standing || !configPairedAdmissionRow(row, id) || row.GetRevokeReason() != 0 || row.GetLiveSince() > state.n {
+		return false
+	}
+	memberId, _ := configRowMember(row)
+	acl, err := state.Acl()
+	if err != nil || acl.Suspended(id) || acl.Suspended(memberId) {
+		return false
+	}
+	indexer, designated := state.communityStoreIndexerAt(now.UnixMilli())
+	return designated && indexer.At <= state.n && len(indexer.Nonce) == configNonceByteCount
 }
 
 // Whether the state lets an admitted sidecar act at now, as §7.8's exchange judges it (server's

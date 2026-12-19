@@ -6,7 +6,8 @@
 //
 //	/evs/v1/, /gkm/          StorageRouteScoped        an admitted peer by its scopes; an unadmitted one its own
 //	                                                   member's recovery wraps at gkm alone
-//	/network/config/         StorageRoutePreAdmission  the log's routes: an admitted or unadmitted peer
+//	/network/config/         StorageRoutePreAdmission  admitted or unadmitted, or a paired joiner's projection
+//	                                                   and own signed full admission alone
 //	POST /evs/v1/store/pair  StorageRoutePairing       any client of the network, a paired device's unpair and reach
 //	/mail/v1/remote/         StorageRoutePairedMail    a device paired with the mail receiver's island
 //	POST /evs/v1/store/migrate StorageRouteDriver      an admitted peer, which the Sidecar's route judges a

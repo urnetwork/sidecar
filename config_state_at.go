@@ -22,9 +22,8 @@
 // What a reader does with a statement pinned before the window is its own (§10.9's judged row for gkm, QD-1178 for
 // evs): not judged, and counting against no one. A statement's signature is still checked, and retainedIdentityKey
 // gives the key: the one the oldest retained rows that admit the signer give it, refused where none does at the
-// statement's pin. A sidecar_id is admitted once and its row stays, its identity key with it (config_admit.go), and the
-// row keeps the positions it was admitted and revoked at, so the rows tell each signer's key exactly and tell that no
-// state at the pin admitted a signer admitted after it or revoked at or before it.
+// statement's pin. A sidecar_id keeps its original identity key across any paired replacement (config_admit.go).
+// A paired row cannot sign. Its full admission at a join can establish a signer only from its own position on.
 //
 // Safe for concurrent use: the window is an immutable view swapped atomically by the log's one applying goroutine,
 // and a rebuild reads only immutable states and kept entries. Nothing here creates, derives or unwraps a key, so

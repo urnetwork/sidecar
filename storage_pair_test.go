@@ -347,7 +347,7 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 			self.revokeApplies++
 			if !self.applyViewLag {
 				admission := self.admissions[peerId]
-				admission.standing, admission.revoked = false, true
+				admission.standing, admission.revoked, admission.unpaired = false, true, true
 				self.admissions[peerId] = admission
 			}
 			self.revokes[peerId] = bytes.Clone(signed)
@@ -835,7 +835,42 @@ func TestStoragePairSubstitutedKeyGivesDifferentNumbers(t *testing.T) {
 	}
 }
 
-// Pro and Team are refused every pairing call and every form of the route, and nothing is posted.
+// The second person took time to confirm. A loss of authority in that interval must not
+// let either island file, even though both people pressed Match.
+func TestStoragePairLosesIslandDuringConfirmation(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	a.open()
+	b.open()
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	hold := b.engine.deps.hold
+	b.engine.deps.hold = func(ctx context.Context, id Id, key []byte, origin SidecarActOrigin, check SidecarPresenceCheck) (islandPairingHeld, error) {
+		held, err := hold(ctx, id, key, origin, check)
+		b.stateLock.Lock()
+		b.allowedErr = ErrIslandPairingRefused
+		b.stateLock.Unlock()
+		return held, err
+	}
+	if _, err := b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("the second confirmation: %v", err)
+	}
+	for _, island := range []*islandPairTestIsland{a, b} {
+		if holds, files, standing := island.counts(); holds != 1 || files != 0 || standing != 0 {
+			t.Fatalf("authority lost after holding the admission: %d held, %d filed, %d admitted", holds, files, standing)
+		}
+	}
+}
+
+// Hosted Pro and Team are refused every pairing call and every form of the route, and nothing is posted.
 func TestStoragePairRefusesOnProAndTeam(t *testing.T) {
 	ctx := context.Background()
 	world := newIslandPairTestWorld(t)
@@ -977,7 +1012,7 @@ func TestStoragePairRefusesItsOwnAndARevokedDevice(t *testing.T) {
 	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
 		t.Fatalf("an offer to this island's own device: %v", err)
 	}
-	// a device this island revoked is refused: the verifier holds a paired row's lift
+	// a revocation without an explicit unpairing remains closed
 	a.admissions[b.sidecarId] = islandPairingAdmission{revoked: true, identityKeySha256: bridge.SigningKeyHash(b.key.PublicKey())}
 	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
 		t.Fatalf("an offer to a revoked device: %v", err)
@@ -1890,9 +1925,14 @@ func TestStoragePairRevokeIsSignedBeforeFiling(t *testing.T) {
 func TestStoragePairSidecarReadsItsModeAndConfig(t *testing.T) {
 	sidecar, authority, _ := newActTestSidecar(t)
 	identity := sidecar.currentIdentity()
+	networkId := identity.NetworkId
+	sidecar.stateLock.Lock()
+	sidecar.networkId = &networkId
+	sidecar.stateLock.Unlock()
 	setTier := func(limits *QuotaLimits) {
 		sidecar.storage.stateLock.Lock()
 		sidecar.storage.limits.limits = limits
+		sidecar.storage.limits.networkId = &networkId
 		sidecar.storage.stateLock.Unlock()
 	}
 	// no limits read yet, then Pro: refused
@@ -1973,5 +2013,48 @@ func TestStoragePairSidecarReadsItsModeAndConfig(t *testing.T) {
 	}
 	if !sidecar.IslandPairingPeerRefused(paired) {
 		t.Fatal("the peer that unpaired this device is not refused")
+	}
+}
+
+// Old confirmations cannot reactivate a revoked pair. Clean up the hand-off, then compare again on both islands.
+func TestStoragePairAfterExplicitUnpair(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	islandPairTestPair(t, a, b)
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.await("the hand-off", func() bool {
+		a.engine.stateLock.Lock()
+		defer a.engine.stateLock.Unlock()
+		return !a.engine.handingOff[b.sidecarId] && a.engine.entries[b.sidecarId].unpair == nil
+	})
+	if _, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("paired before answering the unpairing: %v", err)
+	}
+	if err := b.engine.unpair(ctx, a.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := islandPairingAdmissionCheck(a.admission(b), a.key.PublicKey()); !errors.Is(err, ErrIslandPairingRefused) {
+		t.Fatalf("another key could replace an unpaired one: %v", err)
+	}
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.engine.start(ctx, a.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a.admission(b).standing || b.admission(a).standing || !a.engine.peerRefused(b.sidecarId) || !b.engine.peerRefused(a.sidecarId) {
+		t.Fatal("one confirmation restored the old pair")
+	}
+	if _, err := b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !a.admission(b).standing || !b.admission(a).standing || a.engine.peerRefused(b.sidecarId) || b.engine.peerRefused(a.sidecarId) {
+		t.Fatal("a fresh pairing did not restore reach")
 	}
 }
