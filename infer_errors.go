@@ -42,6 +42,8 @@ const (
 	InferErrorContextLength InferErrorCode = "context_length"
 	// The model may not be called: not in the catalog, unavailable here, or refused by a rule that Reason names.
 	InferErrorModelRefused InferErrorCode = "model_refused"
+	// An attached model accepts whole tasks through the run tools (§7.12).
+	InferErrorHarnessModel InferErrorCode = "harness_model"
 	// The engine failed: a local engine's crash, a hostile model file, or a remote engine's error.
 	InferErrorEngineFailed InferErrorCode = "engine_failed"
 	// The caller's context ended, or its reader fell too far behind.

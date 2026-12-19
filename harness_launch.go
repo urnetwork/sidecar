@@ -55,6 +55,8 @@ const (
 const (
 	// The model may not be called by the child: a floor, the provider list, the person's allow or a limited_use mark.
 	HarnessLaunchModelRefused = "model_refused"
+	// A session takes the task through harness_run.
+	HarnessLaunchHarnessModel = string(InferErrorHarnessModel)
 	// A none model's disclosure is not acknowledged and no person acknowledged it in the launching run.
 	HarnessLaunchDisclosureRequired = "disclosure_required"
 	// The parent chain is AgentDepthCount levels deep already.
@@ -288,11 +290,22 @@ func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBud
 	return child, nil
 }
 
+// Refuse a task destination before checking a model or looking up a remote device.
+func harnessLaunchTaskRefusal(model string) *HarnessLaunchError {
+	if refused := inferHarnessModelRefusal(model); refused != nil {
+		return &HarnessLaunchError{Code: HarnessLaunchHarnessModel, Message: refused.Message, Err: refused}
+	}
+	return nil
+}
+
 // The model check a launch makes before the child starts (§7.9): the router's Check under the parent's run, whose marks
 // the child takes. A refusing rule is model_refused; a none model's unacknowledged disclosure is asked in the parent's
 // run while the person is attached to it, and otherwise is disclosure_required; anything else the child's own calls
 // meet again, so it does not refuse the launch.
 func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent, model string) error {
+	if refused := harnessLaunchTaskRefusal(model); refused != nil {
+		return refused
+	}
 	runId, agentId := parent.run.Id(), parent.id
 	request := &InferRequest{Model: model}
 	parent.run.bindInferRequest(request)

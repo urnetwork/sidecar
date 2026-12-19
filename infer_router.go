@@ -55,9 +55,27 @@ type InferRouter interface {
 	Check(ctx context.Context, request *InferRequest) error
 }
 
+// Recognize a task destination without consulting the broker or revealing whether a private session offers it.
+func inferHarnessModelRefusal(name string) *InferError {
+	rest, ok := strings.CutPrefix(name, "harness/")
+	if !ok {
+		return nil
+	}
+	binary, model, ok := strings.Cut(rest, "/")
+	if !ok || attachedDisplayName(binary) == "" || strings.TrimSpace(model) == "" || strings.Contains(model, "/") ||
+		checkAgentMessageSubject(model, len(model)) != nil {
+		return nil
+	}
+	return newInferError(InferErrorHarnessModel, "an attached session runs a whole task. Choose it with harness_models, "+
+		"start with harness_run, then use harness_run_wait, harness_run_steer or harness_run_stop")
+}
+
 // Looks up a named model through routers that can narrow their catalog to its
 // provider. Custom routers still supply their ordinary catalog.
 func inferCatalogForModel(ctx context.Context, router InferRouter, model string) (*InferCatalog, error) {
+	if refused := inferHarnessModelRefusal(model); refused != nil {
+		return nil, refused
+	}
 	if named, ok := router.(interface {
 		catalogForModel(context.Context, string) (*InferCatalog, error)
 	}); ok {
@@ -410,6 +428,9 @@ func (self *inferRouter) prepareSelection(ctx context.Context, request *InferReq
 	}
 	if request == nil {
 		return nil, newInferError(InferErrorModelRefused, "no request")
+	}
+	if refused := inferHarnessModelRefusal(request.Model); refused != nil {
+		return nil, refused
 	}
 	if refused := self.background.refusal(request.Model); refused != nil {
 		return nil, refused
