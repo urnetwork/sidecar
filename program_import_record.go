@@ -124,18 +124,3 @@ func (self *ProgramStore) saveNewImport(ctx context.Context, state *ProgramImpor
 	_, err = self.putProgramVersion(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
 	return err
 }
-
-// Bind a copy of the host's settings to the same enrolled member's vault.
-// Detection and Get never select a different device on lookup failure.
-func (self *Sidecar) ProgramPacks() (*ProgramSettings, error) {
-	if self == nil || self.settings == nil || self.settings.Program == nil || self.settings.Program.ImportHost == nil {
-		return nil, ErrProgramImportUnavailable
-	}
-	store, err := self.ProgramStore()
-	if err != nil {
-		return nil, err
-	}
-	settings := *self.settings.Program
-	settings.importStore = store
-	return &settings, nil
-}

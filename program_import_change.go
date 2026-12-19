@@ -403,6 +403,11 @@ func (self *ProgramSettings) UpdatePack(ctx context.Context, name string, keep [
 	if update.NeedsLicenceReview && !licenceReviewed {
 		return nil, ErrProgramImportLicence
 	}
+	ctx, release, err := self.reserveImport(ctx, update.Before)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var state *ProgramImportProgress
 	called := false
 	err = host.ReplaceImport(ctx, update.Before, func() (*ProgramImportProgress, error) {

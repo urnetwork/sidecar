@@ -16,6 +16,7 @@ const DaemonMethodPackControl = "import.control"
 
 // Only an exact currently installed import can expose these fields.
 type ProgramImportLive struct {
+	RaiseOutcome string                `json:"raise_outcome,omitempty"`
 	Talk         bool                  `json:"talk"`
 	TalkSession  string                `json:"talk_session,omitempty"`
 	TalkReview   *ProgramSha256        `json:"talk_review,omitempty"`
@@ -37,10 +38,17 @@ type ProgramImportAction struct {
 
 // A personal decision never supplies a connection, branch or replacement.
 type ProgramPackControl struct {
-	Network string        `json:"network,omitempty"`
-	Input   string        `json:"input"`
-	Action  string        `json:"action"`
-	Review  ProgramSha256 `json:"review"`
+	AmountNanoUsd uint64        `json:"amount_nano_usd,omitempty"`
+	Network       string        `json:"network,omitempty"`
+	Input         string        `json:"input"`
+	Action        string        `json:"action"`
+	Review        ProgramSha256 `json:"review"`
+}
+
+// The private decision takes a proposed total, never a subject from the
+// caller. The ordinary kind 21 approval is still required to increase it.
+type programImportRaiseHost interface {
+	raiseImport(context.Context, programImportBinding, ProgramImportBudget, uint64) (string, error)
 }
 
 // The enrolled owner reads the active signed incarnation independently
@@ -61,22 +69,24 @@ type programImportLiveHost interface {
 // No caller-supplied fields become authority. A changed holder, bill,
 // version, snapshot or live incarnation invalidates an earlier review.
 type programImportBinding struct {
-	MemberId    Id
-	ProgramId   Id
-	EntryId     Id
-	EnclaveId   Id
-	AgentId     Id
-	Incarnation uint64
-	Revision    Id
-	Snapshot    ProgramSha256
-	Seal        ProgramSha256
-	Phase       string
+	MemberId       Id
+	ProgramId      Id
+	EntryId        Id
+	EnclaveId      Id
+	AgentId        Id
+	BillingAgentId Id
+	Incarnation    uint64
+	Revision       Id
+	Snapshot       ProgramSha256
+	Seal           ProgramSha256
+	Phase          string
 }
 
 // Private observations and capabilities stay in the enrolled process.
 type programImportState struct {
 	binding      programImportBinding
 	session      Id
+	runId        Id
 	agentName    string
 	enclave      ProgramImportEnclave
 	pricePerHour uint64
@@ -126,15 +136,30 @@ func (self *programImportState) digest(action string, proposal ProgramSha256) (P
 // Do not expose stale permits or treat setup's remembered success as
 // proof of a live session. Restore and seal checks precede a Talk offer.
 func (self *programImportState) view(ctx context.Context, record *ProgramImportProgress, budget *ProgramImportBudget, available bool) (*ProgramImportLive, error) {
-	if self.uncertain || self.pricePerHour == 0 || self.pricePerHour > math.MaxInt64 || len(self.commands) > 256 {
+	limits := DefaultProgramImportSettings()
+	if self.uncertain || self.pricePerHour == 0 || self.pricePerHour > math.MaxInt64 || len(self.commands) > limits.CommandMaxCount {
 		return nil, ErrProgramImportUnavailable
 	}
 	for name, desc := range self.commands {
-		if !featuredPlain(name) || !featuredPlain(desc) || len(name) > 128 || len(desc) > 1024 {
+		if !featuredPlain(name) || !featuredPlain(desc) || len(name) > limits.CommandNameMaxByteCount || len(desc) > limits.CommandDescriptionMaxByteCount {
 			return nil, ErrProgramImportChanged
 		}
 	}
-	live := &ProgramImportLive{Commands: maps.Clone(self.commands), PricePerHour: self.pricePerHour, Budget: budget}
+	visible := *budget
+	visible.BillingAgentId = ""
+	live := &ProgramImportLive{Commands: maps.Clone(self.commands), PricePerHour: self.pricePerHour, Budget: &visible}
+	if budget.BillingAgentId != "" && budget.BillingAgentId == self.binding.BillingAgentId.String() &&
+		self.binding.BillingAgentId != (Id{}) && budget.LimitNanoUsd < math.MaxInt64 && budget.SpentNanoUsd >= budget.LimitNanoUsd {
+		raw, err := programCanonicalJson(visible)
+		if err != nil {
+			return nil, err
+		}
+		review, err := self.digest("raise", sha256.Sum256(raw))
+		if err != nil {
+			return nil, err
+		}
+		live.Actions = append(live.Actions, ProgramImportAction{Action: "raise", Review: review})
+	}
 	var operation string
 	switch self.binding.Phase {
 	case "ready", "running":
@@ -213,14 +238,15 @@ func (self *ProgramSettings) livePack(ctx context.Context, host programImportLiv
 		return nil, nil, ErrProgramImportChanged
 	}
 	charges, err := host.ImportCharges(ctx, b.EnclaveId, b.Snapshot)
-	if err != nil || charges == nil || charges.MemberId != b.MemberId || charges.ProgramId != b.ProgramId {
+	if err != nil || charges == nil || charges.MemberId != b.MemberId || charges.ProgramId != b.ProgramId ||
+		b.BillingAgentId != (Id{}) && charges.BillingAgentId != b.BillingAgentId {
 		return nil, nil, ErrProgramImportChanged
 	}
 	budget, err := charges.budget(clock.Now(), b.EnclaveId, b.Snapshot, copy.Reference.Fields.BudgetMonth)
 	if err != nil || budget.SpentNanoUsd > math.MaxInt64 {
 		return nil, nil, ErrProgramImportChanged
 	}
-	copy.Live, err = s.view(ctx, &copy, budget, budget.SpentNanoUsd < budget.LimitNanoUsd && charges.HeldNanoUsd < budget.LimitNanoUsd-budget.SpentNanoUsd)
+	copy.Live, err = s.view(ctx, &copy, budget, charges.admits(budget))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -263,7 +289,10 @@ func (self *ProgramSettings) ControlPack(ctx context.Context, request *ProgramPa
 	if request == nil || request.Input == "" || request.Review == (ProgramSha256{}) {
 		return nil, ErrProgramImportChanged
 	}
-	name, action, review := request.Input, request.Action, request.Review
+	name, action, review, amount := request.Input, request.Action, request.Review, request.AmountNanoUsd
+	if (action == "raise") != (amount > 0) || amount > math.MaxInt64 {
+		return nil, ErrProgramImportChanged
+	}
 	item, state, host, err := self.currentImport(ctx, name)
 	if err != nil {
 		return nil, err
@@ -282,7 +311,14 @@ func (self *ProgramSettings) ControlPack(ctx context.Context, request *ProgramPa
 		return nil, err
 	}
 	b := state.binding
+	var outcome string
 	switch action {
+	case "raise":
+		raiser, ok := host.(programImportRaiseHost)
+		if !ok || amount <= item.Live.Budget.LimitNanoUsd {
+			return nil, ErrProgramImportChanged
+		}
+		outcome, err = raiser.raiseImport(ctx, b, *item.Live.Budget, amount)
 	case "stop":
 		err = host.stopImport(ctx, b)
 	case "retry":
@@ -309,11 +345,20 @@ func (self *ProgramSettings) ControlPack(ctx context.Context, request *ProgramPa
 	}
 	a := after.binding
 	if a.Revision == b.Revision || a.ProgramId != b.ProgramId || a.EntryId != b.EntryId || a.MemberId != b.MemberId ||
-		a.EnclaveId != b.EnclaveId || a.Snapshot != b.Snapshot || a.Seal != b.Seal {
+		a.EnclaveId != b.EnclaveId || a.Snapshot != b.Snapshot || a.Seal != b.Seal || a.BillingAgentId != b.BillingAgentId {
 		return nil, ErrProgramImportChanged
 	}
 	if action == "stop" && a.Phase != "stopped" && a.Phase != "stopping" || action == "retry" && a.Phase != "ready" && a.Phase != "waking" && a.Phase != "running" {
 		return nil, ErrProgramImportChanged
+	}
+	if action == "raise" {
+		if a.Incarnation != b.Incarnation || latest.Live.Budget.Period != item.Live.Budget.Period ||
+			outcome != "done" && outcome != "approval_pending" ||
+			outcome == "done" && latest.Live.Budget.LimitNanoUsd != amount ||
+			outcome == "approval_pending" && latest.Live.Budget.LimitNanoUsd != item.Live.Budget.LimitNanoUsd {
+			return nil, ErrProgramImportChanged
+		}
+		latest.Live.RaiseOutcome = outcome
 	}
 	return latest, nil
 }

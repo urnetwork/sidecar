@@ -85,6 +85,24 @@ func (self *ProgramSettings) detectPack(ctx context.Context, request *ProgramPac
 	return checkout.review(ctx, source, self.ImportHost, request.Options)
 }
 
+// Native services serialize personal mutations across fresh control
+// connections. A detached provider fixture has no enrolled runtime.
+type programImportReservation interface {
+	reserveImport(ctx context.Context, previous *ProgramImportReference) (context.Context, func(), error)
+}
+
+// A reservation is always acquired from the installed backend. No caller
+// argument can furnish a billing identity or a write grant.
+func (self *ProgramSettings) reserveImport(ctx context.Context, previous *ProgramImportReference) (context.Context, func(), error) {
+	if self == nil || self.ImportHost == nil {
+		return nil, nil, ErrProgramImportUnavailable
+	}
+	if host, ok := self.ImportHost.(programImportReservation); ok {
+		return host.reserveImport(ctx, previous)
+	}
+	return ctx, func() {}, nil
+}
+
 // Rebuilds a caller-supplied preview from its pinned source and checks every choice
 // before any approval is filed. Get never persists a failed or unverified snapshot.
 func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImportReference, shown *ProgramImportOffer, confirmed bool) (*ProgramImportProgress, error) {
@@ -101,8 +119,24 @@ func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImpo
 	if reference == nil || reference.Fields == nil || reference.Enclave != "" || reference.Snapshot != "" || reference.Fields.UpdateOf != "" {
 		return nil, ErrProgramImportTree
 	}
+	ctx, release, err := self.reserveImport(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if self.importStore != nil {
+		view, err := self.importStore.DefinitionSnapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if view == nil {
+			return nil, ErrProgramImportChanged
+		}
+		if err := checkNewImportName(view.Versions, reference.Name); err != nil {
+			return nil, err
+		}
+	}
 	var review *ProgramPackReview
-	var err error
 	if reference.Fields.Featured == nil {
 		review, err = self.ReviewSharedImport(ctx, self.ImportHost, self.ImportHost, reference)
 	} else {
@@ -137,7 +171,7 @@ func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([
 	}
 	host, ok := self.ImportHost.(programImportLiveHost)
 	for i, item := range items {
-		if ok {
+		if ok && !(item.Phase == "unavailable" && item.Seal == (ProgramSha256{})) {
 			live, _, err := self.livePack(ctx, host, item)
 			if err != nil {
 				return nil, err

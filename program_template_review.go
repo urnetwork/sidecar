@@ -66,6 +66,12 @@ func (self templateVaultReview) readChecks(ctx context.Context, store *ProgramSt
 		return &templateCheckSnapshot{program: version.Program.Id, entry: version.EntryId, health: version.health}, ctx.Err()
 	}
 	detail, err := self.checks.ReadTemplateChecks(ctx, scope)
+	if err == errTemplateDetailAbsent {
+		if err := store.checkTemplateRead(ctx, scope, version); err != nil {
+			return nil, err
+		}
+		return &templateCheckSnapshot{program: version.Program.Id, entry: version.EntryId, health: version.health}, ctx.Err()
+	}
 	if err != nil {
 		return nil, err
 	}

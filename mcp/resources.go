@@ -303,6 +303,25 @@ func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCa
 			answer, readErr = "", err
 		}
 	}()
+	if scope := mcpImportScope(network); scope != nil {
+		private := family.spec.Name == "record" || family.spec.Name == "record_entry"
+		if family.spec.Name == "evs" {
+			id, _, err := mcpEvsUriVariables(variables)
+			if err != nil {
+				return "", err
+			}
+			private = mcpImportPrivateRepo(network.RepoKind(id))
+		}
+		args, err := json.Marshal(map[string]string{"uri": uri})
+		if err != nil {
+			return "", errMcpImportHeld
+		}
+		next, err := mcpImportCall(ctx, call, network, scope, "read."+family.spec.Name, args, false, private)
+		if err != nil {
+			return "", err
+		}
+		ctx = next
+	}
 	meter := &mcpMeter{}
 	result := newMcpResult(call)
 	out, err := family.spec.Read(withMcpMeter(ctx, meter), call, uri, variables, result)

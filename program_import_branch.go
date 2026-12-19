@@ -21,12 +21,15 @@ type programImportBranch struct {
 	Version    *ProgramVersion
 	Run        Id
 	Repository string
-	Target     string
-	Branch     string
-	Base       EvsGitOid
-	Tip        EvsGitOid
-	Commits    []EvsGitOid
-	Objects    EvsGitObjectSource
+	// Optional pack proposal. Neither field grants publication.
+	Title   string
+	Body    string
+	Target  string
+	Branch  string
+	Base    EvsGitOid
+	Tip     EvsGitOid
+	Commits []EvsGitOid
+	Objects EvsGitObjectSource
 }
 
 // The trusted caller may only offer this literal fetch for the same EVS ref.

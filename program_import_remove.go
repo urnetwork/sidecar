@@ -102,6 +102,11 @@ func (self *ProgramSettings) RemovePack(ctx context.Context, name string, review
 	if !confirmed {
 		return ErrProgramConfirmationRequired
 	}
+	ctx, release, err := self.reserveImport(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer release()
 	review, ref, action, entryId, err := self.removal(ctx, name)
 	if err != nil {
 		return err

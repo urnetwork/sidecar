@@ -65,6 +65,9 @@ func programPackDaemonMethods(underHarness func(context.Context, *DaemonCall) bo
 		if !call.Confirmed {
 			return nil, ErrProgramConfirmationRequired
 		}
+		if !importRequestFields(call.Params, true) {
+			return nil, ErrProgramInvalid
+		}
 		settings, err := open(call, request.Network)
 		if err != nil {
 			return nil, err

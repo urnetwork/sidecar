@@ -220,6 +220,12 @@ func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review 
 		if history.journalPinned {
 			return nil, fmt.Errorf("%w: the program history has a gap before the writer's pin", ErrProgramVaultUnavailable)
 		}
+		if program.Kind == ProgramKindImport && args.expectedScope != nil {
+			current := history.latestProgramVersions(programVersionLineage(history), nil)
+			if err := checkNewImportName(programVersionsInOrder(current), program.Name); err != nil {
+				return nil, err
+			}
+		}
 	} else {
 		lineage := programVersionLineage(history)
 		predecessor := lineage[*args.Replaces]

@@ -44,3 +44,72 @@ func TestImportTalkUsesExactSession(t *testing.T) {
 		}
 	}
 }
+
+// A second row without agent metadata is still an ambiguous host match.
+func TestImportTalkRepeatedHost(t *testing.T) {
+	b := programImportBinding{MemberId: NewId(), EnclaveId: NewId(), Incarnation: 8, AgentId: NewId()}
+	row := RemoteHarnessEnclave{Name: "picked-3", EnclaveId: b.EnclaveId, Incarnation: 8, SidecarId: NewId()}
+	different := row
+	different.EnclaveId = NewId()
+	for _, second := range []RemoteHarnessEnclave{
+		{Name: row.Name, EnclaveId: different.EnclaveId, SidecarId: NewId(), Incarnation: 8},
+		{Name: "renamed", EnclaveId: different.EnclaveId, SidecarId: row.SidecarId, Incarnation: 8},
+	} {
+		if _, err := importEnclaveTarget([]RemoteHarnessEnclave{row, second}, b); err == nil {
+			t.Fatal("accepted duplicate name or writer")
+		}
+	}
+	target := RemoteHarnessTarget{Name: "enclave:" + row.Name, MemberId: b.MemberId, EnclaveId: b.EnclaveId, writer: row.SidecarId, Incarnation: 8, NetworkId: NewId(), CallerId: NewId()}
+	if !importTalkWriter(target, b, row) {
+		t.Fatal("matching target refused")
+	}
+	for _, change := range []func(*RemoteHarnessTarget){
+		func(t *RemoteHarnessTarget) { t.Name = "enclave:picked" },
+		func(t *RemoteHarnessTarget) { t.writer = NewId() },
+		func(t *RemoteHarnessTarget) { t.MemberId = NewId() },
+		func(t *RemoteHarnessTarget) { t.EnclaveId = NewId() },
+		func(t *RemoteHarnessTarget) { t.Incarnation++ },
+		func(t *RemoteHarnessTarget) { t.DeviceId = NewId() },
+	} {
+		other := target
+		change(&other)
+		if importTalkWriter(other, b, row) {
+			t.Fatal("changed target accepted")
+		}
+	}
+	a := &programImportAttachment{binding: b, target: target, request: ProgramImportTalk{Input: "picked"}, session: NewId(), model: "personal"}
+	view := RemoteHarnessView{Id: target.Name, Kind: "enclave", State: "running", Reach: "allowed"}
+	agent := HarnessManageAgent{Name: a.request.Input, Id: b.AgentId, Run: a.session, Model: a.model}
+	list := &RemoteHarnessList{Harnesses: []*RemoteHarnessListEntry{{RemoteHarnessView: view}, {RemoteHarnessView: view, Agents: []HarnessManageAgent{agent}}}}
+	if a.observed(list) {
+		t.Fatal("matched the second of two identical hosts")
+	}
+}
+
+// Only a reviewed increase can name an amount. The target is never a
+// caller-provided billing agent, even on a daemon control connection.
+func TestImportActionFields(t *testing.T) {
+	const base = `{"input":"sample","review":"current",`
+	for _, suffix := range []string{
+		`"action":"raise","amount_nano_usd":19}`,
+		`"action":"stop","network":"paired"}`,
+	} {
+		if !importRequestFields([]byte(base+suffix), true) {
+			t.Fatal("valid fields refused", suffix)
+		}
+	}
+	for _, suffix := range []string{
+		`"action":"raise"}`,
+		`"action":"raise","amount_nano_usd":0}`,
+		`"action":"raise","amount_nano_usd":9223372036854775808}`,
+		`"action":"raise","amount_nano_usd":19,"agent_id":"other"}`,
+		`"action":"stop","amount_nano_usd":0}`,
+		`"action":"retry","action":"stop"}`,
+		`"session":"one","session":"two"}`,
+		`"session":"one","view":"previous"}`,
+	} {
+		if importRequestFields([]byte(base+suffix), true) || importRequestFields([]byte(base+suffix), false) {
+			t.Fatal("ambiguous or expanded authority", suffix)
+		}
+	}
+}

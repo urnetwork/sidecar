@@ -23,6 +23,12 @@ import (
 
 // The immutable bounds of the first import format (§43.13).
 type ProgramImportSettings struct {
+	// Maximum commands in one private live card. Zero refuses any commands.
+	CommandMaxCount int
+	// Maximum displayed command name in bytes. Zero refuses any names.
+	CommandNameMaxByteCount int
+	// Maximum command description in bytes. Zero permits only empty descriptions.
+	CommandDescriptionMaxByteCount int
 	// Maximum import name length in bytes. Zero refuses all names.
 	NameMaxByteCount int
 	// Maximum number of host names per phase. Zero leaves no network.
@@ -43,7 +49,9 @@ type ProgramImportSettings struct {
 
 // A fresh copy for every device or approver.
 func DefaultProgramImportSettings() *ProgramImportSettings {
-	return &ProgramImportSettings{NameMaxByteCount: 32, HostMaxCount: 20, EnvMaxByteCount: 256, IdleMinMinutes: 5, IdleMaxMinutes: 240, IdleMinutes: 30, MonthNanoUsd: 20_000_000_000, SetupTimeout: 20 * time.Minute}
+	return &ProgramImportSettings{
+		CommandMaxCount: 256, CommandNameMaxByteCount: 128, CommandDescriptionMaxByteCount: 1024,
+		NameMaxByteCount: 32, HostMaxCount: 20, EnvMaxByteCount: 256, IdleMinMinutes: 5, IdleMaxMinutes: 240, IdleMinutes: 30, MonthNanoUsd: 20_000_000_000, SetupTimeout: 20 * time.Minute}
 }
 
 // The protocol requires full commits and exact digests. A path through a branch is never a pin.

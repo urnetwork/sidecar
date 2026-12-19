@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -17,6 +18,28 @@ type programImportStore interface {
 	DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error)
 	saveNewImport(ctx context.Context, state *ProgramImportProgress) error
 	replaceImport(ctx context.Context, previous *ProgramVersion, state *ProgramImportProgress) error
+}
+
+// An installed name identifies exactly one current import. The member
+// may reuse a name after a verified removal, on a new independent setup.
+func checkNewImportName(versions []*ProgramVersion, name string) error {
+	if name == "" {
+		return ErrProgramImportChanged
+	}
+	for _, version := range versions {
+		if version == nil || version.Program == nil {
+			return ErrProgramImportChanged
+		}
+		p := version.Program
+		if !strings.EqualFold(p.Name, name) {
+			continue
+		}
+		if p.Kind != ProgramKindImport || !p.Import.installed() || !p.Import.Removed || p.Import.Name != p.Name ||
+			version.Source != RecordSourceApprover || version.EntryId == (Id{}) {
+			return ErrProgramImportChanged
+		}
+	}
+	return nil
 }
 
 // A snapshot can be shared by two devices. The signed program, source and
@@ -75,9 +98,24 @@ func validImportTransition(previous, current *ProgramImportReference) bool {
 // Use the same sealed direct journal as Get. The writer rechecks the
 // selected predecessor inside its write lock, including unpushed edits.
 func (self *ProgramStore) replaceImport(ctx context.Context, previous *ProgramVersion, state *ProgramImportProgress) error {
+	next, err := self.importReplacement(previous, state)
+	if err != nil {
+		return err
+	}
+	_, err = self.putProgramVersion(ctx, &ProgramPutArgs{Program: next, Replaces: &previous.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+	if err != nil {
+		return err
+	}
+	state.programId = next.Id
+	return nil
+}
+
+// The same predecessor and approved definition apply to journal-only
+// writes and the enrolled personal service.
+func (self *ProgramStore) importReplacement(previous *ProgramVersion, state *ProgramImportProgress) (*Program, error) {
 	if previous == nil || previous.EntryId == (Id{}) || previous.Program == nil || previous.Program.Kind != ProgramKindImport ||
 		state == nil || !validImportTransition(previous.Program.Import, state.Reference) {
-		return ErrProgramImportChanged
+		return nil, ErrProgramImportChanged
 	}
 	next := previous.Program.clone()
 	if state.Reference.Removed {
@@ -85,18 +123,13 @@ func (self *ProgramStore) replaceImport(ctx context.Context, previous *ProgramVe
 	} else {
 		fresh, err := state.definition(previous.Program.Id, &self.settings)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		next.Import = fresh.Import
 		next.Entry = fresh.Entry
 		next.Agents = fresh.Agents
 	}
-	_, err := self.putProgramVersion(ctx, &ProgramPutArgs{Program: next, Replaces: &previous.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
-	if err != nil {
-		return err
-	}
-	state.programId = next.Id
-	return nil
+	return next, nil
 }
 
 // Compare deterministic field bytes, never protobuf's internal cache or a

@@ -38,6 +38,8 @@ type ProgramImportCharges struct {
 	Raises         []*protocol.BudgetFields
 	Community      bool
 	MayRaise       bool
+	// A tighter ordinary policy can still exclude a new paid action.
+	limited bool
 }
 
 // The T57 view is informational. A new limit still requires the ordinary
@@ -46,7 +48,7 @@ type ProgramImportBudget struct {
 	Period         string `json:"period"`
 	LimitNanoUsd   uint64 `json:"limit_nano_usd"`
 	SpentNanoUsd   uint64 `json:"spent_nano_usd"`
-	BillingAgentId string `json:"billing_agent_id,omitempty"`
+	BillingAgentId string `json:"-"`
 }
 
 var ErrProgramImportBudget = errors.New("this import has reached its monthly budget")
@@ -77,6 +79,12 @@ func (self *ProgramImportCharges) budget(now time.Time, enclave Id, snapshot Pro
 	return result, nil
 }
 
+// The remaining room must cover existing holds before another call.
+func (self *ProgramImportCharges) admits(budget *ProgramImportBudget) bool {
+	return !self.limited && budget.SpentNanoUsd < budget.LimitNanoUsd &&
+		self.HeldNanoUsd < budget.LimitNanoUsd-budget.SpentNanoUsd
+}
+
 // Replacements may change the incarnation or enclave, never the bill's
 // identity. Scope a session to the first authenticated read of its install.
 type programImportSubject struct {
@@ -102,7 +110,7 @@ func (self *ProgramImportSession) checkBudget(ctx context.Context) error {
 		return ErrProgramImportChanged
 	}
 	self.subject = subject
-	if balance.SpentNanoUsd >= balance.LimitNanoUsd || charges.HeldNanoUsd >= balance.LimitNanoUsd-balance.SpentNanoUsd {
+	if !charges.admits(balance) {
 		return ErrProgramImportBudget
 	}
 	return ctx.Err()

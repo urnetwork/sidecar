@@ -343,6 +343,11 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 		return nil, err
 	}
 	standing.schedules = NewProgramSchedules(standing, sidecar.settings.ClockOrReal(), sidecar.programPageDevices, sidecar.programScheduleDecision)
+	// Imports have a different isolated guest. An ordinary installation
+	// resolves its existing provisioner lazily, including after recovery.
+	if standing.program.importWrites == nil && standing.program.TemplateHost == nil {
+		standing.program.TemplateHost = &programTemplateHost{device: sidecar, standing: standing}
+	}
 	standing.templateReviewer = sidecar.HarnessReviewerTemplatePreview
 	standing.reviewers = func(ctx context.Context, program *Program, entryId Id, store *ProgramStore) (map[string]ProgramStandingReviewer, error) {
 		if store != nil {

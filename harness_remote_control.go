@@ -269,7 +269,7 @@ func (self *HarnessRemoteControl) open(ctx context.Context, p *HarnessRemotePara
 	var pack *programImportAttachment
 	if p.Operation == "talk_pack" {
 		var request ProgramImportTalk
-		if !harnessRemoteBody(p.Body, &request) || p.Harness != "import:"+request.Input {
+		if !importRequestFields(p.Body, false) || !harnessRemoteBody(p.Body, &request) || p.Harness != "import:"+request.Input {
 			return nil, ErrHarnessRpcRefused
 		}
 		var err error
@@ -512,6 +512,11 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		}
 		return nil, ErrHarnessRpcRefused
 	}
+	// An agent can move to a different run without changing its id. Before
+	// sending input, prove that the session still belongs to this installation.
+	if self.pack != nil && p.Operation != "events" && !self.currentPackSession(ctx) {
+		return nil, ErrHarnessRpcRefused
+	}
 	reply := &HarnessRemoteReply{}
 	var err error
 	switch p.Operation {
@@ -598,7 +603,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 	if err != nil {
 		return nil, err
 	}
-	if !self.current(ctx) {
+	if !self.current(ctx) || self.pack != nil && len(reply.Events) != 0 && !self.currentPackSession(ctx) {
 		return nil, ErrHarnessRpcRefused
 	}
 	return reply, nil

@@ -374,6 +374,39 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if err := CheckHumanInput(call.toolName, args); err != nil {
 		return nil, err
 	}
+	// Persist taint before any tool classifies this run or its crossing.
+	var importScope *ProgramImportWrites
+	var importNetworkId Id
+	if call.run != nil && call.run.harness != nil {
+		if network, ok := call.run.harness.network.(*harnessSidecarNetwork); ok && network != nil {
+			importScope = network.sidecar.ProgramImportWrites()
+			if importScope != nil {
+				identity := network.Identity()
+				if identity == nil || call.profile != HarnessProfileEnclave || call.AgentId() != call.run.AgentId() ||
+					call.run.crossingRole() == nil {
+					return nil, ErrProgramImportHeld
+				}
+				// The model already runs inside the container. A private
+				// read as the first tool must cross as well as a later read.
+				hash := sha256.Sum256(args)
+				call.dispatchHash = hash[:]
+				ctx = harnessCallContext(ctx, call)
+				file, err := call.run.runs.Get(call.run.Id())
+				if err != nil || file == nil || !file.NativeHarness || file.RunId != call.run.Id() {
+					return nil, ErrProgramImportHeld
+				}
+				if !file.Tainted || !slices.Contains(file.TaintReasons, harnessContainerTaint) {
+					if err := call.run.Taint(ctx, harnessContainerTaint); err != nil {
+						return nil, err
+					}
+				}
+				if !call.run.Tainted() {
+					return nil, ErrProgramImportHeld
+				}
+				importNetworkId = identity.NetworkId
+			}
+		}
+	}
 	tier, err := harnessCallTier(call, tool, args)
 	if err != nil {
 		return nil, err
@@ -406,7 +439,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 			return nil, err
 		}
 	}
-	if call.profile == HarnessProfileEnclave && call.run != nil && call.run.crossingRole() != nil {
+	if importScope == nil && call.profile == HarnessProfileEnclave && call.run != nil && call.run.crossingRole() != nil {
 		hash := sha256.Sum256(args)
 		call.dispatchHash = hash[:]
 		ctx = harnessCallContext(ctx, call)
@@ -423,6 +456,16 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	}
 	if err := call.waitForFileEdit(ctx, tool, args); err != nil {
 		return nil, err
+	}
+	if importScope != nil {
+		// Local edits and pushes share a tool. Only the measured
+		// worker can wait for the verified destination to decide.
+		_, pipe := tool.(interface{ reviewsImportPush() })
+		agentId := call.AgentId()
+		ctx, err = importScope.AdmitTool(ctx, importNetworkId, call.run.Id(), &agentId, call.ToolName(), args, tier != HarnessToolTierRead && !pipe)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if tier == HarnessToolTierOutward {
 		call.commandUpdate = update

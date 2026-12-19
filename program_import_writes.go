@@ -104,7 +104,11 @@ func (self *Sidecar) ProgramImportWrites() *ProgramImportWrites {
 	if self == nil || self.settings == nil || self.settings.Program == nil || self.settings.Program.importWrites == nil {
 		return nil
 	}
-	return self.settings.Program.importWrites()
+	if scope := self.settings.Program.importWrites(); scope != nil {
+		return scope
+	}
+	// An unavailable binding still marks this instance as dedicated.
+	return &ProgramImportWrites{}
 }
 
 // Verify the run on the enrolled incarnation immediately before a write.
@@ -143,26 +147,59 @@ func (self *ProgramImportWrites) decide(ctx context.Context, request ProgramImpo
 // Tool names and tiers come from the installed catalogue. A covered
 // outward call still requires a personal decision on this exact payload.
 func (self *ProgramImportWrites) Tool(ctx context.Context, networkId, runId Id, agentId *Id, name string, arguments []byte, write bool) error {
+	_, err := self.AdmitTool(ctx, networkId, runId, agentId, name, arguments, write)
+	return err
+}
+
+// Keep the exact run and the consumed deadline through a file upload.
+// A later retry must never transfer this review to another run.
+func (self *ProgramImportWrites) AdmitTool(ctx context.Context, networkId, runId Id, agentId *Id, name string, arguments []byte, write bool) (context.Context, error) {
 	current, err := self.current(ctx)
 	if err != nil || networkId != current.NetworkId || runId != current.RunId || agentId == nil || *agentId != current.AgentId ||
 		name == "" || strings.HasPrefix(name, "enclave_") {
-		return ErrProgramImportHeld
+		return nil, ErrProgramImportHeld
+	}
+	switch name {
+	case "agent_send", "agent_launch", "agent_prompt", "agent_broadcast", "evs_write", "evs_delete":
+		write = true
 	}
 	if !write {
-		return nil
+		return ctx, nil
 	}
 	if _, err := CanonicalJson(arguments); err != nil {
-		return ErrProgramImportHeld
+		return nil, ErrProgramImportHeld
 	}
-	_, err = self.decide(ctx, ProgramImportWrite{Execution: current, Name: self.name, Operation: name, Arguments: bytes.Clone(arguments)})
-	return err
+	expires, err := self.decide(ctx, ProgramImportWrite{Execution: current, Name: self.name, Operation: name, Arguments: bytes.Clone(arguments)})
+	if err != nil {
+		return nil, err
+	}
+	if name != "evs_write" && name != "evs_delete" {
+		return ctx, nil
+	}
+	check := func() error {
+		live, err := self.current(ctx)
+		if err != nil || live != current || !self.clock.Now().Before(expires) {
+			return ErrProgramImportHeld
+		}
+		return ctx.Err()
+	}
+	return context.WithValue(ctx, evsExecutionCheckKey{}, check), nil
 }
 
 // Only an EVS push to the active import's own ordinary branch skips the
 // personal park. The existing grant and verified-head checks still apply.
 func (self *ProgramImportWrites) push(ctx context.Context, repoId Id, branch string, old *EvsGitOid, next EvsGitOid, version uint64, chain ProgramSha256) (func() error, error) {
+	active, err := self.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return self.pushFor(ctx, active, repoId, branch, old, next, version, chain)
+}
+
+// Match the execution captured before the command, even on a new branch.
+func (self *ProgramImportWrites) pushFor(ctx context.Context, active ProgramImportExecution, repoId Id, branch string, old *EvsGitOid, next EvsGitOid, version uint64, chain ProgramSha256) (func() error, error) {
 	current, err := self.current(ctx)
-	if err != nil || repoId == (Id{}) || next == (EvsGitOid{}) || GitCheckRefName(GitBranchPrefix+branch) != nil {
+	if err != nil || current != active || repoId == (Id{}) || next == (EvsGitOid{}) || GitCheckRefName(GitBranchPrefix+branch) != nil {
 		return nil, ErrProgramImportHeld
 	}
 	protected, err := self.host.ImportBranchProtected(ctx, repoId, branch)
@@ -183,12 +220,12 @@ func (self *ProgramImportWrites) push(ctx context.Context, repoId Id, branch str
 	// A long upload can cross the decision deadline, a change of host
 	// protections or a new run. Check again before each attempted POST.
 	check := func() error {
-		live, err := self.current(ctx)
-		if err != nil || live != current || !expires.IsZero() && !self.clock.Now().Before(expires) {
-			return ErrProgramImportHeld
-		}
 		protected, err := self.host.ImportBranchProtected(ctx, repoId, branch)
 		if err != nil || protected {
+			return ErrProgramImportHeld
+		}
+		live, err := self.current(ctx)
+		if err != nil || live != current || !expires.IsZero() && !self.clock.Now().Before(expires) {
 			return ErrProgramImportHeld
 		}
 		return ctx.Err()

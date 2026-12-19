@@ -81,6 +81,7 @@ func (self *ProgramPackReview) quote(ctx context.Context, gate ProgramImportGate
 		return ErrProgramImportUnavailable
 	}
 	self.Offer = nil
+	ctx = context.WithValue(ctx, programImportAttemptKey{}, &programImportAttempt{detail: self.Reference.detail()})
 	action, err := gate.EnclaveOffer(ctx, self.Reference.Fields.Size)
 	if err != nil {
 		return err

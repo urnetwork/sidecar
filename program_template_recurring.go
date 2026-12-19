@@ -221,7 +221,9 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 		return err
 	}
 	files := maps.Clone(repo.Files)
-	work, err := repo.OpenChecks(ctx, scope)
+	// Only this internal launch has the checked release and occurrence.
+	open := context.WithValue(ctx, programTemplateRunKey{}, &programTemplateRunAccess{start: start, preview: preview})
+	work, err := repo.OpenChecks(open, scope)
 	if err != nil {
 		return err
 	}

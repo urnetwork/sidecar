@@ -63,11 +63,38 @@ type ProgramImportInstall struct {
 type ProgramImportProgress struct {
 	Live              *ProgramImportLive `json:"live,omitempty"`
 	programId         Id
+	billingAgentId    Id
+	installedEntryId  Id
+	rollback          func(context.Context) error
 	MonthSpentNanoUsd uint64                  `json:"month_spent_nano_usd"`
 	Phase             string                  `json:"phase"`
 	Usage             []ProgramImportUsage    `json:"usage,omitempty"`
-	Seal              ProgramSha256           `json:"seal"`
+	Seal              ProgramSha256           `json:"-"`
 	Reference         *ProgramImportReference `json:"reference,omitempty"`
+}
+
+// A private Get attempt links discovery, approval and setup. No entry, subject,
+// device, provisional cleanup or spend proof is accepted from the request.
+type programImportAttempt struct {
+	progress      *ProgramImportProgress
+	detail        *protocol.CanonicalActionDetail5
+	previous      *ProgramImportReference
+	previousEntry Id
+	spec          EnclaveLaunchSpec
+	review        EnclaveLaunchReview
+	price         ProgramImportModelPrice
+	canonical     []byte
+	importVersion uint32
+	used          bool
+}
+
+// Only the account's authenticated previous receipt carries an update's subject.
+type programImportBillingKey struct{}
+type programImportAttemptKey struct{}
+
+// Used by the signed update path only, after checking the installed receipt.
+func programImportBillingContext(ctx context.Context, billingAgentId Id) context.Context {
+	return context.WithValue(ctx, programImportBillingKey{}, billingAgentId)
 }
 
 // The device resolves signed provider and pricing policy. The broker sees a
@@ -112,6 +139,14 @@ func (self *ProgramSettings) getProgramImport(ctx context.Context, gate ProgramI
 	if err != nil || model != fields.Model {
 		return nil, ErrProgramImportTree
 	}
+	state := &ProgramImportProgress{Phase: "approval", programId: NewId()}
+	if previous == nil {
+		state.billingAgentId = NewId()
+	} else {
+		state.billingAgentId, _ = ctx.Value(programImportBillingKey{}).(Id)
+	}
+	attempt := &programImportAttempt{progress: state, detail: reference.detail(), previous: previous.clone()}
+	ctx = context.WithValue(ctx, programImportAttemptKey{}, attempt)
 	offer, err := gate.EnclaveOffer(ctx, fields.Size)
 	if err != nil {
 		return nil, err
@@ -139,7 +174,6 @@ func (self *ProgramSettings) getProgramImport(ctx context.Context, gate ProgramI
 		return nil, ErrProgramImportTree
 	}
 	expected := bytes.Clone(action.Bytes)
-	state := &ProgramImportProgress{Phase: "approval"}
 	err = gate.CreateImport(ctx, action, func(ctx context.Context, id Id, approved *StoredCanonicalAction, enclave ProgramImportEnclave) error {
 		if id == (Id{}) || previous != nil && id.String() == previous.Enclave || len(enclaveId) > 0 && !bytes.Equal(enclaveId, id.Bytes()) ||
 			approved == nil || approved.Action == nil || !bytes.Equal(approved.Bytes, expected) || enclave == nil || state.Phase != "approval" {
@@ -246,7 +280,6 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 	if snapshot == (ProgramSha256{}) {
 		return ErrProgramImportChanged
 	}
-	state.programId = NewId()
 	state.Reference = review.Reference
 	state.Reference.Enclave = id.String()
 	state.Reference.Snapshot = snapshot.String()

@@ -30,3 +30,37 @@ func TestProgramImportDaemonHarnessRefused(t *testing.T) {
 		}
 	}
 }
+
+// A duplicated or differently cased key must not route a decision to a
+// different enrollment, even though the last value is well formed.
+func TestProgramPackControlFields(t *testing.T) {
+	s, f := testImportLive(t, nil)
+	r := testImportAction(t, s, "stop")
+	n := 0
+	methods := programPackDaemonMethods(func(context.Context, *DaemonCall) bool { return false }, func(_ *DaemonCall, network string) (*ProgramSettings, error) {
+		n++
+		if network != "example" {
+			t.Fatal("network changed")
+		}
+		return s, nil
+	})
+	for _, m := range methods {
+		if m.Name != DaemonMethodPackControl {
+			continue
+		}
+		call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Confirmed: true}
+		body := "\"network\":\"example\",\"action\":\"stop\",\"input\":\"" + r.Input + "\",\"review\":\"" + r.Review.String() + "\"}"
+		for _, prefix := range []string{"{\"network\":\"old\",", "{\"action\":\"retry\",", "{\"input\":\"other\",", "{\"REVIEW\":\"" + r.Review.String() + "\","} {
+			call.Params = []byte(prefix + body)
+			if _, err := m.Handler(t.Context(), call); err == nil || n != 0 || f.applied != 0 {
+				t.Fatal("ambiguous control reached owner", err)
+			}
+		}
+		call.Params = []byte("{" + body)
+		if _, err := m.Handler(t.Context(), call); err != nil || n != 1 || f.applied != 1 {
+			t.Fatal("single reviewed action refused", err)
+		}
+		return
+	}
+	t.Fatal("missing import control")
+}
