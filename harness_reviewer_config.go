@@ -79,13 +79,14 @@ func (self *Program) hasReviewerChoice() bool {
 // Only the scope named in the command is changed. Inspection and update are
 // bound to the member, policy, price and current config or program version.
 type HarnessReviewerParams struct {
-	Network string `json:"network,omitempty"`
-	Read    bool   `json:"read,omitempty"`
-	Inspect bool   `json:"inspect,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Agent   string `json:"agent,omitempty"`
-	Program string `json:"program,omitempty"`
-	Quote   string `json:"quote,omitempty"`
+	Network  string `json:"network,omitempty"`
+	Read     bool   `json:"read,omitempty"`
+	Inspect  bool   `json:"inspect,omitempty"`
+	Template bool   `json:"template,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+	Program  string `json:"program,omitempty"`
+	Quote    string `json:"quote,omitempty"`
 }
 
 // One verified preference with the named provider's acknowledgment.
@@ -171,6 +172,7 @@ func (self *Sidecar) HarnessReviewers(ctx context.Context) (*HarnessReviewers, e
 // The rendered cost and current disclosure belong to this one edit. A
 // named model uses its full name even when the caller supplied an alias.
 type HarnessReviewerPreview struct {
+	Template         bool                     `json:"template,omitempty"`
 	Choice           HarnessReviewer          `json:"choice"`
 	Summary          string                   `json:"summary"`
 	Quote            string                   `json:"quote"`
@@ -222,10 +224,17 @@ func (self *Sidecar) reviewerEdit(ctx context.Context, params *HarnessReviewerPa
 	if params == nil || params.Read || params.Network != "" || params.Model == "" || params.Agent != "" && params.Program != "" {
 		return nil, ErrHarnessSpecInvalid
 	}
+	if params.Template && (!params.Inspect || params.Agent != "" || params.Program != "" || params.Quote != "") {
+		return nil, ErrHarnessSpecInvalid
+	}
 	edit := &harnessReviewerEdit{Params: *params}
 	edit.Params.Inspect = false
 	edit.Params.Quote = ""
 	where := "unattended runs"
+	if params.Template {
+		where = "the proposed program"
+		edit.View.Template = true
+	}
 	if params.Program != "" {
 		found, err := self.reviewProgram(ctx, params.Program)
 		if err != nil {
@@ -332,13 +341,20 @@ func (self *Sidecar) HarnessReviewerPreview(ctx context.Context, params *Harness
 	return &edit.View, nil
 }
 
+// Obtain a member-bound quote for a proposed program. The template
+// installer replays it when preparing the signed definition. This quote
+// cannot be used to change a setting or an existing program.
+func (self *Sidecar) HarnessReviewerTemplatePreview(ctx context.Context, model string) (*HarnessReviewerPreview, error) {
+	return self.HarnessReviewerPreview(ctx, &HarnessReviewerParams{Model: model, Inspect: true, Template: true})
+}
+
 // Apply just the reviewed switch. Re-read the source after confirmation so
 // replacing a program, price, member or model invalidates the pending edit.
 func (self *Sidecar) SetHarnessReviewer(ctx context.Context, params *HarnessReviewerParams, confirmed bool) error {
 	if !confirmed {
 		return ErrHarnessReviewPersonOnly
 	}
-	if params == nil || params.Inspect || params.Quote == "" {
+	if params == nil || params.Template || params.Inspect || params.Quote == "" {
 		return ErrHarnessSpecInvalid
 	}
 	edit, err := self.reviewerEdit(ctx, params)

@@ -91,3 +91,22 @@ func TestHarnessReviewMemberConfig(t *testing.T) {
 		t.Fatal("unconfirmed switch")
 	}
 }
+
+// A template quote cannot change member settings, installed programs
+// or agent overrides. Reject invalid combinations before any store read.
+func TestHarnessReviewTemplateScope(t *testing.T) {
+	core := &Sidecar{}
+	for _, params := range []*HarnessReviewerParams{
+		{Model: "none", Template: true},
+		{Model: "none", Template: true, Inspect: true, Agent: "lead"},
+		{Model: "none", Template: true, Inspect: true, Program: "notes"},
+		{Model: "none", Template: true, Inspect: true, Quote: "old"},
+	} {
+		if _, err := core.HarnessReviewerPreview(t.Context(), params); !errors.Is(err, ErrHarnessSpecInvalid) {
+			t.Fatalf("accepted conflicting scope %+v: %v", params, err)
+		}
+	}
+	if err := core.SetHarnessReviewer(t.Context(), &HarnessReviewerParams{Model: "none", Template: true, Quote: "draft"}, true); !errors.Is(err, ErrHarnessSpecInvalid) {
+		t.Fatalf("draft write: %v", err)
+	}
+}

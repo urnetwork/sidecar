@@ -410,7 +410,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				}
 				params.Network = ""
 				if params.Read {
-					if params.Model != "" || params.Agent != "" || params.Program != "" || params.Quote != "" || params.Inspect {
+					if params.Model != "" || params.Agent != "" || params.Program != "" || params.Quote != "" || params.Inspect || params.Template {
 						return nil, ErrHarnessSpecInvalid
 					}
 					return call.Sidecar.HarnessReviewers(ctx)
