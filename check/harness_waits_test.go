@@ -28,8 +28,8 @@ var harnessWaitExceptions = map[string]string{
 	"harness_session_claim_e2e.go:Interrupt:<-self.held.done":                      "The isolated DEC-6 fixture joins the interrupted renewal service.",
 	"harness_session_claim_e2e.go:Interrupt:<-ctx.Done()":                          "The fixture can cancel teardown without publishing a release.",
 
-	"harness_agent.go:Close:self.jobs.workers.Wait()":                          "Join tool workers after lifetime cancellation before reclaiming the workspace.",
-	"harness_agent.go:Close:self.summaries.Wait()":                             "Join the canceled provisional summary after the owning turn has stopped.",
+	"harness_agent.go:closeAgent:self.jobs.workers.Wait()":                     "Join tool workers after lifetime cancellation before reclaiming the workspace.",
+	"harness_agent.go:closeAgent:self.summaries.Wait()":                        "Join the canceled provisional summary after the owning turn has stopped.",
 	"harness_job.go:runJobCall:<-job.foreground":                               "Receive the single tool result or K-21 and K-23 job receipt after admission.",
 	"harness_agent_wait.go:harnessAwaitTargets:group.Wait()":                   "Join K-32 target listeners after cancellation.",
 	"harness_agent_wait.go:harnessAwaitTargets:<-watches.Done()":               "Cancel a detached K-32 listener when the waiter settles.",
@@ -48,14 +48,14 @@ var harnessWaitExceptions = map[string]string{
 	"agents_work_activity.go:relayInferenceWork:range events":                  "Relay the provider or summary stream until its terminal receipt.",
 	"agents_work_activity.go:relayInferenceWork:relay.Wait()":                  "Join the provider or summary stream before reading the terminal receipt.",
 	"harness_turn.go:call:stream.waitingCalls.Wait()":                          "Join K-20 event publications after receiving the response.",
-	"harness_agent.go:Close:self.parkedWorkers.Wait()":                         "Join approved actions before deleting the workspace.",
+	"harness_agent.go:closeAgent:self.parkedWorkers.Wait()":                    "Join approved actions before deleting the workspace.",
 	"harness_wait.go:renderHarnessWait:event.Wait()":                           "Decode the event record without waiting.",
 	"harness.go:run:<-self.queue":                                              "The event dispatcher sleeps between publications.",
 	"harness.go:run:<-self.done":                                               "Unsubscribe ends the dispatcher.",
 	"harness.go:run:<-self.graceful":                                           "Drain publications at shutdown.",
 	"harness_agent.go:WaitForIdle:<-idle":                                      "The public observer waits for a prompt. Native agent_wait has its own row.",
 	"harness_agent.go:WaitForIdle:<-ctx.Done()":                                "Caller cancellation of the public observer.",
-	"harness_agent.go:Close:<-idle":                                            "Teardown joins the agent before deleting its workspace.",
+	"harness_agent.go:closeAgent:<-idle":                                       "Teardown joins the agent before deleting its workspace.",
 	"harness_agent.go:waitWorkClosed:<-done":                                   "Teardown joins the final work publication.",
 	"harness_daemon.go:harnessDaemonMethods:<-read.changed":                    "An external listener long-polls its event cursor.",
 	"harness_daemon.go:harnessDaemonMethods:<-timeout":                         "Long-poll expiry returns the current cursor.",
@@ -90,6 +90,7 @@ func harnessWaitFindings(path string, fileSet *token.FileSet, file *ast.File) []
 		if !ok || fn.Body == nil || path == "harness_wait.go" && fn.Name.Name == "Wait" {
 			continue
 		}
+		lifecycle := harnessLifecycleWaits(path, fileSet, fn)
 		polls := map[ast.Node]bool{}
 		// A range over a channel contains an implicit receive. Inspect the
 		// declaration too, so this covers both parameters and local channels.
@@ -159,7 +160,7 @@ func harnessWaitFindings(path string, fileSet *token.FileSet, file *ast.File) []
 				expression = astExpressionText(fileSet, node)
 			}
 			key := path + ":" + fn.Name.Name + ":" + expression
-			if harnessWaitExceptions[key] == "" {
+			if !lifecycle[node] && harnessWaitExceptions[key] == "" {
 				findings = append(findings, fmt.Sprintf("%s:%d: %s in %s must use Harness.Wait", path, fileSet.Position(node.Pos()).Line, expression, fn.Name.Name))
 			}
 			return true

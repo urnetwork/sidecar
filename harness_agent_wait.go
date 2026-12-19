@@ -72,22 +72,24 @@ func harnessAgentWaitSet(ctx context.Context, tool *harnessAgentTool, call *Harn
 
 // Exactly the captured runs can satisfy this wait. A prompt started on a
 // target afterward gets a different idle channel. Cancel remaining watches
-// on the first result for any and on timeout for either mode.
-func harnessAwaitTargets(ctx context.Context, caller *harnessAgent, callId string, targets []harnessAgentWaitTarget, mode string, timeout time.Duration) {
+// on the first result for any and on timeout for either mode. The set
+// timeout returns partial results. Cancellation and earlier run limits
+// stay distinguishable to callers that must stop all unfinished children.
+func harnessAwaitTargets(ctx context.Context, caller *harnessAgent, callId string, targets []harnessAgentWaitTarget, mode string, timeout time.Duration) (time.Time, error) {
 	deadline := caller.harness.clock.Now().Add(timeout)
 	pending := []harnessAgentWaitTarget{}
 	for _, target := range targets {
 		select {
 		case <-target.idle:
 			if mode == "any" {
-				return
+				return deadline, nil
 			}
 		default:
 			pending = append(pending, target)
 		}
 	}
 	if timeout <= 0 || len(pending) == 0 {
-		return
+		return deadline, nil
 	}
 	watches, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
@@ -110,7 +112,7 @@ func harnessAwaitTargets(ctx context.Context, caller *harnessAgent, callId strin
 			}
 		})
 	}
-	_ = caller.harness.Wait(ctx, &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, On: "requested agents", AgentId: caller.id, RunId: caller.run.Id(), CallId: callId, Deadline: deadline}, ready, nil)
+	return deadline, caller.harness.Wait(ctx, &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, On: "requested agents", AgentId: caller.id, RunId: caller.run.Id(), CallId: callId, Deadline: deadline}, ready, func() error { return nil })
 }
 
 // Copy a settled answer and install all of its marks before the parent may read it.
