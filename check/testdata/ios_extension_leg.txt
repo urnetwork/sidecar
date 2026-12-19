@@ -16,11 +16,15 @@ acl_compile_implicit_tags.go
 acl_compile_targets.go
 acl_compute_block.go
 acl_compute_block_compile.go
+acl_compute_devices.go
 acl_compute_eval.go
 acl_compute_features.go
 acl_compute_listeners.go
 acl_compute_predicates.go
+acl_compute_requested.go
+acl_compute_residency.go
 acl_compute_resources.go
+acl_compute_ssh.go
 acl_consent.go
 acl_eval.go
 acl_evs.go
@@ -65,6 +69,7 @@ bridge_address_derive.go
 bridge_community_paired.go
 bridge_compile.go
 bridge_compile_grants.go
+bridge_compile_harness.go
 bridge_compile_listeners.go
 bridge_compile_local.go
 bridge_compile_rows.go
@@ -341,6 +346,7 @@ record_pin_session.go
 record_pins.go
 record_pins_other.go
 record_presence.go
+record_program_runner.go
 record_reader.go
 record_receipt.go
 record_redact.go
