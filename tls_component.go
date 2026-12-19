@@ -937,6 +937,7 @@ func newTlsListener(ctx context.Context, frontArgs *TlsFrontArgs, registration t
 	args.Settings = settings
 	args.Listener = &tlsListenerFrontListener{tlsListenRegistration: registration, listener: self}
 	args.DialTarget = self.handOff
+	args.VisitorTokenInProcess = true
 	front, err := NewTlsFront(ctx, &args)
 	if err != nil {
 		return nil, err

@@ -6,7 +6,7 @@
 //
 //	1  421 unless its Host, :authority and target are the SNI (tls_http_origin.go)
 //	2  /.well-known/ur/ is the front's: the callback, members-device's device step, the link, the notice, the
-//	   visitor tokens' JWKS (tls_visitor_token.go) and the top-up page (tls_charge_bind.go), the last two serving on
+//	   retired visitor JWKS (always 404) and the top-up page (tls_charge_bind.go), the last two reserved on
 //	   every route and audience; anything else under it is 404, and none of it reaches the service
 //	3  the audience check on the request's counted cookies (tls_audience.go): under a sign-in audience a required
 //	   route without a session reaches edge login or 401 and nothing else, an optional route passes either way and a
@@ -182,6 +182,8 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	verdict := self.front.audience.checkHttp(r, conn, view)
+	authority := tlsVisitorGrant(verdict.grant, self.front.clock.Now())
+	self.front.tokens.reconcile(authority, nil, false)
 	switch verdict.outcome {
 	case tlsAudiencePassed:
 	case tlsAudienceLogin:
@@ -232,7 +234,13 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	handler := self.front.target.Handler
 	if handler == nil && verdict.pass.session != nil {
-		token, err := self.front.tokens.token(tlsEdgeLoginOrigin(conn), verdict.pass.session, verdict.pass.route, verdict.pass.charged, self.front.clock.Now())
+		now := self.front.clock.Now()
+		origin := tlsEdgeLoginOrigin(conn)
+		if authority == (tlsVisitorAuthority{}) || self.front.visitorAuthority(origin, now) != authority {
+			tlsHttpAnswer(w, http.StatusServiceUnavailable)
+			return
+		}
+		token, err := self.front.tokens.token(origin, verdict.pass.session, verdict.pass.route, verdict.pass.charged, now, authority)
 		if err != nil {
 			tlsHttpAnswer(w, http.StatusServiceUnavailable)
 			return
@@ -327,33 +335,11 @@ func (self *tlsHttpFront) serveFrontPath(w http.ResponseWriter, r *http.Request,
 	case tlsNoticePath:
 		self.notice.accept(w, r, view)
 	case tlsVisitorTokenJwksPath:
-		self.serveJwks(w, r, conn)
+		tlsHttpAnswer(w, http.StatusNotFound)
 	case tlsTopUpPath:
 		self.front.charges.topUp(w, r)
 	default:
 		tlsHttpAnswer(w, http.StatusNotFound)
-	}
-}
-
-// GET /.well-known/ur/jwks.json, on every route and audience: the key this device signs the origin's visitor tokens
-// with (tls_visitor_token.go).
-func (self *tlsHttpFront) serveJwks(w http.ResponseWriter, r *http.Request, conn *TlsFrontConn) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		tlsHttpAnswer(w, http.StatusMethodNotAllowed)
-		return
-	}
-	jwks, err := self.front.tokens.jwks(tlsEdgeLoginOrigin(conn))
-	if err != nil {
-		tlsHttpAnswer(w, http.StatusServiceUnavailable)
-		return
-	}
-	header := w.Header()
-	header.Set("Content-Type", "application/json")
-	header.Set("Cache-Control", "no-store")
-	header.Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodGet {
-		w.Write(jwks)
 	}
 }
 

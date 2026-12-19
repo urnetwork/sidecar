@@ -158,8 +158,13 @@ func newTlsEdgeLogin(front *TlsFront, issuerUrl string, client *http.Client) *tl
 // host, though cookies do not tell ports apart. The port is the target name's, one of tlsedge's four by the name's
 // grammar (ParseSocketName), written unless it is 443.
 func tlsEdgeLoginOrigin(conn *TlsFrontConn) string {
-	origin := "https://" + conn.ServerName()
-	if port := conn.front.target.port(); port != tlsEdgeLoginBarePort {
+	return tlsEdgeLoginOriginFor(conn.ServerName(), conn.front.target.port())
+}
+
+// The same canonical HTTPS origin for a configured listener or custom name.
+func tlsEdgeLoginOriginFor(serverName string, port uint16) string {
+	origin := "https://" + serverName
+	if port != tlsEdgeLoginBarePort {
 		origin += ":" + strconv.Itoa(int(port))
 	}
 	return origin

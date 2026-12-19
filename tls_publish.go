@@ -911,7 +911,7 @@ type TlsPublishArgs struct {
 	ClientNames func() ([]string, error)
 	// The daemon's API and MCP ports on this host.
 	DaemonPorts func() []int
-	// Where raw links' client-certificate files go: a directory only this user reads.
+	// Private per-network TLS directory for raw links' client certificates and visitor service keys.
 	ClientCertificateDirectory string
 	// Records a probe's refusal. nil records none.
 	RecordProbeRefusal func(refusal TlsProbeRefusal)
@@ -1094,11 +1094,18 @@ func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFron
 		listener.Close()
 		return nil, ErrTlsComponentAbsent
 	}
+	var visitorConfig *ConfigClient
+	if follower := sidecar.ConfigFollower(); follower != nil {
+		visitorConfig = follower.Client()
+	}
+	directory, _ := self.clientCertificateDirectory()
 	front, err := NewTlsFront(component.ctx, &TlsFrontArgs{
-		Target:    target,
-		Listener:  listener,
-		NetworkId: networkId,
-		SidecarId: sidecarId,
+		VisitorTokenDirectory: directory,
+		visitorConfig:         visitorConfig,
+		Target:                target,
+		Listener:              listener,
+		NetworkId:             networkId,
+		SidecarId:             sidecarId,
 		Policy: NewTlsFrontConfigPolicyWithLocal(sidecarId, func() *ConfigState {
 			state, err := sidecar.configState()
 			if err != nil {
