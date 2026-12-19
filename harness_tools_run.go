@@ -35,6 +35,7 @@ type harnessCallResult struct {
 	// Only a successfully marked native result has this execution witness.
 	taintJob    *harnessJob
 	files       *fileCallActivity
+	readResult  bool
 	resumeError error
 	// A command's actual built-in for retention, redaction and billing.
 	commandTool string
@@ -153,6 +154,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	durationMs := self.harness.clock.Now().Sub(started).Milliseconds()
 	result.durationMs = &durationMs
 	result.authority = harnessContextEditAuthorityOf(call)
+	result.readResult = err == nil && call.tier == HarnessToolTierRead && result.authority == harnessContextEditOrdinary
 	if parked := (*harnessParkedError)(nil); errors.As(err, &parked) {
 		// §34.6: the call answers at once, and its result comes as a message once the person decides
 		answer := self.harness.parked.park(self, call, spec, tool, &resolvedCall, parked)
@@ -502,6 +504,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	}
 	timestampMs := self.harness.clock.Now().UnixMilli()
 	journaled := result.message(timestampMs, true)
+	journaled.readResult = result.readResult
 	if meter != nil {
 		journaled.object.set(harnessTurnMeterMember, meter)
 	}
@@ -531,6 +534,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if !result.keep {
 		shown = NewHarnessPiToolResultMessage(result.toolCall.Id, result.toolCall.Name,
 			[]*HarnessPiBlock{NewHarnessPiTextBlock(result.text)}, result.details, result.isError, timestampMs)
+		shown.readResult = result.readResult
 		if meter != nil {
 			shown.object.set(harnessTurnMeterMember, meter)
 		}

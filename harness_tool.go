@@ -363,8 +363,6 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if err := call.waitForFileEdit(ctx, tool, args); err != nil {
 		return nil, err
 	}
-	ctx, done := harnessObserveToolWork(ctx, call)
-	defer done()
 	if tier == HarnessToolTierOutward {
 		call.gated.Store(true)
 		outward, ok := tool.(HarnessOutwardTool)
@@ -395,6 +393,8 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 			return nil, err
 		}
 	}
+	ctx, done := harnessObserveToolWork(ctx, call)
+	defer done()
 	result, err := tool.Execute(harnessCallContext(ctx, call), call.toolCallId, args, update)
 	if call.parkedRequest != nil {
 		return nil, call.parkedRequest

@@ -192,6 +192,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		}
 	}
 	ended := NewHarnessAgentEndEvent(newMessages, false)
+	if self.parent == nil {
+		if waits := self.workActivity.resultWaits(); len(waits) != 0 {
+			ended.SetField("longWaits", waits)
+		}
+	}
 	// what the run left open (§36.10's result, §7.6): a run that ended otherwise is checked now
 	leftOpen := self.threadsLeftOpen(newMessages, end)
 	self.stateLock.Lock()
@@ -341,6 +346,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					}
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
+				self.deliverBatchReminder(ctx, newMessages)
 				self.deliverGraphReminder(ctx, newMessages)
 				self.deliverWorkPlanReminder(ctx, newMessages)
 				var end *harnessRunEnd

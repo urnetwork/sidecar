@@ -49,7 +49,7 @@ const (
 	harnessAgentLaunchDescription = "Launches a sub-agent in this Harness on a model from models_list, with instructions it starts on: " +
 		"name it for its task, give it the tools it needs (empty for its profile's set), and optionally a budget in USD per " +
 		"day, month and run, which comes out of yours. A model a rule refuses answers model_refused, one whose disclosure " +
-		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep. " + harnessDelegation
+		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep. " + harnessDelegation + " " + harnessBatchReminder + " " + harnessParallelGuidance
 	harnessAgentPromptDescription = "Sends an agent of this Harness a prompt, or with mode steer delivers it after its current turn, or with " +
 		"follow_up once it has no more work. A prompt to an agent at work is refused: steer or follow up instead."
 	harnessAgentWaitDescription = "Wait for agent or for agents with mode any or all. Return settled answers and those still working at timeout_ms (10 minutes by default). Answers from tainted runs remain untrusted."
@@ -112,7 +112,7 @@ func init() {
 			tier: HarnessToolTierWrite, execute: harnessAgentPromptCall},
 		{name: HarnessToolAgentWait, description: harnessAgentWaitDescription, schema: harnessAgentWaitSchema,
 			tier: HarnessToolTierRead, execute: harnessAgentWaitCall},
-		{name: HarnessToolJobRead, description: "Read output from your job, optionally starting at a one-based line.", schema: []byte(harnessJobReadSchema),
+		{name: HarnessToolJobRead, description: "Read output from your job, optionally starting at a one-based line. Never poll. Its result comes as a message.", schema: []byte(harnessJobReadSchema),
 			tier: HarnessToolTierRead, execute: harnessJobReadCall},
 		{name: HarnessToolJobWait, description: "Wait for any or all named jobs, returning completed results at the timeout.", schema: []byte(harnessJobWaitSchema),
 			tier: HarnessToolTierRead, execute: harnessJobWaitCall},

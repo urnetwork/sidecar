@@ -49,22 +49,26 @@ type harnessTimingKey struct {
 	provider string
 	model    string
 	band     harnessPromptBand
+	effort   InferEffort
 }
 
 // Classify a rendered request before either provider receives it.
 func harnessTiming(entry *InferCatalogEntry, tokens int64) harnessTimingKey {
-	key := harnessTimingKey{provider: entry.Provider, model: entry.Model}
+	return harnessTimingKey{provider: entry.Provider, model: entry.Model, effort: entry.DefaultEffort, band: harnessPromptBand(HarnessPromptSizeBand(tokens))}
+}
+
+// Share exactly the router's band boundaries with the benchmark probe.
+func HarnessPromptSizeBand(tokens int64) int {
 	switch {
 	case tokens < 8192:
-		key.band = harnessUnder8K
+		return int(harnessUnder8K)
 	case tokens < 32768:
-		key.band = harnessUnder32K
+		return int(harnessUnder32K)
 	case tokens <= 131072:
-		key.band = harnessThrough128K
+		return int(harnessThrough128K)
 	default:
-		key.band = harnessOver128K
+		return int(harnessOver128K)
 	}
-	return key
 }
 
 // Recent first-token times shared by this device's native router.
@@ -98,6 +102,13 @@ func (self *harnessTokenTimes) delay(key harnessTimingKey, entry *InferCatalogEn
 	if 0 < len(times) && settings.HedgeSampleCount <= len(times) {
 		slices.Sort(times)
 		return times[(95*len(times)-1)/100]
+	}
+	if entry.HarnessSettings != nil && entry.matchesPolicyModel() {
+		if row := entry.HarnessSettings.FirstTokenP95.For(key.effort); row != nil {
+			if ms := [...]int64{row.Under8K, row.Under32K, row.Through128K, row.Over128K}[key.band]; 0 < ms && ms <= int64((1<<63-1)/time.Millisecond) {
+				return time.Duration(ms) * time.Millisecond
+			}
+		}
 	}
 	if entry.Remote != nil && entry.Remote.FirstTokenP95 != nil {
 		figure := entry.Remote.FirstTokenP95

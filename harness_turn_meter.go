@@ -26,8 +26,9 @@ const (
 // usage event carry the same snapshot. ContextTokens is nil when the model
 // returned no usage. A nil BudgetLeft means no applicable balance was observed.
 type HarnessTurnMeter struct {
-	Hedges       uint64 `json:"hedges,omitempty"`
-	HedgeNanoUsd uint64 `json:"hedgeNanoUsd,omitempty"`
+	Parallel     *HarnessParallelMeter `json:"parallel,omitempty"`
+	Hedges       uint64                `json:"hedges,omitempty"`
+	HedgeNanoUsd uint64                `json:"hedgeNanoUsd,omitempty"`
 	// Turn remains cumulative for accounting. PromptTurn is the counter that the cap bounds.
 	PromptTurn       int                 `json:"promptTurn,omitempty"`
 	TurnCap          int                 `json:"turnCap,omitempty"`
@@ -71,7 +72,7 @@ func (self *HarnessPiMessage) TurnMeter() *HarnessTurnMeter {
 func harnessReadTurnMeter(raw json.RawMessage) *HarnessTurnMeter {
 	meter := &HarnessTurnMeter{}
 	if json.Unmarshal(raw, meter) != nil || meter.Turn == 0 || meter.ElapsedMs < 0 || meter.Stalled < 0 || meter.StallLimit < 0 ||
-		meter.PromptTurn < 0 || meter.TurnCap < 0 {
+		meter.PromptTurn < 0 || meter.TurnCap < 0 || !meter.Parallel.valid() {
 		return nil
 	}
 	switch meter.Billing {
@@ -146,9 +147,6 @@ func (self *HarnessTurnMeter) text(share bool) string {
 	if share {
 		cached += fmt.Sprintf(", %d%%", InferCacheHitPercent(self.RunCachedTokens, self.RunInputTokens))
 	}
-	if 0 < self.Hedges {
-		budget += fmt.Sprintf(" | hedges %d (%s)", self.Hedges, harnessMeterMoney(self.HedgeNanoUsd))
-	}
 	turn := strconv.FormatUint(self.Turn, 10)
 	if self.TurnCap > 0 {
 		if self.PromptTurn > 0 {
@@ -158,6 +156,12 @@ func (self *HarnessTurnMeter) text(share bool) string {
 	}
 	if self.Stalled > 0 && self.StallLimit > 0 {
 		elapsed += fmt.Sprintf(" | no progress %d of %d", self.Stalled, self.StallLimit)
+	}
+	if self.Parallel != nil {
+		elapsed += self.Parallel.text()
+	}
+	if 0 < self.Hedges {
+		elapsed += fmt.Sprintf(" | hedges %d (%s)", self.Hedges, harnessMeterMoney(self.HedgeNanoUsd))
 	}
 	return fmt.Sprintf(harnessMeterLinePrefix+"%s | context %s of %s | in %s (cached %s) out %s | %s%s | %s",
 		turn, contextText, harnessMeterTokens(self.ContextWindow, 0),
@@ -320,6 +324,7 @@ func harnessPiUsageOf(usage *InferUsage) *HarnessPiUsage {
 // What has been observed over the run, including compaction and failed calls.
 // An agent holds this under stateLock and restores it before opening the run.
 type harnessMeterAccounting struct {
+	previous     *HarnessParallelMeter
 	hedges       uint64
 	hedgeNanoUsd uint64
 	started      time.Time
@@ -429,6 +434,9 @@ func harnessRestoreMeter(nodes []*HarnessJournalNode) harnessMeterAccounting {
 			// A settled result is also a durable checkpoint. It can carry
 			// paid usage whose separate retry or compaction node was lost.
 			if settled := message.TurnMeter(); settled != nil {
+				if settled.Parallel != nil && meter.turns <= settled.Turn {
+					meter.previous = settled.Parallel
+				}
 				meter.turns = max(meter.turns, settled.Turn)
 				meter.hedges = max(meter.hedges, settled.Hedges)
 				meter.hedgeNanoUsd = max(meter.hedgeNanoUsd, settled.HedgeNanoUsd)
@@ -458,7 +466,8 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	self.stateLock.Unlock()
 	settled := &HarnessTurnMeter{
 		Turn: meter.turns, PromptTurn: promptTurn, TurnCap: max(0, self.turnCap()), ContextWindow: response.ContextWindow, Billing: response.Billing,
-		Hedges: meter.hedges, HedgeNanoUsd: meter.hedgeNanoUsd,
+		Parallel: self.parallelMeter(at),
+		Hedges:   meter.hedges, HedgeNanoUsd: meter.hedgeNanoUsd,
 		RunInputTokens: meter.usage.InputTokens, RunCachedTokens: meter.usage.CachedTokens,
 		RunOutputTokens: meter.usage.OutputTokens, RunNanoUsd: meter.usage.ChargeNanoUsd,
 	}
@@ -494,6 +503,9 @@ func (self *harnessAgent) emitResponseUsage(model string, response *harnessRespo
 	usage := &HarnessUsage{Model: model, RunNanoUsd: response.RunNanoUsd, TurnMeter: meter}
 	if meter != nil {
 		usage.RunNanoUsd = meter.RunNanoUsd
+		usage.Parallel = meter.Parallel
+	} else {
+		usage.Parallel = self.parallelMeter(self.harness.clock.Now())
 	}
 	if call := response.Call; call != nil {
 		usage.InputTokens, usage.OutputTokens = call.InputTokens, call.OutputTokens

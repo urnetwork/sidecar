@@ -61,7 +61,7 @@ func newHarnessToolSetAdmission(set *harnessToolSet, strength HarnessStrength) *
 		}
 	} else if set != nil {
 		for index, name := range set.names {
-			request.Tools = append(request.Tools, &InferTool{Name: name, Schema: harnessJobSchema(set.tools[index])})
+			request.Tools = append(request.Tools, &InferTool{Name: name, Schema: set.schema(set.tools[index])})
 		}
 	}
 	return newHarnessToolAdmission(request, strength)

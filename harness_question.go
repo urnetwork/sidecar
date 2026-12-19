@@ -464,7 +464,7 @@ func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn h
 		}
 		return record.Resolution.toolResult(), nil
 	}
-	asynchronous := call.agent != nil && self.harness.settings.AskAndContinue && turn.recovered == nil
+	asynchronous := call.agent != nil && self.harness.settings.AskAndContinue && call.agent.controls.AskAndContinue.enabled(true) && turn.recovered == nil
 	if !asynchronous {
 		resumeWork := harnessObserveWorkWait(ctx, request.RunId, request.AgentId,
 			"waiting for an answer", AgentWorkAttentionQuestion, request.Id.String())

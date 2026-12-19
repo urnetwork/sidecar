@@ -190,6 +190,8 @@ type HarnessPiMessage struct {
 	toolAdmission *harnessToolAdmission
 	// Results already running when this response finished. Never serialized.
 	earlyReads []*harnessEarlyRead
+	// Only an admitted native read may count toward a batching reminder.
+	readResult bool
 }
 
 // A user message: content a string, or blocks where there are images (the text first).
@@ -498,6 +500,7 @@ func (self *HarnessPiMessage) UnmarshalJSON(data []byte) error {
 	self.object = object
 	self.toolAdmission = nil
 	self.earlyReads = nil
+	self.readResult = false
 	return nil
 }
 

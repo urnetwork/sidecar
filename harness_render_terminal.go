@@ -246,6 +246,26 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 				self.noteWithLock(prefix, "Problem reported: "+view.Title+mark)
 			}
 		}
+		var waits []HarnessWaitRecord
+		if event.Decode("longWaits", &waits) {
+			for _, wait := range waits {
+				if wait.DurationMs >= (2 * time.Minute).Milliseconds() {
+					self.noteWithLock(prefix, fmt.Sprintf("Waited %s on %s", harnessWaitTime(wait.DurationMs), HarnessSanitizeLine(wait.On)))
+				}
+			}
+		}
+	case HarnessEventJobStart, HarnessEventJobUpdate, HarnessEventJobEnd:
+		job := HarnessSanitizeLine(harnessTerminalString(event, "job"))
+		tool := HarnessSanitizeLine(harnessTerminalString(event, "tool"))
+		state := harnessTerminalString(event, "status")
+		if reason := harnessTerminalString(event, "stopReason"); reason != "" {
+			state = reason
+		}
+		text := fmt.Sprintf("Job %s · %s · %s", job, tool, HarnessSanitizeLine(state))
+		if output := HarnessSanitizeLine(harnessTerminalString(event, "output")); output != "" {
+			text += " · " + output
+		}
+		self.noteWithLock(prefix, text)
 	case HarnessEventMessageStart:
 		if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
 			self.blocks = map[int]*harnessTerminalBlock{}

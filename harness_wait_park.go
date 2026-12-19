@@ -217,7 +217,7 @@ func newHarnessParkedCalls(harness *Harness) *harnessParkedCalls {
 // Reserve the last available place under the same lock that publishes a parked
 // call. Independent keys can wait on the person's decision at the same time.
 func (self *harnessParkedCalls) reserve(call *HarnessCall) bool {
-	if !self.harness.settings.ParkCalls {
+	if !self.harness.settings.ParkCalls || call.agent != nil && !call.agent.controls.ParkCalls.enabled(true) {
 		return false
 	}
 	if call.resumingTier != "" {
@@ -542,7 +542,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	}
 	transferred = true
 	var answer *harnessCallResult
-	if entry.dialog == nil && harnessJobEligible(entry.toolCall.Name) && self.harness.settings.JobForegroundLimit > 0 && self.harness.settings.JobConcurrentCount > 0 {
+	if entry.dialog == nil && harnessJobEligible(entry.toolCall.Name) && entry.agent.jobsEnabled() {
 		answer = entry.agent.runJobCall(ctx, entry.toolCall, entry.background, run)
 	} else {
 		answer = run(ctx, nil)
@@ -721,7 +721,11 @@ func renderHarnessParked(event *HarnessEvent) ([]string, error) {
 		return nil, ErrHarnessEventInvalid
 	}
 	if event.Type == HarnessEventCallParked {
-		return []string{fmt.Sprintf("Parked %s (%s): waiting on %s", call.ToolName, call.CallId, call.WaitingOn)}, nil
+		label := "Parked"
+		if call.ChangedFrom != nil {
+			label = "Changed · Parked"
+		}
+		return []string{fmt.Sprintf("%s %s (%s): waiting on %s", label, call.ToolName, call.CallId, call.WaitingOn)}, nil
 	}
 	return []string{fmt.Sprintf("Parked %s (%s): %s", call.ToolName, call.CallId, call.Outcome)}, nil
 }

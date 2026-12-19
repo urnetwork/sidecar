@@ -381,7 +381,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	strength := self.selectionStrength(resolution)
 	controls := self.selectedSettings(resolution)
 	skillText = self.withThreadGuidance(strength, controls, skillText)
-	toolSet, err := scheduled.toolSet(self.settings, self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
+	toolSet, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
