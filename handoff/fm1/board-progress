@@ -151,6 +151,12 @@ class Board:
                 raise ValueError(f"{path}: wrong lane {lid}")
             self.lanes[lid] = lane
             for i, item in enumerate(lane["items"]):
+                acceptance = item.get("acceptanceWaitFor", [])
+                if (not isinstance(acceptance, list)
+                        or any(not isinstance(dep, str) or dep.startswith("commit:") for dep in acceptance)
+                        or len(set(acceptance)) != len(acceptance)
+                        or any(name(dep) not in item.get("waitFor", []) for dep in acceptance)):
+                    raise ValueError(f"{lid}: acceptanceWaitFor requires distinct track names in waitFor")
                 for track in item.get("tracks") or [item["track"]]:
                     self.tracks[track] = self.status(track)
                     if not item.get("note", "").lstrip().startswith("Moved to lane"):
@@ -198,6 +204,18 @@ class Board:
             except (ValueError, OSError):
                 return False
         return True
+
+    def accepted(self, dep):
+        """An explicit legacy verification needs evidence. Local landings need separate review."""
+        report = self.verification()
+        if self.status(dep) == "verified":
+            if dep.casefold() in self.local_members or "QD-2204" in self.records[dep].get("line", ""):
+                return False
+            try:
+                return self.verify(dep) == "verified"
+            except (ValueError, OSError):
+                return False
+        return dep in report["accepted"]
 
     def projection(self, dep):
         """A private pin is a candidate input. It never satisfies the delivery condition."""
@@ -247,10 +265,8 @@ class Board:
                 continue
             item = self.lanes[lid]["items"][i]
             acceptance = item.get("acceptanceWaitFor", [])
-            if not isinstance(acceptance, list) or not set(acceptance) <= set(item.get("waitFor", [])):
-                raise ValueError(f"{lid}: acceptanceWaitFor must be a subset of waitFor")
             waits = [d for d in item.get("waitFor", []) if not self.ready(d)
-                     or d in acceptance and d not in self.verification()["accepted"]]
+                     or d in acceptance and not self.accepted(d)]
             required = item.get("implementationWaitFor")
             if required is not None and (not isinstance(required, list)
                                          or any(dep not in item.get("waitFor", []) for dep in required)):
@@ -310,12 +326,13 @@ class Board:
                 result["errors"][track] = str(error)
         return result
 
-    def verification(self):
-        """Report the separate QD-2204 evidence without changing board statuses or granting acceptance."""
-        if hasattr(self, "verification_report"):
+    def verification(self, draft=None):
+        """Read QD-2204 evidence or draft one independent review. Neither writes a receipt."""
+        if draft is None and hasattr(self, "verification_report"):
             return self.verification_report
         scope = self.root / ".stack/scratch"
         outstanding, accepted, reconcile, attempts = set(), set(), {}, {}
+        histories, groups, proposed = {}, {}, {}
 
         def check(ok, message):
             if not ok:
@@ -325,13 +342,25 @@ class Board:
             check(path.is_file() and not path.is_symlink(), f"missing or linked {path.name}")
             return hashlib.sha256(path.read_bytes()).hexdigest()
 
-        def check_landing(folder, track, ticket, members):
+        def receipt(path):
+            def fields(pairs):
+                data = dict(pairs)
+                check(len(data) == len(pairs), f"duplicate fields in {path.name}")
+                return data
+
+            check(path.is_file() and not path.is_symlink(), f"missing or linked {path.name}")
+            data = json.loads(path.read_text(), object_pairs_hook=fields)
+            check(isinstance(data, dict), f"invalid {path.name}")
+            return data
+
+        def check_landing(folder, track, ticket, members, landing):
             heads = ticket["targets"]
             check(ticket["decision"] == "QD-2204" and ticket["local_only"] is True
                   and ticket["verified"] is False and ticket["track"] == track and heads, "wrong pending record")
+            check(isinstance(ticket["pending"], str) and ticket["pending"].strip(), "missing obligations")
             archive = folder / "backups.json"
             check(digest(archive) == ticket["backups_sha256"], "backup digest changed")
-            backups = read(archive)
+            backups = receipt(archive)
             check(heads.keys() == backups.keys(), "missing repo")
             for repo, head in heads.items():
                 base = backups[repo]["before"]["revision"]
@@ -343,8 +372,6 @@ class Board:
                           and git(self.root / name(repo), "rev-parse", ref, ref + "^{tree}") == [rev, item["tree"]],
                           f"{repo} backup mismatch")
                 check(ancestor(self.root, repo, base, head) and ancestor(self.root, repo, head), f"{repo} ancestry")
-            digest(folder / "landed.json")
-            landing = read(folder / "landed.json")
             log = folder.parent / "land-1.log" if "members" in ticket else folder / "track-land.log"
             check(landing["receipt"] == digest(folder / "pending.json") and landing["log"] == digest(log)
                   and landing["targets"] == heads and landing["track"] == track and landing["local"] is True
@@ -358,26 +385,40 @@ class Board:
         def review(folder, track, ticket, members):
             base = folder / "attempts"
             observed, successes = {}, set()
-            if base.exists():
+            if base.exists() or base.is_symlink():
                 check(base.is_dir() and not base.is_symlink(), "unexpected attempt path")
+                identities = set()
                 for step in sorted(base.iterdir()):
                     key = name(step.name)
-                    check(step.is_dir() and not step.is_symlink(), "invalid attempt")
+                    check(step.is_dir() and not step.is_symlink() and key.casefold() not in identities,
+                          "invalid or duplicate attempt")
+                    identities.add(key.casefold())
                     result = step / "result.json"
                     if result.is_file():
                         observed[key] = dict(result=digest(result), log=digest(step / "output.log"))
-                        record = read(result)
-                        if record.get("state") == "finished" and type(record.get("exit")) is int and record["exit"] == 0:
-                            successes.add(key)
+                        record = receipt(result)
+                        if record.get("state") == "finished":
+                            check(type(record.get("exit")) is int, "invalid exit")
+                            if record["exit"] == 0:
+                                successes.add(key)
+                        else:
+                            check(record.get("state") == "incomplete" and record.get("exit") is None,
+                                  "unresolved attempt")
                     else:
                         observed[key] = None
             attempts[track] = dict(successful=sorted(successes), other=sorted(observed.keys() - successes),
                                    original=ticket["pending"])
             verdict = folder / "accepted.json"
-            if not verdict.exists():
+            if draft and draft[0] == track:
+                check(not verdict.exists() and not verdict.is_symlink(), "preserve existing verdict first")
+                proof = dict(verified=True, track=track, members=members, targets=ticket["targets"],
+                             receipt=digest(folder / "pending.json"), landing=digest(folder / "landed.json"),
+                             attempts=observed, full=draft[1], coverage=draft[2])
+                proposed[track] = proof
+            elif verdict.exists() or verdict.is_symlink():
+                proof = receipt(verdict)
+            else:
                 return False
-            check(not verdict.is_symlink(), "linked verdict")
-            proof = read(verdict)
             check(proof["verified"] is True and proof["track"] == track
                   and proof["receipt"] == digest(folder / "pending.json")
                   and proof["landing"] == digest(folder / "landed.json") and proof["members"] == members
@@ -397,14 +438,29 @@ class Board:
                 check(not folder.is_symlink(), "linked evidence directory")
                 if not (folder / "pending.json").exists() and not (folder / "landed.json").exists():
                     continue
-                digest(folder / "pending.json")
-                ticket = read(folder / "pending.json")
+                # Retain claims even if one of the two documents is missing or corrupt.
+                documents = {}
+                for filename in ("pending.json", "landed.json"):
+                    try:
+                        document = receipt(folder / filename)
+                        documents[filename] = document
+                        claims = document.get("members", [track])
+                        if isinstance(claims, list):
+                            for member in claims:
+                                if isinstance(member, str):
+                                    histories.setdefault(member.casefold(), set()).add(track)
+                    except (ValueError, OSError) as error:
+                        reconcile[track] = str(error)
+                if track in reconcile:
+                    continue
+                ticket = documents["pending.json"]
                 members = ticket.get("members", [track])
-                check(isinstance(members, list) and members and len(set(members)) == len(members)
-                      and all(name(member) for member in members), "bad membership")
+                check(isinstance(members, list) and members
+                      and len({name(m).casefold() for m in members}) == len(members), "bad membership")
                 local = {m for m in members if self.status(m) == "landed"}
+                groups[track] = local
                 try:
-                    check_landing(folder, track, ticket, members)
+                    check_landing(folder, track, ticket, members, documents["landed.json"])
                     if review(folder, track, ticket, members):
                         accepted.update(local)
                         local = set()
@@ -412,6 +468,17 @@ class Board:
                     outstanding.update(local)
             except (ValueError, OSError, KeyError, AttributeError, TypeError, subprocess.CalledProcessError) as error:
                 reconcile[track] = str(error)
+        # A second record claiming the same member makes the entire group ambiguous.
+        for owners in histories.values():
+            if len(owners) > 1:
+                for owner in owners:
+                    reconcile[owner] = "overlapping verification records"
+                    outstanding.update(groups.get(owner, []))
+        if draft:
+            check(draft[0] in proposed and draft[0] not in reconcile,
+                  reconcile.get(draft[0], "no matching review"))
+            return proposed[draft[0]]
+        self.local_members = set(histories)
         # Losing a side record must not erase a local landing from the pending count.
         for path in sorted((self.state / "status").glob("*.json")):
             member = path.stem
@@ -584,6 +651,8 @@ def main():
     cli.add_argument("--role", choices=ROLES, help="print an explicit dedicated assignment with --codex")
     cli.add_argument("--pipeline", action="store_true",
                      help="group remaining tracks by receipt and queue evidence")
+    cli.add_argument("--draft-acceptance", nargs=3, metavar=("TRACK", "FULL", "COVERAGE"),
+                     help="print a proposed verifier receipt for review without writing it")
     cli.add_argument("--verification", action="store_true",
                      help="show local landings awaiting separate verification")
     cli.add_argument("--implementation", nargs="?", const=True, metavar="REVIEW.json",
@@ -593,6 +662,14 @@ def main():
     cli.add_argument("--watch", type=int, metavar="SECONDS", help="refresh periodically")
     cli.add_argument("--wait-minutes", type=int, default=0, help="wait for ready work within --lane")
     args = cli.parse_args()
+    if args.draft_acceptance:
+        if any(v for k, v in vars(args).items() if k not in {"root", "draft_acceptance"}):
+            cli.error("--draft-acceptance takes only --root")
+        try:
+            print(json.dumps(Board(args.root).verification(args.draft_acceptance), indent=2))
+        except ValueError as error:
+            cli.error(str(error))
+        return
     if args.verification and any((args.audit, args.verify, args.codex, args.lane)):
         cli.error("--verification is a progress report")
     if args.implementation and any((args.audit, args.verify, args.codex, args.lane, args.watch)):

@@ -45,7 +45,9 @@ Both Codex and the lane adapters identify provisional work. Start implementation
 
 ### Verify local deliveries separately
 
-Apply [QD-2204 and QD-2205](LANES.md#local-landing-and-acceptance-qd-2204-and-qd-2205) to every prepared queue entry. Use `board-progress --bar --verification` for the live counts and `--json --verification` for named records. Board members and supplemental deliveries appear separately. Review each reconciliation warning and incomplete attempt. This read-only report leaves the queue, current statuses and delivery totals unchanged. List explicit acceptance prerequisites in `acceptanceWaitFor` as a subset of `waitFor` where required. A local landing releases ordinary source dependencies after checking receiving ancestry.
+Apply [QD-2204 and QD-2205](LANES.md#local-landing-and-acceptance-qd-2204-and-qd-2205) to every prepared queue entry. Use `board-progress --bar --verification` for the live counts and `--json --verification` for named records. Board members and supplemental deliveries appear separately. Review each reconciliation warning and incomplete attempt. This read-only report leaves the queue, current statuses and delivery totals unchanged. A local landing releases ordinary source dependencies after checking receiving ancestry.
+
+Use `acceptanceWaitFor` only for explicit acceptance dependencies. List distinct track names already in `waitFor`. A legacy `verified` status needs its recorded evidence, including receiving ancestry for any commits. A local landing needs its independent acceptance receipt. Keep `commit:REPO:REV` in `waitFor` for ancestry. To require acceptance as well, add the responsible track to both lists.
 
 Keep one `verification-QD2204/` directory in the named batch or direct track’s scratch. Preserve immutable originals and record subsequent attempts separately.
 
@@ -56,6 +58,16 @@ Keep one `verification-QD2204/` directory in the named batch or direct track’s
 | landed.json | Same track, targets and member order, local true, verified false, receipt digest of pending.json and log digest of the batch’s land-1.log or direct track-land.log. Reconcile actual revisions with the receiving branch and board. |
 | attempts/NAME/ | Preserve each original command, pinned inputs, result.json and output.log. Link the recorded coverage to the exact candidate and any corrective follow-up. Existing full evidence can be referenced by the final review. |
 | accepted.json | After independent review only, record track, members, targets, receipt and landing digests, verified true, coverage summary, full review attempt name under full and every attempt under attempts with result and log SHA-256. The named review needs a terminal finished exit 0 and evidence. |
+
+The verifier preserves each check-run result and log in a fresh attempt directory. Include previous failures, their corrective follow-ups and the final full review. For a lost reporter, retain the logs and the reconciled `incomplete` status without assigning an exit. Preserve the actual replacement evidence separately. Keep running work open.
+
+After independent review, draft the receipt outside the ledger. Use the actual batch or direct track, successful full review directory name and a coverage summary referencing exact evidence.
+
+```sh
+"$F/board-progress" --draft-acceptance "$track" "$full" "$coverage" > "$fresh_review"
+```
+
+The command emits JSON only. Check the draft against every obligation, including prior failures, corrected inputs, companions, both profiles, selectors and the final pass. Only the responsible verifier publishes the reviewed file as `accepted.json` in the same ledger and confirms the result with `--json --verification`. Preserve any stale verdict separately before a replacement review. Missing, malformed or overlapping histories require reconciliation. Leave the queue and status entries unchanged.
 
 An exit code alone cannot establish coverage. Review every obligation on the exact original and corrected inputs before recording acceptance. Preserve superseded evidence and failed attempts. Further work or receipt drift reopens verification. A named direct fix outside the board has no board members and appears only in the supplemental count.
 

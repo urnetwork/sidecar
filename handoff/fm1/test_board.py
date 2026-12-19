@@ -368,6 +368,54 @@ class BoardTest(unittest.TestCase):
             self.assertIn("child", data["reconcile"])
             self.assertIn("extra", data["reconcile"])
 
+    def test_verification_legacy_and_commit_dependencies(self):
+        """A legacy verified result needs its evidence. A commit only proves ancestry."""
+        item = dict(track="move", kind="inventory", waitFor=["head"], acceptanceWaitFor=["head"])
+        self.lane("02-active", [dict(track="head", kind="component", tracks=["head", "child"]), item])
+        self.assertEqual(board(self.root).work("02-active")[-1]["waitFor"], [])
+        record(self.status, "head", "verified", "missing pin", "sample@" + "7"*40)
+        self.assertEqual(board(self.root).work("02-active")[-1]["waitFor"], ["head"])
+        item["acceptanceWaitFor"] = item["waitFor"] = ["commit:sample:" + "7"*40]
+        self.lane("02-active", [item])
+        with self.assertRaisesRegex(ValueError, "track names"):
+            board(self.root)
+
+    def test_verification_duplicate_history(self):
+        """An overlapping receipt invalidates the group even when both include real pins."""
+        folder, review, write, git = self.local_receipt()
+        attempt = folder / "attempts/two"
+        review["attempts"]["two"] = dict(
+            result=write(attempt / "result.json", dict(state="finished", exit=0)),
+            log=write(attempt / "output.log", "full review"))
+        write(folder / "accepted.json", review)
+        other = folder.parents[1] / "land-batch-2" / folder.name
+        pending = json.loads((folder / "pending.json").read_text())
+        write(other / "pending.json", dict(pending, track="land-batch-2", members=["child"]))
+        data = board(self.root).verification()
+        self.assertEqual(data["accepted"], [])
+        self.assertEqual(data["pending"], ["child"])
+        self.assertEqual(data["supplemental"], ["extra"])
+        self.assertIn("land-batch-1", data["reconcile"])
+        self.assertIn("land-batch-2", data["reconcile"])
+
+    def test_verification_read_only_review(self):
+        """Draft reviewed evidence without granting acceptance or dropping a failed attempt."""
+        folder, review, write, git = self.local_receipt()
+        for key, code in (("one", 1), ("two", 0)):
+            step = folder / "attempts" / key
+            review["attempts"][key] = dict(result=write(step / "result.json", dict(state="finished", exit=code)),
+                                            log=write(step / "output.log", "failed" if code else "checked all"))
+        args = ("land-batch-1", "two", review["coverage"])
+        self.assertEqual(json.loads(self.dispatch("--draft-acceptance", *args)), review)
+        self.assertFalse((folder / "accepted.json").exists())
+        self.assertEqual(board(self.root).verification()["accepted"], [])
+        with self.assertRaises(ValueError):
+            board(self.root).verification(("land-batch-1", "one", "wrong attempt"))
+        for raw in ['{"state":"finished","exit":1,"exit":0}', '{"state":"running"}', '{"state":"finished","exit":false}']:
+            review["attempts"]["one"]["result"] = write(folder / "attempts/one/result.json", raw)
+            write(folder / "accepted.json", review)
+            self.assertEqual(board(self.root).verification()["accepted"], [])
+
     def test_verification_explicit_proof_and_failed_attempts(self):
         folder, review, write, git = self.local_receipt()
         path = self.lanes / "02-active.json"
