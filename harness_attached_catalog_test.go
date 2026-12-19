@@ -42,6 +42,9 @@ func TestAttachedModelListing(t *testing.T) {
 		t.Fatal("lost policy refusal")
 	}
 	offer.stale = true
+	if rows("", true)[0].Unavailable != "model_refused" {
+		t.Fatal("a closed session hid a policy refusal")
+	}
 	if rows("", false)[0].Unavailable != "session closed" {
 		t.Fatal("revived stale offer")
 	}

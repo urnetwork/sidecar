@@ -34,10 +34,10 @@ func attachedModelRows(choices []*AttachedModelChoice, provider string, allowed 
 			entry.Efforts = append(entry.Efforts, InferEffort(effort))
 		}
 		switch {
-		case choice.Closed:
-			entry.Unavailable = "session closed"
 		case allowed(choice.Binary) != nil:
 			entry.Unavailable = "model_refused"
+		case choice.Closed:
+			entry.Unavailable = "session closed"
 		case choice.Disclosure == nil:
 			entry.Unavailable = "disclosure_required"
 		}
