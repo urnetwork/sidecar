@@ -73,7 +73,7 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		}
 		// Only the authenticated SSH endpoint supplies this target from
 		// a current device or sponsor admission. Listing alone grants no sample.
-		if args.target != (Id{}) && (header.Origin.Kind == HarnessOriginPerson || sshDeviceRunHosts(args.Link, header.Origin)) {
+		if sshJoinedRun(args.Link) == (Id{}) && args.target != (Id{}) && (header.Origin.Kind == HarnessOriginPerson || sshDeviceRunHosts(args.Link, header.Origin)) {
 			id := args.target
 			server.AllowHosts(func(ctx context.Context, link HarnessAttachLink, peer Id, target *Harness) error {
 				if target != self || self.hosts == nil || link != args.Link || peer != header.SidecarId ||
@@ -115,6 +115,7 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		defer stop()
 	}
 	session := *args
+	session.sessionId = sessionId
 	session.receivingAgent = agent
 	session.Settings = self.Settings()
 	session.Authorize = func(ctx context.Context, link HarnessAttachLink, peer Id) error {

@@ -280,6 +280,11 @@ func (self *HarnessRemoteSession) validOrigin(origin *HarnessOrigin, mode Harnes
 	if mode != HarnessRpcModeManage && mode != HarnessRpcModeSession || origin == nil || self.runHosts && self.runLaunch || self.runList && (self.runHosts || self.runLaunch) {
 		return false
 	}
+	if joined := sshJoinedRun(self.codec.link); joined != (Id{}) {
+		return origin.Kind == HarnessOriginPerson && mode == HarnessRpcModeSession &&
+			self.sessionId == joined && !self.runHosts && !self.runList && !self.runLaunch &&
+			!self.enclaveEntry && self.fileGuest == (Id{}) && sshJoinLink(self.codec.link, joined)
+	}
 	if origin.Kind == HarnessOriginPerson {
 		if device, ok := self.codec.link.(*sshDeviceLink); ok && (device == nil || device.hostsOnly || device.launchOnly) {
 			return false

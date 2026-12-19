@@ -53,7 +53,7 @@ func (self *Sidecar) AttachRemoteHarness(ctx context.Context, name string, sessi
 // by exact id without exposing a directory of another member's devices.
 // File commands belong only to the owner's separate session link.
 func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*HarnessRemoteSession, error) {
-	if self == nil {
+	if self == nil || ctx.Value(sshJoinTarget{}) != nil {
 		return nil, ErrHarnessRpcRefused
 	}
 	if session, requested, err := self.requestedDeviceManagement(ctx, name); requested {
@@ -101,6 +101,12 @@ func (self *RemoteHarnessListEntry) available() bool {
 // Pin discovery and opening to the same member, caller and target. The
 // transport has to check the exact grant again before each operation.
 func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHarnessHost, target RemoteHarnessTarget, sessionId Id) (*HarnessRemoteSession, error) {
+	if value := ctx.Value(sshJoinTarget{}); value != nil {
+		if held, ok := value.(Id); !ok || held == (Id{}) || held != sessionId ||
+			ctx.Value(sshSchedulerTarget{}) != nil || ctx.Value(sshLaunchTarget{}) != nil || ctx.Value(sshCommandDialKey{}) != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+	}
 	if target.scopeLock == nil {
 		target.scopeLock = new(sync.Mutex)
 	}

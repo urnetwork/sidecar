@@ -224,6 +224,9 @@ func TestHarnessJoinSessionPrompt(t *testing.T) {
 // Only the attested instance, its exact lease and this already enrolled
 // member's SSH session can identify the interactive run behind a tag.
 func TestHarnessJoinEnclave(t *testing.T) {
+	if sample, err := new(HarnessRemoteSession).Hosts(t.Context()); sample != nil || err != ErrHarnessRpcRefused {
+		t.Fatal("an unopened session exposed a host sample", err)
+	}
 	devices, world, host := testSshIncarnation(t)
 	testHarnessManagementHost(t, devices, false)
 	testJoinLease(t, devices)
@@ -264,6 +267,10 @@ func TestHarnessJoinEnclave(t *testing.T) {
 	session, err := newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeSession)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if sample, err := session.Hosts(ctx); sample != nil || err != ErrHarnessRpcRefused || session.allowedInMode(ctx, HarnessRpcModeManage) {
+		session.Close()
+		t.Fatal("Join exposed host samples or management", err)
 	}
 	row, err := session.SessionAgent(ctx)
 	session.Close()
