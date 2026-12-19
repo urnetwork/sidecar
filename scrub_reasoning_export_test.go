@@ -106,6 +106,44 @@ func TestScrubHistoryReasoningPieces(t *testing.T) {
 	check("another run", false, piece, parent(NewId(), "words", hash[:]))
 	check("changed hash", false, piece, parent(run, "words", make([]byte, sha256.Size)))
 	check("plan", false, piece, parent(run, "sidecarPlanReasoning", hash[:]))
+	// Selection is independent of the local proof set. Run this same
+	// filter again after losing a parent, a signature or the original id.
+	filtered := func(name string, allow bool, local ...*RecordReadEntry) {
+		t.Helper()
+		lines, err := (&RecordExport{}).lines(world.auth, request, []*RecordReadEntry{piece}, local)
+		if err != nil || len(lines) != 1 {
+			t.Errorf("%s filtered lines: %v", name, err)
+			return
+		}
+		var line map[string]any
+		if err := json.Unmarshal(lines[0].whole, &line); err != nil {
+			t.Fatal(err)
+		}
+		if line["entry"] == nil || (line["salt"] != nil) != allow || (line["body"] != nil) != allow || (line["fields"] != nil) != allow {
+			t.Errorf("wrong filtered release for %s", name)
+		}
+	}
+	filtered("ordinary", true, piece, plain)
+	filtered("missing", false, piece)
+	filtered("private", false, piece, private)
+	filtered("duplicate piece", false, piece, plain, piece)
+	filtered("duplicate parent", false, plain, piece, plain)
+	corrupt := *plain
+	corrupt.SignedBytes = nil
+	filtered("missing signature", false, piece, &corrupt)
+	corrupt = *plain
+	corrupt.EntryId = NewId()
+	filtered("mismatched id", false, &corrupt, piece)
+	corrupt = *plain
+	corrupt.LogId = NewId()
+	filtered("another log", false, piece, &corrupt)
+	corrupt = *plain
+	corrupt.Body = private.Body
+	filtered("mismatched opening", false, piece, &corrupt)
+	corrupt = *plain
+	corrupt.Body = nil
+	filtered("unavailable", false, piece, &corrupt)
+	filtered("ordinary again", true, plain, piece)
 	// Existing content and copies contain original openings. A piece
 	// arriving in either has no authenticated local parent.
 	original := func(entry *RecordReadEntry, allow bool) {
@@ -121,12 +159,12 @@ func TestScrubHistoryReasoningPieces(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		content, _, err := recordDisclosureContent(world.auth, [][]byte{packet})
+		content, _, err := recordDisclosureContent(world.auth, [][]byte{packet}, nil)
 		if allow && (err != nil || len(content) != 1) || !allow && (!errors.Is(err, ErrRecordDisclosureArgs) || len(content) != 0) {
 			t.Error("incorrect content-opening refusal", err)
 		}
 		nested := seal(run, RecordKindCopy, &protocol.CopyBody{Entries: []*protocol.Opening{opening}})
-		if recordFileBodyAllowed(world.auth, nested) != allow {
+		if recordFileBodyAllowed(world.auth, nested, nil) != allow {
 			t.Error("incorrect nested-opening refusal")
 		}
 	}

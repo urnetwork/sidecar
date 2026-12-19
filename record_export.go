@@ -490,7 +490,7 @@ func recordExportPrivateLine(line map[string]any, fields map[string]any, entry *
 		}
 	}
 	var masked map[string]any
-	if list != nil {
+	if list != nil || entry.Kind() == RecordKindSessionEntry {
 		masked, maskCount, err = (scrubHistory{RedactionList: list}).projectHistoryFields(entry.Kind(), body)
 		if err != nil {
 			return nil, err
@@ -517,7 +517,11 @@ func recordExportPrivateLine(line map[string]any, fields map[string]any, entry *
 }
 
 // The lines of entries in format, each as the format writes one entry.
-func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, entries []*RecordReadEntry, labels map[string]string) ([]*recordExportOut, error) {
+func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, entries []*RecordReadEntry, local []*RecordReadEntry) ([]*recordExportOut, error) {
+	if local == nil {
+		local = entries
+	}
+	labels := recordExportAgentLabels(local)
 	lines := []*recordExportOut{}
 	redactor := self.record.exportRedactor(args.Redactor)
 	var list *RedactionList
@@ -525,13 +529,27 @@ func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, ent
 	if redactor != nil {
 		list = redactor.activeList()
 	}
+	var pieces map[*RecordReadEntry]bool
+	if withData {
+		pieces = sessionExportPieces(auth, args.LogId, entries, local)
+	}
 	for _, entry := range entries {
-		if args.carriesBodies() && !recordFileBodyAllowed(auth, entry) {
+		if args.carriesBodies() && !recordFileBodyAllowed(auth, entry, self.record) {
 			return nil, fmt.Errorf("%w: private or unreadable record body", ErrRecordExportArgs)
 		}
+		// A standalone piece never supplies proof of its place in the item.
+		allowed := entry.Kind() != RecordKindSessionBlob || pieces[entry]
 		label := labels[string(entry.Header.Header.GetRunId())]
-		large := entry.CommittedBlob != nil && entry.State != RecordEntryErased
-		if list != nil {
+		large := allowed && entry.CommittedBlob != nil && entry.State != RecordEntryErased
+		if !allowed {
+			label = ""
+			// Do not materialize a private piece even in an intermediate
+			// map for an alternate output format.
+			header := *entry
+			header.Body, header.Sealed, header.Salt = nil, nil, nil
+			header.BodyBlob, header.CommittedBlob = nil, nil
+			entry = &header
+		} else if list != nil {
 			if withData && (large || entry.BodyGeneric || entry.Body == nil && entry.BodySource() != nil) {
 				return nil, errScrubHistoryUnreadable
 			}
@@ -547,7 +565,7 @@ func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, ent
 			return nil, fmt.Errorf("%w: entry %s's session body of %d bytes is past what its hashing reads", ErrRecordExportArgs, entry.EntryId, entry.CommittedBlob.Size())
 		}
 		line, fields := recordExportLine(entry, args.Bodies, label)
-		if withData && (list != nil || RecordKindPiiExempt(entry.Kind())) {
+		if allowed && withData && (list != nil || RecordKindPiiExempt(entry.Kind())) {
 			// kinds 54 and 55 keep addresses as written in the vault alone: every export hashes them
 			if redactor == nil {
 				var err error
@@ -689,7 +707,7 @@ func (self *RecordExport) Export(ctx context.Context, args *RecordExportArgs) (*
 			taken = append(taken, entry)
 		}
 	}
-	lines, err := self.lines(auth, args, taken, recordExportAgentLabels(all))
+	lines, err := self.lines(auth, args, taken, all)
 	if err != nil {
 		return nil, err
 	}
@@ -955,7 +973,7 @@ func (self *RecordExport) step(ctx context.Context, job *recordExportJob) (bool,
 		taken = append(taken, entry)
 	}
 	if 0 < len(taken) {
-		lines, err := self.lines(auth, args, taken, recordExportAgentLabels(all))
+		lines, err := self.lines(auth, args, taken, all)
 		if err != nil {
 			return false, err
 		}

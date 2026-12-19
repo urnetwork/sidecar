@@ -109,6 +109,27 @@ func (self *RedactionList) redactSurroundingsWithLock() {
 	}
 }
 
+// Plan journals wrap the original reasoning bytes, including their summary.
+// Remove that entire field even on a host without a personal list.
+func scrubReasoningField(name string) bool {
+	switch strings.ToLower(name) {
+	case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent", "sidecarplanreasoning":
+		return true
+	}
+	return false
+}
+
+// A part at or beneath a removed field belongs to the same private item.
+// RFC 6901 escapes only slash and tilde, neither present in these names.
+func scrubReasoningPointer(pointer string) bool {
+	for name := range strings.SplitSeq(pointer, "/") {
+		if scrubReasoningField(name) {
+			return true
+		}
+	}
+	return false
+}
+
 // A session's opaque provider reasoning cannot be inspected, so an export
 // leaves it out. Read the keys before building a map. Otherwise a duplicate
 // key could hide a match from the scan and release an unchanged opening.
@@ -141,8 +162,7 @@ func (self scrubHistory) projectHistoryJson(data []byte) ([]byte, int, error) {
 					return nil, errScrubHistoryUnreadable
 				}
 				seen[key] = true
-				switch strings.ToLower(key) {
-				case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent":
+				if scrubReasoningField(key) {
 					var opaque json.RawMessage
 					if decoder.Decode(&opaque) != nil {
 						return nil, errScrubHistoryUnreadable
@@ -265,6 +285,17 @@ func (self scrubHistory) projectHistoryMessage(message protoreflect.Message) (in
 		return 0, errScrubHistoryUnreadable
 	}
 	total := 0
+	if node, ok := message.Interface().(*protocol.SessionEntryBody); ok && !self.preview && self.inspect == nil {
+		parts := node.Parts[:0]
+		for _, part := range node.Parts {
+			if scrubReasoningPointer(part.GetPointer()) {
+				total++
+				continue
+			}
+			parts = append(parts, part)
+		}
+		node.Parts = parts
+	}
 	var failed error
 	project := func(field protoreflect.FieldDescriptor, value protoreflect.Value) protoreflect.Value {
 		switch field.Kind() {

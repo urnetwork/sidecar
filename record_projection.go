@@ -634,11 +634,38 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 		}
 		page.Tainted = true
 	}
+	// An explicit entry or copy can expose the fields of a captured
+	// item. Resolve any requested pieces only from this local page's
+	// snapshot, after the reader has accepted any required taint.
+	var requested []*RecordReadEntry
 	for _, pick := range picks {
-		if !pick.row.Stub {
-			pick.row.Fields = recordExportBodyFields(pick.row.Kind, pick.entry.Body)
+		if !pick.row.Stub && pick.row.Kind == RecordKindSessionBlob {
+			requested = append(requested, pick.entry)
 		}
-		page.Rows = append(page.Rows, pick.row)
+	}
+	pieces := sessionExportPieces(auth, log.LogId, requested, entries)
+	var history scrubHistory
+	if redactor := self.record.exportRedactor(nil); redactor != nil {
+		history.RedactionList = redactor.activeList()
+	}
+	for _, pick := range picks {
+		row := pick.row
+		if !row.Stub && row.Kind == RecordKindSessionBlob && !pieces[pick.entry] {
+			row.Stub, row.StubReason = true, RecordStubRaw
+		}
+		if !row.Stub && (row.Kind == RecordKindSessionEntry || row.Kind == RecordKindSessionBlob) {
+			fields, count, err := history.projectHistoryFields(row.Kind, pick.entry.Body)
+			if err != nil {
+				row.Stub, row.StubReason = true, RecordStubNoBody
+			} else if count > 0 {
+				delete(fields, "links")
+				row.Fields = fields
+			}
+		}
+		if !row.Stub && row.Fields == nil {
+			row.Fields = recordExportBodyFields(row.Kind, pick.entry.Body)
+		}
+		page.Rows = append(page.Rows, row)
 	}
 	return page, nil
 }
