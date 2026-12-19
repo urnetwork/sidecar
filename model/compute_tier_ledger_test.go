@@ -67,9 +67,13 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 			t.Errorf("the step %s does not follow %s", id, order[i-1])
 		}
 	}
-	// entry 23's 2026-12-16 amendment follows it (tier-credit-expiry)
-	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] || index["compute_account_credit_expire"] != len(steps)-2 || index["compute_op_x402_topup"] != len(steps)-1 {
-		t.Errorf("expected paygo, expiry, then the x402 index")
+	// The x402 index follows credit expiry, then both storage warnings. Existing migration ids keep their order.
+	if index["compute_paygo"]+1 != index["compute_account_credit_expire"] ||
+		index["compute_account_credit_expire"]+1 != index["compute_op_x402_topup"] ||
+		index["compute_op_x402_topup"]+1 != index["compute_account_storage_warned_lead_days"] ||
+		index["compute_account_storage_warned_lead_days"]+1 != index["compute_account_storage_warned_time"] ||
+		index["compute_account_storage_warned_time"] != len(steps)-1 {
+		t.Errorf("expected the paygo, credit expiry, x402 and storage warning steps at the end of the ledger")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)
 	for table, printed := range testComputePrintedTables {
@@ -266,6 +270,8 @@ func TestComputeTierLedgerSettingsDefaults(t *testing.T) {
 		{"StorageChargeInterval", settings.StorageChargeInterval, time.Hour},
 		{"StorageRetentionTime", settings.StorageRetentionTime, 720 * time.Hour},
 		{"ReserveEstimateAboveNanoUsd", settings.ReserveEstimateAboveNanoUsd, usd(1)},
+		// §48.11's "When the balance runs out" (Q-TIER-22): deleted 30 days after suspension
+		{name: "StorageSuspendDeleteAfter", got: settings.StorageSuspendDeleteAfter, want: 30 * day},
 		// §48.13 and §48.17
 		{"MonthReserveTime", settings.MonthReserveTime, 30 * day},
 		{"MonthReserveWarning", settings.MonthReserveWarning, 3 * day},
@@ -274,6 +280,10 @@ func TestComputeTierLedgerSettingsDefaults(t *testing.T) {
 		if f.got != f.want {
 			t.Errorf("%s defaults to %v, want %v", f.name, f.got, f.want)
 		}
+	}
+	// §48.11: warnings at 14, 7 and 1 days before the deletion (Q-TIER-22)
+	if !slices.Equal(settings.StorageSuspendWarningLeadDays, []int{14, 7, 1}) {
+		t.Errorf("the storage deletion's warnings default to %v", settings.StorageSuspendWarningLeadDays)
 	}
 	// §48.4's order, each tier's price and grant (CO-121, Q-TIER-1, Q-TIER-12)
 	want := []ComputeTierPlanSettings{
