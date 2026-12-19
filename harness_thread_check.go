@@ -175,6 +175,12 @@ func (self *harnessAgent) threadsGather(ctx context.Context, messages []*Harness
 	if stopped {
 		gathered.asked = threads.takeStopped(self.run.Id())
 	}
+	if self.run.scheduleRestricted {
+		// A scheduled question belongs in its run result, never in the person's inbox.
+		gathered.questions = nil
+		gathered.asked = nil
+		gathered.prose = nil
+	}
 	// the browser's workspace is memory, with no repository on any disk to scan
 	workspace := self.workspace
 	if workspace == nil || workspace.HostPath() == "" {
@@ -334,6 +340,7 @@ func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThre
 			self.harness.log.Warningf("[harness]the end check did not file %s: %v", scan.Repository, err)
 		}
 	}
+	self.fileProgramBranches(ctx)
 	for _, thread := range gathered.questions {
 		if accounted[thread.Key()] {
 			continue

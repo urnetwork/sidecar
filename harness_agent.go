@@ -577,6 +577,12 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		agent.Close()
 		return nil, err
 	}
+	if scheduled != nil {
+		if err := agent.openProgramThreads(ctx, resolution); err != nil {
+			agent.Close()
+			return nil, err
+		}
+	}
 	// support_update reaches its agents once the client can be reached (harness_support.go)
 	self.listenSupport()
 	return agent, nil

@@ -354,6 +354,9 @@ func (self *harnessThreadFileTool) Execute(ctx context.Context, callId string, a
 		if err != nil {
 			return nil, err
 		}
+		if call.run.scheduleRestricted && thread.Kind == ThreadKindQuestion {
+			return nil, ErrProgramScheduleRefused
+		}
 		if thread.What == ThreadWhatProse && agent != nil {
 			for _, ask := range agent.threadCheck.asks {
 				if strings.EqualFold(strings.TrimSpace(thread.Title), threadTextCut(ask.Text, settings.TitleMaxCharCount)) || (thread.Where.Message != "" && thread.Where.Message == ask.Text) {
@@ -567,6 +570,9 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 			continue
 		}
 		inRun := thread.Source.RunId != nil && *thread.Source.RunId == runId
+		if call.run.scheduleRestricted && !inRun {
+			continue
+		}
 		if (!inRun || request.Where != "") && (len(prefixes) == 0 || !threadScoped(thread, prefixes[0])) {
 			continue
 		}

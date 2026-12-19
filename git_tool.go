@@ -415,7 +415,8 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		fileSystem = activity
 	}
 	result := GitRun(ctx, &GitRunArgs{
-		FileSystem: fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Connect: connect,
+		observedBranch: call.run.noteProgramGit,
+		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Connect: connect,
 		CreateRepo: func(ctx context.Context, network string) (Id, error) { return Id{}, errGitToolInitNew },
 		Committer:  committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})

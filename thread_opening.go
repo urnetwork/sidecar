@@ -144,7 +144,7 @@ func (self *Harness) SessionThreadOpening(ctx context.Context, source ThreadSour
 // Add one untrusted note after the trusted opening. Failed reads provide no model context.
 // A failed taint or failed journal append aborts the delivery.
 func (self *harnessAgent) journalThreadOpening(ctx context.Context, resolution *InferCatalogResolution) error {
-	if self.harness.threads == nil || self.workspace == nil || self.workspace.HostPath() == "" {
+	if self.run.scheduleRestricted || self.harness.threads == nil || self.workspace == nil || self.workspace.HostPath() == "" {
 		return nil
 	}
 	budget, _ := harnessCompactionThresholds(self.harness.settings, resolution.Entry.ContextWindow)
@@ -156,12 +156,17 @@ func (self *harnessAgent) journalThreadOpening(ctx context.Context, resolution *
 	if err != nil || opening.Context == "" {
 		return ctx.Err()
 	}
+	return self.journalThreadContext(ctx, opening.Context, budget)
+}
+
+// Both the folder and the scheduled context use the same untrusted-input gate.
+func (self *harnessAgent) journalThreadContext(ctx context.Context, text string, budget int64) error {
 	leaf := func() string {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.leafNodeId
 	}()
-	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), "ur-harness-threads-here", opening.Context, false)
+	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), "ur-harness-threads-here", text, false)
 	tokens := self.entryTokens(entry)
 	if budget <= tokens {
 		return nil
