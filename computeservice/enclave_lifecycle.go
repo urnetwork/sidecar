@@ -27,7 +27,7 @@ func (self *EnclaveOrchestrator) terminate(ctx context.Context, ref EnclaveIncar
 		return read, err
 	}
 	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
-		record, err := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+		record, err := self.intentionalStop(ctx, lease, func(record *EnclaveRecord) error {
 			if to == enclaveStopping && (record.State == enclaveStopped || record.State == enclaveFailed) {
 				return nil
 			}

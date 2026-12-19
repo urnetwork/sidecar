@@ -351,8 +351,13 @@ func computeStateEffects(env operator.Env, ctx context.Context, networkId operat
 	if from == to {
 		return
 	}
-	computeHintDevices(env, ctx, networkId)
 	listener := computeRegisteredSuspendListener()
+	// A production listener uses the same compute-topic hint to wake
+	// keepers. Deliver it once, including with older listener adapters.
+	resume, signals := listener.(interface{ ResumeHintsDevices() bool })
+	if from != model.ComputeAccountStateSuspended || !to.CanPay() || !signals || !resume.ResumeHintsDevices() {
+		computeHintDevices(env, ctx, networkId)
+	}
 	if listener == nil {
 		return
 	}
@@ -434,6 +439,20 @@ func ComputeSuspendRun(env operator.Env, ctx context.Context, settings *model.Co
 				firstErr = err
 			}
 			continue
+		}
+		// Continue reviewing months even while the account stays suspended.
+		// Effects on a new suspension have already run once in Evaluate.
+		if change.From == model.ComputeAccountStateSuspended && change.To == model.ComputeAccountStateSuspended {
+			if listener, ok := computeRegisteredSuspendListener().(interface {
+				ReviewSuspension(operator.Env, context.Context, operator.Id) error
+			}); ok {
+				if err := listener.ReviewSuspension(env, ctx, networkId); err != nil {
+					computeAlarm(env)(ComputeAlarmSuspendListener)
+					if firstErr == nil {
+						firstErr = err
+					}
+				}
+			}
 		}
 		result.AccountCount += 1
 		if change.Changed {

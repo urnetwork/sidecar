@@ -100,5 +100,11 @@ func computeEnclaveMigrations() []*operator.Migration {
 			Id:  "compute_enclave_event_time",
 			Sql: `CREATE INDEX compute_enclave_event_time ON compute_enclave_event (state, state_time)`,
 		},
+		{
+			Id: "compute_enclave_balance_stop",
+			Sql: `ALTER TABLE compute_enclave
+    ADD COLUMN balance_stop_time timestamptz,
+    ADD COLUMN balance_restart boolean NOT NULL DEFAULT false`,
+		},
 	}
 }

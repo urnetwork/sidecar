@@ -12,9 +12,10 @@ import (
 )
 
 type enclaveLaunchLimits struct {
-	tier        *sidecar.EnclaveTierLimit
-	accountMax  int
-	tryMaxCount int
+	keeperRestart bool
+	tier          *sidecar.EnclaveTierLimit
+	accountMax    int
+	tryMaxCount   int
 }
 
 // A start is an explicit request for the next incarnation of a stopped or failed enclave.
