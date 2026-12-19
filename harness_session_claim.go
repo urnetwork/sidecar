@@ -1,0 +1,302 @@
+//go:build !ios_extension && !sidecar_http
+
+// QD-1759, §§7.10 and 24.7. The journal's append and spool are deliberately
+// asynchronous. The session's claim instead uses the same vault's encrypted
+// main ref and a direct path CAS. A queued write cannot grant a lease.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+)
+
+var (
+	ErrSessionClaimUnavailable = errors.New("session claim unavailable")
+	ErrSessionClaimHeld        = errors.New("session already held")
+)
+
+// The holder's verified device identity. A claimant may show this error to
+// the person, but must not log it or give it to a model.
+type SessionClaimHeldError struct {
+	Holder Id
+}
+
+// Names the current holder in a private refusal.
+func (self *SessionClaimHeldError) Error() string {
+	return fmt.Sprintf("%s by device:%s", ErrSessionClaimHeld, self.Holder)
+}
+
+// Preserves the typed refusal through ordinary error handling.
+func (self *SessionClaimHeldError) Unwrap() error {
+	return ErrSessionClaimHeld
+}
+
+// The signed push identifies the holder independently of these sealed bytes.
+// A release is another version of exactly the same claim, marked free. It
+// never deletes a successor or resets a path version.
+type sessionClaim struct {
+	Format         int   `json:"format"`
+	RunId          Id    `json:"run"`
+	Holder         Id    `json:"holder"`
+	LeaseId        Id    `json:"lease"`
+	DurationMillis int64 `json:"duration_ms"`
+	Released       bool  `json:"released"`
+}
+
+// One owner-only file per fixed session id on the main ref.
+func sessionClaimPath(runId Id) string {
+	return "session-claims/" + runId.String()
+}
+
+// A current enrollment and one store selection. In particular, an island
+// change or a new enrollment in the same network invalidates observations.
+type sessionClaimVault struct {
+	repo       *EvsRepo
+	device     Id
+	enrollment *Id
+	swapped    <-chan struct{}
+	admitted   func(write bool) bool
+	// Only a verified external session uses the attached namespace. The
+	// binding is rechecked independently of this vault's own authority.
+	attached func(context.Context) bool
+}
+
+// Never let an adapter collide with a native run having the same 16 bytes.
+func (self *sessionClaimVault) path(runId Id) string {
+	if self.attached != nil {
+		return "session-claims/attached/" + runId.String()
+	}
+	return sessionClaimPath(runId)
+}
+
+// Only the current device can name its session vault and store.
+func (self *Sidecar) sessionClaimVault() (*sessionClaimVault, error) {
+	enrollment := self.recordEnrollment()
+	record, err := self.Record()
+	if enrollment == nil || err != nil {
+		return nil, ErrSessionClaimUnavailable
+	}
+	reader := record.SessionReader()
+	vaultId, err := reader.VaultId()
+	client := self.EvsClient()
+	if err != nil || vaultId == (Id{}) || client == nil || client.NetworkId() != *enrollment {
+		return nil, ErrSessionClaimUnavailable
+	}
+	device := record.writer.sidecarId
+	vault := &sessionClaimVault{
+		repo: client.Repo(vaultId), device: device, enrollment: enrollment,
+		swapped: client.http.endpointSwapped(),
+		admitted: func(write bool) bool {
+			if self.recordEnrollment() != enrollment || self.EvsClient() != client {
+				return false
+			}
+			current, err := reader.VaultId()
+			if err != nil || current != vaultId {
+				return false
+			}
+			auth := record.writer.auth()
+			return !recordIsTeamLog(auth, vaultId) && auth.Reads(vaultId, device) &&
+				(!write || auth.Writes(vaultId, device) && auth.Consented(vaultId, device))
+		},
+	}
+	if !vault.current(false) {
+		return nil, ErrSessionClaimUnavailable
+	}
+	return vault, nil
+}
+
+// Revalidates the original writer or reader and its store selection.
+func (self *sessionClaimVault) current(write bool) bool {
+	select {
+	case <-self.swapped:
+		return false
+	default:
+	}
+	if self.repo.Client().args.Identity == nil {
+		return false
+	}
+	identity := self.repo.Client().args.Identity()
+	return identity != nil && identity.SidecarId == self.device && self.device != (Id{}) &&
+		identity.NetworkId == self.repo.Client().NetworkId() && self.admitted(write)
+}
+
+// Reads one fresh verified version. Unknown fields, duplicate fields and
+// noncanonical encodings are refused rather than treating the file as absent.
+func (self *sessionClaimVault) read(ctx context.Context, runId Id, settings *HarnessSettings) (*sessionClaim, uint64, error) {
+	ctx, _ = self.repo.Client().http.withQueueEndpoint(ctx)
+	if runId == (Id{}) || !self.current(false) || settings.SessionClaimByteCount <= 0 {
+		return nil, 0, ErrSessionClaimUnavailable
+	}
+	buffer := &approvalNoticeBuffer{limit: settings.SessionClaimByteCount}
+	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: self.path(runId), Fresh: true, NoWait: true, MaxByteCount: int64(settings.SessionClaimByteCount)}, buffer)
+	if ctx.Err() != nil || !self.current(false) {
+		return nil, 0, ErrSessionClaimUnavailable
+	}
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return nil, 0, nil
+	}
+	var claim sessionClaim
+	if err != nil || info == nil || info.Version == 0 || info.Offline != nil || info.IgnoredAbove != 0 || info.RuleState != "" || info.Drop != nil || len(buffer.data) > settings.SessionClaimByteCount ||
+		json.Unmarshal(buffer.data, &claim) != nil || claim.Format != 1 || claim.RunId != runId ||
+		claim.Holder == (Id{}) || claim.Holder != info.SignerSidecarId || claim.LeaseId == (Id{}) ||
+		claim.DurationMillis <= 0 || claim.DurationMillis > settings.SessionClaimMaxDuration.Milliseconds() {
+		return nil, 0, ErrSessionClaimUnavailable
+	}
+	canonical, err := json.Marshal(&claim)
+	if err != nil || !bytes.Equal(canonical, buffer.data) {
+		return nil, 0, ErrSessionClaimUnavailable
+	}
+	return &claim, info.Version, nil
+}
+
+// Each attempt and each response belong to the selected store. A later
+// enrollment, a write refusal, and an ambiguous result grant no rights.
+func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, version uint64, settings *HarnessSettings) (uint64, error) {
+	ctx, _ = self.repo.Client().http.withQueueEndpoint(ctx)
+	data, err := json.Marshal(&claim)
+	if err != nil || len(data) > settings.SessionClaimByteCount || !self.current(true) ||
+		claim.Holder != self.device || !claim.Released && self.attached != nil && !self.attached(ctx) || ctx.Err() != nil {
+		return 0, ErrSessionClaimUnavailable
+	}
+	versioning := EvsVersioningKeepSetting
+	if self.repo.Client().Format2Admitted() {
+		versioning = EvsVersioningOff
+	}
+	result, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
+		Path: self.path(claim.RunId), Content: bytes.NewReader(data), IfVersion: &version,
+		Options: &EvsWriteOptions{Versioning: versioning},
+	}}})
+	if err != nil || result == nil || len(result.PathVersions) != 1 || result.PathVersions[0] <= version ||
+		ctx.Err() != nil || !self.current(true) {
+		return 0, ErrSessionClaimUnavailable
+	}
+	return result.PathVersions[0], nil
+}
+
+// The taker never compares its wall clock to a different device's clock.
+// Only successive fresh reads of an unchanged version for a full local term
+// can establish expiry. Forgetting an observation merely starts a new wait.
+type sessionClaimObservation struct {
+	attached   bool
+	enrollment *Id
+	swapped    <-chan struct{}
+	vaultId    Id
+	version    uint64
+	claim      sessionClaim
+	since      time.Time
+}
+
+// A single harness shares its observation history with its session views.
+type harnessSessionClaims struct {
+	open     func() (*sessionClaimVault, error)
+	clock    Clock
+	settings *HarnessSettings
+
+	stateLock    sync.Mutex
+	observations map[Id]sessionClaimObservation
+}
+
+// Reads a fresh claim, remembering only an uninterrupted version.
+func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, uint64, error) {
+	claim, version, err := vault.read(ctx, runId, self.settings)
+	if err != nil {
+		self.stateLock.Lock()
+		delete(self.observations, runId)
+		self.stateLock.Unlock()
+		return Id{}, 0, err
+	}
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if claim == nil || claim.Released {
+		delete(self.observations, runId)
+		return Id{}, version, nil
+	}
+	seen, ok := self.observations[runId]
+	if ok && seen.attached == (vault.attached != nil) && seen.enrollment == vault.enrollment && seen.swapped == vault.swapped && seen.vaultId == vault.repo.RepoId() &&
+		seen.version == version && seen.claim == *claim && !now.Before(seen.since) {
+		if now.Sub(seen.since) >= time.Duration(claim.DurationMillis)*time.Millisecond {
+			return Id{}, version, nil
+		}
+	} else if self.settings.SessionClaimObservationCount > 0 {
+		if self.observations == nil {
+			self.observations = make(map[Id]sessionClaimObservation)
+		}
+		if !ok && len(self.observations) >= self.settings.SessionClaimObservationCount {
+			var oldest Id
+			for id, prior := range self.observations {
+				if oldest == (Id{}) || prior.since.Before(self.observations[oldest].since) {
+					oldest = id
+				}
+			}
+			delete(self.observations, oldest)
+		}
+		self.observations[runId] = sessionClaimObservation{
+			attached: vault.attached != nil, enrollment: vault.enrollment, swapped: vault.swapped, vaultId: vault.repo.RepoId(),
+			version: version, claim: *claim, since: now,
+		}
+	}
+	return claim.Holder, version, nil
+}
+
+// T9 and AN-18 get the existing device:<id> identifier, never a lease id
+// or an idle writer's name. A view can resolve display text against signed
+// device names. A local text search never issues per-match network reads.
+func (self *harnessSessionClaims) project(ctx context.Context, sizes *SessionSizes) {
+	if self == nil || len(sizes.Runs) == 0 || self.settings.SessionClaimTimeout <= 0 {
+		return
+	}
+	vault, err := self.openCurrent()
+	if err != nil || vault.repo.RepoId() != sizes.LogId {
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := self.clock.AfterFunc(self.settings.SessionClaimTimeout, cancel)
+	defer stop()
+	for _, row := range sizes.Runs {
+		if ctx.Err() != nil {
+			break
+		}
+		holder, _, err := self.observe(ctx, vault, row.RunId)
+		if err == nil {
+			row.ClaimKnown = true
+			if holder != (Id{}) {
+				row.ClaimedBy = []string{"device:" + holder.String()}
+			}
+		}
+	}
+	if !vault.current(false) {
+		for _, row := range sizes.Runs {
+			row.ClaimKnown, row.ClaimedBy = false, nil
+		}
+	}
+}
+
+// A continue's Switch is unavailable when the source is still held or
+// cannot be checked. Fork and clone keep their independent rules.
+func (self *harnessSessionClaims) available(ctx context.Context, runId Id) (bool, error) {
+	vault, err := self.openCurrent()
+	if err != nil {
+		return false, err
+	}
+	holder, _, err := self.observe(ctx, vault, runId)
+	return holder == (Id{}), err
+}
+
+// Forget interrupted observations after an unavailable or replaced owner.
+func (self *harnessSessionClaims) openCurrent() (*sessionClaimVault, error) {
+	vault, err := self.open()
+	if err != nil || vault == nil || !vault.current(false) {
+		self.stateLock.Lock()
+		clear(self.observations)
+		self.stateLock.Unlock()
+		return nil, ErrSessionClaimUnavailable
+	}
+	return vault, nil
+}

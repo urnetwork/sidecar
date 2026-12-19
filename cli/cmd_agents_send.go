@@ -51,7 +51,7 @@ func urAgentsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if _, ok := target.(*urDaemonNetwork); !ok {
 		return nil
 	}
-	return sidecar.DaemonAgentsMethods(&sidecar.DaemonAgentsBackends{
+	backends := &sidecar.DaemonAgentsBackends{
 		UnderHarness: func(ctx context.Context, call *sidecar.DaemonCall) bool {
 			pid := urCallPid(call)
 			if pid <= 0 || call.Sidecar == nil {
@@ -75,7 +75,8 @@ func urAgentsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			return call.Sidecar.AgentsAncestorRun(ctx, pid)
 		},
 		Authorize: urAgentsAuthorize,
-	})
+	}
+	return append(sidecar.DaemonAgentsMethods(backends), sidecar.DaemonRunsMethods(backends)...)
 }
 
 // Files a kind-24 use for an agents.send call under a harness through its Sidecar's gate, bound to the tainted run its

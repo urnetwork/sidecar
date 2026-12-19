@@ -73,9 +73,10 @@ type testHookDaemon struct {
 
 // One hook.event call as the daemon took it.
 type testHookCall struct {
-	hello   *sidecar.DaemonHello
-	params  *mcp.HookEventParams
-	release chan struct{}
+	taskReply *mcp.HookTaskReply
+	hello     *sidecar.DaemonHello
+	params    *mcp.HookEventParams
+	release   chan struct{}
 }
 
 // A daemon in directory as startTestUrDaemon's, on a fake clock, closed at the test's end.
@@ -104,6 +105,9 @@ func startTestHookDaemon(t *testing.T, directory string) *testHookDaemon {
 			hookDaemon.calls <- taken
 			select {
 			case <-taken.release:
+				if taken.taskReply != nil {
+					return taken.taskReply, nil
+				}
 			case <-ctx.Done():
 			}
 			return nil, nil

@@ -322,7 +322,7 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 			return self.reopen(ctx, run)
 		}()
 		if err != nil {
-			self.log.Warningf("[harness]a run was not reopened: %v", err)
+			self.log.Warningf("[harness]a run was not reopened")
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -352,6 +352,18 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if self.journal == nil {
 		return nil, ErrHarnessJournalUnavailable
 	}
+	// Only the original daemon reaches here through its sealed registry.
+	// Acquiring a lease by itself never restores a run.
+	lease, err := self.sessionClaims.acquire(ctx, open.RunId)
+	if err != nil {
+		return nil, err
+	}
+	published := false
+	defer func() {
+		if !published {
+			lease.release()
+		}
+	}()
 	nodes, err := self.runReader.Nodes(ctx, open.RunId)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
@@ -481,7 +493,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	toolsLoad := harnessReopenedToolsLoad(path)
 	toolsLoadAt := harnessToolsLoadPatchAt(path)
 	toolSet = self.reopenedToolsLoad(ctx, profile, toolCeiling, toolSet, toolsLoad)
-	runArgs := &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
+	runArgs := &HarnessRunArgs{harness: self, RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId}
 	if open.AffinityRunId != nil {
 		runArgs.AffinityRunId = *open.AffinityRunId
@@ -519,8 +531,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if maxTurns == 0 {
 		maxTurns = self.settings.MaxTurnCount
 	}
-	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	lifeCtx, lifeCancel := lease.lifetime()
 	agent := &harnessAgent{
+		lease:        lease,
 		harness:      self,
 		id:           open.AgentId,
 		statusCardId: open.StatusCardId,
@@ -528,7 +541,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		spec:         spec,
 		profile:      profile,
 		run:          run,
-		workspace:    workspace,
+		workspace:    workspace, workspaceRef: &harnessWorkspaceRef{workspace: workspace, owners: 1},
 		toolSet:      toolSet,
 		subscribers:  newHarnessSubscribers(self.settings, self.log),
 		maxTurns:     maxTurns,
@@ -545,6 +558,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		modePatchSections: modeSections,
 		toolsLoad:         toolsLoad,
 	}
+	agent.workspaceRef.finish = agent.closeThreadWorkspace
 	// the head's tools past the set, which a mode change never declares again
 	for _, name := range allDeclared.names {
 		if _, _, held := toolSet.tool(name); !held {
@@ -605,11 +619,18 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if restoredWork {
 		agent.restoreWorkProgress()
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.agents[agent.id] = agent
-	}()
+	if len(agent.reopenedQuestions) != 0 {
+		// The caller may close the agent as soon as it becomes visible.
+		agent.parkedWorkers.Add(1)
+		defer agent.parkedWorkers.Done()
+	}
+	if err := self.publishSessionAgent(agent); err != nil {
+		workspace.Remove()
+		lifeCancel()
+		return nil, err
+	}
+	published = true
+	agent.closeOnLeaseLoss()
 	if restoredWork {
 		agent.workChanged()
 	}
@@ -618,6 +639,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			self.log.Warningf("[harness]a reopened question could not resume: %v", err)
 		}
 	}
+	self.questions.reopenReceipts(agent)
 	self.listenSupport()
 	return agent, nil
 }

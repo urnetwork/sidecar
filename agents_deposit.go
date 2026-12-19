@@ -359,7 +359,7 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 		return refuse(SidecarRecordAlarmPathRule)
 	}
 	message, err := ParseAgentMessage(data, self.settings)
-	if err != nil || message.Kind == AgentMessageKindSupport || message.From.Support {
+	if err != nil || message.Kind == AgentMessageKindSupport || message.Kind == AgentMessageKindRun || message.From.Support {
 		// no message of a thread: a deposit anywhere but inbox/<thread>/
 		return refuse(SidecarRecordAlarmPathRule)
 	}

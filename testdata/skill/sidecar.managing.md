@@ -50,6 +50,7 @@ description: >-
 - Read `sidecar-publish` for publishing a local web service on the TLS edge and its sign-in.
 - Read `sidecar-mail` for inbox summaries, reading messages, and mail approvals.
 - Read `sidecar-search` for index and web search, and reading web pages.
+- Read `sidecar-models` for models and attached runs.
 - Read `sidecar-calendar` for listing and changing calendar events.
 - Read `sidecar-programs` for the program list and pages, and the actions that are the person's.
 - Read `sidecar-connections` for connected service accounts, features, and approvals.

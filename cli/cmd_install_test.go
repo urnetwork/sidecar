@@ -793,7 +793,7 @@ func TestInstallHarnessClaudeIdentity(t *testing.T) {
 		} `json:"mcpServers"`
 	}
 	readJson(mcpPath, &entry)
-	if ur := entry.McpServers["ur"]; ur.Type != "stdio" || ur.Command != command[0] || !slices.Equal(ur.Args, []string{"mcp", "--instance", "test"}) {
+	if ur := entry.McpServers["ur"]; ur.Type != "stdio" || ur.Command != command[0] || !slices.Equal(ur.Args, []string{"mcp", "--harness", "claude", "--agent", "claude", "--instance", "test"}) {
 		t.Fatalf("the installed MCP entry: %+v", ur)
 	}
 	var seal mcp.HarnessSeal

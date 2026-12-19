@@ -22,6 +22,9 @@ import (
 
 // DESIGN-COMPUTE §20, the sidecar skill: agent names, cards, status, summaries and inboxes.
 type SkillSettings struct {
+	// Attached sessions and their run threads. Shared by every path on this host.
+	Attached AttachedHarnessSettings
+
 	// The longest agent name, §20.5's [a-z0-9][a-z0-9-]{0,47}: 48 bytes, within DESIGN §5.5's 64-byte label, so a name
 	// is a label as it stands. A format limit. Positive.
 	NameMaxByteCount int
@@ -241,7 +244,7 @@ func DefaultSkillSettings() *SkillSettings {
 		"sidecar-publish":     400,
 		"sidecar-mail":        500,
 		"sidecar-search":      500,
-		"sidecar-models":      400,
+		SkillModelsName:       400,
 		"sidecar-calendar":    400,
 		SkillProgramsName:     400,
 		"sidecar-connections": 400,
@@ -253,6 +256,7 @@ func DefaultSkillSettings() *SkillSettings {
 		tiers[name] = slices.Clone(skillQuotaTiers)
 	}
 	return &SkillSettings{
+		Attached:              *DefaultAttachedHarnessSettings(),
 		NameMaxByteCount:      48,
 		NameDerivedWordCount:  4,
 		NameSuffixMax:         99,
@@ -267,7 +271,7 @@ func DefaultSkillSettings() *SkillSettings {
 
 		Installed: []string{
 			SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName, SkillPublishName, SkillMailName,
-			SkillSearchName, SkillCalendarName, SkillProgramsName, SkillConnectionsName, SupportSkillName, SkillEnclavesName,
+			SkillSearchName, SkillModelsName, SkillCalendarName, SkillProgramsName, SkillConnectionsName, SupportSkillName, SkillEnclavesName,
 		},
 		Tiers:                tiers,
 		WordCounts:           wordCounts,

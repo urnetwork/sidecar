@@ -274,6 +274,8 @@ func NewIngest(args *IngestArgs) *Ingest {
 
 // One run's ingest state, in memory and in ingest/<run_id>.
 type ingestRun struct {
+	// Single-use stage-two rows in the current session, under runLock.
+	attached  map[sidecar.AgentThreadId]bool
 	networkId sidecar.Id
 	runId     sidecar.Id
 	network   McpNetwork
@@ -624,6 +626,9 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		self.tailTranscriptWithLock(ctx, run, redactor)
 	}
 	if !event.Unknown && !event.Drifted {
+		if event.Kind != HookEventSessionEnd && event.SessionId != "" && state.Started && !state.Bypass {
+			event.attached = &attachedRecordTarget{ingest: self, run: run, harness: event.Harness, session: event.SessionId}
+		}
 		self.reportSessionWithLock(run, event.Kind, threadReply)
 	}
 	if self.lifecycle != nil && state.Started && event.Kind != HookEventSessionStart && event.Kind != HookEventSessionEnd {

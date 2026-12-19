@@ -15,3 +15,11 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `local-guided` 54d95906f4acb657b61d50c4d3910b8701a630c2853a9a92f631d01ab4e8a10c: Declare the thread tools and the requests tracked by work_plan. Each run on this head rewrites its cache once.
 - `local-lean` 74d1386e5716203f8194f86127a2c4789b4e0b47458ab05023aa9f05b7dcc376: Declare the thread tools and the requests tracked by work_plan. Each run on this head rewrites its cache once.
 - `local-guided` a11d0320c0631be8f01f161ad5c43dee5cd59af427bcdf30078a6e5c0a2e1887: Expose file search by name and session history in the find tool. Each run on this head rewrites its cache once.
+- `enclave-guided` e8aa77466afee7bcc5fe8185a0eb9eaf4e66fd90b6feaafe4f999a0dbe552573: Include the inherited background job controls, work plan details and agent dispatch options. Each run on this head rewrites its cache once.
+- `enclave-lean` ab012bfd59488ebeff6bf86ecb683ef044b45400fb5320c0d60eba49fdc633c7: Include the inherited background job controls, work plan details and agent dispatch options. Each run on this head rewrites its cache once.
+- `local-guided` 7cee4326d02e0aec93e3a0cd5aab32fb98d090a8334912c3649206f2897e6c51: Include the inherited background job controls, work plan details and agent dispatch options. Each run on this head rewrites its cache once.
+- `local-lean` 9296ff3a07318b220145842694e4569865f6fee38a40a77e9411324d6a782fc2: Include the inherited background job controls, work plan details and agent dispatch options. Each run on this head rewrites its cache once.
+- `enclave-guided` ee7e43ffab579830a2b5c652ca2d9d5eaf50666b933528057ecea012f14cf550: List the attached models guide in each Harness skill inventory. Each run on this head rewrites its cache once.
+- `enclave-lean` 36a3cc72ade66ff314e0452aa2b397c71cf634232de35f93fc4b09a9439d053f: List the attached models guide in each Harness skill inventory. Each run on this head rewrites its cache once.
+- `local-guided` d5b0d87c543a40a06830ad94721d708415b4f098d459451b3554262818a0bf85: List the attached models guide in each Harness skill inventory. Each run on this head rewrites its cache once.
+- `local-lean` 92fa0607417f6c20770ed2ac6b9fdaf17b2a12541d6926cf9bee5c942f04a89e: List the attached models guide in each Harness skill inventory. Each run on this head rewrites its cache once.

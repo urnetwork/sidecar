@@ -1,4 +1,4 @@
-//go:build sidecar_testhooks && !ios_extension && !sidecar_http
+//go:build sidecar_testhooks && !ios_extension && !sidecar_http && !js
 
 // CF-17 end to end (DESIGN-COMPUTE §23.10, §3.4; MAILCAL-M13-10), "summarize my unread mail and add the events to my
 // calendar", on computetest.ScriptedModel behind INFER's own router and computetest.FakeCalendarServer behind the

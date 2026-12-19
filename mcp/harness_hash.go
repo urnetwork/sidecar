@@ -60,6 +60,7 @@ const harnessSealDirectoryName = "harness"
 
 // One install's seal.
 type HarnessSeal struct {
+	Plugin    bool                    `json:"plugin,omitempty"`
 	Locations HarnessInstallLocations `json:"locations,omitzero"`
 	Version   int                     `json:"version"`
 	Harness   string                  `json:"harness"`
@@ -115,6 +116,7 @@ func newHarnessSeal(args *HarnessInstallArgs, template *harnessTemplate, adapter
 		RecordRequired:   template.recordRequired,
 		SkillEnclave:     template.skillEnclave,
 		SupportSkill:     template.supportSkill,
+		Plugin:           template.plugin,
 		Gateway:          template.gateway.clone(),
 	}
 	if template.telemetry != nil {
@@ -158,7 +160,10 @@ func harnessSealedConfigFiles(seal *HarnessSeal, adapter harnessInstallAdapter) 
 	if seal.Locations.check(seal.Harness, seal.ProjectDirectory, harnessScopeFor(seal.Harness)) != nil {
 		return nil, nil, false
 	}
-	template := &harnessTemplate{locations: seal.Locations, gateway: seal.Gateway, supportSkill: seal.SupportSkill}
+	if seal.Plugin && (seal.Harness != claudeHookHarness || seal.ProjectDirectory != "" || seal.Gateway != nil || seal.SkillEnclave || !filepath.IsAbs(seal.Home)) {
+		return nil, nil, false
+	}
+	template := &harnessTemplate{plugin: seal.Plugin, locations: seal.Locations, gateway: seal.Gateway, supportSkill: seal.SupportSkill}
 	configFiles := harnessInstallFiles(adapter, seal.Home, seal.ProjectDirectory, template)
 	sealedFiles := configFiles
 	if len(seal.Files) != len(configFiles) {
@@ -427,6 +432,7 @@ func (self *HarnessConfigHashes) templateOf(seal *HarnessSeal) (*harnessTemplate
 	template.recordRequired = seal.RecordRequired
 	template.skillEnclave = seal.SkillEnclave
 	template.supportSkill = seal.SupportSkill
+	template.plugin = seal.Plugin
 	template.gateway = seal.Gateway.clone()
 	if seal.TelemetryPort != 0 {
 		telemetry, err := ReadHarnessTelemetry(self.args.StateDirectory, self.args.Ingest.HarnessConfigByteCount)
@@ -504,6 +510,11 @@ func (self *HarnessConfigHashes) checkSeal(seal *HarnessSeal, adapter harnessIns
 	if !ok {
 		return true, nil
 	}
+	if seal.Plugin {
+		if err := checkClaudePluginDirectory(seal.Home); err != nil {
+			return true, err
+		}
+	}
 	expected, err := harnessTemplateHashes(files, template)
 	if err != nil {
 		return true, err
@@ -513,7 +524,15 @@ func (self *HarnessConfigHashes) checkSeal(seal *HarnessSeal, adapter harnessIns
 		if expected[i] != stored[i] {
 			return true, nil
 		}
-		content, _, _, err := harnessReadFile(file.path, self.args.Ingest)
+		if _, ok := file.kind.(*claudePluginFile); ok {
+			if err := harnessCheckSkillPath(file.path); err != nil {
+				return true, err
+			}
+		}
+		content, mode, _, err := harnessReadFile(file.path, self.args.Ingest)
+		if _, ok := file.kind.(*claudePluginFile); ok && mode != file.mode {
+			return true, err
+		}
 		if err != nil {
 			return true, err
 		}

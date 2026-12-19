@@ -1,6 +1,6 @@
 --- a/$HOME/.claude.json
 +++ b/$HOME/.claude.json
-@@ -6,6 +6,13 @@
+@@ -6,6 +6,17 @@
        "type": "stdio",
        "command": "/opt/notes/bin/notes-mcp",
        "args": ["serve"]
@@ -9,7 +9,11 @@
 +      "type": "stdio",
 +      "command": "/opt/ur/bin/ur",
 +      "args": [
-+        "mcp"
++        "mcp",
++        "--harness",
++        "claude",
++        "--agent",
++        "claude"
 +      ]
      }
    },

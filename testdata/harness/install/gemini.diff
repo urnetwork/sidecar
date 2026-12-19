@@ -1,13 +1,17 @@
 --- a/$HOME/.gemini/settings.json
 +++ b/$HOME/.gemini/settings.json
-@@ -2,12 +2,96 @@
+@@ -2,12 +2,100 @@
    // A person's own settings, which the install keeps byte for byte.
    "mcpServers": {
      "user-server": {"command": "/fixture/user-server", "args": ["--fixture"]},
 +    "ur": {
 +      "command": "/opt/ur/bin/ur",
 +      "args": [
-+        "mcp"
++        "mcp",
++        "--harness",
++        "gemini",
++        "--agent",
++        "gemini"
 +      ]
 +    },
    },

@@ -194,6 +194,7 @@ type McpServer struct {
 	processes sidecar.ProcessTable
 	binder    *RunBinder
 	hooks     mcpHooks
+	attached  mcpAttachedBindings
 
 	stateLock sync.Mutex
 	// one go-sdk Server per instructions text
@@ -435,7 +436,8 @@ func (self *McpServer) Serve(ctx context.Context, hello *sidecar.DaemonHello, st
 	// no request reaches the middleware before the session is known by its go-sdk session
 	gate := make(chan struct{})
 	reader := &mcpLineReader{reader: stream, gate: gate, maxByteCount: self.settings.RequestByteCount}
-	transport := &gomcp.IOTransport{Reader: reader, Writer: &mcpStreamWriter{writer: stream}}
+	session.attachedWriter = &mcpStreamWriter{writer: stream}
+	transport := &gomcp.IOTransport{Reader: reader, Writer: session.attachedWriter}
 	serverSession, err := server.Connect(ctx, transport, nil)
 	if err != nil {
 		close(gate)
@@ -485,6 +487,16 @@ func (self *McpServer) middleware(next gomcp.MethodHandler) gomcp.MethodHandler 
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "no session"}
 		}
 		ctx = context.WithValue(ctx, mcpSessionContextKey{}, session)
+		if method == "initialize" || method == "server/discover" {
+			answer, err := next(ctx, method, request)
+			if err == nil {
+				self.attachHandshake(ctx, session, method, request, answer)
+				if method == "initialize" {
+					answer = self.claudeResult(session, answer)
+				}
+			}
+			return answer, err
+		}
 		if method != mcpMethodToolsCall && method != mcpMethodResourcesRead {
 			return next(ctx, method, request)
 		}
@@ -658,14 +670,24 @@ var errMcpLineTooLong = errors.New("an mcp line past the request bound")
 
 // A session's output: the stream, which the daemon closes once Serve returns.
 type mcpStreamWriter struct {
-	writer io.Writer
+	writeLock sync.Mutex
+	closed    bool
+	writer    io.Writer
 }
 
 func (self *mcpStreamWriter) Write(p []byte) (int, error) {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	if self.closed {
+		return 0, io.ErrClosedPipe
+	}
 	return self.writer.Write(p)
 }
 
 func (self *mcpStreamWriter) Close() error {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	self.closed = true
 	return nil
 }
 

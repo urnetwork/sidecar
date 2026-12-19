@@ -7,7 +7,7 @@
 // whether its file is pulled, and the local model §6.5's defaults recommend. The same JSON on every backend: the daemon's
 // models.list answers it for a remote-mode app as the local core does in process.
 //
-// Every name is the catalog's, which the release manifest and the signed policy vouch for (the router's checks refuse
+// Except for explicitly unsigned session offers, every name is the catalog's, which the release manifest and the signed policy vouch for (the router's checks refuse
 // any remote model the policy does not cover); a disclosure line is the signed policy's text. Search endpoints have
 // their own section while the verified policy's search line and the provider's disclosure are present. A function of
 // its arguments, so safe for concurrent use.
@@ -25,6 +25,8 @@ import (
 
 // What a list of models shows: `ur models`' --local, --tee and --provider, and the picker's TEE switch (§6.3, §15.1).
 type InferModelsFilter struct {
+	// Only tasks on the member’s existing sessions, never an inference endpoint.
+	Harness bool `json:"harness,omitempty"`
 	// Optional totals for the task being placed. No prompt or history text.
 	TaskEstimate *InferTaskEstimate `json:"task_estimate,omitempty"`
 	// Local models alone.
@@ -49,6 +51,8 @@ type InferModelsLocal struct {
 
 // One model, as the person's lists show it.
 type InferModelsEntry struct {
+	// Present only for a task on a particular session.
+	Attached *AttachedModelChoice `json:"attached,omitempty"`
 	// The projected price in nano-USD per solved task when a caller supplied totals.
 	SolvedTaskNanoUsd *float64 `json:"solved_task_nano_usd,omitempty"`
 	// The canonical name at the model's default effort, which a picker shows, and every canonical name it answers.
@@ -287,6 +291,7 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	}
 	listing := inferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull, self.settings.WebSearch)
 	self.publishInferModelsTEE(catalog, filter, listing)
+	self.appendAttachedModels(ctx, filter, listing)
 	return listing, nil
 }
 
@@ -383,7 +388,8 @@ func inferModelsPublicationProfiles(entry *InferCatalogEntry, policy *ComputePol
 // The person's models key as the lists show it (§16.4): models.settings's and models.set's answer, an app's
 // Models().Settings.
 type InferModelsSettings struct {
-	Default string `json:"default,omitempty"`
+	Default    string              `json:"default,omitempty"`
+	Alternates map[string][]string `json:"alternates,omitempty"`
 	// The globs every model must match one of; null for every model, [] for none.
 	Allow      []string `json:"allow"`
 	TeeOnly    bool     `json:"tee_only"`
@@ -407,6 +413,7 @@ type InferModelsSettings struct {
 func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *InferModelsSettings {
 	settings := &InferModelsSettings{
 		Default:    key.Default,
+		Alternates: key.Alternates,
 		Allow:      key.Allow,
 		TeeOnly:    key.TeeOnly,
 		SignInMail: string(key.SignInMailMode()),
@@ -445,7 +452,9 @@ func (self *InferModelEgressChange) Check() error {
 type InferModelsChange struct {
 	// The default model, a canonical name; empty removes it.
 	Default *string `json:"default,omitempty"`
-	TeeOnly *bool   `json:"tee_only,omitempty"`
+	// Replace a model's list of approved providers. An empty list removes that model's alternates.
+	Alternates map[string][]string `json:"alternates,omitempty"`
+	TeeOnly    *bool               `json:"tee_only,omitempty"`
 	// withhold or allow.
 	SignInMail *string `json:"sign_in_mail,omitempty"`
 	// Whether MCP sessions may read mail and calendars (QD-1658).
@@ -462,7 +471,7 @@ type InferModelsChange struct {
 
 // Whether the change changes nothing.
 func (self *InferModelsChange) Empty() bool {
-	return self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
+	return self.Default == nil && len(self.Alternates) == 0 && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
 		self.Egress == nil && self.Harness == "" && self.Tier == "" && self.Model == ""
 }
 
@@ -476,6 +485,19 @@ func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
 			key.Egress = map[string]ModelEgress{}
 		}
 		key.Egress[egress.Provider] = egress.Choice
+	}
+	for name, alternates := range self.Alternates {
+		if alternates == nil {
+			return fmt.Errorf("%w: a model's alternates must be a list", ErrModelsKeyInvalid)
+		}
+		if len(alternates) == 0 {
+			delete(key.Alternates, name)
+			continue
+		}
+		if key.Alternates == nil {
+			key.Alternates = map[string][]string{}
+		}
+		key.Alternates[name] = slices.Clone(alternates)
 	}
 	if self.Default != nil {
 		key.Default = *self.Default
@@ -525,7 +547,15 @@ func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChan
 	if change == nil || change.Empty() {
 		return nil, fmt.Errorf("%w: no change", ErrModelsKeyInvalid)
 	}
-	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, change.Apply)
+	apply := change.Apply
+	if 0 < len(change.Alternates) {
+		checked, err := self.inferAlternateChange(ctx, change)
+		if err != nil {
+			return nil, err
+		}
+		apply = checked
+	}
+	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, apply)
 	if err != nil {
 		return nil, err
 	}
