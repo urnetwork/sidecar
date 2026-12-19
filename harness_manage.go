@@ -8,16 +8,6 @@ import (
 	"slices"
 )
 
-// One open native agent in a receiving Harness's management listing.
-type HarnessManageAgent struct {
-	Name   string     `json:"name"`
-	Id     Id         `json:"id"`
-	Model  string     `json:"model"`
-	Run    Id         `json:"run"`
-	Parent *Id        `json:"parent,omitempty"`
-	Status AgentState `json:"status"`
-}
-
 // The agent metadata returned by ur_list_agents.
 type HarnessManageListReply struct {
 	Agents []HarnessManageAgent `json:"agents"`

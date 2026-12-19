@@ -1,0 +1,301 @@
+//go:build !ios_extension && !sidecar_http
+
+// Local roster and observation reads shared with the page Worker.
+// No session, link or management client is needed for a listing.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// One open agent in a receiving Harness's management listing.
+type HarnessManageAgent struct {
+	Name   string     `json:"name"`
+	Id     Id         `json:"id"`
+	Model  string     `json:"model"`
+	Run    Id         `json:"run"`
+	Parent *Id        `json:"parent,omitempty"`
+	Status AgentState `json:"status"`
+}
+
+// One target from the member's verified enclave settings. The indexer
+// has no Harness. The host supplies only this member's agents' enclaves.
+type RemoteHarnessEnclave struct {
+	// The verified current agents' admission, if observed. No other device's cards are listed.
+	SidecarId   Id
+	Name        string
+	EnclaveId   Id
+	Incarnation uint64
+	State       string
+}
+
+// An admission belongs to this exact enrolled caller and target, including
+// the current incarnation when addressing an enclave.
+type RemoteHarnessTarget struct {
+	// The writer eligible for agent cards when verified by this list.
+	writer      Id
+	NetworkId   Id
+	MemberId    Id
+	CallerId    Id
+	scope       *MemberTeamScope
+	Name        string
+	DeviceId    Id
+	EnclaveId   Id
+	Incarnation uint64
+}
+
+// Only the host that knows the current grant and the verified endpoint
+// may supply an observation. A missing observation gives no permission.
+type RemoteHarnessObservation struct {
+	Allowed  bool
+	Answered bool
+	Agents   []HarnessManageAgent
+}
+
+// The local host is optional. The signed device roster needs no host.
+type remoteHarnessComponent struct {
+	stateLock sync.Mutex
+	host      *RemoteHarnessHost
+}
+
+// Per-device controller component.
+const remoteHarnessComponentName = "remote-harnesses"
+
+// An attachment cannot be attempted without the host authorization checks.
+var ErrRemoteHarnessUnavailable = errors.New("no authorized harness is available for this target")
+
+// Each enrolled device owns its binding.
+func init() {
+	registerComputeComponent(remoteHarnessComponentName, func(*Sidecar) (*remoteHarnessComponent, error) {
+		return &remoteHarnessComponent{}, nil
+	}, nil)
+}
+
+// Bind one source of local observations. A late detach cannot clear a
+// new host and outstanding sessions recheck the current binding.
+func (self *Sidecar) InstallRemoteHarnessHost(host RemoteHarnessHost) (func(), error) {
+	if !host.valid() {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
+	if err != nil {
+		return nil, err
+	}
+	component.stateLock.Lock()
+	defer component.stateLock.Unlock()
+	if component.host != nil {
+		return nil, ErrRemoteHarnessUnavailable
+	}
+	component.host = &host
+	return func() {
+		component.stateLock.Lock()
+		defer component.stateLock.Unlock()
+		if component.host == &host {
+			component.host = nil
+		}
+	}, nil
+}
+
+// Take a snapshot before invoking callbacks.
+func (self *remoteHarnessComponent) current() *RemoteHarnessHost {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.host
+}
+
+// A device or enclave together with verified agent metadata. Keep
+// member-only roster rows independent of this optional observation.
+type RemoteHarnessListEntry struct {
+	RemoteHarnessView
+	Agents []HarnessManageAgent `json:"agents,omitempty"`
+	Live   bool                 `json:"live,omitempty"`
+}
+
+// A merged, read-only list and the parts missing from this device.
+type RemoteHarnessList struct {
+	Harnesses []*RemoteHarnessListEntry `json:"harnesses"`
+	NotBuilt  []string                  `json:"not_built"`
+}
+
+// Resolve the current signed member without accepting one from a remote
+// command. CaptureMemberTeamScope rechecks enrollment and the signed head.
+func (self *Sidecar) RemoteHarnessList(ctx context.Context) (*RemoteHarnessList, error) {
+	list, _, _, err := self.remoteHarnessList(ctx)
+	return list, err
+}
+
+// The current member's identities and observations travel together up to
+// dispatch. A change to either the verified scope or host discards them.
+func (self *Sidecar) remoteHarnessList(ctx context.Context) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
+	identity := self.currentIdentity()
+	state, err := self.verifiedConfigState()
+	if err != nil || identity == nil || state.NetworkId() != identity.NetworkId {
+		return nil, nil, nil, ErrMemberTeamScopeRefused
+	}
+	member, ok := configRowMember(state.SidecarRow(identity.SidecarId))
+	if !ok {
+		return nil, nil, nil, ErrMemberTeamScopeRefused
+	}
+	scope, err := self.CaptureMemberTeamScope(ctx, member)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if scope.state != state || scope.owner.identity.SidecarId != identity.SidecarId {
+		return nil, nil, nil, ErrMemberTeamScopeRefused
+	}
+	rows, err := self.RemoteHarnessesForMember(ctx, member)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	host := component.current()
+	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}}
+	targets := map[string]RemoteHarnessTarget{}
+	owner := RemoteHarnessTarget{NetworkId: identity.NetworkId, MemberId: member, CallerId: identity.SidecarId, scope: scope}
+	for _, row := range rows {
+		target := owner
+		target.Name = row.Id
+		target.DeviceId, err = ParseId(strings.TrimPrefix(row.Id, "device:"))
+		if err != nil {
+			return nil, nil, nil, ErrMemberTeamScopeRefused
+		}
+		target.writer = target.DeviceId
+		targets[row.Id] = target
+		list.Harnesses = append(list.Harnesses, &RemoteHarnessListEntry{RemoteHarnessView: *row})
+	}
+	if host == nil || host.Enclaves == nil {
+		list.NotBuilt = append(list.NotBuilt, "enclaves")
+	} else {
+		enclaves, err := host.Enclaves(ctx, member)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for _, enclave := range enclaves {
+			target := owner
+			target.Name, target.EnclaveId, target.Incarnation = "enclave:"+enclave.Name, enclave.EnclaveId, enclave.Incarnation
+			_, duplicate := targets[target.Name]
+			if duplicate || enclave.EnclaveId == (Id{}) || enclave.Incarnation == 0 || enclave.Name == "" ||
+				strings.TrimSpace(enclave.Name) != enclave.Name || strings.ContainsAny(enclave.Name, "/\\\r\n\x00") {
+				return nil, nil, nil, ErrRemoteHarnessUnavailable
+			}
+			if enclave.SidecarId != (Id{}) {
+				acl, err := state.Acl()
+				admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(enclave.SidecarId))
+				if err != nil || !ok || !admission.Agents || admission.MemberId != member ||
+					admission.EnclaveTagId != EnclaveIdTagAtom(enclave.EnclaveId) || !acl.EvsMember(enclave.SidecarId, member, clockOrReal(self.clock).Now()) {
+					return nil, nil, nil, ErrMemberTeamScopeRefused
+				}
+				target.writer = enclave.SidecarId
+			}
+			targets[target.Name] = target
+			list.Harnesses = append(list.Harnesses, &RemoteHarnessListEntry{RemoteHarnessView: RemoteHarnessView{
+				Id: target.Name, Name: enclave.Name, Kind: "enclave", State: enclave.State, Reach: RemoteHarnessReachUnknown,
+			}})
+		}
+	}
+	if host == nil || host.Observe == nil {
+		list.NotBuilt = append(list.NotBuilt, "probe", "reach", "agents")
+	} else {
+		for _, row := range list.Harnesses {
+			target := targets[row.Id]
+			if target.DeviceId != (Id{}) {
+				acl, err := state.Acl()
+				now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
+				if err != nil || !acl.AllowsDeviceHarnessAttach(AclSidecarSubject(target.CallerId), AclSidecarSubject(target.DeviceId), "agent", now) {
+					row.Reach = "denied"
+					continue
+				}
+			}
+			observation, err := host.Observe(ctx, target)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if observation == nil {
+				continue
+			}
+			if !observation.Allowed {
+				row.Reach = "denied"
+				continue
+			}
+			row.Reach = "allowed"
+			if row.Kind == "device" {
+				row.State = "not answering"
+				if observation.Answered {
+					row.State = "reachable"
+				}
+			}
+			if observation.Answered {
+				row.Agents = slices.Clone(observation.Agents)
+			}
+		}
+	}
+	if !scope.Current() || component.current() != host {
+		return nil, nil, nil, ErrMemberTeamScopeRefused
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	return list, targets, host, nil
+}
+
+// Forward local inventory notifications. A listener names no target and
+// must read a new verified list to observe a change.
+func (self *Sidecar) WatchRemoteHarnesses(changed func()) func() {
+	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
+	if err != nil || changed == nil {
+		return func() {}
+	}
+	host := component.current()
+	var detach func()
+	stop := make(chan struct{})
+	publish := func() {
+		select {
+		case <-stop:
+			return
+		default:
+			changed()
+		}
+	}
+	if host != nil && host.Watch != nil {
+		detach = host.Watch(func() {
+			if component.current() == host {
+				publish()
+			}
+		})
+	}
+	// A device admission or withdrawal can change the signed roster
+	// independently of a host observation. Never copy rows into events.
+	if authority, ok := self.authority().(*ConfigAuthority); ok && authority != nil && authority.client != nil {
+		client := authority.client
+		if client.position != nil && client.ctx != nil {
+			_, next := client.position.Get()
+			go func() {
+				for {
+					select {
+					case <-stop:
+						return
+					case <-client.ctx.Done():
+						return
+					case <-next:
+						_, next = client.position.Get()
+						publish()
+					}
+				}
+			}()
+		}
+	}
+	return sync.OnceFunc(func() {
+		close(stop)
+		if detach != nil {
+			detach()
+		}
+	})
+}

@@ -525,8 +525,10 @@ type Harness struct {
 	supportUnlisten func()
 
 	stateLock sync.Mutex
-	agents    map[Id]*harnessAgent
-	closed    bool
+	// The current host link for confirmed continuations, nil until one is admitted.
+	enclaveLink SessionEnclaveLink
+	agents      map[Id]*harnessAgent
+	closed      bool
 }
 
 // A Harness over args. Its tools are built for it from their registrations.

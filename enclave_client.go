@@ -50,6 +50,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -191,6 +192,7 @@ type EnclaveClient struct {
 	shapes   EnclaveShapeSource
 	formats  *EnclaveFormatSettings
 	settings *EnclaveClientSettings
+	release  atomic.Pointer[HarnessRelease]
 
 	launchLock sync.Mutex
 	launch     *EnclaveLauncher
