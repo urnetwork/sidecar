@@ -1236,13 +1236,11 @@ var testComputeEntryNames = []string{
 	"ApprovalNotice", "AutoReason", "AutoRule",
 	// testFenceAdditions' and testFenceValueAdditions' for DESIGN-COMPUTE.md §11.4, §11.10 and §12.5
 	"IndexerSet.enclave_id", "IndexerRow.enclave_id", "IndexerRow.time_ms", "ProjectionRows.tag_claims",
-	"KeyPurpose.KEY_PURPOSE_SSH", "ProposalKind.PROPOSAL_KIND_ENCLAVE",
 	// testFenceValueAdditions' for DESIGN-COMPUTE.md §11.7's steps in the person's own cloud (QD-1543)
 	"MessageType.ENCLAVE_SETTINGS", "MessageType.ENCLAVE_SETTINGS_RESULT",
 	// Program wire in record.proto (QD-1516, QD-1520, QD-1675).
 	"StandingBasis", "ApprovalDecision.basis", "ApprovalChannel.APPROVAL_CHANNEL_STANDING",
 	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id", "CanonicalAction.device_action",
-	"SidecarActionKind.SIDECAR_ACTION_KIND_PROGRAM_SHARE", "SidecarActionKind.SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
 	// DESIGN-COMPUTE.md §36.5's open thread, record kind 61 (question thr-thread-record-end-check-thread-body)
 	"ThreadBody", "ThreadSource", "ThreadWhere", "ThreadClose",
 }
@@ -1291,10 +1289,6 @@ var testFenceAdditions = []struct {
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
 	// §20.6's spent Community device reaching its store's holder on a direct path alone: Find marks its evs/store ticket
 	{message: "SocketTicket", field: testFenceField{name: "direct_only", number: 17, typeName: "bool"}, question: "storage-plan-spent-direct-path (QD-1573)"},
-	// QD-1587's reviewed implicit tag inventory: the direct-admission list a base projects, and the ServiceSettings seal
-	// of the inventory an Owner or Admin reviewed, each at field 12, the number its synthetic legacy bytes used
-	{message: "AclRows", field: testFenceField{name: "implicit_admission_tag_ids", number: 12, typeName: "bytes", repeated: true}, question: "acl-no-document-tag-owners-second-half (QD-1801, QD-1754)"},
-	{message: "ServiceSettings", field: testFenceField{name: "implicit_tag_inventory_sha256", number: 12, typeName: "bytes"}, question: "acl-no-document-tag-owners-second-half (QD-1801, QD-1754)"},
 	// §11.12's mail merge: a merge's deposit carries its source's row, and the row ingest writes of it says merged
 	// (STORAGE-814 T59; MAIL-FORMAT.md's MailDeposit and i/ sections)
 	{message: "MailDeposit", field: testFenceField{name: "merged", number: 10, typeName: "IndexEntry"}, question: "storage-plan-mail-merge-label (QD-1552)"},
@@ -1332,11 +1326,7 @@ type testFenceEnumReservedAddition struct {
 // an enum whose fence writes only some of its values, as SignedType's writes its zero and a comment (§6.11), so
 // testFenceValueReservations, which takes out a value the fence writes, cannot hold it. Each joins the reservations of
 // the fence it extends, and one the design comes to write or reserve fails until its line here leaves.
-var testFenceEnumReservedAdditions = []testFenceEnumReservedAddition{
-	// 0x1A02, an agent subkey's certificate, which §6.11's comment writes as withdrawn: an AgentCert carries no
-	// signature of its own (§5.5)
-	{enum: "SignedType", numbers: []int32{0x1A02}, question: "owner decision 821 (sig-agent-cert)"},
-}
+var testFenceEnumReservedAdditions = []testFenceEnumReservedAddition{}
 
 // One field an owner's answer takes out of a message the design fences, its number reserved.
 type testFenceReservation struct {
@@ -1369,16 +1359,9 @@ var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "EvsRepoState", name: "EVS_REPO_MERGE_SEALED", number: 10, question: "storage-plan-merge-unverified-statements (QD-1555)"},
 	{enum: "EvsRepoState", name: "EVS_REPO_WHOLE_ARRIVING", number: 11, question: "the whole-move witness and resume rules in §11.13.1"},
 	{enum: "EvsRepoState", name: "EVS_REPO_WHOLE_SEALED", number: 12, question: "the whole-move witness and resume rules in §11.13.1"},
-	// DESIGN-COMPUTE.md §12.5's and §11.7's own ssh key of a sidecar, registered by itself (ENC-M14-03)
-	{enum: "KeyPurpose", name: "KEY_PURPOSE_SSH", number: 3, question: "compute-plan-enc-readings"},
 	// owner decision 811's two audiences
 	{enum: "AclAudience", name: "ACL_AUDIENCE_ACCOUNTS", number: 5, question: "tls-signin-plan-wire-numbers (QD-1510)"},
 	{enum: "AclAudience", name: "ACL_AUDIENCE_INVITED", number: 6, question: "tls-signin-plan-wire-numbers (QD-1510)"},
-	// DESIGN-COMPUTE.md §11.4's Owner's or Admin's cosign of an agents' enclave's admission where self_admit is off
-	{enum: "ProposalKind", name: "PROPOSAL_KIND_ENCLAVE", number: 5, question: "enc-m14-01-enclave-admit-cosign (QD-1533)"},
-	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_PROGRAM_SHARE", number: 28, question: "DESIGN-COMPUTE §29.11"},
-	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE", number: 29, question: "DESIGN-COMPUTE §29.10"},
-	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE", number: 30, question: "sdk-ui-mail-unsubscribe-gate (QD-1753)"},
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	// DESIGN-COMPUTE.md §11.7's steps in the person's own cloud: the settings sealed to P over the overlay, a peer RPC
 	// pair beside EVIDENCE (cloud-enclave-provider)
@@ -1409,10 +1392,7 @@ var testFenceRenames = []struct {
 	to       string
 	number   int32
 	question string
-}{
-	// a Delegation's row holds its key's hash, as every other row does (owner decision 821; D-TEAM-44)
-	{message: "DelegationRow", from: "pubkey", to: "pubkey_sha256", number: 9, question: "sig-plan-delegation-row-key (QD-1729)"},
-}
+}{}
 
 // A field whose implementation follows the folded design entry.
 type testSecondPassField struct {

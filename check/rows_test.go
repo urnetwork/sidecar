@@ -572,6 +572,8 @@ var failsOnRows = []failsOnRow{
 		plantedTests: []string{
 			"TestX9FailsOnARenumberedField", "TestX9FailsOnARetypedField", "TestX9FailsOnARemovedEnumValue",
 			"TestX9FailsOnARemovedMessage", "TestX9AllowsAnAddedField", "TestX9FailsWithoutConnectsMain",
+			"TestX9ReadsTheMainConnectMerged", "TestX9KeepsMainWhenTheBranchesDiverge",
+			"TestX9FailsOnASidecarOnlyRetirement", "TestX9KeepsMainReservations",
 		},
 	},
 	{

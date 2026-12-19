@@ -792,6 +792,12 @@ func (self *EnclaveGuest) answerUntilBundle(ctx context.Context, broker EnclaveG
 // over nonce, SHA-256(B) and H, with the five public keys; each nonce answered once (ErrEnclaveGuestNonce), and none
 // before the keys exist.
 func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
+	return self.evidence(ctx, nonce, nil)
+}
+
+// Only the initial Google Cloud boot supplies a binding step. Later challenges use fresh nonces with the same keys
+// and must leave the binding PCR unchanged.
+func (self *EnclaveGuest) evidence(ctx context.Context, nonce []byte, bindSnp func(keys *protocol.EnclavePublicKeys) error) (*protocol.EnclaveEvidenceAnswer, error) {
 	var bootstrapSha256 [sha256.Size]byte
 	var public *protocol.EnclavePublicKeys
 	var keysSha256 [sha256.Size]byte
@@ -839,6 +845,11 @@ func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol
 			return nil, fmt.Errorf("%w: a certificate table of %d bytes", ErrEnclaveGuestQuote, len(quote.CertificateTable))
 		}
 		answer.CertificateTable = bytes.Clone(quote.CertificateTable)
+	}
+	if quote.Provider == enclaveGuestProviderSnp && bindSnp != nil {
+		if err := bindSnp(answer.GetKeys()); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrEnclaveGuestQuote, err)
+		}
 	}
 	return answer, nil
 }

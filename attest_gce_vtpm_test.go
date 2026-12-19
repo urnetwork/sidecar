@@ -60,7 +60,7 @@ func newTestGceVtpm(t *testing.T, rsaAk bool) *testGceVtpm {
 	}
 }
 
-// The profile's replayed registers for the vTPM's events, PCR 15's SHA-256(B) left to the scheme.
+// The profile's replayed registers for the vTPM's events, PCR 15's H left to the scheme.
 func (self *testGceVtpm) replayed() []*ComputePolicyReplayed {
 	replayed := []*ComputePolicyReplayed{}
 	for _, index := range []uint32{0, 4, 15} {
@@ -73,15 +73,14 @@ func (self *testGceVtpm) replayed() []*ComputePolicyReplayed {
 	return replayed
 }
 
-// The PCRs as the image extends them, SHA-256(bootstrapSha256) last into PCR 15.
-func (self *testGceVtpm) pcrs(bootstrapSha256 []byte) []*AttestVtpmPcr {
+// Replay the measured boot digests and the exact subsequent TPM2_PCR_Extend digests supplied by the guest.
+func (self *testGceVtpm) pcrs(digests ...[]byte) []*AttestVtpmPcr {
 	pcrs := []*AttestVtpmPcr{}
 	for _, index := range []uint32{0, 4, 15} {
 		value := [sha256.Size]byte{}
 		events := slices.Clone(self.events[index])
 		if index == 15 {
-			digest := sha256.Sum256(bootstrapSha256)
-			events = append(events, digest[:])
+			events = append(events, digests...)
 		}
 		for _, event := range events {
 			value = sha256.Sum256(slices.Concat(value[:], event))
@@ -151,11 +150,10 @@ func testGceVtpmSign(t *testing.T, key crypto.Signer, attest []byte) []byte {
 	return nil
 }
 
-// The vTPM's evidence for nonce, the image having extended bootstrapSha256 into PCR 15, its chain the intermediate and
-// the root.
-func (self *testGceVtpm) quote(t *testing.T, nonce []byte, bootstrapSha256 []byte) *AttestGceVtpmEvidence {
+// Quote the PCRs after extending digests into PCR 15, signing the device's nonce under the synthetic AK.
+func (self *testGceVtpm) quote(t *testing.T, nonce []byte, digests ...[]byte) *AttestGceVtpmEvidence {
 	t.Helper()
-	pcrs := self.pcrs(bootstrapSha256)
+	pcrs := self.pcrs(digests...)
 	attest := testGceVtpmAttest(nonce, pcrs, tpm2.TPMAlgSHA256)
 	return &AttestGceVtpmEvidence{
 		AkCertificate: self.ak.certificate.Raw,
@@ -167,7 +165,7 @@ func (self *testGceVtpm) quote(t *testing.T, nonce []byte, bootstrapSha256 []byt
 }
 
 // The provider and profile the vTPM's quotes are checked under.
-func (self *testGceVtpm) args(evidence *AttestGceVtpmEvidence, nonce []byte, bootstrapSha256 []byte) *attestGceVtpmArgs {
+func (self *testGceVtpm) args(evidence *AttestGceVtpmEvidence, nonce []byte, keysSha256 [sha256.Size]byte) *attestGceVtpmArgs {
 	return &attestGceVtpmArgs{
 		Evidence: evidence,
 		Provider: &ComputePolicyProvider{
@@ -176,23 +174,24 @@ func (self *testGceVtpm) args(evidence *AttestGceVtpmEvidence, nonce []byte, boo
 		},
 		Profile:    &ComputePolicyProfile{Id: "gcp-snp-1", Cpu: ComputePolicyCpuSnp, Replayed: self.replayed()},
 		Nonce:      nonce,
-		TailEvents: [][]byte{bootstrapSha256},
+		KeysSha256: keysSha256,
 		Now:        testAttestNow,
 	}
 }
 
 // A quote under an AK Google's stand-in CA certifies, RSA or ECDSA, passes with the device's nonce and the profile's
-// PCRs replayed, SHA-256(B) last into PCR 15. Each break refuses by its check: another nonce (binding), a changed PCR
+// PCRs replayed, H last into PCR 15. Each break refuses by its check: another nonce (binding), a changed PCR
 // value or a signature by another key (signature), an event the profile does not list, a replayed PCR the quote leaves
-// out, or SHA-256(B) with PCR 15 not replayed (replay), an AK chained to an unpinned root (root), and TPM structures
+// out, or H with PCR 15 not replayed (replay), an AK chained to an unpinned root (root), and TPM structures
 // that are not a SHA-256 quote, parsed whole (format).
 func TestAttestGceVtpmQuoteNonceAndPcrs(t *testing.T) {
 	nonce := bytes.Repeat([]byte{0x6e}, 32)
-	bootstrapSha256 := sha256.Sum256([]byte("a cloud enclave's bootstrap"))
+	keysSha256 := sha256.Sum256([]byte("a cloud enclave's public fields"))
+	digest := sha256.Sum256(keysSha256[:])
 	for _, rsaAk := range []bool{false, true} {
 		vtpm := newTestGceVtpm(t, rsaAk)
-		evidence := vtpm.quote(t, nonce, bootstrapSha256[:])
-		claims, err := attestVerifyGceVtpm(vtpm.args(evidence, nonce, bootstrapSha256[:]))
+		evidence := vtpm.quote(t, nonce, digest[:])
+		claims, err := attestVerifyGceVtpm(vtpm.args(evidence, nonce, keysSha256))
 		if err != nil {
 			t.Fatalf("an RSA AK %v: %v", rsaAk, err)
 		}
@@ -202,12 +201,12 @@ func TestAttestGceVtpmQuoteNonceAndPcrs(t *testing.T) {
 	}
 
 	vtpm := newTestGceVtpm(t, false)
-	evidence := vtpm.quote(t, nonce, bootstrapSha256[:])
+	evidence := vtpm.quote(t, nonce, digest[:])
 	check := func(label string, check string, edit func(args *attestGceVtpmArgs)) {
 		t.Helper()
 		copied := *evidence
 		copied.Pcrs = slices.Clone(evidence.Pcrs)
-		args := vtpm.args(&copied, nonce, bootstrapSha256[:])
+		args := vtpm.args(&copied, nonce, keysSha256)
 		edit(args)
 		_, err := attestVerifyGceVtpm(args)
 		testGceWantCheck(t, label, err, check)
@@ -227,8 +226,8 @@ func TestAttestGceVtpmQuoteNonceAndPcrs(t *testing.T) {
 	check("a signature by another key", AttestTeeCheckSignature, func(args *attestGceVtpmArgs) {
 		args.Evidence.Signature = testGceVtpmSign(t, testGceRsaKey(t, 0), args.Evidence.Attest)
 	})
-	check("another bootstrap's SHA-256", AttestTeeCheckReplay, func(args *attestGceVtpmArgs) {
-		args.TailEvents = [][]byte{bytes.Repeat([]byte{0x99}, sha256.Size)}
+	check("another key hash", AttestTeeCheckReplay, func(args *attestGceVtpmArgs) {
+		args.KeysSha256[0] ^= 1
 	})
 	check("an event the profile does not list", AttestTeeCheckReplay, func(args *attestGceVtpmArgs) {
 		args.Profile.Replayed[1].Events = args.Profile.Replayed[1].Events[1:]
@@ -237,7 +236,7 @@ func TestAttestGceVtpmQuoteNonceAndPcrs(t *testing.T) {
 		args.Evidence.Pcrs = args.Evidence.Pcrs[:2]
 		resign(args, testGceVtpmAttest(nonce, args.Evidence.Pcrs, tpm2.TPMAlgSHA256))
 	})
-	check("SHA-256(B) with PCR 15 not replayed", AttestTeeCheckReplay, func(args *attestGceVtpmArgs) {
+	check("H with PCR 15 not replayed", AttestTeeCheckReplay, func(args *attestGceVtpmArgs) {
 		args.Profile.Replayed = args.Profile.Replayed[:2]
 	})
 	check("an event that is not a SHA-256", AttestTeeCheckReplay, func(args *attestGceVtpmArgs) {

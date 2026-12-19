@@ -141,7 +141,7 @@ func TestHarnessToolsLoadThroughTheLeanLoop(t *testing.T) {
 	world := newHarnessToolsLoadWorld(t, map[string]*HarnessToolSpec{"report": harnessTestSpec(report, true, HarnessProfileLocal)}, &onFetch)
 	script := newHarnessToolsLoadScript(world)
 	agent := world.agent(t, harnessModeTestLeanModel)
-	initial := []string{"read", "ls", "grep", "web_fetch", AgentToolWorkPlan, harnessToolToolsLoad}
+	initial := []string{"read", "ls", "find", "grep", "web_fetch", AgentToolWorkPlan, harnessToolToolsLoad}
 	if !agent.leanMode() || !slices.Equal(agent.toolSet.names, initial) {
 		t.Fatalf("the lean agent starts with %v", agent.toolSet.names)
 	}

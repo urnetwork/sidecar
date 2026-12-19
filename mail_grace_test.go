@@ -37,13 +37,17 @@ func TestMailGraceReadsTheLimitsGrace(t *testing.T) {
 	if !chosen.ReadOnly() || !chosen.Chosen() {
 		t.Fatalf("a chosen downgrade's: %+v", chosen)
 	}
+	change := MailGraceOf(&QuotaLimits{Tier: "pro", GraceKind: StorageGraceKindChange, GraceEndTime: &end}, true)
+	if change == nil || !change.ReadOnly() || change.Chosen() || !change.End.Equal(end) {
+		t.Fatalf("Pro migration: %+v", change)
+	}
 	// mail repos already moved to a local store are no longer the grace's
 	moved := MailGraceOf(&QuotaLimits{GraceKind: StorageGraceKindChosen, GraceEndTime: &end}, false)
 	if moved.ReadOnly() || moved.Chosen() {
 		t.Fatalf("moved mail repos: %+v", moved)
 	}
 	if grace := MailGraceOf(&QuotaLimits{GraceKind: "other", GraceEndTime: &end}, true); grace != nil {
-		t.Fatalf("a kind outside lapse and chosen: %+v", grace)
+		t.Fatalf("an unknown grace kind: %+v", grace)
 	}
 }
 

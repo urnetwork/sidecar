@@ -200,6 +200,29 @@ func TestStorageCapCommunityOnly(t *testing.T) {
 	}
 }
 
+// Since entry 23 Pro keeps its store local under owner decision 816's rules (DESIGN-SECOND-PASS.md §48.11's "Who stores
+// where"): api answers its `storage` 0, no hosted quota, and the cap binds as Community's; a compute plan's network,
+// named pro too, answers `storage` none and keeps the hosted store, so nothing is refused here.
+func TestStorageCapBindsAProNetworksLocalStore(t *testing.T) {
+	backend := openTestStorage(t, sidecartest.NewFakeFs(nil, nil), nil)
+	putStorageTestObject(t, storageTestCluster(t, backend), "seg/a", "payload")
+	limits := &storageTestLimits{}
+	storageCap := newStorageCapTest(t, backend, nil, limits, 0)
+	storageCap.SetCap(1)
+	limits.limits = &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{"storage": 0}}
+	if refusal := storageCap.CapRefusal(); refusal == nil || refusal.LimitKey != sidecar.QuotaLimitKeyStoreCap || refusal.Upgrade {
+		t.Fatalf("Pro's local store at its cap: %+v", refusal)
+	}
+	limits.limits = &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{"storage": -1}}
+	if refusal := storageCap.CapRefusal(); refusal != nil {
+		t.Fatalf("a compute plan's network refused: %+v", refusal)
+	}
+	limits.limits = &sidecar.QuotaLimits{Tier: "team", Limits: map[string]int64{"storage": -1}}
+	if refusal := storageCap.CapRefusal(); refusal != nil {
+		t.Fatalf("a Team refused: %+v", refusal)
+	}
+}
+
 func TestStorageCapRecountIsANightlyTask(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	backend := openTestStorage(t, sidecartest.NewFakeFs(nil, nil), clock)

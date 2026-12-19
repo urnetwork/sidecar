@@ -38,6 +38,7 @@ type sidecarPlans struct {
 	storeLock sync.Mutex
 	store     *PlanStore
 	renewer   *PlanRenewer
+	end       *PlanEnd
 }
 
 // The Sidecar's plan store (plan_store.go), made once over its connection store and plan definitions, with the
@@ -64,6 +65,7 @@ func (self *sidecarPlans) planStore(sidecar *Sidecar) (*PlanStore, error) {
 	if err != nil {
 		return nil, err
 	}
+	store.supportLog = self.supportLog
 	self.store = store
 	return store, nil
 }

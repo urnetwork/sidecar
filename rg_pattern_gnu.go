@@ -115,7 +115,11 @@ func rgCompileGnuPatterns(ctx context.Context, patterns []string, options rgGnuP
 	if err != nil {
 		return nil, err
 	}
-	return rgBuildPatternProgram(ctx, program, build.annotations, settings.MaxInstructionCount)
+	compiled, err := rgBuildPatternProgram(ctx, program, build.annotations, settings.MaxInstructionCount)
+	if err == nil {
+		compiled.expression = expression
+	}
+	return compiled, err
 }
 
 // The GNU grammar shares rg's byte-class, ASCII folding, and syntax budget helpers.

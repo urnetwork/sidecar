@@ -174,7 +174,7 @@ func (self *StorageAuthenticator) Authenticate(ctx context.Context, audience str
 		ExpiresAt:   now.Add(self.settings.PrincipalLifetime),
 	}
 	switch class {
-	case StoragePeerAdmitted:
+	case StoragePeerAdmitted, StoragePeerAgentsVault:
 		scopes, err := self.admittedScopes(snapshot, peer.SidecarId, aclAudience, now)
 		if err != nil {
 			return nil, err
@@ -324,7 +324,8 @@ func (self *StorageAuthenticator) Check(ctx context.Context, principal *Principa
 	state := snapshot.Config
 	if principal.SidecarId != nil {
 		sidecarId := Id(*principal.SidecarId)
-		if !storageSidecarStanding(state, snapshot.Acl, sidecarId, self.clock.Now()) {
+		now := self.clock.Now()
+		if !storageSidecarStanding(state, snapshot.Acl, sidecarId, now) && !snapshot.Acl.HoldsSponsorVault(sidecarId, now) {
 			return fmt.Errorf("%w: its sidecar", ErrRevocationVoidsToken)
 		}
 		if row := state.SidecarRow(sidecarId); row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) != 0 {
