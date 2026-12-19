@@ -122,6 +122,8 @@ var (
 
 // §5.4's policy, as verified. The JSON names are the format's; Document and Signature give the verified bytes.
 type ComputePolicy struct {
+	// The signed program reuse window and fallback cache measurements.
+	Cache *ComputePolicyCache `json:"cache,omitempty"`
 	// A counter: a device takes only a higher one, and never one older than its release's copy.
 	Version uint64 `json:"version"`
 	// 90 days after signing (§5.4). A policy past it stays the newest but answers not current, and the gate refuses
@@ -919,6 +921,9 @@ func (self *ComputePolicy) word(text string, settings *AttestSettings) bool {
 
 // Each line's own rules, after the strict parse.
 func (self *ComputePolicy) check(settings *AttestSettings) error {
+	if !self.Cache.valid() {
+		return computePolicyFormatError("invalid cache policy")
+	}
 	if self.Version == 0 {
 		return computePolicyFormatError("version is 0")
 	}

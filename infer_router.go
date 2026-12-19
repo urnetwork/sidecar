@@ -36,6 +36,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The model selection that shaped the Harness context changed before admission.
@@ -87,6 +88,8 @@ type inferChecker interface {
 
 // What newInferRouter builds on.
 type inferRouterArgs struct {
+	// The member setting read before buying a longer lifetime.
+	CacheLonger func(context.Context) string
 	// Required.
 	Settings *InferSettings
 	// Nil logs nothing.
@@ -112,7 +115,10 @@ type inferRouterArgs struct {
 
 // §6.4's router.
 type inferRouter struct {
-	tokenTimes       harnessTokenTimes
+	tokenTimes  harnessTokenTimes
+	cacheLonger func(context.Context) string
+	// A single device's in-flight first tokens, independent of its admission checks.
+	fanout           *inferCacheFanout
 	settings         *InferSettings
 	log              Logger
 	manifest         *InferManifest
@@ -164,6 +170,8 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 		remoteCatalogErr: args.RemoteCatalogErr,
 		checker:          args.Checker,
 		background:       newInferBackground(args.Settings, args.Clock),
+		cacheLonger:      args.CacheLonger,
+		fanout:           newInferCacheFanout(args.Settings.CacheFanout, args.Clock),
 		usage:            args.Usage,
 		computeNeeded:    args.ComputeNeeded,
 	}, nil
@@ -519,21 +527,40 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 	// tracked for the app's lifecycle until the source returns (infer_background.go)
 	tracked := self.background.track(gpu, cancelCall)
 	testHookBarrier("infer.dispatch.before", string(call.Entry.Kind))
+	release, err := self.fanout.enter(callCtx, call, call.Request.cacheFirstTokenP95)
+	if err != nil {
+		cancelCall()
+		tracked()
+		return nil, inferErrorOf(err)
+	}
+	call.cacheRetention = self.fanout.retention(call, self.cacheLonger, callCtx)
 	if refused := call.confirmRemoteAdmission(callCtx); refused != nil {
+		if release != nil {
+			release()
+		}
 		cancelCall()
 		tracked()
 		return nil, refused
 	}
 	emit := stream.emit
 	var charge *inferTurnCharge
+	var burst *harnessCacheBurst
 	if call.Request != nil {
 		charge = call.Request.turnCharge
+		burst = call.Request.cacheBurst
 	}
-	if self.usage != nil || charge != nil {
+	if self.usage != nil || charge != nil || burst != nil && self.fanout != nil {
+		var start time.Time
+		if burst != nil && self.fanout != nil {
+			start = self.fanout.clock.Now()
+		}
 		emit = func(event *InferEvent) {
 			if event != nil && event.Kind == InferEventUsage && event.Usage != nil {
 				if charge != nil {
 					charge.record(event.Usage)
+				}
+				if burst != nil && self.fanout != nil {
+					burst.used(call, start, event.Usage, self.fanout.settings.ActiveHeadCount)
 				}
 				if self.usage != nil {
 					self.usage(call, event.Usage)
@@ -545,6 +572,16 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 	go func() {
 		defer tracked()
 		defer cancelCall()
+		if release != nil {
+			defer release()
+			downstream := emit
+			emit = func(event *InferEvent) {
+				if inferCacheFirstToken(event) {
+					release()
+				}
+				downstream(event)
+			}
+		}
 		err := source(callCtx, call, emit)
 		if charge != nil {
 			charge.finish()
@@ -837,6 +874,7 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 		Checker:       newInferSidecarChecker(sidecar, settings),
 		Usage:         shares.count,
 		ComputeNeeded: sidecarComputeNeeded(sidecar),
+		CacheLonger:   sidecar.HarnessCacheLonger,
 	}
 	if inferRemoteCatalogRegistration != nil {
 		args.RemoteCatalog, args.RemoteCatalogErr = inferRemoteCatalogRegistration(sidecar, settings)

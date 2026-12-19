@@ -336,6 +336,8 @@ type InferSettings struct {
 	CacheShare *InferCacheShareSettings
 	// The provider limits and Gemini write transition, nil for the provider defaults.
 	CacheForm *InferCacheFormSettings
+	// The minimum shared head and maximum wait before starting concurrent calls.
+	CacheFanout *InferCacheFanoutSettings
 }
 
 // One of §6.5's defaults by memory: the local model a device of its classes gets with at least its memory.
@@ -450,6 +452,7 @@ func DefaultInferSettings() *InferSettings {
 		Tee:                            DefaultInferTeeSettings(),
 		CacheShare:                     DefaultInferCacheShareSettings(),
 		CacheForm:                      DefaultInferCacheFormSettings(),
+		CacheFanout:                    DefaultInferCacheFanoutSettings(),
 		LocalDefaults: []*InferLocalDefault{
 			{
 				Name:               "local-gemma-4-26b-a4b-off",

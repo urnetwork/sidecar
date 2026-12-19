@@ -467,6 +467,7 @@ type Harness struct {
 	durations     harnessDurationHistory
 	// Shared claims are installed on every Sidecar before activation.
 	sessionClaims   *harnessSessionClaims
+	cacheBursts     harnessCacheBursts
 	settings        *HarnessSettings
 	skillSettings   *SkillSettings
 	log             Logger

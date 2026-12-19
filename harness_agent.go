@@ -162,7 +162,8 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
-	lease *harnessSessionLease
+	cacheBurst *harnessCacheBurst
+	lease      *harnessSessionLease
 	// Accessed only by the serialized turn loop.
 	pickWarningShown bool
 	// Exact personal choices, inherited by a program’s children.
@@ -355,8 +356,10 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 // with, and its first node, a link back to the parent's run and node, a root, so its context never takes in the
 // parent's (§24.4).
 type harnessAgentStart struct {
-	remoteParent AgentName
-	remoteGroup  *Id
+	programVersion Id
+	cacheBurst     *harnessCacheBurst
+	remoteParent   AgentName
+	remoteGroup    *Id
 	// Present only on a program’s checked entry.
 	programPlans map[string]string
 	// Set by the program runner only after checking consent against the live catalog.
@@ -507,6 +510,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 			lease.release()
 		}
 	}()
+	if start.programVersion != (Id{}) && spec.Program != nil && continuation == nil && start.parentHead == nil {
+		start.cacheBurst = self.cacheBursts.begin(self.clock.Now(), *spec.Program, start.programVersion, runId, resolution)
+	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent}
 	name, err := self.skill.Register(ctx, registration)
@@ -542,6 +548,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		reader:       start.reader,
 		enclaveDir:   spec.attemptDir,
 		lease:        lease,
+		cacheBurst:   start.cacheBurst,
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
@@ -619,11 +626,17 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	if start.parentHead != nil {
 		parentSaltLine = start.parentHead.saltLine
 	}
+	if start.cacheBurst != nil {
+		parentSaltLine = start.cacheBurst.salt
+	}
 	saltLine, err := harnessCacheSaltLine(continuation, parentSaltLine)
 	if err != nil {
 		return err
 	}
 	self.saltLine = saltLine
+	if self.cacheBurst != nil {
+		self.cacheBurst.salt = saltLine
+	}
 	// the skill's section renders first, so the salt is the system text's first line; then the skills the head's
 	// tools come with, after the sidecar skill (§28.4's support), and the person's standing instructions. A
 	// continuation's system message patches the original, so its person's section is always written: an empty one

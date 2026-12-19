@@ -443,6 +443,9 @@ func inferModelsPublicationProfiles(entry *InferCatalogEntry, policy *ComputePol
 // The person's models key as the lists show it (§16.4): models.settings's and models.set's answer, an app's
 // Models().Settings.
 type InferModelsSettings struct {
+	// Retention is part of the member harness config beside the models key.
+	CacheLonger     string `json:"cache_longer,omitempty"`
+	CacheLongerLine string `json:"cache_longer_line,omitempty"`
 	// An older daemon cannot confirm even an empty restriction.
 	Placement bool `json:"placement,omitempty"`
 	// Show a verified network floor apart from the member's own choices.
@@ -488,6 +491,10 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 		Egress:     key.Egress,
 		Harness:    key.Harness,
 	}
+	if read != nil && read.Config != nil {
+		settings.CacheLonger = harnessCacheLongerMode(read.Config)
+		settings.CacheLongerLine = HarnessCacheLongerLine
+	}
 	if 0 < len(key.Agents) {
 		settings.Agents = map[string]string{}
 		for label, agent := range key.Agents {
@@ -526,6 +533,8 @@ type InferModelsChange struct {
 	RemoveSeller string    `json:"remove_seller,omitempty"`
 	// A country list or a named mode, including anywhere to remove the narrowing.
 	Residency json.RawMessage `json:"residency,omitempty"`
+	// A single confirmation changes this retention setting alone.
+	CacheLonger *string `json:"cache_longer,omitempty"`
 	// The default model, a canonical name; empty removes it.
 	Default *string `json:"default,omitempty"`
 	// Replace a model's list of approved providers. An empty list removes that model's alternates.
@@ -547,13 +556,16 @@ type InferModelsChange struct {
 
 // Whether the change changes nothing.
 func (self *InferModelsChange) Empty() bool {
-	return self.AnySeller == nil && self.RemoveSeller == "" && self.AddSeller == "" && self.Residency == nil &&
+	return self.CacheLonger == nil && self.AnySeller == nil && self.RemoveSeller == "" && self.AddSeller == "" && self.Residency == nil &&
 		len(self.Picks) == 0 && self.Default == nil && len(self.Alternates) == 0 && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
 		self.Egress == nil && self.Harness == "" && self.Tier == "" && self.Model == ""
 }
 
 // Applies the change to key; CACL's writer checks the key whole after.
 func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
+	if self.CacheLonger != nil {
+		return ErrModelsKeyInvalid
+	}
 	if err := self.checkPicks(); err != nil {
 		return err
 	}
@@ -687,6 +699,17 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChange) (*InferModelsSettings, error) {
 	if change == nil || change.Empty() {
 		return nil, fmt.Errorf("%w: no change", ErrModelsKeyInvalid)
+	}
+	if mode := change.CacheLonger; mode != nil {
+		rest := *change
+		rest.CacheLonger = nil
+		if !rest.Empty() {
+			return nil, ErrModelsKeyInvalid
+		}
+		if err := self.SetHarnessCacheLonger(ctx, *mode, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}); err != nil {
+			return nil, err
+		}
+		return self.InferModelsSettings(ctx)
 	}
 	if err := self.validateModelPicks(ctx, change); err != nil {
 		return nil, err
