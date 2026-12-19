@@ -5139,7 +5139,7 @@ eligible_S(d, R, p):
   E3 p is admitted, not revoked, parked or suspended, its admission not past not_after, and is an untagged
      member device, not ephemeral (in v1 an app host)
   E4 d and p are both in RepoReaders_S(R) (§8.12), and R's kind is none of secret, config, mailcfg
-  E5 R owner-bound to member M:
+  E5 R owner-bound to member M (or the mailbox exception below):
         consented_S(d, M) (§8.5), and
         member in scopes(d), or network in scopes(d) and S holds one member, and
         p is a consented device of M, or the subject of a live EvsShare of R
@@ -5152,7 +5152,9 @@ eligible_S(d, R, p):
      and for scope all its all usable (7.2.7) (indexer only)
 ```
 
-E5's first line is what the landed function lacks (7.1's A): an owner-bound repo is answered only by a consented device of its owner, whoever else reads it. So p's own vault and mailbox go only to p's member's consented indexers, a vault another member shared with p goes only to that member's indexer, and the audit reader, which is neither, asks nothing. E5's second line is §7.9's "a personal network's designations are network scope and also cover its owner's repos", read as: the state holds one member. A tagged indexer is consented for no one, so it answers team repos only, at network scope, as §7.9 says.
+Ordinary E5 requires a consented device of the owner as the answering indexer, even if another member can read the same repo. A personal network here has one member. A device reading a shared vault asks only the owner's consented indexer. An audit reader asks nothing. Tagged device indexers are consented for no one and serve team repos only at network scope.
+
+DESIGN-COMPUTE §11.10 permits one additional way to satisfy E5 for a mailbox (QD-2174). In a personal network or a Team, the mailbox owner's untagged, consented device may ask the exact running incarnation of the network's indexer enclave. Both sides check the current signed network designation naming search, the indexer role and a valid direct mailbox share signed by a current eligible device of the owner and expiring no later than that incarnation's admission. Each request and page still needs the live seat, both devices' read rights and the other eligibility checks. Ambiguous replacement, missing evidence, another requester, an indirect share or any other repo fails this exception. The seat gives the enclave no member consent.
 
 The indexer's verdict for each repo a request names is a coverage row, decided in this order, the first that holds:
 

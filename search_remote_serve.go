@@ -291,7 +291,7 @@ func (self *SearchRemoteServer) standing(requesterId Id) (*ConfigState, Id, bool
 	now := max(state.timeMs, self.clock.Now().UnixMilli())
 	_, selfStands := state.standingSidecar(selfId, now)
 	_, requesterStands := state.standingSidecar(requesterId, now)
-	if !selfStands || !requesterStands || !searchRemoteRequesterStands(state, requesterId) || !searchRemoteServesSearch(state, selfId, self.args.Services) {
+	if !selfStands || !requesterStands || !searchRemoteRequesterStands(state, requesterId) || !searchRemoteServesSearchAt(state, selfId, self.args.Services, now) {
 		return nil, Id{}, false
 	}
 	return state, selfId, true

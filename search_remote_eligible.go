@@ -71,15 +71,25 @@ func searchRemoteRequesterStands(state *ConfigState, requesterId Id) bool {
 // Whether selfId holds a designation in state whose services, opened by services, name search, and stands (E1, E2):
 // what step 2 asks of this device before it reads a body.
 func searchRemoteServesSearch(state *ConfigState, selfId Id, services func(indexer ConfigIndexer) ([]protocol.IndexerService, bool)) bool {
+	return searchRemoteServesSearchAt(state, selfId, services, 0)
+}
+
+// A designation for one enclave resolves to one live indexer. The
+// request-specific mailbox seat is checked separately on every page.
+func searchRemoteServesSearchAt(state *ConfigState, selfId Id, services func(ConfigIndexer) ([]protocol.IndexerService, bool), nowMs int64) bool {
 	if state == nil || services == nil {
 		return false
+	}
+	nowMs = max(state.timeMs, nowMs)
+	if id, ok := state.enclaveSearchDesignation(nowMs, services); ok && id == selfId {
+		return true
 	}
 	for _, indexer := range state.Indexers() {
 		if indexer.SidecarId != selfId {
 			continue
 		}
 		if offered, opened := services(indexer); opened && slices.Contains(offered, protocol.IndexerService_INDEXER_SERVICE_SEARCH) {
-			row, standing := state.standingSidecar(selfId, state.timeMs)
+			row, standing := state.standingSidecar(selfId, nowMs)
 			return standing && !row.GetEphemeral() && !configRowReadOnly(row)
 		}
 	}
@@ -113,10 +123,14 @@ func searchRemoteConfigVerdictAt(state *ConfigState, selfId, requesterId, repoId
 	if !known || !slices.Contains(readers, selfId) {
 		return protocol.SearchServed_REFUSED_NOT_READER, false
 	}
-	// row 2: an owner-bound repo only on a consented device of its owner, for its owner's device or a share's subject
+	// Row 2 checks the ordinary owner and share rules. QD-2174 covers
+	// only the answering device of a seated mailbox, with no onward share.
 	if ownerBound {
 		ownerId, err := IdFromBytes(repo.GetOwnerMemberId())
-		if err != nil || ownerId == (Id{}) || !acl.ConsentedFor(selfId, ownerId) {
+		if err != nil || ownerId == (Id{}) {
+			return protocol.SearchServed_REFUSED_NOT_CONSENTED, false
+		}
+		if !acl.ConsentedFor(selfId, ownerId) && !state.enclaveSearchSeat(acl, selfId, requesterId, repoId, atMs) {
 			return protocol.SearchServed_REFUSED_NOT_CONSENTED, false
 		}
 		if !acl.ConsentedFor(requesterId, ownerId) && !state.evsShareSubjectAt(acl, requesterId, repoId, atMs) {
@@ -124,7 +138,7 @@ func searchRemoteConfigVerdictAt(state *ConfigState, selfId, requesterId, repoId
 		}
 	}
 	// row 3: the scope lines, judged with E1 to E6 together by the function both ends call
-	if !slices.Contains(state.SearchIndexersFor(requesterId, repoId, services), selfId) {
+	if !slices.Contains(state.searchIndexersAt(requesterId, repoId, services, atMs), selfId) {
 		return protocol.SearchServed_REFUSED_SCOPE, false
 	}
 	return protocol.SearchServed_SERVED_TEXT, true
