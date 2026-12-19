@@ -55,6 +55,8 @@ func (self *testKeeperRestartDb) Query(_ context.Context, sql string, args ...an
 		return &testKeeperRestartRow{testEnclaveFenceRows: testEnclaveFenceRows{pending: true}, scan: scan}
 	}
 	switch {
+	case strings.HasPrefix(sql, "SELECT revision FROM compute_chain_stop WHERE singleton"):
+		return &testEnclaveFenceRows{pending: true}, nil
 	case strings.HasPrefix(sql, "UPDATE compute_enclave SET lease_fence"):
 		self.fence++
 		if self.revokeOnClaim {
@@ -115,6 +117,9 @@ func (self *testKeeperRestartDb) Exec(_ context.Context, sql string, args ...any
 	sql = strings.TrimSpace(sql)
 	switch {
 	case strings.HasPrefix(sql, "SELECT pg_advisory_xact_lock"), strings.HasPrefix(sql, "INSERT INTO compute_enclave_event"):
+	case strings.HasPrefix(sql, "SELECT incarnation FROM compute_enclave"):
+		// Incarnations 1, 2, and 3.
+		return operator.DbResult{RowsAffected: 3}, nil
 	case strings.HasPrefix(sql, "INSERT INTO compute_enclave ("):
 		self.inserts++
 		self.current.StateTime, self.current.CreatedTime = args[15].(time.Time), args[15].(time.Time)
@@ -130,6 +135,51 @@ func (self *testKeeperRestartDb) Exec(_ context.Context, sql string, args ...any
 		self.t.Fatal("unexpected keeper write", sql)
 	}
 	return operator.DbResult{RowsAffected: 1}, nil
+}
+
+// Leave one real accepted start awaiting lease acquisition.
+func pendingKeeperReplay(t *testing.T) (*EnclaveOrchestrator, *testKeeperRestartDb, *testEnclaveLifecycleProvider, *testEnclaveFirstHold, *EnclaveLaunchRequest) {
+	t.Helper()
+	rooms, _, provider, holds, clock, request := newTestEnclaveLifecycle(t)
+	ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: request.Spec.EnclaveId, Incarnation: 3}
+	request.Spec = testEnclaveLaunchSpec(t, ref, request.SidecarId, request.Role, rooms.settings.Enclave.Formats)
+	request.Authorization, request.ApprovedAction, request.ReserveMonth = nil, nil, nil
+	request.Egress, request.Kept = sidecar.EnclaveEgressAuto, true
+	cut := clock.Now().Add(-time.Minute)
+	db := &testKeeperRestartDb{t: t, eligible: true, deadline: &cut, account: model.ComputeAccountStateActive, funds: request.PricePerHourNanoUsd}
+	db.current = EnclaveRecord{Ref: ref, SponsorSidecarId: request.SidecarId, ShapeId: request.Shape.ShapeId, Role: request.Role,
+		Provider: ComputeProviderIdCathedral, PricePerHourNanoUsd: request.PricePerHourNanoUsd, Egress: request.Egress,
+		State: enclaveRequested, stateSequence: 1, BootstrapSha256: sidecar.EnclaveBootstrapSha256(request.Spec.Bootstrap)}
+	db.prior = db.current
+	db.prior.Ref.Incarnation--
+	db.prior.State, db.prior.VmGone = enclaveStopped, true
+	store := NewEnclaveStore(&testEnclaveWindowEnv{db: db})
+	store.balanceSettings = model.DefaultComputeLedgerSettings()
+	rooms.store = store
+	offer := &EnclaveBrokerOffer{Kept: true, KeeperMachineAllowed: true, SuspensionRecovered: true, Egress: request.Egress, PricePerHourNanoUsd: request.PricePerHourNanoUsd}
+	effect, err := sidecar.EnclaveStartEffectKey(sidecar.EnclaveStartKeeper, request.Spec.Bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveStart, Current: &db.prior, EffectKey: effect,
+		Launch: &protocol.EnclaveCreateRequest{StartAuthority: sidecar.EnclaveStartKeeper, Role: request.Role, Shape: request.Spec.ShapeId, Bootstrap: request.Spec.Bootstrap}}
+	offer.KeeperMachineAllowed = false
+	if enclaveAuthorizeLaunch(nil, check, offer, request) {
+		t.Fatal("missing placement accepted")
+	}
+	offer.KeeperMachineAllowed = true
+	if !enclaveAuthorizeLaunch(nil, check, offer, request) || !request.keeperRestart {
+		t.Fatal("missing keeper authority")
+	}
+	leaseKey := ComputeEnclaveRedisKey(ref.EnclaveId) + ":lease"
+	if err := rooms.redis.Set(t.Context(), leaseKey, []byte("other-broker"), rooms.settings.LeaseLifetime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rooms.Start(t.Context(), request); !errors.Is(err, ErrEnclaveLease) || db.inserts != 1 || holds.holds != 0 || provider.createCount != 0 {
+		t.Fatalf("first acceptance did not leave one pending request: %v", err)
+	}
+	clock.Advance(rooms.settings.LeaseLifetime)
+	return rooms, db, provider, holds, request
 }
 
 func TestEnclaveKeeperReplayFences(t *testing.T) {
@@ -150,45 +200,7 @@ func TestEnclaveKeeperReplayFences(t *testing.T) {
 		{"after hold", func(db *testKeeperRestartDb) { db.revokeOnCreating = true }, ErrEnclaveProvider, 1, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rooms, _, provider, holds, clock, request := newTestEnclaveLifecycle(t)
-			ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: request.Spec.EnclaveId, Incarnation: 3}
-			request.Spec = testEnclaveLaunchSpec(t, ref, request.SidecarId, request.Role, rooms.settings.Enclave.Formats)
-			request.Authorization, request.ApprovedAction, request.ReserveMonth = nil, nil, nil
-			request.Egress, request.Kept = sidecar.EnclaveEgressAuto, true
-			cut := clock.Now().Add(-time.Minute)
-			db := &testKeeperRestartDb{t: t, eligible: true, deadline: &cut, account: model.ComputeAccountStateActive, funds: request.PricePerHourNanoUsd}
-			db.current = EnclaveRecord{Ref: ref, SponsorSidecarId: request.SidecarId, ShapeId: request.Shape.ShapeId, Role: request.Role,
-				Provider: ComputeProviderIdCathedral, PricePerHourNanoUsd: request.PricePerHourNanoUsd, Egress: request.Egress,
-				State: enclaveRequested, stateSequence: 1, BootstrapSha256: sidecar.EnclaveBootstrapSha256(request.Spec.Bootstrap)}
-			db.prior = db.current
-			db.prior.Ref.Incarnation--
-			db.prior.State, db.prior.VmGone = enclaveStopped, true
-			store := NewEnclaveStore(&testEnclaveWindowEnv{db: db})
-			store.balanceSettings = model.DefaultComputeLedgerSettings()
-			rooms.store = store
-			offer := &EnclaveBrokerOffer{Kept: true, KeeperMachineAllowed: true, SuspensionRecovered: true, Egress: request.Egress, PricePerHourNanoUsd: request.PricePerHourNanoUsd}
-			effect, err := sidecar.EnclaveStartEffectKey(sidecar.EnclaveStartKeeper, request.Spec.Bootstrap)
-			if err != nil {
-				t.Fatal(err)
-			}
-			check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveStart, Current: &db.prior, EffectKey: effect,
-				Launch: &protocol.EnclaveCreateRequest{StartAuthority: sidecar.EnclaveStartKeeper, Role: request.Role, Shape: request.Spec.ShapeId, Bootstrap: request.Spec.Bootstrap}}
-			offer.KeeperMachineAllowed = false
-			if enclaveAuthorizeLaunch(nil, check, offer, request) {
-				t.Fatal("missing placement accepted")
-			}
-			offer.KeeperMachineAllowed = true
-			if !enclaveAuthorizeLaunch(nil, check, offer, request) || !request.keeperRestart {
-				t.Fatal("missing keeper authority")
-			}
-			leaseKey := ComputeEnclaveRedisKey(ref.EnclaveId) + ":lease"
-			if err := rooms.redis.Set(t.Context(), leaseKey, []byte("other-broker"), rooms.settings.LeaseLifetime); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := rooms.Start(t.Context(), request); !errors.Is(err, ErrEnclaveLease) || db.inserts != 1 || holds.holds != 0 || provider.createCount != 0 {
-				t.Fatalf("first acceptance did not leave one pending request: %v", err)
-			}
-			clock.Advance(rooms.settings.LeaseLifetime)
+			rooms, db, provider, holds, request := pendingKeeperReplay(t)
 			if tc.change != nil {
 				tc.change(db)
 			}

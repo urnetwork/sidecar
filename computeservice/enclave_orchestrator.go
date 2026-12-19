@@ -414,13 +414,12 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 
 		// Only this call has committed the requested to creating transition. A takeover may clean up,
 		// but has no path that retries this provider create, even if the answer is lost.
-		allowed := self.installation.accepts(ctx, request)
-		paused := self.paused(ctx)
-		created, createErr := self.dispatchLaunch(ctx, lease, request.keeperRestart, func(record *EnclaveRecord) error {
+		var grant enclaveDispatchGrant
+		created, createErr := self.dispatchLaunch(ctx, lease, request, &grant, func(record *EnclaveRecord) error {
 			if record.State != enclaveCreating || record.VmId != "" {
 				return ErrEnclaveConflict
 			}
-			if paused || !allowed {
+			if grant.paused || !grant.allowed {
 				// The hold is reversible. Mark the room absent before
 				// releasing it so a replay cannot dispatch this claim.
 				record.VmGone = true
@@ -449,7 +448,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 			return created, createErr
 		}
 		cleaned, cleanupErr := self.cleanup(ctx, lease, created)
-		if paused {
+		if grant.paused {
 			return cleaned, errors.Join(ErrEnclavePaused, cleanupErr)
 		}
 		if created.StateCause == EnclaveCauseTimeout {
