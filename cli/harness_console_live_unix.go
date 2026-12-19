@@ -20,7 +20,7 @@ func (self *urCli) liveHarnessConsole() *urHarnessConsole {
 		state, err := unix.IoctlGetTermios(int(input.Fd()), urHarnessConsoleReadTermios)
 		return err == nil && state.Lflag&unix.ICANON != 0 && state.Lflag&unix.ECHO != 0 && self.getenv("TERM") != "dumb"
 	}
-	return newUrHarnessConsoleLocal(owner, self.runHarnessConsole)
+	return self.fileConsole(newUrHarnessConsoleLocal(owner, self.runHarnessConsole))
 }
 
 // Only the poll worker touches the watched connection while attached. Display state stays on the main loop.
@@ -62,6 +62,9 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 	if args.agentName == "" && args.modelName == "" {
 		params.Agent = resume.Agent
 	}
+	if args.file != nil && args.file.agent != "" {
+		params.Agent, params.Name, params.Model = args.file.agent, "", ""
+	}
 	shortGuide := resume.ShortGuide
 	for {
 		view := &urHarnessView{cli: self, network: args.network, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}}
@@ -83,6 +86,10 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 		frame.sessionName = view.agent.Name
 		frame.contextShare = view.agent.Model
 		frame.hint = self.takeUpdateHint()
+		if args.file != nil && args.file.notice != "" {
+			frame.hint = args.file.notice
+			args.file.notice = ""
+		}
 		if resume.Agent == view.agent.Agent && resume.Run == view.agent.Run {
 			frame.insertPaste(resume.Draft)
 		}
@@ -93,6 +100,9 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 		save := &urHarnessConsoleSessionParams{Network: args.network, Save: &urHarnessConsoleSession{Agent: view.agent.Agent, Run: view.agent.Run, Draft: frame.draft}}
 		if err := view.call(ctx, urHarnessConsoleSessionMethod, save, nil); err != nil && frame.draft != "" {
 			return errors.New("left the run open but the daemon could not keep this draft")
+		}
+		if screen.fileCommand != "" && args.file != nil {
+			args.file.agent, args.file.words = view.agent.Agent, screen.fileCommand
 		}
 		if screen.nextAgent == "" {
 			return nil
@@ -122,7 +132,7 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 	resizes := terminal.resizes
 	receive := func(event *urHarnessConsoleInputEvent) {
 		self.receive(ctx, event)
-		if self.nextAgent != "" {
+		if self.nextAgent != "" || self.fileCommand != "" {
 			decoder.close()
 		}
 	}

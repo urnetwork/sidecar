@@ -14,17 +14,18 @@ import (
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	settings   urHarnessConsoleSettings
-	view       *urHarnessView
-	input      urHarnessConsoleInputView
-	transcript *urHarnessConsoleTranscript
-	scrollback urHarnessConsoleScrollback
-	direction  int
-	pending    string
-	nextAgent  string
-	title      string
-	shortGuide bool
-	answer     urHarnessConsoleFrame
+	fileCommand string
+	settings    urHarnessConsoleSettings
+	view        *urHarnessView
+	input       urHarnessConsoleInputView
+	transcript  *urHarnessConsoleTranscript
+	scrollback  urHarnessConsoleScrollback
+	direction   int
+	pending     string
+	nextAgent   string
+	title       string
+	shortGuide  bool
+	answer      urHarnessConsoleFrame
 }
 
 // A row must match the live request or agent as well as the action. Its displayed text is never a command.
@@ -150,11 +151,16 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 	switch {
 	case line == "":
 		return nil
+	case line == "/open":
+		return fmt.Errorf("Use /open <path or words>")
+	case strings.HasPrefix(line, "/open "):
+		self.fileCommand = strings.TrimSpace(strings.TrimPrefix(line, "/open "))
+		return nil
 	case line == "/guide":
 		_, err := self.transcript.WriteString("\n" + urHarnessConsoleFullGuide)
 		return err
 	case line == "/help":
-		view.notice("/guide · /model <name> · /follow <text> · /read · ↓ pills · Ctrl-D leave")
+		view.notice("/guide · /model <name> · /follow <text> · /open <path or words> · /read · ↓ pills · Ctrl-D leave")
 		return nil
 	case line == "/read":
 		return view.markRead(ctx)
@@ -209,7 +215,7 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 	var candidates []string
 	switch {
 	case token == before && strings.HasPrefix(token, "/") && !strings.Contains(token[1:], "/"):
-		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/read"}
+		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/open ", "/read"}
 	case strings.HasPrefix(token, "@"):
 		var list sidecar.AgentList
 		if self.view.call(ctx, sidecar.DaemonMethodAgentsList, &sidecar.DaemonAgentsListParams{Network: self.view.network}, &list) != nil {

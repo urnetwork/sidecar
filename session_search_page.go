@@ -4,6 +4,12 @@ package sidecar
 
 import "encoding/json"
 
+// The enrolled page has no file-name authority. Even a held link in a
+// matching turn cannot contribute a name to a query or its answer.
+func (self *Sidecar) sessionMemberFileSearch() func(*Id) sessionSearchFileMatcher {
+	return nil
+}
+
 // QD-2118. The key origin searches held text only for the current member and
 // returns just the run headers T9 renders. Keep partial histories, vault and
 // writer ids, body text and trees on this side of the signed delivery check.

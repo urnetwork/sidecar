@@ -28,6 +28,7 @@ var harnessParityMcpRows = map[string]string{
 	"MCP never reads or writes the team directory through evs: use the directory tools":                                     "directory",
 	"MCP never writes a repo of this kind":                                                                                  "writes",
 	"MCP never writes the vault's harness config: run ur install in your own terminal":                                      "harness config",
+	"MCP never reaches editor drafts":                                                                                       "editor draft",
 	"MCP never reaches a mailbox's vault entries":                                                                           "mailbox vault",
 	"MCP never reaches approved-recipient records":                                                                          "recipients",
 	"MCP never reaches a mailbox's mail through evs: use mail_list and mail_read":                                           "mail",
@@ -84,6 +85,7 @@ func harnessParityCorpus() []*harnessParityCase {
 	paths := []string{
 		"", "a", "a/b.txt", ".ur-index", ".ur-index/x", "x/.ur-index/y",
 		"harness", "harness/", "harness/claude.json", "x/harness/y",
+		"drafts", "drafts/", "drafts/synthetic", "draftsheet", "x/drafts",
 		"vault", "vault/ab", "vault/ab/entry", "vaults", "x/vault",
 		"rcpt", "rcpt/ab", "rcpts", "x/rcpt",
 		"m", "m/202612/ab/x", "ms", "x/m", "r/202612/ab/x", "i", "i/202612/1", "f/202612/1", "fx",

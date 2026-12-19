@@ -534,6 +534,28 @@ func harnessLoopTool(name string, mode string, tier string, execute func(ctx con
 	return harnessTestSpec(tool, true, HarnessProfileLocal)
 }
 
+// Scripted reads that touch no run resource declare this like a native web search.
+// An unrecognized test tool without this declaration still serializes conservatively.
+type harnessLoopIndependentTool struct {
+	HarnessTool
+}
+
+// The fake holds no key.
+func (self *harnessLoopIndependentTool) Keys([]byte) []HarnessToolKey {
+	return []HarnessToolKey{}
+}
+
+// A fixture whose only dependency is the test's release signal.
+func harnessLoopIndependentRead(name string, execute func(context.Context, []byte) (*HarnessToolResult, error)) *HarnessToolSpec {
+	spec := harnessLoopTool(name, "", HarnessToolTierRead, execute)
+	create := spec.New
+	spec.New = func(harness *Harness) (HarnessTool, error) {
+		tool, err := create(harness)
+		return &harnessLoopIndependentTool{HarnessTool: tool}, err
+	}
+	return spec
+}
+
 // A prompt, a tool call and a reply: Pi's events in Pi's order, the requests carrying the skill first, the tool and the
 // run and agent, and the run settling with stop reason ended.
 func TestHarnessLoopScriptedTurn(t *testing.T) {
@@ -550,6 +572,37 @@ func TestHarnessLoopScriptedTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := log.until(t, HarnessEventAgentSettled)
+	// The provider may stream or answer from an already buffered channel.
+	// Each observed wait must balance before the original Pi event sequence ends.
+	waits := map[uint64]*HarnessWaitRecord{}
+	var sequence []*HarnessEvent
+	for _, event := range events {
+		if event.Type != HarnessEventWait {
+			sequence = append(sequence, event)
+			continue
+		}
+		record := event.Wait()
+		if record == nil || record.Cause != HarnessWaitProvider || record.RunId != agent.Run().Id() ||
+			(record.Row != "K-6" && record.Row != "K-20") {
+			t.Fatalf("unexpected wait %+v", record)
+		}
+		switch record.Phase {
+		case HarnessWaitPhaseStart:
+			if waits[record.Id] != nil {
+				t.Fatalf("duplicate wait %+v", record)
+			}
+			waits[record.Id] = record
+		case HarnessWaitPhaseEnd:
+			if before := waits[record.Id]; before == nil || before.Row != record.Row || record.Ended != HarnessWaitDone {
+				t.Fatalf("unmatched wait %+v", record)
+			}
+			delete(waits, record.Id)
+		}
+	}
+	if len(waits) != 0 {
+		t.Fatalf("open waits %v", waits)
+	}
+	events = sequence
 	// the situation note's message, then the prompt's (harness_situation_prompt.go)
 	want := []string{
 		"agent_start", "turn_start", "message_start", "message_end", "message_start", "message_end",

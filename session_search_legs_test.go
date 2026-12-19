@@ -38,6 +38,7 @@ func TestSessionSearchBuildBoundaries(t *testing.T) {
 			for name, want := range map[string]bool{
 				"session_search.go": leg.member, "session_search_member.go": leg.member,
 				"session_search_native.go": leg.generic, "session_search_page.go": leg.page,
+				"session_search_files.go": leg.generic,
 			} {
 				if got, err := target.MatchFile(".", name); err != nil || got != want {
 					t.Fatalf("%s matched %v, want %v, error %v", name, got, want, err)

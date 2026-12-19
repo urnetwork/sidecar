@@ -4,8 +4,7 @@
 // starts one for the next event and exits at once, and a daemon that does not answer in time is passed over, since a
 // lapse taints the run (hook_coverage.go) where a failed hook would stop the person's work.
 //
-// It prints nothing for Claude Code and Codex, whose SessionStart and UserPromptSubmit put stdout into the model's
-// context. For Grok Build's beforeMCPExecution it prints permission ask for ur's outward tools from the catalog built
+// Claude Code and Codex keep stdout empty except for verified save summaries on UserPromptSubmit (QD-2031). For Grok Build's beforeMCPExecution it prints permission ask for ur's outward tools from the catalog built
 // into this binary, which needs no daemon (mcp.GrokHookAnswer), for Gemini CLI's BeforeTool decision ask
 // (mcp.GeminiHookAnswer), for Copilot CLI's preToolUse permissionDecision ask (mcp.CopilotHookAnswer) and for
 // Antigravity's PreToolUse decision force_ask (mcp.AgyHookAnswer). A payload past Ingest.PayloadByteCount goes as its
@@ -70,9 +69,13 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	}
 	params := &mcp.HookEventParams{ByteCount: byteCount, Oversize: oversize}
+	var reply *mcp.HookFileReply
 	if !oversize {
 		params.Payload = payload
 		if event, err := adapter.Parse(payload, ingest); err == nil {
+			if mcp.HookAcceptsFileSaves(event) {
+				reply = &mcp.HookFileReply{}
+			}
 			if answer := mcp.HookAnswerFor(event); answer != nil {
 				cli.stdout.Write(append(answer, '\n'))
 			}
@@ -104,9 +107,18 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return blocked("no daemon answers")
 	}
 	defer client.Close()
-	if err := client.Call(callCtx, mcp.McpHookMethod, params, false, nil); err != nil {
+	var result any
+	if reply != nil {
+		result = reply
+	}
+	if err := client.Call(callCtx, mcp.McpHookMethod, params, false, result); err != nil {
 		fmt.Fprintf(cli.stderr, "ur hook: the daemon did not take the event: %s\n", urHookCallError(err))
 		return blocked("the daemon did not take the event")
+	}
+	if reply != nil && callCtx.Err() == nil {
+		if lines := reply.Lines(); lines != "" {
+			fmt.Fprint(cli.stdout, lines)
+		}
 	}
 	return nil
 }

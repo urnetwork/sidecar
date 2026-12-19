@@ -890,6 +890,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			if err != nil {
 				return nil, err
 			}
+			running.SetFileFolderWatch(func(root string, changed func(string)) (func(), error) {
+				return urFsnotifyWatch(root, settings.Ingest.FileEventDirectoryCount, &mcp.IngestFileWatchSink{
+					Change: func(change *mcp.IngestFileChange) { changed(change.Path) },
+					Lost:   func() { changed("") },
+				})
+			}, urFileFolderNative)
 			runningLock.Lock()
 			runningSidecars[running] = true
 			runningLock.Unlock()

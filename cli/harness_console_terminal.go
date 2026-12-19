@@ -22,6 +22,8 @@ const (
 
 // Options already selected by the normal Harness command or bare dispatch.
 type urHarnessConsoleArgs struct {
+	// A file handoff crosses the raw-mode cleanup boundary only on success.
+	file      *urHarnessConsoleFile
 	instance  string
 	network   string
 	agentName string

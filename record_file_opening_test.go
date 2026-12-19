@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"testing"
 
@@ -63,6 +64,31 @@ func TestFileLinkPrivateCopy(t *testing.T) {
 	}
 	links := []*protocol.FileLink{{Kind: 1, Who: 1, Where: 3, SidecarId: NewId().Bytes(), FileId: NewId().Bytes(), Written: "a.md", Path: "private/a.md", Length: 4}}
 	for _, version := range []uint32{recordEntryVersion, recordEntryVersionAgent, recordEntryVersionAgentHash} {
+		sum := sha256.Sum256([]byte("exported"))
+		receipt := &protocol.DisclosureBody{
+			Act: RecordDisclosureActFile, Destination: 2, Target: "private folder",
+			File: &protocol.FileLink{Kind: 8, Who: 1, Where: 3, SidecarId: NewId().Bytes(), FileId: NewId().Bytes(), Path: "private/a.md", Sha256: sum[:]},
+		}
+		file := open(RecordKindDisclosure, version, receipt)
+		original := bytes.Clone(file.Body)
+		inside := &protocol.Opening{Header: file.SignedBytes, Salt: file.Salt, Body: file.CommittedBody(), Version: recordOpeningVersion(version)}
+		copyOfFile := open(RecordKindCopy, recordEntryVersion, &protocol.CopyBody{Entries: []*protocol.Opening{inside}})
+		if recordFileBodyAllowed(auth, file) || recordFileBodyAllowed(auth, copyOfFile) {
+			t.Errorf("version %d disclosed a linked file receipt", version)
+		}
+		fields := recordExportBodyFields(RecordKindDisclosure, file.Body)
+		if fields["file"] != nil || fields["target"] != nil || fields["act"] == nil || !bytes.Equal(file.Body, original) {
+			t.Errorf("version %d disclosed a private field or changed the receipt", version)
+		}
+		for _, body := range []*protocol.DisclosureBody{
+			{Act: RecordDisclosureActPacket, PacketSha256: sum[:], EntryIds: [][]byte{NewId().Bytes()}},
+			{Act: RecordDisclosureActOpening, PacketSha256: sum[:], EntryIds: [][]byte{NewId().Bytes()}},
+			{Act: RecordDisclosureActExport, Format: uint32(RecordExportFormatJsonl)},
+		} {
+			if !recordFileBodyAllowed(auth, open(RecordKindDisclosure, version, body)) {
+				t.Errorf("version %d refused ordinary disclosure act %d", version, body.Act)
+			}
+		}
 		entry := open(RecordKindTranscript, version, &protocol.TranscriptBody{Lines: []byte("safe words")})
 		opening := &protocol.Opening{Header: entry.SignedBytes, Salt: entry.Salt, Body: entry.CommittedBody(), Version: recordOpeningVersion(version)}
 		copied := open(RecordKindCopy, recordEntryVersion, &protocol.CopyBody{Entries: []*protocol.Opening{opening}})

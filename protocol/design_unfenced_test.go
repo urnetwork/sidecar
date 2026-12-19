@@ -1414,12 +1414,7 @@ type testSecondPassMessage struct {
 // written, then left out of the copy the two-way comparison reads, so the current wire is held exact to the rest; a
 // file that declares one early fails, and so does a fence that stops writing it, until its line here leaves, as
 // testOwner821Fields' do.
-var testSecondPassFields = []testSecondPassField{
-	// Entry 9, files a person shared or exported (DESIGN-COMPUTE.md §39.19).
-	{"DisclosureBody", testFenceField{name: "destination", number: 12, typeName: "uint32"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "target", number: 13, typeName: "string"}, "entry 9"},
-	{"DisclosureBody", testFenceField{name: "file", number: 14, typeName: "FileLink"}, "entry 9"},
-}
+var testSecondPassFields = []testSecondPassField{}
 
 // Messages a folded entry of DESIGN-SECOND-PASS.md writes whole ahead of the second pass's implementation, each with
 // the file its fence places it in and its entry. Each must stay undeclared until its line here leaves.

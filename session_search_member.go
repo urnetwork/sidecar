@@ -39,6 +39,7 @@ func (self *Sidecar) SearchSessionsForMember(ctx context.Context, expectedNetwor
 	stop := context.AfterFunc(admission.generation.ctx, cancel)
 	defer stop()
 
+	admission.scope.files = self.sessionMemberFileSearch()
 	result, witness, err := storage.search(searchCtx, &SessionSearchFilter{Query: query}, &admission.scope)
 	answer := ""
 	if err == nil {
