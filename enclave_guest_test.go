@@ -261,6 +261,19 @@ func TestEnclaveGuestBootsToJoin(t *testing.T) {
 		t.Errorf("the firewall's install: %d scripts", len(world.firewallSystem.scripts))
 	}
 	answer := world.device.answer
+	if !enclaveProvisionIdentity(answer) {
+		t.Fatal("missing whole public identity or unbound hash")
+	}
+	for _, key := range [][]byte{nil, answer.IdentityPublicKey[1:], bytes.Repeat([]byte{0x33}, len(answer.IdentityPublicKey))} {
+		changed := proto.Clone(answer).(*protocol.EnclaveEvidenceAnswer)
+		changed.IdentityPublicKey = key
+		if enclaveProvisionIdentity(changed) {
+			t.Fatal("accepted missing, truncated or replaced boot identity")
+		}
+	}
+	if _, err := CheckEnclaveEvidenceResult(&protocol.EnclaveEvidenceResult{Answer: answer, Bootstrap: bootstrapBytes}, settings.Formats); !errors.Is(err, ErrEnclaveEvidenceInvalid) {
+		t.Fatal("a peer evidence result disclosed a provisioning identity")
+	}
 	keysSha256, err := EnclavePublicKeysSha256(answer.GetKeys())
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +314,7 @@ func TestEnclaveGuestBootsToJoin(t *testing.T) {
 	// after the join EVIDENCE is answered through the guest, each nonce once, on the same keys and B
 	again := bytes.Repeat([]byte{0x6b}, settings.Formats.NonceByteCount)
 	evidence, err := world.guest.Evidence(context.Background(), again)
-	if err != nil || !proto.Equal(evidence.GetKeys(), answer.GetKeys()) {
+	if err != nil || len(evidence.GetIdentityPublicKey()) != 0 || !proto.Equal(evidence.GetKeys(), answer.GetKeys()) {
 		t.Fatalf("EVIDENCE after the join: %v", err)
 	}
 	if _, err := world.guest.Evidence(context.Background(), again); !errors.Is(err, ErrEnclaveGuestNonce) {

@@ -1,0 +1,404 @@
+package computeservice
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A synthetic current policy. Nothing the HTTP peer sends changes it.
+type testEnclaveBrokerAuthority struct {
+	caller    sidecar.Id
+	network   sidecar.Id
+	permitted bool
+	spend     sidecar.SpendState
+	refused   bool
+}
+
+// A separate proof of current identity and operation.
+func (self *testEnclaveBrokerAuthority) AuthorizeEnclave(ctx context.Context, c *ComputeCaller, check EnclaveBrokerCheck) error {
+	if c.NetworkId != self.network || c.SidecarId != self.caller || !self.permitted {
+		return ErrEnclaveInvalid
+	}
+	if check.Launch != nil && check.Launch.StartAuthority != sidecar.EnclaveStartPerson && (check.Launch.StartAuthority != sidecar.EnclaveStartApproved || self.spend == nil) {
+		return ErrEnclaveInvalid
+	}
+	return nil
+}
+
+// A fresh local quote which cannot be repriced by the request.
+func (self *testEnclaveBrokerAuthority) EnclaveOffer(ctx context.Context, c *ComputeCaller, check EnclaveBrokerCheck) (*EnclaveBrokerOffer, error) {
+	return &EnclaveBrokerOffer{CommunitySpend: self.spend, Shape: &ComputeProviderShape{ShapeId: "cpu-2", Label: sidecar.ComputeLabelNone}, PricePerHourNanoUsd: 24_000_000, Tier: "pro", Egress: sidecar.EnclaveEgressAuto}, nil
+}
+
+// Test only the operation-specific refusal when explicitly enabled.
+func (self *testEnclaveBrokerAuthority) RefusedEnclaveEvidence(ctx context.Context, c *ComputeCaller, row *EnclaveRecord) bool {
+	return self.refused
+}
+
+// Only the one admitted network of this in-memory lifecycle store.
+func (self *testEnclaveLifecycleStore) latestEnclave(ctx context.Context, network, id sidecar.Id) (*EnclaveRecord, error) {
+	if self.record == nil || self.record.Ref.NetworkId != network || self.record.Ref.EnclaveId != id {
+		return nil, ErrEnclaveNotFound
+	}
+	return self.Read(ctx, self.record.Ref)
+}
+
+// The one subject in the fixture, absent in a different network.
+func (self *testEnclaveLifecycleStore) enclaveIds(ctx context.Context, network sidecar.Id) ([]sidecar.Id, error) {
+	if self.record == nil || self.record.Ref.NetworkId != network {
+		return nil, nil
+	}
+	return []sidecar.Id{self.record.Ref.EnclaveId}, nil
+}
+
+// Capture the per-room public test boot input at the same seam the
+// real provider receives. Persist nothing on the stored row.
+type testEnclaveCaptureProvider struct {
+	*testEnclaveLifecycleProvider
+	token string
+}
+
+func (self *testEnclaveCaptureProvider) CreateVm(ctx context.Context, spec *ComputeVmSpec) (*ComputeVm, error) {
+	self.token = string(spec.VmToken)
+	return self.testEnclaveLifecycleProvider.CreateVm(ctx, spec)
+}
+
+// The actual compute guard with registered C3 handlers.
+func testEnclaveBrokerFixture(t *testing.T, broker *EnclaveBroker) *computeFixture {
+	t.Helper()
+	return newComputeFixture(t, &computeFixtureOptions{
+		handlers: computeRouteHandlers,
+		editDeps: func(deps *ComputeEngineDeps) { deps.Enclaves = broker },
+	})
+}
+
+// No authorization state or service registration can be inferred from
+// a syntactically well-formed path.
+func TestEnclaveBrokerUnprovisioned(t *testing.T) {
+	f := testEnclaveBrokerFixture(t, nil)
+	path := "/v1/enclaves/" + sidecar.EvsKeyId(sidecar.NewId())
+	for _, test := range []struct{ method, path string }{
+		{method: http.MethodGet, path: path},
+		{method: http.MethodGet, path: "/v1/enclaves"},
+		{method: http.MethodPost, path: path + "/provision"},
+		{method: http.MethodPost, path: path + "/evidence"},
+	} {
+		requireComputeRefusal(t, f.serve(test.method, test.path, f.token(), "", nil), http.StatusServiceUnavailable, ComputeRefusalUnavailable)
+	}
+}
+
+func testEnclaveRouteBytes(t *testing.T, msg proto.Message) string {
+	t.Helper()
+	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// End-to-end guarded start through the real orchestrator, provider seam
+// and opaque VM mailbox. All identities and keys are synthetic.
+func TestEnclaveBrokerPersonalStartAndRelay(t *testing.T) {
+	rooms, store, base, holds, _, _ := newTestEnclaveLifecycle(t)
+	provider := &testEnclaveCaptureProvider{testEnclaveLifecycleProvider: base}
+	rooms.provider = provider
+	authority := &testEnclaveBrokerAuthority{}
+	broker, err := NewEnclaveBroker(rooms, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := testEnclaveBrokerFixture(t, broker)
+	bounded, cancel := context.WithTimeout(f.ctx, rooms.settings.Enclave.ReadinessPollTimeout)
+	defer cancel()
+	f.ctx = bounded
+	authority.caller, authority.network = f.sidecarId, f.networkId
+	ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 2}
+	prior := ref
+	prior.Incarnation = 1
+	role := protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
+	store.record = &EnclaveRecord{Ref: prior, SponsorSidecarId: f.sidecarId, ShapeId: "cpu-2", Role: role, Provider: ComputeProviderIdCathedral, PricePerHourNanoUsd: 24_000_000, Egress: sidecar.EnclaveEgressAuto, State: enclaveStopped, VmGone: true}
+	spec := testEnclaveLaunchSpec(t, ref, f.sidecarId, role, rooms.settings.Enclave.Formats)
+	key, err := sidecar.EnclaveStartEffectKey(sidecar.EnclaveStartPerson, spec.Bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{ComputeIdempotencyKeyHeader: enclaveKey(key)}
+	path := "/v1/enclaves/" + sidecar.EvsKeyId(ref.EnclaveId)
+	body := &protocol.EnclaveCreateRequest{StartAuthority: sidecar.EnclaveStartPerson, Role: role, Shape: spec.ShapeId, ProviderPreference: []string{"cathedral"}, Bootstrap: spec.Bootstrap, BootstrapSha256: spec.BootstrapSha256}
+	start := func(raw string) *httptest.ResponseRecorder {
+		return f.serve(http.MethodPost, path+"/start", f.token(), raw, headers)
+	}
+	raw := testEnclaveRouteBytes(t, body)
+	if r := start(raw); r.Code == http.StatusOK {
+		t.Fatal("no independently verified origin")
+	}
+	authority.permitted = true
+	if r := start(raw); r.Code != http.StatusForbidden || computeRefusalCodeOf(r) != ComputeRefusalScope {
+		t.Fatal("a missing predecessor was accepted")
+	}
+	// The store's latest pointer and addressable incarnation must agree.
+	store.records = map[EnclaveIncarnation]*EnclaveRecord{prior: store.record}
+	store.events = map[EnclaveIncarnation][]enclaveRunWindowState{}
+	store.appendEvent(store.record)
+	for _, change := range []func(*protocol.EnclaveCreateRequest){
+		func(b *protocol.EnclaveCreateRequest) { b.StartAuthority = 0 },
+		func(b *protocol.EnclaveCreateRequest) { b.StartAuthority = sidecar.EnclaveStartKeeper },
+		func(b *protocol.EnclaveCreateRequest) { b.Decisions = [][]byte{[]byte("mixed approval")} },
+		func(b *protocol.EnclaveCreateRequest) { b.Shape = "cpu-1" },
+		func(b *protocol.EnclaveCreateRequest) { b.BootstrapSha256[0] ^= 1 },
+		func(b *protocol.EnclaveCreateRequest) { b.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER },
+	} {
+		changed := proto.Clone(body).(*protocol.EnclaveCreateRequest)
+		change(changed)
+		if r := start(testEnclaveRouteBytes(t, changed)); r.Code == http.StatusOK {
+			t.Fatal("changed start was accepted")
+		}
+	}
+	if r := start(raw + raw); r.Code == http.StatusOK || provider.createCount != 0 || holds.holds != 0 {
+		t.Fatal("an unverified start reached the provider")
+	}
+	for i := 0; i < 2; i++ {
+		if r := start(raw); r.Code != http.StatusOK {
+			t.Fatalf("start %d returned %d (%s)", i, r.Code, computeRefusalCodeOf(r))
+		}
+	}
+	if provider.createCount != 1 || provider.token == "" || holds.holds != 1 || store.record.State != enclaveCreating {
+		t.Fatal("a repeated start lost or duplicated an effect")
+	}
+	vmPath := path + "/evidence"
+	requireComputeRefusal(t, f.serve(http.MethodPost, vmPath, "other-token", "", nil), http.StatusUnauthorized, ComputeRefusalUnauthenticated)
+	first := f.serve(http.MethodPost, vmPath, provider.token, "", nil)
+	poll := &protocol.EnclaveVmEvidencePoll{}
+	if first.Code != http.StatusOK || proto.Unmarshal(first.Body.Bytes(), poll) != nil || !bytes.Equal(poll.Bootstrap, spec.Bootstrap) || store.record.State != enclaveAttesting {
+		t.Fatal("VM did not receive its own bootstrap")
+	}
+	nonce := bytes.Repeat([]byte{0x79}, rooms.settings.Enclave.Formats.NonceByteCount)
+	nonceReply := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		nonceReply <- f.serve(http.MethodGet, vmPath+"?nonce="+hex.EncodeToString(nonce), f.token(), "", nil)
+	}()
+	next := f.serve(http.MethodPost, vmPath, provider.token, "", nil)
+	if next.Code != http.StatusOK || proto.Unmarshal(next.Body.Bytes(), poll) != nil || !bytes.Equal(poll.Nonce, nonce) {
+		t.Fatal("wrong relay challenge")
+	}
+	answer := []byte("synthetic opaque evidence")
+	post := testEnclaveRouteBytes(t, &protocol.EnclaveVmEvidencePost{Nonce: nonce, Answer: answer})
+	bundleReply := make(chan *httptest.ResponseRecorder, 1)
+	go func() { bundleReply <- f.serve(http.MethodPost, vmPath, provider.token, post, nil) }()
+	select {
+	case r := <-nonceReply:
+		if r.Code != http.StatusOK || !bytes.Equal(r.Body.Bytes(), answer) {
+			t.Fatal("relay changed opaque bytes")
+		}
+	case <-t.Context().Done():
+		t.Fatal("no nonce response")
+	}
+	sealed := []byte("opaque ciphertext")
+	message := &protocol.EnclaveProvisionRequest{Incarnation: ref.Incarnation, BootstrapSha256: spec.BootstrapSha256, SealedBundle: sealed}
+	put := func() *httptest.ResponseRecorder {
+		return f.serve(http.MethodPost, path+"/provision", f.token(), testEnclaveRouteBytes(t, message), nil)
+	}
+	message.Incarnation--
+	if r := put(); r.Code == http.StatusOK {
+		t.Fatal("old incarnation received bundle")
+	}
+	message.Incarnation++
+	message.Ready = &protocol.EnclaveReadyReport{Role: role}
+	if r := put(); r.Code == http.StatusOK {
+		t.Fatal("combined bundle and readiness")
+	}
+	message.Ready = nil
+	authority.permitted = false
+	if r := put(); r.Code == http.StatusOK {
+		t.Fatal("revoked authority released the bundle")
+	}
+	authority.permitted = true
+	if r := put(); r.Code != http.StatusOK {
+		t.Fatalf("approved bundle refused: %d", r.Code)
+	}
+	select {
+	case r := <-bundleReply:
+		if r.Code != http.StatusOK || proto.Unmarshal(r.Body.Bytes(), poll) != nil || !bytes.Equal(poll.SealedBundle, sealed) {
+			t.Fatal("bundle missing")
+		}
+	case <-t.Context().Done():
+		t.Fatal("no bundle response")
+	}
+	if r := put(); r.Code == http.StatusOK || store.record.State != enclaveJoining {
+		t.Fatal("a replay changed billing")
+	}
+	requireComputeRefusal(t, f.serve(http.MethodPost, vmPath, provider.token, post, nil), http.StatusUnauthorized, ComputeRefusalUnauthenticated)
+	message.SealedBundle = nil
+	message.Ready = &protocol.EnclaveReadyReport{Role: role, HarnessServing: true, CardsTakenOver: true}
+	if r := put(); r.Code == http.StatusOK || store.record.State != enclaveJoining {
+		t.Fatal("unverified host started billing")
+	}
+	message.Ready.HostKeyVerified = true
+	if r := put(); r.Code != http.StatusOK || store.record.State != enclaveRunning {
+		t.Fatal("verified agent did not run")
+	}
+	if r := put(); r.Code == http.StatusOK {
+		t.Fatal("repeated readiness")
+	}
+}
+
+// In-flight material must survive neither a stop nor the ten-minute
+// retention bound, even without a waiting device or VM.
+func TestEnclaveRelayExpiryClearsOpaqueMaterial(t *testing.T) {
+	_, _, _, _, clock, _ := newTestEnclaveLifecycle(t)
+	ref := EnclaveIncarnation{NetworkId: sidecar.NewId(), EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+	r := &enclaveRelay{}
+	for _, expire := range []bool{true, false} {
+		token := []byte("synthetic VM token")
+		bootstrap := []byte("public bootstrap")
+		if !r.begin(clock, ref, token, bootstrap) || r.begin(clock, ref, token, bootstrap) {
+			t.Fatal("room relay or duplicate")
+		}
+		room := r.rooms[ref]
+		room.answer = []byte("opaque reply")
+		room.sealed = []byte("opaque bundle")
+		room.nonce = []byte("one nonce")
+		if r.poller(sidecar.NewId(), string(token)) != nil || r.poller(ref.EnclaveId, "other") != nil {
+			t.Fatal("accepted wrong room or token")
+		}
+		if expire {
+			clock.Advance(enclaveRelayLifetime)
+		} else {
+			r.close(ref)
+		}
+		select {
+		case <-room.changed:
+		default:
+			t.Fatal("waiter still blocked after expiry")
+		}
+		if len(r.rooms) != 0 || len(r.tokens) != 0 || r.poller(ref.EnclaveId, string(token)) != nil {
+			t.Fatal("retained VM token or relay")
+		}
+		for _, buf := range [][]byte{room.bootstrap, room.nonce, room.answer, room.sealed} {
+			if !bytes.Equal(buf, make([]byte, len(buf))) {
+				t.Fatal("retained in-flight data")
+			}
+		}
+		if string(bootstrap) != "public bootstrap" {
+			t.Fatal("relay cleared the caller's bootstrap")
+		}
+	}
+}
+
+// Treat an exact refusal as a failed, uncharged room only after the
+// matching provider deletion. Never reinterpret a foreign incarnation.
+func TestEnclaveBrokerRefusedStepSix(t *testing.T) {
+	rooms, store, provider, holds, _, launch := newTestEnclaveLifecycle(t)
+	authority := &testEnclaveBrokerAuthority{permitted: true, refused: true}
+	broker, err := NewEnclaveBroker(rooms, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := testEnclaveBrokerFixture(t, broker)
+	authority.caller, authority.network = f.sidecarId, f.networkId
+	ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: launch.Spec.EnclaveId, Incarnation: 1}
+	launch.Spec = testEnclaveLaunchSpec(t, ref, f.sidecarId, launch.Role, rooms.settings.Enclave.Formats)
+	launch.NetworkId, launch.SidecarId = f.networkId, f.sidecarId
+	testPrepareEnclaveApproval(t, launch)
+	if _, err = rooms.Create(t.Context(), launch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = rooms.Transition(t.Context(), ref, enclaveAttesting); err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/enclaves/" + sidecar.EvsKeyId(ref.EnclaveId) + "/stop"
+	for _, query := range []string{"", "?incarnation=2", "?incarnation=01", "?incarnation=1&cause=loss"} {
+		if response := f.serve(http.MethodPost, path+query, f.token(), "", nil); response.Code == http.StatusOK || provider.deleteCount != 0 || store.record.State != enclaveAttesting {
+			t.Fatal("changed target or supplied cause")
+		}
+	}
+	response := f.serve(http.MethodPost, path+"?incarnation=1", f.token(), "", nil)
+	if response.Code != http.StatusOK || provider.deleteCount != 1 || !store.record.VmGone || store.record.State != enclaveFailed ||
+		store.record.StateCause != EnclaveCauseProvisioningRefused || holds.releases != 1 {
+		t.Fatalf("unconfirmed evidence failure: %d %v", response.Code, store.record.State)
+	}
+}
+
+// Kind 19's full canonical bytes and approved decision are verified again
+// from the current spend facts. An old stranger's signature, alternate
+// action, wrong key or changed profile must never allocate a room.
+func TestEnclaveBrokerApprovalLookup(t *testing.T) {
+	rooms, store, provider, holds, _, launch := newTestEnclaveLifecycle(t)
+	world := newTestBudgetRaiseWorld()
+	authority := &testEnclaveBrokerAuthority{permitted: true, spend: world.state}
+	broker, err := NewEnclaveBroker(rooms, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := testEnclaveBrokerFixture(t, broker)
+	authority.caller, authority.network = f.sidecarId, f.networkId
+	world.laptop.sidecarId = f.sidecarId
+	world.state.devices[0] = world.laptop
+	f.authState.admit(&ComputeCaller{NetworkId: f.networkId, ClientId: f.clientId, SidecarId: f.sidecarId, MemberId: world.laptop.memberId, Community: true})
+	ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: launch.Spec.EnclaveId, Incarnation: 1}
+	launch.Spec = testEnclaveLaunchSpec(t, ref, f.sidecarId, launch.Role, rooms.settings.Enclave.Formats)
+	launch.NetworkId, launch.SidecarId = f.networkId, f.sidecarId
+	testPrepareEnclaveApproval(t, launch)
+	action, err := sidecar.ParseStoredCanonicalAction(launch.ApprovedAction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvalId := launch.Authorization.ApprovalId
+	key := enclaveKey(launch.Authorization.EffectKey)
+	expiry := f.clock.Now().Add(rooms.settings.Enclave.CreatingTimeout)
+	decide := func(signer testBudgetRaiseDevice) []byte {
+		return world.decision(t, action, approvalId, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, expiry, signer)
+	}
+	body := &protocol.EnclaveCreateRequest{Shape: launch.Shape.ShapeId, Role: launch.Role, ProviderPreference: []string{sidecar.EnclaveProviderCathedral}, Bootstrap: launch.Spec.Bootstrap, BootstrapSha256: launch.Spec.BootstrapSha256, Decisions: [][]byte{decide(world.phone)}, Action: action.Bytes}
+	send := func(msg *protocol.EnclaveCreateRequest, effect string) *httptest.ResponseRecorder {
+		return f.serve(http.MethodPost, "/v1/enclaves", f.token(), testEnclaveRouteBytes(t, msg), map[string]string{ComputeIdempotencyKeyHeader: effect})
+	}
+	wrong := enclaveKey([32]byte{1})
+	if r := send(body, wrong); r.Code == http.StatusOK {
+		t.Fatal("wrong approval key")
+	}
+	for _, change := range []func(*protocol.EnclaveCreateRequest){
+		func(b *protocol.EnclaveCreateRequest) { b.Decisions = nil },
+		func(b *protocol.EnclaveCreateRequest) { b.Decisions[0] = decide(world.stranger) },
+		func(b *protocol.EnclaveCreateRequest) { b.Action[len(b.Action)-1] ^= 1 },
+		func(b *protocol.EnclaveCreateRequest) { b.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER },
+		func(b *protocol.EnclaveCreateRequest) { b.StartAuthority = sidecar.EnclaveStartPerson },
+	} {
+		bad := proto.Clone(body).(*protocol.EnclaveCreateRequest)
+		change(bad)
+		if r := send(bad, key); r.Code == http.StatusOK || holds.holds != 0 || provider.createCount != 0 {
+			t.Fatal("changed approval crossed the dispatch boundary")
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if r := send(body, key); r.Code != http.StatusOK {
+			t.Fatalf("approved create %d returned %d %s", i, r.Code, computeRefusalCodeOf(r))
+		}
+	}
+	if provider.createCount != 1 || holds.holds != 1 || store.record.Authorization == nil || store.record.Authorization.ApprovalId != approvalId {
+		t.Fatal("lost or duplicate approved create")
+	}
+	lookup := func(effect string) *httptest.ResponseRecorder {
+		return f.serve(http.MethodGet, "/v1/enclaves/"+sidecar.EvsKeyId(ref.EnclaveId), f.token(), "", map[string]string{ComputeIdempotencyKeyHeader: effect})
+	}
+	if r := lookup(wrong); r.Code == http.StatusOK {
+		t.Fatal("another effect found the room")
+	}
+	if r := lookup(key); r.Code != http.StatusOK {
+		t.Fatal("approved effect lookup failed")
+	}
+	authority.permitted = false
+	if r := lookup(key); r.Code == http.StatusOK {
+		t.Fatal("revoked sponsor obtained the room")
+	}
+	broker.relay.close(ref)
+}

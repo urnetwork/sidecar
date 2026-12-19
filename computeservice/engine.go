@@ -74,6 +74,8 @@ const (
 type ComputeEngineDeps struct {
 	// K-112 account and billing authorities, absent until the deployment verifies both bindings.
 	Tee *ComputeTeeInstallation
+	// Explicitly provisioned C3 authority and relay. No default provider.
+	Enclaves *EnclaveBroker
 	// The newest verified authorization state (auth_state.go's over the process's AclGateCache). nil answers every
 	// sidecar route 503: nothing is honored without it.
 	AuthState ComputeAuthState
@@ -555,7 +557,7 @@ func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 		request.RefuseCode(ComputeRefusalUpgradeRequired)
 		return false
 	}
-	if caller.EnclaveIncarnation {
+	if caller.EnclaveIncarnation && (request.route.Name != ComputeRouteEnclaveGet || self.deps.Enclaves == nil) {
 		// an agents' enclave's own call: no area reads its spend as its sponsor's yet, so it takes nothing here
 		request.RefuseCode(ComputeRefusalScope)
 		return false

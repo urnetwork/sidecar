@@ -163,6 +163,10 @@ func (self enclaveCatalogShapes) EnclaveShapes(ctx context.Context) ([]*EnclaveS
 
 // The client's settings (QD-702).
 type EnclaveClientSettings struct {
+	// An explicitly provisioned native host may bind verified provider,
+	// approval, overlay and lifecycle services at first use. The factory
+	// must not call the launcher. Default builds have no approved source.
+	Provision func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error) `json:"-"`
 	// The largest evidence answer read, in bytes: 4 MiB, room for the evidence, its event log and certificate table at
 	// the formats' 1 MiB each, and the keys. GPU shapes (M15) raise it.
 	EvidenceAnswerMaxByteCount int
@@ -194,6 +198,9 @@ type EnclaveClient struct {
 	settings *EnclaveClientSettings
 	release  atomic.Pointer[HarnessRelease]
 
+	sourceLock sync.Mutex
+	unregister func()
+	closed     bool
 	launchLock sync.Mutex
 	launch     *EnclaveLauncher
 }
@@ -220,7 +227,7 @@ const enclaveClientComponentName = "enclave-client"
 
 // Registers the client, which every Sidecar on a compute leg then constructs.
 func init() {
-	registerComputeComponent(enclaveClientComponentName, newSidecarEnclaveClient, nil)
+	registerComputeComponent(enclaveClientComponentName, newSidecarEnclaveClient, (*EnclaveClient).close)
 }
 
 // The client over sidecar's compute service client, looked up at each call, since a Sidecar constructs its components
@@ -290,7 +297,13 @@ func (self *EnclaveClient) Create(ctx context.Context, request *protocol.Enclave
 	if _, err := self.computeClient(); err != nil {
 		return nil, err
 	}
-	if request == nil || idempotencyKey == "" {
+	return self.launchRoom(ctx, request, idempotencyKey, false)
+}
+
+// Starts must invoke the distinct route for this id. Kind 19 and the
+// independent personal/keeper forms cannot be mixed.
+func (self *EnclaveClient) launchRoom(ctx context.Context, request *protocol.EnclaveCreateRequest, idempotencyKey string, start bool) (*protocol.EnclaveView, error) {
+	if request == nil || idempotencyKey == "" || !enclaveNoUnknownFields(request) {
 		return nil, ErrComputeServiceRequest
 	}
 	shapes, err := self.shapes.EnclaveShapes(ctx)
@@ -322,7 +335,20 @@ func (self *EnclaveClient) Create(ctx context.Context, request *protocol.Enclave
 	if err != nil {
 		return nil, ErrComputeServiceRequest
 	}
-	answer, err := self.send(ctx, enclaveCreateRoute, http.MethodPost, enclavesPath, nil, idempotencyKey, body, 0)
+	path := enclavesPath
+	if start {
+		if bootstrap.GetIncarnation() < 2 {
+			return nil, ErrComputeServiceRequest
+		}
+		path = enclaveViewPath + EvsKeyId(enclaveId) + "/start"
+	}
+	if request.StartAuthority != EnclaveStartApproved {
+		key, err := EnclaveStartEffectKey(request.StartAuthority, request.Bootstrap)
+		if !start || err != nil || len(request.Decisions) != 0 || len(request.Action) != 0 || idempotencyKey != enclaveWireKey(key[:]) {
+			return nil, ErrComputeServiceRequest
+		}
+	}
+	answer, err := self.send(ctx, enclaveCreateRoute, http.MethodPost, path, nil, idempotencyKey, body, 0)
 	if err != nil {
 		return nil, err
 	}
