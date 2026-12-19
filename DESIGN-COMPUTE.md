@@ -1791,6 +1791,8 @@ NVIDIA GPU (SPDM evidence, Hopper and Blackwell)
 
 **Production refusal (QD-1792, QD-1794).** A production refusal identifies the registry line and the policy field’s end byte, or the corpus line, without emitting the matching text. In the policy pipeline, `ComputePolicyBuildSettings.TeeTransportSignable` defaults to false. While off, Build and CheckSignable refuse any provider line carrying `transport` and identify the provider. Enable signing deliberately only when the oldest release in use understands the descriptor.
 
+**Community builds (QD-1882).** The reviewer who pins a private model sets `community_build` on its signed TEE model row. Ship readers before publishing that field. The broker and api read the newest verified policy to decide which models may appear on the price list (§48.12) and which to mark as community builds. Never infer the label from a name.
+
 **Chain stop (QD-1738, QD-1739, QD-1774).** §14.10’s durable platform and operator stops apply before admission and signing. Both watchers trigger them. Two distinct operators clear the same stop.
 
 **Plan calls (QD-1742 through QD-1744).** §30.7 governs signed policy freshness, the hardware proof exception, refusal for `limited_use` and provider-only replay of sealed opaque reasoning. §46 keeps Google AI in Antigravity.
@@ -2360,7 +2362,9 @@ load      a load checks the file's size and its whole mark; a file whose size or
 
 **Load weighting (QD-1788).** For each verified instance use weight `1/(1 + hint)` floored at the largest weight divided by `InferTeeSettings.LoadWeightMaxRatio` (default 2). At that default the largest possible first-draw share among n verified choices is `2/(n+1)`. A ratio of one is uniform. After a 429 continue in the same weighted order without replacement.
 
-**The TEE path**, for models labeled A1, A2 or AP, one path for every TEE provider (D-TEEP-3). The provider's line in the signed policy names what differs (§5.4): the host and paths of its evidence and instance list, the provider id each model is pinned to, its binding scheme (§5.5), its E2E envelope, the headers its invoke takes and its TEE invoke route; the device's steps and the broker's are the same for each. Chutes' are below, the first instance; Partner P's take the same steps with its own, as its answers give them (K-104 to K-107):
+**Carrying a TEE call (QD-1831, QD-1832).** Use §14.3’s prepare and invoke routes. Stream the provider’s frames byte for byte. For a buffered Chutes call (`stream` false), read its octet-stream answer whole within `AnswerMaxByteCount` and relay it as a single SSE event named `e2e_buffered` whose data is the frame in unpadded base64url. The device decodes this frame before opening the envelope. Reject a second frame, a provider stream in a buffered answer or a buffered event in a stream. The broker never reads the plaintext. Only the confirmed settlement produces the final `ur_usage`.
+
+**The TEE path**, for models labeled A1, A2 or AP, one path for every TEE provider (D-TEEP-3). The provider's line in the signed policy names what differs (§5.4): the host and paths of its evidence and instance list, the provider id each model is pinned to, its binding scheme (§5.5), its E2E envelope, the headers its invoke takes and its TEE invoke route; the device's steps and the broker's are the same for each. Chutes' are below, the first instance; Partner P’s adapter is deferred (QD-1836, K-104 through K-110):
 
 ```text
 device                                broker (computeservice)                 provider (Chutes)
@@ -2378,8 +2382,8 @@ device                                broker (computeservice)                 pr
    the member's cache salt at the head of the system text
  5 POST /v1/infer, header ComputeInferHeader, body the envelope ──▶ hold (§9.7) ──▶ POST /e2e/invoke
                                       (X-Chute-Id, X-Instance-Id, X-E2E-Nonce; X-E2E-Stream)
-   ◀──────── e2e_init and e2e chunks, relayed byte for byte, then ur_usage (the charge)
- 6 open each chunk; compare the usage inside the ciphertext with the charge (6.7)
+   ◀──────── e2e_init and e2e chunks, or one e2e_buffered event, then ur_usage (the charge)
+ 6 open the frames and compare the usage inside the ciphertext with the charge (6.7)
 ```
 
 ```proto
@@ -3829,6 +3833,8 @@ Missing: any balance in dollars, any charge per request or per VM-minute, any of
 
 ### 9.4 The ledger
 
+**Charge units (QD-1884).** In kind 1’s `units`, `cache_write_tokens` counts all writes at either lifetime and feeds the rollup. `cache_write_long_tokens` is its longer-lived subset. Omit zero values from JSON. Refuse a subset larger than the total. Short-lived writes are the difference. Never add the long subset to the total again.
+
 The compute balance is a set of **lots** per network, each a credit with what is left of it, and **charges** drawn from them. Postgres is the system of record, every billable operation's row in `compute_op` included from before its liability arises (9.7); Redis holds the hot projection and the holds, as escrow admission does, a cache rebuilt from Postgres and never the only record of a debt.
 
 ```sql
@@ -3873,7 +3879,7 @@ CREATE TABLE compute_charge (            -- partitioned by day on start_time
   units            jsonb NOT NULL,       -- inference: input, output, cached, cache-write tokens by lifetime; enclave: seconds, GiB-hours; search: 1
   amount_nano_usd  bigint NOT NULL,      -- what the network pays
   cost_nano_usd    bigint NOT NULL,      -- what URnetwork pays the provider: in gamma (§10), in US dollars for a provider paid directly (§10.10), or for a search in USDC (§21.8)
-  overrun_nano_usd bigint NOT NULL,      -- what a direct call was charged past its budget reservation (9.7, §44.4)
+  overrun_nano_usd bigint NOT NULL DEFAULT 0, -- what a direct call was charged past its budget reservation (9.7, §44.4)
   declared_id      text,                 -- a direct call's declared model, where its receipt named another (§44.4)
   start_time       timestamptz NOT NULL,
   end_time         timestamptz NOT NULL,
@@ -3998,6 +4004,8 @@ Purchase limits (9.11) apply before checkout opens, a network's from its own pur
 
 ### 9.6 Charges
 
+**Budget accounting for a top-up (QD-1904).** Count kind 8 against the agent’s budget lines and include it in a rebuild. Top-ups and ordinary spend share its daily cap. Kind 8 never debits the balance and stays out of the spend view and statements. The settled purchase credits a separate lot (§48.17).
+
 Every charge is one row with one kind; nothing is netted or bundled, so each inference and each enclave has its own lines (CO-3).
 
 | Kind | Charged for | Units | Rate | When written |
@@ -4009,6 +4017,7 @@ Every charge is one row with one kind; nothing is netted or bundled, so each inf
 | 5 `adjustment` | a support credit or debit, naming no charge; a refund is a charge of the kind it returns (below) | — | — | by `sidecarctl compute adjust`, with a reason |
 | 6 `web_search` | one web search (§21) | searches: one per authorization Base shows used | the catalog price per search (§21.8) | when Base shows its payment settled; its times kept to the minute (§21.5) |
 | 7 `storage` | a compute plan's or a Team's hosted storage, on URnetwork's file clusters (§48.11) | GB-hours of the network's logical stored bytes, the count DESIGN §20.7 keeps, the search index's included | the GB-month price (§48.12) ÷ 730 | hourly, from evs's report; never for Community or Pro, whose stores are local; the store's transfer in and out counts against the transfer balance besides, as DESIGN §20.6's evs transfer (§48.11) |
+| 8 `x402_topup` | an agent’s top-up of its own network (§48.8, QD-1892, QD-1904) | $5 steps | budget only | at the broker’s budget check (§14.3) |
 
 **Refunds.** A charge is refunded by a negative charge of its own kind, whose `subject_ref` names it and which carries its member, agent, model, provider and enclave, so the refund nets into that charge's service (9.13, Q-BAL-12). It is written by `sidecarctl compute adjust --refund <charge>`, with a reason, and when a dispute is upheld (§6.7); an unanswered direct call is never charged, so none is refunded for that (§6.6). It is an operation (9.7) whose key, its `charge_id`, is the UUIDv5, in a fixed namespace, of the charge it names: its row claims that charge once and keeps the time of its first booking as the refund's `start_time`, so a retry, a dispute's refund racing an operator's, or a retry past UTC midnight meets the claim and adds nothing, and the refund counts to the UTC day it was first written, never reopening a closed one; it returns its amount to the lots the refunded charge drew, in reverse draw order, as negative draws in `compute_charge_lot`, a promotion past its expiry forfeiting its part as expiry does (Q-BAL-4); and its `cost_nano_usd` moves URnetwork's cost only as far as the provider's bill moved, zero for a refund at URnetwork's cost, so reconciliation (§10.7) still matches what providers billed. A refund wanted after its charge's row is gone (90 days, a search's 72 hours) is a support credit. A support credit or debit (kind 5) names no charge: its `subject_ref` is its support case's id, its `sidecar_id` the nil UUID and its `provider` 0, and it counts to the network's own line.
 
@@ -4153,6 +4162,8 @@ Charges and the spend view are visible through `GET api/compute/charges` and `GE
 Overruns are visible through `GET api/compute/overruns` (§14.3) to the same roles, filtered the same way: a role that sees all charges sees each overrun with its agent, its budget and its amounts, and a Member their own calls' overruns. Only a person who may write the network's compute policy, an Owner, Admin or Network admin, answers an overrun's question, by their own act; no agent, tagged sidecar or enclave sees or answers it (§44.5).
 
 ### 9.11 Limits and fraud
+
+**Community (QD-1544).** The device’s compute block still applies. The broker reads no Community budgets and refuses a kind 21 raise even with an approved decision.
 
 | Limit | Value | Why |
 |---|---|---|
@@ -4462,9 +4473,14 @@ Background for the owner and counsel, not advice ([Rpt:bt]):
 
 ### 10.10 Providers that do not take gamma
 
+**Provider accounts (MG-C2, QD-1793, QD-1797, QD-2020).** Each account stores the provider, account id, latest balance and read time, held amount and served amount still unreflected. Serialize each reserve, settle, release, balance read or pause in a transaction that locks the account row `FOR UPDATE`. Each request row names a unique request id, provider and account, held and served quantities, state (`held`, `served` or `released`) and hold, settlement and reflection times. Keep user, network, sidecar and agent ids out of these four tables. Customer lots and charges stay in MG-C1.
+
+- `compute_usdc_account` and `compute_usdc_request` record the unit id and amounts in provider units. Claim the provider’s request id once per provider, account and billing scope. Chutes gamma uses the API hotkey `K_P` as a separate account id and nano-gamma as its unit. One nano-gamma costs one nano-USD. Require the active SN64 triple to match the publisher at each gate, plus G-PROV-chutes technical and account evidence. A failed gamma check cannot select USDC. Keep K-112 a separately approved fallback. Read the authenticated balance hourly. When a hold cannot be covered, return `capacity` with a retry time and page the operator for a top-up (QD-1920).
+- `compute_direct_usd_account` and `compute_direct_usd_request` use nano-USD. The account also keeps the nullable id of an uncredited payment and its pause time. Keep a pending payment paused until reconciled.
+
 Parallel (§21) is not a Bittensor provider and takes no gamma; CO-28 names it, so URnetwork pays it per search in USDC on Base from its payer address, to the payee each challenge names, and `compute_reconcile` matches the month's settlements of the broker's authorizations to the kind-6 charges (§21.8, Q-SRCH-2). CO-10 governs Bittensor providers. A provider whose subnet has not enabled gamma cannot be paid under CO-10, so it is not in the catalog unless the owner excepts it by name. The owner decided that case (CO-32, Q-PROV-1): such a provider is dropped from launch, with no payment in card, TAO or alpha in its place, and joins when its subnet takes gamma, as Chutes has: paid in USDC while SN64 had no gamma (CO-85), it is paid in gamma since SN64 took it, USDC its fallback (CO-97; below). The adapter's `Payment()` is configuration: `gamma` for every Bittensor provider whose subnet takes it, Chutes among them, and `direct` for Partner P, which the owner excepted, and for Chutes' USDC fallback (below). So admitting a provider, Chutes among them, is a configuration change, a new signed policy (§5.4) and the broker's catalog, not a release (§4.7), and moving Chutes to its fallback and back is configuration alone.
 
-**Partner P** (CO-82) has no Bittensor subnet, so no gamma can pay it, and the owner dropped the gamma requirement for it by name: "[Partner P] doesn't have a subnet so drop the gamma requirement for them". The exception is not dated, as Cathedral's is (design/reports/Cathedral enclave integration.md, Q-CATH-5: USD at launch, gamma later), since there is no subnet to enable. URnetwork pays it directly, by E5d (§4.3, D-TEEP-2), on the path written for Chutes' API key (10.5), its adapter's `Payment()` saying `direct`:
+**Partner P** (CO-82, adapter deferred by QD-1836) has no Bittensor subnet, so no gamma can pay it, and the owner dropped the gamma requirement for it by name: "[Partner P] doesn't have a subnet so drop the gamma requirement for them". The exception is not dated, as Cathedral's is (design/reports/Cathedral enclave integration.md, Q-CATH-5: USD at launch, gamma later), since there is no subnet to enable. URnetwork pays it directly, by E5d (§4.3, D-TEEP-2), on the path written for Chutes' API key (10.5), its adapter's `Payment()` saying `direct`:
 - **The rail.** US dollars into URnetwork's account at Partner P, by the transfer, card or other rail its agreement fixes, with its lead time (K-108); the account's API key in vault, held as 10.5 holds K_P.
 - **Sizing.** The forecast of 10.4, as for every provider. `compute_direct_topup`, a taskworker job, reads the account's balance hourly and, when it falls under the rail's lead time plus 1.5 days of forecast, asks for a transfer raising it to the lead time plus 3 days, which an operator on the treasury rota sends through the rail and records; the bank's own approvals bound a mistake. So a slow transfer stops nothing, and a provider that fails or leaves keeps at most that much. Where the agreement offers a monthly invoice instead, its credit limit is no larger (Q-TEEP-7).
 - **Use and the check.** The broker refuses a new call whose hold the account, as last read less what it has served since, cannot cover: `capacity`, with a retry time, as for any provider (10.4). Every call's usage is read by URnetwork's request id and reconciled request by request (10.7), and the device checks the usage inside the ciphertext (§6.7). A top-up the provider hasn't credited two days past its lead time pauses its calls and pages, and E6's notice clause is raised.
@@ -5312,7 +5328,7 @@ What runs on URnetwork's servers for compute, its routes and tables, its jobs, a
 | Search signer | `searchsigner`, internal, on hosts of its own with its own credentials, Redis and database, which only the broker reaches, over mTLS: the payer key, the payee screen and its lists, the settlement and transfer watchers over two Base sources, and the float (§21.5); it never learns a network |
 | Orchestrator | enclave lifecycles (§11.6), one owner per enclave by a Redis lease renewed every 10 s; provider calls, evidence and provisioning relays; one VM per device authorization, never a retry of its own, and the timeouts of the states before `running` (§11.6) |
 | Collateral cache | §5.7, in Redis with each item's own expiry |
-| Adapters | Chutes, Partner P, engy, SayGM, Hippius, Lium, Cathedral and, in development, CI and staging alone, the reference provider (§4.6, §11.3), each with its credentials from vault |
+| Adapters | Chutes, engy, SayGM, Hippius, Lium, Cathedral and, in development, CI and staging alone, the reference provider (§4.6, §11.3), each with its credentials from vault |
 | Logs | request ids, status codes, latencies and the compute rows' ids; never bodies (IC-13); no line per search authorization, whose counts go to metrics (§21.5) |
 
 **Amended by the owner 2026-11-24 (QD-1239, the plan's reading).** Does `computeservice` check a DPoP proof on every request, as §14.2 says, or the exchange-minted bearer service token, as DESIGN §7.8's services do? *Answer:* `computeservice` verifies the exchange-minted bearer service token, as evs, gkm and dns do, the token's `cnf` left for a later per-request proof; a stolen token is good for its 15 minutes. A per-request DPoP proof bound by `cnf.jkt`, with a jti replay family `{cmpj_<sidecar>}` and its §14.6 row, is a hardening the review phase may add with that row. Why: it matches every other service, whose bearer tokens the exchange mints after checking the ClientKey's DPoP proof once (DESIGN §7.8).
@@ -5321,17 +5337,22 @@ What runs on URnetwork's servers for compute, its routes and tables, its jobs, a
 
 ### 14.3 Routes
 
+**TEE request and answer (QD-1831).** `InferPrepareRequest` carries catalog_version 1, model 2, request_id 3, agent_id 4 and policy_version 5. `InferPrepareAnswer` carries repeated instances 1, nonce_lifetime_ms 2 and nonce_authority 3 (`UNSPECIFIED`, `DEVICE` or `BEACON`). Each `InferPreparedInstance` carries instance_id 1, e2e_public_key 2, repeated nonces 3 and integer load_hint_milli 4 in thousandths (§6.6).
+
+For invoke, send exactly one `Ur-Compute-Infer` header containing the deterministic bytes of `ComputeInferHeader` as unpadded base64url. Reject missing, repeated, padded, noncanonical or nondeterministic values and text longer than `ComputeTeeBrokerSettings.HeaderMaxByteCount` (default 4 KiB). Relay the sealed bytes in `InferInvokeRequest.envelope` (1) unread. Use the streaming or buffered response in §6.6. After both ledgers confirm, send exactly one `ur_usage` event with unpadded base64url data over deterministic `InferInvokeUsage` bytes, carrying request_id 1, charge_id 2 (the operation key), usage 3, charge_nano_usd 4 and catalog_version 5. Before the stream opens, return an ordinary JSON refusal such as `invalid`, `catalog_stale` with reason `policy`, or `capacity`. After it opens, failure ends it without `ur_usage`.
+
 | Route | Auth | Purpose |
 |---|---|---|
 | `GET compute/v1/catalog` | sidecar | remote catalog entries and prices, versioned (§6.3) |
 | `GET compute/v1/tunnel?host=` | sidecar | a WebSocket byte relay to an allowlisted provider host on 443, inside which the device runs its own TLS, or to an enclave VM's setup address while its incarnation is set up, for a sidecar of its network, inside which the device runs its own SSH (§5.7, §11.7) |
 | `POST compute/v1/infer/prepare` | sidecar | a model's instance E2E keys and one-use nonces, fetched with URnetwork's provider key |
-| `POST compute/v1/infer` | sidecar | one remote call: `ComputeInferHeader` and the sealed envelope; streams the provider's chunks and `ur_usage` |
+| `POST compute/v1/infer` | sidecar | one remote call using `Ur-Compute-Infer` and the sealed `InferInvokeRequest.envelope` bytes, relaying the provider’s frames or one `e2e_buffered` event, then `ur_usage` |
 | `POST compute/v1/infer/dispute` | sidecar | a `charge_mismatch` (§6.7) |
 | `POST compute/v1/infer/authorize` | sidecar | a direct call's btauth/1 headers, after floor, providers, budget and hold (§6.6) |
 | `POST compute/v1/search/authorize` | sidecar | one search's admission, after the asset, the policy's ceiling, the web search clause, grace state, budgets, the daily cap and the search cap (§9.11), rate and hold; it relays the device's payee and nonce, sealed to `searchsigner`, and the signer's sealed authorization back, reading neither; it carries the device's unreported outcome counts (§21.5, §21.8) |
 | `POST compute/v1/search/outcomes` | sidecar | a device's search outcome counts by class not yet reported, at most once a day, added to the hourly counts across all networks (§21.8) |
-| `POST compute/v1/budget/raise` | sidecar, with the approved `compute_budget_raise` decision | a raise past a default budget (§16.3's kind 21), under `Idempotency-Key: <effect_key>`, the use and the new amount stored in one transaction |
+| `POST compute/v1/budget/raise` | sidecar, with the approved `compute_budget_raise` decision | a raise past a default budget (§16.3's kind 21), under `Idempotency-Key: <effect_key>`, the use and the new amount stored in one transaction. Refuse on Community (QD-1544) |
+| `POST /v1/budget/topup` on the compute broker | sidecar for its agent | check the agent’s budget lines, settle the hold immediately and return a top-up id, or refuse with `budget` naming the limiting line (§9.6, QD-1904) |
 | `GET compute/v1/collateral/{vendor}/{item}` | none | vendor-signed collateral (§5.7) |
 | `GET api/compute/models/{sha256}/index`, `GET api/compute/models/{sha256}/chunks/{n}` | none; rate-limited per address | a local model file's chunk index and its 16 MiB chunks, immutable and cacheable, from the api's mirror of the files the signed manifest pins; every chunk is checked on the device against the index the manifest pins, so no host is trusted for a byte (§6.5, CO-49) |
 | `POST compute/v1/enclaves` | sidecar, with the approved `enclave_create` decision | create (§11.7), under `Idempotency-Key: <effect_key>`, the use kept with the enclave's row (§16.3) |
@@ -5422,6 +5443,8 @@ A script touches one hash tag, as production's Redis Cluster requires: a network
 
 ### 14.6 Metadata rows
 
+**Provider treasury (MG-C2, QD-1793, QD-1797, QD-2020).** In compute-1 retain `compute_usdc_request` and `compute_direct_usd_request` for 90 days after settlement or release. Include the request id, held and served amounts, and any claimed provider request id. In compute-7 retain `compute_usdc_account` and `compute_direct_usd_account` for 7 years, including the latest balances and read times, the account and unit ids and the directly paid provider’s pause status. The prepaid pair covers USDC and the separate Chutes gamma account. Keep the full §10.10 field lists. None of these four tables carries a network, sidecar or agent column.
+
 Added to DESIGN §2.8's list (I-18), by a design-records fold:
 
 | Row | What the servers see | Kept |
@@ -5491,7 +5514,7 @@ Compute adds standing work for URnetwork's operators beside the services above, 
 | The staging policy (§5.4) | weekly; it expires after 7 days | the staging key's holder | staging and CI stop; no user is touched |
 | The treasury (§10): the weekly USD transfer, TAO bought just in time, the reserve, mints and spends, reconciliation | a weekly transfer; TAO bought as the mint float needs; jobs every few minutes; daily reconciliation | two of three owners' Ledgers for the reserve; the jobs; the rota on a page | a deposit or provider balance under a day pages; a stale price feed blocks mints, never spends, for at least a day (§10.4) |
 | The search payer (§21.5) | hourly refills, by its job | the job; the rota on a page | a stopped payer key: searches answer a named error until the rota rotates the key and tells Parallel the new payer address |
-| The provider adapters (Chutes, Partner P, engy, SayGM, Hippius, Lium, Cathedral); each provider's gate and disclosure re-read every 90 days (G-PROV-any) | each provider release; each 90 days | the compute rota | a provider suspends URnetwork's account: its models and shapes leave the catalog, running enclaves are told to move (§11.11), calls fail with a named error, and E6's notice clause is invoked |
+| The provider adapters (Chutes, engy, SayGM, Hippius, Lium, Cathedral); each provider's gate and disclosure re-read every 90 days (G-PROV-any) | each provider release; each 90 days | the compute rota | a provider suspends URnetwork's account: its models and shapes leave the catalog, running enclaves are told to move (§11.11), calls fail with a named error, and E6's notice clause is invoked |
 | Codex and Claude Code against the gateway (§18) | each of their releases | the compute rota | a failing harness release: the gateway's fix ships with the next `ur` release, whose notes name the harness versions that pass |
 | URnetwork's OAuth clients and their verification (G-CONN-<service>, §19.2) | each scope change, and as each provider asks | the compute rota | a client suspended: that service's connections fail with a named error and the apps say why, until the provider restores it |
 
@@ -5922,7 +5945,7 @@ Appended to DESIGN §5.4's `SidecarActionKind` list, each through `Sidecar.Autho
 |---|---|---|---|---|
 | 19 | `enclave_create` | creating an enclave, a start that changes its shape or provider, or any start a tool or MCP asks for (§7.5, §15.2); an import's Get and each Update, which make its enclave or set it up again (§43.13, §43.16) | name, shape, provider, label, price per hour, egress mode; the provider's disclosure line, which opens its text, the request filed only once the sponsor has acknowledged it (§2.8, §11.7); for an import, `import:enclave`'s line beside it, and the import's name, the source with its full URL, the commit and tree digest, the licence of each folder that is on, the harness and model with the model's price, the setup hosts, the runtime egress, the env, the repo binding, what is on and off, the idle stop, the monthly budget and the reach line, and for an update its diff, sealed in field 38's `ImportFields` (§43.13) | never |
 | 20 | `enclave_egress_direct` | turning an enclave's default egress off, so its traffic leaves through the provider | the enclave, and that the miner sees the traffic's metadata | never |
-| 21 | `compute_budget_raise` | an agent asking to pass its budget (`compute_budget_raise`, §7.5), the person raising one (§7.4's choice, `ur compute budget raise`, `Compute().RaiseBudget`), or a gateway grant made or raised above the server's default (§8.6) | the agent or grant, the amount, the period | never |
+| 21 | `compute_budget_raise` | an agent asking to pass its budget (`compute_budget_raise`, §7.5), the person raising one (§7.4's choice, `ur compute budget raise`, `Compute().RaiseBudget`), or a gateway grant made or raised above the server's default (§8.6). The broker refuses this action on Community (§9.11, QD-1544) | the agent or grant, the amount, the period | never |
 | 22 | `enclave_delete` | removing an enclave, an import's Remove among them (§43.16) | the enclave, its label, what is erased; for an import, its snapshot erased, and its record, branches and open pull requests kept | never |
 | 23 | `fetch_unlisted_url` | an agent in a tainted run fetching a URL it composed (§22.5) | the whole URL, its host in punycode and any bidirectional or invisible character escaped, the agent and run, and that the URL appeared in nothing the run may fetch from | first, in auto mode, on a site the member has used (§27.7) |
 | 24 | `tainted_send` | a tainted run sending a command, prompt or message into an enclave whose egress is not `none`, or to another member's agent or enclave, or a run or a steer to an attached harness's session (§7.12), at every entry point: `ssh_exec`, `enclave_exec`, `agent_launch`, `agent_prompt`, `agent_send`, `agent_broadcast`, `harness_run`, `harness_run_steer`, `ur run`, and `ur ssh`, `ur enclave ssh`, `ur enclave attach`, `ur harness --enclave`, `ur agents send`, `broadcast` and `reply` when their process ancestry binds a tainted run; and `harness_continue` into an enclave whose egress is not `none` when the calling run is tainted or a node it continues is flagged or untrusted; and the release of a tainted run's EVS versions into such an enclave's container; and, in such an enclave, a run's crossing between the sponsor's private data and the agents' container (§7.8); an enclave whose egress is `none` counting as such where a rule lets it dial another device's services (§7.8, §7.10, §26.7); an import's `agent_send`, `agent_prompt`, `agent_launch` and `agent_broadcast` to any agent, whatever its enclave or device (§43.11); and an import's read of mail, calendar, a connected service or a marked vault file, a crossing, since its enclave reaches out (§43.8) | the tool or command, the enclave with its label and egress mode or the member and agent reached, the sending agent and run with its taint reasons, and the whole of what is sent, as untrusted text: the command with its `cwd` and stdin, the launch's instructions, model, tools and budget, the prompt and its mode, or the message with its subject and each ref; for a run, its harness, device, session label, model and effort, and the whole task; for a continuation or a crossing, the run and its node, how many of its nodes are flagged or untrusted, and how many mail messages, calendar events, connected services' results and fetched pages its context holds (`ContextFields`); for a release, each version's repo, path, writer and taint, and its whole text | first, in auto mode, into the member's own enclave; never to another member, for `harness_continue`, a crossing, a run to an attached session or an interactive session (§27.7) |
@@ -6518,6 +6541,8 @@ Milestones name scope; 19.3 sets the order it is built in, so that what a person
 
 ### 19.1 Milestones
 
+**Partner P (QD-1836).** The owner deferred its adapter and accepted the defaults for K-104 through K-110. Keep the shared TEE transport and direct-USD accounting. Any earlier M12b reference to building or demonstrating that adapter is deferred too. Its models would still need G-PROV-partner-p. Preserve the requirement that at least one TEE provider passes its gate before launch (CO-83).
+
 After M10's exit, on the same `sidecar` branches (DESIGN §23.4), with the same entry and exit reviews, each entry also re-checking the outside facts its scope builds on (19.8). M12 and M13 come in two parts each: part a needs nothing new from another company, part b holds what waits on one, and each part has its own exit, so no exit waits on another company. The rows run in 19.3's build order:
 
 | M | Scope | Exit criteria |
@@ -6559,7 +6584,7 @@ After M10's exit, on the same `sidecar` branches (DESIGN §23.4), with the same 
 
 **Where TEE work runs** (CO-113). In the second pass, after entry 20's fold, all of it, as the owner decided (CO-116, Q-TEE-16), in three steps: first §5.3's CPU and GPU checks and one instance per run, on M12b's TEE path; then the holder in every label, custody evidence, what may run where, residency, the places never paid for and the disclosures' new versions, on M12b, M14 and M15; then Any verified seller with its price checks, the catalog's new fields, Cheapest by on M13a's schedules, the create sheet's order and streams shaped in sidecar's enclaves. Until then M12b's TEE path runs §5.3's checks as the current design has them (Appendix I). The asks to TEE sellers go out after launch (Q-TEE-5).
 
-**TEE inference at launch** (CO-82, CO-84). Not in the second pass: before the merge, with the current build (DESIGN-SECOND-PASS.md, entry 10). M12b builds the TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS and beacon nonces, from M12a's broker; Partner P's adapter once Partner P commits in writing, and Chutes' with the path; Chutes' payment in gamma, on §10's jobs; and the direct payment, Partner P's in US dollars, with Chutes' USDC fallback (§10.10). Partner P's models reach people after G-PROV-partner-p, Chutes' after G-PROV-chutes, and launch holds until one of them passes (CO-83); the external audit of §5 and §6.6 follows the merge (K-111). M12b's exit adds INTEGRATION.md's TEEP-1 to TEEP-11 passing.
+**TEE inference at launch** (CO-82, CO-84). Not in the second pass: before the merge, with the current build (DESIGN-SECOND-PASS.md, entry 10). M12b builds the TEE path for every TEE provider, its E2E clients, GPU evidence through NRAS and beacon nonces, from M12a's broker; Partner P’s adapter only if the deferral ends and Partner P commits in writing, and Chutes' with the path; Chutes' payment in gamma, on §10's jobs; and the direct payment, Partner P's in US dollars, with Chutes' USDC fallback (§10.10). Partner P's models reach people after G-PROV-partner-p, Chutes' after G-PROV-chutes, and launch holds until one of them passes (CO-83); the external audit of §5 and §6.6 follows the merge (K-111). M12b's exit adds INTEGRATION.md's TEEP-1 to TEEP-11 passing.
 
 **Linux updates** (CO-105, CO-107). Not in the second pass, as the owner decided: before the merge, with DESIGN's M6, where Q-REPO-6 placed its answer (DESIGN-SECOND-PASS.md, entry 17). The owner decided Q-REPO-6 against its recommended answer, so M6 builds `ur update`, the daily check, the release layout and the stable path once, to the owner's answer; `ur doctor`'s Updates check and the uninstall script's part come with §38 in the second pass. M6's exit adds INTEGRATION.md's UPD-1 to UPD-11 and UPD-13 passing.
 
@@ -6610,6 +6635,8 @@ A provider that declines in writing, or has not answered when its work would sta
 **Amended by the owner 2026-11-24 (QD-1233, the plan's reading).** May the draft build each provider's adapter, and the search signer, before the provider commits in writing and before G-SRCH-parallel's load test? *Answer:* Yes: each provider's adapter (engy, SayGM and Chutes for inference; Hippius, Lium and Cathedral for enclaves) and `searchsigner` are built now, as drafts against fakes and the providers' documented APIs, each kept out of the catalog and the production policy, and the signer's signing switched off in production (`SearchSignerSettings.Enabled`), until its gate passes; nothing calls a live provider, Parallel or Base. Each such task's draft note says it is unverified against the live provider or gateway. D-CPHASE-2's and D-CPHASE-9's order binds what reaches a user, not what the draft builds: every gate of §19.2 still binds each user's use. Why: the owner's instruction of 2026-11-24 is newer and asks for the whole design as a draft; a draft against fakes binds URnetwork to no provider, and the catalog, the policy and the signer's switch keep each provider and every payment out until its gate passes, which is what D-CPHASE-2 and D-CPHASE-9 protect. An adapter whose provider declines or changes its API is rework.
 
 ### 19.4 Effort and staffing
+
+**Partner P estimates (QD-1836).** The historical M12b totals below include a deferred adapter. Preserve the shared transport and direct payment estimates. Exclude that adapter and its demonstration from the current build.
 
 **Effort.** By inference, for planning only, line by line, with 19.7's items in scope (CO-42), in engineer-months:
 
@@ -6673,7 +6700,7 @@ Owner decision 817 moves the enclave platform into DESIGN's v0 at M8. By inferen
 | T, tools and connections | 2 engineers | M13a's mail and calendars, the calendar's update and delete included; M13b's connected services, with the App Link and the rotation lease, and the search tool with its outcome reports | M11's midpoint |
 | L, listeners | 1 to 2 engineers from M0-M10's bridge and ACL work | the listeners track, the live ask toward other members' devices included, then M14's enclave entries | M10's exit |
 | C, the compute service | 3 engineers, one for payments and the stores | M11's model route on the api and its mirror (CO-49); M12a, promotion codes and self-serve refunds included; M13b's `searchsigner`, its screen, the watcher and compute-11's outcome counts; M12b and the treasury | M10's exit |
-| E, enclaves and attestation | 3 engineers, one who has shipped on TEEs | M12b's TEE path, with Chutes' adapter and Partner P's once it commits (CO-82, CO-84); M14's platform; each provider's adapter as it commits; M15 | M11's midpoint |
+| E, enclaves and attestation | 3 engineers, one who has shipped on TEEs | M12b's TEE path with Chutes' adapter (CO-82, CO-84), Partner P’s deferred (QD-1836); M14's platform; each provider's adapter as it commits; M15 | M11's midpoint |
 
 Beside the tracks: one person for provider relations, who sends the asks, keeps their dates in 19.6 and brings back written commitments and terms; a security lead, who commissions 19.2's external audits and the reviews of G-SRCH-parallel, G-CONN and the credential store; counsel and an accountant, for 19.2's readings; the apps' engineers on each platform, for §15.4's seams (owner rule 6); and, from M12a's exit, an operations rota for policy signing, the treasury's runs, the 90-day re-checks, each harness release's conformance run and the provider canary. At its peak the build needs 13 to 14 engineers, about four times DESIGN's M10 team. The items of 19.7 add no track and no engineer: their 3 to 4.5 engineer-months fall across the five tracks, at most about one and a half on any one, so the critical paths below keep their ranges, each moving by a week or two at most. With fewer, 19.3's order holds, the tracks run one after another in it, and every date moves, the owner hearing at each entry review, as DESIGN §23.5 has it.
 
@@ -6682,7 +6709,7 @@ Beside the tracks: one person for provider relations, who sends the asks, keeps 
 - **The first release**, everything free: M11's loop and tool plumbing, then M13a's tools and classifier, the listeners track beside them; about 7.5 to 10 months after M10's exit, ur.io working as the apps do adding about one and a half to two of them to track H's M13a. Five lines counted since lengthen track H's path unless it grows: programs (CO-50, CO-51) by about one to one and a half months in M13a, models in attached harnesses (CO-52) by about one and a quarter to one and three quarters in M11, and the Harness's two strengths (CO-56, CO-57) by about half a month to three quarters in M11, the harness bench beside them off the path, since a model it hasn't measured runs in a strong harness, and the amplifiers (CO-58 to CO-60) by about two thirds of a month to one month in M11 and about half a month in M13a, their bench work off the path and their M12a and M14 parts outside the first release; and the console (CO-61 to CO-63) by about a quarter to a third of a month in M11; so about 11.75 to 15.5 months in all.
 - **The first paid service, web search**: M12a's ledger, broker and store products, then M13b's `searchsigner` after G-SRCH-parallel's load test, then the gate's counsel and outside review; about 8 to 10 months, and it opens the compute balance (Q-BAL-13).
 - **Remote models**: engy's written commitment, then the paid trial, M12b, the direct path's audit and G-GAMMA-treasury; about 3 to 4 months after engy commits.
-- **TEE models at launch**: the TEE path on track E from M12a's broker, about 1.5 to 2 months; then Partner P's adapter, its vectors and G-PROV-partner-p, about 1 to 1.5 months after its answers and written commitment, so its answers are wanted at least 8 weeks before the merge (K-104 to K-110); Chutes needs only its gamma, a test spend paying its TEE routes, and the gate's technical checks once the path is done, so it may pass first, and launch holds until one of them passes (CO-83); no audit on the path.
+- **TEE models at launch**: the TEE path on track E from M12a's broker, about 1.5 to 2 months; Partner P’s adapter and vectors are deferred (QD-1836, K-104 through K-110); Chutes needs only its gamma, a test spend paying its TEE routes, and the gate's technical checks once the path is done, so it may pass first, and launch holds until one of them passes (CO-83); no audit on the path.
 - **Enclaves**: a provider's written commitment to an EPC-1 form, then its adapter and that form's provisioning on M14's platform, then the external audit; about 3 to 5 months after the commitment, the platform ready by then.
 
 ### 19.5 Later
@@ -18904,6 +18931,8 @@ It changes the direct path alone (§6.6). A TEE call and a search are never char
 
 ### 44.4 Charging past the budget
 
+**Booking (QD-1713).** `compute_settle` books `compute_charge.overrun_nano_usd` from the operation’s reservation. For a direct call take `max(0, amount_nano_usd - reserve_nano_usd)`. Every other charge records zero. Return this same value through `GET /compute/charges` and the direct usage event (QD-1976). Show it in `ur compute charges`. The network pays the overrun in full. It creates no credit and is separate from any amount URnetwork absorbs.
+
 The rule (D-OVR-1, D-OVR-2):
 
 - **At admission, nothing changes.** The balance holds the declared model's worst case (CO-42). Each applicable budget takes the call's budget reservation: its provider's costliest worst case, or the smallest room left among those budgets where that is less but covers the declared model's worst case; otherwise the call is refused `budget` (§9.7). The exposure rule stays: the network's open direct calls, each at its provider's costliest worst case, may leave it at most $5 below its floor, and their shortfalls may not pass $5.
@@ -20298,6 +20327,7 @@ So every tier pays for itself at every store's fee if fully used, but for Pro's 
 
 **Expiry: a year from the last credit added** (amended 2026-12-16; D-TIER-39; CO-140). The owner: ""Credits you buy never expire" I want to change the credit expiry to one year since the last top up. Can we do that? Liefetime credits are a nightmare if we shut down.", and "This protects us for example if we stop selling compute, we can wind it down one year later". It replaces Q-BAL-4's "Never; promos 30 days" (CO-35) for purchased and subscription credits.
 - **The clock.** The network's whole free balance, for a Team its shared balance, expires one year after the last credit added to it. Any credit added restarts the year ("Any credit added (Recommended)"): a purchase, by card, crypto, x402 or a store; a pay-as-you-go block; a compute plan's monthly grant, on Stripe or in a store, App Store grants under the same rule ("Same rule for all"). A promotion doesn't restart it; it keeps its own 30 days (9.11). The account keeps the date, `credit_expire_time`.
+- **Adjustment lots (QD-1899).** A kind 4 support credit joins the free balance at the existing expiry date. An adjustment one day before expiry lasts that day. It does not restart the year. A promotion keeps its own 30 days.
 - **What is kept.** Reserved credits are committed and never expire: an enclave's reserved month (48.13) and the storage retention reserve (48.11).
 - **Notice.** An email at 30 days and at 7 days before the date, to the Owners and Billing admins, and the balance line in T7 and `ur compute status` shows the date, "Credits expire Dec 16, 2027" (drafts).
 - **At the date,** every unreserved lot's remainder lapses, as a promotion's does, its amount kept in `lapsed_nano_usd`. If hosted storage is left with nothing to draw beyond its reserve, it follows the out-of-credit path: read-only, then deletion 30 days later (Q-TIER-22), which the retention reserve pays.
@@ -20405,6 +20435,8 @@ So while the balance pays, it pays the hourly charge, and the reserve stays one 
 **Moving to the new rules.** A Pro network's hosted content at the change moves to its local islands through the migration wizard, as a Community downgrade's does (DESIGN §20.7's grace), or stays hosted once the network takes a compute plan.
 
 ### 48.12 The price list
+
+Use the signed TEE model’s `community_build` marker from §5.4 (QD-1882).
 
 The one price list for the plans and for what credits buy (D-TIER-24; CO-121, CO-125 to CO-128). One credit is one US dollar of compute. The list is an example as of 2026-12-15, its private models refreshed on 2026-12-16 (below): the shipped page, the apps' sheets and `ur compute plan --prices` read every price live from the catalog (`GET api/compute/tiers`, §6.3) and hardcode none, so a provider's change reaches them within a day (§9.6).
 
@@ -20553,6 +20585,8 @@ The same table holds storage's retention reserve, kind 2 (48.11); an enclave's m
 
 ### 48.17 The ledger and the routes
 
+**An agent’s x402 purchase (QD-1892, QD-1904, QD-1940).** The device presents `compute_credits` alone at `POST /compute/credits/x402` for its own network with no email. Server requires a matching one-use broker top-up under the payment-derived id before contacting the facilitator. Signed terms still bind to `/x402/purchase`. Preserve the general device payment refusal. Server voids only confirmed pre-settlement refusals. Credit one purchase lot, market `x402` (7), with the settlement transaction as `market_ref`. Refuse replays and mismatched networks.
+
 **The tables** (§9.4):
 
 ```sql
@@ -20599,7 +20633,7 @@ CREATE TABLE compute_paygo (             -- a network's pay as you go (§48.9)
 );
 ```
 
-A charge's kinds gain 7, `storage` (48.11). A lot's kinds gain 5, a pay-as-you-go block, credited before its invoice is paid; its markets gain 6 `crypto` and 7 `x402`. The projection's `available` leaves the open reserves out (§9.7). A reserve's rows, and its return, are kept 400 days, as the day rollups are, and statements list each month reserved and returned.
+A charge’s kinds gain 7, `storage` (48.11), and 8, `x402_topup` (§9.6, QD-1904). A lot's kinds gain 5, a pay-as-you-go block, credited before its invoice is paid; its markets gain 6 `crypto` and 7 `x402`. The projection's `available` leaves the open reserves out (§9.7). A reserve's rows, and its return, are kept 400 days, as the day rollups are, and statements list each month reserved and returned.
 
 **The routes** (§14.3):
 
@@ -20615,6 +20649,8 @@ A charge's kinds gain 7, `storage` (48.11). A lot's kinds gain 5, a pay-as-you-g
 `GET`/`POST api/compute/auto-renew` go, with §9.8's threshold mode (Q-TIER-15).
 
 ### 48.18 The CLI, the sdk and the apps
+
+**Agent top-up (QD-1904).** The device’s gateway accepts `POST /v1/ur/compute/credits` with `{"quantity": n}`, 1 through 20 steps of $5. Without payment relay server’s 402 terms. The agent signs with its own wallet. With payment obtain the broker top-up (§14.3), present it through the narrow device route (§48.17) and relay the receipt.
 
 | Command | What it does |
 |---|---|
