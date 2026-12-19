@@ -27,16 +27,16 @@ func TestAttachedSessionClaimKey(t *testing.T) {
 		binary, session string
 		valid           bool
 	}{
-		{vault, vault, "claude", "session", true},
-		{network, network, "claude", "session", true},
-		{network, vault, "codex", "session", true},
-		{network, vault, "claude", "Session", true},
-		{Id{}, vault, "claude", "session", false},
-		{network, Id{}, "claude", "session", false},
-		{network, vault, "unknown", "session", false},
-		{network, vault, "claude", "s/ession", false},
-		{network, vault, "claude", "", false},
-		{network, vault, "claude", "\xff", false},
+		{network: vault, vault: vault, binary: "claude", session: "session", valid: true},
+		{network: network, vault: network, binary: "claude", session: "session", valid: true},
+		{network: network, vault: vault, binary: "codex", session: "session", valid: true},
+		{network: network, vault: vault, binary: "claude", session: "Session", valid: true},
+		{vault: vault, binary: "claude", session: "session"},
+		{network: network, binary: "claude", session: "session"},
+		{network: network, vault: vault, binary: "unknown", session: "session"},
+		{network: network, vault: vault, binary: "claude", session: "s/ession"},
+		{network: network, vault: vault, binary: "claude"},
+		{network: network, vault: vault, binary: "claude", session: "\xff"},
 	} {
 		other, err := attachedSessionClaimId(input.network, input.vault, input.binary, input.session)
 		if input.valid != (err == nil) || other == key {

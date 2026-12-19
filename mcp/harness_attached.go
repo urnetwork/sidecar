@@ -125,18 +125,7 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 	}
 	relay := &sidecar.AttachedHarnessRelay{NetworkId: networkId, Binary: key.binary, Agent: hello.Agent,
 		Client: name, Version: version, Process: key.process}
-	// A hook's PID is neither fresh evidence of a live process nor a
-	// replacement for the daemon's authenticated stdio binding.
-	binding, closeBinding := context.WithCancel(context.Background())
-	session.attachedEnd = closeBinding
-	relay.Current = func() bool {
-		if binding.Err() != nil || self.processes == nil {
-			return false
-		}
-		process, err := self.processes.Process(key.process.Pid)
-		return err == nil && process != nil && process.Identity == key.process &&
-			strings.TrimSuffix(strings.ToLower(filepath.Base(process.Name)), ".exe") == key.binary && binding.Err() == nil
-	}
+	relay.Current, session.attachedEnd = attachedRelayLifetime(self.processes, key)
 	if method == "initialize" {
 		relay.Channel = self.claudeNotifier(session, request, answer, relay)
 	}
@@ -145,6 +134,20 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 		delete(bindings.starts, key)
 		host.Observe(ctx, relay, event)
 	}
+}
+
+// A hook's PID is neither fresh evidence of a live process nor a
+// replacement for the daemon's authenticated stdio binding.
+func attachedRelayLifetime(processes sidecar.ProcessTable, key mcpAttachedKey) (func() bool, context.CancelFunc) {
+	binding, closeBinding := context.WithCancel(context.Background())
+	return func() bool {
+		if binding.Err() != nil || processes == nil || !key.process.Known() || key.process.StartMillis <= 0 || key.network == (sidecar.Id{}) || key.binary == "" {
+			return false
+		}
+		process, err := processes.Process(key.process.Pid)
+		return err == nil && process != nil && process.Identity == key.process &&
+			strings.TrimSuffix(strings.ToLower(filepath.Base(process.Name)), ".exe") == key.binary && binding.Err() == nil
+	}, closeBinding
 }
 
 // Drop the relay before a later hook can publish it again.
