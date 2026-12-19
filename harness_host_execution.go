@@ -120,7 +120,7 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 	}
 	work := harnessHostWork{kind: self.toolName, short: true, on: HarnessWait{CallId: self.toolCallId}}
 	switch self.toolName {
-	case "read", "ls", "grep", "find", HarnessToolRg:
+	case "read", "ls", "grep", "find", "rg":
 		work.restartable = tier == HarnessToolTierRead
 	case "write", "edit":
 		work.bytes = int64(len(args))
