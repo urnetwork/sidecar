@@ -99,6 +99,26 @@ class TestSearch(unittest.TestCase):
             self.assertEqual(self.search("needle", [str(self.repo), str(alias / "repo")],
                                          self.root, self.disk), 0)
 
+    def test_normal_ignores(self):
+        """Repository searches skip ignored output. Explicit files and scratch folders remain usable."""
+        (self.repo / ".git").mkdir()
+        (self.repo / ".gitignore").write_text("generated/\nprivate.tmp\n")
+        generated = self.repo / "generated"
+        generated.mkdir()
+        (generated / "file").write_text("needle scratch\n")
+        ignored = self.repo / "private.tmp"
+        ignored.write_text("needle ignored\n")
+        run = subprocess.run
+        for path, expected in [(self.repo, b"scoped"), (ignored, b"ignored"), (generated, b"scratch")]:
+            def observed(argv, **options):
+                result = run(argv, capture_output=True, **options)
+                self.assertEqual(result.stdout.count(b"needle"), 1)
+                self.assertIn(expected, result.stdout)
+                return result
+
+            with patch("subprocess.run", observed):
+                self.assertEqual(self.search("needle", [str(path)], self.root, self.disk), 0)
+
     def test_scope_guidance(self):
         """Every assignment family carries the same boundary."""
         for path in [source / "BRIEF.md", source / "LANES.md", source / "board-progress",

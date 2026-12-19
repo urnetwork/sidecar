@@ -46,7 +46,7 @@ def search(pattern, paths, root, disk):
     checked = [operand(text, root, disk) for text in paths]
     if not checked:
         raise ValueError("explicit search paths required")
-    return subprocess.run(["rg", "--no-config", "--no-follow", "--no-ignore", "--line-number",
+    return subprocess.run(["rg", "--no-config", "--no-follow", "--line-number",
                            "--iglob", "!vault", "--iglob", "!.tests.yml", "--", pattern, *checked]).returncode
 
 

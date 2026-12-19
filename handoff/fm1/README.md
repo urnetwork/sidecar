@@ -51,7 +51,7 @@ Use explicit nonempty paths for every search (QD-2207). An empty path expansion 
 "$ROOT/sidecar/handoff/fm1/scoped-search" -- 'acceptanceWaitFor' "$ROOT/sidecar/handoff/fm1"
 ```
 
-It rejects workspace roots, blank or missing operands, protected components and aliases, including links through worktrees. It passes resolved paths to ripgrep without following nested links, loading external configuration or using ignore files. Keep the scope narrow. The helper stays in the checkout and leaves shell and host settings unchanged.
+It rejects workspace roots, blank or missing operands, protected components and aliases, including links through worktrees. It passes resolved paths to ripgrep with normal ignore rules, external configuration disabled and nested links left alone. Explicitly name an ignored file or scratch directory when needed. The helper stays in the checkout and leaves shell and host settings unchanged.
 
 ### Verify local deliveries separately
 
