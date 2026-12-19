@@ -31,7 +31,7 @@ func TestComputeIntervalProjectionHoldReturnsTheCut(t *testing.T) {
 	call := env.redis.calls[0]
 	wantKeys := []string{ComputeProjectionKey(networkId), computeUnconfirmedKey(networkId)}
 	if call.name != computeHoldIntervalScript.Name || !slices.Equal(call.keys, wantKeys) ||
-		len(call.args) != 8 || call.args[3] != string(ComputeIntervalHoldRunning) {
+		len(call.args) != 10 || call.args[3] != string(ComputeIntervalHoldRunning) {
 		t.Fatalf("interval hold called %s with keys %v and args %v", call.name, call.keys, call.args)
 	}
 	request.Lines = []*ComputeBudgetLine{{SubjectId: networkId, Budget: "ceiling", Period: ComputeBudgetPeriodDay}}
