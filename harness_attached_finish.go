@@ -105,7 +105,7 @@ func (self *AttachedHarnessHost) finishBinding(ctx context.Context, target attac
 	}
 	vault, err := self.vault()
 	if err != nil || target.Device != vault.place.sidecarId || !vault.place.attachedWriter(target.Device, false) ||
-		!self.holdsSession(ctx, vault, row) || !self.eligible(ctx, vault, row.relay) || !vault.paths.enabled(row.relay.Binary, row.relay.Version, row.session.Path) ||
+		!self.holdsSession(ctx, vault, row) || !vault.paths.enabled(row.relay.Binary, row.relay.Version, row.session.Path) ||
 		self.consent == nil || self.consent(ctx, harness) != nil {
 		return nil, empty, errAttachedSession
 	}

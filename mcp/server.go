@@ -413,6 +413,7 @@ func (self *McpServer) newSessionAt(ctx context.Context, hello *sidecar.DaemonHe
 		session.claims = claimsDaemon.SessionClaims(hello)
 		if session.claims != nil {
 			if networkId, err := self.daemon.ResolveNetwork(hello, ""); err == nil {
+				session.startNetworkId = networkId
 				session.startClaims = session.claims.For(ctx, networkId)
 			}
 		}

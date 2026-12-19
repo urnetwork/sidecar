@@ -86,46 +86,46 @@ type AttachedHarnessHost struct {
 	clock          Clock
 	vault          func() (*attachedVault, error)
 	register       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay, hook *AttachedHarnessHook) (AgentName, error)
-	eligible       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) bool
+	eligible       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error
 	next           time.Time
 	stop           func() bool
 }
 
 // No gateway grant or active run handle may offer models as the person's
 // own plan, including a bound handle minted under a different agent label.
-func (self *Sidecar) attachedGatewayClear(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) bool {
+func (self *Sidecar) attachedGatewayClear(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error {
 	identity := self.Identity()
 	if ctx.Err() != nil || identity == nil || identity.NetworkId != relay.NetworkId || identity.SidecarId != vault.place.sidecarId ||
 		!vault.place.attachedWriter(identity.SidecarId, false) {
-		return false
+		return errAttachedStale
 	}
 	grants, err := self.GatewayGrants()
 	if err != nil || grants == nil {
-		return false
+		return errAttachedStale
 	}
 	views, err := grants.Views(identity.NetworkId)
 	if err != nil {
-		return false
+		return errAttachedStale
 	}
 	for _, view := range views {
 		if view == nil || view.Grant == nil {
-			return false
+			return errAttachedStale
 		}
 		grant := view.Grant
 		if grant.Harness == relay.Binary && (grant.AgentLabel == "" || grant.AgentLabel == relay.Agent) {
-			return false
+			return errAttachedStale
 		}
 		handles, err := grants.Handles(grant.GrantId)
 		if err != nil {
-			return false
+			return errAttachedStale
 		}
 		for _, handle := range handles {
 			if handle == nil || handle.Process == relay.Process || slices.Contains(handle.Above, relay.Process) {
-				return false
+				return errAttachedStale
 			}
 		}
 	}
-	return self.checkAttachedModel(ctx, relay.Binary) == nil
+	return self.checkAttachedModel(ctx, relay.Binary)
 }
 
 // A network's own vault and live model gate are re-opened on every pass.
@@ -194,7 +194,7 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	if err != nil {
 		return err
 	}
-	if previous != nil && !self.holdsSession(ctx, vault, previous) {
+	if previous != nil && !self.holdsRegistration(ctx, vault, previous) {
 		self.forget(event.Session)
 		return errors.Join(errAttachedStale, self.publish(ctx))
 	}
@@ -243,12 +243,19 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		}
 	}
 	path := vault.paths.selectPath(relay.Binary, relay.Version, hook.Paths)
-	if path == "" || hook.Project == "" || hook.Model == "" || strings.Contains(hook.Model, "/") || !self.eligible(ctx, vault, relay) {
+	if path == "" || hook.Project == "" || hook.Model == "" || strings.Contains(hook.Model, "/") {
 		if previous != nil {
 			self.forget(event.Session)
 			return errors.Join(errAttachedSession, self.publish(ctx))
 		}
 		return errAttachedSession
+	}
+	if err := self.eligible(ctx, vault, relay); err != nil {
+		if previous == nil {
+			return err
+		}
+		retired := self.retireIneligible(ctx, vault, previous, err)
+		return errors.Join(err, retired, self.publish(ctx))
 	}
 	var registration Id
 	installed := false
@@ -337,9 +344,14 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 		return err
 	}
 	sessions := []*attachedSession{}
+	var retired error
 	for key, row := range self.sessions {
-		if !self.holdsSession(ctx, vault, row) || !self.eligible(ctx, vault, row.relay) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
+		if !self.holdsRegistration(ctx, vault, row) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
 			self.forget(key)
+			continue
+		}
+		if err := self.eligible(ctx, vault, row.relay); err != nil {
+			retired = errors.Join(retired, self.retireIneligible(ctx, vault, row, err))
 			continue
 		}
 		sessions = append(sessions, row.session)
@@ -369,7 +381,7 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			})
 		}
 	}
-	return err
+	return errors.Join(retired, err)
 }
 
 // Exactly the facts §7.12 keeps in a session's vault-only context entry.

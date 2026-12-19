@@ -6185,8 +6185,9 @@ field              carries                                                      
 80 support         SupportFields{product 1, entry 2, kind 3, text 4, bundle 5                   27
                    (BundleManifest{events 1, first 2, last 3, bytes 4, sha256 5, codes 6
                    (repeated {component, code, count})}), files 6 (repeated FileFields{name 1,
-                   type 2, size 3, sha256 4}), client_ref 7}: the whole message, rendered as
-                   untrusted text (§28.8); 81-89 reserved
+                   type 2, size 3, sha256 4}), client_ref 7, readers 8 and reader_scope 9
+                   only on rule 18}: the whole message, rendered as untrusted text (§28.8)
+                   81-89 reserved
 90 device_action   DeviceActionFields (DESIGN §16.8, QD-1675)                                 28, 29
                    91–119 reserved
 ```
@@ -10524,14 +10525,14 @@ What that takes is new code, which today's redactor cannot replace: `diagnostics
 
 **No approval** (CO-45): a Harness run's message, when the run has read nothing untrusted (I-9), carries no `private` mark (§7.8), names no file, and goes while neither the person's TEE only nor a network floor above `none` holds (§47.6); tier `agent`, recorded and limited (28.12, 28.14), as CO-40 lets a clean run call a connected service.
 
-**Outward kind 27, `support_send`** (§16.3), in every other case:
+**Outward kind 27, `support_send`** (§16.3), in every other case. Rule 18 (`floor`, QD-2129) requires basis `always` and both signed fields in `SupportFields`. Set `readers` to 1 for a person or 2 for a person and authorized AI triage. Set `reader_scope` to the 32-byte SHA-256 digest of the mode, verified support destination and readers, and the complete signed disclosure entry including its version. Other messages omit both fields. Check the approved pair, current policy and acknowledgment before asking, on spend and again before sending. Refuse any mismatch, including a message queued without this decision before the floor took effect.
 
 | Case | Who decides |
 |---|---|
 | A tainted run's message, with the support log's bundle or none | the device's safety classifier first, in auto mode, reading what tainted the run and the message's text (§27.4); the person when it asks or a rule holds (§27.7) |
 | A run that carries the `private` mark, tainted or not (Q-SUP-6) | the person, rule `private_data` |
 | A message naming a file (Q-SUP-5) | the person, rule `attachment` |
-| A message while the person's TEE only is on, or the network's floor is above `none` (CO-112) | the person, rule `floor`: support's triage gives what it reads to Anthropic's model (28.13, §47.6) |
+| A message while the person's TEE only is on, or the network's floor is above `none` (CO-112) | the person, every time, rule `floor`. First name a person on the support team and, only for verified authorized triage, the AI agent and its model’s provider (§47.6, QD-2108). Refuse missing, stale or changed proof. |
 | An MCP session's message, and `ur support send` from a harness's process (Q-SUP-8) | the person: the session's run counts as tainted, as for its calendar and service writes (Q-CONN-14), and the classifier asks, `inputs_unknown` (§27.4) |
 | A call through an enclave's container socket | the person, `inputs_unknown` (§11.10, §27.4) |
 | A tagged sidecar's message from a tainted run | its sponsor, on an approval-capable device, by DESIGN §16.8's deposit route; no classifier runs on a tagged sidecar (§27.5) |
@@ -20381,7 +20382,7 @@ stays     the session's hooks and transcript still reach the record (DESIGN §16
           instructions and the integration skills still load: they bring work in and send nothing out
 ```
 
-**An agent's message to support** (D-FL-3). While the person's TEE only is on, or the network's floor is above `none`, an agent's message to support is kind 27 every time, rule `floor`, which only the person decides: support's triage gives what it reads to Anthropic's model (§28.13). The card says so first. The person's own messages are theirs, as before.
+**An agent's message to support** (D-FL-3, QD-2108). While the person's TEE only is on or the network's floor is above `none`, each agent message requires a fresh kind 27 decision by the person, rule `floor`. The card first names the readers verified under the current support disclosure (§28.13). For human-only routing it names a person on the support team. Only for authorized model triage does it also name the AI agent and its model’s provider. The signed subprocessor list names the company. Refuse a missing, stale, changed or inconsistent route or disclosure, including at delivery. Require the current acknowledgment, and keep all existing refusal checks. A previous yes, a standing rule or a classifier cannot decide. The person's own composer keeps its existing rules.
 
 **Its words.** The TEE only switch, beside the picker and in Settings › Models (DESIGN-UI.md T4, T49), says what it keeps: "Only models on your devices and in verified hardware read your work through sidecar. Your plans aren't used, no task goes to your own harnesses, your harnesses get your files and mail through ur only when their model calls go through ur, and your agents ask before they write to support." A Team's floor reads the same in the person's lists, under "Your team allows models in a TEE or on your device".
 
@@ -20517,7 +20518,7 @@ What the design supports, for every page and email that speaks of the labs (mmm/
 
 **D-FL-2 (decided; CO-115).** While the person's `tee_only` is on, or the network's floor is above `none`, MCP gives every R tool's result and `ur://` resource read only to a session whose harness process holds a gateway run handle, where the router checks each of its calls against the floor; any other session gets `model_refused` naming the rule and the fix, and `ur status` names it (47.6). *Why:* an external harness's own model has no router in its path, as `limited_use` already found (§25.10); Q-FL-1, decided by the owner (CO-115).
 
-**D-FL-3 (decided; CO-115).** While the person's `tee_only` is on, or the network's floor is above `none`, an agent's message to support is kind 27, rule `floor`, decided only by the person, its card saying first that support's triage gives it to Anthropic's model (47.6). *Why:* support's triage reads with a frontier lab's model (§28.13); Q-FL-1, decided by the owner (CO-115).
+**D-FL-3 (decided; CO-115).** Under TEE only or a network floor above `none`, each agent message to support needs a fresh kind 27 decision by the person, rule `floor`. Its card first names the current verified readers (§47.6, QD-2108). *Why:* A support message may go to people alone or also to a model. Each message needs the person's informed permission under the floor (§28.13, Q-FL-1).
 
 **D-FL-4 (decided; CO-115).** `ur install`'s one preview, and `ur install <binary>`'s own question, carry a line for each harness naming its company and what it reads through ur's tools, and a second where TEE only or a floor holds; `harness:<binary>`'s text says the same (47.7). *Why:* R-FL-2; CO-79's one preview, one approval; Q-FL-2, decided by the owner (CO-115).
 
@@ -22472,7 +22473,7 @@ Every D- item, 693 in all, all proposed but D-IMP-4, which the owner deferred (C
 | D-GPLAN-14 | §46 | Built in the second pass, after entry 17's fold, on M11's offers, M12a's plans, M13a's programs and M14's enclaves and attach links; INTEGRATION.md's GPLAN-1 to GPLAN-10 gate it. |
 | D-FL-1 | §47 | A run sidecar sends an attached session passes a plan's checks on the asking device and in the session's daemon: `allow` and `providers` naming `harness:<binary>`, and `tee_only` and the floor, which refuse it. *(decided; CO-115)* |
 | D-FL-2 | §47 | Under TEE only or a floor above `none`, MCP's results go only to a session holding a gateway run handle; others get `model_refused`. *(decided; CO-115)* |
-| D-FL-3 | §47 | Under TEE only or a floor above `none`, an agent's message to support is kind 27, rule `floor`, the person's alone. *(decided; CO-115)* |
+| D-FL-3 | §47 | Under TEE only or a network floor above `none`, each agent message to support needs a fresh kind 27 decision by the person, rule `floor`. Its card first names the current verified readers (§47.6, QD-2108). *(decided; CO-115)* |
 | D-FL-4 | §47 | `ur install` names each harness's company and what it reads through ur's tools, above its approval. *(decided; CO-115)* |
 | D-FL-5 | §47 | Where your words go gains rows for the person's own plans and harnesses, naming who reads. *(decided; CO-115)* |
 | D-FL-6 | §47 | Each lab route's disclosure names the setting that stops its training, its place and default, and what isn't stated. *(decided; CO-115)* |

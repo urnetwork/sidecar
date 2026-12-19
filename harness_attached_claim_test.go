@@ -95,7 +95,7 @@ func testAttachedClaimPair(t *testing.T) (*evsTestWriter, *testAttachedClaimHold
 				h.calls++
 				return fix.Name, nil
 			},
-			eligible: func(context.Context, *attachedVault, *AttachedHarnessRelay) bool { return true },
+			eligible: func(context.Context, *attachedVault, *AttachedHarnessRelay) error { return nil },
 			consent:  func(context.Context, string) error { return nil },
 		}
 		t.Cleanup(func() { h.host.CloseRelay(context.Background(), h.relay) })
@@ -302,6 +302,65 @@ func TestAttachedSessionClaimQueue(t *testing.T) {
 			}
 			if !b.host.holdsSession(ctx, b.vault, b.host.sessions["session"]) {
 				t.Fatal("stale delivery displaced the new device")
+			}
+		})
+	}
+}
+
+// A denied model may close an existing signed request with an explanation.
+// It can neither take the task nor renew its session just to send that reply.
+func TestAttachedSessionClaimFloor(t *testing.T) {
+	for _, refresh := range []bool{false, true} {
+		t.Run(map[bool]string{false: "dispatch", true: "advertisement"}[refresh], func(t *testing.T) {
+			ctx := t.Context()
+			_, a, b := testAttachedClaimPair(t)
+			var blocked atomic.Bool
+			a.host.eligible = func(_ context.Context, _ *attachedVault, relay *AttachedHarnessRelay) error {
+				key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{TeeOnly: blocked.Load()}}
+				return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
+			}
+			a.hook.RecordStart = func(context.Context, AttachedTaskOrigin) error {
+				t.Fatal("the disabled model received a start")
+				return errAttachedStale
+			}
+			if err := a.host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.host.Observe(ctx, a.relay, a.hook); err != nil {
+				t.Fatal(err)
+			}
+			row := a.host.sessions["session"]
+			choice := row.session.Models[0]
+			request := &AgentAttachedRun{Op: "request", Offer: agentCardIdText(a.vault.place.sidecarId) + "/session",
+				Model: "harness/claude/" + choice.Id, Effort: choice.Efforts[0], Task: "read the project", WhenBusy: "queue"}
+			sent, err := b.vault.postPerson(ctx, "fix", nil, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task, err := a.host.Next(ctx, a.relay, "session", "hook", false); task != nil || err != nil || row.session.Queued != 1 {
+				t.Fatal("did not queue the admitted request", err)
+			}
+			blocked.Store(true)
+			if !a.host.holdsRegistration(ctx, a.vault, row) || a.host.holdsSession(ctx, a.vault, row) || row.claim.lease.vault.attachedAdmit(ctx) {
+				t.Fatal("a refusal could start or renew the attachment")
+			}
+			if refresh {
+				a.host.stateLock.Lock()
+				err := a.host.publish(ctx)
+				a.host.stateLock.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if task, err := a.host.Next(ctx, a.relay, "session", "hook", true); err != nil || task != nil {
+				t.Fatal("admitted a blocked session", err)
+			}
+			thread, err := b.vault.agents.Thread(ctx, sent.RepoId, sent.Message.Thread)
+			if err != nil {
+				t.Fatal(err)
+			}
+			card, err := b.vault.card(ctx, thread, nil)
+			if err != nil || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: TEE only is on") || row.claim.lease.live() {
+				t.Fatal("missing final policy refusal or unreleased claim", err)
 			}
 		})
 	}

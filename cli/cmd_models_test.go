@@ -423,6 +423,31 @@ func TestUrModelsSettingsPrints(t *testing.T) {
 	}
 }
 
+// A matching model name or a planted tools bit cannot turn an attached task
+// into a mapping offered to the harness gateway.
+func TestUrModelsAttachedOnly(t *testing.T) {
+	session := &sidecar.AttachedModelChoice{Model: "Opus 5.5", Harness: "Claude Code", Device: "laptop", Project: "project", Path: "hook"}
+	row := &sidecar.InferModelsEntry{Kind: sidecar.InferCatalogKindAttached, Attached: session,
+		Name: "harness/claude/opus", Names: []string{"harness/claude/opus"}, Efforts: []sidecar.InferEffort{"low", "high"}, Tools: true}
+	listing := &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{row}}
+	printed := strings.Join(urModelsListingLines(listing), " ")
+	if !strings.Contains(printed, "Opus 5.5 · Claude Code · project on laptop") || !strings.Contains(printed, "low|high") ||
+		!strings.Contains(printed, "hook") || !strings.Contains(printed, sidecar.ComputeUntrustedBegin) {
+		t.Fatal(printed)
+	}
+	if urGatewayCatalogEntry(listing, row.Name) != nil || len(urGatewayTierChoices(listing, &sidecar.InferModelsSettings{})) != 0 {
+		t.Fatal("gateway adopted a session")
+	}
+	picker := &sidecar.InferPickerRow{Worker: row, Id: "attached+opaque", Disabled: "TEE only is on"}
+	shown := urPickerRowLine(picker)
+	if !strings.Contains(shown, printed) || !strings.Contains(shown, picker.Disabled) || strings.Contains(shown, picker.Id) {
+		t.Fatalf("picker lost session details or exposed a pick: %s", shown)
+	}
+	if len(urPickerDetail(picker)) != 1 {
+		t.Fatal("repeated the session summary")
+	}
+}
+
 // The person and the agent see the same signed strength and measurement status.
 func TestUrModelsShowsHarnessStrength(t *testing.T) {
 	catalog := testUrModelsListing()
@@ -459,23 +484,6 @@ func TestUrModelsShowsHarnessStrength(t *testing.T) {
 			!strings.Contains(output.stdout.String(), `"measured":`) {
 			t.Fatalf("model catalog %d: %s", code, output.stdout)
 		}
-	}
-}
-
-// A matching model name or a planted tools bit cannot turn an attached task
-// into a mapping offered to the harness gateway.
-func TestUrModelsAttachedOnly(t *testing.T) {
-	session := &sidecar.AttachedModelChoice{Model: "Opus 5.5", Harness: "Claude Code", Device: "laptop", Project: "project", Path: "hook"}
-	row := &sidecar.InferModelsEntry{Kind: sidecar.InferCatalogKindAttached, Attached: session,
-		Name: "harness/claude/opus", Names: []string{"harness/claude/opus"}, Efforts: []sidecar.InferEffort{"low", "high"}, Tools: true}
-	listing := &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{row}}
-	printed := strings.Join(urModelsListingLines(listing), " ")
-	if !strings.Contains(printed, "Opus 5.5 · Claude Code · project on laptop") || !strings.Contains(printed, "low|high") ||
-		!strings.Contains(printed, "hook") || !strings.Contains(printed, sidecar.ComputeUntrustedBegin) {
-		t.Fatal(printed)
-	}
-	if urGatewayCatalogEntry(listing, row.Name) != nil || len(urGatewayTierChoices(listing, &sidecar.InferModelsSettings{})) != 0 {
-		t.Fatal("gateway adopted a session")
 	}
 }
 

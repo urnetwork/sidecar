@@ -54,6 +54,7 @@ var safetyRuleWords = map[uint32]string{
 	15: "it would send private data to support",
 	16: "it names a file",
 	17: "it sends a run or a steer to an attached harness's session",
+	18: "your agent writes to support under TEE only or your team's privacy requirement",
 }
 
 // One rule in words, or its number where this build has none.

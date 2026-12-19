@@ -158,7 +158,7 @@ func urInstallTrust(cli *urCli, harness string, project bool) {
 }
 
 // Keep later plans live when a peer fails. Declines and errors release every uncommitted grant.
-func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepare urGatewayInstaller, names []string, home, state, urPath string, required bool, note string) error {
+func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepare urGatewayInstaller, names []string, home, state, urPath string, required bool, note string, readRule sidecar.ComputeModelRule) error {
 	dryRun := urOptionBool(options, "--dry-run")
 	yes := urOptionBool(options, "--yes")
 	var plans []*urPlannedInstall
@@ -217,6 +217,11 @@ func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepar
 			cli.printf("leaving an edited or shared skill in place at %s\n", path)
 		}
 		cli.printf("%s", plan.Preview(urOptionBool(options, "--diff")))
+		urInstallReaders(cli, plan.WhoReads, name, readRule)
+	}
+	if changed > 0 {
+		// The one switch covers every selected harness, even on a dry run.
+		cli.printf("%s\n", urInstallHarnessMailSwitchLine)
 	}
 	if dryRun {
 		return errors.Join(failures...)

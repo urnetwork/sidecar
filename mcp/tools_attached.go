@@ -79,6 +79,9 @@ func addAttachedTask[In any](catalog *McpCatalog, sessions *mcpAgentsSessions, s
 			if errors.As(err, &pending) {
 				return &mcpAttachedResult{Status: "approval_pending", ApprovalId: pending.ApprovalId.String()}, nil
 			}
+			if refusal, ok := errors.AsType[*sidecar.AttachedModelRefusal](err); ok {
+				return nil, NewMcpError(McpCodeRefused, refusal.Error(), false)
+			}
 			switch err.Error() {
 			case "disclosure_required", "service_model", "stale", "no_such_offer", "invalid_request":
 				return nil, NewMcpError(McpCodeRefused, err.Error(), false)

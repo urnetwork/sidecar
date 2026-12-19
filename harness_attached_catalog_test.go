@@ -41,12 +41,105 @@ func TestAttachedModelListing(t *testing.T) {
 	if rows("harness:claude", true)[0].Unavailable != "model_refused" {
 		t.Fatal("lost policy refusal")
 	}
+	testAttachedPicker(t, row)
+	choices, err := attachedChoices(vault, testConfigId("network"), 1, []*attachedOffer{offer}, notices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rule, want := range map[ComputeModelRule]string{
+		ComputeModelRuleFloor:    "Your team allows models in a TEE or on your device",
+		ComputeModelRuleTeeOnly:  "TEE only is on",
+		ComputeModelRuleProvider: "Your team doesn't allow Claude Code",
+		ComputeModelRuleAllow:    "Check your allowed models",
+	} {
+		refused := attachedModelRows(choices, "", func(string) error {
+			return &ComputeModelRefusedError{Rule: rule}
+		})
+		hidden := testAttachedView(t, false, refused...)
+		full := testAttachedView(t, true, refused...)
+		if len(hidden.Rows) != 0 || len(full.Rows) != 1 || full.Rows[0].Disabled != want || full.Rows[0].Worker.RefusedBy != rule {
+			t.Fatalf("wrong attached task presentation for %s", rule)
+		}
+	}
 	offer.stale = true
-	if rows("", true)[0].Unavailable != "model_refused" {
+	refused := rows("", true)
+	if refused[0].Unavailable != "model_refused" {
 		t.Fatal("a closed session hid a policy refusal")
 	}
-	if rows("", false)[0].Unavailable != "session closed" {
+	if hidden := testAttachedView(t, false, refused...); len(hidden.Rows) != 0 {
+		t.Fatal("a closed session bypassed the policy filter")
+	}
+	closedChoices, err := attachedChoices(vault, testConfigId("network"), 1, []*attachedOffer{offer}, notices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := DefaultComputeNetworkModels()
+	network.Floor = ComputeLabelAp
+	gate := NewComputeModelGate(network, &HarnessModelsKeyRead{Key: &HarnessModelsKey{TeeOnly: true}}, nil)
+	refused = attachedModelRows(closedChoices, "", gate.allowsAttached)
+	if full := testAttachedView(t, true, refused...); len(full.Rows) != 1 || full.Rows[0].Disabled != "Your team allows models in a TEE or on your device" {
+		t.Fatal("a closed session hid the team floor under Show all")
+	}
+	closed := rows("", false)
+	if closed[0].Unavailable != "session closed" {
 		t.Fatal("revived stale offer")
+	}
+	grey := testAttachedView(t, false, closed...)
+	if len(grey.Rows) != 1 || grey.Rows[0].Disabled != "Session closed" {
+		t.Fatal("a closed session must stay visible and disabled")
+	}
+}
+
+func testAttachedView(t *testing.T, all bool, entries ...*InferModelsEntry) *InferPicker {
+	t.Helper()
+	view, err := BuildInferPicker(&InferModelsListing{Entries: entries}, nil, PickerChat, all, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return view
+}
+
+// The same real session can be opened from a personal picker only as a separately reviewed task.
+func testAttachedPicker(t *testing.T, row *InferModelsEntry) {
+	t.Helper()
+	view := testAttachedView(t, false, row)
+	id := "attached+" + row.Attached.Id
+	task := view.Entry(id)
+	if len(view.Rows) != 1 || len(view.Recommendations) != 0 || task == nil || !task.WholeTask ||
+		task.Worker != row || task.Name != row.Attached.Display() || task.Disabled != "" || task.Tag.Recommended ||
+		task.Mentor != nil || task.SuggestedMentor != nil || task.Free || task.Own || task.Acknowledge {
+		t.Fatalf("not a distinct reviewed task: %+v", task)
+	}
+	if _, ok := ParsePickerCombination(id); ok {
+		t.Fatal("read a session review as a worker")
+	}
+	listing := &InferModelsListing{Picker: view, Entries: []*InferModelsEntry{row}}
+	for _, pick := range []string{id, row.Name, "worker+review:" + row.Name} {
+		picks := map[string]string{string(PickerChat): pick}
+		if err := (&InferModelsChange{Picks: picks}).checkPicks(); !errors.Is(err, ErrModelsKeyInvalid) {
+			t.Fatalf("accepted a saved pick %s: %v", pick, err)
+		}
+		if _, err := inferTaskSpec(&HarnessAgentSpec{}, &InferModelsSettings{Picks: picks}, listing); !errors.Is(err, ErrInferPickRequired) {
+			t.Fatalf("resolved a saved pick %s: %v", pick, err)
+		}
+	}
+	if _, err := inferTaskSpec(&HarnessAgentSpec{}, &InferModelsSettings{Default: row.Name}, listing); !errors.Is(err, ErrInferPickRequired) {
+		t.Fatalf("resolved the attached session as a default: %v", err)
+	}
+	if len(testAttachedView(t, true, row, row).Rows) != 0 {
+		t.Fatal("a duplicate offer could open a task")
+	}
+	other := *row
+	other.Provider = "harness:codex"
+	if len(testAttachedView(t, true, &other).Rows) != 0 {
+		t.Fatal("accepted a changed host binary")
+	}
+	other = *row
+	choice := *row.Attached
+	choice.Disclosure = nil
+	other.Attached = &choice
+	if len(testAttachedView(t, false, &other).Rows) != 0 || testAttachedView(t, true, &other).Rows[0].Disabled == "" {
+		t.Fatal("accepted a session without current disclosure evidence")
 	}
 }
 

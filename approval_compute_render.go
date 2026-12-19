@@ -178,6 +178,7 @@ var approvalComputeValueNames = map[string]map[uint64]string{
 	"AutoFields.basis":              {1: "taint", 2: "always"},
 	"CanonicalActionDetail5.role":   {1: "agents", 2: "indexer"},
 	"SupportFields.kind":            {1: "bug", 2: "feature", 3: "question", 4: "praise", 5: "security", 6: "other"},
+	"SupportFields.readers":         {supportReaderPerson: "a person", supportReaderTriage: "a person and authorized AI triage"},
 	"FileFields.type":               {1: "text", 2: "png", 3: "jpeg"},
 }
 
@@ -589,6 +590,9 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			self.named("service_call.account", ""), effect)
 	case SidecarActionSupportSend:
 		meaning := "Send this message to URnetwork's support: URnetwork's support, and the subprocessors its disclosure names, will read it"
+		if notice := supportReaderNotice(action.GetSupport().GetReaders()); notice != "" {
+			meaning = notice + " Send this message to support"
+		}
 		if entry := action.GetSupport().GetEntry(); entry != "" {
 			meaning += ", continuing item " + self.named("support.entry", "")
 		}

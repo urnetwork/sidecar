@@ -54,6 +54,9 @@ func TestAttachedApprovalKind24(t *testing.T) {
 		for _, change := range []func(*protocol.CanonicalAction){
 			func(a *protocol.CanonicalAction) { a.Auto = nil },
 			func(a *protocol.CanonicalAction) { a.Auto.Rules = []uint32{1} },
+			func(a *protocol.CanonicalAction) { a.Auto.Rules = []uint32{19} },
+			func(a *protocol.CanonicalAction) { a.Auto.Rules = []uint32{17, 19} },
+			func(a *protocol.CanonicalAction) { a.Kind = uint32(SidecarActionCalendarWrite) },
 			func(a *protocol.CanonicalAction) { a.Auto.Basis = approvalComputeAutoBasisAlways },
 			func(a *protocol.CanonicalAction) { a.DeviceAction.Tool = "agent_send" },
 			func(a *protocol.CanonicalAction) { a.DeviceAction.Body[0] ^= 1 },

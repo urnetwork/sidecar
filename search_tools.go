@@ -284,6 +284,8 @@ type SearchToolResult struct {
 	Coverage []*SearchToolCoverage `json:"coverage"`
 	Counts   SearchToolCounts      `json:"counts"`
 	Status   SearchToolStatus      `json:"status"`
+	// A local MCP search alone binds its delivered identifiers to the original session (QD-2160).
+	delivery *searchMcpDelivery
 }
 
 // search_agents' result.
@@ -938,6 +940,7 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	if stream.scopeEnded() {
 		return nil, ErrSearchCursorExpired
 	}
+	result.delivery = self.mcpDelivery(env, stream, result, withheld.hits)
 	return result, nil
 }
 

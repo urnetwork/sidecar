@@ -28,7 +28,12 @@ func TestAttachedOfferLifecycle(t *testing.T) {
 			count++
 			return env.fix.Name, nil
 		},
-		eligible: func(ctx context.Context, v *attachedVault, r *AttachedHarnessRelay) bool { return allowed },
+		eligible: func(ctx context.Context, v *attachedVault, r *AttachedHarnessRelay) error {
+			if !allowed {
+				return errAttachedStale
+			}
+			return nil
+		},
 	}
 	read := func(n int) time.Time {
 		t.Helper()

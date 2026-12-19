@@ -68,6 +68,8 @@ type InferModelsEntry struct {
 	HolderLine string `json:"holder_line,omitempty"`
 	// Offer the switch only for several sellers pinned to the same weights.
 	SellerEligible bool `json:"seller_eligible,omitempty"`
+	// The policy check that refused this task. No member globs or host errors enter the listing.
+	RefusedBy ComputeModelRule `json:"refused_by,omitempty"`
 	// The projected price in nano-USD per solved task when a caller supplied totals.
 	SolvedTaskNanoUsd *float64 `json:"solved_task_nano_usd,omitempty"`
 	// A subscription has no price. The timestamp lets the picker show the age of a kept list.
@@ -457,9 +459,11 @@ type InferModelsSettings struct {
 	Default    string              `json:"default,omitempty"`
 	Alternates map[string][]string `json:"alternates,omitempty"`
 	// The globs every model must match one of; null for every model, [] for none.
-	Allow      []string `json:"allow"`
-	TeeOnly    bool     `json:"tee_only"`
-	SignInMail string   `json:"sign_in_mail"`
+	Allow   []string `json:"allow"`
+	TeeOnly bool     `json:"tee_only"`
+	// The current reason a non-gateway harness cannot read through MCP. A display hint only, never a grant.
+	McpReadRule ComputeModelRule `json:"mcp_read_rule,omitempty"`
+	SignInMail  string           `json:"sign_in_mail"`
 	// mcp_mail as the daemon acts on it: false where the person turned it off and where the key does not read
 	// (QD-1658).
 	McpMail bool `json:"mcp_mail"`
@@ -682,6 +686,7 @@ func (self *InferModelsChange) CheckPlacementReply(reply *InferModelsSettings) e
 
 // The person's models key as this device reads it now (§16.4).
 func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSettings, error) {
+	identity := self.Identity()
 	read, err := self.ModelsKey(ctx)
 	if err != nil {
 		return nil, err
@@ -690,6 +695,7 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 	if view, err := self.ComputePolicy(); err == nil {
 		settings.NetworkResidency = json.RawMessage(view.NetworkModels().Residency)
 	}
+	settings.McpReadRule, _ = self.currentMcpReadRule(identity, read)
 	return settings, nil
 }
 
