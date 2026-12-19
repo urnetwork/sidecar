@@ -558,6 +558,15 @@ func (self *pairingIslandHost) Admission(peerId sidecar.Id) ([bridge.SigningKeyH
 	return self.island.Admission(peerId)
 }
 
+// The pairing harness reads the same verified log as the stream classifier.
+func (self *pairingIslandHost) PairingConfig() *sidecar.ConfigState {
+	snapshot := self.island.states.current()
+	if snapshot == nil {
+		return nil
+	}
+	return snapshot.Config
+}
+
 func (self *pairingIslandHost) Paired() []sidecar.PairedPeer {
 	peers := []sidecar.PairedPeer{}
 	snapshot := self.island.states.current()
