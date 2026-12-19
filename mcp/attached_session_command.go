@@ -239,3 +239,9 @@ func (self *attachedSessionOwner) Submit(ctx context.Context, process sidecar.Pr
 	}
 	return nil
 }
+
+// Compare the approved installation scope with the captured session
+// before the App's wait can select any queued task.
+func (self *attachedSessionOwner) Directory() string {
+	return self.identity.directory
+}
