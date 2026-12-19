@@ -1209,7 +1209,7 @@ func (self *harnessAgent) Subscribe(listener func(*HarnessEvent)) (unsubscribe f
 	return self.subscribers.add(listener)
 }
 
-// Takes model at the next call. A model the router refuses outright (model_refused, service_model) or the catalog does
+// Takes model at the next call. A model the router refuses outright (model_refused, harness_model, service_model) or the catalog does
 // not name is refused here; one that waits for a disclosure or a balance is taken, and its call asks.
 func (self *harnessAgent) SetModel(model string) error {
 	return self.setModel(model, HarnessModelChangedByPerson)
@@ -1232,7 +1232,7 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	self.run.bindInferRequest(request)
 	checkErr := self.harness.router.Check(ctx, request)
 	switch InferErrorCodeOf(checkErr) {
-	case InferErrorModelRefused, InferErrorServiceModel, InferErrorTeeUnverified:
+	case InferErrorModelRefused, InferErrorHarnessModel, InferErrorServiceModel, InferErrorTeeUnverified:
 		return checkErr
 	}
 	self.stateLock.Lock()
