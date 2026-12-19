@@ -101,6 +101,15 @@ func (self *RemoteHarnessListEntry) available() bool {
 // Pin discovery and opening to the same member, caller and target. The
 // transport has to check the exact grant again before each operation.
 func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHarnessHost, target RemoteHarnessTarget, sessionId Id) (*HarnessRemoteSession, error) {
+	return self.openRemoteHarnessChecked(ctx, host, target, sessionId, nil)
+}
+
+// A narrower personal route may bind additional live conditions. It cannot
+// replace the target's ordinary current authority or its transport check.
+func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteHarnessHost, target RemoteHarnessTarget, sessionId Id, check func(context.Context) error) (*HarnessRemoteSession, error) {
+	if check != nil && check(ctx) != nil {
+		return nil, ErrHarnessRpcRefused
+	}
 	if value := ctx.Value(sshJoinTarget{}); value != nil {
 		if held, ok := value.(Id); !ok || held == (Id{}) || held != sessionId ||
 			ctx.Value(sshSchedulerTarget{}) != nil || ctx.Value(sshLaunchTarget{}) != nil || ctx.Value(sshCommandDialKey{}) != nil {
@@ -142,6 +151,9 @@ func (self *Sidecar) openRemoteHarnessTarget(ctx context.Context, host *RemoteHa
 		}
 		if ctx.Err() != nil || component.current() != host || !target.currentScope() ||
 			sshJoinedRun(link) != (Id{}) && !sshJoinTargetMatches(link, target) {
+			return ErrHarnessRpcRefused
+		}
+		if check != nil && check(ctx) != nil {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, caller)

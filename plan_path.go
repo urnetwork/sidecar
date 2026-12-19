@@ -103,9 +103,16 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 	if err != nil || entry.RepoId != selection.repoId || entry.Connection.State != ConnectionStateActive {
 		return planNotAllowed()
 	}
-	rows := path.entries(selection, definition, entry.Connection.Plan)
+	if selection.review != "" {
+		if _, binding := call.Entry.planReviewFamily(policy); binding == "" {
+			return inferSelectionRefused(call)
+		}
+	}
+	rows := path.planLoginEntries(selection, definition, entry)
 	if !slices.ContainsFunc(rows, func(row *InferCatalogEntry) bool {
-		return row.planModelId() == call.Entry.planModelId() && row.Model == call.Entry.Model && row.ContextWindow == call.Entry.ContextWindow && row.MaxOutput == call.Entry.MaxOutput && slices.Contains(row.Efforts, call.Effort)
+		return row.planModelId() == call.Entry.planModelId() && row.Model == call.Entry.Model &&
+			(selection.review == "" || row.plan.review == selection.review) && row.ContextWindow == call.Entry.ContextWindow &&
+			row.MaxOutput == call.Entry.MaxOutput && slices.Contains(row.Efforts, call.Effort)
 	}) {
 		return inferSelectionRefused(call)
 	}

@@ -17,7 +17,8 @@ func ProgramTemplateDaemonMethods(daemon *Daemon) []*DaemonMethod {
 	if daemon == nil {
 		return nil
 	}
-	return programTemplateDaemonMethods(programDaemonUnderHarness(daemon), func(call *DaemonCall, network string) (*ProgramStanding, error) {
+	underHarness := programDaemonUnderHarness(daemon)
+	open := func(call *DaemonCall, network string) (*ProgramStanding, error) {
 		id, err := daemon.ResolveNetwork(call.Hello, network)
 		if err != nil {
 			return nil, err
@@ -27,7 +28,8 @@ func ProgramTemplateDaemonMethods(daemon *Daemon) []*DaemonMethod {
 			return nil, &DaemonNetworkError{Reason: "unknown", Networks: daemon.hostedNetworkNames()}
 		}
 		return member.ProgramStanding()
-	})
+	}
+	return append(programTemplateDaemonMethods(underHarness, open), programTemplateReviewMethods(underHarness, open)...)
 }
 
 // Both steps verify the control session and the caller independently.

@@ -147,14 +147,16 @@ type ProgramStandingApproval struct {
 
 // The install details rendered by every kind 29 approver, including those without a local runner.
 type ProgramTemplateApproval struct {
-	Id            string        `json:"id"`
-	Version       string        `json:"version"`
-	Sha256        ProgramSha256 `json:"sha256"`
-	PreviewSha256 ProgramSha256 `json:"preview_sha256"`
-	Repository    string        `json:"repository"`
-	Prefix        string        `json:"prefix"`
-	Files         []string      `json:"files"`
-	Update        bool          `json:"update"`
+	DraftChange   bool                       `json:"draft_change,omitempty"`
+	Drafts        *ProgramTemplateDraftQuote `json:"drafts,omitempty"`
+	Id            string                     `json:"id"`
+	Version       string                     `json:"version"`
+	Sha256        ProgramSha256              `json:"sha256"`
+	PreviewSha256 ProgramSha256              `json:"preview_sha256"`
+	Repository    string                     `json:"repository"`
+	Prefix        string                     `json:"prefix"`
+	Files         []string                   `json:"files"`
+	Update        bool                       `json:"update"`
 }
 
 // The program and its schedule (QD-1511's ProgramScheduleFields), and the version reviewed.
@@ -455,8 +457,15 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 		return fmt.Errorf("%w: %w", ErrProgramActionInvalid, err)
 	}
 	if template := self.Template; template != nil {
+		if drafts := template.Drafts; drafts != nil {
+			if drafts.check(template.Id, drafts.Model, settings) != nil || drafts.ExtraNanoUsd > min(self.RunBudget.Amount, self.MonthBudget.Amount) {
+				return fmt.Errorf("%w: draft recipient or budget", ErrProgramActionInvalid)
+			}
+		}
 		if template.Prefix != "ur/"+template.Id+"/" || strings.Contains(template.Id, "/") ||
-			template.Sha256 == (ProgramSha256{}) || template.PreviewSha256 == (ProgramSha256{}) || len(template.Files) == 0 ||
+			template.Sha256 == (ProgramSha256{}) || template.PreviewSha256 == (ProgramSha256{}) ||
+			template.DraftChange && (template.Id != "evals" || template.Update || template.Files != nil) ||
+			!template.DraftChange && len(template.Files) == 0 ||
 			len(self.Scope.MailRecipients)+len(self.Scope.MailDomains)+len(self.Scope.Calendars)+len(self.Scope.Connections)+len(self.Scope.FetchHosts) != 0 {
 			return fmt.Errorf("%w: template scope", ErrProgramActionInvalid)
 		}
@@ -482,7 +491,10 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 	if schedule.CheapestBy && timing.window <= 0 {
 		return fmt.Errorf("%w: Cheapest by requires a signed deadline", ErrProgramActionInvalid)
 	}
-	reviewRoom := self.RunBudget.Amount
+	reviewRoom := min(self.RunBudget.Amount, self.MonthBudget.Amount)
+	if self.Template != nil && self.Template.Drafts != nil {
+		reviewRoom -= self.Template.Drafts.ExtraNanoUsd
+	}
 	for i, agent := range self.Agents {
 		if agent == nil {
 			return fmt.Errorf("%w: an empty agent", ErrProgramActionInvalid)
@@ -664,13 +676,25 @@ func (self *ProgramStandingApproval) Lines() []string {
 		lines = append(lines, fmt.Sprintf("Each run is due %d minutes after it starts", trigger.window/time.Minute))
 	}
 	if template := self.Template; template != nil {
-		verb := "Install"
-		if template.Update {
-			verb = "Update"
+		if template.DraftChange {
+			lines = append(lines, fmt.Sprintf("Change eval drafts for %s %s, SHA-256 %s", template.Id, template.Version, template.Sha256),
+				fmt.Sprintf("Repository %s, preview SHA-256 %s", template.Repository, template.PreviewSha256),
+				"Keep this schedule. No installation, branch, pull request or immediate run.")
+			if template.Drafts == nil {
+				lines = append(lines, "Drafts off")
+			}
+		} else {
+			verb := "Install"
+			if template.Update {
+				verb = "Update"
+			}
+			lines = append(lines, fmt.Sprintf("%s template %s %s, SHA-256 %s", verb, template.Id, template.Version, template.Sha256),
+				fmt.Sprintf("Repository %s, own pull requests under %s only, never the default branch", template.Repository, template.Prefix),
+				fmt.Sprintf("First run in the enclave, preview SHA-256 %s", template.PreviewSha256))
 		}
-		lines = append(lines, fmt.Sprintf("%s template %s %s, SHA-256 %s", verb, template.Id, template.Version, template.Sha256),
-			fmt.Sprintf("Repository %s, own pull requests under %s only, never the default branch", template.Repository, template.Prefix),
-			fmt.Sprintf("First run in the enclave, preview SHA-256 %s", template.PreviewSha256))
+		if template.Drafts != nil {
+			lines = append(lines, template.Drafts.line())
+		}
 		for _, file := range template.Files {
 			lines = append(lines, "File "+file)
 		}
@@ -955,12 +979,18 @@ func (self *approvalComputeRenderer) renderDeviceActionCard(disclosures Approval
 // Kind 29's disclosures, one field each, by id, from this device's source: the summary line of the newest verified
 // policy's text the approval acknowledges for these runs. One that does not render takes no approval.
 func (self *approvalComputeRenderer) deviceActionDisclosures(approval *ProgramStandingApproval, disclosures ApprovalComputeDisclosureLines) {
-	seen := map[string]bool{}
+	seen := map[string]uint32{}
 	render := func(id string, version uint32) {
-		if id == "" || seen[id] {
+		if id == "" {
 			return
 		}
-		seen[id] = true
+		if prior, ok := seen[id]; ok {
+			if version != prior {
+				self.withhold("conflicting disclosure versions on a standing approval")
+			}
+			return
+		}
+		seen[id] = version
 		if disclosures == nil {
 			self.withhold("the disclosures this approval acknowledges do not render on this device")
 			return
@@ -976,6 +1006,10 @@ func (self *approvalComputeRenderer) deviceActionDisclosures(approval *ProgramSt
 	for _, agent := range approval.Agents {
 		render(agent.DisclosureId, agent.DisclosureVersion)
 		render(agent.Reviewer.DisclosureId, agent.Reviewer.DisclosureVersion)
+	}
+	if approval.Template != nil && approval.Template.Drafts != nil {
+		quote := approval.Template.Drafts
+		render(quote.DisclosureId, quote.DisclosureVersion)
 	}
 }
 

@@ -197,7 +197,15 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "BundleCodeCount", 1, protowire.MaxValidNumber, []string{"1 component string", "2 code string", "3 count uint32"})
 	testComputeMessageFields(t, testRecordProtoPath, "FileFields", 1, protowire.MaxValidNumber, []string{"1 name string", "2 type uint32", "3 size uint64", "4 sha256 bytes"})
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalActionDetail5", 1, protowire.MaxValidNumber, []string{
-		"1 name string", "2 role uint32", "3 harness string", "4 grant_id bytes",
+		"1 name string", "2 role uint32", "3 harness string", "4 grant_id bytes", "5 import ImportFields",
+	})
+	testComputeMessageFields(t, testRecordProtoPath, "ImportFields", 1, protowire.MaxValidNumber, []string{
+		"1 source string", "2 ref string", "3 commit string", "4 tree_sha256 bytes", "5 formats repeated string", "6 harness string", "7 model string", "8 size string", "9 setup_hosts repeated string", "10 egress string", "11 runtime_hosts repeated string", "12 env repeated ImportEnv", "13 repo string", "14 on repeated string", "15 off repeated string", "16 idle_stop uint32", "17 budget_month uint64", "18 featured FeaturedRef", "19 licences repeated ImportLicence", "20 update_of string",
+	})
+	testComputeMessageFields(t, testRecordProtoPath, "ImportEnv", 1, protowire.MaxValidNumber, []string{"1 name string", "2 value string"})
+	testComputeMessageFields(t, testRecordProtoPath, "ImportLicence", 1, protowire.MaxValidNumber, []string{"1 path string", "2 spdx string"})
+	testComputeMessageFields(t, testRecordProtoPath, "FeaturedRef", 1, protowire.MaxValidNumber, []string{
+		"1 name string", "2 release string", "3 sha256 bytes",
 	})
 
 	// field 38 stays one bytes field at every version, the version telling its message

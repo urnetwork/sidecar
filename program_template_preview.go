@@ -23,6 +23,12 @@ import (
 
 // The person's choices. Install repeats the read and compares the whole preview before filing.
 type ProgramTemplateRequest struct {
+	DraftChange   bool   `json:"draft_change,omitempty"`
+	ProgramId     *Id    `json:"program_id,omitempty"`
+	Pending       *Id    `json:"pending,omitempty"`
+	ReviewerModel string `json:"reviewer_model,omitempty"`
+	ReviewerQuote string `json:"reviewer_quote,omitempty"`
+	DraftModel    string `json:"draft_model,omitempty"`
 	EntryId       *Id    `json:"entry_id,omitempty"`
 	Network       string `json:"network,omitempty"`
 	Template      string `json:"template"`
@@ -36,6 +42,15 @@ type ProgramTemplateRequest struct {
 // The trusted base and runner at the time of preview. Only the text of known configuration
 // files is needed. An empty string suffices for language markers.
 type ProgramTemplateRepository struct {
+	// Available to the admitted runner after the installation receipt and
+	// current signed claim agree. The private checkout cannot deliver a branch.
+	OpenChecks func(context.Context, ProgramTemplateRunScope) (ProgramTemplateRunWorkspace, error)
+	// Reads the independently verified first delivery for this remote,
+	// runner, program, schedule and release. Missing evidence is final.
+	Installed func(ctx context.Context, program, schedule Id, releaseSha256 string) (*ProgramTemplateResult, error)
+	// Resolves a verified private picker offer for these exact tasks and
+	// this worker, including the maximum cost of all drafting arms.
+	DraftQuote func(model string) (ProgramTemplateDraftQuote, error)
 	// Looks up the verified release's platform-specific artifact. Never reads the repository.
 	ReleaseTool        func(tool, version string) (ProgramSha256, bool)
 	Base               string
@@ -60,22 +75,29 @@ type ProgramTemplateChange struct {
 
 // One immutable view returned to all surfaces. The hash excludes only itself.
 type ProgramTemplatePreview struct {
-	PreviousEntryId *Id                      `json:"previous_entry_id,omitempty"`
-	Template        string                   `json:"template"`
-	Name            string                   `json:"name"`
-	Version         string                   `json:"version"`
-	Sha256          string                   `json:"sha256"`
-	Repository      string                   `json:"repository"`
-	Base            string                   `json:"base"`
-	Languages       []string                 `json:"languages"`
-	Unsupported     []string                 `json:"unsupported"`
-	Checks          []ProgramTemplateCheck   `json:"checks"`
-	Files           []ProgramTemplateChange  `json:"files"`
-	Baseline        string                   `json:"baseline"`
-	Lockfiles       map[string]ProgramSha256 `json:"lockfiles,omitempty"`
-	ToolPins        map[string]ProgramSha256 `json:"tool_pins,omitempty"`
-	MissingPins     []string                 `json:"missing_pins,omitempty"`
-	// Only installed in the daemon after hashing. Lock contents stay out of the returned JSON.
+	DraftChange     bool                               `json:"draft_change,omitempty"`
+	ProgramId       *Id                                `json:"program_id,omitempty"`
+	ScheduleId      *Id                                `json:"schedule_id,omitempty"`
+	ScheduleEntryId *Id                                `json:"schedule_entry_id,omitempty"`
+	PriorAction     string                             `json:"prior_action,omitempty"`
+	Reviewers       map[string]ProgramStandingReviewer `json:"reviewers,omitempty"`
+	Drafts          *ProgramTemplateDraftQuote         `json:"drafts,omitempty"`
+	PreviousEntryId *Id                                `json:"previous_entry_id,omitempty"`
+	Template        string                             `json:"template"`
+	Name            string                             `json:"name"`
+	Version         string                             `json:"version"`
+	Sha256          string                             `json:"sha256"`
+	Repository      string                             `json:"repository"`
+	Base            string                             `json:"base"`
+	Languages       []string                           `json:"languages"`
+	Unsupported     []string                           `json:"unsupported"`
+	Checks          []ProgramTemplateCheck             `json:"checks"`
+	Files           []ProgramTemplateChange            `json:"files"`
+	Baseline        string                             `json:"baseline"`
+	Lockfiles       map[string]ProgramSha256           `json:"lockfiles,omitempty"`
+	ToolPins        map[string]ProgramSha256           `json:"tool_pins,omitempty"`
+	MissingPins     []string                           `json:"missing_pins,omitempty"`
+	// Private to the installation. Only the verified lock digests are part of the preview.
 	baseLocks          map[string]string
 	Instructions       string                  `json:"instructions"`
 	Prefix             string                  `json:"prefix"`
@@ -265,13 +287,20 @@ func templateOptions(files map[string]string) map[string]bool {
 
 // Plans a release install from the member's read-only snapshot. A missing runner still allows a preview.
 func (self *ProgramStanding) PreviewTemplate(ctx context.Context, request *ProgramTemplateRequest) (*ProgramTemplatePreview, error) {
-	preview, _, _, err := self.planTemplate(ctx, request)
+	if request != nil && request.DraftChange {
+		change, err := self.reviewTemplateDrafts(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		return change.preview, nil
+	}
+	preview, _, _, err := self.planTemplate(ctx, request, nil)
 	return preview, err
 }
 
 // Returns the exact selected program and its predecessor only to the installer.
-func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramTemplateRequest) (*ProgramTemplatePreview, *Program, *ProgramVersion, error) {
-	if request == nil {
+func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramTemplateRequest, start *ProgramStandingStart) (*ProgramTemplatePreview, *Program, *ProgramVersion, error) {
+	if request == nil || request.DraftChange || request.ProgramId != nil || request.Pending != nil {
 		return nil, nil, nil, ErrProgramInvalid
 	}
 	program := releaseTemplate(request.Template)
@@ -339,7 +368,65 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err := self.templateReviewers(ctx, request, preview, program, previous, start); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := self.hashTemplatePreview(preview); err != nil {
+		return nil, nil, nil, err
+	}
 	return preview, program, previous, nil
+}
+
+// Only the bounded and round-trippable public preview enters the review digest.
+func (self *ProgramStanding) hashTemplatePreview(preview *ProgramTemplatePreview) error {
+	// Verify the JSON round trip on exactly the returned preview.
+	// The runner retains the original locks for the additive check.
+	view := *preview
+	view.baseLocks = nil
+	raw, err := programCanonicalJson(&view)
+	if err != nil || len(raw) > self.program.TemplateMaxByteCount {
+		return ErrProgramInvalid
+	}
+	preview.PreviewSha256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+	return nil
+}
+
+// Both setup and recurring checks use the same language detector and
+// release pins. Only setup proposes files for the person's approval.
+func (preview *ProgramTemplatePreview) detectChecks(template *ProgramTemplate, snapshot *ProgramTemplateRepository) map[string]bool {
+	for _, language := range templateLanguages(snapshot.Files) {
+		if slices.ContainsFunc(template.Checks, func(check ProgramTemplateCheck) bool { return check.Language == language || check.Language == "Any" }) {
+			preview.Languages = append(preview.Languages, language)
+		} else {
+			preview.Unsupported = append(preview.Unsupported, language)
+		}
+	}
+	options := templateOptions(snapshot.Files)
+	for _, check := range template.Checks {
+		if options[check.When] && (check.Language == "Any" || slices.Contains(preview.Languages, check.Language)) {
+			preview.Checks = append(preview.Checks, check)
+		}
+	}
+	for _, check := range preview.Checks {
+		key := check.Tool + "@" + check.Version
+		if _, known := preview.ToolPins[key]; known || slices.Contains(preview.MissingPins, key) {
+			continue
+		}
+		var digest ProgramSha256
+		var found bool
+		if snapshot.ReleaseTool != nil {
+			digest, found = snapshot.ReleaseTool(check.Tool, check.Version)
+		}
+		if !found || digest == (ProgramSha256{}) {
+			preview.MissingPins = append(preview.MissingPins, key)
+			continue
+		}
+		if preview.ToolPins == nil {
+			preview.ToolPins = map[string]ProgramSha256{}
+		}
+		preview.ToolPins[key] = digest
+	}
+	return options
 }
 
 // Determines the exact install output and the budget the standing gate will accept.
@@ -366,40 +453,9 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 	if _, err := ParseProgramTrigger(preview.Trigger, preview.Zone, &self.program); err != nil {
 		return nil, err
 	}
-	for _, language := range templateLanguages(snapshot.Files) {
-		if slices.ContainsFunc(template.Checks, func(check ProgramTemplateCheck) bool { return check.Language == language || check.Language == "Any" }) {
-			preview.Languages = append(preview.Languages, language)
-		} else {
-			preview.Unsupported = append(preview.Unsupported, language)
-		}
-	}
-	options := templateOptions(snapshot.Files)
-	for _, check := range template.Checks {
-		if options[check.When] && (check.Language == "Any" || slices.Contains(preview.Languages, check.Language)) {
-			preview.Checks = append(preview.Checks, check)
-		}
-	}
+	options := preview.detectChecks(template, snapshot)
 	if len(preview.Checks) != 0 {
 		files := slices.Clone(template.Install)
-		for _, check := range preview.Checks {
-			key := check.Tool + "@" + check.Version
-			if _, known := preview.ToolPins[key]; known || slices.Contains(preview.MissingPins, key) {
-				continue
-			}
-			var digest ProgramSha256
-			var found bool
-			if snapshot.ReleaseTool != nil {
-				digest, found = snapshot.ReleaseTool(check.Tool, check.Version)
-			}
-			if !found || digest == (ProgramSha256{}) {
-				preview.MissingPins = append(preview.MissingPins, key)
-				continue
-			}
-			if preview.ToolPins == nil {
-				preview.ToolPins = map[string]ProgramSha256{}
-			}
-			preview.ToolPins[key] = digest
-		}
 		if len(preview.MissingPins) == 0 {
 			manifest, err := programCanonicalJson(preview.ToolPins)
 			if err != nil {
@@ -474,12 +530,14 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 			locks[name] = text
 		}
 	}
-	preview.CanInstall = preview.RunnerId != (Id{}) && preview.Runner != "" && preview.Model != "" && len(preview.Checks) > 0 && len(preview.MissingPins) == 0 && !preview.Proposal
-	raw, err := programCanonicalJson(preview)
-	if err != nil || len(raw) > self.program.TemplateMaxByteCount {
-		return nil, ErrProgramInvalid
+	quote, err := self.quoteDrafts(snapshot, template.Id, request.DraftModel)
+	if err != nil {
+		return nil, err
 	}
-	preview.PreviewSha256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+	if err := preview.includeDrafts(quote, ceilings.RunNanoUsd); err != nil {
+		return nil, err
+	}
+	preview.CanInstall = preview.RunnerId != (Id{}) && preview.Runner != "" && preview.Model != "" && len(preview.Checks) > 0 && len(preview.MissingPins) == 0 && !preview.Proposal
 	preview.baseLocks = locks
 	return preview, nil
 }

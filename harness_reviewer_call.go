@@ -185,6 +185,7 @@ func (self *harnessReviewResponse) receive(event *InferEvent) {
 // The run's private state. No retry of an unavailable reviewer, and no
 // previous answer added to a replacement request.
 type harnessDeliveryReviewer struct {
+	plan        *harnessReviewPlan
 	delivered   bool
 	files       harnessReviewedFiles
 	task        harnessReviewInput
@@ -202,7 +203,7 @@ type harnessDeliveryReviewer struct {
 // Repeated delivery of unchanged work shares the same verdict. A new
 // attempt, even with identical bytes, requires a fresh check.
 func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessReviewInput, attempt int) (*HarnessReview, error) {
-	if self == nil || self.dispatch == nil || self.blocked || ctx.Err() != nil {
+	if self == nil || self.dispatch == nil || self.blocked || ctx.Err() != nil || !self.plan.current(ctx, self.agent) {
 		return nil, ErrHarnessReviewUnavailable
 	}
 	body, err := json.Marshal(input)
@@ -232,6 +233,9 @@ func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessRev
 			request.Budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: budget.Id}
 		}
 		response := &harnessReviewResponse{limit: settings.DeliveryReview.ReviewVerdictByteCount}
+		if !self.plan.current(ctx, self.agent) {
+			return nil, ErrHarnessReviewUnavailable
+		}
 		send := ctx
 		if self.budget.bind != nil {
 			send = context.WithValue(ctx, harnessReviewChargeKey{}, charge)
@@ -243,7 +247,7 @@ func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessRev
 		} else if response.started || err == nil && !harnessRunBudgetUnsent(response.failure) {
 			charge.record(self.budget.worst)
 		}
-		if err != nil || ctx.Err() != nil || !response.ended || response.failure != nil || response.usage == nil && self.budget.worst > 0 {
+		if err != nil || ctx.Err() != nil || !self.plan.current(ctx, self.agent) || !response.ended || response.failure != nil || response.usage == nil && self.budget.worst > 0 {
 			return nil, ErrHarnessReviewUnavailable
 		}
 		verdict, err := ParseHarnessReviewVerdict([]byte(response.text.String()), settings.DeliveryReview)

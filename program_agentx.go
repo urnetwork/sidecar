@@ -415,6 +415,17 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 	if settings == nil {
 		settings = DefaultProgramSettings()
 	}
+	if program != nil && program.Kind == ProgramKindImport {
+		if prepared.schedule != nil || len(prepared.sessions) != 0 || len(prepared.files) != 0 || program.Validate(settings) != nil {
+			return ErrProgramInvalid
+		}
+		archive, err := settings.ExportImportReference(program.Import)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(output, bytes.NewReader(archive))
+		return err
+	}
 	limits := *settings
 	// The definition's starting plan (§29.4), never a run's progress: the same canonical bytes the signed body and the
 	// execution manifest carry, so the archive measures and writes exactly what a standing approval covers.

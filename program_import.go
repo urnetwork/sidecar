@@ -73,6 +73,8 @@ func defaultProgramImportSettings() programImportSettings {
 
 // What the import reads and writes, the Sidecar's own (newProgramImport) or a test's.
 type programImportSources struct {
+	// Reopen the enrolled member's own import service after archive validation.
+	packs func() (*ProgramSettings, error)
 	// Every reader check of PROG-M13-07, then the checked definition; nothing written.
 	read func(ctx context.Context, input io.Reader) (*agentxArchive, error)
 	// The Harness whose checks a run will meet; nothing is started in it.
@@ -140,7 +142,8 @@ func newProgramImport(host *Sidecar) (*ProgramImport, error) {
 		return host.ProgramStore()
 	}
 	return newProgramImportOver(&programImportSources{
-		read: host.readProgramAgentx,
+		packs: host.ProgramPacks,
+		read:  host.readProgramAgentx,
 		// the component's Harness as built, without AddComponent's reopening of saved runs: a review starts nothing
 		harness: func() (*Harness, error) {
 			component, err := sidecarComputeComponent[sidecarHarness](host, harnessComponentName)
@@ -196,6 +199,12 @@ func (self *Sidecar) ProgramImport() (*ProgramImport, error) {
 // Reviews the .agentx file at path for import: the person's act, confirmed in the app's UI or on /dev/tty. path is
 // absolute, naming a regular file, a link refused. See Review.
 func (self *ProgramImport) ReviewFile(ctx context.Context, path string, confirmed bool) (*ProgramImportReview, error) {
+	return self.reviewFile(ctx, path, confirmed, nil)
+}
+
+// A daemon can admit an ordinary confirmed file under a harness. The
+// separate pack rules still forbid that caller from resolving a reference.
+func (self *ProgramImport) reviewFile(ctx context.Context, path string, confirmed bool, underHarness func() bool) (*ProgramImportReview, error) {
 	if !confirmed {
 		return nil, ErrProgramConfirmationRequired
 	}
@@ -216,13 +225,19 @@ func (self *ProgramImport) ReviewFile(ctx context.Context, path string, confirme
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(before, opened) {
 		return nil, ErrProgramImportSource
 	}
-	return self.Review(ctx, file, true)
+	return self.review(ctx, file, true, underHarness)
 }
 
-// Reviews the .agentx bytes input gives for import, the person's act: the sheet with its review id, held for its
-// Import until it expires (see the file header). Every reader check runs before the sheet is made; a refusal names
-// the rule and never a value from the file.
+// Reviews the .agentx bytes as the person's act. An ordinary sheet is held for Import until it expires.
+// A shared reference opens a fresh review for GetPack and has no import id. Every reader check runs before
+// the sheet is made. A refusal names the rule and never a value from the file.
 func (self *ProgramImport) Review(ctx context.Context, input io.Reader, confirmed bool) (*ProgramImportReview, error) {
+	return self.review(ctx, input, confirmed, nil)
+}
+
+// A reference is priced for the recipient and leaves no program review
+// behind. Ordinary imports keep their single-use model-choice sheet.
+func (self *ProgramImport) review(ctx context.Context, input io.Reader, confirmed bool, underHarness func() bool) (*ProgramImportReview, error) {
 	if !confirmed {
 		return nil, ErrProgramConfirmationRequired
 	}
@@ -243,6 +258,9 @@ func (self *ProgramImport) Review(ctx context.Context, input io.Reader, confirme
 	archive, err := self.sources.read(ctx, input)
 	if err != nil {
 		return nil, err
+	}
+	if archive != nil && archive.reference != nil {
+		return self.reviewReference(ctx, vault, archive, underHarness)
 	}
 	if archive == nil || archive.definition == nil {
 		return nil, errProgramImportUnavailable
@@ -395,6 +413,7 @@ func (self *ProgramImport) Import(ctx context.Context, reviewId string, choices 
 func (self *Program) clone() *Program {
 	copied := *self
 	copied.Template = self.Template.clone()
+	copied.Import = self.Import.clone()
 	if self.Parent != nil {
 		parent := *self.Parent
 		copied.Parent = &parent

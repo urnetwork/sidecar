@@ -18,6 +18,7 @@ type ProgramKind string
 
 const (
 	ProgramKindTemplate ProgramKind = "template"
+	ProgramKindImport   ProgramKind = "import"
 	ProgramKindPrompt   ProgramKind = "prompt"
 	ProgramKindImported ProgramKind = "imported"
 	ProgramKindDerived  ProgramKind = "derived"
@@ -54,6 +55,7 @@ type Program struct {
 	ItemDeadline time.Duration `json:"-"`
 	Trusted      bool
 	Favorite     bool
+	Import       *ProgramImportReference `json:"import,omitempty"`
 }
 
 // One agent in the definition and the short role the graph displays.
@@ -99,6 +101,9 @@ func (self *Program) validateDefinition(settings *ProgramSettings) error {
 	}
 	if !self.startingPromptValid(settings) {
 		return fmt.Errorf("%w: invalid starting prompt", ErrProgramInvalid)
+	}
+	if _, err := self.importBytes(); err != nil {
+		return err
 	}
 	if _, err := self.templateBytes(settings); err != nil {
 		return err
@@ -239,6 +244,8 @@ func programKindNumber(kind ProgramKind) uint32 {
 		return 3
 	case ProgramKindTemplate:
 		return 4
+	case ProgramKindImport:
+		return 5
 	}
 	return 0
 }

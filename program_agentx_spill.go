@@ -238,7 +238,7 @@ func (self *agentxStaging) read(ctx context.Context, input io.Reader, settings *
 			archive = nil
 		}
 	}()
-	return readAgentxStagedArchive(input, settings, self)
+	return readAgentxForReview(input, settings, self, true)
 }
 
 // Completes all codec checks before writing gzip bytes to output. The caller owns the destination and its publication.

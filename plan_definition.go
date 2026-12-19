@@ -35,18 +35,19 @@ const (
 // One provider plan. On is explicitly present even when false.
 type PlanDefinition struct {
 	// Managed tasks have no HTTP, sign-in client or refresh-token path.
-	Runtime      string         `json:"runtime,omitempty"`
-	LeastVersion string         `json:"least_version,omitempty"`
-	Text         string         `json:"text,omitempty"`
-	Id           string         `json:"id"`
-	Name         string         `json:"name"`
-	On           *bool          `json:"on"`
-	SignIn       PlanSignIn     `json:"signin"`
-	Hosts        PlanHosts      `json:"hosts"`
-	Api          PlanApi        `json:"api"`
-	Renewal      PlanRenewal    `json:"renewal"`
-	Errors       PlanErrorCodes `json:"errors"`
-	Disclosure   string         `json:"disclosure"`
+	Runtime       string            `json:"runtime,omitempty"`
+	LeastVersion  string            `json:"least_version,omitempty"`
+	Text          string            `json:"text,omitempty"`
+	Id            string            `json:"id"`
+	Name          string            `json:"name"`
+	On            *bool             `json:"on"`
+	SignIn        PlanSignIn        `json:"signin"`
+	Hosts         PlanHosts         `json:"hosts"`
+	Api           PlanApi           `json:"api"`
+	Renewal       PlanRenewal       `json:"renewal"`
+	Errors        PlanErrorCodes    `json:"errors"`
+	Disclosure    string            `json:"disclosure"`
+	ModelFamilies []PlanModelFamily `json:"model_families,omitempty"`
 }
 
 // The public inputs for sign-in. Browser registration uses S256 and a name hint.
@@ -131,6 +132,7 @@ func (self *PlanDefinition) clone() *PlanDefinition {
 	on := *self.On
 	clone.On = &on
 	clone.SignIn.Scopes = slices.Clone(self.SignIn.Scopes)
+	clone.ModelFamilies = slices.Clone(self.ModelFamilies)
 	clone.Errors.Limit = slices.Clone(self.Errors.Limit)
 	clone.Errors.NotAllowed = slices.Clone(self.Errors.NotAllowed)
 	clone.Errors.Revoked = slices.Clone(self.Errors.Revoked)
@@ -243,6 +245,9 @@ func (self *PlanDefinition) check(settings *PlanSettings) (SupportLogPlanDefinit
 		}
 	default:
 		return SupportLogPlanDefinitionsRefusalUnknownPlan, errors.New("unknown plan id")
+	}
+	if !self.validPlanReviewFamilies() {
+		return SupportLogPlanDefinitionsRefusalDefinition, errors.New("an invalid or ambiguous plan model family")
 	}
 	if slices.ContainsFunc(self.SignIn.Scopes, func(scope string) bool { return !serviceScopePattern.MatchString(scope) }) ||
 		computePolicyDuplicate(self.SignIn.Scopes) {

@@ -410,6 +410,13 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 	start, err := self.checked(ctx, scheduleId, result, activation)
 	if err == nil {
 		origin := start.origin()
+		if start.Approval.Template != nil || start.Version.Program != nil && start.Version.Program.Kind == ProgramKindTemplate {
+			if start.Approval.Template == nil || start.Version.Program == nil || start.Version.Program.Kind != ProgramKindTemplate {
+				err = ErrProgramScheduleRefused
+			} else {
+				origin.templateScheduler = self
+			}
+		}
 		origin.clock = self.Clock
 		origin.review = self.review
 		origin.runner = self.runner
@@ -430,7 +437,9 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 				return current, nil
 			}
 		}
-		err = self.Run(origin.bind(ctx), start)
+		if err == nil {
+			err = self.Run(origin.bind(ctx), start)
+		}
 	}
 	switch {
 	case err == nil:

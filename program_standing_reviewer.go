@@ -54,6 +54,13 @@ func (self *ProgramStanding) resolvedReviewers(ctx context.Context, version *Pro
 	copyOf := *approval
 	copyOf.Agents = make([]*ProgramStandingAgent, len(approval.Agents))
 	room := min(approval.RunBudget.Amount, approval.MonthBudget.Amount)
+	if approval.Template != nil && approval.Template.Drafts != nil {
+		extra := approval.Template.Drafts.ExtraNanoUsd
+		if extra > room {
+			return nil, ErrProgramStandingNotCovered
+		}
+		room -= extra
+	}
 	seen := map[string]bool{}
 	for i, agent := range approval.Agents {
 		if agent == nil || seen[agent.Name] {

@@ -1,0 +1,197 @@
+//go:build !ios_extension && !sidecar_http
+
+// K-126 applies inside this import's dedicated container. It never supplies
+// a network permission or overrides an action's own approval rules.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"strings"
+	"time"
+)
+
+// No denied, expired or pending write may reach a tool or a remote.
+var ErrProgramImportHeld = errors.New("this import's write needs the person's decision")
+
+// The host resolves the current verified snapshot, incarnation, run and
+// private mark without relying on the container's command line or arguments.
+type ProgramImportExecution struct {
+	NetworkId   Id
+	EntryId     Id
+	ProgramId   Id
+	RunId       Id
+	MemberId    Id
+	AgentId     Id
+	EnclaveId   Id
+	Incarnation uint64
+	Tainted     bool
+}
+
+// The exact contents shown privately to the person, never a general grant.
+// A Git write includes the object id and its authenticated predecessor.
+type ProgramImportWrite struct {
+	Execution   ProgramImportExecution
+	Name        string
+	Operation   string
+	Arguments   []byte
+	RepoId      Id
+	Branch      string
+	OldHead     string
+	NewHead     string
+	BaseChain   ProgramSha256
+	BaseVersion uint64
+}
+
+// The host's decision is local to one consumed review and one program run.
+type ProgramImportWriteUse struct {
+	RequestId Id
+	Digest    ProgramSha256
+	NotAfter  time.Time
+}
+
+// The member host is responsible for the sealed request record, exact
+// approval verification and atomic single use. An unanswered or declined
+// request returns an error. Other calls never wait behind its review.
+type ProgramImportWriteHost interface {
+	CurrentImportRun(ctx context.Context) (*ProgramImportExecution, error)
+	ImportBranchProtected(ctx context.Context, repoId Id, branch string) (bool, error)
+	ConsumeImportWrite(ctx context.Context, request ProgramImportWrite, digest ProgramSha256) (*ProgramImportWriteUse, error)
+}
+
+// Bound once when provisioning the enrolled enclave. Nothing in a tool
+// call, RPC hello or supplied environment can install or clear this scope.
+type ProgramImportWrites struct {
+	name      string
+	entryId   Id
+	programId Id
+	enclaveId Id
+	networkId Id
+	clock     Clock
+	host      ProgramImportWriteHost
+}
+
+// Attach only to an enrolled runtime whose active version was read from
+// the same member vault. A later replacement must provision a fresh host.
+func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *ProgramImportReference, networkId Id, host ProgramImportWriteHost, clock Clock) (*ProgramSettings, error) {
+	if self == nil || self.importStore == nil || host == nil || clock == nil || networkId == (Id{}) || self.importWrites != nil {
+		return nil, ErrProgramImportUnavailable
+	}
+	version, err := self.importVersion(ctx, ref)
+	if err != nil || version == nil {
+		return nil, ErrProgramImportChanged
+	}
+	id, err := ParseId(ref.Enclave)
+	if err != nil || id == (Id{}) {
+		return nil, ErrProgramImportChanged
+	}
+	settings := *self
+	scope := &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, clock: clock, host: host}
+	settings.importWrites = func() *ProgramImportWrites { return scope }
+	// A running import cannot install other programs or use the person's
+	// release registry, even when its sponsor can.
+	settings.importStore = nil
+	settings.ImportHost = nil
+	settings.TemplateHost = nil
+	return &settings, nil
+}
+
+// A normal Sidecar has no import scope. A dedicated instance keeps it
+// even when the runtime host can no longer supply a current decision.
+func (self *Sidecar) ProgramImportWrites() *ProgramImportWrites {
+	if self == nil || self.settings == nil || self.settings.Program == nil || self.settings.Program.importWrites == nil {
+		return nil
+	}
+	return self.settings.Program.importWrites()
+}
+
+// Verify the run on the enrolled incarnation immediately before a write.
+func (self *ProgramImportWrites) current(ctx context.Context) (ProgramImportExecution, error) {
+	if self == nil || self.host == nil || self.clock == nil || self.entryId == (Id{}) || self.enclaveId == (Id{}) || self.programId == (Id{}) ||
+		self.networkId == (Id{}) || !isDnsLowerLdhLabel(self.name) {
+		return ProgramImportExecution{}, ErrProgramImportHeld
+	}
+	active, err := self.host.CurrentImportRun(ctx)
+	if err != nil || active == nil || !active.Tainted || active.RunId == (Id{}) || active.AgentId == (Id{}) || active.MemberId == (Id{}) ||
+		active.EntryId != self.entryId || active.ProgramId != self.programId || active.NetworkId != self.networkId ||
+		active.EnclaveId != self.enclaveId || active.Incarnation == 0 {
+		return ProgramImportExecution{}, ErrProgramImportHeld
+	}
+	return *active, ctx.Err()
+}
+
+// Consume only the exact reviewed bytes, then reread authority and time.
+func (self *ProgramImportWrites) decide(ctx context.Context, request ProgramImportWrite) (time.Time, error) {
+	raw, err := programCanonicalJson(request)
+	if err != nil {
+		return time.Time{}, ErrProgramImportHeld
+	}
+	digest := sha256.Sum256(raw)
+	use, err := self.host.ConsumeImportWrite(ctx, request, digest)
+	if err != nil || use == nil || use.RequestId == (Id{}) || use.Digest != digest {
+		return time.Time{}, ErrProgramImportHeld
+	}
+	current, err := self.current(ctx)
+	if err != nil || current != request.Execution || !self.clock.Now().Before(use.NotAfter) {
+		return time.Time{}, ErrProgramImportHeld
+	}
+	return use.NotAfter, ctx.Err()
+}
+
+// Tool names and tiers come from the installed catalogue. A covered
+// outward call still requires a personal decision on this exact payload.
+func (self *ProgramImportWrites) Tool(ctx context.Context, networkId, runId Id, agentId *Id, name string, arguments []byte, write bool) error {
+	current, err := self.current(ctx)
+	if err != nil || networkId != current.NetworkId || runId != current.RunId || agentId == nil || *agentId != current.AgentId ||
+		name == "" || strings.HasPrefix(name, "enclave_") {
+		return ErrProgramImportHeld
+	}
+	if !write {
+		return nil
+	}
+	if _, err := CanonicalJson(arguments); err != nil {
+		return ErrProgramImportHeld
+	}
+	_, err = self.decide(ctx, ProgramImportWrite{Execution: current, Name: self.name, Operation: name, Arguments: bytes.Clone(arguments)})
+	return err
+}
+
+// Only an EVS push to the active import's own ordinary branch skips the
+// personal park. The existing grant and verified-head checks still apply.
+func (self *ProgramImportWrites) push(ctx context.Context, repoId Id, branch string, old *EvsGitOid, next EvsGitOid, version uint64, chain ProgramSha256) (func() error, error) {
+	current, err := self.current(ctx)
+	if err != nil || repoId == (Id{}) || next == (EvsGitOid{}) || GitCheckRefName(GitBranchPrefix+branch) != nil {
+		return nil, ErrProgramImportHeld
+	}
+	protected, err := self.host.ImportBranchProtected(ctx, repoId, branch)
+	if err != nil || protected {
+		return nil, ErrProgramImportHeld
+	}
+	var expires time.Time
+	if !strings.HasPrefix(branch, "ur/"+self.name+"/") {
+		request := ProgramImportWrite{Execution: current, Name: self.name, Operation: "git.push", RepoId: repoId, Branch: branch, NewHead: next.String(), BaseVersion: version, BaseChain: chain}
+		if old != nil {
+			request.OldHead = old.String()
+		}
+		expires, err = self.decide(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// A long upload can cross the decision deadline, a change of host
+	// protections or a new run. Check again before each attempted POST.
+	check := func() error {
+		live, err := self.current(ctx)
+		if err != nil || live != current || !expires.IsZero() && !self.clock.Now().Before(expires) {
+			return ErrProgramImportHeld
+		}
+		protected, err := self.host.ImportBranchProtected(ctx, repoId, branch)
+		if err != nil || protected {
+			return ErrProgramImportHeld
+		}
+		return ctx.Err()
+	}
+	return check, check()
+}

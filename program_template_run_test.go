@@ -1,0 +1,185 @@
+//go:build !ios_extension && !sidecar_http
+
+// An isolated fixture runs fixed checks against the actual scratch overlay.
+// There is no path to a git host, service endpoint, model or shell here.
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"io"
+	"maps"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Record the situation note, failures and limits shown on each attempt.
+type templateTestRunWork struct {
+	mode     string
+	requests []ProgramTemplateFixRequest
+	checks   int
+	revoked  bool
+}
+
+// The independent pinned bytes, with a deliberate mismatch on the second tool.
+func (self *templateTestRunWork) Tool(ctx context.Context, name, version string) (io.ReadCloser, ProgramSha256, error) {
+	pin := sha256.Sum256([]byte(name))
+	if self.mode == "tampered" && name == "suite" {
+		name = "substitute"
+	}
+	return io.NopCloser(strings.NewReader(name)), pin, nil
+}
+
+// A checker that reads the base config and emits a named finding. The suite
+// guards a base test separately even when the linter has stopped finding it.
+func (self *templateTestRunWork) CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+	self.checks++
+	if tree[".golangci.yml"] != "errcheck: on" || env["DO_NOT_TRACK"] != "1" || env["OTEL_SDK_DISABLED"] != "true" || pin != sha256.Sum256([]byte(check.Tool)) {
+		return nil, 2, errors.New("base rules, telemetry policy or pinned artifact changed")
+	}
+	if check.Whole {
+		name := "parse"
+		if self.mode == "deleted" && tree["api/user.go"] == "fixed" {
+			name = "replacement"
+		}
+		return []byte(`<testsuite><testcase name="` + name + `"/></testsuite>`), 0, nil
+	}
+	if self.mode == "broken" {
+		return []byte(`{"Issues":[`), 1, nil
+	}
+	if tree["api/user.go"] == "fixed" {
+		return []byte(`{"Issues":[]}`), 0, nil
+	}
+	if tree["api/user.go"] == "worse" {
+		return []byte(`{"Issues":[{"FromLinter":"F841","Text":"unused name api/user.go:7"}]}`), 0, nil
+	}
+	return []byte(`{"Issues":[{"FromLinter":"errcheck","Text":"missed return value"}]}`), 0, nil
+}
+
+// The fixer never receives configuration authority or a delivery method.
+func (self *templateTestRunWork) Fix(ctx context.Context, request ProgramTemplateFixRequest) (map[string]string, error) {
+	self.requests = append(self.requests, request)
+	tree := map[string]string{"api/user.go": "fixed", ".golangci.yml": "errcheck: on"}
+	switch self.mode {
+	case "suppression":
+		tree["api/user.go"] = "parse() //nolint:errcheck"
+	case "policy":
+		tree[".golangci.yml"] = "errcheck: off"
+	case "broken-fix":
+		tree["api/user.go"] = "worse"
+	case "retry":
+		if request.Attempt == 1 {
+			tree["api/user.go"] = "worse"
+		}
+	case "revoke":
+		self.revoked = true
+	}
+	return tree, nil
+}
+
+// The test fixture never adds a witnessed regression test.
+func (self *templateTestRunWork) RegressionFailures(ctx context.Context, base, candidate map[string]string) (map[string]bool, error) {
+	return nil, nil
+}
+
+// The authenticated approval, exact repository, current meter and fresh worktree.
+func testTemplateRepair(mode string) (*templateRun, *templateTestRunWork) {
+	work := &templateTestRunWork{mode: mode}
+	pin := ProgramSha256(sha256.Sum256([]byte("manifest")))
+	release := &ProgramTemplate{Id: "guardrails", Version: "1.0", Sha256: pin.String(), Goal: "Fix findings", Why: "No new ones", Done: "Pass the suite", Selection: &ProgramTemplateSelection{Repository: "acme/api", Model: "example"}}
+	run := &templateRun{settings: DefaultProgramSettings(), template: release, work: work, instructions: "full prompt",
+		approval: &ProgramStandingApproval{Template: &ProgramTemplateApproval{Id: release.Id, Version: release.Version, Repository: release.Selection.Repository, Sha256: pin, Prefix: "ur/guardrails/"}, RunBudget: ProgramStandingBudget{Amount: 100}},
+		guard:    templateGuard{base: map[string]string{"api/user.go": "old", ".golangci.yml": "errcheck: on"}},
+		checks:   []ProgramTemplateCheck{{Tool: "lint", Version: "1", Seconds: 3, Command: []string{"lint"}, Reader: "golangci"}, {Tool: "suite", Version: "1", Seconds: 3, Command: []string{"suite"}, Reader: "junit", Whole: true}},
+		pins:     map[string]ProgramSha256{"lint@1": sha256.Sum256([]byte("lint")), "suite@1": sha256.Sum256([]byte("suite"))},
+		recheck: func(context.Context) (uint64, int, error) {
+			if work.revoked {
+				return 0, 0, ErrProgramStandingNotCovered
+			}
+			return 90, 4, nil
+		},
+	}
+	return run, work
+}
+
+// A clean fix can be reviewed. No tampering, unproved authority, deletion,
+// unreadable output or repeated refusal can reach the delivery stage.
+func TestProgramTemplateRepair(t *testing.T) {
+	for _, mode := range []string{"clean", "retry", "broken-fix", "tampered", "broken", "suppression", "policy", "deleted", "revoke"} {
+		t.Run(mode, func(t *testing.T) {
+			run, work := testTemplateRepair(mode)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			result, err := run.run(ctx)
+			if mode == "clean" || mode == "retry" {
+				if err != nil || result.fixed != 1 || result.left != 0 || result.tree["api/user.go"] != "fixed" {
+					t.Fatalf("fix %+v %v", result, err)
+				}
+				first := work.requests[0]
+				if first.Instructions != run.template.Goal || first.RemainingNanoUsd != 90 || first.Turns != 4 || first.Deadline.IsZero() {
+					t.Fatalf("unmeasured instructions or wrong limits %+v", first)
+				}
+				if mode == "retry" && (len(work.requests) != 2 || !strings.Contains(work.requests[1].Failure, "F841")) {
+					t.Fatal("missing exact failure feedback")
+				}
+				return
+			}
+			if err == nil || result != nil && result.tree != nil {
+				t.Fatalf("unsafe result %+v error %v", result, err)
+			}
+			switch mode {
+			case "tampered":
+				if work.checks != 0 || len(work.requests) != 0 {
+					t.Fatal("unverified artifact ran")
+				}
+			case "broken":
+				if len(work.requests) != 0 || !errors.Is(err, errTemplateReport) {
+					t.Fatal("broken environment reached fixer")
+				}
+			case "suppression", "policy":
+				if result == nil || len(result.refusals) != 2 || len(work.requests) != 2 {
+					t.Fatal("wrong refusal count")
+				}
+			case "broken-fix", "deleted":
+				if len(work.requests) != 3 {
+					t.Fatal("wrong retry limit")
+				}
+			case "revoke":
+				if !errors.Is(err, ErrProgramStandingNotCovered) {
+					t.Fatal("revocation ignored")
+				}
+			}
+		})
+	}
+}
+
+// Bound a diff even when lines are only reordered. The 400th is still allowed.
+func TestProgramTemplateEditLimit(t *testing.T) {
+	base := map[string]string{"api.go": ""}
+	tree := maps.Clone(base)
+	tree["api.go"] = strings.Repeat("new\n", 400)
+	if templateEditLimit(base, tree) != nil {
+		t.Fatal("boundary refused")
+	}
+	tree["api.go"] += "one more\n"
+	if templateEditLimit(base, tree) == nil {
+		t.Fatal("oversized diff accepted")
+	}
+	before, after := "", ""
+	for i := range 205 {
+		line := strconv.Itoa(i) + "\n"
+		before += line
+		after = line + after
+	}
+	if templateEditedLines(before, after, 400) <= 400 || templateEditedLines("a\nb\nc\n", "a\nx\nc\n", 3) != 2 {
+		t.Fatal("edit distance")
+	}
+}
+
+// The Guardrails fixture has no extra completion evidence.
+func (self *templateTestRunWork) FinishEvidence(ctx context.Context, base, candidate map[string]string) (ProgramTemplateFinishEvidence, error) {
+	return ProgramTemplateFinishEvidence{}, nil
+}

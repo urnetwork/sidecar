@@ -37,6 +37,7 @@ type harnessMailOrigin struct {
 // Only a checked loop call can obtain a binding. A parked call keeps
 // this identity across the wait, independently of the agent's next turn.
 type harnessReviewBinding struct {
+	plan *harnessReviewPlan
 	// Only a failed batch that actually created a kind 31 action holds this identity.
 	failed     *HarnessReview
 	mailOrigin harnessMailOrigin
@@ -126,6 +127,9 @@ func (self *harnessAgent) reviewPreview(request *HarnessAuthorizeRequest) (strin
 // the first scheduled pause. Check again after any later gate or wait.
 func (self *HarnessCall) currentReview(ctx context.Context, action *StoredCanonicalAction) bool {
 	if ctx.Err() != nil || !self.timer.available() || self.reviewRequired && self.review == nil {
+		return false
+	}
+	if self.review != nil && self.review.plan != nil && (!self.review.plan.current(ctx, self.agent) || !self.timer.available()) {
 		return false
 	}
 	signed := self.review != nil && self.review.review != nil
@@ -261,7 +265,7 @@ func (self *harnessDeliveryReviewer) batch(ctx context.Context, message *Harness
 		if err != nil {
 			return block()
 		}
-		batch[tc.Id] = &harnessReviewBinding{mailOrigin: request.mailOrigin, digest: request.Action.PayloadSha256(), preview: preview, detail: request.Detail.clone()}
+		batch[tc.Id] = &harnessReviewBinding{plan: self.plan, mailOrigin: request.mailOrigin, digest: request.Action.PayloadSha256(), preview: preview, detail: request.Detail.clone()}
 		requests[tc.Id] = request
 		previews = append(previews, preview)
 	}

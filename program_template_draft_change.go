@@ -1,0 +1,366 @@
+//go:build !ios_extension && !sidecar_http
+
+// An owner can change one eval recipient (QD-2161). The setting binds
+// the installed release and its active schedule. It has no workspace.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+
+	"google.golang.org/protobuf/proto"
+)
+
+// A routing hint on the owner's personal program page. Neither the
+// model nor the entry supplied by a caller establishes any authority.
+type ProgramTemplateDraftSettings struct {
+	ProgramId  Id     `json:"program_id"`
+	EntryId    Id     `json:"entry_id"`
+	Repository string `json:"repository"`
+	Version    string `json:"version"`
+	DraftModel string `json:"draft_model,omitempty"`
+}
+
+// Only an unmodified installed eval release can use this short review.
+func (self *Program) canChangeTemplateDrafts() bool {
+	return self != nil && self.Kind == ProgramKindTemplate && self.Trusted && self.Source == "" &&
+		self.Template != nil && self.Template.Id == "evals" && self.Template.Selection != nil &&
+		self.matchesTemplateRelease(releaseTemplate("evals"))
+}
+
+// A running, waiting or unknown outcome is never evidence of an idle schedule.
+func templateDraftIdle(outcome string) bool {
+	switch outcome {
+	case "", ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
+		return true
+	}
+	return false
+}
+
+// A verified private receipt reader is distinct from the workspace
+// opener. Reading it cannot prepare a file, launch a task or make a PR.
+func (self *Program) checkedTemplateReceipt(ctx context.Context, repo *ProgramTemplateRepository) error {
+	if repo == nil || repo.Installed == nil {
+		return ErrProgramTemplateUnavailable
+	}
+	selected := self.Template.Selection
+	receipt, err := repo.Installed(ctx, self.Id, selected.ScheduleId, self.Template.Sha256)
+	if err != nil {
+		return err
+	}
+	branch := self.Template.Prefix + "install"
+	if selected.Update {
+		branch = self.Template.Prefix + "update"
+	}
+	if receipt == nil || receipt.Program != self.Id || receipt.Schedule != selected.ScheduleId || receipt.DraftChange ||
+		receipt.Branch != branch || receipt.Pending != "" || receipt.Draft && (receipt.Parked || selected.Update) {
+		return ErrProgramStandingNotCovered
+	}
+	return ctx.Err()
+}
+
+// The only changes to the installed definition are this choice, its
+// reviewed digest and the recomputed origin. Keep every installed path.
+type programTemplateDraftChange struct {
+	request   ProgramTemplateRequest
+	preview   *ProgramTemplatePreview
+	version   *ProgramVersion
+	proposed  *Program
+	selection programScheduleSelection
+	prior     *ProgramStandingApproval
+	canonical []byte
+	saved     bool
+}
+
+// Follow the verified chain through ordinary outcome records to the
+// exact activation. Never select an action by wall time or by a guess.
+func (self *programScheduleCatalog) draftActivation(head *programScheduleVersion) *programScheduleVersion {
+	byId := map[Id]*programScheduleVersion{}
+	for _, item := range self.versions {
+		byId[item.entryId] = item
+	}
+	for item := head; item != nil; item = byId[recordIdOf(item.body.GetReplaces())] {
+		if !bytes.Equal(item.body.GetApprovalId(), head.body.GetApprovalId()) {
+			return nil
+		}
+		if len(item.actionId) != 0 {
+			return item
+		}
+		if len(item.body.GetReplaces()) == 0 {
+			return nil
+		}
+	}
+	return nil
+}
+
+// The complete program history must be a single line up to the named
+// predecessor. A retry may have exactly one already saved replacement.
+func (self *programStandingView) draftVersion(request *ProgramTemplateRequest) (*ProgramVersion, error) {
+	id := *request.EntryId
+	if self.current == nil || self.unproved(id) != "" {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
+	remaining := len(self.versions)
+	for v := self.current; v != nil; v = self.versions[*v.Replaces] {
+		remaining--
+		if v.Replaces == nil || remaining <= 0 {
+			break
+		}
+	}
+	if remaining != 0 {
+		return nil, ErrProgramVersionConflict
+	}
+	if self.current.EntryId != id {
+		if request.Pending == nil || *request.Pending == (Id{}) || request.PreviewSha256 == "" || self.current.Replaces == nil ||
+			*self.current.Replaces != id || self.current.Source != RecordSourceApprover {
+			return nil, ErrProgramVersionConflict
+		}
+	} else if request.Pending != nil {
+		return nil, ErrProgramVersionConflict
+	}
+	return self.versions[id], nil
+}
+
+// Authenticate the idle schedule independently of the definition's
+// current recipient. Turning drafts off must not need a new quote for
+// the model the person is removing.
+func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemplateDraftChange, record *SidecarRecord, vault Id) error {
+	catalog, err := programScheduleVersions(ctx, record, vault)
+	if err != nil {
+		return err
+	}
+	program := change.version.Program
+	selection, head, err := catalog.selectProgram(program.Id, record.writer.sidecarId, vault)
+	if err != nil {
+		return err
+	}
+	if head == nil || !templateDraftIdle(head.body.GetLastOutcome()) || head.body.GetState() != programScheduleStateActive ||
+		len(head.body.GetNarrowedScopeJson()) != 0 {
+		return ErrProgramStandingNotCovered
+	}
+	selected := program.Template.Selection
+	activation := catalog.draftActivation(head)
+	approval := recordIdOf(head.body.GetApprovalId())
+	runner := recordIdOf(head.body.GetRunnerSidecarId())
+	if activation == nil || runner == (Id{}) || approval == (Id{}) || recordIdOf(head.body.GetScheduleId()) != selected.ScheduleId {
+		return ErrProgramStandingNotCovered
+	}
+	canonical, err := self.program.TemplateHost.TemplateDecision(ctx, runner, activation.entryId, approval)
+	if err != nil {
+		return err
+	}
+	action := ApprovalActionId(approval, canonical)
+	if !bytes.Equal(action[:], activation.actionId) {
+		return ErrProgramStandingNotCovered
+	}
+	prior, err := ParseProgramScheduleAction(canonical, &self.actions)
+	if err != nil {
+		return err
+	}
+	scope := prior.Schedule
+	digest, err := ProgramManifestSha256(program)
+	if err != nil || programStandingCovers(approval, prior, head.body) != "" || scope.ProgramId != program.Id ||
+		scope.Trigger != selected.Schedule || scope.Zone != selected.Zone || scope.ManifestSha256 != digest ||
+		scope.PauseLimitMinutes != head.body.GetPauseLimitMinutes() || scope.CatchUpMinutes != head.body.GetCatchUpMinutes() ||
+		!program.matchesTemplateApproval(prior.Template) {
+		return ErrProgramStandingNotCovered
+	}
+	change.selection = selection
+	change.prior = prior
+	change.canonical = bytes.Clone(canonical)
+	change.preview = &ProgramTemplatePreview{
+		DraftChange: true, ProgramId: &program.Id, PreviousEntryId: &change.version.EntryId, ScheduleId: &scope.ScheduleId,
+		ScheduleEntryId: &selection.predecessor, PriorAction: fmt.Sprintf("%x", action[:]),
+		Template: "evals", Name: program.Name, Version: program.Template.Version, Sha256: program.Template.Sha256, Task: program.Template.Task,
+		Repository: selected.Repository, Base: selected.Base, Trigger: scope.Trigger, Zone: scope.Zone, RunnerId: runner, Runner: scope.RunnerName,
+		Model: selected.Model, RunNanoUsd: prior.RunBudget.Amount, MonthNanoUsd: prior.MonthBudget.Amount,
+	}
+	return ctx.Err()
+}
+
+// Carry signed limits and current per-agent terms into a fresh review.
+// Never substitute a worker's disclosure for the drafting recipient's.
+func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *ProgramTemplateRequest) (*programTemplateDraftChange, error) {
+	if request.Template != "evals" || !request.DraftChange || request.Update || request.ProgramId == nil || *request.ProgramId == (Id{}) ||
+		request.EntryId == nil || *request.EntryId == (Id{}) || request.ReviewerModel != "" || request.ReviewerQuote != "" ||
+		request.Trigger != "" || request.Zone != "" || request.Repository != "" {
+		return nil, ErrProgramInvalid
+	}
+	if self.program.TemplateHost == nil {
+		return nil, ErrProgramTemplateUnavailable
+	}
+	record, store, err := self.open()
+	if err != nil {
+		return nil, err
+	}
+	vault, err := store.readableVault()
+	if err != nil {
+		return nil, err
+	}
+	view, err := store.standingView(ctx, *request.ProgramId)
+	if err != nil {
+		return nil, err
+	}
+	version, err := view.draftVersion(request)
+	if err != nil {
+		return nil, err
+	}
+	program := version.Program
+	if !program.canChangeTemplateDrafts() {
+		return nil, ErrProgramStandingNotCovered
+	}
+	change := &programTemplateDraftChange{request: *request, version: version, saved: view.current.EntryId != version.EntryId}
+	if err := self.draftScope(ctx, change, record, vault); err != nil {
+		return nil, err
+	}
+	// A health-only successor can carry the exact same approved manifest.
+	// No changed, skipped or missing program may intervene.
+	for current := version; ; current = view.versions[*current.Replaces] {
+		if current == nil {
+			return nil, ErrProgramStandingHistoryUnproved
+		}
+		digest, err := ProgramManifestSha256(current.Program)
+		if err != nil || digest != change.prior.Schedule.ManifestSha256 {
+			return nil, ErrProgramStandingNotCovered
+		}
+		if current.EntryId == change.prior.Schedule.ProgramEntryId {
+			break
+		}
+		if current.Replaces == nil {
+			return nil, ErrProgramStandingNotCovered
+		}
+	}
+	preview := change.preview
+	repo, err := self.program.TemplateHost.TemplateRepository(ctx, preview.Repository, preview.Task)
+	if err != nil {
+		return nil, err
+	}
+	if repo == nil || repo.RunnerId != preview.RunnerId || repo.Runner != preview.Runner {
+		return nil, ErrProgramTemplateUnavailable
+	}
+	if err := program.checkedTemplateReceipt(ctx, repo); err != nil {
+		return nil, err
+	}
+	preview.Drafts, err = self.quoteDrafts(repo, preview.Template, request.DraftModel)
+	if err != nil {
+		return nil, err
+	}
+	terms := *change.prior
+	template := *terms.Template
+	template.Drafts = preview.Drafts
+	terms.Template = &template
+	checked, err := self.resolvedReviewers(ctx, view.current, &terms, programReviewFile, nil)
+	if err != nil {
+		return nil, err
+	}
+	preview.Reviewers = map[string]ProgramStandingReviewer{}
+	for _, agent := range checked.Agents {
+		preview.Reviewers[agent.Name] = agent.Reviewer
+	}
+	preview.CanInstall = request.DraftModel != program.Template.Selection.DraftModel || !reflect.DeepEqual(preview.Drafts, change.prior.Template.Drafts)
+	if err := self.hashTemplatePreview(preview); err != nil {
+		return nil, err
+	}
+	proposed := program.clone()
+	selected := proposed.Template.Selection
+	selected.DraftChange = true
+	selected.DraftModel = request.DraftModel
+	selected.PreviewSha256 = preview.PreviewSha256
+	selected.Original = proposed.templateOrigin()
+	if proposed.Validate(&self.program) != nil || !proposed.canChangeTemplateDrafts() {
+		return nil, ErrProgramInvalid
+	}
+	if change.saved && (!self.sameDraftProgram(view.current.Program, proposed) || request.PreviewSha256 != preview.PreviewSha256) {
+		return nil, ErrProgramVersionConflict
+	}
+	if err := store.checkReadVault(ctx, vault); err != nil {
+		return nil, err
+	}
+	change.proposed = proposed
+	return change, ctx.Err()
+}
+
+// Compare the complete sealed definition, including private preferences,
+// with a single representation for omitted empty lists.
+func (self *ProgramStanding) sameDraftProgram(left, right *Program) bool {
+	if left == nil || right == nil {
+		return false
+	}
+	a, err := programBodyOf(left, nil, &self.program)
+	if err != nil {
+		return false
+	}
+	b, err := programBodyOf(right, nil, &self.program)
+	return err == nil && proto.Equal(a, b)
+}
+
+// Compare every signed term except the new identity, the explicit draft
+// card and the human-readable description of the changed manifest.
+func (self *programTemplateDraftChange) covers(standing *ProgramStanding, review *ProgramStandingReview) bool {
+	approval := *review.Approval
+	expected := self.proposed.templateApproval()
+	expected.Drafts = self.preview.Drafts
+	digest, err := ProgramManifestSha256(self.proposed)
+	if err != nil || !reflect.DeepEqual(expected, approval.Template) || digest != approval.Schedule.ManifestSha256 ||
+		review.selection == nil || *review.selection != self.selection || !standing.sameDraftProgram(review.Version.Program, self.proposed) {
+		return false
+	}
+	approval.Schedule.ProgramEntryId = self.prior.Schedule.ProgramEntryId
+	approval.Schedule.ManifestSha256 = self.prior.Schedule.ManifestSha256
+	approval.Template = self.prior.Template
+	approval.Widens = self.prior.Widens
+	action, err := NewProgramScheduleAction(&approval, &standing.actions)
+	return err == nil && bytes.Equal(action.Bytes, self.canonical)
+}
+
+// The gate can only replace the idle schedule selected above. Its ordinary
+// effect preserves the last run, outcome, time and the next due clock.
+func (self *ProgramStanding) changeTemplateDrafts(ctx context.Context, request *ProgramTemplateRequest) (*ProgramTemplateResult, error) {
+	change, err := self.reviewTemplateDrafts(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	if request.PreviewSha256 != change.preview.PreviewSha256 || !change.preview.CanInstall {
+		return nil, ErrProgramVersionConflict
+	}
+	if !change.saved {
+		record, store, err := self.open()
+		if err != nil {
+			return nil, err
+		}
+		if err := store.checkReadVault(ctx, change.selection.vaultId); err != nil {
+			return nil, err
+		}
+		ref, err := store.Put(ctx, &ProgramPutArgs{Program: change.proposed, Replaces: &change.version.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+		if err != nil {
+			return nil, err
+		}
+		if err := record.Land(ctx, []*RecordEntryRef{ref}); err != nil {
+			return nil, err
+		}
+	}
+	review, err := self.Rereview(ctx, change.canonical)
+	if err != nil {
+		return nil, err
+	}
+	review.selection = &change.selection
+	review.draftChange = change
+	if request.Pending != nil {
+		review.pending = *request.Pending
+	}
+	result := &ProgramTemplateResult{DraftChange: true, Program: change.proposed.Id, Schedule: change.prior.Schedule.ScheduleId}
+	if _, err := self.File(ctx, review); err != nil {
+		if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
+			if review.pending != (Id{}) && pending.ApprovalId != review.pending {
+				return nil, ErrProgramVersionConflict
+			}
+			result.Pending = pending.ApprovalId.String()
+			return result, nil
+		}
+		return nil, err
+	}
+	return result, nil
+}

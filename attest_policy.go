@@ -155,6 +155,8 @@ type ComputePolicy struct {
 	Support json.RawMessage `json:"support,omitempty"`
 	// The cumulative signed bench counts used with this release's own prices.
 	Tags *PickerResults `json:"tags,omitempty"`
+	// The withdrawals each device matches on its own, even after expiry (§43.14).
+	FeaturedDelistings json.RawMessage `json:"featured_delistings,omitempty"`
 	// Per provider, chip identities a custody registry vouches for: a match labels the instance A2.
 	Custody []*ComputePolicyCustody `json:"custody"`
 	// Refused whatever else passes.
@@ -943,6 +945,7 @@ func (self *ComputePolicy) check(settings *AttestSettings) error {
 		self.checkDisclosures,
 		self.checkCustody,
 		self.checkRevoked,
+		self.checkFeaturedDelistings,
 	}
 	for _, check := range checks {
 		if err := check(settings); err != nil {

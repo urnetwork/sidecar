@@ -77,20 +77,32 @@ type ProgramEvalDraftPlan struct {
 	settings ProgramSettings
 	source   []ProgramEvalTask
 	held     []ProgramEvalTask
+	power    templateEvalPower
 }
 
 // A preview counts the added measurement runs before the program requests budget approval.
 // The ordinary arms include the as-written source runs, so those are never charged twice.
 type ProgramEvalDraftPreview struct {
-	DraftSessions  int      `json:"draftSessions"`
-	AdditionalRuns int      `json:"additionalRuns"`
-	DraftedFrom    []string `json:"draftedFrom"`
-	MeasuredOn     []string `json:"measuredOn"`
+	PlannedDeviation float64  `json:"plannedDeviation"`
+	Minimum          float64  `json:"minimum"`
+	MinimumPoints    int      `json:"minimumPoints"`
+	Conservative     bool     `json:"conservative"`
+	Margin           float64  `json:"margin"`
+	DraftSessions    int      `json:"draftSessions"`
+	AdditionalRuns   int      `json:"additionalRuns"`
+	DraftedFrom      []string `json:"draftedFrom"`
+	MeasuredOn       []string `json:"measuredOn"`
 }
 
 // Off leaves every task with the original arms, without a drafting call. Enabled runs sample
 // without replacement independently of repository order, task names and hidden outcomes.
 func NewProgramEvalDraftPlan(tasks []ProgramEvalTask, rule, model string, settings *ProgramSettings) (*ProgramEvalDraftPlan, error) {
+	return newProgramEvalDraftPlan(tasks, rule, model, settings, templateEvalCell{}, nil)
+}
+
+// The trusted suite can supply an independently verified, matched pilot.
+// The drafting model and its source tasks never stand in for the evaluator.
+func newProgramEvalDraftPlan(tasks []ProgramEvalTask, rule, model string, settings *ProgramSettings, cell templateEvalCell, pilot *templateEvalPilot) (*ProgramEvalDraftPlan, error) {
 	if settings == nil {
 		settings = DefaultProgramSettings()
 	}
@@ -105,7 +117,11 @@ func NewProgramEvalDraftPlan(tasks []ProgramEvalTask, rule, model string, settin
 		seen[task.Name] = true
 	}
 	plan := &ProgramEvalDraftPlan{model: model, rule: rule, settings: *settings, held: slices.Clone(tasks)}
+	if cell.Runs != settings.EvalRunCount {
+		pilot = nil
+	}
 	if model == "" {
+		plan.power = templateMinimumEffect(cell, plan.held, pilot)
 		return plan, nil
 	}
 	count := len(tasks) / 4
@@ -122,12 +138,19 @@ func NewProgramEvalDraftPlan(tasks []ProgramEvalTask, rule, model string, settin
 	}
 	plan.source = plan.held[:count:count]
 	plan.held = plan.held[count:]
+	plan.power = templateMinimumEffect(cell, plan.held, pilot)
 	return plan, nil
 }
 
 // The report names both populations so reviewers can reproduce the split.
 func (self *ProgramEvalDraftPlan) Preview() ProgramEvalDraftPreview {
-	preview := ProgramEvalDraftPreview{}
+	preview := ProgramEvalDraftPreview{
+		Minimum:          self.power.minimum,
+		MinimumPoints:    self.power.points,
+		Conservative:     self.power.conservative,
+		PlannedDeviation: self.power.deviation,
+		Margin:           self.settings.EvalMargin,
+	}
 	for _, task := range self.source {
 		preview.DraftedFrom = append(preview.DraftedFrom, task.Name)
 	}
@@ -312,9 +335,6 @@ func (self *ProgramEvalDraft) Compare(grades []ProgramEvalDraftGrade) (*ProgramE
 			}
 		}
 	}
-	if len(clusters) < 2 {
-		return nil, ErrProgramEvalEvidence
-	}
 	n := float64(len(grades))
 	gain := (sums[1] - sums[0]) / n
 	variance := 0.0
@@ -325,13 +345,22 @@ func (self *ProgramEvalDraft) Compare(grades []ProgramEvalDraftGrade) (*ProgramE
 		}
 		variance += total * total
 	}
-	half := 1.96 * math.Sqrt(variance*float64(len(clusters))/float64(len(clusters)-1)) / n
+	half := 0.0
+	if len(clusters) >= 2 {
+		half = 1.96 * math.Sqrt(variance*float64(len(clusters))/float64(len(clusters)-1)) / n
+	}
 	low, high := sums[0], sums[0]
 	for _, value := range sums[2:] {
 		low, high = min(low, value), max(high, value)
 	}
 	report := &ProgramEvalDraftReport{Preview: plan.Preview(), Scope: self.scope, Gain: gain, Low: gain - half, High: gain + half, WordingSpread: (high - low) / n, Summary: fmt.Sprintf("Drafted from %d tasks, measured on %d", len(plan.source), len(plan.held))}
+	if len(clusters) < 2 {
+		report.Low = -1
+		report.High = 1
+	}
 	switch {
+	case len(plan.held) <= 8 || len(clusters) < 2 || plan.power.minimum > 1:
+		report.Verdict = "no detectable difference"
 	case report.Low > plan.settings.EvalMargin && gain > report.WordingSpread:
 		report.Verdict = "helps"
 		report.ProposedRule = self.text

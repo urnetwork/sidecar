@@ -110,6 +110,24 @@ func testProgramRunnerHeader(t *testing.T, auth RecordAuthView, runner, sponsor 
 		header.Kind = uint32(kind)
 		verify(runner, false)
 	}
+	// A single sealed predecessor reference lets the verified writer
+	// present an observation for full replay on the same sponsor vault.
+	header.Kind = uint32(RecordKindProgram)
+	header.Content = []*protocol.ContentRef{{RepoId: vault.Bytes(), ObjectId: NewId().Bytes(), Commitment: make([]byte, sha256.Size)}}
+	verify(runner, allowed)
+	verify(sponsor, false)
+	arrival.StreamSidecarId = sponsor.sidecarId
+	verify(runner, false)
+	arrival.StreamSidecarId = runner.sidecarId
+	header.Content[0].RepoId = NewId().Bytes()
+	verify(runner, false)
+	header.Content[0].RepoId = vault.Bytes()
+	header.Source = uint32(RecordSourceApprover)
+	verify(runner, false)
+	header.Source = uint32(RecordSourceObserved)
+	header.Kind = uint32(RecordKindProgramShare)
+	verify(runner, false)
+
 }
 
 // Remove one right at a time without changing the signed admission or the

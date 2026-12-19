@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -46,13 +47,14 @@ type ProgramTemplateDelivery struct {
 
 // The vault and run receipts. A pending approval has no schedule entry or branch.
 type ProgramTemplateResult struct {
-	Program  Id     `json:"program"`
-	Schedule Id     `json:"schedule"`
-	Pending  string `json:"pending,omitempty"`
-	Branch   string `json:"branch,omitempty"`
-	Parked   bool   `json:"parked"`
-	Draft    bool   `json:"draft"`
-	Findings int    `json:"findings"`
+	DraftChange bool   `json:"draft_change,omitempty"`
+	Program     Id     `json:"program"`
+	Schedule    Id     `json:"schedule"`
+	Pending     string `json:"pending,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	Parked      bool   `json:"parked"`
+	Draft       bool   `json:"draft"`
+	Findings    int    `json:"findings"`
 }
 
 // The install's own choices form part of the comparison, including later changes to scope.
@@ -93,7 +95,10 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	if !confirmed {
 		return nil, ErrProgramConfirmationRequired
 	}
-	preview, program, previous, err := self.planTemplate(ctx, request)
+	if request != nil && request.DraftChange {
+		return self.changeTemplateDrafts(ctx, request)
+	}
+	preview, program, previous, err := self.planTemplate(ctx, request, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +113,7 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 		return nil, err
 	}
 	selected := &ProgramTemplateSelection{
-		Repository: preview.Repository, Base: preview.Base, Zone: preview.Zone, Schedule: preview.Trigger, Model: preview.Model,
+		DraftModel: request.DraftModel, Repository: preview.Repository, Base: preview.Base, Zone: preview.Zone, Schedule: preview.Trigger, Model: preview.Model,
 		PreviewSha256: preview.PreviewSha256, ScheduleId: NewId(), Update: request.Update,
 	}
 	selected.Files = preview.installPaths()
@@ -169,6 +174,10 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	}
 	if digest, err := ProgramManifestSha256(program); err != nil || digest != review.Approval.Schedule.ManifestSha256 {
 		return nil, ErrProgramVersionConflict
+	}
+	if !preview.matchesReviewers(review.Approval) || review.Approval.Template == nil || !reflect.DeepEqual(preview.Drafts, review.Approval.Template.Drafts) ||
+		review.Approval.RunBudget.Amount != preview.RunNanoUsd || review.Approval.MonthBudget.Amount != preview.MonthNanoUsd {
+		return nil, ErrProgramStandingNotCovered
 	}
 	result := &ProgramTemplateResult{Program: program.Id, Schedule: selected.ScheduleId}
 	filed, err := self.File(ctx, review)

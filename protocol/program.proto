@@ -25,6 +25,7 @@ message ProgramBody {
   string starting_prompt = 18;  // prompt kind only, after whole-text record redaction (QD-1841, QD-2047)
   uint64 deadline_seconds = 19;  // QD-2046, from a program run's start
   uint64 item_deadline_seconds = 20;  // QD-2046, per item of an open-ended program
+  bytes template_health_json = 21;  // QD-2093, sealed check history for kind 4 alone
 }
 
 message ProgramAgentBody {

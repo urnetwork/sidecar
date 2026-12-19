@@ -705,5 +705,24 @@
         ]
       }
     ]
+  },
+  {
+    "id": "import:enclave",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "An import runs someone else's skills in an enclave of your own, with your network's internet. In this version it can read your repos and history, and asks before it reads your mail, calendar, services or private files, and before it writes or sends.",
+        "exposed": [
+          "The people who made the skills decide what they do. In this version their tools can read your repos and history, as your other enclaves' can, and your mail, calendar, connected services and private files each time you approve. The import has your network's internet, so whatever it reads could leave. A pull request it makes reaches the repository's host after your tap. The model's provider receives what the import sends it, under the model's label, as for any model."
+        ],
+        "private": [
+          "URnetwork's servers never see the skills, their runs or what you ask them. Its code never runs on your devices. It holds no password or key of yours."
+        ]
+      }
+    ]
   }
 ]
