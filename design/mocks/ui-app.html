@@ -293,7 +293,7 @@ figure.shot figcaption .src{display:block;color:var(--muted);font-size:12px;marg
   <p class="meta">The questions these screens raise, each with a recommended answer, are at the end of this page and in DESIGN-UI.md. Captions name the design sections each screen follows: DESIGN for DESIGN.md, COMPUTE for DESIGN-COMPUTE.md.</p>
   <div class="tabstrip"><a href="#accounts-devices-closed">Android · Closed</a><span>Connect · Account · Leaderboard · Support</span><a href="#accounts-devices-open">Open</a><b>Connect · Burner · Bot · Support · Account</b></div>
   <nav class="toc" aria-label="Sections">
-    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#questions">Questions</a>
+    <a href="#connect">Connect</a><a href="#burner">Burner</a><a href="#bot">Bot</a><a href="#support">Support</a><a href="#account">Account</a><a href="#names">Names &amp; sign-in (8)</a><a href="#team">Account › Team</a><a href="#bridge">Account › Bridge</a><a href="#console">Console</a><a href="#list-layouts">List sizes</a><a href="#mail-records">Mail records</a><a href="#overruns">Provider overruns</a><a href="#google-plan">Google AI plans</a><a href="#parallel">Parallel work</a><a href="#deadlines">Deadlines and delivery</a><a href="#threads">Left open</a><a href="#privacy">Private input and history</a><a href="#harness-setup">Setup and repair</a><a href="#files">Open and edit files</a><a href="#picker">Choosing a model</a><a href="#templates">Program templates</a><a href="#strength">Harness strength</a><a href="#imports">Skills and imports</a><a href="#block-wizard">Block Wizard</a><a href="#readers">Who reads your work</a><a href="#seller">Machine holders</a><a href="#refine">Refining runs</a><a href="#plans">Plans and credits</a><a href="#review">Independent review</a><a href="#prompt-cache">Prompt caching</a><a href="#launch-choices">Calendar, machines and program files</a><a href="#attached-work">Attached sessions</a><a href="#accounts-devices">Accounts, Teams and Android</a><a href="#mail-safety">Mail actions and device fill</a><a href="#support-notice">Before contacting support</a><a href="#programs">Programs and sharing</a><a href="#storage">Storage and moves</a><a href="#questions">Questions</a>
   </nav>
 </div>
 <style>
@@ -12513,6 +12513,583 @@ scan → brief · message</code>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
 <figcaption><small>BR5 · UI-23 · COMPUTE §29, DESIGN §§7.8 and 13.7</small><strong id="programs-routes-title">Sign-in and who pays</strong>The default route requires sign-in. Under Ask a visitor can decline. Under Required a visitor must agree and have data to spend.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="tab examples" id="storage">
+<header>
+<h2>Storage and moves</h2>
+<p>Compare local storage with a hosted store, then follow a move. Sample values and notices show what stays on a device and when it is safe to free space.</p>
+</header>
+<div class="ex-shell">
+<nav class="ex-choices" aria-label="Storage and moves">
+<a href="#storage-burner"><b>ST1</b>Bar over Burner</a>
+<a href="#storage-bot"><b>ST1</b>Bar over Bot</a>
+<a href="#storage-sync"><b>ST2</b>Footer and notices</a>
+<a href="#storage-island"><b>ST3</b>On this device</a>
+<a href="#storage-missing"><b>ST3</b>Restored without keys</a>
+<a href="#storage-nas"><b>ST3</b>With a store indexer</a>
+<a href="#storage-browser"><b>ST3</b>Web app</a>
+<a href="#storage-pro"><b>ST3</b>Local Pro</a>
+<a href="#storage-hosted"><b>ST3</b>Storage on credits</a>
+<a href="#storage-cap"><b>ST4</b>Space for the store</a>
+<a href="#storage-cache"><b>ST4</b>Space on this phone</a>
+<a href="#storage-export"><b>ST5</b>Sealed export</a>
+<a href="#storage-indexer"><b>ST6</b>Choose a holder</a>
+<a href="#storage-join"><b>ST7</b>Join before moving</a>
+<a href="#storage-wait"><b>ST7</b>Other device must admit</a>
+<a href="#storage-cancel"><b>ST7</b>A different number</a>
+<a href="#storage-move"><b>ST7</b>Preview the move</a>
+<a href="#storage-clash"><b>ST8</b>Two copies of Notes</a>
+<a href="#storage-settings"><b>ST9</b>Settings · 2 of 2</a>
+<a href="#storage-transfer"><b>ST10</b>Move in progress</a>
+<a href="#storage-resume"><b>ST10</b>Connection lost</a>
+<a href="#storage-verify"><b>ST10</b>Check before freeing</a>
+<a href="#storage-done"><b>ST11</b>Moved and checked</a>
+<a href="#storage-remote"><b>ST12</b>Move a different device</a>
+<a href="#storage-upgrade"><b>ST13</b>First hosted move</a>
+<a href="#storage-cancelled"><b>ST14</b>Chosen downgrade</a>
+<a href="#storage-lapse"><b>ST14</b>Payment didn’t go through</a>
+<a href="#storage-change"><b>ST14</b>Older copy on local Pro</a>
+<a href="#storage-suspended"><b>ST14</b>Suspended compute account</a>
+<a href="#storage-remove"><b>ST15</b>Stop holding storage</a>
+<a href="#storage-import"><b>ST16</b>Restore a sealed export</a>
+<a href="#storage-reserve"><b>ST17</b>Provider enclave reserve</a>
+</nav>
+<div aria-live="polite">
+<figure class="ex-sheet" id="storage-burner" aria-labelledby="storage-burner-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Burner</h3>
+<div class="ex-chunk">
+<div class="ex-row"><span>Move 1.2 GB to nas<small>Your other devices use this store.</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#storage-join">Review move</a></div>
+</div>
+<div class="ex-row"><span>All inboxes<small>Today · 12 unread</small></span></div>
+<div class="ex-row"><span>Shopping<small>3 new</small></span></div>
+<div class="ex-row"><span>Personal<small>2 new</small></span></div>
+<small>nas is offline · 12 changes waiting</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST1 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-burner-title">Bar over Burner</strong>The bar stays above this tab while content lives outside the current store. Sync status stays at the foot.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-bot" aria-labelledby="storage-bot-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>Studio</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Bot</h3>
+<div class="ex-chunk">
+<div class="ex-row"><span>Move 1.2 GB to nas<small>Your other devices use this store.</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#storage-join">Review move</a></div>
+</div>
+<div class="ex-row"><span>Morning brief<small>Comparing releases</small></span><b>Working</b></div>
+<p>I found two new releases. I’ll check their notes.</p>
+<small>nas is offline · 12 changes waiting</small>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST1 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-bot-title">Bar over Bot</strong>The bar stays above this tab while content lives outside the current store. Sync status stays at the foot.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-sync" aria-labelledby="storage-sync-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Storage status</h3>
+<div class="ex-chunk">
+<h4>Waiting to sync</h4>
+<div class="ex-row"><span>12 changes waiting for nas</span></div>
+<div class="ex-row"><span>nas is offline · 12 changes waiting</span></div>
+</div>
+<div class="ex-chunk">
+<h4>Storage full on nas</h4>
+<p>You can read and delete items or change settings. New mail waits with senders. New files, mail and history need room.</p>
+<div class="ex-ops"><a class="ex-main" href="#storage-cap">Change cap</a></div>
+</div>
+<p>On another device, ask the owner of nas to make room.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST2 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-sync-title">Footer and notices</strong>Remove the footer when caught up. Show no migration bar for a sync delay.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-island" aria-labelledby="storage-island-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Storage</h3>
+<span class="ex-tag ex-ok">Community</span>
+<h4>On this device</h4>
+<div class="ex-row"><span>Used<small>17 GiB free</small></span><b>1.2 GiB</b></div>
+<p>Your data lives on your devices, and in your phone’s encrypted backup with Apple or Google if backup is on.</p>
+<div class="ex-row"><span>Include in this phone’s backup<small>Sealed copies · keys depend on keychain backup</small></span><b>On</b></div>
+<div class="ex-row"><span>Store cap</span><b>No cap</b></div>
+<div class="ex-row"><span>Paired devices</span><b>1</b></div>
+<div class="ex-ops"><a class="ex-main" href="#storage-indexer">Choose a store indexer</a><a href="#pairing-list">Paired devices</a><a href="#storage-export">Export</a><a href="#storage-import">Import</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST3 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-island-title">On this device</strong>This island holds its own copy. A paired phone accesses services without merging stores.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-missing" aria-labelledby="storage-missing-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Storage</h3>
+<span class="ex-tag ex-hold">Locked</span>
+<p>This phone’s storage came back from its backup, but its keys didn’t. Your recovery brings them back. Without it, this storage can’t be read.</p>
+<p>Keep this copy until you can recover access. A new sign-in alone won’t unlock it.</p>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST3 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-missing-title">Restored without keys</strong>No successful restore, pairing or destructive cleanup is implied when the keys are unavailable.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-nas" aria-labelledby="storage-nas-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Storage</h3>
+<h4>On nas, your store indexer</h4>
+<div class="ex-row"><span>Used<small>12 GiB available under cap</small></span><b>84 GiB</b></div>
+<div class="ex-row"><span>This phone’s cache<small>1.2 GiB kept offline</small></span><b>2 GiB cap</b></div>
+<p>nas is offline · 12 changes waiting</p>
+<div class="ex-ops"><a class="ex-main" href="#storage-cache">Cache settings</a><a href="#storage-indexer">Store indexer</a><a href="#storage-export">Export</a><a href="#storage-import">Import</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST3 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-nas-title">With a store indexer</strong>Show the holder, cache and offline changes separately.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-browser" aria-labelledby="storage-browser-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Storage</h3>
+<h4>In this browser</h4>
+<p>This copy belongs to this browser. Clearing site data can remove it.</p>
+<div class="ex-row"><span>Storage used</span><b>82 MiB</b></div>
+<p>Use the desktop or phone app to pair devices. Browser storage can’t pair.</p>
+<div class="ex-ops"><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST3 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-browser-title">Web app</strong>Keep the browser’s limitations visible. It never offers to run a store indexer or pair its local copy.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-pro" aria-labelledby="storage-pro-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Storage</h3>
+<span class="ex-tag ex-ok">Pro</span>
+<h4>On nas, your store indexer</h4>
+<div class="ex-row"><span>Used<small>No cap · 180 GiB free</small></span><b>41 GiB</b></div>
+<div class="ex-row"><span>This device<small>Changes synced</small></span></div>
+<p>Your data stays on your devices. Pro alone does not include hosted storage.</p>
+<div class="ex-ops"><span>Storage details</span><span>Choose a hosted plan</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST3 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-pro-title">Local Pro</strong>Only show ST14 when the service reports an eligible older hosted copy.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-hosted" aria-labelledby="storage-hosted-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Storage</h3>
+<span class="ex-tag ex-ok">Hosted · Team</span>
+<h4>120 GB stored</h4>
+<div class="ex-row"><span>Set aside for retention</span><b>5.92 credits</b></div>
+<p>Deleted data is kept up to 30 days before it’s gone, so its storage is set aside ahead. It comes back as stored data goes.</p>
+<div class="ex-chunk">
+<h4>New uploads paused</h4>
+<p>Add compute to continue. Everything stored stays readable.</p>
+<div class="ex-ops"><span class="ex-main">Add compute</span></div>
+</div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST3 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-hosted-title">Storage on credits</strong>Show the actual balance response to the billing role. Retention applies while copies remain on credits.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-cap" aria-labelledby="storage-cap-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Storage on nas</h3>
+<div class="ex-row"><span>No cap<small>Use available disk space</small></span><b>Default</b></div>
+<div class="ex-row"><span>Limit storage<small>84 GiB already stored</small></span><b>96 GiB</b></div>
+<p>At the limit, additions stop. You can still read, delete and change settings.</p>
+<div class="ex-ops"><span class="ex-main">Save</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST4 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-cap-title">Space for the store</strong>Only the holder changes this cap.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-cache" aria-labelledby="storage-cache-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Cache size</h3>
+<div class="ex-row"><span>On this phone<small>Default</small></span><b>2 GiB</b></div>
+<div class="ex-row"><span>Keep offline</span><b>1.2 GiB</b></div>
+<p>Synced items you used least recently go first. Things you keep offline and changes waiting to sync stay.</p>
+<div class="ex-ops"><span class="ex-main">Save</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST4 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-cache-title">Space on this phone</strong>A cache limit never becomes a limit on the network store.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-export" aria-labelledby="storage-export-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Export a copy</h3>
+<div class="ex-row"><span>Source<small>nas · Online</small></span><b>84 GiB</b></div>
+<div class="ex-row"><span>Destination<small>USB drive · Backup</small></span><b>98 GiB free</b></div>
+<p>Every repository and a manifest stay encrypted. Keep your network’s keys to import the copy.</p>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="active"></i><i class="active"></i><i class="pending"></i><i class="pending"></i></div>
+<div class="ex-row"><span>Writing<small>Resumable</small></span><b>23 GiB of 84</b></div>
+<div class="ex-ops"><span>Pause</span><a href="#storage-import">Import</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST5 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-export-title">Sealed export</strong>An export through another device requires the holder online. Exporting leaves the original intact.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-indexer" aria-labelledby="storage-indexer-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Store indexer</h3>
+<p>A computer you keep on, running ur. It keeps your network’s storage on its own disk. Other devices reach it encrypted end to end and work from what they’ve kept while it’s away.</p>
+<div class="ex-row"><span>nas<small>180 GiB free · Online</small></span><b>Choose</b></div>
+<div class="ex-row"><span>build1<small>Offline · Last seen yesterday</small></span></div>
+<div class="ex-row"><span>sam-phone<small>Can’t run in the background</small></span><b>Unavailable</b></div>
+<div class="ex-ops"><a class="ex-main" href="#storage-join">Use nas</a><span>In your own cloud</span><span>Use an eligible enclave</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST6 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-indexer-title">Choose a holder</strong>An Owner confirms on this device. Everyone else sees the current holder. A service or agent can’t approve this change.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-join" aria-labelledby="storage-join-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Join the store on nas</h3>
+<p>Compare this safety number with a device already using the store on nas.</p>
+<code>30471 90812 74312 49085
+72358 04741 58913 85302
+02192 30412 40125 61975</code>
+<p>That device must admit sam-phone before any files move.</p>
+<div class="ex-ops"><a class="ex-main" href="#storage-wait">Numbers match</a><a href="#storage-cancel">Doesn’t match</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST7 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-join-title">Join before moving</strong>Use a known pairing only when it satisfies the admission rule for the device that designated this store. Discovery alone grants no access.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-wait" aria-labelledby="storage-wait-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Waiting for nas</h3>
+<p>Approve sam-phone on a device that belongs to this store.</p>
+<span class="ex-tag ex-hold">Nothing has moved</span>
+<div class="ex-ops"><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST7 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-wait-title">Other device must admit</strong>Do not turn a comparison into an admission. The preview follows a confirmed admission.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-cancel" aria-labelledby="storage-cancel-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Couldn’t join</h3>
+<p>The safety numbers didn’t match. Nothing moved. Check both devices and start again.</p>
+<div class="ex-ops"><a class="ex-main" href="#storage-join">Try again</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST7 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-cancel-title">A different number</strong>An unsuccessful join leaves storage untouched.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-move" aria-labelledby="storage-move-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>What moves</h3>
+<div class="ex-row"><span>From<small>sam-phone</small></span><b>1.2 GB</b></div>
+<div class="ex-row"><span>To<small>nas · 180 GB free</small></span></div>
+<div class="ex-chunk">
+<div class="ex-row"><span>Mail<small>Moves first</small></span><b>0.4 GB</b></div>
+<div class="ex-row"><span>Notes<small>Needs a choice</small></span><b>0.5 GB</b></div>
+<div class="ex-row"><span>Photos<small>Stay on this device</small></span><b>0.3 GB</b></div>
+<div class="ex-row"><span>Settings<small>Needs review</small></span><b>12 KiB</b></div>
+</div>
+<div class="ex-row"><span>Direct transfer<small>Data balance</small></span><b>0 bytes</b></div>
+<div class="ex-row"><span>Clashes</span><b>2</b></div>
+<div class="ex-ops"><a class="ex-main" href="#storage-clash">Continue</a><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST7 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-move-title">Preview the move</strong>Name the destination and compare its free space with selected data. On an indirect path show the estimated charge.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-clash" aria-labelledby="storage-clash-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Notes · 1 of 2</h3>
+<div class="ex-row"><span>sam-phone<small>Edited today at 08:00</small></span><b>0.5 GB</b></div>
+<div class="ex-row"><span>nas<small>Edited yesterday at 18:00</small></span><b>0.8 GB</b></div>
+<div class="ex-chunk">
+<h4>Keep both</h4>
+<p>Add “Notes (sam-phone)” beside Notes on nas.</p>
+</div>
+<div class="ex-chunk">
+<h4>Merge</h4>
+<p>Bring the two sets of entries together. Review anything that can’t be combined.</p>
+</div>
+<div class="ex-chunk">
+<h4>Skip</h4>
+<p>Leave Notes on sam-phone until you move or delete it there.</p>
+</div>
+<div class="ex-ops"><span class="ex-off">Continue</span><span>Back</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST8 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-clash-title">Two copies of Notes</strong>Start with no choice selected. A kind without a safe merge offers Keep both or Skip only.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-settings" aria-labelledby="storage-settings-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Review settings</h3>
+<div class="ex-row"><span>Device name<small>nas → nas (sam-phone)</small></span><b>✓</b></div>
+<div class="ex-row"><span>Tag<small>design</small></span><b>✓</b></div>
+<div class="ex-row"><span>Access rule<small>Design devices can read Docs</small></span><b>✓</b></div>
+<p>Review each change. Approve the merged settings on this device.</p>
+<div class="ex-ops"><a class="ex-main" href="#storage-transfer">Sign into nas’s settings</a><span>Skip</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST9 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-settings-title">Settings · 2 of 2</strong>If you can’t write these settings, send the review to someone who can. Other repositories can move meanwhile.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-transfer" aria-labelledby="storage-transfer-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Moving to nas</h3>
+<div class="ex-row"><span>2 of 3 repositories<small>Notes</small></span><b>0.6 of 0.9 GB</b></div>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="active"></i></div>
+<div class="ex-row"><span>10 MB/s</span><b>30 seconds left</b></div>
+<div class="ex-ops"><span>Pause</span></div>
+<p>Keep this app open on your phone until it finishes.</p>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST10 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-transfer-title">Move in progress</strong>A dropped connection can resume with the bytes already moved. Background capable devices can continue with the app closed.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-resume" aria-labelledby="storage-resume-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Waiting for nas</h3>
+<div class="ex-row"><span>2 of 3 repositories<small>Notes</small></span><b>0.6 of 0.9 GB</b></div>
+<p>Reconnect to resume. The original stays on sam-phone.</p>
+<div class="ex-ops"><a class="ex-main" href="#storage-transfer">Resume</a><span>Pause</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST10 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-resume-title">Connection lost</strong>Do not clear any source object on a network failure.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-verify" aria-labelledby="storage-verify-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Checking on nas</h3>
+<div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="done"></i><i class="active"></i></div>
+<p>Checking every object. Files stay on sam-phone until the copy on nas passes.</p>
+<div class="ex-row"><span>Next<small>Free 0.9 GB on sam-phone</small></span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST10 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-verify-title">Check before freeing</strong>A verification failure keeps the source and offers Retry.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-done" aria-labelledby="storage-done-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Now on nas</h3>
+<span class="ex-tag ex-ok">3 repositories moved · 0.9 GB</span>
+<div class="ex-row"><span>Notes<small>Kept both · Notes (sam-phone)</small></span></div>
+<div class="ex-row"><span>Settings<small>Merged</small></span></div>
+<div class="ex-row"><span>Freed on sam-phone</span><b>0.9 GB</b></div>
+<div class="ex-row"><span>Photos<small>Skipped · Still on sam-phone</small></span><b>0.3 GB</b></div>
+<div class="ex-row"><span>studio-desktop<small>Needs approval here</small></span><b>Admit again</b></div>
+<div class="ex-ops"><span class="ex-main">Done</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST11 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-done-title">Moved and checked</strong>The bar stays while skipped content remains outside the store.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-remote" aria-labelledby="storage-remote-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Move from nas to build1</h3>
+<div class="ex-row"><span>Controlling from<small>sam-phone</small></span></div>
+<div class="ex-row"><span>Data path<small>nas → build1</small></span><b>Direct</b></div>
+<div class="ex-row"><span>Space on build1<small>84 GiB selected</small></span><b>95 GiB free</b></div>
+<p>Choose how to resolve clashes here. Keep nas and build1 online.</p>
+<div class="ex-ops"><span class="ex-main">Continue</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST12 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-remote-title">Move a different device</strong>Name the source and destination separately from the device controlling the move.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-upgrade" aria-labelledby="storage-upgrade-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your hosted storage is ready</h3>
+<div class="ex-row"><span>Move from nas<small>41 GB · First store</small></span></div>
+<p>This brings the devices, people and rules on nas. You’ll use nas until the move finishes. Other stores will ask you to review their settings.</p>
+<div class="ex-row"><span>Retention<small>Review credits before moving</small></span></div>
+<div class="ex-ops"><span class="ex-main">Review move</span><span>Later</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST13 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-upgrade-title">First hosted move</strong>Only a hosted plan starts this move. Local Pro alone keeps the current store.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-cancelled" aria-labelledby="storage-cancelled-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Hosted storage ends in 23 days</h3>
+<h4>41 GB to move to nas</h4>
+<p>Your hosted copy is read-only. New mail waits with senders until you move the mailbox. Move mail first.</p>
+<div class="ex-row"><span>Skipped copies<small>Deleted 24 December</small></span></div>
+<div class="ex-ops"><a class="ex-main" href="#storage-move">Move</a><span>Choose hosted storage</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST14 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-cancelled-title">Chosen downgrade</strong>An uncharged copy after a confirmed cancellation has 30 days. Warn 7 days and 1 day before the end.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-lapse" aria-labelledby="storage-lapse-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Your Pro payment didn’t go through</h3>
+<p>Your hosted storage is read-only for 84 more days, and your mail keeps arriving.</p>
+<div class="ex-row"><span>Mail<small>Up to the previous limit</small></span></div>
+<div class="ex-row"><span>Notes<small>Read-only until it moves</small></span></div>
+<div class="ex-ops"><span class="ex-main">Update payment</span><a href="#storage-move">Move</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST14 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-lapse-title">Payment didn’t go through</strong>For eligible older copies, allow 90 days. Warn 30, 7 and 1 day before the end. At the mail limit, tell the person that new mail waits with senders.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-change" aria-labelledby="storage-change-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Move your hosted copy</h3>
+<div class="ex-row"><span>Pro now uses your devices<small>41 GB to move</small></span><b>84 days left</b></div>
+<p>Choose a local destination, or switch to a plan with hosted storage. Renewing local Pro won’t restart this period.</p>
+<div class="ex-ops"><a class="ex-main" href="#storage-move">Move</a><span>Choose hosted storage</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST14 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-change-title">Older copy on local Pro</strong>This is a separate 90-day plan change for eligible uncharged copies. Show the server’s deadline, including any extension needed for a late warning.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-suspended" aria-labelledby="storage-suspended-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Hosted storage is read-only</h3>
+<span class="ex-tag ex-hold">Payment needed</span>
+<p>Stored content is scheduled for deletion on 24 December. Add compute to keep it.</p>
+<div class="ex-row"><span>Content<small>41 GB</small></span></div>
+<div class="ex-row"><span>Account settings and keys<small>Kept</small></span></div>
+<div class="ex-ops"><span class="ex-main">Add compute</span><a href="#storage-move">Move to local storage</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST14 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-suspended-title">Suspended compute account</strong>Use the current suspension and its warning deadline from the balance reply. Only the authorized billing role sees the payment warning. This is separate from the older uncharged grace periods.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-remove" aria-labelledby="storage-remove-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Stop using nas?</h3>
+<div class="ex-row"><span>Move storage to<small>build1 · another indexer</small></span></div>
+<div class="ex-row"><span>Or choose one device<small>sam-laptop</small></span></div>
+<p>With one device, each other device keeps its own changes and pairs with sam-laptop. You’ll reach one another’s services, with separate stores.</p>
+<div class="ex-ops"><span class="ex-main">Review move</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST15 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-remove-title">Stop holding storage</strong>Review the destination first. Removing a store indexer starts a move.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-import" aria-labelledby="storage-import-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Restoring an export</h3>
+<div class="ex-row"><span>From<small>USB drive · 20 Nov</small></span><b>84 GiB</b></div>
+<div class="ex-row"><span>Into<small>Current store · nas</small></span></div>
+<div class="ex-row"><span>If you keep both<small>Notes (export 20 Nov)</small></span></div>
+<p>Your original export stays on the USB drive.</p>
+<div class="ex-ops"><span class="ex-main">Review what moves</span><span>Cancel</span></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST16 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-import-title">Restore a sealed export</strong>The restore bar stays until completion or cancellation. Never free or change the export itself.</figcaption>
+</figure>
+<figure class="ex-sheet" id="storage-reserve" aria-labelledby="storage-reserve-title">
+<div class="ex-art">
+<div class="ex-bar"><span>9:41</span><i aria-hidden="true"></i></div>
+<div class="ex-rail"><span>‹  Storage</span><span>URnetwork</span></div>
+<div class="ex-view">
+<h3>Storage on Hippius ends in 6 days</h3>
+<div class="ex-row"><span>Now<small>Using the reserve</small></span></div>
+<div class="ex-row"><span>After the reserve<small>72 hours of grace</small></span></div>
+<p>Pay or move your data before the deadline. If you don’t, the provider deletes the disk after the final warnings.</p>
+<div class="ex-ops"><span class="ex-main">Add compute</span><a href="#storage-move">Move</a></div>
+</div>
+<div class="ex-home" aria-hidden="true"></div>
+</div>
+<figcaption><small>ST17 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-reserve-title">Provider enclave reserve</strong>This is the provider enclave’s disk countdown. It does not apply to your own cloud account or the hosted credit plan.</figcaption>
 </figure>
 </div>
 </div>
