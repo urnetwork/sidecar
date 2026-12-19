@@ -8611,7 +8611,9 @@ acl.proto numbers `AclAutogroup` and `AclAction` from 1 in the order the lists a
 
 ### 8.5 Policy document and worked examples
 
-**Program sharing (QD-1521).** In the `compute_policy` feature, an Owner or Admin sets the compute block’s `programs.share` to `anyone` (default), `team` or `off`. Devices, sockets and DNS read the same projection. QD-1521 specifies `AclComputeRows.programs_share` at 8, with 0 reading as anyone, 1 anyone, 2 team and 3 off. This was ahead of the pinned declaration, which ended at 7. The current `protocol/acl.proto` declares field 8. Under `off` refuse kind 28 and registration and withdraw active shares. A verified zone with sharing enabled answers its wildcard and each Team scope’s wildcard even when no other service is published. Apply on the first set, config sync and hourly refresh. DNS does not follow listeners. A name without a listener finds no service.
+**Program sharing (QD-1521, QD-1849).** An Owner or Admin sets `programs.share` in the compute block. Devices, sockets and DNS use the same projection, `AclComputeRows.programs_share` (field 8). A personal network or a Team without `compute_policy` uses `anyone`. In a verified policy, 0 (omitted) and 1 mean `anyone` signed in to URnetwork, 2 means `team` members only, and 3 and every unknown value mean `off`. Under `off`, refuse kind 28 and share registration, withdraw active shares and leave wildcards to grants. A device without a compiled head at the verified pin, including a held or forked log, refuses kind 28 and serves no share.
+
+A verified zone with sharing enabled answers its wildcard and each Team scope’s wildcard even when no other service is published. Apply on the first set, config sync and hourly refresh. DNS does not follow listeners. A name without a listener finds no service.
 
 **Enclave claims (QD-1531 and QD-1532).** Derive `tag:enclave` with `AclDerivedAtom(7, "")` and `tag:enclave-<id>` with `AclDerivedAtom(7, enclave_id)`. A sponsor’s device can compute them without a save. The compiler needs no `tagOwners` entry. The common atom identifies an enclave admission. The other atom is claimed there and readers refuse a later admission by another claimant.
 
@@ -8818,6 +8820,13 @@ message AclComputeRows {
   bool search_enabled = 5;
   uint32 search_day_max = 6;              // a network's searches a UTC day
   repeated AclComputeBudgetRow budgets = 7;
+  ProgramsShareMode programs_share = 8;
+}
+enum ProgramsShareMode {
+  PROGRAMS_SHARE_MODE_UNSPECIFIED = 0;    // the block leaves it out: anyone
+  PROGRAMS_SHARE_MODE_ANYONE = 1;
+  PROGRAMS_SHARE_MODE_TEAM = 2;
+  PROGRAMS_SHARE_MODE_OFF = 3;
 }
 message AclComputeBudgetRow {             // a cap on what its subjects are charged, in nano-USD, 0 none
   bytes subject = 1;                      // an atom, as AclRule.src_atoms holds one
