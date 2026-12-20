@@ -96,7 +96,7 @@ type fs145Fault struct {
 }
 
 // The fake TEE under the world's VMs (sidecartest.CloudFakeTee): GCP's VMs each on an Intel TDX platform of its own
-// and AWS's each on an AMD Milan chip of its own, its report signed by the family's VLEK as AWS's are, so a fault of one
+// and AWS's each on an AMD Genoa chip of its own, its report signed by the family's VLEK as AWS's are, so a fault of one
 // VM's collateral marks no other's. A fault armed (arm) goes to the next VM that quotes.
 type fs145Tee struct {
 	tee    *computetest.FakeTeeEvidence
@@ -183,7 +183,10 @@ func (self *fs145Tee) faultOf(stackId sidecar.Id) fs145Fault {
 func (self *fs145Tee) Quote(ctx context.Context, cloud string, stackId sidecar.Id, reportData [64]byte) (*sidecar.EnclaveGuestQuote, error) {
 	fault := self.faultOf(stackId)
 	if fault.plain {
-		return &sidecar.EnclaveGuestQuote{}, nil
+		// A plain VM can send text but has no report. Use the verifier's
+		// "no quote" vector. An empty answer stops the guest before enrollment
+		// and never tests the device's refusal or its cleanup of the VM.
+		return &sidecar.EnclaveGuestQuote{Evidence: []byte("no quote")}, nil
 	}
 	tee := self.tee
 	if fault.forged {
@@ -204,7 +207,7 @@ func (self *fs145Tee) Quote(ctx context.Context, cloud string, stackId sidecar.I
 	case sidecar.CloudAws:
 		measurement := self.snp
 		report, err := tee.SnpReport(&computetest.FakeSnpReportArgs{
-			Chip: machine, Family: sidecar.ComputePolicyAmdMilan, Signer: sidecar.AttestSnpSignerVlek, Measurement: &measurement,
+			Chip: machine, Family: sidecar.ComputePolicyAmdGenoa, Signer: sidecar.AttestSnpSignerVlek, Measurement: &measurement,
 			ReportData: reportData, Faults: vectors,
 		})
 		if err != nil {
