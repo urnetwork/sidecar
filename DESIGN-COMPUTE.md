@@ -23566,6 +23566,8 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 
   **Continuous domain ownership for QD-2244.** The current network must have held the active, verified custom domain continuously since at least the UTC midnight that opened the first of the 30 complete days. Re-verification starts a new interval, even for the same network. For an authorized administrator, `/mail/records` may return that interval’s start in UTC milliseconds as `MailDomain.verified_since`, including when a healthy domain’s prompt is hidden. Omit the field for non-administrators and for obscured, unverified, departed, managed or leaving domains. Verify both deployment coverage and domain ownership before accessing keys or reports. Bind both start times to the one-use review and verify them again on copy. A missing, late or changed start time blocks the offer and invalidates any prior review. Approval allows copying only the reviewed next step.
 
+- **QD-2246 · Harness route arguments in mobile bindings (§12).** Device routing uses the exported Go arguments of `DeviceLocalRpc.HarnessRoute` for RPC encoding. Keep `DeviceHarnessRouteArgs` marked `gomobile:noexport`. Only the generated `sdk/DeviceHarnessRouteArgs.java` diagnostics for skipped fields `NetworkId` and `TargetSidecarId` of type `github.com/urnetwork/connect.Id` qualify as intentional omissions for this type. Check the exact generated field records. When Go source is available, verify the declaration and its marker too. Reject a changed type, an adjacent omission or an unexpected identifier accessor. Keep the app interface, enrollment and route checks and the QD-1757 setter policy unchanged.
+
 ## Appendix C. Glossary
 
 | Term | Meaning |

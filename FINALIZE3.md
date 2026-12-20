@@ -1,28 +1,27 @@
 # FINAL-MERGE1 local delivery
 
-## Through batch 122 on December 19, 2026
+## Through batch 133 on December 19, 2026
 
-The local branches reached `sidecar@a1fe654c1`, `sdk@567d27b8d`, `server@e57b554c8`, `android@3fc5d25db`, `localizations@7f0bd1699`, `mmm@c31f06c7e`.
+The local branches reached `sidecar@b681efe2e`, `sdk@5ccfdf208`, `server@28161a57b`, `android@11dcd8c89`, `localizations@7f0bd1699`, `mmm@c31f06c7e`.
 Follow the [integration targets](INTEGRATION.md#final-merge1-integration-targets)
 and the [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1) for the affected paths.
-The branch history includes compute credit approvals, reviewer access, account and program workflows,
-operator controls, device selection, a single enclave tool registration, mail records and Android prompts.
 
-At this revision, 473 of 475 board outcomes were recorded. SSH (`enc-m14-programs-ssh`) was awaiting
-verification. The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836).
-Acceptance was pending for 133 board tracks and 234 supplemental deliveries. The workflow
-review covered prepared work that resumes when delivery dependencies clear.
+At this snapshot 473 of 475 tracks had local outcomes. SSH (`enc-m14-programs-ssh`) had passed 12
+isolated and 40 grouped rule checks. Native checks remained open. The owner deferred the provider
+adapter (`teep-m12b-provider-adapter`, QD-1836). Separate acceptance was pending for 133 board
+tracks and 247 supplemental deliveries. The queue can advance while those checks run.
 
-The modules shard passed on `5393a877f` after the eight isolated repairs. A later run at `8ad70b2ce`
-found an ACL timing failure in the hosted MCP fixture. All 48 isolated samples passed on the
-original revision and all 48 passed with the fixture correction. Use the integrated and full
-reruns to judge that change. Verify the generated extension lists against the new build constraints.
-Check the Worker service fixtures with both synthetic Stripe stores.
+Recent batches covered managed and customer-hosted SSH, the Threads Finish action, Team DNS
+confirmation and terminal text selection. Batch 133 paired the SDK and sidecar changes that distinguish
+the forwarding extension from the enrolled app and Worker. Generation and independent readback
+agreed on all 456 files before landing. Verify the five affected SDK selectors on the receiving pair.
+Then rerun the companion shard. Check the two Go-only route identifiers against QD-2246 in the
+[compute design](DESIGN-COMPUTE.md).
 
-Keep live domain changes, use of operator mailboxes and device release operations on hold.
-The guided DMARC review requires evidence that every serving intake preserved the reports for
-the complete observation window. The native coverage setting is empty by default (QD-2245).
-Check readiness separately from locally delivered code. All changes remain local. No push or release.
+The modules shard passed at `39bae7bd5` with server `26763340b`. Recheck it with the later server,
+SDK and sidecar revisions. Preserve the original hosted MCP failure, both synthetic Stripe stores
+and the independent Worker reruns. Keep guided DMARC review disabled until the operator verifies
+the complete intake window under QD-2245. All changes remain local.
 
 ## Where to resume verification
 
