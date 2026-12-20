@@ -260,3 +260,55 @@ func TestEnclaveCloudSettingsCurrentGuest(t *testing.T) {
 	_, err := server.handle(t.Context(), message)
 	testEnclaveSettingsCode(t, "stale replay", err, protocol.ErrorCode_ERR_PERMISSION_DENIED)
 }
+
+// A duplicate arriving during the final admission check cannot take the
+// opened bundle. After denial the maker can retry only the same bytes.
+func TestEnclaveCloudSettingsAdmissionRetry(t *testing.T) {
+	maker := testConfigId("retry cloud maker")
+	guest := newTestEnclaveGuestCloud(t, maker, testConfigId("retry cloud guest"))
+	takes := &testEnclaveSettingsTakes{}
+	server := guest.server(t, takes.take)
+	defer server.Close()
+	message := &SubprotocolRequest{
+		Peer:        &SubprotocolPeerIdentity{SidecarId: maker, Admission: &AclSidecar{}},
+		MessageType: protocol.MessageType_ENCLAVE_SETTINGS,
+		Body:        testEnclaveSettingsRequest(t, guest.seal(t, nil, nil)),
+	}
+	opened := false
+	open := server.open
+	server.open = func(sealed []byte) (*protocol.EnclaveProvisionBundle, error) {
+		bundle, err := open(sealed)
+		opened = err == nil
+		return bundle, err
+	}
+	server.current = func(ctx context.Context) error {
+		if !opened {
+			return nil
+		}
+		// The first request loses admission after opening. Let another
+		// admitted request arrive before the first releases its claim.
+		opened = false
+		reply, err := server.handle(ctx, message)
+		testEnclaveSettingsCode(t, "in flight", err, protocol.ErrorCode_ERR_UNAVAILABLE)
+		if reply != nil {
+			t.Fatal("acknowledged a concurrent request")
+		}
+		return ErrEnclaveDaemonUnavailable
+	}
+	reply, err := server.handle(t.Context(), message)
+	testEnclaveSettingsCode(t, "lost admission", err, protocol.ErrorCode_ERR_PERMISSION_DENIED)
+	if reply != nil || server.Taken() || len(takes.seen()) != 0 {
+		t.Fatal("took or acknowledged settings after admission ended")
+	}
+	other := *message
+	other.Body = testEnclaveSettingsRequest(t, guest.seal(t, nil, nil))
+	reply, err = server.handle(t.Context(), &other)
+	testEnclaveSettingsCode(t, "different bytes", err, protocol.ErrorCode_ERR_FAILED_PRECONDITION)
+	if reply != nil || server.Taken() || len(takes.seen()) != 0 {
+		t.Fatal("replaced the opened bundle")
+	}
+	reply, err = server.handle(t.Context(), message)
+	if err != nil || len(reply) == 0 || !server.Taken() || len(takes.seen()) != 1 {
+		t.Fatal("same bundle retry", err)
+	}
+}
