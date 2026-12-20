@@ -520,6 +520,51 @@ test('a replacement candidate gets early checks and a complete independent recov
   }
 })
 
+const pendingReview = {...done, verification: [{track: 'child', receipt: 'land-batch-1', cursor: 'a'.repeat(64)}]}
+const uncovered = {status: 'ready', owner: args.lane, idle: true, transition: 'child-plain/request-1', evidence: 'assigned idle slot and unreplayed fixture'}
+const activeReview = {status: 'running', owner: args.lane, idle: false, transition: '', evidence: 'attempt is active'}
+
+test('a drained lane resumes assigned verification without repeating delivery or unchanged work', async () => {
+  const {result, calls} = await run(lane, args, [
+    pendingReview, uncovered, {status: 'checked', evidence: 'new attempt'}, activeReview, pendingReview,
+  ])
+  assert.equal(result.results.length, 0)
+  assert.equal(result.verification.length, 1)
+  assert.equal(result.verification[0].after, activeReview)
+  assert.match(calls[1].prompt, /Read only.*--json --verification.*land-batch-1/)
+  assert.match(calls[2].prompt, /Resume only.*child.*QD-2202/)
+  assert.equal(calls.filter(c => c.phase === 'Deliver').length, 1)
+})
+
+test('recovery leaves active, unassigned and held work with its owners', async () => {
+  for (const before of [activeReview, {...uncovered, idle: false}, {...uncovered, owner: 'other'},
+    {...uncovered, status: 'blocked'}, {...uncovered, transition: ''}, {...uncovered, status: 'accepted'}]) {
+    const {calls, result} = await run(lane, args, [pendingReview, before])
+    assert.ok(calls.every(call => call.phase !== 'Deliver'))
+    assert.equal(result.verification[0].before, before)
+  }
+})
+
+test('only a released prerequisite can retry a check after a batch update', async () => {
+  const updated = {...done, verification: [{...pendingReview.verification[0], cursor: 'c'.repeat(64)}]}
+  for (const changed of [false, true]) {
+    const second = {...uncovered, transition: changed ? 'child-plain/guard-release-2' : uncovered.transition}
+    const held = {status: 'waiting', evidence: 'attempt held by guard'}
+    const {calls} = await run(lane, args, [pendingReview, uncovered, held, activeReview, updated, second,
+      ...(changed ? [held, activeReview, updated] : [])])
+    assert.equal(calls.filter(call => call.phase === 'Deliver').length, changed ? 2 : 1)
+  }
+})
+
+test('a lost verification reply is reconciled before another eligible step', async () => {
+  const next = {...done, verification: [{...pendingReview.verification[0], cursor: 'b'.repeat(64)}]}
+  const {calls, result} = await run(lane, args, [pendingReview, uncovered, timedOut(), activeReview, next, activeReview])
+  assert.match(calls[3].prompt, /Read only.*Reconcile the last attempt/)
+  assert.equal(result.verification[0].report.status, 'interrupted')
+  assert.equal(calls.filter(call => call.phase === 'Deliver').length, 1)
+  assert.equal(result.verification.length, 2)
+})
+
 test('lane delivery and evidence review distinguish failures from blocked checks', async () => {
   const {calls} = await run(lane, args, [ready, report, receipt, done])
   assert.match(calls[1].prompt, /independent failures/i)

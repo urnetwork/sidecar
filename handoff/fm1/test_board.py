@@ -87,7 +87,8 @@ class BoardTest(unittest.TestCase):
         for role in ("", "lander", "fold", "server", "android", "tip-0640", "tip-0710", "tip-1200"):
             options = ["--role", role] if role else []
             [task] = json.loads(self.dispatch("--codex", *options))
-            for phrase in ("long interruptible waits", "changed blockers", "full evidence on disk"):
+            for phrase in ("long interruptible waits", "changed blockers", "full evidence on disk",
+                           "--json --verification", "Resume verification", "actual assignments"):
                 self.assertIn(phrase, task["message"])
 
     def test_scoped_assignment(self):
@@ -330,6 +331,42 @@ class BoardTest(unittest.TestCase):
                       targets=targets, coverage="all individual, combined and final checks reviewed",
                       full="two", attempts={})
         return directory, review, write, git
+
+    def test_idle_lane_recovers_only_its_pending_members(self):
+        """A moved member still needs review when every item has left the delivery list."""
+        record(self.status, "move", "verified", "same tree")
+        folder, review, write, _ = self.local_receipt()
+        self.lane("01-old", [dict(track="child", note="Moved to lane 02")])
+        self.lane("02-active", [dict(track="head", kind="component", tracks=["head", "child"])])
+        query = ("--lane", "02-active")
+        self.assertNotIn("02-active", self.dispatch("--ready"))
+        [task] = json.loads(self.dispatch("--codex"))
+        self.assertEqual(json.loads(self.dispatch("--lane", "01-old"))["verification"], [])
+        self.assertEqual(task["task_name"], "fm1_02_active")
+        self.assertIn("child (land-batch-1)", task["message"])
+        self.assertNotIn("Queue eligible", task["message"])
+        self.assertNotIn("extra", task["message"])
+        snapshot = json.loads(self.dispatch(*query))
+        self.assertEqual(snapshot["items"], [])
+        [entry] = snapshot["verification"]
+        self.assertEqual((entry["track"], entry["receipt"]), ("child", "land-batch-1"))
+        self.assertEqual(snapshot, json.loads(self.dispatch(*query)))
+        # An empty attempt is still unresolved. Only a real change should wake a new review.
+        attempt = folder / "attempts/two"
+        attempt.mkdir(parents=True)
+        pending = json.loads(self.dispatch(*query))
+        self.assertNotEqual(pending["verification"], snapshot["verification"])
+        self.assertEqual(pending["cursor"], snapshot["cursor"])
+        review["attempts"]["two"] = dict(
+            result=write(attempt / "result.json", dict(state="finished", exit=0)),
+            log=write(attempt / "output.log", "passed"))
+        self.assertNotEqual(json.loads(self.dispatch(*query))["verification"], pending["verification"])
+        write(folder / "accepted.json", review)
+        self.assertEqual(json.loads(self.dispatch(*query))["verification"], [])
+        self.assertEqual(json.loads(self.dispatch("--codex")), [])
+        write(attempt / "output.log", "changed")
+        self.assertIn("land-batch-1", board(self.root).verification()["reconcile"])
+        self.assertEqual(json.loads(self.dispatch("--codex")), [])
 
     def test_verification_ancestry_can_unblock_source(self):
         folder, review, write, git = self.local_receipt()

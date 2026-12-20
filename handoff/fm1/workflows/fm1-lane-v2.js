@@ -15,7 +15,9 @@ const strings = {type: 'array', items: {type: 'string'}}
 const record = properties => ({type: 'object', properties, required: Object.keys(properties)})
 const string = {type: 'string'}
 const integer = {type: 'integer'}
-const snapshot = record({id: string, cursor: string, count: integer, items: {type: 'array', items: record({
+const followup = record({track: string, receipt: string, cursor: string})
+const snapshot = record({id: string, cursor: string, count: integer,
+  verification: {type: 'array', items: followup}, items: {type: 'array', items: record({
   index: integer, track: string, kind: string, tracks: strings, waitFor: strings, implementationWaitFor: strings,
 })}})
 const outcome = record({
@@ -24,6 +26,8 @@ const outcome = record({
   questionFiles: strings, ownerHolds: strings, moreWork: strings,
 })
 const proof = record({status: string, evidence: string})
+const eligibility = record({status: string, evidence: string, owner: string, idle: {type: 'boolean'}, transition: string})
+const recovery = record({status: {type: 'string', enum: ['checked', 'waiting', 'blocked']}, evidence: string})
 const results = []
 const stalled = []
 const reported = new Map()
@@ -51,7 +55,11 @@ function usable(result, schema) {
         typeof result.cursor !== 'string' || !/^[a-f0-9]{64}$/.test(result.cursor) ||
         result.count < 0 || !Array.isArray(result.items)) return false
     const tracks = result.items.flatMap(item => item?.tracks)
-    return tracks.every(validTrack) && new Set(tracks).size === tracks.length &&
+    const checks = result.verification === undefined ? [] : result.verification
+    if (!Array.isArray(checks) || !checks.every(check => validTrack(check?.track) &&
+      validTrack(check.receipt) && typeof check.cursor === 'string' && /^[a-f0-9]{64}$/.test(check.cursor))) return false
+    const all = tracks.concat(checks.map(check => check.track))
+    return tracks.every(validTrack) && new Set(all).size === all.length &&
       result.items.every(item => Number.isSafeInteger(item?.index) && item.index >= 0 &&
         item.index < result.count && validTrack(item.track) && validTrack(item.kind) &&
         hasDetails(item.tracks) && Array.isArray(item.waitFor) &&
@@ -59,7 +67,7 @@ function usable(result, schema) {
           item.implementationWaitFor.every(dep => item.waitFor.includes(dep)))))
   }
   return typeof result.status === 'string' &&
-    (schema !== proof || (typeof result.evidence === 'string' && result.evidence.trim()))
+    (![proof, eligibility, recovery].includes(schema) || (typeof result.evidence === 'string' && result.evidence.trim()))
 }
 
 async function ask(prompt, options) {
@@ -77,9 +85,46 @@ async function ask(prompt, options) {
     }
     empty++
     log(options.label + ' returned no result')
-    if (options.schema === outcome) return {status: 'interrupted'}
+    if (options.schema === outcome || options.schema === recovery) return {status: 'interrupted'}
   }
   return null
+}
+
+const verification = []
+const inspected = new Set()
+const starts = new Set()
+
+// Review each receipt change once. An idle assignment can resume without a second delivery.
+async function resumeVerification(checks) {
+  let changed = false
+  for (const {track, receipt, cursor} of checks) {
+    const key = JSON.stringify([track, receipt, cursor])
+    if (inspected.has(key)) continue
+    inspected.add(key)
+    const label = lane + ' ' + track
+    const review = `Read only. Check ${fm}/board-progress --json --verification for ${track} in ${receipt}. Confirm the member, pins, handoff, actual attempts, current assignments, processes, guards and available capacity under ${fm}/LANES.md “Resume verification”. Do not treat a pending receipt, silence or elapsed time as a release. Give the assigned lane ID under owner and set idle true only with a released slot and no matching assigned or active job elsewhere. Report ready only for an uncovered obligation assigned to lane ${lane}, with evidence of an initial start or a real transition. For transition use the stable ID of the actual obligation plus its release event. Never use a poll time, report wording or another member's progress. Check supplemental assignments separately. For an assigned guard wait, follow the existing job until a real change if independent work is exhausted and the wait limit of ${settings.waitMinutes} minutes permits it. Give the exact scope and evidence paths. Otherwise report the live owner, next event, discrepancy or hold. No claim, change or launch.`
+    phase('Verify')
+    const before = await ask(review, {phase: 'Verify', label: label + ' eligibility', schema: eligibility})
+    if (!before) return null
+    const entry = {track, receipt, before}
+    verification.push(entry)
+    if (before.status !== 'ready' || before.owner !== lane || before.idle !== true) continue
+    // Another member of this batch can change its cursor without releasing this check.
+    if (typeof before.transition !== 'string' || !before.transition.trim()) continue
+    const start = JSON.stringify([receipt, before.transition])
+    if (starts.has(start)) continue
+    starts.add(start)
+    phase('Deliver')
+    entry.report = await ask(`Resume only the named verification for ${track} in ${receipt}. Recheck eligibility immediately. Read ${fm}/LANES.md “Resume verification”, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Continue routine deterministic checks, scoped repairs and private comparisons without waiting for a coordinator reply. Follow QD-2201 and QD-2202. Preserve all original evidence. Never duplicate work, withdraw requests, repeat delivery, claim batch checks or declare acceptance. Report attempts, actual results and concrete remaining holds. Verified scope: ${before.evidence}`,
+      {phase: 'Deliver', label: label + ' resume checks', schema: recovery})
+    if (!entry.report) return null
+    phase('Verify')
+    entry.after = await ask(review + ' Reconcile the last attempt, even if interrupted. Check the result and logs before any retry.',
+      {phase: 'Verify', label: label + ' reconcile checks', schema: eligibility})
+    if (!entry.after) return null
+    changed = true
+  }
+  return changed
 }
 
 phase('Load')
@@ -117,20 +162,26 @@ while (true) {
       return true
     }),
   })).filter(item => item.tracks.length)
-  if (!state.items.length) break
   if (!ready.length) {
+    const refresh = await resumeVerification(state.verification ?? [])
+    if (refresh === null) break
+    if (refresh) {
+      after = ''
+      continue
+    }
+    if (!state.items.length) break
     const blocked = new Map(stalled.map(entry => [entry.track, entry]))
     const dependencies = state.items.flatMap(item => item.tracks.flatMap(track => {
       const entry = blocked.get(track)
       if (!entry) return inputs(item)
       return entry.deliveryOnly ? item.waitFor : []
     }))
-    if (!dependencies.length) return {lane, results, stalled, waiting: state.items}
+    if (!dependencies.length) return {lane, results, stalled, verification, waiting: state.items}
     const blockers = [...new Set(dependencies)].sort()
     const message = lane + ' waiting for ' + blockers.join(', ')
     if (message !== lastWait) log(message)
     lastWait = message
-    if (!settings.waitMinutes) return {lane, results, stalled, waiting: state.items}
+    if (!settings.waitMinutes) return {lane, results, stalled, verification, waiting: state.items}
     after = ' --wait-minutes ' + settings.waitMinutes + ' --after-lane ' + state.cursor
     continue
   }
@@ -151,7 +202,7 @@ ${item.waitFor.length ? 'Implementation only. Check the exposed interface or pri
 ${item.waitFor.length ? 'Implement' : 'Finish'} ${track} in lane ${lane}, item ${item.index} (${item.kind}). Check this member's live status, dependencies and existing work first. Its brief is in ${fm}/lanes/${lane}.json. Read ${fm}/LANES.md, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Use python3 -I ${fm}/item.py ${track} for the records.
 
 Deliverables
-Implement the item through its real entry points and tests now. Run focused deterministic controls immediately. Keep independent work moving while checks run. Collect independent failures and fix disjoint causes in parallel within the current limits. Apply the LANES.md repair cycle (QD-2201) before a full rerun. Preserve useful work across interruptions. Record the evidence and status for this member. Reuse any already queued or delivered result. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
+Implement the item through its real entry points and tests now. Run focused deterministic controls immediately. Follow LANES.md “Resume verification” on delayed replies or a cleared guard. Keep independent work moving while checks run. Collect independent failures and fix disjoint causes in parallel within the current limits. Apply the LANES.md repair cycle (QD-2201) before a full rerun. Preserve useful work across interruptions. Record the evidence and status for this member. Reuse any already queued or delivered result. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
 
 Acceptance
 Meet the item's requirements and the applicable checks in LANES.md. Preserve mandatory gates and every delivery dependency. Hand off prepared work promptly under QD-2204 and QD-2205. Preserve its check plan, results, remaining work and owners. Continue checks and repairs in parallel. Identify concrete dependencies and external holds. Continue all independently actionable work before returning.
@@ -192,4 +243,4 @@ ${prior}`, {phase: 'Deliver', label, schema: outcome})
   }
   if (empty >= settings.emptyLimit) break
 }
-return {lane, results, stalled, pending, interrupted: empty >= settings.emptyLimit}
+return {lane, results, stalled, verification, pending, interrupted: empty >= settings.emptyLimit}
