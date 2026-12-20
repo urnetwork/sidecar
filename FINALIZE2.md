@@ -685,20 +685,18 @@ from one item; don't run `go test ./...` in the sidecar repo yourself (the shard
 
 **Safe cleanup, by hand, when a disk is low:**
 
-1. Look first:
-   ```
-   df -h / /Volumes/Extend /Volumes/Data /Volumes/SidecarWork
-   du -sh /Volumes/Extend/urnetwork-sidecar/work/* 2>/dev/null
-   ```
-   Run `du` on the big directories only.
-2. Remove finished tracks' worktrees:
-   ```
-   python3 -I ROOT/.stack/tools/worktree-prune --dry-run
-   ```
-   Read the list it prints, then run it again without `--dry-run`. It removes only worktrees that are landed, 0
-   commits ahead and clean. Branches stay, so `track-new` brings a worktree back.
-3. `git -C ROOT/<repo> worktree prune` clears records of worktrees whose directory is already gone.
-4. Old `land-batch-*` and `tip-reds-*` tracks that have landed can go through worktree-prune too.
+1. Check free space on the affected volume with `df -h`. Use `du -sh` on an explicit, verified
+   physical directory when you need its size. Avoid shell globs that can leave a command with no path.
+2. Review named finished worktrees. The bulk `worktree-prune` command invokes legacy track discovery
+   even in a dry run. That discovery can follow unchecked track aliases. Use explicit physical paths and
+   the current board. Check the track, peer, registered Git worktree and retained branch before inspection.
+   Leave open waves, active users, frozen inputs, unresolved receipts and unlanded work in place.
+3. For each eligible worktree, verify landing on the receiving branch, zero commits ahead and a clean
+   status including untracked files. Preserve ignored evidence. If any inspection fails, keep the
+   worktree in place. Recheck immediately before using `git worktree remove` without force
+   from the owning repository. Keep the branch so `track-new` can reopen it.
+4. Apply the same checks to old `land-batch-*` and `tip-reds-*` worktrees. Reconcile any missing
+   registration against the specific volume and checkout before touching its metadata.
 5. The internal disk is mostly swap and other people's data. Free it by loading less (section 9), not by deleting.
 
 **Never delete:**
