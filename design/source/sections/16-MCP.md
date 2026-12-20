@@ -1215,6 +1215,7 @@ enum SidecarActionKind {                    // §5.4's order, new kinds appendin
   SIDECAR_ACTION_KIND_PROGRAM_SHARE = 28;
   SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE = 29;
   SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE = 30;   // §15.9's confirmed one-click unsubscribe (QD-1753, QD-1861)
+  SIDECAR_ACTION_KIND_DELIVERY_REVIEW = 31;   // DESIGN-COMPUTE.md §49.8, QD-1675, QD-1923
   SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // DESIGN-COMPUTE.md §36.12, QD-1923
 }
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
@@ -1234,11 +1235,13 @@ bytes      the leaf hash covers Signed.body, the header's bytes exactly as store
 kinds      RECORD.md's v1 registry; an unknown kind is kept, verified and shown generically, never refused
 values     CanonicalAction.kind, ApprovalRequest.risk and ApprovalDecision.decision and channel stay uint32, and
            record.proto declares their four enums, each 0 UNSPECIFIED, written by no one: SidecarActionKind 1
-           to 30 in §5.4's order, new kinds appending, 18 being §14.4's TL4 allowance (owner decision
-           436) and 19 to 30 at CanonicalAction version 5 alone (Compute's record primitives, below).
+           to 32 in §5.4's order, new kinds appending, 18 being §14.4's TL4 allowance (owner decision
+           436) and 19 to 32 at CanonicalAction version 5 alone (Compute's record primitives, below).
            Kind 27 is support_send (owner decision 783), 28 and 29 are program_share and program_schedule.
            Kind 30, mail_unsubscribe, binds the stored message (3), list host in punycode (5) and whole HTTPS
            URL (44). A changed message or destination requires fresh approval. No classifier decides this act.
+           Kinds 31 delivery_review and 32 threads_finish each bind DeviceActionFields (90) under their own
+           approval rules (DESIGN-COMPUTE.md §§49.8 and 36.12, QD-1923).
            SidecarRisk 1 normal, 2 high; ApprovalVerdict
            (decision) 1 approve, 2 deny; ApprovalChannel (channel, and AclRequestRule.evidence) 1 device,
            2 presence, 3 harness, 4 auto, DESIGN-COMPUTE.md's, at ApprovalDecision version 3 alone, as

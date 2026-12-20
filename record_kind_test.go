@@ -136,9 +136,7 @@ type testRecordEnumerationAddition struct {
 }
 
 // Remove each temporary value once section 6.2 names it.
-var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
-	{key: "CanonicalAction.kind", number: 31, name: "delivery_review", source: "DESIGN-COMPUTE §49.8 (QD-1675, QD-1923)"},
-}
+var testRecordEnumerationAdditions = []testRecordEnumerationAddition{}
 
 // One kind DESIGN-COMPUTE.md adds to section 6.3 ahead of a design-records fold, with the section that writes it, and
 // where it gives the body, that body's message, which section 6.4 takes at the fold.
@@ -235,6 +233,9 @@ func testRecordEnumerationRow(t *testing.T, doc *recordMd, key string) map[int]s
 		number, err := strconv.Atoi(numberText)
 		if !ok || err != nil {
 			t.Fatalf("section 6.2's %s holds %q", key, part)
+		}
+		if previous, found := pairs[number]; found {
+			t.Fatalf("section 6.2's %s repeats %d for %q and %q", key, number, previous, name)
 		}
 		pairs[number] = name
 	}
