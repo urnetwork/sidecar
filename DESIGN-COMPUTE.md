@@ -16184,10 +16184,10 @@ A find never walks a tree; it reads the names index and what changed since the i
 writes    the Harness's file tools, `git` and `evs_write` update the index of each path they write before
           their result returns, so the agent's next `find` sees its own write
 events    the daemon watches each folder it indexes, starting its watch before its first scan: FSEvents with
-          file-level events on macOS, keeping the last event id it read with its volume's id, so a restart
-          replays what it missed; inotify on Linux, a watch a folder, each new folder scanned once its watch
-          is added; ReadDirectoryChangesW on Windows, or the NTFS change journal where the volume keeps one;
-          each event updates its path within 2 s
+          file-level events on macOS through purego (QD-2247), keeping the last event id it read with its
+          volume's id, so a restart replays what it missed; inotify on Linux, a watch a folder, each new
+          folder scanned once its watch is added; ReadDirectoryChangesW on Windows, or the NTFS change
+          journal where the volume keeps one; each event updates its path within 2 s
 gaps      every overflow signal starts a rescan of what it covers, in the background, comparing each entry's
           size, time and file id, a folder at a time: FSEvents' must-scan-subdirectories and dropped events,
           inotify's IN_Q_OVERFLOW, and ReadDirectoryChangesW's empty answer or ERROR_NOTIFY_ENUM_DIR; so do a
@@ -23567,6 +23567,10 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
   **Continuous domain ownership for QD-2244.** The current network must have held the active, verified custom domain continuously since at least the UTC midnight that opened the first of the 30 complete days. Re-verification starts a new interval, even for the same network. For an authorized administrator, `/mail/records` may return that interval’s start in UTC milliseconds as `MailDomain.verified_since`, including when a healthy domain’s prompt is hidden. Omit the field for non-administrators and for obscured, unverified, departed, managed or leaving domains. Verify both deployment coverage and domain ownership before accessing keys or reports. Bind both start times to the one-use review and verify them again on copy. A missing, late or changed start time blocks the offer and invalidates any prior review. Approval allows copying only the reviewed next step.
 
 - **QD-2246 · Harness route arguments in mobile bindings (§12).** Device routing uses the exported Go arguments of `DeviceLocalRpc.HarnessRoute` for RPC encoding. Keep `DeviceHarnessRouteArgs` marked `gomobile:noexport`. Only the generated `sdk/DeviceHarnessRouteArgs.java` diagnostics for skipped fields `NetworkId` and `TargetSidecarId` of type `github.com/urnetwork/connect.Id` qualify as intentional omissions for this type. Check the exact generated field records. When Go source is available, verify the declaration and its marker too. Reject a changed type, an adjacent omission or an unexpected identifier accessor. Keep the app interface, enrollment and route checks and the QD-1757 setter policy unchanged.
+
+### Implementation decisions of 2026-12-20
+
+- **QD-2247 · Indexed folders on macOS (§39.6, DESIGN §§4.7 and 5.10).** Both desktop CLI builds call FSEvents through the existing purego dependency, including the release with `CGO_ENABLED=0`. Start file-level delivery before scanning. Replay only a cursor from the same volume history, rescan on gaps and drain queued callbacks before releasing a watch. Keep the cgo exception limited to the keychain and keep the watcher out of mobile, extension and web builds.
 
 ## Appendix C. Glossary
 
