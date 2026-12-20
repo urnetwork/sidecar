@@ -136,6 +136,12 @@ func testProgramFinishReport(t *testing.T, ctx context.Context, world *harnessTe
 	if err := agent.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// Consume both calls so the next prompt waits for its own dispatch.
+	if calls := len(world.router.called); calls != 2 {
+		t.Fatalf("plan and reply made %d calls, want 2", calls)
+	}
+	<-world.router.called
+	<-world.router.called
 	testProgramFinishPublish(world)
 }
 
@@ -179,10 +185,10 @@ func TestProgramFinishNotifierAnnouncesEntryOnce(t *testing.T) {
 		}
 	}
 	programId := NewId()
-	entry := world.agent(t, &HarnessAgentSpec{Name: "entry", Program: &programId}).(*harnessAgent)
+	entry := world.agent(t, &HarnessAgentSpec{Name: "entry", Program: &programId, Reviewer: &HarnessReviewer{Model: "auto", On: false}}).(*harnessAgent)
 	runId := entry.run.Id()
 
-	testProgramFinishReport(t, ctx, world, entry, "first", `{"goal":"First goal","steps":[{"id":"a","title":"Step","state":"done"}]}`)
+	testProgramFinishReport(t, ctx, world, entry, "first", `{"goal":"First goal","done":"Complete step a","first_pass":["a"],"deadline":"in an hour","steps":[{"id":"a","title":"Step","state":"done"}]}`)
 	state, err := world.harness.WorkState(entry.id, runId)
 	if err != nil || state == nil || state.Work == nil {
 		t.Fatalf("the first report: %+v, %v", state, err)
@@ -200,7 +206,7 @@ func TestProgramFinishNotifierAnnouncesEntryOnce(t *testing.T) {
 	if err := notifier.SetNotify(programId, true); err != nil {
 		t.Fatal(err)
 	}
-	testProgramFinishReport(t, ctx, world, entry, "second", `{"goal":"Second goal","steps":[{"id":"b","title":"Step","state":"done"}]}`)
+	testProgramFinishReport(t, ctx, world, entry, "second", `{"goal":"Second goal","done":"Complete step b","first_pass":["b"],"deadline":"in an hour","steps":[{"id":"b","title":"Step","state":"done"}]}`)
 	done := next("the second goal")
 	if done.Reason != ProgramFinishReasonGoalDone || done.ProgramId != programId || done.RunId != runId || done.AgentId != entry.id ||
 		done.GoalRevision <= firstGoal.goalRevision {
