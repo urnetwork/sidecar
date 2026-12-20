@@ -37,7 +37,7 @@ import (
 )
 
 const (
-	testPublicName = "mcp.bringyour.com"
+	testPublicName = "mcp.bringyour.test"
 	testInnerName  = "mcp.testnet.ur.network"
 	testMeasure    = "measurement-of-the-published-image"
 )
@@ -350,19 +350,17 @@ func TestBridgeRefusesBeforeSendingAnything(t *testing.T) {
 		}, ErrNotHttps},
 	}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			enclave := newTestEnclave(t, true)
-			bridge := enclave.bridge(false)
-			c.setup(enclave, bridge)
-			stdout := &bytes.Buffer{}
-			err := bridge.Run(context.Background(), strings.NewReader(testSession), stdout, io.Discard)
-			if !errors.Is(err, c.want) {
-				t.Fatalf("ended with %v, want %v", err, c.want)
-			}
-			if n := enclave.mcpRequests.Load(); n != 0 || stdout.Len() != 0 {
-				t.Errorf("%d MCP requests reached the enclave, %d bytes answered", n, stdout.Len())
-			}
-		})
+		enclave := newTestEnclave(t, true)
+		bridge := enclave.bridge(false)
+		c.setup(enclave, bridge)
+		stdout := &bytes.Buffer{}
+		err := bridge.Run(context.Background(), strings.NewReader(testSession), stdout, io.Discard)
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s: ended with %v, want %v", c.name, err, c.want)
+		}
+		if n := enclave.mcpRequests.Load(); n != 0 || stdout.Len() != 0 {
+			t.Errorf("%s: %d MCP requests reached the enclave, %d bytes answered", c.name, n, stdout.Len())
+		}
 	}
 }
 

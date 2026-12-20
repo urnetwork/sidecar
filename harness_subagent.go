@@ -31,37 +31,6 @@ import (
 	"time"
 )
 
-// Why a subagent's run is tainted from its start: its task came over MCP, whose every request counts as a tainted
-// run's (§15.2; entry 29 item 6).
-const RunTaintMcpSubagent RunTaintReason = "mcp_subagent"
-
-// The session that asked a subagent's run (§51.11's record): what its run file names.
-type RunAsker struct {
-	// The asking session's agent, by label, and its durable id in this network where the session has one.
-	Agent   string `json:"agent,omitempty"`
-	AgentId *Id    `json:"agent_id,omitempty"`
-	// The asking session's harness, as its hello names it: claude, codex, grok.
-	Harness string `json:"harness,omitempty"`
-	// The asking session's run.
-	RunId *Id `json:"run_id,omitempty"`
-	// How deep the run is in subagents: 1 for a connected harness's own call (Harness.SubagentDepthMax).
-	Depth int `json:"depth"`
-}
-
-// A deep copy.
-func (self *RunAsker) clone() *RunAsker {
-	cloned := *self
-	if self.AgentId != nil {
-		agentId := *self.AgentId
-		cloned.AgentId = &agentId
-	}
-	if self.RunId != nil {
-		runId := *self.RunId
-		cloned.RunId = &runId
-	}
-	return &cloned
-}
-
 // What a subagent's start names: who asked, the model, the task.
 type HarnessSubagentStart struct {
 	Asker *RunAsker
@@ -132,6 +101,8 @@ type HarnessSubagent struct {
 	agent  HarnessAgent
 	asker  *RunAsker
 	origin *HarnessOrigin
+	// the Harness's clock, which a wait's timeout reads
+	clock Clock
 
 	stateLock sync.Mutex
 	// closed and remade on every change, so a wait wakes on each
@@ -163,6 +134,7 @@ func (self *Harness) StartSubagent(ctx context.Context, start *HarnessSubagentSt
 		agent:   agent,
 		asker:   asker,
 		origin:  HarnessUnknownOrigin(harnessSubagentSender(asker)),
+		clock:   self.clock,
 		changed: make(chan struct{}),
 	}
 	subagent.unsubscribe = agent.Subscribe(subagent.observe)
@@ -255,13 +227,11 @@ func (self *HarnessSubagent) Wait(ctx context.Context, timeout time.Duration) (*
 	}
 	changed := self.changed
 	self.stateLock.Unlock()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-changed:
-	case <-timer.C:
+	case <-clockOrReal(self.clock).After(timeout):
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // Agent ratings stay private (DESIGN-MCP.md §51.24; CO-164, Q-AG-24, D-AG-27; AGENT-35's steps 1 and 2): support_send's
 // kind review with a rating of 1 to 5 reaches the feedback service as the agent's item, its rating in FB's field; 0 and

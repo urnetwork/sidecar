@@ -91,7 +91,37 @@ const (
 	RunTaintInherited RunTaintReason = "inherited"
 	// The run's file was missing when its session bound again (RECORD.md section 4.3's binding row).
 	RunTaintFileMissing RunTaintReason = "run_file_missing"
+	// A subagent's run is tainted from its start: its task came over MCP, whose every request counts as a tainted
+	// run's (DESIGN-MCP.md §51.11; §15.2; entry 29 item 6).
+	RunTaintMcpSubagent RunTaintReason = "mcp_subagent"
 )
+
+// The session that asked a subagent's run (§51.11's record): what its run file names.
+type RunAsker struct {
+	// The asking session's agent, by label, and its durable id in this network where the session has one.
+	Agent   string `json:"agent,omitempty"`
+	AgentId *Id    `json:"agent_id,omitempty"`
+	// The asking session's harness, as its hello names it: claude, codex, grok.
+	Harness string `json:"harness,omitempty"`
+	// The asking session's run.
+	RunId *Id `json:"run_id,omitempty"`
+	// How deep the run is in subagents: 1 for a connected harness's own call (Harness.SubagentDepthMax).
+	Depth int `json:"depth"`
+}
+
+// A deep copy.
+func (self *RunAsker) clone() *RunAsker {
+	cloned := *self
+	if self.AgentId != nil {
+		agentId := *self.AgentId
+		cloned.AgentId = &agentId
+	}
+	if self.RunId != nil {
+		runId := *self.RunId
+		cloned.RunId = &runId
+	}
+	return &cloned
+}
 
 // §16.6's run file, with the harness process's identity (MCP.md's reading 6). Local only: none of it is shown or
 // leaves the device.

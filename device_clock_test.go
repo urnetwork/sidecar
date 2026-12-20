@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A skewed clock named with the apps' own words (DESIGN-MCP.md §51.27; D-AG-36): the duration in words to the minute,
 // ahead or behind, the dual-boot fix on Linux and Windows only, nothing for a clock not known to be wrong, and the
 // texts the same as urnetwork/localizations' approved keys where the store is checked out beside sidecar.

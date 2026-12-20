@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A device clock off the platform's, named as the cause (DESIGN-MCP.md §51.27, "Server time for contract deadlines";
 // CO-174, "Server-clock offset + tell the user"; D-AG-36, R-AG-29): a VM whose clock ran 8 hours fast got no contracts,
 // and the person read "Can't reach URnetwork". The SDK and connect judge every contract deadline on the platform's
