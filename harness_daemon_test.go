@@ -653,7 +653,7 @@ func testHarnessDaemonWorkEstimate(t *testing.T, withEvents bool) {
 }
 
 // Private work and measured activity share the person's view authorization.
-// A run without a report keeps the old poll reply bytes.
+// A person sees the idle run before a work report. Restricted polls keep the old bytes.
 func TestHarnessDaemonWorkPollUsesPersonView(t *testing.T) {
 	world, agent := newHarnessWorkEventWorld(t, nil)
 	methods := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})
@@ -664,25 +664,32 @@ func TestHarnessDaemonWorkPollUsesPersonView(t *testing.T) {
 	if err := person.call(method, params, empty); err != nil {
 		t.Fatal(err)
 	}
-	if line, err := json.Marshal(empty); err != nil || string(line) != `{"events":[],"next":0}` {
+	const idle = `{"run_activity":{"activity":{"busy":"idle","needs_you":0,"devices_offline":0}},"events":[],"next":0}`
+	if line, err := json.Marshal(empty); err != nil || string(line) != idle {
 		t.Fatalf("the unreported reply changed: %s, %v", line, err)
 	}
-	checkRestricted := func() {
+	checkRestricted := func(beforeReport bool) {
 		t.Helper()
 		for _, caller := range []*testHarnessCaller{{pid: 100}, {pid: 200, confirmed: true}} {
 			restricted := &HarnessEventsReply{}
 			if err := caller.call(method, params, restricted); err != nil {
 				t.Fatal(err)
 			}
-			if restricted.Work != nil || restricted.Activity != nil || restricted.WorkEstimate != nil {
+			if beforeReport {
+				if line, err := json.Marshal(restricted); err != nil || string(line) != `{"events":[],"next":0}` {
+					t.Fatalf("the restricted reply changed: %s, %v", line, err)
+				}
+			}
+			if restricted.RunActivity != nil || restricted.Work != nil || restricted.Activity != nil || restricted.WorkEstimate != nil {
 				t.Fatalf("private work appeared in a restricted view: %+v", restricted)
 			}
 		}
 	}
+	checkRestricted(true)
 	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, `{"goal":"Private review","steps":[]}`})
-	checkRestricted()
+	checkRestricted(false)
 	harnessWorkPrompt(t, world, agent, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
-	checkRestricted()
+	checkRestricted(false)
 	cleared := &HarnessEventsReply{}
 	if err := person.call(method, params, cleared); err != nil {
 		t.Fatal(err)

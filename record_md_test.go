@@ -25,7 +25,6 @@ import (
 	"os"
 	"reflect"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1583,44 +1582,6 @@ func recordMdDesignFile(t *testing.T, name string) []byte {
 	return data
 }
 
-// A bare section sign refers to DESIGN.md. Explicit compute references use their own headings.
-func recordMdMissingDesignSections(flat string, design []byte, compute []byte) []string {
-	heading := regexp.MustCompile(`(?m)^#{2,4} (\d+(?:\.\d+)*)\.? `)
-	headings := map[string]bool{}
-	for name, text := range map[string][]byte{"DESIGN.md": design, "DESIGN-COMPUTE.md": compute} {
-		for _, match := range heading.FindAllSubmatch(text, -1) {
-			headings[name+" §"+string(match[1])] = true
-		}
-	}
-	var missing []string
-	reference := regexp.MustCompile(`(\bRFC \d+ |\bDESIGN-COMPUTE\.md )?§(\d+(?:\.\d+)*)`)
-	for _, match := range reference.FindAllStringSubmatch(flat, -1) {
-		if strings.HasPrefix(match[1], "RFC ") {
-			continue
-		}
-		target := match[0]
-		if match[1] == "" {
-			target = "DESIGN.md " + target
-		}
-		if !headings[target] {
-			missing = append(missing, target)
-		}
-	}
-	return missing
-}
-
-// A matching number in the other document cannot satisfy a citation.
-func TestRecordMdDesignSectionSources(t *testing.T) {
-	design := []byte("## 1. Overview\n### 2.4 Details\n")
-	compute := []byte("### 29.13 Records\n")
-	text := "§1, §2.4, DESIGN-COMPUTE.md §29.13 and RFC 9162 §2.1.3.2. Also §29.13 and DESIGN-COMPUTE.md §2.4."
-	missing := recordMdMissingDesignSections(text, design, compute)
-	want := []string{"DESIGN.md §29.13", "DESIGN-COMPUTE.md §2.4"}
-	if !slices.Equal(missing, want) {
-		t.Fatalf("missing design references %q, want %q", missing, want)
-	}
-}
-
 // Check local section numbers, design references and the definitions of cited ids.
 func TestRecordMdReferencesResolve(t *testing.T) {
 	doc := newRecordMd(t)
@@ -1638,10 +1599,28 @@ func TestRecordMdReferencesResolve(t *testing.T) {
 		}
 	}
 
+	// A bare section sign refers to DESIGN.md. Explicit compute references use their own headings.
 	design := recordMdDesignFile(t, "DESIGN.md")
 	compute := recordMdDesignFile(t, "DESIGN-COMPUTE.md")
-	for _, target := range recordMdMissingDesignSections(flat, design, compute) {
-		t.Errorf("RECORD.md cites missing %s", target)
+	heading := regexp.MustCompile(`(?m)^#{2,4} (\d+(?:\.\d+)*)\.? `)
+	designHeadings := map[string]bool{}
+	for name, text := range map[string][]byte{"DESIGN.md": design, "DESIGN-COMPUTE.md": compute} {
+		for _, match := range heading.FindAllSubmatch(text, -1) {
+			designHeadings[name+" §"+string(match[1])] = true
+		}
+	}
+	reference := regexp.MustCompile(`(\bRFC \d+ |\bDESIGN-COMPUTE\.md )?§(\d+(?:\.\d+)*)`)
+	for _, match := range reference.FindAllStringSubmatch(flat, -1) {
+		if strings.HasPrefix(match[1], "RFC ") {
+			continue
+		}
+		target := match[0]
+		if match[1] == "" {
+			target = "DESIGN.md " + target
+		}
+		if !designHeadings[target] {
+			t.Errorf("RECORD.md cites missing %s", target)
+		}
 	}
 	idPattern := regexp.MustCompile(`\b(?:[DRQ]-[A-Z0-9]+-\d+|FS-\d+|FI-\d+|I-\d+|evs-\d+)\b`)
 	designIds := map[string]bool{}

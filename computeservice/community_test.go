@@ -429,6 +429,8 @@ func TestComputeCommunityRaiseRefused(t *testing.T) {
 			request.Reply(nil)
 		},
 	}})
+	// Keep the Pro caller admitted while its verified snapshot is unavailable.
+	testComputePlacement(t, fixture, nil, false)
 	headers := map[string]string{ComputeIdempotencyKeyHeader: "effect-key-1"}
 	requireComputeRefusal(t, fixture.serve(http.MethodPost, "/v1/budget/raise", fixture.token(), "", headers), http.StatusServiceUnavailable, ComputeRefusalUnavailable)
 	community := &ComputeCaller{

@@ -110,37 +110,51 @@ func TestHarnessHostsHeadroomAndAdmission(t *testing.T) {
 func TestHarnessHostsWriterCopiesAndUnknownDemand(t *testing.T) {
 	clock := newHarnessTestClock()
 	a, b := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2})
+	// Three writers fit the measured rate. Only two copies fit the free space after reserve.
+	const gib = 1024 * 1024 * 1024
+	a.Volumes[0].BytesPerSecond = 12 * gib
 	h := testHarnessHostPool(t, clock, &a, &b)
-	if err := h.hosts.measure(b.SidecarId, "writer", 1<<30, .1, false); err != nil {
+	if err := h.hosts.measure(b.SidecarId, "writer", gib, .1, false); err != nil {
 		t.Fatal(err)
 	}
 	work := testHarnessHostWork(a.SidecarId, "writer")
-	work.writer, work.bytes = true, 20<<30
+	work.writer, work.bytes = true, 20*gib
+	capacity := a.Volumes[0].BytesPerSecond
+	if work.transferRate(capacity, h.hosts.settings.SampleInterval) > capacity/3 {
+		t.Fatal("the measured rate would limit concurrent copies")
+	}
+	room := func() harnessHostFit {
+		h.hosts.stateLock.Lock()
+		defer h.hosts.stateLock.Unlock()
+		return h.hosts.fitWithLock(h.hosts.hosts[a.SidecarId], work, work.targets[0], clock.Now())
+	}
 	l1, err := h.reserveHost(t.Context(), work)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l1.close()
+	if next := room(); next.resource != "" || next.memory == 0 {
+		t.Fatalf("the second writer should fit with the other host's measured demand: %+v", next)
+	}
 	l2, err := h.reserveHost(t.Context(), work)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l2.close()
-	host := h.hosts.hosts[a.SidecarId]
-	fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now())
+	fit := room()
 	if fit.resource != "storage" || fit.impossible {
 		t.Fatal(fit)
 	}
 	l1.close()
-	if fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now()); fit.resource != "" {
+	if fit := room(); fit.resource != "" {
 		t.Fatal(fit)
 	}
 	work.kind = "unknown"
-	if fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now()); fit.resource != "memory" {
+	if fit := room(); fit.resource != "memory" {
 		t.Fatal(fit)
 	}
 	l2.close()
-	if fit := h.hosts.fitWithLock(host, work, work.targets[0], clock.Now()); fit.resource != "" || fit.memory != 0 {
+	if fit := room(); fit.resource != "" || fit.memory != 0 {
 		t.Fatal(fit)
 	}
 }
