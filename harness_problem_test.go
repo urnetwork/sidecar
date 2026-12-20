@@ -26,7 +26,11 @@ func TestHarnessProblemReportsReachProgramAndEnd(t *testing.T) {
 	list.sources.Threads = store.List
 	run := func(title string, prior bool) Id {
 		t.Helper()
-		agent := world.agent(t, &HarnessAgentSpec{Program: &program.Id})
+		// This program explicitly runs with one worker. The scripted router has no independent reviewer.
+		agent := world.agent(t, &HarnessAgentSpec{
+			Program:  &program.Id,
+			Reviewer: &HarnessReviewer{On: false, Model: "auto"},
+		})
 		before := len(world.router.made())
 		if title != "" {
 			report := fmt.Sprintf(`{"what":%q,"why":"Build tool missing","blocks":true}`, title)
@@ -40,7 +44,10 @@ func TestHarnessProblemReportsReachProgramAndEnd(t *testing.T) {
 		}
 		events := log.until(t, HarnessEventAgentSettled)
 		calls := world.router.made()[before:]
-		if len(calls) == 0 || harnessThreadTestRequestHolds(calls[0], "Open problems from earlier runs") != prior {
+		if len(calls) == 0 {
+			t.Fatal("the program never reached its worker")
+		}
+		if harnessThreadTestRequestHolds(calls[0], "Open problems from earlier runs") != prior {
 			t.Fatalf("incorrect prior problem context, expected %t", prior)
 		}
 		views := harnessThreadTestLeftOpen(t, events)
