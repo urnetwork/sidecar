@@ -336,6 +336,16 @@ func TestRenderKind19DisclosureLine(t *testing.T) {
 			t.Errorf("%s: whole %v", name, render.Whole())
 		}
 	}
+	linesForImport := testComputeDisclosures()
+	imported := testComputeRender(t, forms["v5_19_import"], linesForImport)
+	if !strings.Contains(imported.Meaning, "anonymous holder · "+enclaveAnonymousHolderWarning) ||
+		strings.Contains(imported.Meaning, enclaveAnonymousIndexerWarning) {
+		t.Errorf("the import's holder warning: %s", imported.Meaning)
+	}
+	delete(linesForImport, "import:enclave")
+	if testComputeRender(t, forms["v5_19_import"], linesForImport).Whole() {
+		t.Error("the holder warning cannot replace the import disclosure")
+	}
 	indexer := testComputeRender(t, forms["v5_19_enclave_create_indexer"], testComputeDisclosures())
 	if !strings.Contains(indexer.Meaning, "It will read every member's incoming mail and the mailboxes members grant it") {
 		t.Errorf("the indexer's meaning: %s", indexer.Meaning)

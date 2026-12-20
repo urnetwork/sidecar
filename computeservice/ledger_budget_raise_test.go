@@ -388,11 +388,19 @@ func TestBudgetRaiseGateNeedsTheVerifiedState(t *testing.T) {
 			request.Reply(nil)
 		},
 	}})
+	// Keep the Pro caller admitted while its verified snapshot is unavailable.
+	testComputePlacement(t, fixture, nil, false)
 	headers := map[string]string{ComputeIdempotencyKeyHeader: "effect-key-1"}
 	recorder := fixture.serve(http.MethodPost, "/v1/budget/raise", fixture.token(), "", headers)
 	requireComputeRefusal(t, recorder, http.StatusServiceUnavailable, ComputeRefusalUnavailable)
 	if reached != 0 {
 		t.Fatal("the handler ran past a gate with no verified state")
+	}
+	// Restoring the same caller's projection lets the gate dispatch exactly once.
+	testComputePlacement(t, fixture, &protocol.AclComputeRows{}, false)
+	recorder = fixture.serve(http.MethodPost, "/v1/budget/raise", fixture.token(), "", headers)
+	if recorder.Code != http.StatusOK || reached != 1 {
+		t.Fatalf("verified caller got %d with %d handler calls", recorder.Code, reached)
 	}
 	if refusal := (&computeApprovalKinds{}).Admit(testBudgetRaiseRequest(""), ComputeApprovalKind(99)); refusal == nil || refusal.Code != ComputeRefusalUnavailable {
 		t.Errorf("an unregistered kind: %+v", refusal)

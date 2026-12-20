@@ -12,7 +12,7 @@
 // still renders approval cards, so the card lives here; safety_render.go holds what only the compute legs show, an
 // automatic decision's note.
 //
-// The agent sees none of it: the card is the person's view, never a tool's result (§27.8). Numbers are field 70's and
+// The agent sees none of it: the card is the person's view, never a tool's result (§27.8). Numbers are §27.7's and
 // §27.6's; the words are this build's. Pure, safe for concurrent use.
 
 package sidecar
@@ -35,7 +35,7 @@ const (
 	safetyRenderReasonNotAcknowledged = 9
 )
 
-// §27.7's rules in words, by field 70's numbers (safety_rules.go's SafetyRule): why the check never decides an action.
+// Rule numbers follow SafetyRule in safety_rules.go. Rule 19 belongs to the verdict alone (QD-2140).
 var safetyRuleWords = map[uint32]string{
 	1:  "it reaches another member's agent, enclave or inbox",
 	2:  "it reaches other people: an event with attendees, or a send",
@@ -55,6 +55,7 @@ var safetyRuleWords = map[uint32]string{
 	16: "it names a file",
 	17: "it sends a run or a steer to an attached harness's session",
 	18: "your agent writes to support under TEE only or your team's privacy requirement",
+	19: "the action's target may have been copied from untrusted text",
 }
 
 // One rule in words, or its number where this build has none.

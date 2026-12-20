@@ -135,9 +135,19 @@ func TestCollateralCachedUntilNextUpdate(t *testing.T) {
 	if first.Code != http.StatusOK || first.Body.String() != vendor.body() || first.Header().Get("TCB-Info-Issuer-Chain") != vendor.chain() {
 		t.Fatalf("first: %d %q %q", first.Code, first.Body.String(), first.Header().Get("TCB-Info-Issuer-Chain"))
 	}
-	if seen := vendor.seen(); len(seen) != 1 || seen[0].method != http.MethodGet || seen[0].query != "fmspc="+testCollateralFmspc {
-		t.Fatalf("the vendor saw %+v", seen)
+	// Only the vendor request selects Intel's early collateral (§5.3), including on refresh.
+	checkVendorFetch := func(want int) {
+		t.Helper()
+		seen := vendor.seen()
+		if len(seen) != want {
+			t.Fatalf("%d vendor fetches, want %d", len(seen), want)
+		}
+		request := seen[want-1]
+		if request.method != http.MethodGet || request.query != "fmspc="+testCollateralFmspc+"&update=early" {
+			t.Fatalf("vendor fetch %d used %s with query %q", want, request.method, request.query)
+		}
 	}
+	checkVendorFetch(1)
 	ref, err := sidecar.NewAttestCollateralRef(sidecar.ComputePolicyVendorIntel, sidecar.AttestCollateralIntelTdxTcbInfo,
 		map[string]string{sidecar.AttestCollateralParamFmspc: testCollateralFmspc}, nil)
 	if err != nil {
@@ -166,9 +176,10 @@ func TestCollateralCachedUntilNextUpdate(t *testing.T) {
 		t.Fatalf("the item outlived its next update: %v", err)
 	}
 	third := fixture.serve(http.MethodGet, testCollateralTcbInfoPath, "", "", nil)
-	if third.Code != http.StatusOK || third.Body.String() != vendor.body() || len(vendor.seen()) != 2 {
-		t.Fatalf("third: %d, %d vendor fetches", third.Code, len(vendor.seen()))
+	if third.Code != http.StatusOK || third.Body.String() != vendor.body() {
+		t.Fatalf("third: %d %q", third.Code, third.Body.String())
 	}
+	checkVendorFetch(2)
 }
 
 // No requester reaches the store, the vendor, a log line or a metric: a requester's token, cookie, forwarded addresses
@@ -257,6 +268,8 @@ func TestCollateralRefusesWhatTheFormatDoesNotTake(t *testing.T) {
 		"/v1/collateral/intel/tdx-tcb-info?fmspc=00806F050000":                ComputeRefusalInvalid,
 		"/v1/collateral/intel/tdx-tcb-info?fmspc=00806f050000&fmspc=00":       ComputeRefusalInvalid,
 		"/v1/collateral/intel/tdx-tcb-info?fmspc=00806f050000&extra=1":        ComputeRefusalInvalid,
+		testCollateralTcbInfoPath + "&update=standard":                        ComputeRefusalInvalid,
+		testCollateralTcbInfoPath + "&update=early":                           ComputeRefusalInvalid,
 		"/v1/collateral/amd/vcek?product=milan":                               ComputeRefusalInvalid,
 		"/v1/collateral/nvidia/ocsp?request=not-a-request":                    ComputeRefusalInvalid,
 		"/v1/collateral/intel/pck-crl?ca=elsewhere":                           ComputeRefusalInvalid,

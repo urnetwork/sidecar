@@ -23,6 +23,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // The process env compute_direct_settle runs in, over the fixture's Redis and clock: no database, no metrics.
@@ -496,7 +497,17 @@ func (self *testSettleWorld) networkToken(label string) string {
 	networkId, sidecarId := testComputeId("network-"+label), testComputeId("sidecar-"+label)
 	clientId, memberId := testComputeId("client-"+label), testComputeId("member-"+label)
 	fixture.authState.load(networkId, 0)
-	fixture.authState.admit(&ComputeCaller{NetworkId: networkId, ClientId: clientId, SidecarId: sidecarId, MemberId: memberId, Consented: true})
+	// Each additional network needs its own loaded projection for direct authorization.
+	gate := newTestComputeGate()
+	gate.install(self.t, networkId, &protocol.AclRows{}, sidecartest.NewFakeAclView())
+	fixture.authState.admit(&ComputeCaller{
+		NetworkId: networkId,
+		ClientId:  clientId,
+		SidecarId: sidecarId,
+		MemberId:  memberId,
+		Consented: true,
+		Snapshot:  gate.snapshots[networkId],
+	})
 	fixture.gates.AddServiceNetworks(sidecar.ServiceGateCompute, connect.Id(networkId))
 	fixture.abuse.Set(connect.Id(networkId), sidecar.AbuseStandingStandard, true)
 	connectSidecarId, connectMemberId := connect.Id(sidecarId), connect.Id(memberId)

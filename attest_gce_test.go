@@ -388,6 +388,9 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	endorser := newTestGceEndorser(t)
 	vtpm := newTestGceVtpm(t, false)
 	world := newTestSnpWorld(t)
+	// The guest holds keys. Disable simultaneous multithreading in both the policy and the platform.
+	world.report.Policy &^= 1 << 16
+	world.report.PlatformInfo &^= 1 << 0
 	measurement := world.report.Measurement
 	world.profile.Endorsement = ComputePolicyEndorsementGce
 	world.profile.Measurement = ""
@@ -437,6 +440,9 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	claims, vtpmClaims, err := attestVerifyGceSnp(context.Background(), args(2, evidence))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if claims.SmtAllowed || claims.SmtEnabled {
+		t.Fatal("the key-holding guest allowed or enabled SMT")
 	}
 	if claims.Profile != world.profile || vtpmClaims == nil || len(vtpmClaims.Pcrs) != 3 || vtpmClaims.AttestSha256 != sha256.Sum256(evidence.Attest) {
 		t.Fatalf("the claims %+v, %+v", claims.Profile, vtpmClaims)
@@ -505,6 +511,23 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	}
 	if verified, err := VerifyCloudEnclaveEvidence(context.Background(), admission); verified != nil || !errors.Is(err, errCloudReleaseUnlisted) {
 		t.Fatalf("a matched Google quote before image measurements ship: %+v, %v", verified, err)
+	}
+	// Either bit alone must stop an otherwise matching signed report at the public gate.
+	for _, field := range []struct {
+		name  string
+		value *uint64
+		bit   uint64
+	}{
+		{name: "policy allows SMT", value: &world.report.Policy, bit: 1 << 16},
+		{name: "platform enables SMT", value: &world.report.PlatformInfo, bit: 1 << 0},
+	} {
+		*field.value |= field.bit
+		candidate := *admission
+		candidate.Answer = proto.Clone(answer).(*protocol.EnclaveEvidenceAnswer)
+		candidate.Answer.Evidence = world.raw()
+		*field.value &^= field.bit
+		_, err := VerifyCloudEnclaveEvidence(context.Background(), &candidate)
+		testGceWantCheck(t, field.name, err, AttestTeeCheckPlatformInfo)
 	}
 	admission.Vtpm = vtpm.quote(t, nonce, oldTail[:])
 	_, err = VerifyCloudEnclaveEvidence(context.Background(), admission)

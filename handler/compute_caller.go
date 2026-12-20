@@ -27,8 +27,9 @@
 // On Community (D-CACL-9; owner decision 816) api holds no projection to name an Owner's untagged sidecar, so the mount
 // resolves no sidecar's member, role or consent: the routes that ask for one, and the charges and spend views, take
 // the network credential, the owner's own sign-in, which names the network's one member, its owner, whom every charge
-// there counts to and who pays (ComputeApiCaller.Community). A sidecar's token there is a client of the network and
-// no person's surface, so it reads the balance alone. Pro and Team keep the table above.
+// there counts to and who pays (ComputeApiCaller.Community). A Community sidecar can read the balance.
+// An untagged personal device can also read plans, pay-as-you-go status and its own overruns.
+// Those reads grant no access to payment setup or the person's spend view. Pro and Team keep the table above.
 
 package handler
 

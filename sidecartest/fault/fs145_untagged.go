@@ -7,7 +7,10 @@
 package fault
 
 import (
+	"context"
 	"errors"
+
+	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
 // The untagged build implements no `enclaves` feature and has no seam to add one.
@@ -16,4 +19,9 @@ var errFs145EnclavesUnimplemented = errors.New("FS-145: this build implements no
 // See errFs145EnclavesUnimplemented.
 func fs145ImplementEnclaves(net *Net) (func(), error) {
 	return nil, errFs145EnclavesUnimplemented
+}
+
+// An untagged device cannot take a test release policy.
+func fs145ConfirmDisclosures(ctx context.Context, world *fs145World, policies *computetest.FakeComputePolicy) error {
+	return errFs145EnclavesUnimplemented
 }

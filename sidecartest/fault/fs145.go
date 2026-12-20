@@ -82,6 +82,9 @@ const (
 	fs145QuoteSnp = "sev_guest"
 )
 
+// The two personal disclosures the device must cover before it can create these enclaves.
+var fs145DisclosureIds = []string{"enclave:" + sidecar.EnclaveProviderGcp, "enclave:" + sidecar.EnclaveProviderAws}
+
 // What the next VM's TEE does wrong, or nothing.
 type fs145Fault struct {
 	// one of §18's negative vectors, computetest's
@@ -109,7 +112,7 @@ type fs145Tee struct {
 // The TEE, its forger, and the world's enclave settings: a policy from computetest's FakeComputePolicy pinning the
 // TEE's roots, listing gcp's TDX and aws's SEV-SNP for ur-enclave-v1 with one profile each of fs145ImageVersion, and
 // ATTEST's front door over it and the TEE's collateral. Both fakes end with the Net.
-func newFs145Tee(net *Net) (*fs145Tee, *sidecartest.CloudWorldEnclaves, error) {
+func newFs145Tee(net *Net, policies *computetest.FakeComputePolicy) (*fs145Tee, *sidecartest.CloudWorldEnclaves, error) {
 	clock := net.Clock()
 	tee, err := computetest.NewFakeTeeEvidence(&computetest.FakeTeeEvidenceArgs{Seed: "fs145", Clock: clock})
 	if err != nil {
@@ -121,10 +124,6 @@ func newFs145Tee(net *Net) (*fs145Tee, *sidecartest.CloudWorldEnclaves, error) {
 		return nil, nil, err
 	}
 	context.AfterFunc(net.Context(), forged.Close)
-	policies, err := computetest.NewFakeComputePolicy(&computetest.FakeComputePolicyArgs{Seed: "fs145", Clock: clock})
-	if err != nil {
-		return nil, nil, err
-	}
 	self := &fs145Tee{tee: tee, forged: forged, tdx: tee.TdxImage("fs145 ur-enclave"), snp: tee.SnpImage("fs145 ur-enclave"), faults: map[sidecar.Id]fs145Fault{}}
 	root := sha256.Sum256([]byte("fs145 ur-enclave payload"))
 	tdxProfile := tee.TdxProfile("gcp-tdx-"+fs145ImageVersion, self.tdx, false)
@@ -134,6 +133,9 @@ func newFs145Tee(net *Net) (*fs145Tee, *sidecartest.CloudWorldEnclaves, error) {
 	}
 	policy := policies.NewPolicy(1)
 	tee.ApplyPolicy(policy)
+	for _, id := range fs145DisclosureIds {
+		policy.Disclosures = append(policy.Disclosures, policies.Disclosure(id, 1, clock.Now()))
+	}
 	schemes := []string{sidecar.ComputePolicySchemeEnclave, sidecar.ComputePolicySchemeEnclaveSession, sidecar.ComputePolicySchemeEnclaveSshSetup}
 	policy.Providers = append(policy.Providers,
 		&sidecar.ComputePolicyProvider{
@@ -471,7 +473,11 @@ func Fs145Evidence(net *Net) *Schedule {
 					return err
 				}
 				world.restoreFeatures = restore
-				tee, enclaves, err := newFs145Tee(net)
+				policies, err := computetest.NewFakeComputePolicy(&computetest.FakeComputePolicyArgs{Seed: "fs145", Clock: net.Clock()})
+				if err != nil {
+					return err
+				}
+				tee, enclaves, err := newFs145Tee(net, policies)
 				if err != nil {
 					return err
 				}
@@ -482,7 +488,7 @@ func Fs145Evidence(net *Net) *Schedule {
 				if !world.world.Enclaves() {
 					return errors.New("the cloud world makes no enclave")
 				}
-				return nil
+				return fs145ConfirmDisclosures(ctx, world, policies)
 			})
 		}},
 		// gcp: the indexer enclave, verified, admitted, provisioned and designated

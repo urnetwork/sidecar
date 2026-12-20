@@ -9,15 +9,24 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Simulate dispatch and loss of authority before a successful result.
 // No shell or filesystem operation runs.
 type testAttemptAuthorityContainer struct {
 	harnessAttemptContainer
+	view      *harnessCrossingView
 	stateLock sync.Mutex
 	commands  []string
 	after     func()
+}
+
+// The measured role and the lease refer to the same synthetic guest.
+func (self *testAttemptAuthorityContainer) crossingView(ctx context.Context) (*harnessCrossingView, error) {
+	return self.view, ctx.Err()
 }
 
 // Record the exact authorized command at the execution boundary.
@@ -37,14 +46,35 @@ func (self *testAttemptAuthorityContainer) Exec(ctx context.Context, spec *Encla
 // paths, with separate signing devices and independent clocks.
 func testAttemptAuthorityAgent(t *testing.T) (*harnessAgent, *testAttemptAuthorityContainer, *harnessSessionClaims) {
 	t.Helper()
-	container := &testAttemptAuthorityContainer{}
+	// The signing device must be known before the Harness allocates its run
+	// and registers the planner. Register both vault paths once it does.
+	writer, claims, second := testSessionClaimPair(t, NewId())
+	vault, err := claims.openCurrent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := newTestAgentsEnclaveEnv(t)
+	cards.world.addIncarnation(vault.device, cards.enclave)
+	client := cards.world.client(vault.device)
+	owner := &Sidecar{}
+	component := newSidecarComputeRegistration(agentsComponentName, func(*Sidecar) (*AgentsClient, error) {
+		return client, nil
+	}, nil)
+	owner.compute.Store(newSidecarComputeComponents(owner, []*sidecarComputeRegistration{component}))
+	enclaveId := NewId()
+	container := &testAttemptAuthorityContainer{view: &harnessCrossingView{
+		owner: owner, guest: vault.device, sponsor: cards.enclave.SponsorId, mode: EnclaveEgressNone,
+		read: &EnclaveSettingsRead{EnclaveId: enclaveId, vaultId: vault.repo.RepoId()},
+		pin:  &bridge.AuthPin{}, enclave: &protocol.EnclaveFields{EnclaveId: enclaveId.Bytes(), Incarnation: 2},
+	}}
 	registry := newHarnessTestOpenRuns()
 	tools := map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash]}
 	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{OpenRuns: registry, Container: container})
+	world.harness.skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: owner.AgentsClient, Harness: agentsHarnessName("test")})
 	original := world.agent(t, &HarnessAgentSpec{Name: "planner", Tools: []string{harnessToolBash}})
 	runId := original.Run().Id()
-	_, claims, second := testSessionClaimPair(t, runId)
-	restart, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+	writer.server.know(sessionClaimPath(runId), sessionEnclaveDirectory+"/"+runId.String())
+	restart, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.harness.skill, Runs: world.runs,
 		Clock: world.clock, Tools: tools, Container: container, TurnHooks: map[string]HarnessTurnHook{},
 		WorkspaceParent: t.TempDir(), OpenRuns: registry, RunReader: &harnessTestRunReader{journal: world.journal},
 	})
@@ -60,6 +90,11 @@ func testAttemptAuthorityAgent(t *testing.T) (*harnessAgent, *testAttemptAuthori
 	agent := opened[0].(*harnessAgent)
 	if agent.run.Id() != runId || !agent.sessionHeld(t.Context()) {
 		t.Fatal("wrong session after reopening")
+	}
+	held, version, err := vault.enclaveRun(t.Context(), runId, claims.settings.SessionEnclaveRunByteCount)
+	if err != nil || held == nil || version != agent.lease.enclaveVersion || held.Agent != original.Id() ||
+		held.Card != agent.statusCardId || held.Holder != vault.device || held.Claim != sessionEnclaveClaim(agent.lease.claim) {
+		t.Fatal("missing matching enclave claim and card", err)
 	}
 	return agent, container, second
 }

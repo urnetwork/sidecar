@@ -154,8 +154,14 @@ func islandPairTestIslandMode(t *testing.T, sidecar *Sidecar) {
 		return &StorageStoreHandle{ref: ref.clone(), log: StorageEndpoint{PeerAuthenticated: true}, logClient: asked.sidecarApi}
 	}
 	t.Cleanup(func() { storageIslandStoreHandle = previous })
+	// Pairing needs current limits for the enrolled network, even when the display already says island.
+	networkId := sidecar.currentIdentity().NetworkId
+	sidecar.stateLock.Lock()
+	sidecar.networkId = &networkId
+	sidecar.stateLock.Unlock()
 	sidecar.storage.stateLock.Lock()
 	sidecar.storage.limits.limits = &QuotaLimits{Tier: storageTierCommunity}
+	sidecar.storage.limits.networkId = &networkId
 	sidecar.storage.stateLock.Unlock()
 	if mode := sidecar.StorageMode(); mode != StorageModeIsland {
 		t.Fatalf("the sidecar's mode: %s", mode)
