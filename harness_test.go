@@ -606,9 +606,9 @@ func TestHarnessLoopScriptedTurn(t *testing.T) {
 		t.Fatalf("open waits %v", waits)
 	}
 	events = sequence
-	// the situation note's message, then the prompt's (harness_situation_prompt.go)
+	// The situation note, the journaled request deadline and then the prompt.
 	want := []string{
-		"agent_start", "turn_start", "message_start", "message_end", "message_start", "message_end",
+		"agent_start", "turn_start", "message_start", "message_end", "deadline", "message_start", "message_end",
 		"message_start", "update:toolcall_start", "update:toolcall_delta", "update:toolcall_end", "message_end",
 		"tool_execution_start", "tool_execution_end", "message_start", "message_end", "usage", "turn_end",
 		"turn_start", "message_start", "update:text_start", "update:text_delta", "usage", "update:text_end", "message_end",
@@ -616,6 +616,11 @@ func TestHarnessLoopScriptedTurn(t *testing.T) {
 	}
 	if got := harnessEventTypesOf(events); !slices.Equal(got, want) {
 		t.Fatalf("events:\n got %v\nwant %v", got, want)
+	}
+	var deadline HarnessDeadline
+	if !events[4].Decode("deadline", &deadline) || deadline.Run != agent.Run().Id() || deadline.Revision != 1 ||
+		deadline.Source != HarnessDeadlineDefault || !deadline.Due.After(deadline.Requested) {
+		t.Fatal("the scripted prompt lost its initial run deadline")
 	}
 	if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopEnded {
 		t.Fatalf("stop reason %q", reason)

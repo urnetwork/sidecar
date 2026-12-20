@@ -641,6 +641,10 @@ func (self *harnessAgent) inferSelectedWithWork(ctx context.Context, request *In
 func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan *InferEvent, activity, waitRow string, receive func(*InferEvent), prefix ...*InferEvent) {
 	var operation *agentWorkOperation
 	stream := self.newScrubStream(receive)
+	// Finish the clock on receipt. Publish the terminal only after this
+	// stream's provider wait has closed, so a callback sees the right Work
+	// state even when other calls on the same run are still waiting.
+	var terminal *InferEvent
 	take := func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
@@ -651,6 +655,8 @@ func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan 
 			if operation != nil {
 				operation.finish()
 			}
+			terminal = event
+			return
 		}
 		stream.accept(event)
 	}
@@ -662,7 +668,9 @@ func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan 
 	}()
 	// A hedge can return the winner's first token separately. Keep a
 	// single redaction stream across that boundary and its next delta.
-	for _, event := range prefix {
+	for len(prefix) != 0 && terminal == nil {
+		event := prefix[0]
+		prefix = prefix[1:]
 		if event != nil {
 			take(event)
 		}
@@ -670,7 +678,7 @@ func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan 
 	// Buffered responses need no wait. After the first gap, the router owns
 	// the stream deadline (the nonce limit or the TEE stall timer) and closes
 	// its event channel after delivering the terminal usage and outcome.
-	for {
+	for terminal == nil {
 		select {
 		case event, ok := <-events:
 			if !ok {
@@ -684,6 +692,9 @@ func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan 
 				defer close(ready)
 				for event := range events {
 					take(event)
+					if terminal != nil {
+						return
+					}
 				}
 			})
 			on := "the model's response"
@@ -706,8 +717,21 @@ func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan 
 			if err != nil && ctx.Err() == nil {
 				self.harness.log.Warningf("[harness]the model stream wait did not register: %v", err)
 			}
-			return
+			if terminal == nil {
+				return
+			}
 		}
+	}
+	stream.accept(terminal)
+	// The router closes after its final event. Drain through close without
+	// opening a second wait or hiding malformed trailing events from the collector.
+	for _, event := range prefix {
+		if event != nil {
+			stream.accept(event)
+		}
+	}
+	for event := range events {
+		stream.accept(event)
 	}
 }
 
