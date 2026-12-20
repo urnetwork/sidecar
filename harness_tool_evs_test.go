@@ -656,9 +656,23 @@ func TestHarnessEvsWriteSecretRefused(t *testing.T) {
 	network := newHarnessTestNetwork()
 	world := newHarnessDesignTestWorld(t, network, nil, nil)
 	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
-	_, err := world.call(t, HarnessToolEvsWrite, `{"repo":"`+repoId.String()+`","path":"x.env","content":"AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY","base_version":0}`)
-	if !errors.Is(err, errHarnessEvsSecret) || len(repo.written()) != 0 {
-		t.Fatalf("a secret's write: %v", err)
+	// The scanner excludes documented example keys. Use the synthetic pair from the scrub tests.
+	keyId := testScrubToken("AKIA", "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 16, 3)
+	secret := testScrubToken("", testScrubB64, 40, 4)
+	args, err := json.Marshal(harnessEvsWriteIn{
+		Repo:    repoId.String(),
+		Path:    "x.env",
+		Content: "AWS_ACCESS_KEY_ID=" + keyId + "\nAWS_SECRET_ACCESS_KEY=" + secret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := world.call(t, HarnessToolEvsWrite, string(args))
+	if !errors.Is(err, errHarnessEvsSecret) || result != nil || len(repo.written()) != 0 {
+		t.Fatal("the shared write must refuse the credential before writing")
+	}
+	if strings.Contains(err.Error(), keyId) || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "x.env") {
+		t.Fatal("the refusal exposed a write argument")
 	}
 }
 
