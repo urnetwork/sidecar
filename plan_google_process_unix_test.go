@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -15,8 +16,13 @@ func TestGooglePlanPrivatePty(t *testing.T) {
 	if got != address {
 		t.Fatal("lost the challenge")
 	}
+	withUser, err := url.Parse(testGooglePlanSignIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withUser.User = url.User("name")
 	for _, text := range []string{"https://" + googlePlanSignInHost + ".attacker.example/fixture", address + "&code=answer",
-		address + "&access_token=sample", "https://name@" + googlePlanSignInHost + "/fixture", address + "#fragment", "\u001b" + address} {
+		address + "&access_token=sample", withUser.String(), address + "#fragment", "\u001b" + address} {
 		if googlePlanReadAddress(strings.NewReader(text+"\n"), 2048) != "" {
 			t.Fatal("a forbidden presentation left the terminal")
 		}

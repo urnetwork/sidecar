@@ -265,7 +265,7 @@ func TestGooglePlanPolicyAndColdStart(t *testing.T) {
 	}
 	for _, changed := range []string{
 		strings.Replace(line, "1.5.22", "01.5.2", 1), strings.Replace(line, "agy", "direct", 1),
-		strings.Replace(line, "plan:google", "plan:grok", 1), strings.Replace(line, `"on":true`, `"on":true,"hosts":{"api":"https://example.invalid"}`, 1),
+		strings.Replace(line, "plan:google", "plan:grok", 1), strings.Replace(line, `"on":true`, `"on":true,"hosts":{"api":"https://api.example"}`, 1),
 	} {
 		if _, err := ParsePlanDefinitions([]byte(changed), 2, nil); err == nil {
 			t.Fatal("unsafe definition")
