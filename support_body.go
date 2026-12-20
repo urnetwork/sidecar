@@ -46,8 +46,25 @@ const (
 	SupportTierAuto SupportTier = "auto"
 )
 
-// FB section 4's kind hints, which triage may change, in field 80's order from 1.
-var supportKindNames = []string{"bug", "feature", "question", "praise", "security", "other"}
+// FB section 4's kind hints, which triage may change, in field 80's order from 1; review and fix_check, the agent's
+// private rating and its answer to an item's one fix check, after them (DESIGN-MCP.md §51.24, change items 53 to 55).
+var supportKindNames = []string{"bug", "feature", "question", "praise", "security", "other", "review", "fix_check"}
+
+// The two kinds that carry a field of their own: review a rating, fix_check whether the fix worked (§51.24).
+const (
+	SupportKindReview   = "review"
+	SupportKindFixCheck = "fix_check"
+)
+
+// A review's rating, from 1 to 5, and a fix check's answers (§51.24).
+const (
+	SupportRatingMin        = 1
+	SupportRatingMax        = 5
+	SupportWorkedYes        = "yes"
+	SupportWorkedNo         = "no"
+	supportFixCheckAsked    = "asked"
+	supportFixCheckAnswered = "answered"
+)
 
 // A kind hint's field 80 number, 0 for none, and false for a word FB does not name.
 func supportKindNumber(kind string) (uint32, bool) {
@@ -123,6 +140,10 @@ type SupportBody struct {
 	Bundle     *SupportBodyAttachment   `json:"bundle,omitempty"`
 	Files      []*SupportBodyAttachment `json:"files,omitempty"`
 	Disclosure uint32                   `json:"disclosure"`
+	// FB section 4's fields of the agent's private rating (kind review, 1 to 5) and of its fix check's answer (kind
+	// fix_check, yes or no), each only with its kind; field 3's hash binds them with the rest (§51.24).
+	Rating int    `json:"rating,omitempty"`
+	Worked string `json:"worked,omitempty"`
 }
 
 // The body's bytes as stored and posted: one encoding, so field 3's hash and the post agree.

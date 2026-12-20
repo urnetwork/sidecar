@@ -201,7 +201,8 @@ func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpT
 			catalog.sink.RecordMcpCall(ctx, call, spec.Name, arguments, resultBytes, started.UnixMilli(), catalog.clock.Now().UnixMilli(), err)
 		}
 		if err != nil {
-			return nil, mcpWireError(mcpCheckedError(call, err))
+			// a skewed clock is named beside an answer that the call couldn't be served (clock_skew.go)
+			return nil, mcpWithClockSkew(mcpWireError(mcpCheckedError(call, err)))
 		}
 		return result, nil
 	}

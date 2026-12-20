@@ -208,6 +208,10 @@ type McpServer struct {
 	restorePoints *RestorePoints
 	// the bridge tools' filings and listing (tools_bridge.go); nil answers unavailable
 	bridges McpBridges
+	// where the run tools reach past this device's Harness (tools_harness_run.go); nil answers not_available_yet
+	subagentTargets *McpSubagentTargets
+	// the models the run tools list and refuse (tools_harness_run.go); nil lists none
+	harnessModelSources *McpHarnessModelSources
 	// the search the installed search tools reach, which a hit argument resolves through (tools_hit.go); nil while no
 	// search tool is installed, which opens no hit
 	searchOf mcpSearchOfFunction

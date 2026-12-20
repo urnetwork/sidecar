@@ -51,6 +51,10 @@ const (
 	// An agent's enumerated report, which needs FB section 5's feedback.auto grant, a person's per network or per agent,
 	// that nothing builds yet (FB's G3): refused until it is (support_report.go).
 	SupportRefusalGrantRequired SupportRefusal = "grant_required"
+	// A review's rating outside 1 to 5, or a rating or worked on a message of another kind (§51.24).
+	SupportRefusalRating SupportRefusal = "rating_refused"
+	// A fix_check on an item whose one fix check is not waiting: none was asked, or it was answered (§51.24).
+	SupportRefusalFixCheck SupportRefusal = "fix_check_refused"
 )
 
 // The support log's word for each refusal, which its registry enumerates.
@@ -69,6 +73,9 @@ var supportRefusalLogValues = map[SupportRefusal]SupportLogRefusal{
 	SupportRefusalNotFound:           SupportLogRefusalNotFound,
 	SupportRefusalNoHost:             SupportLogRefusalNoHost,
 	SupportRefusalGrantRequired:      SupportLogRefusalGrantRequired,
+	// the support log's registry has no words of their own for them yet: a form the client refused
+	SupportRefusalRating:   SupportLogRefusalNotText,
+	SupportRefusalFixCheck: SupportLogRefusalNotText,
 }
 
 // What a refused call answers: the refusal, and where it applies the secret's class and where it starts, the file it
@@ -99,6 +106,11 @@ func (self *SupportRefusalError) Error() string {
 		return fmt.Sprintf("%s: retry after %s", self.Refusal, self.RetryAfter.Round(time.Second))
 	case SupportRefusalDisclosureRequired:
 		return fmt.Sprintf("%s: %s; the person reads it in the app's settings or with ur disclosures ack %s", self.Refusal, self.DisclosureId, self.DisclosureId)
+	case SupportRefusalRating:
+		return fmt.Sprintf("%s: kind review takes a rating from %d to %d; kind fix_check takes worked, yes or no; no other kind takes either",
+			self.Refusal, SupportRatingMin, SupportRatingMax)
+	case SupportRefusalFixCheck:
+		return fmt.Sprintf("%s: kind fix_check answers an item's one fix check, which this item has not waiting", self.Refusal)
 	}
 	return string(self.Refusal)
 }

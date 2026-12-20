@@ -82,8 +82,8 @@ func TestComputeRowsTakeNoUsesAndStayListed(t *testing.T) {
 			t.Errorf("%s should be listed unbuilt: %t", design.name, wantUnbuilt)
 		}
 	}
-	// §15.2's twenty-five tools and §28.4's three support tools it lists beside them
-	if computeCount != 28 {
+	// §15.2's twenty-five tools, §28.4's three support tools it lists beside them, and entry 29's five run tools
+	if computeCount != 33 {
 		t.Errorf("%d compute rows", computeCount)
 	}
 	for _, name := range []string{"evs_write", "mail_send", "search", "directory_request", "run_restore"} {
@@ -108,10 +108,18 @@ var testComputeMcpForbiddenWords = []string{
 // (Q-CONN-12).
 var testComputeMcpForbiddenNames = []string{"connection_request", "web_fetch", "models_list"}
 
+// Names §15.2 itself gives, which a forbidden word in them does not rule out: harness_models lists connected
+// harnesses' offers and Team members' grants for harness_run, whole tasks, never a model to infer on, so the gateway
+// stays the only model list external harnesses get (entry 29 item 6; DESIGN-MCP.md §51.11).
+var testComputeMcpDesignedNames = []string{"harness_models"}
+
 // The name's findings against the forbidden words and names, by its _ separated words.
 func testComputeMcpForbiddenFindings(names []string) []string {
 	findings := []string{}
 	for _, name := range names {
+		if slices.Contains(testComputeMcpDesignedNames, name) {
+			continue
+		}
 		if slices.Contains(testComputeMcpForbiddenNames, name) {
 			findings = append(findings, name)
 			continue

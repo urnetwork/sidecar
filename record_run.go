@@ -123,6 +123,9 @@ type RunFile struct {
 	// The classifier asked in the run, or the person declined one of its actions: every later taint-driven approval in
 	// it, and in its continuations and forks, goes to the person, run_flagged (§27.8). Never cleared.
 	AutoFlagged bool `json:"auto_flagged,omitempty"`
+	// For sidecar's Harness run as a connected harness's subagent (DESIGN-MCP.md §51.11), the session that asked: its
+	// agent, its harness and its run, so the run's history reads as any other's. Nil for every other run.
+	Asker *RunAsker `json:"asker,omitempty"`
 }
 
 // A deep copy.
@@ -132,6 +135,9 @@ func (self *RunFile) clone() *RunFile {
 	cloned.TaintReasons = slices.Clone(self.TaintReasons)
 	cloned.Marks = slices.Clone(self.Marks)
 	cloned.Gaps = slices.Clone(self.Gaps)
+	if self.Asker != nil {
+		cloned.Asker = self.Asker.clone()
+	}
 	return &cloned
 }
 

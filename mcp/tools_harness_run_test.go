@@ -1,0 +1,393 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
+// The run tools over MCP (DESIGN-MCP.md §51.11; D-AG-16, D-AG-17, D-AG-24), on a fake Harness, fake targets and fake
+// shares: AGENT-28's steps (a connected harness hands a task to sidecar's Harness on this device, waits, steers and
+// stops), AGENT-30's step 1 (never a model the asking session offers), AGENT-17's and AGENT-29's legs on interfaces
+// (on: "enclave" and another device, O, kind 24, through the target; not_available_yet until one is installed), and
+// AGENT-18's and AGENT-19's (harness_models lists a Team member's grant naming the login's kind; another Team's, an
+// ended or an ungranted share is neither listed nor run on).
+
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// A fake Harness on this device, per tool network.
+var testSubagentHarnesses sync.Map
+
+func (self *fakeMcpToolNetwork) subagentHarness() (mcpSubagentHarness, error) {
+	if harness, ok := testSubagentHarnesses.Load(self); ok {
+		return harness.(*testSubagentHarness), nil
+	}
+	return nil, errMcpHarnessUnavailable
+}
+
+type testSubagentHarness struct {
+	stateLock sync.Mutex
+	refused   map[string]error
+	started   []*sidecar.HarnessSubagentStart
+	runs      []*testLocalSubagent
+}
+
+func (self *testSubagentHarness) SubagentDepthMax() int {
+	return sidecar.DefaultHarnessSubagentDepthMax
+}
+
+func (self *testSubagentHarness) SubagentModelCheck(ctx context.Context, asker *sidecar.RunAsker, model string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.refused[model]
+}
+
+func (self *testSubagentHarness) startSubagent(ctx context.Context, start *sidecar.HarnessSubagentStart) (mcpLocalSubagent, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.started = append(self.started, start)
+	run := &testLocalSubagent{runId: sidecar.NewId(), progress: []*sidecar.HarnessSubagentProgress{
+		{State: sidecar.HarnessSubagentWaiting, Tools: []string{"bash"}, Prompt: &sidecar.HarnessSubagentPrompt{
+			ApprovalId: sidecar.NewId().String(), Kind: "mail_send", Text: "send the summary to ops", At: sidecar.HarnessSubagentPromptAtDevices}},
+		{State: sidecar.HarnessSubagentDone, Result: "the summary", StopReason: sidecar.HarnessStopEnded},
+	}}
+	self.runs = append(self.runs, run)
+	return run, nil
+}
+
+type testLocalSubagent struct {
+	stateLock sync.Mutex
+	runId     sidecar.Id
+	progress  []*sidecar.HarnessSubagentProgress
+	steers    []string
+	stopped   bool
+}
+
+func (self *testLocalSubagent) RunId() sidecar.Id {
+	return self.runId
+}
+
+func (self *testLocalSubagent) Wait(ctx context.Context, timeout time.Duration) (*sidecar.HarnessSubagentProgress, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.stopped {
+		return &sidecar.HarnessSubagentProgress{State: sidecar.HarnessSubagentStopped, StopReason: sidecar.HarnessStopAborted}, nil
+	}
+	progress := self.progress[0]
+	if 1 < len(self.progress) {
+		self.progress = self.progress[1:]
+	}
+	copied := *progress
+	if progress.Prompt != nil {
+		prompt := *progress.Prompt
+		copied.Prompt = &prompt
+	}
+	return &copied, nil
+}
+
+func (self *testLocalSubagent) Steer(ctx context.Context, text string, followUp bool) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.stopped {
+		return sidecar.ErrHarnessSubagentInvalid
+	}
+	mode := "steer:"
+	if followUp {
+		mode = "follow_up:"
+	}
+	self.steers = append(self.steers, mode+text)
+	return nil
+}
+
+func (self *testLocalSubagent) Stop() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.stopped = true
+}
+
+// A target off this device: the enclave's Harness or another device's, as the M14 work installs it.
+type testSubagentTarget struct {
+	stateLock sync.Mutex
+	pending   *sidecar.Id
+	started   []*McpSubagentStart
+	steers    []string
+	stops     []string
+}
+
+func (self *testSubagentTarget) Start(ctx context.Context, start *McpSubagentStart) (string, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.started = append(self.started, start)
+	if self.pending != nil {
+		return "", &sidecar.ApprovalPendingError{ApprovalId: *self.pending}
+	}
+	return "r1", nil
+}
+
+func (self *testSubagentTarget) Wait(ctx context.Context, runId string, timeout time.Duration) (*sidecar.HarnessSubagentProgress, error) {
+	return &sidecar.HarnessSubagentProgress{State: sidecar.HarnessSubagentDone, Result: "from " + runId}, nil
+}
+
+func (self *testSubagentTarget) Steer(ctx context.Context, runId string, text string, followUp bool) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.steers = append(self.steers, runId+":"+text)
+	return nil
+}
+
+func (self *testSubagentTarget) Stop(ctx context.Context, runId string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.stops = append(self.stops, runId)
+	return nil
+}
+
+// The env with the run tools on a holder server whose sources and targets a test sets, and a fake Harness.
+type testHarnessRunEnv struct {
+	*testToolEnv
+	holder    *McpServer
+	subagents *testSubagentHarness
+	conn      *testMcpConn
+}
+
+func newTestHarnessRunEnv(t *testing.T) *testHarnessRunEnv {
+	t.Helper()
+	holder := &McpServer{}
+	env := newTestToolEnvWith(t, func(catalog *McpCatalog) { addHarnessRunTools(catalog, holder) })
+	harness := &testSubagentHarness{refused: map[string]error{}}
+	testSubagentHarnesses.Store(env.tools, harness)
+	t.Cleanup(func() { testSubagentHarnesses.Delete(env.tools) })
+	return &testHarnessRunEnv{testToolEnv: env, holder: holder, subagents: harness, conn: env.conn("2025-06-18")}
+}
+
+// A tool's data, failing on an error.
+func (self *testHarnessRunEnv) data(name string, arguments any, out any) *mcpResultEnvelope {
+	self.t.Helper()
+	envelope := testEnvelopeOf(self.t, self.callTool(self.conn, "2025-06-18", name, arguments))
+	if err := json.Unmarshal(envelope.Data, out); err != nil {
+		self.t.Fatalf("%s's data %s: %v", name, envelope.Data, err)
+	}
+	return envelope
+}
+
+// A tool's error, failing on a result.
+func (self *testHarnessRunEnv) refusal(name string, arguments any) *testMcpResponse {
+	self.t.Helper()
+	response := self.callTool(self.conn, "2025-06-18", name, arguments)
+	if response.Error == nil {
+		self.t.Fatalf("%s answered %s", name, response.Result)
+	}
+	return response
+}
+
+// AGENT-28 on a fake Harness: harness_run with harness "ur" starts at once on this device, W, tainted, the record
+// naming the session's agent and Claude Code; harness_run_wait shows a prompt waiting at the person's devices, then the
+// result, untrusted and tainting the asker's run; the run is steered; a second run is stopped.
+func TestHarnessRunHandsATaskToSidecarsHarness(t *testing.T) {
+	env := newTestHarnessRunEnv(t)
+	out := &mcpHarnessRunOut{}
+	env.data("harness_run", map[string]any{"harness": "ur", "model": "local:scripted", "task": "summarize the notes"}, out)
+	if out.Run == "" || out.On != "device" || out.Outcome != mcpHarnessRunStarted || !out.Tainted {
+		t.Fatalf("harness_run: %+v", out)
+	}
+	if len(env.subagents.started) != 1 {
+		t.Fatalf("%d starts", len(env.subagents.started))
+	}
+	start := env.subagents.started[0]
+	if start.Model != "local:scripted" || start.Task != "summarize the notes" || start.Asker.Agent != "builder" ||
+		start.Asker.Harness != "claude" || start.Asker.Depth != 1 || start.Asker.AgentId == nil ||
+		start.Asker.RunId == nil || *start.Asker.RunId != env.runId {
+		t.Fatalf("the start: %+v, asker %+v", start, start.Asker)
+	}
+	sunk := env.sink.sunk()
+	if len(sunk) != 1 || sunk[0].toolName != "harness_run" {
+		t.Fatalf("harness_run is recorded as a W call: %+v", sunk)
+	}
+	if env.network.runs.Tainted(env.runId) {
+		t.Fatal("starting the run tainted the asker")
+	}
+
+	waited := &mcpHarnessRunWaitOut{}
+	envelope := env.data("harness_run_wait", map[string]any{"run": out.Run, "timeout_ms": 10}, waited)
+	if envelope.Trust != McpTrustUntrusted || !env.network.runs.Tainted(env.runId) {
+		t.Fatalf("a wait's result is untrusted and taints the asker: %s", envelope.Trust)
+	}
+	if waited.State != sidecar.HarnessSubagentWaiting || waited.Prompt == nil || waited.Prompt.At != sidecar.HarnessSubagentPromptAtDevices ||
+		!strings.Contains(waited.Prompt.Text, McpUntrustedBegin) || len(waited.Tools) != 1 {
+		t.Fatalf("the waiting prompt: %+v", waited.HarnessSubagentProgress)
+	}
+	acted := &mcpHarnessRunActOut{}
+	env.data("harness_run_steer", map[string]any{"run": out.Run, "text": "only the security fixes"}, acted)
+	env.data("harness_run_steer", map[string]any{"run": out.Run, "text": "then the rest", "mode": "follow_up"}, acted)
+	if run := env.subagents.runs[0]; len(run.steers) != 2 || run.steers[0] != "steer:only the security fixes" || run.steers[1] != "follow_up:then the rest" {
+		t.Fatalf("the steers: %v", run.steers)
+	}
+	env.data("harness_run_wait", map[string]any{"run": out.Run}, waited)
+	if waited.State != sidecar.HarnessSubagentDone || !strings.Contains(waited.Result, "the summary") ||
+		!strings.Contains(waited.Result, McpUntrustedBegin) {
+		t.Fatalf("the result: %+v", waited.HarnessSubagentProgress)
+	}
+
+	second := &mcpHarnessRunOut{}
+	env.data("harness_run", map[string]any{"harness": "ur", "model": "local:scripted", "task": "a long task"}, second)
+	env.data("harness_run_stop", map[string]any{"run": second.Run}, acted)
+	if acted.Outcome != "stopped" || !env.subagents.runs[1].stopped {
+		t.Fatalf("the stop: %+v", acted)
+	}
+	env.data("harness_run_wait", map[string]any{"run": second.Run}, waited)
+	if waited.State != sidecar.HarnessSubagentStopped {
+		t.Fatalf("the stopped run: %+v", waited.HarnessSubagentProgress)
+	}
+	if response := env.refusal("harness_run_steer", map[string]any{"run": second.Run, "text": "go on"}); !strings.Contains(response.Error.Message, "stopped") {
+		t.Fatalf("a steer after the stop: %s", response.Error.Message)
+	}
+	// a run id the session's agent didn't start is no run of its
+	if response := env.refusal("harness_run_wait", map[string]any{"run": sidecar.NewId().String()}); response.Error.Code != McpCodeRefused {
+		t.Fatalf("an unknown run: %+v", response.Error)
+	}
+}
+
+// AGENT-30's step 1 and AGENT-29's step 3 on the admission: a model the asking session offers itself is refused naming
+// why; a model the network can't use is refused before anything starts; another harness's run, entry 29's, and the
+// legs off this device with no target installed answer not_available_yet with their milestones; the effort and busy
+// options are a connected harness's session's.
+func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
+	env := newTestHarnessRunEnv(t)
+	env.subagents.refused["plan:chatgpt"] = &sidecar.HarnessLaunchError{Code: sidecar.HarnessLaunchModelRefused, Message: "limited_use"}
+
+	if response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": "harness/claude/opus", "task": "t"}); !strings.Contains(response.Error.Message, "asking session offers this model") {
+		t.Errorf("the asker's own model: %s", response.Error.Message)
+	}
+	if response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": "plan:chatgpt", "task": "t"}); !strings.Contains(response.Error.Message, "can't use this model") {
+		t.Errorf("an unusable model: %s", response.Error.Message)
+	}
+	if response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": "local:scripted", "task": "t", "effort": "high"}); response.Error.Code != McpCodeInvalidArguments {
+		t.Errorf("an effort for sidecar's Harness: %+v", response.Error)
+	}
+	answerOf := func(arguments map[string]any) *McpCatalogAnswerData {
+		t.Helper()
+		response := env.refusal("harness_run", arguments)
+		data := &McpCatalogAnswerData{}
+		if response.Error.Code != McpCodeUnavailable || json.Unmarshal(response.Error.Data, data) != nil {
+			t.Fatalf("%v: %+v", arguments, response.Error)
+		}
+		return data
+	}
+	if data := answerOf(map[string]any{"harness": "codex", "model": "harness/codex/gpt", "task": "t"}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M11" {
+		t.Errorf("a connected harness's session's run: %+v", data)
+	}
+	for _, on := range []string{"enclave", "desktop"} {
+		if data := answerOf(map[string]any{"harness": "ur", "model": "server:granted", "task": "t", "on": on}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M14" {
+			t.Errorf("on %s with no target: %+v", on, data)
+		}
+	}
+	if len(env.subagents.started) != 0 {
+		t.Fatalf("a refused run started: %d", len(env.subagents.started))
+	}
+}
+
+// AGENT-17's and AGENT-29's legs on interfaces: on "enclave" (which implies harness "ur") and on another device go to
+// the installed target, O, kind 24, tainted, the record naming the asker, filing through the gate; its wait, steer and
+// stop go to the same run; a kind 24 still waiting answers approval_pending with its id.
+func TestHarnessRunHandsOffToTheEnclavesHarness(t *testing.T) {
+	env := newTestHarnessRunEnv(t)
+	enclave, device := &testSubagentTarget{}, &testSubagentTarget{}
+	env.holder.SetSubagentTargets(&McpSubagentTargets{
+		Enclave: func(call *McpCall) (McpSubagentTarget, error) { return enclave, nil },
+		Device: func(call *McpCall, name string) (McpSubagentTarget, error) {
+			if name != "desktop" {
+				t.Errorf("the device %q", name)
+			}
+			return device, nil
+		},
+	})
+	out := &mcpHarnessRunOut{}
+	env.data("harness_run", map[string]any{"model": "server:granted", "task": "triage the inbox", "on": "enclave"}, out)
+	if out.Outcome != mcpHarnessRunStarted || out.On != "enclave" || out.Run != "enclave:r1" {
+		t.Fatalf("the hand-off: %+v", out)
+	}
+	start := enclave.started[0]
+	if start.Tier != McpTierOutward || start.OutwardKind != 24 || !start.Tainted || start.Request.Harness != "ur" ||
+		start.Record == nil || start.Record.Agent != "builder" || start.Record.Harness != "claude" || start.Authorize == nil {
+		t.Fatalf("the enclave's start: %+v", start)
+	}
+	waited := &mcpHarnessRunWaitOut{}
+	env.data("harness_run_wait", map[string]any{"run": out.Run}, waited)
+	if !strings.Contains(waited.Result, "from r1") || !strings.Contains(waited.Result, McpUntrustedBegin) {
+		t.Fatalf("the enclave's result: %q", waited.Result)
+	}
+	acted := &mcpHarnessRunActOut{}
+	env.data("harness_run_steer", map[string]any{"run": out.Run, "text": "skip newsletters"}, acted)
+	env.data("harness_run_stop", map[string]any{"run": out.Run}, acted)
+	if len(enclave.steers) != 1 || enclave.steers[0] != "r1:skip newsletters" || len(enclave.stops) != 1 {
+		t.Fatalf("the enclave's steer and stop: %v %v", enclave.steers, enclave.stops)
+	}
+
+	pending := sidecar.NewId()
+	device.pending = &pending
+	out = &mcpHarnessRunOut{}
+	env.data("harness_run", map[string]any{"harness": "ur", "model": "local:scripted", "task": "t", "on": "desktop"}, out)
+	if out.Outcome != mcpHarnessRunApprovalPending || out.ApprovalId != pending.String() || out.Run != "" {
+		t.Fatalf("a kind 24 waiting: %+v", out)
+	}
+	if response := env.refusal("harness_run", map[string]any{"harness": "codex", "model": "m", "task": "t", "on": "enclave"}); response.Error.Code != McpCodeInvalidArguments {
+		t.Errorf("another harness on the enclave: %+v", response.Error)
+	}
+}
+
+// AGENT-18 and AGENT-19 on fake shares: harness_models lists Dana's grant to her Team's members' agents, naming the
+// login's kind and fencing her name, and none of another Team's, an expired or a revoked share; a run on a share that
+// doesn't reach the agent is refused naming the grant, and one that does waits on entry 29's delivery; harness_models
+// answers only on the person's own device.
+func TestHarnessModelsListsTeamGrantsOnly(t *testing.T) {
+	env := newTestHarnessRunEnv(t)
+	now := env.clock.Now()
+	team, otherTeam, dana, sam := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	share := func(model string, teamId sidecar.Id, expires time.Time, revoked bool) *sidecar.HarnessShare {
+		return &sidecar.HarnessShare{GrantId: sidecar.NewId(), TeamId: teamId, OwnerMemberId: dana, OwnerName: "Dana",
+			Kind: sidecar.HarnessShareKindHarness, LoginKind: sidecar.HarnessShareLoginConsumer, Harness: "claude", Model: model,
+			Device: "laptop", Label: "claude in ~/src", Expires: expires, Revoked: revoked, TermsShown: true}
+	}
+	shares := []*sidecar.HarnessShare{
+		share("harness/claude/opus", team, now.Add(7*24*time.Hour), false),
+		share("harness/claude/sonnet", otherTeam, now.Add(time.Hour), false),
+		share("harness/claude/haiku", team, now.Add(-time.Minute), false),
+		share("harness/claude/fable", team, now.Add(time.Hour), true),
+	}
+	deviceErr := error(nil)
+	env.holder.SetHarnessModelSources(&McpHarnessModelSources{
+		Device: func(call *McpCall) error { return deviceErr },
+		Shares: func(ctx context.Context, call *McpCall) (*McpHarnessShareView, error) {
+			return &McpHarnessShareView{TeamId: &team, MemberId: sam, Shares: shares}, nil
+		},
+	})
+	// Sam's agent is the session here: its harness is codex, so a Claude model is no offer of its own
+	env.conn = startTestMcpConn(t, env.server, env.harness(sidecartest.FakeHarnessCodex).RelayHello("builder"))
+	env.conn.initialize("2025-06-18")
+
+	listed := &mcpHarnessModelsOut{}
+	env.data("harness_models", map[string]any{}, listed)
+	if len(listed.Models) != 1 || listed.Models[0].Model != "harness/claude/opus" || listed.Models[0].Grant == nil ||
+		listed.Models[0].Grant.LoginKind != sidecar.HarnessShareLoginConsumer || !strings.Contains(listed.Models[0].Grant.Member, "Dana") ||
+		!strings.Contains(listed.Models[0].Grant.Member, McpUntrustedBegin) {
+		t.Fatalf("the listed models: %+v", listed.Models)
+	}
+	for _, model := range []string{"harness/claude/sonnet", "harness/claude/haiku", "harness/claude/fable", "harness/claude/none"} {
+		if response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": model, "task": "t"}); !strings.Contains(response.Error.Message, "grant") {
+			t.Errorf("%s: %s", model, response.Error.Message)
+		}
+	}
+	if response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": "harness/claude/opus", "task": "t"}); response.Error.Code != McpCodeUnavailable {
+		t.Errorf("the granted model before entry 29's delivery: %+v", response.Error)
+	}
+	deviceErr = sidecar.ErrComputeSpendNotConsentedDevice
+	if response := env.refusal("harness_models", map[string]any{}); !strings.Contains(response.Error.Message, "own device") {
+		t.Errorf("off the person's device: %s", response.Error.Message)
+	}
+}

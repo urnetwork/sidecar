@@ -141,6 +141,17 @@ type supportItem struct {
 	Agents []string `json:"agents,omitempty"`
 	// the seq each reader, by agent name and "" for the person, has read through
 	ReadThrough map[string]uint32 `json:"read_through,omitempty"`
+	// its one fix check (§51.24): "" until support first marks it fixed, then asked, then answered; never asked again
+	FixCheck string `json:"fix_check,omitempty"`
+}
+
+// Asks the item's one fix check once support has marked it fixed: true the one time it does.
+func (self *supportItem) askFixCheck() bool {
+	if self.FixedIn == "" || self.FixCheck != "" {
+		return false
+	}
+	self.FixCheck = supportFixCheckAsked
+	return true
 }
 
 // The state file.
@@ -271,8 +282,8 @@ func (self *supportState) prune(now time.Time, settings *SupportSettings) {
 // An item's stub for reader, an agent's name or "" for the person.
 func (self *supportItem) stub(reader string) *SupportItemStub {
 	stub := &SupportItemStub{
-		Entry: self.Entry, Status: self.Status, FixedIn: self.FixedIn, Final: self.Final, FirstMillis: self.FirstMillis,
-		UpdatedMillis: self.UpdatedMillis, Senders: []string{},
+		Entry: self.Entry, Status: self.Status, FixedIn: self.FixedIn, Final: self.Final, FixCheck: self.FixCheck,
+		FirstMillis: self.FirstMillis, UpdatedMillis: self.UpdatedMillis, Senders: []string{},
 	}
 	readThrough := self.ReadThrough[reader]
 	for _, message := range self.Messages {
