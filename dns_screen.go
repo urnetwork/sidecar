@@ -33,7 +33,8 @@
 //     network name, so a network's facts do not bring ValidateDnsName's length bound.
 //   - ScreenName: §12.5's reserved block, dns_reserved_labels.txt, denies, whatever the facts.
 //     ScreenHost: §12.7's owner table denies, whatever the facts: the zone's system hosts b, mx, mail
-//     and mta-sts, and the network's Team scope labels (ScreenFacts.ScopeLabels).
+//     and mta-sts, the MCP enclave's mcp (DESIGN-MCP.md §51.9), and the network's Team scope labels
+//     (ScreenFacts.ScopeLabels).
 //   - A word-number name (§12.7) denies, since those stay burners' (owner decision 32).
 //   - Each - token is read for brands and keywords (screenList.readToken): as a brand or keyword
 //     after §12.5's mapping (0 to o, 1 to l, 3 to e, 5 to s, rn to m), or as a run of them written
@@ -89,6 +90,12 @@ var screenKeywords = []string{"login", "secure", "verify", "account", "support",
 // bounce zone b (§14.6) and the mx, mail and mta-sts hosts. Labels of the zone's layout, not tunables;
 // dnsservice's validator and mail_address.go's zone labels name the same four.
 var screenZoneSystemHosts = []string{"b", "mx", "mail", "mta-sts"}
+
+// The network's MCP enclave's own name, mcp.<label>.<root>: a system label in every network zone, which only the
+// system's HTTPS record and the network's MCP enclave serve, refused to a member's records and publishes (DESIGN-MCP.md
+// §51.9; Q-AG-18, D-AG-15). Kept apart from the mail hosts above, which mail_address.go names too. A label of the
+// zone's layout, not a tunable.
+const screenZoneMcpHost = "mcp"
 
 // One of ScreenName's three answers. The zero value denies, so a verdict left unset refuses.
 type ScreenVerdict int
@@ -187,7 +194,8 @@ func ScreenHost(host string, facts *ScreenFacts) ScreenVerdict {
 	if !isScreenLabel(host) {
 		return ScreenVerdictDeny
 	}
-	if slices.Contains(screenZoneSystemHosts, host) || IsWordNumberDnsLabel(host) || facts.isScopeLabel(host) {
+	if slices.Contains(screenZoneSystemHosts, host) || host == screenZoneMcpHost || IsWordNumberDnsLabel(host) ||
+		facts.isScopeLabel(host) {
 		return ScreenVerdictDeny
 	}
 	return dnsScreenList.screenBrands(host, facts)
