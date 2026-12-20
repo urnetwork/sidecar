@@ -12,6 +12,8 @@ import (
 	"fmt"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
@@ -45,6 +47,37 @@ func fs145ConfirmDisclosures(ctx context.Context, world *fs145World, policies *c
 	if _, err := store.OfferWithVerifierForTest(signed.Document, signed.Signature, verifier); err != nil {
 		return err
 	}
+	// This device follows a fixture log and has no service for the member's files.
+	// Give its verified owner a private vault and keep the ordinary writer checks.
+	admission := world.world.Admission()
+	owner := admission.Owner()
+	vaultId := admission.Id("fs145 disclosure vault")
+	admission.MustLand(admission.Sign(owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: admission.Header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	}))
+	world.world.Settle()
+	writer := world.world.Host.Device.SidecarId
+	file := &fs145ConfigFile{writer: writer}
+	config, err := sidecar.NewMemberHarnessConfig(&sidecar.MemberHarnessConfigArgs{
+		Self: func() (sidecar.Id, error) {
+			return writer, nil
+		},
+		Authority: func() (sidecar.MemberHarnessConfigAuthority, error) {
+			return sidecar.NewMemberHarnessConfigAuthority(admission.State())
+		},
+		Vault: func(id sidecar.Id) sidecar.MemberHarnessConfigVault {
+			if id != vaultId {
+				return nil
+			}
+			return file
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if err := sidecar.InstallDisclosureConfigForTest(device, config); err != nil {
+		return err
+	}
 	registry, err := device.ComputeDisclosureRegistry()
 	if err != nil {
 		return err
@@ -70,6 +103,13 @@ func fs145ConfirmDisclosures(ctx context.Context, world *fs145World, policies *c
 		}
 		if err := device.AckComputeDisclosureShown(ctx, shown, sidecar.SidecarActConfirmed); err != nil {
 			return err
+		}
+		covered, err := check.Check(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !covered.Covered || covered.Scope != sidecar.ComputeDisclosureScopePerson || covered.Acknowledged != shown.Version {
+			return fmt.Errorf("%s did not retain the confirmed version", id)
 		}
 	}
 	return nil
