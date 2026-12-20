@@ -170,13 +170,18 @@ func TestRecordPayloadRetentionAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := len(reader.syncHooks)
+	// Enrollment already owns a history wake and a review pass. Rejected
+	// private admission must leave these and the log monitor untouched.
+	testRecordAssembly(t, enrolled, reader, true)
 	if _, err := newRecordPayloadRetention(enrolled, g.logId, recordPayloadArchiveLimits{}, nil); err != errRecordPayloadMode ||
-		enrolled.reader != reader || reader.pinSession != pins || len(reader.syncHooks) != n || enrolled.retention != nil {
+		enrolled.reader != reader || reader.pinSession != pins || enrolled.retention != nil {
 		t.Fatalf("changed a public reader: %v", err)
 	}
-	if enrolled.Retention().start != nil || len(reader.syncHooks) != n+1 || len(enrolled.tendHooks) != 1 {
-		t.Fatal("legacy retention registration changed")
+	testRecordAssembly(t, enrolled, reader, true)
+	legacy := enrolled.Retention()
+	if legacy.start != nil || legacy.record != enrolled || enrolled.Retention() != legacy ||
+		len(reader.syncHooks) != 3 || len(enrolled.tendHooks) != 2 {
+		t.Fatal("legacy retention must add one archive observer and one expiry pass exactly once")
 	}
 }
 
