@@ -20,6 +20,12 @@ func TestForwardingLegKeepsTheSidecarUnenrolled(t *testing.T) {
 	networkId := Id{1}
 	host := &Sidecar{networkId: &networkId}
 	host.lifecycle.state = SidecarStateUnenrolled
+	if prepareCloudRevokeHost != nil {
+		t.Fatal("the forwarding host installed cloud provider adapters")
+	}
+	if _, _, _, err := host.deviceRevokeState(); !errors.Is(err, ErrSidecarDevicesPrecondition) {
+		t.Fatalf("forwarding admitted a device revocation: %v", err)
+	}
 	host.reconcileOpen()
 	if host.lifecycleState() != SidecarStateUnenrolled || host.runningGeneration() != nil {
 		t.Fatal("the forwarding host started a sidecar generation")

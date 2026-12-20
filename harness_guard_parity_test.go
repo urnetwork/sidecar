@@ -88,6 +88,7 @@ func harnessParityCorpus() []*harnessParityCase {
 	paths := []string{
 		"", "a", "a/b.txt", ".ur-index", ".ur-index/x", "x/.ur-index/y",
 		"hosts", "hosts/a.json", "hosts2/a", "x/hosts/a", "harness", "harness/", "harness/claude.json", "x/harness/y",
+		"harness/threads", "harness/threads/entry", "harness/threads-old",
 		"drafts", "drafts/", "drafts/synthetic", "draftsheet", "x/drafts",
 		"session-claims", "session-claims/", "session-claims/x", "session-claims/attached/x", "x/session-claims", "session-claims-old",
 		"./session-claims", "/session-claims/x", "x/../session-claims/y", "session-claims/../notes",

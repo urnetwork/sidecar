@@ -151,3 +151,23 @@ func TestHarnessGuardOmitLeavesOutRefusedItems(t *testing.T) {
 		t.Fatalf("kept %v", kept)
 	}
 }
+
+// Generic tool calls cannot name or operate on an owner's archive. Other
+// Harness files in that vault remain readable, and other repos keep their own rules.
+func TestHarnessGuardVaultArchiveBoundary(t *testing.T) {
+	for _, op := range []harnessRepoOperation{harnessRepoName, harnessRepoList, harnessRepoRead, harnessRepoWrite, harnessRepoDelete, harnessRepoSearch} {
+		for _, name := range []string{"harness/threads", "harness/threads/entry", "harness/threads-old", "harness/config.json"} {
+			target := harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: op, Path: name, Ref: "main"}
+			guarded := name == "harness/threads" || name == "harness/threads/entry" || op == harnessRepoWrite || op == harnessRepoDelete
+			refusal := harnessGuardRefusal(&target)
+			if guarded && (refusal == nil || refusal.Row != harnessGuardRowHarnessConfig) || !guarded && refusal != nil {
+				t.Fatalf("vault operation %d on %q returned %v", op, name, refusal)
+			}
+			target.RepoKind = protocol.RepoKind_REPO_KIND_GENERAL
+			target.OrdinaryFileRepo = true
+			if refusal := harnessGuardRefusal(&target); refusal != nil {
+				t.Fatalf("general repo operation %d on %q returned %v", op, name, refusal)
+			}
+		}
+	}
+}

@@ -511,3 +511,29 @@ func TestCloudRevokeHostPreservesInstalledHandlers(t *testing.T) {
 	host.retry(t)
 	cloudRevokeTestPreview(t, host.revokeTestWorld, false)
 }
+
+// Before the wizard has ever opened in this process, an enrolled native
+// installation can restore its revocation host without provider operations.
+func TestCloudRevokeHostAtStartup(t *testing.T) {
+	if prepareCloudRevokeHost == nil {
+		t.Fatal("missing native revocation hook")
+	}
+	core := newCloudRevokeTestWorld(t).sidecar
+	enrollment := core.cloudRevokeEnrollment()
+	if enrollment.identity == nil {
+		t.Fatal("expected a committed enrollment")
+	}
+	if effects, _, known := core.cloudRevokeEffects(enrollment); effects != nil || known {
+		t.Fatal("fresh enrollment already has cloud effects")
+	}
+	prepareCloudRevokeHost(core, enrollment)
+	first, version, known := core.cloudRevokeEffects(enrollment)
+	host, ok := first.(*cloudRevokeHost)
+	if !ok || host == nil || !known || !host.enrollment.matches(enrollment) {
+		t.Fatal("native host missing from the enrolled selection")
+	}
+	prepareCloudRevokeHost(core, enrollment)
+	if next, current, known := core.cloudRevokeEffects(enrollment); next != first || current != version || !known {
+		t.Fatal("repeated preparation replaced an installed host")
+	}
+}

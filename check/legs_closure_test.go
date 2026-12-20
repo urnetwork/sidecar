@@ -71,7 +71,7 @@ type closureSeam struct {
 	reason string
 }
 
-// The legs' deliberate seams, in the order they were reviewed (QD-1063, QD-1065, QD-1145, QD-1932). Each hook exists so
+// The legs' deliberate seams, in the order they were reviewed (QD-1063, QD-1065, QD-1145, QD-1932, QD-2234). Each hook exists so
 // that the file setting it can stay off a leg, and none of these serves the forwarding role, which runs only IP and
 // port forwarding (owner decision 197). An entry joins in the commit that reviews its seam, never to quiet the closure.
 var iosExtensionLegSeams = []*closureSeam{
@@ -114,6 +114,10 @@ var iosExtensionLegSeams = []*closureSeam{
 	{
 		name:   "program_team.go",
 		reason: "init registers programShareActionAllowed in sidecar_gate.go's sidecarGatePolicies (PROG-M13-14; DESIGN-DETAILS 4.2.3; QD-1932): the legs register no reading of programs.share, so there authorizePolicy refuses a program share with ErrSidecarActionPolicy, failing closed, and the forwarding role shares no program (owner decision 197)",
+	},
+	{
+		name:   "cloud_revoke_host.go",
+		reason: "init sets prepareCloudRevokeHost in identity_revoke_cloud.go (QD-2055, QD-2234). Only a native host restores provider adapters after restart. Forwarding leaves this hook nil and keeps known cloud access open until confirmed.",
 	},
 }
 
