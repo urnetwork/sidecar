@@ -1,12 +1,12 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
+// Standing schedule consent and recovery with two enrolled devices. Only the
+// optional branch publication fixture depends on the host Git transport.
 package sidecar_test
 
 import (
 	"bytes"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -18,31 +18,24 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
-	"github.com/urnetwork/sidecar/sidecartest/evsgit"
 )
 
 // One approved schedule over the Sidecars' own records. Only the authorization
 // facts, policy root, clock, storage and stream transport belong to the fixture.
 func TestProgramStandingRegisteredEnrolledActivation(t *testing.T) {
-	testStandingActivation(t, standingComplete)
-}
-
-// The phone must see the exact opt-in before it grants the program this one branch.
-// The enrolled scheduler must read the same consent and respect a later narrowing.
-func TestProgramFinishStandingActivation(t *testing.T) {
-	testStandingActivation(t, standingWithBranch)
+	testStandingActivation(t, standingComplete, nil)
 }
 
 // A signed schedule outlives an interrupted ledger append. Startup must finish
 // that one reservation from the registered lookup, without a second File.
 func TestProgramStandingRegisteredEnrolledRecovery(t *testing.T) {
-	testStandingActivation(t, standingInterruptedOpen)
+	testStandingActivation(t, standingInterruptedOpen, nil)
 }
 
 // The requester syncs a partial outcome to private disk. A new OS backend must
 // recover it once. Another reopen must find the completed use already spent.
 func TestProgramStandingRegisteredEnrolledTornOutcome(t *testing.T) {
-	testStandingActivation(t, standingTornOutcome)
+	testStandingActivation(t, standingTornOutcome, nil)
 }
 
 // Which part of the native File operation the fixture interrupts.
@@ -55,9 +48,18 @@ const (
 	standingTornOutcome
 )
 
-// Share the exact signed requester, approver and verification path across the three media cases.
-func testStandingActivation(t *testing.T, mode standingActivationMode) {
+// Exercise the granted branch only after the signed schedule has been verified.
+type standingBranchRun func(signed *sidecar.ProgramFinishWorldForTest, record *sidecar.SidecarRecord, schedule sidecar.Id)
+
+// Prepare the exact publication grant and retain its repositories for the run.
+type standingBranchSetup func(world *testRecordWorld, laptop *testRecordDevice, network sidecar.Id, requester *sidecar.Sidecar) ([]sidecar.ProgramStandingFinish, standingBranchRun)
+
+// Share the signed requester, approver and verification path across all storage modes.
+func testStandingActivation(t *testing.T, mode standingActivationMode, setup standingBranchSetup) {
 	t.Helper()
+	if (mode == standingWithBranch) != (setup != nil) {
+		t.Fatal("only a branch activation requires a publication fixture")
+	}
 	ctx := t.Context()
 	world := newTestRecordWorld(t)
 	world.clock.Advance(time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC).Sub(world.clock.Now()))
@@ -162,29 +164,9 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 		RunBudgetNanoUsd: 2_000_000_000, MonthBudgetNanoUsd: 40_000_000_000,
 	}
 	var grant []sidecar.ProgramStandingFinish
-	var gitWorld *evsgit.World
-	var bundled, sessions *evsgit.Device
+	var runBranch standingBranchRun
 	if mode == standingWithBranch {
-		binary, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		settings := evsgit.DefaultWorldSettings()
-		settings.HookCommand = []string{binary, "-test.run=^TestGitHookHelperProcess$", "--"}
-		gitWorld = evsgit.NewMemberWorld(t, settings, network, world.memberId)
-		writer := gitWorld.Device("writer", nil)
-		bundled = gitWorld.MemberDevice("runner", nil, requester.Identity().ClientId, &sidecartest.FakeGkmSigner{SidecarId: laptop.sidecarId, PrivateKey: laptop.key})
-		sessionSettings := *settings
-		sessionSettings.RepoKind = protocol.RepoKind_REPO_KIND_VAULT
-		sessionWorld := evsgit.NewMemberRepoWorld(t, &sessionSettings, network, world.memberId, world.vaultId)
-		sessions = sessionWorld.MemberDevice("session", nil, requester.Identity().ClientId, &sidecartest.FakeGkmSigner{SidecarId: laptop.sidecarId, PrivateKey: laptop.key})
-		dir := writer.Clone()
-		writer.Commit(dir, "start", map[string]*string{"README.md": evsgit.Text("original\n")})
-		if body, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
-			t.Fatalf("fixture push: %s", body)
-		}
-		remote := gitWorldUrl(gitWorld)
-		grant = []sidecar.ProgramStandingFinish{{Repository: remote, Destination: remote, Branch: "nightly", Target: string(sidecar.EvsMainRefName), Remote: "origin", Practice: sidecar.ThreadFinishMerge}}
+		grant, runBranch = setup(world, laptop, network, requester)
 		submission.Tools = []string{sidecar.HarnessToolGit}
 		submission.Scope.FinishThreads = slices.Clone(grant)
 	}
@@ -373,7 +355,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	assertStandingActivation(t, requester, answers, world.vaultId, request, filed.ScheduleId, filed.ScheduleEntryId, program, grant)
 	if signed != nil {
 		signed.Check(t, ctx, requester, approvalId, request.Action.Bytes)
-		runStandingBranch(t, world, signed, requester, record, gitWorld, bundled, sessions, filed.ScheduleId)
+		runBranch(signed, record, filed.ScheduleId)
 	}
 }
 
@@ -536,37 +518,5 @@ func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRec
 	if next, err := standing.Check(ctx, approvalId, request.Action.Bytes, widened); err != nil || next == nil ||
 		next.Verdict != sidecar.ProgramStandingNotCovered || !strings.Contains(next.Reason, "tool zz.widened") {
 		t.Fatalf("a narrowing that widens the tools: %+v, %v", next, err)
-	}
-}
-
-// Execute a pair of approved synthetic occurrences against the real journal,
-// Git publication and signed transport, retaining the exact enrolled holder.
-func runStandingBranch(t *testing.T, world *testRecordWorld, signed *sidecar.ProgramFinishWorldForTest, core *sidecar.Sidecar, record *sidecar.SidecarRecord, repo *evsgit.World, bundled, sessions *evsgit.Device, schedule sidecar.Id) {
-	t.Helper()
-	files := sidecartest.NewFakeStore()
-	directory, err := files.Root().Directory("session", "session")
-	if err != nil {
-		t.Fatal(err)
-	}
-	redactor, err := sidecar.NewRedactor(bytes.NewReader(bytes.Repeat([]byte{0x38}, 64)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	journal, err := sidecar.NewSessionJournal(&sidecar.SessionJournalArgs{Record: record, Store: directory, Redactor: redactor,
-		Ingest: sidecar.DefaultSidecarSettings().Ingest, Clock: world.clock})
-	if err != nil {
-		t.Fatal(err)
-	}
-	threads, err := sidecar.NewThreadStore(record, nil, world.clock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture := &sidecar.GitEvsArgs{Evs: bundled.Client}
-	signed.Exercise(t, core, journal, threads, schedule, world.vaultId, fixture, sessions.Client,
-		func(now time.Time) { world.clock.AdvanceTo(now) })
-	_, _, dir, _ := gitWorldClone(t, repo, bundled, "main", "")
-	content, err := os.ReadFile(filepath.Join(dir, "README.md"))
-	if err != nil || string(content) != "verified nightly report\n" {
-		t.Fatal("published branch not readable at the approved target", err)
 	}
 }
