@@ -1,17 +1,76 @@
 #!/usr/bin/env -S python3 -I
 """Submit a verified handoff once, even if the caller retries after a lost response."""
 import argparse
+import contextlib
 import datetime
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
+import re
 import runpy
+import stat
+import subprocess
 import sys
 import tempfile
 
 
-def submit(stack, track, lane, line):
+def check_sources(stack, track, commits):
+    """Use the launcher's physical path and registration checks for each named worktree."""
+    tools = runpy.run_path(str(stack / "tools/track-new"))
+    directory = tools["directory"]
+    mode = tools["mode"]
+    roots = []
+    for group, slot in (("tracks", stack.parent / ".tracks" / track), ("scratch", stack / "scratch" / track)):
+        if not directory(slot.parent) or not mode(slot):
+            raise ValueError(f"missing {group} entry for {track}")
+        roots.append(tools["location"](slot, group, tools["DISKS"][0]))
+    base, notes = roots
+    if not stat.S_ISREG(mode(notes / "LAND-HANDOFF.md")):
+        raise ValueError("expected a regular handoff file")
+    env = dict(PATH=os.environ["PATH"], GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
+    seen = set()
+    for value in commits:
+        repo, _, revision = value.partition("@")
+        if repo not in tools["PEERS"] or repo in seen or not re.fullmatch("[0-9a-f]{40}", revision):
+            raise ValueError(f"expected one repo@fullhash per repository, got {value!r}")
+        seen.add(repo)
+        worktree = base / repo
+        if not directory(worktree):
+            raise ValueError(f"missing worktree for {repo}")
+        tools["checkout"](worktree, stack.parent / repo)
+        result = subprocess.run(["git", "--no-optional-locks", "--no-replace-objects", "-C", worktree,
+                                 "rev-parse", "--show-toplevel", "HEAD^{commit}", "--symbolic-full-name", "HEAD"],
+                                text=True, capture_output=True, env=env)
+        if result.returncode or result.stdout.splitlines() != [str(worktree), revision, "refs/heads/sc/" + track]:
+            raise ValueError(f"expected {value} on sc/{track}")
+
+
+def publish(output, destination, receipt, track, line, commits):
+    """A visible submission must already have the receipt required by an immediate claim."""
+    if not commits:
+        os.replace(output, destination)
+        return "queued " + track
+    record = runpy.run_path(str(Path(__file__).with_name("done")))["record"]
+    with contextlib.redirect_stdout(io.StringIO()):
+        record(receipt.parent, track, "queued", line, *commits)
+    # A concurrent completion can win before or during record(). Keep it final.
+    with (receipt.parent / ".status.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        row = json.loads(receipt.read_text())
+        if row["track"] != track:
+            raise ValueError(f"wrong track in {receipt}")
+        if row["status"] in {"landed", "verified"}:
+            return f"{track} already {row['status']}"
+        if row["status"] != "queued" or row["line"] != line or row["commits"] != list(commits):
+            raise ValueError(f"changed receipt for {track}")
+        os.replace(output, destination)
+    return "queued " + track
+
+
+def submit(stack, track, lane, line, *commits):
     """Serialize with batch claims and keep the first entry's contents and order."""
     state = stack / "state/fm1"
     queue = state / "landq"
@@ -20,29 +79,46 @@ def submit(stack, track, lane, line):
     with (queue / ".batch.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         receipt = state / "status" / filename
+        result = {}
+        if commits and receipt.is_symlink():
+            raise ValueError(f"unexpected receipt link for {track}")
         if receipt.exists():
             result = json.loads(receipt.read_text())
             if result.get("track") != track:
                 raise ValueError(f"wrong track in {receipt}")
             if result["status"] in {"landed", "verified"}:
                 return f"{track} already {result['status']}"
-        for path in (queue / filename, queue / "claimed" / filename):
+        if commits:
+            check_sources(stack, track, commits)
+            if result.get("status") == "queued" and (result["commits"] != list(commits) or result["line"] != line):
+                raise ValueError(f"conflicting queued receipt for {track}")
+        submission = dict(track=track, lane=lane, line=line, handoff=str(handoff))
+        paths = (queue / filename, queue / "claimed" / filename)
+        if commits and (any(path.is_symlink() for path in paths) or all(path.exists() for path in paths)):
+            raise ValueError(f"ambiguous queue entry for {track}")
+        for path in paths:
             if path.exists():
-                if json.loads(path.read_text())["track"] != track:
+                existing = json.loads(path.read_text())
+                if existing["track"] != track:
                     raise ValueError(f"wrong track in {path}")
+                if commits and (result.get("status") != "queued" or
+                                any(existing[key] != value for key, value in submission.items())):
+                    raise ValueError(f"conflicting submission for {track}")
                 return f"{track} already queued or being landed"
         if not (stack.parent / ".tracks" / track).is_dir():
             raise ValueError(f"missing worktree for {track}")
         if not line.strip() or not handoff.is_file() or not handoff.read_text().strip():
             raise ValueError(f"provide a summary and write {handoff}")
-        entry = dict(track=track, lane=lane, line=line, handoff=str(handoff),
-                     queued_at=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
-        with tempfile.NamedTemporaryFile(dir=queue, mode="w", delete=False) as output:
-            json.dump(entry, output, indent=1)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(output.name, queue / filename)
-        return "queued " + track
+        submission["queued_at"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        output = tempfile.NamedTemporaryFile(dir=queue, mode="w", delete=False)
+        try:
+            with output:
+                json.dump(submission, output, indent=1)
+                output.flush()
+                os.fsync(output.fileno())
+            return publish(output.name, queue / filename, receipt, track, line, commits)
+        finally:
+            Path(output.name).unlink(missing_ok=True)
 
 
 def main():
@@ -53,11 +129,14 @@ def main():
     parser.add_argument("track")
     parser.add_argument("lane")
     parser.add_argument("summary")
+    parser.add_argument("commits", nargs="*", metavar="repo@fullhash")
     args = parser.parse_args()
     if stack.name != ".stack":
         parser.error("run the installed command from .stack/scratch/lanes/fm1")
     name = runpy.run_path(str(tool.with_name("board-progress")))["name"]
-    print(submit(stack, name(args.track), args.lane, args.summary))
+    if args.commits and not args.lane.strip():
+        parser.error("provide a lane")
+    print(submit(stack, name(args.track), args.lane, args.summary, *args.commits))
 
 
 if __name__ == "__main__":
