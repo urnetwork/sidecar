@@ -20,8 +20,12 @@ func RunTeeChutesPath(t *testing.T, install func(*ComputePolicy, Clock, http.Han
 	world := newTestChutesAdapterWorld(t, instance, func(world *testTeePathWorld) { world.pathBroker = client })
 	clock := world.chutes.tdx.clock
 	baseUrl, transport, token := install(world.policy, clock, http.HandlerFunc(world.serve))
+	// This fixture requires exactly one prepare. Surface any refusal directly
+	// instead of letting the client wait for a retry on the stopped test clock.
+	settings := *world.settings
+	settings.ComputeServiceRetryCount = 0
 	broker, err := NewComputeTeeBrokerClientForTest(&ComputeTeeBrokerClientTestArgs{
-		BaseUrl: baseUrl, HttpClient: transport, Token: token, CatalogVersion: testTeeClientCatalogVersion, Settings: world.settings, Clock: clock,
+		BaseUrl: baseUrl, HttpClient: transport, Token: token, CatalogVersion: testTeeClientCatalogVersion, Settings: &settings, Clock: clock,
 	})
 	if err != nil {
 		t.Fatal(err)
