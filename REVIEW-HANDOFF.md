@@ -53,6 +53,14 @@ release, account, provider, legal and hardware evidence separate.
 14. **Hosted reads.** Verify that the relay reads the compiled policy for the signed base. Exercise the
     temporary absence of local details with the existing ACL follower test. Recheck the denial after
     revocation and reconnect.
+15. **SSH and program access.** Compare measured guest evidence, fresh challenges and the active
+    enrollment for both hosting modes. Try a missing guest and stale evidence. Keep the device attach
+    path restricted to the enrolled peer and the approved command.
+16. **Mobile bindings.** Inspect the source marker on `DeviceHarnessRouteArgs` and the omission records
+    on the generated SDK class. Check the exact field names and Go type against QD-2246. Reject a
+    neighboring omission and an unexpected accessor. Preserve the QD-1757 setter checks.
+17. **Terminal selection.** Compare tool output and prompt typography with selection off and on. Check
+    the existing captures and confirm redaction handles only the selected range without a clipboard copy.
 
 The delivery queue can advance while checks run. A landing receipt proves local ancestry. Acceptance also
 requires matching inputs, both applicable profiles, the named checks and a reviewed result. Keep failures and
