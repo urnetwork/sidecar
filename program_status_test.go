@@ -227,7 +227,8 @@ func TestProgramStatusFromThisDevicesHarness(t *testing.T) {
 	lists.now = world.clock.Now()
 	program := lists.program("Repo migration", "migrator")
 	programId := program.Id
-	agent := world.agent(t, &HarnessAgentSpec{Name: "migrator", Program: &programId})
+	// This program runs one worker. It has no model assigned to review the delivery.
+	agent := world.agent(t, &HarnessAgentSpec{Name: "migrator", Program: &programId, Reviewer: &HarnessReviewer{Model: "auto", On: false}})
 	planning := harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
 		`{"goal":"Migrate the repos","done":"Migrate every repo","first_pass":["scan","migrate"],"deadline":"in an hour","steps":[{"id":"scan","title":"Scan","state":"done"},{"id":"migrate","title":"Migrate","state":"doing"}]}`})
 	items := harnessToolsCall([3]string{"items", AgentToolWorkItems,
@@ -258,23 +259,21 @@ func TestProgramStatusFromThisDevicesHarness(t *testing.T) {
 	if err := agent.Prompt(ctx, "Migrate the repos.", nil); err != nil {
 		t.Fatal(err)
 	}
-	// the third model call starts once both tools ran: the plan, then the items
-	for range 3 {
-		select {
-		case <-world.router.called:
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-	}
-	// The router signals the call before its activity and stream wait are
-	// both visible. The held reply exposes both after the items report.
+	// Observe the plan, items and held reply along with the live wait.
+	// A prompt that already settled cannot supply the missing events.
+	calls := 0
 	seenItems, seenText := false, false
 	var waiting *HarnessWaitRecord
-	for waiting == nil || !seenText {
+	for calls < 3 || waiting == nil || !seenText {
 		select {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
+		case <-world.router.called:
+			calls++
 		case event := <-log.events:
+			if event.Type == HarnessEventAgentSettled {
+				t.Fatalf("run settled before the live report: %s", event.fields.str("stopReason"))
+			}
 			if event.Type == HarnessEventToolExecutionEnd && event.fields.str("toolCallId") == "items" {
 				seenItems = true
 			}
@@ -285,6 +284,9 @@ func TestProgramStatusFromThisDevicesHarness(t *testing.T) {
 				waiting = wait
 			}
 		}
+	}
+	if got := len(world.router.made()); got != 3 {
+		t.Fatalf("plan, items and reply made %d calls, want 3", got)
 	}
 	status, err := list.Status(ctx, program.Id)
 	if err != nil {

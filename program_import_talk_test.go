@@ -12,6 +12,10 @@ func TestImportTalkUsesExactSession(t *testing.T) {
 	other := observed
 	other.Name = "sample"
 	other.EnclaveId = NewId()
+	if _, err := importEnclaveTarget([]RemoteHarnessEnclave{other, observed}, b); err == nil {
+		t.Fatal("accepted two enclaves sharing the writer")
+	}
+	other.SidecarId = NewId()
 	row, err := importEnclaveTarget([]RemoteHarnessEnclave{other, observed}, b)
 	if err != nil || row != observed {
 		t.Fatal("wrong target", err)
