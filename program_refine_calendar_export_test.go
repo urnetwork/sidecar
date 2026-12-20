@@ -57,7 +57,8 @@ func StartRefinedCalendarForTest(t *testing.T, args *CalendarFlowWorldArgsForTes
 			add("reference"), harnessTextCall("The event would be added."),
 			diff("Check the title."), add("workflow"), harnessTextCall("Title checked."),
 			diff("Check the date."), add("requirements"), harnessTextCall("Date checked."),
-			diff("Check the title and date."), add("delivery"), harnessTextCall("Added once."),
+			diff("Check the title and date."), add("delivery"),
+			harnessTextCall("Waiting for calendar approval."), harnessTextCall("Added once."),
 		)
 	}
 	if _, err := run.Start(t.Context(), &ProgramRunArgs{Program: program.Id, Inputs: testRunInputs(), Confirmed: true, started: started}); err != nil {
