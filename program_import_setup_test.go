@@ -12,9 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -282,6 +285,18 @@ func (self *importRunnerFixture) ListImports(ctx context.Context) ([]*ProgramImp
 	return slices.Clone(self.saved), nil
 }
 
+// The local list returns a detached view. Both the installation coordinates
+// and the complete approved settings must match the retained installation.
+func (self *importRunnerFixture) matchesInstallation(view *ProgramImportReference) bool {
+	if len(self.saved) != 1 || self.saved[0] == nil || view == nil || view.Fields == nil {
+		return false
+	}
+	saved := self.saved[0].Reference
+	return saved != nil && saved != view && saved.Fields != view.Fields &&
+		saved.Name == view.Name && saved.Task == view.Task && saved.Enclave == view.Enclave &&
+		saved.Snapshot == view.Snapshot && saved.Removed == view.Removed && proto.Equal(saved.Fields, view.Fields)
+}
+
 // The same service called by the local daemon at Detect, Get and List. A moved
 // source or an invalid item never reaches the broker, even on a confirmed call.
 func TestProgramImportMemberService(t *testing.T) {
@@ -317,8 +332,15 @@ func TestProgramImportMemberService(t *testing.T) {
 	}
 	for _, name := range []string{"", "folding"} {
 		entries, err := settings.InstalledPacks(ctx, name)
-		if err != nil || len(entries) != 1 || entries[0] != installed {
+		if err != nil || len(entries) != 1 || entries[0] == nil || entries[0] == installed ||
+			entries[0].Live != nil || !host.matchesInstallation(entries[0].Reference) || host.saved[0] != installed {
 			t.Fatal(entries, err)
+		}
+		// Compare the remaining progress fields without comparing protobuf internals.
+		view := *entries[0]
+		view.Reference = installed.Reference
+		if !reflect.DeepEqual(&view, installed) || len(view.Usage) != 0 && &view.Usage[0] == &installed.Usage[0] {
+			t.Fatal("listed progress changed or shared its usage records")
 		}
 	}
 	if _, err := settings.InstalledPacks(ctx, "missing"); !errors.Is(err, ErrProgramNotFound) {

@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -21,7 +23,7 @@ type importRemoveFixture struct {
 
 // Return the current version only.
 func (self *importRemoveFixture) ImportTarget(ctx context.Context, ref *ProgramImportReference) (*ProgramRemoveTarget, error) {
-	if self.saved[0].Reference != ref {
+	if !self.matchesInstallation(ref) {
 		return nil, ErrProgramImportChanged
 	}
 	return &self.target, nil
@@ -46,7 +48,7 @@ func (self *importRemoveFixture) ApproveImportRemoval(ctx context.Context, entry
 
 // The current snapshot and version must both match before recording removal.
 func (self *importRemoveFixture) DeleteImport(ctx context.Context, entryId Id, before, removed *ProgramImportReference, action *StoredCanonicalAction) error {
-	if self.reject == "snapshot" || before != self.saved[0].Reference || entryId != self.target.EntryId || !removed.Removed ||
+	if self.reject == "snapshot" || !self.matchesInstallation(before) || entryId != self.target.EntryId || !removed.Removed ||
 		removed.Enclave != "" || removed.Snapshot != "" || !proto.Equal(before.detail(), removed.detail()) ||
 		!proto.Equal(action.Action.Enclave, self.target.Enclave) {
 		return ErrProgramImportChanged
@@ -60,7 +62,7 @@ func (self *importRemoveFixture) DeleteImport(ctx context.Context, entryId Id, b
 // removals leave the installed history and snapshot reference undisturbed.
 func TestProgramImportRemoval(t *testing.T) {
 	ctx := t.Context()
-	for _, failure := range []string{"version", "incarnation", "enclave", "unapproved", "bytes", "subject", "snapshot", ""} {
+	for _, failure := range []string{"version", "incarnation", "enclave", "unapproved", "bytes", "subject", "snapshot", "content", ""} {
 		settings, base, name := testImportUpdate(t)
 		action := testComputeActions(t)[SidecarActionEnclaveDelete]
 		installed := base.saved[0].Reference
@@ -83,12 +85,17 @@ func TestProgramImportRemoval(t *testing.T) {
 		switch failure {
 		case "version":
 			host.target.EntryId = NewId()
+		case "content":
+			installed.Fields.Commit = strings.Repeat("b", 40)
 		case "incarnation":
 			host.target.Enclave.Incarnation++
 		case "enclave":
 			host.target.Enclave.EnclaveId = NewId().Bytes()
 		}
 		err = settings.RemovePack(ctx, name, review.Digest, true)
+		if failure == "content" && (!errors.Is(err, ErrProgramImportChanged) || host.approvals != 0) {
+			t.Fatalf("changed content reached approval or escaped review: %v", err)
+		}
 		if failure != "" {
 			if err == nil || host.deletes != 0 || host.saved[0].Reference != installed || installed.Removed {
 				t.Errorf("accepted %s", failure)

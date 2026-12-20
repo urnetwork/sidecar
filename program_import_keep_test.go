@@ -22,7 +22,7 @@ func (self *importNoticeFixture) FeaturedPolicyGate() *ComputePolicyGate {
 
 // Reject a selection other than the installed local version.
 func (self *importNoticeFixture) ImportNoticeScope(ctx context.Context, installed *ProgramImportReference) (*ProgramImportNoticeScope, error) {
-	if installed != self.saved[0].Reference {
+	if !self.matchesInstallation(installed) {
 		return nil, ErrProgramImportChanged
 	}
 	return &self.scope, nil
