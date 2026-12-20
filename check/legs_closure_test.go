@@ -171,23 +171,6 @@ type closureDeclarations struct {
 	values map[string]map[string]bool
 }
 
-// The receiver's type name, generic arguments and pointer aside.
-func receiverTypeName(expression ast.Expr) string {
-	if star, ok := expression.(*ast.StarExpr); ok {
-		expression = star.X
-	}
-	switch typed := expression.(type) {
-	case *ast.IndexExpr:
-		expression = typed.X
-	case *ast.IndexListExpr:
-		expression = typed.X
-	}
-	if ident, ok := expression.(*ast.Ident); ok {
-		return ident.Name
-	}
-	return ""
-}
-
 // Indexes what each candidate declares.
 func readClosureDeclarations(files map[string]*closureFile) *closureDeclarations {
 	declarations := &closureDeclarations{
