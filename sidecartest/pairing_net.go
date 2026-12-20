@@ -75,6 +75,9 @@ type PairingIsland struct {
 	genesis   []byte
 	states    *pairingIslandStates
 
+	// The current engine's waits, guarded by the shared clock's lock.
+	retryClock *pairingRetryClock
+
 	// one statement signed and posted at a time: the world signs at the tip it last saw
 	logLock sync.Mutex
 
@@ -163,14 +166,61 @@ func (self *PairingNet) Advance(timeout time.Duration) {
 	}
 }
 
-// Waits until a timer due exactly timeout from now stands on the net's clock, or ctx ends: the barrier a retry loop
-// parks at, so a test moves the clock past it only once the loop waits there.
-func (self *PairingNet) AwaitTimer(ctx context.Context, timeout time.Duration) error {
-	return self.AwaitTimers(ctx, timeout, 1)
+// Only the hand-off loop calls After on an island's pairing engine. Its window
+// uses AfterFunc and the store runs its own timers on the underlying clock.
+type pairingRetryClock struct {
+	*FakeClock
+	retry *clockTimer
 }
 
-// Waits until count timers due exactly timeout from now stand on the net's clock, or ctx ends: the barrier count
-// retry loops park at, as two islands' hand-offs do.
+// Register the actual wait and its owner together before waking the schedule.
+func (self *pairingRetryClock) After(timeout time.Duration) <-chan time.Time {
+	if timeout <= 0 {
+		return self.FakeClock.After(timeout)
+	}
+	fired := make(chan time.Time, 1)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.retry = self.addTimerWithLock(self.now.Add(timeout), func(at time.Time) {
+		fired <- at
+	})
+	return fired
+}
+
+// A restarted engine cannot inherit a wait left on the clock by its predecessor.
+func (self *PairingIsland) newHarness() *sidecar.IslandPairingHarness {
+	clock := &pairingRetryClock{FakeClock: self.net.args.Clock}
+	harness := sidecar.NewIslandPairingHarness(clock, self.net.args.Settings, &pairingIslandHost{island: self})
+	clock.stateLock.Lock()
+	defer clock.stateLock.Unlock()
+	self.retryClock = clock
+	return harness
+}
+
+// Wait until a hand-off parks before returning its peer to the network.
+func (self *PairingNet) AwaitTimer(ctx context.Context, timeout time.Duration) error {
+	return self.awaitRetries(ctx, timeout, 1)
+}
+
+// Count distinct islands at the retry barrier. A disk sample armed earlier
+// can share the deadline even when its interval differs from every retry.
+func (self *PairingNet) awaitRetries(ctx context.Context, timeout time.Duration, count int) error {
+	islands := self.islandsNow()
+	clock := self.args.Clock
+	return clock.awaitTimers(ctx, func(timers []*clockTimer) bool {
+		due := clock.now.Add(timeout)
+		found := 0
+		for _, island := range islands {
+			retry := island.retryClock.retry
+			if retry != nil && retry.at.Equal(due) && slices.Contains(timers, retry) {
+				found++
+			}
+		}
+		return count <= found
+	})
+}
+
+// Wait for any timers at the deadline, including mail loops sharing the net's clock.
 func (self *PairingNet) AwaitTimers(ctx context.Context, timeout time.Duration, count int) error {
 	for {
 		pending, added := self.args.Clock.WatchTimers()
@@ -298,7 +348,7 @@ func (self *PairingNet) Island(name string) (*PairingIsland, error) {
 	if err := island.refresh(); err != nil {
 		return nil, err
 	}
-	island.harness = sidecar.NewIslandPairingHarness(self.args.Clock, self.args.Settings, &pairingIslandHost{island: island})
+	island.harness = island.newHarness()
 	// mounted once: a restarted island's route is its new engine's
 	if err := service.Mount(sidecar.StorageStorePairRoute, sidecar.StorageRoutePairing, http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		island.Pairing().Handler().ServeHTTP(w, request)
@@ -388,7 +438,7 @@ func (self *PairingIsland) Restart() error {
 	self.stateLock.Lock()
 	stopped := self.harness
 	self.listed = false
-	self.harness = sidecar.NewIslandPairingHarness(self.net.args.Clock, self.net.args.Settings, &pairingIslandHost{island: self})
+	self.harness = self.newHarness()
 	started := self.harness
 	self.stateLock.Unlock()
 	stopped.Close()

@@ -33,7 +33,7 @@ import (
 // on.
 const pairingNetTestGuardTimeout = 60 * time.Second
 
-// The retry interval the tests' hand-offs park at: one no other timer of an island shares.
+// The retry interval of the hand-offs, whose deadlines other timers may share.
 const pairingNetTestRetryInterval = 37 * time.Second
 
 type pairingNetTest struct {
@@ -728,7 +728,7 @@ func (self *pairingNetTest) concurrentUnpairs() (*PairingIsland, *PairingIsland)
 	if err := e.Pairing().Unpair(self.ctx, d.SidecarId()); err != nil {
 		self.t.Fatal(err)
 	}
-	if err := self.net.AwaitTimers(self.ctx, pairingNetTestRetryInterval, 2); err != nil {
+	if err := self.net.awaitRetries(self.ctx, pairingNetTestRetryInterval, 2); err != nil {
 		self.t.Fatalf("the two hand-offs never parked at their retry: %v", err)
 	}
 	d.SetOffline(false)
@@ -770,10 +770,28 @@ func TestPairingNetConcurrentUnpairsResumePendingHandOffs(t *testing.T) {
 	e.SetTagged(d.ClientId(), true)
 	test.storeRefusesUnpair(d, e)
 	test.storeRefusesUnpair(e, d)
+	// Arm a disk sample during the fourth advance, due with the fifth retry.
+	// The two hand-offs must each park even with a third timer at that deadline.
+	const collision = 5
+	sampleInterval := sidecar.DefaultStorageCapSettings().DiskSampleInterval
+	var sample <-chan time.Time
+	test.clock.AfterFunc(collision*pairingNetTestRetryInterval-sampleInterval, func() {
+		sample = test.clock.After(sampleInterval)
+	})
 	for try := range 11 {
 		test.net.Advance(pairingNetTestRetryInterval)
-		if err := test.net.AwaitTimers(test.ctx, pairingNetTestRetryInterval, 2); err != nil {
+		if err := test.net.awaitRetries(test.ctx, pairingNetTestRetryInterval, 2); err != nil {
 			t.Fatalf("the hand-offs stopped retrying after refusal %d: %v", try+1, err)
+		}
+		if try+1 == collision {
+			select {
+			case at := <-sample:
+				if !at.Equal(test.clock.Now()) {
+					t.Fatalf("the disk sample fired at %v, wanted %v", at, test.clock.Now())
+				}
+			default:
+				t.Fatal("the disk sample missed the fifth retry")
+			}
 		}
 	}
 	for _, island := range []*PairingIsland{d, e} {
@@ -783,6 +801,11 @@ func TestPairingNetConcurrentUnpairsResumePendingHandOffs(t *testing.T) {
 		if !island.Listed() {
 			t.Fatalf("%s did not start listening for its pending hand-off after restart", island.Name())
 		}
+	}
+	// The previous engines' timers still stand at this deadline. Require a
+	// fresh retry from each restarted engine before inspecting its journal.
+	if err := test.net.awaitRetries(test.ctx, pairingNetTestRetryInterval, 2); err != nil {
+		t.Fatalf("the two hand-offs did not resume after restart: %v", err)
 	}
 	for _, pair := range [][2]*PairingIsland{{d, e}, {e, d}} {
 		island, peer := pair[0], pair[1]
