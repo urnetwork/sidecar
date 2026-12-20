@@ -541,12 +541,13 @@ type agentxGraph struct {
 }
 
 // The spec file carries the definition fields other than name and instructions.
+// JSON v2 treats false as nonempty. Omit disabled flags to keep format-1 member bytes stable.
 type agentxAgentSpec struct {
 	Reviewer      *HarnessReviewer `json:"reviewer,omitzero"`
 	Task          string           `json:"task,omitempty"`
 	Hedge         HarnessHedge     `json:"hedge,omitempty"`
-	SingleAttempt bool             `json:"single_attempt,omitempty"`
-	PlanFirst     bool             `json:"plan_first,omitempty"`
+	SingleAttempt bool             `json:"single_attempt,omitzero"`
+	PlanFirst     bool             `json:"plan_first,omitzero"`
 	Mentor        string           `json:"mentor,omitempty"`
 	Fallback      string           `json:"fallback,omitempty"`
 	Test          string           `json:"test,omitempty"`
