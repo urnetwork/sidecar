@@ -30,6 +30,10 @@ func TestInstallCodexLinkedConfig(t *testing.T) {
 			if err := os.WriteFile(path, initial, 0o640); err != nil {
 				t.Fatal(err)
 			}
+			// A private umask can strip group read when creating the file.
+			if err := os.Chmod(path, 0o640); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := os.Symlink(first, link); err != nil {
 			t.Fatal(err)
@@ -38,6 +42,7 @@ func TestInstallCodexLinkedConfig(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		wantTarget := first
 		if retarget {
 			if err := os.Remove(link); err != nil {
 				t.Fatal(err)
@@ -45,14 +50,15 @@ func TestInstallCodexLinkedConfig(t *testing.T) {
 			if err := os.Symlink(second, link); err != nil {
 				t.Fatal(err)
 			}
+			wantTarget = second
 		}
 		err = plan.Write()
 		plan.Close()
 		if (err != nil) != retarget {
 			t.Fatalf("retarget %v, write %v", retarget, err)
 		}
-		if _, err := os.Readlink(link); err != nil {
-			t.Fatalf("lost link: %v", err)
+		if target, err := os.Readlink(link); err != nil || target != wantTarget {
+			t.Fatalf("link target %q, want %q: %v", target, wantTarget, err)
 		}
 		for _, path := range []string{first, second} {
 			info, err := os.Stat(path)
