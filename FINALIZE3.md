@@ -1,27 +1,25 @@
 # FINAL-MERGE1 local delivery
 
-## Through batch 133 on December 19, 2026
+## Through batch 139 on December 19, 2026
 
-The local branches reached `sidecar@b681efe2e`, `sdk@5ccfdf208`, `server@28161a57b`, `android@11dcd8c89`, `localizations@7f0bd1699`, `mmm@c31f06c7e`.
+The local branches reached `sidecar@03f12a7b3`, `sdk@5f4bb7f21`, `server@28161a57b`, `android@11dcd8c89`, `localizations@7f0bd1699`, `mmm@e87c5972c`.
 Follow the [integration targets](INTEGRATION.md#final-merge1-integration-targets)
-and the [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1) for the affected paths.
+and the [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1).
 
-At this snapshot 473 of 475 tracks had local outcomes. SSH (`enc-m14-programs-ssh`) had passed 12
-isolated and 40 grouped rule checks. Native checks remained open. The owner deferred the provider
-adapter (`teep-m12b-provider-adapter`, QD-1836). Separate acceptance was pending for 133 board
-tracks and 247 supplemental deliveries. The queue can advance while those checks run.
+At this snapshot 474 of 475 tracks had local outcomes. Of those, 377 had landed and 97 were
+verified. SSH (`enc-m14-programs-ssh`) passed 95 corrected commands with 538 passing test results.
+The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836). Separate review accepted 60 entries. Another
+99 board tracks and 230 supplemental deliveries still required verification.
 
-Recent batches covered managed and customer-hosted SSH, the Threads Finish action, Team DNS
-confirmation and terminal text selection. Batch 133 paired the SDK and sidecar changes that distinguish
-the forwarding extension from the enrolled app and Worker. Generation and independent readback
-agreed on all 456 files before landing. Verify the five affected SDK selectors on the receiving pair.
-Then rerun the companion shard. Check the two Go-only route identifiers against QD-2246 in the
-[compute design](DESIGN-COMPUTE.md).
+The latest work covers the SDK role boundary, detached program imports, reviewer refusals, MCP Spend
+and the TEE holder disclosure. The paired CLI and daemon checks passed on the receiving source in both
+profiles. The W139 site revision addresses overflow in API descriptions and repeated layout work on the
+Products page. Retain the original slow-phone conditions and all six languages in the browser checks.
 
-The modules shard passed at `39bae7bd5` with server `26763340b`. Recheck it with the later server,
-SDK and sidecar revisions. Preserve the original hosted MCP failure, both synthetic Stripe stores
-and the independent Worker reruns. Keep guided DMARC review disabled until the operator verifies
-the complete intake window under QD-2245. All changes remain local.
+The 30 SDK repair trials at W133 and six subsequent import-role trials at W134 passed. All 144 role
+rows matched. The module suite passed at `25ac43a26`. Both the module and companion suites started
+again on `03f12a7b3`. Preserve the historical failures, receipts, generated readers and platform checks.
+Keep guided DMARC review disabled until the operator verifies the full intake window under QD-2245.
 
 ## Where to resume verification
 

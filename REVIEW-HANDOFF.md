@@ -61,6 +61,15 @@ release, account, provider, legal and hardware evidence separate.
     neighboring omission and an unexpected accessor. Preserve the QD-1757 setter checks.
 17. **Terminal selection.** Compare tool output and prompt typography with selection off and on. Check
     the existing captures and confirm redaction handles only the selected range without a clipboard copy.
+18. **Release checks.** Confirm a detached installation with unchanged coordinates and content works.
+    Change the approved content and verify refusal before the approval callback. Exercise the reviewer
+    method without a person and verify it returns `ErrHarnessReviewPersonOnly`. For MCP Spend, compare
+    concurrent results and withdraw authority after transport. Check both representations of the response.
+19. **Catalog disclosure.** Pair the daemon and CLI in a fresh private directory. Check the AP holder line
+    before the signed disclosure and its absence on Direct. Withdraw a model and check both views again.
+20. **Site layout.** Inspect OAuth grant types and long descriptions at phone and desktop widths in all six
+    locales. On Products, resize the stack and check connector positions, motion preferences, focus and
+    input responsiveness on a slow phone.
 
 The delivery queue can advance while checks run. A landing receipt proves local ancestry. Acceptance also
 requires matching inputs, both applicable profiles, the named checks and a reviewed result. Keep failures and
