@@ -70,6 +70,46 @@ release, account, provider, legal and hardware evidence separate.
 20. **Site layout.** Inspect OAuth grant types and long descriptions at phone and desktop widths in all six
     locales. On Products, resize the stack and check connector positions, motion preferences, focus and
     input responsiveness on a slow phone.
+21. **Rechecking admission.** Race a duplicate request with the last guest admission check. Confirm
+    denial prevents delivery and acknowledgment. Retry with the original bytes, then change the bundle and verify refusal.
+22. **Platform readers.** Compare action numbers across the record, wire schema and generated design.
+    Verify that 31 means `delivery_review` and 32 means `threads_finish`. Try a duplicate number
+    and a skipped number. Check that the reference to §29.13 names the compute design explicitly.
+    When a program requires a reviewer and none is assigned, check that the page shows the refusal
+    before requesting a worker. Have the Android editor read back both the prior and requested
+    deadlines, including an explicit false value.
+23. **Guarded actions.** Inspect the untrusted-target warning on an approval card and confirm field 70 stays
+    unchanged. When creating a cloud, check that the app asks for provider disclosure first,
+    then waits for another eligible device's approval. Confirm that guest verification still rejects bad evidence after approval.
+24. **Resource limits.** Compare slow transfers with an otherwise identical job on a faster volume.
+    Separate the expected wait for bandwidth from the third copy's need for additional space.
+25. **Enrollment and custody.** Check that the issuing network owns the approved indexer and
+    the one-use invite carries the two tags for that enclave. Keep the invalid evidence, cleanup
+    and custody refusal cases together with the positive guest cases.
+26. **Android plan rendering.** Verify an incoming plan update reaches the request queue before
+    the fixture answers it. Select a different step and check the old content disappears. Confirm
+    the plan can be withdrawn and that Play screenshot setup uses the same app gate and host.
+27. **Copying commands.** On a 320-pixel phone, compare the API index with an operation description
+    and its sample. Text should wrap inside the card. Copy the command and compare the two original
+    lines, including the long option name and line continuation. Compare the mobile examples at
+    27 columns on the index and 21 on operation cards. Inspect the placeholders, status links and
+    response details on every language version.
+28. **Agent budgets.** Check that waking the parent after a child completes releases all reservations.
+    Verify the displayed remaining budget against the billed amount. Check that a remote single-worker
+    launch and a scheduled run each use the review policy chosen by the member.
+29. **Signed session history.** Reopen a two-turn session and compare the original signed prefix.
+    Each deadline and answer must refer to the same user entry. Check the deadline revision and
+    the first prompt's redaction before truncating the name for display.
+30. **Optional host search.** Check startup without a search signer in both host configurations.
+    The search signer lookup should occur once. Enclave installation should still follow the host setting.
+31. **Verification after a pause.** Compare pending board entries and supplemental receipts with
+    their frozen sources and active jobs. Resume missing checks with their assigned owners.
+    Compare both workflow aliases. Leave active jobs alone. Check that unchanged receipts trigger
+    no new launch, released checks run once and persistent holds identify the owner, evidence and
+    next event.
+32. **Program exports.** Check redacted connection strings and URLs with a literal marker nearby.
+    Confirm the review counts each removal once, a second review leaves the output unchanged
+    and either scan can block release. Keep synthetic samples separate from member data.
 
 The delivery queue can advance while checks run. A landing receipt proves local ancestry. Acceptance also
 requires matching inputs, both applicable profiles, the named checks and a reviewed result. Keep failures and
