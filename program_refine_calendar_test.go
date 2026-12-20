@@ -36,20 +36,71 @@ func TestProgramRefineCalendarDeliveryOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Let the delivery report its parked call. The signed decision then wakes that same run.
+	world.Until(sidecar.HarnessEventAgentSettled)
+	world.Idle()
+	runId, _ := world.RunTainted()
+	var ticket *sidecar.HarnessParkedCall
+	var report string
+	for _, event := range world.Events() {
+		switch event.Type {
+		case sidecar.HarnessEventMessageEnd:
+			if event.Message().Role() == sidecar.HarnessPiRoleAssistant {
+				report = event.Message().Text()
+			}
+		case "calendar_event", sidecar.HarnessEventCallResumed:
+			t.Fatal("calendar result before approval")
+		case sidecar.HarnessEventCallParked:
+			call := event.ParkedCall()
+			if ticket != nil || call == nil || call.RunId != runId || call.ApprovalId != approval ||
+				call.CallId != "delivery" || call.ToolName != sidecar.CalendarToolAdd || call.Row != "K-58" {
+				t.Fatal("expected just the delivery's parked calendar call")
+			}
+			ticket = call
+		}
+	}
+	if ticket == nil || report != "Waiting for calendar approval." || len(stand.fake.Writes()) != 0 {
+		t.Fatal("the delivery must wait for approval before writing")
+	}
 	world.Decide(approval, []uint32{0})
 	world.Until(sidecar.HarnessEventAgentSettled)
+	world.Idle()
 	writes := stand.fake.Writes()
 	if len(writes) != 1 || writes[0].Method != "PUT" || writes[0].IfNoneMatch != "*" || !writes[0].Applied || !strings.Contains(string(writes[0].Body), "SUMMARY:Weekly release") {
 		t.Fatalf("calendar writes: %+v", writes)
 	}
-	approvals, results := 0, 0
+	approvals, results, resumes, wakes := 0, 0, 0, 0
+	var final string
 	for _, event := range world.Events() {
 		if event.Type == sidecar.HarnessEventApprovalPending {
 			approvals++
 		}
-		if event.Type == sidecar.HarnessEventMessageEnd && event.Message().Role() == sidecar.HarnessPiRoleToolResult && event.Message().ToolName() == sidecar.CalendarToolAdd {
-			results++
+		if event.Type == sidecar.HarnessEventCallResumed {
+			call := event.ParkedCall()
+			if call == nil || call.Id != ticket.Id || call.AgentId != ticket.AgentId || call.RunId != runId ||
+				call.ApprovalId != approval || call.CallId != "delivery" || call.Outcome != sidecar.HarnessParkedRan {
+				t.Fatal("the approved delivery did not resume")
+			}
+			resumes++
 		}
+		if event.Type != sidecar.HarnessEventMessageEnd {
+			continue
+		}
+		message := event.Message()
+		switch {
+		case message.Role() == sidecar.HarnessPiRoleToolResult && message.ToolName() == sidecar.CalendarToolAdd:
+			results++
+		case message.Role() == sidecar.HarnessPiRoleUser && strings.HasPrefix(message.Text(), "[sidecar] Your call delivery "):
+			if resumes != 1 || !strings.Contains(message.Text(), id) {
+				t.Fatal("the resumed message did not match the approval")
+			}
+			wakes++
+		case message.Role() == sidecar.HarnessPiRoleAssistant:
+			final = message.Text()
+		}
+	}
+	if resumes != 1 || wakes != 1 || final != "Added once." {
+		t.Fatalf("resumes=%d wakes=%d final=%q", resumes, wakes, final)
 	}
 	if approvals != 1 || results != 1 {
 		t.Fatalf("approvals=%d calendar results=%d", approvals, results)
