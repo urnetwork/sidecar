@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
@@ -24,4 +25,14 @@ func fs145ImplementEnclaves(net *Net) (func(), error) {
 // An untagged device cannot take a test release policy.
 func fs145ConfirmDisclosures(ctx context.Context, world *fs145World, policies *computetest.FakeComputePolicy) error {
 	return errFs145EnclavesUnimplemented
+}
+
+// The approval fixture is available only alongside the test policy.
+func fs145InstallApproval(net *Net, world *fs145World) error {
+	return errFs145EnclavesUnimplemented
+}
+
+// An untagged world cannot authorize a create.
+func fs145ApproveCreate(ctx context.Context, world *fs145World, params *sidecar.DaemonCloudCreateParams, name string) (sidecar.Id, error) {
+	return sidecar.Id{}, errFs145EnclavesUnimplemented
 }

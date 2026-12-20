@@ -221,6 +221,8 @@ type fs145World struct {
 	tee *fs145Tee
 	// ends the enclaves feature's addition (fs145ImplementEnclaves)
 	restoreFeatures func()
+	approvals       *sidecartest.ApprovalWorld
+	removeGate      func()
 
 	stateLock sync.Mutex
 	refused   map[sidecar.Id]bool
@@ -270,11 +272,17 @@ func fs145Plan(cloud string, kind string) sidecar.CloudPlanArgs {
 
 // The person's confirmed cloud.create on the device's daemon of the stack a step named name, or a new one of cloud's
 // of kind where none is: its result, or the daemon's error.
-func fs145Create(world *fs145World, cloud string, kind string, name string) (*sidecar.CloudCreateResult, error) {
+func fs145Create(ctx context.Context, world *fs145World, cloud string, kind string, name string) (*sidecar.CloudCreateResult, error) {
 	params := &sidecar.DaemonCloudCreateParams{CloudCreateParams: sidecar.CloudCreateParams{Plan: fs145Plan(cloud, kind)}}
-	if stackId, ok := world.lookup(name); ok {
-		params.StackId = &stackId
+	stackId, known := world.lookup(name)
+	if !known {
+		var err error
+		stackId, err = fs145ApproveCreate(ctx, world, params, name)
+		if err != nil {
+			return nil, err
+		}
 	}
+	params.StackId = &stackId
 	result := &sidecar.CloudCreateResult{}
 	if err := world.world.Call(sidecar.DaemonMethodCloudCreate, params, result); err != nil {
 		return nil, err
@@ -289,10 +297,10 @@ func fs145Create(world *fs145World, cloud string, kind string, name string) (*si
 // server's exchange and the session's handshake with it is real I/O there, which no barrier orders: in one of T3's 100
 // seeds, on a loaded machine, it had not formed within DefaultCallTimeout's 15 s and that seed passed alone three times.
 // Any other answer, and the same refusal twice, fail the step.
-func fs145CreateWithRerun(world *fs145World, cloud string, kind string, name string) (*sidecar.CloudCreateResult, error) {
-	result, err := fs145Create(world, cloud, kind, name)
+func fs145CreateWithRerun(ctx context.Context, world *fs145World, cloud string, kind string, name string) (*sidecar.CloudCreateResult, error) {
+	result, err := fs145Create(ctx, world, cloud, kind, name)
 	if fs145SessionNotFormed(err) {
-		return fs145Create(world, cloud, kind, name)
+		return fs145Create(ctx, world, cloud, kind, name)
 	}
 	return result, err
 }
@@ -353,7 +361,7 @@ func fs145Admitted(world *fs145World, cloud string, kind string, name string) *S
 		if err := world.world.SignIn(cloud, sidecar.Id{}); err != nil {
 			return err
 		}
-		result, err := fs145CreateWithRerun(world, cloud, kind, name)
+		result, err := fs145CreateWithRerun(ctx, world, cloud, kind, name)
 		if err != nil {
 			return fmt.Errorf("the create of %s: %w", name, err)
 		}
@@ -362,7 +370,7 @@ func fs145Admitted(world *fs145World, cloud string, kind string, name string) *S
 		}
 		for tries := 0; result.Pending == "admission" && tries < 2; tries += 1 {
 			world.world.Settle()
-			if result, err = fs145CreateWithRerun(world, cloud, kind, name); err != nil {
+			if result, err = fs145CreateWithRerun(ctx, world, cloud, kind, name); err != nil {
 				return fmt.Errorf("%s's create once admitted: %w", name, err)
 			}
 		}
@@ -417,7 +425,7 @@ func fs145Refused(world *fs145World, name string, fault fs145Fault) *Step {
 		}
 		// the stack the next create makes, which the device deletes the VM of
 		world.tee.arm(fault)
-		result, createErr := fs145Create(world, cloud, sidecar.CloudKindIndexerEnclave, name)
+		result, createErr := fs145Create(ctx, world, cloud, sidecar.CloudKindIndexerEnclave, name)
 		if err := world.name(name, cloud); err != nil {
 			return fmt.Errorf("%s: %w (the create: %+v, %v)", name, err, result, createErr)
 		}
@@ -488,7 +496,10 @@ func Fs145Evidence(net *Net) *Schedule {
 				if !world.world.Enclaves() {
 					return errors.New("the cloud world makes no enclave")
 				}
-				return fs145ConfirmDisclosures(ctx, world, policies)
+				if err := fs145ConfirmDisclosures(ctx, world, policies); err != nil {
+					return err
+				}
+				return fs145InstallApproval(net, world)
 			})
 		}},
 		// gcp: the indexer enclave, verified, admitted, provisioned and designated
@@ -509,6 +520,9 @@ func Fs145Evidence(net *Net) *Schedule {
 	steps = append(steps,
 		fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents"),
 		&Step{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
+			if world.removeGate != nil {
+				world.removeGate()
+			}
 			if world.world != nil {
 				world.world.Close()
 			}

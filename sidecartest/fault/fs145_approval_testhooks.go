@@ -1,0 +1,98 @@
+//go:build sidecar_testhooks && !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !sidecar_page
+
+// Each cloud stack opens a separate kind 19 request, including a stack whose guest is later refused.
+
+package fault
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// The fixture phone and requesting laptop share the Net clock with the wizard.
+func fs145InstallApproval(net *Net, world *fs145World) error {
+	approvals, err := sidecartest.NewApprovalWorld(net, "fs145-approval")
+	if err != nil {
+		return err
+	}
+	remove, err := sidecar.InstallCloudApprovalGateForTest(world.world.Host.Sidecar.Sidecar(), approvals.Gate())
+	if err != nil {
+		return err
+	}
+	world.approvals = approvals
+	world.removeGate = remove
+	context.AfterFunc(net.Context(), remove)
+	return nil
+}
+
+// A pending create keeps its exact request without issuing an invite or starting the guest.
+func fs145Waiting(world *fs145World, stackId sidecar.Id, result *sidecar.CloudCreateResult) bool {
+	stored := world.world.Stacks().Record(stackId)
+	record := result.Record
+	return result.Pending == "approval" && !result.Running && record != nil && record.StackId == stackId &&
+		record.Step == sidecar.CloudStepNone && record.ApprovalId != nil && record.EnclaveId != nil &&
+		record.InviteCount == 0 && record.Resources == nil && stored != nil && stored.Step == sidecar.CloudStepNone &&
+		stored.InviteCount == 0 && stored.Resources == nil && stored.ApprovalId != nil && *stored.ApprovalId == *record.ApprovalId &&
+		stored.EnclaveId != nil && *stored.EnclaveId == *record.EnclaveId && bytes.Equal(stored.EnclaveAction, record.EnclaveAction)
+}
+
+// First refuse a decision by the requester itself, then resume the same stack after the phone's one use.
+func fs145ApproveCreate(ctx context.Context, world *fs145World, params *sidecar.DaemonCloudCreateParams, name string) (sidecar.Id, error) {
+	before := len(world.world.Invites())
+	first := &sidecar.CloudCreateResult{}
+	if err := world.world.Call(sidecar.DaemonMethodCloudCreate, params, first); err != nil {
+		return sidecar.Id{}, err
+	}
+	plan := params.Plan
+	if err := world.name(name, plan.Cloud); err != nil {
+		return sidecar.Id{}, err
+	}
+	stackId, err := world.stack(name)
+	if err != nil {
+		return sidecar.Id{}, err
+	}
+	if !fs145Waiting(world, stackId, first) || first.Record.Cloud != plan.Cloud || first.Record.Kind != plan.Kind ||
+		first.Record.Region != plan.Region || first.Record.Shape != plan.Shape || first.Record.CreatorSidecarId != world.world.Host.Device.SidecarId {
+		return sidecar.Id{}, fmt.Errorf("%s did not wait for its own approval", name)
+	}
+	approvalId := *first.Record.ApprovalId
+	approvals := world.approvals
+	request := approvals.Log().Request(approvalId)
+	if request == nil || request.Request == nil || request.Action == nil || !bytes.Equal(first.Record.EnclaveAction, request.Action.Bytes) ||
+		request.Action.Action.GetKind() != uint32(sidecar.SidecarActionEnclaveCreate) {
+		return sidecar.Id{}, fmt.Errorf("%s has no matching create request", name)
+	}
+	fields := request.Action.Action.GetEnclave()
+	if fields.GetRegion() != plan.Region || fields.GetProvider() != plan.Cloud || fields.GetShape() != plan.Shape ||
+		!bytes.Equal(fields.GetEnclaveId(), first.Record.EnclaveId.Bytes()) {
+		return sidecar.Id{}, fmt.Errorf("%s requested a different enclave", name)
+	}
+	until := time.UnixMilli(request.Request.GetNotAfterMillis())
+	own, err := approvals.SignDecision(approvalId, 1, until, approvals.Laptop, approvals.State().Pin())
+	if err != nil {
+		return sidecar.Id{}, err
+	}
+	var refusal *sidecar.SpendRefusal
+	if _, err := approvals.Gate().Inbox().Receive(ctx, own); !errors.As(err, &refusal) || refusal.Code != sidecar.SpendRefusalSigner {
+		return sidecar.Id{}, fmt.Errorf("%s needed a signer refusal, got %v", name, err)
+	}
+	resume := &sidecar.DaemonCloudCreateParams{CloudCreateParams: sidecar.CloudCreateParams{StackId: &stackId}}
+	again := &sidecar.CloudCreateResult{}
+	if err := world.world.Call(sidecar.DaemonMethodCloudCreate, resume, again); err != nil {
+		return sidecar.Id{}, err
+	}
+	if !fs145Waiting(world, stackId, again) || *again.Record.ApprovalId != approvalId ||
+		!bytes.Equal(again.Record.EnclaveAction, request.Action.Bytes) || len(world.world.Invites()) != before {
+		return sidecar.Id{}, fmt.Errorf("%s advanced or changed the pending request", name)
+	}
+	if err := approvals.Approve(ctx, approvalId, 1, until, nil); err != nil {
+		return sidecar.Id{}, err
+	}
+	return stackId, nil
+}
