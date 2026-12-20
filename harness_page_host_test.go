@@ -200,9 +200,8 @@ func TestPageHostOriginFromPortOnly(t *testing.T) {
 	}
 }
 
-// A tool's outward action asks on the page as on an approval-capable app: the run raises approval_pending, which the
-// page hears through the port with the action's text while the person is attached, the effect waits for the decision,
-// and the decision lets the run go on and settle, approval_resolved reaching the page too.
+// The page receives an outward action's approval request. A decision after the first
+// turn settles resumes the parked call and delivers its result in a new turn.
 func TestPageHarnessAsksApprovalOnThePage(t *testing.T) {
 	approval := newHarnessApprovalWorld(t, nil)
 	request := approval.request(t)
@@ -212,7 +211,11 @@ func TestPageHarnessAsksApprovalOnThePage(t *testing.T) {
 		outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil },
 	}}, false, HarnessProfileLocal)
 	router := newHarnessScriptedRouter(t)
-	router.script(harnessToolsCall([3]string{"alias-1", outward.Name, "{}"}), harnessTextCall("The alias is made."))
+	router.script(
+		harnessToolsCall([3]string{"alias-1", outward.Name, "{}"}),
+		harnessTextCall("The alias is waiting for approval."),
+		harnessTextCall("The alias is made."),
+	)
 	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{outward.Name: outward}, &HarnessArgs{
 		Gate: approval.gate, Approvals: approval.approvals,
 	})
@@ -237,12 +240,42 @@ func TestPageHarnessAsksApprovalOnThePage(t *testing.T) {
 	if !strings.Contains(text, "alias_create") || !strings.Contains(text, "alias: ada") {
 		t.Fatalf("the page's approval_pending: %q", text)
 	}
+	approvalId := approval.gate.approvalId
+	if pending[len(pending)-1]["approvalId"] != approvalId.String() {
+		t.Fatal("the page received a different approval request")
+	}
+	// The pending event can arrive before the gate decides to park. Wait for
+	// the idle boundary so the answer always takes the same path.
+	port.until(t, agent.Agent, HarnessEventCallParked)
+	port.until(t, agent.Agent, HarnessEventAgentSettled)
+	opened, ok := world.harness.Agent(mustParseId(t, agent.Agent))
+	if !ok {
+		t.Fatal("the agent is not open")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(60*time.Second))
+	defer cancel()
+	if err := opened.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if approval.effect.count() != 0 {
 		t.Fatal("the effect ran before the person's decision")
 	}
-	approval.approvals.decide(approval.gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
-	port.until(t, agent.Agent, HarnessEventApprovalResolved)
-	port.until(t, agent.Agent, HarnessEventAgentSettled)
+	approval.approvals.decide(approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	resolved := port.until(t, agent.Agent, HarnessEventApprovalResolved)
+	decision := resolved[len(resolved)-1]
+	channels, _ := decision["channels"].([]any)
+	if decision["approvalId"] != approvalId.String() || len(channels) != 1 || channels[0] != "device" {
+		t.Fatalf("unexpected approval resolution on the page: %v", decision)
+	}
+	resumed := port.until(t, agent.Agent, HarnessEventCallResumed)
+	call, _ := resumed[len(resumed)-1]["parked"].(map[string]any)
+	if call["call"] != "alias-1" || call["outcome"] != string(HarnessParkedRan) {
+		t.Fatalf("unexpected resumed call on the page: %v", call)
+	}
+	settled := port.until(t, agent.Agent, HarnessEventAgentSettled)
+	if reason := settled[len(settled)-1]["stopReason"]; reason != HarnessStopEnded || len(router.made()) != 3 {
+		t.Fatalf("the resumed turn settled with %v after %d model calls", reason, len(router.made()))
+	}
 	if approval.effect.count() != 1 {
 		t.Fatalf("the effect ran %d times after the decision", approval.effect.count())
 	}
