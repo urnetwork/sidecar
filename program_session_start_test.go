@@ -499,11 +499,29 @@ func TestPromptProgramRedactedFirstTurnThroughDaemonAndRunAgain(t *testing.T) {
 		bytes.Contains(versions[0].Body, []byte(later)) {
 		t.Fatal("the vault did not preserve only the redacted first prompt")
 	}
-	view, err := json.Marshal(host.programVersion(id))
+	observed := host.programVersion(id)
+	view, err := json.Marshal(observed)
 	if err != nil || bytes.Contains(view, []byte("before sending")) {
 		t.Fatal("the program view exposed the task")
 	}
 	agent.Close()
+	// An observed prompt cannot choose a reviewer. The person confirms a single worker
+	// for this replay, whose scripted router has no independent reviewer.
+	if len(observed.Program.Agents) != 1 || observed.Program.Agents[0].Spec.Reviewer != nil {
+		t.Fatal("the observed prompt must leave the review choice to the person")
+	}
+	approved := *observed.Program
+	approved.Agents = slices.Clone(approved.Agents)
+	approved.Agents[0].Spec.Reviewer = &sidecar.HarnessReviewer{On: false, Model: "auto"}
+	if _, err := host.store.Put(t.Context(), &sidecar.ProgramPutArgs{
+		Program: &approved, Replaces: &observed.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	current := host.programVersion(id)
+	if current.Replaces == nil || *current.Replaces != observed.EntryId || current.Source != sidecar.RecordSourceApprover {
+		t.Fatal("the replay lacks the person's confirmed review choice")
+	}
 	run, err := sidecar.NewProgramRun(&sidecar.ProgramRunSources{Program: host.store.Get,
 		Harness: func() (*sidecar.Harness, error) { return host.harness, nil }}, nil)
 	if err != nil {
@@ -520,6 +538,7 @@ func TestPromptProgramRedactedFirstTurnThroughDaemonAndRunAgain(t *testing.T) {
 	host.idle(repeated)
 	calls := host.router.made()
 	if len(calls) != 3 || len(calls[2].Messages) < 2 ||
+		calls[2].Messages[len(calls[2].Messages)-1].Role != sidecar.InferRoleUser ||
 		calls[2].Messages[len(calls[2].Messages)-1].Text() != string(want) {
 		t.Fatal("Run again did not deliver exactly the redacted first prompt")
 	}
