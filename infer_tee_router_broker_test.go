@@ -11,12 +11,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/computeservice"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
@@ -68,15 +70,57 @@ func (self *testRouterChutesTransport) readUsage() *computeservice.ComputeUsage 
 	return self.usage
 }
 
+// Give the admitted fixture network its own synthetic placement projection.
+type testRouterChutesAuth struct {
+	*computetest.FakeComputeAuthState
+	networkId sidecar.Id
+	snapshot  atomic.Pointer[sidecar.AclGateSnapshot]
+}
+
+// Leave revocation, membership, consent and the feature check with the fake authority.
+func (self *testRouterChutesAuth) Caller(principal *sidecar.Principal) (*computeservice.ComputeCaller, computeservice.ComputeAuthAnswer) {
+	caller, answer := self.FakeComputeAuthState.Caller(principal)
+	if answer == computeservice.ComputeAuthAllowed && caller != nil && caller.NetworkId == self.networkId && caller.Snapshot == nil {
+		caller.Snapshot = self.snapshot.Load()
+	}
+	return caller, answer
+}
+
+// An absent projection refuses before body decoding. Check the guard directly
+// so the device never has to advance its synthetic clock for a service retry.
+func (self *testRouterChutesAuth) install(t *testing.T, engine *computeservice.ComputeEngine, token string) {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, "/v1/infer/prepare", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("X-UR-Forwarded-For", "192.0.2.10")
+	response := httptest.NewRecorder()
+	engine.Handler().ServeHTTP(response, request)
+	var refusal struct {
+		Code         computeservice.ComputeRefusalCode `json:"code"`
+		RetryAfterMs int64                             `json:"retry_after_ms"`
+	}
+	if self.CallerCount() != 1 || response.Code != http.StatusServiceUnavailable ||
+		json.Unmarshal(response.Body.Bytes(), &refusal) != nil || refusal.Code != computeservice.ComputeRefusalUnavailable || refusal.RetryAfterMs <= 0 {
+		t.Fatalf("prepare without a placement projection got %d %q", response.Code, refusal.Code)
+	}
+	view := sidecartest.NewFakeAclView()
+	acl, err := sidecar.NewAclState(&protocol.AclRows{ComputeRows: &protocol.AclComputeRows{}}, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.snapshot.Store(&sidecar.AclGateSnapshot{Pin: view.Pin(), Config: &sidecar.ConfigState{}, Acl: acl})
+}
+
 // AU-29. The router verifies synthetic TDX evidence before exposing any text. The two
 // ledgers settle from the actual provider's clear count, deliberately distinct from
 // the sealed device count. Only the in-memory fixture can answer provider requests.
 func TestTeeRouterThroughGuardedBrokerToChutes(t *testing.T) {
 	var store *computeservice.ComputeTeeFixture
+	var auth *testRouterChutesAuth
 	sidecar.RunTeeChutesPath(t, func(policy *sidecar.ComputePolicy, clock sidecar.Clock, handler http.Handler) (string, *http.Client, string) {
 		fake := sidecartest.NewFakeHost(t.Context(), clock, nil, nil, nil)
-		auth := computetest.NewFakeComputeAuthState(nil, clock)
 		networkId, clientId, sidecarId, memberId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+		auth = &testRouterChutesAuth{FakeComputeAuthState: computetest.NewFakeComputeAuthState(nil, clock), networkId: networkId}
 		auth.LoadNetwork(networkId, 0)
 		auth.SetMember(networkId, memberId, 1)
 		if err := auth.Admit(networkId, &computetest.FakeComputeSidecar{SidecarId: sidecarId, ClientId: clientId, MemberId: memberId, Consented: true}); err != nil {
@@ -103,6 +147,7 @@ func TestTeeRouterThroughGuardedBrokerToChutes(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(engine.Close)
+		auth.install(t, engine, token)
 		broker := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			request.Header.Set("X-UR-Forwarded-For", "192.0.2.10")
 			engine.Handler().ServeHTTP(writer, request)
@@ -110,6 +155,9 @@ func TestTeeRouterThroughGuardedBrokerToChutes(t *testing.T) {
 		t.Cleanup(broker.Close)
 		return broker.URL, broker.Client(), token
 	})
+	if calls := auth.CallerCount(); calls != 3 {
+		t.Fatalf("got %d authenticated requests, want the refusal, prepare and invoke", calls)
+	}
 	held, charged, finished := store.Receipt()
 	if !finished || held != 12_288_000 || charged != 3_030_000 {
 		t.Fatalf("broker receipt held %d charged %d finished %v", held, charged, finished)
