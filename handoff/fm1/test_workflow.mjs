@@ -556,6 +556,18 @@ test('only a released prerequisite can retry a check after a batch update', asyn
   }
 })
 
+test('a cleared guard can release work without changing the landing receipt', async () => {
+  const guard = {...activeReview, status: 'guarded', transition: 'waiting-for-job-7'}
+  for (const next of [guard, activeReview, {...uncovered, transition: guard.transition}, uncovered]) {
+    const {calls} = await run(lane, args, [pendingReview, guard, pendingReview, next,
+      ...(next === uncovered ? [{status: 'checked', evidence: 'completed'}, activeReview, pendingReview] : [])])
+    assert.match(calls[3].prompt, /Read only.*waiting-for-job-7/)
+    assert.equal(calls.filter(call => call.phase === 'Deliver').length, next === uncovered ? 1 : 0)
+  }
+  const {calls} = await run(lane, {...args, waitMinutes: 0}, [pendingReview, guard])
+  assert.equal(calls.length, 2)
+})
+
 test('a lost verification reply is reconciled before another eligible step', async () => {
   const next = {...done, verification: [{...pendingReview.verification[0], cursor: 'b'.repeat(64)}]}
   const {calls, result} = await run(lane, args, [pendingReview, uncovered, timedOut(), activeReview, next, activeReview])

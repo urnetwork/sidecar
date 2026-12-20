@@ -46,7 +46,7 @@ Use Astra 6.3 xhigh throughout this run. `board-progress --codex` prints a JSON 
 
 When no implementation remains, `--codex` can still propose a review for the current lane of a member with a valid pending landing. Check the existing worker before assigning anyone. Follow [Resume verification](LANES.md#resume-verification) on interruption or a delayed reply. Use `--json --verification` for supplemental assignments and receipts needing reconciliation. Keep those with their named owners.
 
-A lane snapshot lists verification separately from its source items. On an idle pass the workflow checks actual ownership and evidence read-only before resuming any check. It remembers each reviewed receipt and its attempt state across board refreshes. An unchanged receipt cannot trigger another start. Keep the same delivery cursor, counts and acceptance requirements.
+A lane snapshot lists verification separately from its source items. On an idle pass the workflow checks actual ownership and evidence read-only before resuming any check. It remembers each reviewed receipt and its attempt state across board refreshes. An unchanged receipt cannot trigger another start. A named prerequisite outside that receipt can finish independently. After checking other work, the lane may observe that prerequisite once per receipt state, within the configured wait. It requires proof of a distinct release and fresh eligibility before starting. A fresh invocation rechecks current evidence. Keep the same delivery cursor, counts and acceptance requirements.
 
 The lane workflow keeps waiting for delivery after implementation finishes. A prepared item can still
 appear ready for implementation. To avoid repeating it, the workflow passes the last lane response’s

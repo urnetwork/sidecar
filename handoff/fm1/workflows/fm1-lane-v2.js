@@ -93,22 +93,39 @@ async function ask(prompt, options) {
 const verification = []
 const inspected = new Set()
 const starts = new Set()
+const guards = new Map()
+
+// A prerequisite can finish outside the receipt. Follow only an explicit, owned wait.
+function guarded(check) {
+  return settings.waitMinutes > 0 && check.status === 'guarded' && check.owner === lane &&
+    check.idle === false && typeof check.transition === 'string' && check.transition.trim()
+}
 
 // Review each receipt change once. An idle assignment can resume without a second delivery.
 async function resumeVerification(checks) {
   let changed = false
   for (const {track, receipt, cursor} of checks) {
     const key = JSON.stringify([track, receipt, cursor])
-    if (inspected.has(key)) continue
+    const guard = guards.get(key)
+    if (inspected.has(key) && !guard) continue
     inspected.add(key)
+    guards.delete(key)
     const label = lane + ' ' + track
-    const review = `Read only. Check ${fm}/board-progress --json --verification for ${track} in ${receipt}. Confirm the member, pins, handoff, actual attempts, current assignments, processes, guards and available capacity under ${fm}/LANES.md “Resume verification”. Do not treat a pending receipt, silence or elapsed time as a release. Give the assigned lane ID under owner and set idle true only with a released slot and no matching assigned or active job elsewhere. Report ready only for an uncovered obligation assigned to lane ${lane}, with evidence of an initial start or a real transition. For transition use the stable ID of the actual obligation plus its release event. Never use a poll time, report wording or another member's progress. Check supplemental assignments separately. For an assigned guard wait, follow the existing job until a real change if independent work is exhausted and the wait limit of ${settings.waitMinutes} minutes permits it. Give the exact scope and evidence paths. Otherwise report the live owner, next event, discrepancy or hold. No claim, change or launch.`
+    const review = `Read only. Check ${fm}/board-progress --json --verification for ${track} in ${receipt}. Confirm the member, pins, handoff, actual attempts, current assignments, processes, guards and available capacity under ${fm}/LANES.md “Resume verification”. Do not treat a pending receipt, silence or elapsed time as a release. Give the assigned lane ID under owner and set idle true only with a released slot and no matching assigned or active job elsewhere. Report ready only for an uncovered obligation assigned to lane ${lane}, with evidence of an initial start or a real transition. For transition use the stable ID of the actual obligation plus its release event. Never use a poll time, report wording or another member's progress. Check supplemental assignments separately. For an owned check waiting on a named external prerequisite, report guarded, idle false, and identify that prerequisite under transition. Never mark a running check guarded. Give the exact scope and evidence paths. Otherwise report the live owner, next event, discrepancy or hold. No claim, change or launch.`
     phase('Verify')
-    const before = await ask(review, {phase: 'Verify', label: label + ' eligibility', schema: eligibility})
+    // Finish independent reviews first. Observe a guard once per receipt state, never on a timer loop.
+    const observe = guard ? ` Wait interruptibly up to ${settings.waitMinutes} minutes for ${guard.transition}. Check ${guard.evidence}. Only report ready after a proven release with a distinct transition and fresh ownership checks.` : ''
+    const before = await ask(review + observe, {phase: 'Verify', label: label + ' eligibility', schema: eligibility})
     if (!before) return null
     const entry = {track, receipt, before}
     verification.push(entry)
-    if (before.status !== 'ready' || before.owner !== lane || before.idle !== true) continue
+    if (!guard && guarded(before)) {
+      guards.set(key, before)
+      changed = true
+      continue
+    }
+    if (before.status !== 'ready' || before.owner !== lane || before.idle !== true ||
+      before.transition === guard?.transition) continue
     // Another member of this batch can change its cursor without releasing this check.
     if (typeof before.transition !== 'string' || !before.transition.trim()) continue
     const start = JSON.stringify([receipt, before.transition])
@@ -122,6 +139,7 @@ async function resumeVerification(checks) {
     entry.after = await ask(review + ' Reconcile the last attempt, even if interrupted. Check the result and logs before any retry.',
       {phase: 'Verify', label: label + ' reconcile checks', schema: eligibility})
     if (!entry.after) return null
+    if (!guard && guarded(entry.after)) guards.set(key, entry.after)
     changed = true
   }
   return changed
