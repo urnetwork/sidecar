@@ -156,7 +156,7 @@ func testHarnessLargeSystemTools(t *testing.T) (map[string]*HarnessToolSpec, []*
 		name := fmt.Sprintf("rehearsal_check_%02d", i)
 		tool := &harnessTestTool{name: name, description: "Review the rehearsal details for this section.", schema: schema}
 		specs[name] = harnessTestSpec(tool, true, HarnessProfileLocal)
-		declarations = append(declarations, &HarnessPiTool{Name: name, Description: tool.Description(), Parameters: json.RawMessage(schema)})
+		declarations = append(declarations, &HarnessPiTool{Name: name, Description: tool.Description(), Parameters: json.RawMessage(testHarnessJobDeclaration(t, schema))})
 	}
 	return specs, declarations
 }

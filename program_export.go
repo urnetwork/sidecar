@@ -334,6 +334,9 @@ func programExportPatterns(ctx context.Context, text []byte, limit int) ([]Redac
 	return matches, nil
 }
 
+// Marker written in place of one complete secret in reviewed program text.
+const programExportReplacement = "[removed]"
+
 // Find complete credential spans in the original field alongside the redactor's matches.
 // Count overlapping spans once under their first rule, preferring a credential on a tie.
 func programExportText(ctx context.Context, matcher *SecretMatcher, value string, remaining *int, counts map[string]int) (string, error) {
@@ -389,11 +392,19 @@ func programExportText(ctx context.Context, matcher *SecretMatcher, value string
 	}
 	result := applyRedactMatches(text, merged, func(match RedactMatch) string {
 		counts[match.Rule]++
-		return "[removed]"
+		return programExportReplacement
 	})
 	defer clear(result)
 	if matcher.Matches(result) {
-		return "", errProgramExportUnavailable
+		quoted, err := programExportQuotedFields(ctx, matcher, result, merged)
+		if err != nil {
+			return "", errProgramExportUnavailable
+		}
+		defer clear(quoted)
+		result = quoted
+		if ctx.Err() != nil || matcher.Matches(result) {
+			return "", errProgramExportUnavailable
+		}
 	}
 	if redactMarkerPattern.Match(result) {
 		if _, err := programExportPatterns(ctx, result, 0); err != nil {
@@ -401,6 +412,45 @@ func programExportText(ctx context.Context, matcher *SecretMatcher, value string
 		}
 	}
 	return string(result), nil
+}
+
+// A bare replacement can itself look like a password in a connection string or URL.
+// Quote only complete replacements emitted at the recorded offsets in this pass.
+// Any other match, including an exact held form, still blocks the export.
+func programExportQuotedFields(ctx context.Context, matcher *SecretMatcher, text []byte, emitted []RedactMatch) ([]byte, error) {
+	for _, form := range matcher.forms {
+		if ctx.Err() != nil || bytes.Contains(text, form) {
+			return nil, errProgramExportUnavailable
+		}
+	}
+	fields, _ := findRedactMatches(text, false)
+	if len(fields) == 0 || len(fields) > len(emitted) {
+		return nil, errProgramExportUnavailable
+	}
+	// Both lists are ordered. Translate the original positions by the length change
+	// of each preceding replacement and require both ends of each new match to agree.
+	count, delta := 0, 0
+	for _, before := range emitted {
+		if ctx.Err() != nil {
+			return nil, errProgramExportUnavailable
+		}
+		field := fields[count]
+		start := before.Start + delta
+		end := start + len(programExportReplacement)
+		delta = end - before.End
+		if field.Start >= end {
+			continue
+		}
+		if field.Start != start || field.End != end || !bytes.Equal(text[start:end], []byte(programExportReplacement)) ||
+			(field.Rule != "url-credential" && field.Rule != "connection-string-password") {
+			return nil, errProgramExportUnavailable
+		}
+		count++
+		if count == len(fields) {
+			return applyRedactMatches(text, fields, func(RedactMatch) string { return strconv.Quote(programExportReplacement) }), nil
+		}
+	}
+	return nil, errProgramExportUnavailable
 }
 
 // Use the same live credentials and support secrets on the manifest, editor and history paths.

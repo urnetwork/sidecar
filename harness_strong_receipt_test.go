@@ -404,7 +404,7 @@ func testHarnessStrongPrompt(t *testing.T, scenario string) {
 	}
 	if len(calls) != 1 || infer.dispatched() != 1 || infer.budgets.asked != 1 ||
 		calls[0].Policy != expectedPolicy || calls[0].Entry.Remote.ProviderModelId != expectedPin ||
-		(calls[0].Request == framedRequest) != sendsFramed || agent.runCharge() != 4250 || started != 1 {
+		!testHarnessStrongAttempt(calls[0].Request, framedRequest, sendsFramed, scenario == "legacy") || agent.runCharge() != 4250 || started != 1 {
 		t.Fatal("the prompt changed its original request, actual admission, usage or stream")
 	}
 
@@ -545,6 +545,31 @@ func testHarnessStrongPrompt(t *testing.T, scenario string) {
 	if scenario == "replaced public messages" && call.body.(*protocol.ModelCallBody).GetStartedMillis() != originalStartedAt.UnixMilli() {
 		t.Fatal("the original receipt depended on the mutable public message roles")
 	}
+}
+
+// The remote router copies the rendered request for each separately charged attempt. A shallow copy still
+// refers to the same rendered message slice. A replacement renders a new slice under the new selection.
+func testHarnessStrongAttempt(sent, framed *InferRequest, sendsFramed, legacy bool) bool {
+	// The injected legacy router still sends the original pointer and creates no routed attempt.
+	if legacy {
+		return sendsFramed && sent != nil && sent == framed && sent.turnCharge == nil
+	}
+	if sent == nil || framed == nil || sent == framed || sent.turnCharge == nil || framed.turnCharge != nil ||
+		len(sent.Messages) == 0 || len(framed.Messages) == 0 {
+		return false
+	}
+	sameFrame := &sent.Messages[0] == &framed.Messages[0]
+	if sameFrame != sendsFramed {
+		return false
+	}
+	if sameFrame {
+		actual, err := SessionRequestSha256Of(sent)
+		original, renderErr := SessionRequestSha256Of(framed)
+		if err != nil || renderErr != nil || actual != original {
+			return false
+		}
+	}
+	return true
 }
 
 // Compares the signed native call to the original typed logical request and exact output occurrence.
