@@ -187,45 +187,29 @@ func canonicalSessionWorkFixture(t *testing.T, value any) []byte {
 func TestSessionPackedWorkReopenedHashKeepsSignedPartReferences(t *testing.T) {
 	ctx := t.Context()
 	router := newHarnessScriptedRouter(t)
-	// These per-Harness fixtures produce a successful and rejected reply. The
-	// reader-only package does not register or test the production work tools.
-	const planTool, itemsTool = "work_plan", "work_items"
+	// A same-name stand-in cannot commit the native first plan. Keep the
+	// actual write gate and exercise both packed updates against that plan.
 	tools := map[string]*HarnessToolSpec{
-		planTool: harnessLoopTool(planTool, HarnessToolSequential, HarnessToolTierWrite,
-			func(context.Context, []byte) (*HarnessToolResult, error) {
-				return &HarnessToolResult{Text: "Fixture plan accepted", Trust: HarnessToolTrusted}, nil
-			}),
-		itemsTool: harnessLoopTool(itemsTool, HarnessToolSequential, HarnessToolTierWrite,
-			func(_ context.Context, data []byte) (*HarnessToolResult, error) {
-				var input struct {
-					Step string `json:"step"`
-				}
-				if err := json.Unmarshal(data, &input); err != nil {
-					return nil, err
-				}
-				if input.Step != "migrate" {
-					return nil, errors.New("the fixture step is unknown")
-				}
-				return &HarnessToolResult{Text: "Fixture items accepted", Trust: HarnessToolTrusted}, nil
-			}),
+		AgentToolWorkPlan:  harnessToolSpecs[AgentToolWorkPlan],
+		AgentToolWorkItems: harnessToolSpecs[AgentToolWorkItems],
 	}
 	world := newHarnessRecordTestWorld(t, router, tools)
 	world.sessions.settings.WorkArgumentParts = true
 	openRuns := newHarnessTestOpenRuns()
 	world.harness.openRuns = openRuns
-	names := []string{planTool, itemsTool}
+	names := []string{AgentToolWorkPlan, AgentToolWorkItems}
 	agent := world.agent(t, &HarnessAgentSpec{Name: "fixture-work", Tools: names}).(*harnessAgent)
 	log := harnessCollect(t, agent)
 
-	entry := sessionWorkEntryFixture(itemsTool, 500)
+	entry := sessionWorkEntryFixture(AgentToolWorkItems, 500)
 	block := sessionWorkArgumentBlocks(entry)[0].block
 	arguments := canonicalSessionWorkFixture(t, block["arguments"])
 	block["arguments"].(map[string]any)["step"] = "unknown"
 	rejectedArguments := canonicalSessionWorkFixture(t, block["arguments"])
 	router.script(
-		harnessToolsCall([3]string{"plan", planTool, `{"goal":"Migrate repos","steps":[{"id":"migrate","title":"Migrate","state":"doing"}]}`}),
-		harnessToolsCall([3]string{"items", itemsTool, string(arguments)}),
-		harnessToolsCall([3]string{"rejected", itemsTool, string(rejectedArguments)}),
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Migrate repos","done":"All repositories have migrated.","first_pass":["migrate"],"deadline":"propose","estimate":12,"steps":[{"id":"migrate","title":"Migrate","state":"doing","estimate":12}]}`}),
+		harnessToolsCall([3]string{"items", AgentToolWorkItems, string(arguments)}),
+		harnessToolsCall([3]string{"rejected", AgentToolWorkItems, string(rejectedArguments)}),
 		harnessTextCall("ready"),
 	)
 	if err := agent.Prompt(ctx, "Record the migration.", nil); err != nil {
@@ -234,6 +218,9 @@ func TestSessionPackedWorkReopenedHashKeepsSignedPartReferences(t *testing.T) {
 	events := log.until(t, HarnessEventAgentSettled)
 	if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopEnded {
 		t.Fatalf("the packed run did not settle normally: %s", reason)
+	}
+	if harnessToolResultOf(t, events, "plan").IsError() {
+		t.Fatal("the native plan did not admit the packed updates")
 	}
 	if harnessToolResultOf(t, events, "items").IsError() || !harnessToolResultOf(t, events, "rejected").IsError() {
 		t.Fatal("the fixture did not record one accepted and one rejected packed call")
