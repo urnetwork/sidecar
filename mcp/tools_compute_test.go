@@ -127,13 +127,29 @@ func (self *testMcpSpendPlatform) RoundTrip(request *http.Request) (*http.Respon
 
 type testMcpSpendNetwork struct {
 	*mcpSidecarNetwork
-	matched func()
-	once    sync.Once
+	floorIdentity *sidecar.SidecarIdentity
+	floorReads    atomic.Int32
+	matched       func()
+	once          sync.Once
 }
 
+// Only this enrolled device has a verified unrestricted model policy in the fixture.
+func (self *testMcpSpendNetwork) McpModelFloor(_ context.Context, networkId sidecar.Id) (sidecar.ComputeModelRule, error) {
+	want, current := self.floorIdentity, self.Identity()
+	if want == nil || current == nil || networkId == (sidecar.Id{}) || networkId != want.NetworkId ||
+		current.NetworkId != networkId || current.SidecarId != want.SidecarId ||
+		current.ClientId != want.ClientId || current.Generation != want.Generation {
+		return "", errMcpFloorUnknown
+	}
+	self.floorReads.Add(1)
+	return "", nil
+}
+
+// A successful result reaches the matcher between the initial policy check and its release recheck.
+// The error scrubber also asks for a matcher, after the recheck or a failed initial read.
 func (self *testMcpSpendNetwork) SecretMatcher() (*sidecar.SecretMatcher, error) {
 	matcher, err := self.mcpSidecarNetwork.SecretMatcher()
-	if err == nil {
+	if err == nil && self.floorReads.Load() == 1 && self.matched != nil {
 		self.once.Do(self.matched)
 	}
 	return matcher, err
@@ -162,12 +178,13 @@ func TestComputeSpendCatalogChecksTheShapedResult(t *testing.T) {
 	}
 	platform := settings.Connect.Platform.(sidecar.SidecarApiPlatform)
 	transport := platform.ApiTransport()
-	var requests atomic.Int32
+	var attempts, requests atomic.Int32
 	// Keep enrollment, bearer verification and every other route on the in-process test platform.
 	withSpend := &testMcpSpendPlatform{SidecarApiPlatform: platform, roundTrip: func(request *http.Request) (*http.Response, error) {
 		if request.URL.Path != "/compute/spend" {
 			return transport.RoundTrip(request)
 		}
+		attempts.Add(1)
 		network, _, _, ok := device.Api.TokenClient(strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer "))
 		by := request.URL.Query().Get("by")
 		if !ok || network != admission.NetworkId() || request.Method != http.MethodGet || request.URL.Query().Get("days") != "30" ||
@@ -238,9 +255,20 @@ func TestComputeSpendCatalogChecksTheShapedResult(t *testing.T) {
 		}
 	}
 
+	// The admission authority alone does not supply the host's model policy.
+	result, err := run(ctx, hosted, `{"by":"provider"}`)
+	checkRefusal(result, err, errMcpFloorUnknown)
+	if attempts.Load() != 0 {
+		t.Fatal("Spend reached transport without a verified model policy")
+	}
+
 	// Keep one invocation in the normal secret check while another independently releases its full envelope.
 	enteredMatcher, releaseMatcher := make(chan struct{}), make(chan struct{})
-	paused := &testMcpSpendNetwork{mcpSidecarNetwork: hosted, matched: func() {
+	paused := &testMcpSpendNetwork{mcpSidecarNetwork: hosted, floorIdentity: identity, matched: func() {
+		if requests.Load() != 1 {
+			t.Error("the paused Spend result must reach transport before its matcher")
+			return
+		}
 		close(enteredMatcher)
 		select {
 		case <-releaseMatcher:
@@ -256,7 +284,7 @@ func TestComputeSpendCatalogChecksTheShapedResult(t *testing.T) {
 	defer stopPaused()
 	go func() {
 		result, err := run(pausedCtx, paused, `{"by":"model"}`)
-		pausedAnswer <- answer{result, err}
+		pausedAnswer <- answer{result: result, err: err}
 	}()
 	select {
 	case <-enteredMatcher:
@@ -265,7 +293,8 @@ func TestComputeSpendCatalogChecksTheShapedResult(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	result, err := run(ctx, hosted, `{"by":"provider"}`)
+	independent := &testMcpSpendNetwork{mcpSidecarNetwork: hosted, floorIdentity: identity}
+	result, err = run(ctx, independent, `{"by":"provider"}`)
 	if err != nil || result == nil {
 		t.Fatalf("the independent consented call did not release: %v", err)
 	}
@@ -296,11 +325,19 @@ func TestComputeSpendCatalogChecksTheShapedResult(t *testing.T) {
 
 	// The handler has staged text and typed data before the matcher runs. Removing the actual installed
 	// authority at this boundary must discard both forms even though the Sidecar credential stays live.
-	withdrawn := &testMcpSpendNetwork{mcpSidecarNetwork: hosted, matched: removeAuthority}
+	withdrawn := &testMcpSpendNetwork{mcpSidecarNetwork: hosted, floorIdentity: identity, matched: func() {
+		if requests.Load() != 3 {
+			t.Fatal("the final Spend result must reach transport before withdrawal")
+		}
+		removeAuthority()
+	}}
 	result, err = run(ctx, withdrawn, `{"by":"model"}`)
 	checkRefusal(result, err, errMcpComputeNotConsentedDevice)
+	if paused.floorReads.Load() != 2 || independent.floorReads.Load() != 2 || withdrawn.floorReads.Load() != 2 {
+		t.Fatal("each Spend result needs its own initial and final model policy check")
+	}
 	current := core.Identity()
-	if requests.Load() != 3 || current == nil || current.SidecarId != identity.SidecarId ||
+	if attempts.Load() != 3 || requests.Load() != 3 || current == nil || current.SidecarId != identity.SidecarId ||
 		current.ClientId != identity.ClientId || current.Generation != identity.Generation {
 		t.Fatal("three authorized reads must reach transport on the same credential before the release checks")
 	}
