@@ -33,6 +33,21 @@ Each unique track counts once. Only landed and verified records advance the deli
 
 The optional `--pipeline` groups every outstanding track once. The bar and the JSON field `close` count tracks with a written handoff and exactly one queued or claimed entry. This count includes provisional handoffs awaiting parent delivery. It leaves all those tracks in the remaining total. Committed tracks have a recorded revision awaiting integration. Waiting tracks with revisions are shown separately because they can have outstanding dependencies or partial work. Review incomplete receipts before continuing. The JSON report names all members. Only the delivery audit verifies receiving branches.
 
+## Submitting revisions
+
+After activation, use the [lane procedure](LANES.md#delivery-and-verification) to submit the handoff and exact revisions together. For example, a prepared single-repository track can use
+
+```sh
+revision=$(git -C "$ROOT/.tracks/$track/sidecar" rev-parse --verify HEAD) &&
+    "$F/land-enqueue" "$track" "$lane" "$summary" "sidecar@$revision"
+```
+
+Supply each submitted repository once, in the same order on retries. The command checks each full lowercase commit hash against the registered worktree on sc/<track> using the installed track-new helpers. It never adds linked peers. It holds the batch lock while recording queued status with done and publishing the queue entry last. A lander can claim the entry immediately.
+
+If interrupted between writes, inspect the receipt and repeat the same command. An identical retry completes a missing entry or retains the existing queue position, claim and receipt. A landed or verified result remains final. Stop on a conflict and reconcile it with the coordinator. Never rewrite a claimed receipt to repair a submission.
+
+Older callers can still omit revisions. That form only enqueues the handoff and requires the original separate done queued call. Until the combined command and lane instructions are released together, coordinate those two steps with the lander to avoid an intervening claim. Preserve the independent installation holds and verify the complete manifest and both lane aliases before activation.
+
 ## Continuous execution
 
 ### Codex

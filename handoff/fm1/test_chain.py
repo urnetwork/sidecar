@@ -118,6 +118,39 @@ class ChainTest(unittest.TestCase):
         self.candidate(child, parent)
         return proof['digest']
 
+    def test_legacy_submission_gap(self):
+        """A claim between the two older commands sees a queue entry without revisions."""
+        self.candidate(parent)
+        (self.root / '.tracks/legacy').mkdir()
+        notes = self.stack / 'scratch/legacy'
+        notes.mkdir()
+        (notes / 'LAND-HANDOFF.md').write_text('Checked')
+        subprocess.run([self.fm / 'land-enqueue', 'legacy', '01', 'checked'], check=True, capture_output=True)
+        self.invoke('--batch', parent, error='legacy.json')
+        self.assertTrue((self.queue / 'legacy.json').exists())
+        self.record('legacy', parent, 'queued')
+        self.assertEqual(self.invoke('--batch', parent)['tracks'], ['legacy'])
+
+    def test_immediate_claim_with_revisions(self):
+        """A single submission is ready for an ordered claim and retries preserve frozen bytes."""
+        shutil.copy(source / 'track-new', self.tools)
+        root = self.root.resolve()
+        self.git(root, 'init', '-q', '-b', 'sidecar', 'sidecar')
+        self.commit(root / 'sidecar', 'base')
+        worktree = root / '.tracks/member/sidecar'
+        worktree.parent.mkdir(parents=True)
+        self.git(root / 'sidecar', 'worktree', 'add', '-q', '-b', 'sc/member', worktree)
+        revision = self.commit(worktree, 'member')
+        notes = self.stack / 'scratch/member'
+        notes.mkdir()
+        (notes / 'LAND-HANDOFF.md').write_text('Checked')
+        submit = [self.fm / 'land-enqueue', 'member', '01', 'checked', 'sidecar@' + revision]
+        subprocess.run(submit, check=True, capture_output=True)
+        self.assertEqual(self.invoke('--batch', parent)['tracks'], ['member'])
+        subprocess.run(submit, check=True, capture_output=True)
+        self.assertEqual(self.invoke('--batch', parent)['tracks'], ['member'])
+        self.assertFalse((self.queue / 'member.json').exists())
+
     def test_chain_recovery_and_fifo(self):
         """Retry the same pair after interruption without consuming later members."""
         self.freeze_parent()
