@@ -1,14 +1,14 @@
 # FINAL-MERGE1 local delivery
 
-## Through batch 160 on December 20, 2026
+## Through batch 169 on December 20, 2026
 
-The local branches reached `sidecar@dd0333937`, `sdk@301b624b3`, `server@3a588d3ce`, `android@5efeab287`, `localizations@7f0bd1699`, `mmm@e0fdc38ef`.
+The local branches reached `sidecar@1aad865e1`, `sdk@301b624b3`, `server@af07c9a7a`, `android@5efeab287`, `localizations@7f0bd1699`, `mmm@3eb686789`.
 Follow the [integration targets](INTEGRATION.md#final-merge1-integration-targets)
 and the [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1).
 
 The board records local outcomes for 474 of 475 tracks. Of these, 377 landed and 97 were
-verified. The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836). At 11:11 CST, 79 entries had acceptance evidence.
-Verification remained open for 99 board tracks and 233 supplemental deliveries.
+verified. The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836). At 13:57 CST, 93 entries had acceptance evidence.
+Verification remained open for 99 board tracks and 235 supplemental deliveries.
 
 Earlier verification covered the SDK role boundary, program imports, reviewer refusals, MCP Spend
 and the TEE holder disclosure. The SSH checks passed 95 commands with 538 test results. All 144
@@ -58,6 +58,25 @@ shows how to run the checks from the CLI module.
 DNS scheduling, burner handling and daily authentication monitoring passed local acceptance. Keep
 guided DMARC review disabled until the operator verifies the full intake window under QD-2245.
 Check all five shards and the final combined pass before closing verification.
+
+Batches 162 and 163 updated the isolated server assembly check and the linked MCP settings test.
+Check both targets after moving the link. Keep the permission checks under both file creation masks.
+
+Batch 164 preserves format-1 AgentX bytes when optional flags are off. It closes a provider wait
+before delivering the terminal event. Batch 165 updates the placement, calendar and guarded broker
+fixtures. Batch 166 runs the macOS folder watcher through the existing purego binding, including
+the CLI built with cgo off. The 314 decisions through QD-2247 each have one design entry.
+
+Batch 167 distinguishes a pending pairing retry from a disk timer with the same deadline. The
+original timing failed under the leak profile. Nine isolated runs passed after the correction
+across three profiles. Batch 168 exercises the foreground lookup wait and advances the test clock
+at cleanup so the work reporter can finish. All 24 selected cases passed three separate runs in
+each profile on the combined revision.
+
+Batch 169 reduces style writes while measuring the Products page. The earlier grouped run took
+216 ms against a 200 ms interaction budget. Keep that budget and the original browser conditions
+when reviewing the new result. The [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1)
+covers the stack geometry and focus checks.
 
 ## Where to resume verification
 

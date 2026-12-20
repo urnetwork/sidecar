@@ -110,6 +110,15 @@ release, account, provider, legal and hardware evidence separate.
 32. **Program exports.** Check redacted connection strings and URLs with a literal marker nearby.
     Confirm the review counts each removal once, a second review leaves the output unchanged
     and either scan can block release. Keep synthetic samples separate from member data.
+33. **Native folder events.** Check the macOS CLI with cgo enabled and disabled. Watch before scanning,
+    verify the saved cursor belongs to this volume history and rescan if events were lost. Wait for pending
+    callbacks before releasing the stream.
+34. **Concurrent waits.** Deliver a terminal provider event while a second call remains open. Confirm each
+    call closes its own wait. On a pairing restart, check each new engine has entered its retry loop before
+    advancing the clock. A disk timer at the same deadline must leave the hand-off counts unchanged.
+35. **Products layout.** Compare stage height, connector placement and focus on desktop and phone screens.
+    Measure each temporary pose during resize and verify the resulting view after the final placement.
+    Repeat with delayed fonts, reduced motion and the original slow-phone performance budget.
 
 The delivery queue can advance while checks run. A landing receipt proves local ancestry. Acceptance also
 requires matching inputs, both applicable profiles, the named checks and a reviewed result. Keep failures and
