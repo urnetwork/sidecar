@@ -109,10 +109,13 @@ func harnessThreadTestRequestHolds(request *InferRequest, text string) bool {
 // A strong run gets one reminder before the harness files any remaining work.
 func TestThreadEndCheckStrongSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, false)
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
+	// The strong agent commits its first pass before thread_file, in the same follow-up.
+	const plan = `{"goal":"Fix the cache","done":"Record the remaining push","first_pass":["file"],"deadline":"in an hour","steps":[{"id":"file","title":"File the unpushed branch","state":"doing"}]}`
 	filing := `{"threads":[{"kind":"work","title":"fix-cache: 1 commit not pushed","why":"the task asked for the fix, not the push","next":"push fix-cache","where":{"repository":"app","branch":"fix-cache"}}]}`
 	world.router.script(
 		harnessTextCall("I fixed the cache on branch fix-cache.\n\nShould I merge it into main?"),
-		harnessToolsCall([3]string{"call_1", HarnessToolThreadFile, filing}),
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}, [3]string{"call_1", HarnessToolThreadFile, filing}),
 		harnessTextCall("Filed what I left."),
 	)
 	log := harnessCollect(t, world.agent)
@@ -130,6 +133,10 @@ func TestThreadEndCheckStrongSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	}
 	if !harnessThreadTestRequestHolds(requests[0], "Before you finish, account for what you leave.") {
 		t.Fatal("the strong harness's prompt lacks the taught paragraph")
+	}
+	work, err := world.world.harness.WorkState(world.agent.Id(), world.agent.Run().Id())
+	if err != nil || work == nil || work.Work == nil || work.Work.Goal != "Fix the cache" {
+		t.Fatalf("missing committed plan before the thread filing: %v", err)
 	}
 	counted := world.counted(t)
 	branch := counted["fix-cache: 1 commit not pushed"]
