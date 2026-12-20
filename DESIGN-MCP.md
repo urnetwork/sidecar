@@ -11,6 +11,7 @@ The owner, 2026-12-18: "instead of writing these ammendments to DESIGN-SECOND-PA
 - It quotes the current documents as DESIGN-SECOND-PASS.md's entries 1 to 30 leave them, and says where one of them changes the same text. Here "entry N" always means that file's entry N.
 - Its IDs continue the current documents' series: CO-146 to CO-175, UI-86 to UI-97, K-141 and K-142. Its own series are R-AG, D-AG, Q-AG and the AGENT tests.
 - **The targets since the merge** (CO-163 to CO-175, UI-89 to UI-97), set by the owner on 2026-12-18 after this file merged to main as a1500f979, are in this file's own text where they change it, in §51.22 to §51.28, which follow §51.21 so that the section numbers the tracks' commits cite stay put, and in change items 52 to 71 and DESIGN-UI.md items 5 to 11. §51.28 lists every target with its status. The owner asked for them here: "Update DESIGN-MCP.md with all targets" (CO-173).
+- **The launch decisions of 2026-12-19** (CO-176 to CO-179, UI-98): v1 launches on what is built, agent-only networks' MCP enclaves on Cathedral as offered; no public copy claims an MCP enclave's privacy can be verified until `ur-enclave` builds reproducibly and a public log holds its measurements, both after launch; agent-only networks are sold as egress plus wallet sign-up until a provider gives evidence per room; and the parts that waited for the second pass's merge to main are built now against the second pass's `sidecar` branches. They are in §51.29, which follows §51.28, in D-AG-42 to D-AG-45, and in change items 72 to 76. `/mcp`'s subline drops "and out of reach of our servers" until the gate opens (UI-98).
 
 **Its tests.** AGENT-1 to AGENT-40 are indexed in this file's [Tests](#tests) section, with what the harness needs and their order. INTEGRATION-SECOND-PASS.md doesn't list them. At the fold they go into INTEGRATION.md section 10, after NOTICE.
 
@@ -23,6 +24,7 @@ The owner, 2026-12-18: "instead of writing these ammendments to DESIGN-SECOND-PA
 - [When it lands](#when-it-lands)
 - [To become DESIGN-COMPUTE.md §51](#to-become-design-computemd-51)
   - [§51.22 to §51.28: the targets since the merge](#5122-on-demand-start-at-the-networks-own-address), and [§51.28's status of each](#5128-the-targets-since-the-merge-and-where-each-stands)
+  - [§51.29: launch on what's built, the claim's gate, and building on the `sidecar` branches](#5129-launch-on-whats-built-the-claims-gate-and-building-on-the-sidecar-branches) (2026-12-19)
 - [Changes to the current text](#changes-to-the-current-text)
 - [Changes to the owner's earlier positions](#changes-to-the-owners-earlier-positions)
 - [DESIGN-UI.md](#design-uimd)
@@ -117,6 +119,18 @@ The owner's words since the merge (2026-12-18, after a1500f979). The plan, mmm/S
 
 > UI-97: Asked what `/agents` does at launch, now that the page is `/mcp` (Q-AG-35): "/mcp is the page; /agents redirects (Recommended)" (2026-12-18)
 
+The owner's words of 2026-12-19. mmm/SIDECAR-AGENTS.md records each. CO-176 to CO-178 answer the first three questions of an internal comparison of the MCP enclave with other agent platforms, drafted for the owner and not merged, each asked one at a time with a recommendation.
+
+> CO-176: Asked whether a reproducible `ur-enclave` image and a public append-only log of its measurements gate the public claim of the MCP enclave's privacy: "Gate the image, log it (Recommended)" (2026-12-19)
+
+> CO-177: Asked what moves agent-only networks off privacy by policy while Cathedral's rooms have no attestation of their own: "Ask providers for room evidence (Recommended)" (2026-12-19)
+
+> CO-178: "we need to move forward with launch with cathedral. we need to make what we have work for the first version"; then, asked how CO-176 fits that launch: "Launch now; gate only the claim (Recommended)" (2026-12-19)
+
+> CO-179: "Keep building DESIGN-MCP.md against the sidecar branches. The sidecar branches are mostly landed." (2026-12-19)
+
+> UI-98: Asked what `/mcp`'s subline (UI-89) says at launch, since its clause "out of reach of our servers" doesn't hold on Cathedral as offered and is the kind of claim D-AG-43 holds (Q-AG-37): "Drop the clause (Recommended)" (2026-12-19)
+
 The track was planned in mmm/SIDECAR-AGENTS.md on 2026-12-18 from outside advice to sell sidecar to agents. The plan's questions were asked one at a time, each with a recommendation; the answers above settle all of them. Its first stage, the server-main fixes (the MCP x402 path run end to end, the stale docs and the MCP Registry republish), ships separately on server main and mmm, outside this entry (CO-154's "fixes now").
 
 **Status.** Drafted 2026-12-18; every question of the plan decided (CO-146 to CO-158, UI-86 to UI-88), then CO-159 to CO-162. **v1 scope** (CO-156): the whole track is built for v1, beside M6 and M10 and with M14's enclaves, as 51.21 says, and Team billing lands ahead of the rest of M6. The owner has answered all five questions the drafting found where the decided track meets an earlier rule (51.19): Q-AG-22 (CO-161), and Q-AG-18 to Q-AG-21, each as recommended (CO-162). Merged to main as a1500f979; then the owner set the targets since the merge (CO-163 to CO-175, UI-89 to UI-97), each in §51.22 to §51.28 with its status, and answered Q-AG-23 to Q-AG-29 and Q-AG-34 to Q-AG-36. Four questions are open for the owner, Q-AG-30 to Q-AG-33, which the marketplace report left open (51.19). None of them blocks a build. It depends on the ECH keys and records that are not yet live (connect/ECH.md §8), on Team billing, on x402 compute credit, on an enclave provider under R-ENC-10, on the docs corpus's publication process, and on counsel's review of the no-logs and plain-front disclosures. [AGENTS-HANDOFF.md](AGENTS-HANDOFF.md) is the implementer's note.
@@ -124,6 +138,8 @@ The track was planned in mmm/SIDECAR-AGENTS.md on 2026-12-18 from outside advice
 IDs: CO-146 to CO-162 follow DESIGN-SECOND-PASS.md entry 30's CO-145, and UI-86 to UI-88 follow entry 23's UI-85, both checked on 2026-12-18 against origin/main, origin/sidecar, every remote branch and every local worktree of the sidecar repo, none of which uses them. The plan's questions keep their numbers as Q-AG-1 to Q-AG-17 (its Q1 and Q2 are Q-AG-1 and Q-AG-2; its Q4 to Q8 are Q-AG-13 to Q-AG-17); the drafting's own are Q-AG-18 to Q-AG-22. Requirements are R-AG, decisions D-AG and tests AGENT.
 
 IDs since the merge: CO-163 to CO-175 follow CO-162, UI-89 to UI-97 follow UI-88, R-AG-19 to R-AG-29, D-AG-25 to D-AG-41, Q-AG-23 to Q-AG-36, AGENT-31 to AGENT-40, K-142 and G-MCP-bootstrap follow this file's own. Checked on 2026-12-18 against origin/main (a1500f979), every remote branch (origin/sidecar and the split1 and handoff branches), every local branch, and the working tree of every sidecar worktree, the four agent tracks' among them: none uses any of them. DESIGN-UI.md's Q-UI-89 is another series. CO-175, UI-96, UI-97, D-AG-39 to D-AG-41 and Q-AG-36 were checked the same way before they were added, with origin/main still at a1500f979.
+
+IDs of 2026-12-19: CO-176 to CO-179, UI-98, D-AG-42 to D-AG-45 and Q-AG-37 follow this file's own. Checked on 2026-12-19 against origin/main (f2998fa08), every remote branch, every local branch and the working tree of every sidecar worktree, none of which uses them.
 
 ## Summary
 
@@ -156,6 +172,12 @@ IDs since the merge: CO-163 to CO-175 follow CO-162, UI-89 to UI-97 follow UI-88
 - **The listings:** every marketplace, with and without x402, AWS among them; the MCP Registry renamed (CO-169 to CO-171; 51.26).
 - **The home band** counts every MCP enclave ever created (UI-95; 51.27).
 - **Server time for deadlines:** the SDK judges contract deadlines on server time, and a skewed clock is named as the cause, for people's apps, `ur`, agents and the MCP enclave alike (CO-174; 51.27).
+
+**Since 2026-12-19** (CO-176 to CO-179; 51.29):
+- **Launch on what's built:** v1 ships the MCP enclave as designed, agent-only networks' enclaves on Cathedral as offered with its disclosure, and no new v1 scope (CO-178).
+- **The claim's gate:** no public copy claims an MCP enclave's privacy can be verified until `ur-enclave` builds reproducibly and each release's measurement is in a public append-only log. Both come after launch; until then copy describes the enclave by what it is (CO-176, CO-178).
+- **Agent-only networks** are sold as egress plus wallet sign-up, their enclave's privacy by policy, until a provider gives evidence per room; URnetwork asks Cathedral and Hippius for it (CO-177).
+- **Built against the `sidecar` branches:** the parts that waited for the second pass's merge to main are built now on branches cut from each repository's `sidecar` branch (CO-179).
 
 ## When it lands
 
@@ -557,6 +579,14 @@ Since the merge:
 
 **D-AG-41 (decided by the owner).** `/mcp` stays the agents page. At launch it is indexed and in the sitemap, `/agents` redirects to it permanently, and `/agents`' install recipes move into `/mcp` or its docs before the redirect. Until launch, `/mcp` is noindex and `/agents` keeps its one-line link. *Why:* UI-97; Q-AG-35, "/mcp is the page; /agents redirects (Recommended)".
 
+**D-AG-42 (decided by the owner).** v1 launches the MCP enclave as this file designs it, with no new scope: a Team's MCP enclave on its own cloud under R-ENC-10, and an agent-only network's on Cathedral as offered, with its disclosure (D-AG-8). *Why:* CO-178, "we need to make what we have work for the first version". *Rejected:* holding the launch for a reproducible image and a measurement log (CO-176's first reading).
+
+**D-AG-43 (decided by the owner).** No public copy, page, listing or tool text says an MCP enclave's privacy can be verified, or that its evidence shows what runs inside, until `ur-enclave` builds reproducibly, a rebuild outside the release pipeline matching each release's measurement, and each release's measurement is in a public append-only log before any enclave runs it. Both are built after launch. It narrows owner decision 77 for this one claim. *Why:* CO-176 and CO-178; a measurement no one else can recompute or audit over time is URnetwork's word, not a check. *Rejected:* making both v1 scope (CO-176, superseded by CO-178); claiming verifiability from signed releases alone.
+
+**D-AG-44 (decided by the owner).** Agent-only networks keep their MCP enclaves on Cathedral as offered and are sold as egress plus wallet sign-up, their enclave's privacy stated as by policy, until a provider gives evidence per room (EPC-1, EPC-2) and passes its gate. URnetwork asks Cathedral and Hippius for that evidence, each message sent only after the owner approves its exact text. *Why:* CO-177; on Cathedral as offered, URnetwork and Cathedral can run commands inside. *Rejected:* a URnetwork-run cloud venue for agent-only networks, which would reopen CO-21 and R-ENC-10.
+
+**D-AG-45 (decided by the owner).** Until 51.29's gate opens, `/mcp`'s subline and its agent version read exactly "An MCP enclave keeps your agent's work out of sight of the network. You keep the audit, the caps and the off switch." The clause ", and out of reach of our servers" returns, as UI-89 approved it, when the gate opens. *Why:* UI-98; on Cathedral as offered, URnetwork and Cathedral can run commands inside, and the clause is a claim about the enclave's privacy that D-AG-43 holds, while ECH split mode keeps the first sentence true on every venue. *Rejected:* the full line only where a Team's enclave runs in its own cloud; the line unchanged, with the disclosures carrying the limits.
+
 ### 51.19 Questions
 
 The owner's answers to the plan's questions, then the drafting's five, all answered (CO-161, CO-162), then the questions since the merge (Q-AG-23 to Q-AG-36).
@@ -654,7 +684,7 @@ Since the merge, the targets add:
 | M13b | private ratings and the fix check in the support skill (51.24) |
 | M14 | the on-demand start and the bootstrap (51.22); the count of MCP enclaves ever created, its metric and panel and the home band (51.27) |
 
-On server main, outside sidecar's milestones and ahead of them (CO-154): the MCP x402 path run end to end, the control-plane tools, the docs fixes and the MCP Registry republish, done on 2026-12-18 under the new name (CO-171); and since the merge, as each can go ahead of its milestone, never UR Pro for agents, listing-safe mode, the 402 before sign-in and server time for deadlines. The listings follow 51.26's phases. Each piece reaches users when its gate opens (51.14); the ECH parts when their keys and records are live (51.10); the plain front after counsel; MCP enclaves for agent-only networks from launch on Cathedral as offered, with its disclosure, and on a provider whose incarnations attest one by one once one passes its gate (CO-161).
+On server main, outside sidecar's milestones and ahead of them (CO-154): the MCP x402 path run end to end, the control-plane tools, the docs fixes and the MCP Registry republish, done on 2026-12-18 under the new name (CO-171); and since the merge, as each can go ahead of its milestone, never UR Pro for agents, listing-safe mode, the 402 before sign-in and server time for deadlines. The listings follow 51.26's phases. Each piece reaches users when its gate opens (51.14); the ECH parts when their keys and records are live (51.10); the plain front after counsel; MCP enclaves for agent-only networks from launch on Cathedral as offered, with its disclosure, and on a provider whose incarnations attest one by one once one passes its gate (CO-161). Since 2026-12-19, the public claim that an MCP enclave's privacy can be verified waits for 51.29's gate, after launch, and agent-only networks are sold as egress plus wallet sign-up until a provider gives evidence per room (CO-176 to CO-178).
 
 ### 51.22 On-demand start at the network's own address
 
@@ -708,7 +738,7 @@ Until it passes, a request to `mcp.<net>.<root>` with no enclave running gets no
 - **Planned:** the tool catalog at `/agents/tools.json`. The proposed commands (`ur buy`, `ur enclave`, `ur usage`, `ur publish`, `ur dns`, `ur mail`) wait on track B's catalog for their final names.
 
 **The /mcp page's words** (R-AG-26; D-AG-33). The page is the agents page that 51.15 describes, at `/mcp`:
-- **The lead** (UI-89), approved word for word: H1 "Give your agent its own privacy", subline "An MCP enclave keeps your agent's work out of sight of the network, and out of reach of our servers. You keep the audit, the caps and the off switch."
+- **The lead** (UI-89), approved word for word: H1 "Give your agent its own privacy", subline "An MCP enclave keeps your agent's work out of sight of the network, and out of reach of our servers. You keep the audit, the caps and the off switch." Until 51.29's gate opens the subline reads "An MCP enclave keeps your agent's work out of sight of the network. You keep the audit, the caps and the off switch." (UI-98; D-AG-45).
 - **The term.** "MCP enclave" is the category term URnetwork owns (CO-149). The owner chose it over "enclave MCP" and "private MCP" (mmm/SIDECAR-AGENTS.md, "Naming and the lead line"):
   - "Private MCP" already means an enterprise's internal MCP servers, and "confidential MCP" is used by TEE gateway projects; no product uses "MCP enclave".
   - "MCP enclave" names the hosted side, and "connected harness" (CO-153) the local side.
@@ -956,14 +986,117 @@ Status as of 2026-12-18. *Done* means merged or live; *built on a branch* means 
 | 20 | `fetch`'s 402: the proxy cap in plain words until the Team SKU ships, then the Team month; data packs when out of data; no x402 for listing-safe clients | CO-175 | 51.8 | in progress in track A (server `feat/agents-accounts-1218`); its listing-safe half built (6c8c22885) |
 | 21 | Sections not yet live shown labeled "(beta)" on `/mcp`, `/cli` and the agent versions, the label off at launch | UI-96 | 51.15, 51.23 | not started: track D's branch hides them by gate (`check-agent-gates.mjs`) |
 | 22 | `/mcp` stays the page; at launch `/agents` redirects permanently, its recipes moved into `/mcp` or its docs first | UI-97 | 51.15 | not started (at launch); until then built on a branch as noindex `/mcp` with `/agents`' one line |
+| 23 | Launch on what's built, agent-only networks on Cathedral as offered; no new v1 scope | CO-178 | 51.29 | decided (2026-12-19); nothing to build |
+| 24 | The claim's gate: a reproducible `ur-enclave` and a public measurement log before any claim that the enclave's privacy can be verified | CO-176, CO-178 | 51.29 | the copy rule applies now; the build and the log after launch |
+| 25 | Evidence per room asked of Cathedral and Hippius | CO-177 | 51.29 | not started: the messages wait for the owner's approval of their exact text |
+| 26 | The parts that waited for the second pass, built against the `sidecar` branches | CO-179 | 51.29 | built on branches, in part (2026-12-19): tracks E, H and P; 51.29 gives each part |
+| 27 | `/mcp`'s subline without "and out of reach of our servers" until the gate opens | UI-98 | 51.23, 51.29 | applied on mmm `feat/agent-beta-pages-1218` (2026-12-19) |
 
-**The four tracks' branches** (worktrees under `~/urnetwork-wt/mcp-{a,b,c,d}-1218/`). Nothing merges without the owner's OK. After the second pass merges, each is merged forward onto the new main.
+**The four tracks' branches** (worktrees under `~/urnetwork-wt/mcp-{a,b,c,d}-1218/`). Nothing merges without the owner's OK. Since 2026-12-19 their parts that waited for the second pass are carried onto branches cut from the `sidecar` branches, and the parts this file puts on server main ahead of M4 stay on main-based branches (CO-179; 51.29).
 - **A, accounts and payments:** server, sidecar and connect `feat/agents-accounts-1218`.
 - **B, the catalog and the local `ur`:** sidecar and server `feat/agents-catalog-1218`, urnetwork/mcp and localizations `feat/connected-harness-1218`.
 - **C, the MCP enclave:** server and sidecar `mcp-enclave-c-1218`.
 - **D, the pages and packages:** mmm `feat/agent-beta-pages-1218`, sdk `feat/agent-egress-1218`, factury `feat/agent-egress-release-1218`, sidecar `feat/ur-docker-image-1218`.
 
 AGENTS-HANDOFF.md's build table gives the same status for every part of this file.
+
+### 51.29 Launch on what's built, the claim's gate, and building on the `sidecar` branches
+
+Added 2026-12-19 (CO-176 to CO-179).
+
+**Launch on what's built** (CO-178; D-AG-42). v1 launches the MCP enclave as this file designs it, with no new scope: a Team's MCP enclave on its own cloud under R-ENC-10, and an agent-only network's on Cathedral as offered, its disclosure acknowledged and its card saying "Cathedral: URnetwork and Cathedral can run commands inside" (51.7; D-AG-8; CO-161). No milestone moves.
+
+**The claim's gate** (CO-176, CO-178; D-AG-43). No public copy, page, listing or tool text says that an MCP enclave's privacy can be verified, or that its evidence shows what runs inside, until both of these hold:
+1. `ur-enclave` builds reproducibly, as DESIGN-COMPUTE §11.5 describes it, and a rebuild outside the release's own pipeline matches each release's published measurement; and
+2. each release's measurement is in a public append-only log, Rekor, before any enclave runs it, and the evidence checks in `ur mcp --enclave` and the apps refuse a measurement the log doesn't hold.
+
+Both are built after launch. The gate narrows owner decision 77 ("Signed releases only; no reproducible-build gate for the end-to-end claim") for this one claim. Every other release stays as R-REPO-7 has it: reproducible builds a goal, not a gate. CO-176 had moved the log into v1; CO-178 keeps the gate on the claim and builds the log after launch.
+
+**Until the gate opens,** copy describes the enclave by what it is:
+- **Where it runs:** the Team's own cloud and its TEE; or Cathedral, where URnetwork and Cathedral can run commands inside and the room has no attestation of its own.
+- **What the check does:** `ur mcp --enclave` and the apps check the enclave's evidence against the measurement URnetwork publishes and bind its certificate's key (51.9). The copy says that, and names as a limit that the image isn't yet rebuilt outside the pipeline and its measurements aren't yet in a public log.
+- **What ECH split mode hides** on the path and at the front (51.10). That doesn't wait on the gate.
+- **Never** "verifiable", "provable" or "anyone can check" of the enclave's privacy. Never the Cure53 audit for the enclave: its scope (November 2026) was the connect protocol, the data plane, session encryption and peer identity.
+
+51.15's split-mode privacy page, 51.23's definition and `/mcp`'s sections follow this. `/mcp`'s subline drops its clause "and out of reach of our servers" until the gate opens (UI-98; D-AG-45). The definition's criteria stay, and the page says which of them a venue meets. AGENT-22 and AGENT-37 gain the check (change item 75).
+
+**Agent-only networks** (CO-177; D-AG-44). Their MCP enclaves stay on Cathedral as offered, and they are sold as egress plus wallet sign-up: what their enclave keeps private there is by policy, and agent-only copy says so and leans on nothing more. URnetwork asks Cathedral and Hippius for evidence per room, EPC-1 and EPC-2 (DESIGN-COMPUTE §11.3). Each message is sent only once the owner approves its exact text. A provider that delivers passes its gate (G-PROV-cathedral or G-PROV-hippius) before the claim for agent-only networks changes, and the claim's gate above still applies.
+
+**Built against the `sidecar` branches** (CO-179). The parts of this file that waited for the second pass's merge to main are built now on branches cut from each repository's `sidecar` branch. In the sidecar repository, whose `sidecar` branch is merged into main, they are cut from main. The parts this file puts on server main ahead of M4 (51.21: never UR Pro for agents, listing-safe mode, the 402 before sign-in, server time for deadlines) stay on main-based branches. On 2026-12-19 three tracks carry the four agent tracks' work across and build the rest. AGENTS-HANDOFF.md's build table gives each part's status:
+- **E, the MCP enclave** (`mcp-sc/enclave-1219`, sidecar and server):
+  - the image profile and the orchestrator's wiring, with Cathedral as offered (AGENTS-HANDOFF item 11);
+  - birth in the enclave (12);
+  - `ur mcp --enclave`'s checks (15);
+  - the on-demand start's record, issuer, api side and bridge (20);
+  - the `mcp` label refused to members (10);
+  - the count of enclaves ever created, with its metric and panel (28).
+- **H, the Harness and the catalog** (`mcp-sc/harness-1219`, sidecar):
+  - track B carried forward, with the catalog's second-pass rows;
+  - the run tools and the subagent (19);
+  - the hand-off into the enclave's Harness (16);
+  - the Team share of harness models (7);
+  - agent ratings (24);
+  - `ur`'s and the enclave daemon's part of server time (29).
+- **P, Team billing and the ledger** (`mcp-sc/billing-1219`, server and sidecar):
+  - the Team plan's Stripe and store products and the in-place conversion, on server's `sidecar` branch (1);
+  - x402 credit lots in the compute ledger (8);
+  - the `usage` tool (9);
+  - on track A's main-based branch, `fetch`'s 402 (21) and the 402 before sign-in (23).
+
+Nothing merges into a `sidecar` branch or main without the owner's OK.
+
+**Where the three tracks stand** (2026-12-19, evening; AGENTS-HANDOFF.md item numbers):
+- **E:**
+  - Built: the `mcp` label refused to members (10), in dnsservice, `dns_screen.go` and socketsservice's `tls/443/mcp`.
+  - Built: the count of MCP enclaves ever created (28). It is stepped in the claim's transaction, served as the stats gauge `urnetwork_stats_mcp_enclaves_created` and the feed field `mcp_enclaves_created`, with two panels. ur.io's generator and band are not started.
+  - In part (11): `McpEnclaveBroker` on the real `EnclaveOrchestrator`, enforcing Cathedral only, `team_required`, the disclosure first and one per network; idle stop and wake with K-141's wait; the TLS key made inside and `/.well-known/ur-attestation`.
+  - In part (12): birth's bootstrap from ids kept on the row, and recovery by the real recovery code.
+  - In part (15): the bridge sends the bootstrap only the payment, and checks a Cathedral room against its provisioning record, saying it has no attestation of its own.
+  - In part (20): the zone's HTTPS, A and AAAA records behind G-ECH-enclave.
+  - Migration: sidecar's pending group MG-C3 gains the `compute_mcp_enclave` table, which deploys nothing until the group is promoted.
+- **H:**
+  - Built: track B carried forward with the catalog's second-pass rows.
+  - Built on this device (19): the run tools and the subagent, tainted from the start, charged to the session agent, never on a model the asking session offers, nested to `Harness.SubagentDepthMax`.
+  - On interfaces (16): the hand-off into the enclave's Harness.
+  - In part (7): the Team share's rule and `harness_models`; the grants on an offer wait.
+  - In part (24): ratings and the one `fix_check`; field 80's members and FB wait.
+  - In part (29): `ur status` and MCP's `clock_skew`.
+  - Strings: four English-only keys await the owner's approval.
+- **P:**
+  - Built on server's `sidecar` branch (1): the x402 Team month and seat as prepaid grants, and the in-place conversion. Store Team products don't exist in the second pass to sell through.
+  - Built (8): x402 credit lots in the compute ledger, once per settlement id, in $5 steps.
+  - In part (9): the `usage` handler, built and not yet registered.
+  - Built on track A's main-based branch (21, 23), plus a 409 for a retried settlement with no account.
+  - No migrations.
+
+**What the second pass's code changes in this design.** Found by the three tracks; each is settled at the fold, or by the owner where it changes a price or a product:
+1. §51.6, make-before-break: an incarnation starts only after the last one stops (`computeservice/enclave_limits.go:21`), so a successor is a separate enclave.
+2. §51.6, birth by the agent's call: the orchestrator needs an approval-derived authorization (`enclave_orchestrator.go:175`), and the bootstrap's sidecar id is the device that made B. Track E derives both for a birth; the text should say how.
+3. §51.7, the TLS key bound in the evidence: `EnclavePublicKeys` (`protocol/enclave.proto:111`) has no TLS key, so binding it is a proto change.
+4. §51.7, the image profile: the bootstrap's roles are agents and indexer only (`enclave.proto:30`), and `compute_enclave`'s role column allows 1 and 2.
+5. §51.9 and AGENT-14, Cathedral's pins: the policy has none, and Cathedral is admitted on its disclosure and badge (`enclave_provider.go:66`). The bridge checks the provisioning record instead.
+6. §51.9, the enclave tools: the compute ENC routes have no handlers (`routes_design.go:71`), so the hosted tools reach the broker in process only.
+7. §51.10: `nginx/ech.go` and `echctl` exist on server main only, so ECH split and the bootstrap's front stay on main-based branches until server's `sidecar` branch takes main.
+8. §51.15: evidence travels by the overlay's EVIDENCE call, so `/.well-known/ur-attestation` is new.
+9. §51.22 and item 20: a network's zone is written on first need by `server/model/dns_zone_model.go`, not by `warpctl dns` at creation.
+10. Item 10: the `tls/` refusal lives in socketsservice and `dns_screen.go`, not tlsedgeservice.
+11. §51.27: an all-time count can't be a per-process counter, and metric names follow `urnetwork_<svc>_*`, so the feed reads the stats gauge.
+12. §51.11 and §15.2: the second pass never landed the run tools, offers, run threads or `AttachedRun`, and entry 29 is still a draft. Track H built the run tools.
+13. §15.2's `harness_models`: `mcp/catalog_compute_test.go:103` forbade "models" in a tool name. Track H exempted it.
+14. §7.10's remote Harness: there's no attach dialer, and `harness_launch.go:322` refuses enclave launches, so the remote legs answer `not_available_yet`.
+15. Kind 24 has no `harness_run` builder (`agents_effect.go:129`), and QD-1675's generic device action isn't built.
+16. The Harness's turn meter reads its own agent's budget (`harness_turn_meter_budget.go:17`), while the budget gate charges the session agent.
+17. §51.24: field 80 (`record.proto:305`) has no rating member, FB isn't built, and `ur doctor` (§38.16) doesn't exist.
+18. §51.27 for sidecar: sidecar builds against connect's `sidecar` branch, which lacks the clock offset. That branch takes connect main first.
+19. §51.8, "as today": the stores sell no Team. Only Stripe does, monthly only, with seats metered, not licensed (`team_checkout_controller.go:22`). DESIGN §20.9's yearly Team and store products are unbuilt, so this is the owner's call.
+20. AGENTS-HANDOFF item 1, "stripe.yml unchanged": it needs `team_prices`.
+21. §51.8's lapse: Team grants run 24 hours of grace (`subscription_grant_model.go:103`). The prepaid x402 grant has none, as §51.8 says.
+22. §51.8's conversion: team-create refuses keys, OAuth and MCP credentials (`network_team_model.go:347`), so the x402 month converts through a server-side path.
+23. The compute ledger lives in sidecar's `model/compute_lot.go` and `controller/compute_lot.go`, not computeservice.
+24. §51.12, "lots and charges gain the key id": neither table has one. Charges carry `agent_id` and `member_id`; a lot reaches its key through `x402_purchase.api_key_id`.
+25. §51.8's `paused`: there is no chains-stop reader (`direct_usd_balance.go:11`).
+26. D-TIER-39's credit expiry is unbuilt.
+27. AGENT-5 step 1 expects two $5 steps for a $7 need against a $2 balance. §51.8 and the code offer one, covering the $5 shortfall. The test is corrected at the fold.
 
 ## Changes to the current text
 
@@ -1156,6 +1289,18 @@ Each item quotes the current words, as entries 1 to 30 leave them where they cha
 70. **HANDOFF.md §6, the M4 row (item 45).** In Builds add "<li>Listing-safe mode and a 402 before sign-in</li><li>Server time for contract deadlines</li>".
 
 71. **HANDOFF.md §11.** The bullet for this file names its IDs as CO-146 to CO-175 and UI-86 to UI-95. That bullet is updated with this change.
+
+Added with CO-176 to CO-179 (2026-12-19):
+
+72. **DESIGN.md, R-REPO-7.** After "reproducible builds a goal, not a gate" add: "; except that a public claim that an MCP enclave's privacy can be verified waits for `ur-enclave`'s reproducible build and a public log of its measurements (DESIGN-COMPUTE §51.29; CO-176, CO-178)". Owner decision 77's row gains "Narrowed for the MCP enclave's privacy claim by DESIGN-COMPUTE §51.29 (CO-176, CO-178)".
+
+73. **DESIGN-COMPUTE.md §11.5, "The image."** After the sentence on its expected measurements add: "A rebuild outside the release pipeline that matches each release's measurement, and that measurement entered in a public append-only log (Rekor) before any enclave runs it, open §51.29's gate on the MCP enclave's public privacy claim. Both come after v1 (CO-176, CO-178)."
+
+74. **DESIGN-DEFER.md.** A new entry under §2's row: "Enclave measurement log", Later, §2.19. It is the public append-only log of `ur-enclave` measurements and the outside rebuild that §51.29's claim gate needs, built after launch (CO-178).
+
+75. **AGENT-22 and AGENT-37.** Each gains a step: while §51.29's gate is closed, the page's text, the listings' copy and every tool description say nothing of the MCP enclave's privacy being verifiable, provable or checkable by anyone, and never cite the Cure53 audit for the enclave. With the gate open, a fixture allows the line.
+
+76. **HANDOFF.md §11.** The bullet for this file names its IDs as CO-146 to CO-179 and UI-86 to UI-97. It replaces item 71's.
 
 ## Changes to the owner's earlier positions
 
