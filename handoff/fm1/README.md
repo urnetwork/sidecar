@@ -62,6 +62,28 @@ QD-2121 keeps the two decisions separate. Each lane item retains all delivery de
 
 Both Codex and the lane adapters identify provisional work. Start implementation and focused tests during unrelated verification. Save the source, pins, results and outstanding inputs. Retain the full [lane checks](LANES.md#acceptance-checks) for acceptance and promptly queue prepared work. Pending delivery normally means waiting. Only the coordinator and sole lander can jointly confirm a [provisional ordinary handoff](LANES.md#provisional-ordinary-handoffs-qd-2167).
 
+### Run checks in the owning Go module
+
+Use the package's nearest `go.mod` to choose the working directory. The CLI, `smtpproof` and `mlsinterop` have their own modules. Start each check from that module in
+the pinned worktree. When a command fails before Go starts any tests, check the package path,
+keep the setup result and rerun the original selectors in the correct module.
+
+From the pinned sidecar directory with `T` set to the absolute tools directory,
+check the CLI cache command in both profiles.
+
+```sh
+(
+    cd cli || exit 1
+    result=0
+    "$T/lowgo" test -v -count=1 -run '^TestUrHarnessCacheLonger$' . || result=1
+    "$T/lowgo" test -v -count=1 -tags sidecar_testhooks -run '^TestUrHarnessCacheLonger$' . || result=1
+    exit "$result"
+)
+```
+
+Confirm the named test passed in each log. Keep the other [acceptance checks](LANES.md#acceptance-checks)
+for the affected behavior.
+
 ### Search a scoped workspace path
 
 Use explicit nonempty paths for every search (QD-2207). An empty path expansion must stop before the command can default to its working directory. Validate every path and link target first. For a read-only text search, the checkout helper accepts a pattern and one or more repository, directory or file paths.
