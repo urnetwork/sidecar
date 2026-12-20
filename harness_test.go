@@ -563,47 +563,120 @@ func harnessLoopIndependentRead(name string, execute func(context.Context, []byt
 // run and agent, and the run settling with stop reason ended.
 func TestHarnessLoopScriptedTurn(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
+	// Hold the inline lookup until its foreground watcher starts. Keep
+	// the reply open until the same watcher has published its end.
+	lookup := make(chan struct{})
+	reply := harnessTextCall("It is 42.")
+	reply.release = make(chan struct{})
+	releaseLookup := sync.OnceFunc(func() { close(lookup) })
+	releaseReply := sync.OnceFunc(func() { close(reply.release) })
+	defer releaseLookup()
+	defer releaseReply()
+	observe := func(_ Id, event *HarnessEvent) {
+		wait := event.Wait()
+		if wait == nil || wait.Row != "K-21" || wait.CallId != "call_1" {
+			return
+		}
+		switch wait.Phase {
+		case HarnessWaitPhaseStart:
+			releaseLookup()
+		case HarnessWaitPhaseEnd:
+			releaseReply()
+		}
+	}
+	returned := make(chan context.Context, 1)
 	tools := map[string]*HarnessToolSpec{"lookup": harnessLoopTool("lookup", "", HarnessToolTierRead,
 		func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+			select {
+			case <-lookup:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			select {
+			case returned <- ctx:
+			default:
+				return nil, errors.New("lookup repeated")
+			}
 			return &HarnessToolResult{Text: "the answer is 42", Trust: HarnessToolTrusted}, nil
 		})}
-	world := newHarnessTestWorld(t, router, tools, nil)
-	router.script(harnessToolsCall([3]string{"call_1", "lookup", `{"q":"answer"}`}), harnessTextCall("It is 42."))
+	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Observer: observe})
+	router.script(harnessToolsCall([3]string{"call_1", "lookup", `{"q":"answer"}`}), reply)
 	agent := world.agent(t, &HarnessAgentSpec{Name: "researcher", Instructions: "Answer briefly."})
 	log := harnessCollect(t, agent)
 	if err := agent.Prompt(context.Background(), "What is the answer?", nil); err != nil {
 		t.Fatal(err)
 	}
 	events := log.until(t, HarnessEventAgentSettled)
+	var lookupCtx context.Context
+	select {
+	case lookupCtx = <-returned:
+	default:
+		t.Fatal("the lookup did not return inline")
+	}
 	// The provider may stream or answer from an already buffered channel.
 	// Each observed wait must balance before the original Pi event sequence ends.
 	waits := map[uint64]*HarnessWaitRecord{}
+	var job uint64
 	var sequence []*HarnessEvent
-	for _, event := range events {
+	for i, event := range events {
+		if event.Agent != agent.Id().String() || event.Seq == 0 || (0 < i && event.Seq <= events[i-1].Seq) {
+			t.Fatalf("event %d's envelope: agent %q seq %d", i, event.Agent, event.Seq)
+		}
 		if event.Type != HarnessEventWait {
 			sequence = append(sequence, event)
 			continue
 		}
 		record := event.Wait()
-		if record == nil || record.Cause != HarnessWaitProvider || record.RunId != agent.Run().Id() ||
-			(record.Row != "K-6" && record.Row != "K-20") {
+		if record == nil || record.Id == 0 || record.RunId != agent.Run().Id() || record.DurationMs != 0 {
 			t.Fatalf("unexpected wait %+v", record)
 		}
 		switch record.Phase {
 		case HarnessWaitPhaseStart:
-			if waits[record.Id] != nil {
-				t.Fatalf("duplicate wait %+v", record)
+			if _, seen := waits[record.Id]; seen || record.Ended != "" {
+				t.Fatalf("duplicate or ended wait %+v", record)
+			}
+			switch record.Row {
+			case "K-6", "K-20":
+				if record.Cause != HarnessWaitProvider {
+					t.Fatalf("unexpected provider wait %+v", record)
+				}
+			case "K-21":
+				want := world.clock.Now().Add(world.harness.settings.JobForegroundLimit)
+				if job != 0 || record.Cause != HarnessWaitJob || record.On != "lookup" || record.CallId != "call_1" ||
+					record.Holds != HarnessWaitHoldsCall || record.Default != harnessWaitRegister["K-21"].atDeadline ||
+					!record.Started.Equal(world.clock.Now()) || !record.Deadline.Equal(want) {
+					t.Fatalf("unexpected lookup wait %+v", record)
+				}
+				job = record.Id
+			default:
+				t.Fatalf("unexpected wait %+v", record)
 			}
 			waits[record.Id] = record
 		case HarnessWaitPhaseEnd:
-			if before := waits[record.Id]; before == nil || before.Row != record.Row || record.Ended != HarnessWaitDone {
+			before := *record
+			before.Phase, before.Ended = HarnessWaitPhaseStart, ""
+			if start := waits[record.Id]; start == nil || *start != before {
 				t.Fatalf("unmatched wait %+v", record)
 			}
-			delete(waits, record.Id)
+			// finish closes job.done before runJobCall cancels its context.
+			// An inline success can leave both channels ready for this watcher.
+			cleanup := record.Id == job && record.Ended == HarnessWaitCanceled && lookupCtx.Err() == context.Canceled
+			if record.Ended != HarnessWaitDone && !cleanup {
+				t.Fatalf("unexpected wait outcome %+v", record)
+			}
+			waits[record.Id] = nil
 		}
 	}
-	if len(waits) != 0 {
-		t.Fatalf("open waits %v", waits)
+	if job == 0 {
+		t.Fatal("missing foreground lookup wait")
+	}
+	for _, open := range waits {
+		if open != nil {
+			t.Fatalf("open wait %+v", open)
+		}
 	}
 	events = sequence
 	// The situation note, the journaled request deadline and then the prompt.
@@ -624,11 +697,6 @@ func TestHarnessLoopScriptedTurn(t *testing.T) {
 	}
 	if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopEnded {
 		t.Fatalf("stop reason %q", reason)
-	}
-	for i, event := range events {
-		if event.Agent != agent.Id().String() || event.Seq == 0 || (0 < i && event.Seq <= events[i-1].Seq) {
-			t.Fatalf("event %d's envelope: agent %q seq %d", i, event.Agent, event.Seq)
-		}
 	}
 	final := events[len(events)-4].Message()
 	if final.Text() != "It is 42." || final.StopReason() != HarnessPiStopStop || final.Model() != harnessTestModel {
