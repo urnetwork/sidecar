@@ -1,108 +1,19 @@
-//go:build darwin && cgo && !ios && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build darwin && !ios && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
 // Package fileevents reads Apple's file-level stream on one serial
 // dispatch queue. No file names are kept outside the watcher's callback.
 package fileevents
 
-/*
-#cgo LDFLAGS: -framework CoreServices -framework CoreFoundation
-#include <CoreServices/CoreServices.h>
-#include <dispatch/dispatch.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
-
-extern void urFolderEvent(uintptr_t handle, char *path, uint64_t eventId, int gap);
-
-typedef struct {
-    FSEventStreamRef stream;
-    dispatch_queue_t queue;
-} UrFolderEvents;
-
-// A volume's event history can be replaced without a change of mount path.
-static int urFolderVolume(const char *path, unsigned char *volume) {
-    struct stat info;
-    if (stat(path, &info) != 0 || !S_ISDIR(info.st_mode)) return 0;
-    CFUUIDRef identifier = FSEventsCopyUUIDForDevice(info.st_dev);
-    if (identifier == NULL) return 0;
-    CFUUIDBytes bytes = CFUUIDGetUUIDBytes(identifier);
-    memcpy(volume, &bytes, sizeof(bytes));
-    CFRelease(identifier);
-    return 1;
-}
-
-// A gap or a changed root invalidates the directory-level optimization.
-static void urFolderDeliver(ConstFSEventStreamRef stream, void *context, size_t count,
-        void *paths, const FSEventStreamEventFlags flags[], const FSEventStreamEventId ids[]) {
-    const FSEventStreamEventFlags gaps = kFSEventStreamEventFlagMustScanSubDirs |
-        kFSEventStreamEventFlagUserDropped | kFSEventStreamEventFlagKernelDropped |
-        kFSEventStreamEventFlagEventIdsWrapped | kFSEventStreamEventFlagRootChanged |
-        kFSEventStreamEventFlagMount | kFSEventStreamEventFlagUnmount;
-    for (size_t i = 0; i < count; i++) {
-        if ((flags[i] & kFSEventStreamEventFlagHistoryDone) && !(flags[i] & gaps)) continue;
-        urFolderEvent((uintptr_t)context, ((char **)paths)[i], ids[i], (flags[i] & gaps) != 0);
-    }
-}
-
-// A serial queue barrier ensures the last callback returned before the
-// runtime handle is released.
-static void urFolderDrain(void *ignored) {}
-
-static void urFolderStop(UrFolderEvents *watch, int started) {
-    if (started) FSEventStreamStop(watch->stream);
-    FSEventStreamInvalidate(watch->stream);
-    dispatch_sync_f(watch->queue, NULL, urFolderDrain);
-    FSEventStreamRelease(watch->stream);
-    dispatch_release(watch->queue);
-    free(watch);
-}
-
-// The device UUID must have been verified before supplying a nonzero
-// cursor. A first watch starts now, before the caller's initial rescan.
-static UrFolderEvents *urFolderStart(char *path, uintptr_t handle, uint64_t since, double delay) {
-    CFStringRef name = CFStringCreateWithFileSystemRepresentation(NULL, path);
-    if (name == NULL) return NULL;
-    const void *items[] = {name};
-    CFArrayRef paths = CFArrayCreate(NULL, items, 1, &kCFTypeArrayCallBacks);
-    CFRelease(name);
-    if (paths == NULL) return NULL;
-    FSEventStreamContext context = {0, (void *)handle, NULL, NULL, NULL};
-    FSEventStreamRef stream = FSEventStreamCreate(NULL, urFolderDeliver, &context, paths,
-        since ? since : kFSEventStreamEventIdSinceNow, delay, kFSEventStreamCreateFlagFileEvents |
-        kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagNoDefer);
-    CFRelease(paths);
-    if (stream == NULL) return NULL;
-    UrFolderEvents *watch = calloc(1, sizeof(UrFolderEvents));
-    if (watch == NULL) {
-        FSEventStreamRelease(stream);
-        return NULL;
-    }
-    watch->stream = stream;
-    watch->queue = dispatch_queue_create("network.ur.fileevents", DISPATCH_QUEUE_SERIAL);
-    if (!watch->queue) {
-        FSEventStreamRelease(stream);
-        free(watch);
-        return NULL;
-    }
-    FSEventStreamSetDispatchQueue(stream, watch->queue);
-    if (!FSEventStreamStart(stream)) {
-        urFolderStop(watch, 0);
-        return NULL;
-    }
-    return watch;
-}
-*/
-import "C"
-
 import (
 	"errors"
 	"path/filepath"
-	"runtime/cgo"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"unsafe"
+
+	"github.com/ebitengine/purego"
+	"golang.org/x/sys/unix"
 )
 
 // If unavailable the caller can still install another watcher or rescan.
@@ -114,44 +25,201 @@ type Cursor struct {
 	Event  uint64
 }
 
-// A live watch owns exactly one dispatch queue and one cgo handle.
-type Watch struct {
-	root    string
-	volume  [16]byte
-	changed func(string)
-	latest  atomic.Uint64
-	once    sync.Once
-	stream  *C.UrFolderEvents
-	handle  cgo.Handle
+// The Darwin API is loaded once, from the system frameworks alone. FSEvents
+// copies the context on creation and retains only the integer in info.
+type streamContext struct {
+	version                   int
+	info                      uintptr
+	retain, release, describe uintptr
 }
 
-// Start before the initial scan. A replaced volume or rolled-back event
-// sequence requires a new baseline instead of replaying a stale cursor.
+// CFUUIDBytes returns sixteen bytes by value. Both Darwin ABIs return
+// these two groups of eight in integer registers, in memory order.
+type uuidBytes struct {
+	first, last [8]byte
+}
+
+// FSEvents.h, CoreFoundation and libdispatch on desktop macOS.
+type eventApi struct {
+	copyUuid                       func(int32) uintptr
+	uuidBytes                      func(uintptr) uuidBytes
+	currentId                      func() uint64
+	makeString                     func(uintptr, string) uintptr
+	makeArray                      func(uintptr, *uintptr, int, uintptr) uintptr
+	arrayCallbacks                 uintptr
+	release                        func(uintptr)
+	createStream                   func(uintptr, uintptr, *streamContext, uintptr, uint64, float64, uint32) uintptr
+	setQueue                       func(uintptr, uintptr)
+	start                          func(uintptr) uint8
+	stop                           func(uintptr)
+	invalidate                     func(uintptr)
+	releaseStream                  func(uintptr)
+	createQueue                    func(string, uintptr) uintptr
+	drain                          func(uintptr, uintptr, uintptr)
+	releaseQueue                   func(uintptr)
+	deliverCallback, drainCallback uintptr
+}
+
+// A missing library or symbol leaves the caller free to install a fallback.
+// purego callbacks live for the process, so all watches share the same two.
+var loadEventApi = sync.OnceValues(func() (*eventApi, error) {
+	events, err := purego.Dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", purego.RTLD_LAZY|purego.RTLD_LOCAL)
+	if err != nil {
+		return nil, err
+	}
+	foundation, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", purego.RTLD_LAZY|purego.RTLD_LOCAL)
+	if err != nil {
+		return nil, err
+	}
+	system, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_LAZY|purego.RTLD_LOCAL)
+	if err != nil {
+		return nil, err
+	}
+	api := &eventApi{}
+	api.arrayCallbacks, err = purego.Dlsym(foundation, "kCFTypeArrayCallBacks")
+	if err != nil {
+		return nil, err
+	}
+	functions := []struct {
+		library uintptr
+		name    string
+		target  any
+	}{
+		{library: events, name: "FSEventsCopyUUIDForDevice", target: &api.copyUuid},
+		{library: events, name: "FSEventsGetCurrentEventId", target: &api.currentId},
+		{library: events, name: "FSEventStreamCreate", target: &api.createStream},
+		{library: events, name: "FSEventStreamSetDispatchQueue", target: &api.setQueue},
+		{library: events, name: "FSEventStreamStart", target: &api.start},
+		{library: events, name: "FSEventStreamStop", target: &api.stop},
+		{library: events, name: "FSEventStreamInvalidate", target: &api.invalidate},
+		{library: events, name: "FSEventStreamRelease", target: &api.releaseStream},
+		{library: foundation, name: "CFStringCreateWithFileSystemRepresentation", target: &api.makeString},
+		{library: foundation, name: "CFArrayCreate", target: &api.makeArray},
+		{library: foundation, name: "CFUUIDGetUUIDBytes", target: &api.uuidBytes},
+		{library: foundation, name: "CFRelease", target: &api.release},
+		{library: system, name: "dispatch_queue_create", target: &api.createQueue},
+		{library: system, name: "dispatch_sync_f", target: &api.drain},
+		{library: system, name: "dispatch_release", target: &api.releaseQueue},
+	}
+	for _, function := range functions {
+		symbol, err := purego.Dlsym(function.library, function.name)
+		if err != nil {
+			return nil, err
+		}
+		purego.RegisterFunc(function.target, symbol)
+	}
+	api.deliverCallback = purego.NewCallback(deliver)
+	api.drainCallback = purego.NewCallback(func(_ uintptr) {})
+	return api, nil
+})
+
+// A live watch owns one serial dispatch queue and one callback context.
+type Watch struct {
+	root              string
+	volume            [16]byte
+	changed           func(string)
+	latest            atomic.Uint64
+	once              sync.Once
+	api               *eventApi
+	id, stream, queue uintptr
+}
+
+// Keep the two returned registers in the same byte order as the sealed cursor.
+func (self *eventApi) volume(uuid uintptr) [16]byte {
+	bytes := self.uuidBytes(uuid)
+	var volume [16]byte
+	copy(volume[:8], bytes.first[:])
+	copy(volume[8:], bytes.last[:])
+	return volume
+}
+
+// A fresh or stale cursor starts now, before the first full scan. During
+// replay an early checkpoint must not skip events still in the queue.
+func (self Cursor) baseline(volume [16]byte, now uint64) (since, checkpoint uint64) {
+	if self.Event == 0 || self.Volume != volume || self.Event > now {
+		return ^uint64(0), now // kFSEventStreamEventIdSinceNow
+	}
+	return self.Event, self.Event
+}
+
+// Start before the initial scan. The UUID identifies the device's event
+// history, which may change even when the folder's path stays the same.
 func Start(root string, previous Cursor, delay time.Duration, changed func(string)) (*Watch, error) {
 	if !filepath.IsAbs(root) || strings.ContainsRune(root, 0) || delay < 0 || changed == nil {
 		return nil, ErrUnavailable
 	}
-	name := C.CString(root)
-	defer C.free(unsafe.Pointer(name))
-	watch := &Watch{root: root, changed: changed}
-	var volume [16]byte
-	if C.urFolderVolume(name, (*C.uchar)(unsafe.Pointer(&volume[0]))) == 0 || volume == ([16]byte{}) {
+	var info unix.Stat_t
+	if unix.Stat(root, &info) != nil || info.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return nil, ErrUnavailable
 	}
-	watch.volume = volume
-	now := uint64(C.FSEventsGetCurrentEventId())
-	since := previous.Event
-	if volume != previous.Volume || since > now {
-		since = 0
+	api, err := loadEventApi()
+	if err != nil {
+		return nil, ErrUnavailable
 	}
-	watch.latest.Store(now)
-	watch.handle = cgo.NewHandle(watch)
-	watch.stream = C.urFolderStart(name, C.uintptr_t(watch.handle), C.uint64_t(since), C.double(delay.Seconds()))
-	if watch.stream == nil {
-		watch.handle.Delete()
+	uuid := api.copyUuid(info.Dev)
+	if uuid == 0 {
+		return nil, ErrUnavailable
+	}
+	watch := &Watch{root: root, changed: changed, api: api, volume: api.volume(uuid)}
+	api.release(uuid)
+	if watch.volume == ([16]byte{}) {
+		return nil, ErrUnavailable
+	}
+	since, checkpoint := previous.baseline(watch.volume, api.currentId())
+	watch.latest.Store(checkpoint)
+	watch.id = register(watch)
+	if !watch.start(since, delay) {
+		unregister(watch.id)
 		return nil, ErrUnavailable
 	}
 	return watch, nil
+}
+
+// FSEventStreamCreateFlags from FSEvents.h.
+const (
+	noDefer    = 0x02
+	watchRoot  = 0x04
+	fileEvents = 0x10
+)
+
+// The array retains the name. The stream takes its own copy of the paths.
+func (self *Watch) start(since uint64, delay time.Duration) bool {
+	api := self.api
+	name := api.makeString(0, self.root)
+	if name == 0 {
+		return false
+	}
+	paths := api.makeArray(0, &name, 1, api.arrayCallbacks)
+	api.release(name)
+	if paths == 0 {
+		return false
+	}
+	context := streamContext{info: self.id}
+	self.stream = api.createStream(0, api.deliverCallback, &context, paths, since, delay.Seconds(), fileEvents|watchRoot|noDefer)
+	api.release(paths)
+	if self.stream == 0 {
+		return false
+	}
+	self.queue = api.createQueue("network.ur.fileevents", 0)
+	if self.queue == 0 {
+		api.releaseStream(self.stream)
+		return false
+	}
+	api.setQueue(self.stream, self.queue)
+	if api.start(self.stream) == 0 {
+		self.invalidate()
+		return false
+	}
+	return true
+}
+
+// Stop future deliveries and wait for any enqueued callback to return
+// before releasing its stream and queue. Also used if start failed.
+func (self *Watch) invalidate() {
+	self.api.invalidate(self.stream)
+	self.api.drain(self.queue, 0, self.api.drainCallback)
+	self.api.releaseStream(self.stream)
+	self.api.releaseQueue(self.queue)
 }
 
 // Gaps always mean a full rescan. The caller accepts only relative paths.
@@ -175,7 +243,8 @@ func (self *Watch) Cursor() Cursor {
 // Stop is idempotent. It must be called outside the callback.
 func (self *Watch) Stop() {
 	self.once.Do(func() {
-		C.urFolderStop(self.stream, 1)
-		self.handle.Delete()
+		self.api.stop(self.stream)
+		self.invalidate()
+		unregister(self.id)
 	})
 }

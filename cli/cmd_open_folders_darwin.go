@@ -1,4 +1,4 @@
-//go:build darwin && cgo && !ios && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build darwin && !ios && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
 // The folder's records and its stream cursor use the same sealed local
 // store. An unavailable cursor always starts with a fresh baseline.

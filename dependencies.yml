@@ -65,7 +65,7 @@ modules:
     leg: [cli]
   - module: github.com/ebitengine/purego
     spdx: Apache-2.0
-    reason: v0.11.3 reaches the macOS Keychain without cgo, from cli (§5.10, D-CORE-12); and, required by the root since CARCH-M11-02, loads LiteRT-LM's and ONNX Runtime's C libraries without cgo in the local engine's helper and the safety classifier (DESIGN-COMPUTE §6.5, §27.5), and libproc's socket owners without cgo in the root's macOS listeners discovery, which ur and the macOS app link (DESIGN-COMPUTE §26.5; LSTN-M13-03)
+    reason: v0.11.3 reaches the macOS Keychain without cgo, from cli (§5.10, D-CORE-12); and, required by the root since CARCH-M11-02, loads LiteRT-LM's and ONNX Runtime's C libraries without cgo in the local engine's helper and the safety classifier (DESIGN-COMPUTE §6.5, §27.5), and libproc's socket owners without cgo in the root's macOS listeners discovery, which ur and the macOS app link (DESIGN-COMPUTE §26.5; LSTN-M13-03). The desktop CLI also uses it for file-level FSEvents on macOS (DESIGN-COMPUTE §39.6, QD-2247)
     leg: [client, cli]
   - module: github.com/emersion/go-ical
     spdx: MIT
