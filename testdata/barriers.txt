@@ -1409,6 +1409,7 @@ secret mail_forward_code mail_forward.go
 secret mail_local_credential mail_local_credential.go
 secret mail_reverse_alias_key mail_vault.go
 secret mail_spool_key mail_spool.go
+secret mcp_enclave_tls_key mcpenclave/tls.go
 secret measure_client_iv smtpproof/prover_measure.go
 secret measure_client_key smtpproof/prover_measure.go
 secret measure_handshake_secret smtpproof/prover_measure.go
