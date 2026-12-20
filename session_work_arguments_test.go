@@ -197,6 +197,10 @@ func TestSessionPackedWorkReopenedHashKeepsSignedPartReferences(t *testing.T) {
 	world.sessions.settings.WorkArgumentParts = true
 	openRuns := newHarnessTestOpenRuns()
 	world.harness.openRuns = openRuns
+	// A native report can still be throttled on the frozen clock at Close.
+	t.Cleanup(func() {
+		world.clock.Advance(max(world.harness.settings.WorkUpdateMinInterval, DefaultHarnessSettings().WorkUpdateMinInterval))
+	})
 	names := []string{AgentToolWorkPlan, AgentToolWorkItems}
 	agent := world.agent(t, &HarnessAgentSpec{Name: "fixture-work", Tools: names}).(*harnessAgent)
 	log := harnessCollect(t, agent)
@@ -284,6 +288,9 @@ func TestSessionPackedWorkReopenedHashKeepsSignedPartReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
+	t.Cleanup(func() {
+		world.clock.Advance(max(restarted.settings.WorkUpdateMinInterval, DefaultHarnessSettings().WorkUpdateMinInterval))
+	})
 	if restored, err := restarted.Reopen(ctx); len(restored) != 0 || !errors.Is(err, ErrHarnessReopenUnread) {
 		t.Fatalf("a missing rejected-call argument admitted a live reopen: %d runs, %v", len(restored), err)
 	}
@@ -317,6 +324,9 @@ func TestSessionPackedWorkReopenedHashKeepsSignedPartReferences(t *testing.T) {
 	events = log.until(t, HarnessEventAgentSettled)
 	if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopEnded {
 		t.Fatalf("the next real model turn on the reopened run did not settle: %s", reason)
+	}
+	if err := restored[0].WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
 	}
 	requests := router.made()
 	wantById := map[string][]byte{"items": arguments, "rejected": rejectedArguments}
