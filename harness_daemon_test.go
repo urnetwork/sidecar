@@ -140,7 +140,9 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		_, err := method.Handler(context.Background(), &DaemonCall{Params: json.RawMessage(`{"agent":"` + NewId().String() + `"}`),
 			Hello: &DaemonHello{PeerPid: 7}, Confirmed: true})
 		refusal := ErrComputeComponentUnavailable
-		if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") {
+		if want[i].name == HarnessDaemonMethodReviewer {
+			refusal = ErrHarnessReviewPersonOnly
+		} else if want[i].confirm || strings.HasPrefix(want[i].name, "threads.") {
 			refusal = ErrHarnessPersonOnly
 		}
 		if !errors.Is(err, refusal) {
