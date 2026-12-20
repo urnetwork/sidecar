@@ -112,9 +112,10 @@ type SidecarAction struct { // every outward action (I-8)
 	                            // 20 enclave_egress_direct, 21 compute_budget_raise, 22 enclave_delete,
 	                            // 23 fetch_unlisted_url, 24 tainted_send, 25 calendar_write, 26 service_write
 	                            // (owner decisions 737, 749, 756, 768, 772), 27 support_send (owner
-	                            // decision 783), 28 program_share, 29 program_schedule and 30 mail_unsubscribe
-	                            // (QD-1861), each at CanonicalAction version 5 alone (§16.8); publish and
-	                            // listen cover tls/ and smtp/ alike, since host and socket_name say which
+	                            // decision 783), 28 program_share, 29 program_schedule, 30 mail_unsubscribe
+	                            // (QD-1861), 31 delivery_review and 32 threads_finish (QD-1923).
+	                            // Kinds 19 through 32 require CanonicalAction version 5 (§16.8).
+	                            // For publish and listen, host and socket_name distinguish tls/ from smtp/.
 	Canonical []byte            // built by the daemon; payload_sha256 = SHA-256(Canonical)
 	Risk      SidecarRisk       // 1 normal, 2 high, the wire's values (§16.8); every action is normal: no policy
 	                            // field and no classifier raises one, and no decision needs an SSHSIG, in v0 and
