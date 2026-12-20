@@ -92,6 +92,8 @@ func TestSshDeviceLaunchOneChild(t *testing.T) {
 	}
 	source, destination := cards.client(caller), cards.client(target)
 	left, right := newTestAgentsHarness(t, source), newTestAgentsHarness(t, destination)
+	// The member on the receiving device chose a single worker for this launch.
+	right.harness.reviewSettings = harnessTestSingleWorkerSettings
 	entry, err := left.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "planner", Model: harnessTestModel})
 	if err != nil {
 		t.Fatal(err)

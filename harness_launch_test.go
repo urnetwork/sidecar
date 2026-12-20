@@ -314,7 +314,9 @@ func TestHarnessChildBudgetFromParent(t *testing.T) {
 	if refused := harnessLaunchRefusal(t, err); refused.Code != HarnessLaunchBudgetLimit {
 		t.Fatalf("a child asking more run budget: %+v", refused)
 	}
-	router.script(harnessTextCall("done"))
+	// A child answer wakes its parent. Give the wake a zero charge so only the child spends the run budget.
+	const childCharge = 1_000
+	router.script(harnessRunBudgetTextCall("done", childCharge), harnessRunBudgetTextCall("Received.", 0))
 	child, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel,
 		Instructions: "go"})
 	if err != nil {
@@ -328,8 +330,13 @@ func TestHarnessChildBudgetFromParent(t *testing.T) {
 	if request.Budget == nil || request.Budget.Id != budget.Id {
 		t.Fatalf("the child's call carries budget %+v", request.Budget)
 	}
-	if err := child.WaitForIdle(context.Background()); err != nil {
-		t.Fatal(err)
+	wake := harnessLaunchRequest(t, router)
+	if wake.RunId == nil || *wake.RunId != parent.Run().Id() {
+		t.Fatal("the child answer did not wake the parent")
+	}
+	harnessAwaitFamily(t, child, parent)
+	if parent.(*harnessAgent).runCharge() != 0 || world.runBudgets.holds() != 0 {
+		t.Fatal("the parent spent budget or a call still holds room")
 	}
 	smaller, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{Name: "modest", Model: harnessTestModel,
 		Budget: &HarnessBudget{DayNanoUsd: 1_000_000_000}})
@@ -340,7 +347,7 @@ func TestHarnessChildBudgetFromParent(t *testing.T) {
 	// itself spent nothing
 	left := world.runBudgets.room(parent.(*harnessAgent).run.Id(), budget.RunNanoUsd)
 	if got := smaller.(*harnessAgent).spec.Budget; got.Id != budget.Id || got.DayNanoUsd != 1_000_000_000 ||
-		budget.RunNanoUsd <= left || got.RunNanoUsd != left {
+		budget.RunNanoUsd <= left || left != budget.RunNanoUsd-childCharge || got.RunNanoUsd != left {
 		t.Fatalf("a smaller child's budget: %+v, the parent's run having %d left", got, left)
 	}
 }

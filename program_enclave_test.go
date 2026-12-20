@@ -92,7 +92,7 @@ func TestEnclaveRunsItsSchedules(t *testing.T) {
 	for i, agent := range program.Agents {
 		start.Approval.Agents[i] = &ProgramStandingAgent{Name: agent.Spec.Name, Model: agent.Spec.Model, Label: "local"}
 	}
-	origin := start.origin()
+	origin := testScheduledSingleWorker(start)
 	origin.clock = world.clock
 	world.run.sources.Program = func(ctx context.Context, id Id) (*ProgramVersion, error) {
 		if id != program.Id {
