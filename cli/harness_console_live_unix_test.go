@@ -1,5 +1,6 @@
 //go:build darwin || linux
 
+// Exercise attended console sessions against a private daemon and a real terminal.
 package main
 
 import (
@@ -61,13 +62,8 @@ func TestBareUrConsoleOnPty(t *testing.T) {
 			if _, err := master.WriteString("hello\r\x04"); err != nil {
 				t.Fatal(err)
 			}
-			prompt := fake.await(t, sidecar.HarnessDaemonMethodPrompt)
-			var params sidecar.HarnessPromptParams
-			if !prompt.confirmed || json.Unmarshal(prompt.params, &params) != nil || params.Text != "hello" || params.Mode != sidecar.HarnessPromptModePrompt || params.Agent != fake.agent.Agent {
-				t.Fatalf("wrong prompt %+v", prompt)
-			}
 		}
-		// Help can exceed the slave queue. Drain it up to the child's report barrier.
+		// Prompt redraws and help can both fill the terminal queue. Drain it before checking calls.
 		var screen strings.Builder
 		fd := int(master.Fd())
 		if err := unix.SetNonblock(fd, true); err != nil {
@@ -96,7 +92,18 @@ func TestBareUrConsoleOnPty(t *testing.T) {
 			if !strings.Contains(text, "Usage: ur") || strings.Contains(text, urConsoleEnterScreen) {
 				t.Fatalf("help: %q", text)
 			}
-		} else if !strings.Contains(text, urConsoleEnterScreen) || !strings.Contains(text, "Get more from your AI") || !strings.Contains(text, "[Session]") || !strings.Contains(text, "ur "+testUpdateNew+" is out · ur update") || !strings.Contains(text, urConsoleLeaveScreen) || len(fake.callsOf(sidecar.HarnessDaemonMethodClose)) != 0 {
+			continue
+		}
+		prompts := fake.callsOf(sidecar.HarnessDaemonMethodPrompt)
+		if len(prompts) != 1 {
+			t.Fatalf("got %d prompts, want one", len(prompts))
+		}
+		prompt := prompts[0]
+		var params sidecar.HarnessPromptParams
+		if !prompt.confirmed || json.Unmarshal(prompt.params, &params) != nil || params.Text != "hello" || params.Mode != sidecar.HarnessPromptModePrompt || params.Agent != fake.agent.Agent {
+			t.Fatalf("wrong prompt %+v", prompt)
+		}
+		if !strings.Contains(text, urConsoleEnterScreen) || !strings.Contains(text, "Get more from your AI") || !strings.Contains(text, "[Session]") || !strings.Contains(text, "ur "+testUpdateNew+" is out · ur update") || !strings.Contains(text, urConsoleLeaveScreen) || len(fake.callsOf(sidecar.HarnessDaemonMethodClose)) != 0 {
 			t.Fatalf("console: %q", text)
 		}
 	}
