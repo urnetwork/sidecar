@@ -173,7 +173,13 @@ func (self *EnclaveSettingsServer) handle(ctx context.Context, request *Subproto
 	if mustTake {
 		// the barriers with no lock held: a held one stalls only this request
 		testHookBarrier("enclave.guest_cloud.settings.before", self.sidecarId.String())
-		err := self.take(ctx, bundle)
+		// Opening can outlast the guest's admission. Keep the claim until
+		// the recheck and take finish so a retry cannot overtake either.
+		if self.current != nil && self.current(ctx) != nil {
+			err = &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
+		} else {
+			err = self.take(ctx, bundle)
+		}
 		testHookBarrier("enclave.guest_cloud.settings.after", self.sidecarId.String())
 		func() {
 			self.stateLock.Lock()
