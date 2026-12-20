@@ -8,6 +8,8 @@ ROOT is the parent of the canonical sidecar checkout. The live board and deliver
 
 Use Astra 6.3 at xhigh for this run, including coordination, implementation, repairs, reviews and verification. The coordinator uses FM1/board-progress --bar --verification when counts move, a meaningful result arrives or a blocker changes (QD-2068). Show the board bar, remaining count and pending verification separately for board and supplemental work. Use FM1/board-progress --bar --implementation for a separate source inventory when useful. Only landed or verified tracks advance the board. Local landing alone gives no acceptance credit. Workers send short summaries with paths to the full evidence. Use long interruptible waits when only a running job or a dependency can advance the work.
 
+When implementation drains or the coordinator is unavailable, follow “Resume verification” in LANES.md. Use FM1/board-progress --json --verification and actual attempts. Continue owned checks, routine repairs and private comparisons within released capacity. Preserve prior failures and all outstanding coverage. Reconcile existing workers and jobs before any retry.
+
 Use lane scopes, notes, linked briefs and older handoffs for technical requirements, dependencies, file ownership, previous work and evidence. This brief, LANES.md and subsequent owner decisions replace their model choices, session limits, restart instructions, approval loops and delivery procedures. Keep product gates and genuine external holds intact.
 
 ## Acceptance standard
