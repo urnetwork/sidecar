@@ -247,7 +247,7 @@ func TestHarnessWaitsRejectExtraTransportAndTeardown(t *testing.T) {
 		{file: "harness_component.go", method: drain, body: strings.Replace(joinClaims, "SessionClaimTimeout", "other", 1), want: 3},
 		{file: "harness_component.go", method: drain, body: seal + budget + release + "; component.stopHarness()", want: 3},
 		{file: "harness_component.go", method: drain, body: strings.Replace(joinClaims, "case <-self.ctx.Done():", "", 1), want: 2},
-		{file: "harness_component.go", method: drain, body: strings.Replace(joinClaims, "<-drained:", "<-drained: <-task", 1), want: 1},
+		{file: "harness_component.go", method: drain, body: strings.Replace(joinClaims, "<-drained:", "<-drained: <-task;", 1), want: 1},
 		{file: "harness_cache_pause.go", method: "func (self *Harness) renewWhileWaiting()", body: "work.Wait()", want: 1},
 		{file: "harness_attempts.go", method: "func (self *harnessAgent) parallelAttempts()", body: "select {case <-ctx.Done(): case <-item.idle:}", want: 2},
 	} {
