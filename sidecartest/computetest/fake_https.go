@@ -66,17 +66,27 @@ type fakeTlsAuthority struct {
 
 // A P-256 key from seed and label: the first scalar of the label's stream that P-256 takes.
 func fakeP256Key(seed string, label string) (*ecdsa.PrivateKey, error) {
-	stream := newFakeStream(seed, "p256 "+label)
-	scalar := make([]byte, 32)
+	return fakeCurveKey(seed, "p256 "+label, elliptic.P256())
+}
+
+// A P-384 key from seed and label, as fakeP256Key.
+func fakeP384Key(seed string, label string) (*ecdsa.PrivateKey, error) {
+	return fakeCurveKey(seed, "p384 "+label, elliptic.P384())
+}
+
+// The first scalar of the label's stream that curve takes.
+func fakeCurveKey(seed string, label string, curve elliptic.Curve) (*ecdsa.PrivateKey, error) {
+	stream := newFakeStream(seed, label)
+	scalar := make([]byte, (curve.Params().BitSize+7)/8)
 	for range 64 {
 		if _, err := io.ReadFull(stream, scalar); err != nil {
 			return nil, err
 		}
-		if key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar); err == nil {
+		if key, err := ecdsa.ParseRawPrivateKey(curve, scalar); err == nil {
 			return key, nil
 		}
 	}
-	return nil, fmt.Errorf("computetest: no P-256 scalar in the stream for %q", label)
+	return nil, fmt.Errorf("computetest: no %s scalar in the stream for %q", curve.Params().Name, label)
 }
 
 // An authority on P-256.
