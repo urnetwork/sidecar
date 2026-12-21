@@ -185,7 +185,7 @@ After independent review, draft the receipt outside the ledger. Use the actual b
 
 The command emits JSON only. Check the draft against every obligation, including prior failures, corrected inputs, companions, both profiles, selectors and the final pass. Only the responsible verifier publishes the reviewed file as `accepted.json` in the same ledger and confirms the result with `--json --verification`. Preserve any stale verdict separately before a replacement review. Missing, malformed or overlapping histories require reconciliation. Leave the queue and status entries unchanged.
 
-An exit code alone cannot establish coverage. Review every obligation on the exact original and corrected inputs before recording acceptance. Preserve superseded evidence and failed attempts. Further work or receipt drift reopens verification. A named direct fix outside the board has no board members and appears only in the supplemental count.
+An exit code alone cannot establish coverage. Review each obligation against the [integrated plan](LANES.md#shared-full-landcheck-qd-1993) and any distinct original or corrected inputs it requires. Preserve superseded evidence and failed attempts. Further work or receipt drift reopens verification. A named direct fix outside the board has no board members and appears only in the supplemental count.
 
 For a direct delivery use `--verify <track>` for ancestry and `--json --verification` for acceptance.
 Keep the landing outstanding until `verification.accepted` names the exact track and its independent
