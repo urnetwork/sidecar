@@ -137,6 +137,25 @@ Use explicit nonempty paths for every search (QD-2207). An empty path expansion 
 
 It rejects workspace roots, blank or missing operands, protected components and aliases, including links through worktrees. It passes resolved paths to ripgrep with normal ignore rules, external configuration disabled and nested links left alone. Explicitly name an ignored file or scratch directory when needed. The helper stays in the checkout and leaves shell and host settings unchanged.
 
+### Recover a batch (QD-2250)
+
+The sole lander checks the journal, live work, claims and handoffs before assigning a batch. Keep
+[ordered batches](ORDERED-BATCHES.md#recover-safely) on their named journal path. For an ordinary claim
+match the original order and receipt hashes against `BATCH.md` and the pending and landed records.
+Account for settled members through their final receipts. The rest must match the remaining claims
+in order. Resume only missing steps on that batch and audit all original members. Preserve mixed,
+incomplete or conflicting records for reconciliation before writing.
+
+Validate each link and the resolved location before reading a batch record. Return its absolute
+logical path under `/Users/builder/urnetwork-sidecar/.stack/scratch/<batch>/` to the workflow,
+including when a checked link points to that batch on Extend. The source must be `BATCH.md`,
+`verification-QD2204/pending.json` or `verification-QD2204/landed.json`. Reconcile unexpected
+aliases or destinations before resuming.
+
+The claim command reports the next free number. Use it only after establishing that a complete
+group has no previous batch, including a lost reply before batch creation. Record the ordered members
+and receipt hashes in the new `BATCH.md` before integrating them.
+
 ### Verify local deliveries separately
 
 Apply [QD-2204 and QD-2205](LANES.md#local-landing-and-acceptance-qd-2204-and-qd-2205) to every prepared queue entry. Use `board-progress --bar --verification` for the live counts and `--json --verification` for named records. Board members and supplemental deliveries appear separately. Review each reconciliation warning and incomplete attempt. This read-only report leaves the queue, current statuses and delivery totals unchanged. A local landing releases ordinary source dependencies after checking receiving ancestry.
@@ -155,6 +174,14 @@ Keep one `verification-QD2204/` directory in the named batch or direct track’s
 
 The verifier preserves each check-run result and log in a fresh attempt directory. Include previous failures, their corrective follow-ups and the final full review. For a lost reporter, retain the logs and the reconciled `incomplete` status without assigning an exit. Preserve the actual replacement evidence separately. Keep running work open.
 
+A `launch-failed` result with exit 127 remains unsuccessful history. Repair the setup and verify
+a fresh attempt. A recorded `incomplete` result with `command_active: true` stays unresolved.
+Check the exact process identity, descendants, logs and guards. After confirming inactivity, keep
+the original files and add `inactive.json` beside them with `command_active` false, the SHA-256
+digests of `result.json` and the final `output.log` under `result` and `log`, and a nonempty `evidence`
+reference to the inspection. The independent review binds this file’s digest. The original attempt
+earns no credit. A later change to any of these files requires reconciliation.
+
 After independent review, draft the receipt outside the ledger. Use the actual batch or direct track, successful full review directory name and a coverage summary referencing exact evidence.
 
 ```sh
@@ -164,6 +191,11 @@ After independent review, draft the receipt outside the ledger. Use the actual b
 The command emits JSON only. Check the draft against every obligation, including prior failures, corrected inputs, companions, both profiles, selectors and the final pass. Only the responsible verifier publishes the reviewed file as `accepted.json` in the same ledger and confirms the result with `--json --verification`. Preserve any stale verdict separately before a replacement review. Missing, malformed or overlapping histories require reconciliation. Leave the queue and status entries unchanged.
 
 An exit code alone cannot establish coverage. Review every obligation on the exact original and corrected inputs before recording acceptance. Preserve superseded evidence and failed attempts. Further work or receipt drift reopens verification. A named direct fix outside the board has no board members and appears only in the supplemental count.
+
+For a direct delivery use `--verify <track>` for ancestry and `--json --verification` for acceptance.
+Keep the landing outstanding until `verification.accepted` names the exact track and its independent
+review matches. Leave the merge intact while checks continue. Retain an established legacy `verified`
+outcome after checking its evidence and any recorded revisions.
 
 ### Reviewing a replacement check plan
 

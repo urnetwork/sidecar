@@ -23578,6 +23578,8 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 
 - **QD-2249 · Ownership of delivery and verification (§22, QD-2201, QD-2204 and QD-2248).** Use `gpt-6.2-sol` at low effort for the acceptance loop, local merges, running and supervising tests, collecting initial diagnostics and triage. Use `gpt-6.3-astra` at xhigh effort to investigate causes, implement and repair code and tests, and resolve conflicts. Preserve single-writer ownership, independent review, job positions and evidence when transferring work. Select each model explicitly where supported and disclose any host limitations.
 
+- **QD-2250 · Recovering interrupted deliveries and checks (§22, QD-1999, QD-2007, QD-2204 and QD-2249).** Resume the original batch only when its durable records account for every claim and completed member in order. Allocate a new number only for a proven unassigned group. Reconcile conflicting evidence before writing. Retain failed launches as unsuccessful attempts and verify replacements. Confirm that an interrupted command and its descendants have stopped before replay or acceptance. Local ancestry releases source dependencies. Require a matching independent review for acceptance of a local landing and preserve established verified outcomes.
+
 ## Appendix C. Glossary
 
 | Term | Meaning |

@@ -491,6 +491,83 @@ class BoardTest(unittest.TestCase):
             write(folder / "accepted.json", review)
             self.assertEqual(board(self.root).verification()["accepted"], [])
 
+    def test_failed_launch_survives_successful_recovery(self):
+        """A launch error is a real attempt, never a passing check or an indefinite hold."""
+        folder, review, write, _ = self.local_receipt()
+        failure = folder / "attempts/one"
+        failed = dict(state="launch-failed", exit=127)
+        write(failure / "result.json", failed)
+        write(failure / "output.log", "executable not found")
+        batch = review["track"]
+        snapshot = board(self.root).verification()
+        self.assertEqual(snapshot["reconcile"], {})
+        self.assertEqual(snapshot["attempts"][batch]["other"], ["one"])
+        self.assertEqual(snapshot["attempts"][batch]["successful"], [])
+        self.assertEqual(board(self.root).lane_checks("02-active")[0]["receipt"], batch)
+        replacement = folder / "attempts/two"
+        write(replacement / "result.json", dict(state="finished", exit=0))
+        write(replacement / "output.log", "all checks passed")
+        with self.assertRaises(ValueError):
+            board(self.root).verification((batch, "one", "wrong attempt"))
+        proof = board(self.root).verification((batch, "two", review["coverage"]))
+        self.assertEqual(sorted(proof["attempts"]), ["one", "two"])
+        write(folder / "accepted.json", proof)
+        self.assertEqual(board(self.root).verification()["accepted"], ["child", "extra"])
+        for code in (0, False, 1, None):
+            write(failure / "result.json", dict(failed, exit=code))
+            self.assertEqual(board(self.root).verification()["accepted"], [])
+            with self.assertRaises(ValueError):
+                board(self.root).verification((batch, "one", "launch failure"))
+
+    def test_incomplete_active_command_needs_reconciliation(self):
+        """An orphaned command may outlive another successful check on the same candidate."""
+        folder, review, write, _ = self.local_receipt()
+        step = folder / "attempts/one"
+        full = folder / "attempts/two"
+        active = dict(state="incomplete", command_active=True, pid=27, started="fixture")
+        review["attempts"]["one"] = dict(result=write(step / "result.json", active),
+                                         log=write(step / "output.log", "partial"))
+        review["attempts"]["two"] = dict(result=write(full / "result.json", dict(state="finished", exit=0)),
+                                         log=write(full / "output.log", "checked all"))
+        write(folder / "accepted.json", review)
+        self.assertEqual(board(self.root).verification()["accepted"], [])
+        (folder / "accepted.json").rename(folder / "rejected.json")
+        args = (review["track"], "two", review["coverage"])
+        snapshot = board(self.root).verification()
+        self.assertEqual(snapshot["pending"], ["child"])
+        self.assertEqual(snapshot["attempts"][review["track"]]["unresolved"], ["one"])
+        with self.assertRaises(ValueError):
+            board(self.root).verification(args)
+        inactive = dict(review["attempts"]["one"], command_active=False, evidence="original child and descendants exited")
+        for wrong in (dict(result="other"), dict(log="other"), dict(command_active=True),
+                      dict(command_active=0), dict(evidence=" ")):
+            write(step / "inactive.json", dict(inactive, **wrong))
+            with self.assertRaises(ValueError):
+                board(self.root).verification(args)
+        digest = write(step / "inactive.json", inactive)
+        proof = board(self.root).verification(args)
+        self.assertEqual(proof["attempts"]["one"], dict(review["attempts"]["one"], inactive=digest))
+        write(folder / "accepted.json", proof)
+        self.assertEqual(board(self.root).verification()["accepted"], ["child", "extra"])
+        write(step / "inactive.json", dict(inactive, evidence="different review"))
+        self.assertEqual(board(self.root).verification()["accepted"], [])
+
+    def test_incomplete_command_flags(self):
+        """Only a reconciled inactive attempt is eligible as previous evidence."""
+        folder, review, write, _ = self.local_receipt()
+        args = (review["track"], "two", review["coverage"])
+        old = folder / "attempts/one"
+        write(old / "output.log", "partial")
+        write(folder / "attempts/two/output.log", "checked all")
+        write(folder / "attempts/two/result.json", dict(state="finished", exit=0))
+        for active in [None, 0, "false", True]:
+            write(old / "result.json", dict(state="incomplete", command_active=active))
+            with self.assertRaises(ValueError):
+                board(self.root).verification(args)
+        for fields in ({}, dict(command_active=False)):
+            write(old / "result.json", dict(state="incomplete", **fields))
+            self.assertIn("one", board(self.root).verification(args)["attempts"])
+
     def test_verification_explicit_proof_and_failed_attempts(self):
         folder, review, write, git = self.local_receipt()
         path = self.lanes / "02-active.json"

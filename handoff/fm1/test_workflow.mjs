@@ -2,6 +2,7 @@
 import {readFileSync, readdirSync} from 'node:fs'
 import {strict as assert} from 'node:assert'
 import {test} from 'node:test'
+import {roles} from './direct.mjs'
 
 const scripts = new URL('./workflows/', import.meta.url)
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
@@ -101,10 +102,10 @@ test('an interrupted lane preserves the pending result', async () => {
 })
 
 test('a missed batch response is reconciled before claiming more', async () => {
-  const claim = {tracks: ['child'], next: 43, error: ''}
+  const claim = {...claimed, next: 43}
   const {result, calls} = await run('fm1-batch-lander.js', {maxIdle: 1}, [
     claim, null, {missing: ['child'], evidence: ''}, {landed: ['child']},
-    {missing: [], evidence: 'child in batch 43'}, {...claim, tracks: []},
+    {missing: [], evidence: 'child in batch 43'}, {...finished, complete: false},
   ])
   assert.equal(result.batches.length, 1)
   assert.equal(result.batches[0].batch, 'land-batch-43')
@@ -128,9 +129,9 @@ test('one stalled track cannot hide a newly released sibling', async () => {
 })
 
 test('a quiet queue stays available for later work until the board is finished', async () => {
-  const empty = {tracks: [], next: 43, error: '', complete: false}
+  const empty = {...finished, next: 43, complete: false}
   const {result} = await run('fm1-batch-lander.js', {}, [
-    ...Array(41).fill(empty), {...empty, tracks: ['child']}, {landed: ['child']},
+    ...Array(41).fill(empty), {...claimed, next: 43}, {landed: ['child']},
     {missing: [], evidence: 'child in batch 43'}, {...empty, next: 44, complete: true},
   ])
   assert.equal(result.batches.length, 1)
@@ -174,8 +175,8 @@ test('reconciliation resumes from its own failed evidence', async () => {
 })
 
 const lander = 'fm1-batch-lander.js'
-const claimed = {tracks: ['child'], next: 44, error: '', complete: false}
-const finished = {...claimed, tracks: [], next: 45, complete: true}
+const claimed = {tracks: ['child'], next: 44, error: '', complete: false, unassigned: true, batches: []}
+const finished = {...claimed, tracks: [], next: 45, complete: true, unassigned: false}
 const integrated = {landed: ['child']}
 const audited = {missing: [], evidence: 'child in batch 44'}
 
@@ -199,6 +200,42 @@ test('a lost claim reply reloads the outstanding claim before delivery', async (
   assert.deepEqual(calls.map(c => c.phase), ['Claim', 'Claim', 'Batch', 'Verify', 'Claim'])
   assert.equal(result.batches[0].batch, 'land-batch-44')
   assert.notEqual(calls[0].label, calls[1].label)
+  assert.match(calls[1].prompt, /unassigned/)
+})
+
+const original = {batch: 'land-batch-42b', members: ['parent', 'child'], settled: ['parent'],
+  source: '/Users/builder/urnetwork-sidecar/.stack/scratch/land-batch-42b/verification-QD2204/pending.json'}
+const resumed = {...claimed, unassigned: false, batches: [original]}
+
+test('a lost claim reply retains the original batch and all members after partial delivery', async () => {
+  const {calls, result} = await run(lander, {start: 99}, [timedOut(), resumed, integrated, audited, finished])
+  assert.equal(result.batches[0].batch, original.batch)
+  assert.deepEqual(result.batches[0].members, original.members)
+  assert.match(calls[2].prompt, /land-batch-42b.*parent, child/)
+  assert.ok(calls[2].prompt.includes(original.source))
+  assert.match(calls[3].prompt, /land-batch-42b.*parent, child/)
+  assert.doesNotMatch(calls[2].prompt, /land-batch-(44|99)/)
+  assert.match(calls[1].prompt, /QD-1999/)
+})
+
+test('ambiguous batch identity cannot dispatch a writer or consume another claim', async () => {
+  const conflicts = [
+    {unassigned: true}, {unassigned: 'false'}, {batches: []}, {batches: [original, original]},
+    {batches: [{...original, batch: 'land-batch-42a'}]}, {batches: [{...original, source: ''}]},
+    {batches: [{...original, settled: []}]}, {batches: [{...original, settled: ['unrelated']}]},
+    {batches: [{...original, members: ['parent', 'child', 'child']}]},
+    {batches: [{...original, members: ['parent', 'child', 'other']}], tracks: ['other', 'child']},
+    {batches: [{...original, members: ['parent', 'child', 'alien']}], tracks: ['child', 'other']},
+    {batches: [{...original, batch: '../land-batch-42b'}]}, {batches: [{...original, members: null}]},
+    {batches: [{...original, members: ['parent', 'child', 'VaUlt']}]},
+    {batches: undefined, unassigned: undefined}, {complete: true},
+  ]
+  for (const conflict of conflicts) {
+    const {calls, result} = await run(lander, {}, [{...resumed, ...conflict}])
+    assert.equal(result.interrupted, true)
+    assert.deepEqual(calls.map(call => call.phase), ['Claim'])
+    assert.match(result.error, /identity/i)
+  }
 })
 
 test('recoverable claim errors do not lose a batch, persistent errors surface', async () => {
@@ -320,16 +357,20 @@ test('a lost fold write reads the actual receipt before resuming the chain', asy
 })
 
 const direct = ['land-android-merge', 'main-merge-1216', 'tip-fix-0640', 'tip-fix-0710', 'tip-fix-1200']
-const accepted = {status: 'landed', evidence: 'checked example@1234567', missing: []}
-const rejected = {status: 'incomplete', evidence: 'no receipt', missing: ['absent test']}
+const accepted = {status: 'landed', member: 'main-merge-server-1216', evidence: 'checked example@1234567',
+  missing: [], acceptance: 'accepted'}
+const acceptedMembers = name => Object.keys(roles[name].tracks).map(member => ({...accepted, member}))
+const rejected = {status: 'incomplete', member: 'main-merge-android-1216', acceptance: 'undelivered',
+  evidence: 'no receipt', missing: ['absent test']}
 
 for (const name of direct) {
   test(name + ' checks actual results after a lost write and repairs only the failed member', async () => {
     const count = name === 'tip-fix-1200' ? 4 : 1
     const sequence = new Array(count).fill(report)
+    const [first, ...others] = acceptedMembers(name)
     sequence[0] = timedOut()
     const {calls, result} = await run(name + '.js', {model: 'old', effort: 'low'}, [
-      ...sequence, rejected, ...new Array(count - 1).fill(accepted), report, accepted,
+      ...sequence, {...rejected, member: first.member}, ...others, report, first,
     ])
     assert.equal(result.completed.length, count)
     assert.deepEqual(result.outstanding, [])
@@ -366,7 +407,7 @@ test('the interrupted lane preserves the exact unaudited report for reconciliati
 })
 
 test('each direct entry point is generated from the same runner and role objectives', async () => {
-  const {render, roles} = await import('./direct.mjs')
+  const {render} = await import('./direct.mjs')
   assert.deepEqual(Object.keys(roles).sort(), direct)
   for (const name of direct) {
     assert.equal(readFileSync(new URL(name + '.js', scripts), 'utf8'), render(name))
@@ -401,7 +442,7 @@ test('delivery prompts relay events and keep complete evidence on disk', async (
     run(fold, {}, Array.from({length: 10}, (_, i) => checkedFold(i + 20))),
     ...direct.map(name => {
       const count = name === 'tip-fix-1200' ? 4 : 1
-      return run(name + '.js', {}, [...Array(count).fill(report), ...Array(count).fill(accepted)])
+      return run(name + '.js', {}, [...Array(count).fill(report), ...acceptedMembers(name)])
     }),
   ]
   for (const {calls} of await Promise.all(jobs)) {
@@ -645,4 +686,38 @@ test('a direct landing still awaiting qualification stays outstanding without re
   assert.match(calls[0].prompt, /QD-2204/)
   assert.deepEqual(result.completed, [])
   assert.equal(result.outstanding[0].proof, receipt)
+})
+
+test('a direct delivery needs independent acceptance even when all test logs are green', async () => {
+  for (const verdict of [undefined, 'pending', 'reconcile', 'legacy', true]) {
+    const proof = {...accepted, acceptance: verdict}
+    const {calls, result} = await run('main-merge-1216.js', {}, [report, proof])
+    assert.deepEqual(result.completed, [])
+    assert.equal(result.outstanding[0].proof, proof)
+    assert.deepEqual(calls.map(c => c.phase), ['Merge', 'Verify'])
+    assert.match(calls[1].prompt, /--json --verification/)
+    assert.match(calls[1].prompt, /independent/)
+  }
+  const wrong = await run('main-merge-1216.js', {}, [report, {...accepted, member: 'other'}])
+  assert.equal(wrong.result.outstanding.length, 1)
+})
+
+test('only a confirmed gap on the same undelivered track can trigger a direct retry', async () => {
+  for (const fields of [{member: 'other'}, {member: undefined}, {acceptance: 'pending'},
+    {acceptance: 'accepted'}, {acceptance: 'reconcile'}, {acceptance: undefined}]) {
+    const {calls, result} = await run('land-android-merge.js', {}, [report, {...rejected, ...fields}])
+    assert.deepEqual(calls.map(c => c.phase), ['Land', 'Verify'])
+    assert.equal(result.outstanding.length, 1)
+  }
+})
+
+test('an established legacy verification needs no new local landing or acceptance receipt', async () => {
+  const proof = {status: 'verified', member: 'main-merge-android-1216', acceptance: 'legacy',
+    evidence: 'recorded equivalent path, controls checked', missing: []}
+  const {calls, result} = await run('land-android-merge.js', {}, [report, proof])
+  assert.equal(result.completed[0].proof, proof)
+  assert.deepEqual(result.outstanding, [])
+  assert.match(calls[1].prompt, /legacy/)
+  const disputed = await run('land-android-merge.js', {}, [report, {...proof, acceptance: 'reconcile'}])
+  assert.equal(disputed.result.outstanding.length, 1)
 })

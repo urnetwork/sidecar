@@ -106,7 +106,8 @@ release, account, provider, legal and hardware evidence separate.
     their frozen sources and active jobs. Resume missing checks with their assigned owners.
     Compare both workflow aliases. Leave active jobs alone. Check that unchanged receipts trigger
     no new launch, released checks run once and persistent holds identify the owner, evidence and
-    next event.
+    next event. Match partial deliveries to the original batch and ordered receipts. Check the
+    evidence of command exit and the independent verdict for each direct landing under QD-2250.
 32. **Program exports.** Check redacted connection strings and URLs with a literal marker nearby.
     Confirm the review counts each removal once, a second review leaves the output unchanged
     and either scan can block release. Keep synthetic samples separate from member data.
