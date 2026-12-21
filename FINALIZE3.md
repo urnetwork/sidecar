@@ -1,15 +1,16 @@
 # FINAL-MERGE1 local delivery
 
-## Through batch 192 on December 21, 2026
+## Through batch 201 on December 21, 2026
 
-The local branches reached `sidecar@6df1f33a0`, `sdk@ba068ea18`, `server@73813f4a7`, `android@8e7b9305`, `localizations@7f0bd1699`, `mmm@ea7f8bd94`.
+The local branches reached `sidecar@d22af5182`, `sdk@d4cc706c2`, `server@73813f4a7`,
+`android@125f8cc47`, `apple@dd6c33f65`, `localizations@7f0bd1699` and `mmm@6e18da370`.
 Follow the [integration targets](INTEGRATION.md#final-merge1-integration-targets)
 and the [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1).
 
 The board records local outcomes for 474 of 475 tracks. Of these, 377 landed and 97 were
 verified. The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836).
-After batch 192, 118 entries had acceptance evidence. Verification remained open for 99 board
-tracks and 233 supplemental deliveries, with no receipts awaiting reconciliation.
+After batch 201, 123 entries had acceptance evidence. Verification remained open for 99 board
+tracks and 237 supplemental deliveries, with no receipts awaiting reconciliation.
 
 Batch 188 documented grouping compatible verification jobs while recording each result separately.
 Batch 189 updated three Android Play Models references. Platform verification remains open.
@@ -23,9 +24,20 @@ Recovery retains the original batch and failed launches. It checks for live comm
 A direct landing still needs its own matching acceptance evidence.
 
 Batch 192 checks the OAuth service deadline at response headers and after the bounded body read.
-An approved write that times out stays uncertain across restart and retry. Before the fix, ten of
-fourteen focused runs exposed the defect and four passed. Verification of the correction on the
-receiving revision and the comparison with batch 168 remained open.
+An approved write that times out stays uncertain across restart and retry. Ten of fourteen original
+runs exposed the defect. Keep the comparison with batch 168 open until the corrected inputs cover
+the original obligations. Batch 193 documented [focused repeats](FINALIZE2.md#repeated-acceptance-checks-qd-2251).
+
+Batch 194 distinguishes the phone store page from desktop redirects. Batches 195 to 197 repaired
+fixtures for the SDK Team member reader, child program replies and CLI recovery. Batch 198 updated
+two Android Play references for a selected enclave offer and unavailable Team mail.
+
+Batch 199 pointed task prompts to FINALIZE2 §9. The source and private rehearsal passed review.
+Preserve the installed files used by existing jobs. Batch 200 corrected the Apple beta switch test.
+All 38 portable Swift cases passed in each configuration. StoreKit and distribution checks remain separate.
+
+Batch 201 corrected how the Linux ENC-6 fixture checks a replacement device’s identity. Keep
+native Linux results separate from cross-platform vet and host checks.
 
 Earlier verification covered the SDK role boundary, program imports, reviewer refusals, MCP Spend
 and the TEE holder disclosure. The SSH checks passed 95 commands with 538 test results. All 144
@@ -113,11 +125,10 @@ Batch 181 updated thirteen Android screenshot references. Batch 183 repaired nav
 reported plan steps and updated the Play fixtures. Batch 184 keeps existing terms visible for a running
 indexer. Batch 182 changed how the SDK browser test serves its WebAssembly files.
 
-Batch 186 checks older leaderboard bookmarks against Account. Batch 187 synchronizes the bridge
-test when a retry and upkeep share a deadline. The isolated bridge test passed three times per
-profile on the original correction and its merge. Keep the broader suites open until verified.
-Group [compatible checks](handoff/fm1/README.md#batch-ready-checks-qd-2248) and follow
-[QD-2251](FINALIZE2.md#repeated-acceptance-checks-qd-2251) for focused repeats and early review.
+Batch 186 checks older desktop leaderboard bookmarks against Account. Batch 187 synchronizes the
+bridge test when a retry and upkeep share a deadline. The isolated bridge test passed three times
+per profile on the original correction and its merge. Keep the broader suites open until verified.
+Group [compatible checks](handoff/fm1/README.md#batch-ready-checks-qd-2248) per FINALIZE2 §9.
 
 ## Where to resume verification
 
