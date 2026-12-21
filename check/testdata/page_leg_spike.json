@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "date": "2026-12-19",
+  "date": "2026-12-21",
   "go": "go1.27.5",
   "main": "github.com/urnetwork/sdk/js/cmd/sidecarwasm",
   "goos": "js",
@@ -17,45 +17,45 @@
     {
       "name": "full",
       "client": "the full connect client, its userspace TCP/IP stack (gVisor) among it, as the page leg links it",
-      "unstripped_byte_count": 125873730,
-      "stripped_byte_count": 122370696,
+      "unstripped_byte_count": 141208484,
+      "stripped_byte_count": 137396791,
       "gvisor_package_count": 42,
       "start_milliseconds": [
-        237.5,
-        439.6,
-        266.8,
-        276.3,
-        320
+        313.3,
+        279.7,
+        567.2,
+        264.1,
+        389
       ],
-      "start_median_milliseconds": 276.3,
-      "boot_linear_memory_byte_count": 58458112
+      "start_median_milliseconds": 313.3,
+      "boot_linear_memory_byte_count": 63700992
     },
     {
       "name": "c17",
       "client": "C17-shaped: connect with a stand-in that refuses every Tun, omits its socket case from HTTP upgrade backoff and uses the portable IP checksum",
-      "unstripped_byte_count": 120751787,
-      "stripped_byte_count": 117483486,
+      "unstripped_byte_count": 136088126,
+      "stripped_byte_count": 132511191,
       "gvisor_package_count": 0,
       "start_milliseconds": [
-        226.1,
-        326.6,
-        376.4,
-        186.5,
-        187.7
+        884.3,
+        1157.3,
+        1053.5,
+        2840.7,
+        1225.6
       ],
-      "start_median_milliseconds": 226.1,
-      "boot_linear_memory_byte_count": 55836672
+      "start_median_milliseconds": 1157.3,
+      "boot_linear_memory_byte_count": 61079552
     }
   ],
   "turn": {
     "measured": true,
     "what": "one prompt on the root's Harness on the sidecar_page leg, in a program of its own whose linear memory holds its own code's data beside the heap, scripted: a model call naming a tool, the tool's 4 KiB result, a model call answering; its journal and run store in memory",
-    "program_unstripped_byte_count": 109171060,
-    "linear_memory_byte_count": 54001664,
-    "heap_in_use_byte_count": 4964352,
-    "heap_sys_byte_count": 5472256
+    "program_unstripped_byte_count": 121321100,
+    "linear_memory_byte_count": 62914560,
+    "heap_in_use_byte_count": 7397376,
+    "heap_sys_byte_count": 9601024
   },
   "choice": "full: ur.io's page Worker builds GOOS=js -tags sidecar_page with the full connect client (compute-plan-page-worker-leg, QD-1410; owner decision 794), since its tools' egress through URnetwork's network is the userspace TCP/IP stack C17 leaves out; the gate is the full build's stripped size plus the margin",
   "gate_margin_percent": 10,
-  "gate_byte_count": 134607766
+  "gate_byte_count": 151136471
 }
