@@ -110,11 +110,13 @@ type GatewayBinding struct {
 	// The union the router checks.
 	Tainted bool
 	Marks   []string
+	// the server that bound it, which the router's check reads the union from again
+	gateway inferBindingMarks
 }
 
 // The router's view: the grant and the handle, whose marks it reads again as they stand then (BindingMarks).
 func (self *GatewayBinding) InferBinding() *InferBinding {
-	return &InferBinding{GrantId: self.GrantId, Handle: self.Handle}
+	return &InferBinding{GrantId: self.GrantId, Handle: self.Handle, gateway: self.gateway}
 }
 
 // Sets mcp's binder (mcp's RunBinder.GatewayRunBinder), which the daemon builds after the gateway.
@@ -185,7 +187,7 @@ func (self *GatewayServer) BindCall(ctx context.Context, caller *GatewayCaller, 
 	if self.container != nil && (caller == nil || caller.Token == nil || !self.container.permits(ctx, caller.NetworkId, caller.Grant, caller.Token)) {
 		return nil, ErrGatewayTokenUnknown
 	}
-	binding := &GatewayBinding{AgentId: caller.Grant.AgentId, GrantId: caller.Grant.GrantId}
+	binding := &GatewayBinding{AgentId: caller.Grant.AgentId, GrantId: caller.Grant.GrantId, gateway: self}
 	handles := []*GatewayRunHandle{}
 	if handle := caller.Token.Handle; handle != nil {
 		runId, err := binder.BindRun(ctx, caller.Network, caller.Grant.Harness, handle, sessionId)

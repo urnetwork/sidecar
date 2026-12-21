@@ -15,11 +15,50 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 )
 
 // A run's mark that limits which models it reaches (§25.10), as the run store keeps it.
 const inferMarkLimitedUse = "limited_use"
+
+// The name the marks register under (infer_check.go).
+const inferMarkSourcesName = "marks"
+
+// A binding this device's gateway did not make, so no marks of it read.
+var errInferBindingUnread = errors.New("no gateway of this device made the call's binding")
+
+// Reads a binding's marks as they stand now: the gateway that made it (gateway_bind.go).
+type inferBindingMarks interface {
+	BindingMarks(ctx context.Context, binding *InferBinding) ([]string, error)
+}
+
+// Fills every Sidecar's marks: with none the router refuses every remote call, a Harness's, ur infer's and a gateway's.
+func init() {
+	registerInferCheckSources(inferMarkSourcesName, func(sidecar *Sidecar, sources *InferCheckSources) error {
+		sources.Marks = &inferSidecarMarks{sidecar: sidecar}
+		return nil
+	})
+}
+
+// A Sidecar's marks, read at use: a run's from its run store, a binding's from the gateway that made it, since one
+// gateway serves every network of the daemon.
+type inferSidecarMarks struct {
+	sidecar *Sidecar
+}
+
+// See InferMarkSource.
+func (self *inferSidecarMarks) RunMarks(ctx context.Context, runId Id) ([]string, error) {
+	return self.sidecar.RunMarks(ctx, runId)
+}
+
+// See InferMarkSource.
+func (self *inferSidecarMarks) BindingMarks(ctx context.Context, binding *InferBinding) ([]string, error) {
+	if binding == nil || binding.gateway == nil {
+		return nil, errInferBindingUnread
+	}
+	return binding.gateway.BindingMarks(ctx, binding)
+}
 
 // The marks a call carries: its binding's union, else its run's, else none.
 func (self *inferSourceChecker) callMarks(ctx context.Context, request *InferRequest) ([]string, error) {

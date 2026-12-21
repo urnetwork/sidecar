@@ -118,6 +118,46 @@ func TestUnboundTokenUnionOfLiveRuns(t *testing.T) {
 	}
 }
 
+// A Sidecar's own router has every source its checks read, so no build refuses every remote call for want of one. It
+// reads a gateway call's marks from the gateway that bound the call, and refuses a binding no gateway made and a run it
+// cannot read (GATE-1, GATE-3).
+func TestSidecarRouterReadsRunAndBindingMarks(t *testing.T) {
+	checker, ok := newInferSidecarChecker(newTestSidecar(t), DefaultInferSettings()).(*inferSourceChecker)
+	if !ok || checker.sourcesErr != nil {
+		t.Fatalf("a Sidecar's check sources: %+v", checker)
+	}
+	if unwired := checker.sources.unwired(); len(unwired) != 0 {
+		t.Fatalf("a Sidecar's router waits for %v, so it refuses every remote call", unwired)
+	}
+	world := newTestGatewayWorld(t, false)
+	world.server.SetRunBinder(&testGatewayBinder{runId: NewId(), union: &GatewayRunUnion{Marks: []string{inferMarkLimitedUse}}})
+	grant := world.make(&GatewayGrantsParams{Harness: "codex"}).Grants[0].Grant
+	token, _, err := world.network.grants.Mint(context.Background(), grant.GrantId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, record, err := world.network.grants.Authenticate(GatewayTokenSha256(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := world.server.BindCall(context.Background(), &GatewayCaller{
+		NetworkId: testNetworkId, Network: world.network, Store: world.network.grants, Grant: grant, Token: record,
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marks, err := checker.callMarks(context.Background(), &InferRequest{RunId: &binding.RunId, Binding: binding.InferBinding()})
+	if err != nil || !slices.Equal(marks, []string{inferMarkLimitedUse}) {
+		t.Fatalf("the gateway call's marks: %v, %v", marks, err)
+	}
+	if _, err := checker.callMarks(context.Background(), &InferRequest{Binding: &InferBinding{GrantId: grant.GrantId}}); !errors.Is(err, errInferBindingUnread) {
+		t.Fatalf("a binding no gateway made: %v", err)
+	}
+	if _, err := checker.callMarks(context.Background(), &InferRequest{RunId: &binding.RunId}); !errors.Is(err, ErrRunMarksUnread) {
+		t.Fatalf("a run of a Sidecar with no run store: %v", err)
+	}
+}
+
 // A process name reads as a harness's where it is one of the harness's names, or one of them and "-" and more, in any
 // case, without .exe; nothing else does.
 func TestHarnessProcessNames(t *testing.T) {
