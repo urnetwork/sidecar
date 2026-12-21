@@ -6,6 +6,8 @@
 package sidecar
 
 import (
+	"errors"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -16,4 +18,9 @@ func inferDownloadFreeByteCount(directory string) (int64, error) {
 		return 0, err
 	}
 	return inferDownloadByteCountOf(stat.Bavail, uint64(stat.Bsize)), nil
+}
+
+// Whether err says directory's volume, or this user's quota on it, has no room.
+func inferDownloadDiskFull(err error) bool {
+	return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT)
 }

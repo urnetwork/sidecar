@@ -15,3 +15,8 @@ import (
 func inferDownloadFreeByteCount(directory string) (int64, error) {
 	return 0, errors.New("no free space is read on " + runtime.GOOS)
 }
+
+// Never: this platform's file errors name no full volume.
+func inferDownloadDiskFull(err error) bool {
+	return false
+}
