@@ -23590,6 +23590,10 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 
 - **QD-2255 · Operational guidance in check receipts (§22, QD-2204 and QD-2254).** When admitting a new plan, record each rule that affects execution with its immutable source and digest. Require the installed guide only when the check uses or verifies it. Honor existing pins through readback. Preserve all evidence and obligations. Only unstarted work can use a separately reviewed successor. Current owner directions govern future work.
 
+- **QD-2256 · Resource checks before admission (§22, QD-2254 and QD-2255).** For separately reviewed, unstarted correctness checks, assess current memory pressure, available memory, free disk space and swap trends. Stable residual swap alone does not block a ready check. Hold on a failed safeguard or when rising swap coincides with deterioration that threatens the applicable limits. Preserve existing limits, commands, timing and fixture requirements, started attempts and all historical evidence. See [FINALIZE2 §9](FINALIZE2.md#parallel-acceptance-checks-qd-2254).
+
+- **QD-2257 · Integrated acceptance of pending deliveries (§22, QD-1959, QD-1993, QD-2204 and QD-2205).** Verify pending board and supplemental deliveries together on the newest frozen candidate across repositories. One final integrated run replaces overlapping unstarted historical suites. Preserve running work, prior results, distinct requirements and owner holds. Keep regressions and affected reruns on the corrected inputs. Review one coverage map and publish receipts together for covered members. Record superseded checks as unrun and attribute results only to the tested revisions. See the [shared checks](handoff/fm1/LANES.md#shared-full-landcheck-qd-1993).
+
 ## Appendix C. Glossary
 
 | Term | Meaning |

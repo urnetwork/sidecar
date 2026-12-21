@@ -560,8 +560,8 @@ For the regular queue, follow these steps.
    `--no-ff` and rerere enabled. Regenerate shared outputs including bindings, protocol and license catalogs.
 3. Check changed integration paths on the frozen inputs early. Follow the [repair cycle](handoff/fm1/LANES.md#repair-cycle-qd-2201)
    and [pending-check procedure](handoff/fm1/LANES.md#superseded-pending-checks-qd-2202).
-   Qualify the exact combined candidate under QD-1959 and, where applicable,
-   [QD-1993](handoff/fm1/LANES.md#shared-full-landcheck-qd-1993). Never land an incomplete member.
+   Apply QD-1959 and [shared checks under QD-1993 and QD-2257](handoff/fm1/LANES.md#shared-full-landcheck-qd-1993)
+   to the integrated candidate. Never land an incomplete member.
    For an unsafe member stop in order. Preserve recoverable preimages and the pending verification record.
    Correct failures and rerun affected checks in parallel with continued local integration. Record the final candidate, per-member results, conflicts and corrections in BATCH.md.
 4. Land with `track-land --merge`. Verify ancestry in each repository. Record each landed member with its
@@ -675,6 +675,17 @@ service or fixture exclusively when required. Isolate timing measurements. Keep 
 checks. Wait for the relevant jobs before changing their checkout, advancing dependent work or
 publishing results. Keep separate receipts in plan order with pins, command, profile, selector,
 log and exit. Reconcile failures, unrun checks and actual coverage against the original plan.
+
+**Before admitting independent correctness checks (QD-2256).** For separately reviewed plans
+that have not started, record kernel pressure, available memory, free space on the internal
+and working volumes, and current swap use and its recent trend. Keep all existing compiler,
+memory and disk safeguards. Stable residual swap alone does not block admission. Hold new
+work if a safeguard fails or swap increases alongside a meaningful deterioration in pressure,
+available memory or free disk space that threatens the applicable safeguards. Resume after
+recovery. Preserve timing and fixture requirements, started attempts and original receipts.
+
+For W50 and W99 recovery, require normal kernel pressure, at least 40% available memory,
+at least 15 GiB free internally and more than 20 GiB free on Extend in every sample.
 
 **Build and pressure safeguards.** Keep the compile limits above. If swap is high, mem-guard
 reports long compile pauses or internal disk space drops below 10 GB, avoid starting new big builds
