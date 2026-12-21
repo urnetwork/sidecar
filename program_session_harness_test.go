@@ -10,9 +10,11 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // A HarnessPrograms that keeps each record it is asked for, answering the errors a test queues, then nil.
@@ -176,10 +178,52 @@ func TestChildTakesParentsProgram(t *testing.T) {
 	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Programs: programs})
 	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
 	program := parent.(*harnessAgent).spec.Program
+	requestFor := func(agent HarnessAgent) *InferRequest {
+		t.Helper()
+		request := harnessLaunchRequest(t, router)
+		if request.AgentId == nil || *request.AgentId != agent.Id() || request.RunId == nil || *request.RunId != agent.Run().Id() {
+			t.Fatalf("expected a request from %s on its own run", agent.Name())
+		}
+		return request
+	}
 	router.script(harnessTextCall("Started."))
-	testProgramPrompt(t, parent, "Plan the release")
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	if err := parent.Prompt(ctx, "Plan the release", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	requestFor(parent)
 
-	router.script(harnessTextCall("Helper done."), harnessTextCall("Checker done."))
+	// Keep both children in flight before either answer can wake the parent
+	// and consume the other child's scripted reply.
+	holdAnswer := func(answer string) func(HarnessAgent) {
+		call := harnessTextCall(answer)
+		call.release = make(chan struct{})
+		release := sync.OnceFunc(func() { close(call.release) })
+		t.Cleanup(release)
+		router.script(call)
+		return func(child HarnessAgent) {
+			t.Helper()
+			router.script(harnessTextCall("Received."))
+			release()
+			harnessAwaitFamily(t, child, parent)
+			wake := requestFor(parent)
+			payload, err := harnessJsonOf(&harnessAgentOut{Agent: child.Id().String(), Name: child.Name(), Status: "settled",
+				StopReason: HarnessStopEnded, Message: answer})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(wake.Messages, func(message *InferMessage) bool {
+				return message.Role == InferRoleUser && message.Text() == "Child answer\n"+payload
+			}) {
+				t.Fatalf("the parent did not receive %s's answer", child.Name())
+			}
+		}
+	}
+	finishHelper := holdAnswer("Helper done.")
 	result, err := harnessAgentToolCall(t, world, parent, HarnessToolAgentLaunch,
 		`{"name":"helper","model":"`+harnessTestModel+`","instructions":"Find the failing test."}`)
 	if err != nil {
@@ -189,16 +233,27 @@ func TestChildTakesParentsProgram(t *testing.T) {
 	if !ok {
 		t.Fatal("agent_launch's child is not open")
 	}
-	checker, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{
+	requestFor(helper)
+	finishChecker := holdAnswer("Checker done.")
+	checker, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{
 		Name: "checker", Model: harnessTestModel, Instructions: "Check the notes.",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	requestFor(checker)
+	if !helper.Running() || !checker.Running() {
+		t.Fatal("both children must be running before either replies")
+	}
+	finishHelper(helper)
+	finishChecker(checker)
+	router.stateLock.Lock()
+	requests, unused := len(router.requests), len(router.calls)
+	router.stateLock.Unlock()
+	if requests != 5 || unused != 0 {
+		t.Fatalf("expected one prompt, two child calls and two parent wakes, got %d requests and %d unused replies", requests, unused)
+	}
 	for _, child := range []HarnessAgent{helper, checker} {
-		if err := child.WaitForIdle(context.Background()); err != nil {
-			t.Fatal(err)
-		}
 		childProgram := child.(*harnessAgent).spec.Program
 		if childProgram == nil || *childProgram != *program {
 			t.Fatalf("%s took program %v, not its parent's %s", child.Name(), childProgram, program)
