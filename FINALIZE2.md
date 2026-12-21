@@ -601,8 +601,7 @@ QD-2007 protects each profile across revisions. A lost reporting process leaves 
 While the profile remains active or inspection is uncertain, preserve the logs and worktree and monitor them
 before any restart. A later writer may belong to a different attempt.
 
-Run all five shards. Each uses the `tip` pool through `heavy-slot`. Keep one live job per shard,
-including across revisions. See [QD-2254](#parallel-acceptance-checks-qd-2254) for admission and safeguards.
+Run all five shards. The stock shard owns its shared profile log and state across revisions (QD-2007). Keep that single writer. Independent checks on private inputs and outputs can run alongside it under [QD-2259](#parallel-acceptance-checks-qd-2254).
 
 A shard loops by itself: when the tip moves it tests the new tip, and it waits a minute between looks. **It exits 1
 on its first red** and writes:
@@ -634,8 +633,7 @@ conditions, attempts and counts. Investigate the cause and verify corrections un
 ## 9. Concurrent compiles, memory and machine load
 
 The Mac has 14 CPUs and 64 GB of memory. On 2026-12-14 at 10:52 it **kernel-panicked**: seven Go compiles of the big
-sidecar root package ran at once, at 10-12 GB each. Since then, three layers keep load in check. Leave all three in
-place.
+sidecar root package ran at once, at 10-12 GB each. Since then, compiler and physical-pressure safeguards keep load in check. QD-2259 removes artificial test admission limits.
 
 1. **The compile gate.** `lowgo` passes `-toolexec=ROOT/.stack/tools/compile-gate`, so every compile waits for a slot:
    - at most **3 big** compiles (`ROOT/.stack/state/compile-slots`), where big means a package listed in
@@ -650,9 +648,8 @@ place.
      `-toolexec`, and never set a `GOFLAGS` that drops it.
 2. **heavy-slot.** Run the heaviest jobs through `ROOT/.stack/tools/heavy-slot <command>`: landcheck, check's rules,
    whole-package tests of the sidecar or sdk root package, gomobile, AAR and Gradle builds.
-   - The coordinator sets both `state/heavy-slots` and `state/heavy-slots-tip` (`HEAVY_POOL=tip`)
-     to the operating system’s per-user process ceiling. Keep the wrappers and locks in place.
-   - The kernel's memory pressure must be normal for admission.
+   - QD-2259 removes ticket ordering and test-slot quotas. The wrapper records its process and command for observation, starts when kernel pressure is normal and resumes automatically after a real pressure hold. Existing admitted wrappers, tickets and records remain intact.
+   - The previous `state/heavy-slots` and `state/heavy-slots-tip` pool settings applied to the earlier wrapper. New admission uses no slot count.
 3. **mem-guard**, the emergency backstop. It watches Go `compile` processes, and:
    - it lets at most 3 big ones (over 3 GB) and 9 in all run at once, pausing newer ones with SIGSTOP (state `T` in
      `ps`) and resuming them in order;
@@ -663,34 +660,35 @@ place.
 
 ### Parallel acceptance checks (QD-2254)
 
-Run all ready independent checks and test profiles concurrently, including during delivery.
-Apply no test-count limit per task, lane or pool. Keep one owner per change. Preserve submitted
-work, installed commands, access requirements, selectors and all final suites. Confirm actual starts,
-pressure, disk space and failures against the live jobs, wrappers and locks. Correct scheduling
-errors without relaunching an existing job.
+Run all ready independent checks, profiles, trials and groups concurrently, including during delivery
+(QD-2258 and QD-2259). The assigned owner checks exact inputs, private outputs, fixture independence
+and real safety before starting ordinary in-scope checks. Apply no numerical test quota, separate
+routine pre-admission review or unrelated success requirement. Keep one owner per change. Preserve
+submitted work, selectors, access requirements and all final suites. Confirm actual starts, resource
+use and errors against live job identities. Correct scheduling errors without duplicating running work.
 
-Freeze inputs and isolate writes, fixtures, temporary directories and logs. Reserve a shared
-service or fixture exclusively when required. Isolate timing measurements. Keep each failure’s
-[repair trials](handoff/fm1/LANES.md#repair-cycle-qd-2201) consecutive per profile before broader
-checks. Wait for the relevant jobs before changing their checkout, advancing dependent work or
-publishing results. Keep separate receipts in plan order with pins, command, profile, selector,
-log and exit. Reconcile failures, unrun checks and actual coverage against the original plan.
+Freeze inputs and isolate writes, fixtures, temporary directories and logs. Independent [repair trials](handoff/fm1/LANES.md#repair-cycle-qd-2201)
+and broader groups may start together. Record every required observation and independently verify
+all results before acceptance. Serialize genuine shared-state or timing-dependent steps and reserve
+exclusive resources when needed. A no-DB local server check may coexist with an exclusive service run
+when the exact reciprocal peer identities and disjoint fixtures are verified by the actual guard. Keep
+one real database writer and reject unknown overlaps. Preserve active sealed guards. Wait for relevant
+jobs before changing their checkout or advancing dependent work. Keep separate receipts with pins,
+command, profile, selector, log and exit. Reconcile failures, unrun checks and actual coverage.
 
-**Before admitting independent correctness checks (QD-2256).** For separately reviewed plans
-that have not started, record kernel pressure, available memory, free space on the internal
-and working volumes, and current swap use and its recent trend. Keep all existing compiler,
-memory and disk safeguards. Stable residual swap alone does not block admission. Hold new
-work if a safeguard fails or swap increases alongside a meaningful deterioration in pressure,
-available memory or free disk space that threatens the applicable safeguards. Resume after
-recovery. Preserve timing and fixture requirements, started attempts and original receipts.
-
-For W50 and W99 recovery, require normal kernel pressure, at least 40% available memory,
-at least 15 GiB free internally and more than 20 GiB free on Extend in every sample.
+**Physical safeguards (QD-2256 and QD-2259).** Assess kernel pressure, available memory, free
+space on the internal and working volumes, and current swap use and trend. Keep actual compiler,
+memory and disk safeguards. Stable residual swap alone does not block admission. Hold new work
+when physical emergency protection requires it and resume on recovery. Preserve timing, fixture
+requirements, started attempts and original receipts. The W50 and W99 historical recovery plans
+required normal pressure, 40% available memory, 15 GiB free internally and more than 20 GiB free
+on Extend in every sample. Preserve those sealed plans and evidence; do not use their numerical
+thresholds as an unrelated future test scheduling gate.
 
 **Build and pressure safeguards.** Keep the compile limits above. If swap is high, mem-guard
 reports long compile pauses or internal disk space drops below 10 GB, avoid starting new big builds
 by hand and check the safeguards. Never raise compile limits without asking the owner.
-For build-only work on one item, build the two root profiles separately. Use `-run` for focused
+For build-only work on one item, use separate commands and isolated outputs for the two root profiles. They may run concurrently under the compiler safeguards. Use `-run` for focused
 tests. Leave the full sidecar module suite to the shards.
 
 ### Repeated acceptance checks (QD-2251)
@@ -717,15 +715,21 @@ Substitute the exact selector and settings. First compare the test environment w
     "${F:?}/check-run" "$d/build" "$T/lowgo" test -c -o "$bin" .
     chmod 500 "$bin"
     shasum -a 256 "$bin" > "$d/binary.sha256"
+    pids=
     for n in 1 2 3
     do
         shasum -a 256 -c "$d/binary.sha256"
+        mkdir "$d/tmp-$n"
         "$F/check-run" "$d/run-$n" "$T/lowgo" tool test2json -t -p "$pkg" \
-            /bin/sh -c 'PATH="${GOROOT:?}/bin:$PATH"; export PATH; unset GOROOT GOTMPDIR; exec "$@"' \
-            sh "$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=10m \
-            -test.run '^TestFocusedRepeat$'
+            /bin/sh -c 'PATH="${GOROOT:?}/bin:$PATH"; export PATH; unset GOROOT GOTMPDIR; TMPDIR=$1; export TMPDIR; shift; exec "$@"' \
+            sh "$d/tmp-$n" "$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=10m \
+            -test.run '^TestFocusedRepeat$' &
+        pids="$pids $!"
     done
+    status=0
+    for pid in $pids; do wait "$pid" || status=1; done
     shasum -a 256 -c "$d/binary.sha256"
+    exit "$status"
 )
 ```
 
@@ -736,12 +740,14 @@ binary. For hooks start a new directory and add `-tags sidecar_testhooks` to bot
 Link each build and run to its pins, command, `result.json` and `output.log`. For each trial require
 a fresh process, finished exit zero, `run` and `pass` events for the exact test and a package pass.
 Exclude skips, cached and unmatched results. The [repair cycle](handoff/fm1/LANES.md#repair-cycle-qd-2201)
-requires three consecutive individual passes per affected configuration before the larger checks.
-A single process with `-test.count=3` cannot establish them.
+requires three consecutive individual passes per affected configuration before acceptance. Independent
+trials and groups may overlap (QD-2258 and QD-2259). Record honest execution order and isolate
+state. Use sequential trials when the actual behavior or fixture depends on that order. A single
+process with `-test.count=3` cannot establish fresh-process observations.
 
 Plan [compatible batches](handoff/fm1/README.md#batch-ready-checks-qd-2248) before submission.
 Move builds or vet outside a service reservation only when independent of its setup and ordering.
-Keep installed checks, service wrappers, claims, FIFO order and resource safeguards. Map every original
+Keep installed checks, service ownership, FIFO delivery claims and physical safeguards. Map every original
 check to its inputs, results and members across both parts. Run any missing coverage.
 
 The independent reviewer can check sealed inputs and finished members while tests run. Before

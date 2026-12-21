@@ -1,9 +1,7 @@
-"""Run the admission wrapper on private pools with synthetic commands."""
-import fcntl
+"""Run the heavy wrapper on private process records and synthetic commands."""
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -12,10 +10,10 @@ import unittest
 
 
 class AdmissionTest(unittest.TestCase):
-    """Exercise admission through the actual shell wrapper and inherited descriptor."""
+    """Verify actual starts, cancellation, exit codes and physical pressure holds."""
 
     def setUp(self):
-        """Keep slot files and pressure control confined to this fixture."""
+        """Keep every record and pressure fixture confined to a fresh directory."""
         area = tempfile.TemporaryDirectory()
         self.addCleanup(area.cleanup)
         self.root = Path(area.name)
@@ -24,29 +22,28 @@ class AdmissionTest(unittest.TestCase):
             (self.stack / name).mkdir(parents=True)
         self.jobs = []
         self.addCleanup(self.stop)
-        self.current = self.stack / "state/heavy-slots"
-        self.current.write_text("1\n")
-        (self.stack / "state/heavy-slots-tip").write_text("1\n")
-        tools = Path(os.environ.get("FM1_TEST_TOOLS", "../.stack/tools")).resolve()
+        # Earlier installations use these settings. They must not gate this wrapper.
+        for suffix in ("", "-tip"):
+            (self.stack / ("state/heavy-slots" + suffix)).write_text("1\n")
+        tools = Path(os.environ.get("FM1_TEST_TOOLS", Path(__file__).parent)).resolve()
         source = (tools / "heavy-slot").read_text()
         self.assertIn("ROOT=/Users/builder/urnetwork-sidecar\n", source)
-        self.assertIn("heavy-order.py", source)
         self.runner = self.stack / "tools/heavy-slot"
         self.runner.write_text(source.replace("/Users/builder/urnetwork-sidecar", str(self.root))
-                               .replace("sleep 20", "sleep 0.05").replace("sleep 30", "sleep 0.05")
-                               .replace("sysctl -n kern.memorystatus_vm_pressure_level", 'cat "$ROOT/pressure"'))
-        shutil.copyfile(Path(__file__).with_name("heavy-order.py"), self.stack / "tools/heavy-order.py")
+                               .replace("sleep 30", "sleep 0.05")
+                               .replace("sysctl -n kern.memorystatus_vm_pressure_level",
+                                        'printf "%s\\n" "$$" >> "$ROOT/pressure-reads"; cat "$ROOT/pressure"'))
         (self.root / "pressure").write_text("1")
 
     def stop(self):
-        """Stop only fixture children when an assertion fails."""
+        """Stop only owned fixture process groups."""
         for job in self.jobs:
             if job.poll() is None:
                 os.killpg(job.pid, signal.SIGTERM)
                 job.wait(timeout=10)
 
     def start(self, name, pool="", code=0):
-        """A started child records its name and waits on a fixture release file."""
+        """A started child records its argument and waits on its own release file."""
         env = dict(os.environ, HEAVY_POOL=pool)
         command = ('echo "$1" >> starts\n'
                    'while [ ! -e "release-$1" ]; do sleep 0.05; done\n'
@@ -57,49 +54,53 @@ class AdmissionTest(unittest.TestCase):
         return job
 
     def starts(self):
-        """Return the chronological log of actual command starts."""
+        """Return the log of actual command starts, without imposing order."""
         log = self.root / "starts"
         return log.read_text().splitlines() if log.exists() else []
 
+    def pressure_reads(self):
+        """Return the actual physical-pressure samples requested by each wrapper."""
+        log = self.root / "pressure-reads"
+        return log.read_text().splitlines() if log.exists() else []
+
     def until(self, predicate):
-        """Wait for a specific observable transition with a bounded failure time."""
+        """Wait for an observable transition with a failure deadline."""
         stop = time.monotonic() + 15
         while not predicate():
             self.assertLess(time.monotonic(), stop, (self.starts(), [j.poll() for j in self.jobs]))
             time.sleep(0.025)
 
-    def queued(self, job):
-        """A published ticket determines submission order independently of process scheduling."""
-        queue = self.stack / "scratch/heavy-order"
-        self.until(lambda: any(queue.glob(f"waiting.arrival.{job.pid}.*")))
+    def record(self, job, pool=""):
+        """Find exactly this process's observation in the private pool."""
+        directory = self.stack / ("locks/heavy" + ("-" + pool if pool else ""))
+        self.until(lambda: any(directory.glob(f"slot{job.pid}.*")))
+        records = list(directory.glob(f"slot{job.pid}.*"))
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.until(lambda: (record / "cmd").is_file() and (record / "pid").is_file())
+        self.assertEqual((record / "pid").read_text().strip(), str(job.pid))
+        self.assertEqual((record / "cmd").read_text().splitlines()[0], str(self.root))
+        return record
 
     def finish(self, name, job, code=0):
-        """Release a single build and require its exact exit status."""
+        """Release one command and require its exact exit status."""
         (self.root / ("release-" + name)).touch()
         self.assertEqual(job.wait(timeout=10), code)
 
-    def test_order_and_cancellation(self):
-        """Cancellation, even without cleanup, cannot skip a live predecessor."""
-        one = self.start("one")
-        self.until(lambda: self.starts() == ["one"])
-        two = self.start("two", code=6)
-        self.queued(two)
-        abandoned = self.start("abandoned")
-        self.queued(abandoned)
-        three = self.start("three")
-        self.queued(three)
-        os.killpg(abandoned.pid, signal.SIGKILL)
-        abandoned.wait(timeout=5)
-        self.finish("one", one)
-        self.until(lambda: len(self.starts()) == 2)
-        self.assertEqual(self.starts(), ["one", "two"])
-        self.finish("two", two, 6)
-        self.until(lambda: len(self.starts()) == 3)
-        self.assertEqual(self.starts(), ["one", "two", "three"])
-        self.finish("three", three)
+    def test_independent_commands_start_together(self):
+        """Legacy one-slot settings and another pool impose no scheduling quota."""
+        names = [("one", "", 0), ("two words", "", 6), ("three", "", 0), ("tip", "tip", 0)]
+        jobs = [self.start(name, pool, code) for name, pool, code in names]
+        self.until(lambda: set(self.starts()) == {name for name, _, _ in names})
+        records = [self.record(job, pool) for job, (_, pool, _) in zip(jobs, names)]
+        self.assertTrue(all(job.poll() is None for job in jobs))
+        for job, (name, _, code) in zip(jobs, names):
+            self.finish(name, job, code)
+        self.assertTrue(all(not record.exists() for record in records))
+        self.assertFalse((self.stack / "scratch/heavy-order").exists())
 
-    def test_finite_submission_waits_for_its_slot(self):
-        """A released caller keeps its original position and gate until command exit."""
+    def test_finite_submission_starts_without_waiting_for_prior_success(self):
+        """A detached independent command starts while another command remains live."""
         one = self.start("one")
         self.until(lambda: self.starts() == ["one"])
         attempt = self.root / "finite"
@@ -112,80 +113,65 @@ class AdmissionTest(unittest.TestCase):
                                      "/bin/bash", "-c", command], env=dict(os.environ, HEAVY_POOL=""),
                                     cwd=self.root, capture_output=True, text=True, timeout=15)
             self.assertEqual(client.returncode, 0, client.stderr)
-            reply = json.loads(client.stdout)
-            self.assertEqual(reply["state"], "accepted")
-            queue = self.stack / "scratch/heavy-order"
-            self.until(lambda: any(queue.glob(f"waiting.arrival.{reply['pid']}.*")))
-            three = self.start("three")
-            self.queued(three)
-            self.assertEqual(self.starts(), ["one"])
-            self.finish("one", one)
-            self.until(lambda: len(self.starts()) == 2)
-            self.assertEqual(self.starts(), ["one", "two"])
+            self.assertEqual(json.loads(client.stdout)["state"], "accepted")
+            self.until(lambda: set(self.starts()) == {"one", "two"})
             self.assertFalse((attempt / "result.json").exists())
+            self.assertIsNone(one.poll())
         finally:
             (self.root / "release-two").touch()
         self.until(lambda: (attempt / "result.json").exists())
         result = json.loads((attempt / "result.json").read_text())
         self.assertEqual((result["state"], result["exit"]), ("finished", 13))
-        self.until(lambda: self.starts() == ["one", "two", "three"])
-        self.finish("three", three)
-
-    def test_live_capacity_and_pools(self):
-        """Slot count changes are live, including a decrease with existing occupants."""
-        one = self.start("one")
-        self.until(lambda: self.starts() == ["one"])
-        two = self.start("two")
-        self.queued(two)
-        tip = self.start("tip", pool="tip")
-        self.until(lambda: self.starts() == ["one", "tip"])
-        self.current.write_text("2")
-        self.until(lambda: self.starts() == ["one", "tip", "two"])
-        self.current.write_text("1")
-        three = self.start("three")
-        self.queued(three)
-        self.finish("two", two)
-        self.finish("tip", tip)
-        self.assertEqual(self.starts(), ["one", "tip", "two"])
         self.finish("one", one)
-        self.until(lambda: self.starts()[-1] == "three")
-        self.finish("three", three)
 
-    def test_busy_queue_is_ordered(self):
-        """Keep registrations live through slot reservation even after the Python helper exits."""
-        holder = self.start("holder")
-        self.until(lambda: self.starts() == ["holder"])
-        entries = []
-        for index in range(6):
-            name = "wait-" + str(index)
-            job = self.start(name)
-            self.queued(job)
-            entries.append((name, job))
-        order = self.stack / "scratch/heavy-order"
-        for name, job in entries:
-            path = next(order.glob(f"waiting.arrival.{job.pid}.*"))
-            with path.open("rb") as ticket:
-                with self.assertRaises(BlockingIOError, msg=name):
-                    fcntl.flock(ticket, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        self.finish("holder", holder)
-        for index, (name, job) in enumerate(entries):
-            self.until(lambda: len(self.starts()) == index + 2)
-            self.assertEqual(self.starts()[-1], name)
-            self.finish(name, job)
-        self.assertFalse(any(order.glob("waiting.*")))
-
-    def test_pressure_and_stale_slot(self):
-        """A stale slot is recovered and memory pressure still gates launch."""
-        slot = self.stack / "locks/heavy/slot1"
-        slot.mkdir(parents=True)
-        (slot / "pid").write_text("99999999")
+    def test_pressure_recovers_and_never_reclaims_old_records(self):
+        """Only real pressure holds admission; another record remains untouched."""
+        stale = self.stack / "locks/heavy/slot1"
+        stale.mkdir(parents=True)
+        (stale / "pid").write_text("99999999")
         (self.root / "pressure").write_text("2")
-        job = self.start("early")
-        self.until(lambda: (slot / "cmd").exists())
+        one = self.start("one")
+        two = self.start("two")
+        records = [self.record(one), self.record(two)]
+        self.until(lambda: {str(one.pid), str(two.pid)} <= set(self.pressure_reads()))
         self.assertEqual(self.starts(), [])
         (self.root / "pressure").write_text("1")
-        self.until(lambda: self.starts() == ["early"])
-        self.finish("early", job)
+        self.until(lambda: set(self.starts()) == {"one", "two"})
+        self.finish("one", one)
+        self.finish("two", two)
+        self.assertTrue(all(not record.exists() for record in records))
+        self.assertEqual((stale / "pid").read_text(), "99999999")
+
+    def test_cancel_waiting_and_running(self):
+        """Signals clean only this command's record, preserving another live job."""
+        (self.root / "pressure").write_text("2")
+        waiting = self.start("waiting")
+        waiting_record = self.record(waiting)
+        self.until(lambda: str(waiting.pid) in self.pressure_reads())
+        os.killpg(waiting.pid, signal.SIGTERM)
+        self.assertEqual(waiting.wait(timeout=10), 143)
+        self.assertFalse(waiting_record.exists())
+        self.assertEqual(self.starts(), [])
+        (self.root / "pressure").write_text("1")
+        one = self.start("one")
+        two = self.start("two")
+        self.until(lambda: set(self.starts()) == {"one", "two"})
+        one_record = self.record(one)
+        two_record = self.record(two)
+        os.killpg(one.pid, signal.SIGTERM)
+        self.assertEqual(one.wait(timeout=10), 143)
+        self.assertFalse(one_record.exists())
+        self.assertTrue(two_record.exists())
+        self.finish("two", two)
+        self.assertFalse(two_record.exists())
+
+    def test_invalid_pressure_fails_closed(self):
+        """Unknown physical pressure does not admit a command."""
+        (self.root / "pressure").write_text("unknown")
+        job = self.start("invalid")
+        self.assertEqual(job.wait(timeout=10), 1)
+        self.assertEqual(self.starts(), [])
+        self.assertFalse(any((self.stack / "locks/heavy").glob("slot*")))
 
 
 if __name__ == "__main__":

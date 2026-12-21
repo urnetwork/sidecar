@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Run a heavy command when physical memory pressure is normal. The per-process
+# record is for observation only. Each caller owns its real shared resources.
+set -uo pipefail
+ROOT=/Users/builder/urnetwork-sidecar
+[ $# -ge 1 ] || { echo "usage: heavy-slot <command> [args...]" >&2; exit 64; }
+pool=${HEAVY_POOL:+-$HEAVY_POOL}
+case "$pool" in
+  *[!a-zA-Z0-9_-]*) echo "heavy-slot: invalid pool name" >&2; exit 64 ;;
+esac
+LOCKS=$ROOT/.stack/locks/heavy$pool
+mkdir -p "$LOCKS" || exit 1
+held=$(mktemp -d "$LOCKS/slot$$.XXXXXXXX") || exit 1
+release() {
+  rm -f "$held/pid" "$held/cmd"
+  rmdir "$held"
+}
+trap release EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+printf '%s\n' "$$" > "$held/pid" || exit 1
+printf '%s\n%s\n' "$PWD" "$*" > "$held/cmd" || exit 1
+
+pressure() { sysctl -n kern.memorystatus_vm_pressure_level; }
+start=$(date +%s)
+while :; do
+  level=$(pressure) || { echo "heavy-slot: cannot read memory pressure" >&2; exit 1; }
+  case "$level" in
+    1) break ;;
+    0|''|*[!0-9]*) echo "heavy-slot: invalid memory pressure" >&2; exit 1 ;;
+    *) sleep 30 ;;
+  esac
+done
+echo "heavy-slot: $(basename "$held") after $(( $(date +%s) - start ))s, memory pressure level $level: $*" >&2
+"$@"
+exit $?

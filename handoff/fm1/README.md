@@ -63,7 +63,7 @@ Older callers can still omit revisions. That form only enqueues the handoff and 
 
 Follow [QD-2249](LANES.md#work-ownership-qd-2249) even when installed copies still specify older profiles. In a mixed lane Astra takes ready implementation, including work available before delivery. Give the named Sol handoff to the assigned operator in the same lane. A lane with only delivery, queued work, split verification or pending checks ready goes to Sol. Keep outstanding verification with Sol after source delivery. Transfer live supervision directly and preserve every attempt.
 
-1. Check current workers, logs and queue claims. Use one writer per track and one batch lander. Run ready independent checks and profiles concurrently under FINALIZE2 §9 (QD-2254).
+1. Check current workers, logs and queue claims. Use one writer per track and one batch lander. Run ready independent checks and profiles concurrently under FINALIZE2 §9 (QD-2254 and QD-2259).
 2. Confirm scope, file ownership, dependencies in the notes and any linked brief, and each member's actual status before writing. A grouped item can have a finished first member. Work through its remaining members. Verify handoffs and continue without waiting for their landing.
 3. For a dedicated assignment select `--codex --role`. Sol handles `lander`, `server`, `android`, `verifier` and independent `acceptance`. Astra handles `fold`, `tip-0640`, `tip-0710` and `tip-1200`. The role brief is available even after delivery. Supply the exact assigned scope and use the referenced procedure where given. Check existing evidence and continue pending verification without repeating a delivery.
 4. The coordinator checks questions, unresolved receipts, shard failures and live resource limits, and assigns newly released work. After a lost reply, inspect the worktree, receipts and live jobs before any further writes. Correct failures, repeat the affected checks and return to previously blocked items as evidence changes.
@@ -88,8 +88,8 @@ Both Codex and the lane adapters identify provisional work. Start implementation
 
 ### Batch ready checks (QD-2248)
 
-Follow [QD-2254](../../FINALIZE2.md#parallel-acceptance-checks-qd-2254) for parallel execution.
-Group compatible work without delaying independent starts. A single submission can cover several
+Follow [QD-2254 and QD-2259](../../FINALIZE2.md#parallel-acceptance-checks-qd-2254) for parallel execution.
+Start independent isolated trials and broader groups concurrently. The assigned owner verifies inputs, private outputs, fixtures and real safety; routine checks do not need a separate pre-admission review. Group compatible work without delaying independent starts. A single submission can cover several
 pinned checkouts if each command has its own verified inputs, working directory and output.
 Preserve submitted jobs and their position.
 
@@ -309,7 +309,7 @@ Between events use long interruptible waits and inspect the saved status when ne
 
 A successful tip-shard keeps polling for later revisions. Verify each completed revision against its exact `.green`, `.siblings` and `.log` files. A running supervisor gives no per-revision verdict. A failed shard can exit before a green receipt exists. Preserve its failure evidence.
 
-Under QD-2007 use `"$F/check-run" "$attempt" "$T/tip-shard" "$profile"` directly for each shard. Start from a fresh attempt path. A surrounding shell command hides the profile from check-run. The direct path serializes launches on the profile's scratch directory before inspecting log writers across all revisions. The command inherits that advisory lock. The shard and heavy-slot gates retain their own locks and limits.
+Under QD-2007 use `"$F/check-run" "$attempt" "$T/tip-shard" "$profile"` directly for each shard. Start from a fresh attempt path. A surrounding shell command hides the profile from check-run. The direct path serializes launches on the profile's scratch directory before inspecting log writers across all revisions. The command inherits that advisory lock. The stock shard retains its real shared-log ownership lock. Independent private checks can launch alongside it.
 
 Read `"$F/check-run" --status "$attempt"` separately. A submitted shard records the reporting process and the command's identity. A completed receipt always retains its exact result. For unfinished attempts, use the following evidence.
 
@@ -324,9 +324,9 @@ Profile activity blocks a fresh direct launch, even for a different revision. Mi
 
 ### Heavy checks and installation
 
-The heavy job wrapper gives each pool its own admission queue. New callers reserve the next available slot in registration order. Registration ends as soon as the existing wrapper reserves a slot, so other jobs can use the remaining slots. The kernel releases a cancelled waiter's reservation. Existing processes from before installation finish independently. Follow FINALIZE2 §9 for pool settings, pressure checks and compile limits.
+QD-2259 removes ticket ordering and test-slot quotas from heavy-slot. Each process records its own command for observation and waits only for actual kernel pressure to recover. Existing admitted processes, their tickets and evidence retain their original controls. Follow FINALIZE2 §9 for physical safeguards and compiler limits.
 
-For an older installation, copy the current heavy-slot into a scratch directory and apply heavy-order.patch there using `patch -p0`. Verify the candidate with `FM1_TEST_TOOLS` set to that directory for test_heavy.py. Keep a backup of the current wrapper. Install heavy-order.py beside it in .stack/tools and replace the wrapper by atomic rename. Preserve the wrapper’s executable mode. The test runs on private slot files. It verifies order, cancellation, competing jobs, separate pools, command status and pressure handling.
+Stage the tracked executable `handoff/fm1/heavy-slot` in a private tools directory. Verify the candidate with `FM1_TEST_TOOLS` set to that directory for `test_heavy.py`. Preserve the old wrapper and helper with their exact identities, and reconcile active readers before the authorized atomic replacement of `.stack/tools/heavy-slot`. Preserve executable mode. The tests use private records and verify concurrent launch, cancellation, legacy pool settings, command status and pressure recovery. No old ticket or slot record is changed.
 
 To update the active tools, back up the live files under a new scratch directory. Stage and verify the [installation manifest](check_workflows.py), check that the original files remain unchanged and replace each changed file atomically. Install BRIEF.md in .stack and LANES.md, item.py, board-progress, check-run, done, land-enqueue, landq-batch-claim, claim_chain.py, wait-any and workflows/ under FM1. Preserve executable bits on the commands. Update the older FM1/fm1-lane.js and FM1/fm1-lane-v2.js entry points from workflows/fm1-lane-v2.js. Archive the obsolete per-lane template. Install record-answer as an executable in .stack/tools and record_auto.py in .stack/scratch/lanes. Keep the two versions together so standing recommendations and individual replies retain their correct attribution. Preserve lane files, evidence and state. Confirm the old and new board totals match on the same snapshot. Run check_workflows.py with the installed .stack directory. It compares 20 files, including both aliases, and checks that commands remain executable. Verify exact modes, ownership and the two decision helpers separately.
 
