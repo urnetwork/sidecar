@@ -42,14 +42,21 @@ class AdmissionTest(unittest.TestCase):
                 os.killpg(job.pid, signal.SIGTERM)
                 job.wait(timeout=10)
 
-    def start(self, name, pool="", code=0):
+    def start(self, name, pool="", code=0, collision=False):
         """A started child records its argument and waits on its own release file."""
         env = dict(os.environ, HEAVY_POOL=pool)
         command = ('echo "$1" >> starts\n'
                    'while [ ! -e "release-$1" ]; do sleep 0.05; done\n'
                    'exit "$2"')
-        job = subprocess.Popen(["/bin/bash", self.runner, "/bin/bash", "-c", command, "test", name, str(code)],
-                               env=env, cwd=self.root, start_new_session=True)
+        argv = ["/bin/bash", self.runner, "/bin/bash", "-c", command, "test", name, str(code)]
+        if collision:
+            # exec preserves this shell's PID. Its first numeric record already exists.
+            setup = ('record="$1/slot$$"; mkdir -p "$record" || exit 1; '
+                     'printf "99999999\\n" > "$record/pid" || exit 1; '
+                     'printf "old command\\n" > "$record/cmd" || exit 1; '
+                     'shift; exec "$@"')
+            argv = ["/bin/bash", "-c", setup, "fixture", self.stack / "locks/heavy", *argv]
+        job = subprocess.Popen(argv, env=env, cwd=self.root, start_new_session=True)
         self.jobs.append(job)
         return job
 
@@ -73,11 +80,18 @@ class AdmissionTest(unittest.TestCase):
     def record(self, job, pool=""):
         """Find exactly this process's observation in the private pool."""
         directory = self.stack / ("locks/heavy" + ("-" + pool if pool else ""))
-        self.until(lambda: any(directory.glob(f"slot{job.pid}.*")))
-        records = list(directory.glob(f"slot{job.pid}.*"))
+        def owned_records():
+            return [record for record in directory.glob(f"slot{job.pid}*")
+                    if (record / "pid").is_file()
+                    and (record / "pid").read_text().strip() == str(job.pid)]
+
+        self.until(lambda: len(owned_records()) == 1)
+        records = owned_records()
         self.assertEqual(len(records), 1)
         record = records[0]
-        self.until(lambda: (record / "cmd").is_file() and (record / "pid").is_file())
+        self.assertRegex(record.name, r"^slot[1-9][0-9]*$")
+        self.assertEqual(record.stat().st_mode & 0o777, 0o700)
+        self.until(lambda: (record / "cmd").is_file() and bool((record / "cmd").read_text()))
         self.assertEqual((record / "pid").read_text().strip(), str(job.pid))
         self.assertEqual((record / "cmd").read_text().splitlines()[0], str(self.root))
         return record
@@ -98,6 +112,20 @@ class AdmissionTest(unittest.TestCase):
             self.finish(name, job, code)
         self.assertTrue(all(not record.exists() for record in records))
         self.assertFalse((self.stack / "scratch/heavy-order").exists())
+
+    def test_numeric_record_collision_preserves_existing_owner(self):
+        """A conflicting numeric name changes only the new observation's name."""
+        job = self.start("collision", collision=True)
+        old = self.stack / "locks/heavy" / f"slot{job.pid}"
+        self.until(lambda: self.starts() == ["collision"])
+        record = self.record(job)
+        self.assertNotEqual(record, old)
+        self.assertEqual((old / "pid").read_text(), "99999999\n")
+        self.assertEqual((old / "cmd").read_text(), "old command\n")
+        self.finish("collision", job)
+        self.assertFalse(record.exists())
+        self.assertEqual((old / "pid").read_text(), "99999999\n")
+        self.assertEqual((old / "cmd").read_text(), "old command\n")
 
     def test_finite_submission_starts_without_waiting_for_prior_success(self):
         """A detached independent command starts while another command remains live."""

@@ -10,7 +10,15 @@ case "$pool" in
 esac
 LOCKS=$ROOT/.stack/locks/heavy$pool
 mkdir -p "$LOCKS" || exit 1
-held=$(mktemp -d "$LOCKS/slot$$.XXXXXXXX") || exit 1
+candidate="$LOCKS/slot$$"
+while ! mkdir -m 700 "$candidate" 2>/dev/null; do
+  if [ ! -e "$candidate" ] && [ ! -L "$candidate" ]; then
+    echo "heavy-slot: cannot create process record" >&2
+    exit 1
+  fi
+  candidate="$LOCKS/slot$$${RANDOM}${RANDOM}"
+done
+held=$candidate
 release() {
   rm -f "$held/pid" "$held/cmd"
   rmdir "$held"
