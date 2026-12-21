@@ -36,6 +36,9 @@ func (self *harnessSessionClaims) acquire(ctx context.Context, runId Id) (*harne
 	if self == nil {
 		return nil, nil
 	}
+	if self.stopping() {
+		return nil, ErrHarnessClosed
+	}
 	vault, err := self.openCurrent()
 	if err != nil {
 		return nil, err
@@ -58,11 +61,25 @@ func (self *harnessSessionClaims) acquireVersion(ctx context.Context, runId Id, 
 		settings.SessionClaimObservationCount <= 0 || settings.SessionClaimTimeout <= 0 {
 		return nil, ErrSessionClaimUnavailable
 	}
+	lease := &harnessSessionLease{claims: self, vault: vault}
+	if !self.begin(lease) {
+		return nil, ErrHarnessClosed
+	}
+	acquired := false
+	defer func() {
+		if !acquired {
+			self.finish(lease)
+		}
+	}()
 	if !vault.current(true) {
 		return nil, ErrSessionClaimUnavailable
 	}
 	attempt, stop := context.WithCancel(ctx)
 	defer stop()
+	if self.owner != nil {
+		unwatch := context.AfterFunc(self.owner, stop)
+		defer unwatch()
+	}
 	stopWait := self.clock.AfterFunc(settings.SessionClaimTimeout, stop)
 	defer stopWait()
 	holder, version, err := self.observe(attempt, vault, runId)
@@ -85,13 +102,19 @@ func (self *harnessSessionClaims) acquireVersion(ctx context.Context, runId Id, 
 		}
 		return nil, err
 	}
-	lifetime, cancel := context.WithCancel(context.Background())
-	lease := &harnessSessionLease{claims: self, vault: vault, claim: claim, ctx: lifetime, cancel: cancel, done: make(chan struct{})}
+	lease.claim = claim
+	lease.ctx, lease.cancel = context.WithCancel(context.Background())
+	lease.done = make(chan struct{})
 	if !lease.install(start, written) {
-		cancel()
+		lease.cancel()
 		return nil, ErrSessionClaimUnavailable
 	}
+	acquired = true
 	go lease.maintain()
+	if self.stopping() {
+		lease.release()
+		return nil, ErrHarnessClosed
+	}
 	return lease, nil
 }
 
@@ -129,6 +152,11 @@ func (self *harnessSessionLease) live() bool {
 	defer self.stateLock.Unlock()
 	now := self.claims.clock.Now()
 	return self.ctx.Err() == nil && !sessionLeaseElapsed(self.start, now, self.until)
+}
+
+// Work stops before the normal close path gives up the live version.
+func (self *harnessSessionLease) admitsWork() bool {
+	return self == nil || !self.claims.stopping() && self.live()
 }
 
 // A lease belongs to one agent for its entire open life. An unattached
@@ -177,6 +205,7 @@ func (self *harnessSessionLease) release() {
 	if self == nil {
 		return
 	}
+	defer self.claims.finish(self)
 	if self.enclaveVersion != 0 {
 		// Retire the companion independently even if the ordinary
 		// release could not read a current version within its deadline.
@@ -188,7 +217,11 @@ func (self *harnessSessionLease) release() {
 	self.stopExpiry()
 	version := self.version
 	self.stateLock.Unlock()
-	ctx, cancel := context.WithCancel(context.Background())
+	owner := self.claims.owner
+	if owner == nil {
+		owner = context.Background()
+	}
+	ctx, cancel := context.WithCancel(owner)
 	defer cancel()
 	stopWait := self.claims.clock.AfterFunc(self.claims.settings.SessionClaimTimeout, cancel)
 	defer stopWait()
@@ -206,7 +239,7 @@ func (self *harnessSessionLease) release() {
 func (self *Harness) publishSessionAgent(agent *harnessAgent) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.closed {
+	if self.closed || self.sessionClaims.stopping() {
 		return ErrHarnessClosed
 	}
 	if self.agents[agent.id] != nil || !agent.lease.live() {
@@ -261,5 +294,5 @@ func (self *harnessSessionLease) verify(ctx context.Context) bool {
 // the current authority of the exact open agent before exposing the run.
 func (self *harnessAgent) sessionHeld(ctx context.Context) bool {
 	return self != nil && self.lease != nil && self.run != nil && self.run.Id() == self.lease.claim.RunId &&
-		self.lease.verify(ctx) && !self.isClosed()
+		!self.lease.claims.stopping() && self.lease.verify(ctx) && self.lease.admitsWork() && !self.isClosed()
 }

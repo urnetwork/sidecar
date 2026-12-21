@@ -154,7 +154,10 @@ type Sidecar struct {
 	endedGeneration int64
 	// The instance state the run loop last acted on, so Failed alarms once each time it is entered.
 	instanceState SidecarInstanceState
-	closed        bool
+	// Closing seals admission. Closed also revokes the enrollment used
+	// by an already admitted run to release its session claim.
+	closing bool
+	closed  bool
 }
 
 // What an outward action does (I-8), as CanonicalAction.kind carries it (§16.8). Zero is no action,

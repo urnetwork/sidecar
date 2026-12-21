@@ -310,6 +310,8 @@ type sidecarHarness struct {
 	component *HarnessComponent
 	addOnce   sync.Once
 	addErr    error
+	stopOnce  sync.Once
+	stopped   chan struct{}
 	// The program finish notices that watch this Harness (program_progress_notifications.go), and the end of that
 	// watch.
 	finishes               *ProgramFinishNotifier
@@ -377,7 +379,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		return nil, err
 	}
 	harness.hosts = sidecar.nativeHarnessHosts(harness)
-	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings}
+	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx}
 	if hasObserver {
 		observed.bind(harness)
 	}
@@ -401,9 +403,45 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	return component, nil
 }
 
-// Closes the Harness: every agent's run ends. The finish notices stop watching first, so a run its close cuts off is
-// not announced as stopped.
-func (self *sidecarHarness) close() {
+// Look up only the constructed component. Calling Harness would register
+// a listener and start a reopen on a Sidecar that had never used it.
+func (self *Sidecar) drainHarnessClaims(ctx context.Context) {
+	component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
+	if err != nil {
+		return
+	}
+	claims := component.harness.sessionClaims
+	drained := claims.seal()
+	if drained == nil {
+		return
+	}
+	// One budget for all agents. Close can interrupt this wait at any
+	// time, including from a callback the agents are waiting for.
+	wait, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := claims.clock.AfterFunc(claims.settings.SessionClaimTimeout, cancel)
+	defer stop()
+	component.stopHarness()
+	select {
+	case <-drained:
+	case <-wait.Done():
+	case <-self.ctx.Done():
+	}
+}
+
+// An orderly shutdown and the run loop join the same teardown. Start the
+// work outside the caller's goroutine so its deadline can still cancel it.
+func (self *sidecarHarness) stopHarness() <-chan struct{} {
+	self.stopOnce.Do(func() {
+		self.stopped = make(chan struct{})
+		go self.closeHarness()
+	})
+	return self.stopped
+}
+
+// Stop watching before cutting off any run so it gets no finish notice.
+func (self *sidecarHarness) closeHarness() {
+	defer close(self.stopped)
 	if self.unregisterContinuation != nil {
 		self.unregisterContinuation()
 	}
@@ -412,6 +450,11 @@ func (self *sidecarHarness) close() {
 		self.finishes.close()
 	}
 	self.harness.Close()
+}
+
+// The run loop retires the lookup in the usual component order.
+func (self *sidecarHarness) close() {
+	<-self.stopHarness()
 	if self.removeDeliveryLookup != nil {
 		self.removeDeliveryLookup()
 	}
@@ -423,6 +466,9 @@ func (self *Sidecar) Harness() (*Harness, error) {
 	component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
 	if err != nil {
 		return nil, err
+	}
+	if self.isClosed() || component.harness.sessionClaims.stopping() {
+		return nil, ErrHarnessClosed
 	}
 	component.addOnce.Do(func() {
 		_, component.addErr = self.AddComponent(component.component)

@@ -457,7 +457,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.closed
-	}() {
+	}() || self.sessionClaims.stopping() {
 		return nil, ErrHarnessClosed
 	}
 	skillText, err := self.skill.Text(profile)
@@ -1056,7 +1056,7 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 	switch {
 	case self.closed:
 		return nil, ErrHarnessAgentClosed
-	case !self.lease.live():
+	case !self.lease.admitsWork():
 		return nil, ErrSessionClaimUnavailable
 	case self.running:
 		return nil, ErrHarnessAgentRunning
@@ -1122,7 +1122,7 @@ func (self *harnessAgent) FollowUp(text string) {
 
 // Queues text from origin for after the current turn, the run tainted first where origin is not trusted.
 func (self *harnessAgent) SteerAs(ctx context.Context, origin *HarnessOrigin, text string) error {
-	if !self.lease.live() {
+	if !self.lease.admitsWork() {
 		return ErrSessionClaimUnavailable
 	}
 	if err := self.admit(ctx, origin); err != nil {
@@ -1140,7 +1140,7 @@ func (self *harnessAgent) SteerAs(ctx context.Context, origin *HarnessOrigin, te
 
 // Queues text from origin for when no work remains, the run tainted first where origin is not trusted.
 func (self *harnessAgent) FollowUpAs(ctx context.Context, origin *HarnessOrigin, text string) error {
-	if !self.lease.live() {
+	if !self.lease.admitsWork() {
 		return ErrSessionClaimUnavailable
 	}
 	if err := self.admit(ctx, origin); err != nil {
