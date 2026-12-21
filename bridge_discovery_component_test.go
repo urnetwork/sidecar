@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -506,31 +507,43 @@ func TestBridgeDiscoveryHookAndCompileWithdraw(t *testing.T) {
 
 // A host whose watch fails keeps its instances until HostLossTimeout after its last answer, then loses them at once.
 func TestBridgeDiscoveryHostLostAfterItsTimeout(t *testing.T) {
-	world := newDiscoveryTestWorld(t)
-	// records that outlive the test, so only the loss withdraws them
-	own := discoveryTestGathered("Host Files", "_smb._tcp", 445, "Host-A", "192.168.50.2")
-	own.Own = true
-	own.Expires = discoveryTestNow.Add(24 * time.Hour)
-	world.gatherer.set(own)
-	world.attach()
-	world.awaitView("[Host Files@100.80.1.2:445]")
-	settings := DefaultBridgeDiscoverySettings()
-	start := world.clock.Now()
-	// the viewer's call is held at the host until its hold ends, and answers then; every call after fails
-	world.clock.awaitWaitAt(t, start.Add(settings.Wire.WatchHoldTimeout))
-	world.net.setDown(Id{0xA2}, true)
-	world.clock.Advance(settings.Wire.WatchHoldTimeout)
-	lastAnswer := world.clock.Now()
-	retry := settings.WatchRetryInterval
-	for world.clock.Now().Sub(lastAnswer) < settings.HostLossTimeout {
-		if view := world.view.Value(); view == "[]" {
-			t.Fatalf("lost %v after the last answer, under HostLossTimeout", world.clock.Now().Sub(lastAnswer))
+	synctest.Test(t, func(t *testing.T) {
+		world := newDiscoveryTestWorldOf(t, &discoveryTestWorldOptions{
+			hostRoutes: &BridgeDiscoveryRoutes{
+				Blocks:    []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
+				Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.2")},
+				Served:    []BridgeDiscoveryServed{{Prefix: netip.MustParsePrefix("198.51.100.0/24")}},
+			},
+		})
+		// Keep the record live so that only a failed watch can withdraw it.
+		own := discoveryTestGathered("Host Files", "_smb._tcp", 445, "Host-A", "198.51.100.2")
+		own.Own = true
+		own.Expires = discoveryTestNow.Add(24 * time.Hour)
+		world.gatherer.set(own)
+		world.attach()
+		synctest.Wait()
+		want := "[Host Files@192.0.2.2:445]"
+		world.awaitView(want)
+		settings := world.viewer.settings
+		// The held call still answers. Every subsequent call fails.
+		world.clock.awaitWaitAt(t, world.clock.Now().Add(settings.Wire.WatchHoldTimeout))
+		world.net.setDown(Id{0xA2}, true)
+		world.clock.Advance(settings.Wire.WatchHoldTimeout)
+		synctest.Wait()
+		lastAnswer := world.clock.Now()
+		retry := settings.WatchRetryInterval
+		for world.clock.Now().Sub(lastAnswer) < settings.HostLossTimeout {
+			if view := world.view.Value(); view != want {
+				t.Fatalf("view %q after %v since the last answer, want %q", view, world.clock.Now().Sub(lastAnswer), want)
+			}
+			world.clock.awaitWaitAt(t, world.clock.Now().Add(retry))
+			world.clock.Advance(retry)
+			// Upkeep can share the next retry's deadline. Let the watch arm its own retry before advancing again.
+			synctest.Wait()
+			retry = min(2*retry, settings.WatchRetryMaxInterval)
 		}
-		world.clock.awaitWaitAt(t, world.clock.Now().Add(retry))
-		world.clock.Advance(retry)
-		retry = min(2*retry, settings.WatchRetryMaxInterval)
-	}
-	world.awaitView("[]")
+		world.awaitView("[]")
+	})
 }
 
 // A host that serves nothing answers serving false at once and is asked again only after NotServingRetryInterval.
