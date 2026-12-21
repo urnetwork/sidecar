@@ -63,7 +63,7 @@ Older callers can still omit revisions. That form only enqueues the handoff and 
 
 Follow [QD-2249](LANES.md#work-ownership-qd-2249) even when installed copies still specify older profiles. In a mixed lane Astra takes ready implementation, including work available before delivery. Give the named Sol handoff to the assigned operator in the same lane. A lane with only delivery, queued work, split verification or pending checks ready goes to Sol. Keep outstanding verification with Sol after source delivery. Transfer live supervision directly and preserve every attempt.
 
-1. Check current workers, logs and queue claims. Use one writer per track and one batch lander. Choose ready lanes within released capacity. Follow FINALIZE2 §9 for lane and verification limits under the current normal or reduced schedule.
+1. Check current workers, logs and queue claims. Use one writer per track and one batch lander. Run ready independent checks and profiles concurrently under FINALIZE2 §9 (QD-2254).
 2. Confirm scope, file ownership, dependencies in the notes and any linked brief, and each member's actual status before writing. A grouped item can have a finished first member. Work through its remaining members. Verify handoffs and continue without waiting for their landing.
 3. For a dedicated assignment select `--codex --role`. Sol handles `lander`, `server`, `android`, `verifier` and independent `acceptance`. Astra handles `fold`, `tip-0640`, `tip-0710` and `tip-1200`. The role brief is available even after delivery. Supply the exact assigned scope and use the referenced procedure where given. Check existing evidence and continue pending verification without repeating a delivery.
 4. The coordinator checks questions, unresolved receipts, shard failures and live resource limits, and assigns newly released work. After a lost reply, inspect the worktree, receipts and live jobs before any further writes. Correct failures, repeat the affected checks and return to previously blocked items as evidence changes.
@@ -88,16 +88,14 @@ Both Codex and the lane adapters identify provisional work. Start implementation
 
 ### Batch ready checks (QD-2248)
 
-Before submitting work, collect the ready checks that can use one worker and one resource reservation.
-For example, run both profiles of a rule check in sequence. A single queue entry can also cover
-several pinned checkouts if each command uses its own verified inputs, working directory and output.
-Leave existing submissions in place.
+Follow [QD-2254](../../FINALIZE2.md#parallel-acceptance-checks-qd-2254) for parallel execution.
+Group compatible work without delaying independent starts. A single submission can cover several
+pinned checkouts if each command has its own verified inputs, working directory and output.
+Preserve submitted jobs and their position.
 
-Use one outer `check-run` and one `heavy-slot` for a finite group of heavy checks. Keep the normal
-compile gate for ordinary builds and focused tests. Reuse an existing batch runner when its checks
-match. Avoid nested slot requests. Keep separate turns when an installed command owns its own
-reservation or a later phase needs independent review. Release the slot before waiting for a service,
-another worker or new inputs.
+Keep `heavy-slot` around the checks that require it and the compile gate for ordinary builds and
+focused tests. Reuse a matching installed runner. Avoid nested reservations. Release any shared
+resource before waiting for new inputs, another worker or a service.
 
 Record each command, input pins, profile, selectors, logs, exit status and observed results. Collect
 all failures and continue independent work while safe. Identify checks that never ran and why. Stop
@@ -111,18 +109,11 @@ Use the package's nearest `go.mod` to choose the working directory. The CLI, `sm
 the pinned worktree. When a command fails before Go starts any tests, check the package path,
 keep the setup result and rerun the original selectors in the correct module.
 
-From the pinned sidecar directory with `T` set to the absolute tools directory,
-check the CLI cache command in both profiles.
-
-```sh
-(
-    cd cli || exit 1
-    result=0
-    "$T/lowgo" test -v -count=1 -run '^TestUrHarnessCacheLonger$' . || result=1
-    "$T/lowgo" test -v -count=1 -tags sidecar_testhooks -run '^TestUrHarnessCacheLonger$' . || result=1
-    exit "$result"
-)
-```
+For example, `TestUrHarnessCacheLonger` belongs to `cli/go.mod`. From the pinned `cli` directory
+run `"$T/lowgo" test -v -count=1 -run '^TestUrHarnessCacheLonger$' .` and the same test with
+`-tags sidecar_testhooks` concurrently. Use a [separate attempt](#a-check-that-outlives-the-terminal)
+for each profile. Check that the fixtures use separate temporary directories. `lowgo` sets
+`TMPDIR` itself, so a caller’s override cannot establish isolation.
 
 Confirm the named test passed in each log. Keep the other [acceptance checks](LANES.md#acceptance-checks)
 for the affected behavior.
@@ -333,7 +324,7 @@ Profile activity blocks a fresh direct launch, even for a different revision. Mi
 
 ### Heavy checks and installation
 
-The heavy job wrapper gives each pool its own admission queue. New callers reserve the next available slot in registration order. Registration ends as soon as the existing wrapper reserves a slot, so other jobs can use the remaining slots. The kernel releases a cancelled waiter's reservation. Existing processes from before installation finish independently. Slot limits, pressure checks and compile limits are unchanged.
+The heavy job wrapper gives each pool its own admission queue. New callers reserve the next available slot in registration order. Registration ends as soon as the existing wrapper reserves a slot, so other jobs can use the remaining slots. The kernel releases a cancelled waiter's reservation. Existing processes from before installation finish independently. Follow FINALIZE2 §9 for pool settings, pressure checks and compile limits.
 
 For an older installation, copy the current heavy-slot into a scratch directory and apply heavy-order.patch there using `patch -p0`. Verify the candidate with `FM1_TEST_TOOLS` set to that directory for test_heavy.py. Keep a backup of the current wrapper. Install heavy-order.py beside it in .stack/tools and replace the wrapper by atomic rename. Preserve the wrapper’s executable mode. The test runs on private slot files. It verifies order, cancellation, competing jobs, separate pools, command status and pressure handling.
 

@@ -134,11 +134,21 @@ release, account, provider, legal and hardware evidence separate.
     Check a running indexer with no new offers and compare the price warning when choosing a new seller.
 41. **Discovery after a watch failure.** Exercise upkeep and retry timers with the same deadline.
     Check the advertised service remains visible up to the host loss timeout and then disappears.
-42. **Older bookmarks.** Open the leaderboard with and without each supported tab on all screen sizes.
-    Check the resulting Account screen and the original performance limits.
+42. **Older bookmarks.** Check that desktop leaderboard links open the matching Account section.
+    At 780 CSS pixels and below, the store page must preserve the requested path and query.
+    Check both store links and the original performance limits.
 43. **OAuth deadlines.** Compare a reply just inside the configured bound with a late 401. The
     first keeps its status and ID. The second must leave the write uncertain without sending again.
     Check that caller cancellation during the body read takes precedence over a simultaneous timeout.
+44. **Team access.** Hold the API lock during a member read, then release it and repeat on the wrong
+    network. Verify both refusals leave the sign-in and target intact without issuing a request.
+45. **Child replies.** Start both children before releasing either response. Match each answer to its
+    own run and verify the parent receives both.
+46. **Recovery output.** Use synthetic recovery words distinct from the CLI status text. Verify
+    the binding and check that standard output reveals none of the chosen words.
+47. **Device replacement.** Refuse a confidential replacement requesting persistent disk. The pin
+    must stay unchanged. Then admit the same identity as an ordinary tagged device. Confirm the
+    pin advances, the admitted key matches and the capabilities are zero. Keep the original Store.
 
 The delivery queue can advance while checks run. A landing receipt proves local ancestry. Acceptance also
 requires matching inputs, both applicable profiles, the named checks and a reviewed result. Keep failures and

@@ -495,7 +495,7 @@ Refresh the board after each handoff and before resuming interrupted writes.
 
 ### 6.3 Capacity and recovery
 
-Follow §9 for lane capacity and verification streams. Keep one writer per track and one lander.
+Follow §9 for parallel checks and resource safeguards. Keep one writer per track and one lander.
 Prefer ready work that releases other tracks. A handoff keeps the same
 track, queue position, original evidence and reservations. Continue checks alongside independent work. Reconcile a lost result with
 the job's live state, logs, commit ancestry and receipts. Fix verified gaps and rerun affected checks.
@@ -601,9 +601,8 @@ QD-2007 protects each profile across revisions. A lost reporting process leaves 
 While the profile remains active or inspection is uncertain, preserve the logs and worktree and monitor them
 before any restart. A later writer may belong to a different attempt.
 
-Each shard takes a slot from its own heavy-slot pool, `tip` (2 slots, `ROOT/.stack/state/heavy-slots-tip`), so shards
-never wait behind the lanes and the lanes never wait behind them. Run all five. Only two test at once and the others
-queue, which is expected.
+Run all five shards. Each uses the `tip` pool through `heavy-slot`. Keep one live job per shard,
+including across revisions. See [QD-2254](#parallel-acceptance-checks-qd-2254) for admission and safeguards.
 
 A shard loops by itself: when the tip moves it tests the new tip, and it waits a minute between looks. **It exits 1
 on its first red** and writes:
@@ -651,9 +650,9 @@ place.
      `-toolexec`, and never set a `GOFLAGS` that drops it.
 2. **heavy-slot.** Run the heaviest jobs through `ROOT/.stack/tools/heavy-slot <command>`: landcheck, check's rules,
    whole-package tests of the sidecar or sdk root package, gomobile, AAR and Gradle builds.
-   - The live limit is in `state/heavy-slots` (normally 3, reduced to 2 under pressure), and only while the kernel's memory pressure is normal.
-   - The tip shards use their own pool of 2 (`HEAVY_POOL=tip`).
-   - The coordinator manages live slots.
+   - The coordinator sets both `state/heavy-slots` and `state/heavy-slots-tip` (`HEAVY_POOL=tip`)
+     to the operating system’s per-user process ceiling. Keep the wrappers and locks in place.
+   - The kernel's memory pressure must be normal for admission.
 3. **mem-guard**, the emergency backstop. It watches Go `compile` processes, and:
    - it lets at most 3 big ones (over 3 GB) and 9 in all run at once, pausing newer ones with SIGSTOP (state `T` in
      `ps`) and resuming them in order;
@@ -662,21 +661,26 @@ place.
    Every action is a line in `ROOT/.stack/state/mem-guard.log`. Never send SIGCONT yourself. A paused compile does not
    use up `go test -timeout`, but it does use up an outer `timeout` wrapper.
 
-**How much to run at once.** On the normal schedule, use only the capacity the coordinator has released
-within the live limits above. A previous run of 30 lanes, the lander, five shards and two fix runs left
-about 15 GB free on the internal disk due to swap. The 1-minute load sat at 14-16.
+### Parallel acceptance checks (QD-2254)
 
-Use the reduced schedule if swap is high, mem-guard.log shows long compile pauses or the internal disk
-has less than 10 GB free.
+Run all ready independent checks and test profiles concurrently, including during delivery.
+Apply no test-count limit per task, lane or pool. Keep one owner per change. Preserve submitted
+work, installed commands, access requirements, selectors and all final suites. Confirm actual starts,
+pressure, disk space and failures against the live jobs, wrappers and locks. Correct scheduling
+errors without relaunching an existing job.
 
-- Keep at most 20 lanes active, with one serial verification stream per lane.
-- The coordinator lowers `state/heavy-slots` to 2.
-- Don't start new big builds by hand.
+Freeze inputs and isolate writes, fixtures, temporary directories and logs. Reserve a shared
+service or fixture exclusively when required. Isolate timing measurements. Keep each failure’s
+[repair trials](handoff/fm1/LANES.md#repair-cycle-qd-2201) consecutive per profile before broader
+checks. Wait for the relevant jobs before changing their checkout, advancing dependent work or
+publishing results. Keep separate receipts in plan order with pins, command, profile, selector,
+log and exit. Reconcile failures, unrun checks and actual coverage against the original plan.
 
-Never raise the compile limits without asking the owner.
-
-Avoid needless compiles: test by package with `-run`; don't build both profiles of the root package at the same time
-from one item; don't run `go test ./...` in the sidecar repo yourself (the shards do).
+**Build and pressure safeguards.** Keep the compile limits above. If swap is high, mem-guard
+reports long compile pauses or internal disk space drops below 10 GB, avoid starting new big builds
+by hand and check the safeguards. Never raise compile limits without asking the owner.
+For build-only work on one item, build the two root profiles separately. Use `-run` for focused
+tests. Leave the full sidecar module suite to the shards.
 
 ### Repeated acceptance checks (QD-2251)
 
@@ -726,7 +730,7 @@ A single process with `-test.count=3` cannot establish them.
 
 Plan [compatible batches](handoff/fm1/README.md#batch-ready-checks-qd-2248) before submission.
 Move builds or vet outside a service reservation only when independent of its setup and ordering.
-Keep installed checks, service wrappers, claims, FIFO order and capacity limits. Map every original
+Keep installed checks, service wrappers, claims, FIFO order and resource safeguards. Map every original
 check to its inputs, results and members across both parts. Run any missing coverage.
 
 The independent reviewer can check sealed inputs and finished members while tests run. Before

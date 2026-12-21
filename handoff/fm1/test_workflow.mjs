@@ -582,7 +582,7 @@ test('a replacement candidate gets early checks and a complete independent recov
 })
 
 const pendingReview = {...done, verification: [{track: 'child', receipt: 'land-batch-1', cursor: 'a'.repeat(64)}]}
-const uncovered = {status: 'ready', owner: args.lane, idle: true, transition: 'child-plain/request-1', evidence: 'assigned idle slot and unreplayed fixture'}
+const uncovered = {status: 'ready', owner: args.lane, idle: true, transition: 'child-plain/request-1', evidence: 'assigned independent check and unreplayed fixture'}
 const activeReview = {status: 'running', owner: args.lane, idle: false, transition: '', evidence: 'attempt is active'}
 
 test('a drained lane resumes assigned verification without repeating delivery or unchanged work', async () => {
@@ -593,7 +593,10 @@ test('a drained lane resumes assigned verification without repeating delivery or
   assert.equal(result.verification.length, 1)
   assert.equal(result.verification[0].after, activeReview)
   assert.match(calls[1].prompt, /Read only.*--json --verification.*land-batch-1/)
+  assert.match(calls[1].prompt, /independent work with no matching assigned or active job/)
+  assert.doesNotMatch(calls[1].prompt, /released slot/)
   assert.match(calls[2].prompt, /Resume only.*child.*QD-2202/)
+  assert.match(calls[2].prompt, /QD-2254.*independent checks and profiles concurrently/)
   assert.ok(calls.every(c => c.effort === 'low'))
   assert.match(calls[2].prompt, /Sol 6\.2 low/)
   assert.match(calls[2].prompt, /Astra/)

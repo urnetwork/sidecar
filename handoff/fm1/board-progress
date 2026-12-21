@@ -589,10 +589,11 @@ test and fixture authoring and resolving conflicts. Select each profile explicit
 If the host cannot run the requested profile,
 disclose the limitation and delegate through the coordinator. Preserve the existing writer, job
 position, reservations and evidence. A role grants no new claim, slot or acceptance authority.
-Verify exposed interfaces or pinned private projections before using them. Keep independent
-work moving during long checks. Follow FINALIZE2 §9 for the current normal or reduced schedule.
-Stay within released capacity, heavy-slot and compile limits. Apply recommendations and relay
-decisions for the ledger and design.
+Verify exposed interfaces or pinned private projections before using them. Follow FINALIZE2 §9
+(QD-2254). Run all ready independent checks and test profiles concurrently, including during
+delivery. Keep heavy-slot, compile limits and pressure safeguards. Isolate shared fixtures and
+timing measurements. Respect dependencies and never relaunch an existing job. Apply recommendations
+and relay decisions for the ledger and design.
 
 Acceptance
 Under QD-2204 and QD-2205 the sole lander merges prepared queued work locally in FIFO order,
