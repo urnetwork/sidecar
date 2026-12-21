@@ -258,8 +258,8 @@ func defaultCheckSettings() *checkSettings {
 		sidecarHttpGoalSlipRecorded:   false,
 		iosMinimumVersion:             "16.0",
 
-		// ur.io's page Worker's leg (§18.10; owner decision 794), from the full PLAN-M13-01 measurement (QD-2158)
-		sidecarPageMaxByteCount:       134607766,
+		// Full ur.io page Worker measured after integration (§18.10, owner decision 794, QD-2252).
+		sidecarPageMaxByteCount:       151136471,
 		sidecarPageGateMarginPercent:  10,
 		sidecarPageLinkerFlags:        "-s -w",
 		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",
