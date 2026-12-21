@@ -54,6 +54,14 @@
 //     from the senders it trusts (FakeBtauthSigner, the broker's K_P) and refusing what it cannot check, serving the
 //     model the script names, streaming, signing engy-like receipts over the request's hash under its own key,
 //     answering usage lookups by nonce or body hash in three states, and refusing a call its account cannot cover.
+//   - provider_tee.go, provider_tee_invoke.go and provider_records.go, FakeInferenceProvider's TEE half (ServeTee,
+//     CTEST-M15-01): Chutes, or a second TEE provider under a slug of its own, serving models from attested instances
+//     over the documented API: evidence for the device's nonce, an instance list with one-use nonces that expire on the
+//     clock, and an invoke that opens the sealed request and seals its scripted answer, by an envelope written apart
+//     from INFER's; faults per instance (FakeInstanceFault, FakeTeeFault, FakeGpuFault) and per answer (FakeTeeTamper),
+//     each counted where it acted; and the provider's usage records (FakeUsageRecords). Buffered calls alone.
+//   - fake_net.go, FakeEvidenceNet: the hosts of several of these fakes as one network, which is the broker's tunnel
+//     dialer, a device's own TLS and an HTTP client, every dial recorded and any host cut off on demand.
 //   - seller_bill.go, FakeSellerBill: a TEE seller's monthly bill (entry 25 §50.11, D-CACHE-25; CACHE-20), the export
 //     computeservice's cached-price check reads, each model's cached tokens billed for a month at the price a million a
 //     test chooses; a month not yet closed, a failing export and a seller that sends no such bill; every read recorded,
@@ -87,6 +95,9 @@
 //     vTPM (FakeVtpm) with its report, quote and credential activation; and §18's negative vectors as options of one
 //     quote or report (FakeTeeFault). Verifier is ATTEST's front door over it. On every leg but js, where ATTEST links no
 //     CPU verifier; FakeEnclaveProvider with it.
+//   - tee_gpu.go, FakeTeeEvidence's NVIDIA half: a machine's GPU evidence (GpuEvidence) and an NRAS that verifies it and
+//     answers signed tokens under a test root (ApplyGpuPolicy), with faults of the GPU (FakeGpuFault) and of NRAS's own
+//     answer (FakeNrasFault).
 //   - enclave_provider.go, enclave_provider_guest.go and enclave_provider_setup.go, FakeEnclaveProvider: an enclave
 //     provider and its VMs (§11.3, §11.6, §11.7): the reference provider's API as PROV's reference adapter speaks it
 //     (computeservice.ComputeEnclaveSide), over VMs that boot in process on the test's clock, TDX or SEV-SNP, in each of

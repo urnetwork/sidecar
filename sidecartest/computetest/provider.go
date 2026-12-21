@@ -2,7 +2,7 @@
 // direct path, §4.6, §10.4): engy- and SayGM-like providers without a TEE, for INFER, PROV, BAL and GW, each one
 // OpenAI-compatible host over TLS under the computetest test authority (fake_https.go), on loopback, on the test's
 // clock. This file holds the provider, its models, its script and what it recorded; provider_direct.go serves the
-// direct path's routes. The TEE half is CTEST-M15-01's.
+// direct path's routes, and provider_tee.go the TEE half's (ServeTee, CTEST-M15-01).
 //
 //	auth       btauth/1 on every paid route (the Subtensor guide's signed requests, as the research notes quote it):
 //	           the six X-Bittensor-* headers over the eight lines, from a sender the fake trusts with its scheme fixed
@@ -75,6 +75,10 @@ const (
 	FakeInferenceProviderEngy FakeInferenceProviderKind = "engy"
 	// SayGM (SN28): btauth/1, a signed balance read, no receipt and no lookup until it documents one (PROV-M12-03).
 	FakeInferenceProviderSaygm FakeInferenceProviderKind = "saygm"
+	// Chutes (SN64): TEE instances behind its E2E API (ServeTee).
+	FakeInferenceProviderChutes FakeInferenceProviderKind = "chutes"
+	// A TEE provider without a subnet, paid directly (§4.7's Partner P); ServeTee gives it its slug.
+	FakeInferenceProviderTee FakeInferenceProviderKind = "tee"
 )
 
 // btauth/1's schemes as the eight lines name them: identifiers of the format.
@@ -398,6 +402,12 @@ func NewFakeInferenceProvider(args *FakeInferenceProviderArgs) (*FakeInferencePr
 		if netuid == 0 {
 			netuid = 28
 		}
+	case FakeInferenceProviderChutes:
+		if netuid == 0 {
+			netuid = 64
+		}
+	case FakeInferenceProviderTee:
+		// paid directly, with no subnet
 	default:
 		return nil, fmt.Errorf("%w: kind %q", ErrFakeProviderInvalid, kind)
 	}
