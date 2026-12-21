@@ -27,7 +27,7 @@ var pageWorkerFixtures = map[string][]string{
 		"calendar_caldav_test.go", "calendar_component_test.go", "calendar_google_test.go",
 		"calendar_http_test.go", "calendar_ics_test.go", "calendar_oauth_dispatch_test.go",
 		"calendar_reconcile_test.go", "calendar_tool_write_test.go", "calendar_tools_test.go",
-		"fetch_get_test.go", "infer_direct_test.go", "oauth_client_test.go",
+		"fetch_get_test.go", "infer_direct_test.go", "oauth_action_test.go", "oauth_client_test.go",
 		"oauth_disconnect_test.go", "oauth_egress_test.go", "oauth_flow_test.go",
 		"oauth_here_test.go", "oauth_listener_js_test.go", "oauth_page_test.go",
 		"oauth_request_attached_test.go", "oauth_service_call_test.go", "oauth_strict_test.go",
