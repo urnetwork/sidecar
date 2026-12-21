@@ -89,6 +89,7 @@ point for a local check. A passing local check does not establish a live result.
 | Android compute offers | Open a running indexer without new offers. Then choose a new machine with verified prices. | Check existing terms and explicit seller selection in `ComputeTierScreenshotTest.kt`. |
 | Bridge host loss | Hold the first watch response, drop the host and let upkeep coincide with a retry. | Run `TestBridgeDiscoveryHostLostAfterItsTimeout` at the root in both profiles. Check the exact view before withdrawal. |
 | Leaderboard bookmarks | Open `/app/leaderboard`, then try `?tab=points` and `?tab=data`. | Check Account on all three screens with the site’s `visual-parity.mjs`. |
+| OAuth service deadline | Advance the synthetic clock to the deadline while the timer callback is pending. Delay the headers, then the body in a separate call. Restart and retry an approved write. | At the root, run `TestHumanInputServiceDeadlinePending`, `TestServiceCallDeadlineLateBody` and `TestServiceComponentDeadlineNeverResent`. Check for a timeout, no private input in events and a single send across the retry. |
 
 Run service tests only in the isolated environment described in [FINALIZE2](FINALIZE2.md#1-hard-rules-break-none-of-these).
 Use the [delivery guide](handoff/fm1/LANES.md#acceptance-checks) for profile and receipt requirements. In a report,

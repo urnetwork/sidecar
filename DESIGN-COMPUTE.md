@@ -23580,6 +23580,8 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 
 - **QD-2250 · Recovering interrupted deliveries and checks (§22, QD-1999, QD-2007, QD-2204 and QD-2249).** Resume the original batch only when its durable records account for every claim and completed member in order. Allocate a new number only for a proven unassigned group. Reconcile conflicting evidence before writing. Retain failed launches as unsuccessful attempts and verify replacements. Confirm that an interrupted command and its descendants have stopped before replay or acceptance. Local ancestry releases source dependencies. Require a matching independent review for acceptance of a local landing and preserve established verified outcomes.
 
+- **QD-2251 · Repeated acceptance checks (§22, QD-1993, QD-2201, QD-2248 and QD-2249).** For eligible focused trials, build once through `lowgo` per frozen package and profile. Verify the binary, inputs, working directory and settings for every fresh process. Require a separate uncached execution, log, exit and named result for each selector and repetition in order. Move independent work outside service reservations only with equivalent coverage. Review sealed inputs and completed members while checks run. Before independent acceptance recheck live dependencies and reconcile every member against the original plan and final evidence. Keep mandatory commands, installed checks, claims and resource limits. See [FINALIZE2 §9](FINALIZE2.md#repeated-acceptance-checks-qd-2251).
+
 ## Appendix C. Glossary
 
 | Term | Meaning |
