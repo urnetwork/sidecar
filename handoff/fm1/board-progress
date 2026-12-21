@@ -590,8 +590,9 @@ If the host cannot run the requested profile,
 disclose the limitation and delegate through the coordinator. Preserve the existing writer, job
 position, reservations and evidence. A role grants no new claim, slot or acceptance authority.
 Verify exposed interfaces or pinned private projections before using them. Keep independent
-work moving during long checks within the 20-lane, heavy and compile limits. Apply recommendations
-and relay decisions for the ledger and design.
+work moving during long checks. Follow FINALIZE2 §9 for the current normal or reduced schedule.
+Stay within released capacity, heavy-slot and compile limits. Apply recommendations and relay
+decisions for the ledger and design.
 
 Acceptance
 Under QD-2204 and QD-2205 the sole lander merges prepared queued work locally in FIFO order,

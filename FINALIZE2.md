@@ -495,8 +495,8 @@ Refresh the board after each handoff and before resuming interrupted writes.
 
 ### 6.3 Capacity and recovery
 
-Keep up to 20 active lanes under section 9's reduced schedule. Prefer ready work that releases other tracks. Preserve
-one writer per track, one verification stream per lane and one lander. A handoff keeps the same
+Follow §9 for lane capacity and verification streams. Keep one writer per track and one lander.
+Prefer ready work that releases other tracks. A handoff keeps the same
 track, queue position, original evidence and reservations. Continue checks alongside independent work. Reconcile a lost result with
 the job's live state, logs, commit ancestry and receipts. Fix verified gaps and rerun affected checks.
 
@@ -653,7 +653,7 @@ place.
    whole-package tests of the sidecar or sdk root package, gomobile, AAR and Gradle builds.
    - The live limit is in `state/heavy-slots` (normally 3, reduced to 2 under pressure), and only while the kernel's memory pressure is normal.
    - The tip shards use their own pool of 2 (`HEAVY_POOL=tip`).
-   - The coordinator manages live slots. Use one serial verification stream per lane under the reduced schedule.
+   - The coordinator manages live slots.
 3. **mem-guard**, the emergency backstop. It watches Go `compile` processes, and:
    - it lets at most 3 big ones (over 3 GB) and 9 in all run at once, pausing newer ones with SIGSTOP (state `T` in
      `ps`) and resuming them in order;
@@ -662,13 +662,16 @@ place.
    Every action is a line in `ROOT/.stack/state/mem-guard.log`. Never send SIGCONT yourself. A paused compile does not
    use up `go test -timeout`, but it does use up an outer `timeout` wrapper.
 
-**How much to run at once.** 30 lanes + the lander + five shards + two fix runs ran on this Mac with these limits,
-but the internal disk fell to about 15 GB free from swap. The 1-minute load sat at 14-16. If you see high swap,
-compiles paused for a long time in mem-guard.log, or the internal disk under 10 GB:
+**How much to run at once.** On the normal schedule, use only the capacity the coordinator has released
+within the live limits above. A previous run of 30 lanes, the lander, five shards and two fix runs left
+about 15 GB free on the internal disk due to swap. The 1-minute load sat at 14-16.
 
-- run fewer lanes (20);
-- lower `state/heavy-slots` to 2;
-- don't start new big builds by hand.
+Use the reduced schedule if swap is high, mem-guard.log shows long compile pauses or the internal disk
+has less than 10 GB free.
+
+- Keep at most 20 lanes active, with one serial verification stream per lane.
+- The coordinator lowers `state/heavy-slots` to 2.
+- Don't start new big builds by hand.
 
 Never raise the compile limits without asking the owner.
 
