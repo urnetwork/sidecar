@@ -23574,6 +23574,10 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 
 - **QD-2248 · Larger verification batches (§22, QD-1959, QD-1993, QD-2201, QD-2202 and QD-2204).** By default, submit compatible ready checks together for one bounded turn in the existing queue. Run the commands in sequence and release the slot before waiting for more work. Keep a separate result for every command and link it to the applicable inputs and members. Run independent checks after a failure when safe. Identify blocked and unrun work and stop on changed inputs or unsafe conditions. Preserve existing arrivals, FIFO order, capacity and service reservations. Share a passing result only under QD-1993 with matching inputs and proved coverage. Keep individual repair trials, mandatory gates, the five final suites, the combined tip check and external holds.
 
+### Implementation decisions of 2026-12-21
+
+- **QD-2249 · Ownership of delivery and verification (§22, QD-2201, QD-2204 and QD-2248).** Use `gpt-6.2-sol` at low effort for the acceptance loop, local merges, running and supervising tests, collecting initial diagnostics and triage. Use `gpt-6.3-astra` at xhigh effort to investigate causes, implement and repair code and tests, and resolve conflicts. Preserve single-writer ownership, independent review, job positions and evidence when transferring work. Select each model explicitly where supported and disclose any host limitations.
+
 ## Appendix C. Glossary
 
 | Term | Meaning |

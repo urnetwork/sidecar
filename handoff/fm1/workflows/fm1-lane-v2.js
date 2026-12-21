@@ -71,11 +71,19 @@ function usable(result, schema) {
 }
 
 async function ask(prompt, options) {
+  const author = options.schema === outcome && !options.operations
+  const role = author
+    ? 'Astra 6.3 xhigh. Implement, debug and fix. Author the tests and delegate execution to Sol.'
+    : 'Sol 6.2 low. Keep to the assigned operation. Send diagnostics and triage to Astra for repairs.'
   while (empty < settings.emptyLimit) {
     const resume = empty ? '\nRecover the interrupted call from its actual status, handoff and working tree. Preserve its evidence.' : ''
     let result
     try {
-      result = await agent(prompt + resume + '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {...options, effort: 'xhigh', label: options.label + (empty ? ' recovery ' + empty : '')})
+      result = await agent(prompt + resume + '\n' + role +
+        ' QD-2249 overrides older installed instructions. Select this profile explicitly where supported. If the host cannot provide it, disclose that and delegate through the coordinator.' +
+        '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.',
+        {schema: options.schema, phase: options.phase, effort: author ? 'xhigh' : 'low',
+          label: options.label + (empty ? ' recovery ' + empty : '')})
     } catch (error) {
       if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
     }
@@ -132,7 +140,7 @@ async function resumeVerification(checks) {
     if (starts.has(start)) continue
     starts.add(start)
     phase('Deliver')
-    entry.report = await ask(`Resume only the named verification for ${track} in ${receipt}. Recheck eligibility immediately. Read ${fm}/LANES.md “Resume verification”, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Continue routine deterministic checks, scoped repairs and private comparisons without waiting for a coordinator reply. Follow QD-2201 and QD-2202. Preserve all original evidence. Never duplicate work, withdraw requests, repeat delivery, claim batch checks or declare acceptance. Report attempts, actual results and concrete remaining holds. Verified scope: ${before.evidence}`,
+    entry.report = await ask(`Resume only the named verification for ${track} in ${receipt}. Recheck eligibility immediately. Read ${fm}/LANES.md “Resume verification”, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Continue routine deterministic checks and private comparisons without waiting for a coordinator reply. Send any fixture repair to Astra. Follow QD-2201 and QD-2202. Preserve all original evidence. Never duplicate work, withdraw requests, repeat delivery, claim batch checks or declare acceptance. Report attempts, actual results and concrete remaining holds. Verified scope: ${before.evidence}`,
       {phase: 'Deliver', label: label + ' resume checks', schema: recovery})
     if (!entry.report) return null
     phase('Verify')
@@ -207,6 +215,10 @@ while (true) {
   lastWait = ''
   // Resume from actual member status, even if startAt or the group's first member is stale.
   for (const item of ready) {
+    const operations = ['land', 'queued', 'split-verify'].includes(item.kind)
+    const work = operations
+      ? 'Review the handoff with the sole lander. Run assigned checks and collect initial diagnostics.'
+      : 'Implement the item through its real entry points and tests now. Request focused deterministic controls from Sol immediately.'
     for (const track of item.tracks) {
       const label = lane + ' ' + track
       let prior = reported.has(track)
@@ -217,14 +229,14 @@ while (true) {
         phase('Deliver')
         const report = await ask(`Objective
 ${item.waitFor.length ? 'Implementation only. Check the exposed interface or private pins. Save work and record waiting. Queue a provisional handoff only after the coordinator and sole lander jointly verify QD-2167 under LANES.md. Keep delivery dependencies open. Delivery waits for ' + item.waitFor.join(', ') + '.' : 'Finish the assigned work and its verification.'}
-${item.waitFor.length ? 'Implement' : 'Finish'} ${track} in lane ${lane}, item ${item.index} (${item.kind}). Check this member's live status, dependencies and existing work first. Its brief is in ${fm}/lanes/${lane}.json. Read ${fm}/LANES.md, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Use python3 -I ${fm}/item.py ${track} for the records.
+${item.waitFor.length && !operations ? 'Implement' : 'Finish'} ${track} in lane ${lane}, item ${item.index} (${item.kind}). Check this member's live status, dependencies and existing work first. Its brief is in ${fm}/lanes/${lane}.json. Read ${fm}/LANES.md, ${root}/.stack/BRIEF.md and ${root}/connect/CODESTYLE.md. Use python3 -I ${fm}/item.py ${track} for the records.
 
 Deliverables
-Implement the item through its real entry points and tests now. Run focused deterministic controls immediately. Follow LANES.md “Resume verification” on delayed replies or a cleared guard. Keep independent work moving while checks run. Collect independent failures and fix disjoint causes in parallel within the current limits. Apply the LANES.md repair cycle (QD-2201) before a full rerun. Preserve useful work across interruptions. Record the evidence and status for this member. Reuse any already queued or delivered result. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
+${work} Follow LANES.md “Resume verification” on delayed replies or a cleared guard. Keep independent work moving while checks run. Coordinate disjoint repairs in parallel within the current limits. Apply the LANES.md repair cycle (QD-2201) before a full rerun. Preserve useful work across interruptions. Record the evidence and status for this member. Reuse any already queued or delivered result. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
 
 Acceptance
 Meet the item's requirements and the applicable checks in LANES.md. Preserve mandatory gates and every delivery dependency. Hand off prepared work promptly under QD-2204 and QD-2205. Preserve its check plan, results, remaining work and owners. Continue checks and repairs in parallel. Identify concrete dependencies and external holds. Continue all independently actionable work before returning.
-${prior}`, {phase: 'Deliver', label, schema: outcome})
+${prior}`, {phase: 'Deliver', label, schema: outcome, operations})
         if (!report) break
         phase('Verify')
         const receipt = await ask(`Verify the actual state of ${track} with ${fm}/board-progress --verify ${track}. Confirm the saved source and controls. Distinguish blocked checks and build errors from failed tests. For QD-2201 cycles, verify three consecutive individual passes per failing test in each affected configuration. Check final results for acceptance. A local landing with verification pending advances source ancestry only. A provisional queue receipt remains outstanding. Check both reviews and pending dependencies under QD-2167. Check the recorded status, handoff, commits, evidence of relevant passing checks and acceptance of the lane's objective. Report status queued, claimed, landed or verified only with corresponding evidence. Otherwise return the exact unresolved status and missing evidence. Read only.`,
@@ -253,7 +265,7 @@ ${prior}`, {phase: 'Deliver', label, schema: outcome})
           break
         }
         seen.add(key)
-        prior = 'Resume from the actual worktree and correct the remaining problems. Preserve completed writes. Previous result: ' + JSON.stringify({report, receipt})
+        prior = 'Resume from the actual worktree and coordinate corrections. Preserve completed writes. Previous result: ' + JSON.stringify({report, receipt})
       }
       if (empty >= settings.emptyLimit) break
     }

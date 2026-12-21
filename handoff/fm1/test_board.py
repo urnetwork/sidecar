@@ -64,7 +64,7 @@ class BoardTest(unittest.TestCase):
         self.assertIn("move", next_task["message"])
 
     def test_legacy_launch_inherits_model(self):
-        """Legacy scripts use the host model and never downgrade evidence reviews."""
+        """The legacy lane entry point keeps its existing arguments."""
         [launch] = [json.loads(line.split(": ", 1)[1])
                     for line in self.dispatch("--launch").splitlines() if "open items)" in line]
         self.assertNotIn("model", launch)
@@ -72,19 +72,42 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(launch["lane"], "02-active")
 
     def test_codex_special_roles(self):
-        """The same model and common instructions reach every dedicated role."""
-        for role in ("lander", "fold", "server", "android", "tip-0640", "tip-0710", "tip-1200"):
+        """Merges and acceptance use Sol, while folds and repairs use Astra."""
+        operations = ("lander", "server", "android", "verifier", "acceptance")
+        for role in (*operations, "fold", "tip-0640", "tip-0710", "tip-1200"):
             [task] = json.loads(self.dispatch("--codex", "--role", role))
-            self.assertEqual(task["model"], "gpt-6.3-astra")
-            self.assertEqual(task["reasoning_effort"], "xhigh")
+            profile = ("gpt-6.2-sol", "low") if role in operations else ("gpt-6.3-astra", "xhigh")
+            self.assertEqual((task["model"], task["reasoning_effort"]), profile, role)
             self.assertIn("BRIEF.md", task["message"])
             self.assertIn("LANES.md", task["message"])
             self.assertIn("connect/CODESTYLE.md", task["message"])
-            self.assertIn("workflows/", task["message"])
+            if role not in ("verifier", "acceptance"):
+                self.assertIn("workflows/", task["message"])
+            self.assertIn("independent", task["message"])
+            self.assertIn("triage", task["message"])
+            self.assertIn("conflicts", task["message"])
+
+    def test_codex_delivery_and_mixed_lane(self):
+        """Only ready source work needs a writer, and a lane still has one assignment."""
+        for kind in ("land", "queued", "split-verify"):
+            self.lane("02-active", [dict(track="child", kind=kind),
+                                    dict(track="move", kind="component", waitFor=["child"])])
+            [operation] = json.loads(self.dispatch("--codex", "--lane", "02-active"))
+            self.assertEqual((operation["model"], operation["reasoning_effort"]), ("gpt-6.2-sol", "low"))
+            self.assertNotIn("Implement ready code", operation["message"])
+            self.assertNotIn("Queue eligible", operation["message"])
+            [legacy] = [json.loads(line.split(": ", 1)[1])
+                        for line in self.dispatch("--launch").splitlines() if "open items)" in line]
+            self.assertEqual(legacy["effort"], "low")
+            self.lane("02-active", [dict(track="child", kind=kind), dict(track="move", kind="component")])
+            [mixed] = json.loads(self.dispatch("--codex"))
+            self.assertEqual((mixed["model"], mixed["reasoning_effort"]), ("gpt-6.3-astra", "xhigh"))
+            self.assertIn("move", mixed["message"])
+            self.assertIn("Sol handoff: child", mixed["message"])
 
     def test_reporting_in_every_assignment(self):
         """Every Codex role keeps private evidence and relays material changes."""
-        for role in ("", "lander", "fold", "server", "android", "tip-0640", "tip-0710", "tip-1200"):
+        for role in ("", *runpy.run_path(str(directory / "board-progress"))["ROLES"]):
             options = ["--role", role] if role else []
             [task] = json.loads(self.dispatch("--codex", *options))
             for phrase in ("long interruptible waits", "changed blockers", "full evidence on disk",
@@ -343,6 +366,7 @@ class BoardTest(unittest.TestCase):
         [task] = json.loads(self.dispatch("--codex"))
         self.assertEqual(json.loads(self.dispatch("--lane", "01-old"))["verification"], [])
         self.assertEqual(task["task_name"], "fm1_02_active")
+        self.assertEqual((task["model"], task["reasoning_effort"]), ("gpt-6.2-sol", "low"))
         self.assertIn("child (land-batch-1)", task["message"])
         self.assertNotIn("Queue eligible", task["message"])
         self.assertNotIn("extra", task["message"])
@@ -375,6 +399,10 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(snapshot["verification"]["pending"], ["child"])
         self.assertEqual(snapshot["verification"]["supplemental"], ["extra"])
         self.assertIn("move", self.dispatch("--ready"))
+        [mixed] = json.loads(self.dispatch("--codex"))
+        self.assertEqual((mixed["model"], mixed["reasoning_effort"]), ("gpt-6.3-astra", "xhigh"))
+        self.assertIn("Sol handoff: child (land-batch-1)", mixed["message"])
+        self.assertIn("Never reland", mixed["message"])
         self.assertIn("1 board, 1 supplemental", self.dispatch("--bar", "--verification"))
         self.assertEqual(self.dispatch("--verify", "child").strip(), "child landed")
         self.assertEqual(self.dispatch("--ready"), self.dispatch("--ready", "--verification"))

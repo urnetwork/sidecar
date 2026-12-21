@@ -7,28 +7,28 @@ export const roles = {
     phase: 'Land',
     description: 'Verify and land Android and localizations against the merged SDK.',
     tracks: {
-      'main-merge-android-1216': `Read FINALIZE2 §§3.3,12 and the track's BLOCKED.md and KNOWN-REDS.md. Resume the RouteLookupTest.kt changes and preserve the theme intent. Keep Android and localization together. Compare root tests to the pinned baseline. Build the merged SDK AAR. Run offline :app:testGithubDebugUnitTest, :app:assembleGithubDebug and :app:compilePlayDebugKotlin under heavy-slot. Separate QD-1717 baseline failures and identify missing artifacts. Confirm the server merge before landing. Verify both repo heads.`,
+      'main-merge-android-1216': `Read FINALIZE2 §§3.3,12 and the track's BLOCKED.md and KNOWN-REDS.md. Have Astra finish the RouteLookupTest.kt changes and preserve the theme intent. Keep Android and localization together. Compare root tests to the pinned baseline. Build the merged SDK AAR. Run offline :app:testGithubDebugUnitTest, :app:assembleGithubDebug and :app:compilePlayDebugKotlin under heavy-slot. Separate QD-1717 baseline failures and identify missing artifacts. Confirm the server merge before landing. Verify both repo heads.`,
     },
   },
   'main-merge-1216': {
     phase: 'Merge',
     description: 'Finish the remaining server merge against the pinned main commits.',
     tracks: {
-      'main-merge-server-1216': `Read FINALIZE2 §§3.3,12, checks2.sh and the previous logs in track scratch. Preserve the pinned main commits sn aa44b5ec0c and server 7c5b372e05. Resolve conflicts, update callers and regenerate shared files. Preserve the toolchain and release lock. Build, vet and run affected tests in both profiles on the merged graph including sidecar. Check all of sn on Linux and the supported Darwin graph. Verify pinned ancestry and justify platform exclusions and baseline failures in KNOWN-REDS.md (QD-1486).`,
+      'main-merge-server-1216': `Read FINALIZE2 §§3.3,12, checks2.sh and the previous logs in track scratch. Preserve the pinned main commits sn aa44b5ec0c and server 7c5b372e05. Have Astra resolve conflicts and update callers. Regenerate shared files. Preserve the toolchain and release lock. Build, vet and run affected tests in both profiles on the merged graph including sidecar. Check all of sn on Linux and the supported Darwin graph. Verify pinned ancestry and justify platform exclusions and baseline failures in KNOWN-REDS.md (QD-1486).`,
     },
   },
   'tip-fix-0640': {
     phase: 'Fix',
     description: 'Verify the reviewed program_team iOS extension seam and closure.',
     tracks: {
-      'ios-leg-program-team-seam': `Follow QD-1932 and DESIGN-DETAILS 4.2.3 for program_team.go, its source documents and the extension's closed refusal. Coordinate a joint landing with the rules track when applicable. Verify fixed-point closure with the list unchanged. Run TestLegs and IosExtension, both native profiles, fast rules and full landcheck.`,
+      'ios-leg-program-team-seam': `Follow QD-1932 and DESIGN-DETAILS 4.2.3 for program_team.go, its source documents and the extension's closed refusal. Coordinate a joint landing with the rules track when applicable. Verify fixed-point closure with the list unchanged. Have Sol run TestLegs and IosExtension, both native profiles, fast rules and full landcheck.`,
     },
   },
   'tip-fix-0710': {
     phase: 'Fix',
     description: 'Finish SDK and connect merge repairs and check the generated clients.',
     tracks: {
-      'tip-reds-sdk-tail-0710': `Read main-merge-core-1216/KNOWN-REDS.md. Resolve mobile handle inventory and strict exports, the js/wasm test build, JavaScript OpenAPI generation and Apple size under trimpath. Preserve exported contracts and upstream tests. Run affected SDK tests, sdk/build, offline bind, js/wasm vet and test build, schema checks and the admin route comparison after the server merge. Update the known failures.`,
+      'tip-reds-sdk-tail-0710': `Read main-merge-core-1216/KNOWN-REDS.md. Resolve mobile handle inventory and strict exports, the js/wasm test build, JavaScript OpenAPI generation and Apple size under trimpath. Preserve exported contracts and upstream tests. Have Sol run affected SDK tests, sdk/build, offline bind, js/wasm vet and test build, schema checks and the admin route comparison after the server merge. Update the known failures.`,
     },
   },
   'tip-fix-1200': {
@@ -38,7 +38,7 @@ export const roles = {
       'tip-reds-root-tier-1200': 'Root storage, follower, tier, TLS publication, FS-97, FS-129 and EVS failures. Keep Community tests distinct from hosted fixtures.',
       'tip-reds-root-identity-1200': 'CloudRevoke, SupportSent, HostedSockets and P2pPair. Check identity reuse and route transitions. Coordinate shared fixtures with tier and module workers.',
       'tip-reds-check-rules-1200': 'TestMetadataListIsSection2sBlock, TestDeps, TestX9 and release rules. Check metadata, module graph and wire reservations against the actual merged pins. Include full landcheck.',
-      'tip-reds-sidecartest-1200': 'Bridge contract numbering and stream continuity. Repeat affected cases on plain, hooks and leak builds and retain failure counts.',
+      'tip-reds-sidecartest-1200': 'Bridge contract numbering and stream continuity. Have Sol repeat affected cases on plain, hooks and leak builds and retain failure counts.',
     },
   },
 }
@@ -58,8 +58,14 @@ async function deliver(tracks, stage) {
 
   // A lost write is always followed by an independent read.
   async function request(prompt, options) {
+    const repair = options.phase === 'Fix'
+    const role = repair
+      ? 'Astra 6.3 xhigh. Debug, repair and author regression tests. Give Sol the exact candidate for testing and landing.'
+      : 'Sol 6.2 low. Keep to the assigned operation. Send conflicts and defects to Astra with the evidence.'
     try {
-      return await agent(prompt + '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {...options, effort: 'xhigh'})
+      return await agent(prompt + '\n' + role +
+        ' QD-2249 overrides older installed instructions. Select this profile explicitly where supported. If the host cannot provide it, disclose that and delegate through the coordinator.' +
+        '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {...options, effort: repair ? 'xhigh' : 'low'})
     } catch (error) {
       if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
     }
@@ -75,7 +81,7 @@ Deliverables
 ${tracks[track]}${fixes}
 
 Acceptance
-Diagnose failures on current pins, correct the cause, check sibling paths and retest. Apply the individual checks for direct delivery in LANES.md. For prepared direct work coordinate guarded local track-land --merge with the sole lander under QD-2204. Keep the named pending record, rollback refs and exact pins. Record local ancestry and continue all required checks in parallel. Return commits, executed checks, evidence paths and exact holds.
+Sol runs checks on current pins, collects initial diagnostics and triages failures. Astra fixes causes and checks sibling paths. Sol retests. Apply the individual checks for direct delivery in LANES.md. For prepared direct work coordinate guarded local track-land --merge with the sole lander under QD-2204. Keep the named pending record, rollback refs and exact pins. Record local ancestry and continue all required checks in parallel. Return commits, executed checks, evidence paths and exact holds.
 ${correction}`, {phase: stage, label: track})))
 
     phase('Verify')

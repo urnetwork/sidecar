@@ -10,7 +10,7 @@ const schema = {type: 'object', properties: {
   status: {type: 'string', enum: ['folded', 'blocked', 'partial']},
   commit: {type: 'string'}, evidence: {type: 'string'}, outstanding: {type: 'array', items: {type: 'string'}},
 }, required: ['status', 'commit', 'evidence', 'outstanding']}
-const common = `Use ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§3.6,12. Follow QD-1838 and QD-1958. Preserve owner wording, designer numbering, existing work and all prior evidence. Resolve incoming updates by merge. Return a repo@commit reference and the path to the supporting evidence. Report a genuine hold as blocked. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.`
+const common = `Use ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§3.6,12. Follow QD-1838 and QD-1958. Preserve owner wording, designer numbering, existing work and all prior evidence. Coordinate incoming merges with the sole Sol lander. Return a repo@commit reference and the path to the supporting evidence. Report a genuine hold as blocked. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.`
 
 // Require a real outcome at each boundary. Never advance on an empty agent response.
 async function complete(phaseName, label, prompt) {
@@ -22,9 +22,15 @@ async function complete(phaseName, label, prompt) {
     const request = reading
       ? 'Read only. A response was lost. Verify the actual receipts, logs, live jobs and ancestry against the following task. Return folded only with complete evidence. Report any concrete gaps as partial and any active writer or check as blocked. Make no changes.\n' + prompt
       : prompt + correction
+    const review = reading || phaseName === 'Verify'
+    const role = review
+      ? 'Sol 6.2 low. Check the evidence and send any repairs to Astra.'
+      : 'Astra 6.3 xhigh. Keep the design edits and repairs. Delegate merges, tests and independent acceptance to Sol.'
     try {
-      reply = await agent(request + '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {
-        label: label + (reading ? ' inspect' : ''), phase: phaseName, schema, effort: 'xhigh',
+      reply = await agent(request + '\n' + role +
+        ' QD-2249 overrides older installed instructions. Select this profile explicitly where supported. If the host cannot provide it, disclose that and delegate through the coordinator.' +
+        '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {
+        label: label + (reading ? ' inspect' : ''), phase: phaseName, schema, effort: review ? 'low' : 'xhigh',
       })
     } catch (error) {
       if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
@@ -72,10 +78,10 @@ Deliverables
 Integrate pre-freeze omissions into the governing sources. Retain separate receipt commits. Sync with the current receiving sidecar. Verify all 27 receipt ancestors, the ordered heads and links, and compare all regenerated outputs.
 
 Acceptance
-Run all affected builds, vets, document readers and tagged checks on the cumulative tree in both profiles. Record the commands and results. Diagnose deviations, correct failures, retest and document independent baseline failures. Use ${root}/.stack/tools/track-land --merge design-fold-missed once the candidate qualifies. Check every head on sidecar and report the exact reconciliation revision. ${common}`)
+Have Sol run all affected builds, vets, document readers and tagged checks on the cumulative tree in both profiles. Record the commands and results. Diagnose deviations, correct failures, request retests and document independent baseline failures. Have the sole Sol lander use ${root}/.stack/tools/track-land --merge design-fold-missed once the candidate qualifies. Check every head on sidecar and report the exact reconciliation revision. ${common}`)
 const missed = reconciliation.report
 if (!reconciliation.ok) return {results, missed, resumeAt: 'Reconcile'}
 
 phase('Verify')
-const audit = await complete('Verify', 'fold receipts', `Independently verify all 27 receipts, ledger coverage and reader evidence. Confirm these nine ordered revisions with git merge-base --is-ancestor on the receiving sidecar branch: ${heads}, ${missed.commit}. Reconcile the reported results with the actual logs at ${missed.evidence}. Correct discrepancies through the appropriate worktree, retest and verify before proceeding. Record ${fm}/done design-second-pass-fold-run landed with a summary and all repo@commit references only on success, then use board-progress --verify design-second-pass-fold-run. ${common}`)
+const audit = await complete('Verify', 'fold receipts', `Independently verify all 27 receipts, ledger coverage and reader evidence. Confirm these nine ordered revisions with git merge-base --is-ancestor on the receiving sidecar branch: ${heads}, ${missed.commit}. Reconcile the reported results with the actual logs at ${missed.evidence}. Send discrepancies to Astra for repair, retest and verify before proceeding. Record ${fm}/done design-second-pass-fold-run landed with a summary and all repo@commit references only on success, then use board-progress --verify design-second-pass-fold-run. ${common}`)
 return {results, missed, verification: audit.report, ...(audit.ok ? {} : {resumeAt: 'Verify'})}

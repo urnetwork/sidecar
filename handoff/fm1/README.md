@@ -21,6 +21,8 @@ F=../.stack/scratch/lanes/fm1
 "$F/board-progress" --codex
 "$F/board-progress" --codex --lane 67-plans
 "$F/board-progress" --codex --role lander
+"$F/board-progress" --codex --role verifier
+"$F/board-progress" --codex --role acceptance
 "$F/board-progress" --open --launch
 "$F/board-progress" --lane 67-plans
 "$F/board-progress" --verify plan-m12-03
@@ -52,11 +54,18 @@ Older callers can still omit revisions. That form only enqueues the handoff and 
 
 ### Codex
 
-Use Astra 6.3 xhigh throughout this run. `board-progress --codex` prints a JSON array of candidate lane assignments for Codex. Each includes the model `gpt-6.3-astra`, reasoning effort `xhigh`, task name and self-contained instructions for a fresh context. The command reads the board and starts no jobs. A coordinator can apply a message to an existing worker with that profile or use the assignment fields when launching an authorized worker. Select one lane with `--lane <id>`. No scheduler, account changes, outside service or prior session journal is required.
+`board-progress --codex` prints one candidate per ready lane with the requested model, effort, task name and instructions. The command reads the board and starts no jobs. Select one lane with `--lane <id>`. Reuse the assigned worker with the required profile or pass the explicit model and effort to an authorized launch.
 
-1. Check current workers, logs and queue claims. Use one worker per active lane and one batch lander. Fill available capacity from ready lanes within FINALIZE2 §9. While the reduced schedule is active, use up to 20 lanes and a single verification stream in each.
+| Assignment | Codex profile |
+|---|---|
+| Local merge, acceptance, running or supervising tests, initial diagnostics and triage | `gpt-6.2-sol` at `low` |
+| Implementation, debugging, repairs, tests and fixture authoring, conflict resolution | `gpt-6.3-astra` at `xhigh` |
+
+Follow [QD-2249](LANES.md#work-ownership-qd-2249) even when installed copies still specify older profiles. In a mixed lane Astra takes ready implementation, including work available before delivery. Give the named Sol handoff to the assigned operator in the same lane. A lane with only delivery, queued work, split verification or pending checks ready goes to Sol. Keep outstanding verification with Sol after source delivery. Transfer live supervision directly and preserve every attempt.
+
+1. Check current workers, logs and queue claims. Use one writer per track and one batch lander. Fill available capacity from ready lanes within FINALIZE2 §9. While the reduced schedule is active, use up to 20 lanes and a single verification stream in each.
 2. Confirm scope, file ownership, dependencies in the notes and any linked brief, and each member's actual status before writing. A grouped item can have a finished first member. Work through its remaining members. Verify handoffs and continue without waiting for their landing.
-3. For a dedicated assignment select `--codex --role` with `lander`, `fold`, `server`, `android`, `tip-0640`, `tip-0710` or `tip-1200`. This explicit selection returns its brief even when the original work is complete. Use the named script as the procedure for the worker. Check existing receipt evidence and continue any pending verification without repeating a delivery.
+3. For a dedicated assignment select `--codex --role`. Sol handles `lander`, `server`, `android`, `verifier` and independent `acceptance`. Astra handles `fold`, `tip-0640`, `tip-0710` and `tip-1200`. The role brief is available even after delivery. Supply the exact assigned scope and use the referenced procedure where given. Check existing evidence and continue pending verification without repeating a delivery.
 4. The coordinator checks questions, unresolved receipts, shard failures and live resource limits, and assigns newly released work. After a lost reply, inspect the worktree, receipts and live jobs before any further writes. Correct failures, repeat the affected checks and return to previously blocked items as evidence changes.
 
 When no implementation remains, `--codex` can still propose a review for the current lane of a member with a valid pending landing. Check the existing worker before assigning anyone. Follow [Resume verification](LANES.md#resume-verification) on interruption or a delayed reply. Use `--json --verification` for supplemental assignments and receipts needing reconciliation. Keep those with their named owners.
@@ -199,7 +208,7 @@ Keep full logs and exact results on disk. Workers send short summaries and evide
 
 ### Workflow compatibility
 
-The standalone JavaScript adapters preserve existing Workflow entry points. This run uses the Codex path above. The adapters inherit their host's model and request xhigh on every call, including reads. They ignore stale model and effort fields. Only use an adapter for this run when the host supplies the requested model and effort. Keep provider-specific model identifiers out of Workflow arguments.
+The standalone JavaScript adapters inherit the host model and ignore stale launch settings. The adapters request low effort for Sol operations, including recovered checks and evidence reviews, and xhigh for Astra implementation, folds and repairs. Keep provider-specific model names out of legacy Workflow arguments. Use the explicit Codex assignments above whenever the host supports model selection. If it cannot supply the requested profile, report that limitation and delegate the step through the coordinator. Keep the current job, evidence and owner until handoff.
 
 Use `--launch` for the existing `workflows/fm1-lane-v2.js` argument format. It includes waiting lanes for compatibility. The lane refreshes grouped membership and asks for independent verification. The sole batch lander resumes existing claims first. Empty polls keep it available until every member is delivered or explicitly held. The optional `maxIdle` bounds an observation window. A lost audit retries only the read. A confirmed gap triggers a repair and recheck. Read-retry limits do not limit corrections to distinct gaps. Repeated unresolved evidence returns to the coordinator for diagnosis. Explicit cancellation stops the run.
 

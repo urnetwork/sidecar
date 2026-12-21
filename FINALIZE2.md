@@ -13,9 +13,13 @@ Times are US Central (CST). ROOT means `/Users/builder/urnetwork-sidecar`. Every
 - The work is the **FINAL-MERGE1 board**: 475 unique tracks across 82 lane files. The pause count is in section 3.
   `ROOT/.stack/scratch/lanes/fm1/board-progress` prints the live count; `--open` lists what is left.
 - Every open track is in section 13, lane by lane, with the work already on its branch.
-- Assign ready **lanes** in Codex using Astra 6.3 xhigh for every role. Follow the
-  [execution guide](handoff/fm1/README.md#continuous-execution). Continue independently, repair failures and
-  verify results by default. Follow [QD-2068 reporting](handoff/fm1/README.md#progress-reports).
+- Assign ready **lanes** by [role](handoff/fm1/LANES.md#work-ownership-qd-2249). Under QD-2249,
+  Sol 6.2 low runs the acceptance loop, merges, tests, initial diagnostics and triage.
+  Astra 6.3 xhigh debugs, implements, fixes, authors tests and resolves conflicts. This owner
+  direction overrides older instructions, including pinned prompts. Select the profile explicitly
+  where supported. Disclose host limitations and delegate to the requested profile.
+  Follow the [execution guide](handoff/fm1/README.md#continuous-execution) and
+  [QD-2068 reporting](handoff/fm1/README.md#progress-reports).
   Send a concise bar with completed and remaining counts when counts move, a meaningful result arrives
   or a blocker changes. Keep full evidence on disk.
 - The lander merges everything queued into one batch, build-checks it once, and lands it on the `sidecar` branches.
@@ -459,7 +463,8 @@ manual and automated work.
    on from them.
 5. **Build** what the plan and brief ask, at the quality bar BRIEF.md sets: fail closed, nothing faked.
 6. **Check the result.** Follow the [acceptance checks](handoff/fm1/LANES.md#acceptance-checks).
-   Verify actual test execution and repair the cause of a failure. Preserve the results and recheck adjacent behavior.
+   Sol confirms actual execution and hands failures to Astra. Astra repairs the cause and supplies
+   corrected pins to Sol for retesting. Preserve the results and recheck adjacent behavior.
 7. **Deliver.** Follow the [handoff procedure](handoff/fm1/LANES.md#delivery-and-verification) and section 7.
    Continue with other ready items as soon as the handoff is recorded. Track any unsatisfied prerequisite or
    external hold by name. Revisit it when the necessary work lands or new evidence arrives.
@@ -491,7 +496,8 @@ Refresh the board after each handoff and before resuming interrupted writes.
 ### 6.3 Capacity and recovery
 
 Keep up to 20 active lanes under section 9's reduced schedule. Prefer ready work that releases other tracks. Preserve
-one writer per track and one lander. Continue checks alongside independent work. Reconcile a lost result with
+one writer per track, one verification stream per lane and one lander. A handoff keeps the same
+track, queue position, original evidence and reservations. Continue checks alongside independent work. Reconcile a lost result with
 the job's live state, logs, commit ancestry and receipts. Fix verified gaps and rerun affected checks.
 
 ### 6.4 Which lanes to launch
