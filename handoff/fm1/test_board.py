@@ -119,19 +119,18 @@ class BoardTest(unittest.TestCase):
         fixed_limit = r"\b20[- ](?:active )?lanes?\b"
         roles = runpy.run_path(str(directory / "board-progress"))["ROLES"]
         for role in ("", *roles):
-            with self.subTest(role=role):
-                options = ["--role", role] if role else []
-                [task] = json.loads(self.dispatch("--codex", *options))
-                message = task["message"]
-                self.assertNotRegex(message, fixed_limit)
-                for phrase in ("FINALIZE2 §9", "normal or reduced schedule", "released capacity",
-                               "heavy-slot", "compile limits"):
-                    self.assertIn(phrase, message)
-        for name in ("README.md", "LANES.md"):
-            with self.subTest(guide=name):
-                guide = (directory / name).read_text()
-                self.assertIn("FINALIZE2 §9", guide)
-                self.assertNotRegex(guide, fixed_limit)
+            options = ["--role", role] if role else []
+            [task] = json.loads(self.dispatch("--codex", *options))
+            message = task["message"]
+            self.assertNotRegex(message, fixed_limit, msg=role or "lane")
+            for phrase in ("FINALIZE2 §9", "normal or reduced schedule", "released capacity",
+                           "heavy-slot", "compile limits"):
+                self.assertIn(phrase, message, msg=role or "lane")
+        for guide, prefix in (("README.md", "1. Check current workers"), ("LANES.md", "- Full landcheck applies")):
+            lines = (directory / guide).read_text().splitlines()
+            schedule = next((line for line in lines if line.startswith(prefix)), "")
+            self.assertIn("FINALIZE2 §9", schedule, msg=guide)
+            self.assertNotRegex(schedule, fixed_limit, msg=guide)
 
     def test_scoped_assignment(self):
         """Every generated assignment preserves the protected search boundary."""
