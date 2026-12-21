@@ -216,6 +216,8 @@ func (self *ServiceGateForTest) Authorize(ctx context.Context, action *SidecarAc
 // What a test's service world is built with.
 type ServiceWorldArgsForTest struct {
 	HumanInput *HumanInput
+	// The service component's clock, or nil for the device's.
+	Clock Clock
 	// Nil takes the defaults.
 	Settings *OauthSettings
 	// Nil matches what the device's client and store hold now, and Credentials.
@@ -283,6 +285,10 @@ func NewServiceWorldForTest(t *testing.T, device *ConnectDeviceForTest, args *Se
 // A component over the device and entries, as a restarted process builds one.
 func (self *ServiceWorldForTest) NewComponent(entries ServiceEffectEntries) *ServiceComponent {
 	device := self.Device
+	clock := self.args.Clock
+	if clock == nil {
+		clock = device.world.Clock()
+	}
 	disclosures := self.args.Disclosures
 	if disclosures == nil {
 		disclosures = device.world.disclosures
@@ -311,7 +317,7 @@ func (self *ServiceWorldForTest) NewComponent(entries ServiceEffectEntries) *Ser
 		Definitions: func() (ServiceDefinitionSource, error) { return device.world.definitions, nil },
 		Secrets:     secrets,
 		Entries:     entries,
-		Clock:       device.world.Clock(),
+		Clock:       clock,
 		Log:         self.args.Log,
 	})
 	if err != nil {
