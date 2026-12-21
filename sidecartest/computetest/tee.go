@@ -55,8 +55,6 @@ package computetest
 
 import (
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -64,7 +62,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -661,21 +658,6 @@ func fakeTeeCheckFaults(faults []FakeTeeFault, allowed ...FakeTeeFault) error {
 		}
 	}
 	return nil
-}
-
-// A P-384 key from seed and label: the first scalar of the label's stream that P-384 takes.
-func fakeP384Key(seed string, label string) (*ecdsa.PrivateKey, error) {
-	stream := newFakeStream(seed, "p384 "+label)
-	scalar := make([]byte, 48)
-	for range 64 {
-		if _, err := io.ReadFull(stream, scalar); err != nil {
-			return nil, err
-		}
-		if key, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), scalar); err == nil {
-			return key, nil
-		}
-	}
-	return nil, fmt.Errorf("computetest: no P-384 scalar in the stream for %q", label)
 }
 
 // A certificate serial from seed and label: 63 bits, positive.
