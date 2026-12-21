@@ -52,8 +52,8 @@ func fakeConnectionId(ctx context.Context) uint64 {
 	return connectionId
 }
 
-// A test certificate authority: an ECDSA P-256 key drawn from the seed, a self-signed root, and leaves for named
-// hosts issued as they are asked for and kept.
+// A test certificate authority: an ECDSA key drawn from the seed, on P-256 unless the fake asks for a stronger curve,
+// a self-signed root, and leaves for named hosts issued as they are asked for and kept.
 type fakeTlsAuthority struct {
 	root     *x509.Certificate
 	rootKey  *ecdsa.PrivateKey
@@ -79,13 +79,23 @@ func fakeP256Key(seed string, label string) (*ecdsa.PrivateKey, error) {
 	return nil, fmt.Errorf("computetest: no P-256 scalar in the stream for %q", label)
 }
 
-// Valid from 2000 to 2100, so a client checking against a fake clock or real time accepts it alike.
+// An authority on P-256.
 func newFakeTlsAuthority(seed string) (*fakeTlsAuthority, error) {
-	rootKey, err := fakeP256Key(seed, "tls root")
+	return newFakeTlsAuthorityWithKeys(seed, fakeP256Key)
+}
+
+// An authority on P-384, the least a chain a sidecar meets may use (the post-quantum rule's classical floor).
+func newFakeTlsAuthorityP384(seed string) (*fakeTlsAuthority, error) {
+	return newFakeTlsAuthorityWithKeys(seed, fakeP384Key)
+}
+
+// Valid from 2000 to 2100, so a client checking against a fake clock or real time accepts it alike.
+func newFakeTlsAuthorityWithKeys(seed string, drawKey func(seed string, label string) (*ecdsa.PrivateKey, error)) (*fakeTlsAuthority, error) {
+	rootKey, err := drawKey(seed, "tls root")
 	if err != nil {
 		return nil, err
 	}
-	leafKey, err := fakeP256Key(seed, "tls leaf")
+	leafKey, err := drawKey(seed, "tls leaf")
 	if err != nil {
 		return nil, err
 	}
@@ -156,6 +166,8 @@ type fakeHttpsServer struct {
 
 	stateLock    sync.Mutex
 	hostHandlers map[string]http.Handler
+	// those listen started
+	moreServers []*http.Server
 }
 
 // Started at once; Close ends it.
@@ -164,6 +176,11 @@ func newFakeHttpsServer(seed string) (*fakeHttpsServer, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newFakeHttpsServerWithAuthority(authority)
+}
+
+// As newFakeHttpsServer, under an authority the fake chose.
+func newFakeHttpsServerWithAuthority(authority *fakeTlsAuthority) (*fakeHttpsServer, error) {
 	self := &fakeHttpsServer{
 		authority:    authority,
 		hostHandlers: map[string]http.Handler{},
@@ -256,6 +273,34 @@ func (self *fakeHttpsServer) httpClient() *http.Client {
 	}
 }
 
+// Serves the same hosts on one more address and answers the one it took.
+func (self *fakeHttpsServer) listen(address string) (net.Addr, error) {
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	server := &http.Server{
+		Handler:     http.HandlerFunc(self.serveHttp),
+		ErrorLog:    self.server.Config.ErrorLog,
+		ConnContext: self.server.Config.ConnContext,
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.moreServers = append(self.moreServers, server)
+	}()
+	go server.Serve(tls.NewListener(listener, self.server.TLS))
+	return listener.Addr(), nil
+}
+
 func (self *fakeHttpsServer) close() {
+	servers := func() []*http.Server {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Clone(self.moreServers)
+	}()
+	for _, server := range servers {
+		server.Close()
+	}
 	self.server.Close()
 }
