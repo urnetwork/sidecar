@@ -1,14 +1,14 @@
 # FINAL-MERGE1 local delivery
 
-## Through batch 169 on December 20, 2026
+## Through batch 178 on December 20, 2026
 
-The local branches reached `sidecar@1aad865e1`, `sdk@301b624b3`, `server@af07c9a7a`, `android@5efeab287`, `localizations@7f0bd1699`, `mmm@3eb686789`.
+The local branches reached `sidecar@3190119a9`, `sdk@f93d33376`, `server@73813f4a7`, `android@5efeab287`, `localizations@7f0bd1699`, `mmm@8dcc7ea2a`.
 Follow the [integration targets](INTEGRATION.md#final-merge1-integration-targets)
 and the [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1).
 
 The board records local outcomes for 474 of 475 tracks. Of these, 377 landed and 97 were
-verified. The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836). At 13:57 CST, 93 entries had acceptance evidence.
-Verification remained open for 99 board tracks and 235 supplemental deliveries.
+verified. The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836). At 18:51 CST, 107 entries had acceptance evidence.
+Verification remained open for 99 board tracks and 230 supplemental deliveries.
 
 Earlier verification covered the SDK role boundary, program imports, reviewer refusals, MCP Spend
 and the TEE holder disclosure. The SSH checks passed 95 commands with 538 test results. All 144
@@ -77,6 +77,18 @@ Batch 169 reduces style writes while measuring the Products page. The earlier gr
 216 ms against a 200 ms interaction budget. Keep that budget and the original browser conditions
 when reviewing the new result. The [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1)
 covers the stack geometry and focus checks.
+
+The monitor test in batch 171 checks the warning for a schema newer than the known catalog.
+Batches 172 and 174 cover a late page approval and console output during exit. Batch 173 updates
+the [queue procedure](handoff/fm1/LANES.md#delivery-and-verification) to record revisions before
+publishing a request. Keep the existing installation intact while active checks still depend on its
+exact files. Promote the queue and lane tools together after reconciling those checks.
+
+Batches 175 and 176 corrected the SDK retry and crash prompt tests. Each correction passed 24
+direct commands across the original change and its merge. Check the full SDK suite separately.
+Batch 177 checks 161 owner decisions against their designated sources. Batch 178 resolves duplicate
+imports for Burner and Bot. The public pages and gated member screens passed all 61 focused route
+checks on the merged site. Keep the browser performance and device results separate.
 
 ## Where to resume verification
 
