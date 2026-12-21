@@ -22,7 +22,7 @@ func TestValidatorAndHostScreenKeepTheSameOwners(t *testing.T) {
 		t.Fatal("the vectors' zone has no scope label")
 	}
 	facts := &sidecar.ScreenFacts{ScopeLabels: vectors.ScopeLabels}
-	kept := slices.Concat([]string{"b", "mx", "mail", "mta-sts", "otter-4821"}, vectors.ScopeLabels)
+	kept := slices.Concat([]string{"b", "mx", "mail", "mta-sts", "mcp", "otter-4821"}, vectors.ScopeLabels)
 	for _, host := range kept {
 		set := testUserRecordSet(vectors.Apex, host, dns.TypeTXT, vectors.TtlRange[0], `"x"`)
 		if err := ValidateUserRecordSet(context, set); !errors.Is(err, ErrDnsUserRecordRefused) {

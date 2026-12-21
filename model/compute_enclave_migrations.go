@@ -1,6 +1,7 @@
 // ENC's part of MG-C3 (DESIGN-COMPUTE §11.6, §14.4; CONTRACTS C-30). The broker keeps an incarnation's room id and
 // authorization even after it advances to a new incarnation. The first row also fences lease owners of the whole
-// enclave. Its state and the corresponding event commit together. The rows hold compute-4 metadata.
+// enclave. Its state and the corresponding event commit together. The rows hold compute-4 metadata. Beside them, the
+// network's one MCP enclave and the count of MCP enclaves ever created (DESIGN-MCP.md §51.7, §51.27).
 
 package model
 
@@ -105,6 +106,46 @@ func computeEnclaveMigrations() []*operator.Migration {
 			Sql: `ALTER TABLE compute_enclave
     ADD COLUMN balance_stop_time timestamptz,
     ADD COLUMN balance_restart boolean NOT NULL DEFAULT false`,
+		},
+		// A network's one MCP enclave (DESIGN-MCP.md §51.6, §51.7): its enclave and current incarnation, that
+		// incarnation's sidecar, whether the network is still agent-only, the idle stop, a make-before-break successor
+		// and a birth's agent call, by its hash. No content, key or recovery code.
+		{
+			Id: "compute_mcp_enclave",
+			Sql: `
+				CREATE TABLE compute_mcp_enclave (
+					network_id uuid NOT NULL PRIMARY KEY,
+					enclave_id uuid NOT NULL,
+					incarnation bigint NOT NULL CHECK (incarnation > 0),
+					sidecar_id uuid NOT NULL,
+					agent_only boolean NOT NULL,
+					idle_stopped boolean NOT NULL DEFAULT false,
+					successor_enclave_id uuid,
+					successor_sidecar_id uuid,
+					birth_key bytea CHECK (octet_length(birth_key) = 32),
+					last_session_time timestamptz NOT NULL,
+					create_time timestamptz NOT NULL,
+					CHECK ((successor_enclave_id IS NULL) = (successor_sidecar_id IS NULL))
+				)
+			`,
+		},
+		{
+			Id: "compute_mcp_enclave_idle",
+			Sql: `
+				CREATE INDEX compute_mcp_enclave_idle ON compute_mcp_enclave (last_session_time)
+				WHERE NOT agent_only AND NOT idle_stopped
+			`,
+		},
+		// Every MCP enclave ever created (§51.27): one row, one number, stepped in the claim's transaction and never
+		// lowered; nothing about a network behind it.
+		{
+			Id: "compute_mcp_enclave_count",
+			Sql: `
+				CREATE TABLE compute_mcp_enclave_count (
+					count_id smallint NOT NULL PRIMARY KEY CHECK (count_id = 1),
+					created_count bigint NOT NULL CHECK (created_count >= 0)
+				)
+			`,
 		},
 	}
 }

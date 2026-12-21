@@ -109,13 +109,16 @@ var testComputeMcpForbiddenWords = []string{
 // (Q-CONN-12).
 var testComputeMcpForbiddenNames = []string{"connection_request", "web_fetch", "models_list"}
 
+// Names §15.2 itself gives, which a forbidden word in them does not rule out: harness_models lists connected
+// harnesses' offers and Team members' grants for harness_run, whole tasks, never a model to infer on, so the gateway
+// stays the only model list external harnesses get (entry 29 item 6; DESIGN-MCP.md §51.11).
+var testComputeMcpDesignedNames = []string{"harness_models"}
+
 // The name's findings against the forbidden words and names, by its _ separated words.
 func testComputeMcpForbiddenFindings(names []string) []string {
 	findings := []string{}
 	for _, name := range names {
-		// §7.12's single session directory has no inference input or gateway.
-		// Keep models_list and any other models spelling under this guard.
-		if name == "harness_models" {
+		if slices.Contains(testComputeMcpDesignedNames, name) {
 			continue
 		}
 		if slices.Contains(testComputeMcpForbiddenNames, name) {

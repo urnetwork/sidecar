@@ -129,6 +129,8 @@ const (
 	supportKindPraise   uint32 = 4
 	supportKindSecurity uint32 = 5
 	supportKindOther    uint32 = 6
+	supportKindReview   uint32 = 7
+	supportKindFixCheck uint32 = 8
 )
 
 // FileFields.type: what §28.7 lets a message carry.
@@ -199,7 +201,7 @@ func approvalComputeSupportCheck(action *protocol.CanonicalAction, support *prot
 	if entry := support.GetEntry(); entry != "" && !supportEntryPattern.MatchString(entry) {
 		return fmt.Errorf("%w: field 80's entry", ErrCanonicalActionInvalid)
 	}
-	if supportKindOther < support.GetKind() {
+	if supportKindFixCheck < support.GetKind() {
 		return fmt.Errorf("%w: field 80's kind %d", ErrCanonicalActionInvalid, support.GetKind())
 	}
 	text := support.GetText()

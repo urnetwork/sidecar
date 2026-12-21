@@ -1,0 +1,46 @@
+#!/usr/bin/env zsh
+# Checks a locally built bringyour/ur image: it runs unprivileged, `ur --help` answers, `ur mcp` answers an MCP
+# initialize or refuses it cleanly, and the state lands in the volume at /var/lib/ur. Nothing is pushed; the test
+# volume is removed at the end.
+set -euo pipefail
+image=${1:-bringyour/ur:dev}
+volume=ur-image-test-$$
+trap 'docker volume rm -f "$volume" > /dev/null 2>&1 || true' EXIT
+pass() { print "PASS ur image: $*" }
+fail() { print -u2 "FAIL ur image: $*"; exit 1 }
+
+id=$(docker run --rm --entrypoint id "$image")
+[[ $id == uid=65532* ]] || fail "runs as $id"
+pass "runs as uid 65532, not root"
+
+help=$(docker run --rm "$image" --help 2>&1) || fail "--help exited non-zero: $help"
+[[ $help == *mcp* ]] || fail "--help names no mcp command"
+pass "--help answers"
+
+initialize='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ur-image-test","version":"0"}}}'
+initialized='{"jsonrpc":"2.0","method":"notifications/initialized"}'
+list='{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+errfile=${TMPDIR:-/tmp}/ur-image-test-$$.err
+# stdin stays open while ur mcp starts its daemon in the container; EOF ends the session
+out=$( { print -r -- "$initialize"; sleep 20; print -r -- "$initialized"; print -r -- "$list"; sleep 15 } |
+  timeout 120 docker run --rm -i -v "$volume:/var/lib/ur" "$image" mcp 2> "$errfile") && code=0 || code=$?
+err=$(cat "$errfile"; rm -f "$errfile")
+if [[ $out == *'"id":1,"result"'* && $out == *'"id":2,"result"'* ]]; then
+  tools=$(print -r -- "$out" | python3 -c 'import json,sys
+for l in sys.stdin:
+    m=json.loads(l)
+    if m.get("id")==2: print(len(m["result"]["tools"]))')
+  pass "ur mcp answered initialize and tools/list ($tools tools) with no sign-in"
+elif [[ $code != 0 && $code != 124 && -n $err ]]; then
+  pass "ur mcp refused cleanly (exit $code): ${err[1,200]}"
+else
+  fail "ur mcp neither answered nor refused (exit $code); stdout: ${out[1,200]}; stderr: ${err[1,200]}"
+fi
+
+listing=$(docker run --rm --entrypoint sh -v "$volume:/var/lib/ur" "$image" -c 'cd /var/lib/ur && find . -maxdepth 3 | sort && stat -c "%a %u %n" /var/lib/ur /var/lib/ur/default 2>/dev/null')
+[[ $listing == *./default* ]] || fail "no state in the volume: $listing"
+pass "state landed in the volume: $(print -r -- $listing | tr '\n' ' ' | cut -c1-300)"
+
+keystore=$(timeout 120 docker run --rm -v "$volume:/var/lib/ur" "$image" status 2>&1 | awk -F': *' '$1 == "key store" {print $2}')
+[[ $keystore == key_file* ]] || fail "the key store is not the volume's key file: $keystore"
+pass "with no Secret Service the key store is the 0600 key file in the volume: $keystore"

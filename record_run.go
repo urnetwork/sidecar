@@ -91,7 +91,37 @@ const (
 	RunTaintInherited RunTaintReason = "inherited"
 	// The run's file was missing when its session bound again (RECORD.md section 4.3's binding row).
 	RunTaintFileMissing RunTaintReason = "run_file_missing"
+	// A subagent's run is tainted from its start: its task came over MCP, whose every request counts as a tainted
+	// run's (DESIGN-MCP.md §51.11; §15.2; entry 29 item 6).
+	RunTaintMcpSubagent RunTaintReason = "mcp_subagent"
 )
+
+// The session that asked a subagent's run (§51.11's record): what its run file names.
+type RunAsker struct {
+	// The asking session's agent, by label, and its durable id in this network where the session has one.
+	Agent   string `json:"agent,omitempty"`
+	AgentId *Id    `json:"agent_id,omitempty"`
+	// The asking session's harness, as its hello names it: claude, codex, grok.
+	Harness string `json:"harness,omitempty"`
+	// The asking session's run.
+	RunId *Id `json:"run_id,omitempty"`
+	// How deep the run is in subagents: 1 for a connected harness's own call (Harness.SubagentDepthMax).
+	Depth int `json:"depth"`
+}
+
+// A deep copy.
+func (self *RunAsker) clone() *RunAsker {
+	cloned := *self
+	if self.AgentId != nil {
+		agentId := *self.AgentId
+		cloned.AgentId = &agentId
+	}
+	if self.RunId != nil {
+		runId := *self.RunId
+		cloned.RunId = &runId
+	}
+	return &cloned
+}
 
 // §16.6's run file, with the harness process's identity (MCP.md's reading 6). Local only: none of it is shown or
 // leaves the device.
@@ -126,6 +156,9 @@ type RunFile struct {
 	// The classifier asked in the run, or the person declined one of its actions: every later taint-driven approval in
 	// it, and in its continuations and forks, goes to the person, run_flagged (§27.8). Never cleared.
 	AutoFlagged bool `json:"auto_flagged,omitempty"`
+	// For sidecar's Harness run as a connected harness's subagent (DESIGN-MCP.md §51.11), the session that asked: its
+	// agent, its harness and its run, so the run's history reads as any other's. Nil for every other run.
+	Asker *RunAsker `json:"asker,omitempty"`
 }
 
 // A deep copy.
@@ -135,6 +168,9 @@ func (self *RunFile) clone() *RunFile {
 	cloned.TaintReasons = slices.Clone(self.TaintReasons)
 	cloned.Marks = slices.Clone(self.Marks)
 	cloned.Gaps = slices.Clone(self.Gaps)
+	if self.Asker != nil {
+		cloned.Asker = self.Asker.clone()
+	}
 	return &cloned
 }
 

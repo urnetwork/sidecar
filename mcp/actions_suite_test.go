@@ -286,6 +286,8 @@ var actionsToolKinds = map[string]sidecar.SidecarActionKind{
 	"calendar_delete": sidecar.SidecarActionCalendarWrite,
 	"service_call":    sidecar.SidecarActionServiceWrite,
 	// MCP requests and steers are tainted device actions under §7.12 and rule 17.
+	// a run's request and steer from a tainted session, or a subagent's off the session's device, are kind 24 (entry 29
+	// item 6; DESIGN-MCP.md §51.11)
 	"harness_run":       sidecar.SidecarActionTaintedSend,
 	"harness_run_steer": sidecar.SidecarActionTaintedSend,
 }
