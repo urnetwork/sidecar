@@ -378,6 +378,7 @@ func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSes
 	owner := &Sidecar{ctx: ctx, cancel: cancel, networkId: &enrollment, done: make(chan struct{})}
 	vault, _ := first.open()
 	vault.admitted = func(bool) bool { return owner.recordEnrollment() == &enrollment }
+	first.owner = ctx
 	harness.sessionClaims = first
 	registration := newSidecarComputeRegistration(harnessComponentName, func(sidecar *Sidecar) (*sidecarHarness, error) {
 		return &sidecarHarness{sidecar: sidecar, harness: harness, unwatchFinishes: func() {}}, nil
