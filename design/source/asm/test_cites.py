@@ -62,6 +62,10 @@ class TestDecisionCitations(unittest.TestCase):
         (self.work / 'DESIGN-COMPUTE.md').write_text('## Owner statements\n' + compute)
         (base / 'owner' / 'DECISIONS.md').write_text(ledger.replace('DESIGN-COMPUTE.md, CO-52,', 'DESIGN-UI.md, CO-52,'))
         self.assertIn(935, self.citations(base)['uncited'])
+        start = ledger.index('\n935. **')
+        duplicate = ledger[start:ledger.index('\n936. **', start)]
+        (base / 'owner' / 'DECISIONS.md').write_text(ledger + duplicate)
+        self.assertIn(935, self.citations(base)['uncited'])
 
     def test_each_named_section_is_required(self):
         base = self.work / 'design' / 'source'
@@ -74,8 +78,12 @@ class TestDecisionCitations(unittest.TestCase):
             (base / 'sections' / name).write_bytes((source / 'sections' / name).read_bytes())
         self.assertNotIn(1093, self.citations(base)['uncited'])
         quota = base / 'sections' / '20-QUOTA.md'
-        quota.write_text(quota.read_text().replace('evs_read_receipt_bytes: 8kib', 'evs_read_receipt_bytes: 4kib'))
-        self.assertIn(1093, self.citations(base)['uncited'])
+        original = quota.read_text()
+        for old, new in [('evs_read_receipt_bytes: 8kib', 'evs_read_receipt_bytes: 4kib'),
+                         ('evs_read_receipts_per_repo_day: 256', 'evs_read_receipts_per_repo_day: 2560')]:
+            for stale in ['', f'\n<!--\n  {old}\n-->', f'\n  # {old}']:
+                quota.write_text(original.replace(old, new + stale))
+                self.assertIn(1093, self.citations(base)['uncited'], old + stale)
 
 
 if __name__ == '__main__':

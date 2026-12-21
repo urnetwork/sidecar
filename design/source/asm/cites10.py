@@ -32,11 +32,14 @@ def expand(s):
     return out
 
 
+COMMENT = re.compile(r'<!--.*?(?:-->|\Z)', re.S)
+
+
 def visible_prose(text):
     lines = text.splitlines()
     masked = common['code_mask'](lines)
     visible = '\n'.join('' if hidden else line for line, hidden in zip(lines, masked))
-    return re.sub(r'<!--.*?(?:-->|\Z)', '', visible, flags=re.S)
+    return COMMENT.sub(' ', visible)
 
 
 def statement_counts(document, pattern):
@@ -67,13 +70,18 @@ def design_target(key, target, sections):
     if key not in rules or target != 'DESIGN §§' + ', '.join(rules[key]):
         return False
     for number, claims in rules[key].items():
-        text = sections.get(number.split('.')[0], '')
+        # The safety formulas, budget and quota rows are normative fenced text.
+        text = COMMENT.sub(' ', sections.get(number.split('.')[0], ''))
         lines = text.split('\n')
         headings = [(i, title.split()[0]) for i, level, title in common['headings'](text) if level <= 3]
         headings.append((len(lines), None))
         bodies = ['\n'.join(lines[i + 1:j]) for (i, label), (j, _) in zip(headings, headings[1:]) if label == number]
-        if len(bodies) != 1 or not all(re.search(r'(?<![\w-])' + re.escape(c) + r'(?![\w-])', bodies[0]) for c in claims):
+        if len(bodies) != 1:
             return False
+        for claim in claims:
+            start = r'^[ \t]*' if number == '20.4' else r'(?<![\w-])'
+            if not re.search(start + re.escape(claim) + r'(?![\w-])', bodies[0], re.M):
+                return False
     return True
 
 
@@ -86,11 +94,14 @@ def named_sources(sections):
         'DESIGN-UI.md': statement_counts(root / 'DESIGN-UI.md',
                                          r'^> (UI-\d+) \(\d{4}-\d\d-\d\d.*\):(?: \S.*|\n> - Q-UI-\d+: \S.*)$'),
     }
-    ledger = (base / 'owner' / 'DECISIONS.md').read_text()
+    ledger = visible_prose((base / 'owner' / 'DECISIONS.md').read_text())
     entries = {}
     for entry in re.split(r'(?=^\d+\. \*\*)', ledger, flags=re.M):
         heading, _, body = entry.partition('\n')
-        entries[heading] = re.findall(r'^    - Source: (.*)$', body.partition('\n## ')[0], re.M)
+        if heading in entries:
+            entries[heading] = None
+        else:
+            entries[heading] = re.findall(r'^    - Source: (.*)$', body.partition('\n## ')[0], re.M)
 
     found = {}
     for number, title, _ in front['INDEX']:
