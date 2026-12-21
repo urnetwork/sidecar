@@ -50,6 +50,43 @@ func harnessLifecycleWaits(path string, fileSet *token.FileSet, fn *ast.FuncDecl
 					}
 				}
 			}
+		case *ast.IfStmt:
+			// Both shutdown paths pair the join with its ownership guard.
+			// Only the outer method can own this pair.
+			body := fn.Body.List
+			if len(body) < 2 || body[1] != stmt || stmt.Init != nil || stmt.Else != nil {
+				return true
+			}
+			steps := stmt.Body.List
+			switch method {
+			case "harness.go:*Harness:Close":
+				// A second closer must release the state lock before joining the first.
+				if text(body[0]) != "self.stateLock.Lock()" || text(stmt.Cond) != "self.closeDone != nil" ||
+					len(steps) != 4 || text(steps[0]) != "done := self.closeDone" ||
+					text(steps[1]) != "self.stateLock.Unlock()" || text(steps[2]) != "<-done" || text(steps[3]) != "return" {
+					return true
+				}
+				// The first closer publishes that same channel, then defers closing
+				// it as soon as it releases the lock after copying the agents.
+				if len(body) < 9 || text(body[2]) != "done := make(chan struct{})" ||
+					text(body[3]) != "self.closeDone = done" || text(body[4]) != "self.closed = true" ||
+					text(body[5]) != "agents := []*harnessAgent{}" || text(body[7]) != "self.stateLock.Unlock()" ||
+					text(body[8]) != "defer close(done)" {
+					return true
+				}
+				snapshot, ok := body[6].(*ast.RangeStmt)
+				if ok && snapshot.Tok == token.DEFINE && snapshot.Key != nil && snapshot.Value != nil &&
+					text(snapshot.Key) == "_" && text(snapshot.Value) == "agent" && text(snapshot.X) == "self.agents" &&
+					len(snapshot.Body.List) == 1 && text(snapshot.Body.List[0]) == "agents = append(agents, agent)" {
+					authorize("close owner", steps[2].(*ast.ExprStmt).X)
+				}
+			case "harness_component.go:*sidecarHarness:close":
+				// The component must finish teardown before retiring its delivery lookup.
+				if text(body[0]) == "<-self.stopHarness()" && text(stmt.Cond) == "self.removeDeliveryLookup != nil" &&
+					len(steps) == 1 && text(steps[0]) == "self.removeDeliveryLookup()" {
+					authorize("component", body[0].(*ast.ExprStmt).X)
+				}
+			}
 		case *ast.GoStmt:
 			// These observers exist only to tear down an authenticated view.
 			body, ok := stmt.Call.Fun.(*ast.FuncLit)
@@ -88,6 +125,30 @@ func harnessLifecycleWaits(path string, fileSet *token.FileSet, fn *ast.FuncDecl
 			}
 			shape := strings.Join(arms, " | ")
 			switch method + ":" + shape {
+			case "harness_component.go:*Sidecar:drainHarnessClaims:<-drained | <-wait.Done() | <-self.ctx.Done()":
+				// Seal session admission and stop the Harness before joining releases.
+				// The caller, the lease timeout and direct Close can each interrupt the join.
+				steps := fn.Body.List
+				params := fn.Type.Params.List
+				if len(params) != 1 || len(params[0].Names) != 1 || params[0].Names[0].Name != "ctx" ||
+					text(params[0].Type) != "context.Context" || len(steps) != 11 || steps[10] != stmt {
+					return true
+				}
+				returnsOn := func(step ast.Stmt, condition string) bool {
+					guard, ok := step.(*ast.IfStmt)
+					return ok && guard.Init == nil && guard.Else == nil && text(guard.Cond) == condition &&
+						len(guard.Body.List) == 1 && text(guard.Body.List[0]) == "return"
+				}
+				if text(steps[0]) != "component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)" ||
+					!returnsOn(steps[1], "err != nil") || text(steps[2]) != "claims := component.harness.sessionClaims" ||
+					text(steps[3]) != "drained := claims.seal()" || !returnsOn(steps[4], "drained == nil") {
+					return true
+				}
+				if text(steps[5]) != "wait, cancel := context.WithCancel(ctx)" || text(steps[6]) != "defer cancel()" ||
+					text(steps[7]) != "stop := claims.clock.AfterFunc(claims.settings.SessionClaimTimeout, cancel)" ||
+					text(steps[8]) != "defer stop()" || text(steps[9]) != "component.stopHarness()" {
+					return true
+				}
 			case "harness_remote_child.go:*HarnessRemoteChild:follow:<-ctx.Done() | <-h.clock.After(h.settings.WorkEventInterval)":
 				// Pace authenticated status observations. A waiting parent uses K-32.
 			case "harness_remote_event_stream.go:*HarnessRemoteSession:receiveEvents:<-self.closed | event := <-events",
@@ -133,6 +194,21 @@ func TestHarnessWaitsRejectExtraTransportAndTeardown(t *testing.T) {
 	const control = "func (self *harnessDaemonRemote) control()"
 	const write = "select {case <-ctx.Done(): case <-self.closed: case self.busy <- struct{}{}: defer func(){ <-self.busy }()}"
 	const stream = "func (self *HarnessRemoteSession) callStream()"
+	const closeOwner = "func (self *Harness) Close()"
+	const joinOwner = "self.stateLock.Lock(); if self.closeDone != nil { done := self.closeDone; self.stateLock.Unlock(); <-done; return }; " +
+		"done := make(chan struct{}); self.closeDone = done; self.closed = true; " +
+		"agents := []*harnessAgent{}; for _, agent := range self.agents { agents = append(agents, agent) }; " +
+		"self.stateLock.Unlock(); defer close(done)"
+	const closeComponent = "func (self *sidecarHarness) close()"
+	const retire = "if self.removeDeliveryLookup != nil { self.removeDeliveryLookup() }"
+	const joinComponent = "<-self.stopHarness(); " + retire
+	const drain = "func (self *Sidecar) drainHarnessClaims(ctx context.Context)"
+	const seal = "component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName); if err != nil { return }; " +
+		"claims := component.harness.sessionClaims; drained := claims.seal(); if drained == nil { return }; "
+	const budget = "wait, cancel := context.WithCancel(ctx); defer cancel(); " +
+		"stop := claims.clock.AfterFunc(claims.settings.SessionClaimTimeout, cancel); defer stop(); "
+	const release = "select { case <-drained: case <-wait.Done(): case <-self.ctx.Done(): }"
+	const joinClaims = seal + budget + "component.stopHarness(); " + release
 	for _, trial := range []struct {
 		file, method, body string
 		want               int
@@ -152,6 +228,26 @@ func TestHarnessWaitsRejectExtraTransportAndTeardown(t *testing.T) {
 		{file: "harness_step_review.go", method: closeReview, body: "self.cancel(); self.active.Wait()"},
 		{file: "harness_step_review.go", method: closeReview, body: "self.active.Wait(); self.cancel()", want: 1},
 		{file: "harness_step_review.go", method: closeReview, body: "self.cancel(); self.active.Wait(); self.active.Wait()", want: 1},
+		{file: "harness.go", method: closeOwner, body: joinOwner},
+		{file: "harness.go", method: closeOwner, body: strings.Replace(joinOwner, "self.stateLock.Unlock(); <-done", "<-done; self.stateLock.Unlock()", 1), want: 1},
+		{file: "harness.go", method: closeOwner, body: strings.Replace(joinOwner, "done := self.closeDone", "done := task", 1), want: 1},
+		{file: "harness.go", method: closeOwner, body: strings.Replace(joinOwner, "self.closeDone = done", "self.closeDone = other", 1), want: 1},
+		{file: "harness.go", method: closeOwner, body: strings.Replace(joinOwner, "agents :=", "done = make(chan struct{}); agents :=", 1), want: 1},
+		{file: "harness.go", method: closeOwner, body: strings.Replace(joinOwner, "defer close(done)", "close(done)", 1), want: 1},
+		{file: "harness.go", method: closeOwner, body: joinOwner + "; <-done", want: 1},
+		{file: "harness_component.go", method: closeComponent, body: joinComponent},
+		{file: "harness_component.go", method: closeComponent, body: retire + "; <-self.stopHarness()", want: 1},
+		{file: "harness_component.go", method: closeComponent, body: joinComponent + "; <-self.stopHarness()", want: 1},
+		{file: "harness_component.go", method: drain, body: joinClaims},
+		{file: "harness_component.go", method: strings.Replace(drain, "*Sidecar", "*task", 1), body: joinClaims, want: 3},
+		{file: "harness_component.go", method: drain, body: "ctx = context.Background(); " + joinClaims, want: 3},
+		{file: "harness_component.go", method: drain, body: joinClaims + "; " + release, want: 6},
+		{file: "harness_component.go", method: drain, body: strings.Replace(joinClaims, "claims.seal()", "task", 1), want: 3},
+		{file: "harness_component.go", method: drain, body: strings.Replace(joinClaims, "WithCancel(ctx)", "WithCancel(other)", 1), want: 3},
+		{file: "harness_component.go", method: drain, body: strings.Replace(joinClaims, "SessionClaimTimeout", "other", 1), want: 3},
+		{file: "harness_component.go", method: drain, body: seal + budget + release + "; component.stopHarness()", want: 3},
+		{file: "harness_component.go", method: drain, body: strings.Replace(joinClaims, "case <-self.ctx.Done():", "", 1), want: 2},
+		{file: "harness_component.go", method: drain, body: strings.Replace(joinClaims, "<-drained:", "<-drained: <-task", 1), want: 1},
 		{file: "harness_cache_pause.go", method: "func (self *Harness) renewWhileWaiting()", body: "work.Wait()", want: 1},
 		{file: "harness_attempts.go", method: "func (self *harnessAgent) parallelAttempts()", body: "select {case <-ctx.Done(): case <-item.idle:}", want: 2},
 	} {
