@@ -60,6 +60,13 @@
 //     from the senders it trusts (FakeBtauthSigner, the broker's K_P) and refusing what it cannot check, serving the
 //     model the script names, streaming, signing engy-like receipts over the request's hash under its own key,
 //     answering usage lookups by nonce or body hash in three states, and refusing a call its account cannot cover.
+//   - gamma_chain.go, gamma_venue.go and gamma_service.go, FakeGammaChain: Subtensor as the treasury reads and writes it
+//     (§10.2, §10.4; PAY-5, PAY-7, TEEP-11), a computeservice.GammaChain in process whose blocks the test adds, keeping
+//     runtime 493's rules for mints, daily caps, spends, nonces and the TAO/USD feed; FakeGammaVenue, Coinbase Prime as
+//     the operator uses it, and FakeGammaPriceRecording, a synthetic week of prices both play; FakeGammaSitting, the
+//     operator's host whose Prepare computeservice.GammaOperatorTopup asks for each step; WalletCounts for the hourly
+//     wallet watch, with transactions no job sent; FakeGammaService, a provider's account of what was spent there, its
+//     charges and its bill a UTC day; faults (FakeGammaFault) counted where they acted, and every call kept.
 //   - seller_bill.go, FakeSellerBill: a TEE seller's monthly bill (entry 25 §50.11, D-CACHE-25; CACHE-20), the export
 //     computeservice's cached-price check reads, each model's cached tokens billed for a month at the price a million a
 //     test chooses; a month not yet closed, a failing export and a seller that sends no such bill; every read recorded,
