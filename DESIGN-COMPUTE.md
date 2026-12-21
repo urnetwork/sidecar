@@ -23588,6 +23588,8 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 
 - **QD-2254 · Full-speed verification (§22).** Start every ready independent check and profile concurrently, including during delivery. This replaces QD-2248’s serial default, QD-2253’s two-command limit, per-lane serialization and earlier pool counts. Set general and tip admissions to the operating system’s per-user process ceiling. Keep `lowgo`, compiler controls and memory, pressure and disk safeguards. Reserve shared fixtures exclusively, isolate timing measurements and finish consecutive trials of each failure before broader runs. Preserve approved access, one owner per change, original commands, selectors, evidence and all installed suites. Check actual launches, resource use and failures against live job, wrapper and lock identities. Correct scheduling errors without relaunching existing jobs. Require all five final suites and combined verification.
 
+- **QD-2255 · Operational guidance in check receipts (§22, QD-2204 and QD-2254).** When admitting a new plan, record each rule that affects execution with its immutable source and digest. Require the installed guide only when the check uses or verifies it. Honor existing pins through readback. Preserve all evidence and obligations. Only unstarted work can use a separately reviewed successor. Current owner directions govern future work.
+
 ## Appendix C. Glossary
 
 | Term | Meaning |
