@@ -10,6 +10,20 @@ For each change, follow the caller through the SDK or CLI to the device, broker 
 second device, a retry and an older client observe. A successful synthetic test covers its fixture only. Keep
 release, account, provider, legal and hardware evidence separate.
 
+### Source acceptance and the integration handoff
+
+The December 21 source roster records 474 accepted members, zero pending or unreconciled entries, and one owner-deferred board track. QD-2260 waives remaining runtime waiting for this source/merge handoff. Previously observed failures, expected refusals, unrun checks and external holds retain their actual status. The successor developer owns the outstanding runtime and broader integration tests in [INTEGRATION.md](INTEGRATION.md#integration-work-handed-to-the-next-developer). Source acceptance and Git publication leave those qualification duties open.
+
+Review the new corrections against their preserved actual evidence.
+
+- For session claims and orderly shutdown, check ownership at claim, release, retry and each shutdown wait. Preserve the observed stale-claim and wait-registration failures and their scoped corrected controls.
+- For public SDK factory cleanup, check that the device completes any pending generation clear before a successful join returns. A delayed load must leave the next owner’s snapshot intact without a second write. Preserve the original failure and corrected barrier witnesses in both profiles.
+- For Page Worker fixture inventory, the Android owner-payout scanner and Burner clipboard wiring, inspect the original errors, targeted fixture corrections and actual receiving source. Keep current native Android packaging, prior JVM results and real connected-device/distribution evidence distinct.
+- For service retention, W216 corrects a test declaration. The original D2 plain and hooks failures remain actual red results. The three direct corrected model tests are unissued and assigned to the integration successor. Keep actual registry setup errors and all original successful service cells in the record.
+- For operational checks, QD-2259 permits independently isolated trials and groups to overlap without routine admission review or numerical test quotas. Preserve actual shared fixture ownership, stateful order and physical safeguards. The W214 prompt cut and W215 numeric/private heavy wrapper installation passed independent actual postflight. QD-2260 applies to this source closeout, with the remaining runtime assigned to the successor. It changes no observed result.
+
+The original review targets below remain the behavioral review agenda. Check hardware, privacy, provider, legal, signing and deployment requirements within their actual authorized scope.
+
 1. **Payments.** Trace a compute credit purchase from the approved broker top-up to a single ledger posting.
    Repeat with another network, a used approval and a retired renewal request. Confirm that device credentials
    cannot use the general payment routes. Check the released native compatibility adapters separately from
