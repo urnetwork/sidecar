@@ -90,6 +90,7 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual(len(records), 1)
         record = records[0]
         self.assertRegex(record.name, r"^slot[1-9][0-9]*$")
+        self.assertEqual(record.stat().st_mode & 0o777, 0o700)
         self.until(lambda: (record / "cmd").is_file() and bool((record / "cmd").read_text()))
         self.assertEqual((record / "pid").read_text().strip(), str(job.pid))
         self.assertEqual((record / "cmd").read_text().splitlines()[0], str(self.root))

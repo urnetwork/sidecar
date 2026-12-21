@@ -11,7 +11,7 @@ esac
 LOCKS=$ROOT/.stack/locks/heavy$pool
 mkdir -p "$LOCKS" || exit 1
 candidate="$LOCKS/slot$$"
-while ! mkdir "$candidate" 2>/dev/null; do
+while ! mkdir -m 700 "$candidate" 2>/dev/null; do
   if [ ! -e "$candidate" ] && [ ! -L "$candidate" ]; then
     echo "heavy-slot: cannot create process record" >&2
     exit 1
