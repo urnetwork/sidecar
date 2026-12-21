@@ -537,6 +537,7 @@ type Harness struct {
 	continuationLock sync.Mutex
 	agents           map[Id]*harnessAgent
 	closed           bool
+	closeDone        chan struct{}
 }
 
 // A Harness over args. Its tools are built for it from their registrations.
@@ -802,16 +803,24 @@ func (self *Harness) Agent(id Id) (HarnessAgent, bool) {
 
 // Closes every agent, ending its run and removing its workspace, the support listener and the subscribers.
 func (self *Harness) Close() {
-	agents := func() []*harnessAgent {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.closed = true
-		agents := []*harnessAgent{}
-		for _, agent := range self.agents {
-			agents = append(agents, agent)
-		}
-		return agents
-	}()
+	// The host and the component may both close this Harness. Join the
+	// owner outside the lock so only one caller retires shared resources.
+	self.stateLock.Lock()
+	if self.closeDone != nil {
+		done := self.closeDone
+		self.stateLock.Unlock()
+		<-done
+		return
+	}
+	done := make(chan struct{})
+	self.closeDone = done
+	self.closed = true
+	agents := []*harnessAgent{}
+	for _, agent := range self.agents {
+		agents = append(agents, agent)
+	}
+	self.stateLock.Unlock()
+	defer close(done)
 	// after closed is set, so no agent's start listens again
 	self.unlistenSupport()
 	self.threads.close()

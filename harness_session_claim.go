@@ -200,9 +200,69 @@ type harnessSessionClaims struct {
 	open     func() (*sessionClaimVault, error)
 	clock    Clock
 	settings *HarnessSettings
+	owner    context.Context // The native Sidecar's lifetime, when installed on one.
 
 	stateLock    sync.Mutex
 	observations map[Id]sessionClaimObservation
+	pending      map[*harnessSessionLease]bool
+	drained      chan struct{}
+}
+
+// Count a claim from before its first write through its final release.
+// The agent list alone misses both pending starts and agents already
+// removed from that list while their release is in flight.
+func (self *harnessSessionClaims) begin(lease *harnessSessionLease) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.drained != nil || self.owner != nil && self.owner.Err() != nil {
+		return false
+	}
+	if self.pending == nil {
+		self.pending = map[*harnessSessionLease]bool{}
+	}
+	self.pending[lease] = true
+	return true
+}
+
+// An unsuccessful attempt or the end of a release retires only its own slot.
+func (self *harnessSessionClaims) finish(lease *harnessSessionLease) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.pending[lease] {
+		delete(self.pending, lease)
+		if self.drained != nil && len(self.pending) == 0 {
+			close(self.drained)
+		}
+	}
+}
+
+// Seal admission atomically with the count. No work means no wait.
+func (self *harnessSessionClaims) seal() <-chan struct{} {
+	if self == nil {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.drained == nil {
+		self.drained = make(chan struct{})
+		if len(self.pending) == 0 {
+			close(self.drained)
+		}
+	}
+	if len(self.pending) == 0 {
+		return nil
+	}
+	return self.drained
+}
+
+// A lease can still own its version while new work is refused.
+func (self *harnessSessionClaims) stopping() bool {
+	if self == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.drained != nil || self.owner != nil && self.owner.Err() != nil
 }
 
 // Reads a fresh claim, remembering only an uninterrupted version.

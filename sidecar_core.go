@@ -50,9 +50,15 @@ func (self *Sidecar) workBoundaryOf() sidecarWorkBoundary {
 // Parks an instance-owned worker between items until the app can run and its client is installed. The worker keeps
 // its local state between grants, and an admitted item can finish before the generation releases its token.
 func (self *Sidecar) awaitWorkItem(ctx context.Context) (func(), error) {
+	if self.isClosed() {
+		return nil, ErrSidecarClosed
+	}
 	if boundary := self.workBoundaryOf(); boundary != nil {
 		for ctx.Err() == nil && self.ctx.Err() == nil {
 			_, wake := self.wakes.Get()
+			if self.isClosed() {
+				return nil, ErrSidecarClosed
+			}
 			generation, changed := self.runningGenerationNumber.Get()
 			if generation != 0 {
 				if finish, allowed := boundary.beginItem(); allowed {
@@ -425,10 +431,27 @@ func (self *Sidecar) Close() {
 	}
 }
 
-// Close, then waits until the generation has ended and every component has closed, or ctx ends. Never call it from
-// an event callback or a component's call, which it would wait for (connect/CODESTYLE.md:171).
+// Gives open runs a chance to release their claims while still enrolled,
+// then closes and joins the generation and components until ctx ends.
+// Never call this from a callback or component it would have to join.
 func (self *Sidecar) CloseAndWait(ctx context.Context) error {
-	self.Close()
+	first := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed || self.closing {
+			return false
+		}
+		self.closing = true
+		return true
+	}()
+	// Later callers join the same shutdown. Their cancellation ends only
+	// their own wait. A direct Close still interrupts the drain.
+	if first {
+		if self.ctx != nil && self.ctx.Err() == nil && ctx.Err() == nil {
+			self.drainHarnessClaims(ctx)
+		}
+		self.Close()
+	}
 	if self.done == nil {
 		return nil
 	}
@@ -440,11 +463,11 @@ func (self *Sidecar) CloseAndWait(ctx context.Context) error {
 	}
 }
 
-// Whether Close has been called.
+// Whether shutdown has begun and new work must be refused.
 func (self *Sidecar) isClosed() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.closed
+	return self.closing || self.closed
 }
 
 // The network this sidecar is enrolled in, a copy, or nil before enrollment and after a logout.

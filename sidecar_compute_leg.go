@@ -242,6 +242,9 @@ func (self vaultSupport) directoryRefresh(err error) {}
 // Constructs nothing: these legs register no compute component.
 func (self *Sidecar) startComputeComponents() {}
 
+// These legs have no Harness or session claims.
+func (self *Sidecar) drainHarnessClaims(ctx context.Context) {}
+
 // Closes nothing, since nothing was constructed.
 func (self *Sidecar) closeComputeComponents() {}
 

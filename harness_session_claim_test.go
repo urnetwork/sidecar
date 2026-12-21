@@ -356,3 +356,230 @@ func awaitSessionExpiryTimer(t *testing.T, ctx context.Context, clock *harnessTe
 		}
 	}
 }
+
+// The reopened agent and its peer use distinct signing clients. Only the
+// first writer depends on this Sidecar's exact enrollment, as in sessionClaimVault.
+func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSessionClaims) {
+	t.Helper()
+	registry := newHarnessTestOpenRuns()
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: registry})
+	runId := world.agent(t, &HarnessAgentSpec{Name: "registered"}).Run().Id()
+	_, first, second := testSessionClaimPair(t, runId)
+	harness, err := NewHarness(&HarnessArgs{
+		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Clock: first.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
+		WorkspaceParent: t.TempDir(), OpenRuns: registry, RunReader: &harnessTestRunReader{journal: world.journal},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	enrollment := testNetworkId
+	owner := &Sidecar{ctx: ctx, cancel: cancel, networkId: &enrollment, done: make(chan struct{})}
+	vault, _ := first.open()
+	vault.admitted = func(bool) bool { return owner.recordEnrollment() == &enrollment }
+	first.owner = ctx
+	harness.sessionClaims = first
+	registration := newSidecarComputeRegistration(harnessComponentName, func(sidecar *Sidecar) (*sidecarHarness, error) {
+		return &sidecarHarness{sidecar: sidecar, harness: harness, unwatchFinishes: func() {}}, nil
+	}, (*sidecarHarness).close)
+	owner.compute.Store(newSidecarComputeComponents(owner, []*sidecarComputeRegistration{registration}))
+	// The run loop closes compute components after cancellation.
+	go func() {
+		<-ctx.Done()
+		owner.closeComputeComponents()
+		close(owner.done)
+	}()
+	t.Cleanup(func() {
+		owner.Close()
+		<-owner.done
+	})
+	opened, err := harness.Reopen(ctx)
+	if err != nil || len(opened) != 1 {
+		t.Fatal("could not reopen the registered run", err)
+	}
+	return owner, opened[0].(*harnessAgent), second
+}
+
+// An orderly daemon restart can reclaim its run immediately. An interrupted
+// shutdown leaves the same version held for the observer's entire local term.
+func TestSessionClaimSidecarShutdown(t *testing.T) {
+	for _, mode := range []string{"orderly", "interrupted"} {
+		ctx := t.Context()
+		owner, agent, peer := testSessionClaimSidecar(t)
+		runId := agent.Run().Id()
+		vault, _ := peer.open()
+		before, version, err := vault.read(ctx, runId, peer.settings)
+		if err != nil || before == nil || *before != agent.lease.claim || before.Released {
+			t.Fatal("missing live claim", err)
+		}
+		if _, err := peer.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+			t.Fatal("the peer was not excluded before shutdown", err)
+		}
+		if mode == "interrupted" {
+			owner.Close()
+		}
+		if err := owner.CloseAndWait(ctx); err != nil {
+			t.Fatal(err)
+		}
+		after, current, err := vault.read(ctx, runId, peer.settings)
+		if err != nil || after == nil || !agent.isClosed() {
+			t.Fatal("missing claim or agent still open after shutdown", err)
+		}
+		if mode == "orderly" {
+			before.Released = true
+			if *after != *before || current <= version {
+				t.Fatal("orderly shutdown did not release the exact session claim")
+			}
+		} else {
+			if *after != *before || current != version {
+				t.Fatal("an interrupted shutdown changed the session claim")
+			}
+			clock := peer.clock.(*harnessTestClock)
+			clock.Advance(peer.settings.SessionClaimDuration - time.Millisecond)
+			if _, err := peer.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+				t.Fatal("the peer took over before the full local term", err)
+			}
+			clock.Advance(time.Millisecond)
+		}
+		successor, err := peer.acquire(ctx, runId)
+		if err != nil {
+			t.Fatal("could not reclaim the run", err)
+		}
+		defer successor.release()
+		if !successor.verify(ctx) {
+			t.Fatal("the new claim did not verify")
+		}
+	}
+}
+
+// Pause the Harness before its first agent closes. Admission must already
+// be sealed. A direct Close or the drain deadline can still end enrollment
+// while two waiters join the same teardown.
+func TestSessionClaimSidecarShutdownRace(t *testing.T) {
+	for _, mode := range []string{"direct", "deadline"} {
+		owner, agent, peer := testSessionClaimSidecar(t)
+		component, err := sidecarComputeComponent[sidecarHarness](owner, harnessComponentName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gate, resume := context.WithCancel(t.Context())
+		defer resume()
+		entered := make(chan struct{})
+		component.unregisterContinuation = func() {
+			close(entered)
+			<-gate.Done()
+		}
+		wait, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		joined := make(chan error, 2)
+		go func() { joined <- owner.CloseAndWait(wait) }()
+		select {
+		case <-entered:
+		case <-wait.Done():
+			t.Fatal("the Harness never began closing", mode)
+		}
+		secondary, stop := context.WithCancel(wait)
+		stop()
+		if err := owner.CloseAndWait(secondary); !errors.Is(err, context.Canceled) {
+			t.Fatal("the second caller could not end its own wait", mode, err)
+		}
+		if owner.recordEnrollment() == nil {
+			t.Fatal("enrollment ended before the agent stopped", mode)
+		}
+		if _, err := owner.awaitWorkItem(wait); !errors.Is(err, ErrSidecarClosed) {
+			t.Fatal("the closing Sidecar admitted more work", mode, err)
+		}
+		if _, err := owner.Harness(); !errors.Is(err, ErrHarnessClosed) {
+			t.Fatal("the closing Sidecar admitted a Harness", mode, err)
+		}
+		if _, err := agent.startRun(); !errors.Is(err, ErrSessionClaimUnavailable) {
+			if err == nil {
+				agent.endRun()
+			}
+			t.Fatal("the agent could start work while draining", mode, err)
+		}
+		claims := agent.lease.claims
+		if _, err := claims.acquire(wait, agent.Run().Id()); !errors.Is(err, ErrHarnessClosed) {
+			t.Fatal("the closing Harness admitted a claim attempt", mode, err)
+		}
+		go func() { joined <- owner.CloseAndWait(wait) }()
+		if mode == "direct" {
+			owner.Close()
+		} else {
+			claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimTimeout)
+		}
+		select {
+		case <-owner.ctx.Done():
+		case <-wait.Done():
+			t.Fatal("shutdown waited for the blocked callback", mode)
+		}
+		resume()
+		for range 2 {
+			if err := <-joined; err != nil {
+				t.Fatal("did not join teardown", mode, err)
+			}
+		}
+		if _, err := peer.acquire(wait, agent.Run().Id()); !errors.Is(err, ErrSessionClaimHeld) {
+			t.Fatal("a release escaped after cancellation", mode, err)
+		}
+	}
+}
+
+// Only close is used. A second retirement of the same host pipe panics.
+type sessionClaimTestJobPipe struct {
+	harnessJobPipe
+	closed chan struct{}
+}
+
+func (self *sessionClaimTestJobPipe) close() error {
+	close(self.closed)
+	return nil
+}
+
+// A start can already hold a lease while its registration is in flight.
+// Even an empty agent list must leave the writer enrolled for that release.
+func TestSessionClaimSidecarPendingAdmission(t *testing.T) {
+	wait, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	owner, agent, peer := testSessionClaimSidecar(t)
+	harness, runId := agent.harness, agent.Run().Id()
+	agent.Close()
+	pending, err := harness.sessionClaims.acquire(wait, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if pending != nil {
+			pending.release()
+		}
+	}()
+	pipe := &sessionClaimTestJobPipe{closed: make(chan struct{})}
+	harness.tokens.stateLock.Lock()
+	harness.tokens.pipe = pipe
+	harness.tokens.stateLock.Unlock()
+	joined := make(chan error, 1)
+	go func() { joined <- owner.CloseAndWait(wait) }()
+	select {
+	case <-pipe.closed:
+	case <-wait.Done():
+		t.Fatal("the Harness did not retire its resources")
+	}
+	harness.Close()
+	if owner.recordEnrollment() == nil {
+		t.Fatal("teardown revoked the writer during an unpublished start")
+	}
+	if err := harness.publishSessionAgent(&harnessAgent{id: NewId(), lease: pending}); !errors.Is(err, ErrHarnessClosed) {
+		t.Fatal("the closing Harness published a pending agent", err)
+	}
+	pending.release()
+	pending = nil
+	if err := <-joined; err != nil {
+		t.Fatal(err)
+	}
+	successor, err := peer.acquire(wait, runId)
+	if err != nil {
+		t.Fatal("shutdown did not wait for the unpublished start's release", err)
+	}
+	successor.release()
+}
