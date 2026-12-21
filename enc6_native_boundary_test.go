@@ -122,9 +122,10 @@ func TestEnc6NativeConfidentialStoreCandidateAdmissionRefusesPersistentDisk(t *t
 			ordinary := network.Admission(replacement, tags, false, expires, 0)
 			landed := network.MustLand(network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, ordinary))
 			client = world.standing(reader, network)
-			row := client.State().SidecarRow(replacement.SidecarId)
+			state := client.State()
+			row := state.SidecarRow(replacement.SidecarId)
 			if row == nil || row.GetAdmittedAt() != landed.Pin.GetVersion() || row.GetCapabilities() != 0 ||
-				!bytes.Equal(row.GetIdentityPublicKey(), replacement.PublicKey()) {
+				!state.IdentityKeyMatches(replacement.SidecarId, replacement.PublicKey()) {
 				t.Fatalf("ordinary tagged admission control did not land with the exact identity: %+v", row)
 			}
 			requireCommunityStoreFollowerTarget(t, reader, client, network, genesis, holder, designated)
