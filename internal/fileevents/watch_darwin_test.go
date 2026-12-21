@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ebitengine/purego"
+	"golang.org/x/sys/unix"
 )
 
 // A discarded stream cannot turn an absolute or escaped path into a
@@ -208,6 +209,12 @@ func TestFileEventStartRefused(t *testing.T) {
 		releaseStream: func(uintptr) { steps = append(steps, "stream") },
 		releaseQueue:  func(uintptr) { steps = append(steps, "queue") },
 	}
+	watch.api.createRelative = func(allocator, callback uintptr, context *streamContext, device int32, paths uintptr, since uint64, delay float64, flags uint32) uintptr {
+		if device != 42 || since != 13 {
+			t.Fatal("unexpected device or cursor")
+		}
+		return watch.api.createStream(allocator, callback, context, paths, since, delay, flags)
+	}
 	for _, start := range []struct {
 		since uint64
 		flags uint32
@@ -215,6 +222,9 @@ func TestFileEventStartRefused(t *testing.T) {
 		{since: ^uint64(0), flags: 0x16},
 		{since: 13, flags: 0x96},
 	} {
+		if start.since != sinceNow {
+			watch.root, watch.device = "notes", 42
+		}
 		wantSince, wantFlags = start.since, start.flags
 		steps = nil
 		if watch.start(start.since, 500*time.Millisecond) || !slices.Equal(steps, []string{"name", "paths", "scheduled", "invalidate", "drain", "stream", "queue"}) {
@@ -276,5 +286,140 @@ func TestFileEventHistoryWrap(t *testing.T) {
 	deliver(0, context, 1, &path, &flag, &id)
 	if !slices.Equal(changed, []string{"", "new"}) || watch.Cursor().Event != 1 {
 		t.Fatal(changed, watch.Cursor())
+	}
+}
+
+// Only the exact volume root uses the empty directory spelling.
+// A firmlink candidate still needs an identity check before registration.
+func TestFileEventVolumePath(t *testing.T) {
+	for _, tc := range []struct {
+		root, mount, relative string
+		ok                    bool
+	}{
+		{root: "/Volumes/Local/notes", mount: "/Volumes/Local", relative: "notes", ok: true},
+		{root: "/Volumes/Local", mount: "/Volumes/Local", ok: true},
+		{root: "/", mount: "/", ok: true},
+		{root: "/System/Volumes/Data/Users/test", mount: "/System/Volumes/Data", relative: "Users/test", ok: true},
+		{root: "/Users/test", mount: "/System/Volumes/Data", relative: "Users/test", ok: true},
+		{root: "/", mount: "/System/Volumes/Data"},
+		{root: "/Volumes/Other", mount: "/Volumes/Local"},
+		{root: "/Volumes/Locality", mount: "/Volumes/Local"},
+		{root: "/Volumes/Local/../Other", mount: "/Volumes/Local"},
+		{root: "../outside", mount: "/Volumes/Local"},
+		{root: "/test", mount: ""},
+	} {
+		if got, ok := volumePath(tc.root, tc.mount); ok != tc.ok || got != tc.relative {
+			t.Fatalf("volume path for %q under %q = %q, %v", tc.root, tc.mount, got, ok)
+		}
+	}
+}
+
+// Resolve the actual temporary volume. A stale directory or volume identity
+// must not turn a relative spelling into authority over a different path.
+func TestFileEventDeviceIdentity(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var info unix.Stat_t
+	if err := unix.Stat(root, &info); err != nil {
+		t.Fatal(err)
+	}
+	path, ok := deviceDirectory(root, &info)
+	if !ok || !filepath.IsLocal(path) || filepath.Base(path) != filepath.Base(root) {
+		t.Fatal(path, ok)
+	}
+	stale := info
+	stale.Ino++
+	if _, ok := deviceDirectory(root, &stale); ok {
+		t.Fatal("accepted a different directory")
+	}
+	stale = info
+	stale.Dev = 0
+	if _, ok := deviceDirectory(root, &stale); ok {
+		t.Fatal("accepted an unknown device")
+	}
+}
+
+// Only the volume stream can supply this stored history. The last
+// buffered event must reach the caller before the first checkpoint.
+func TestFileEventDeviceReplay(t *testing.T) {
+	var delivered []string
+	watch := &Watch{root: "notes", device: 42, changed: func(name string) { delivered = append(delivered, name) }}
+	watch.latest.Store(12)
+	watch.id = register(watch)
+	defer unregister(watch.id)
+	var ready bool
+	watch.api = &eventApi{
+		makeString: func(_ uintptr, name string) uintptr {
+			if name != "notes" {
+				t.Fatal("wrong relative directory")
+			}
+			return 1
+		},
+		makeArray: func(uintptr, *uintptr, int, uintptr) uintptr { return 2 },
+		release:   func(uintptr) {},
+		createStream: func(uintptr, uintptr, *streamContext, uintptr, uint64, float64, uint32) uintptr {
+			t.Fatal("used the host stream to replay a device cursor")
+			return 0
+		},
+		createRelative: func(_, _ uintptr, context *streamContext, device int32, paths uintptr, since uint64, delay float64, flags uint32) uintptr {
+			if context.info != watch.id || device != 42 || paths != 2 || since != 12 || delay != 0.25 || flags != 0x96 {
+				t.Fatal("wrong device registration")
+			}
+			return 3
+		},
+		createQueue: func(string, uintptr) uintptr { return 4 },
+		setQueue: func(stream, queue uintptr) {
+			if stream != 3 || queue != 4 {
+				t.Fatal("wrong stream queue")
+			}
+		},
+		start: func(stream uintptr) uint8 {
+			ready = stream == 3
+			return 1
+		},
+		flush: func(stream uintptr) {
+			if !ready || stream != 3 {
+				t.Fatal("flush before registration")
+			}
+			name := append([]byte("notes/changed"), 0)
+			paths := []*byte{&name[0], nil}
+			flags := []uint32{0, historyDone}
+			ids := []uint64{14, 19}
+			deliver(stream, watch.id, 2, &paths[0], &flags[0], &ids[0])
+		},
+	}
+	if !watch.start(12, 250*time.Millisecond) || !slices.Equal(delivered, []string{"changed"}) || watch.Cursor().Event != 14 {
+		t.Fatal(delivered, watch.Cursor())
+	}
+	watch.receive("other/escaped", 15, false)
+	watch.receive("/outside", 16, false)
+	watch.receive("notes/../notes/changed", 17, false)
+	if !slices.Equal(delivered, []string{"changed", "", "", ""}) {
+		t.Fatal("escaped device path", delivered)
+	}
+}
+
+// A saved cursor requires a device. Neither zero nor the live sentinel may
+// start a device replay, and a rejected stream must release its arguments.
+func TestFileEventDeviceRefusal(t *testing.T) {
+	var released []uintptr
+	watch := &Watch{root: "folder", api: &eventApi{}}
+	if watch.start(0, 0) || watch.start(13, 0) {
+		t.Fatal("accepted history without a device")
+	}
+	watch.device = 42
+	if watch.start(0, 0) || watch.start(sinceNow, 0) {
+		t.Fatal("accepted an invalid device cursor")
+	}
+	watch.api = &eventApi{
+		makeString:     func(uintptr, string) uintptr { return 1 },
+		makeArray:      func(uintptr, *uintptr, int, uintptr) uintptr { return 2 },
+		release:        func(value uintptr) { released = append(released, value) },
+		createRelative: func(uintptr, uintptr, *streamContext, int32, uintptr, uint64, float64, uint32) uintptr { return 0 },
+	}
+	if watch.start(13, 0) || !slices.Equal(released, []uintptr{1, 2}) {
+		t.Fatal("retained a refused stream", released)
 	}
 }

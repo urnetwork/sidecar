@@ -49,6 +49,8 @@ type eventApi struct {
 	arrayCallbacks                 uintptr
 	release                        func(uintptr)
 	createStream                   func(uintptr, uintptr, *streamContext, uintptr, uint64, float64, uint32) uintptr
+	createRelative                 func(uintptr, uintptr, *streamContext, int32, uintptr, uint64, float64, uint32) uintptr
+	flush                          func(uintptr)
 	setQueue                       func(uintptr, uintptr)
 	start                          func(uintptr) uint8
 	stop                           func(uintptr)
@@ -88,6 +90,8 @@ var loadEventApi = sync.OnceValues(func() (*eventApi, error) {
 		{library: events, name: "FSEventsCopyUUIDForDevice", target: &api.copyUuid},
 		{library: events, name: "FSEventsGetCurrentEventId", target: &api.currentId},
 		{library: events, name: "FSEventStreamCreate", target: &api.createStream},
+		{library: events, name: "FSEventStreamCreateRelativeToDevice", target: &api.createRelative},
+		{library: events, name: "FSEventStreamFlushSync", target: &api.flush},
 		{library: events, name: "FSEventStreamSetDispatchQueue", target: &api.setQueue},
 		{library: events, name: "FSEventStreamStart", target: &api.start},
 		{library: events, name: "FSEventStreamStop", target: &api.stop},
@@ -117,6 +121,7 @@ var loadEventApi = sync.OnceValues(func() (*eventApi, error) {
 type Watch struct {
 	root              string
 	volume            [16]byte
+	device            int32
 	changed           func(string)
 	latest            atomic.Uint64
 	once              sync.Once
@@ -140,6 +145,45 @@ func (self Cursor) baseline(volume [16]byte, now uint64) (since, checkpoint uint
 		return sinceNow, now
 	}
 	return self.Event, self.Event
+}
+
+// A device stream takes a name relative to its own mount. On the Data
+// volume a firmlink can expose the directory under the startup volume.
+func volumePath(root, mount string) (string, bool) {
+	if !filepath.IsAbs(root) || !filepath.IsAbs(mount) || strings.ContainsRune(root, 0) ||
+		filepath.Clean(root) != root || filepath.Clean(mount) != mount {
+		return "", false
+	}
+	if root == mount {
+		return "", true
+	}
+	path, err := filepath.Rel(mount, root)
+	if err != nil || !filepath.IsLocal(path) {
+		if mount != "/System/Volumes/Data" || root == "/" {
+			return "", false
+		}
+		path = strings.TrimPrefix(root, "/")
+	}
+	return path, path != "" && path != "." && filepath.IsLocal(path)
+}
+
+// A firmlink spelling alone cannot authorize a different directory. Check
+// the mounted path against the original identity before trusting its UUID.
+func deviceDirectory(root string, info *unix.Stat_t) (string, bool) {
+	var fs unix.Statfs_t
+	if info.Dev == 0 || unix.Statfs(root, &fs) != nil {
+		return "", false
+	}
+	mount := unix.ByteSliceToString(fs.Mntonname[:])
+	relative, ok := volumePath(root, mount)
+	if !ok {
+		return "", false
+	}
+	var target unix.Stat_t
+	if unix.Lstat(filepath.Join(mount, relative), &target) != nil || target.Dev != info.Dev || target.Ino != info.Ino {
+		return "", false
+	}
+	return relative, true
 }
 
 // Start before the initial scan. The UUID identifies the device's event
@@ -166,6 +210,13 @@ func Start(root string, previous Cursor, delay time.Duration, changed func(strin
 		return nil, ErrUnavailable
 	}
 	since, checkpoint := previous.baseline(watch.volume, api.currentId())
+	if since != sinceNow {
+		path, ok := deviceDirectory(root, &info)
+		if !ok {
+			return nil, ErrUnavailable
+		}
+		watch.root, watch.device = path, info.Dev
+	}
 	watch.latest.Store(checkpoint)
 	watch.id = register(watch)
 	if !watch.start(since, delay) {
@@ -186,6 +237,9 @@ const (
 
 // The array retains the name. The stream takes its own copy of the paths.
 func (self *Watch) start(since uint64, delay time.Duration) bool {
+	if since == 0 || (since == sinceNow) != (self.device == 0) {
+		return false
+	}
 	api := self.api
 	name := api.makeString(0, self.root)
 	if name == 0 {
@@ -203,7 +257,11 @@ func (self *Watch) start(since uint64, delay time.Duration) bool {
 		// saved ID falls inside it. Request the whole overlapping chunk.
 		flags |= fullHistory
 	}
-	self.stream = api.createStream(0, api.deliverCallback, &context, paths, since, delay.Seconds(), flags)
+	if self.device != 0 {
+		self.stream = api.createRelative(0, api.deliverCallback, &context, self.device, paths, since, delay.Seconds(), flags)
+	} else {
+		self.stream = api.createStream(0, api.deliverCallback, &context, paths, since, delay.Seconds(), flags)
+	}
 	api.release(paths)
 	if self.stream == 0 {
 		return false
@@ -217,6 +275,11 @@ func (self *Watch) start(since uint64, delay time.Duration) bool {
 	if api.start(self.stream) == 0 {
 		self.invalidate()
 		return false
+	}
+	if since != sinceNow {
+		// Deliver history already buffered by the daemon before the first scan
+		// can capture a checkpoint. Later changes stay on the same live stream.
+		api.flush(self.stream)
 	}
 	return true
 }
@@ -232,6 +295,9 @@ func (self *Watch) invalidate() {
 
 // Gaps always mean a full rescan. The caller accepts only relative paths.
 func (self *Watch) receive(path string, id uint64, gap bool) {
+	if self.device != 0 && (!filepath.IsLocal(path) || filepath.Clean(path) != path) {
+		gap = true
+	}
 	relative, err := filepath.Rel(self.root, path)
 	if gap || err != nil || !filepath.IsLocal(relative) || relative == "." {
 		self.changed("")
