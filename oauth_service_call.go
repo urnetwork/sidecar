@@ -466,11 +466,13 @@ func (self *ServiceComponent) admit(env *ServiceToolEnv, call *ServiceCall, take
 	return self.rates.take(env.AgentId, env.RunId, tainted && reads, take)
 }
 
-// A context ended by timeout on clock, whether that bound ended it, and the end that releases its timer.
+// A context bounded by the device clock, whether the deadline has arrived,
+// and the end that releases its timer.
 func serviceCallContext(ctx context.Context, timeout time.Duration, clock Clock) (context.Context, func() bool, func()) {
 	callCtx, cancel := context.WithCancel(ctx)
+	deadline := clock.Now().Add(timeout)
 	fired := make(chan struct{})
-	stop := clock.AfterFunc(timeout, func() {
+	stop := ClockAfterFuncAt(clock, deadline, func() {
 		close(fired)
 		cancel()
 	})
@@ -479,7 +481,8 @@ func serviceCallContext(ctx context.Context, timeout time.Duration, clock Clock)
 		case <-fired:
 			return true
 		default:
-			return false
+			// The transport may return before the timer's callback runs.
+			return !clock.Now().Before(deadline)
 		}
 	}
 	return callCtx, timedOut, func() {
@@ -586,13 +589,20 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		return answer, true, nil
 	}
 	answer.body, err = io.ReadAll(io.LimitReader(response.Body, int64(self.settings.ResponseMaxByteCount)+1))
+	// A timely status does not release a late body or authorize a retry.
+	// Cancellation also takes precedence over an incomplete response.
+	if bound := failed(nil); bound != nil {
+		clear(answer.body)
+		answer.body = nil
+		return nil, true, bound
+	}
 	if err != nil {
 		if values != nil {
 			clear(answer.body)
 			answer.body = nil
 			err = nil
 		}
-		answer.bodyErr = failed(serviceRefusal(ServiceCodeUnreachable, err, "the answer did not arrive whole"))
+		answer.bodyErr = serviceRefusal(ServiceCodeUnreachable, err, "the answer did not arrive whole")
 	}
 	if self.settings.ResponseMaxByteCount < len(answer.body) {
 		answer.body, answer.tooLarge = nil, true
