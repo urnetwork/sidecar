@@ -590,9 +590,10 @@ If the host cannot run the requested profile,
 disclose the limitation and delegate through the coordinator. Preserve the existing writer, job
 position, reservations and evidence. A role grants no new claim, slot or acceptance authority.
 Verify exposed interfaces or pinned private projections before using them. Follow FINALIZE2 §9
-(QD-2254). Run all ready independent checks and test profiles concurrently, including during
-delivery. Keep heavy-slot, compile limits and pressure safeguards. Isolate shared fixtures and
-timing measurements. Respect dependencies and never relaunch an existing job. Apply recommendations
+(QD-2254 and QD-2259). Run all ready independent checks, profiles, trials and groups concurrently,
+including during delivery. The assigned owner verifies exact inputs, private outputs, fixture independence
+and genuine safety without separate routine pre-admission review. Keep heavy-slot, compile limits and
+pressure safeguards. Serialize actual shared state and timing dependencies and never relaunch an existing job. Apply recommendations
 and relay decisions for the ledger and design.
 
 Acceptance
@@ -603,7 +604,7 @@ separately from acceptance verified. Use --bar --verification and retain explici
 Keep all delivery dependencies, both profiles and the full final pass. Share expensive
 checks only where LANES.md allows and exact inputs and coverage match. Collect independent failures,
 coordinate disjoint repairs in parallel and require three consecutive individual passes per failing test
-in each affected configuration before the full rerun (QD-2201). After interruption or when implementation drains, use {self.fm}/board-progress --json --verification
+in each affected configuration before acceptance (QD-2201). Independent isolated trials and broader groups may overlap (QD-2259). After interruption or when implementation drains, use {self.fm}/board-progress --json --verification
 and follow LANES.md “Resume verification”. Check actual assignments, receipts, active jobs and guards
 before any launch. Continue work in your role, including assigned private QD-2202 comparisons,
 without waiting for a routine reply. Only the coordinator may retire superseded pending work. Confirm the handoff or delivery with {self.fm}/board-progress --verify <track> and check

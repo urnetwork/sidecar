@@ -572,10 +572,14 @@ test('a replacement candidate gets early checks and a complete independent recov
     assert.match(prompt, /QD-2201/)
     assert.match(prompt, /QD-2202/)
     assert.match(prompt, /complete replacement coverage/i)
+    assert.match(prompt, /independent isolated trials and broader groups concurrently/i)
+    assert.doesNotMatch(prompt, /before a full rerun/i)
   }
   assert.match(attempts[1].prompt, /route coverage/)
   for (const c of calls.filter(c => c.phase === 'Verify')) {
     assert.match(c.prompt, /three consecutive/i)
+    assert.match(c.prompt, /independent isolated trials and broader groups may overlap/i)
+    assert.doesNotMatch(c.prompt, /before the full rerun/i)
     assert.match(c.prompt, /superseded/i)
     assert.match(c.prompt, /full.*pass/i)
   }
@@ -649,8 +653,12 @@ test('lane delivery and evidence review distinguish failures from blocked checks
   assert.match(calls[1].prompt, /independent failures/i)
   assert.match(calls[1].prompt, /disjoint.*parallel/i)
   assert.match(calls[1].prompt, /QD-2201/)
+  assert.match(calls[1].prompt, /independent isolated trials and broader groups concurrently/i)
+  assert.doesNotMatch(calls[1].prompt, /before a full rerun/i)
   assert.match(calls[2].prompt, /blocked checks/i)
   assert.match(calls[2].prompt, /three consecutive/i)
+  assert.match(calls[2].prompt, /independent isolated trials and broader groups may overlap/i)
+  assert.match(calls[2].prompt, /before acceptance/i)
 })
 
 test('only superseded pending work may retire with evidence and all checks retained', () => {
@@ -666,6 +674,8 @@ test('only superseded pending work may retire with evidence and all checks retai
   assert.match(guide, /slots.*locks/i)
   assert.match(guide, /existing comparable passes/i)
   assert.match(guide, /three consecutive/i)
+  assert.match(guide, /independent isolated trials and broader groups may overlap/i)
+  assert.doesNotMatch(guide, /before the next full rerun/i)
 })
 
 test('local landing advances FIFO with verification outstanding', async () => {
