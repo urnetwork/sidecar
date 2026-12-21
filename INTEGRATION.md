@@ -83,6 +83,11 @@ point for a local check. A passing local check does not establish a live result.
 | Device reconnect | Replace the connection during a client-limit refusal. Observe the hold before lifting the refusal. | Run `TestClientLimitRetriesInALoopKeepTheBackoff` in the SDK. Check the backoff and its reset after the quiet period. |
 | Signed-out crash prompt | Queue a report while signed out, wait for the first credential poll, then sign in. | Run `TestCrashReportPromptShowsOnlyWhenACrashReportWaits` in the SDK. Check both empty and pending report queues. |
 | Migration monitor | Compare the last registered schema with a linked revision beyond the catalog, with and without the device columns. | In the isolated server environment, run `TestMigrationsDeviceClientVersionPublicationBoundary` in `monitor`. The unknown revision must give one `cannot-observe` warning in either case. |
+| Folder replay on macOS | Start with a saved event cursor. Change one file, resume and check its contents. Repeat after changing the volume identity. | Run `TestFileEventDeviceReplay` and `TestFileEventDeviceIdentity` in `internal/fileevents` and `TestUrFileFolderNativeReplay` in `cli`. Include the release build with cgo disabled. |
+| Android program details | Open a reported goal with dependencies, close it and reopen it. | Exercise `ProgramDetailScreen.kt` and check links against the selected report in `ProgramReviewFixtureTest.kt`. |
+| Android compute offers | Open a running indexer without new offers. Then choose a new machine with verified prices. | Check existing terms and explicit seller selection in `ComputeTierScreenshotTest.kt`. |
+| Bridge host loss | Hold the first watch response, drop the host and let upkeep coincide with a retry. | Run `TestBridgeDiscoveryHostLostAfterItsTimeout` at the root in both profiles. Check the exact view before withdrawal. |
+| Leaderboard bookmarks | Open `/app/leaderboard`, then try `?tab=points` and `?tab=data`. | Check Account on all three screens with the site’s `visual-parity.mjs`. |
 
 Run service tests only in the isolated environment described in [FINALIZE2](FINALIZE2.md#1-hard-rules-break-none-of-these).
 Use the [delivery guide](handoff/fm1/LANES.md#acceptance-checks) for profile and receipt requirements. In a report,

@@ -77,6 +77,25 @@ QD-2121 keeps the two decisions separate. Each lane item retains all delivery de
 
 Both Codex and the lane adapters identify provisional work. Start implementation and focused tests during unrelated verification. Save the source, pins, results and outstanding inputs. Retain the full [lane checks](LANES.md#acceptance-checks) for acceptance and promptly queue prepared work. Pending delivery normally means waiting. Only the coordinator and sole lander can jointly confirm a [provisional ordinary handoff](LANES.md#provisional-ordinary-handoffs-qd-2167).
 
+### Batch ready checks (QD-2248)
+
+Before submitting work, collect the ready checks that can use one worker and one resource reservation.
+For example, run both profiles of a rule check in sequence. A single queue entry can also cover
+several pinned checkouts if each command uses its own verified inputs, working directory and output.
+Leave existing submissions in place.
+
+Use one outer `check-run` and one `heavy-slot` for a finite group of heavy checks. Keep the normal
+compile gate for ordinary builds and focused tests. Reuse an existing batch runner when its checks
+match. Avoid nested slot requests. Keep separate turns when an installed command owns its own
+reservation or a later phase needs independent review. Release the slot before waiting for a service,
+another worker or new inputs.
+
+Record each command, input pins, profile, selectors, logs, exit status and observed results. Collect
+all failures and continue independent work while safe. Identify checks that never ran and why. Stop
+on input drift or unsafe conditions. Apply the [repair cycle](LANES.md#acceptance-checks) to affected
+checks. Reconcile each member against its required coverage, including skips and missing results.
+For common results follow [QD-1993](LANES.md#shared-full-landcheck-qd-1993).
+
 ### Run checks in the owning Go module
 
 Use the package's nearest `go.mod` to choose the working directory. The CLI, `smtpproof` and `mlsinterop` have their own modules. Start each check from that module in

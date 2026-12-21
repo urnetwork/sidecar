@@ -127,6 +127,14 @@ release, account, provider, legal and hardware evidence separate.
 38. **Recovery after submission.** In a private queue, interrupt a reply after publishing a handoff with
     revisions. Repeat it with the same revisions. Verify a single entry, unchanged order and a matching
     status. Try a different revision and check that the original claim survives.
+39. **Folder replay.** Change a file between app launches on the same volume, then try a changed
+    volume identity. Check replay on the original volume and a fresh scan after continuity is lost.
+40. **Android program reports and indexers.** Inspect the dependencies in a verified read-only report.
+    Check a running indexer with no new offers and compare the price warning when choosing a new seller.
+41. **Discovery after a watch failure.** Exercise upkeep and retry timers with the same deadline.
+    Check the advertised service remains visible up to the host loss timeout and then disappears.
+42. **Older bookmarks.** Open the leaderboard with and without each supported tab on all screen sizes.
+    Check the resulting Account screen and the original performance limits.
 
 The delivery queue can advance while checks run. A landing receipt proves local ancestry. Acceptance also
 requires matching inputs, both applicable profiles, the named checks and a reviewed result. Keep failures and

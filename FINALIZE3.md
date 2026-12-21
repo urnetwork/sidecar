@@ -1,14 +1,14 @@
 # FINAL-MERGE1 local delivery
 
-## Through batch 178 on December 20, 2026
+## Through batch 187 on December 21, 2026
 
-The local branches reached `sidecar@3190119a9`, `sdk@f93d33376`, `server@73813f4a7`, `android@5efeab287`, `localizations@7f0bd1699`, `mmm@8dcc7ea2a`.
+The local branches reached `sidecar@894749213`, `sdk@ba068ea18`, `server@73813f4a7`, `android@0f9b77666`, `localizations@7f0bd1699`, `mmm@ea7f8bd94`.
 Follow the [integration targets](INTEGRATION.md#final-merge1-integration-targets)
 and the [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1).
 
 The board records local outcomes for 474 of 475 tracks. Of these, 377 landed and 97 were
-verified. The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836). At 18:51 CST, 107 entries had acceptance evidence.
-Verification remained open for 99 board tracks and 230 supplemental deliveries.
+verified. The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836). At 00:07 CST, 113 entries had acceptance evidence.
+Verification remained open for 99 board tracks and 233 supplemental deliveries.
 
 Earlier verification covered the SDK role boundary, program imports, reviewer refusals, MCP Spend
 and the TEE holder disclosure. The SSH checks passed 95 commands with 538 test results. All 144
@@ -89,6 +89,19 @@ direct commands across the original change and its merge. Check the full SDK sui
 Batch 177 checks 161 owner decisions against their designated sources. Batch 178 resolves duplicate
 imports for Burner and Bot. The public pages and gated member screens passed all 61 focused route
 checks on the merged site. Keep the browser performance and device results separate.
+
+Batch 179 updated the review and recovery instructions. Batches 180 and 185 changed macOS
+folder replay to use the saved volume and to detect gaps in history. Check the actual filesystem
+events as well as the resulting index. The earlier timeouts remain in the record.
+
+Batch 181 updated thirteen Android screenshot references. Batch 183 repaired navigation through
+reported plan steps and updated the Play fixtures. Batch 184 keeps existing terms visible for a running
+indexer. Batch 182 changed how the SDK browser test serves its WebAssembly files.
+
+Batch 186 checks older leaderboard bookmarks against Account. Batch 187 synchronizes the bridge
+test when a retry and upkeep share a deadline. The isolated bridge test passed three times per
+profile on the original correction and its merge. Keep the broader suites open until verified.
+Use [larger verification batches](handoff/fm1/README.md#batch-ready-checks-qd-2248) for ready work.
 
 ## Where to resume verification
 
