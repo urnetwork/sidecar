@@ -7,7 +7,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"strings"
 	"testing"
@@ -33,10 +32,10 @@ func newTestIslandRecoveryTarget(offer bool) *testUrIslandRecoveryTarget {
 	}
 }
 
-// A fresh code's words and the public keys they derive.
+// Fixed synthetic input keeps the words checked for leaks distinct from the status text.
 func testRecoveryBindCode(t *testing.T) (string, []byte, []byte) {
 	t.Helper()
-	code, err := sidecar.NewRecoveryCode(rand.Reader)
+	code, err := sidecar.NewRecoveryCode(strings.NewReader("0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}
