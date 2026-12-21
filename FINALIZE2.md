@@ -675,6 +675,62 @@ Never raise the compile limits without asking the owner.
 Avoid needless compiles: test by package with `-run`; don't build both profiles of the root package at the same time
 from one item; don't run `go test ./...` in the sidecar repo yourself (the shards do).
 
+### Repeated acceptance checks (QD-2251)
+
+For eligible focused repeats, compile once per frozen package and profile. Record the source revisions
+and trees, companions, generated inputs, overlays, fixtures, toolchain, build flags, working directory
+and effective test settings without exposing secrets. Preserve snapshot and CI filters, timeouts
+and fixture resets. Keep mandatory commands intact. Use the original command if you cannot prove
+equivalent execution, isolation, environment and coverage or if the evidence reader needs its output.
+
+Run this plain example from the pinned package directory. Set `T` and `F` as in
+[LANES.md](handoff/fm1/LANES.md) and `evidence` to a private directory on Extend, all absolute.
+Substitute the exact selector and settings. First compare the test environment with the original
+`lowgo test` in each profile. On this host the shell below restores the extra toolchain entry in
+`PATH` and unsets `GOROOT` and `GOTMPDIR` for an ordinary package. Verify `TMPDIR` and all overrides.
+
+```sh
+(
+    set -eu
+    d=$(mktemp -d "${evidence:?}/focused.XXXXXXXX")
+    printf '%s\n' "$d"
+    bin="$d/focused.test"
+    pkg=$("${T:?}/lowgo" list -f '{{.ImportPath}}' .)
+    "${F:?}/check-run" "$d/build" "$T/lowgo" test -c -o "$bin" .
+    chmod 500 "$bin"
+    shasum -a 256 "$bin" > "$d/binary.sha256"
+    for n in 1 2 3
+    do
+        shasum -a 256 -c "$d/binary.sha256"
+        "$F/check-run" "$d/run-$n" "$T/lowgo" tool test2json -t -p "$pkg" \
+            /bin/sh -c 'PATH="${GOROOT:?}/bin:$PATH"; export PATH; unset GOROOT GOTMPDIR; exec "$@"' \
+            sh "$bin" -test.v=test2json -test.paniconexit0 -test.count=1 -test.timeout=10m \
+            -test.run '^TestFocusedRepeat$'
+    done
+    shasum -a 256 -c "$d/binary.sha256"
+)
+```
+
+Keep the binary immutable. For another selector use fresh attempt paths with the same verified
+binary. For hooks start a new directory and add `-tags sidecar_testhooks` to both `list` and
+`test -c`. Recheck pins before each use. Stop on drift and rebuild on changed inputs.
+
+Link each build and run to its pins, command, `result.json` and `output.log`. For each trial require
+a fresh process, finished exit zero, `run` and `pass` events for the exact test and a package pass.
+Exclude skips, cached and unmatched results. The [repair cycle](handoff/fm1/LANES.md#repair-cycle-qd-2201)
+requires three consecutive individual passes per affected configuration before the larger checks.
+A single process with `-test.count=3` cannot establish them.
+
+Plan [compatible batches](handoff/fm1/README.md#batch-ready-checks-qd-2248) before submission.
+Move builds or vet outside a service reservation only when independent of its setup and ordering.
+Keep installed checks, service wrappers, claims, FIFO order and capacity limits. Map every original
+check to its inputs, results and members across both parts. Run any missing coverage.
+
+The independent reviewer can check sealed inputs and finished members while tests run. Before
+[publishing acceptance](handoff/fm1/README.md#verify-local-deliveries-separately), recheck live
+dependencies, pins, receipts and attempts against the complete individual, merged and final evidence.
+Reopen affected work on drift. Keep all five final shards and the combined `tip-check`.
+
 ## 10. Disk space
 
 **What fills disks:**

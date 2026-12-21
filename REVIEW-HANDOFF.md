@@ -136,6 +136,9 @@ release, account, provider, legal and hardware evidence separate.
     Check the advertised service remains visible up to the host loss timeout and then disappears.
 42. **Older bookmarks.** Open the leaderboard with and without each supported tab on all screen sizes.
     Check the resulting Account screen and the original performance limits.
+43. **OAuth deadlines.** Compare a reply just inside the configured bound with a late 401. The
+    first keeps its status and ID. The second must leave the write uncertain without sending again.
+    Check that caller cancellation during the body read takes precedence over a simultaneous timeout.
 
 The delivery queue can advance while checks run. A landing receipt proves local ancestry. Acceptance also
 requires matching inputs, both applicable profiles, the named checks and a reviewed result. Keep failures and
