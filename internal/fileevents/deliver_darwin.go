@@ -20,7 +20,7 @@ const (
 	rootChanged     = 0x20
 	mounted         = 0x40
 	unmounted       = 0x80
-	gapFlags        = mustScanSubDirs | userDropped | kernelDropped | idsWrapped | rootChanged | mounted | unmounted
+	gapFlags        = mustScanSubDirs | userDropped | kernelDropped | rootChanged | mounted | unmounted
 )
 
 // Only the key crosses the native boundary. The queue drains before
@@ -67,6 +67,13 @@ func deliver(_ uintptr, context uintptr, count uintptr, paths **byte, flags *uin
 	names := unsafe.Slice(paths, count)
 	eventIds := unsafe.Slice(ids, count)
 	for i, event := range unsafe.Slice(flags, count) {
+		if event&idsWrapped != 0 {
+			// IDs from before a wrap are invalid. Request a full scan
+			// and await a new ID before resuming from a checkpoint.
+			watch.latest.Store(0)
+			watch.receive("", 0, true)
+			continue
+		}
 		gap := event&gapFlags != 0
 		if !gap && event&historyDone != 0 {
 			continue

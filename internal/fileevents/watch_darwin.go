@@ -137,7 +137,7 @@ func (self *eventApi) volume(uuid uintptr) [16]byte {
 // replay an early checkpoint must not skip events still in the queue.
 func (self Cursor) baseline(volume [16]byte, now uint64) (since, checkpoint uint64) {
 	if self.Event == 0 || self.Volume != volume || self.Event > now {
-		return ^uint64(0), now // kFSEventStreamEventIdSinceNow
+		return sinceNow, now
 	}
 	return self.Event, self.Event
 }
@@ -175,11 +175,13 @@ func Start(root string, previous Cursor, delay time.Duration, changed func(strin
 	return watch, nil
 }
 
-// FSEventStreamCreateFlags from FSEvents.h.
+// kFSEventStreamEventIdSinceNow and FSEventStreamCreateFlags from FSEvents.h.
 const (
-	noDefer    = 0x02
-	watchRoot  = 0x04
-	fileEvents = 0x10
+	sinceNow    = ^uint64(0)
+	noDefer     = 0x02
+	watchRoot   = 0x04
+	fileEvents  = 0x10
+	fullHistory = 0x80
 )
 
 // The array retains the name. The stream takes its own copy of the paths.
@@ -195,7 +197,13 @@ func (self *Watch) start(since uint64, delay time.Duration) bool {
 		return false
 	}
 	context := streamContext{info: self.id}
-	self.stream = api.createStream(0, api.deliverCallback, &context, paths, since, delay.Seconds(), fileEvents|watchRoot|noDefer)
+	flags := uint32(fileEvents | watchRoot | noDefer)
+	if since != sinceNow {
+		// FSEvents can skip changes in the first history chunk when a
+		// saved ID falls inside it. Request the whole overlapping chunk.
+		flags |= fullHistory
+	}
+	self.stream = api.createStream(0, api.deliverCallback, &context, paths, since, delay.Seconds(), flags)
 	api.release(paths)
 	if self.stream == 0 {
 		return false
@@ -230,7 +238,9 @@ func (self *Watch) receive(path string, id uint64, gap bool) {
 	} else {
 		self.changed(filepath.ToSlash(relative))
 	}
-	if id != 0 {
+	// The serial queue can replay older IDs. Deliver their paths too,
+	// but advance the checkpoint only after reporting a newer change.
+	if id > self.latest.Load() {
 		self.latest.Store(id)
 	}
 }

@@ -158,6 +158,8 @@ func TestFileEventInvalidRequest(t *testing.T) {
 func TestFileEventStartRefused(t *testing.T) {
 	var steps []string
 	watch := &Watch{id: 17, root: t.TempDir()}
+	var wantSince uint64
+	var wantFlags uint32
 	watch.api = &eventApi{
 		makeString: func(_ uintptr, root string) uintptr {
 			if root != watch.root {
@@ -182,7 +184,7 @@ func TestFileEventStartRefused(t *testing.T) {
 			}
 		},
 		createStream: func(_, _ uintptr, context *streamContext, paths uintptr, since uint64, latency float64, flags uint32) uintptr {
-			if *context != (streamContext{info: watch.id}) || paths != 2 || since != 13 || latency != 0.5 || flags != 0x16 {
+			if *context != (streamContext{info: watch.id}) || paths != 2 || since != wantSince || latency != 0.5 || flags != wantFlags {
 				t.Error("wrong context, cursor, latency or flags")
 			}
 			return 3
@@ -206,7 +208,73 @@ func TestFileEventStartRefused(t *testing.T) {
 		releaseStream: func(uintptr) { steps = append(steps, "stream") },
 		releaseQueue:  func(uintptr) { steps = append(steps, "queue") },
 	}
-	if watch.start(13, 500*time.Millisecond) || !slices.Equal(steps, []string{"name", "paths", "scheduled", "invalidate", "drain", "stream", "queue"}) {
-		t.Fatal(steps)
+	for _, start := range []struct {
+		since uint64
+		flags uint32
+	}{
+		{since: ^uint64(0), flags: 0x16},
+		{since: 13, flags: 0x96},
+	} {
+		wantSince, wantFlags = start.since, start.flags
+		steps = nil
+		if watch.start(start.since, 500*time.Millisecond) || !slices.Equal(steps, []string{"name", "paths", "scheduled", "invalidate", "drain", "stream", "queue"}) {
+			t.Fatalf("start from %d: %v", start.since, steps)
+		}
+	}
+}
+
+// Overlapping history can deliver older changes even after a newer ID.
+// Every path matters. Checkpoints must never move backwards or advance
+// before the callback has reported the change.
+func TestFileEventOverlappingHistory(t *testing.T) {
+	watch := &Watch{root: t.TempDir()}
+	watch.latest.Store(20)
+	var changed []string
+	var checkpoints []uint64
+	watch.changed = func(path string) {
+		changed = append(changed, path)
+		checkpoints = append(checkpoints, watch.Cursor().Event)
+	}
+	context := register(watch)
+	defer unregister(context)
+	var paths []*byte
+	for _, name := range []string{"earlier", "equal", "newer", "overlap", "done", "live"} {
+		path := append([]byte(filepath.Join(watch.root, name)), 0)
+		paths = append(paths, &path[0])
+	}
+	ids := []uint64{12, 20, 23, 16, 31, 24}
+	flags := []uint32{0, 0, 0, 0, historyDone, 0}
+	deliver(0, context, uintptr(len(paths)), &paths[0], &flags[0], &ids[0])
+	if !slices.Equal(changed, []string{"earlier", "equal", "newer", "overlap", "live"}) ||
+		!slices.Equal(checkpoints, []uint64{20, 20, 20, 23, 23}) || watch.Cursor().Event != 24 {
+		t.Fatal(changed, checkpoints, watch.Cursor())
+	}
+}
+
+// A wrapped counter invalidates the old checkpoint and requires a full
+// scan even when the notification also marks the end of history.
+func TestFileEventHistoryWrap(t *testing.T) {
+	watch := &Watch{root: t.TempDir()}
+	watch.latest.Store(^uint64(0) - 1)
+	var changed []string
+	watch.changed = func(path string) {
+		changed = append(changed, path)
+		if watch.Cursor().Event != 0 {
+			t.Fatal("retained an invalid checkpoint", watch.Cursor())
+		}
+	}
+	context := register(watch)
+	defer unregister(context)
+	name := append([]byte(filepath.Join(watch.root, "new")), 0)
+	path := &name[0]
+	id, flag := uint64(0), uint32(idsWrapped|historyDone)
+	deliver(0, context, 1, &path, &flag, &id)
+	if !slices.Equal(changed, []string{""}) || watch.Cursor().Event != 0 {
+		t.Fatal(changed, watch.Cursor())
+	}
+	id, flag = 1, 0
+	deliver(0, context, 1, &path, &flag, &id)
+	if !slices.Equal(changed, []string{"", "new"}) || watch.Cursor().Event != 1 {
+		t.Fatal(changed, watch.Cursor())
 	}
 }
