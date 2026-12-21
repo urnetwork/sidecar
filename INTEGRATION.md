@@ -34,7 +34,7 @@ All 25 exact D5 command vectors remain unissued. QD-2260 hands off both the 15 b
 | `routes-server`, `routes-sidecar` | `routes-server`, `routes-sidecar` | 18 and 3 names. The first stock Python registry check already passed; run just the unissued Go vectors. Keep ownership inspection and postflight outside their sandbox. Server uses the single local service owner. Sidecar uses independent private fakes/mux and read-only OpenAPI inputs. |
 | `proof` | `inputs`, `inputs-promtool`, `scrape`, `scrape-promtool` | Four checks in two independent pairs. Each pair consumes its own actual passing named dashboard sample from the pending vectors. |
 | `worlds` | `t3-plain`, `t3-hooks`, `world-plain`, `world-hooks`, `mismatch-hooks`, `indexer-hooks` | First six broader rows; real delegated local MinIO fixture epoch, clean release before conflicting owner. |
-| `worlds` | `w65-credits-plain`, `w65-credits-hooks`, `w65-ledger` | W65/W79 exact 8+5+1 source-specific named observations, including Pay3 and Pay7. |
+| `worlds` | `w65-credits-plain`, `w65-credits-hooks`, `w65-credits-ledger` | W65/W79 exact 8+5+1 source-specific named observations, including Pay3 and Pay7. |
 | `tier12` | `tier12-hooks` | Separate delegated local MinIO epoch, actual installed heavy wrapper authenticated at use. |
 | `w84` | `w84-pending-plain`, `w84-pending-hooks` | Four names per profile, including W79 PayChain; the three W84 T3 synthetic balance controls remain distinct. |
 | `w84` | `w78-pending-plain`, `w78-pending-hooks` | 17 exact names per profile across five packages, original 120-minute command timeout and real service fixture order. |
