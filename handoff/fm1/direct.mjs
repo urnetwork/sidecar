@@ -48,8 +48,10 @@ async function deliver(tracks, stage) {
   const root = '/Users/builder/urnetwork-sidecar'
   const fm = root + '/.stack/scratch/lanes/fm1'
   const evidence = {type: 'string'}
-  const schema = {type: 'object', required: ['status', 'evidence', 'missing'], properties: {
+  const schema = {type: 'object', required: ['status', 'member', 'acceptance', 'evidence', 'missing'], properties: {
     status: {type: 'string', enum: ['verified', 'landed', 'waiting', 'blocked', 'incomplete']},
+    member: {type: 'string'},
+    acceptance: {type: 'string', enum: ['accepted', 'legacy', 'pending', 'reconcile', 'undelivered']},
     evidence, missing: {type: 'array', items: evidence},
   }}
   const completed = []
@@ -90,24 +92,28 @@ ${correction}`, {phase: stage, label: track})))
       const {track, seen} = member
       let proof
       for (let attempt = 1; attempt <= 3; attempt++) {
-        const reply = await request(`Read only. Run ${fm}/board-progress --verify ${track}. Verify ancestry and actual log results against ${fm}/LANES.md and this objective: ${tracks[track]}${fixes} Include repo@commit and test evidence for success. For local landing with verification pending return landed with each outstanding check under missing. Keep the receipt and do not repeat the merge. List exact gaps under missing. For active work, dependencies or external holds, return waiting or blocked and name them.`,
+        const reply = await request(`Read only. Run ${fm}/board-progress --verify ${track} and ${fm}/board-progress --json --verification. Verify ancestry and actual log results against ${fm}/LANES.md and this objective: ${tracks[track]}${fixes}
+Copy the exact receipt track into member. Include repo@commit and test evidence for each landing. Report acceptance as accepted only when verification.accepted includes ${track} with matching independent review of the exact candidate. For a local landing with verification pending return landed with pending or reconcile and each outstanding check under missing. Keep the receipt and do not repeat the merge. Use legacy only for an established verified result with checked evidence, ancestry for any recorded revisions and no local landing or conflicting history. Use undelivered for work still awaiting delivery. List exact gaps under missing. For active work, dependencies or external holds, return waiting or blocked and name them.`,
           {phase: 'Verify', label: 'verify ' + track + ' ' + attempt, schema})
         if (!reply || typeof reply.evidence !== 'string' || !reply.evidence.trim() ||
             !Array.isArray(reply.missing) || !reply.missing.every(s => typeof s === 'string' && s.trim())) continue
         if (reply.missing.length && ['waiting', 'blocked', 'incomplete', 'landed'].includes(reply.status) ||
-            !reply.missing.length && ['verified', 'landed'].includes(reply.status) &&
-            /[a-zA-Z0-9_.-]+@[0-9a-f]{7,40}\b/.test(reply.evidence)) {
+            !reply.missing.length && ['verified', 'landed'].includes(reply.status)) {
           proof = reply
           break
         }
       }
       const result = {track, report: reports[i], proof}
-      if (proof && !proof.missing.length) {
+      const reviewed = proof?.status === 'landed' && proof.acceptance === 'accepted' &&
+        /[a-zA-Z0-9_.-]+@[0-9a-f]{7,40}\b/.test(proof.evidence)
+      const legacy = proof?.status === 'verified' && proof.acceptance === 'legacy'
+      if (proof?.member === track && !proof.missing.length && (reviewed || legacy)) {
         completed.push(result)
         continue
       }
       const gaps = proof && JSON.stringify(proof.missing.slice().sort())
-      if (proof?.status !== 'incomplete' || seen.has(gaps)) {
+      if (proof?.status !== 'incomplete' || proof.member !== track ||
+          proof.acceptance !== 'undelivered' || seen.has(gaps)) {
         outstanding.push(result)
         continue
       }

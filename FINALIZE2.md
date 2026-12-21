@@ -554,7 +554,8 @@ For the regular queue, follow these steps.
    live jobs, receipts and receiving branches. For a new claim verify the [QD-2167 boundaries](handoff/fm1/LANES.md#provisional-ordinary-handoffs-qd-2167).
    Choose a complete eligible FIFO prefix of N members, at most 30. Run `landq-batch-claim --max N --minutes 0 --json`
    with that count. Compare the returned members and order to the review before merging. Reconcile any discrepancy.
-   The next number is for a fresh batch.
+   Use [QD-2250](handoff/fm1/README.md#recover-a-batch-qd-2250) after a lost reply. The next number is for
+   an unassigned group. A partial delivery keeps its original batch name and ordered membership.
 2. Create `land-batch-N` with the union of required repos. Merge each member in queue order with
    `--no-ff` and rerere enabled. Regenerate shared outputs including bindings, protocol and license catalogs.
 3. Check changed integration paths on the frozen inputs early. Follow the [repair cycle](handoff/fm1/LANES.md#repair-cycle-qd-2201)

@@ -389,7 +389,7 @@ class Board:
 
         def review(folder, track, ticket, members):
             base = folder / "attempts"
-            observed, successes = {}, set()
+            observed, successes, unresolved = {}, set(), set()
             if base.exists() or base.is_symlink():
                 check(base.is_dir() and not base.is_symlink(), "unexpected attempt path")
                 identities = set()
@@ -402,13 +402,29 @@ class Board:
                     if result.is_file():
                         observed[key] = dict(result=digest(result), log=digest(step / "output.log"))
                         record = receipt(result)
-                        if record.get("state") == "finished":
+                        state = record.get("state")
+                        active = record.get("command_active", False)
+                        if state in ("finished", "launch-failed"):
+                            check(active is False, "conflicting command activity")
                             check(type(record.get("exit")) is int, "invalid exit")
+                            check(state == "finished" or record["exit"] == 127, "invalid launch failure")
                             if record["exit"] == 0:
                                 successes.add(key)
                         else:
-                            check(record.get("state") == "incomplete" and record.get("exit") is None,
-                                  "unresolved attempt")
+                            check(state == "incomplete" and record.get("exit") is None, "unresolved attempt")
+                            # Preserve an orphan's original report and bind a later inspection to the final log.
+                            if active is not False:
+                                inactive = step / "inactive.json"
+                                if inactive.exists() or inactive.is_symlink():
+                                    inspection = receipt(inactive)
+                                    check(inspection.get("command_active") is False
+                                          and isinstance(inspection.get("evidence"), str)
+                                          and inspection["evidence"].strip()
+                                          and all(inspection.get(k) == v for k, v in observed[key].items()),
+                                          "unconfirmed command exit")
+                                    observed[key]["inactive"] = digest(inactive)
+                                else:
+                                    unresolved.add(key)
                     else:
                         observed[key] = None
             # Stable across polls. A new input or changed attempt warrants another ownership check.
@@ -416,6 +432,8 @@ class Board:
             witnesses[track] = hashlib.sha256(evidence).hexdigest()
             attempts[track] = dict(successful=sorted(successes), other=sorted(observed.keys() - successes),
                                    original=ticket["pending"])
+            if unresolved:
+                attempts[track]["unresolved"] = sorted(unresolved)
             verdict = folder / "accepted.json"
             if draft and draft[0] == track:
                 check(not verdict.exists() and not verdict.is_symlink(), "preserve existing verdict first")
@@ -427,6 +445,7 @@ class Board:
                 proof = receipt(verdict)
             else:
                 return False
+            check(not unresolved, "command activity needs reconciliation")
             check(proof["verified"] is True and proof["track"] == track
                   and proof["receipt"] == digest(folder / "pending.json")
                   and proof["landing"] == digest(folder / "landed.json") and proof["members"] == members

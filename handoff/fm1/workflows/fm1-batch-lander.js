@@ -9,7 +9,9 @@ const fm = root + '/.stack/scratch/lanes/fm1'
 const queue = root + '/.stack/state/fm1/landq'
 const strings = {type: 'array', items: {type: 'string'}}
 const record = properties => ({type: 'object', properties, required: Object.keys(properties)})
-const claim = record({tracks: strings, next: {type: 'integer'}, complete: {type: 'boolean'}, error: {type: 'string'}})
+const binding = record({batch: {type: 'string'}, source: {type: 'string'}, members: strings, settled: strings})
+const claim = record({tracks: strings, next: {type: 'integer'}, complete: {type: 'boolean'}, error: {type: 'string'},
+  unassigned: {type: 'boolean'}, batches: {type: 'array', items: binding}})
 const result = record({landed: strings, dropped: strings, commits: strings, checks: {type: 'string'}, notes: {type: 'string'}})
 const validation = record({missing: strings, evidence: {type: 'string'}})
 const batches = []
@@ -41,33 +43,64 @@ async function observe(prompt, options, usable) {
 }
 
 // Validate the whole claim before sending its names into a delivery prompt.
+function validMembers(tracks) {
+  return Array.isArray(tracks) && tracks.length <= 30 &&
+    tracks.every(track => typeof track === 'string' && track.toLowerCase() !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track)) &&
+    new Set(tracks.map(track => track.toLowerCase())).size === tracks.length
+}
+
 function usableClaim(value) {
   return !value.error && Number.isSafeInteger(value.next) && value.next > 0 &&
-    (value.complete === undefined || typeof value.complete === 'boolean') &&
-    Array.isArray(value.tracks) && new Set(value.tracks).size === value.tracks.length &&
-    value.tracks.every(track => typeof track === 'string' && track.toLowerCase() !== 'vault' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(track))
+    typeof value.complete === 'boolean' && validMembers(value.tracks)
+}
+
+// The claim command's next number is free space. A prior batch keeps its identity and full order.
+function identify({tracks, complete, unassigned, batches}) {
+  if (!Array.isArray(batches) || typeof unassigned !== 'boolean') return
+  if (!tracks.length) return !unassigned && !batches.length ? {} : undefined
+  if (complete) return
+  if (unassigned) return batches.length ? undefined : {members: tracks}
+  if (batches.length !== 1 || !batches[0]) return
+  const {batch, source, members, settled} = batches[0]
+  if (typeof batch !== 'string' || !/^land-batch-[1-9][0-9]*[a-z]*$/.test(batch) ||
+      !validMembers(members) || !validMembers(settled)) return
+  const base = root + '/.stack/scratch/' + batch + '/'
+  if (!['BATCH.md', 'verification-QD2204/pending.json', 'verification-QD2204/landed.json']
+    .some(path => base + path === source)) return
+  const done = new Set(settled)
+  if (members.length !== tracks.length + done.size ||
+      JSON.stringify(members.filter(member => !done.has(member))) !== JSON.stringify(tracks)) return
+  return {batch, source, members, settled}
 }
 
 while (idle < settings.maxIdle) {
   phase('Claim')
-  const take = await observe(`As sole lander resume existing claims first. Follow ${fm}/LANES.md and preserve QD-1999. Before a new ordinary claim, apply QD-2167 to provisional handoffs. Verify both reviews, parent landing receipts and receiving ancestry, current hashes, holds and whole groups. Select a complete eligible FIFO prefix of N members, at most 30. Run ${fm}/landq-batch-claim --max N --minutes 0 --json with that exact count. Compare returned membership and order before proceeding. Preserve discrepancies without merging. On an empty queue wait interruptibly and recheck until work arrives or the board is complete or held. Report the actual state. On drift or a local integration blocker stop before the affected group, report the reason and no new tracks.`,
+  const take = await observe(`As sole lander resume existing claims first. Follow ${fm}/LANES.md and preserve QD-1999. Keep active ordered batches on their named journal path. Before a new ordinary claim, apply QD-2167 to provisional handoffs. Verify both reviews, parent landing receipts and receiving ancestry, current hashes, holds and whole groups. Select a complete eligible FIFO prefix of N members, at most 30. Run ${fm}/landq-batch-claim --max N --minutes 0 --json with that exact count. Compare returned membership and order before proceeding. Preserve discrepancies without merging. On an empty queue wait interruptibly and recheck until work arrives or the board is complete or held. Report the actual state. On drift or a local integration blocker stop before the affected group, report the reason and no new tracks.
+
+For QD-2250 reconcile the claimed receipts against live work, the journal, BATCH.md and verification-QD2204 records before any assignment. Copy the remaining ordered claim into tracks. In batches return every distinct matching batch with its exact name under batch, all original members in order and settled members accounted for by matching final receipts. Validate the physical destination first. Return source as the logical path under ${root}/.stack/scratch/<batch>/ to BATCH.md, verification-QD2204/pending.json or verification-QD2204/landed.json. Return unassigned true only for a nonempty complete claim proven to have no prior batch, including a lost initial reply before any batch was created. Otherwise return false. On mixed, ambiguous or conflicting evidence preserve the records and report the discrepancy. Never infer an identity from next or an empty search.`,
     {phase: 'Claim', label: 'claim ' + next, schema: claim}, usableClaim)
   if (take.error) return {batches, interrupted: true, error: take.error}
+  const original = identify(take)
+  if (!original) return {batches, interrupted: true, claim: take, error: 'Reconcile batch identity before delivery'}
   if (!take.tracks.length) {
     if (take.complete) break
     idle++
     continue
   }
   idle = 0
-  const members = take.tracks
-  const batch = 'land-batch-' + Math.max(next, take.next)
-  next = Math.max(next, take.next) + 1
+  const members = original.members
+  const batch = original.batch || 'land-batch-' + Math.max(next, take.next)
+  if (!original.batch) next = Math.max(next, take.next) + 1
+  const recovery = original.batch
+    ? `Resume the exact order in ${original.source}. The remaining claims are ${take.tracks.join(', ')}. Preserve all settled work (${original.settled.join(', ') || 'none'}). Complete only the missing steps.`
+    : 'Confirm the claim is still unassigned and the new batch name is free. Record the exact ordered membership and receipt hashes in BATCH.md before integration.'
   let correction = ''
   const gaps = new Set()
   while (true) {
     phase('Batch')
     const report = await request(`Objective
 Deliver ${batch} for ${members.join(', ')} in that order. Apply ${fm}/LANES.md, ${root}/.stack/BRIEF.md, ${root}/connect/CODESTYLE.md and FINALIZE2 §§5,7. Reconcile actual branches, BATCH.md and ${queue} before resuming. Never repeat a completed landing or task-draft. Use long interruptible waits when idle. Relay concise results and changed blockers to the coordinator. Keep full evidence on disk.
+${correction ? 'Confirm the same original batch and any active work before correcting gaps.' : recovery} On identity drift, preserve evidence and stop before writing.
 
 Deliverables
 Apply QD-2204 and QD-2205 to this entire queue and new arrivals. Merge prepared local work now in FIFO order. Keep verification and disjoint repairs going in parallel. Preserve the journal, per-repository rollback refs, exact original inputs, generated outputs and companions. Retain verification-QD2204/backups.json and pending.json before moving branches. Stop for an unsafe integration or explicit hold.

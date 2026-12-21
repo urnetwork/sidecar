@@ -1,14 +1,26 @@
 # FINAL-MERGE1 local delivery
 
-## Through batch 187 on December 21, 2026
+## Through batch 190 on December 21, 2026
 
-The local branches reached `sidecar@894749213`, `sdk@ba068ea18`, `server@73813f4a7`, `android@0f9b77666`, `localizations@7f0bd1699`, `mmm@ea7f8bd94`.
+The local branches reached `sidecar@c8ce24f3e`, `sdk@ba068ea18`, `server@73813f4a7`, `android@8e7b9305`, `localizations@7f0bd1699`, `mmm@ea7f8bd94`.
 Follow the [integration targets](INTEGRATION.md#final-merge1-integration-targets)
 and the [review guide](REVIEW-HANDOFF.md#current-review-targets-for-final-merge1).
 
 The board records local outcomes for 474 of 475 tracks. Of these, 377 landed and 97 were
-verified. The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836). At 00:07 CST, 113 entries had acceptance evidence.
-Verification remained open for 99 board tracks and 233 supplemental deliveries.
+verified. The owner deferred the provider adapter (`teep-m12b-provider-adapter`, QD-1836).
+After batch 190, 116 entries had acceptance evidence. Verification remained open for 99 board
+tracks and 233 supplemental deliveries, with no receipts awaiting reconciliation.
+
+Batch 188 documented grouping compatible verification jobs while recording each result separately.
+Batch 189 updated three Android Play Models references. Platform verification remains open.
+Batch 190 assigned verification, acceptance, triage and merges to Sol 6.2 low and implementation,
+debugging and fixes to Astra 6.3 xhigh. The source passed review. Live tool promotion remains on hold.
+Separately, all 17 direct checks for `minio@70c6915ad` passed independent review, including both
+Linux builds. Keep the final companion checks open.
+
+The [QD-2250 follow-up](handoff/fm1/README.md#recover-a-batch-qd-2250) preserves the original batch
+after interruption, retains failed launches and checks for live commands before replay. A direct
+landing still needs its own matching acceptance evidence.
 
 Earlier verification covered the SDK role boundary, program imports, reviewer refusals, MCP Spend
 and the TEE holder disclosure. The SSH checks passed 95 commands with 538 test results. All 144
@@ -32,9 +44,7 @@ updated the Android app's plan rendering, notice handling in tests and beta test
 
 Batch 154 adjusted code wrapping on the API pages for narrow phones. Batch 159 separates the
 index width check from the operation cards. Batch 155 corrected the child budget, planning,
-scheduled run and remote launch fixtures. The separately landed MinIO dependency update is
-`minio@70c6915ad`. All 17 local checks passed, including both Linux builds. Keep the companion result pending until its own gate
-passes on the current dependency set.
+scheduled run and remote launch fixtures.
 
 Batch 156 checks all ten signed session entries in the prompt fixture, including the deadlines
 recorded alongside each answer. The approval and redaction checks still apply. Batch 157 covers the missing optional search
