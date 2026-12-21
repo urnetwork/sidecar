@@ -305,10 +305,11 @@ func parseUrComputeUsd(text string) (int64, error) {
 	return nanoUsd, nil
 }
 
-// A count of credits, a positive whole number.
+// A count of credits, a whole number. Whether credits are sold in that amount is the caller's to say, so an amount such
+// as $0 is refused with the steps and the most a purchase takes.
 func parseUrComputeCredits(text string) (int64, error) {
 	credits, err := strconv.ParseInt(text, 10, 64)
-	if err != nil || credits <= 0 {
+	if err != nil {
 		return 0, fmt.Errorf("%q is no count of credits", text)
 	}
 	return credits, nil
