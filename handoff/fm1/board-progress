@@ -12,8 +12,12 @@ from pathlib import Path
 
 DONE = {"landed", "verified"}
 HELD = {"blocked", "deferred", "queued", "claimed"}
+SOL_ITEMS = {"land", "queued", "split-verify"}
+SOL_ROLES = {"lander", "server", "android", "verifier", "acceptance"}
 ROLES = {
     "lander": ("fm1-batch-lander", "Own batch integration and verification under FINALIZE2 §7. Resume claims before new work. Apply LANES.md QD-2167 before claiming a new FIFO group."),
+    "verifier": (None, "Run and monitor assigned checks. Confirm actual results, collect initial diagnostics and triage failures. Leave acceptance to the independent reviewer."),
+    "acceptance": (None, "Run the independent acceptance loop for the assigned scope. Compare original and merged requirements with actual inputs and results. Return missing checks to their operator. Never approve your own work."),
     "fold": ("design-second-pass-fold", "Resume the ordered fold, reconciliation and verification under QD-1958."),
     "server": ("main-merge-1216", "Complete the pinned server merge and verify each repository."),
     "android": ("land-android-merge", "Verify the server prerequisite and finish Android and localizations together."),
@@ -540,18 +544,32 @@ class Board:
 
     def codex(self, lane=None, role=None):
         """Produce candidate Codex assignments without launching workers or changing board state."""
-        def assignment(key, objective):
-            """Keep the same model, ownership and evidence requirements for every role."""
+        def assignment(key, objective, operations):
+            """Choose the worker by task without transferring an existing job."""
+            if operations:
+                model, effort = "gpt-6.2-sol", "low"
+                duties = ("Keep to the assigned operation. Send failures and evidence to Astra for "
+                          "debugging, fixes and conflict resolution. Return corrected pins to the test operator.")
+            else:
+                model, effort = "gpt-6.3-astra", "xhigh"
+                duties = ("Implement ready code and tests, investigate causes and repair defects. "
+                          "Send focused success and refusal controls to Sol immediately.")
             message = f"""Objective
 {objective}
-Work locally in {self.root} with Astra 6.3 xhigh. Read {self.root}/.stack/BRIEF.md,
+Work locally in {self.root} with {model} at {effort} effort. Read {self.root}/.stack/BRIEF.md,
 {self.fm}/LANES.md, {self.root}/connect/CODESTYLE.md and {self.root}/sidecar/FINALIZE2.md §§1,5,7,9,11.
-Use the current instructions over old restart, model, timing and approval notes.
+QD-2249 takes precedence over older model instructions, including installed prompts.
 Search only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.
 
 Deliverables
 Check ownership, dependencies, live jobs, receipts and existing work before writing.
-Implement ready code and tests now. Run focused deterministic success and refusal controls immediately.
+{duties}
+Under QD-2249 Sol 6.2 low owns local merges, test execution, monitoring, initial diagnostics,
+triage and independent acceptance. Astra 6.3 xhigh owns implementation, debugging, repairs,
+test and fixture authoring and resolving conflicts. Select each profile explicitly where supported.
+If the host cannot run the requested profile,
+disclose the limitation and delegate through the coordinator. Preserve the existing writer, job
+position, reservations and evidence. A role grants no new claim, slot or acceptance authority.
 Verify exposed interfaces or pinned private projections before using them. Keep independent
 work moving during long checks within the 20-lane, heavy and compile limits. Apply recommendations
 and relay decisions for the ledger and design.
@@ -563,44 +581,52 @@ Continue checks and disjoint corrections in parallel. Report local landing with 
 separately from acceptance verified. Use --bar --verification and retain explicit acceptance holds.
 Keep all delivery dependencies, both profiles and the full final pass. Share expensive
 checks only where LANES.md allows and exact inputs and coverage match. Collect independent failures,
-repair disjoint causes in parallel and prove three consecutive individual passes per failing test
+coordinate disjoint repairs in parallel and require three consecutive individual passes per failing test
 in each affected configuration before the full rerun (QD-2201). After interruption or when implementation drains, use {self.fm}/board-progress --json --verification
 and follow LANES.md “Resume verification”. Check actual assignments, receipts, active jobs and guards
-before any launch. Continue owned checks, scoped fixture repairs and private QD-2202 comparisons
+before any launch. Continue work in your role, including assigned private QD-2202 comparisons,
 without waiting for a routine reply. Only the coordinator may retire superseded pending work. Confirm the handoff or delivery with {self.fm}/board-progress --verify <track> and check
 the underlying logs. Report remaining work, real holds and exact evidence paths.
 Use long interruptible waits when idle. Relay concise results and changed blockers
 to the coordinator. Keep full evidence on disk."""
             return dict(task_name="fm1_" + key.replace("-", "_"), fork_turns="none",
-                        model="gpt-6.3-astra", reasoning_effort="xhigh", message=message)
+                        model=model, reasoning_effort=effort, message=message)
 
         if role:
             script, objective = ROLES[role]
-            return [assignment(role, f"{objective} Use {self.fm}/workflows/{script}.js "
-                               "as the role brief. Carry out its steps directly in Codex.")]
+            if script:
+                objective += f" Use {self.fm}/workflows/{script}.js as the role brief within your assignment."
+            return [assignment(role, objective, role in SOL_ROLES)]
         tasks = []
         for lid in ([lane] if lane else sorted(self.lanes)):
             if lid not in self.lanes:
                 raise ValueError(f"unknown lane {lid}")
             rows = self.work(lid)
-            ready = [track for item in rows if not item["waitFor"] for track in item["tracks"]]
+            ready = [track for item in rows if not item["waitFor"] and item["kind"] not in SOL_ITEMS
+                     for track in item["tracks"]]
             early = [f"{', '.join(row['tracks'])} (delivery waits for {', '.join(row['waitFor'])})"
-                     for row in rows if row["waitFor"] and not row["implementationWaitFor"]]
-            checks = self.lane_checks(lid)
+                     for row in rows if row["kind"] not in SOL_ITEMS and row["waitFor"]
+                     and not row["implementationWaitFor"]]
+            checks = [track for row in rows if row["kind"] in SOL_ITEMS and not row["implementationWaitFor"]
+                      for track in row["tracks"]]
+            checks.extend(f"{item['track']} ({item['receipt']})" for item in self.lane_checks(lid))
             if ready or early or checks:
+                operations = not (ready or early)
                 scope = f"Ready at dispatch: {', '.join(ready)}. " if ready else ""
                 if checks:
-                    members = ", ".join(f"{item['track']} ({item['receipt']})" for item in checks)
-                    scope += (f"Review pending verification for {members}. A receipt grants no ownership. "
+                    scope += ("Review assigned operations: " if operations else "Sol handoff: ")
+                    scope += (f"{', '.join(checks)}. A receipt grants no ownership. "
                               "Rejoin existing work. Never reland a member or duplicate an assigned or active check. ")
                 if early:
                     scope += ("Implementation only: " + ". ".join(early)
                               + ". Record waiting. Do not queue pending work without a QD-2167 review by the coordinator and sole lander. Keep approved provisional handoffs outstanding. ")
-                action = "Deliver" if ready or early else "Check remaining evidence for"
+                action = "Review" if operations else "Deliver"
+                handoff = ("Coordinate any merge with the sole lander. Keep delivery dependencies open."
+                           if operations else "Queue eligible handoffs for the sole lander.")
                 tasks.append(assignment(lid, f"{action} lane {lid}. {scope}"
                                         f"Refresh {self.fm}/board-progress --lane {lid} after each item. "
                                         f"Read {self.fm}/lanes/{lid}.json for scope, membership and checks. "
-                                        + ("Queue eligible handoffs for the sole lander." if ready or early else "Review only the assigned checks.")))
+                                        f"{handoff}", operations))
         return tasks
 
     def render(self, args):
@@ -662,7 +688,9 @@ to the coordinator. Keep full evidence on disk."""
                                   + " (delivery waits for " + ", ".join(row["waitFor"]) + ")")
                 if args.launch and rows:
                     launch = dict(lane=lid, laneFile=str(self.fm / "lanes" / (lid + ".json")),
-                                  effort="xhigh", expectItems=len(self.lanes[lid]["items"]),
+                                  effort="low" if all(row["kind"] in SOL_ITEMS for row in rows
+                                                      if not row["implementationWaitFor"]) else "xhigh",
+                                  expectItems=len(self.lanes[lid]["items"]),
                                   startAt=rows[0]["index"])
                     print(f"{lid} ({len(rows)} open items): " + json.dumps(launch))
 

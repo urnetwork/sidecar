@@ -6,6 +6,15 @@ The objective is working, tested behavior on the local sidecar branches. ROOT is
 
 Pass explicit nonempty scoped paths to every workspace search. Check all operands and every resolved link before searching. Reject ROOT/vault, ROOT/.tests.yml and aliases into either. Never search a workspace root, follow nested links or let an empty glob, array or pipeline fall back to the working directory. If there are no operands, skip the search.
 
+## Work ownership (QD-2249)
+
+The owner's current direction takes precedence over older lane notes, installed prompts and launch defaults. Apply it to every step below, including direct work and retries.
+
+- **Sol 6.2 low** runs the acceptance loop, merges, executes and monitors tests, checks results, collects initial diagnostics and triages failures. Preserve one lander and independent acceptance review. A verifier cannot accept their own work.
+- **Astra 6.3 xhigh** investigates causes, implements changes, writes and repairs tests and fixtures, and resolves conflicts. Send ready checks immediately to the assigned Sol operator. On a conflict the lander preserves the merge state, coordinates a single writer with Astra and resumes the merge after resolution.
+
+Select the requested model and effort explicitly where supported. If the host cannot do so, disclose the limitation and delegate the affected step through the coordinator. Continue independent work. A handoff transfers the existing assignment and its constraints. Include the track, pins, command, profiles, queued or active attempt, process identity, evidence, reservations, remaining checks and next event. Confirm who is taking over before relinquishing supervision. Keep the job's place in the queue.
+
 ## Pick up work
 
 1. Check each covered track in $S/state/fm1/status and $S/state/fm1/landq. Avoid duplicate deliveries. Follow up outstanding tests and repairs even after queueing or landing. Respect moved, deferred and owner-blocked work. For a group, continue with remaining members even if its first member is done. One writer per track. For delivery require landing, verification or demonstrated ancestry on the receiving branch.
@@ -21,7 +30,7 @@ For shared lists, include the feature’s own entries and preserve other writers
 When implementation runs out, a reply is delayed or a guard clears, continue assigned verification by default. Use `"$F/board-progress" --json --verification`. Check board and supplemental receipts against the named handoff, batch, frozen pins, attempts, logs and current assignments. A pending member identifies a place to look. It grants no job, slot or acceptance authority.
 
 1. Follow the current owner, including moves and explicit assignments outside the source lane. Rejoin an active worker or monitor its existing attempt. Reconcile a missing reply, lost reporter, live child or uncertain receipt before another launch. Leave another owner's assignment with them. Relay actual gaps and continue independent work.
-2. Inside your assigned scope and released capacity, run uncovered deterministic checks and fix routine fixture mistakes without waiting for another coordinator reply. Preserve all failures and compare the original and repaired fixtures under matching conditions. Use QD-2201. Prepare private QD-2202 comparisons on proven matching inputs, keeping both histories and all required coverage. Keep disqualified work outstanding until the authorized retirement procedure applies.
+2. Within released capacity Sol runs uncovered checks and sends initial diagnostics to Astra. Astra fixes routine fixture mistakes and prepares matched corrections. Sol retests the exact inputs. Continue without waiting for another routine reply. Preserve all failures and compare the original and repaired fixtures under matching conditions. Use QD-2201. Prepare private QD-2202 comparisons on proven matching inputs, keeping both histories and all required coverage. Keep disqualified work outstanding until the authorized retirement procedure applies.
 3. Recheck jobs, pins, capacity and guards immediately before each start. After a guard clears or a prerequisite arrives, retry the affected step on the verified inputs with a fresh receipt. Never retry on silence, elapsed time or an unchanged pending record. If nothing else is ready, wait interruptibly for a real transition. Record the concrete hold, next event, owner and evidence so another session can resume.
 
 Keep shared batch checks with the lander or their named verifier and acceptance with the responsible independent reviewer. Leave claims, delivery, cancellation, resource limits and owner or external approvals under their existing procedures.

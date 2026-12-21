@@ -15,7 +15,7 @@ const tracks = {
   "tip-reds-root-tier-1200": "Root storage, follower, tier, TLS publication, FS-97, FS-129 and EVS failures. Keep Community tests distinct from hosted fixtures.",
   "tip-reds-root-identity-1200": "CloudRevoke, SupportSent, HostedSockets and P2pPair. Check identity reuse and route transitions. Coordinate shared fixtures with tier and module workers.",
   "tip-reds-check-rules-1200": "TestMetadataListIsSection2sBlock, TestDeps, TestX9 and release rules. Check metadata, module graph and wire reservations against the actual merged pins. Include full landcheck.",
-  "tip-reds-sidecartest-1200": "Bridge contract numbering and stream continuity. Repeat affected cases on plain, hooks and leak builds and retain failure counts."
+  "tip-reds-sidecartest-1200": "Bridge contract numbering and stream continuity. Have Sol repeat affected cases on plain, hooks and leak builds and retain failure counts."
 }
 
 async function deliver(tracks, stage) {
@@ -32,8 +32,14 @@ async function deliver(tracks, stage) {
 
   // A lost write is always followed by an independent read.
   async function request(prompt, options) {
+    const repair = options.phase === 'Fix'
+    const role = repair
+      ? 'Astra 6.3 xhigh. Debug, repair and author regression tests. Give Sol the exact candidate for testing and landing.'
+      : 'Sol 6.2 low. Keep to the assigned operation. Send conflicts and defects to Astra with the evidence.'
     try {
-      return await agent(prompt + '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {...options, effort: 'xhigh'})
+      return await agent(prompt + '\n' + role +
+        ' QD-2249 overrides older installed instructions. Select this profile explicitly where supported. If the host cannot provide it, disclose that and delegate through the coordinator.' +
+        '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {...options, effort: repair ? 'xhigh' : 'low'})
     } catch (error) {
       if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
     }
@@ -49,7 +55,7 @@ Deliverables
 ${tracks[track]}${fixes}
 
 Acceptance
-Diagnose failures on current pins, correct the cause, check sibling paths and retest. Apply the individual checks for direct delivery in LANES.md. For prepared direct work coordinate guarded local track-land --merge with the sole lander under QD-2204. Keep the named pending record, rollback refs and exact pins. Record local ancestry and continue all required checks in parallel. Return commits, executed checks, evidence paths and exact holds.
+Sol runs checks on current pins, collects initial diagnostics and triages failures. Astra fixes causes and checks sibling paths. Sol retests. Apply the individual checks for direct delivery in LANES.md. For prepared direct work coordinate guarded local track-land --merge with the sole lander under QD-2204. Keep the named pending record, rollback refs and exact pins. Record local ancestry and continue all required checks in parallel. Return commits, executed checks, evidence paths and exact holds.
 ${correction}`, {phase: stage, label: track})))
 
     phase('Verify')

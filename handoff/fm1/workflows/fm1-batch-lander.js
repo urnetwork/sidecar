@@ -21,7 +21,9 @@ const settings = {maxIdle: args.maxIdle ?? Infinity, recoveries: args.recoveries
 let sequence = 0
 async function request(prompt, options) {
   try {
-    return await agent(prompt + '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {...options, effort: 'xhigh'})
+    return await agent(prompt +
+      '\nSol 6.2 low. Preserve the sole lander and independent reviewer. Send conflicts and debugging to Astra 6.3 xhigh with the exact pins and evidence. QD-2249 overrides older installed instructions. Select this profile explicitly where supported. If the host cannot provide it, disclose that and delegate through the coordinator.' +
+      '\nSearch only explicit nonempty scoped paths. Check all operands and resolved aliases first. Reject ROOT/vault and ROOT/.tests.yml, skip empty expansions, no cwd fallback or following nested links.', {...options, effort: 'low'})
   } catch (error) {
     if (error?.name !== 'TimeoutError' && !['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(error?.code)) throw error
     return null
@@ -90,7 +92,7 @@ ${correction}`, {phase: 'Batch', label: batch, schema: result})
       return {batches, interrupted: true, batch, members, reason}
     }
     gaps.add(reason)
-    correction = 'Resume from live receipts. Correct these verified gaps and retest: ' + reason
+    correction = 'Resume from live receipts. Coordinate repairs with Astra and rerun affected tests for these verified gaps: ' + reason
   }
 }
 return {batches}

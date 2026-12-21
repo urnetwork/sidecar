@@ -245,14 +245,28 @@ test('case variants of reserved names never reach a writer', async () => {
   assert.deepEqual(queue.calls.map(c => c.phase), ['Claim', 'Claim', 'Batch', 'Verify', 'Claim'])
 })
 
-test('all roles inherit the host model at xhigh, ignoring old launch settings', async () => {
+test('implementation is distinct from merging and verification despite stale launch settings', async () => {
   const stale = {model: 'old-provider', effort: 'low'}
   const {calls} = await run(lane, {...args, ...stale}, [ready, report, receipt, done])
-  const batch = await run(lander, stale, [claimed, integrated, audited, finished])
+  const batch = await run(lander, {...stale, effort: 'xhigh'}, [claimed, integrated, audited, finished])
+  assert.deepEqual(calls.map(c => c.effort), ['low', 'xhigh', 'low', 'low'])
+  assert.ok(batch.calls.every(c => c.effort === 'low'))
   for (const call of [...calls, ...batch.calls]) {
     assert.equal(call.model, undefined)
-    assert.equal(call.effort, 'xhigh')
+    assert.match(call.prompt, call.effort === 'low' ? /Sol 6\.2 low/ : /Astra 6\.3 xhigh/)
+    assert.match(call.prompt, /host/i)
   }
+})
+
+test('a delivery-only member uses Sol in the same lane as an implementation', async () => {
+  const merge = {...item, track: 'prepared', tracks: ['prepared'], kind: 'land'}
+  const state = {...ready, count: 2, items: [merge, {...item, index: 1}]}
+  const {calls} = await run(lane, {...args, expectItems: 2}, [
+    state, report, receipt, report, receipt, {...done, count: 2},
+  ])
+  assert.deepEqual(calls.map(c => c.effort), ['low', 'low', 'low', 'xhigh', 'low', 'low'])
+  assert.doesNotMatch(calls[1].prompt, /Implement the item/)
+  assert.match(calls[1].prompt, /sole lander/)
 })
 
 test('a board read cannot silently omit or duplicate work on a malformed row', async () => {
@@ -299,7 +313,10 @@ test('a lost fold write reads the actual receipt before resuming the chain', asy
   const {calls, result} = await run(fold, {}, [timedOut(), ...heads, missed, missed])
   assert.match(calls[1].prompt, /Read only/)
   assert.equal(result.verification.commit, missed.commit)
-  assert.ok(calls.every(c => c.model === undefined && c.effort === 'xhigh'))
+  assert.equal(calls[0].effort, 'xhigh')
+  assert.equal(calls[1].effort, 'low')
+  assert.equal(calls.at(-1).effort, 'low')
+  assert.ok(calls.slice(2, -1).every(c => c.model === undefined && c.effort === 'xhigh'))
 })
 
 const direct = ['land-android-merge', 'main-merge-1216', 'tip-fix-0640', 'tip-fix-0710', 'tip-fix-1200']
@@ -316,7 +333,10 @@ for (const name of direct) {
     ])
     assert.equal(result.completed.length, count)
     assert.deepEqual(result.outstanding, [])
-    assert.ok(calls.every(c => c.model === undefined && c.effort === 'xhigh'))
+    for (const call of calls) {
+      assert.equal(call.model, undefined)
+      assert.equal(call.effort, call.phase === 'Fix' ? 'xhigh' : 'low')
+    }
     assert.match(calls[count].prompt, /Read only/)
     assert.match(calls[count * 2].prompt, /absent test/)
     assert.equal(calls[0].label, calls[count * 2].label)
@@ -387,8 +407,8 @@ test('delivery prompts relay events and keep complete evidence on disk', async (
   for (const {calls} of await Promise.all(jobs)) {
     const writers = calls.filter(c => !['Load', 'Claim', 'Verify'].includes(c.phase))
     assert.ok(writers.length)
-    for (const {prompt, effort} of writers) {
-      assert.equal(effort, 'xhigh')
+    for (const {prompt, effort, phase} of writers) {
+      assert.equal(effort, ['Land', 'Merge', 'Batch'].includes(phase) ? 'low' : 'xhigh')
       assert.match(prompt, /long interruptible waits/)
       assert.match(prompt, /changed blockers/)
       assert.match(prompt, /full evidence on disk/)
@@ -533,6 +553,9 @@ test('a drained lane resumes assigned verification without repeating delivery or
   assert.equal(result.verification[0].after, activeReview)
   assert.match(calls[1].prompt, /Read only.*--json --verification.*land-batch-1/)
   assert.match(calls[2].prompt, /Resume only.*child.*QD-2202/)
+  assert.ok(calls.every(c => c.effort === 'low'))
+  assert.match(calls[2].prompt, /Sol 6\.2 low/)
+  assert.match(calls[2].prompt, /Astra/)
   assert.equal(calls.filter(c => c.phase === 'Deliver').length, 1)
 })
 
