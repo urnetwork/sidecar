@@ -14,7 +14,7 @@ import (
 )
 
 // Strong-model guidance. The same hard limits apply without this paragraph.
-const harnessDeadlineGuidance = "This run has a deadline. Fix the first pass in the first plan, with a deadline and a time estimate for each step. Build the thinnest working path first. Keep the checks intact, even when time runs short. Once they pass, improvements and cleanup belong under later. The clock shows your phase. Finish the step in hand and deliver when time is up. Work left over carries forward. Go on with agreed work without asking again."
+const harnessDeadlineGuidance = "This run has a deadline. Fix the first pass in the first plan, with a deadline and a time estimate for each step. Build the thinnest working path first. Keep the checks intact, even when time runs short. Once they pass, improvements and cleanup belong under later. The clock shows your phase. Finish the step in hand and deliver when time is up. Work left over carries forward. Don't ask whether to go on with agreed work: it is agreed, and the Harness answers such a question itself."
 
 // The list is kept alongside the paired question tests. Never infer an
 // answer from a free-form phrase inside an option's description or preview.
