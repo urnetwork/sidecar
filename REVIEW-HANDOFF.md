@@ -119,6 +119,14 @@ release, account, provider, legal and hardware evidence separate.
 35. **Products layout.** Compare stage height, connector placement and focus on desktop and phone screens.
     Measure each temporary pose during resize and verify the resulting view after the final placement.
     Repeat with delayed fonts, reduced motion and the original slow-phone performance budget.
+36. **Public and member pages.** Check Burner and Bot in each language. Follow the public links while
+    signed out. Verify each member route uses the matching beta section and redirects to the app
+    home page when the beta is hidden. Check the reader separately.
+37. **SDK timing.** Retire a connection during refusal and follow the device through the hold and retry.
+    With a crash report pending, also exercise sign-in while the credential poll is waiting.
+38. **Recovery after submission.** In a private queue, interrupt a reply after publishing a handoff with
+    revisions. Repeat it with the same revisions. Verify a single entry, unchanged order and a matching
+    status. Try a different revision and check that the original claim survives.
 
 The delivery queue can advance while checks run. A landing receipt proves local ancestry. Acceptance also
 requires matching inputs, both applicable profiles, the named checks and a reviewed result. Keep failures and
