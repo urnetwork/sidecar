@@ -45,7 +45,7 @@ func (self *attachedVault) decode(data json.RawMessage, into any) error {
 
 // Resolve the thread from its authenticated repo on every use. A locally
 // supplied display copy is never a source of permission or run state.
-func (self *attachedVault) current(ctx context.Context, id string) (*attachedCard, error) {
+func (self *attachedVault) task(ctx context.Context, id string) (*attachedCard, error) {
 	threadId, err := ParseAgentThreadId(id)
 	if err != nil {
 		return nil, errAttachedInput
@@ -55,10 +55,32 @@ func (self *attachedVault) current(ctx context.Context, id string) (*attachedCar
 		return nil, err
 	}
 	card, err := self.card(ctx, thread, nil)
-	if err != nil || card.opening.SignerSidecarId != self.place.sidecarId || card.finished() {
+	if err != nil {
 		return nil, errAttachedStale
 	}
 	return card, nil
+}
+
+// A task this very device sent and that has not ended.
+func (self *attachedVault) current(ctx context.Context, id string) (*attachedCard, error) {
+	card, err := self.task(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if card.opening.SignerSidecarId != self.place.sidecarId || card.finished() {
+		return nil, errAttachedStale
+	}
+	return card, nil
+}
+
+// The one owner check of an agent's task, whichever operation asks: its
+// opening was signed on this very device, by the agent from.
+func (self *attachedVault) askedBy(card *attachedCard, from AgentName) error {
+	opening := card.opening
+	if opening.SignerSidecarId != self.place.sidecarId || opening.Message.From.Person || opening.Message.From.Name != from {
+		return ErrAttachedTaskOther
+	}
+	return nil
 }
 
 // An app action may only continue a thread initiated on this very device.

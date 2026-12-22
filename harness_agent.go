@@ -312,6 +312,8 @@ type harnessAgent struct {
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
+	// The disclosure the last stop named, empty for any other stop.
+	lastDisclosureStop string
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.
@@ -353,6 +355,8 @@ type HarnessContinuation struct {
 	Nodes        []*HarnessPiEntry
 	TaintReasons []RunTaintReason
 	Marks        HarnessMark
+	// Automatic approvals ended in the continued run, so they start ended in this one (§27.8's run_flagged).
+	AutoFlagged bool
 	// The continued run's model where the new run takes another: its first model_change names it as the one it
 	// replaced (§24.7, CTXH-M11-05). Empty where the model is the same.
 	PreviousModel string
@@ -575,6 +579,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if continuation != nil {
 		runArgs.TaintReasons = append(runArgs.TaintReasons, continuation.TaintReasons...)
 		runArgs.Marks |= continuation.Marks
+		runArgs.AutoFlagged = continuation.AutoFlagged
 	}
 	run, err := NewHarnessRun(ctx, runArgs)
 	if err != nil {
@@ -1061,7 +1066,7 @@ func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin) erro
 		return ErrProgramScheduleRefused
 	}
 	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && ctx.Err() == nil {
-		self.harness.hosts.personActive()
+		self.harness.hostPool().personActive()
 	}
 	if origin.Trusted() {
 		return nil
@@ -1138,9 +1143,12 @@ func (self *harnessAgent) endRun() {
 	}
 	if self.run != nil && self.run.schedule != nil {
 		var outcome error
-		if stopped == HarnessStopCheckFailed && failed != nil {
+		switch {
+		case stopped == HarnessStopCheckFailed && failed != nil:
 			outcome = self.run.schedule.failedDelivery(self, failed)
-		} else if stopped != HarnessStopEnded {
+		case stopped == HarnessStopDisclosureRequired && self.parent != nil:
+			// a child stopped by its own model's disclosure is its parent's to report, and the run goes on (§2.8, §34.13)
+		case stopped != HarnessStopEnded:
 			outcome = ErrProgramScheduledStopped
 		}
 		self.run.schedule.leave(outcome)

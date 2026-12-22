@@ -54,6 +54,11 @@ const (
 // The admission refusal while the router cannot dispatch through a selected or required route.
 var ErrModelEgressUnwired = errors.New("model egress selection awaits routing support")
 
+// Which choice a call that broke off left by, for the person to judge the exit by (§30.8).
+func modelEgressLeftBy(choice ModelEgress) string {
+	return "the call left by " + HarnessSanitizeLine(string(choice))
+}
+
 // The model_refused rule used when dispatch cannot honor an egress.
 const inferRefusedRuleModelEgress = "egress"
 

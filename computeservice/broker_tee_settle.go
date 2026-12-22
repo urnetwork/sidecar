@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"io"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -213,6 +215,18 @@ func (self *computeTeeAnswer) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// The provider refused a dispatched call with this status and gave no answer. The status is relayed to the device
+// (computeInferStatusEvent), which decides whether its call moves. It proves nothing of what ran: the holds stay for the
+// authenticated lookup, as after any other failure.
+type computeTeeProviderStatus struct {
+	status int
+}
+
+// See error.
+func (self *computeTeeProviderStatus) Error() string {
+	return "the provider answered " + strconv.Itoa(self.status)
+}
+
 // Opening the downstream stream transfers responsibility for both holds from the route to the dispatcher.
 type computeTeeInvocation struct {
 	request *ComputeRequest
@@ -295,6 +309,11 @@ func (self *computeTeeBroker) invoke(ctx context.Context, admitted *computeTeeIn
 	// error or an inconsistent dispatch receipt always requires reconciliation.
 	if err == errComputeTeeRefused && submitted == (computeTeeDispatch{}) && reply == nil {
 		return nil, self.beforeSend(ctx, op, true)
+	}
+	if refused := (*computeTeeProviderStatus)(nil); errors.As(err, &refused) && submitted == dispatch && request.owns(stream) {
+		// the hold's disposition does not wait on whether the device read this
+		_ = stream.Send(computeInferStatusEvent, []byte(strconv.Itoa(refused.status)))
+		return nil, errComputeTeePending
 	}
 	if err != nil || submitted != dispatch || !request.owns(stream) || reply == nil || reply.Body == nil ||
 		!computePrepareTokenValid(reply.RequestId, self.settings.IdMaxByteCount) {

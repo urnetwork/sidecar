@@ -154,7 +154,8 @@ func harnessSimulatePlan(plan *AgentWorkPlan, cores, passes int) (HarnessHostFor
 }
 
 // Add capacity only when the schedule improves. Stale or sleeping hosts
-// and devices unable to execute enclave-only work add no cores.
+// and devices unable to execute enclave-only work add no cores. This
+// machine is awake to ask, so the age of its own sample costs it none.
 func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave bool) (HarnessHostForecast, error) {
 	eligible := self.sourceSnapshot()
 	for id, source := range eligible {
@@ -171,7 +172,7 @@ func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave bool) (Harnes
 			continue
 		}
 		sample := host.sample
-		if !host.reachable || now.Sub(sample.At) > self.settings.MaximumAge || enclave != host.source.Enclave || !host.source.Local && host.source.launch == nil ||
+		if !host.reachable || !host.source.Local && now.Sub(sample.At) > self.settings.MaximumAge || enclave != host.source.Enclave || !host.source.Local && host.source.launch == nil ||
 			sample.Pressure || sample.Thermal == "critical" || host.source.Phone && !sample.Foreground {
 			continue
 		}
@@ -202,7 +203,7 @@ func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave bool) (Harnes
 
 // A device lacking reports keeps its original single-device estimate.
 func (self *harnessAgent) fittedMinutes(plan *AgentWorkPlan) time.Duration {
-	forecast, err := self.harness.hosts.forecast(plan, self.profile == HarnessProfileEnclave)
+	forecast, err := self.harness.hostPool().forecast(plan, self.profile == HarnessProfileEnclave)
 	if err != nil {
 		return time.Duration(math.MaxInt64)
 	}

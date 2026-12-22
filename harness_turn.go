@@ -271,7 +271,10 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastTypedPassed = typed
-		self.lastStopReason = end.stopReason
+		self.lastStopReason, self.lastDisclosureStop = end.stopReason, ""
+		if end.stopReason == HarnessStopDisclosureRequired {
+			self.lastDisclosureStop = end.errorMessage
+		}
 		self.meter.completed = time.Time{}
 		if end.stopReason == HarnessStopEnded {
 			self.meter.completed = self.harness.clock.Now()
@@ -1028,7 +1031,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	self.clearCacheHeadWithLock()
 	self.stateLock.Unlock()
 	var engine *harnessHostLease
-	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hosts != nil {
+	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hostPool() != nil {
 		var err error
 		engine, err = self.localLease(ctx, harnessHostWork{kind: "model/" + resolution.Name, model: true, localEngine: true, waiting: self.parent == nil,
 			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})
@@ -1036,6 +1039,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			return nil, nil, err
 		}
 		defer engine.completed(false)
+		if harnessHostLater <= engine.request.work.rank {
+			ctx = withInferLaterCall(ctx)
+		}
 	}
 	var lastToken time.Time
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)

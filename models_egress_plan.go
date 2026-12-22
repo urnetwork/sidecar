@@ -7,6 +7,8 @@ package sidecar
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
@@ -153,6 +155,13 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 		return nil, planRefusal(PlanCodeOff, self.planId, err, "the policy does not permit this request")
 	}
 	ctx := request.Context()
+	var roots *x509.CertPool
+	if self.dialer.roots != nil {
+		if roots, err = self.dialer.roots(); err != nil {
+			closeRequest()
+			return nil, planRefusal(PlanCodeUnreachable, self.planId, err, "the plan's exit is not available")
+		}
+	}
 	window, err := self.open(ctx)
 	if err != nil {
 		closeRequest()
@@ -167,6 +176,7 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 	}
 	transport := &http.Transport{
 		DisableKeepAlives: true,
+		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			latest, version, err := self.store.Definition(self.planId)
 			if err != nil || version != self.version || !latest.AllowsUrl(request.URL.String()) || address != net.JoinHostPort(host, "443") {

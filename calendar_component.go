@@ -436,50 +436,9 @@ func (self *calendarDispatchCall) close() {
 // The recheck (the file header's recheck row): the link opened where its repo id, target and audience are the
 // action's; destination_changed, with nothing opened, where any is not; an error where a read failed.
 func (self *CalendarComponent) recheck(ctx context.Context, use *calendarUse) (*calendarDispatchCall, CalendarErrorCode, error) {
-	action := use.stored.Action
-	repoId, err := IdFromBytes(action.GetCalendarLink())
-	if err != nil {
-		return nil, CalendarCodeDestinationChanged, nil
-	}
-	links, err := self.links()
-	if err != nil {
-		return nil, "", err
-	}
-	entries, err := links.List(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	var entry *CalendarLinkEntry
-	for _, each := range entries {
-		if each.RepoId == repoId {
-			entry = each
-		}
-	}
-	if entry == nil {
-		return nil, CalendarCodeDestinationChanged, nil
-	}
-	transport, err := self.transport()
-	if err != nil {
-		return nil, "", err
-	}
-	// an OAuth form's target binds its connection's issuer and subject, read from the member's record
-	target, err := calendarLinkTargetOf(ctx, transport, entry.Link)
-	if err != nil || !bytes.Equal(target, action.GetCalendarTarget()) {
-		return nil, CalendarCodeDestinationChanged, nil
-	}
-	// the dispatch asks no one: the write's own call opened the connection here before it filed the action
-	call, err := calendarToolOpen(ctx, links, transport, entry, nil)
-	if err != nil {
-		return nil, "", err
-	}
-	audience, err := call.client.Audience(ctx)
-	if err != nil {
-		call.close()
-		return nil, "", err
-	}
-	if audience.Text() != action.GetCalendarAudience() {
-		call.close()
-		return nil, CalendarCodeDestinationChanged, nil
+	call, _, code, err := self.openAction(ctx, use.stored.Action)
+	if err != nil || code != "" {
+		return nil, code, err
 	}
 	if caldav, ok := call.client.(*CalendarCaldavClient); ok {
 		// the person's own addresses, which a write to an event with attendees names: read before any receipt, so a
@@ -489,7 +448,57 @@ func (self *CalendarComponent) recheck(ctx context.Context, use *calendarUse) (*
 			return nil, "", err
 		}
 	}
-	return &calendarDispatchCall{call: call, zone: calendarToolZone(entry.Link)}, "", nil
+	return &calendarDispatchCall{call: call, zone: calendarToolZone(call.entry.Link)}, "", nil
+}
+
+// The link action names, opened where its repo id, target and audience are still the action's, with the audience the
+// provider reports now; destination_changed, with nothing opened, where any is not; an error where a read failed.
+func (self *CalendarComponent) openAction(ctx context.Context, action *protocol.CanonicalAction) (*calendarToolCall, *CalendarAudience, CalendarErrorCode, error) {
+	repoId, err := IdFromBytes(action.GetCalendarLink())
+	if err != nil {
+		return nil, nil, CalendarCodeDestinationChanged, nil
+	}
+	links, err := self.links()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	entries, err := links.List(ctx)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	var entry *CalendarLinkEntry
+	for _, each := range entries {
+		if each.RepoId == repoId {
+			entry = each
+		}
+	}
+	if entry == nil {
+		return nil, nil, CalendarCodeDestinationChanged, nil
+	}
+	transport, err := self.transport()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	// an OAuth form's target binds its connection's issuer and subject, read from the member's record
+	target, err := calendarLinkTargetOf(ctx, transport, entry.Link)
+	if err != nil || !bytes.Equal(target, action.GetCalendarTarget()) {
+		return nil, nil, CalendarCodeDestinationChanged, nil
+	}
+	// this asks no one: the write's own call opened the connection here before it filed the action
+	call, err := calendarToolOpen(ctx, links, transport, entry, nil)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	audience, err := call.client.Audience(ctx)
+	if err != nil {
+		call.close()
+		return nil, nil, "", err
+	}
+	if audience.Text() != action.GetCalendarAudience() {
+		call.close()
+		return nil, nil, CalendarCodeDestinationChanged, nil
+	}
+	return call, audience, "", nil
 }
 
 // One dispatch of use (see the file header): the outcome, its answers the reference where done, and when the receipt it

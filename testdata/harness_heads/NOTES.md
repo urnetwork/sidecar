@@ -90,3 +90,5 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `local-weak` e204cfa42ecf8dcecf2160a6beace4528b81e8a39f6a2f6cd72b94df857dac3c: Show the required command in the enclave bash example for private input. Each run on this head rewrites its cache once.
 - `enclave-strong` 438985240f7216c56c8a792617deb6c6ee75d9210169004c944e36d4f6616190: Add ssh_exec to both strong heads and the five enclave management tools to the local strong head. Each run on this head rewrites its cache once.
 - `local-strong` 1f00284798949828e56ecb9a41b3bb112f2f3d868db70429ee46409bdcd3ff68: Add ssh_exec to both strong heads and the five enclave management tools to the local strong head. Each run on this head rewrites its cache once.
+- `enclave-strong` b85bf16c70ed562038acff95404085abec3b6182f2ffbf9917abdd7998051abd: Say in the deadline paragraph not to ask whether to go on with agreed work. Each run on this head rewrites its cache once.
+- `local-strong` 21ceebc626bc09b779803511d0a3ce36ef6253258c6f1b067eb797833ed1fd18: Say in the deadline paragraph not to ask whether to go on with agreed work. Each run on this head rewrites its cache once.

@@ -74,6 +74,8 @@ type HarnessSettings struct {
 	CheckAttemptCount int
 	// Bytes of check output included in one prompt or event. Non-positive omits evidence.
 	CheckEvidenceByteCount int
+	// Files a check of finished work parses at once. Below one parses one at a time.
+	CheckParseCount int
 	// Consults per run including the reserved delivery consult. Non-positive disables.
 	MentorConsultCount int
 	// Closed values in a reader's schema. Non-positive refuses readers.
@@ -94,6 +96,8 @@ type HarnessSettings struct {
 	// Reserved before the enclave's Sidecar starts. The profile never
 	// changes, even while its agents' container is unavailable.
 	container HarnessContainer
+	// This machine's counters, replaced only by a test's hook. Nil reads the platform.
+	hostMeter harnessHostMeter
 	// A test's clock for the Harness alone (SetClockForTest); nil for the device's.
 	clock Clock
 
@@ -426,6 +430,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		AnswerContinuationCount:      2,
 		CheckAttemptCount:            3,
 		CheckEvidenceByteCount:       4096,
+		CheckParseCount:              8,
 		MentorConsultCount:           5,
 		ReaderValueCount:             32,
 		ReaderTargetCount:            1024,
