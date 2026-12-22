@@ -114,8 +114,8 @@ type InferBinding struct {
 	// The gateway's key for the harness process the token binds; empty for an unbound token, whose calls are checked
 	// against every run of the grant's live harness processes.
 	Handle string `json:"handle,omitempty"`
-	// The gateway that bound the call, which reads the marks as they stand at each check (§8.9). Nil on a binding no
-	// gateway made, whose marks do not read, so its remote calls are refused.
+	// The gateway that made the binding, which reads its runs' marks (infer_check_marks_source.go); nil for one no
+	// gateway of this process made, whose call the router refuses.
 	gateway inferBindingMarks
 }
 
