@@ -721,7 +721,7 @@ func TestSupportNamesATaggedSidecarsPlace(t *testing.T) {
 	}
 	tagged := newSupportReadingFixtureWithNetwork(t, net, device, time.UnixMilli(net.timeMs))
 	for _, place := range []struct {
-		client             *SupportClient
+		client       *SupportClient
 		named, shown string
 	}{
 		{client: tagged.client, named: supportWhereDevice, shown: supportWhereTagged},
