@@ -1951,7 +1951,9 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 	switch name {
 	case AgentToolWorkPlan:
 		tool.description = fmt.Sprintf("Replace your run's work plan with its goal and every step. Keep step ids stable. "+
-			"Set after to the ids a step needs, makes to its outputs and estimate to minutes. A step may request a child agent. "+
+			"Set after to the ids a step needs, makes to its outputs and estimate to minutes. "+
+			"Set width to the cores a build or test keeps busy at once, and shards to true where that many tests can run on different hosts. "+
+			"A step may request a child agent. "+
 			"Omit steps only for a goal with no steps. Use open_ended for ongoing work and a note for any blocked step. "+
 			"Describe ask, done, first_pass, deadline and estimate before writing. Rank later items by value per minute and say why each is a do or offer. "+
 			"A goal with intent is at most %d characters. Set goal to null and omit intent fields to clear the plan.", settings.IntentGoalCharCount)

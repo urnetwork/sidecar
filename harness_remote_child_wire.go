@@ -51,6 +51,9 @@ type harnessChildCompletion struct {
 	Marks   HarnessMark `json:"marks"`
 	Tainted bool        `json:"tainted"`
 	Text    string      `json:"text"`
+	// Set while a call of the child has waited for its device past the hold.
+	// It says neither what the call waits for nor who is at the device.
+	Held bool `json:"held,omitempty"`
 }
 
 // The exact card, run and assigned name must all be present.
