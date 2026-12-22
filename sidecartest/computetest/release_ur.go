@@ -1,0 +1,314 @@
+//go:build !js
+
+// computetest.FakeReleaseUr (INTEGRATION.md §10.8 items 15 and 16): the real `ur`, built once, that a test turns into
+// the `ur` of any test release in a moment and with no Go toolchain, inside the test worker too.
+//
+// What a release's `ur` believes about itself is written into its source by the release and the key ceremony: its
+// version, the key pair it pins and the pair's number, and its signed list of featured skills. A build from this tree
+// has none of them, so it refuses every update. BuildFakeReleaseUr builds the same source with those declarations alone
+// read from one region of the binary (go build -overlay, so no file of the tree changes, and it fails with
+// ErrFakeReleaseUrSource when a declaration is not where it was); Program writes the region:
+//
+//	Version    sidecar.Version, spelled as a binary carries it, 0.4.2+1
+//	Pair       attest_policy_root.go's RSA line, cmd_release_verify.go's ML-DSA-87 line and cmd_update_keys.go's number
+//	Featured   program_import_featured.go's embedded list and its reserved names (featured.go)
+//
+// Everything else is the build's own code. The region is in the binary, so a release's signed sums cover it, as they
+// cover a real release's pins.
+//
+// The build runs where the Go toolchain is, by sidecartest/cmd/releaseur; a test in the worker names the file it made
+// in FakeReleaseUrVariable. Safe for concurrent use.
+
+package computetest
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// The variable naming the built file, for a test that needs a real `ur` of a test release.
+const FakeReleaseUrVariable = "UR_E2E_RELEASE_UR"
+
+var (
+	// No built `ur` is named, or the file named is not one.
+	ErrFakeReleaseUrAbsent = errors.New("computetest: " + FakeReleaseUrVariable +
+		" names no ur built for test releases: build one with sidecartest/cmd/releaseur")
+	// The source no longer holds a declaration the overlay replaces.
+	ErrFakeReleaseUrSource = errors.New("computetest: the source does not hold a declaration a test release's ur replaces")
+)
+
+const (
+	// What the region starts with, found in the binary to write it.
+	fakeReleaseRegionMagic = "ur computetest release region 01"
+	// The region: the magic, eight bytes of length and the JSON, zeros after it. Room for a featured list of every
+	// reserved name.
+	fakeReleaseRegionByteCount = 1 << 20
+)
+
+// The region's JSON, which the overlay's own type repeats.
+type fakeReleaseRegion struct {
+	Version    string            `json:"version"`
+	Rsa        string            `json:"rsa"`
+	Mldsa      string            `json:"mldsa"`
+	Number     int               `json:"number"`
+	Featured   json.RawMessage   `json:"featured,omitempty"`
+	Identities map[string]string `json:"identities,omitempty"`
+}
+
+// The file the overlay adds to the root package.
+const fakeReleaseRegionSource = `package sidecar
+
+import (
+	_ "embed"
+	"encoding/binary"
+	"encoding/json"
+	"strings"
+	"sync"
+)
+
+//go:embed zz_computetest_release_region.bin
+var computetestReleaseRegionData []byte
+
+type ComputetestReleaseRegion struct {
+	Version    string
+	Rsa        string
+	Mldsa      string
+	Number     int
+	Featured   json.RawMessage
+	Identities map[string]string
+}
+
+var ComputetestRelease = sync.OnceValue(func() *ComputetestReleaseRegion {
+	region := &ComputetestReleaseRegion{Number: 1}
+	data := computetestReleaseRegionData[32:]
+	if length := binary.BigEndian.Uint64(data); length != 0 {
+		if err := json.Unmarshal(data[8:8+length], region); err != nil {
+			panic(err)
+		}
+	}
+	return region
+})
+`
+
+// What the overlay appends to program_import_featured.go.
+const fakeReleaseFeaturedSource = `
+func computetestFeatured(shipped []byte) []byte {
+	if featured := ComputetestRelease().Featured; featured != nil {
+		return featured
+	}
+	return shipped
+}
+
+func computetestIdentities(shipped map[string]featuredIdentity) map[string]featuredIdentity {
+	if ComputetestRelease().Identities == nil {
+		return shipped
+	}
+	identities := map[string]featuredIdentity{}
+	for name, value := range ComputetestRelease().Identities {
+		repo, category, _ := strings.Cut(value, "\n")
+		identities[name] = featuredIdentity{repo: repo, category: category}
+	}
+	return identities
+}
+`
+
+// One declaration the overlay replaces, matched exactly once.
+type fakeReleaseReplacement struct {
+	file    string
+	pattern *regexp.Regexp
+	with    string
+}
+
+var fakeReleaseReplacements = []*fakeReleaseReplacement{
+	{"sidecar.go", regexp.MustCompile(`(?m)^var Version string = ".*"$`), `var Version string = ComputetestRelease().Version`},
+	{"attest_policy_root.go", regexp.MustCompile(`(?m)^const computePolicyReleaseKeys = ".*"$`), `var computePolicyReleaseKeys = ComputetestRelease().Rsa`},
+	{"cli/cmd_release_verify.go", regexp.MustCompile(`(?m)^const urReleaseMldsaKeys = ".*"$`), `var urReleaseMldsaKeys = sidecar.ComputetestRelease().Mldsa`},
+	{"cli/cmd_update_keys.go", regexp.MustCompile(`(?m)^const urReleaseKeyPairNumber = [0-9]+$`), `var urReleaseKeyPairNumber = sidecar.ComputetestRelease().Number`},
+	{"program_import_featured.go", regexp.MustCompile(`(?m)^var programFeaturedRelease \[\]byte$`),
+		"var programFeaturedReleaseShipped []byte\n\nvar programFeaturedRelease = computetestFeatured(programFeaturedReleaseShipped)"},
+	{"program_import_featured.go", regexp.MustCompile(`(?ms)^var featuredIdentities = (map\[string\]featuredIdentity\{\n.*?\n\})$`),
+		`var featuredIdentities = computetestIdentities(${1})`},
+}
+
+// What BuildFakeReleaseUr builds.
+type FakeReleaseUrBuildArgs struct {
+	// The sidecar repository's checkout. Required.
+	Source string
+	// Where the binary goes. Required.
+	Output string
+	// The system and architecture it is for; empty takes linux and the machine's.
+	Goos   string
+	Goarch string
+	// The go command; empty is go on PATH.
+	Go string
+	// Further replacements for the overlay, each a source file's path to the file that stands for it: a test's own
+	// table of hosts (api_hosts_v1.json).
+	Replace map[string]string
+}
+
+// Builds the binary; what the go command says goes to log.
+func BuildFakeReleaseUr(ctx context.Context, args *FakeReleaseUrBuildArgs, log io.Writer) error {
+	source, err := filepath.Abs(args.Source)
+	if err != nil {
+		return err
+	}
+	output, err := filepath.Abs(args.Output)
+	if err != nil {
+		return err
+	}
+	directory, err := os.MkdirTemp("", "ur-test-release-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(directory)
+	replace, err := fakeReleaseOverlay(source, directory)
+	if err != nil {
+		return err
+	}
+	for name, stand := range args.Replace {
+		if !filepath.IsAbs(name) {
+			name = filepath.Join(source, name)
+		}
+		if replace[name], err = filepath.Abs(stand); err != nil {
+			return err
+		}
+	}
+	overlay, err := json.Marshal(map[string]any{"Replace": replace})
+	if err != nil {
+		return err
+	}
+	overlayPath := filepath.Join(directory, "overlay.json")
+	if err := os.WriteFile(overlayPath, overlay, 0o600); err != nil {
+		return err
+	}
+	program := args.Go
+	if program == "" {
+		program = "go"
+	}
+	goos := args.Goos
+	if goos == "" {
+		goos = "linux"
+	}
+	command := exec.CommandContext(ctx, program, "build", "-trimpath", "-ldflags=-s -w", "-overlay", overlayPath, "-o", output, ".")
+	command.Dir = filepath.Join(source, "cli")
+	command.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOWORK=off")
+	if args.Goarch != "" {
+		command.Env = append(command.Env, "GOARCH="+args.Goarch)
+	}
+	command.Stdout, command.Stderr = log, log
+	if err := command.Run(); err != nil {
+		return fmt.Errorf("building a test release's ur: %w", err)
+	}
+	_, err = OpenFakeReleaseUr(output)
+	return err
+}
+
+// Writes the overlay's files into directory, answering which file each stands for.
+func fakeReleaseOverlay(source string, directory string) (map[string]string, error) {
+	contents := map[string][]byte{}
+	for _, replacement := range fakeReleaseReplacements {
+		content := contents[replacement.file]
+		if content == nil {
+			var err error
+			if content, err = os.ReadFile(filepath.Join(source, filepath.FromSlash(replacement.file))); err != nil {
+				return nil, err
+			}
+		}
+		if len(replacement.pattern.FindAllIndex(content, -1)) != 1 {
+			return nil, fmt.Errorf("%w: %s in %s", ErrFakeReleaseUrSource, replacement.pattern, replacement.file)
+		}
+		contents[replacement.file] = replacement.pattern.ReplaceAll(content, []byte(replacement.with))
+	}
+	contents["program_import_featured.go"] = append(contents["program_import_featured.go"], fakeReleaseFeaturedSource...)
+	contents["zz_computetest_release_region.go"] = []byte(fakeReleaseRegionSource)
+	region := make([]byte, fakeReleaseRegionByteCount)
+	copy(region, fakeReleaseRegionMagic)
+	contents["zz_computetest_release_region.bin"] = region
+	replace := map[string]string{}
+	for name, content := range contents {
+		stand := filepath.Join(directory, strings.ReplaceAll(name, "/", "_"))
+		if err := os.WriteFile(stand, content, 0o600); err != nil {
+			return nil, err
+		}
+		replace[filepath.Join(source, filepath.FromSlash(name))] = stand
+	}
+	return replace, nil
+}
+
+// A built `ur`, held in memory. See the file header.
+type FakeReleaseUr struct {
+	binary []byte
+	// Where the region starts.
+	offset int
+}
+
+// The binary at path; ErrFakeReleaseUrAbsent where it holds no region.
+func OpenFakeReleaseUr(path string) (*FakeReleaseUr, error) {
+	binary, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrFakeReleaseUrAbsent, err)
+	}
+	magic := []byte(fakeReleaseRegionMagic)
+	offset := bytes.Index(binary, magic)
+	if offset < 0 || len(binary) < offset+fakeReleaseRegionByteCount || bytes.Contains(binary[offset+1:], magic) {
+		return nil, fmt.Errorf("%w: %s holds no release region", ErrFakeReleaseUrAbsent, path)
+	}
+	return &FakeReleaseUr{binary: binary, offset: offset}, nil
+}
+
+// The binary FakeReleaseUrVariable names. A test that has none is not run, and says so with this error.
+func FindFakeReleaseUr() (*FakeReleaseUr, error) {
+	path := os.Getenv(FakeReleaseUrVariable)
+	if path == "" {
+		return nil, ErrFakeReleaseUrAbsent
+	}
+	return OpenFakeReleaseUr(path)
+}
+
+// Which release a `ur` is.
+type FakeReleaseUrArgs struct {
+	// The release, 0.4.2-1; empty is a build from source.
+	Version string
+	// The pair it pins; nil pins none.
+	Pair *FakeReleasePair
+	// The featured skills it carries; nil carries the tree's own list.
+	Featured *FakeFeaturedRelease
+}
+
+// The release's two programs: this `ur` as args has it, and a stand-in for ur-engine, which needs an engine's build.
+func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
+	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1}
+	if args.Pair != nil {
+		region.Rsa, region.Mldsa, region.Number = args.Pair.RsaLine(), args.Pair.MldsaLine(), args.Pair.Number
+	}
+	if args.Featured != nil {
+		region.Featured, region.Identities = args.Featured.Json, map[string]string{}
+		for name, identity := range args.Featured.Identities {
+			region.Identities[name] = identity.Repo + "\n" + identity.Category
+		}
+	}
+	data, err := json.Marshal(region)
+	if err != nil {
+		return nil, err
+	}
+	start := len(fakeReleaseRegionMagic) + 8
+	if fakeReleaseRegionByteCount-start < len(data) {
+		return nil, fmt.Errorf("%w: a featured list of %d bytes", ErrFakeReleaseArgs, len(data))
+	}
+	stamped := bytes.Clone(self.binary)
+	written := stamped[self.offset : self.offset+fakeReleaseRegionByteCount]
+	clear(written[len(fakeReleaseRegionMagic):])
+	binary.BigEndian.PutUint64(written[len(fakeReleaseRegionMagic):], uint64(len(data)))
+	copy(written[start:], data)
+	return &FakeReleaseProgram{Ur: stamped, Engine: []byte("#!/bin/sh\nexit 0\n")}, nil
+}

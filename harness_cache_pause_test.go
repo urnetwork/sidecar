@@ -92,10 +92,20 @@ func TestHarnessCachePauseHead(t *testing.T) {
 	}
 }
 
-// A real native router with one synthetic provider and a controlled
-// clock. Its discarded output cannot advance the conversation. An
-// actual read is billed once, and the meter keeps the original turn count.
-func TestHarnessCachePausePayment(t *testing.T) {
+// A real native router with one synthetic provider and a controlled clock, and an agent whose run holds a head its
+// provider reported written.
+type testHarnessCachePause struct {
+	world   *testInferCheckWorld
+	clock   *harnessTestClock
+	harness *Harness
+	agent   *harnessAgent
+	runId   Id
+	// The run's charge after each renewal.
+	paid chan uint64
+}
+
+func newTestHarnessCachePause(t *testing.T) *testHarnessCachePause {
+	t.Helper()
 	world := newTestAlternateWorld(t)
 	clock := newHarnessTestClock()
 	clock.now = world.policy.now
@@ -151,6 +161,14 @@ func TestHarnessCachePausePayment(t *testing.T) {
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{InputTokens: 6001, CachedTokens: 6000, OutputTokens: 1, ChargeNanoUsd: 15}})
 		return nil
 	}
+	return &testHarnessCachePause{world: world, clock: clock, harness: harness, agent: agent, runId: runId, paid: paid}
+}
+
+// The renewal's discarded output cannot advance the conversation. An
+// actual read is billed once, and the meter keeps the original turn count.
+func TestHarnessCachePausePayment(t *testing.T) {
+	fixture := newTestHarnessCachePause(t)
+	world, clock, harness, agent, runId, paid := fixture.world, fixture.clock, fixture.harness, fixture.agent, fixture.runId, fixture.paid
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	ready := make(chan struct{})
@@ -175,5 +193,69 @@ func TestHarnessCachePausePayment(t *testing.T) {
 	close(ready)
 	if err := <-done; err != nil || clock.TimerCount() != 0 || agent.meter.turns != 0 || world.dispatched() != 1 {
 		t.Fatalf("wait %v timers %d turns %d attempts %d", err, clock.TimerCount(), agent.meter.turns, world.dispatched())
+	}
+}
+
+// A run ends with its call parked for the person (Q-PAR-8), and their decision resumes it on the same head. The head is
+// renewed while the call waits, as an approval that holds the agent is, and the run's next call ends the series and
+// keeps the wait's length. A run with nothing parked keeps no head.
+func TestHarnessCacheParkedApproval(t *testing.T) {
+	for _, parked := range []bool{true, false} {
+		fixture := newTestHarnessCachePause(t)
+		clock, harness, agent := fixture.clock, fixture.harness, fixture.agent
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		agent.lifeCtx = ctx
+		agent.lastStopReason = HarnessStopEnded
+		harness.parked = newHarnessParkedCalls(harness)
+		entry := &harnessParkedCall{agent: agent, view: HarnessParkedCall{Id: NewId(), RunId: fixture.runId, AgentId: agent.id,
+			Row: "K-57", ApprovalId: NewId()}}
+		if parked {
+			harness.parked.agents[agent.id] = map[Id]*harnessParkedCall{entry.view.Id: entry}
+		}
+		waiting := harness.parked.waitsForApproval(agent)
+		agent.stateLock.Lock()
+		head := agent.keepParkedHeadWithLock(waiting)
+		agent.running = false
+		agent.stateLock.Unlock()
+		if waiting != parked || (head != nil) != parked || (agent.warmHead != nil) != parked {
+			t.Fatalf("parked %t left a head kept %t", parked, head != nil)
+		}
+		if !parked {
+			continue
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			harness.renewWhileParked(agent, head)
+		}()
+		if err := clock.AwaitTimers(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(270 * time.Second)
+		select {
+		case charge := <-fixture.paid:
+			if charge != 15 {
+				t.Fatalf("the renewal charged %d", charge)
+			}
+		case <-ctx.Done():
+			t.Fatal("the parked approval's head was not renewed")
+		}
+		if err := clock.AwaitTimers(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		// the person decides, and the run's next call takes the head's place
+		harness.parked.forget(entry)
+		clock.Advance(30 * time.Second)
+		agent.stateLock.Lock()
+		agent.clearCacheHeadWithLock()
+		agent.stateLock.Unlock()
+		<-done
+		if gaps := agent.cacheWaits[HarnessWaitApproval]; len(gaps) != 1 || gaps[0] != 5*time.Minute {
+			t.Fatalf("the wait was kept as %v", gaps)
+		}
+		if clock.TimerCount() != 0 || fixture.world.dispatched() != 1 {
+			t.Fatalf("%d timers and %d calls after the decision", clock.TimerCount(), fixture.world.dispatched())
+		}
 	}
 }

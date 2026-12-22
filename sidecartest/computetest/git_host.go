@@ -10,14 +10,16 @@
 //	git_host_git.go     git's smart protocol over HTTPS, so a real git client clones, fetches and pushes, with branch
 //	                    protection, token scopes and a report for each ref
 //	git_host_api.go     the REST and GraphQL calls (GitHub's; Forgejo's under /api/v1): repositories, trees, contents,
-//	                    branches, comparisons, and the parts git_host_pulls.go and git_host_ci.go add
+//	                    branches, comparisons; git_host_api_pulls.go, those of the two parts below
 //	git_host_pulls.go   pull requests, their reviews, comments and merges
 //	git_host_ci.go      CI: the workflow files a pushed commit holds make runs, whose jobs a test's script decides, with
-//	                    their logs, annotations and check runs, and the statuses others post
+//	                    their logs, annotations and check runs, and the statuses others post; git_host_ci_shell.go, the
+//	                    script that runs a job's own steps
 //	git_host_public.go  what needs no account: archives by commit, on each forge's own address, and GitLab's and
 //	                    Bitbucket's comparisons
 //	git_host_reach.go   how a client gets here: the fake's dialer, a sidecar.ServiceEgressDialer, a CONNECT proxy and
-//	                    the environment a real git client takes, and further listeners
+//	                    the environment a real git client takes, and further listeners; git_host_client.go, a person's
+//	                    own git, and git_host_service.go, the definition of a connection to the host
 //
 // A person is an account (AddAccount); a client is known by its token (AddToken, or TokenCheck, which FakeOauthIssuer's
 // CheckAccessToken fills). Every request is logged with who made it and what it changed (Requests), every ref a push

@@ -349,3 +349,33 @@ func TestFakeProviderTakesInputFromItsCache(t *testing.T) {
 		t.Fatalf("the warm call cost %d, the cold %d", calls[1].ChargeMicro, calls[0].ChargeMicro)
 	}
 }
+
+// Claude Code marks the text inside its latest tool result: that writes an entry through the result, and the next
+// call, which sends the same result with its marker gone, reads it back.
+func TestFakePrefixCacheReadsAToolResultsInnerMarker(t *testing.T) {
+	cache, err := NewFakePrefixCache(DefaultFakePrefixCacheSettings(FakePrefixCacheMessages), sidecartest.NewFakeClock(sidecartest.DefaultClockStart()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := FakePrefixCacheKey{Account: "k_p"}
+	notes := strings.Repeat("a synthetic line of the notes. ", 400)
+	const marker = `,"cache_control":{"type":"ephemeral"}`
+	body := func(inner string, next string) []byte {
+		return []byte(`{"model":"fake-frontier","system":[{"type":"text","text":"[ur:0]\nthe head"}],"messages":[{"role":"user","content":[` +
+			`{"type":"tool_result","tool_use_id":"load","content":[{"type":"text","text":"` + notes + `"` + inner + `}]}` + next + `]}]}`)
+	}
+	first, err := cache.Observe(key, body(marker, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ReadTokenCount != 0 || first.WriteTokenCount < int64(len(notes)/4) {
+		t.Fatalf("the inner marker wrote %+v", first)
+	}
+	second, err := cache.Observe(key, body("", `,{"type":"text","text":"next","cache_control":{"type":"ephemeral"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ReadTokenCount != first.WriteTokenCount {
+		t.Fatalf("the next call read %d tokens of the %d written", second.ReadTokenCount, first.WriteTokenCount)
+	}
+}
