@@ -688,8 +688,9 @@ type SidecarTlsSettings struct {
 // §5.5's agent subkeys (identity_agent.go): each agent registration's Ed25519 subkey, which the daemon holds and
 // signs sealed provenance with, under a certificate its identity key signs (QD-159).
 type SidecarAgentSubkeySettings struct {
-	// How long a new subkey's certificate runs: 30 days, §5.5's v1 most. A value past MaxLifetime mints at
-	// MaxLifetime.
+	// How long a new subkey's certificate runs: 29 days, a day under §5.5's v1 most. An entry keeps the time it was
+	// captured, which is before the mint of the subkey that signs it when it is its agent's first, and a reader counts
+	// MaxLifetime from that time. At MaxLifetime itself, which a longer value mints at, no such entry verifies.
 	Lifetime time.Duration
 	// The format's bound, which signer and reader share: a certificate runs at most 30 days (§5.5), so a reader
 	// attributes nothing to one whose not_after lies further than this past the entry it rides in, whatever its
@@ -726,7 +727,7 @@ func DefaultSidecarSigningKeySettings() *SidecarSigningKeySettings {
 // A fresh value each call.
 func DefaultSidecarAgentSubkeySettings() *SidecarAgentSubkeySettings {
 	return &SidecarAgentSubkeySettings{
-		Lifetime:    30 * 24 * time.Hour,
+		Lifetime:    29 * 24 * time.Hour,
 		MaxLifetime: 30 * 24 * time.Hour,
 		RenewBefore: 24 * time.Hour,
 	}
