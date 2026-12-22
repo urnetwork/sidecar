@@ -11,8 +11,8 @@ import (
 	"testing"
 )
 
-// A minimal directory that keeps users and answers as RFC 7644 has it, for the client's own shapes: server/scim's
-// tests hold the client to the real routes.
+// A minimal directory that keeps users and answers as RFC 7644 has it, for the client's own shapes:
+// TestE2eOutsidePartiesTeam in server/sidecare2e holds the client to the real routes.
 type testScimServer struct {
 	stateLock sync.Mutex
 	bearer    string
