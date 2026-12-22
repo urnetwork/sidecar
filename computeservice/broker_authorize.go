@@ -205,8 +205,7 @@ func (self *envComputeDirectLedger) Hold(ctx context.Context, request *ComputeDi
 	}
 	result := &ComputeDirectHoldAnswer{Admitted: answer.Admitted, OpKey: answer.OpKey}
 	if answer.Refusal != nil {
-		reply := controller.ComputeRefusalAnswer(answer.Refusal)
-		result.Refusal = &ComputeRefusal{Code: ComputeRefusalCode(reply.Code), Reason: reply.Reason, RetryAfter: reply.RetryAfter}
+		result.Refusal = computeLedgerRefusal(answer.Refusal)
 	}
 	return result, nil
 }

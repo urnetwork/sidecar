@@ -18,7 +18,9 @@ import (
 type EnclaveFirstIntervalAttribution func(context.Context, EnclaveIncarnation, time.Time) (controller.ComputeEnclaveChargeSource, error)
 
 // EnclaveFirstIntervalAccounting implements EnclaveFirstHold over the orchestrator's granted Env.
-// It leaves rebuild publication to the ledger's separately configured recovery path.
+// The first hold rebuilds an absent or marked projection, as a call's hold does: an enclave may be
+// the first thing a network's credits pay for, and a refused first hold fails its incarnation.
+// A transfer leaves the rebuild to the meter's next hold.
 type EnclaveFirstIntervalAccounting struct {
 	store       *EnclaveStore
 	settings    *model.ComputeLedgerSettings
@@ -53,6 +55,8 @@ func (self *EnclaveFirstIntervalAccounting) Hold(ctx context.Context, record *En
 		Source: source, At: window.CreatedTime, PricePerHourNanoUsd: window.PricePerHourNanoUsd,
 		Mode:    model.ComputeIntervalHoldRequested,
 		Indexer: record.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER,
+		// The interval counts to no budget. A network whose policy names its own has its calls refused, not miscounted.
+		Budgets: computeTopupBudgets(self.settings, false),
 	})
 	if err != nil {
 		return err
