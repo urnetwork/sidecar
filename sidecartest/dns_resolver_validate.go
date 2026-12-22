@@ -9,6 +9,7 @@ package sidecartest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -31,18 +32,22 @@ type fakeResolverZone struct {
 	insecure bool
 }
 
-// The entry's verdict, worked out once.
-func (self *FakeValidatingResolver) validate(ctx context.Context, entry *fakeResolverEntry) *fakeResolverVerdict {
+// The entry's verdict, worked out once. An error is a DS or a DNSKEY no server gave, which settles nothing: the
+// next question looks again.
+func (self *FakeValidatingResolver) validate(ctx context.Context, entry *fakeResolverEntry) (*fakeResolverVerdict, error) {
 	verdict := func() *fakeResolverVerdict {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return entry.verdict
 	}()
 	if verdict != nil {
-		return verdict
+		return verdict, nil
 	}
 	verdict = &fakeResolverVerdict{}
 	zone, err := self.zoneOf(ctx, entry.question)
+	if errors.Is(err, ErrFakeResolverUnreachable) {
+		return nil, err
+	}
 	if err == nil && !zone.insecure {
 		err = self.verifyEntry(entry, zone)
 		verdict.secure = err == nil
@@ -58,7 +63,7 @@ func (self *FakeValidatingResolver) validate(ctx context.Context, entry *fakeRes
 			self.validationReasons = append(self.validationReasons, verdict.reason)
 		}
 	}
-	return entry.verdict
+	return entry.verdict, nil
 }
 
 // The zone that holds question, from the anchors down.
