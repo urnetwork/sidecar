@@ -30,6 +30,11 @@ type EnrolledDirectInferTestArgs struct {
 	// A private scripted TEE path, where a scenario needs to exercise the
 	// consumers of its result through the enrolled router.
 	TeePath InferRemotePath
+	// A local engine and the manifest its models are listed from, as a desktop's
+	// daemon has them, so local and remote models share the one router. Nil reads
+	// this build's manifest and runs no local model.
+	Engine   InferLocalEngine
+	Manifest *InferManifest
 	// A test's own device halves, by provider slug, in place of the registered
 	// ones (NewInferFormHalfForTest).
 	Halves map[string]InferProviderHalf
@@ -156,7 +161,7 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		routerClock = clock
 	}
 	router, err := newInferRouter(&inferRouterArgs{
-		Settings: settings, Log: device.log, Clock: routerClock, RemoteCatalog: catalog, Usage: shares.count, CacheLonger: device.HarnessCacheLonger,
+		Settings: settings, Log: device.log, Clock: routerClock, Manifest: args.Manifest, RemoteCatalog: catalog, Usage: shares.count, CacheLonger: device.HarnessCacheLonger,
 		RemotePaths: &inferRemotePaths{paths: paths},
 		Checker:     newInferSourceChecker(settings, sources, nil),
 		// as newSidecarInfer's: a balance refusal raises compute_needed on the device
@@ -164,6 +169,9 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	})
 	if err != nil {
 		return nil, err
+	}
+	if args.Engine != nil {
+		router.setLocalEngine(args.Engine)
 	}
 	return &EnrolledDirectInferTest{
 		Router: router, Broker: client, Disclosures: registry, Acks: acks,
@@ -199,6 +207,34 @@ func (self *EnrolledDirectInferTest) InstallOnDevice() error {
 		}
 	}
 	if !device.compute.CompareAndSwap(components, &sidecarComputeComponents{entries: entries}) {
+		return ErrComputeComponentUnavailable
+	}
+	return nil
+}
+
+// Makes this fixture's broker client the device's own, so what else reaches the
+// broker, an approved budget raise or a paid web search, takes the same
+// transport.
+func (self *EnrolledDirectInferTest) InstallBroker() error {
+	return self.device.installComputeComponentForTest(computeServiceComponentName, self.Broker)
+}
+
+// Replaces one built component of an enrolled test device.
+func (self *Sidecar) installComputeComponentForTest(name string, component any) error {
+	components, ok := self.compute.Load().(*sidecarComputeComponents)
+	if !ok {
+		return ErrComputeComponentUnavailable
+	}
+	if _, err := components.component(name); err != nil {
+		return err
+	}
+	entries := slices.Clone(components.entries)
+	for index, entry := range entries {
+		if entry.registration.name == name {
+			entries[index] = &sidecarComputeEntry{registration: entry.registration, component: component}
+		}
+	}
+	if !self.compute.CompareAndSwap(components, &sidecarComputeComponents{entries: entries}) {
 		return ErrComputeComponentUnavailable
 	}
 	return nil
