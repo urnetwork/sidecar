@@ -640,6 +640,104 @@ func TestHarnessParallelNestedKeys(t *testing.T) {
 	}
 }
 
+// A question that waited past its timeout is decided in a later message, and the prompt that hears of it lists the
+// decision at its end, mid-turn or as the follow-up that resumes the run.
+func TestHarnessParallelQuestionTimeoutListsItsDecision(t *testing.T) {
+	for _, working := range []bool{true, false} {
+		settings := DefaultHarnessSettings()
+		settings.QuestionTimeout = settings.Deadline.Default / 2
+		world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+		held := harnessTextCall("Still working.")
+		if working {
+			held.release = make(chan struct{})
+		}
+		world.router.script(harnessToolsCall([3]string{"late", HarnessToolAskPerson, testHarnessAskArguments}), held, harnessTextCall("Went with text."))
+		harnessPromptIdle(t, agent, "Prepare the report.")
+		if working {
+			for range 2 {
+				select {
+				case <-world.router.called:
+				case <-t.Context().Done():
+					t.Fatal(t.Context().Err())
+				}
+			}
+		} else {
+			log.until(t, HarnessEventAgentSettled)
+		}
+		world.clock.Advance(settings.QuestionTimeout)
+		log.until(t, HarnessEventQuestionAnswered)
+		if working {
+			log.until(t, HarnessEventQueueUpdate)
+			close(held.release)
+		}
+		var decisions []HarnessQuestionDecision
+		for _, event := range log.until(t, HarnessEventAgentSettled) {
+			if event.Type == HarnessEventAgentEnd {
+				event.Decode(harnessQuestionDecisionsMember, &decisions)
+			}
+		}
+		calls := world.router.made()
+		messages := calls[len(calls)-1].Messages
+		if len(calls) != 3 || !strings.Contains(messages[len(messages)-1].Text(), "Decided for you: How should the report be delivered?: Text") {
+			t.Fatalf("working=%t: the model heard %q in call %d", working, messages[len(messages)-1].Text(), len(calls))
+		}
+		if len(decisions) != 1 || decisions[0].Source != HarnessQuestionTimeout ||
+			decisions[0].Text() != "Decided for you: How should the report be delivered?: Text" {
+			t.Fatalf("working=%t: the prompt listed %+v", working, decisions)
+		}
+	}
+}
+
+// How often events open and close the wait on the person's answer.
+func testHarnessQuestionWaits(events []*HarnessEvent) (openCount int, closeCount int) {
+	for _, event := range events {
+		if wait := event.Wait(); wait != nil && wait.Row == "K-95" {
+			if wait.Phase == HarnessWaitPhaseStart {
+				openCount++
+			} else {
+				closeCount++
+			}
+		}
+	}
+	return openCount, closeCount
+}
+
+// The run's limit passes while its question waits: the one wait stays open, and a late answer still arrives.
+func TestHarnessParallelQuestionOutlivesRunLimit(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	world.router.script(harnessToolsCall([3]string{"late", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Waiting on you."))
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventAgentSettled)
+	pending := world.harness.PendingQuestions(agent.Id(), agent.Run().Id())
+	if len(pending) != 1 {
+		t.Fatalf("the run left %d questions", len(pending))
+	}
+	world.clock.Advance(3 * settings.Deadline.Default)
+	if err := world.harness.AnswerQuestion(agent.Id(), agent.Run().Id(), &HarnessQuestionResponse{Id: pending[0].Id,
+		Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{0}}}}); err != nil {
+		t.Fatalf("answer after the run's limit: %v", err)
+	}
+	late := log.until(t, HarnessEventAgentSettled)
+	events = append(events, late...)
+	if openCount, closeCount := testHarnessQuestionWaits(events); openCount != 1 || closeCount != 1 {
+		t.Fatalf("the question's wait opened %d times and closed %d times", openCount, closeCount)
+	}
+	// no model turn follows the run's limit, so the answer waits in the conversation (§35.9)
+	if text := testHarnessDelivered(late); !strings.Contains(text, "The person answered: How should the report be delivered?: Text") {
+		t.Fatalf("the agent was told %q", text)
+	}
+	if made := len(world.router.made()); made != 2 {
+		t.Fatalf("the model was asked %d times", made)
+	}
+}
+
 // The selected path contains the immediate receipt. Reopening keeps the
 // question answerable across later prompts without rerunning the old call.
 func TestHarnessParallelQuestionReopen(t *testing.T) {
