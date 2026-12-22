@@ -66,6 +66,12 @@ var (
 	inferUnbuiltPlatforms = []string{"darwin/amd64", "windows/arm64"}
 )
 
+// The page Worker's platform, for which no manifest pins an engine.
+const inferBrowserPlatform = "js/wasm"
+
+// What the picker says of a local model in ur.io's page (§40.16).
+const inferBrowserUnavailable = "Runs on your computers, not in a browser tab"
+
 // What runs a local model, as the manifest and a device's capabilities name it.
 type InferAccelerator string
 

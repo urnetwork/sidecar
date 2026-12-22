@@ -915,9 +915,9 @@ func (self *bridgeCompiler) routeRowPrefixes(rule AclReachRule, local *AclLocalR
 	return prefixes
 }
 
-// S's default route (§17.9's egress spec): the rows' mode for S, and under exits the exits of the ledger's spec naming
-// S, else of the first atom S holds that has one, in atom id order, each a link, and whether that spec requires S's
-// devices to keep default egress on (QD-1053), which ur tun holds the person's choice to.
+// S's default route (§17.9's egress spec): the rows' mode for S, and under exits the exits of the ledger's spec that
+// mode comes from (egressSpec), each a link, and whether that spec requires S's devices to keep default egress on
+// (QD-1053), which ur tun holds the person's choice to.
 func (self *bridgeCompiler) egress() *bridge.BridgeRuleEgress {
 	mode := self.acl.EgressMode(self.selfSubject)
 	egress := &bridge.BridgeRuleEgress{Mode: mode}
@@ -963,28 +963,41 @@ func (self *bridgeCompiler) egress() *bridge.BridgeRuleEgress {
 	return egress
 }
 
-// The egress spec S's exits come from: its own, else the first in atom id order of an atom S holds.
+// The egress spec S's exits come from.
 func (self *bridgeCompiler) egressSpec() *BridgeLedgerEgress {
-	specs := self.ledger.Egress()
+	return bridgeEgressSpecOf(self.ledger.Egress(), self.acl, self.self)
+}
+
+// The one of specs, the ledger's in subject order, that sidecarId's mode comes from, in the order AclState.EgressMode
+// takes the mode: its own, else the network's for tag:enclave where it holds that tag (QD-1704), else the first naming
+// an atom it holds; nil for none.
+func bridgeEgressSpecOf(specs []*BridgeLedgerEgress, acl *AclState, sidecarId Id) *BridgeLedgerEgress {
 	for _, spec := range specs {
-		if spec.Subject == self.self {
+		if spec.Subject == sidecarId {
 			return spec
 		}
 	}
-	sidecarState := self.acl.sidecarState(self.self)
+	sidecarState := acl.sidecarState(sidecarId)
 	if sidecarState == nil {
 		return nil
 	}
+	var held *BridgeLedgerEgress
 	for _, spec := range specs {
-		index, found := self.acl.atomIndexes[spec.Subject]
+		index, found := acl.atomIndexes[spec.Subject]
 		if !found {
 			continue
 		}
-		if _, holds := slices.BinarySearch(sidecarState.atoms, index); holds {
+		if _, holds := slices.BinarySearch(sidecarState.atoms, index); !holds {
+			continue
+		}
+		if spec.Subject == aclEnclaveTagAtom {
 			return spec
 		}
+		if held == nil {
+			held = spec
+		}
 	}
-	return nil
+	return held
 }
 
 // The compute block's exits (DESIGN-COMPUTE §16.4, §22.4's Path row; QD-1478): each exit selector of fetch, connect

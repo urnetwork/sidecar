@@ -5,7 +5,9 @@
 //
 //	check     the manifest's format and network id (another network's export is refused); every object the list
 //	          names read whole and held to its size and SHA-256 (a changed byte, a missing object, a list naming an
-//	          object the export lacks); the list's own SHA-256 and line count against the manifest's; the manifest's
+//	          object the export lacks); no object beside them that the list does not name, a file no key spells, as an
+//	          operating system leaves on a disk, aside; the list's own SHA-256 and line count against the manifest's;
+//	          the manifest's
 //	          repos and refs against the export's repo/ and head/ objects; then the export's own log, replayed by the
 //	          log's reader over the export: its Genesis the one the manifest names, the one this device anchors on
 //	          (SidecarAnchor) and this device's log's where it holds either, its tip the manifest's, and the
@@ -391,7 +393,9 @@ func (self *StorageExportReader) verify(ctx context.Context, check *StorageExpor
 	genesisKey := ConfigEntryKey(self.networkId, 0)
 	var genesisSha256 []byte
 	chunk := make([]byte, self.settings.CopyByteCount)
+	listedCount := int64(0)
 	err := self.Objects(ctx, func(object *StorageObject) error {
+		listedCount += 1
 		body, err := self.Open(ctx, object)
 		if err != nil {
 			return err
@@ -407,6 +411,9 @@ func (self *StorageExportReader) verify(ctx context.Context, check *StorageExpor
 		return repos.note(ctx, self, object)
 	})
 	if err != nil {
+		return err
+	}
+	if err := self.verifyNoneAdded(ctx, listedCount); err != nil {
 		return err
 	}
 	listed := repos.sorted()
@@ -443,6 +450,28 @@ func (self *StorageExportReader) verify(ctx context.Context, check *StorageExpor
 		return err
 	}
 	self.isChecked, self.sourcedCount = true, repos.sourcedCount
+	return nil
+}
+
+// Refuses an export holding an object beside the listedCount its list names. Each of those was read, and a key has one
+// name, so any object more was added. The folder lists its files in no order, so only their count is held.
+func (self *StorageExportReader) verifyNoneAdded(ctx context.Context, listedCount int64) error {
+	heldCount := int64(0)
+	err := self.folder.ListFiles(self.directory, func(name string, byteCount int64) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, ok := storageExportObjectKey(self.directory, name); ok {
+			heldCount += 1
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if heldCount != listedCount {
+		return fmt.Errorf("%w: its list names %d objects and the export holds %d", ErrStorageExportInvalid, listedCount, heldCount)
+	}
 	return nil
 }
 

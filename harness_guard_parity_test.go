@@ -95,6 +95,7 @@ func harnessParityCorpus() []*harnessParityCase {
 		"offers", "offers/", "offers/one.json", "offers-old",
 		"vault", "vault/ab", "vault/ab/entry", "vaults", "x/vault",
 		"rcpt", "rcpt/ab", "rcpts", "x/rcpt",
+		"bw", "bw/ab", "bw/ab/entry", "bws", "x/bw",
 		"m", "m/202612/ab/x", "ms", "x/m", "r/202612/ab/x", "i", "i/202612/1", "f/202612/1", "fx",
 		"inbox", "inbox/t/m.json", "inboxes", "x/inbox/m",
 	}

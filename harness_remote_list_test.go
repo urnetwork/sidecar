@@ -195,11 +195,31 @@ func TestRemoteHarnessDevicesKeepDistinctIdsForDuplicateNames(t *testing.T) {
 	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || !slices.Equal(rows, want) {
 		t.Fatalf("named devices = %+v, %v, want %+v", rows, err, want)
 	}
+	// the member's own device list, which `ur devices` and the app show, gives the same names
+	core.lifecycle.state = SidecarStateOffline
+	listed := func() map[Id]string {
+		t.Helper()
+		devices, err := core.Devices()
+		if err != nil || len(devices) != 3 {
+			t.Fatalf("the member's devices = %+v, %v", devices, err)
+		}
+		names := map[Id]string{}
+		for _, device := range devices {
+			names[device.SidecarId] = device.Name
+		}
+		return names
+	}
+	if names := listed(); names[first.sidecarId] != "desk" || names[second.sidecarId] != "desk-2" || names[net.sponsorDevice.sidecarId] != "" {
+		t.Fatalf("the device list's names = %v", names)
+	}
 	digest[0] ^= 1
 	client.localHead.Store(&configClientLocalHead{version: version, chain: digest, head: head})
 	want[0].Name, want[1].Name = "", ""
 	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || !slices.Equal(rows, want) {
 		t.Fatalf("unverified names = %+v, %v, want %+v", rows, err, want)
+	}
+	if names := listed(); names[first.sidecarId] != "" || names[second.sidecarId] != "" {
+		t.Fatalf("the device list names devices from another head: %v", names)
 	}
 }
 

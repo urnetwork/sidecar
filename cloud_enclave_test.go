@@ -114,9 +114,20 @@ type testCloudEnclaveWorld struct {
 	provider  *CloudEnclaveProvider
 }
 
+// The device's authority, whose verified state is the net's own at each read.
+type testCloudEnclaveAuthority struct {
+	*testActAuthority
+	net *testEnclaveNet
+}
+
+func (self *testCloudEnclaveAuthority) configVerifiedState() *ConfigState {
+	return self.net.log.State()
+}
+
 func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testCloudEnclaveWorld {
 	t.Helper()
 	admit := newTestEnclaveAdmitWorld(t, role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, 0)
+	t.Cleanup(admit.sidecar.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: admit.net}))
 	identity := admit.sidecar.currentIdentity()
 	world := &testCloudEnclaveWorld{
 		admit:     admit,
@@ -478,6 +489,44 @@ func TestCloudEnclaveStoreOnlyIndexerRole(t *testing.T) {
 		}
 		if posts := world.admit.delta.postsSoFar(); len(posts) != 0 {
 			t.Errorf("%s: %d posts", role, len(posts))
+		}
+	}
+}
+
+// A network has one indexer enclave at a time. One that ended keeps its designation until another takes its place, which
+// retires it first; one still running keeps it.
+func TestCloudEnclaveReplacesAnEndedIndexer(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+		net, before := world.admit.net, testConfigId("the enclave before")
+		net.mustPost(world.admit.device, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+			Header: net.header(), EnclaveId: before.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, SealedServices: []byte("sealed services"),
+		})
+		if running {
+			net.mustPost(world.admit.device, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.indexerEnclaveAdmission(net.incarnation("an incarnation before"), before))
+		}
+		t.Cleanup(world.admit.sidecar.InstallConfigKeys(&testConfigKeys{key: testConfigSealKey(1)}))
+		err := world.provider.DesignateIndexer(context.Background(), &CloudEnclaveDesignateArgs{
+			Bootstrap: world.bootstrap, Services: []protocol.IndexerService{protocol.IndexerService_INDEXER_SERVICE_SEARCH}, Origin: SidecarActConfirmed,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		retired := [][]byte{}
+		for _, post := range world.admit.delta.postsSoFar() {
+			signed, designation := &bridge.Signed{}, &protocol.IndexerSet{}
+			if err := proto.Unmarshal(post, signed); err != nil {
+				t.Fatal(err)
+			}
+			postedBody(t, signed, designation)
+			if designation.GetRetire() {
+				retired = append(retired, designation.GetEnclaveId())
+			} else if !bytes.Equal(designation.GetEnclaveId(), world.enclaveId.Bytes()) {
+				t.Errorf("a designation of %x", designation.GetEnclaveId())
+			}
+		}
+		if (running && len(retired) != 0) || (!running && (len(retired) != 1 || !bytes.Equal(retired[0], before.Bytes()))) {
+			t.Errorf("running %t retired %x", running, retired)
 		}
 	}
 }

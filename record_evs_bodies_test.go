@@ -191,3 +191,40 @@ func TestRecordBodyReadsSearchForNoNumber(t *testing.T) {
 		t.Errorf("a body on a held walk took %.0f allocations", count)
 	}
 }
+
+// The entry files of one push share a segment as its bodies do, and a sync asks for it once.
+func TestRecordStreamFetchesASegmentOnce(t *testing.T) {
+	world := testRecordWriterHistory(t)
+	world.wholeSegments = true
+	for push := range 2 {
+		paths, texts := []string{}, []string{}
+		for n := 3*push + 1; n <= 3*push+3; n += 1 {
+			paths, texts = append(paths, fmt.Sprintf("e/0/0/%d", n)), append(texts, fmt.Sprintf("entry %d", n))
+		}
+		world.push(world.segmentRecords(paths, texts...)...)
+	}
+	streams := testRecordHistoryReader(t, world, newEvsTestStore(t), 100)
+	asked := 0
+	world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if 0 < len(read.GetRanges()) {
+			asked += 1
+		}
+	}
+	versions, err := streams.ReadStream(t.Context(), world.repoId, world.signer.sidecarId, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, version := range versions {
+		for _, entry := range version.Entries {
+			n += 1
+			if text, err := RecordStreamBytes(entry.Entry); err != nil || string(text) != fmt.Sprintf("entry %d", n) {
+				t.Errorf("entry %d reads %q: %v", n, text, err)
+			}
+			entry.Entry.Close()
+		}
+	}
+	if n != 6 || asked != 2 {
+		t.Errorf("a sync of %d entries in two segments took %d reads of a segment", n, asked)
+	}
+}

@@ -72,6 +72,8 @@ type tlsPublishTestBackend struct {
 	priorStands  bool
 	// where set, the outcome an approved gate gives in place of done
 	outcomeState ApprovalOutcomeState
+	// where set, why no guest link is signed
+	guestLinkErr error
 }
 
 func newTlsPublishTestBackend(t *testing.T) *tlsPublishTestBackend {
@@ -222,6 +224,16 @@ func (self *tlsPublishTestBackend) clientCertificateDirectory() (string, error) 
 	return self.directory, nil
 }
 
+// Stands for a signed link by naming what it was asked for.
+func (self *tlsPublishTestBackend) guestLink(name string, host string, serverName string, port int, lifetime time.Duration, now time.Time) (string, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.guestLinkErr != nil {
+		return "", self.guestLinkErr
+	}
+	return TlsLinkUrl(serverName, []byte(name)), nil
+}
+
 func (self *tlsPublishTestBackend) now() time.Time {
 	return self.current
 }
@@ -360,6 +372,36 @@ func TestTlsPublishEachFlag(t *testing.T) {
 		if err != nil || result.Audience != audience || result.ClientCertificateFile != "" || len(otherBackend.lastStoredAction.Action.GetLinkSpkiSha256()) != 0 {
 			t.Errorf("audience %s: %+v, %v", audience, result, err)
 		}
+	}
+}
+
+// An http link publish answers its guest link to its own caller alone: no list holds it, no other audience has one, and
+// a publish that cannot sign it does not stand.
+func TestTlsPublishAnswersAGuestLinkOnce(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	result, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "docs", Target: target, Audience: TlsPublishAudienceLink})
+	if err != nil || result.GuestLink != TlsLinkUrl(result.ServerNames[0], []byte("tls/443/docs")) {
+		t.Fatalf("the link publish answered %+v, %v", result, err)
+	}
+	if status := newDaemonTlsPublishStatus(result); status.GuestLink != result.GuestLink {
+		t.Errorf("the daemon's reply holds the link %q", status.GuestLink)
+	}
+	listed := publisher.list()
+	if len(listed) != 1 || listed[0].GuestLink != "" {
+		t.Errorf("the list holds a guest link: %+v", listed)
+	}
+	open, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: target, Audience: TlsPublishAudiencePublic})
+	if err != nil || open.GuestLink != "" {
+		t.Errorf("a public publish answered %+v, %v", open, err)
+	}
+
+	backend.guestLinkErr = ErrTlsLinkToken
+	if result, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "wiki", Target: target, Audience: TlsPublishAudienceLink}); !errors.Is(err, ErrTlsLinkToken) || result != nil {
+		t.Errorf("a link publish with no link: %+v, %v", result, err)
+	}
+	if last := backend.endpoints[len(backend.endpoints)-1]; !last.closed || len(publisher.list()) != 2 {
+		t.Errorf("a link publish with no link still stands")
 	}
 }
 

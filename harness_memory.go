@@ -281,6 +281,32 @@ func (self *harnessMemoryStore) checkedEntry(entry HarnessMemoryEntry, limit int
 	return entry, nil
 }
 
+// The store had not kept what a run learned within MemoryKeepTimeout; its write goes on.
+var errHarnessMemoryLate = errors.New("the store has not answered the memory's write yet")
+
+// Runs a write of what the run learned and answers what it came to, or errHarnessMemoryLate past MemoryKeepTimeout, from
+// when it goes on behind the run until the agent closes: an answer that is there waits for no store (D-PAR-10). A stop
+// ends a write the run still waits for.
+func (self *harnessAgent) keepMemory(ctx context.Context, write func(ctx context.Context) error) error {
+	writeCtx, cancel := context.WithCancel(self.lifeCtx)
+	kept, expired := make(chan error, 1), make(chan struct{})
+	stop := self.harness.clock.AfterFunc(self.harness.settings.MemoryKeepTimeout, func() { close(expired) })
+	defer stop()
+	self.summaries.Go(func() {
+		defer cancel()
+		kept <- write(writeCtx)
+	})
+	select {
+	case err := <-kept:
+		return err
+	case <-ctx.Done():
+		cancel()
+		return ctx.Err()
+	case <-expired:
+		return errHarnessMemoryLate
+	}
+}
+
 // Never store the worker's free-form summary. A repair is identified from
 // check history. The preference source, task and evidence are redacted on write.
 func (self *harnessAgent) finishMemory(ctx context.Context) {
@@ -308,19 +334,27 @@ func (self *harnessAgent) finishMemory(ctx context.Context) {
 			return
 		}
 	}
+	checked := false
 	if work, ok := self.memory.checkedWork(self.run.Id(), &self.amplifier, settings.MemoryEvidenceByteCount); ok {
 		work.TimeMillis = self.harness.clock.Now().UnixMilli()
 		if work.Kind == harnessMemorySuccess {
 			work, err = store.checkedEntry(work, settings.MemoryEvidenceByteCount)
 		}
 		if err == nil {
-			notes = append(notes, work)
+			notes, checked = append(notes, work), true
 		}
 	}
 	if len(notes) == 0 || !self.mayRemember() {
 		return
 	}
-	if err := store.append(ctx, self.memory.vault, notes, settings); err == nil {
+	vault := self.memory.vault
+	err = self.keepMemory(ctx, func(ctx context.Context) error { return store.append(ctx, vault, notes, settings) })
+	if errors.Is(err, errHarnessMemoryLate) {
+		// the write goes on, so another reply to this prompt leaves no second record of its work
+		self.memory.kept = self.memory.kept || checked
+		return
+	}
+	if err == nil {
 		for _, note := range notes {
 			if note.Kind == harnessMemoryPreference {
 				self.memory.saved = append(self.memory.saved, note)

@@ -88,6 +88,9 @@ func (self *SearchEngine) refStatus(entry *searchScopedRef) (*SearchStatus, stri
 	if fromMs := snapshot.LatestFromMs(); 0 < fromMs {
 		status.LatestFrom = time.UnixMilli(fromMs).UTC()
 	}
+	if self.args.Uncovered != nil && !searchRootCompanion(snapshot.manifest.Root) {
+		status.Uncovered = self.args.Uncovered(repoId, refId, snapshot.Pin().Version)
+	}
 	for _, file := range snapshot.manifest.Files {
 		if file.Partition.All && file.State == SearchManifestHeld {
 			status.AllCachedByteCount += file.ByteCount

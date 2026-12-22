@@ -32,6 +32,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -131,17 +132,20 @@ func unitPlanFor(env *unitEnv, instance string, executable string, gatewayPort i
 		socketPath := filepath.Join(configHome, "systemd", "user", socketUnit)
 		plan := &unitPlan{
 			path:           filepath.Join(configHome, "systemd", "user", unit+unitSystemdServiceSuffix),
-			content:        systemdUserUnit(executable, instance),
+			content:        systemdUserUnit(executable, instance, unitStopTimeout()),
 			install:        [][]string{{"systemctl", "--user", "daemon-reload"}, {"systemctl", "--user", "enable", "--now", unit}},
 			removePaths:    []string{socketPath},
 			uninstall:      [][]string{{"systemctl", "--user", "disable", "--now", socketUnit}, {"systemctl", "--user", "disable", "--now", unit}},
 			afterUninstall: [][]string{{"systemctl", "--user", "daemon-reload"}},
 		}
 		if 0 < gatewayPort {
-			// the socket first, so the service, started again after it, inherits its sockets by name
+			// both stopped first: a daemon that runs since before its first grant holds the port itself, and systemd starts
+			// no socket whose service is active. Then the socket, so the service, started after it, inherits its sockets
+			// by name
 			plan.socketPath, plan.socketContent = socketPath, systemdGatewaySocketUnit(instance, gatewayPort)
 			plan.install = [][]string{
 				{"systemctl", "--user", "daemon-reload"},
+				{"systemctl", "--user", "stop", socketUnit, unit},
 				{"systemctl", "--user", "enable", "--now", socketUnit},
 				{"systemctl", "--user", "enable", unit},
 				{"systemctl", "--user", "restart", unit},
@@ -244,8 +248,15 @@ WantedBy=sockets.target
 `)
 }
 
-// The systemd user unit: the daemon, restarted on failure, as the user.
-func systemdUserUnit(executable string, instance string) []byte {
+// How long a stopping daemon has before its unit kills it: a planned restart's wait for the gateway's calls in flight
+// (DESIGN-COMPUTE §8.5), then the daemon's own close.
+func unitStopTimeout() time.Duration {
+	return sidecar.DefaultGatewaySettings().PlannedRestartWait + defaultUrSettings().UnitCloseTimeout
+}
+
+// The systemd user unit: the daemon, restarted on failure, as the user. A stop signals the daemon alone, not the local
+// engine a call in flight runs on, and gives it stopTimeout.
+func systemdUserUnit(executable string, instance string, stopTimeout time.Duration) []byte {
 	quoted := []string{}
 	for _, argument := range unitDaemonArguments(executable, instance) {
 		quoted = append(quoted, `"`+argument+`"`)
@@ -257,6 +268,8 @@ Description=URnetwork sidecar daemon, instance ` + instance + `
 Type=simple
 ExecStart=` + strings.Join(quoted, " ") + `
 Restart=on-failure
+KillMode=mixed
+TimeoutStopSec=` + strconv.FormatInt(int64(stopTimeout/time.Second), 10) + `
 
 [Install]
 WantedBy=default.target

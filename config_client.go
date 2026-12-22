@@ -505,6 +505,27 @@ func (self *ConfigClient) State() *ConfigState {
 	return log.State()
 }
 
+// The config head state's newest base names, as this device holds it; nil while it holds none. Reads no store and asks
+// nothing of api.
+func (self *ConfigClient) heldHead(state *ConfigState) *ConfigHead {
+	base := state.Base()
+	if base == nil {
+		return nil
+	}
+	if held := self.localHead.Load(); held != nil && base.GetConfigVersion() == held.version && bytes.Equal(base.GetConfigHeadSha256(), held.chain[:]) {
+		return held.head
+	}
+	if self.args == nil {
+		return nil
+	}
+	if local, ok := self.args.Heads.(interface {
+		CachedConfigHead(uint64, []byte) *ConfigHead
+	}); ok {
+		return local.CachedConfigHead(base.GetConfigVersion(), base.GetConfigHeadSha256())
+	}
+	return nil
+}
+
 // The newest state this client verified, the log a full start is still building included: while its pages apply,
 // S(n-1) of the entry applying, which State answers only once the start is published. What evs's verifier judges the
 // config repo's pushes at while a base's head is read (QD-804): a base lands on S(n-1), and the first page holds base 1.
