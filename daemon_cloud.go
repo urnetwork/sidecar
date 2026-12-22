@@ -177,7 +177,7 @@ func daemonCloudCreateMethod(backends *DaemonCloudBackends) *DaemonMethod {
 			if err := decodeDaemonSocketParams(call, params); err != nil {
 				return nil, err
 			}
-			return wizard.create(ctx, &params.CloudCreateParams, call.daemon.launchCloudCreate)
+			return wizard.labeled(wizard.create(ctx, &params.CloudCreateParams, call.daemon.launchCloudCreate))
 		},
 	}
 }

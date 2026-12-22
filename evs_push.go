@@ -507,7 +507,8 @@ func (self *EvsRepo) postPushBody(
 		_, queued = self.client.cacheHolderOf(selected.endpoint)
 	}
 	unsettled := false
-	err := self.client.retryRefusingNothing(ctx, func() error {
+	// a holder at its cap or its disk's reserve is no wait: the caller hears it at once, as an upload's does
+	err := self.client.retryRefusingNothingExcept(ctx, func() error {
 		reply = &protocol.EvsPushReply{}
 		err := self.client.http.callMessage(ctx, call, reply)
 		if err != nil && queued {
@@ -519,7 +520,7 @@ func (self *EvsRepo) postPushBody(
 			}
 		}
 		return err
-	})
+	}, (*EvsError).noWindowLocalCapacity)
 	if err != nil {
 		if unsettled {
 			return nil, &evsUnsettledPushError{cause: err}
@@ -635,6 +636,9 @@ func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWri
 		if err == nil {
 			self.client.epochs.noteCommitted(self.repoId, sealed.Plan.RefId, reply.GetVersion())
 			self.client.gateOpened(evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId})
+			for _, committed := range sealed.Plan.committed {
+				committed(reply.GetVersion())
+			}
 		}
 		if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED) && evsCreatesSharedRef(sealed.Plan) {
 			self.client.followClosedGate(ctx, evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId},

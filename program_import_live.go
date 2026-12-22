@@ -46,6 +46,13 @@ type ProgramPackControl struct {
 	Review        ProgramSha256 `json:"review"`
 }
 
+// Whether the action's answer comes after a wait with a bound of its own, so neither the daemon nor an app may end the
+// call at the bound of an ordinary one: a Retry starts a machine and restores its snapshot (§43.7: about two minutes),
+// and a pull request waits for its approval, which may be decided on another device.
+func (self *ProgramPackControl) Waits() bool {
+	return self.Action == "retry" || self.Action == "pull"
+}
+
 // The private decision takes a proposed total, never a subject from the
 // caller. The ordinary kind 21 approval is still required to increase it.
 type programImportRaiseHost interface {
@@ -93,11 +100,12 @@ type programImportState struct {
 	pricePerHour uint64
 	commands     map[string]string
 	canStop      bool
-	canRetry     bool
-	failure      string
-	uncertain    bool
-	pull         *programPullReview
-	service      programPullHost
+	// Its machine can start again, which the page offers a failed import alone.
+	canRetry  bool
+	failure   string
+	uncertain bool
+	pull      *programPullReview
+	service   programPullHost
 	// Nothing can leave the enclave now, as far as its live facts prove it (programImportFacts.contained).
 	contained bool
 }

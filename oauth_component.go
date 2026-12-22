@@ -104,6 +104,8 @@ type ServiceComponent struct {
 	requests *connectionRequests
 	// removes kind 26's Lookup from the Sidecar's gate; nil for none
 	unregisterLookup func()
+	// what a call with a stand-in answers where this device cannot ask the person; nil for the plain refusal
+	humanRefusal func(context.Context) error
 }
 
 // The component over args.
@@ -246,9 +248,46 @@ func serviceTimesWithin(times []time.Time, window time.Duration, now time.Time) 
 	return times[cut:]
 }
 
+// One call as the rates counted it.
+type serviceRateTaken struct {
+	agentId     Id
+	runId       Id
+	at          time.Time
+	taintedRead bool
+}
+
+// Takes back one call that never left: one that waits for the person's private input counts once, when it is made again
+// with their answer (§25.8, §37.15). A call that left stays counted, whatever it answered.
+func (self *serviceRates) giveBack(taken *serviceRateTaken) {
+	if taken == nil {
+		return
+	}
+	without := func(times []time.Time) []time.Time {
+		index := slices.IndexFunc(times, taken.at.Equal)
+		if index < 0 {
+			return times
+		}
+		return slices.Delete(slices.Clone(times), index, index+1)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.deviceTimes = without(self.deviceTimes)
+	if times := without(self.agentIdTimes[taken.agentId]); 0 < len(times) {
+		self.agentIdTimes[taken.agentId] = times
+	} else {
+		delete(self.agentIdTimes, taken.agentId)
+	}
+	if run := self.runIdCalls[taken.runId]; run != nil {
+		run.calls = max(0, run.calls-1)
+		if taken.taintedRead {
+			run.taintedReads = max(0, run.taintedReads-1)
+		}
+	}
+}
+
 // rate_limited, with when to retry, where a call of agentId's runId, a tainted run's read or not, is past a rate; else
-// takes one of each where take is set.
-func (self *serviceRates) take(agentId Id, runId Id, taintedRead bool, take bool) error {
+// takes one of each where take is set, and answers what it took.
+func (self *serviceRates) take(agentId Id, runId Id, taintedRead bool, take bool) (*serviceRateTaken, error) {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -273,16 +312,16 @@ func (self *serviceRates) take(agentId Id, runId Id, taintedRead bool, take bool
 	agentTimes := self.agentIdTimes[agentId]
 	switch {
 	case self.settings.RunCallMaxCount <= run.calls:
-		return limited("past the calls a run may make", 0)
+		return nil, limited("past the calls a run may make", 0)
 	case taintedRead && self.settings.TaintedRunReadMaxCount <= run.taintedReads:
-		return limited("past the reads a run that has read untrusted content may make", 0)
+		return nil, limited("past the reads a run that has read untrusted content may make", 0)
 	case self.settings.AgentCallMaxCount <= len(agentTimes):
-		return limited("past the calls an agent may make a window", agentTimes[0].Add(self.settings.AgentCallWindow).Sub(now))
+		return nil, limited("past the calls an agent may make a window", agentTimes[0].Add(self.settings.AgentCallWindow).Sub(now))
 	case self.settings.DeviceCallMaxCount <= len(self.deviceTimes):
-		return limited("past the calls this device may make a window", self.deviceTimes[0].Add(self.settings.DeviceCallWindow).Sub(now))
+		return nil, limited("past the calls this device may make a window", self.deviceTimes[0].Add(self.settings.DeviceCallWindow).Sub(now))
 	}
 	if !take {
-		return nil
+		return nil, nil
 	}
 	if self.runIdCalls[runId] == nil {
 		if self.settings.CallRunKeptMaxCount <= len(self.runIdCalls) {
@@ -304,7 +343,7 @@ func (self *serviceRates) take(agentId Id, runId Id, taintedRead bool, take bool
 	}
 	self.agentIdTimes[agentId] = append(agentTimes, now)
 	self.deviceTimes = append(self.deviceTimes, now)
-	return nil
+	return &serviceRateTaken{agentId: agentId, runId: runId, at: now, taintedRead: taintedRead}, nil
 }
 
 // Registers the component, which every Sidecar on a compute leg then constructs; its close removes kind 26's Lookup.
@@ -347,6 +386,7 @@ func newSidecarServiceComponent(sidecar *Sidecar) (*ServiceComponent, error) {
 	// The owner-bound repository is a compute component. Its lookup
 	// cannot succeed until the Sidecar has published the entire set.
 	component.humanProvider = sidecar.humanInputProvider
+	component.humanRefusal = sidecar.humanInputRefusal
 	component.unregisterLookup = sidecar.RegisterEffectLookup(SidecarActionServiceWrite, component.Lookup)
 	return component, nil
 }

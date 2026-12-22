@@ -57,7 +57,11 @@ type harnessJob struct {
 	finished     time.Time
 	revision     uint64
 	lastStatus   string
-	consumed     bool
+	// the result is in the conversation, and whether the model answered after that
+	consumed bool
+	read     bool
+	// the open thread that keeps the result until the model reads it
+	threadId Id
 	// the completion reached the agent's queue, or could not (harness_agent_rest.go)
 	told bool
 }

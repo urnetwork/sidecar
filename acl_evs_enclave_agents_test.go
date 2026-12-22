@@ -1,7 +1,7 @@
 //go:build !ios_extension
 
-// The sponsor's agents, agent and secret repos through signed enclave admission, restoration, expiry and revocation
-// (DESIGN-COMPUTE §11.4, §20.4, §25.6, CO-43; INTEGRATION SAFE-1, SAFE-4 and TOOL-4).
+// The sponsor's agents, agent and secret repos and mailbox through signed enclave admission, restoration, expiry and
+// revocation (DESIGN-COMPUTE §11.4, §20.4, §25.6, CO-43; INTEGRATION SAFE-1, SAFE-4, TOOL-4 and IMP-11).
 
 package sidecar
 
@@ -57,11 +57,22 @@ func (self *testEnclaveNet) secretRepo(device testConfigDevice, label string) Id
 	return repoId
 }
 
+// The mailbox that device's member holds.
+func (self *testEnclaveNet) mailbox(device testConfigDevice, label string) Id {
+	self.t.Helper()
+	repoId := testConfigId(label + " mailbox")
+	self.mustPost(device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: self.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
+	})
+	return repoId
+}
+
 // Inside its signed interval the incarnation reads, writes and deposits in its sponsor's agents, agent and secret repos
-// by a wrap, and administers, forms and drops nothing there.
+// and their mailbox by a wrap, and administers, forms and drops nothing there.
 func TestAgentsEnclaveSponsorAgentRepoRights(t *testing.T) {
 	net := newTestEnclaveAgentsNet(t)
-	before := append(net.agentRepos(net.sponsorDevice, "before the enclave"), net.secretRepo(net.sponsorDevice, "before the enclave"))
+	before := append(net.agentRepos(net.sponsorDevice, "before the enclave"), net.secretRepo(net.sponsorDevice, "before the enclave"),
+		net.mailbox(net.sponsorDevice, "the sponsor's"))
 	_, runner := net.sponsorVaultRunner(true)
 	repoIds := slices.Concat(before, net.agentRepos(net.sponsorDevice, "after the enclave"),
 		[]Id{net.secretRepo(net.sponsorDevice, "after the enclave")})
@@ -133,18 +144,16 @@ func TestAgentsEnclaveSponsorAgentRepoRights(t *testing.T) {
 	}
 }
 
-// Another member's agent and secret repos and the sponsor's mailbox stay closed to it, and a tagged sidecar, the
-// network's indexer and another member's device take nothing from it.
+// Another member's agent and secret repos and mailbox stay closed to it, and a tagged sidecar, the network's indexer and
+// another member's device take nothing from it.
 func TestAgentsEnclaveAgentRepoScope(t *testing.T) {
 	net := newTestEnclaveAgentsNet(t)
 	_, runner := net.sponsorVaultRunner(true)
-	repoIds := append(net.agentRepos(net.sponsorDevice, "the sponsor's"), net.secretRepo(net.sponsorDevice, "the sponsor's"))
+	repoIds := append(net.agentRepos(net.sponsorDevice, "the sponsor's"), net.secretRepo(net.sponsorDevice, "the sponsor's"),
+		net.mailbox(net.sponsorDevice, "the sponsor's"))
 	_, anotherDevice := net.consentedMember("another member")
-	mailboxId := testConfigId("the sponsor's mailbox")
-	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
-		Header: net.header(), RepoId: mailboxId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
-	})
-	closed := append(net.agentRepos(anotherDevice, "another member's"), net.secretRepo(anotherDevice, "another member's"), mailboxId)
+	closed := append(net.agentRepos(anotherDevice, "another member's"), net.secretRepo(anotherDevice, "another member's"),
+		net.mailbox(anotherDevice, "another member's"))
 	tag := testConfigId("ordinary agent tag")
 	net.withTagOwner(tag, net.member)
 	tagged := net.incarnation("tagged by the sponsor")
@@ -165,6 +174,51 @@ func TestAgentsEnclaveAgentRepoScope(t *testing.T) {
 		for _, repoId := range repoIds {
 			if !reads(repoId, runner.sidecarId) || reads(repoId, tagged.sidecarId) || reads(repoId, indexer.sidecarId) || reads(repoId, anotherDevice.sidecarId) {
 				t.Errorf("%s: %v is open to another than its member's enclave", phase.name, repoId)
+			}
+		}
+	}
+}
+
+// The incarnation reads its sponsor's mail while its admission stands and sends, receives and files none, and a tagged
+// sidecar and the network's indexer read no member's (INTEGRATION IMP-11).
+func TestAgentsEnclaveReadsItsSponsorsMail(t *testing.T) {
+	net := newTestEnclaveAgentsNet(t)
+	_, runner := net.sponsorVaultRunner(true)
+	tag := testConfigId("ordinary agent tag")
+	net.withTagOwner(tag, net.member)
+	tagged := net.incarnation("tagged by the sponsor")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.admission(tagged, []Id{tag}, false, net.timeMs+time.Hour.Milliseconds(), 0))
+	indexer := net.incarnation("the network's indexer")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.indexerEnclaveAdmission(indexer, testConfigId("indexer enclave")))
+	for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
+		acl, err := phase.state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := phase.state.SidecarRow(runner.sidecarId)
+		start, end := time.UnixMilli(row.GetAdmittedTimeMs()), time.UnixMilli(row.GetNotAfter())
+		for _, reader := range []struct {
+			name  string
+			id    Id
+			at    time.Time
+			reads bool
+		}{
+			{name: "the sponsor's own device", id: net.sponsorDevice.sidecarId, at: start, reads: true},
+			{name: "the incarnation", id: runner.sidecarId, at: start, reads: true},
+			{name: "the incarnation in its last moment", id: runner.sidecarId, at: end.Add(-time.Millisecond), reads: true},
+			{name: "the incarnation before its admission", id: runner.sidecarId, at: start.Add(-time.Millisecond)},
+			{name: "the incarnation after its admission", id: runner.sidecarId, at: end},
+			{name: "a tagged sidecar", id: tagged.sidecarId, at: start},
+			{name: "the network's indexer", id: indexer.sidecarId, at: start},
+		} {
+			memberId, reads := mailReaderOf(acl, reader.id, reader.at)
+			if reads != reader.reads || reads && memberId != net.member {
+				t.Errorf("%s: %s reads the mail of %v, %t", phase.name, reader.name, memberId, reads)
+			}
+			if _, works := mailMemberOf(acl, reader.id); works != (reader.id == net.sponsorDevice.sidecarId) {
+				t.Errorf("%s: %s does the rest of mail's work: %t", phase.name, reader.name, works)
 			}
 		}
 	}

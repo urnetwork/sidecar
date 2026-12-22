@@ -314,6 +314,8 @@ type InferUsage struct {
 	// Recorded by the native Harness only, outside all usage and gateway JSON.
 	planReasoning *planReasoning
 	modelExit     ModelEgress
+	// The broker's catalog version a TEE call named, for its model_call (§6.8).
+	catalogVersion uint64
 	// See ChargeUnknown.
 	chargeUnknown bool
 	// All the call's input, the provider's input fields summed (InferOpenAiUsage, InferResponsesUsage and

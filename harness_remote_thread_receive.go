@@ -144,7 +144,7 @@ func (self *harnessThreadReceiver) verified(ctx context.Context, row HarnessMana
 		return nil, false
 	}
 	name := recipient.Name
-	inbox, err := self.client.AgentRepo(ctx, name)
+	inbox, err := self.client.personMessageRepo(ctx, place, name, recipient.RepoId)
 	if err != nil || inbox != repo || repo == (Id{}) {
 		return nil, false
 	}

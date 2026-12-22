@@ -374,8 +374,10 @@ func ComputeDirectProviderCode(slug string) (int16, bool) {
 
 // A visible call. A pending operation and its booked row have the same charge id.
 type ComputeOverrunItem struct {
-	ChargeId       operator.Id  `json:"charge_id"`
-	AgentId        *operator.Id `json:"agent_id,omitempty"`
+	ChargeId operator.Id  `json:"charge_id"`
+	AgentId  *operator.Id `json:"agent_id,omitempty"`
+	// Whose agent it is, for a viewer who may not read the agent's card.
+	MemberId       *operator.Id `json:"member_id,omitempty"`
 	Provider       int16        `json:"provider"`
 	CatalogId      string       `json:"catalog_id"`
 	DeclaredId     string       `json:"declared_id,omitempty"`
@@ -408,12 +410,12 @@ func ComputeOverrunItemsInTx(ctx context.Context, tx operator.DbTx, filter *Comp
 	}
 	rows, err := tx.Query(ctx, `
  WITH calls AS (
-   SELECT charge_id,agent_id,provider,catalog_id,declared_id,binding_budget,amount_nano_usd,overrun_nano_usd,settle_time
+   SELECT charge_id,agent_id,member_id,provider,catalog_id,declared_id,binding_budget,amount_nano_usd,overrun_nano_usd,settle_time
      FROM compute_charge
     WHERE network_id=$1 AND kind=$2 AND overrun_nano_usd>0 AND start_time >= $3
      AND ($4::uuid IS NULL OR member_id=$4) AND ($5::uuid IS NULL OR sidecar_id=$5)
    UNION ALL
-   SELECT op_key,agent_id,provider,coalesce(outcome->>'served_id',catalog_id),
+   SELECT op_key,agent_id,member_id,provider,coalesce(outcome->>'served_id',catalog_id),
           CASE WHEN outcome ? 'served_id' THEN catalog_id END,binding_budget,
           (outcome->>'amount_nano_usd')::bigint,(outcome->>'amount_nano_usd')::bigint-reserve_nano_usd,
           (outcome->>'settle_time')::timestamptz
@@ -428,7 +430,7 @@ func ComputeOverrunItemsInTx(ctx context.Context, tx operator.DbTx, filter *Comp
    SELECT provider,count(*) AS call_count,sum(overrun_nano_usd)::bigint AS amount
    FROM calls WHERE settle_time>=$10 GROUP BY provider
  )
- SELECT p.charge_id,p.agent_id,coalesce(p.provider,t.provider),p.catalog_id,p.declared_id,p.binding_budget,
+ SELECT p.charge_id,p.agent_id,p.member_id,coalesce(p.provider,t.provider),p.catalog_id,p.declared_id,p.binding_budget,
    p.amount_nano_usd,p.overrun_nano_usd,p.settle_time,t.call_count,t.amount
  FROM page p FULL JOIN totals t USING(provider)
  ORDER BY p.settle_time DESC NULLS LAST,p.charge_id DESC
@@ -442,12 +444,12 @@ func ComputeOverrunItemsInTx(ctx context.Context, tx operator.DbTx, filter *Comp
 	sums := map[int16]int64{}
 	items := []*ComputeOverrunItem{}
 	for rows.Next() {
-		var chargeId, agentId *operator.Id
+		var chargeId, agentId, memberId *operator.Id
 		var provider int16
 		var catalogId, declaredId, bindingBudget *string
 		var amount, overrun, count, sum *int64
 		var settled *time.Time
-		if err := rows.Scan(&chargeId, &agentId, &provider, &catalogId, &declaredId, &bindingBudget, &amount, &overrun, &settled, &count, &sum); err != nil {
+		if err := rows.Scan(&chargeId, &agentId, &memberId, &provider, &catalogId, &declaredId, &bindingBudget, &amount, &overrun, &settled, &count, &sum); err != nil {
 			return nil, nil, nil, err
 		}
 		if count != nil && sum != nil {
@@ -460,7 +462,7 @@ func ComputeOverrunItemsInTx(ctx context.Context, tx operator.DbTx, filter *Comp
 		if amount == nil || overrun == nil || settled == nil || catalogId == nil {
 			return nil, nil, nil, ErrComputeOpArgs
 		}
-		item := &ComputeOverrunItem{ChargeId: *chargeId, AgentId: agentId, Provider: provider, CatalogId: *catalogId, AmountNanoUsd: *amount, OverrunNanoUsd: *overrun, SettleTimeMs: settled.UnixMilli()}
+		item := &ComputeOverrunItem{ChargeId: *chargeId, AgentId: agentId, MemberId: memberId, Provider: provider, CatalogId: *catalogId, AmountNanoUsd: *amount, OverrunNanoUsd: *overrun, SettleTimeMs: settled.UnixMilli()}
 		if bindingBudget != nil {
 			item.BindingBudget = *bindingBudget
 		}

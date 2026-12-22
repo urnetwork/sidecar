@@ -57,6 +57,45 @@ func TestEnclaveMcpAdmissionRefusesMailAndCalendars(t *testing.T) {
 	}
 }
 
+// A network of an enclave's container, which holds its person's mailbox closed.
+type testMcpContainerNetwork struct {
+	*fakeMcpToolNetwork
+	closed error
+}
+
+// See mcpContainerNetwork.
+func (self *testMcpContainerNetwork) McpContainerMailbox() error {
+	return self.closed
+}
+
+// The container of an enclave that is no import's is refused its person's mailbox by its repo too, beside any repo it
+// may read, and every other host's call goes on to its guard and grants (DESIGN-COMPUTE §7.8, §11.4).
+func TestContainerReachesNoMailbox(t *testing.T) {
+	network := newFakeMcpToolNetwork(nil)
+	mailbox, open := sidecar.NewId(), sidecar.NewId()
+	network.repoKinds[mailbox] = protocol.RepoKind_REPO_KIND_MAILBOX
+	network.repoKinds[open] = protocol.RepoKind_REPO_KIND_GENERAL
+	access := func(repoId sidecar.Id) McpAccess {
+		return McpAccess{Action: protocol.AclAction_ACL_ACTION_READ, Resource: sidecar.AclResource{Kind: sidecar.AclResourceRepo, RepoId: repoId}}
+	}
+	container := &testMcpContainerNetwork{fakeMcpToolNetwork: network, closed: errMcpMailCalendarEnclave}
+	if err := mcpContainerMailbox(container, access(open), access(mailbox)); !errors.Is(err, errMcpMailCalendarEnclave) {
+		t.Errorf("the container's call of the mailbox answered %v", err)
+	}
+	if err := mcpContainerMailbox(container, access(open)); err != nil {
+		t.Errorf("the container's call of a repo it reads answered %v", err)
+	}
+	for _, other := range []McpToolNetwork{network, &testMcpContainerNetwork{fakeMcpToolNetwork: network}} {
+		if err := mcpContainerMailbox(other, access(mailbox)); err != nil {
+			t.Errorf("a device's own call of the mailbox answered %v", err)
+		}
+	}
+	// a daemon with no verified admission says nothing of a container: its policy is not installed, which refuses it
+	if err := (&mcpSidecarNetwork{Sidecar: &sidecar.Sidecar{}}).McpContainerMailbox(); err != nil {
+		t.Errorf("an unverified host answered %v", err)
+	}
+}
+
 // A hosted daemon with no verified admission cannot reach either the mailbox switch or the calendar core via MCP.
 func TestHostedMcpMailCalendarNeedsVerifiedAdmission(t *testing.T) {
 	network := &mcpSidecarNetwork{Sidecar: &sidecar.Sidecar{}}

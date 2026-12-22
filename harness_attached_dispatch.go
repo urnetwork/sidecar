@@ -24,6 +24,8 @@ type attachedReservation struct {
 	handled map[AgentMessageId]bool
 	// The session showed a permission prompt since its last tool call ended.
 	prompted bool
+	// That tool call has ended, and the asking device is still to be told so.
+	resumed bool
 }
 
 // What the adapter receives after the request was admitted. Text is
@@ -67,6 +69,15 @@ func (self *AttachedHarnessRelay) queueKey(session string) string {
 // can be answered at once.
 func (self *AttachedHarnessRelay) HasTask(queue *HarnessSessionQueue, session string) bool {
 	return queue != nil && queue.Holds(self.queueKey(session))
+}
+
+// The task that runs in one of the relay's sessions, zero for none, read as
+// HasTask is.
+func (self *AttachedHarnessRelay) RunningTask(queue *HarnessSessionQueue, session string) AgentThreadId {
+	if queue == nil {
+		return AgentThreadId{}
+	}
+	return AgentThreadId(queue.Running(self.queueKey(session)))
 }
 
 // Release before forgetting a relay. No replacement or automatic replay
@@ -226,36 +237,48 @@ func (self *AttachedHarnessHost) withdraw(ctx context.Context, vault *attachedVa
 	return err
 }
 
+// Nothing can follow a thread's end, so the session reads it no more: a
+// session open for a day would else read each of the day's tasks every second.
+func (self *attachedHostSession) end(id AgentThreadId) {
+	if self.over == nil {
+		self.over = map[AgentThreadId]bool{}
+	}
+	self.over[id] = true
+}
+
 // Scan only this registered agent's signed inbox. The verified push time
 // orders new work. Existing positions stay in the device queue.
 func (self *attachedHostSession) inbox(ctx context.Context, vault *attachedVault) ([]*attachedCard, error) {
-	repo, err := vault.agents.AgentRepo(ctx, self.session.Agent)
+	place, err := vault.agents.placeWithRepo()
 	if err != nil {
 		return nil, err
 	}
-	ids, err := vault.agents.Threads(ctx, repo)
+	readCard := vault.agents.cardReader(ctx, place)
+	repo, err := vault.agents.agentRepoRead(place, self.session.Agent, readCard)
 	if err != nil {
 		return nil, err
 	}
 	cards := []*attachedCard{}
-	for _, id := range ids {
-		thread, err := vault.agents.Thread(ctx, repo, id)
-		if err != nil {
-			return nil, err
+	over := func(id AgentThreadId) bool { return self.over[id] }
+	err = vault.agents.eachThread(ctx, place, vault.agents.threadJudge(ctx, place, readCard), []Id{repo}, over, func(thread *AgentThreadRead) {
+		if len(thread.Messages) == 0 {
+			return
 		}
-		if thread.Closed || len(thread.Messages) == 0 {
-			continue
+		if thread.Closed {
+			self.end(thread.Thread)
+			return
 		}
 		first := thread.Messages[0].Message
 		if first.Run == nil || first.Run.Op != "request" || first.To == nil || first.To.Name != self.session.Agent ||
 			first.Run.Offer != agentCardIdText(vault.place.sidecarId)+"/"+self.session.Session {
-			continue
+			return
 		}
-		card, err := vault.card(ctx, thread, nil)
-		if err != nil || card.finished() {
-			continue
+		if card, err := vault.card(ctx, thread, nil); err == nil && !card.finished() {
+			cards = append(cards, card)
 		}
-		cards = append(cards, card)
+	})
+	if err != nil {
+		return nil, err
 	}
 	slices.SortFunc(cards, func(a, b *attachedCard) int {
 		if order := a.opening.Time.Compare(b.opening.Time); order != 0 {

@@ -147,7 +147,7 @@ type RemoteHarnessList struct {
 // Resolve the current signed member without accepting one from a remote
 // command. CaptureMemberTeamScope rechecks enrollment and the signed head.
 func (self *Sidecar) RemoteHarnessList(ctx context.Context) (*RemoteHarnessList, error) {
-	list, _, _, err := self.remoteHarnessList(ctx, "")
+	list, _, _, err := self.remoteHarnessTargetsFor(ctx, "", Id{})
 	return list, err
 }
 
@@ -158,7 +158,7 @@ func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMem
 	if expectedMemberId == (Id{}) {
 		return nil, ErrMemberTeamScopeRefused
 	}
-	list, _, _, err := self.remoteHarnessListFor(ctx, "", expectedMemberId)
+	list, _, _, err := self.remoteHarnessTargetsFor(ctx, "", expectedMemberId)
 	return list, err
 }
 
@@ -227,12 +227,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 				return nil, nil, nil, ErrRemoteHarnessUnavailable
 			}
 			if enclave.SidecarId != (Id{}) {
-				acl, err := state.Acl()
-				admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(enclave.SidecarId))
-				// a device whose clock is behind the entry that admitted the enclave still lists it
-				now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
-				if err != nil || !ok || !admission.Agents || admission.MemberId != member ||
-					admission.EnclaveTagId != EnclaveIdTagAtom(enclave.EnclaveId) || !acl.EvsMember(enclave.SidecarId, member, now) {
+				if !remoteHarnessEnclaveAdmitted(state, enclave.SidecarId, enclave.EnclaveId, member, clockOrReal(self.clock).Now().UnixMilli()) {
 					return nil, nil, nil, ErrMemberTeamScopeRefused
 				}
 				target.writer = enclave.SidecarId
@@ -413,17 +408,35 @@ func (self RemoteHarnessTarget) currentScope() bool {
 }
 
 // Whether a link to this target may be opened or used now. A list belongs to
-// one configuration, and a link outlives it. So where another one arrived, a
-// device is asked for again under that: the same enrollment here, and still
-// one of the member's devices with a live key. The link's transport checks
-// its own grant under it as well.
+// one configuration, and a link outlives it. So where another one arrived, the
+// target is asked for again under that: the same enrollment here, and still
+// one of the member's devices with a live key, or the same enclave of the
+// member's with its incarnation admitted. The link's transport checks its own
+// grant under it as well.
 func (self RemoteHarnessTarget) standing() bool {
 	if self.currentScope() {
 		return true
 	}
-	if self.DeviceId == (Id{}) || self.EnclaveId != (Id{}) {
+	if (self.DeviceId == (Id{})) == (self.EnclaveId == (Id{})) {
 		return false
 	}
 	state := self.scope.standing()
-	return state != nil && remoteHarnessDeviceIds(state, self.CallerId, self.MemberId, clockOrReal(self.scope.host.clock).Now().UnixMilli())[self.DeviceId]
+	if state == nil {
+		return false
+	}
+	nowMs := clockOrReal(self.scope.host.clock).Now().UnixMilli()
+	if self.EnclaveId != (Id{}) {
+		return remoteHarnessEnclaveAdmitted(state, self.writer, self.EnclaveId, self.MemberId, nowMs)
+	}
+	return remoteHarnessDeviceIds(state, self.CallerId, self.MemberId, nowMs)[self.DeviceId]
+}
+
+// Whether state admits the sidecar as an incarnation of the member's own
+// agents' enclave, at nowMs or the state's own time past it: a device whose
+// clock is behind the entry that admitted the enclave still lists it.
+func remoteHarnessEnclaveAdmitted(state *ConfigState, sidecarId Id, enclaveId Id, memberId Id, nowMs int64) bool {
+	acl, err := state.Acl()
+	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(sidecarId))
+	return err == nil && ok && admission.Agents && admission.MemberId == memberId && admission.EnclaveTagId == EnclaveIdTagAtom(enclaveId) &&
+		acl.EvsMember(sidecarId, memberId, time.UnixMilli(max(state.TimeMs(), nowMs)))
 }

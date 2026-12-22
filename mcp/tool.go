@@ -450,7 +450,11 @@ func mcpRunTool[In, Out any](
 	// after the wait because an ordinary grant can expire during it.
 	scope := mcpImportScope(network)
 	private := false
-	if scope != nil {
+	if scope == nil {
+		if err := mcpContainerMailbox(network, accesses...); err != nil {
+			return nil, nil, false, err
+		}
+	} else {
 		private = mcpImportPrivateTool(spec.Name)
 		for _, access := range accesses {
 			if access.Resource.Kind == sidecar.AclResourceRepo && mcpImportPrivateRepo(network.RepoKind(access.Resource.RepoId)) {

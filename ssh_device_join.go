@@ -148,9 +148,10 @@ func (self *harnessAgent) joinedPrompt(ctx context.Context, sessionId Id, comman
 	if !command.Decode("message", &text) {
 		return nil, ErrHarnessRpcRefused
 	}
-	err := self.PromptAs(ctx, HarnessPersonOrigin(), text, nil)
+	origin := HarnessPersonOrigin().elsewhere()
+	err := self.PromptAs(ctx, origin, text, nil)
 	if errors.Is(err, ErrHarnessAgentRunning) {
-		err = self.FollowUpAs(ctx, HarnessPersonOrigin(), text)
+		err = self.FollowUpAs(ctx, origin, text)
 	}
 	if err != nil {
 		return nil, err
