@@ -392,8 +392,9 @@ func (self *CalendarTransport) linkHost(rawUrl string, private bool, plainHttp b
 	return host, nil
 }
 
-// The session over hosts for route: the network's calendar route read now, a policy not yet read refused.
-func (self *CalendarTransport) session(route *ServiceRoute, hosts []*ServiceEgressHost, keepExit func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error)) (*ServiceEgressSession, error) {
+// The session over hosts for route: the network's calendar route read now, a policy not yet read refused. Its window is
+// kept for keep, a link's record, where that is given.
+func (self *CalendarTransport) session(keep *Id, route *ServiceRoute, hosts []*ServiceEgressHost, keepExit func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error)) (*ServiceEgressSession, error) {
 	policy, err := self.policy()
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
@@ -402,7 +403,7 @@ func (self *CalendarTransport) session(route *ServiceRoute, hosts []*ServiceEgre
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
 	}
-	session, err := egress.Session(&ServiceEgressSessionArgs{Policy: policy, Route: route, Hosts: hosts, KeepExit: keepExit})
+	session, err := egress.Session(&ServiceEgressSessionArgs{Policy: policy, Route: route, Hosts: hosts, KeepExit: keepExit, Keep: keep})
 	if err != nil {
 		return nil, calendarErrorOf(err)
 	}
@@ -443,7 +444,8 @@ func (self *CalendarTransport) Open(ctx context.Context, opened *CalendarLinkOpe
 		}
 	}
 	repoId := opened.RepoId
-	session, err := self.session(&ServiceRoute{Egress: link.Egress, Exit: link.Exit}, hosts,
+	// the link's window stays open between its calls (§53.6)
+	session, err := self.session(&repoId, &ServiceRoute{Egress: link.Egress, Exit: link.Exit}, hosts,
 		func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error) {
 			keeper, err := self.exits()
 			if err != nil {
@@ -519,7 +521,7 @@ func (self *CalendarTransport) openSave(args *calendarHttpSaveArgs) (*CalendarHt
 			return keeper.KeepExit(ctx, repoId, previous, next)
 		}
 	}
-	session, err := self.session(route, []*ServiceEgressHost{host}, keepExit)
+	session, err := self.session(nil, route, []*ServiceEgressHost{host}, keepExit)
 	if err != nil {
 		return nil, err
 	}

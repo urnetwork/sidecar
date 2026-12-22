@@ -43,6 +43,9 @@ type FetchSettings struct {
 	// The sessions, each one window, one egress holds at once; a session past them is refused egress_busy, never
 	// queued. 16, past §22.4's 5 fetches a second with the other callers beside them. Positive.
 	EgressWindowMaxCount int
+	// How long a window kept for a connection, a calendar link or a run stays open after its last session: 90 s
+	// (DESIGN-THIRD-PASS §53.6), sooner where a call waits for a window. 0 closes it with its last session.
+	EgressWindowIdleTimeout time.Duration
 	// The addresses one lookup may answer before the whole answer is refused: 64, far past any site's. Positive.
 	EgressResolveMaxAddressCount int
 	// A name's bytes at most, and one label's: 253 and 63, RFC 1035's (2.3.4) in text form. Positive.
@@ -174,6 +177,7 @@ func DefaultFetchSettings() *FetchSettings {
 		EgressDialTimeout:            10 * time.Second,
 		EgressSendTimeout:            5 * time.Second,
 		EgressWindowMaxCount:         16,
+		EgressWindowIdleTimeout:      90 * time.Second,
 		EgressResolveMaxAddressCount: 64,
 		EgressNameMaxByteCount:       253,
 		EgressLabelMaxByteCount:      63,
@@ -246,7 +250,7 @@ func (self *FetchSettings) validateEgress() error {
 	if !self.EgressExitAddressesWire.Valid() {
 		return errors.New("fetch settings: no limits for an exit's own addresses")
 	}
-	if self.EgressWindowMaxCount <= 0 || self.EgressResolveMaxAddressCount <= 0 || self.EgressNameMaxByteCount <= 0 ||
+	if self.EgressWindowMaxCount <= 0 || self.EgressWindowIdleTimeout < 0 || self.EgressResolveMaxAddressCount <= 0 || self.EgressNameMaxByteCount <= 0 ||
 		self.EgressLabelMaxByteCount <= 0 {
 		return errors.New("fetch settings: an egress count that is not positive")
 	}

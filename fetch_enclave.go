@@ -302,9 +302,9 @@ func (self *fetchEnclaveComponent) open(ctx context.Context, route *ComputeRoute
 	if err != nil {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "no egress on this enclave")
 	}
-	args := &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto}
+	args := &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto, Keep: deviceCallKeep(ctx)}
 	if enclaveRoute.Mode == WebFetchEnclaveModeExits {
-		args = &SidecarEgressSessionArgs{Egress: AclComputeEgressExits, Exit: enclaveRoute.Exit}
+		args.Egress, args.Exit = AclComputeEgressExits, enclaveRoute.Exit
 	}
 	session, err := egress.Session(ctx, args)
 	if err != nil {

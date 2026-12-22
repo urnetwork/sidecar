@@ -1469,6 +1469,36 @@ func TestServiceCallsWaitTheirTurn(t *testing.T) {
 	calls.refused(write, sidecar.ServiceCodeRateLimited)
 }
 
+// Each service_call's window is the connection's own to keep between calls, by its repo (DESIGN-THIRD-PASS §53.6); a
+// sign-in's is no one's.
+func TestServiceCallsKeepTheConnectionWindow(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	egress := calls.google.Egress()
+	signInCount := len(egress.Windows())
+	repoId := calls.connectMicrosoft("home", "notes").Entry.RepoId
+	windows := egress.Windows()
+	if len(windows) == signInCount {
+		t.Fatal("the sign-in opened no window")
+	}
+	for _, window := range windows {
+		if window.Keep != nil {
+			t.Errorf("window %d of a sign-in is kept for %s", window.Index, window.Keep)
+		}
+	}
+	for range 2 {
+		calls.must(`{"connection":"home","method":"GET","path":"/v1.0/me/notes/1"}`)
+	}
+	called := egress.Windows()[len(windows):]
+	if len(called) == 0 {
+		t.Fatal("the calls opened no window")
+	}
+	for _, window := range called {
+		if window.Keep == nil || *window.Keep != repoId {
+			t.Errorf("window %d is kept for %v, not the connection %s", window.Index, window.Keep, repoId)
+		}
+	}
+}
+
 // A canary refresh token, and the access tokens minted from it, reach no result, detail, error, approval, kept use, event,
 // log line or file, whatever the API echoes.
 func TestServiceCallCanaryToken(t *testing.T) {

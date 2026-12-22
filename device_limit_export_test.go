@@ -29,10 +29,38 @@ func DeviceCallContextForTest(ctx context.Context, agentId Id, runId Id, timeout
 	return call.context(ctx), call.end
 }
 
+// Waits until count sessions use the window egress keeps for keep, or wait for it to open.
+func AwaitKeptEgressSessionsForTest(t *testing.T, egress *SidecarEgress, keep Id, count int) {
+	t.Helper()
+	used := func() int {
+		egress.stateLock.Lock()
+		defer egress.stateLock.Unlock()
+		if kept := egress.keepWindows[keep]; kept != nil {
+			return kept.useCount
+		}
+		return 0
+	}
+	deadline := time.After(ScaledForTest(10 * time.Second))
+	for used() != count {
+		select {
+		case <-deadline:
+			t.Fatalf("%d sessions use the kept window, not %d", used(), count)
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+
 // Waits until count fetches of client wait their turn on the device.
 func AwaitFetchTurnsForTest(t *testing.T, client *FetchClient, count int) {
 	t.Helper()
 	awaitDeviceWaiters(t, client.rate, count)
+}
+
+// Waits until count sessions of egress wait for a window.
+func AwaitEgressWindowsForTest(t *testing.T, egress *SidecarEgress, count int) {
+	t.Helper()
+	awaitDeviceWaiters(t, egress.windows, count)
 }
 
 // Waits until count searches of client wait their turn in the device's pace.

@@ -481,6 +481,7 @@ func (self *ConnectionClient) Session(store *ConnectionStore, entry *ConnectionE
 		Route:    &ServiceRoute{Egress: entry.Connection.Egress, Exit: entry.Connection.Exit},
 		Hosts:    definition.EgressHosts(hosts),
 		KeepExit: store.KeepExit(entry.RepoId),
+		Keep:     &entry.RepoId,
 	})
 }
 
