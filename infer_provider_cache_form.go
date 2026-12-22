@@ -82,10 +82,16 @@ type inferCacheEffort struct {
 type inferCacheBlock struct {
 	fields map[string]any
 	marker string
+	// a block of the system text, which every agent of a run opens with
+	leading bool
 }
 
 // Applies exactly the caller's marks at the gateway. For the Harness, marks the
 // last head block, last summary and tail, plus a previous tail beyond lookback.
+// A program's head runs past its system text, which is all of it that the
+// agents its runs launch share (D-CACHE-5, D-CACHE-12). A marked cache keeps
+// entries only at markers, so the system text's end takes a mark that is left,
+// or a launched agent would read nothing of the run that launched it.
 // The receipt and the recorded request never acquire any of these fields.
 func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*inferCacheBlock, head int, summary int, prior int, remaining int) error {
 	request := args.Call.Request
@@ -97,12 +103,17 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 		}
 	}
 	tail := len(blocks) - 1
+	// the system text's last block
+	shared := -1
 	selected := make(map[int]bool)
 	if !gateway {
 		if tail-prior < self.Settings.LookbackBlockCount {
 			prior = -1
 		}
-		for _, index := range []int{head, summary, tail, prior} {
+		for shared+1 < len(blocks) && blocks[shared+1].leading {
+			shared += 1
+		}
+		for _, index := range []int{head, summary, tail, prior, shared} {
 			if index >= 0 && index <= tail && len(selected) < remaining {
 				selected[index] = true
 			}
@@ -126,7 +137,8 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 			member = inferCacheBreakpointMember
 			value = json.RawMessage(`{"ttl":"30m"}`)
 		}
-		if !gateway && index == head {
+		// a lifetime may not rise from one marker to a later one, so the system text's is the head's
+		if !gateway && (index == head || index == shared) {
 			switch {
 			case self.Api == InferApiMessages && args.Call.cacheRetention == time.Hour:
 				value = json.RawMessage(`{"type":"ephemeral","ttl":"1h"}`)
@@ -391,7 +403,7 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 			last := input[len(input)-1]
 			last["content"] = append(last["content"].([]map[string]any), fields)
 		}
-		blocks = append(blocks, &inferCacheBlock{fields: fields, marker: marker})
+		blocks = append(blocks, &inferCacheBlock{fields: fields, marker: marker, leading: leading})
 		if leading {
 			head = len(blocks) - 1
 		}

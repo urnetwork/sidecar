@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,80 @@ func TestCacheFormHarnessBoundaries(t *testing.T) {
 		form.Settings.MarkerMaxCount = 1
 		if strings.Count(testCacheFormBody(t, form, args), marker) != 1 {
 			t.Fatalf("%s ignored the provider's limit", api)
+		}
+	}
+}
+
+// CACHE-9's child (D-CACHE-5, D-CACHE-12): a program's run marks the end of its system text beside the end of its
+// program head, at the head's lifetime, so an agent it launches, which shares the first and not the second, finds an
+// entry there. The mark is the first to go where the provider's limit is short, and a run of no program has none to add.
+func TestCacheFormProgramMarksWhatItsChildrenShare(t *testing.T) {
+	const system, opening, tail = "head", "the program's text", "Monday"
+	for _, test := range []struct {
+		api       InferApiForm
+		retention time.Duration
+		plain     string
+		long      string
+	}{
+		{api: InferApiMessages, retention: time.Hour, plain: `{"type":"ephemeral"}`, long: `{"ttl":"1h","type":"ephemeral"}`},
+		{api: InferApiResponses, retention: 12 * time.Hour, plain: `{"ttl":"30m"}`, long: `{"ttl":"12h"}`},
+	} {
+		// each marked block's text to its marker
+		marks := func(form *InferCacheForm, args *InferProviderRequestArgs) map[string]string {
+			body := struct {
+				Input    []map[string]json.RawMessage
+				System   []map[string]json.RawMessage
+				Messages []struct{ Content []map[string]json.RawMessage }
+			}{}
+			if err := json.Unmarshal([]byte(testCacheFormBody(t, form, args)), &body); err != nil {
+				t.Fatal(err)
+			}
+			blocks, member := append(body.Input, body.System...), inferCacheMarkerMember
+			if test.api == InferApiResponses {
+				member = inferCacheBreakpointMember
+			}
+			for _, message := range body.Messages {
+				blocks = append(blocks, message.Content...)
+			}
+			found := map[string]string{}
+			for _, block := range blocks {
+				marker, marked := block[member]
+				if !marked {
+					continue
+				}
+				canonical, err := CanonicalJson(marker)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, text := range []string{system, opening, tail} {
+					if strings.Contains(string(block["text"])+string(block["content"]), text+`"`) {
+						found[text] = string(canonical)
+					}
+				}
+			}
+			return found
+		}
+		form := &InferCacheForm{Api: test.api, Settings: DefaultInferCacheFormSettings()}
+		request := &InferRequest{cacheProgramId: NewId(), Messages: []*InferMessage{
+			testCacheFormText(InferRoleSystem, system), testCacheFormText(InferRoleUser, opening), testCacheFormText(InferRoleUser, tail)}}
+		request.Messages[1].cacheOpening = true
+		args := testCacheFormArgs(request)
+		if got := marks(form, args); !maps.Equal(got, map[string]string{system: test.plain, opening: test.plain, tail: test.plain}) {
+			t.Fatalf("%s: a program's run marks %v", test.api, got)
+		}
+		args.Call.cacheRetention = test.retention
+		if got := marks(form, args); !maps.Equal(got, map[string]string{system: test.long, opening: test.long, tail: test.plain}) {
+			t.Fatalf("%s: a program's run whose head is kept longer marks %v", test.api, got)
+		}
+		args.Call.cacheRetention = 0
+		form.Settings.MarkerMaxCount = 2
+		if got := marks(form, args); !maps.Equal(got, map[string]string{opening: test.plain, tail: test.plain}) {
+			t.Fatalf("%s: a program's run marks %v where the provider takes two", test.api, got)
+		}
+		form.Settings.MarkerMaxCount = DefaultInferCacheFormSettings().MarkerMaxCount
+		request.cacheProgramId = Id{}
+		if got := marks(form, args); !maps.Equal(got, map[string]string{system: test.plain, tail: test.plain}) {
+			t.Fatalf("%s: a run of no program marks %v", test.api, got)
 		}
 	}
 }
