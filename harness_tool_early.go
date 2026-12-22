@@ -80,7 +80,7 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 		}
 		read := &harnessEarlyRead{entryId: entry.Id()}
 		self.earlyReads = append(self.earlyReads, read)
-		claim := agent.workspaceRef.keyQueue.reserve(keys, call.Id)
+		claim := agent.workspaceRef.keyQueue.reserveCall(agent.id, keys, call.Id)
 		agent.emit(NewHarnessToolExecutionStartEvent(call.Id, call.Name, call.Arguments))
 		read.finished.Go(func() {
 			if err := claim.acquire(ctx, agent); err != nil {
