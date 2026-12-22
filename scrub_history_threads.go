@@ -8,7 +8,7 @@ package sidecar
 func (self *threadRecordLog) historyList() (*RedactionList, error) {
 	writer := self.record.writer
 	auth := writer.auth()
-	vault, ok := recordProgramVault(auth, writer.sidecarId)
+	vault, ok := recordThreadVault(auth, writer.sidecarId)
 	if !ok || !auth.Reads(vault, writer.sidecarId) {
 		return nil, ErrThreadVaultUnavailable
 	}

@@ -203,7 +203,7 @@ func fs145AppCreate(ctx context.Context, world *fs145World, args *sidecar.CloudP
 					steps = again
 					continue
 				}
-				return nil, &Fs145AppError{Code: step.Code, Message: step.Message}
+				return nil, run.stopped(ctx, step)
 			}
 		}
 		if !open {
@@ -256,6 +256,20 @@ func (self *fs145AppRun) tryAgain(ctx context.Context, step *Fs145AppResource) (
 	}
 	self.resumed = true
 	return self.world.app.Resume(ctx, step.StackId)
+}
+
+// The refusal the app shows as the create's end. The app never says what stopped an unanswered step, so the step runs
+// once more here to name it: no schedule wants such an end.
+func (self *fs145AppRun) stopped(ctx context.Context, step *Fs145AppResource) error {
+	refusal := &Fs145AppError{Code: step.Code, Message: step.Message}
+	if step.Code != sidecar.CloudCodeUnavailable {
+		return refusal
+	}
+	wizard, err := self.world.world.Wizard()
+	if err == nil {
+		_, err = wizard.Create(ctx, &sidecar.CloudCreateParams{StackId: &step.StackId})
+	}
+	return fmt.Errorf("at %s, which run again answers %v: %w", step.Step, err, refusal)
 }
 
 // Does what the create waits for while the daemon runs no step of it: the phone's approval of its card, once, or the
@@ -438,9 +452,20 @@ func Fs145AppRefusals(net *Net, app Fs145App, restart bool) *Schedule {
 	world, steps := newFs145AppWorld(app)
 	steps = append(steps,
 		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"),
+		// AMD's list is one for the whole chip family and the device keeps a sound copy a day, so its old one comes
+		// before any sound one
+		fs145Refused(world, sidecar.CloudAws, "aged", fs145Fault{vector: computetest.FakeTeeFaultCollateralAged, check: sidecar.AttestTeeCheckCollateral}),
+		fsCloudDo("setup", world.fsCloudWorld, func(context.Context) error {
+			stackId, err := world.stack("aged")
+			if err != nil {
+				return err
+			}
+			// AMD publishes a new list, as the fake does once the chip's newest report asks for no old one
+			_, err = world.tee.quote(sidecar.CloudAws, stackId, fs145Fault{}, [64]byte{})
+			return err
+		}),
 		fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents"),
 	)
-	// old collateral last on each cloud: AWS's marks every report of the chips' family
 	for index, refused := range []struct {
 		cloud string
 		fault fs145Fault
@@ -451,7 +476,6 @@ func Fs145AppRefusals(net *Net, app Fs145App, restart bool) *Schedule {
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{copiedOf: "indexer", check: sidecar.AttestTeeCheckBinding}},
 		{cloud: sidecar.CloudAws, fault: fs145Fault{copiedOf: "agents", check: sidecar.AttestTeeCheckBinding}},
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{vector: computetest.FakeTeeFaultCollateralExpired, check: sidecar.AttestTeeCheckCollateral}},
-		{cloud: sidecar.CloudAws, fault: fs145Fault{vector: computetest.FakeTeeFaultCollateralAged, check: sidecar.AttestTeeCheckCollateral}},
 	} {
 		if restart && index == 2 {
 			steps = append(steps, fs145Restart(world))
