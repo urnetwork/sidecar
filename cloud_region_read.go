@@ -108,9 +108,13 @@ func (self *CloudWizard) Regions(ctx context.Context, question CloudPlanArgs) ([
 	if scope == nil {
 		return nil, ErrCloudEnclaveEvidence
 	}
+	connect := self.cloudRegionConnect
+	if self.settings.regionConnect != nil {
+		connect = self.settings.regionConnect
+	}
 	return self.regionOffers(ctx, question, scope.label, func() bool {
 		return scope.matches(self.regionScope(question))
-	}, self.cloudRegionConnect)
+	}, connect)
 }
 
 // A public CL3 list-price comparison has no connected account. Its rows
