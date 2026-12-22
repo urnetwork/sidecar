@@ -96,6 +96,7 @@ func (self *testSessionCapWorld) set(limit int64, members int) {
 	self.limit, self.members = limit, members
 }
 
+// From now on api answers with stored bytes, or with err.
 func (self *testSessionCapWorld) report(stored int64, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
