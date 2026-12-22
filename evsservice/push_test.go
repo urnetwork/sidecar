@@ -485,15 +485,20 @@ func TestPushStepSevenLostAnswer(t *testing.T) {
 // of the slot, which would wait in the same queue, and the client's retry of the same push commits.
 func TestPushUnsentSlotIsNotReadBack(t *testing.T) {
 	fixture := newPushFixture(t, nil)
+	slotId, slotObject, slotBody := checkTestSlot(t, "slot a")
 	plan := fixture.plan()
-	fixture.create(plan, "a")
+	plan.Changes = append(plan.Changes, &sidecar.EvsPlannedChange{
+		TokenPath: checkTestPath("a"), EntryVersion: fixture.check.fileEntry(plan, 1, nil, slotId),
+	})
+	plan.NewObjects = append(plan.NewObjects, slotObject)
+	plan.SlotBodies = append(plan.SlotBodies, slotBody)
 	body := fixture.body(plan)
-	slotKeys := slotKeyPrefix + sidecar.EvsKeyId(fixture.check.repoId) + "/"
+	slotKey := SlotKey(fixture.check.repoId, slotId)
 	faults := fixture.host.Blobs.Faults()
-	if _, err := faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpPut, KeyPrefix: slotKeys, Result: sidecartest.Unsent}); err != nil {
+	if _, err := faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpPut, KeyPrefix: slotKey, Result: sidecartest.Unsent}); err != nil {
 		t.Fatal(err)
 	}
-	read, err := faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpGet, KeyPrefix: slotKeys, Result: sidecartest.FailBeforeApply})
+	read, err := faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpGet, KeyPrefix: slotKey, Result: sidecartest.FailBeforeApply})
 	if err != nil {
 		t.Fatal(err)
 	}

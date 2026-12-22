@@ -32,6 +32,7 @@ func TestDefaultSmtpSenderSettingsMatchDesign(t *testing.T) {
 		// QD-1130's lookup of a custom domain's answer
 		DkimAnswerLookupTimeout: 15 * time.Second,
 		DkimAnswerRetryInterval: 10 * time.Minute,
+		DkimServeRetryTimeout:   5 * time.Second,
 		DkimExpireTimeout:       7 * 24 * time.Hour,
 		// DESIGN-DETAILS 3.2.8
 		HeaderHeadMaxByteCount:  720,

@@ -90,6 +90,12 @@ func (self *templateRun) meter(ctx context.Context) (uint64, int, error) {
 	return budget, turns, nil
 }
 
+// The problem a person reads when a pinned tool's bytes are missing or not the
+// ones its release recorded. The run ends before the tool does anything.
+func templateToolMismatch(check ProgramTemplateCheck) error {
+	return fmt.Errorf("%w: %s %s: checksum doesn't match the lockfile", ErrProgramInvalid, check.Tool, check.Version)
+}
+
 // Verify the complete set before running even the first check. The release
 // lookup and observed artifact digest are independent of the checkout.
 func (self *templateRun) verify(ctx context.Context) error {
@@ -131,7 +137,7 @@ func (self *templateRun) verify(ctx context.Context) error {
 		count, readErr := io.Copy(digest, io.LimitReader(artifact, self.settings.TemplateToolMaxByteCount+1))
 		closeErr := artifact.Close()
 		if readErr != nil || closeErr != nil || count == 0 || count > self.settings.TemplateToolMaxByteCount || expected != pin || ProgramSha256(digest.Sum(nil)) != pin {
-			return fmt.Errorf("%w: %s %s checksum does not match the lockfile", ErrProgramInvalid, check.Tool, check.Version)
+			return templateToolMismatch(check)
 		}
 		verified[name] = true
 	}
@@ -157,7 +163,7 @@ func (self *templateRun) read(ctx context.Context, tree map[string]string) ([]*t
 		}
 		cancel()
 		if err != nil {
-			return nil, err
+			return nil, templateCommandError(err, check, self.approval.Schedule.RunnerName)
 		}
 		if len(output) > self.settings.TemplateOutputMaxByteCount {
 			return nil, errTemplateReport
@@ -239,12 +245,10 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	maps.Copy(skipped, self.suites)
 	var findings []string
 	for i, report := range base {
-		if skipped[templateCheckName(self.checks[i])] {
-			continue
-		}
-		for _, finding := range report.findings {
+		active, _ := report.withoutPaused(self.checks[i], skipped)
+		for _, finding := range active.findings {
 			findings = append(findings, self.checks[i].Tool+" "+finding)
-			result.observations = append(result.observations, templateObservation{Rule: templateCheckName(self.checks[i]), FindingId: NewId()})
+			result.observations = append(result.observations, templateObservation{Rule: templateFindingCheck(self.checks[i], finding), FindingId: NewId()})
 		}
 	}
 	if len(findings) == 0 {
@@ -300,21 +304,32 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if err != nil {
 			return result, err
 		}
+		var added []string
+		if self.template.Id == "mutation" {
+			// proved by its mutant below, where any other template's must have failed on the base
+			added = slices.DeleteFunc(templateNewTests(base, candidate), func(name string) bool { return witness[name] })
+			witness = maps.Clone(witness)
+			if witness == nil {
+				witness = map[string]bool{}
+			}
+			for _, name := range added {
+				witness[name] = true
+			}
+		}
 		var failures []string
 		left := 0
 		for i, report := range candidate {
-			if paused[templateCheckName(self.checks[i])] {
-				// Still enforce CI. Never send the paused diagnostic to a fixer.
-				if err := report.against(base[i], witness); err != nil {
-					return result, ErrProgramStandingNotCovered
-				}
-				continue
+			before, heldBefore := base[i].withoutPaused(self.checks[i], paused)
+			after, held := report.withoutPaused(self.checks[i], paused)
+			// Still enforce CI. Never send the paused diagnostic to a fixer.
+			if err := held.against(heldBefore, nil); err != nil {
+				return result, ErrProgramStandingNotCovered
 			}
-			if err := report.against(base[i], witness); err != nil {
+			if err := after.against(before, witness); err != nil {
 				failures = append(failures, self.checks[i].Tool+": "+err.Error())
 			}
 			if !self.suites[templateCheckName(self.checks[i])] {
-				left += len(report.findings)
+				left += len(after.findings)
 			}
 		}
 		if fixed := len(findings) - left; fixed <= 0 || fixed > 20 {
@@ -328,7 +343,11 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			if err != nil {
 				return result, err
 			}
-			if err := evidence.check(self.template.Id, tree, len(findings)-left); err != nil {
+			err = evidence.check(self.template.Id, tree, len(findings)-left)
+			if err == nil {
+				err = evidence.checkNewTests(added)
+			}
+			if err != nil {
 				failures = append(failures, err.Error())
 			}
 		}

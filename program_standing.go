@@ -245,6 +245,14 @@ type ProgramStandingStart struct {
 	Scope *ProgramStandingApproval
 }
 
+// refusal with why this start does not proceed, for the runner's own report.
+func (self *ProgramStandingStart) refused(refusal error) error {
+	if self.Reason == "" {
+		return refusal
+	}
+	return fmt.Errorf("%w: %s", refusal, self.Reason)
+}
+
 // What a ProgramStanding runs on, which newSidecarProgramStanding fills from its Sidecar and a test from fakes.
 type ProgramStandingArgs struct {
 	// The member's record, whose vault holds the program and its schedules, read at each use.
@@ -347,7 +355,7 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 	if err != nil {
 		return nil, err
 	}
-	standing.schedules = NewProgramSchedules(standing, sidecar.settings.ClockOrReal(), sidecar.programPageDevices, sidecar.programScheduleDecision)
+	standing.schedules = NewProgramSchedules(standing, sidecar.settings.programScheduleClock(), sidecar.programPageDevices, sidecar.programScheduleDecision)
 	// Imports have a different isolated guest. An ordinary installation
 	// resolves its existing provisioner lazily, including after recovery.
 	if standing.program.importWrites == nil && standing.program.TemplateHost == nil {

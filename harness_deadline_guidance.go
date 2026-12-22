@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,8 +22,10 @@ const harnessDeadlineGuidance = "This run has a deadline. Fix the first pass in 
 // free-form phrase inside an option's description or preview.
 var harnessGoOnChoices = []string{"go on", "continue", "continue with the plan", "continue with the remaining steps", "keep going", "finish the plan"}
 var harnessStopChoices = []string{"stop", "stop here", "pause", "pause here", "stop here for now", "next session", "leave the rest for another session", "pick this up next session"}
-var harnessLaterOffer = regexp.MustCompile(`(?i)^should i also (.{1,240})\?$`)
-var harnessGoingOn = regexp.MustCompile(`(?i)^(?:shall i |should i )?(?:go on|continue|keep going|finish the plan)(?: with (?:the )?(?:plan|remaining steps|agreed work))?(?:,? or (?:stop|pause|leave the rest|pick this up)(?: here)?(?: for now| for another session| next session)?)?\??$`)
+var harnessLaterOffer = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)^should i also (.{1,240})\?$`) })
+var harnessGoingOn = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^(?:shall i |should i )?(?:go on|continue|keep going|finish the plan)(?: with (?:the )?(?:plan|remaining steps|agreed work))?(?:,? or (?:stop|pause|leave the rest|pick this up)(?: here)?(?: for now| for another session| next session)?)?\??$`)
+})
 
 // Normalize whitespace only. Additional actions in a question prevent
 // a match and go through the normal person-only question path.
@@ -34,7 +37,7 @@ func harnessChoiceWords(text string) string {
 // agreed work or to leave it. The wording and every choice have to say so, with
 // at least one choice each way, or the question is the person's.
 func HarnessGoingOnQuestion(question HarnessQuestion) bool {
-	if question.MultiSelect || !harnessGoingOn.MatchString(strings.TrimSpace(question.Question)) {
+	if question.MultiSelect || !harnessGoingOn().MatchString(strings.TrimSpace(question.Question)) {
 		return false
 	}
 	next, stop := false, false
@@ -65,7 +68,7 @@ func (self *harnessAgent) deadlineQuestion(questions []HarnessQuestion) *Harness
 		state.lock.Unlock()
 		return nil
 	}
-	if parts := harnessLaterOffer.FindStringSubmatch(strings.TrimSpace(q.Question)); parts != nil {
+	if parts := harnessLaterOffer().FindStringSubmatch(strings.TrimSpace(q.Question)); parts != nil {
 		if len(state.scope.Later) >= self.harness.workSettings().LaterCount {
 			state.lock.Unlock()
 			return nil

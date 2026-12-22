@@ -79,7 +79,7 @@ func TestUrHarnessConsoleRedactHistory(t *testing.T) {
 func TestUrHarnessConsoleHumanTakeover(t *testing.T) {
 	value := "synthetic plum"
 	input := newTestUrHarnessConsoleInput("my draft", 8, 256)
-	request := &sidecar.HumanInputRequest{RequestId: sidecar.NewId(), AgentId: sidecar.NewId(), Task: "make a note", Tainted: true, Call: strings.Repeat("x", 210) + " ⟦ask:code:Demo⟧", Destination: sidecar.HumanDestination{Origin: "https://demo.example:443"}, Fields: []sidecar.HumanInputField{{Kind: "code", Label: "Demo"}}}
+	request := &sidecar.HumanInputRequest{RequestId: sidecar.NewId(), AgentId: sidecar.NewId(), AgentName: "demo-helper", Task: "make a note", Tainted: true, Call: strings.Repeat("x", 210) + " ⟦ask:code:Demo⟧", Destination: sidecar.HumanDestination{Origin: "https://demo.example:443"}, Fields: []sidecar.HumanInputField{{Kind: "code", Label: "Demo"}}}
 	owner := &urHarnessConsolePrivacy{ctx: t.Context(), human: request, otherDevice: "demo-phone"}
 	if input.view.beginHuman(owner) || !strings.Contains(input.view.frame.hint, "demo-phone") {
 		t.Fatal("device without presence opened a field")
@@ -115,6 +115,9 @@ func TestUrHarnessConsoleHumanTakeover(t *testing.T) {
 		visible := frame.layoutViewport(size, "", new(urHarnessConsoleScrollback), 0).screen()
 		if strings.Contains(visible, value) || strings.Contains(visible, "my draft") || page == 0 && !strings.Contains(visible, "outside content") {
 			t.Fatal("taint missing or private text exposed")
+		}
+		if page == 0 && !strings.Contains(visible, `Your agent "demo-helper"`) {
+			t.Fatal("the agent is not named as it names itself")
 		}
 		if int(frame.review.next.Load()) == len(frame.privateText) {
 			break

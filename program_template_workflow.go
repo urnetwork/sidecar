@@ -39,12 +39,21 @@ func templateWorkflowFile(preview *ProgramTemplatePreview, files map[string]stri
 // The repository's one workflow that runs on a pull request, and its gate jobs
 // in their order: all but those kept to a push, a tag or a branch. Two such workflows have no job that could wait for both, and a
 // workflow whose trigger filters by path can report nothing at all, so the
-// gate stays in its own file, which the preview shows.
+// gate stays in its own file, which the preview shows. Another template's
+// workflow is none of the repository's, and a gate that has its own file keeps
+// it.
 func templateGateWorkflow(files map[string]string) (string, []string, bool) {
 	found, jobs := "", []string(nil)
 	for name, text := range files {
 		if path.Dir(name) != ".github/workflows" || path.Ext(name) != ".yml" && path.Ext(name) != ".yaml" {
 			continue
+		}
+		if id, ok := strings.CutPrefix(strings.TrimSuffix(path.Base(name), ".yml"), "ur-"); ok {
+			if _, installed := files[".ur/"+id+"/manifest.json"]; installed && id == "ci-gate" {
+				return "", nil, false
+			} else if installed {
+				continue
+			}
 		}
 		var workflow struct {
 			On   yaml.Node `yaml:"on"`
@@ -111,13 +120,18 @@ func templatePullTrigger(on *yaml.Node) (bool, bool) {
 
 // Builds a repository-owned workflow from the release's commands alone.
 func templateWorkflow(preview *ProgramTemplatePreview) string {
+	other := `  push:
+  schedule:
+    - cron: '0 6 * * 1'
+`
+	if preview.Template == "guardrails" {
+		// a push has no change to hold to, and what the repository had before is the program's to shrink
+		other = ""
+	}
 	text := `name: ur-` + preview.Template + `
 on:
   pull_request:
-  push:
-  schedule:
-    - cron: '0 6 * * 1'
-permissions:
+` + other + `permissions:
   contents: read
 jobs:
 ` + templateChecksJob(preview, "checks")
@@ -148,6 +162,12 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
           set -euo pipefail
           if [ -f mise.lock ]; then mise install --locked; fi
 `)
+	if preview.Template == "guardrails" {
+		for line := range strings.Lines(templateNotesStep(preview)) {
+			result.WriteString("          " + line)
+		}
+		return result.String()
+	}
 	for _, check := range preview.Checks {
 		pull, full := templateCiCommands(check)
 		if !check.Holds {
@@ -169,8 +189,6 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
 func templateCiCommands(check ProgramTemplateCheck) (string, string) {
 	command := strings.Join(check.Command, " ")
 	switch check.Tool {
-	case "golangci-lint":
-		return command + ` --new-from-merge-base="origin/$GITHUB_BASE_REF"`, command
 	case "Gremlins":
 		// its log's survivors as notes on their lines
 		notes := ` | sed -E 's|^ *LIVED (.+) at ([^:]+):([0-9]+):[0-9]+ *$|::notice file=\2,line=\3,title=Gremlins::No test sees this change: \1|'`

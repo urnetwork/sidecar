@@ -88,21 +88,21 @@ var fakePackFixtures = map[string]struct {
 	harness string
 	build   func(self *fakePackBuilder)
 }{
-	FakePackAgentPlugins: {"fixtures/agent-plugins", "Agent Plugins", "codex", (*fakePackBuilder).agentPlugins},
+	FakePackAgentPlugins: {"fixtures/agent-plugins", "Agent Plugins 1.0.0", "codex", (*fakePackBuilder).agentPlugins},
 	FakePackMarketplace:  {"fixtures/marketplace", "Claude Code marketplace", "claude", (*fakePackBuilder).marketplace},
-	FakePackCodexPlugin:  {"fixtures/codex-plugin", "Codex plugin", "codex", (*fakePackBuilder).codexPlugin},
+	FakePackCodexPlugin:  {"fixtures/codex-plugin", "Codex plugin or marketplace", "codex", (*fakePackBuilder).codexPlugin},
 	FakePackGemini:       {"fixtures/gemini-extension", "Gemini CLI extension", "codex", (*fakePackBuilder).gemini},
 	FakePackSetup:        {"fixtures/setup-pack", "A pack with its own setup", "claude", (*fakePackBuilder).setup},
 	FakePackSkills:       {"fixtures/skill-folders", "Agent Skills", "codex", (*fakePackBuilder).skills},
 	FakePackMcp:          {"fixtures/mcp-servers", "MCP servers", "codex", (*fakePackBuilder).mcp},
-	FakePackAgentsFile:   {"fixtures/agents-file", "Context files", "codex", func(self *fakePackBuilder) { self.contextFile("AGENTS.md") }},
-	FakePackClaudeFile:   {"fixtures/claude-file", "Context files", "claude", func(self *fakePackBuilder) { self.contextFile("CLAUDE.md") }},
+	FakePackAgentsFile:   {"fixtures/agents-file", "Context files alone", "codex", func(self *fakePackBuilder) { self.contextFile("AGENTS.md") }},
+	FakePackClaudeFile:   {"fixtures/claude-file", "Context files alone", "claude", func(self *fakePackBuilder) { self.contextFile("CLAUDE.md") }},
 	FakePackBoth:         {"fixtures/both", "Claude Code marketplace", "claude", (*fakePackBuilder).both},
 	FakePackNothing:      {"fixtures/nothing", "", "", (*fakePackBuilder).nothing},
 
 	FakePackStack:  {"stackpack/stackpack", "Claude Code marketplace", "claude", (*fakePackBuilder).stack},
 	FakePackDocs:   {"docskills/docskills", "Agent Skills", "codex", (*fakePackBuilder).docs},
-	FakePackInfra:  {"infracheck/infracheck", "Codex plugin", "codex", (*fakePackBuilder).infra},
+	FakePackInfra:  {"infracheck/infracheck", "Codex plugin or marketplace", "codex", (*fakePackBuilder).infra},
 	FakePackReader: {"readerpack/readerpack", "Agent Skills", "codex", (*fakePackBuilder).reader},
 
 	FakePackProbe:      {"fixtures/probepack", "A pack with its own setup", "claude", (*fakePackBuilder).probe},

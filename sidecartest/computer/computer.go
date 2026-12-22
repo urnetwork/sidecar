@@ -150,6 +150,9 @@ type Args struct {
 	Lends []string
 	// Added to the machine's wall clock: a computer whose clock is wrong.
 	ClockOffset time.Duration
+	// Lets SetClockOffset move the clock later, for the programs that run then too. Theirs then answers each question
+	// with a stop of the program, as any ClockOffset's does.
+	ClockMoves bool
 }
 
 // A program that was started.
@@ -205,7 +208,8 @@ type Computer struct {
 	// A folder with a short name on the machine, for the sockets whose own is too long for a socket's address; made when
 	// the first one is.
 	sockets string
-	offset  time.Duration
+	// Whether programs ask the computer for the wall clock.
+	clocked bool
 
 	stateLock sync.Mutex
 	execs     []Exec
@@ -215,6 +219,7 @@ type Computer struct {
 	refusals  []*Refusal
 	running   map[*Process]bool
 	started   int
+	offset    time.Duration
 	// Who each process ran as, by its id, for a socket's other end; one that has ended stays.
 	identities map[int]uint32
 }
@@ -327,6 +332,7 @@ func newComputer(args *Args) (*Computer, error) {
 		family:   args.Family,
 		password: args.Password,
 		control:  filepath.Join(directory, "c"),
+		clocked:  args.ClockMoves || args.ClockOffset != 0,
 		offset:   args.ClockOffset,
 		running:  map[*Process]bool{},
 
@@ -444,6 +450,18 @@ func (self *Computer) Readlink(name string) (string, error) {
 func (self *Computer) Exists(name string) bool {
 	_, err := os.Lstat(self.Host(name))
 	return err == nil
+}
+
+// Moves the computer's wall clock to offset from the machine's, for the programs running and those to come. What waits
+// for a time to pass waits as long as before: only the date changes. An error where Args did not ask for a clock.
+func (self *Computer) SetClockOffset(offset time.Duration) error {
+	if !self.clocked {
+		return fmt.Errorf("%w: a computer whose clock moves needs ClockMoves", ErrArgs)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.offset = offset
+	return nil
 }
 
 // Every file, folder and link below a folder of the computer's own, by path: a link with its target, a file with its

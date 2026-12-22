@@ -33,7 +33,7 @@ func (self *testSkillTty) chooseSkill(ctx context.Context, cli *urCli, network s
 func TestUrImportSkillsConsole(t *testing.T) {
 	ctx := t.Context()
 	var imports, acknowledged, opens atomic.Int32
-	var changed, empty atomic.Bool
+	var changed, empty, unpriced atomic.Bool
 	skill := sidecar.ProgramFeaturedSkill{
 		Name: "superpowers", Category: "Engineering", Summary: "Review a change", Detail: "Synthetic description.\x1b[2J",
 		Repo: "obra/superpowers", Commit: strings.Repeat("a", 40), TreeSha256: strings.Repeat("00", 32), Harness: "claude",
@@ -58,6 +58,9 @@ func TestUrImportSkillsConsole(t *testing.T) {
 					}
 					if empty.Load() {
 						return []sidecar.ProgramImportCard{}, nil
+					}
+					if unpriced.Load() {
+						return []sidecar.ProgramImportCard{{Skill: skill}}, nil
 					}
 					other := skill
 					other.Name = "spec-kit"
@@ -103,6 +106,9 @@ func TestUrImportSkillsConsole(t *testing.T) {
 				}
 				fields := &protocol.ImportFields{Source: "https://github.com/" + skill.Repo, Harness: skill.Harness, Featured: &protocol.FeaturedRef{Name: skill.Name},
 					Commit: skill.Commit, TreeSha256: make([]byte, 32)}
+				if unpriced.Load() {
+					offer = nil
+				}
 				return &sidecar.ProgramPackReview{Reference: &sidecar.ProgramImportReference{Name: skill.Name, Task: "build", Fields: fields}, Offer: offer}, nil
 			}})
 			if err != nil {
@@ -212,6 +218,26 @@ func TestUrImportSkillsConsole(t *testing.T) {
 		t.Fatal(imports.Load(), menu.message)
 	}
 	testFeaturedInstallRequest(t, started.socketPath, skill, &imports)
+
+	// with no enclave provider the list and the page still show, and neither offers to import
+	unpriced.Store(true)
+	menu, err := openUrSkillConsole(ctx, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(draw(), "› superpowers · Engineering · no enclave provider on this device · Review a change") {
+		t.Fatal(draw())
+	}
+	key(urHarnessKeyEnter, "")
+	size.columns = 80
+	if text := draw(); !strings.Contains(text, "https://github.com/obra/superpowers") || strings.Contains(text, "[y/N]") || menu.ask || menu.message != "" {
+		t.Fatal(text, menu.message)
+	}
+	key(urHarnessKeyText, "y")
+	if imports.Load() != 2 {
+		t.Fatal("imported with no provider", imports.Load())
+	}
+	unpriced.Store(false)
 	empty.Store(true)
 	reopen()
 	if !strings.Contains(draw(), "no featured skills") || imports.Load() != 2 {

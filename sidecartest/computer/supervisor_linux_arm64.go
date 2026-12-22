@@ -75,6 +75,19 @@ type call struct {
 func (self *Computer) supervise(process *Process, start *launch, started chan<- error) {
 	// the thread ends with this function, and the kernel then kills whatever it still followed
 	runtime.LockOSThread()
+	// A program is the child of the thread that started it. One that started another for the test, such as a server that
+	// goes on, would have the wait below wait for that one too, and take its end from the test: leave such a thread aside
+	// until this program is done, so that the next is another.
+	if err := unix.Waitid(unix.P_ALL, 0, nil, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT|unix.WALL|unix.WNOTHREAD, nil); err != unix.ECHILD {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			self.supervise(process, start, started)
+		}()
+		<-done
+		runtime.UnlockOSThread()
+		return
+	}
 	supervisor := &supervisor{computer: self, process: process, followers: map[int]*follower{}, early: map[int]bool{}}
 	err := supervisor.start(start)
 	started <- err
@@ -99,12 +112,23 @@ func (self *Computer) supervise(process *Process, start *launch, started chan<- 
 func (self *supervisor) add(follower *follower) {
 	self.followers[follower.thread] = follower
 	self.identify(follower)
+	self.hold(follower.process)
+}
+
+// Has Stop kill a process with the rest, and kills it at once where Stop has been.
+func (self *supervisor) hold(pid int) {
 	self.process.stateLock.Lock()
 	defer self.process.stateLock.Unlock()
-	self.process.pids[follower.process] = true
+	self.process.pids[pid] = true
 	if self.process.stopped {
-		syscall.Kill(follower.process, syscall.SIGKILL)
+		syscall.Kill(pid, syscall.SIGKILL)
 	}
+}
+
+func (self *supervisor) release(pid int) {
+	self.process.stateLock.Lock()
+	defer self.process.stateLock.Unlock()
+	delete(self.process.pids, pid)
 }
 
 // Records who a process runs as.
@@ -119,17 +143,12 @@ func (self *supervisor) stopped(thread int, status syscall.WaitStatus) {
 	at := self.followers[thread]
 	if status.Exited() || status.Signaled() {
 		delete(self.early, thread)
+		self.release(thread)
 		if at == nil {
 			return
 		}
 		self.leave(at)
 		delete(self.followers, thread)
-		if thread != at.process {
-			return
-		}
-		self.process.stateLock.Lock()
-		delete(self.process.pids, thread)
-		self.process.stateLock.Unlock()
 		if thread == self.process.pid {
 			self.process.exit = status.ExitStatus()
 			if status.Signaled() {
@@ -142,8 +161,9 @@ func (self *supervisor) stopped(thread int, status syscall.WaitStatus) {
 	event := int(status) >> 16
 	signal := status.StopSignal()
 	if at == nil {
-		// a new thread before its maker's report
+		// a new thread before its maker's report, which never comes where the maker was killed first
 		self.early[thread] = true
+		self.hold(thread)
 		return
 	}
 	switch {
@@ -203,6 +223,10 @@ func (self *supervisor) made(at *follower) {
 		// a copy of the memory, with nobody in a call but the maker, whose slot its copy does not need
 		child.memory = &memory{address: at.memory.address}
 	}
+	if self.early[child.thread] && child.thread != child.process {
+		// a thread's own id may be another program's later
+		self.release(child.thread)
+	}
 	self.add(child)
 	if self.early[child.thread] {
 		delete(self.early, child.thread)
@@ -233,7 +257,7 @@ func (self *supervisor) became(at *follower) {
 		self.computer.stateLock.Unlock()
 		self.identify(next)
 	}
-	if self.computer.offset != 0 {
+	if self.computer.clocked {
 		if err := self.hideClock(next); err != nil && err != syscall.ESRCH {
 			self.computer.problem(fmt.Errorf("%w: the clock of %s: %w", ErrUnfollowed, next.program.path, err))
 		}
@@ -698,12 +722,15 @@ func (self *supervisor) time(at *follower, registers *syscall.PtraceRegs) {
 		self.pass(at, registers, nil)
 		return
 	}
+	self.computer.stateLock.Lock()
+	offset := self.computer.offset
+	self.computer.stateLock.Unlock()
 	self.pass(at, registers, func(result int64) int64 {
 		data := [16]byte{}
 		if result != 0 || address == 0 || self.read(at, address, data[:]) != nil {
 			return result
 		}
-		now := int64(binary.LittleEndian.Uint64(data[:8]))*1_000_000_000 + int64(binary.LittleEndian.Uint64(data[8:]))*unit + int64(self.computer.offset)
+		now := int64(binary.LittleEndian.Uint64(data[:8]))*1_000_000_000 + int64(binary.LittleEndian.Uint64(data[8:]))*unit + int64(offset)
 		binary.LittleEndian.PutUint64(data[:8], uint64(now/1_000_000_000))
 		binary.LittleEndian.PutUint64(data[8:], uint64(now%1_000_000_000/unit))
 		self.write(at, address, data[:])

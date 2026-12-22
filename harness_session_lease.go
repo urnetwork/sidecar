@@ -19,6 +19,8 @@ type harnessSessionLease struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
+	// a turn asked for the claim to be read again
+	asked chan struct{}
 
 	stateLock  sync.Mutex
 	version    uint64
@@ -105,6 +107,7 @@ func (self *harnessSessionClaims) acquireVersion(ctx context.Context, runId Id, 
 	lease.claim = claim
 	lease.ctx, lease.cancel = context.WithCancel(context.Background())
 	lease.done = make(chan struct{})
+	lease.asked = make(chan struct{}, 1)
 	if !lease.install(start, written) {
 		lease.cancel()
 		return nil, ErrSessionClaimUnavailable
@@ -168,6 +171,40 @@ func (self *harnessSessionLease) lifetime() (context.Context, context.CancelFunc
 	return context.WithCancel(self.ctx)
 }
 
+// Whether this device still speaks for the session, by what it holds itself: the
+// term no other device can take over within (QD-2094) and its own authority. A
+// model call and a tool ask this and never wait for the store (§34.10). The
+// claim is read again beside them, since a clock that froze with its device
+// cannot tell that the term is over.
+func (self *harnessSessionLease) holds() bool {
+	if self == nil {
+		return true
+	}
+	if !self.live() {
+		return false
+	}
+	if !self.vault.current(true) {
+		self.cancel()
+		return false
+	}
+	select {
+	case self.asked <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+// Whether the store shows that this lease no longer holds the session. A store
+// that can't be read shows nothing: the next renewal decides that.
+func (self *harnessSessionLease) superseded(version uint64) bool {
+	operation, cancel := context.WithCancel(self.ctx)
+	defer cancel()
+	stopWait := self.claims.clock.AfterFunc(self.claims.settings.SessionClaimTimeout, cancel)
+	defer stopWait()
+	claim, current, err := self.vault.read(operation, self.claim.RunId, self.claims.settings)
+	return err == nil && (claim == nil || *claim != self.claim || current < version)
+}
+
 // Keeps an idle or busy session reserved until loss or close.
 func (self *harnessSessionLease) maintain() {
 	defer close(self.done)
@@ -177,12 +214,21 @@ func (self *harnessSessionLease) maintain() {
 		renewAt := self.start.Add(self.claims.settings.SessionClaimRenewAfter)
 		version := self.version
 		self.stateLock.Unlock()
-		select {
-		case <-self.ctx.Done():
-			return
-		case <-self.vault.swapped:
-			return
-		case <-ClockAfterAt(self.claims.clock, renewAt):
+		renew := ClockAfterAt(self.claims.clock, renewAt)
+		for waiting := true; waiting; {
+			select {
+			case <-self.ctx.Done():
+				return
+			case <-self.vault.swapped:
+				return
+			case <-renew:
+				waiting = false
+			case <-self.asked:
+				// a renewal that is due reads the claim itself
+				if waiting = self.claims.clock.Now().Before(renewAt); waiting && self.superseded(version) {
+					return
+				}
+			}
 		}
 		if !self.verify(self.ctx) {
 			return

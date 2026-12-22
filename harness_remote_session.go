@@ -238,6 +238,26 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 			return nil, ErrHarnessRpcRefused
 		}
 	}
+	response, err := self.exchange(ctx, cmd)
+	if err != nil {
+		return nil, err
+	}
+	if !stop() || !self.allowed(ctx) {
+		self.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, ErrHarnessRpcRefused
+	}
+	if watch != nil && response.Success {
+		self.stream = watch
+		go self.receiveEvents(watch)
+	}
+	return response, nil
+}
+
+// Sends one command and reads its answer, inside the link's request slot. Any other answer ends the link.
+func (self *HarnessRemoteSession) exchange(ctx context.Context, cmd *HarnessRpcCommand) (*HarnessRpcResponse, error) {
 	if err := self.codec.WriteCommand(nil, cmd); err != nil {
 		if !errors.Is(err, ErrHarnessRpcRefused) {
 			self.Close()
@@ -257,17 +277,6 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 			return nil, err
 		}
 		return nil, ErrHarnessRpcMalformed
-	}
-	if !stop() || !self.allowed(ctx) {
-		self.Close()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, ErrHarnessRpcRefused
-	}
-	if watch != nil && response.Success {
-		self.stream = watch
-		go self.receiveEvents(watch)
 	}
 	return response, nil
 }

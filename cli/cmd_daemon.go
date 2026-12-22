@@ -201,6 +201,8 @@ type urDaemonNetwork struct {
 
 	stateLock sync.Mutex
 	further   *sidecar.Sidecar
+	// the network of the newest enrollment, for the ur login that made it (cmd_login_admission.go)
+	enrolled sidecar.Id
 	// the root's bridge methods over bridges (bridge_forward.go), built once and shared by ur bridge and the MCP tools
 	daemonBridges *sidecar.DaemonBridges
 }
@@ -365,6 +367,11 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		self.stateLock.Unlock()
 	}
 	startUrHostedMail(target)
+	if networkId := target.NetworkId(); networkId != nil {
+		self.stateLock.Lock()
+		self.enrolled = *networkId
+		self.stateLock.Unlock()
+	}
 	// the keychain's, which the enrollment wrote: Status names it only once the run loop has moved to it
 	return target.BoundGeneration(), nil
 }
@@ -1067,6 +1074,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	defer cancelRefresh()
 	configCheck = urHarnessRefreshConfigCheck(refreshCtx, daemon, gateway != nil, stateDirectory, settings, log, configCheck)
 	mcpServer.Binder().SetConfigCheck(configCheck)
+	// a session of Grok Build's TUI is recorded once, by its own entries, where ur install wrote them (§38.6)
+	mcpServer.SetGrokTuiInstalled(func() bool { return mcp.GrokTuiInstalled(stateDirectory, settings.Ingest) })
 	// the gateway's run handles bind through the same run bindings (DESIGN-COMPUTE §8.9; mcp's hook_bind_gateway.go)
 	if gateway != nil {
 		gateway.SetRunBinder(mcpServer.Binder().GatewayRunBinder())

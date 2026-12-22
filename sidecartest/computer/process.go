@@ -222,7 +222,7 @@ func (self *Process) Signal(signal syscall.Signal) error {
 	case <-self.exited:
 		return os.ErrProcessDone
 	default:
-		return syscall.Kill(self.pid, signal)
+		return sendSignal(self.pid, signal)
 	}
 }
 
@@ -244,7 +244,7 @@ func (self *Process) kill() {
 	defer self.stateLock.Unlock()
 	self.stopped = true
 	for pid := range self.pids {
-		syscall.Kill(pid, syscall.SIGKILL)
+		sendSignal(pid, syscall.SIGKILL)
 	}
 }
 

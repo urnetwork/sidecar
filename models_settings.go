@@ -27,6 +27,9 @@ type ModelsKeySettings struct {
 	// How many times one write tries, reading the file again and applying its change again each time another write
 	// landed first: 4, past which ErrHarnessConfigConflict and nothing written. Must be positive.
 	ConfigWriteAttemptCount int
+	// How a person's first change waits for the vault this device files for it (RecordVault.Ensure): one second at a
+	// time, for a minute. Nil takes the default.
+	Vault *RecordVaultSettings
 	// The most UTF-8 bytes the person's standing instructions hold (DESIGN-COMPUTE §33.7): 8 KiB, the format's own
 	// limit, which every device that reads or writes them shares. A longer text is refused, on write and on read
 	// (ErrHarnessInstructionsInvalid). Nonpositive takes the default.
@@ -59,6 +62,7 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 		ConfigMaxByteCount:        64 * 1024,
 		ConfigReadVersionMaxCount: 32,
 		ConfigWriteAttemptCount:   4,
+		Vault:                     DefaultRecordVaultSettings(),
 		InstructionsMaxByteCount:  8 * 1024,
 		AllowMaxCount:             64,
 		AllowGlobWildcardMaxCount: 4,

@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -42,6 +43,18 @@ func (self *templateMachineReport) test(name string, passed bool) error {
 		self.findings = append(self.findings, name)
 	}
 	return nil
+}
+
+// The tests a Go subtest is in. Go fails each of them, and the package, for the
+// one that failed, which is one finding.
+func templateGoParents(test string) []string {
+	var parents []string
+	for i, letter := range test {
+		if letter == '/' {
+			parents = append(parents, test[:i])
+		}
+	}
+	return parents
 }
 
 // Recognize code-scanning output only with the expected completed structure.
@@ -131,7 +144,7 @@ func (self *templateMachineReport) bazel(data []byte) error {
 func (self *templateMachineReport) suite(reader string, data []byte) error {
 	switch reader {
 	case "test2json":
-		pending := map[string]bool{}
+		pending, echoes := map[string]bool{}, map[string]bool{}
 		for line := range bytes.Lines(data) {
 			var event struct{ Action, Package, Test string }
 			if json.Unmarshal(line, &event) != nil || event.Action == "" || event.Package == "" {
@@ -155,6 +168,12 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 					return errTemplateReport
 				}
 				delete(pending, key)
+				if event.Action == "fail" {
+					echoes[event.Package] = true
+					for _, above := range templateGoParents(event.Test) {
+						echoes[event.Package+"/"+above] = true
+					}
+				}
 				if err := self.test(key, event.Action == "pass"); err != nil {
 					return err
 				}
@@ -166,6 +185,7 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 		if len(pending) != 0 {
 			return errTemplateReport
 		}
+		self.findings = slices.DeleteFunc(self.findings, func(name string) bool { return echoes[name] })
 	case "junit":
 		decoder := xml.NewDecoder(bytes.NewReader(data))
 		var suite templateTestSuite
@@ -232,11 +252,13 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 
 // Missing evidence is a broken check even if the process exited successfully.
 func templateRunnerReport(reader string, data []byte, exit int) (*templateMachineReport, error) {
-	if findings, known, err := templateToolFindings(reader, data, exit); known {
-		if err != nil {
-			return nil, err
+	for _, read := range []func(string, []byte, int) ([]string, bool, error){templateLintFindings, templateToolFindings} {
+		if findings, known, err := read(reader, data, exit); known {
+			if err != nil {
+				return nil, err
+			}
+			return &templateMachineReport{findings: findings}, nil
 		}
-		return &templateMachineReport{findings: findings}, nil
 	}
 	reader, exit = templateNextest(reader, exit)
 	if exit < 0 || exit > 1 {
@@ -245,8 +267,6 @@ func templateRunnerReport(reader string, data []byte, exit int) (*templateMachin
 	result := &templateMachineReport{}
 	var err error
 	switch reader {
-	case "sarif":
-		result.findings, err = templateSarifFindings(data)
 	case "bazel":
 		err = result.bazel(data)
 	case "junit", "vitest", "test2json":
@@ -283,15 +303,12 @@ func templateFailedChecks(checks []ProgramTemplateCheck, reports []*templateMach
 	var names []string
 	counts := map[string]int{}
 	for i, report := range reports {
-		if i >= len(checks) || report == nil || paused[templateCheckName(checks[i])] {
+		if i >= len(checks) || report == nil {
 			continue
 		}
-		for _, finding := range report.findings {
-			name := checks[i].Tool
-			var issue struct{ FromLinter string }
-			if checks[i].Reader == "golangci" && json.Unmarshal([]byte(finding), &issue) == nil && templateLinterName.MatchString(issue.FromLinter) {
-				name = issue.FromLinter
-			}
+		active, _ := report.withoutPaused(checks[i], paused)
+		for _, finding := range active.findings {
+			name := cmp.Or(templateCheckLinter(checks[i], templateFindingCheck(checks[i], finding)), checks[i].Tool)
 			if counts[name] == 0 {
 				names = append(names, name)
 			}

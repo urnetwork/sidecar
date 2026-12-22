@@ -90,10 +90,10 @@ func urImportText(review *sidecar.ProgramPackReview) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s  %s\n%s  %s\nCommit %s\nTree %x\n", ref.Name, strings.Join(fields.Formats, ", "), fields.Source, fields.Ref, fields.Commit, fields.TreeSha256)
 	if review.Offer != nil {
-		fmt.Fprintf(&text, "%s  %s  %s per running hour\n", review.Offer.Provider, review.Offer.Label, urProgramBudgetUsd(review.Offer.PricePerHour))
+		fmt.Fprintf(&text, "%s  %s  %s per running hour\n", review.Offer.Provider, review.Offer.Label, sidecar.EnclavePriceText(review.Offer.PricePerHour))
 		price := review.Offer.ModelPrice
 		if price.Model != "" && price.Model == fields.Model && price.InputNanoUsdPerMillion > 0 && price.OutputNanoUsdPerMillion > 0 && price.CachedInputNanoUsdPerMillion >= 0 {
-			fmt.Fprintf(&text, "Per million tokens %s input, %s cached input, %s output\n", urProgramBudgetUsd(uint64(price.InputNanoUsdPerMillion)), urProgramBudgetUsd(uint64(price.CachedInputNanoUsdPerMillion)), urProgramBudgetUsd(uint64(price.OutputNanoUsdPerMillion)))
+			fmt.Fprintf(&text, "Per million tokens %s\n", price.Text())
 		}
 	}
 	fmt.Fprintf(&text, "%s on %s  %s\nIdle stop %d minutes, %s a month, nothing while stopped\n", fields.Harness, fields.Model, fields.Size, fields.IdleStop, urProgramBudgetUsd(fields.BudgetMonth))
@@ -209,6 +209,11 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 // Both a public link and a received reference use the same private
 // disclosures, displayed offer, terminal question and pinned Get.
 func confirmUrImport(ctx context.Context, cli *urCli, network string, review *sidecar.ProgramPackReview, asJson bool) error {
+	if review.Offer == nil {
+		// no provider, so nothing to ask: the review says why, and Get is closed
+		cli.printf("%s", urImportText(review))
+		return sidecar.ErrProgramImportUnavailable
+	}
 	if err := urImportNotices(ctx, cli, network, review.Offer); err != nil {
 		return err
 	}

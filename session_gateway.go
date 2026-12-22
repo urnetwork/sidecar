@@ -571,15 +571,17 @@ func (self *SessionGatewayCall) takeInput(ctx context.Context, input []map[strin
 		drafts = append(drafts, draft)
 	}
 	if 0 < len(drafts) {
+		// the nodes before a refusal stand in the journal, so the index takes them too: the request sent again
+		// finds them held, each with whether its item is whole
 		journaled, err := recorder.journal.Journal(ctx, self.run, drafts...)
-		if err != nil {
-			return err
-		}
 		for i, written := range journaled {
 			node := nodes[held+i]
 			node.runId, node.nodeId = runId, written.NodeId
 			node.inexact = self.takeJournaled(node, written)
 			self.added(node.chainSha256, false, written, node.inexact)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	self.inputs = nodes

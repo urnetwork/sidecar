@@ -221,7 +221,7 @@ func (self *harnessAgent) pinReviewCheckout(ctx context.Context) {
 	if reviewer == nil || self.profile != HarnessProfileEnclave {
 		return
 	}
-	if _, ok := self.harness.container.(harnessRepositoryContainer); !ok {
+	if !harnessHoldsRepository(self.harness.container) {
 		return
 	}
 	raw, err := self.reviewGit(ctx, harnessReviewSnapshot+`printf '%s\n' "$tree"`)

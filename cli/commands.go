@@ -40,10 +40,12 @@ import (
 
 // ur's exit codes.
 const (
-	urExitOk      = 0
-	urExitFailed  = 1
-	urExitUsage   = 2
-	urProgramName = "ur"
+	urExitOk     = 0
+	urExitFailed = 1
+	urExitUsage  = 2
+	// Ctrl-C, as a shell reports a program SIGINT ended.
+	urExitInterrupted = 130
+	urProgramName     = "ur"
 	// argv[0] that makes this binary git's remote helper (§4.10)
 	urGitRemoteName = "git-remote-ur"
 )
@@ -58,6 +60,9 @@ type urCommand struct {
 	summary string
 	// Runs it with what docopt parsed. An error is printed to stderr, and ur exits 1.
 	run func(ctx context.Context, cli *urCli, options docopt.Opts) error
+	// Answers why the arguments past its name are refused, or empty: an option of another command, whose usage line
+	// alone would not say where it belongs. Printed to stderr, and ur exits as for a usage error. Nil refuses nothing.
+	refuses func(args []string) string
 	// Runs it with argv as given past its name, docopt's parse and ur's -h left out, answering the exit status: a
 	// command that passes another program's argv on, as ur git does. Set, run is not called.
 	raw func(ctx context.Context, cli *urCli, args []string) int
@@ -237,6 +242,8 @@ type urCli struct {
 	unitRunner func(cli *urCli) unitRunner
 	// <state> of an instance
 	stateDirectory func(instance string) (string, error)
+	// The host's own key store for the instance with this state, nil where it has none (newOsKeyStore).
+	systemKeyStore func(stateDirectory string) (sidecar.SidecarKeyStore, error)
 	// a socket session past its status line, the daemon's dial answered (cmd_socket.go): socketSession, unless a test
 	// stands a stream in
 	openSocketSession func(ctx context.Context, hello *sidecar.DaemonHello) (sidecar.DaemonSessionStream, func(), error)
@@ -275,11 +282,15 @@ func newUrCli() *urCli {
 		unitEnv:          hostUnitEnv,
 		unitRunner:       execUnitRunner,
 		stateDirectory:   sidecar.SidecarStateDirectory,
-		getenv:           os.Getenv,
-		cwd:              os.Getwd,
-		pid:              os.Getpid(),
-		updateHost:       newUrUpdateHost(),
-		installSettings:  defaultUrInstallSettings(),
+		systemKeyStore: func(stateDirectory string) (sidecar.SidecarKeyStore, error) {
+			store, _, err := newOsKeyStore(&osKeyStoreArgs{Directory: filepath.Join(stateDirectory, urKeyStoreDirectoryName)})
+			return store, err
+		},
+		getenv:          os.Getenv,
+		cwd:             os.Getwd,
+		pid:             os.Getpid(),
+		updateHost:      newUrUpdateHost(),
+		installSettings: defaultUrInstallSettings(),
 	}
 	if urContainerSocketPath != "" {
 		cli.container = true
@@ -400,6 +411,12 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		fmt.Fprintf(self.stdout, "Usage:\n%s\n", display)
 		return urExitOk
 	}
+	if command.refuses != nil {
+		if refusal := command.refuses(args[1:]); refusal != "" {
+			fmt.Fprintln(self.stderr, refusal)
+			return urExitUsage
+		}
+	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
 	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
 	if err != nil && usage != command.usage {
@@ -417,16 +434,19 @@ func (self *urCli) commandExit(name string, err error) int {
 	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
 		reason := sidecar.RedactAuthKey(err.Error())
-		if (name == "install" || name == "setup" || name == "uninstall") && !strings.Contains(reason, "ur doctor") {
+		// a command whose exit code is part of its contract names it (ur record verify's 2)
+		code := urExitFailed
+		var exit *urExitError
+		if errors.As(err, &exit) {
+			code = exit.code
+		}
+		// an interrupt is the person's own, with nothing to repair, and a whole sentence names its next step itself
+		if (name == "install" || name == "setup" || name == "uninstall") && code != urExitInterrupted &&
+			!strings.HasSuffix(reason, ".") && !strings.Contains(reason, "ur doctor") {
 			reason += ", or run ur doctor"
 		}
 		fmt.Fprintf(self.stderr, "ur %s: %s\n", name, reason)
-		// a command whose exit code is part of its contract names it (ur record verify's 2)
-		var exit *urExitError
-		if errors.As(err, &exit) {
-			return exit.code
-		}
-		return urExitFailed
+		return code
 	}
 	return urExitOk
 }

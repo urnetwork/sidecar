@@ -330,11 +330,12 @@ func (self *harnessAgent) modelAside(ctx context.Context, instruction string, se
 		defer self.stateLock.Unlock()
 		return self.leafNodeId, self.systemNodeId
 	}()
-	return self.advisoryFrom(ctx, instruction, selection, mode, leaf, systemNodeId, trial)
+	return self.advisoryFrom(ctx, instruction, selection, mode, leaf, systemNodeId, trial, nil)
 }
 
 // Keep the summary on its original journal fork even as the foreground advances.
-func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode, leaf string, systemNodeId string, trial *harnessRefineTrial) (string, error) {
+func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode, leaf string, systemNodeId string, trial *harnessRefineTrial,
+	beside *inferCacheLead) (string, error) {
 	mentor := mode == harnessAdvisoryMentor || mode == harnessAdvisoryDelivery
 	if trial != nil || mode == harnessAdvisoryDelivery || mode == harnessAdvisoryJudge {
 		leaf = systemNodeId
@@ -373,6 +374,14 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	// on the agent's own affinity, so the fork goes where the agent's calls went and reads their prefix
 	// (harness_cache_affinity.go, D-CACHE-22)
 	self.bindRequest(rendered)
+	if beside != nil {
+		rendered.cacheFollows, rendered.cacheWait = beside, self.waitForCache
+		if router := self.harness.turnRouter(); router != nil {
+			key := harnessTiming(selection.Entry, self.harness.hedgePromptTokens(ctx, selection.Entry, rendered))
+			key.effort = selection.Effort
+			rendered.cacheFirstTokenP95 = router.tokenTimes.delay(key, selection.Entry, self.harness.settings)
+		}
+	}
 	activity := "compacting context"
 	usageKind := harnessCompactionUsageKind
 	if mode != harnessAdvisorySummary {
@@ -458,7 +467,12 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			self.stateLock.Unlock()
 		}
 		if mode != harnessAdvisorySummary {
-			self.emitResponseUsage(model, &harnessResponseUsage{Call: usage, RunNanoUsd: total, Billing: harnessMeterBilling(selection.Entry)}, nil)
+			var meter *HarnessTurnMeter
+			if mode == harnessAdvisoryDelivery {
+				// no tool turn follows to show the last consult on the meter's mentor line
+				meter = self.settleMeter(ctx, self.lastResponse, self.lastTurn)
+			}
+			self.emitResponseUsage(model, &harnessResponseUsage{Call: usage, RunNanoUsd: total, Billing: harnessMeterBilling(selection.Entry)}, meter)
 		}
 		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
 			usageKind, "", model, harnessPiUsageOf(usage))

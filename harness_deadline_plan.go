@@ -342,7 +342,7 @@ func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool 
 		if tier == HarnessToolTierWrite {
 			switch spec.Name {
 			case "write", "edit", "apply_patch":
-				if self.checkingWorkspace() == self.workspace {
+				if self.checkingWorkspace() == self.workspace && !self.laterCheckout() {
 					return errors.New("the first pass is checked, take the next later item before editing it")
 				}
 			}

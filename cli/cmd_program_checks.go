@@ -61,9 +61,15 @@ func urProgramTemplateProgram(ctx context.Context, cli *urCli, options docopt.Op
 func urProgramChecksText(view *sidecar.ProgramTemplateChecksView) string {
 	var lines []string
 	for _, row := range view.Rows {
-		line := fmt.Sprintf("%s  %s  %d fixed, %d left", row.Health.Rule, row.State, row.Fixed, row.Left)
+		state, rates := row.State, fmt.Sprintf("  acted on %d of %d, not useful %d", row.Health.ActedOn, row.Health.Reported, row.Health.NotUseful)
+		if row.Health.Paused {
+			// a paused check says why it stopped
+			state = fmt.Sprintf("Paused: %d of %d not useful", row.Health.NotUseful, row.Health.Reported)
+			rates = fmt.Sprintf("  acted on %d of %d", row.Health.ActedOn, row.Health.Reported)
+		}
+		line := fmt.Sprintf("%s  %s  %d fixed, %d left", row.Health.Rule, state, row.Fixed, row.Left)
 		if row.Health.Measured {
-			line += fmt.Sprintf("  acted on %d of %d, not useful %d", row.Health.ActedOn, row.Health.Reported, row.Health.NotUseful)
+			line += rates
 		}
 		if row.Fixed != 0 && row.NanoUsdPerFix != 0 {
 			line += fmt.Sprintf("  %s a fix", urProgramUsd(int64(row.NanoUsdPerFix)))

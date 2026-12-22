@@ -9,7 +9,8 @@
 //	invoices      an account opened by OpenPaygoAccount or EnablePaygo bills as Stripe does: an invoice as soon as the
 //	              usage not yet invoiced reaches the threshold (subscription_threshold), and one at each period's end
 //	              (subscription_cycle, Renew) with the rest and, for a Team, its base and seats; each charged to the
-//	              account's card, paid or failed; Retry pays a failed one, and Uncollectible and Void end it
+//	              account's card, paid or failed; Retry pays a failed one, and Uncollectible and Void end it. After
+//	              KeepDrafts each waits as a draft, as Stripe keeps one for about an hour, until Finalize charges it
 //
 // Two ways to use it. EnablePaygo serves every customer's setup from then on, the way a world runs: the account is
 // found by its customer (Paygo) once the product asked for it. OpenPaygo, CompletePaygo, InvoicePaygo and PaygoUsage are
@@ -81,6 +82,10 @@ type FakeStripePaygoArgs struct {
 	// product makes once the setup completes.
 	TeamNetworkId string
 	Seats         int64
+	// The subscription a Team's own Checkout made, and the end of its current period, from which it bills monthly.
+	// Empty takes a new subscription, whose period starts now.
+	TeamSubscriptionId string
+	TeamPeriodEnd      time.Time
 }
 
 // One block the meter took.
@@ -111,7 +116,9 @@ type FakeStripePaygo struct {
 	threshold     int64
 	// whether it bills by itself: threshold and period invoices
 	invoicing bool
-	usage     []*fakeStripeMeterEvent
+	// whether a new invoice stays a draft until Finalize
+	keepDrafts bool
+	usage      []*fakeStripeMeterEvent
 	// how many of usage, in its order, an invoice of the account's own has
 	invoicedCount int
 	invoices      []*fakeStripePaygoInvoice
@@ -139,7 +146,7 @@ type fakeStripePaygoInvoice struct {
 // An invoice as a test reads it.
 type FakeStripePaygoInvoice struct {
 	Id string
-	// subscription_threshold or subscription_cycle, and paid, open, uncollectible or void.
+	// subscription_threshold or subscription_cycle, and draft, paid, open, uncollectible or void.
 	Reason string
 	Status string
 	// The compute blocks it bills, and a Team's seats, 0 on a threshold invoice.
@@ -218,7 +225,13 @@ func (self *FakeStripe) openPaygoWithLock(args *FakeStripePaygoArgs, invoicing b
 	account.setCardWithLock(card)
 	if args.TeamNetworkId != "" {
 		account.team = true
-		account.sub = self.newIdWithLock("sub")
+		account.sub = args.TeamSubscriptionId
+		if account.sub == "" {
+			account.sub = self.newIdWithLock("sub")
+		}
+		if !args.TeamPeriodEnd.IsZero() {
+			account.anchor, account.periodStart = args.TeamPeriodEnd, args.TeamPeriodEnd.AddDate(0, -1, 0)
+		}
 		account.metadata = map[string]string{"team": "1", "network_id": args.TeamNetworkId}
 	}
 	self.paygos = append(self.paygos, account)
@@ -321,8 +334,29 @@ func (self *FakeStripePaygo) Renew() (string, error) {
 	if self.team {
 		invoice.seats, invoice.nextEnd = self.seats, end.AddDate(0, 1, 0)
 	}
-	self.chargeWithLock(invoice)
+	self.billWithLock(invoice)
 	return invoice.id, nil
+}
+
+// Keeps each invoice from now on a draft, neither charged nor announced, until Finalize: the time between the usage that
+// makes an invoice and the charge of its card, which Stripe leaves the merchant.
+func (self *FakeStripePaygo) KeepDrafts() {
+	self.stripe.stateLock.Lock()
+	defer self.stripe.stateLock.Unlock()
+	self.keepDrafts = true
+}
+
+// Ends invoiceId's time as a draft and charges it to the account's card for the first time: whether it is paid.
+func (self *FakeStripePaygo) Finalize(invoiceId string) (bool, error) {
+	self.stripe.stateLock.Lock()
+	defer self.stripe.stateLock.Unlock()
+	invoice, err := self.invoiceInWithLock(invoiceId, "draft")
+	if err != nil {
+		return false, err
+	}
+	invoice.status = "open"
+	self.chargeWithLock(invoice)
+	return invoice.status == "paid", nil
 }
 
 // Charges invoiceId's invoice, open after a failure, to the account's card again, as Stripe's retry does: whether it is
@@ -330,7 +364,7 @@ func (self *FakeStripePaygo) Renew() (string, error) {
 func (self *FakeStripePaygo) Retry(invoiceId string) (bool, error) {
 	self.stripe.stateLock.Lock()
 	defer self.stripe.stateLock.Unlock()
-	invoice, err := self.openInvoiceWithLock(invoiceId)
+	invoice, err := self.invoiceInWithLock(invoiceId, "open")
 	if err != nil {
 		return false, err
 	}
@@ -351,7 +385,7 @@ func (self *FakeStripePaygo) Void(invoiceId string) error {
 func (self *FakeStripePaygo) endInvoice(invoiceId string, status string, eventType string) error {
 	self.stripe.stateLock.Lock()
 	defer self.stripe.stateLock.Unlock()
-	invoice, err := self.openInvoiceWithLock(invoiceId)
+	invoice, err := self.invoiceInWithLock(invoiceId, "open")
 	if err != nil {
 		return err
 	}
@@ -372,10 +406,11 @@ func (self *FakeStripePaygo) Cancel() error {
 	return nil
 }
 
-func (self *FakeStripePaygo) openInvoiceWithLock(invoiceId string) (*fakeStripePaygoInvoice, error) {
+// The account's invoice, refused in any status but the one given.
+func (self *FakeStripePaygo) invoiceInWithLock(invoiceId string, status string) (*fakeStripePaygoInvoice, error) {
 	for _, invoice := range self.invoices {
 		if invoice.id == invoiceId {
-			if invoice.status != "open" {
+			if invoice.status != status {
 				return nil, fmt.Errorf("%w: the invoice is %s", ErrFakeStoreState, invoice.status)
 			}
 			return invoice, nil
@@ -399,6 +434,15 @@ func (self *FakeStripePaygo) invoiceWithLock(reason string, start time.Time, end
 	self.invoicedCount += int(invoice.blocks)
 	self.invoices = append(self.invoices, invoice)
 	return invoice
+}
+
+// Charges a new invoice at once, or leaves it a draft after KeepDrafts.
+func (self *FakeStripePaygo) billWithLock(invoice *fakeStripePaygoInvoice) {
+	if self.keepDrafts {
+		invoice.status = "draft"
+		return
+	}
+	self.chargeWithLock(invoice)
 }
 
 func (self *fakeStripePaygoInvoice) settings() *FakeStripePaygoSettings {
@@ -651,7 +695,7 @@ func (self *FakeStripe) servePaygoUsageWithLock(request *http.Request, form url.
 				}
 			}
 			end = end.Truncate(time.Second).Add(time.Second)
-			account.chargeWithLock(account.invoiceWithLock(fakeStripeBillingReasonThreshold, account.periodStart, end))
+			account.billWithLock(account.invoiceWithLock(fakeStripeBillingReasonThreshold, account.periodStart, end))
 		}
 	}
 	return http.StatusOK, map[string]any{"identifier": reference, "event_name": eventName}

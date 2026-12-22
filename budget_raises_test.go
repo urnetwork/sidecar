@@ -17,6 +17,15 @@ import (
 // alone and until the period ends. The device once held an agent to $5 a day whatever its person approved.
 func TestBudgetRaiseLiftsTheDevicesOwnCap(t *testing.T) {
 	sidecar, instance, _ := newIdentityTestSidecar(t)
+	networkId := sidecar.Identity().NetworkId
+	index := slices.IndexFunc(sidecarComputeRegistrations, func(registration *sidecarComputeRegistration) bool {
+		return registration.name == budgetComponentName
+	})
+	start := func(subject *Sidecar) {
+		subject.ctx, subject.instance, subject.networkId = t.Context(), instance, &networkId
+		subject.compute.Store(newSidecarComputeComponents(subject, sidecarComputeRegistrations[index:index+1]))
+	}
+	start(sidecar)
 	now := sidecar.clock.Now()
 	agentId, otherId, device := NewId(), NewId(), sidecar.Identity().SidecarId
 	raised := func(subjectId Id, period ComputeBudgetPeriod, amount uint64, deviceOnly bool) *protocol.ComputeBudgetRaiseAnswer {
@@ -82,10 +91,11 @@ func TestBudgetRaiseLiftsTheDevicesOwnCap(t *testing.T) {
 
 	// the same store under a new process
 	restarted := newSidecarBase(nil, cheapKeychainSettings())
+	start(restarted)
 	if !restarted.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) {
 		t.Fatal("no move to unenrolled")
 	}
-	if err := restarted.adoptIdentity(instance.secrets(sidecar.Identity().NetworkId, sidecarCoreSecretsNamespace)); err != nil {
+	if err := restarted.adoptIdentity(instance.secrets(networkId, sidecarCoreSecretsNamespace)); err != nil {
 		t.Fatal(err)
 	}
 	if got := caps(restarted, &agentId, now); got["agent day"] != testBudgetUsd(10) {

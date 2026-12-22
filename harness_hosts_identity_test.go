@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -111,6 +112,35 @@ func TestHarnessHostsMeasureRunningKind(t *testing.T) {
 	}
 	if room(shard) != "" || first.memory != harnessHostIncrease(2<<30, h.hosts.settings.PeakMargin) {
 		t.Fatalf("after its first sample: %q, peak %d", room(shard), first.memory)
+	}
+}
+
+// PAR-7. A second writer's copy starts while the first writer's model call is still open, though neither was measured.
+func TestHarnessHostsWorkspaceCopyBesideModel(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	call := testHarnessHostWork(sample.SidecarId, "model")
+	call.model, call.localEngine = true, true
+	model, err := h.reserveHost(t.Context(), call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.close()
+	model.startObservation()
+	work := harnessWorkspaceCopyWork(1 << 20)
+	work.targets = []harnessHostTarget{{id: sample.SidecarId}}
+	room := func(work harnessHostWork) string {
+		h.hosts.stateLock.Lock()
+		defer h.hosts.stateLock.Unlock()
+		return h.hosts.fitWithLock(h.hosts.hosts[sample.SidecarId], work, work.targets[0], clock.Now()).resource
+	}
+	if short := room(work); short != "" {
+		t.Fatalf("a workspace copy beside a model call waits on %q", short)
+	}
+	work.bytes = sample.Volumes[0].Total
+	if short := room(work); !strings.HasPrefix(short, "storage") {
+		t.Fatalf("a copy larger than the disk waits on %q, want storage", short)
 	}
 }
 

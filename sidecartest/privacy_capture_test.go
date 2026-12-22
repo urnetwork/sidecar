@@ -440,3 +440,17 @@ func TestAnAreasClassRegistersOnce(t *testing.T) {
 		RegisterPrivacyClass(PrivacyClassLog)
 	}()
 }
+
+func TestCaptureAnswersTheBodiesOfOneName(t *testing.T) {
+	capture := NewPrivacyCapture()
+	capture.Add(PrivacyClassHandler, "toy request body", []byte("first"))
+	capture.Add(PrivacyClassHandler, "toy response body", []byte("answer"))
+	capture.Add(PrivacyClassLog, "toy request body", []byte("a log's line"))
+	capture.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: "toy request body", Open: func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("a stream")), nil
+	}})
+	capture.Add(PrivacyClassHandler, "toy request body", []byte("second"))
+	if bodies := capture.Bodies(PrivacyClassHandler, "toy request body"); len(bodies) != 2 || string(bodies[0]) != "first" || string(bodies[1]) != "second" {
+		t.Fatalf("the toy was sent %q", bodies)
+	}
+}

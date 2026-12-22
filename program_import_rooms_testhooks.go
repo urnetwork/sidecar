@@ -8,6 +8,8 @@ package sidecar
 
 import (
 	"context"
+	"net/netip"
+	"net/url"
 	"testing"
 )
 
@@ -83,6 +85,9 @@ type ProgramImportPaymentsForTest struct {
 	Check func(ctx context.Context) error
 	// A person's own start.
 	WakeByPerson func(ctx context.Context) error
+	// One send of the run whose live call holds tools. The first call files the start's approval and answers its
+	// ApprovalPendingError. The same send, made again once the person has decided, spends the decision.
+	WakeByRun func(tools *EnclaveTools) func(ctx context.Context) error
 }
 
 // One repository as the provider's git endpoint proves it.
@@ -144,6 +149,89 @@ func SetProgramImportGuestForTest(t testing.TB, settings *SidecarSettings, bound
 	settings.Program = &program
 }
 
+// A room's public reads during setup, made as the product's own are, through the exits of the room's Sidecar.
+type ProgramImportPublicForTest struct {
+	device *Sidecar
+	check  *EgressAddressCheck
+}
+
+// The public reads of device, a room's enrolled guest.
+func NewProgramImportPublicForTest(ctx context.Context, device *Sidecar) (*ProgramImportPublicForTest, error) {
+	self := &ProgramImportPublicForTest{device: device}
+	err := self.session(ctx, func(ctx context.Context, session *SidecarEgressSession, settings *FetchSettings) error {
+		self.check = session.Check()
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return self, nil
+}
+
+// Runs read over one session of the device's exits.
+func (self *ProgramImportPublicForTest) session(ctx context.Context, read func(context.Context, *SidecarEgressSession, *FetchSettings) error) error {
+	egress, err := self.device.SidecarEgress()
+	if err != nil {
+		return err
+	}
+	settings := egress.Settings()
+	ctx, cancel := context.WithTimeout(ctx, settings.FetchTimeout)
+	defer cancel()
+	session, err := egress.Session(ctx, &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto})
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+	return read(ctx, session, settings)
+}
+
+func (self *ProgramImportPublicForTest) read(ctx context.Context, target *url.URL, limit int64) (data []byte, err error) {
+	err = self.session(ctx, func(ctx context.Context, session *SidecarEgressSession, settings *FetchSettings) error {
+		data, err = readProgramImportPublic(ctx, session, target, limit, int64(settings.FetchHeaderMaxByteCount))
+		return err
+	})
+	return data, err
+}
+
+// See ProgramImportEnclave.
+func (self *ProgramImportPublicForTest) AddressCheck() *EgressAddressCheck { return self.check }
+
+// See ProgramImportResolver.
+func (self *ProgramImportPublicForTest) PublicAddresses(ctx context.Context, host string) (addresses []netip.Addr, err error) {
+	err = self.session(ctx, func(ctx context.Context, session *SidecarEgressSession, _ *FetchSettings) error {
+		addresses, err = session.Resolve(ctx, host)
+		return err
+	})
+	return addresses, err
+}
+
+// See ProgramImportReader: a room holds a pin, so it follows no ref.
+func (self *ProgramImportPublicForTest) ResolvePublicRef(context.Context, string, string) (string, error) {
+	return "", ErrProgramImportChanged
+}
+
+// See ProgramImportReader.
+func (self *ProgramImportPublicForTest) PublicArchive(ctx context.Context, repository, commit string, limit int64) ([]byte, string, string, error) {
+	target, root, err := programImportArchiveURL(repository, commit)
+	if err != nil {
+		return nil, "", "", err
+	}
+	data, err := self.read(ctx, target, limit)
+	if err != nil {
+		return nil, "", "", err
+	}
+	return data, root, target.Host, nil
+}
+
+// See ProgramImportReader.
+func (self *ProgramImportPublicForTest) PublicResource(ctx context.Context, address string, limit int64) ([]byte, error) {
+	target, err := importSourceUrl(address)
+	if err != nil {
+		return nil, err
+	}
+	return self.read(ctx, target, limit)
+}
+
 // See programImportProvisionSource.
 type programImportRoomsSource struct {
 	EnclaveProvisionSource
@@ -194,6 +282,10 @@ func (self *programImportRoomsSource) bindImportPayments(ctx context.Context, bi
 		Check: payments.check,
 		WakeByPerson: func(ctx context.Context) error {
 			return payments.wake(ctx, &programImportWake{person: true})
+		},
+		WakeByRun: func(tools *EnclaveTools) func(ctx context.Context) error {
+			wake := &programImportWake{tools: tools}
+			return func(ctx context.Context) error { return payments.wake(ctx, wake) }
 		},
 	})
 }
