@@ -15105,6 +15105,30 @@ bar       the engine reports a migration pending, with its bytes, whenever the d
           `ur storage status` prints the same state (§18 and DESIGN-UI.md own the bar and the screens)
 ```
 
+**Who may move, and the island a device left** (D-EVS-77, D-TEAM-36; the narrowest readings of the rows above):
+
+```text
+source    once a device joins the network's store, no client uses the island it held, which closes. While a migration
+          names that island as its source, this device's Sidecar opens it again, in process and for its own calls
+          alone: no pairing, no remote mail, no driver's route and no evs/store registration. A finished migration
+          still opens it, since its freeing goes on after the move. It closes at Lock, and before the same
+          directory opens as the store in use
+keys      the migration's clients of a source this device holds start from the generations and pins of the device's
+          own keychain, one way, never its MLS state, and only for the same group; nothing the person cannot already
+          read becomes readable
+fence     a merge reads its source's ladder with the source's GKM writes stopped, so no generation is added between
+          the read and the cut. A store another device holds cannot be stopped so, and a merge from it is refused
+create    before it places a repo, a merge files the repo's RepoCreate in the destination's log under the same id, by
+          the mover's own device, an owner-bound repo only for that device's own member. A creation the log refuses,
+          or a repo of that id with another kind or owner, is a clash of its own, answered by a retry or a skip, and
+          the repo stays whole in its source
+grants    then the driver files again the RepoGrants, and the shares, of subjects the destination admits. Nothing
+          else of the source's log is carried: no repo admin, policy, tag or versioning rule, each of which an Owner
+          sets in the destination, and never a grant for a subject the destination does not admit
+jobs      an app and the daemon run moves through one job layer: one move at a time a device, admitted while the
+          Sidecar is open and joined by its close, so a kill or a lock leaves the record to resume
+```
+
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
 ```text
@@ -20771,6 +20795,24 @@ message Coverage {                          // at run end, or after 10 min idle 
   uint64 first_seq = 6; uint64 last_seq = 7;
   repeated SeqRange bodies_dropped = 8;     // DESIGN-COMPUTE.md §24.5, §24.10: the writer's seqs in this log
                                             // whose session bodies its spool dropped, gap spool_drop, ascending
+  FileCounts files = 9;                     // DESIGN-COMPUTE.md §39.21; absent for none
+  PrivateCounts private = 10;               // V: DESIGN-COMPUTE.md §37.22; absent for none
+}
+message FileCounts {                        // counts alone, never a path, a word of a find or a file's text
+  repeated FileFindCount finds = 1;         // each tier and linked once, ascending
+  uint64 opens = 2; uint64 saves = 3; uint64 merges = 4; uint64 conflicts = 5; uint64 drafts = 6; uint64 exports = 7;
+}
+message FileFindCount { uint32 tier = 1; bool linked = 2; uint64 count = 3; }   // tier 0 to 6 (§39.7)
+message PrivateCounts {                     // counts and rules' names alone, never a value, its hash, a label or a
+                                            // destination
+  repeated PrivateValueCount values = 1;    // each kind once, ascending
+  uint64 own_redacted = 2;                  // of the redacted ones, those of ur's formats and private keys
+  uint64 fills = 3; uint64 fills_kept_back = 4;
+  uint64 inputs_asked = 5; uint64 inputs_answered = 6; uint64 inputs_declined = 7;
+  uint64 values_in_logs = 8;                // always 0; another number is a fault of ur's
+}
+message PrivateValueCount {                 // the different values of one kind, as they stood at the entry
+  string kind = 1; uint64 found = 2; uint64 asked = 3; uint64 redacted = 4; uint64 kept = 5;
 }
 message SeqRange { uint64 first = 1; uint64 last = 2; }   // first <= last, from 1
 message RetentionPolicy {                   // Signed (purpose record-entry) by the log's admin
