@@ -151,7 +151,7 @@ func (self *Harness) addMentor(ctx context.Context, spec *HarnessAgentSpec, work
 			return &HarnessToolResult{Text: advice, Trust: HarnessToolTrusted}, nil
 		},
 	}
-	set.add(tool.Name(), tool, &HarnessToolSpec{Name: tool.Name(), BuiltIn: true, Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave}})
+	set.add(tool.Name(), tool, &HarnessToolSpec{Name: tool.Name(), BuiltIn: true, OfAgent: true, Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave}})
 	if set.tokens(self.settings, skill) > harnessToolBudget(self.settings, worker.Entry) {
 		return ErrHarnessToolBudget
 	}
