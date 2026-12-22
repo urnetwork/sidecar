@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -189,16 +190,19 @@ type SocketComponent struct {
 	// The production host, which supplies authenticated network labels and verified config.
 	host *Sidecar
 	// whether this device judges its own application names (judgesOwnPolicy), which a test sets; nil asks the host
-	ownPolicy     func() bool
-	configLock    sync.Mutex
-	configDone    chan struct{}
-	configInstall *aclEngineInstall
-	registrar     *socketRegistrar
-	networkId     Id
-	settings      *SidecarSocketSettings
-	format        *SocketFormatSettings
-	clock         Clock
-	log           Logger
+	ownPolicy func() bool
+	// this device judges none of its own names, as a modified client: sidecar_testhooks' IgnoreOwnPolicyForTest alone
+	// sets it
+	ownPolicyIgnored atomic.Bool
+	configLock       sync.Mutex
+	configDone       chan struct{}
+	configInstall    *aclEngineInstall
+	registrar        *socketRegistrar
+	networkId        Id
+	settings         *SidecarSocketSettings
+	format           *SocketFormatSettings
+	clock            Clock
+	log              Logger
 	// removes the listen kind's Lookup the host's gate reconciles a reserved use by; nil without a host
 	removeListenLookup func()
 	// each tls/ or smtp/ listen's action as its request was filed, kept until its expiry or until the grant its
