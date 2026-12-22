@@ -117,8 +117,15 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		if !threadFinishable(t) || choice.Repository != "" && threadRepositoryKey(choice.Repository) != threadRepositoryKey(t.Where.Repository) {
 			continue
 		}
-		if v.Forked || v.Pending {
+		if v.Forked {
 			return ErrThreadReviewChanged
+		}
+		if v.Pending {
+			landed, err := d.store.land(ctx, t.Id, v.EntryId)
+			if err != nil {
+				return err
+			}
+			v, t = landed, landed.Thread
 		}
 		if v.Flagged {
 			if choice.Always {
@@ -433,6 +440,10 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 		})
 		return errors.Join(cause, err)
 	}
+	// every device reads the claim before the work's first effect
+	if _, err := self.store.land(ctx, claimed.Thread.Id, claimed.EntryId); err != nil {
+		return fail(err)
+	}
 	// The command hook must also recheck the exact claimed row before each effect.
 	currentClaim := func(ctx context.Context) error {
 		if self.work.standing[step.Thread] {
@@ -523,14 +534,14 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 		// The local append is always pending. Trust only the exact signed
 		// revision read back from the vault after the successful recheck.
 		verified := &threadFinishPredecessor{step: step, version: finished, commit: commit, publication: publication}
-		versions, syncErr, err := self.store.newest(ctx)
-		if err != nil || syncErr != nil {
-			return errors.Join(err, syncErr)
+		landed, err := self.store.land(ctx, finished.Thread.Id, finished.EntryId)
+		if err != nil {
+			return err
 		}
-		if !verified.current(versions) {
+		if !verified.current(map[Id]*ThreadVersion{landed.Thread.Id: landed}) {
 			return ErrThreadReviewChanged
 		}
-		verified.version = versions[finished.Thread.Id]
+		verified.version = landed
 		*last = verified
 	}
 	return nil

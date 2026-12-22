@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +173,87 @@ func TestHarnessWriterSmallCopy(t *testing.T) {
 	child.Close()
 	if count := writers(); count != 0 {
 		t.Fatalf("%d copies outlived their child", count)
+	}
+}
+
+// A launch whose writer waits for room on the host gives its keys up, for a
+// later call of its lead may be what makes the room. The copy waits for the
+// calls that touch the lead's files by then, holding no room meanwhile, and the
+// writer has the marks its lead got during the wait (DUE-23, K-97).
+func TestHarnessWriterWaitGivesKeysUp(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(time.Minute))
+	defer cancel()
+	world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), nil)
+	sample := testHarnessHostSample(world.clock, Id{1})
+	room := sample.Volumes[0].Free
+	sample.Volumes[0].Free = 0
+	pool := testHarnessHostPool(t, world.clock, &sample).hosts
+	world.harness.hosts = pool
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
+	harnessTestWriterRepository(t, parent)
+	queue := &parent.workspaceRef.keyQueue
+	reserve := func(tool, args string) *harnessKeyClaim {
+		return queue.reserveCall(parent.id, harnessCallKeys(&harnessTestTool{name: tool}, []byte(args)), tool)
+	}
+	launching := reserve(HarnessToolAgentLaunch, `{"name":"writer"}`)
+	waiting := reserve(HarnessToolAgentWait, `{"agent":"first"}`)
+	type launch struct {
+		child HarnessAgent
+		err   error
+	}
+	launched := make(chan launch, 1)
+	go func() {
+		child, err := world.harness.Launch(harnessKeyClaimContext(ctx, launching), parent.Id(), &HarnessLaunchSpec{Name: "writer", Model: harnessTestModel})
+		queue.release(launching)
+		launched <- launch{child: child, err: err}
+	}()
+	if err := waiting.acquire(ctx, parent); err != nil {
+		t.Fatalf("a call behind a launch that waits for its host: %v", err)
+	}
+	queue.release(waiting)
+	merging := reserve(HarnessToolGit, `{"args":["-C","repo","merge","origin/ur/first"]}`)
+	if err := merging.acquire(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.run.Mark(ctx, HarnessMarkPrivate); err != nil {
+		t.Fatal(err)
+	}
+	sample.Volumes[0].Free = room
+	if _, err := pool.refresh(ctx, pool.sources[sample.SidecarId], false); err != nil {
+		t.Fatal(err)
+	}
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for claimed := false; !claimed; {
+		select {
+		case <-ticker.C:
+			queue.stateLock.Lock()
+			claimed = launching.later != nil && slices.Equal(launching.later.earlier, []*harnessKeyClaim{merging})
+			queue.stateLock.Unlock()
+		case ended := <-launched:
+			t.Fatalf("the writer was launched while the lead's files were written: %v", ended.err)
+		case <-ctx.Done():
+			t.Fatal("the launch never asked for the lead's files again")
+		}
+	}
+	pool.stateLock.Lock()
+	leases := len(pool.hosts[sample.SidecarId].active)
+	pool.stateLock.Unlock()
+	if leases != 0 {
+		t.Fatalf("the launch holds %d leases while it waits for the merge", leases)
+	}
+	queue.release(merging)
+	ended := <-launched
+	if ended.err != nil {
+		t.Fatal(ended.err)
+	}
+	if marks, err := ended.child.(*harnessAgent).run.Marks(); err != nil || marks&HarnessMarkPrivate == 0 {
+		t.Fatalf("the writer's marks are %v, %v", marks, err)
+	}
+	queue.stateLock.Lock()
+	defer queue.stateLock.Unlock()
+	if len(queue.active) != 0 {
+		t.Fatalf("%d calls still hold keys", len(queue.active))
 	}
 }
 

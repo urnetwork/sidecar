@@ -596,6 +596,53 @@ func TestDaemonBuildsAFollowedNetworksBridgeWithoutTun(t *testing.T) {
 	}
 }
 
+// A device that joins its network's own store follows it with another follower, the first one closed with its clients
+// (NET-1 on a NAS's store). The bridge built over the first is then retired with its component, its tun and its filer,
+// and the network's next one is built over the follower that stands now, the tun up again over it.
+func TestDaemonRebuildsABridgeWhoseFollowerWasReplaced(t *testing.T) {
+	world := newTestUrFollowWorldFollowing(t, 1)
+	network := world.networks[0]
+	networkId := network.NetworkId()
+	running := world.host(network, nil)
+	world.saveBlock(network, 80)
+	first := world.awaitFollowBuilt(network)
+	world.awaitEnforcing(first)
+	if _, err := world.bridges.tunUp(networkId, running, nil); err != nil {
+		t.Fatal(err)
+	}
+	previous := running.ConfigFollower()
+	args := urConfigFollowerArgs(running, func(follower *sidecar.SidecarConfigFollower) { world.bridges.follow(running, follower) }, sidecar.NewNoopLogger())
+	previous.Close()
+	start, err := args.PrepareStoreJoin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// between the two the network has no bridge to file or to route with, and says so
+	if _, err := world.bridges.bridgeNetwork(networkId, running); !errors.Is(err, errUrBridgeUnwired) || world.bridges.tunStatus() != nil {
+		t.Fatalf("a bridge without a follower: %v, its tun %+v", err, world.bridges.tunStatus())
+	}
+	func() {
+		world.system.stateLock.Lock()
+		defer world.system.stateLock.Unlock()
+		// the first device closed with its tun
+		world.system.iface = newTestTunInterface()
+	}()
+	if err := start(); err != nil {
+		t.Fatal(err)
+	}
+	second := world.awaitFollowBuilt(network)
+	if second == first || second.follower == previous || second.follower != running.ConfigFollower() {
+		t.Fatal("the bridge still follows the closed follower")
+	}
+	world.awaitEnforcing(second)
+	if status := world.bridges.tunStatus(); status == nil || status.NetworkId != networkId {
+		t.Fatalf("the tun over the new bridge is %+v", status)
+	}
+	if held, err := world.bridges.bridgeNetwork(networkId, running); err != nil || held != second {
+		t.Fatalf("the bridge held: %v, the new one %t", err, held == second)
+	}
+}
+
 // A network whose follower refused its log, an invite's anchor naming another genesis than api serves, has no bridge:
 // ur status and ur tun say why, naming the refusal rather than an unwired daemon, and ur tun opens nothing; the other
 // network's tun comes up over its own follower (CORE-M6-01).

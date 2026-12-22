@@ -163,6 +163,8 @@ message ForwardingHandOff {
   Pending pending = 1; bytes key_set_id = 2; bytes forward_client_id = 3; string forward_client_jwt = 4;
   int64 strict_exp_ms = 5; bytes config_repo_id = 6; bytes config_group_id = 7; bytes signed_delegation = 8;
   AuthPin delegation_at = 9;
+  // §12.9's zones for the component's own names (owner decisions 85, 197)
+  repeated string name_zones = 10;
 }
 
 // sidecar/protocol/bridge/bridge.proto

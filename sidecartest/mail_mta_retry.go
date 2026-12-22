@@ -59,6 +59,9 @@ type RetryingMtaSettings struct {
 	Clock Clock
 	// its resolver, such as FakeValidatingResolver.Resolve
 	Resolve func(ctx context.Context, name string, rrtype uint16) (*dns.Msg, error)
+	// The address records it asks an MX host for, in the order it tries them: one type for a server with an address of
+	// one family, which cannot reach the other.
+	AddressTypes []uint16
 	// Opens a connection to an MX at port 25, with whatever goes ahead of the sender's bytes already sent.
 	Dial func(ctx context.Context, mxHost string, address netip.AddrPort) (net.Conn, error)
 	// Fetches policies at https://mta-sts.<domain>, checking the certificate. nil reads none.
@@ -89,6 +92,7 @@ func DefaultRetryingMtaSettings() *RetryingMtaSettings {
 		Resolve: func(ctx context.Context, name string, rrtype uint16) (*dns.Msg, error) {
 			return nil, fmt.Errorf("%w: resolving %s", ErrRetryingMtaUnscripted, name)
 		},
+		AddressTypes: []uint16{dns.TypeA, dns.TypeAAAA},
 		Dial: func(ctx context.Context, mxHost string, address netip.AddrPort) (net.Conn, error) {
 			return nil, fmt.Errorf("%w: dialing %s at %s", ErrRetryingMtaUnscripted, mxHost, address)
 		},
@@ -437,7 +441,7 @@ func (self *RetryingMta) deliver(ctx context.Context, mail *RetryingMtaMail) ([]
 func (self *RetryingMta) mxAddresses(ctx context.Context, mxHost string, mxSecure bool) ([]netip.Addr, []*dns.TLSA, error) {
 	addresses := []netip.Addr{}
 	addressesSecure := true
-	for _, rrtype := range []uint16{dns.TypeA, dns.TypeAAAA} {
+	for _, rrtype := range self.settings.AddressTypes {
 		records, secure, _, err := self.lookup(ctx, mxHost, rrtype)
 		if err != nil {
 			return nil, nil, err

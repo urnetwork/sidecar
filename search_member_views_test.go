@@ -139,6 +139,50 @@ func TestMemberSearchRecordScanOutlastsASyncThatReadsNothing(t *testing.T) {
 	}
 }
 
+// An erasure takes the run it names from the scan of a vault that has no index, and no other run (NOTICE-14).
+func TestMemberSearchRecordScanKeepsTheRunsAnErasureDoesNotName(t *testing.T) {
+	world := newTestMemberView(t)
+	world.source.syncer = &SearchSync{}
+	entryOf := func(name string, version uint64, state RecordEntryState) (*RecordReadEntry, string) {
+		t.Helper()
+		body, err := proto.Marshal(&protocol.ContextBody{Stage: 1, Harness: "codex", Title: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, err := RecordStreamPath(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entryId, runId := evsTestId(name+" entry"), evsTestId(name+" run")
+		return &RecordReadEntry{
+			LogId: world.repo, EntryId: entryId, Leaf: [32]byte{byte(version)}, State: state, Body: body,
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+				EntryId: entryId.Bytes(), WriterSidecarId: world.writer.Bytes(), RunId: runId.Bytes(), Kind: uint32(RecordKindContext),
+			}},
+			Copies: []*RecordEntryCopy{{StreamSidecarId: world.writer, Version: version, Path: path, TimeMillis: world.now.UnixMilli()}},
+		}, string(indexRunCardName(runId))
+	}
+	kept, keptName := entryOf("kept", 1, RecordEntryLive)
+	other, otherName := entryOf("other", 2, RecordEntryLive)
+	world.log.ordered = []*RecordReadEntry{kept, other}
+	check := func(when string, want ...string) {
+		t.Helper()
+		view, err := world.source.recordScan(t.Context(), world.repo, world.ref, protocol.RepoKind_REPO_KIND_VAULT, world.key)
+		if err != nil || view == nil {
+			t.Fatalf("%s, no scan of the vault: %v", when, err)
+		}
+		if names, err := world.scanned(t.Context(), view); err != nil || !slices.Equal(names, want) {
+			t.Fatalf("%s the scan shows %q, %v, want %q", when, names, err, want)
+		}
+	}
+	check("before the erasure", keptName, otherName)
+	recordEraseEntryWithLock(other)
+	other.State = RecordEntryErased
+	world.log.erasureVersion = 1
+	world.change()
+	check("after the erasure", keptName)
+}
+
 // A scan whose context ends while a sync holds the log gives up with that context's error. It never answers that there
 // is nothing to scan.
 func TestMemberSearchRecordScanGivesUpWithItsContext(t *testing.T) {

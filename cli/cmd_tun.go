@@ -16,8 +16,9 @@
 //	ur tun down                               ends it, removing its routes
 //	ur tun ip [<ip> | auto] [--network=<name>]
 //	                                          shows this host's overlay address and the block, or claims an address in
-//	                                          the block's lower /17, which BridgeFiler.ClaimAddress files; auto waits
-//	                                          for §22.9's browsers check (plan-BRIDGE-small-readings #18, QD-424)
+//	                                          the block's lower /17, which BridgeFiler.ClaimAddress files for a
+//	                                          person alone, never for a process under a harness; auto waits for
+//	                                          §22.9's browsers check (plan-BRIDGE-small-readings #18, QD-424)
 //
 // down is a reading: §17.11 names no spelling for ending the tun, and the daemon holds it until something ends it.
 // Readable addresses and prefixes reach the person's terminal only; the daemon's logs name the network's id alone
@@ -48,12 +49,8 @@ const (
 // What ur tun ip takes for an address the daemon picks.
 const urTunIpAuto = "auto"
 
-// BridgeFiler.ClaimAddress's call (BRIDGE-M4-19), which files this host's BridgeAddress for an address in the
-// network's block: nil until the filer lands, and ur tun ip <ip> refuses.
-var urBridgeClaimAddress func(ctx context.Context, running *sidecar.Sidecar, networkId sidecar.Id, address netip.Addr) error
-
-// ur tun ip <ip> before the filer lands.
-var errUrTunIpUnfiled = errors.New("claiming an address waits for the bridge's filings (BRIDGE-M4-19)")
+// ur tun ip <ip> from under a harness, whose host is addressed by its approved first map alone (rule 3).
+var errUrTunIpHarness = fmt.Errorf("%w: an agent's host gets its address with its first approved map", sidecar.ErrSidecarActMode)
 
 // ur tun ip auto while §22.9's check has not passed.
 var errUrTunIpAuto = errors.New("ur tun ip auto waits for the check that no browser leaks an overlay address " +
@@ -152,10 +149,23 @@ func urTunDaemonMethods(bridges *urBridgeDaemon) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, errors.New("tun.ip takes an address, auto, or none")
 				}
+				if params.Address != "" && urTunUnderHarness(ctx, call) {
+					return nil, errUrTunIpHarness
+				}
 				return urTunIp(ctx, bridges, call.NetworkId, call.Sidecar, params.Address)
 			},
 		},
 	}
+}
+
+// Whether call comes from an MCP session, a hook or a process under a harness, true where nothing can tell. A variable
+// so a test's call, which has no process, may say.
+var urTunUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) bool {
+	if call.Hello == nil || call.Hello.Mode == sidecar.DaemonModeMcp || call.Hello.Mode == sidecar.DaemonModeHook {
+		return true
+	}
+	pid := urCallPid(call)
+	return call.Sidecar == nil || pid <= 0 || call.Sidecar.HarnessAncestor(ctx, pid)
 }
 
 // Shows the network's block and this host's overlay addresses, or claims address, "auto" refused while its check has
@@ -185,7 +195,7 @@ func urTunIp(ctx context.Context, bridges *urBridgeDaemon, networkId sidecar.Id,
 			return nil, errUrTunIpAuto
 		}
 		// an assignment the daemon picks is the filer's, which allocates from the log (AllocateBridgeAddress)
-		return nil, errUrTunIpUnfiled
+		return urTunClaim(ctx, network, running, netip.Addr{}, reply)
 	}
 	claimed, err := netip.ParseAddr(address)
 	if err != nil || !claimed.Is4() {
@@ -197,13 +207,25 @@ func urTunIp(ctx context.Context, bridges *urBridgeDaemon, networkId sidecar.Id,
 	if err := urTunCheckClaim(status.Block, claimed); err != nil {
 		return nil, err
 	}
-	if urBridgeClaimAddress == nil {
-		return nil, errUrTunIpUnfiled
-	}
-	if err := urBridgeClaimAddress(ctx, running, networkId, claimed); err != nil {
+	return urTunClaim(ctx, network, running, claimed, reply)
+}
+
+// Files the claim with the network's filer, at address or, invalid, at the allocator's draw, and puts the address the
+// log then holds in reply.
+func urTunClaim(ctx context.Context, network *urBridgeNetwork, running *sidecar.Sidecar, address netip.Addr, reply *urTunIpReply) (*urTunIpReply, error) {
+	config, err := urBridgeConfigOf(ctx, network, running)
+	if err != nil {
 		return nil, err
 	}
-	reply.Claimed = claimed.String()
+	claimer, ok := config.Filer.(urListenersClaimer)
+	if !ok {
+		return nil, errUrBridgeUnwired
+	}
+	filing, err := claimer.ClaimAddress(ctx, &sidecar.BridgeFileOrigin{Act: sidecar.SidecarActUnconfirmed}, address)
+	if err != nil {
+		return nil, err
+	}
+	reply.Claimed = filing.Address.String()
 	return reply, nil
 }
 
