@@ -81,6 +81,13 @@
 //     so a test holds that the check read the closed month's bill and asked the seller nothing else.
 //   - enclave.go, FakeScriptedEnclaveProvider: the reference adapter's VM side with independent scripts for each
 //     incarnation, opaque evidence documents, a fixture clock, and a call trace.
+//   - git_host*.go, FakeGitHost: a git host over HTTPS a real git client clones from and pushes to (§36, §41, §42),
+//     bare repositories that the machine's own git serves, answering as Forgejo at git.example and as GitHub at
+//     github.example, or as GitLab or Bitbucket: pull requests and reviews, branch protection, workflow runs whose jobs
+//     a test's functions decide, archives and comparisons, tokens with scopes. Every request and every ref pushed is
+//     logged with whose token made it, faults count where they acted, and a call it doesn't serve is a named error.
+//     git_host_reach.go lists how a client reaches it: the product's egress, a real git client's environment, a
+//     listener in another network.
 //   - web.go and web_resolver.go, FakeWeb: the web a fetch reaches (§22.4), named sites over HTTP and HTTPS under a test
 //     authority on two loopback listeners, a resolver map with an answer sequence per name (DNS rebinding among them)
 //     and a name for each class of §22.4's address corpus, redirects into private space, robots.txt variants,
