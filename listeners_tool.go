@@ -135,7 +135,7 @@ func listenersToolToken(text string, settings *ListenersSettings) (string, bool)
 			return "", false
 		}
 	}
-	if listenersMarkerPattern.MatchString(text) {
+	if listenersMarkerPattern().MatchString(text) {
 		return "", false
 	}
 	return text, true

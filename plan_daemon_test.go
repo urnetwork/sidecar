@@ -56,6 +56,7 @@ func TestPlanControlErrorSaysWhatTheCompanyAnswered(t *testing.T) {
 	for _, c := range []struct{ err, want error }{
 		{planRefusal(PlanCodeNotAllowed, PlanIdGrok, secret, "a tier"), ErrPlanTierRefused},
 		{planRefusal(PlanCodeUnreachable, PlanIdGrok, secret, "no answer"), ErrPlanSigninUnanswered},
+		{fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless), ErrPlanSigninUnkept},
 		{fmt.Errorf("%w: another", ErrPlanAccountMismatch), ErrPlanAccountMismatch},
 		{planRefusal(PlanCodeOff, PlanIdGrok, secret, "off"), ErrPlanSigninRefused},
 	} {

@@ -46,6 +46,9 @@ type EnrolledDirectInferTestArgs struct {
 	// settle route, its charge checked as the device checks it, in place of
 	// Settlement.
 	SettleAtBroker bool
+	// Set by a caller from before the router read the member's
+	// harness.cache_longer choice in every case, as the release's does.
+	CacheLonger bool
 	// The production TEE path over private evidence hosts, in TeePath's place
 	// (infer_tee_path_testhooks.go).
 	Tee *EnrolledTeeInferTestArgs
@@ -61,6 +64,8 @@ type EnrolledDirectInferTest struct {
 	Broker      *ComputeServiceClient
 	Disclosures *ComputeDisclosureRegistry
 	Acks        *ComputeDisclosureAcks
+	// The calls that still settle at the broker, under SettleAtBroker.
+	Settlements *InferDirectSettlementKeeper
 	device      *Sidecar
 	attest      *ComputeAttest
 	shares      *inferCacheShareBook
@@ -90,7 +95,7 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	}
 	broker := &enrolledDirectInferTestBroker{client: client}
 	catalog, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
-		Ctx: device.ctx, Fetcher: broker, Policy: args.Policy.PolicyCurrent,
+		Ctx: device.ctx, Fetcher: broker, Policy: args.Policy.PolicyCurrent, PolicyNow: args.Policy.Now,
 		Settings: settings, Clock: clock, Log: device.log,
 	})
 	if err != nil {
@@ -115,6 +120,7 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		sources.Marks = args.Marks
 	}
 	settlement := args.Settlement
+	var settlements *InferDirectSettlementKeeper
 	if args.SettleAtBroker {
 		if settlement != nil {
 			return nil, errors.New("direct inference fixture settles at the broker or in the test, not both")
@@ -126,7 +132,7 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		if err != nil {
 			return nil, err
 		}
-		settlement = keeper
+		settlement, settlements = keeper, keeper
 	}
 	direct := &InferDirectPathArgs{
 		Settings: settings, Broker: broker, Gate: args.Policy,
@@ -184,7 +190,7 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		router.setLocalEngine(args.Engine)
 	}
 	return &EnrolledDirectInferTest{
-		Router: router, Broker: client, Disclosures: registry, Acks: acks,
+		Router: router, Broker: client, Disclosures: registry, Acks: acks, Settlements: settlements,
 		device: device, attest: &ComputeAttest{store: args.PolicyStore, gate: args.Policy}, shares: shares,
 	}, nil
 }

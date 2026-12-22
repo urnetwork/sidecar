@@ -32,7 +32,7 @@ var followed = []uint32{
 	unix.SYS_OPENAT, unix.SYS_OPENAT2, unix.SYS_READLINKAT, unix.SYS_FSTATAT, unix.SYS_FSTAT, unix.SYS_STATX, unix.SYS_UTIMENSAT, unix.SYS_GETDENTS64,
 	unix.SYS_EXECVE, unix.SYS_EXECVEAT, unix.SYS_BIND, unix.SYS_CONNECT, unix.SYS_PRCTL, unix.SYS_IO_URING_SETUP,
 	unix.SYS_GETUID, unix.SYS_GETEUID, unix.SYS_GETGID, unix.SYS_GETEGID, unix.SYS_GETRESUID, unix.SYS_GETRESGID, unix.SYS_GETGROUPS,
-	unix.SYS_SETUID, unix.SYS_SETGID, unix.SYS_SETREUID, unix.SYS_SETREGID, unix.SYS_SETRESUID, unix.SYS_SETRESGID, unix.SYS_SETFSUID, unix.SYS_SETFSGID, unix.SYS_SETGROUPS,
+	unix.SYS_SETUID, unix.SYS_SETGID, unix.SYS_SETREUID, unix.SYS_SETREGID, unix.SYS_SETRESUID, unix.SYS_SETRESGID, unix.SYS_SETFSUID, unix.SYS_SETFSGID, unix.SYS_SETGROUPS, unix.SYS_GETSOCKOPT,
 }
 
 // Those that read the wall clock, followed where the computer's differs.
@@ -89,7 +89,7 @@ func (self *supervisor) start(start *launch) error {
 	defer door.Close()
 	defer knock.Close()
 	clock := "none"
-	if self.computer.offset != 0 {
+	if self.computer.clocked {
 		clock = "clock"
 	}
 	attributes := &syscall.ProcAttr{Dir: start.dir, Env: start.env, Sys: &syscall.SysProcAttr{Setsid: true, Setctty: start.terminal}}
@@ -108,7 +108,7 @@ func (self *supervisor) start(start *launch) error {
 		syscall.Wait4(pid, nil, 0, nil)
 		return fmt.Errorf("%w: following a program: %w", ErrUnsupported, errno)
 	}
-	self.add(&follower{thread: pid, process: pid, parent: os.Getpid(), memory: &memory{}, program: &program{}})
+	self.add(&follower{thread: pid, process: pid, parent: os.Getpid(), memory: &memory{}, program: &program{account: start.account}})
 	_, err = knock.Write([]byte{1})
 	return err
 }

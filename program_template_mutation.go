@@ -24,7 +24,9 @@ type templateMutant struct {
 }
 
 // Read a complete mutation report. Missing fields and unknown outcomes cannot
-// become a clean run. PIT emits XML, the mutation testing report uses JSON.
+// become a clean run. PIT emits XML, StrykerJS the mutation testing report, and
+// Gremlins and cargo-mutants JSON of their own, empty where a change has no line
+// to mutate.
 func templateReadMutants(reader string, data []byte) ([]templateMutant, error) {
 	var mutants []templateMutant
 	switch reader {
@@ -76,46 +78,57 @@ func templateReadMutants(reader string, data []byte) ([]templateMutant, error) {
 				mutants = append(mutants, templateMutant{File: file, Line: item.Location.Start.Line, Id: item.Id, Status: item.Status})
 			}
 		}
+	case "gremlins":
+		var err error
+		if mutants, err = templateGremlinsMutants(data); err != nil {
+			return nil, err
+		}
+	case "cargo-mutants":
+		var err error
+		if mutants, err = templateCargoMutants(data); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, errTemplateReport
 	}
-	seen := map[string]bool{}
 	for i, mutant := range mutants {
 		if !templatePath(mutant.File) || mutant.Line <= 0 || mutant.Id == "" || !programPlainText(mutant.Id, false) {
 			return nil, errTemplateReport
 		}
-		key := fmt.Sprintf("%s:%d", mutant.File, mutant.Line)
-		if seen[key] {
-			return nil, errTemplateReport
-		}
-		seen[key] = true
-		switch strings.ToLower(mutant.Status) {
-		case "killed":
+		switch strings.ToLower(strings.NewReplacer(" ", "", "_", "").Replace(mutant.Status)) {
+		case "killed", "caughtmutant", "timedout", "timeout":
+			// a mutant that never ends was seen by its tests
 			mutants[i].Status = "killed"
-		case "survived":
+		case "survived", "lived", "missedmutant":
 			mutants[i].Status = "survived"
-		case "no_coverage", "nocoverage":
+		case "nocoverage", "notcovered":
 			mutants[i].Status = "uncovered"
+		case "ignored", "skipped", "notviable", "nonviable", "unviable", "compileerror", "runtimeerror":
+			mutants[i].Status = "untested"
 		default:
 			return nil, errTemplateReport
 		}
 	}
-	if len(mutants) == 0 {
+	if len(mutants) == 0 && reader != "gremlins" && reader != "cargo-mutants" {
 		return nil, errTemplateReport
 	}
 	return mutants, nil
 }
 
-// Uncovered lines cannot count as surviving covered mutants or as kills.
+// The survivors, one a line at most however many mutants a tool makes there
+// (§41.16). Uncovered lines cannot count as surviving covered mutants or as kills.
 func templateMutantFindings(reader string, data []byte) ([]string, error) {
 	mutants, err := templateReadMutants(reader, data)
 	if err != nil {
 		return nil, err
 	}
 	var findings []string
+	reported := map[string]bool{}
 	for _, mutant := range mutants {
-		if mutant.Status == "survived" {
-			findings = append(findings, fmt.Sprintf("%s:%d %s", mutant.File, mutant.Line, mutant.Id))
+		place := fmt.Sprintf("%s:%d", mutant.File, mutant.Line)
+		if mutant.Status == "survived" && !reported[place] {
+			reported[place] = true
+			findings = append(findings, place+" "+mutant.Id)
 		}
 	}
 	return findings, nil
@@ -124,6 +137,8 @@ func templateMutantFindings(reader string, data []byte) ([]string, error) {
 // An independently executed candidate regression test. Coverage change is
 // reported even when it is zero. No equivalent mutant may acquire a test.
 type ProgramTemplateMutantTest struct {
+	// Its name in the suite's report.
+	Test           string
 	Built          bool
 	Passes         [5]bool
 	FailedOnMutant bool
@@ -136,6 +151,33 @@ type ProgramTemplateMutantTest struct {
 // All five unchanged runs must pass, not merely the last one.
 func (self ProgramTemplateMutantTest) accepted() bool {
 	return self.Built && !slices.Contains(self.Passes[:], false) && self.FailedOnMutant && self.Asserts && !self.Duplicate && !self.Equivalent
+}
+
+// The candidate's tests that the base suite lacks, sorted.
+func templateNewTests(base, candidate []*templateMachineReport) []string {
+	names := map[string]bool{}
+	for i, report := range candidate {
+		if report == nil || i >= len(base) || base[i] == nil {
+			continue
+		}
+		for name := range report.tests {
+			if _, exists := base[i].tests[name]; !exists {
+				names[name] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(names))
+}
+
+// A test for a surviving mutant passes on unchanged code (§41.16), so what
+// proves it is the mutant it fails on, never a failure on the base.
+func (self ProgramTemplateFinishEvidence) checkNewTests(names []string) error {
+	for _, name := range names {
+		if !slices.ContainsFunc(self.Mutants, func(test ProgramTemplateMutantTest) bool { return test.Test == name }) {
+			return fmt.Errorf("new test %s has no mutant it fails on", name)
+		}
+	}
+	return nil
 }
 
 // Keep the exact weekly score as counts to avoid rounding down a regression.

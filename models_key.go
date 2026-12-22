@@ -36,6 +36,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The key's name in the harness config's object.
@@ -750,6 +751,8 @@ type sidecarModels struct {
 	store *MemberHarnessConfig
 	// The same member's enclave settings, with a separate alarm record.
 	enclaves *EnclaveSettingsStore
+	// one filing of the member's vault at a time
+	vaultLock sync.Mutex
 }
 
 // Registers the component, from this file (compute_sidecar.go).
@@ -784,6 +787,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			}
 			return client.Repo(repoId)
 		},
+		FileVault: self.fileVault,
 		Alarm: func(alarm *RecordAlarm) {
 			logId := alarm.LogId
 			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventRecordAlarm, RepoId: &logId, SidecarId: alarm.SidecarId, RecordAlarm: alarm.Reason})
@@ -811,6 +815,42 @@ func (self *sidecarModels) authority() (MemberHarnessConfigAuthority, error) {
 		return nil, fmt.Errorf("%w: no config follower", ErrHarnessConfigUnavailable)
 	}
 	return NewMemberHarnessConfigAuthority(authority.client.State())
+}
+
+// Files the member's vault from this device, or finds the one another device filed first (record_vault.go). Its journal
+// is the record's, which resumes a filing that was cut short.
+func (self *sidecarModels) fileVault(ctx context.Context) error {
+	self.vaultLock.Lock()
+	defer self.vaultLock.Unlock()
+	authority, ok := self.sidecar.authority().(*ConfigAuthority)
+	client, identity := self.sidecar.EvsClient(), self.sidecar.Identity()
+	if !ok || client == nil || identity == nil {
+		return fmt.Errorf("%w: no config follower or no evs client", ErrHarnessConfigUnavailable)
+	}
+	store, err := self.sidecar.LocalStore().Directory(recordComponentName, recordComponentName)
+	if err != nil {
+		return err
+	}
+	vault, err := NewRecordVault(&RecordVaultArgs{
+		SidecarId: identity.SidecarId, Client: client, Authority: self, Store: store,
+		Clock: self.sidecar.settings.ClockOrReal(), Settings: self.settings.Vault,
+		Auth: func() RecordAuthView { return NewRecordAuthView(authority.client.State()) },
+	})
+	if err != nil {
+		return err
+	}
+	_, err = vault.Ensure(ctx)
+	return err
+}
+
+// RecordVaultAuthority: a consented device of the member that is not read_only, which approval-capable says.
+func (self *sidecarModels) VaultCreator(sidecarId Id, memberId Id) bool {
+	authority, err := self.authority()
+	if err != nil {
+		return false
+	}
+	owner, member := authority.Member(sidecarId)
+	return member && owner == memberId && authority.ApprovalCapable(sidecarId)
 }
 
 // The Sidecar's models component.

@@ -42,7 +42,9 @@ type harnessOpenRun struct {
 	PlanFirst     bool   `json:"plan_first,omitempty"`
 	SingleAttempt bool   `json:"single_attempt,omitempty"`
 	// Person-approved options survive a restart. An imported tool command cannot supply them.
-	Mentor                  string         `json:"mentor,omitempty"`
+	Mentor string `json:"mentor,omitempty"`
+	// The agent's card switches Mentor. A record without it keeps its pairing until the next run.
+	CardMentor              bool           `json:"card_mentor,omitempty"`
 	MentorLabelAcknowledged bool           `json:"mentor_label_acknowledged,omitempty"`
 	Fallback                string         `json:"fallback,omitempty"`
 	Test                    string         `json:"test,omitempty"`
@@ -320,7 +322,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 		return
 	}
 	run := &harnessOpenRun{AgentId: agent.id, Task: agent.spec.Task, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
-		Mentor: agent.pairedMentor(), MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged, Fallback: agent.spec.Fallback, Test: agent.spec.Test,
+		Mentor: agent.pairedMentor(), CardMentor: agent.cardMentor, MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged, Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
 		PromptProgram: agent.promptProgram != nil}
@@ -619,6 +621,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		harness:      self,
 		id:           open.AgentId,
 		statusCardId: open.StatusCardId,
+		cardMentor:   open.CardMentor,
 		name:         open.Name,
 		spec:         spec,
 		profile:      profile,

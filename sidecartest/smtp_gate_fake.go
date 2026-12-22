@@ -8,6 +8,7 @@
 package sidecartest
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"sync"
@@ -27,7 +28,9 @@ type FakeSmtpGate struct {
 	breaker                 *smtpedgeservice.SmtpBreakerState
 	communityLimits         *sidecar.QuotaLimits
 	networkIdLoadAsks       map[sidecar.Id]int
-	opCounts                map[string]int
+	// what Reread loads, for a network whose facts in memory are old
+	networkIdNextFacts map[sidecar.Id]*smtpedgeservice.SmtpGateFacts
+	opCounts           map[string]int
 }
 
 // Nothing loaded.
@@ -36,6 +39,7 @@ func NewFakeSmtpGate() *FakeSmtpGate {
 		networkIdFacts:          map[sidecar.Id]*smtpedgeservice.SmtpGateFacts{},
 		networkIdSidecarIdSends: map[sidecar.Id]map[sidecar.Id]sidecar.AclDecision{},
 		networkIdLoadAsks:       map[sidecar.Id]int{},
+		networkIdNextFacts:      map[sidecar.Id]*smtpedgeservice.SmtpGateFacts{},
 		opCounts:                map[string]int{},
 	}
 }
@@ -46,6 +50,35 @@ func (self *FakeSmtpGate) SetFacts(networkId sidecar.Id, facts *smtpedgeservice.
 	defer self.stateLock.Unlock()
 	kept := *facts
 	self.networkIdFacts[networkId] = &kept
+}
+
+// Makes the facts in memory old: the next Reread loads next in their place, nil being a load that failed.
+func (self *FakeSmtpGate) SetNextFacts(networkId sidecar.Id, next *smtpedgeservice.SmtpGateFacts) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if next != nil {
+		kept := *next
+		next = &kept
+	}
+	self.networkIdNextFacts[networkId] = next
+}
+
+// See smtpedgeservice.SmtpGate: memory's facts are fresh but after SetNextFacts.
+func (self *FakeSmtpGate) Reread(ctx context.Context, networkId sidecar.Id, maxAge time.Duration) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.opCounts["Reread"] += 1
+	next, ok := self.networkIdNextFacts[networkId]
+	if !ok {
+		return false
+	}
+	delete(self.networkIdNextFacts, networkId)
+	if next == nil {
+		delete(self.networkIdFacts, networkId)
+		return true
+	}
+	self.networkIdFacts[networkId] = next
+	return true
 }
 
 // Loads whether the sidecar holds mail_send in the network, which also loads the network's state.

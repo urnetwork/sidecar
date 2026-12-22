@@ -94,6 +94,13 @@ func (self *testComputeHost) SealActionDetail5(ctx context.Context, clear *proto
 	return NewSealedCanonicalAction5(clear, detail, evsTestRepoKey(evsTestId("compute config repo"), 1), self.networkId, cryptorand.Reader)
 }
 
+// Opens a detail it sealed.
+func (self *testComputeHost) OpenActionDetail5(action *StoredCanonicalAction) (*protocol.CanonicalActionDetail5, error) {
+	return OpenCanonicalActionDetail5(action, self.networkId, func(generation uint64) *EvsRepoKey {
+		return evsTestRepoKey(evsTestId("compute config repo"), generation)
+	})
+}
+
 // What the gate saw.
 func (self *testComputeHost) authorized() []*SidecarAction {
 	self.stateLock.Lock()
@@ -1099,6 +1106,7 @@ func TestComputeClientRefusesAnswersOutOfShape(t *testing.T) {
 	}{
 		{name: "no state", route: "GET /compute/balance", answer: `{"available_nano_usd":1,"held_nano_usd":0,"balance_nano_usd":1,"version":1,"may_buy":true,"sales_open":true,"update_time_ms":1}`},
 		{name: "a state no one names", route: "GET /compute/balance", answer: testComputeBalanceBody("frozen", 1, "")},
+		{name: "a month due with no price", route: "GET /compute/balance", answer: testComputeBalanceBody(ComputeAccountStateActive, 1, `,"months_due":[{"enclave_id":"01935f00-0000-7000-8000-00000000002e","need_nano_usd":0,"period_end_ms":1795786200000}]`)},
 		{name: "a negative hold", route: "GET /compute/balance", answer: strings.Replace(testComputeBalanceBody(ComputeAccountStateActive, 1, ""), `"held_nano_usd":250000000`, `"held_nano_usd":-1`, 1)},
 		{name: "an off reason in prose", route: "GET /compute/balance", answer: testComputeBalanceBody(ComputeAccountStateActive, 1, `,"auto_renew":{"threshold":{"on":false,"off_reason":"Your card was declined."}}`)},
 		{name: "a url to another host", route: "POST /compute/checkout", answer: `{"url":"https://checkout.example/pay","expire_time_ms":1}`,

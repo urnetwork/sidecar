@@ -713,6 +713,53 @@ func TestSmtpSenderHoldsACnameDomainsFirstSendUntilTheDomainAnswers(t *testing.T
 	}
 }
 
+// Through the sender: a device's first send under URnetwork's root publishes the selector and holds before any edge
+// stream, for DkimServeRetryTimeout alone, while the root's name servers have not loaded it and while only one of them
+// has; served by both, the retry sends it signed.
+func TestSmtpSenderHoldsAHostedDomainsFirstSendUntilItsZoneServesTheSelector(t *testing.T) {
+	publisher := newTestDkimAnswerPublisher()
+	var served []string
+	var servedErr error
+	world := newTestSenderWorld(t, &testSenderOptions{
+		dkim: func(_ *sidecartest.FakeMailZone, clock *sidecartest.FakeClock, settings *sidecar.SmtpSenderSettings) *sidecar.SmtpDkimKeys {
+			keys := sidecar.NewSmtpDkimKeys(newTestMemorySecrets(), publisher, settings, clock, nil)
+			keys.SetAuthorityForTest(testDkimAnswerRoot, func(context.Context, string, uint16) ([]string, error) {
+				return served, servedErr
+			})
+			return keys
+		},
+	})
+	message := world.message([]string{"bob@" + testTlsDomain}, nil, "A body line.\r\n")
+	checkHeld := func(step string) {
+		t.Helper()
+		held := testDomainOutcome(t, world.send(message), testTlsDomain)
+		if held.Outcome != sidecar.SmtpOutcomeDeferred || held.RetryAfter != world.settings.DkimServeRetryTimeout {
+			t.Fatalf("%s: %+v, want it held for %s", step, held, world.settings.DkimServeRetryTimeout)
+		}
+		if world.stub.DialCount() != 0 || len(world.mx.Transactions()) != 0 {
+			t.Fatalf("%s: %d edge dials, %d transactions", step, world.stub.DialCount(), len(world.mx.Transactions()))
+		}
+		world.tls.clock.Advance(held.RetryAfter)
+	}
+	checkHeld("neither name server serves the selector")
+	servedErr = sidecar.ErrMailRecordsApproval
+	checkHeld("one name server serves the selector")
+
+	calls := publisher.callList()
+	if len(calls) == 0 || len(calls[0].Publish) != 1 {
+		t.Fatalf("calls %+v", calls)
+	}
+	selector := calls[0].Publish[0].Selector
+	served, servedErr = []string{publisher.record(t, selector)}, nil
+	if sent := testDomainOutcome(t, world.send(message), testTlsDomain); sent.Outcome != sidecar.SmtpOutcomeSent {
+		t.Fatalf("the retry: %+v", sent)
+	}
+	transactions := world.mx.Transactions()
+	if len(transactions) != 1 || !bytes.Contains(transactions[0].Message, []byte("s="+selector+";")) {
+		t.Fatalf("the message as taken does not sign under %s: %+v", selector, transactions)
+	}
+}
+
 // A domain that never answers holds the first send to the message's give-up time, never signing under the selector
 // nor dialing the edge, and the message then fails with a DSN saying the domain does not publish the device's key.
 func TestSmtpSenderGivesUpOnACnameDomainThatNeverAnswers(t *testing.T) {

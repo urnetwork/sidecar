@@ -1,19 +1,20 @@
 //go:build !js
 
 // FakeGitHost's CI (git_host.go; DESIGN-COMPUTE §41.6, §41.12, §41.15). The workflow files a commit holds, under
-// .github/workflows or .forgejo/workflows, make the runs: a push starts those on push, a pull request those on
-// pull_request, from the head's own files, and ScheduleCi those on schedule. Nothing here runs a step: a job's outcome is
-// its script's (ScriptCi), a function of the test's that is given the job as the file wrote it, its needs' outcomes, the
-// commit's files and the paths changed, and may check the tree out and run what it likes, or FakeGitCiShell, which runs
-// the job's own steps. A job no script decides fails,
-// and Err names it.
+// .github/workflows or .forgejo/workflows, make the runs: a branch's push starts those on push, a pull request opened,
+// moved or opened again those on pull_request, from the head's own files, and ScheduleCi those on schedule. A pull
+// request's jobs run on its head, as Forgejo documents, where GitHub merges that with the base first. Nothing here runs
+// a step: a job's outcome is its script's (ScriptCi), a function of the test's that is given the job as the file wrote
+// it, its needs' outcomes, the commit's files and the paths changed, and may check the tree out and run what it likes,
+// or FakeGitCiShell, which runs the job's own steps. A job no script decides fails, and Err names it.
 //
-// Jobs run at once, each once its needs have ended, so a script that waits holds its job in progress. A job whose needs
-// did not all pass is skipped unless its if says always(), as is one whose if is false; branch and path filters on the
-// trigger are kept, and a commit whose message says [skip ci] starts nothing on a push or a pull request, nor does the
-// history a test gives (a repository's first commit, AddMergedPull). Each job is a check run on the commit, with its script's log and notes, beside the statuses others
-// post (SetStatus). A run can be run again (RerunCi), each time a new attempt. A matrix and a reusable workflow are not
-// read: such a job is one no script decides.
+// Jobs run at once, each once its needs have ended, so a script that waits holds its job in progress. A job runs where
+// its if says so (fakeGitCiCondition), which without one is where all it needs passed, and is skipped elsewhere; the
+// trigger's types, branches, tags and paths are kept, and a commit whose message says [skip ci] starts nothing on a
+// push or a pull request, nor does the history a test gives (a repository's first commit, AddMergedPull). Each job is a
+// check run on the commit, with its script's log and notes, beside the statuses others post (SetStatus). A run can be
+// run again (RerunCi), each time a new attempt. A matrix, a reusable workflow and a condition past those the fake reads
+// make a job that no script decides. A pushed tag starts nothing.
 //
 // Safe for concurrent use.
 
@@ -30,6 +31,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -78,6 +80,8 @@ type FakeGitCiResult struct {
 	Title       string
 	Summary     string
 	Annotations []*FakeGitAnnotation
+	// What needs.<job>.outputs.<name> reads in the jobs that need this one.
+	Outputs map[string]string
 }
 
 // One step as the workflow file writes it.
@@ -88,6 +92,8 @@ type FakeGitCiStep struct {
 	If   string            `yaml:"if"`
 	With map[string]any    `yaml:"with"`
 	Env  map[string]string `yaml:"env"`
+	// What else the file says of it, by key.
+	Other map[string]any `yaml:",inline"`
 }
 
 // One job a script decides.
@@ -109,8 +115,11 @@ type FakeGitCiJob struct {
 	Steps        []FakeGitCiStep
 	// The workflow's env and the job's over it.
 	Env map[string]string
-	// Its needs' outcomes by job id.
-	Needs map[string]string
+	// What else the file says of the job, by key, the workflow's defaults among it.
+	Other map[string]any
+	// Its needs' outcomes by job id, and the outputs of each.
+	Needs       map[string]string
+	NeedOutputs map[string]map[string]string
 	// 1 for a run's first.
 	Attempt int
 
@@ -224,6 +233,8 @@ type fakeGitWorkflow struct {
 	On   yaml.Node                 `yaml:"on"`
 	Env  map[string]string         `yaml:"env"`
 	Jobs map[string]fakeGitCiNamed `yaml:"jobs"`
+	// what every job's own defaults are laid over
+	Defaults any `yaml:"defaults"`
 }
 
 type fakeGitCiNamed struct {
@@ -235,10 +246,15 @@ type fakeGitCiNamed struct {
 	// a matrix, and a job of another workflow's, neither of which the fake reads
 	Strategy yaml.Node `yaml:"strategy"`
 	Uses     string    `yaml:"uses"`
+
+	Other map[string]any `yaml:",inline"`
 }
 
 // A trigger's filters.
 type fakeGitCiFilter struct {
+	Types          []string `yaml:"types"`
+	Tags           []string `yaml:"tags"`
+	TagsIgnore     []string `yaml:"tags-ignore"`
 	Branches       []string `yaml:"branches"`
 	BranchesIgnore []string `yaml:"branches-ignore"`
 	Paths          []string `yaml:"paths"`
@@ -272,11 +288,17 @@ func (self *fakeGitWorkflow) startsOn(event string) (*fakeGitCiFilter, bool, err
 	return filter, true, node.Decode(filter)
 }
 
-// Whether name matches one of a filter's patterns: * within a folder's name, ** across them.
+// Whether name matches a filter's patterns: * within a folder's name, ** across them, and a pattern after ! taking back
+// what those before it matched.
 func fakeGitCiMatches(patterns []string, name string) bool {
-	return slices.ContainsFunc(patterns, func(pattern string) bool {
-		return fakeGitGlob(strings.Split(pattern, "/"), strings.Split(name, "/"))
-	})
+	matched := false
+	for _, pattern := range patterns {
+		bare, takesBack := strings.CutPrefix(pattern, "!")
+		if fakeGitGlob(strings.Split(bare, "/"), strings.Split(name, "/")) {
+			matched = !takesBack
+		}
+	}
+	return matched
 }
 
 func fakeGitGlob(pattern []string, name []string) bool {
@@ -298,8 +320,26 @@ func fakeGitGlob(pattern []string, name []string) bool {
 	return matched && fakeGitGlob(pattern[1:], name[1:])
 }
 
+// The pull request actions a trigger that names none starts on.
+var fakeGitCiPullActions = []string{"opened", "synchronize", "reopened"}
+
 // Whether a run's trigger passes the filter, given the branch it is for and the paths it changed.
-func (self *fakeGitCiFilter) passes(branch string, changed []string) bool {
+func (self *fakeGitCiFilter) passes(trigger *fakeGitCiTrigger, branch string, changed []string) bool {
+	switch trigger.event {
+	case FakeGitCiPullRequest:
+		types := self.Types
+		if types == nil {
+			types = fakeGitCiPullActions
+		}
+		if !slices.Contains(types, trigger.action) {
+			return false
+		}
+	case FakeGitCiPush:
+		// a filter of tags alone takes no branch
+		if 0 < len(self.Tags)+len(self.TagsIgnore) && len(self.Branches)+len(self.BranchesIgnore) == 0 {
+			return false
+		}
+	}
 	if 0 < len(self.Branches) && !fakeGitCiMatches(self.Branches, branch) || fakeGitCiMatches(self.BranchesIgnore, branch) {
 		return false
 	}
@@ -317,7 +357,9 @@ func fakeGitWorkflowPath(name string) bool {
 
 // What starts a run.
 type fakeGitCiTrigger struct {
-	event  string
+	event string
+	// what happened to a pull request
+	action string
 	branch string
 	commit string
 	// a push's commit before, or a pull request's base; empty for none
@@ -371,7 +413,10 @@ type fakeGitCiRun struct {
 
 type fakeGitCiJobState struct {
 	check *fakeGitCheck
-	done  chan struct{}
+	// whether it or a job it waited for failed, and its outputs, set before done
+	failed  bool
+	outputs map[string]string
+	done    chan struct{}
 }
 
 // A check run on a commit: a CI job's, or one an outside party posted.
@@ -478,7 +523,7 @@ func (self *FakeGitHost) startCi(ctx context.Context, repository *fakeGitReposit
 		if readErr == nil {
 			filter, starts, readErr = file.startsOn(trigger.event)
 		}
-		if readErr == nil && (!starts || !filter.passes(filterBranch, changed)) {
+		if readErr == nil && (!starts || !filter.passes(trigger, filterBranch, changed)) {
 			continue
 		}
 		self.startRun(repository, trigger, base, entry.path, file, readErr)
@@ -533,6 +578,74 @@ func (self *FakeGitHost) startRun(repository *fakeGitRepository, trigger *fakeGi
 	if readErr == nil {
 		self.attempt(repository, run, nil)
 	}
+}
+
+// How things stand where a condition is judged: in a job, the jobs it needs; in a step, the steps before it.
+type fakeGitCiStanding struct {
+	job    *FakeGitCiJob
+	passed bool
+	failed bool
+}
+
+// What a condition compares: a value of the job's (FakeGitCiJob.value) with a string.
+var fakeGitCiCompares = regexp.MustCompile(`^([A-Za-z0-9_.-]+)\s*(==|!=)\s*'([^']*)'$`)
+
+// What a need is asked for.
+var fakeGitCiNeed = regexp.MustCompile(`^needs\.([A-Za-z0-9_-]+)\.(?:result|outputs\.([A-Za-z0-9_-]+))$`)
+
+// What name reads in the job: github.event_name, needs.<job>.result or needs.<job>.outputs.<name>, a job that didn't
+// pass having no outputs. False for any other, a job it doesn't need, and an output that job's script never gave.
+func (self *FakeGitCiJob) value(name string) (string, bool) {
+	if name == "github.event_name" {
+		return self.Event, true
+	}
+	need := fakeGitCiNeed.FindStringSubmatch(name)
+	if need == nil {
+		return "", false
+	}
+	result, ok := self.Needs[need[1]]
+	if need[2] == "" || !ok {
+		return result, ok
+	}
+	output, ok := self.NeedOutputs[need[1]][need[2]]
+	return output, ok || result != FakeGitCiSuccess
+}
+
+// Whether a job's or a step's if lets it run: success(), failure(), always(), cancelled(), true, false and a comparison
+// of one of the job's values, each of which ! may turn and && joins. One that asks for no status waits for success too.
+// Nothing here is ever cancelled. Any other condition is ErrFakeGitUnscripted.
+func fakeGitCiCondition(condition string, standing *fakeGitCiStanding) (bool, error) {
+	condition = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(condition), "${{"), "}}"))
+	goes, asked := true, false
+	for _, part := range strings.Split(condition, "&&") {
+		term, turned := strings.CutPrefix(strings.TrimSpace(part), "!")
+		holds := false
+		switch term = strings.TrimSpace(term); term {
+		case "success()":
+			holds, asked = standing.passed, true
+		case "failure()":
+			holds, asked = standing.failed, true
+		case "always()":
+			holds, asked = true, true
+		case "cancelled()":
+			asked = true
+		case "", "true":
+			holds = true
+		case "false":
+		default:
+			compared := fakeGitCiCompares.FindStringSubmatch(term)
+			if compared == nil || turned {
+				return false, fmt.Errorf("%w: a condition %q", ErrFakeGitUnscripted, condition)
+			}
+			value, ok := standing.job.value(compared[1])
+			if !ok {
+				return false, fmt.Errorf("%w: %q in a condition %q", ErrFakeGitUnscripted, compared[1], condition)
+			}
+			holds = (value == compared[3]) == (compared[2] == "==")
+		}
+		goes = goes && holds != turned
+	}
+	return goes && (asked || standing.passed), nil
 }
 
 // Runs a run's jobs once more, those in keep standing as they ended.
@@ -618,8 +731,13 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 	job := &FakeGitCiJob{
 		Event: run.trigger.event, Branch: run.trigger.branch, Commit: run.trigger.commit, Pull: run.trigger.pull,
 		Workflow: run.run.Workflow, WorkflowName: run.run.Name, Job: id, Name: state.check.job.Name, If: named.If.Value, Steps: named.Steps,
-		Needs: map[string]string{}, Attempt: state.check.job.Attempt, host: self, repository: repository, since: run.trigger.before, Env: maps.Clone(run.file.Env),
+		Needs: map[string]string{}, NeedOutputs: map[string]map[string]string{}, Attempt: state.check.job.Attempt, host: self, repository: repository, since: run.trigger.before, Env: maps.Clone(run.file.Env),
+		Other: map[string]any{},
 	}
+	if run.file.Defaults != nil {
+		job.Other["defaults"] = run.file.Defaults
+	}
+	maps.Copy(job.Other, named.Other)
 	if job.Env == nil {
 		job.Env = map[string]string{}
 	}
@@ -628,7 +746,7 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 	if job.Pull != 0 {
 		job.Base = self.pullView(repository, self.pullNumbered(repository, job.Pull)).Base
 	}
-	passed := true
+	standing := &fakeGitCiStanding{job: job, passed: true}
 	for _, need := range fakeGitCiStrings(&named.Needs) {
 		<-run.jobs[need].done
 		conclusion := func() string {
@@ -636,14 +754,16 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 			defer self.stateLock.Unlock()
 			return run.jobs[need].check.job.Conclusion
 		}()
-		job.Needs[need] = conclusion
-		passed = passed && conclusion == FakeGitCiSuccess
+		job.Needs[need], job.NeedOutputs[need] = conclusion, maps.Clone(run.jobs[need].outputs)
+		standing.passed = standing.passed && conclusion == FakeGitCiSuccess
+		standing.failed = standing.failed || run.jobs[need].failed
 	}
 	end := func(result *FakeGitCiResult) {
 		conclusion := result.Conclusion
 		if conclusion == "" {
 			conclusion = FakeGitCiSuccess
 		}
+		state.failed, state.outputs = standing.failed || conclusion == FakeGitCiFailure, maps.Clone(result.Outputs)
 		now := self.now()
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -662,9 +782,16 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 			check.Annotations = append(check.Annotations, &copied)
 		}
 	}
-	condition := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(job.If), "${{"), "}}"))
-	always := strings.Contains(condition, "always()") || strings.Contains(condition, "!cancelled()")
-	if condition == "false" || !passed && !always {
+	unread := func(why string) {
+		err := self.keepUnscripted("CI job %q of %s in %s%s", job.Name, job.Workflow, job.Repository, why)
+		end(&FakeGitCiResult{Conclusion: FakeGitCiFailure, Log: err.Error() + "\n"})
+	}
+	goes, err := fakeGitCiCondition(job.If, standing)
+	if err != nil {
+		unread(fmt.Sprintf(", with a condition %q", job.If))
+		return
+	}
+	if !goes {
 		end(&FakeGitCiResult{Conclusion: FakeGitCiSkipped})
 		return
 	}
@@ -679,8 +806,7 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 		script = nil
 	}
 	if script == nil {
-		err := self.keepUnscripted("CI job %q of %s in %s", job.Name, job.Workflow, job.Repository)
-		end(&FakeGitCiResult{Conclusion: FakeGitCiFailure, Log: err.Error() + "\n"})
+		unread("")
 		return
 	}
 	result, err := script(self.ctx, job)

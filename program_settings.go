@@ -32,6 +32,8 @@ type ProgramSettings struct {
 	TemplateDoneMaxCharCount int
 	// Set only on a dedicated, verified import runtime.
 	importWrites func() *ProgramImportWrites
+	// The clock schedules fall due on. Nil is the Sidecar's own, always outside a test.
+	scheduleClock Clock
 	// Name characters. Zero allows no name.
 	NameMaxCharCount int
 	// Description characters. Zero requires an empty description.
@@ -216,6 +218,14 @@ func DefaultProgramSettings() *ProgramSettings {
 		DeclaredWorkStepMaxCount:      100,
 		DeclaredWorkMaxByteCount:      4 * 1024 * 1024,
 	}
+}
+
+// The clock a device's program schedules fall due on.
+func (self *SidecarSettings) programScheduleClock() Clock {
+	if self.Program != nil && self.Program.scheduleClock != nil {
+		return self.Program.scheduleClock
+	}
+	return self.ClockOrReal()
 }
 
 // The Work validator's settings for a declared starting plan, from the format's bounds above.

@@ -96,7 +96,7 @@ func printUrComputePrices(cli *urCli, data json.RawMessage) error {
 		cli.printf("%s  Local · free  Context %s  Max output —\n", local.Label, window)
 		cli.printf("  %s\n", strings.Join(devices, " · "))
 		if local.RemoteUse {
-			cli.printf("  Use it from your other devices while connected to your network.\n")
+			cli.printf("  Use it from your other devices too, while it's connected to your network.\n")
 		}
 	}
 	cli.printf("Private models per %d tokens\n", list.TokenCount)
@@ -197,7 +197,7 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			description = "Three seats, roles and a shared balance"
 		default:
 			if plan.Tier != "" {
-				description = fmt.Sprintf("Pro, mail enclave and %d compute credits a month", plan.ComputeCredits)
+				description = fmt.Sprintf("Includes Pro, a mail enclave and %d compute credits a month", plan.ComputeCredits)
 			}
 		}
 		cli.printf("%s %-16s %-30s %s\n", marker, plan.Name, price, description)

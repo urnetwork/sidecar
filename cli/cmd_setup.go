@@ -5,22 +5,57 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/docopt/docopt-go"
 	"github.com/urnetwork/sidecar"
 )
 
+// ur install's options, none of which setup takes (Q-INST-13).
+var urSetupInstallOptions = []string{"--gateway", "--default", "--project", "--cloud-key-file", "--network", "--all", "--yes", "--dry-run", "--diff"}
+
+// Name the command that does take the option, which a usage line would leave the person to find.
+func urSetupRefuses(args []string) string {
+	refusal := ""
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		for _, option := range urSetupInstallOptions {
+			if name != option {
+				continue
+			}
+			if name == "--yes" {
+				return "ur setup takes no --yes; run ur install --all --yes yourself afterward."
+			}
+			refusal = "ur setup takes no install options; run ur install with them afterward."
+		}
+	}
+	return refusal
+}
+
 // No installer flags or approval defaults are inherited by setup.
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "setup",
+		refuses: urSetupRefuses,
 		usage:   "  ur setup [--invite=<link>]\n\nur setup is ur login, then ur install. Anything it does, those two do.",
 		summary: "ur setup is ur login, then ur install. Anything it does, those two do.",
 		run:     runUrSetup,
 	})
 }
 
-// Query a running daemon without spawning one or probing any service hosts.
+// Whether this instance has state of its own, which only an enrollment leaves with a network in it.
+func urSetupHasState(cli *urCli) bool {
+	state, err := cli.stateDirectory(cli.instance)
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(state, "sidecar.json"))
+	return err == nil
+}
+
+// Ask the instance's daemon where it is signed in. An auto-spawned daemon ends when it is idle, so an instance that
+// ran before has its daemon started again to answer; a fresh one is left to ur login, which starts it.
 func urSetupSignedIn(ctx context.Context, cli *urCli) string {
 	ctx, cancel := context.WithTimeout(ctx, cli.settings.CallTimeout)
 	defer cancel()
@@ -29,6 +64,9 @@ func urSetupSignedIn(ctx context.Context, cli *urCli) string {
 		return ""
 	}
 	client, err := cli.dialDaemon(ctx, path, cli.hello(sidecar.DaemonModeControl))
+	if err != nil && urSetupHasState(cli) {
+		client, err = cli.connectDaemon(ctx, cli.hello(sidecar.DaemonModeControl), nil)
+	}
 	if err != nil {
 		return ""
 	}
@@ -39,11 +77,7 @@ func urSetupSignedIn(ctx context.Context, cli *urCli) string {
 	}
 	for _, network := range reply.Networks {
 		if network.NetworkId != (sidecar.Id{}) && network.SidecarId != nil {
-			host, err := os.Hostname()
-			if err != nil {
-				host = cli.instance
-			}
-			return fmt.Sprintf("%s on %s", network.NetworkId, sidecar.HarnessSanitizeLine(host))
+			return urSignedInName(cli, network.NetworkId)
 		}
 	}
 	return ""

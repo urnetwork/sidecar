@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !sidecar_http && !js
 
 // A mail receiver's authentication, in both generations (INTEGRATION.md 10.8 item 13): one that follows
 // RFC 7489 and finds the organizational domain in the Public Suffix List, and one that follows RFC 9989

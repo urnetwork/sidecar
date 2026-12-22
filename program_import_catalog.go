@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 )
 
@@ -33,8 +34,9 @@ type ProgramPackChange struct {
 
 // Every price is obtained in the same enrolled scope as a subsequent Get.
 type ProgramImportCard struct {
-	Skill        ProgramFeaturedSkill `json:"skill"`
-	PricePerHour uint64               `json:"price_per_hour"`
+	Skill ProgramFeaturedSkill `json:"skill"`
+	// Zero where this device has no enclave provider: the card shows, and nothing can be got from it.
+	PricePerHour uint64 `json:"price_per_hour"`
 }
 
 // An empty release has no price request. Never substitute an estimate for
@@ -57,6 +59,12 @@ func (self *ProgramSettings) FeaturedCards(ctx context.Context, category string)
 		return rows, nil
 	}
 	offer, err := self.ImportHost.EnclaveOffer(ctx, "cpu-2")
+	if errors.Is(err, ErrEnclaveNoProvider) {
+		for _, skill := range skills {
+			rows = append(rows, ProgramImportCard{Skill: skill})
+		}
+		return rows, nil
+	}
 	if err != nil {
 		return nil, err
 	}

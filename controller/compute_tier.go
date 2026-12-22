@@ -6,7 +6,9 @@
 //	Stripe     invoice.paid (ComputeMonthlyGrant) writes the period, active; invoice.payment_failed
 //	           (ComputeMonthlyPaymentFailed) the retry; customer.subscription.deleted (ComputeMonthlyEnded), and auto-renew
 //	           turned off (which cancels it at once), the end
-//	the stores each report of a subscription (ComputeMonthlyStoreReport) its period and state as the store answered it:
+//	the stores each month credited (ComputeCreditTierPeriod) its period, active, whichever of the app's report and the
+//	           store's notice credits it; each report of a subscription (ComputeMonthlyStoreReport) its period and state
+//	           as the store answered it:
 //	           active, in the store's billing retry, ending at its period's end, or ended; a refunded or revoked period
 //	           (ComputeTierChanged) ends it
 //
@@ -148,6 +150,19 @@ func computeTierNext(current *model.ComputeTier, change *ComputeTierChange) *mod
 		}
 	}
 	return next
+}
+
+// Whether change's subscription may hold the network's tier beside monthly, its plan's row, nil for none: it is the
+// plan's own, or no plan renews.
+func computeMonthlyLeavesTier(monthly *model.ComputeAutoRenew, change *ComputeTierChange) bool {
+	if monthly == nil || !monthly.Enabled {
+		return true
+	}
+	ref := monthly.StripeSubscriptionId
+	if change.Market.Store() {
+		ref = monthly.StoreRef
+	}
+	return ref != nil && *ref == change.MarketRef
 }
 
 // Writes change in tx (computeTierNext), the network's row read locked; nothing where it changes nothing.

@@ -467,6 +467,59 @@ func TestSidecarForegroundDoesNotStartMailWhileDraining(t *testing.T) {
 	})
 }
 
+// A person turns mail on as soon as she is signed in: an unbound client passes again when the configuration moves,
+// without its check interval's timer firing.
+func TestMailPassesAgainWhenTheConfigurationMoves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		component := newTestComponent("mail-config-test")
+		local, _, platform, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true}, component)
+		platform.awaitOpened(t, 1)
+		env := component.awaitAttached(t, 1)
+		dns, err := local.Dns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dns.stateLock.Lock()
+		dns.zone = &DnsZone{NetworkId: env.Identity.NetworkId, Label: "mail", Root: "example.org"}
+		dns.fetchTime = clock.Now()
+		dns.stateLock.Unlock()
+		follower := &SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerAnchoring)}
+		local.configFollower.Store(follower)
+		settings := DefaultMailSettings()
+		settings.UnboundCheckInterval = 7*time.Second + 123*time.Millisecond
+		if _, err := local.MailWith(settings); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := local.StartMail(); err != nil {
+			t.Fatal(err)
+		}
+		passes := func() int {
+			synctest.Wait()
+			count := 0
+			for {
+				select {
+				case timeout := <-clock.armed:
+					if timeout == settings.UnboundCheckInterval {
+						count += 1
+					}
+				default:
+					return count
+				}
+			}
+		}
+		if passes() == 0 {
+			t.Fatal("no unbound pass before the configuration stands")
+		}
+		if count := passes(); count != 0 {
+			t.Fatalf("%d more passes with nothing moved", count)
+		}
+		follower.state.Set(SidecarConfigFollowerCatchingUp)
+		if passes() == 0 {
+			t.Fatal("the configuration moved and mail slept on")
+		}
+	})
+}
+
 // A picker beginning in grace keeps the live client through the grace deadline and ends early on return.
 func TestSidecarForegroundPickerWithinGrace(t *testing.T) {
 	policy := SidecarForegroundSettings{ForegroundOnly: true, PauseGrace: time.Second}

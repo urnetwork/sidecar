@@ -53,8 +53,10 @@ func templateHealthPresent(entry *RecordReadEntry) bool {
 }
 
 // Preserve every mark through an ordinary edit. Changing a rule requires
-// a verified install update. Keep checks with unchanged rule digests.
-func (self *ProgramVersion) carryHealth(program *Program, limit int) ([]byte, error) {
+// a verified install update. Keep checks with unchanged rule digests. A
+// write needs this release's own archive. A replay may meet an update that
+// a later release has moved past, which its approved digest identifies.
+func (self *ProgramVersion) carryHealth(program *Program, replay bool, limit int) ([]byte, error) {
 	prior := self.Program
 	if prior == nil || program == nil || prior.Id != program.Id || program.Kind != ProgramKindTemplate ||
 		prior.Template == nil || program.Template == nil || program.Template.Selection == nil {
@@ -62,7 +64,8 @@ func (self *ProgramVersion) carryHealth(program *Program, limit int) ([]byte, er
 	}
 	template := program.Template
 	verified := template.Selection.Update && program.Source == "" && program.Trusted &&
-		templateNewer(template.Version, prior.Template.Version) && program.matchesTemplateRelease(releaseTemplate(template.Id))
+		templateNewer(template.Version, prior.Template.Version) &&
+		(program.matchesTemplateRelease(releaseTemplate(template.Id)) || replay && program.matchesTemplateInstall())
 	next, err := self.health.carry(prior.Template, template, verified, limit)
 	if err != nil {
 		return nil, err
@@ -157,7 +160,7 @@ func (self *programHistoryEntry) healthTransition(previous *programHistoryEntry,
 	}
 	switch self.source {
 	case RecordSourceApprover:
-		carried, err := before.carryHealth(next.Program, limit)
+		carried, err := before.carryHealth(next.Program, true, limit)
 		if err != nil {
 			return err
 		}
