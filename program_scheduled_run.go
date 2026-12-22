@@ -75,6 +75,8 @@ type ProgramScheduledStart struct {
 	result *ProgramTemplateRunResult
 	// Its branch and pull request, nil until the scheduler checked the repository (§41.12).
 	delivery *templateDelivery
+	// The findings of a template's the person said to suppress (§41.11).
+	answers []templateAnsweredFinding
 }
 
 // A skipped or completed occurrence, and the next timer if the trigger

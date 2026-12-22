@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The private workspace of a run whose guest answers its repository's objects.
@@ -106,6 +108,10 @@ func TestTemplateRunDeliversWhatItsChecksPassed(t *testing.T) {
 	if len(world.host.asked) != 2 || len(work.requests) != 0 || third.Delivery.Pull != "1" || third.Delivery.Head != second.Delivery.Head || third.State != ProgramTemplateRunQuiet {
 		t.Fatalf("the third run records %+v with %+v", third, third.Delivery)
 	}
+	// each finding it fixes has its id in the check health
+	if id := third.Delivery.Findings[0].Id; id == nil || work.review == nil {
+		t.Fatalf("the delivery names %+v", third.Delivery.Findings)
+	}
 	// another's commit on it: no check runs, and the run says why
 	pull := world.host.pulls["1"]
 	pull.Head = world.repository.commit(t, world.files, pull.Head)
@@ -114,6 +120,57 @@ func TestTemplateRunDeliversWhatItsChecksPassed(t *testing.T) {
 	if fourth.State != ProgramTemplateRunHeld || work.checks != 0 || work.review != nil || len(world.host.asked) != 2 ||
 		!strings.Contains(fourth.Words, "pull request 1 has commits that aren't the program's") {
 		t.Fatalf("the fourth run records %+v after %d checks", fourth, work.checks)
+	}
+}
+
+// The run that finds its pull request merged records that once, tells the check health, and starts anew.
+func TestTemplateRunRecordsHowItsPullRequestEnded(t *testing.T) {
+	for _, merged := range []bool{true, false} {
+		world := newTemplateTestDelivery(t)
+		world.files = map[string]string{"api/user.go": "old", ".golangci.yml": "errcheck: on"}
+		world.base = world.repository.commit(t, world.files)
+		first, _ := world.scheduled(t, "clean")
+		id := *first.Delivery.Findings[0].Id
+		other := NewId()
+		health := &templateHealthRecord{Rules: []templateRuleHealth{{Rule: "Go/lint", Findings: []templateHealthFinding{{Id: id, Fixed: true}, {Id: other, Fixed: true}, {Id: NewId()}}}}}
+		pull := world.host.pulls["1"]
+		pull.Closed, pull.Merged = true, merged
+		world.host.pulls["1"] = pull
+		delivery := world.run()
+		if taken, held, err := delivery.start(t.Context(), world.files, func(string) bool { return false }); err != nil || taken != nil || held != nil || delivery.prior != nil {
+			t.Fatalf("after its end the run starts from %v, %+v, %v", taken, held, err)
+		}
+		if changes := delivery.outcomes(health); len(changes) != 1 || changes[0] != (templateObservation{Rule: "Go/lint", FindingId: id, Fixed: true, Closed: true, Merged: merged}) {
+			t.Fatalf("the check health learns %+v", changes)
+		}
+		second, _ := world.scheduled(t, "clean")
+		if second.Ended == nil || *second.Ended != (ProgramTemplateEndedPull{Branch: first.Delivery.Branch, Pull: "1", Merged: merged}) || second.Delivery.Pull != "2" {
+			t.Fatalf("the run after records %+v with %+v", second, second.Delivery)
+		}
+	}
+	// a quiet run's record of the end is where the search for an open one stops
+	settings := DefaultProgramSettings()
+	record := func(result *ProgramTemplateRunResult, previous Id) *programScheduleVersion {
+		raw, err := result.encode(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := &protocol.ProgramScheduleBody{LastResultJson: raw}
+		if previous != (Id{}) {
+			body.Replaces = previous.Bytes()
+		}
+		return &programScheduleVersion{entryId: NewId(), body: body}
+	}
+	delivery := &ProgramTemplateRunDelivery{State: ProgramTemplateDeliveryDraft, Repository: "acme/api", Branch: "ur/guardrails/20261214", Head: "aa", Pull: "1", PullHead: "aa"}
+	open := record(&ProgramTemplateRunResult{State: ProgramTemplateRunPassed, Words: "w", Delivery: delivery}, Id{})
+	stopped := record(&ProgramTemplateRunResult{State: ProgramTemplateRunStopped, Words: "w"}, open.entryId)
+	ended := record(&ProgramTemplateRunResult{State: ProgramTemplateRunQuiet, Words: "w", Ended: &ProgramTemplateEndedPull{Branch: delivery.Branch, Pull: "1"}}, stopped.entryId)
+	history := &programScheduleHistory{entries: map[Id]*programScheduleVersion{open.entryId: open, stopped.entryId: stopped, ended.entryId: ended}}
+	if held := history.templateDelivered(stopped, settings); held == nil || held.Pull != "1" {
+		t.Fatalf("a run that ended early hides the open pull request: %+v", held)
+	}
+	if held := history.templateDelivered(ended, settings); held != nil {
+		t.Fatalf("a merged pull request is still open: %+v", held)
 	}
 }
 

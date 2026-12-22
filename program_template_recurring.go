@@ -316,6 +316,9 @@ func (self *ProgramScheduler) startTemplateChecks(ctx context.Context, start *Pr
 	if start.delivery, err = self.templateDelivery(ctx, start, repo); err != nil {
 		return err
 	}
+	if start.answers, err = self.templateAnswers(ctx, start); err != nil {
+		return err
+	}
 	err = settings.runTemplateWorkspace(ctx, start, repo, preview,
 		func(ctx context.Context) error { return self.currentTemplate(ctx, start) },
 		func(ctx context.Context, changes []templateObservation) (Id, error) {
@@ -377,7 +380,7 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	}()
 	run := &templateRun{settings: self, approval: start.Approval, template: program.Template, health: start.Version.health,
 		work: work, checks: slices.Clone(preview.Checks), suites: maps.Clone(preview.suites), pins: maps.Clone(preview.ToolPins),
-		instructions: program.Agents[0].Spec.Instructions,
+		instructions: program.Agents[0].Spec.Instructions, answers: start.answers,
 		recheck: func(ctx context.Context) (uint64, int, error) {
 			if err := current(ctx); err != nil {
 				return 0, 0, err
@@ -426,8 +429,9 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 		return err
 	}
 	var observed Id
-	if len(result.observations) > 0 {
-		observed, err = observe(ctx, result.observations)
+	observations := slices.Concat(start.delivery.outcomes(start.Version.health), result.observations)
+	if len(observations) > 0 {
+		observed, err = observe(ctx, observations)
 		if err != nil {
 			return err
 		}

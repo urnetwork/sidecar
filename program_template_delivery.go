@@ -85,6 +85,18 @@ type ProgramTemplateDeliveredFinding struct {
 	Place string `json:"place,omitempty"`
 	// The tool's own words, cut to a line.
 	Text string `json:"text,omitempty"`
+	// Its id in the program's check health (§41.13), which learns whether its pull request was merged.
+	Id *Id `json:"id,omitempty"`
+	// The thread whose yes suppressed it, nil for one that was fixed.
+	Thread *Id `json:"thread,omitempty"`
+}
+
+// A pull request of the program's that its host shows merged or closed. The run that learns it records it once, and the
+// program's next one is new.
+type ProgramTemplateEndedPull struct {
+	Branch string `json:"branch"`
+	Pull   string `json:"pull"`
+	Merged bool   `json:"merged,omitempty"`
 }
 
 // See the file header. Its zero value is no delivery.
@@ -292,6 +304,9 @@ func (self *templateDeliveryWords) body(findings []ProgramTemplateDeliveredFindi
 		if finding.Text != "" {
 			line += ": `" + finding.Text + "`"
 		}
+		if finding.Thread != nil {
+			line += "; suppressed, as you answered in thread " + threadReviewId(*finding.Thread)[:8]
+		}
 		text.WriteString(line + "\n")
 	}
 	text.WriteString("\n## Changed\n\n")
@@ -321,11 +336,14 @@ type templateHostState struct {
 	TargetHead string
 }
 
-// One open pull request of the repository's own branch.
+// One pull request of the repository's own branch.
 type templateHostPull struct {
 	Branch string
 	Head   string
 	Draft  bool
+	// It is open no more, and whether it was merged.
+	Closed bool
+	Merged bool
 }
 
 // A connected host as delivery uses it. Every effect runs outside the agents' container and only after the person's
@@ -333,7 +351,7 @@ type templateHostPull struct {
 type templatePublishHost interface {
 	// Finds the repository through the person's connection and reads its default branch. The other methods are for it.
 	State(ctx context.Context) (*templateHostState, error)
-	// The open pull request of that number, nil for one that is merged or closed.
+	// The pull request of that number, nil for one from no branch of the repository's own.
 	Pull(ctx context.Context, number string) (*templateHostPull, error)
 	// The head of a branch of the repository State read, "" where the host has none.
 	Head(ctx context.Context, branch string) (string, error)
@@ -384,11 +402,13 @@ type templateDelivery struct {
 	current func(ctx context.Context) error
 	// The program's version this run's findings were recorded as, zero for none.
 	observed Id
-	// Set by start.
-	last  string
-	state *templateHostState
-	taken bool
-	files map[string]string
+	// Set by start. ended is what the last run delivered, now merged or closed.
+	ended  *ProgramTemplateRunDelivery
+	merged bool
+	last   string
+	state  *templateHostState
+	taken  bool
+	files  map[string]string
 	// Set by keep.
 	built *templateBuilt
 }
@@ -431,9 +451,9 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 			held.Reason = ProgramTemplateDeliveryUncertain
 			return nil, held, ctx.Err()
 		}
-		if pull == nil {
+		if pull == nil || pull.Closed {
 			// merged or closed: the program starts a new one
-			self.prior = nil
+			self.ended, self.merged, self.prior = prior, pull != nil && pull.Merged, nil
 			return nil, nil, nil
 		}
 		if pull.Head != prior.PullHead || pull.Branch != prior.Branch {
@@ -493,6 +513,25 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 		return nil, held, nil
 	}
 	return taken, nil, nil
+}
+
+// What the check health learns of the findings of a pull request that ended: merged, each was acted on, and closed, none
+// (§41.13). A finding the health's window no longer has is passed over.
+func (self *templateDelivery) outcomes(health *templateHealthRecord) []templateObservation {
+	if self == nil || self.ended == nil || health == nil {
+		return nil
+	}
+	var changes []templateObservation
+	for _, rule := range health.Rules {
+		for _, finding := range rule.Findings {
+			if finding.Fixed && !finding.Closed && slices.ContainsFunc(self.ended.Findings, func(delivered ProgramTemplateDeliveredFinding) bool {
+				return delivered.Id != nil && *delivered.Id == finding.Id
+			}) {
+				changes = append(changes, templateObservation{Rule: rule.Rule, FindingId: finding.Id, Fixed: true, Closed: true, Merged: self.merged})
+			}
+		}
+	}
+	return changes
 }
 
 // How many findings and lines a run may still add.

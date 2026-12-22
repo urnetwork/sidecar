@@ -11,10 +11,9 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A host that answers as its fields say and notes what reached it.
@@ -97,11 +96,38 @@ func templateTestChecks(failed int, going, found bool) func() (int, bool, bool, 
 	return func() (int, bool, bool, error) { return failed, going, found, nil }
 }
 
+// A clock its waits move: a delivery waits only between two looks at CI, so After passes that time at once. The
+// package's own tests cannot use sidecartest's clock, which imports this package.
+type templateTestClock struct {
+	RealClock
+	stateLock sync.Mutex
+	now       time.Time
+}
+
+func (self *templateTestClock) Now() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.now
+}
+
+func (self *templateTestClock) Advance(by time.Duration) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.now = self.now.Add(by)
+}
+
+func (self *templateTestClock) After(timeout time.Duration) <-chan time.Time {
+	self.Advance(timeout)
+	fired := make(chan time.Time, 1)
+	fired <- self.Now()
+	return fired
+}
+
 // One schedule's runs over one repository and one host, a week apart.
 type templateTestDelivery struct {
 	repository *templateTestRepository
 	host       *templateTestHost
-	clock      *sidecartest.FakeClock
+	clock      *templateTestClock
 	files      map[string]string
 	base       string
 	last       *ProgramTemplateRunDelivery
@@ -111,7 +137,7 @@ func newTemplateTestDelivery(t *testing.T) *templateTestDelivery {
 	t.Helper()
 	self := &templateTestDelivery{repository: newTemplateTestRepository(), files: templateTestTree(),
 		host:  &templateTestHost{branches: map[string]string{}, pulls: map[string]templateHostPull{}},
-		clock: sidecartest.NewFakeClock(time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC))}
+		clock: &templateTestClock{now: time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)}}
 	self.base = self.repository.commit(t, self.files)
 	return self
 }
@@ -215,10 +241,12 @@ func TestTemplateDeliveryAddsToItsOpenPullRequest(t *testing.T) {
 		t.Fatalf("the branch holds %v", held)
 	}
 	// merged: the next run opens a new one
-	delete(world.host.pulls, first.Pull)
+	merged := world.host.pulls[first.Pull]
+	merged.Closed, merged.Merged = true, true
+	world.host.pulls[first.Pull] = merged
 	world.advance(t, held)
 	third, err := world.deliver(t, map[string]string{"web/page.ts": "fixed\n"}, templateTestFinding("web/page.ts:1"))
-	if err != nil || third.Branch != "ur/guardrails/20261228" || len(third.Findings) != 1 || world.host.asked[2].proposal.Pull != "" {
+	if err != nil || third.Branch != "ur/guardrails/20261228" || third.Pull == first.Pull || len(third.Findings) != 1 || world.host.asked[2].proposal.Pull != "" {
 		t.Fatalf("after a merge the run delivers %+v, %v", third, err)
 	}
 }
@@ -317,24 +345,8 @@ func TestTemplateDeliveryLeavesAnothersWorkAlone(t *testing.T) {
 func TestTemplateDeliveryWaitsForCiAndNoLonger(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	world.host.checks = []func() (int, bool, bool, error){templateTestChecks(0, true, true)}
-	done := make(chan *ProgramTemplateRunDelivery, 1)
-	go func() {
-		result, _ := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
-		done <- result
-	}()
+	result, _ := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
 	settings := DefaultProgramTemplateDeliverySettings()
-	var result *ProgramTemplateRunDelivery
-	for result == nil {
-		pending, added := world.clock.WatchTimers()
-		if len(pending) != 0 {
-			world.clock.Advance(settings.CiPollInterval)
-			continue
-		}
-		select {
-		case result = <-done:
-		case <-added:
-		}
-	}
 	if result.State != ProgramTemplateDeliveryDraft || result.CiText() != "CI didn't finish" || len(world.host.readied) != 0 {
 		t.Fatalf("CI that never ends leaves %+v", result)
 	}

@@ -78,6 +78,8 @@ type templateRun struct {
 	start map[string]string
 	// What the one pull request still takes, nil for a new one's.
 	room *templateRunRoom
+	// The findings the person said to suppress (§41.11).
+	answers []templateAnsweredFinding
 }
 
 // How many findings and lines a run may fix and change.
@@ -369,7 +371,13 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	// what a sweep may delete, and what it only asks about
 	var items []*templateSweepItem
 	asked := map[int]bool{}
-	open := findings
+	edits := self.answered(found, skipped)
+	var open []string
+	for i, finding := range findings {
+		if edits[i] == nil {
+			open = append(open, finding)
+		}
+	}
 	if self.template.Id == "dead-code" {
 		if items, err = self.sweepItems(ctx, found, skipped); err != nil {
 			return result, err
@@ -377,6 +385,8 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		open = nil
 		for i, item := range items {
 			switch {
+			case edits[i] != nil:
+				// the person's yes leaves it in place
 			case !item.open(self.apiChecked(item.file)):
 				asked[i] = true
 				rule, place, _ := strings.Cut(findings[i], " ")
@@ -393,7 +403,8 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	if len(findings) == 0 {
 		proposal = self.proposal()
 	}
-	if len(open) == 0 && proposal == "" {
+	templateNoteLines(result.notes, self.guard.base)
+	if len(open) == 0 && len(edits) == 0 && proposal == "" {
 		if len(findings) != 0 {
 			// each is its owner's to answer, and no agent is asked
 			result.observations, result.left = nil, len(findings)
@@ -417,21 +428,38 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		request.Instructions = self.instructions
 	}
 	for attempt := 1; attempt <= 3; attempt++ {
-		result.attempts = attempt
-		request.Attempt = attempt
-		request.RemainingNanoUsd, request.Turns, err = self.meter(ctx)
-		if err != nil {
-			return result, err
+		tree := maps.Clone(self.guard.base)
+		if len(open) != 0 || proposal != "" {
+			result.attempts = attempt
+			request.Attempt = attempt
+			request.RemainingNanoUsd, request.Turns, err = self.meter(ctx)
+			if err != nil {
+				return result, err
+			}
+			request.Reply = &ProgramTemplateFixReply{}
+			tree, err = self.work.Fix(ctx, request)
+			if err != nil {
+				return result, err
+			}
+			result.reply = request.Reply.Text
+			tree = maps.Clone(tree)
+			if tree == nil {
+				return result, ErrProgramInvalid
+			}
+		} else if attempt != 1 {
+			// every finding had the person's yes, and there is no agent to try again
+			break
 		}
-		request.Reply = &ProgramTemplateFixReply{}
-		tree, err := self.work.Fix(ctx, request)
-		if err != nil {
-			return result, err
-		}
-		result.reply = request.Reply.Text
-		tree = maps.Clone(tree)
-		if tree == nil {
-			return result, ErrProgramInvalid
+		refusal := self.guard.review(tree)
+		applied := map[int]bool{}
+		if refusal == nil && len(edits) != 0 {
+			next, grants, went := templateAnswerTree(tree, edits)
+			if len(grants) != 0 {
+				if err := self.work.(templateAnswerWorkspace).answer(next, grants); err != nil {
+					return result, err
+				}
+				tree, applied = next, went
+			}
 		}
 		candidate, err := self.read(ctx, tree)
 		if err != nil {
@@ -440,6 +468,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		var explained bool
 		var questions []ProgramTemplateRunNote
 		questions, explained = templateQuestions(self.checks, candidate, skipped, result.reply, self.settings.TemplateResultTextMaxCharCount)
+		templateNoteLines(questions, tree)
 		result.notes = slices.Concat(told, questions)
 		unchanged := maps.Equal(tree, self.guard.base)
 		if unchanged && proposal != "" {
@@ -451,7 +480,6 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			result.observations, result.left = nil, len(findings)
 			return result, nil
 		}
-		refusal := self.guard.review(tree)
 		if refusal == nil {
 			refusal = templateEditRoom(self.guard.base, tree, room.lines)
 		}
@@ -541,6 +569,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 					return result, err
 				}
 			}
+			proved := fixed
 			switch self.template.Id {
 			case "mutation":
 				// the Harness's own counts, whatever the worker says of them
@@ -559,11 +588,15 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 				}
 				gone := make([]bool, len(items))
 				for i := range gone {
-					gone[i] = result.observations[i].Fixed
+					if gone[i] = result.observations[i].Fixed; gone[i] && applied[i] {
+						// a suppression deletes nothing
+						gone[i] = false
+						proved--
+					}
 				}
 				evidence.Deletions = self.sweepEvidence(items, gone, tree)
 			}
-			err = evidence.check(self.template.Id, tree, fixed)
+			err = evidence.check(self.template.Id, tree, proved)
 			if err == nil {
 				err = evidence.checkNewTests(self.template.Id, added)
 			}
@@ -587,6 +620,14 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		kept := result.observations[:0]
 		for i, observation := range result.observations {
 			if observation.Fixed {
+				id := observation.FindingId
+				described[i].Id = &id
+				if applied[i] {
+					// a suppression is no fix, for the check's health least of all
+					observation.Fixed = false
+					thread := edits[i].thread
+					described[i].Id, described[i].Thread = nil, &thread
+				}
 				result.delivered = append(result.delivered, described[i])
 			}
 			// an owner's question says nothing about how useful the check is
