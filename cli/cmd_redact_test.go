@@ -111,3 +111,19 @@ func TestUrRedactPossibleRead(t *testing.T) {
 		t.Fatal("wrong model caveat", line)
 	}
 }
+
+// A harness's own model and a push read as what they are, and a push takes the stronger advice.
+func TestUrRedactNamesWhereItWent(t *testing.T) {
+	for want, caveat := range map[string]sidecar.RedactionCaveat{
+		`Read by "Claude Code"'s model ("Anthropic", no TEE) on 2026-12-05T00:00:00Z. Kept. Rotate it.`: {
+			Sent: *sidecar.RedactionSentToOwnModel("claude", sidecar.NewId(), 1796428800000), Notice: "Kept.", Rotate: true},
+		`Read by "other"'s model (no TEE) on 2026-12-05T00:00:00Z. Kept.`: {
+			Sent: *sidecar.RedactionSentToOwnModel("other", sidecar.NewId(), 1796428800000), Notice: "Kept."},
+		`Pushed to "git.example/acme/app" on 2026-12-05T00:00:00Z. Kept. Rotate it now.`: {
+			Sent: sidecar.RedactionSentTo{Kind: sidecar.RedactionSentToPush, Provider: "git.example/acme/app", AtMs: 1796428800000}, Notice: "Kept.", Rotate: true},
+	} {
+		if line := urRedactionCaveat(caveat); line != want {
+			t.Errorf("a caveat reads %s, not %s", line, want)
+		}
+	}
+}

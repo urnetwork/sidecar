@@ -105,12 +105,16 @@ type RedactWhere struct {
 	Place string
 }
 
-// A model call or other place a value went as written, from the live check (§37.10's reads row).
+// A model call or other place a value went as written, from the live check or an attached session's capture (§37.10's
+// reads row).
 type RedactionSentTo struct {
-	// model for a model call
-	Kind     string `json:"kind"`
+	// model for a model call, harness for an attached harness's own model, push for a git remote outside EVS
+	// (scrub_sent.go)
+	Kind string `json:"kind"`
+	// the model's provider, the harness's company, or the remote as host and path
 	Provider string `json:"provider,omitempty"`
-	Model    string `json:"model,omitempty"`
+	// the model, or the harness as a person reads it
+	Model string `json:"model,omitempty"`
 	// the model's label at the time: local, A1, A2, AP or none (§4.3)
 	Label string `json:"label,omitempty"`
 	RunId *Id    `json:"run_id,omitempty"`
@@ -211,6 +215,8 @@ type RedactionDecided struct {
 	FileRepositories []string `json:"file_repositories,omitempty"`
 	// Where the value had gone by the time it was redacted, which redacting it cannot take back (§37.10).
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
+	// As RedactionPreview's.
+	NeverLeft bool `json:"never_left,omitempty"`
 }
 
 // What `redact` would do with a string, before the person confirms (§37.12): nothing of the string itself.
@@ -231,6 +237,9 @@ type RedactionPreview struct {
 	// Prior disclosures whose export filters include a matching entry.
 	Exports []RedactionExport `json:"exports,omitempty"`
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
+	// Every local body was checked, the string stands in some, and none of them says that it left the person's devices
+	// in the clear, or could have (§37.10's not left row).
+	NeverLeft bool `json:"never_left,omitempty"`
 	// A file link whose spelling or resolved path includes this value.
 	FileRepositories []string `json:"file_repositories,omitempty"`
 	fileNames        map[Id]bool
@@ -903,6 +912,7 @@ func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDec
 		if answer.answer == RedactionAnswerRedact {
 			state = RedactionStateRedact
 			decided.HistoryRewritePending = true
+			decided.Caveats = append(decided.Caveats, entry.Caveats()...)
 		}
 		entry.State, entry.DecidedBy, entry.DecidedHow, entry.DecidedMs = state, RedactionDeciderYou, RedactionDecidedCard, now.UnixMilli()
 		decided.EntryIds = append(decided.EntryIds, entry.Id)
