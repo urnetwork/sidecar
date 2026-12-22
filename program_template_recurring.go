@@ -155,7 +155,8 @@ func (preview *ProgramTemplatePreview) addPins(template *ProgramTemplate, repo *
 			preview.MissingPins = append(preview.MissingPins, key)
 		}
 	}
-	if preview.ToolPins == nil {
+	// no pins stay none: a preview with an empty set reads back as another one
+	if len(other.ToolPins) != 0 && preview.ToolPins == nil {
 		preview.ToolPins = map[string]ProgramSha256{}
 	}
 	maps.Copy(preview.ToolPins, other.ToolPins)
