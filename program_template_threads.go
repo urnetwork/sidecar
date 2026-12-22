@@ -35,8 +35,9 @@ type templateThreadRuns struct {
 	// The newest run that ended, and its result.
 	run    Id
 	result *ProgramTemplateRunResult
-	// Where the program's own branch stands, nil for none.
+	// Where the program's own branch stands, nil for none, and that of its changes to checks.
 	delivery *ProgramTemplateRunDelivery
+	changes  *ProgramTemplateRunDelivery
 	// The pull requests its runs found merged or closed.
 	ended []ProgramTemplateEndedPull
 }
@@ -51,6 +52,7 @@ func (self *programScheduleHistory) templateRuns(settings *ProgramSettings) []*t
 		}
 		runs := &templateThreadRuns{schedule: schedule, program: recordIdOf(head.body.GetProgramId()), runner: recordIdOf(head.body.GetRunnerSidecarId()),
 			runs: map[Id]bool{}, result: result, delivery: self.templateDelivered(head, settings)}
+		runs.changes, _ = self.templateProposed(head, settings)
 		for version := head; version != nil; version = self.entries[recordIdOf(version.body.GetReplaces())] {
 			run := recordIdOf(version.body.GetLastRunId())
 			if run == (Id{}) {
@@ -65,11 +67,15 @@ func (self *programScheduleHistory) templateRuns(settings *ProgramSettings) []*t
 				runs.run = run
 			}
 			if held := programTemplateRunResult(raw, settings); held != nil {
-				if held.Ended != nil && !slices.Contains(runs.ended, *held.Ended) {
-					runs.ended = append(runs.ended, *held.Ended)
+				for _, ended := range []*ProgramTemplateEndedPull{held.Ended, held.ChangesEnded} {
+					if ended != nil && !slices.Contains(runs.ended, *ended) {
+						runs.ended = append(runs.ended, *ended)
+					}
 				}
-				if held.Delivery != nil && runs.repository == "" {
-					runs.repository = held.Delivery.Repository
+				for _, delivery := range []*ProgramTemplateRunDelivery{held.Delivery, held.Changes} {
+					if delivery != nil && runs.repository == "" {
+						runs.repository = delivery.Repository
+					}
 				}
 			}
 		}
@@ -162,8 +168,10 @@ func (self *templateThreadRuns) wanted(settings *ThreadSettings) []*Thread {
 				Where: ThreadWhere{Message: program}})
 		}
 	}
-	if delivery := self.delivery; delivery != nil && delivery.Reason != ProgramTemplateDeliveryDeclined {
-		add(templateThreadId(self.schedule, "branch", delivery.Branch), delivery.thread())
+	for _, delivery := range []*ProgramTemplateRunDelivery{self.delivery, self.changes} {
+		if delivery != nil && delivery.Reason != ProgramTemplateDeliveryDeclined {
+			add(templateThreadId(self.schedule, "branch", delivery.Branch), delivery.thread())
+		}
 	}
 	return threads
 }

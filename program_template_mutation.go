@@ -130,6 +130,11 @@ func templateMutantFindings(reader string, data []byte) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return templateSurvivors(mutants), nil
+}
+
+// The first survivor of each line, "api/limit.go:20 CONDITIONALS_BOUNDARY".
+func templateSurvivors(mutants []templateMutant) []string {
 	var findings []string
 	reported := map[string]bool{}
 	for _, mutant := range mutants {
@@ -139,7 +144,34 @@ func templateMutantFindings(reader string, data []byte) ([]string, error) {
 			findings = append(findings, place+" "+mutant.Id)
 		}
 	}
-	return findings, nil
+	return findings
+}
+
+// The survivors that ignored doesn't name on their lines of tree.
+func templateUnignored(mutants []templateMutant, ignored map[templateIgnored]bool, tree map[string]string) []string {
+	return templateSurvivors(slices.DeleteFunc(slices.Clone(mutants), func(mutant templateMutant) bool {
+		lines := strings.Split(tree[mutant.File], "\n")
+		return mutant.Line <= len(lines) && ignored[templateIgnored{File: mutant.File, Mutant: mutant.Id, Line: templateLineDigest(lines[mutant.Line-1])}]
+	}))
+}
+
+// Whether a check's reader reads mutants.
+func templateReadsMutants(reader string) bool {
+	return slices.Contains([]string{"pit", "mutation", "gremlins", "cargo-mutants", "cosmic-ray"}, reader)
+}
+
+// The report without the mutants the repository's own list ignores (§41.16), each on its line's exact text in tree.
+// Another mutant that survives on the same line takes its place.
+func (self *templateMachineReport) withoutIgnored(reader string, data []byte, ignored map[templateIgnored]bool, tree map[string]string) error {
+	if len(ignored) == 0 || !templateReadsMutants(reader) {
+		return nil
+	}
+	mutants, err := templateReadMutants(reader, data)
+	if err != nil {
+		return err
+	}
+	self.findings = templateUnignored(mutants, ignored, tree)
+	return nil
 }
 
 // An independently executed candidate regression test. Coverage change is

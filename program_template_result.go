@@ -88,6 +88,9 @@ type ProgramTemplateRunResult struct {
 	Delivery *ProgramTemplateRunDelivery `json:"delivery,omitempty"`
 	// The program's earlier pull request, which this run found merged or closed, nil for none.
 	Ended *ProgramTemplateEndedPull `json:"ended,omitempty"`
+	// The same two for its "Changes checks:" pull request, which no fix depends on (§41.11).
+	Changes      *ProgramTemplateRunDelivery `json:"changes,omitempty"`
+	ChangesEnded *ProgramTemplateEndedPull   `json:"changes_ended,omitempty"`
 }
 
 // A problem of the run's tools or repository, in words the person reads. The run changes nothing to get past it.
@@ -308,10 +311,12 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		result.Checks[i].Name = templateResultText(result.Checks[i].Name, limit)
 	}
 	result.Notes = slices.Clone(self.Notes[:min(len(self.Notes), most)])
-	if result.Delivery = self.Delivery.clone(); result.Delivery != nil {
-		result.Delivery.Title = templateResultText(result.Delivery.Title, limit)
-		for i := range result.Delivery.Findings {
-			result.Delivery.Findings[i].Text = templateResultText(result.Delivery.Findings[i].Text, limit)
+	result.Delivery, result.Changes = self.Delivery.clone(), self.Changes.clone()
+	delivered := slices.DeleteFunc([]*ProgramTemplateRunDelivery{result.Delivery, result.Changes}, func(delivery *ProgramTemplateRunDelivery) bool { return delivery == nil })
+	for _, delivery := range delivered {
+		delivery.Title = templateResultText(delivery.Title, limit)
+		for i := range delivery.Findings {
+			delivery.Findings[i].Text = templateResultText(delivery.Findings[i].Text, limit)
 		}
 	}
 	for i := range result.Notes {
@@ -342,10 +347,10 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		}
 		// the branch and the pull request are what the next run goes on from, so they stay, without the tools' words
 		texts := false
-		if result.Delivery != nil {
-			for i := range result.Delivery.Findings {
-				texts = texts || result.Delivery.Findings[i].Text != ""
-				result.Delivery.Findings[i].Text = ""
+		for _, delivery := range delivered {
+			for i := range delivery.Findings {
+				texts = texts || delivery.Findings[i].Text != ""
+				delivery.Findings[i].Text = ""
 			}
 		}
 		switch {
@@ -373,10 +378,14 @@ func (self *ProgramTemplateRunResult) clone() ProgramTemplateRunResult {
 		score := *self.Score
 		result.Score = &score
 	}
-	result.Delivery = self.Delivery.clone()
+	result.Delivery, result.Changes = self.Delivery.clone(), self.Changes.clone()
 	if self.Ended != nil {
 		ended := *self.Ended
 		result.Ended = &ended
+	}
+	if self.ChangesEnded != nil {
+		ended := *self.ChangesEnded
+		result.ChangesEnded = &ended
 	}
 	return result
 }
@@ -399,10 +408,7 @@ func programTemplateRunResult(raw []byte, settings *ProgramSettings) *ProgramTem
 		result.Fixed < 0 || result.Left < 0 || result.Attempts < 0 || result.Millis < 0 {
 		return nil
 	}
-	if !slices.Contains([]string{ProgramTemplateRunQuiet, ProgramTemplateRunPassed, ProgramTemplateRunFailed, ProgramTemplateRunRefused, ProgramTemplateRunBroken, ProgramTemplateRunStopped, ProgramTemplateRunHeld}, result.State) || result.Delivery != nil && !result.Delivery.valid() {
-		return nil
-	}
-	if result.Ended != nil && (result.Ended.Pull == "" || !templatePath(result.Ended.Branch) || !strings.HasPrefix(result.Ended.Branch, "ur/")) {
+	if !slices.Contains([]string{ProgramTemplateRunQuiet, ProgramTemplateRunPassed, ProgramTemplateRunFailed, ProgramTemplateRunRefused, ProgramTemplateRunBroken, ProgramTemplateRunStopped, ProgramTemplateRunHeld}, result.State) || result.Delivery != nil && !result.Delivery.valid() || result.Changes != nil && !result.Changes.valid() || !result.Ended.valid() || !result.ChangesEnded.valid() {
 		return nil
 	}
 	for _, note := range result.Notes {

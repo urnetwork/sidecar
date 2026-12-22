@@ -80,6 +80,8 @@ type templateRun struct {
 	room *templateRunRoom
 	// The findings the person said to suppress (§41.11).
 	answers []templateAnsweredFinding
+	// The day of the run, as the quarantine counts them (§41.15), "" for one that counts none.
+	day string
 }
 
 // How many findings and lines a run may fix and change.
@@ -124,6 +126,10 @@ type templateRunResult struct {
 	reply string
 	// The findings this run fixed, by their rules and places.
 	delivered []ProgramTemplateDeliveredFinding
+	// The gate's tests that the base's own report shows both failed and passed, while the run hasn't fixed them.
+	flaky []templateFlakyTest
+	// What proved each new test of the mutation template's.
+	mutants []ProgramTemplateMutantTest
 }
 
 // The approved schedule alone cannot raise the runner's live budget.
@@ -253,6 +259,7 @@ func (self *templateRun) read(ctx context.Context, tree map[string]string) ([]*t
 		if err != nil {
 			return nil, err
 		}
+		report.withoutQuarantined(templateQuarantine(self.guard.base, self.day))
 		reports = append(reports, report)
 	}
 	return reports, nil
@@ -265,6 +272,9 @@ func (self *templateRun) readRow(ctx context.Context, tree map[string]string, ch
 		return nil, err
 	}
 	report, err := templateRunnerReport(check.Reader, output, exit)
+	if err == nil {
+		err = report.withoutIgnored(check.Reader, output, templateIgnoredMutants(self.guard.base), tree)
+	}
 	if err != nil || check.Whole && len(report.tests) == 0 {
 		return nil, &templateBrokenCheck{tool: check.Tool}
 	}
@@ -351,6 +361,9 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		found[i] = report.withoutStillSkipped(report)
 		active, _ := found[i].withoutPaused(self.checks[i], skipped)
 		for _, finding := range active.findings {
+			if self.template.Id == "ci-gate" && report.flaky[finding] {
+				result.flaky = append(result.flaky, templateFlakyTest{tool: self.checks[i].Tool, id: report.ids[finding]})
+			}
 			findings = append(findings, self.checks[i].Tool+" "+finding)
 			described = append(described, templateDeliveredFinding(self.checks[i], finding))
 			result.observations = append(result.observations, templateObservation{Rule: templateFindingCheck(self.checks[i], finding), FindingId: NewId()})
@@ -600,6 +613,9 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			if err == nil {
 				err = evidence.checkNewTests(self.template.Id, added)
 			}
+			if err == nil && len(added) != 0 {
+				result.mutants = slices.Clone(evidence.Mutants)
+			}
 			if err != nil {
 				failures = append(failures, err.Error())
 			}
@@ -636,6 +652,8 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 		}
 		result.observations = kept
+		// every test passed on the finished work
+		result.flaky = nil
 		result.tree = tree
 		result.fixed = len(findings) - left
 		result.left = left

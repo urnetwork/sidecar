@@ -325,9 +325,13 @@ func (self *ProgramScheduler) startTemplateChecks(ctx context.Context, start *Pr
 			return self.observeTemplateChecks(ctx, start, changes)
 		})
 	if err != nil {
+		if start.result != nil && start.result.State == ProgramTemplateRunFailed && start.result.Changes != nil {
+			// the run failed whatever the person says of what it proposes about its checks
+			err = errors.Join(err, start.finishTemplate(asking))
+		}
 		return err
 	}
-	return start.delivery.finish(asking, start.result)
+	return start.finishTemplate(asking)
 }
 
 // Only the scheduler supplies these two closures. No claims come from the
@@ -378,7 +382,7 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 			err = closeErr
 		}
 	}()
-	run := &templateRun{settings: self, approval: start.Approval, template: program.Template, health: start.Version.health,
+	run := &templateRun{settings: self, day: templateRunDay(start.Due), approval: start.Approval, template: program.Template, health: start.Version.health,
 		work: work, checks: slices.Clone(preview.Checks), suites: maps.Clone(preview.suites), pins: maps.Clone(preview.ToolPins),
 		instructions: program.Agents[0].Spec.Instructions, answers: start.answers,
 		recheck: func(ctx context.Context) (uint64, int, error) {
@@ -403,6 +407,8 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 		run.objects = source.history()
 	}
 	run.evidence = run.cell.Measurement()
+	// the default branch's own tree, whichever branch the run starts from
+	main := maps.Clone(run.guard.base)
 	if start.delivery != nil {
 		held, err := start.delivery.begin(ctx, run, work)
 		if err != nil {
@@ -418,6 +424,12 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	start.result = outcome
 	outcome.spent(run.opened, run.remaining)
 	if err != nil {
+		if result != nil && result.ended {
+			// what no attempt could fix may still be a check to change, and the run fails either way
+			if changed := start.changes.changed(ctx, run, work, result, main, outcome); changed != nil {
+				err = errors.Join(err, changed)
+			}
+		}
 		return err
 	}
 	defer func() {
@@ -457,5 +469,8 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 		return nil
 	}
 	start.delivery.observed = observed
-	return start.delivery.retained(ctx, run, result, outcome)
+	if err := start.delivery.retained(ctx, run, result, outcome); err != nil {
+		return err
+	}
+	return start.changes.changed(ctx, run, work, result, main, outcome)
 }

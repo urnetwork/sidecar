@@ -160,7 +160,7 @@ func (self *ProgramStanding) TemplateChecks(ctx context.Context, id Id) (*Progra
 	if err != nil {
 		return nil, err
 	}
-	last, delivered, err := self.templateLastResult(ctx, id)
+	last, delivered, proposed, err := self.templateLastResult(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -168,23 +168,26 @@ func (self *ProgramStanding) TemplateChecks(ctx context.Context, id Id) (*Progra
 	if view.Open == nil {
 		view.Open = delivered.status()
 	}
+	if view.Changes == nil {
+		view.Changes = proposed.status()
+	}
 	return view, nil
 }
 
-// The last finished run's result and where the program's own pull request
-// stood last, from the program's own schedule in the person's vault. A
+// The last finished run's result and where the program's own two pull requests,
+// the fix's and that of its changes to checks, stood last, from the program's own schedule in the person's vault. A
 // schedule that can't be proved shows neither.
-func (self *ProgramStanding) templateLastResult(ctx context.Context, id Id) (*ProgramTemplateRunResult, *ProgramTemplateRunDelivery, error) {
+func (self *ProgramStanding) templateLastResult(ctx context.Context, id Id) (*ProgramTemplateRunResult, *ProgramTemplateRunDelivery, *ProgramTemplateRunDelivery, error) {
 	record, store, err := self.open()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	view, err := readProgramScheduleView(ctx, record, store)
 	if errors.Is(err, ErrProgramStandingHistoryUnproved) {
-		return nil, nil, ctx.Err()
+		return nil, nil, nil, ctx.Err()
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var last *programScheduleVersion
 	for _, head := range view.history.heads {
@@ -192,7 +195,8 @@ func (self *ProgramStanding) templateLastResult(ctx context.Context, id Id) (*Pr
 			last = head
 		}
 	}
-	return view.history.templateResult(last, &self.program), view.history.templateDelivered(last, &self.program), nil
+	proposed, _ := view.history.templateProposed(last, &self.program)
+	return view.history.templateResult(last, &self.program), view.history.templateDelivered(last, &self.program), proposed, nil
 }
 
 // Recheck the vault after loading the host's privately stored detail.
