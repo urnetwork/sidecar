@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sync"
 )
