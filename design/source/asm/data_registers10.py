@@ -195,7 +195,7 @@ assert D['D-SDK-6'].startswith('Browser sidecars phase per 18.8') and D['D-SDK-1
 D['D-SDK-6'] = ("Browser sidecars phase per 18.8: member devices, the page Worker read-only until M13a, the quick burner a "
                 "wrapped reader.")
 D['D-SDK-19'] = ("The page Worker builds `-tags sidecar_http`, no connect, its `Id` a twin; ur.io's builds `sidecar_page` "
-                 "from M13a.")
+                 "from M13a, with package sdk's view controllers.")
 assert Q['Q-CTX-2'][1].startswith("The extension's sidecar.wasm") and Q['Q-REPO-2'][1].startswith("(b) §4.6's"), 'Q rows moved'
 Q['Q-CTX-2'] = (Q['Q-CTX-2'][0], "The extension's sidecar.wasm in a page Worker, read-only until M13a, labeled as served code.")
 Q['Q-REPO-2'] = (Q['Q-REPO-2'][0], "(b) §4.6's dispositions, amended by owner decisions 85, 86 and 794 (C4 at M13a).")
