@@ -103,7 +103,7 @@ func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHar
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
-	config, readErr := store.readFileAt(binding.ctx, place, path)
+	config, readErr := store.readKeptFileAt(binding.ctx, place, path)
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
