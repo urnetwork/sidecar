@@ -1,0 +1,50 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !sidecar_page
+
+package sidecar
+
+import (
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A plan carries the policy's label for the machine it names, with its holder and line, and none for a cloud indexer or
+// a machine the policy pins no image on; a stack carries it only once its evidence was verified.
+func TestCloudEnclaveLabelIsThePolicys(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	provider := world.verify.provider
+	pinned := provider.Label
+	defer func() { provider.Label = pinned }()
+	for _, test := range []struct {
+		kind    string
+		machine string
+		label   ComputeLabel
+		want    ComputeLabel
+	}{
+		{kind: CloudKindAgentsEnclave, machine: "c3-standard-4", label: ComputeLabelA1, want: ComputeLabelA1},
+		{kind: CloudKindIndexerEnclave, machine: "c3-standard-4", label: ComputeLabelA1, want: ComputeLabelA1},
+		{kind: CloudKindIndexer, machine: "c3-standard-4", label: ComputeLabelA1},
+		// the world's policy pins TDX alone, so an SEV-SNP machine has no label whatever its name
+		{kind: CloudKindAgentsEnclave, machine: "n2d-standard-2", label: ComputeLabelAp},
+		{kind: CloudKindAgentsEnclave, machine: "n2d-standard-2", label: ComputeLabelA1},
+		{kind: CloudKindAgentsEnclave, machine: "e2-standard-2", label: ComputeLabelA1},
+	} {
+		provider.Label = test.label
+		label, holder, line := world.wizard.enclaveLabel(test.kind, CloudGcp, test.machine)
+		if label != test.want || (holder == "Google Cloud") != (test.want != "") || (line != "") != (test.want != "") {
+			t.Errorf("a %s on %s under %s is labeled %q by %q: %q", test.kind, test.machine, test.label, label, holder, line)
+		}
+	}
+	provider.Label = ComputeLabelA1
+	record := &CloudStackRecord{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, MachineType: "c3-standard-4"}
+	for _, step := range cloudSteps {
+		record.Step = step
+		want := ComputeLabel("")
+		if step == CloudStepEvidence || step == CloudStepAdmit || step == CloudStepDesignate {
+			want = ComputeLabelA1
+		}
+		if label := world.wizard.verifiedLabel(record); label != want {
+			t.Errorf("after the step %q the card says %q, wanted %q", step, label, want)
+		}
+	}
+}
