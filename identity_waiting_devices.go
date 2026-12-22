@@ -30,6 +30,7 @@ func defaultSidecarWaitingDevicesSettings() *sidecarWaitingDevicesSettings {
 	return &sidecarWaitingDevicesSettings{DeviceCount: 16}
 }
 
+// Follows the member's devices as api names them, and the authority log, for the devices that wait.
 func init() {
 	registerSidecarCoreListener(func(self *Sidecar, core *SidecarSyncCore) {
 		self.waitingDevices.set(core.MemberDevices)
