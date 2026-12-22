@@ -127,6 +127,9 @@ func (self *harnessAgent) compactIfDue(ctx context.Context) error {
 			self.cancelAhead()
 			return nil
 		}
+		if self.aheadStands(resolution) {
+			return self.compactAhead(ctx, resolution, threshold, false)
+		}
 		if saved, clear := self.planOlderResults(threshold); clear != nil {
 			if tokens <= threshold {
 				// At the early line, meaningful savings buy another turn.
@@ -235,7 +238,7 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
 	}
-	summary += self.boundedIntentSections(threshold)
+	summary += self.recordedWorkSection(nodes[lead.pinned:cut]) + self.boundedIntentSections(threshold)
 	return self.installSummary(ctx, reason, nodes, lead, cut, summary, leaf, system, branchable, tokensBefore)
 }
 
@@ -407,7 +410,13 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	var failure *InferError
 	var usage *InferUsage
 	started := false
-	err = self.inferWithObservedWork(ctx, rendered, selection, activity, mode.waitRow(), func(event *InferEvent) {
+	asked := ctx
+	if mentor {
+		var end func()
+		asked, end = self.consultScope(ctx)
+		defer end()
+	}
+	err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			started = true

@@ -52,6 +52,10 @@ func TestHeldOutSettingUsesGoodput(t *testing.T) {
 	if err != nil || !parse.Enabled || !parse.Measured || parse.GoodputLower <= 0 || parse.SuccessLower != 0 {
 		t.Fatalf("beneficial parser %+v, %v", parse, err)
 	}
+	// The edit format is a model's setting like any other (§31.3), measured the same way.
+	if format, err := model.MeasureSetting(t.Context(), "edit_format", false, run); err != nil || !format.Measured || format.Enabled {
+		t.Fatalf("an edit format with no gain %+v, %v", format, err)
+	}
 	for _, name := range []string{"parallel_attempts", "reviewer"} {
 		owner, err := model.MeasureSetting(t.Context(), name, false, run)
 		if err != nil || owner.Measured || owner.Enabled || owner.On.Goodput <= owner.Off.Goodput {

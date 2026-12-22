@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -45,6 +46,29 @@ func TestPlanListNeverOpensAnAccount(t *testing.T) {
 	}
 	if err := PlanControlError(errors.New("a provider text containing a credential")); err != ErrPlanSigninRefused {
 		t.Fatalf("unexpected control error %v", err)
+	}
+}
+
+// A person whose plan the company does not let in, or whose sign-in got no answer, is not told that only a person signs
+// in. The words cross the control socket as text and come back as the same error, and no other text does.
+func TestPlanControlErrorSaysWhatTheCompanyAnswered(t *testing.T) {
+	secret := errors.New("a provider text containing a credential")
+	for _, c := range []struct{ err, want error }{
+		{planRefusal(PlanCodeNotAllowed, PlanIdGrok, secret, "a tier"), ErrPlanTierRefused},
+		{planRefusal(PlanCodeUnreachable, PlanIdGrok, secret, "no answer"), ErrPlanSigninUnanswered},
+		{fmt.Errorf("%w: another", ErrPlanAccountMismatch), ErrPlanAccountMismatch},
+		{planRefusal(PlanCodeOff, PlanIdGrok, secret, "off"), ErrPlanSigninRefused},
+	} {
+		answered := PlanControlError(c.err)
+		if answered != c.want || strings.Contains(answered.Error(), "credential") {
+			t.Fatalf("%v answers %v, want %v", c.err, answered, c.want)
+		}
+		if read := PlanControlErrorOf(answered.Error()); read != c.want {
+			t.Fatalf("the daemon's %q reads as %v", answered, read)
+		}
+	}
+	if read := PlanControlErrorOf(secret.Error()); read != nil {
+		t.Fatalf("another text reads as %v", read)
 	}
 }
 

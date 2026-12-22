@@ -133,6 +133,10 @@ type urLocalInference struct {
 	engine *sidecar.InferEngineProcess
 	pull   *sidecar.InferPull
 	pulls  *sidecar.InferPulls
+	// §27.5's classifier beside the models: the release's files in the instance's engine and model directories, and the
+	// engine helper that scores with them; nil where they do not build, which leaves every tainted action to the person
+	safetyFiles  *sidecar.SafetyModelStore
+	safetyScorer *sidecar.SafetyEngineScorer
 }
 
 // What a pull reaches the api and the engine's release through: a hosted network's api transport, bound to its egress,
@@ -195,16 +199,70 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 	}
 	local.pull, local.engine = pull, engine
 	local.pulls = sidecar.NewInferPulls(ctx, pull.Pull, inferSettings)
+	if err := local.startSafety(stateDirectory, files, settings, inferSettings, daemon, log); err != nil {
+		log.Warningf("[ur]no automatic approvals here: %s", err)
+	}
 	return local
 }
 
-// Makes the instance's engine running's local engine.
+// Builds the instance's classifier (DESIGN-COMPUTE §27.5): its store over the instance's engine and model directories,
+// which answers unavailable until it verifies the release's files there, and its scorer, which starts a confined helper
+// of its own at the first score.
+func (self *urLocalInference) startSafety(stateDirectory string, files string, settings *sidecar.SidecarSettings, inferSettings *sidecar.InferSettings,
+	daemon *sidecar.Daemon, log sidecar.Logger) error {
+	store, err := sidecar.NewSafetyModelStore(&sidecar.SafetyModelStoreArgs{
+		Device:          self.engine.Capabilities,
+		ModelDirectory:  sidecar.InferModelDirectory(files),
+		EngineDirectory: sidecar.InferEngineDirectory(files),
+		Transport:       &urDaemonApiTransport{daemon: daemon},
+		Settings:        settings.Safety,
+		Clock:           settings.Clock,
+		Log:             log,
+	})
+	if err != nil {
+		return err
+	}
+	scorer, err := sidecar.NewSafetyEngineScorer(&sidecar.SafetyEngineScorerArgs{
+		NewProcess: func() (sidecar.SafetyEngineProcess, error) {
+			return sidecar.NewInferEngineProcess(&sidecar.InferEngineProcessArgs{
+				EngineDirectory: sidecar.InferEngineDirectory(files),
+				ModelDirectory:  sidecar.InferModelDirectory(files),
+				StateDirectory:  stateDirectory,
+				Settings:        inferSettings,
+				Clock:           settings.Clock,
+				Log:             log,
+			})
+		},
+		Files:    store,
+		Settings: settings.Safety,
+		Clock:    settings.Clock,
+		Log:      log,
+	})
+	if err != nil {
+		return err
+	}
+	self.safetyFiles, self.safetyScorer = store, scorer
+	return nil
+}
+
+// Makes the instance's engine running's local engine, and its classifier the one that decides running's tainted
+// actions.
 func (self *urLocalInference) attach(running *sidecar.Sidecar, log sidecar.Logger) {
 	if self == nil {
 		return
 	}
 	if err := running.SetInferLocalEngine(self.engine); err != nil {
 		log.Warningf("[ur]a network runs no local model: %s", err)
+	}
+	if self.safetyScorer == nil {
+		return
+	}
+	safety, err := running.Safety()
+	if err == nil {
+		err = safety.SetRuntime(self.safetyScorer, self.safetyFiles)
+	}
+	if err != nil {
+		log.Warningf("[ur]a network asks for every tainted action: %s", err)
 	}
 }
 
@@ -224,6 +282,9 @@ func (self *urLocalInference) closePulls() {
 func (self *urLocalInference) close() {
 	if self != nil {
 		self.closePulls()
+		if self.safetyScorer != nil {
+			self.safetyScorer.Close()
+		}
 		self.engine.Close()
 	}
 }

@@ -44,7 +44,7 @@ func optionalSetting(name string) bool {
 		"step_checks", "fresh_retries", "parse_gates", "command_syntax", "no_progress_turns", "cost_stop_nano_usd",
 		"fresh_sessions", "refuse_later", "step_reviews", "typed_tools", "summary_reminders", "plan_reminders",
 		"batch_reminders", "deadline_reminders", "require_intent", "require_asks", "require_passes", "taught_prompt", "guards",
-		"teacher_pack", "tuned_prompt", "memory", "question_cap", "phase_steers":
+		"teacher_pack", "tuned_prompt", "edit_format", "memory", "question_cap", "phase_steers":
 		return true
 	}
 	return false

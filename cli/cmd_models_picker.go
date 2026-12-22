@@ -51,6 +51,15 @@ func urPickerLines(view *sidecar.InferPicker) []string {
 			lines = append(lines, urPickerRowLine(row), "  "+sidecar.HarnessSanitizeLine(row.Why))
 		}
 	}
+	if reviewer := view.Reviewer; reviewer != nil {
+		parts := []string{reviewer.Text}
+		for _, part := range []string{reviewer.Figure, reviewer.Cost} {
+			if part != "" {
+				parts = append(parts, part)
+			}
+		}
+		lines = append(lines, sidecar.HarnessSanitizeLine(strings.Join(parts, " · ")))
+	}
 	group := ""
 	for _, row := range view.Rows {
 		if group != row.Group {
