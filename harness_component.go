@@ -516,7 +516,7 @@ func (self *Sidecar) Harness() (*Harness, error) {
 			self.watchFileSaves()
 			// the runs a daemon held open when it stopped are taken up again (harness_reopen.go)
 			go func() {
-				if _, err := component.harness.Reopen(self.ctx); err != nil {
+				if err := component.harness.reopenAsClaimsLapse(self.ctx); err != nil && self.ctx.Err() == nil {
 					self.log.Warningf("[harness]runs were not reopened")
 				}
 			}()

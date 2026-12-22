@@ -63,8 +63,8 @@ type Sidecar struct {
 	hostStores func() []SidecarHostCredentialStore
 	// One enrollment at a time, held across its requests, so never stateLock (identity_enroll.go).
 	enrollLock sync.Mutex
-	// A first child enrollment whose mint or binding api may have recorded though its answer was lost, nil for none.
-	// Under enrollLock (identity_enroll_child.go).
+	// A first child enrollment whose binding api may have recorded though its answer was lost, nil for none. Under
+	// enrollLock (identity_enroll_child.go).
 	unansweredChild *sidecarUnansweredChild
 	// Taken before enrollLock by each short check of the committed enrollment, so two checks wait for one another
 	// (lockEnrollCheck).
@@ -171,15 +171,15 @@ type Sidecar struct {
 	closed  bool
 }
 
-// A first child enrollment api may have recorded: what the next try posts again.
+// A first child enrollment api may have recorded: what the next try posts again. With no result its mint got no answer,
+// and the next try mints with its keys.
 type sidecarUnansweredChild struct {
 	parentClientId Id
 	keys           *sidecarIdentityKeys
 	readerKeySeed  []byte
 	sidecarId      Id
-	// the mint's answer and the binding signed for it, both nil where the mint itself got none
-	result        *SidecarAuthClientResult
-	signedBinding []byte
+	result         *SidecarAuthClientResult
+	signedBinding  []byte
 }
 
 // What an outward action does (I-8), as CanonicalAction.kind carries it (§16.8). Zero is no action,

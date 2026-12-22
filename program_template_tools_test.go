@@ -27,6 +27,8 @@ func TestProgramTemplateToolReports(t *testing.T) {
 	vulture := "encode.py:12: unused function 'legacy' (60% confidence)\nencode.py:40: unreachable code after 'return' (100% confidence)\n"
 	diff := "--- a/queue.go\n+++ b/queue.go\n@@ -3,3 +3,3 @@\n import \"errors\"\n-// was\n+// is\n \n@@ -20 +20 @@ func drain() {\n--- old\n+\tslices.Sort(all)\n" +
 		"--- a/worker.go\t2026-12-01\n+++ b/worker.go\t2026-12-02\n@@ -1,2 +1,1 @@\n package queue\n-// gone\n\\ No newline at end of file\n"
+	stryker := `{"schemaVersion":"2","files":{"src/cart.ts":{"mutants":[{"id":"7","mutatorName":"LogicalOperator","status":"Survived","location":{"start":{"line":4,"column":3}}},` +
+		`{"id":"8","mutatorName":"BlockStatement","status":"Survived","location":{"start":{"line":4,"column":1}}},{"id":"9","mutatorName":"BlockStatement","status":"NoCoverage","location":{"start":{"line":9,"column":1}}}]}}}`
 	for _, row := range []struct {
 		reader, output string
 		exit           int
@@ -45,6 +47,10 @@ func TestProgramTemplateToolReports(t *testing.T) {
 		{reader: "cargo-mutants", output: strings.Replace(cargo, `"Success"`, `"Failure"`, 1), exit: 2},
 		{reader: "cargo-mutants", output: strings.Replace(cargo, `{"scenario":"Baseline","summary":"Success"},`, "", 1), exit: 2},
 		{reader: "cargo-mutants", output: cargo, exit: 4},
+		{reader: "mutation", output: stryker, exit: 1, want: []string{"src/cart.ts:4 LogicalOperator"}},
+		{reader: "mutation", output: strings.ReplaceAll(stryker, "Survived", "Killed"), exit: 1, want: []string{}},
+		{reader: "mutation", output: strings.NewReplacer("Survived", "Killed", "NoCoverage", "Killed").Replace(stryker), exit: 1},
+		{reader: "mutation", output: stryker, exit: 2},
 		{reader: "knip", output: knip, exit: 1, want: []string{"src/unused.ts files", `src/flags.ts enumMembers Mode {"name":"Legacy","line":9,"col":3,"pos":140}`,
 			`src/flags.ts exports {"name":"oldBanner","line":4,"col":14,"pos":88}`}},
 		{reader: "knip", output: `{"files":[],"issues":[]}`, want: []string{}},

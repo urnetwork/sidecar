@@ -350,6 +350,17 @@ func (self *harnessSessionClaims) holder(ctx context.Context, runId Id) (Id, err
 	return holder, err
 }
 
+// Whether err refuses a claim for one this device still holds, as a daemon
+// that crashed leaves it until its term has passed.
+func (self *harnessSessionClaims) heldByThisDevice(err error) bool {
+	var held *SessionClaimHeldError
+	if self == nil || !errors.As(err, &held) {
+		return false
+	}
+	vault, err := self.openCurrent()
+	return err == nil && held.Holder == vault.device
+}
+
 // Forget interrupted observations after an unavailable or replaced owner.
 func (self *harnessSessionClaims) openCurrent() (*sessionClaimVault, error) {
 	vault, err := self.open()
