@@ -44,6 +44,11 @@ type harnessEnclaveFiles struct {
 	gid     uint32
 	// The maximum bytes a comparison or edit may read.
 	limit int64
+
+	stateLock sync.Mutex
+	// The folder the agent's commands run in, which its paths start from, or
+	// empty for the container's root.
+	folder string
 }
 
 // A reopened agent must obtain a fresh descriptor from this incarnation,
@@ -124,9 +129,18 @@ func (self *harnessEnclaveFiles) admit(ctx context.Context) error {
 // Removing an agent never removes a container's files.
 func (self *harnessEnclaveFiles) Close() error { return self.root.Close() }
 
+// Start every path at the folder the agent's commands run in.
+func (self *harnessEnclaveFiles) follow(folder string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.folder = strings.TrimPrefix(folder, "/")
+}
+
 // The descriptor holds the same mount throughout an operation. Refuse
 // aliasing even inside the image so a link cannot impersonate a regular
-// file in the editor or redirect a write into git metadata.
+// file in the editor or redirect a write into git metadata. The agent's folder
+// is opened afresh, so one its commands replaced is the one read, and it may be
+// on the container's /tmp, which is a mount of its own.
 func (self *harnessEnclaveFiles) open(name string, flags int) (*os.File, error) {
 	if !self.belongsTo(self.role) || !fs.ValidPath(name) {
 		return nil, fs.ErrPermission
@@ -135,7 +149,17 @@ func (self *harnessEnclaveFiles) open(name string, flags int) (*os.File, error) 
 	if err != nil || held != name {
 		return nil, fs.ErrPermission
 	}
-	return enclaveContainerOpenAt(self.root, name, flags, 0, unix.RESOLVE_NO_XDEV|unix.RESOLVE_NO_SYMLINKS)
+	self.stateLock.Lock()
+	folder := self.folder
+	self.stateLock.Unlock()
+	base := self.root
+	if folder != "" {
+		if base, err = enclaveContainerOpenAt(self.root, folder, unix.O_PATH|unix.O_DIRECTORY, 0, unix.RESOLVE_NO_SYMLINKS); err != nil {
+			return nil, err
+		}
+		defer base.Close()
+	}
+	return enclaveContainerOpenAt(base, name, flags, 0, unix.RESOLVE_NO_XDEV|unix.RESOLVE_NO_SYMLINKS)
 }
 
 // Get metadata without opening a device or waiting for a pipe.

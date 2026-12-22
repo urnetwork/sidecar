@@ -78,6 +78,9 @@ type ComputeApiCaller struct {
 	Consented bool
 	// The network keeps its log in a local store, Community's (D-CACL-9). Its sidecar token names no member.
 	Community bool
+	// The network has no Pro, plan or Team: the plan sheet marks Community, wherever its log is kept. It changes no
+	// right, which follow Community.
+	NoPlan bool
 	// The verified network subscription is shared by a Team.
 	Team bool
 	// Bound only for the invoice request, after verifying the current membership.
