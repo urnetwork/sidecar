@@ -1,4 +1,4 @@
-// §16.7's redactor (record_redact.go): recall 1.0 on testdata/redact's synthetic corpus with false positives capped,
+// §16.7's redactor (record_redact.go): recall 1.0 on scrubcorpus's synthetic corpus with false positives capped,
 // an auth key's bundle covered whole, markers stable under one key and only under it, idempotence, PII by the harness
 // config, and time linear in a 1 MiB adversarial line, counted by the work the rules do.
 
@@ -7,84 +7,32 @@ package sidecar
 import (
 	"bytes"
 	"crypto/rand"
-	_ "embed"
-	"encoding/json"
 	"fmt"
-	mathrand "math/rand/v2"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/sidecartest/scrubcorpus"
 )
 
-// testdata/redact/corpus.json, compiled in, so the js leg reads it too.
-//
-//go:embed testdata/redact/corpus.json
-var redactTestCorpusJson []byte
-
-// The corpus: synthetic positives as templates and benign negatives.
-type redactTestCorpus struct {
-	Comment          string `json:"comment"`
-	FalsePositiveCap int    `json:"false_positive_cap"`
-	Positives        []struct {
-		Rule string `json:"rule"`
-		Text string `json:"text"`
-	} `json:"positives"`
-	Negatives []string `json:"negatives"`
-}
-
 // The corpus, which must decode.
-func loadRedactTestCorpus(t *testing.T) *redactTestCorpus {
+func loadRedactTestCorpus(t *testing.T) *scrubcorpus.Corpus {
 	t.Helper()
-	corpus := &redactTestCorpus{}
-	if err := json.Unmarshal(redactTestCorpusJson, corpus); err != nil {
+	corpus, err := scrubcorpus.Load()
+	if err != nil {
 		t.Fatal(err)
 	}
 	return corpus
 }
 
-// The corpus's character classes.
-var redactTestClasses = map[string]string{
-	"alnum":    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
-	"lower":    "abcdefghijklmnopqrstuvwxyz0123456789",
-	"upper":    "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-	"letters":  "abcdefghijklmnopqrstuvwxyz",
-	"hex":      "0123456789abcdef",
-	"b32":      "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
-	"b32lower": "abcdefghijklmnopqrstuvwxyz234567",
-	"b64":      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
-	"b64url":   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
-	"digits":   "0123456789",
-	"age":      "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L",
-}
-
-var redactTestPlaceholder = regexp.MustCompile(`\{([a-z0-9]+):([0-9]+)\}`)
-
 // A corpus text expanded from its seed: every placeholder filled, and the secret's span between « and ».
 func expandRedactTestText(t *testing.T, text string, seed uint64) (string, int, int) {
 	t.Helper()
-	random := mathrand.New(mathrand.NewPCG(seed, 0x5eed))
-	expanded := redactTestPlaceholder.ReplaceAllStringFunc(text, func(placeholder string) string {
-		groups := redactTestPlaceholder.FindStringSubmatch(placeholder)
-		class, ok := redactTestClasses[groups[1]]
-		if !ok {
-			t.Fatalf("class %s", groups[1])
-		}
-		count, _ := strconv.Atoi(groups[2])
-		out := make([]byte, count)
-		for i := range out {
-			out[i] = class[random.IntN(len(class))]
-		}
-		return string(out)
-	})
-	start := strings.Index(expanded, "«")
-	if start < 0 {
-		return expanded, -1, -1
+	expanded, start, end, err := scrubcorpus.Expand(text, seed)
+	if err != nil {
+		t.Fatal(err)
 	}
-	expanded = strings.Replace(expanded, "«", "", 1)
-	end := strings.Index(expanded, "»")
-	expanded = strings.Replace(expanded, "»", "", 1)
 	return expanded, start, end
 }
 

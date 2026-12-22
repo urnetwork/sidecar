@@ -14,7 +14,7 @@
 //
 //   - raises charge_mismatch, a SidecarEvent naming the call's request id, which the apps show (§6.7);
 //   - keeps it, the newest ChargeMismatchKeepMaxCount for ChargeMismatchKeepMaxAge, for `ur status`'s inference lines
-//     (cli/cmd_infer_status.go) and Sidecar.InferChargeMismatches, which the apps' compute view reads;
+//     (infer_charge_daemon.go) and Sidecar.InferChargeMismatches, which the apps' compute view reads;
 //   - reports the request id with both numbers and the provider to POST compute/v1/infer/dispute (InferDispute), which
 //     holds the charge for review: a claim, never a refund.
 //

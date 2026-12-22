@@ -53,9 +53,6 @@ type harnessWorkspace struct {
 	pathLocks map[string]*sync.Mutex
 }
 
-// Whether these are the files of the agents' container, which every agent there shares.
-func (self *harnessWorkspace) inContainer() bool { return self.container != nil }
-
 // A fresh workspace in args.Parent.
 func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) {
 	parent := args.Parent
@@ -79,6 +76,11 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 		capByteCount: args.CapByteCount,
 		pathLocks:    map[string]*sync.Mutex{},
 	}, nil
+}
+
+// Whether its files are the agents' container's own, in the agents' image, and not a directory of its own.
+func (self *harnessWorkspace) inContainer() bool {
+	return self.container != nil
 }
 
 // The workspace's root on this host, for the bundled git's worktrees, which live beneath it; never shown to a model.
@@ -366,6 +368,8 @@ type harnessContainerFiles interface {
 // has one, as a plan's outputs and git's names do.
 type harnessFolderFiles interface {
 	follow(folder string)
+	// The same container's files again, for a holder with a folder of its own to close.
+	again() (harnessContainerFiles, error)
 }
 
 // A confined write publishes the descriptor's result before returning.
@@ -395,4 +399,21 @@ func (self *harnessWorkspace) followFolder(folder string) error {
 	}
 	files.follow(folder)
 	return self.rescanNames(".")
+}
+
+// Another workspace over the same container, for a copy that this one's sharers
+// don't follow. A workspace on this machine's own disk has none, and answers nil.
+func (self *harnessWorkspace) again() (*harnessWorkspace, error) {
+	files, ok := self.container.(harnessFolderFiles)
+	if !ok {
+		return nil, nil
+	}
+	held, err := files.again()
+	if err != nil {
+		return nil, err
+	}
+	workspace := &harnessWorkspace{container: held, capByteCount: self.capByteCount, pathLocks: map[string]*sync.Mutex{}}
+	workspace.names.enclave = self.names.enclave
+	workspace.names.setDevice(self.names.snapshot().deviceId)
+	return workspace, nil
 }
