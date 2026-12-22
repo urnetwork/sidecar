@@ -569,6 +569,8 @@ type harnessSidecarThreads struct {
 
 	stateLock sync.Mutex
 	store     *ThreadStore
+	// the repositories read through the person's connections (thread_host.go), made by connectedHosts
+	hosts     *threadHosts
 	listeners []func(*ThreadVersion)
 }
 
