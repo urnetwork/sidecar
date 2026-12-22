@@ -79,7 +79,7 @@ func (self *programTemplateNativeInstall) Changes(ctx context.Context) (map[stri
 // Commits the delivery on the template's branch. The scheduler then signs the end; until it does, a repeat makes the same
 // commit, which changes nothing.
 func (self *programTemplateNativeInstall) Commit(ctx context.Context, checkout ProgramTemplateCheckout, delivery *ProgramTemplateDelivery) error {
-	if self.closed || checkout != self.checkout || delivery == nil || self.planned == nil {
+	if self.closed || checkout != self.checkout || delivery == nil || self.planned == nil || !templateBranchOf(checkout.Template, delivery.Branch) {
 		return ErrProgramStandingNotCovered
 	}
 	if delivery.Draft {

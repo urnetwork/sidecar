@@ -434,6 +434,11 @@ func templateOwnBranch(name string) bool {
 	return !owned
 }
 
+// Whether name is a branch of this one template's.
+func templateBranchOf(template, name string) bool {
+	return template != "" && strings.HasPrefix(name, "ur/"+template+"/") && templateOwnBranch(name)
+}
+
 // Commits the publication on its branch and answers the commit. A branch that stands already moves forward: its new
 // commit has the old tip and the base as parents, and the base's tree with the files over it, so nothing a former
 // install left stays in the files. The same publication again changes nothing and answers the standing commit.
