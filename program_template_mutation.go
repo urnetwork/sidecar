@@ -185,8 +185,16 @@ func (self ProgramTemplateFinishEvidence) checkNewTests(names []string) error {
 
 // Keep the exact weekly score as counts to avoid rounding down a regression.
 type ProgramTemplateMutationScore struct {
-	Killed  uint32
-	Covered uint32
+	Killed  uint32 `json:"killed"`
+	Covered uint32 `json:"covered"`
+}
+
+// The whole percent shown, never rounded up: 100 only where every covered mutant was caught.
+func (self ProgramTemplateMutationScore) Percent() int {
+	if self.Covered == 0 {
+		return 0
+	}
+	return int(uint64(self.Killed) * 100 / uint64(self.Covered))
 }
 
 // A comparison requires at least one covered mutant in each run.

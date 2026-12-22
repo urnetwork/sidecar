@@ -220,10 +220,26 @@ func (self *ProgramScheduler) templateDeadline(ctx context.Context, start *Progr
 	return clockOrReal(self.Clock).Now().Add(limit), ctx.Err()
 }
 
+// One run of the checks, and what it came to for the schedule's record (§41.8).
+// A run that ends before its first check still says so.
+func (self *ProgramScheduler) runTemplateChecks(ctx context.Context, start *ProgramScheduledStart) error {
+	if self == nil || start == nil || start.Version == nil || start.Version.Program == nil {
+		return ErrProgramScheduleRefused
+	}
+	clock := clockOrReal(self.Clock)
+	began := clock.Now()
+	err := self.startTemplateChecks(ctx, start)
+	if start.result == nil {
+		start.result = templateRunOutcome(start.Version.Program.Name, nil, err)
+	}
+	start.result.Millis = clock.Now().Sub(began).Milliseconds()
+	return err
+}
+
 // Detect the current repository again. Load only the checks from the
 // installed release, pins supplied by the release reader, and privately
 // verified health. Lost authority keeps the work in its private tree.
-func (self *ProgramScheduler) runTemplateChecks(ctx context.Context, start *ProgramScheduledStart) error {
+func (self *ProgramScheduler) startTemplateChecks(ctx context.Context, start *ProgramScheduledStart) error {
 	program, err := self.checkTemplateStart(ctx, start)
 	if err != nil {
 		return err
@@ -333,9 +349,17 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	run.cell = base.Cell
 	run.evidence = run.cell.Measurement()
 	result, err := run.run(ctx)
+	outcome := templateRunOutcome(program.Name, result, err)
+	start.result = outcome
+	outcome.spent(run.opened, run.remaining)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			outcome.unkept(program.Name)
+		}
+	}()
 	if _, _, err := run.meter(ctx); err != nil {
 		return err
 	}
@@ -358,5 +382,6 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 		review.Revisions[finding.Rule] = templateRuleRevision(program.Template, revisions, finding.Rule)
 	}
 	review.ObservedEntryId = observed
+	review.Result = *outcome
 	return work.Retain(ctx, scope, review)
 }

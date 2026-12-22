@@ -233,7 +233,11 @@ func (self *programTemplateRun) Fix(ctx context.Context, request ProgramTemplate
 	if err := self.current(ctx, Id{}); err != nil {
 		return nil, err
 	}
-	self.candidate = maps.Clone(candidate)
+	self.candidate = nil
+	if !maps.Equal(candidate, self.guard.base) {
+		// an attempt that changed nothing leaves no work to witness or keep
+		self.candidate = maps.Clone(candidate)
+	}
 	return maps.Clone(candidate), nil
 }
 
@@ -298,6 +302,7 @@ func (self *programTemplateRun) Retain(ctx context.Context, scope ProgramTemplat
 	copy.Candidate = maps.Clone(review.Candidate)
 	copy.Revisions = maps.Clone(review.Revisions)
 	copy.Findings = slices.Clone(review.Findings)
+	copy.Result = review.Result.clone()
 	copy.Paused = slices.Clone(review.Paused)
 	self.retained = true
 	if err := self.private.Retain(ctx, self.target, &copy); err != nil {

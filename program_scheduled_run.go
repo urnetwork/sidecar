@@ -71,6 +71,8 @@ type ProgramScheduledStart struct {
 	Due        time.Time
 	Version    *ProgramVersion
 	Approval   *ProgramStandingApproval
+	// What a template's run came to, which its end records (§41.8).
+	result *ProgramTemplateRunResult
 }
 
 // A skipped or completed occurrence, and the next timer if the trigger
@@ -81,6 +83,8 @@ type ProgramScheduleResult struct {
 	Missed  bool
 	Outcome string
 	RunId   Id
+	// A template run's own result, nil for any other occurrence.
+	Template *ProgramTemplateRunResult
 }
 
 // One stable view of all schedules, including signed records still in the
@@ -152,6 +156,16 @@ func (self *programScheduleView) write(ctx context.Context, head *programSchedul
 	body.LastOutcome = result.Outcome
 	if result.RunId != (Id{}) {
 		body.LastRunId = result.RunId.Bytes()
+	}
+	switch result.Outcome {
+	case ProgramScheduleRunning:
+		body.LastResultJson = nil
+	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
+		raw, err := result.Template.encode(&self.store.settings)
+		if err != nil {
+			return err
+		}
+		body.LastResultJson = raw
 	}
 	runner := self.record.writer.sidecarId
 	_, ordinary := self.record.writer.auth().Member(runner)
@@ -474,6 +488,7 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 		}
 		if err == nil {
 			err = self.Run(origin.bind(ctx), start)
+			result.Template = start.result
 		}
 	}
 	switch {

@@ -28,7 +28,8 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 	expected.LastTimeMillis = body.GetLastTimeMillis()
 	expected.LastRunId = body.GetLastRunId()
 	expected.LastOutcome = body.GetLastOutcome()
-	if !proto.Equal(expected, body) {
+	expected.LastResultJson = body.GetLastResultJson()
+	if !programResultFollows(previous.body, body) || !proto.Equal(expected, body) {
 		return false
 	}
 	advanced := body.GetLastTimeMillis() > previous.body.GetLastTimeMillis()
@@ -57,6 +58,9 @@ func programCheckRunnerWriters(chain []*programScheduleVersion) bool {
 	for i := len(chain) - 1; i >= 0; i-- {
 		next := chain[i]
 		body := next.body
+		if previous == nil && len(body.GetLastResultJson()) != 0 || previous != nil && !programResultFollows(previous.body, body) {
+			return false
+		}
 		if previous == nil || !bytes.Equal(body.GetApprovalId(), previous.body.GetApprovalId()) {
 			activation = next
 			active = nil
