@@ -156,3 +156,46 @@ func TestHarnessDeadlineQueuedWaitMovesWithClock(t *testing.T) {
 		t.Fatal("wait did not finish at changed deadline")
 	}
 }
+
+// DUE-1, §35.6. A command stopped at the run's limit has its own bound to end in, and is then timed out with what it
+// printed, not a command that never confirmed its end.
+func TestHarnessDeadlineStoppedCommandEnds(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now(), text: "in 20 minutes", origin: HarnessPersonOrigin()})
+	log := harnessCollect(t, agent)
+	process, stop, completed := newTestHarnessEnclaveProcess(100)
+	process.stdout.Write([]byte("half the build"))
+	ctx := harnessCallContext(t.Context(), agent.newLoopCall(agent.Run(), &HarnessPiToolCall{Name: harnessToolBash, Id: "build"}))
+	type answer struct {
+		outcome *harnessEnclaveProcessOutcome
+		err     error
+	}
+	result := make(chan answer, 1)
+	go func() {
+		outcome, err := process.wait(ctx, world.clock, time.Hour, 10*time.Second)
+		result <- answer{outcome, err}
+	}()
+	log.until(t, HarnessEventWait)
+	world.clock.Advance(20 * time.Minute)
+	select {
+	case <-stop:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run's limit did not stop the command")
+	}
+	for opened := false; !opened; {
+		events := log.until(t, HarnessEventWait)
+		wait := events[len(events)-1].Wait()
+		opened = wait.Phase == HarnessWaitPhaseStart && wait.On == "the stopped command and its streams to close"
+	}
+	world.clock.Advance(5 * time.Second)
+	completed(harnessEnclaveProcessCompletion{finishedAt: world.clock.Now(), exitCode: -1, stopped: true})
+	select {
+	case got := <-result:
+		if got.err != nil || got.outcome == nil || !got.outcome.timedOut || got.outcome.stdout != "half the build" {
+			t.Fatalf("the stopped command returned %+v, %v", got.outcome, got.err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the stopped command's wait did not end")
+	}
+}

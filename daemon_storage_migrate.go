@@ -602,6 +602,7 @@ func (self *daemonStorageJobs) listMigrations(ctx context.Context, running *Side
 	if err != nil {
 		return nil, err
 	}
+	running.NameStorageMigrations(migrations)
 	driverId := daemonStorageDriver(running)
 	reply := &DaemonStorageMigrationsReply{Migrations: []*DaemonStorageMigration{}}
 	for _, migration := range migrations {
@@ -616,6 +617,7 @@ func (self *daemonStorageJobs) listMigrations(ctx context.Context, running *Side
 	if err == nil && driver != nil {
 		var held []*SidecarMigration
 		held, err = driver.Migrations(ctx)
+		running.NameStorageMigrations(held)
 		for _, migration := range held {
 			reply.Migrations = append(reply.Migrations, newDaemonStorageHeldMigration(migration, driverId, holderId))
 		}

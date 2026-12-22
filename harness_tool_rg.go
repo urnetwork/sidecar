@@ -738,8 +738,8 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 	} else if !loaded {
 		return output.result(self.settings.OutputByteCount)
 	}
-	if len(args.PatternFiles) != 0 && len(args.Patterns) == 0 {
-		// files that hold no pattern leave nothing to look for, with -v too
+	if len(args.PatternFiles) != 0 && len(args.Patterns) == 0 && !args.InvertMatch {
+		// files that hold no pattern leave nothing to look for
 		return output.result(self.settings.OutputByteCount)
 	}
 	var compiled *rgCompiledPatterns
