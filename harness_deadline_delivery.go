@@ -457,7 +457,7 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 				return nil, err
 			}
 			d.laterActive, d.laterStep = d.laterIndex, step
-			if d.checkout != nil && harnessPruneItem.MatchString(item.Text) {
+			if d.checkout != nil && harnessPruneItem.MatchString(strings.TrimSpace(step.Title)) {
 				err := self.settleLater(ctx, self.pruneFirstPass(ctx), true)
 				self.closeCheckout(ctx)
 				self.closeLaterWorkspace()
