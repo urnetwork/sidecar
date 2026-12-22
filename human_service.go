@@ -56,8 +56,11 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 	if env == nil {
 		return nil, nil, nil
 	}
+	harnessCall, _ := HarnessCallFromContext(ctx)
 	if !arguments.human {
-		return nil, arguments.input.echoesForRun(env.RunId), nil
+		echoes := arguments.input.echoesForRun(env.RunId)
+		harnessCall.givenPrivate(echoes)
+		return nil, echoes, nil
 	}
 	if arguments.input == nil || target.Scheme != "https" || target.Hostname() != call.Host || target.User != nil || target.Port() != "" && target.Port() != "443" || !call.HasBody {
 		return nil, nil, ErrHumanInputUnavailable
@@ -78,6 +81,7 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 		return nil, nil, err
 	}
 	defer values.close()
+	harnessCall.givenPrivate(values)
 	if !request.Tainted && env.Tainted() {
 		return nil, nil, ErrHumanInputDeclined
 	}

@@ -89,7 +89,7 @@ func (self *EnclaveBroker) launch(req *ComputeRequest, id sidecar.Id) {
 		return
 	}
 	launch := &EnclaveLaunchRequest{NetworkId: c.NetworkId, SidecarId: c.SidecarId, Role: b.Role, Egress: offer.Egress, Shape: offer.Shape,
-		PricePerHourNanoUsd: offer.PricePerHourNanoUsd, Tier: offer.Tier, AccountCpuMaxCount: offer.AccountCpuMaxCount, Kept: offer.Kept,
+		PricePerHourNanoUsd: offer.PricePerHourNanoUsd, Tier: offer.Tier, AccountCpuMaxCount: offer.AccountCpuMaxCount, Kept: offer.Kept, Charge: offer.Charge,
 		Spec: &ComputeVmSpec{EnclaveId: id, Incarnation: b.Incarnation, ShapeId: body.Shape, ImageVersion: b.ImageVersion, Bootstrap: body.Bootstrap, BootstrapSha256: hash[:]}}
 	if !enclaveAuthorizeLaunch(req, check, offer, launch) {
 		req.RefuseCode(ComputeRefusalScope)
@@ -158,9 +158,7 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 	ref := EnclaveIncarnation{NetworkId: launch.NetworkId, EnclaveId: launch.Spec.EnclaveId, Incarnation: launch.Spec.Incarnation}
 	previous, err := self.rooms.Read(req.Ctx, ref)
 	if err == nil && previous != nil {
-		if previous.SponsorSidecarId != launch.SidecarId || previous.Ref != ref || previous.Role != launch.Role ||
-			previous.Egress != launch.Egress || previous.ShapeId != launch.Shape.ShapeId || previous.PricePerHourNanoUsd != launch.PricePerHourNanoUsd ||
-			!bytes.Equal(previous.BootstrapSha256[:], launch.Spec.BootstrapSha256) || !enclaveApprovalMatches(previous.Authorization, launch.Authorization) {
+		if !launch.madeRoom(previous) {
 			req.RefuseCode(ComputeRefusalScope)
 			return
 		}
@@ -203,6 +201,14 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 		return
 	}
 	req.Reply(self.view(row))
+}
+
+// Whether previous is the committed row of exactly this launch.
+func (self *EnclaveLaunchRequest) madeRoom(previous *EnclaveRecord) bool {
+	ref := EnclaveIncarnation{NetworkId: self.NetworkId, EnclaveId: self.Spec.EnclaveId, Incarnation: self.Spec.Incarnation}
+	return previous.SponsorSidecarId == self.SidecarId && previous.Ref == ref && previous.Role == self.Role &&
+		previous.Egress == self.Egress && previous.ShapeId == self.Shape.ShapeId && previous.PricePerHourNanoUsd == self.PricePerHourNanoUsd &&
+		bytes.Equal(previous.BootstrapSha256[:], self.Spec.BootstrapSha256) && enclaveApprovalMatches(previous.Authorization, self.Authorization)
 }
 
 // Why the ledger would not fund a start: its month or first interval past the balance, or money that open holds stand
