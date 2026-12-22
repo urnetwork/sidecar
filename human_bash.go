@@ -203,5 +203,28 @@ func (self *Sidecar) HumanBash(ctx context.Context, params *HumanBashParams, run
 		tool = "ur bash"
 		defer input.EndRun(runId)
 	}
-	return input.bash(ctx, host, params.Enclave, HumanInputRequest{RunId: runId, AgentId: agentId, Tool: tool, Call: params.Command, Tainted: true})
+	request := HumanInputRequest{RunId: runId, AgentId: agentId, Tool: tool, Call: params.Command, Tainted: true}
+	if found, err := humanStandIns(params.Command); err == nil && len(found) != 0 && agentId != (Id{}) {
+		request.AgentName = self.humanAgentName(ctx, runId, agentId)
+	}
+	return input.bash(ctx, host, params.Enclave, request)
+}
+
+// Who the dialog says is asking in an attached harness's run: the agent by
+// its registered name, else the harness its run is of.
+func (self *Sidecar) humanAgentName(ctx context.Context, runId Id, agentId Id) string {
+	if identity := self.Identity(); identity != nil {
+		if name := self.fileAgentName(ctx, identity.SidecarId, agentId); name != "" {
+			return name
+		}
+	}
+	runs, err := self.Runs()
+	if err != nil {
+		return ""
+	}
+	file, err := runs.Get(runId)
+	if err != nil || file == nil {
+		return ""
+	}
+	return file.Harness
 }

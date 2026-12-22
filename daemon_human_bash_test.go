@@ -105,6 +105,9 @@ func TestHumanBashCaller(t *testing.T) {
 			t.Fatalf("an agent named %q: %v", refused, err)
 		}
 	}
+	if name := core.humanAgentName(ctx, run, agent); name != "example" {
+		t.Fatalf("the dialog names %q for an agent with no registered name", name)
+	}
 	registered, _ := newAgentRegistryTestSidecar(t, NewSidecarMemoryBackend(), newFakeKeyStore(), true)
 	core.coreSecrets, core.identity = registered.coreSecrets, registered.identity
 	relayed, err := registered.ResolveAgentId(label)
