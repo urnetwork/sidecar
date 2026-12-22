@@ -173,4 +173,7 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 	if (answered && (effects.Load() != 1 || checks.Load() != 2)) || (!answered && effects.Load() != 0) {
 		t.Fatal("effect was repeated or authorized by the wrong request")
 	}
+	if answered && (agent.Name() == "" || host.prompt.AgentName != agent.Name()) {
+		t.Fatal("the dialog does not name the agent that asks")
+	}
 }

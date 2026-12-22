@@ -53,6 +53,9 @@ type HumanInputRequest struct {
 	Tainted     bool              `json:"tainted"`
 	Fields      []HumanInputField `json:"fields"`
 	NotAfterMs  int64             `json:"not_after_ms"`
+	// What the run calls the asking agent, for the dialog's own words alone (§37.15); empty where no agent asks. The
+	// authorization binds AgentId and never this, so the signed fields stay QD-2000's.
+	AgentName string `json:"-"`
 }
 
 // The host transfers ownership of each buffer on return. Neither the
@@ -353,6 +356,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		if request.Task == "" {
 			request.Task = call.humanTask()
 		}
+		request.AgentName = call.agent.name
 		if call.human != nil {
 			pending = call.human
 			call.human = nil
