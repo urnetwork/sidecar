@@ -108,8 +108,7 @@ type testEnrollApi struct {
 	clients  []Id
 	removed  []Id
 	removers []string
-	// the signed removals of the caller's own client: api takes no token of that client after one, save by an island's
-	// log, which is the device's own and not api
+	// the signed removals of the caller's own client: nothing takes that client's token after one
 	signedRemovals [][]byte
 	// a signed removal is refused in its 200, as one api's rows do not admit
 	signedRemovalRefused bool
@@ -158,7 +157,7 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 	self.paths = append(self.paths, request.URL.Path)
 	self.bodies = append(self.bodies, body)
 	self.bearers = append(self.bearers, bearer)
-	if self.goneBearers[bearer] && request.URL.Path != "/network/config/delta" {
+	if self.goneBearers[bearer] {
 		return testApiAnswer(http.StatusUnauthorized, map[string]string{"error": "Not authorized."})
 	}
 	switch request.URL.Path {
