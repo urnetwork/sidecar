@@ -5,7 +5,8 @@
 // <id>.json in it, written create-only and never changed:
 //
 //	open      Send to a name: the recipient's agent repo, which the member's cards give (§20.5), or for a child with
-//	          none yet its nearest ancestor's, addressed to it; a new thread, seq 1, kind message
+//	          none yet its nearest ancestor's, addressed to it; the person's, where there is neither, the agents
+//	          repo's shared inbox, addressed to it alone; a new thread, seq 1, kind message
 //	again     Send with a thread continues it in the repo it lives in, seq one past the highest the writer has seen, kind
 //	          reply, for as long as neither side closes it
 //	all       Broadcast opens a thread to "*" in the member's agents repo, every agent's lease firing (SKILL-M11-05)
@@ -147,8 +148,9 @@ func (self *AgentsClient) sendFrom(ctx context.Context, place *agentsPlace, args
 	return from, &agentId, args.Tainted, nil
 }
 
-// The repo a thread to name lands in and the address it names: its own agent repo, or a child's nearest ancestor's.
-func (self *AgentsClient) recipient(ctx context.Context, place *agentsPlace, name AgentName) (Id, *AgentAddress, error) {
+// The repo a thread to name lands in and the address it names: its own agent repo, or a child's nearest ancestor's; the
+// person's where there is neither, the agents repo (personMessageRepo).
+func (self *AgentsClient) recipient(ctx context.Context, place *agentsPlace, name AgentName, person bool) (Id, *AgentAddress, error) {
 	read, err := self.readCard(ctx, place, name)
 	if err != nil {
 		return Id{}, nil, err
@@ -156,7 +158,12 @@ func (self *AgentsClient) recipient(ctx context.Context, place *agentsPlace, nam
 	if read.Card == nil || read.Card.IsRetired() {
 		return Id{}, nil, fmt.Errorf("%w: %s", ErrAgentCardAbsent, name)
 	}
-	repoId, err := self.AgentRepo(ctx, name)
+	var repoId Id
+	if person {
+		repoId, err = self.personMessageRepo(ctx, place, name, read.Card.AgentRepo)
+	} else {
+		repoId, err = self.AgentRepo(ctx, name)
+	}
 	if err != nil {
 		return Id{}, nil, err
 	}
@@ -347,7 +354,7 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 		if args.ToAddress != nil {
 			name = args.ToAddress.Name
 		}
-		landing, address, err := self.recipient(ctx, place, name)
+		landing, address, err := self.recipient(ctx, place, name, args.Person)
 		if err != nil {
 			return nil, err
 		}

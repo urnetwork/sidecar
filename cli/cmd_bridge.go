@@ -11,7 +11,9 @@
 //	                                          listens locally and dials the client's port over the userspace stack,
 //	                                          on every interface unless a local ip or --listen narrows it (owner
 //	                                          decision 84); it serves every host that reaches the listener
-//	ur bridge close <id>                      ends a forward, or withdraws a rule or revokes a grant by its id
+//	ur bridge close <id>                      ends a forward, or withdraws a rule or revokes a grant by its id, or
+//	                                          ends a share by its id, on either side of it; a share's end is an
+//	                                          admin's and a person's confirmation
 //	ur bridge egress auto|<exit>[,<exit>]|tag:<t>|none [--require-default-egress]
 //	                                          this device's default route; a person's confirmation. Under exits,
 //	                                          --require-default-egress has the subject's devices keep default egress
@@ -139,6 +141,10 @@ func runUrBridge(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["close"] == true:
 		id, _ := options.String("<id>")
 		reset, _ := options.Bool("--reset")
+		// a rule's and a grant's ids are longer, and a forward's is no id of 16 bytes
+		if shareId, err := sidecar.ParseId(id); err == nil {
+			return runUrBridgeEndShare(ctx, cli, network, shareId)
+		}
 		return runUrBridgeClose(ctx, cli, &sidecar.DaemonBridgeCloseParams{Network: network, Id: id, Reset: reset})
 	case options["egress"] == true:
 		spec, _ := options.String("<egress>")

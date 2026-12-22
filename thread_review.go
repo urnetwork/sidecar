@@ -43,14 +43,29 @@ type ThreadReviewRow struct {
 	SourceRunId   string `json:"sourceRunId,omitempty"`
 	SourceAgentId string `json:"sourceAgentId,omitempty"`
 	HarnessThreadView
-	Revision           string                  `json:"revision"`
-	Source             string                  `json:"source"`
-	AgeMillis          int64                   `json:"ageMillis"`
+	Revision  string `json:"revision"`
+	Source    string `json:"source"`
+	AgeMillis int64  `json:"ageMillis"`
+	// How old the remote-tracking refs were that judged the work, 0 where the host's own heads did (§36.7's fresh).
+	RefsAgeMillis      int64                   `json:"refsAgeMillis,omitempty"`
 	Amber              bool                    `json:"amber"`
 	ClosedMillis       int64                   `json:"closedMillis,omitempty"`
 	RestoreUntilMillis int64                   `json:"restoreUntilMillis,omitempty"`
 	Device             string                  `json:"device,omitempty"`
 	Question           *HarnessQuestionRequest `json:"question,omitempty"`
+}
+
+// What a terminal's row says of the work beside where it is: that it can vanish with a temporary folder, and how old the
+// remote-tracking refs were that judged it.
+func (self *ThreadReviewRow) Marks() []string {
+	marks := []string{}
+	if self.AtRisk {
+		marks = append(marks, "at risk in a temporary folder")
+	}
+	if 0 < self.RefsAgeMillis {
+		marks = append(marks, "remote refs read "+harnessThreadAge(time.Duration(self.RefsAgeMillis)*time.Millisecond)+" ago")
+	}
+	return marks
 }
 
 // The short identity used by a row, the CLI and its ID parameter.
@@ -95,8 +110,12 @@ func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *
 		row.SourceRunId = t.Source.RunId.String()
 		row.SourceAgentId = t.Source.AgentId.String()
 	}
-	if t.Source.SidecarId != nil {
-		row.Device = threadReviewId(*t.Source.SidecarId)
+	if holder := threadHolder(v); holder != (Id{}) {
+		row.Device = threadReviewId(holder)
+	}
+	if t.State.Counted() && 0 < t.Where.RefsReadMillis {
+		// refs read this very moment, or by a clock that is ahead, still are the refs' word and not the host's
+		row.RefsAgeMillis = max(now.UnixMilli()-t.Where.RefsReadMillis, 1)
 	}
 	if !t.State.Counted() {
 		if t.Close == nil {
@@ -138,13 +157,23 @@ func threadReviewForPrograms(records []*ThreadVersion, questions []*HarnessQuest
 	old := map[string]*ThreadReviewGroup{}
 	seen := map[Id]bool{}
 	live := map[string]bool{}
+	// a waiting question the person dropped on another device, by the thread it was filed as
+	gone := map[string]bool{}
+	for _, v := range records {
+		if v != nil && v.Thread != nil && v.Thread.What == ThreadWhatAsked && v.Thread.State == ThreadStateDropped {
+			gone[v.Thread.Where.Message] = true
+		}
+	}
 	for _, request := range questions {
 		if request == nil || len(request.Questions) == 0 || seen[request.Id] {
 			continue
 		}
+		if !slices.ContainsFunc(harnessQuestionThreadMessages(request), func(message string) bool { return !gone[message] }) {
+			continue
+		}
 		seen[request.Id] = true
-		for i := range request.Questions {
-			live[fmt.Sprintf("%s/%d", request.Id, i)] = true
+		for _, message := range harnessQuestionThreadMessages(request) {
+			live[message] = true
 		}
 		id := threadReviewId(request.Id)
 		age := time.Duration(0)
@@ -281,20 +310,25 @@ func (self *Harness) threadReviewQuestions() []*HarnessQuestionRequest {
 	if self.questions == nil {
 		return nil
 	}
-	active := func() map[Id]Id {
+	// active is by question, and one agent's run may wait on several
+	type asker struct {
+		agentId Id
+		runId   Id
+	}
+	askers := func() map[asker]bool {
 		self.questions.stateLock.Lock()
 		defer self.questions.stateLock.Unlock()
-		ids := map[Id]Id{}
-		for run, wait := range self.questions.active {
+		found := map[asker]bool{}
+		for _, wait := range self.questions.active {
 			if wait.ready && !wait.stopping && wait.answer == nil {
-				ids[run] = wait.request.AgentId
+				found[asker{agentId: wait.request.AgentId, runId: wait.request.RunId}] = true
 			}
 		}
-		return ids
+		return found
 	}()
 	var requests []*HarnessQuestionRequest
-	for run, agent := range active {
-		requests = append(requests, self.PendingQuestions(agent, run)...)
+	for one := range askers {
+		requests = append(requests, self.PendingQuestions(one.agentId, one.runId)...)
 	}
 	return requests
 }
@@ -309,11 +343,13 @@ func (self *Harness) ThreadReview(ctx context.Context) (*ThreadReview, error) {
 	if err != nil {
 		return nil, err
 	}
+	self.threads.work.drops.notice(versions)
 	backlogs, err := readThreadBacklogs(self.threads.reminders.local)
 	if err != nil {
 		return nil, err
 	}
 	review := threadReviewForPrograms(versions, self.threadReviewQuestions(), store.Now(), store.Settings(), backlogs, self.reviewPrograms(ctx, versions))
+	self.nameThreadSources(ctx, review, versions)
 	if err := self.threads.reminders.decorate(review); err != nil {
 		return nil, err
 	}

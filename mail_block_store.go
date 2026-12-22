@@ -281,9 +281,26 @@ func (self *mailBlockBook) start(ctx context.Context, candidates []*mailBlockCan
 		records = append(records, record)
 	}
 	if err := self.save(ctx, records, false); err != nil {
+		if open := self.openedMeanwhile(ctx, records, err); len(open) != 0 {
+			return mailBlockBatchOf(open, true, false), nil
+		}
 		return nil, err
 	}
 	return mailBlockBatchOf(records, false, false), nil
+}
+
+// The batch another of the owner's devices opened between this one's read and its write, which this device shows
+// instead of its own. None where the write failed for another reason.
+func (self *mailBlockBook) openedMeanwhile(ctx context.Context, records []*mailBlockDecision, failure error) []*mailBlockDecision {
+	if !slices.ContainsFunc(records, func(record *mailBlockDecision) bool { return mailStoreConflictOn(failure, record.Sender.path()) }) {
+		return nil
+	}
+	current, err := self.vault.blockBook(ctx)
+	if err != nil {
+		return nil
+	}
+	self.decisions = current.decisions
+	return self.open()
 }
 
 // Replaces a draft choice, or stages a change from the history for confirmation.

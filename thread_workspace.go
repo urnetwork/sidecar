@@ -195,8 +195,42 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 		return err
 	}
 	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
-	_, err = repo.PreserveThreadWorkspace(ctx, &ThreadWorkspaceArgs{Source: source, Store: store, Committer: &GitCommitter{ClientId: *clientId, Name: self.name}, RunTainted: self.run.Tainted() || gitWorktreeUntrusted(fileSystem)})
-	return err
+	saved, err := repo.PreserveThreadWorkspace(ctx, &ThreadWorkspaceArgs{Source: source, Store: store, Committer: &GitCommitter{ClientId: *clientId, Name: self.name}, RunTainted: self.run.Tainted() || gitWorktreeUntrusted(fileSystem)})
+	if err != nil {
+		return err
+	}
+	if err := threadsCloseSaved(ctx, store, scan.Findings, saved.Version.Thread.Where.Branch); err != nil {
+		// the work itself is safe: an earlier thread of it that stays open only names a folder that is gone
+		self.harness.log.Warningf("[harness]the threads of a saved workspace did not close: %v", err)
+	}
+	return nil
+}
+
+// Closes the threads the run's end filed for the state that is now on the saved branch, whose own thread keeps the work:
+// one leftover is one thread, and the folder the earlier ones name is about to go.
+func threadsCloseSaved(ctx context.Context, store HarnessThreads, findings []*Thread, branch string) error {
+	keys := map[string]bool{}
+	for _, finding := range findings {
+		if finding.What == ThreadWhatUncommitted || finding.What == ThreadWhatUnpushed {
+			keys[finding.Key()] = true
+		}
+	}
+	versions, err := store.List(ctx)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, version := range versions {
+		thread := version.Thread
+		if !thread.State.Counted() || !keys[thread.Key()] {
+			continue
+		}
+		close := &ThreadClose{By: ThreadCloserEvidence, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceCleared, Text: "saved on " + branch}
+		if _, err := store.Close(ctx, thread.Id, ThreadStateFinished, close, RecordSourceObserved); err != nil {
+			failed = errors.Join(failed, err)
+		}
+	}
+	return failed
 }
 
 // Connect a bundled worktree only if this agent's registered git tool permits a read.
