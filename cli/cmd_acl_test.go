@@ -139,6 +139,13 @@ func TestAclPushNeedsATerminalAndAWriter(t *testing.T) {
 		t.Errorf("no terminal: %q", stderr.String())
 	}
 
+	// a document that does not parse asks nothing, and says which file to correct
+	bad := testUrAclPolicyFile(t, `{ "grants": [ { "src": ["user:x"] } ] }`)
+	if code := cli.main(context.Background(), []string{"ur", "acl", "push", bad}); code != urExitFailed || len(target.planned) != 0 ||
+		!strings.Contains(stderr.String(), "nothing saved: ") || !strings.Contains(stderr.String(), "correct "+bad+" and push it again") {
+		t.Errorf("a bad document: exit %d, %d plans: %q", code, len(target.planned), stderr.String())
+	}
+
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"n"}}, nil }
 	if code := cli.main(context.Background(), []string{"ur", "acl", "push", path}); code != urExitOk || len(target.saved) != 0 || !strings.Contains(stdout.String(), "nothing changed") {
 		t.Fatalf("a no: exit %d, %d saves", code, len(target.saved))

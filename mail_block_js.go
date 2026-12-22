@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// A browser receives no mail, so its component follows no block set.
+type mailBlockWatches struct{}
+
 // A browser has neither a receiver nor the native fetch sessions.
 func (self *MailClient) watchMailBlocks(run *mailComponentRun) func() { return func() {} }
 

@@ -254,7 +254,7 @@ func (self *SessionGatewayRecorder) formOf(runId Id, grantId Id, object map[stri
 	}
 	// the journal's own exceptions and cut, which it runs again on raw as it journals a new node; a node found by its
 	// chain hash was recorded with this very item, or its hash would differ
-	value, counts, err := sessionApplyExceptions(value, nil, self.journal.redactor)
+	value, counts, err := sessionApplyExceptions(value, nil, self.journal.redactor, sessionRedactWhere(runId))
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +419,7 @@ func (self *SessionGatewayCall) takeParams(params map[string]any) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrSessionGatewayRefused, err)
 	}
-	redacted, matches := sessionRedactStrings(value, self.recorder.journal.redactor)
+	redacted, matches := sessionRedactStrings(value, self.recorder.journal.redactor, sessionRedactWhere(self.binding.RunId))
 	canonical, err := sessionCanonical(redacted)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrSessionGatewayRefused, err)

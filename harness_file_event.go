@@ -98,7 +98,7 @@ func (self *HarnessFile) Line() string {
 	case HarnessFileConflict:
 		return self.Name + " changed while you edited"
 	case HarnessFileWaiting:
-		return "Waits for " + strings.TrimPrefix(self.Location, "enclave:") + " · " + self.Name
+		return "Waits for " + self.holder() + " · " + self.Name
 	case HarnessFileDraft:
 		return "Draft of " + self.Name + ", not saved"
 	case HarnessFileShared:
@@ -107,6 +107,14 @@ func (self *HarnessFile) Line() string {
 		return "Exported " + self.Name
 	}
 	return self.Name + " is " + self.Action
+}
+
+// What a waiting save waits for, as the person calls it: the host that holds the file, or the store of a repo's.
+func (self *HarnessFile) holder() string {
+	if strings.HasPrefix(self.Location, "ur://") {
+		return "the store"
+	}
+	return strings.TrimPrefix(self.Location, "enclave:")
 }
 
 // The lines added and removed, "" where a save changed none.
