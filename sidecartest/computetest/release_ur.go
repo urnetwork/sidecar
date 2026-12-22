@@ -12,6 +12,8 @@
 //	Version    sidecar.Version, spelled as a binary carries it, 0.4.2+1
 //	Pair       attest_policy_root.go's RSA line, cmd_release_verify.go's ML-DSA-87 line and cmd_update_keys.go's number
 //	Featured   program_import_featured.go's embedded list and its reserved names (featured.go)
+//	Goos       the system it takes itself to be on where it finds its state, its socket and its unit, for a computer laid
+//	           out as another system's (package computer's Macos)
 //
 // Everything else is the build's own code. The region is in the binary, so a release's signed sums cover it, as they
 // cover a real release's pins.
@@ -63,6 +65,7 @@ type fakeReleaseRegion struct {
 	Number     int               `json:"number"`
 	Featured   json.RawMessage   `json:"featured,omitempty"`
 	Identities map[string]string `json:"identities,omitempty"`
+	Goos       string            `json:"goos,omitempty"`
 }
 
 // The file the overlay adds to the root package.
@@ -86,6 +89,7 @@ type ComputetestReleaseRegion struct {
 	Number     int
 	Featured   json.RawMessage
 	Identities map[string]string
+	Goos       string
 }
 
 var ComputetestRelease = sync.OnceValue(func() *ComputetestReleaseRegion {
@@ -98,6 +102,13 @@ var ComputetestRelease = sync.OnceValue(func() *ComputetestReleaseRegion {
 	}
 	return region
 })
+
+func ComputetestGoos(goos string) string {
+	if named := ComputetestRelease().Goos; named != "" {
+		return named
+	}
+	return goos
+}
 
 func computetestFeatured(shipped []byte) []byte {
 	if featured := ComputetestRelease().Featured; featured != nil {
@@ -135,6 +146,9 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 		"var programFeaturedReleaseShipped []byte\n\nvar programFeaturedRelease = computetestFeatured(programFeaturedReleaseShipped)"},
 	{"program_import_featured.go", regexp.MustCompile(`(?ms)^var featuredIdentities = (map\[string\]featuredIdentity\{\n.*?\n\})$`),
 		`var featuredIdentities = computetestIdentities(${1})`},
+	{"state_dir.go", regexp.MustCompile(`(?m)^(\treturn sidecarStateDirectoryFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
+	{"daemon_socket_unix.go", regexp.MustCompile(`(?m)^(\treturn daemonSocketPathFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
+	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)"linux",$`), `${1}sidecar.ComputetestGoos("linux"),`},
 }
 
 // What BuildFakeReleaseUr builds.
@@ -294,11 +308,13 @@ type FakeReleaseUrArgs struct {
 	Pair *FakeReleasePair
 	// The featured skills it carries; nil carries the tree's own list.
 	Featured *FakeFeaturedRelease
+	// The system it takes itself to be on, darwin for a computer laid out as a Mac; empty is the one it was built for.
+	Goos string
 }
 
 // The release's two programs: this `ur` as args has it, and a stand-in for ur-engine, which needs an engine's build.
 func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
-	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1}
+	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Goos: args.Goos}
 	if args.Pair != nil {
 		region.Rsa, region.Mldsa, region.Number = args.Pair.RsaLine(), args.Pair.MldsaLine(), args.Pair.Number
 	}
