@@ -79,7 +79,7 @@ else
   node -e '
     const [base, head] = process.argv.slice(1).map((name) => JSON.parse(require("fs").readFileSync(name, "utf8")));
     for (const tool in base) {
-      const why = !(tool in head) ? "is missing" : head[tool].length > base[tool].length ? "may only fall" : "";
+      const why = !(tool in head) ? "is missing" : (head[tool] || []).length > (base[tool] || []).length ? "may only fall" : "";
       if (why) { console.log("::error file=%[1]s,title=%[2]s::The baseline of " + tool + " " + why); process.exitCode = 1; }
     }' "$HOME/ur.baseline" %[1]s || failed=1
 fi
