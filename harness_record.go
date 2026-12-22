@@ -442,6 +442,22 @@ func (self *harnessSessionJournal) renderSnapshot(args *HarnessRenderArgs) (*har
 	return &harnessRenderSnapshot{requestJson: requestJson, recorded: recorded}, nil
 }
 
+// Renders a compaction's summary request beside the run's turns, with the context its model_call records and the vault
+// holding the node it ends at, zero where that node is not sealed yet. The run's last rendered call stays its turn's.
+func (self *harnessSessionJournal) renderSummary(args *HarnessRenderArgs) (*InferRequest, *protocol.CallContext, Id, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	request, recorded, err := self.renderWithLock(args)
+	if err != nil {
+		return nil, nil, Id{}, err
+	}
+	vault := Id{}
+	if input, ok := self.nodeWithLock(args.RunId, args.InputNodeId); ok && harnessSealedSessionEntry(input.journaled.Entry) {
+		vault = input.journaled.Entry.LogId
+	}
+	return request, recorded, vault, nil
+}
+
 // Renders the live request and its recorded context from one journal view.
 func (self *harnessSessionJournal) renderWithLock(args *HarnessRenderArgs) (*InferRequest, *protocol.CallContext, error) {
 	return self.renderCallWithLock(args, nil)
@@ -1028,6 +1044,39 @@ func (self *harnessRecorder) writeModelCallWithLock(ctx context.Context, runId I
 	}
 	run.cost.AddCall(body, self.args.Cost)
 	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindModelCall, Body: body})
+}
+
+// A compaction's summary call, which ends no turn and has no message of its own: its model_call's context is the path
+// its instruction closes, exactly what the summary replaces (§24.4), and names no output, since the summary joins the
+// record only when the compaction installs it. Its cost is the run's, and it is written beside its context, in vault
+// where that is known.
+func (self *harnessRecorder) recordSummaryCall(ctx context.Context, runId Id, agentId Id, args *InferModelCallArgs, call *protocol.CallContext, vault Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run := self.runWithLock(runId, agentId)
+	args.Duration = self.args.Clock.Now().Sub(args.StartedAt)
+	body, err := InferModelCall(args)
+	if err != nil {
+		self.modelCallGap(ctx, runId, err)
+		return
+	}
+	body.Context = call
+	run.cost.AddCall(body, self.args.Cost)
+	draft := &RecordDraft{Kind: RecordKindModelCall, Body: body}
+	if vault == (Id{}) || self.args.Writer == nil {
+		self.append(ctx, runId, run, draft)
+		return
+	}
+	self.appendWith(ctx, runId, run, draft, func(draft *RecordDraft) ([]*RecordEntryRef, error) {
+		writer, err := self.args.Writer()
+		if err != nil {
+			return nil, err
+		}
+		if native, ok := writer.(*recordWriter); ok {
+			return native.appendModelCallInVault(draft, vault)
+		}
+		return writer.Append(draft)
+	})
 }
 
 // Counts a model-call recording gap without changing the invocation's outcome.
