@@ -138,10 +138,10 @@ func TestLogoutOfflineKeepsState(t *testing.T) {
 	}
 }
 
-// ur logout on an island: api removes the client on the signed sign-out and takes its token no more, so the logout asks
-// for no second removal and wipes, at once or on the retry of one whose log did not answer. A signed removal api refuses
-// leaves the client, which the logout then removes by its id.
-func TestLogoutOnAnIslandRemovesTheClientOnce(t *testing.T) {
+// ur logout on Community: the sign-out is in the log before api removes the client on it, since nothing takes that
+// client's token afterwards, so a log that does not answer leaves the client; the logout then asks for no second removal
+// and wipes. A signed removal api refuses leaves the client, which the logout removes by its id.
+func TestLogoutOnCommunityRemovesTheClientOnce(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		lost    bool
@@ -172,8 +172,9 @@ func TestLogoutOnAnIslandRemovesTheClientOnce(t *testing.T) {
 		world.api.signedRemovalRefused = c.refused
 		if c.lost {
 			world.api.deltaAnswers = []string{"lost"}
-			if err := world.sidecar.Logout(context.Background()); !errors.Is(err, ErrSidecarLogoutPending) || len(networkFiles(t, world.backend, identity.NetworkId)) == 0 {
-				t.Fatalf("%s: the first logout: %v", c.name, err)
+			if err := world.sidecar.Logout(context.Background()); !errors.Is(err, ErrSidecarLogoutPending) || len(world.api.signedRemovals) != 0 ||
+				len(networkFiles(t, world.backend, identity.NetworkId)) == 0 {
+				t.Fatalf("%s: the first logout: %v, %d signed removals", c.name, err, len(world.api.signedRemovals))
 			}
 		}
 		if err := world.sidecar.Logout(context.Background()); err != nil {

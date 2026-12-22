@@ -192,3 +192,46 @@ func (self *evsTestPipeEnd) Close() error {
 	self.writer.Close()
 	return nil
 }
+
+// A branch and a tag another device pushes after this one's mount stood, with no hint of them: the next git session's
+// replay finds both in the store's listing, by their names, and one deleted elsewhere goes with the session after it.
+func TestEvsLocalServeFindsARefAnotherDevicePushed(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	c1 := publisher.commit(map[string]string{"README": "hello\n"})
+	if _, err := publisher.publish("main", &c1); err != nil {
+		t.Fatal(err)
+	}
+	device := newEvsTestDevice(t, publisher, "device b")
+	replay := func() {
+		t.Helper()
+		if err := device.engine.ReplayFollowed(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replay()
+	if local := device.local("refs/heads/draft"); local != nil {
+		t.Fatalf("a branch nobody pushed stands at %v", local)
+	}
+	if _, err := publisher.publish("draft", &c1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publisher.publish("refs/tags/snapshot", &c1); err != nil {
+		t.Fatal(err)
+	}
+	replay()
+	for _, gitRef := range []string{"refs/heads/main", "refs/heads/draft", "refs/tags/snapshot"} {
+		if local := device.local(gitRef); local == nil || *local != c1 {
+			t.Errorf("%s is %v, not the pushed %v", gitRef, local, c1)
+		}
+	}
+	if _, err := publisher.publish("draft", nil); err != nil {
+		t.Fatal(err)
+	}
+	replay()
+	if local := device.local("refs/heads/draft"); local != nil {
+		t.Errorf("a branch deleted elsewhere still stands at %v", local)
+	}
+	if alarms := device.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
+	}
+}

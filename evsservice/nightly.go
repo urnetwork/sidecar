@@ -9,13 +9,13 @@
 //	repos    LIST repo/<shard> on the metadata cluster in key order, at most RunRepoCount a run; a run that stops
 //	         short gives the key it reached, and the job queues itself from there, so a shard resumes
 //	lists    per repo: seg/ and pack/ on the segment cluster, hp/, pidx/ and pmap/ on its metadata cluster
-//	count    the sizes LIST gave for seg/, pack/ and hp/, plus the record lengths the head windows of refs written
-//	         in the last 26 h give for versions whose batch may still stand (nightly_count.go), by the network its
-//	         repo/ names
-//	orphans  OrphanGc.RunRepo on those listings (gc_orphans.go)
 //	contain  a pack or parcel no pidx/ entry names, 25 h old and behind the horizon, deleted; an idle repo packed
 //	         once its oldest parcel content or unpacked log page would pass 7 d before the next pass, which also
 //	         deletes each parcel a pack already holds (nightly_containers.go)
+//	orphans  OrphanGc.RunRepo on those listings (gc_orphans.go)
+//	count    the sizes LIST gave for seg/, pack/ and hp/, plus the record lengths the head windows of refs written
+//	         in the last 26 h give for versions whose batch may still stand (nightly_count.go), by the network its
+//	         repo/ names, less what the night deleted above
 //
 // Every DELETE the pass issues for an object it listed names that object's LastModified
 // (sidecar.WithBlobUnmodified), counts a 412 as replaced and never as deleted, and leaves a held key or an unknown
@@ -495,7 +495,7 @@ type nightlyListing struct {
 	logPages     []*sidecar.BlobInfo
 	pidxEntries  []*sidecar.BlobInfo
 	pathMapParts []*sidecar.BlobInfo
-	// the containers the pass deleted, not counted
+	// the containers and orphans the pass deleted, not counted
 	deletedKeys map[string]bool
 }
 
@@ -518,7 +518,7 @@ func (self *NightlyPass) listStored(ctx context.Context, cluster, segmentCluster
 	return nil
 }
 
-// One repo: its listings, its containers, its count and its orphans.
+// One repo: its listings, its containers, its orphans and its count.
 func (self *NightlyPass) runRepo(ctx context.Context, cluster sidecar.BlobCluster, segmentCluster sidecar.BlobCluster, repoId sidecar.Id, result *NightlyResult) error {
 	repoHex := sidecar.EvsKeyId(repoId)
 	listing := &nightlyListing{repoId: repoId, deletedKeys: map[string]bool{}}
@@ -540,21 +540,27 @@ func (self *NightlyPass) runRepo(ctx context.Context, cluster sidecar.BlobCluste
 	if err := self.runContainers(ctx, cluster, segmentCluster, listing, result); err != nil {
 		return err
 	}
-	if err := self.countRepo(ctx, cluster, segmentCluster, listing, result); err != nil {
+	if err := self.runOrphans(ctx, cluster, listing, result); err != nil {
 		return err
 	}
+	// last, so the night that frees bytes stops counting them
+	return self.countRepo(ctx, cluster, segmentCluster, listing, result)
+}
 
+// One repo's orphans, on the listings the pass took after the horizon.
+func (self *NightlyPass) runOrphans(ctx context.Context, cluster sidecar.BlobCluster, listing *nightlyListing, result *NightlyResult) error {
 	if !result.HasHorizon {
 		result.OrphanSkippedRepoCount += 1
 		return nil
 	}
 	orphans, err := self.orphans.RunRepo(ctx, &OrphanGcRepo{
-		RepoId:          repoId,
+		RepoId:          listing.repoId,
 		MetadataCluster: cluster,
 		Horizon:         result.Horizon,
 		Segments:        listing.segments,
 		PidxEntries:     listing.pidxEntries,
 		PathMapParts:    listing.pathMapParts,
+		DeletedKeys:     listing.deletedKeys,
 	})
 	if orphans != nil {
 		result.Orphans.CandidateCount += orphans.CandidateCount
