@@ -360,17 +360,6 @@ func (self *harnessTurnRoute) moveNotice(hedge bool, provider string, primary st
 	}
 }
 
-// A provider's name as it writes it, for a line a person reads: its slug but for SayGM's and Chutes'.
-func inferProviderWord(slug string) string {
-	switch slug {
-	case inferSaygmProvider:
-		return "SayGM"
-	case inferChutesProvider:
-		return "Chutes"
-	}
-	return slug
-}
-
 // Only a follower enters K-140, before any provider dispatch. A deadline
 // wakes the entire cohort and every call still confirms admission.
 func (self *harnessAgent) waitForCache(ctx context.Context, deadline time.Time, done <-chan struct{}, release func()) error {
