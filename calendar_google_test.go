@@ -5,7 +5,7 @@
 // addition at the client-chosen id read back under the daemon's uid, a second insert a conflict; a patch and a removal
 // at the etag, a stale one a conflict and a removed event deleted; sendUpdates all only for an event with attendees;
 // a usage limit rate_limited with its wait and never link_rejected; a shared field of someone else's event
-// not_organizer. Synthetic values only.
+// not_organizer; a series' dates taken out and added kept through a change of it. Synthetic values only.
 
 package sidecar_test
 
@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -240,5 +241,64 @@ func TestCalendarGoogleGetBesideASeries(t *testing.T) {
 	standup, err := client.Get(ctx, "standup@studio.example")
 	if err != nil || standup.Ref != "standup00001" || standup.Recurrence != "FREQ=WEEKLY;COUNT=3" {
 		t.Fatalf("the series read: %+v %v", standup, err)
+	}
+}
+
+// A series keeps every date its lines took out or added, in whatever zone and form Google gave them, through a change of
+// the whole series, whose write sets the recurrence whole: an imported series names its dates in its own zone, and an
+// all-day one by date.
+func TestCalendarGoogleSeriesKeepsItsDates(t *testing.T) {
+	fake, client, _ := newTestCalendarGoogle(t)
+	ctx := context.Background()
+	// each occurrence's start as a listing gives it
+	starts := func() []string {
+		t.Helper()
+		listing, err := client.List(ctx, &sidecar.CalendarListArgs{Start: time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC), End: time.Date(2027, time.February, 1, 0, 0, 0, 0, time.UTC)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		starts := []string{}
+		for _, event := range listing.Events {
+			starts = append(starts, event.Title+" "+event.Start.UTC().Format(time.RFC3339))
+		}
+		return starts
+	}
+	for _, event := range []string{
+		`{"id":"standup00001","summary":"Stand-up","start":{"dateTime":"2026-12-14T09:30:00+01:00","timeZone":"Europe/Berlin"},` +
+			`"end":{"dateTime":"2026-12-14T10:00:00+01:00","timeZone":"Europe/Berlin"},"iCalUID":"standup@studio.example",` +
+			`"recurrence":["RRULE:FREQ=WEEKLY;COUNT=4","EXDATE;TZID=Europe/Berlin:20261221T093000","EXDATE:20261228T083000Z",` +
+			`"RDATE;TZID=Europe/Berlin:20261223T093000"]}`,
+		`{"id":"market000001","summary":"Market","start":{"date":"2026-12-15"},"end":{"date":"2026-12-16"},"iCalUID":"market@studio.example",` +
+			`"recurrence":["RRULE:FREQ=WEEKLY;COUNT=3","EXDATE;VALUE=DATE:20261222","RDATE;VALUE=DATE:20261224"]}`,
+	} {
+		if _, _, err := fake.PutGoogleEvent(testCalendarGoogleAccount, "work@calendar.example", []byte(event)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := client.Calendar(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Stand-up 2026-12-14T08:30:00Z", "Market 2026-12-14T23:00:00Z", "Stand-up 2026-12-23T08:30:00Z", "Market 2026-12-23T23:00:00Z",
+		"Market 2026-12-28T23:00:00Z", "Stand-up 2027-01-04T08:30:00Z"}
+	if stand := starts(); !slices.Equal(stand, want) {
+		t.Fatalf("the calendar starts as %q", stand)
+	}
+	for _, uid := range []string{"standup@studio.example", "market@studio.example"} {
+		series, err := client.Get(ctx, uid)
+		if err != nil || series.Recurrence == "" || len(series.RecurrenceDates) != 1 || len(series.ExceptionDates) == 0 {
+			t.Fatalf("%s reads as %+v, %v", uid, series, err)
+		}
+		changed := *series
+		changed.Location = "Room 2"
+		if _, err := client.Update(ctx, &changed, series.Revision, nil); err != nil {
+			t.Fatalf("change %s: %v", uid, err)
+		}
+		if read, err := client.Get(ctx, uid); err != nil || read.Location != "Room 2" || !slices.EqualFunc(read.ExceptionDates, series.ExceptionDates, time.Time.Equal) ||
+			!slices.EqualFunc(read.RecurrenceDates, series.RecurrenceDates, time.Time.Equal) {
+			t.Fatalf("%s after the change: %+v, %v", uid, read, err)
+		}
+	}
+	if stand := starts(); !slices.Equal(stand, want) {
+		t.Fatalf("a change of each series left %q", stand)
 	}
 }

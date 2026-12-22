@@ -22,6 +22,8 @@
 //	          holder's
 //	status    §5.4's HolderReachable reads true once the holder answered a dial and until one fails, each change
 //	          raising the storage event (StorageChanged)
+//	          and StoreBytes, CapBytes, DiskBytes, FreeBytes and Full read as the holder last reported them
+//	          (storage_holder_status.go)
 //	hints     the transport is the store's StorageHintSource: the evs component keeps the link's one kind 2 stream
 //	          open into its generation's push feed (StorageHolderLink.KeepHints, storage_hints.go), where evs's and
 //	          gkm's subscribers hear the holder's hints, the stream waiting out the link's offline state. A holder that
@@ -174,6 +176,7 @@ func (self *storageStoreTracker) fillRemoteStatus(state *SidecarStorageState) {
 	}
 	if found != nil {
 		state.HolderReachable = found.reachable()
+		found.fillReport(state)
 	}
 }
 
@@ -230,6 +233,8 @@ type storageRemoteStore struct {
 	// a storage event is owed, and the goroutine that raises them runs
 	announceOwed bool
 	announcing   bool
+	// what the holder last reported of the store, and its reading (storage_holder_status.go)
+	report storageHolderReport
 }
 
 // A store dialing holder, through dial where a test gives one and else through sidecar's socket.
@@ -258,6 +263,7 @@ func newStorageRemoteStore(sidecar *Sidecar, holder *StorageHolder, name string,
 		clock:   clockOrReal(sidecar.clock),
 		name:    name,
 	}
+	self.report.init(sidecar.settings.Evs, settings)
 	// every dial the link makes, its background redials and the hints stream's among them, is read as the holder's
 	// answer or its failure; a dial its caller cancelled says nothing of the holder
 	link, err := NewStorageHolderLink(&StorageHolderLinkArgs{
@@ -358,6 +364,7 @@ func (self *storageRemoteStore) noteAnswered() {
 		hints.Retry()
 	}
 	self.announce()
+	self.askReport()
 }
 
 // A dial failed with err: the holder is unreachable since the first such failure, and the answer is the error every
@@ -440,6 +447,7 @@ func (self *storageRemoteStore) retry(ctx context.Context) error {
 		return self.noteFailed(err)
 	}
 	if self.reachable() {
+		self.askReport()
 		return nil
 	}
 	conn, err := self.dial(ctx, protocol.StoreOpenKind_STORE_OPEN_HTTP)
@@ -482,6 +490,7 @@ func (self *storageRemoteStore) close() {
 	if stopAfter != nil {
 		stopAfter()
 	}
+	self.endReport()
 	go func() {
 		if stopCleanup != nil {
 			stopCleanup()
@@ -505,7 +514,11 @@ func (self *storageRemoteTransport) RoundTrip(request *http.Request) (*http.Resp
 	if owner := storageReadOwner(request.Context()); owner != nil {
 		return owner.roundTrip(self.transport, request, true)
 	}
-	return self.transport.RoundTrip(request)
+	response, err := self.transport.RoundTrip(request)
+	if err == nil && storageAnswerMayBeFull(request, response) {
+		self.store.askReport()
+	}
+	return response, err
 }
 
 // Closes the idle streams.

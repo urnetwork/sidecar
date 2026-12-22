@@ -12,6 +12,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -422,6 +423,46 @@ func TestMailClientListsGroupsAndPeopleAndRemovesAMember(t *testing.T) {
 	}
 	if err := world.client.RemoveGroupMember(ctx, "team", world.member); !errors.Is(err, ErrMailConfigNotOwner) {
 		t.Fatalf("a removal by a device that does not manage the group: %v", err)
+	}
+}
+
+// Rotating a site's password writes the one it replaces into the entry's notes on a line of its own under the day,
+// beside its place in the history; the same password again, and a password changed without a rotation, write no line.
+func TestMailVaultRotatedPasswordIsDatedInTheNotes(t *testing.T) {
+	world := newMailBurnerTestWorld(t)
+	ctx := context.Background()
+	update := func(entryId Id, password string, rotate bool) *protocol.VaultEntry {
+		t.Helper()
+		entry, err := world.client.UpdateVaultEntry(ctx, &MailVaultEntryUpdate{EntryId: entryId, Password: &password, Rotate: rotate})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	notes := "the account for the kitchen\n"
+	first := "the first password"
+	entry, err := world.client.UpdateVaultEntry(ctx, &MailVaultEntryUpdate{Password: &first, Notes: &notes, Rotate: true})
+	if err != nil || entry.GetNotes() != notes {
+		t.Fatalf("a new entry has nothing to rotate: %v, %v", entry, err)
+	}
+	entryId, err := IdFromBytes(entry.GetEntryId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := world.clock.Now().Format(time.DateOnly)
+	want := "the account for the kitchen\n" + day + " old password: the first password"
+	if entry := update(entryId, "the second password", true); entry.GetNotes() != want || !slices.Equal(entry.GetPasswordHistory(), []string{first}) {
+		t.Fatalf("a rotation's notes %q and history %q", entry.GetNotes(), entry.GetPasswordHistory())
+	}
+	if entry := update(entryId, "the second password", true); entry.GetNotes() != want {
+		t.Fatalf("a rotation to the same password wrote %q", entry.GetNotes())
+	}
+	if entry := update(entryId, "the third password", false); entry.GetNotes() != want {
+		t.Fatalf("a change that is no rotation wrote %q", entry.GetNotes())
+	}
+	want += "\n" + day + " old password: the third password"
+	if entry := update(entryId, "the fourth password", true); entry.GetNotes() != want {
+		t.Fatalf("a second rotation's notes %q", entry.GetNotes())
 	}
 }
 

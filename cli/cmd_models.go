@@ -488,7 +488,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 		if entry.Kind == sidecar.InferCatalogKindLocal {
 			lines = append(lines, "    Local · free · on this device")
 		}
-		if entry.Signed && entry.HarnessStrength != "" {
+		// a plan's list is the company's own and unsigned, but its models' strengths are not the company's word: the signed
+		// policy marks or measured them, and any other runs strong
+		if (entry.Signed || entry.Kind == sidecar.InferCatalogKindPlan) && entry.HarnessStrength != "" {
 			source := "not yet measured"
 			switch {
 			case entry.Measured && entry.MeasuredOn != "":

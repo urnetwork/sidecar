@@ -1,11 +1,14 @@
 // ur hook <harness> (§16.7, D-MCP-5): a harness runs this at each hook event, its payload on stdin, and it passes the
 // payload to the daemon (hello mode hook, method hook.event) and exits 0, within Ingest.HookExitTimeout, or, for a
 // PreToolUse naming paths, once the daemon holds them, within Ingest.HookPathTimeout, or, at the end of the turn of a
-// session the daemon already has a task for, once the task is handed over, within Ingest.HookTaskTimeout. It fails
-// open: with no daemon it starts one for the next event and exits at once, and a daemon that does not answer in time is
-// passed over, since a lapse taints the run (hook_coverage.go) where a failed hook would stop the person's work.
+// session the daemon already has a task for, once the task is handed over, within Ingest.HookTaskTimeout, or, at the
+// start of a session whose harness takes context from a hook, once the daemon answers with the open threads of its
+// folder, within Ingest.HookContextTimeout. It fails open: with no daemon it starts one for the next event and exits
+// at once, and a daemon that does not answer in time is passed over, since a lapse taints the run (hook_coverage.go)
+// where a failed hook would stop the person's work.
 //
-// Claude Code and Codex may print a verified save summary on UserPromptSubmit or one admitted task reply.
+// Claude Code and Codex may print a verified save summary on UserPromptSubmit, one admitted task reply, or at
+// SessionStart the open threads of the session's folder as added context.
 // For Grok Build's beforeMCPExecution it prints permission ask for ur's outward tools from the catalog built
 // into this binary, which needs no daemon (mcp.GrokHookAnswer), for Gemini CLI's BeforeTool decision ask
 // (mcp.GeminiHookAnswer), for Copilot CLI's preToolUse permissionDecision ask (mcp.CopilotHookAnswer) and for
@@ -19,8 +22,8 @@
 // giving up stops the person's harness. A payload that could not be read is not the daemon's to take, so it fails
 // open as before.
 //
-// --tui is on the commands of Grok Build's TUI's own file, which the daemon takes a TUI's events from alone
-// (mcp's hook_grok_tui.go).
+// --tui is on the commands of Grok Build's TUI's own file, which the daemon takes a TUI's events from alone, where that
+// file is under the GROK_HOME the hook runs with (mcp's hook_grok_tui.go).
 
 package main
 
@@ -90,7 +93,7 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		fmt.Fprintf(cli.stderr, "ur hook: the payload could not be read: %s\n", err)
 		return nil
 	}
-	params := &mcp.HookEventParams{ByteCount: byteCount, Oversize: oversize, Tui: urOptionBool(options, "--tui")}
+	params := &mcp.HookEventParams{ByteCount: byteCount, Oversize: oversize, Tui: urOptionBool(options, "--tui"), GrokHome: cli.getenv("GROK_HOME")}
 	var reply *mcp.HookFileReply
 	if !oversize {
 		params.Payload = payload
@@ -101,11 +104,15 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			if answer := mcp.HookAnswerFor(event); answer != nil {
 				cli.stdout.Write(append(answer, '\n'))
 			} else if !event.Unknown && !event.Drifted && event.SessionId != "" &&
-				(event.Kind == mcp.HookEventStop || event.Kind == mcp.HookEventUserPrompt || event.Kind == mcp.HookEventPermissionRequest) {
+				(event.Kind == mcp.HookEventStop || event.Kind == mcp.HookEventUserPrompt || event.Kind == mcp.HookEventPermissionRequest || mcp.HookTakesContext(event)) {
 				taskEvent = event
 				params.Attached = &mcp.HookTaskRequest{Version: 1}
 				if event.Kind == mcp.HookEventPermissionRequest && harness == "claude" {
 					deadline = start.Add(ingest.PermissionHookTimeout)
+				} else if mcp.HookTakesContext(event) {
+					if contextDeadline := start.Add(ingest.HookContextTimeout); deadline.Before(contextDeadline) {
+						deadline = contextDeadline
+					}
 				} else if mcp.HookTakesTask(event) {
 					if urHookTaskWaits(ctx, cli, harness, event.SessionId, start.Add(min(ingest.HookTaskAskTimeout, ingest.HookExitTimeout))) {
 						deadline = start.Add(ingest.HookTaskTimeout)

@@ -11,8 +11,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A fixture /proc: each pid's comm and its fds, each a link to its target, socket:[<inode>] for a socket's. A pid whose
-// fds are nil has a directory that refuses this process, as another user's does.
+// A fixture /proc: each pid's comm, its exe link and its fds, each a link to its target, socket:[<inode>] for a
+// socket's. A pid whose fds are nil has a directory that refuses this process, as another user's does.
 func testProcTree(t *testing.T, processes map[int]testProcProcess) string {
 	t.Helper()
 	root := t.TempDir()
@@ -23,6 +23,11 @@ func testProcTree(t *testing.T, processes map[int]testProcProcess) string {
 		}
 		if err := os.WriteFile(filepath.Join(directory, "comm"), []byte(process.comm+"\n"), 0o644); err != nil {
 			t.Fatal(err)
+		}
+		if process.exe != "" {
+			if err := os.Symlink(process.exe, filepath.Join(directory, "exe")); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for fd, target := range process.fds {
 			if err := os.Symlink(target, filepath.Join(directory, "fd", strconv.Itoa(fd))); err != nil {
@@ -43,7 +48,9 @@ func testProcTree(t *testing.T, processes map[int]testProcProcess) string {
 }
 
 type testProcProcess struct {
-	comm    string
+	comm string
+	// its exe link's target, no link where empty, as another user's process refuses it
+	exe     string
 	fds     map[int]string
 	refused bool
 }
@@ -87,6 +94,25 @@ func TestListenersProcOwners(t *testing.T) {
 	superuser.owners([]*ListenersSocket{other, otherUser}, nil)
 	if other.Owner != ListenersOwnerProgram || other.Program != "sshd" || otherUser.Program != "postgres" {
 		t.Errorf("as root: %+v, %+v", *other, *otherUser)
+	}
+}
+
+// Node 24 names its main thread, so its comm is no program's name: the socket is the executable's, also once an update
+// replaced its file; where the link is refused the comm stands, and any other program keeps its comm.
+func TestListenersProcOwnersNamesARuntimeByItsExecutable(t *testing.T) {
+	root := testProcTree(t, map[int]testProcProcess{
+		100: {comm: "MainThread", exe: "/usr/local/bin/node", fds: map[int]string{3: "socket:[1001]"}},
+		200: {comm: "node-MainThread", exe: "/opt/node/bin/node (deleted)", fds: map[int]string{3: "socket:[1002]"}},
+		300: {comm: "MainThread", fds: map[int]string{3: "socket:[1003]"}},
+		400: {comm: "vite", exe: "/usr/local/bin/node", fds: map[int]string{3: "socket:[1004]"}},
+	})
+	scanner := newListenersProcScanner(root, 1000, 4096)
+	for index, program := range []string{"node", "node", "MainThread", "vite"} {
+		socket := testProcSocket(3000, uint64(1001+index), 1000)
+		scanner.owners([]*ListenersSocket{socket}, nil)
+		if socket.Owner != ListenersOwnerProgram || socket.Program != program {
+			t.Errorf("process %d is %+v, want %s", 100*(index+1), *socket, program)
+		}
 	}
 }
 

@@ -26,6 +26,7 @@ const (
 	ImprovementWeakPrompt   ImprovementRole = "weak_prompt"
 	ImprovementStrongPrompt ImprovementRole = "strong_prompt"
 	ImprovementParagraph    ImprovementRole = "paragraph"
+	ImprovementWorkflow     ImprovementRole = "workflow"
 	ImprovementDescription  ImprovementRole = "tool_description"
 	ImprovementHint         ImprovementRole = "pitfall"
 	ImprovementExample      ImprovementRole = "example"
@@ -80,11 +81,69 @@ type ImprovementRefusal struct {
 	File       string
 	Reason     string
 	CanCorrect bool
+	// Every pinned file the candidate would change, and the hash its pinned set would have in place of the release's.
+	Pinned     []string
+	PinnedHash [sha256.Size]byte
 }
 
 // A short diagnostic suitable for returning to the bench session.
 func (self *ImprovementRefusal) Error() string {
+	if len(self.Pinned) > 0 {
+		return fmt.Sprintf("%q: %s, the pinned set's hash would be %x", self.Pinned, self.Reason, self.PinnedHash[:8])
+	}
 	return fmt.Sprintf("%q: %s", self.File, self.Reason)
+}
+
+// A pitfall note as its file holds it: the front matter names the tool and words of its failure, and the body is what
+// the model is told after it (§31.10).
+type ImprovementPitfall struct {
+	Tool  string `yaml:"tool"`
+	Match string `yaml:"match"`
+	Note  string `yaml:"-"`
+}
+
+// Splits a file's YAML front matter from its body, with ok false for a file that has none.
+func ImprovementFrontMatter(text string) (front string, body string, ok bool) {
+	text, ok = strings.CutPrefix(strings.ReplaceAll(text, "\r\n", "\n"), "---\n")
+	if !ok {
+		return "", "", false
+	}
+	return strings.Cut(text, "\n---\n")
+}
+
+// Reads one pitfall file. A note that names no tool, no failure or nothing to do is never shown, so it is an error.
+func ParseImprovementPitfall(text string) (*ImprovementPitfall, error) {
+	front, body, ok := ImprovementFrontMatter(text)
+	pitfall := &ImprovementPitfall{}
+	if !ok || yaml.Unmarshal([]byte(front), pitfall) != nil || !hasPin(pitfall.Tool) || strings.TrimSpace(pitfall.Match) == "" || strings.TrimSpace(body) == "" {
+		return nil, errors.New("a pitfall note names its tool and the words of its failure, then says what to do")
+	}
+	pitfall.Note = strings.TrimSpace(body)
+	return pitfall, nil
+}
+
+// Refuses a candidate that would change the pinned set, naming each part it touches. A rename is a deletion here.
+func (self *ImprovementSurface) checkPinned(edits []ImprovementEdit) *ImprovementRefusal {
+	refusal := &ImprovementRefusal{Reason: "pinned by the release"}
+	pinned := maps.Clone(self.Pinned)
+	for _, edit := range edits {
+		if _, found := self.Pinned[edit.File]; !found {
+			continue
+		}
+		if !slices.Contains(refusal.Pinned, edit.File) {
+			refusal.Pinned = append(refusal.Pinned, edit.File)
+		}
+		if edit.Delete {
+			delete(pinned, edit.File)
+		} else {
+			pinned[edit.File] = edit.Text
+		}
+	}
+	if len(refusal.Pinned) == 0 {
+		return nil
+	}
+	refusal.File, refusal.PinnedHash = refusal.Pinned[0], PinnedSurfaceHash(pinned)
+	return refusal
 }
 
 // Ensure both the declared file roles and the release's protected inputs are intact.
@@ -107,7 +166,7 @@ func (self *ImprovementSurface) validate() error {
 			return errors.New("only text surface files can be edited")
 		}
 		switch part.Role {
-		case ImprovementWeakPrompt, ImprovementStrongPrompt, ImprovementParagraph, ImprovementDescription, ImprovementHint, ImprovementExample, ImprovementSkillLine, ImprovementTemplate:
+		case ImprovementWeakPrompt, ImprovementStrongPrompt, ImprovementParagraph, ImprovementWorkflow, ImprovementDescription, ImprovementHint, ImprovementExample, ImprovementSkillLine, ImprovementTemplate:
 		case ImprovementSkill:
 			if !hasPin(part.Name) || path.Base(path.Dir(file)) != part.Name || self.Editable[part.Line].Role != ImprovementSkillLine {
 				return errors.New("skill needs a name and line in the release surface")
@@ -138,7 +197,7 @@ func (self *ImprovementSurface) repeatedWords(files map[string]string) int {
 	words := 0
 	for file, text := range files {
 		switch self.Editable[file].Role {
-		case ImprovementWeakPrompt, ImprovementStrongPrompt, ImprovementParagraph, ImprovementDescription, ImprovementSkillLine:
+		case ImprovementWeakPrompt, ImprovementStrongPrompt, ImprovementParagraph, ImprovementWorkflow, ImprovementDescription, ImprovementSkillLine:
 			words += len(strings.Fields(text))
 		}
 	}
@@ -152,13 +211,12 @@ func checkImprovementSkill(part ImprovementPart, files map[string]string, body s
 		strings.Trim(strings.ReplaceAll(line, part.Name, ""), " -:.,\t`") == "" {
 		return "give this skill one line naming it and when to use it"
 	}
-	text, ok := strings.CutPrefix(strings.ReplaceAll(body, "\r\n", "\n"), "---\n")
-	front, rest, end := strings.Cut(text, "\n---\n")
+	front, rest, ok := ImprovementFrontMatter(body)
 	var header struct {
 		Name        string `yaml:"name"`
 		Description string `yaml:"description"`
 	}
-	if !ok || !end || strings.TrimSpace(rest) == "" || yaml.Unmarshal([]byte(front), &header) != nil || header.Name != part.Name || strings.TrimSpace(header.Description) == "" {
+	if !ok || strings.TrimSpace(rest) == "" || yaml.Unmarshal([]byte(front), &header) != nil || header.Name != part.Name || strings.TrimSpace(header.Description) == "" {
 		return "invalid skill front matter or empty body"
 	}
 	for _, name := range part.Files {
@@ -175,15 +233,15 @@ func (self *ImprovementSurface) Check(edits []ImprovementEdit) (*CheckedImprovem
 	if err := self.validate(); err != nil {
 		return nil, err
 	}
+	if refusal := self.checkPinned(edits); refusal != nil {
+		return nil, refusal
+	}
 	result := &CheckedImprovement{Files: maps.Clone(self.Base)}
 	if result.Files == nil {
 		result.Files = map[string]string{}
 	}
 	seen := map[string]bool{}
 	for _, edit := range edits {
-		if _, pinned := self.Pinned[edit.File]; pinned {
-			return nil, &ImprovementRefusal{File: edit.File, Reason: "pinned by the release"}
-		}
 		if _, ok := self.Editable[edit.File]; !ok {
 			result.Dropped = append(result.Dropped, edit.File)
 			continue
@@ -225,6 +283,10 @@ func (self *ImprovementSurface) Check(edits []ImprovementEdit) (*CheckedImprovem
 			issue = "a switch must be a boolean"
 		case part.Role == ImprovementSkill:
 			issue = checkImprovementSkill(part, result.Files, text)
+		case part.Role == ImprovementHint:
+			if _, err := ParseImprovementPitfall(text); err != nil {
+				issue = err.Error()
+			}
 		}
 		if issue != "" {
 			return nil, &ImprovementRefusal{File: file, Reason: issue, CanCorrect: true}

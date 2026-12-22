@@ -418,6 +418,7 @@ func TestFakeTeeProviderCpuFaultsAreRefused(t *testing.T) {
 
 		FakeTeeFaultConfigurationAndSwHardening: sidecar.AttestTeeCheckTcb,
 		FakeTeeFaultOutOfDateConfiguration:      sidecar.AttestTeeCheckTcb,
+		FakeTeeFaultSwHardening:                 sidecar.AttestTeeCheckTcb,
 		FakeTeeFaultTdRelaunchAdvised:           sidecar.AttestTeeCheckTcb,
 		FakeTeeFaultTdProfiling:                 sidecar.AttestTeeCheckTdAttributes,
 		FakeTeeFaultTdMigratable:                sidecar.AttestTeeCheckTdAttributes,
