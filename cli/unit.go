@@ -138,10 +138,13 @@ func unitPlanFor(env *unitEnv, instance string, executable string, gatewayPort i
 			afterUninstall: [][]string{{"systemctl", "--user", "daemon-reload"}},
 		}
 		if 0 < gatewayPort {
-			// the socket first, so the service, started again after it, inherits its sockets by name
+			// both stopped first: a daemon that runs since before its first grant holds the port itself, and systemd starts
+			// no socket whose service is active. Then the socket, so the service, started after it, inherits its sockets
+			// by name
 			plan.socketPath, plan.socketContent = socketPath, systemdGatewaySocketUnit(instance, gatewayPort)
 			plan.install = [][]string{
 				{"systemctl", "--user", "daemon-reload"},
+				{"systemctl", "--user", "stop", socketUnit, unit},
 				{"systemctl", "--user", "enable", "--now", socketUnit},
 				{"systemctl", "--user", "enable", unit},
 				{"systemctl", "--user", "restart", unit},
