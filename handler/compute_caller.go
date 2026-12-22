@@ -29,7 +29,9 @@
 // the network credential, the owner's own sign-in, which names the network's one member, its owner, whom every charge
 // there counts to and who pays (ComputeApiCaller.Community). A Community sidecar can read the balance.
 // An untagged personal device can also read plans, pay-as-you-go status and its own overruns.
-// Those reads grant no access to payment setup or the person's spend view. Pro and Team keep the table above.
+// Those reads grant no access to payment setup or the person's spend view. Pro and Team keep the table above, but a Pro
+// network whose log its own devices hold (§48.11, D-TIER-11) has no projection either: its untagged device reads the
+// balance, plans and pay-as-you-go status as a Community one does (ComputeApiCaller.LocalLog), and nothing more.
 
 package handler
 
@@ -78,6 +80,8 @@ type ComputeApiCaller struct {
 	Consented bool
 	// The network keeps its log in a local store, Community's (D-CACL-9). Its sidecar token names no member.
 	Community bool
+	// A Pro network whose log is in a local store, so api holds no projection of it. Its sidecar token names no member.
+	LocalLog bool
 	// The network has no Pro, plan or Team: the plan sheet marks Community, wherever its log is kept. It changes no
 	// right, which follow Community.
 	NoPlan bool

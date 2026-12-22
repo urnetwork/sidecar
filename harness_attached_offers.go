@@ -113,6 +113,18 @@ type attachedVault struct {
 	agents  *AgentsClient
 	repo    AgentsRepoAccess
 	paths   *attachedPathManifest
+	// where the member's me reads answers, once person found it
+	personName   AgentName
+	personRepoId Id
+}
+
+// The name and repo at which the member's me reads answers, none where its card names no repo. Finding them reads
+// every card the member has, and a list of runs asks for each run, so a vault finds them once.
+func (self *attachedVault) person(ctx context.Context) (AgentName, Id) {
+	if self.personRepoId == (Id{}) {
+		self.personName, self.personRepoId = self.agents.personRepo(ctx, self.place)
+	}
+	return self.personName, self.personRepoId
 }
 
 // Only a person's untagged consented devices and their agents' enclave ask
