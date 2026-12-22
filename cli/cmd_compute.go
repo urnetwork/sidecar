@@ -572,6 +572,15 @@ func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts)
 		}
 		cli.printf("%s\n", line)
 	}
+	for _, month := range view.Reserves {
+		day := func(millis int64) string { return time.UnixMilli(millis).UTC().Format(time.DateOnly) }
+		line := fmt.Sprintf("month reserved %s to %s  enclave %s, %s, %s used", day(month.Reserve.PeriodStartMs), day(month.Reserve.PeriodEndMs),
+			urComputeName(month.Enclave), sidecar.ComputeMoneyText(month.Reserve.AmountNanoUsd), sidecar.ComputeMoneyText(month.Reserve.DrawnNanoUsd))
+		if 0 < month.Reserve.ReturnedNanoUsd {
+			line += fmt.Sprintf(", %s returned", sidecar.ComputeMoneyText(month.Reserve.ReturnedNanoUsd))
+		}
+		cli.printf("%s\n", line)
+	}
 	return nil
 }
 
