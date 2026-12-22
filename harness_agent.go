@@ -58,6 +58,9 @@ type HarnessAgentSpec struct {
 	// The type is chosen by the person or the program, never inferred from a prompt.
 	Task   string
 	picked bool
+	// The folder a person's session was started in, as threadSessionFolder resolves it: its open threads are the
+	// agent's context (§36.14). It names no place the agent may write, and only the person's own command sets it.
+	Folder string
 	// A single advisory upon opening an allowed row below the recommendation threshold.
 	pickWarning string
 	// Restricts a prompt to reads until the person accepts the plan.
