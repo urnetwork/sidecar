@@ -302,14 +302,8 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	if catchUp < settings.CatchUpMin || catchUp > settings.CatchUpMax || pause < settings.PauseLimitMin || pause > settings.PauseLimitMax {
 		return nil, nil, ErrProgramScheduleRefused
 	}
-	// a run due while this device was off waits for it through the catch-up window, whose last millisecond still starts it
-	late, err := HoldWait(&HarnessWait{Row: "K-84", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsRun, On: "its device to be on",
-		Deadline: time.UnixMilli(times.due.Add(max(catchUp, settings.ScheduleStartGrace)).UnixMilli() + 1), Default: "skipped"}, times.due)
-	if err != nil {
-		return nil, nil, err
-	}
 	switch {
-	case late.Over(now):
+	case programScheduleLate(times.due, max(catchUp, settings.ScheduleStartGrace), now):
 		result.Outcome = ProgramScheduleSkippedLate
 	default:
 		result.Outcome = outcome
@@ -491,4 +485,12 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 		result.Outcome = ProgramScheduleStopped
 	}
 	return result, errors.Join(err, self.finish(ctx, scheduleId, result))
+}
+
+// Whether a run due while this device was off waited for it past its catch-up window (K-84), whose last millisecond
+// still starts it: it is skipped then.
+func programScheduleLate(due time.Time, window time.Duration, now time.Time) bool {
+	wait, err := HoldWait(&HarnessWait{Row: "K-84", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsRun, On: "its device to be on",
+		Deadline: time.UnixMilli(due.Add(window).UnixMilli() + 1), Default: "skipped"}, due)
+	return err != nil || wait.Over(now)
 }
