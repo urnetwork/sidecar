@@ -43,6 +43,8 @@ type ProgramImportWrite struct {
 	NewHead     string
 	BaseChain   ProgramSha256
 	BaseVersion uint64
+	// A read that takes the person's private data into the import's container, from where it could leave (§7.8, §43.8).
+	Private bool `json:",omitempty"`
 }
 
 // The host's decision is local to one consumed review and one program run.
@@ -69,8 +71,15 @@ type ProgramImportWrites struct {
 	programId Id
 	enclaveId Id
 	networkId Id
+	egress    string
 	clock     Clock
 	host      ProgramImportWriteHost
+}
+
+// Whether the import's enclave reaches out. Only a signed egress of none does not, and there the private mark restricts
+// nothing (§7.8, §43.8).
+func (self *ProgramImportWrites) reachesOut() bool {
+	return EnclaveEgressMode(self.egress) != EnclaveEgressNone
 }
 
 // Attach only to an enrolled runtime whose active version was read from
@@ -88,7 +97,7 @@ func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *Pro
 		return nil, ErrProgramImportChanged
 	}
 	settings := *self
-	scope := &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, clock: clock, host: host}
+	scope := &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, egress: ref.Fields.Egress, clock: clock, host: host}
 	settings.importWrites = func() *ProgramImportWrites { return scope }
 	// A running import cannot install other programs or use the person's
 	// release registry, even when its sponsor can.
@@ -154,6 +163,12 @@ func (self *ProgramImportWrites) Tool(ctx context.Context, networkId, runId Id, 
 // Keep the exact run and the consumed deadline through a file upload.
 // A later retry must never transfer this review to another run.
 func (self *ProgramImportWrites) AdmitTool(ctx context.Context, networkId, runId Id, agentId *Id, name string, arguments []byte, write bool) (context.Context, error) {
+	return self.AdmitCall(ctx, networkId, runId, agentId, name, arguments, write, false)
+}
+
+// AdmitTool for a call that may also read the person's private data: such a read waits for the person as a write does,
+// unless the import's enclave doesn't reach out.
+func (self *ProgramImportWrites) AdmitCall(ctx context.Context, networkId, runId Id, agentId *Id, name string, arguments []byte, write, private bool) (context.Context, error) {
 	current, err := self.current(ctx)
 	if err != nil || networkId != current.NetworkId || runId != current.RunId || agentId == nil || *agentId != current.AgentId ||
 		name == "" || strings.HasPrefix(name, "enclave_") {
@@ -163,13 +178,14 @@ func (self *ProgramImportWrites) AdmitTool(ctx context.Context, networkId, runId
 	case "agent_send", "agent_launch", "agent_prompt", "agent_broadcast", "evs_write", "evs_delete":
 		write = true
 	}
-	if !write {
+	private = private && self.reachesOut()
+	if !write && !private {
 		return ctx, nil
 	}
 	if _, err := CanonicalJson(arguments); err != nil {
 		return nil, ErrProgramImportHeld
 	}
-	expires, err := self.decide(ctx, ProgramImportWrite{Execution: current, Name: self.name, Operation: name, Arguments: bytes.Clone(arguments)})
+	expires, err := self.decide(ctx, ProgramImportWrite{Execution: current, Name: self.name, Operation: name, Arguments: bytes.Clone(arguments), Private: private})
 	if err != nil {
 		return nil, err
 	}
