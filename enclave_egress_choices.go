@@ -120,7 +120,7 @@ func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *Encla
 		return fmt.Errorf("%w: an egress rule for this enclave's device overrides the enclave's own; ask who set it, or a network admin, to remove that rule first", ErrEnclaveEgressRefused)
 	}
 	effective := EnclaveEgressStateOf(spec, file)
-	underlying := EnclaveEgressStateOf(spec, nil)
+	underlying := enclaveEgressBridgeStateOf(spec, file)
 	self.Current, self.BridgeMode, self.BridgeExit = effective.Mode, underlying.Mode, underlying.Exit
 	self.RequireDefault = effective.RequireDefaultEgress || EnclaveEgressStateOf(enclaveEgressSpecOf(specs, id, Id{}), nil).RequireDefaultEgress
 	if self.RequireDefault && self.Mode != EnclaveEgressExits {
@@ -142,6 +142,15 @@ func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *Encla
 		self.Warning = "Direct uses the provider's address. The provider can observe connection metadata. This requires a separate signed approval."
 	}
 	return nil
+}
+
+// The state an enclave has or returns to without its direct: the spec's, or
+// the file's own word where no spec stands.
+func enclaveEgressBridgeStateOf(spec *BridgeLedgerEgress, file *EnclaveSettingsFile) *EnclaveEgressState {
+	if file != nil && EnclaveEgressMode(file.Egress) == EnclaveEgressDirect {
+		file = nil
+	}
+	return EnclaveEgressStateOf(spec, file)
 }
 
 // Resolve the actor and guest from signed rows and require the exact running
@@ -243,6 +252,10 @@ func (self *EnclaveEgressChoices) recheck(ctx context.Context, review EnclaveEgr
 		if review.Current != EnclaveEgressDirect || narrowed.EnclaveId != review.Target.EnclaveId ||
 			narrowed.WriterSidecarId != review.DeviceId || narrowed.Version <= review.Version {
 			return ErrEnclaveSettingsConflict
+		}
+		if review.Mode == EnclaveEgressNone && current.BridgeMode == EnclaveEgressNone {
+			// the move off direct closed the enclave in its file before the statement that says so is filed
+			review.BridgeMode, review.BridgeExit = EnclaveEgressNone, ""
 		}
 		review.Version, review.Base, review.Current = narrowed.Version, narrowed.base, review.BridgeMode
 	}

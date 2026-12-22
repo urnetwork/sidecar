@@ -217,6 +217,8 @@ type ApprovalApprover struct {
 	asks ApprovalAutoAskReasons
 	// what an import's model costs, where the device's leg reads the catalog
 	importPrices ApprovalImportPrices
+	// the import an enclave belongs to, where the device's leg reads the person's imports
+	importNames ApprovalImportNames
 	// what the config calls the member's other devices, where this build reads its names
 	deviceNames ApprovalDeviceNames
 }
@@ -230,6 +232,12 @@ type ApprovalAutoAskReasons interface {
 // What an import's model costs by this device's own catalog, in the words its card shows (DESIGN-COMPUTE §43.13).
 type ApprovalImportPrices interface {
 	ApprovalImportPrice(ctx context.Context, model string) (string, error)
+}
+
+// The name of the installed import whose enclave this is, from the person's own vault, or empty: what the card of a
+// removal says goes and stays then (DESIGN-COMPUTE §43.16).
+type ApprovalImportNames interface {
+	ApprovalImportName(ctx context.Context, enclaveId Id) string
 }
 
 // The approver side of sidecar over log, opening each action's sealed_detail on sidecar (Sidecar.OpenActionDetail,
@@ -254,6 +262,9 @@ func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 		}
 		if prices, ok := any(sidecar).(ApprovalImportPrices); ok {
 			approver.importPrices = prices
+		}
+		if names, ok := any(sidecar).(ApprovalImportNames); ok {
+			approver.importNames = names
 		}
 		if names, ok := any(sidecar).(ApprovalDeviceNames); ok {
 			approver.deviceNames = names
@@ -380,6 +391,11 @@ func (self *ApprovalApprover) render(ctx context.Context, request *StoredApprova
 		if fields := detail.GetImport(); fields != nil && self.importPrices != nil {
 			// a device that lists no such model says so on the card
 			args.ImportPrice, _ = self.importPrices.ApprovalImportPrice(ctx, fields.Model)
+		}
+		if action := request.Action.Action; action.GetKind() == uint32(SidecarActionEnclaveDelete) && self.importNames != nil {
+			if enclaveId, err := IdFromBytes(action.GetEnclave().GetEnclaveId()); err == nil {
+				args.ImportName = self.importNames.ApprovalImportName(ctx, enclaveId)
+			}
 		}
 		render := RenderApprovalRequestCompute(args)
 		return render, approvalCalendarRender(ctx, self.calendars, self.sources, request, render), err

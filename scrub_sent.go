@@ -34,6 +34,30 @@ func (self *Redactor) ListedIn(text []byte) []string {
 	return ids
 }
 
+// Notes that every value of the person's list met in run so far went to sentTo as written: a whole session was sent.
+func (self *Redactor) NoteRunSent(run Id, sentTo *RedactionSentTo) {
+	list := self.activeList()
+	if list == nil {
+		return
+	}
+	entryIds := func() []string {
+		list.stateLock.Lock()
+		defer list.stateLock.Unlock()
+		if list.loadWithLock() != nil {
+			return nil
+		}
+		ids := []string{}
+		for id, entry := range list.entries {
+			if entry.FirstSeenRunId != nil && *entry.FirstSeenRunId == run || slices.Contains(entry.SeenAgainRunIds, run) ||
+				slices.ContainsFunc(entry.SentTo, func(sent RedactionSentTo) bool { return sent.RunId != nil && *sent.RunId == run }) {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}()
+	self.NoteSent(entryIds, sentTo)
+}
+
 // Notes on the person's list that the entries' values went to sentTo as written, once a destination and run.
 func (self *Redactor) NoteSent(entryIds []string, sentTo *RedactionSentTo) {
 	list := self.activeList()

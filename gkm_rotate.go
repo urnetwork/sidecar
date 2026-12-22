@@ -38,6 +38,8 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/hpke"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -634,13 +636,14 @@ func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state Gkm
 		}
 	}
 	if key == nil {
-		self.askLate(ctx, groupId, generationNumber, now)
+		self.askLate(ctx, state, groupId, generationNumber, now)
 	}
 	return held, nil
 }
 
 // RK_g of a generation this device parsed, by its leaf_wrap where this device's engine holds that epoch, else by a
-// delivery to a ReaderKey it holds, each delivery judged at its own pin before its key is used (GkmUseDelivery). Nil
+// delivery to a ReaderKey it holds or to its covering Delegation's reader key, each delivery judged at its own pin
+// before its key is used (GkmUseDelivery). Nil
 // when nothing this device holds opens it. Every LATE delivery to this device is judged, opened or not, and those
 // its checks refuse are returned, each a poison of the generation (§10.9's poisoned row; FS-104); a STAGED one is
 // the rotation check's. One that waits, or whose pin this device no longer retains, is refused nothing.
@@ -673,24 +676,55 @@ func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, ge
 			}
 		}
 	}
-	if client.args.ReaderPrivateKey == nil {
-		return nil, refusedDeliveries, nil
-	}
 	yield := client.newYield()
 	for _, delivery := range deliveries {
 		yield.step()
-		privateKey, err := client.args.ReaderPrivateKey(delivery.Body.GetRecipientKeySha256())
+		recipient, privateKey, err := self.deliveryKey(delivery)
 		if err != nil {
 			continue
 		}
 		// read from groupId's wrap paths, which a re-formed group's deliveries of its ladder's generations name
 		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, moved: moved, Now: now}
-		opened, deliveryVerdict, err := GkmUseDelivery(state, deliveryArgs, client.args.SidecarId.Bytes(), privateKey)
+		opened, deliveryVerdict, err := GkmUseDelivery(state, deliveryArgs, recipient, privateKey)
 		if err == nil && deliveryVerdict.Passed() && opened != nil {
 			return opened, refusedDeliveries, nil
 		}
 	}
 	return nil, refusedDeliveries, nil
+}
+
+// Whom delivery must name for this device to open it, and the private key it must be sealed to: this sidecar and its
+// ReaderKey, or for a DelegationWrap the Delegation ownDeliveries read it for and that Delegation's reader key.
+// ErrGkmKeyMissing for a key this device does not hold.
+func (self *gkmGroupManager) deliveryKey(delivery *GkmDelivery) ([]byte, hpke.PrivateKey, error) {
+	args := self.client.args
+	if delivery.Type == GkmWrapTypeDelegation {
+		if args.DelegationPrivateKey == nil {
+			return nil, nil, ErrGkmKeyMissing
+		}
+		privateKey, err := args.DelegationPrivateKey()
+		return delivery.Body.GetRecipient(), privateKey, err
+	}
+	if args.ReaderPrivateKey == nil {
+		return nil, nil, ErrGkmKeyMissing
+	}
+	privateKey, err := args.ReaderPrivateKey(delivery.Body.GetRecipientKeySha256())
+	return args.SidecarId.Bytes(), privateKey, err
+}
+
+// The Delegation this sidecar reads the repo through (§10.5's covered row), and its reader key: the one that admitted
+// it, while it covers the repo and this device holds that key. Nil for every other sidecar, which reads by ReaderWraps,
+// as this one does once its Delegation ends or its key drops.
+func (self *gkmGroupManager) coveringDelegation(state GkmAuthView) ([]byte, hpke.PrivateKey) {
+	args := self.client.args
+	if args.DelegationPrivateKey == nil || !GkmCovered(state, args.SidecarId, self.repoId, self.client.clock.Now()) {
+		return nil, nil
+	}
+	privateKey, err := args.DelegationPrivateKey()
+	if err != nil {
+		return nil, nil
+	}
+	return state.SidecarRow(args.SidecarId).GetDelegationId(), privateKey
 }
 
 // A delivery this device read whose checks refuse it.
@@ -752,16 +786,19 @@ func (self *gkmGroupManager) openHeldGenerationInFlow(ctx context.Context, state
 		}
 	}
 	if key == nil {
-		self.askLate(ctx, groupId, generationNumber, now)
+		self.askLate(ctx, state, groupId, generationNumber, now)
 		return nil
 	}
 	recipient := "s:" + hex.EncodeToString(client.args.SidecarId.Bytes())
 	client.lateAsks.Done(groupId, generationNumber, recipient)
+	if delegationId, _ := self.coveringDelegation(state); delegationId != nil {
+		client.lateAsks.Done(groupId, generationNumber, "d:"+hex.EncodeToString(delegationId))
+	}
 	return client.putHeldGeneration(self.repoId, &gkmHeldGeneration{generation: held.generation, key: key})
 }
 
-// This sidecar's deliveries of one generation, as gkm serves them, each verified under its signer's admitted key. One
-// that does not verify is passed over.
+// This sidecar's deliveries of one generation, as gkm serves them, each verified under its signer's admitted key, and
+// while a Delegation covers it that Delegation's too. One that does not verify is passed over.
 func (self *gkmGroupManager) ownDeliveries(ctx context.Context, state GkmAuthView, groupId Id, generation uint64) ([]*GkmDelivery, error) {
 	client := self.client
 	recipient := "s:" + hex.EncodeToString(client.args.SidecarId.Bytes())
@@ -777,25 +814,52 @@ func (self *gkmGroupManager) ownDeliveries(ctx context.Context, state GkmAuthVie
 		}
 		deliveries = append(deliveries, delivery)
 	}
+	delegationId, _ := self.coveringDelegation(state)
+	if delegationId == nil {
+		return deliveries, nil
+	}
+	reply, err = client.args.Api.Wraps(ctx, self.repoId, groupId, generation, &GkmWrapsQuery{Recipient: "d:" + hex.EncodeToString(delegationId)})
+	if err != nil {
+		if 0 < len(deliveries) {
+			// gkm may stand at a state where the Delegation no longer covers this device, which its own deliveries then serve
+			return deliveries, nil
+		}
+		return nil, err
+	}
+	for _, signed := range reply.GetWraps() {
+		delivery, err := ParseGkmDelivery(signed, GkmWrapTypeDelegation, GkmIdentityKeys(state))
+		if err != nil || !bytes.Equal(delivery.Body.GetRecipient(), delegationId) {
+			continue
+		}
+		deliveries = append(deliveries, delivery)
+	}
 	return deliveries, nil
 }
 
-// §10.6's late ask of one generation, to this sidecar's current ReaderKey, at most once a LateAskInterval. A lost
+// §10.6's late ask of one generation, to this sidecar's current ReaderKey, or while a Delegation covers this sidecar to
+// that Delegation's reader key, which every holder seals to instead (§10.5), at most once a LateAskInterval. A lost
 // ask costs latency alone, so its error is dropped, and the repo is synced again each LateAskInterval while the
 // generation stays unopened, which asks again (followLateAsk). With no current ReaderKey there is nothing a holder
 // could seal to, so the ask waits for one: the upkeep is asked to publish it (askReaderKey), and its upload's resync
 // asks.
-func (self *gkmGroupManager) askLate(ctx context.Context, groupId Id, generation uint64, now time.Time) {
+func (self *gkmGroupManager) askLate(ctx context.Context, state GkmAuthView, groupId Id, generation uint64, now time.Time) {
 	client := self.client
-	if client.args.ReaderKeySha256 == nil {
-		return
+	var recipient string
+	var keySha256 []byte
+	if delegationId, privateKey := self.coveringDelegation(state); delegationId != nil {
+		digest := sha256.Sum256(privateKey.PublicKey().Bytes())
+		recipient, keySha256 = "d:"+hex.EncodeToString(delegationId), digest[:]
+	} else {
+		if client.args.ReaderKeySha256 == nil {
+			return
+		}
+		keySha256 = client.args.ReaderKeySha256()
+		if len(keySha256) != gkmDigestByteCount {
+			client.askReaderKey(now)
+			return
+		}
+		recipient = "s:" + hex.EncodeToString(client.args.SidecarId.Bytes())
 	}
-	keySha256 := client.args.ReaderKeySha256()
-	if len(keySha256) != gkmDigestByteCount {
-		client.askReaderKey(now)
-		return
-	}
-	recipient := "s:" + hex.EncodeToString(client.args.SidecarId.Bytes())
 	since, ok := client.lateAsks.Ask(groupId, generation, recipient, now)
 	if !ok {
 		return

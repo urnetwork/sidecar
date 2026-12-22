@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 )
@@ -26,6 +27,8 @@ type HarnessProcessContainerForTest struct {
 	root string
 	into *strings.Replacer
 	out  *strings.Replacer
+	// Whether the daemon reads and changes its repositories (ScanThreads).
+	scans atomic.Bool
 }
 
 // A container whose /workspace is a folder under root. The search path is this
@@ -66,6 +69,49 @@ func (self *HarnessProcessContainerForTest) Workspace() string {
 // Says the container holds a repository, as the agents' role does.
 func (self *HarnessProcessContainerForTest) Plan() *EnclaveContainerPlan {
 	return &EnclaveContainerPlan{Role: EnclaveContainerRoleAgents}
+}
+
+// From now on each run's end check scans the container's repositories, and the person's Finish, Drop and Restore reach
+// them, as a measured one's workers do. Off, the container has no worker: a run's own thread_file is all that files
+// what it left, and its work can only be asked about.
+func (self *HarnessProcessContainerForTest) ScanThreads() { self.scans.Store(true) }
+
+// The worker's own code over the container's root, in this process and not one of the container's.
+func (self *HarnessProcessContainerForTest) threadContainerRun(ctx context.Context, request []byte, limit int64) ([]byte, error) {
+	if !self.scans.Load() {
+		return nil, errThreadContainerWorker
+	}
+	output := &bytes.Buffer{}
+	if err := serveThreadContainer(ctx, self.root, bytes.NewReader(request), output); err != nil {
+		return output.Bytes(), errThreadContainerScan
+	}
+	return output.Bytes(), nil
+}
+
+// The bundled Git over the container's root, its remote reached by harness's own client.
+func (self *HarnessProcessContainerForTest) threadContainerGit(ctx context.Context, harness *Harness, directory string, args []string) (*GitResult, error) {
+	if !self.scans.Load() || harness == nil {
+		return nil, errThreadContainerWorker
+	}
+	tool := NewGitTool(harness, nil)
+	clientId := tool.clientOf()
+	if clientId == nil {
+		return nil, errThreadContainerWorker
+	}
+	files, closeFiles, err := NewGitOsFileSystem(filepath.Join(self.root, directory), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer closeFiles()
+	return GitRun(ctx, &GitRunArgs{FileSystem: files, Dir: directory, Settings: tool.settings, Args: args, RunTainted: true,
+		Committer: &GitCommitter{ClientId: *clientId, Name: "agent"},
+		Connect: func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+			client, err := tool.networkEvs(ctx, nil, remote)
+			if err != nil {
+				return nil, err
+			}
+			return &GitEvsArgs{Evs: client, Taint: func(context.Context) error { return nil }}, nil
+		}}), nil
 }
 
 // Runs one command in a process group of its own. Its output is written once
