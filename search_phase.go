@@ -403,6 +403,7 @@ func (self *searchOpenedRef) coverage() SearchRepoCoverage {
 	if self.snap == nil {
 		return coverage
 	}
+	coverage.Uncovered = self.uncovered
 	coverage.PinVersion = self.snap.Pin().Version
 	coverage.IndexedThrough = self.snap.IndexedThrough(self.refId)
 	if fromMs := self.snap.LatestFromMs(); 0 < fromMs {
