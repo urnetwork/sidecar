@@ -339,7 +339,11 @@ func TestScheduledChildDisclosureStopLeavesTheRunGoing(t *testing.T) {
 	t.Cleanup(func() {
 		if t.Failed() {
 			for i, request := range world.router.made() {
-				t.Logf("request %d of %s ends with %q", i+1, request.Model, request.Messages[len(request.Messages)-1].Text())
+				words := []string{}
+				for _, message := range request.Messages[max(0, len(request.Messages)-3):] {
+					words = append(words, message.Text())
+				}
+				t.Logf("request %d of %s ends with %q", i+1, request.Model, words)
 			}
 		}
 	})
