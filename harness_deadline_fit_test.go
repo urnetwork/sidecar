@@ -128,7 +128,7 @@ func TestHarnessDeadlineConsecutiveDrift(t *testing.T) {
 	agent.run.work.current = &agentWorkGoal{goal: "login", steps: []agentWorkStepState{{step: AgentWorkStep{Id: "login", Title: "Fix login", State: AgentWorkDoing, Makes: []string{"auth"}}}}}
 	step := func(name string) string {
 		call := &HarnessPiToolCall{Id: "edit", Name: "edit", Arguments: []byte(fmt.Sprintf(`{"path":%q}`, name))}
-		agent.observeDeadlineDrift(NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(call)}}))
+		agent.observeDeadlineDrift(NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(call)}}), nil)
 		return agent.deadlineSteer(now)
 	}
 	for _, name := range []string{"doc", "doc", "auth/login.go", "doc", "doc"} {

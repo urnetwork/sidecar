@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func TestHarnessDeadlineCardReviewOnce(t *testing.T) {
 		t.Fatal("review replayed after a clock change")
 	}
 	ready, err := h.RunCardAction(ctx, value, read)
-	if err != nil || ready.Reviewed || len(ready.Results) != 1 || ready.Results[0] != result {
+	if err != nil || ready.Reviewed || len(ready.Results) != 1 || !reflect.DeepEqual(ready.Results[0], result) {
 		t.Fatalf("delivery %+v, %v", ready, err)
 	}
 	ready.Results[0].Checks = "changed by viewer"
@@ -61,7 +62,7 @@ func TestHarnessDeadlineCardReviewOnce(t *testing.T) {
 	world.journal.gate = nil
 	world.journal.stateLock.Unlock()
 	reviewed, err := h.RunCardAction(ctx, value, review)
-	if err != nil || !reviewed.Reviewed || reviewed.Results[0] != result {
+	if err != nil || !reviewed.Reviewed || !reflect.DeepEqual(reviewed.Results[0], result) {
 		t.Fatalf("review %+v, %v", reviewed, err)
 	}
 	if _, err := h.RunCardAction(ctx, value, review); err == nil {
@@ -134,9 +135,22 @@ func TestHarnessDeadlineCardLines(t *testing.T) {
 	if strings.ContainsAny(lines, "\x1b\r") || strings.Contains(lines, "broken\n") {
 		t.Fatalf("unsafe control in %q", lines)
 	}
-	card.Clock.FirstReady, card.Clock.Phase = at.Add(-5*time.Minute), "stop"
+	// An open first pass delivers what works by its stop, and the card names the rest.
+	card.Clock.Phase, card.Clock.Stopped, card.Clock.StoppedAt = "stop", true, at.Add(7*time.Minute)
+	card.Results = []HarnessPassResult{{Stage: harnessPassPartial, Checks: "passed", At: at.Add(7 * time.Minute), Missing: []string{"Login\n\x1b[31mform", "OAuth"}}}
+	lines = strings.Join(card.Lines(), "\n")
+	for _, need := range []string{"First pass · partial at 2:10 pm · passed", "Missing · Login", " · OAuth", "Delivered at 2:10 pm · first pass 3 of 5"} {
+		if !strings.Contains(lines, need) {
+			t.Fatalf("no %q in %q", need, lines)
+		}
+	}
+	if strings.ContainsAny(lines, "\x1b\r") || strings.Contains(lines, "Login\n\x1b") {
+		t.Fatalf("unsafe control in %q", lines)
+	}
+	// The delivery is timed by the stop, not by the first pass that was ready long before.
+	card.Clock.FirstReady, card.Clock.StoppedAt = at.Add(-5*time.Minute), at.Add(-3*time.Minute)
 	card.Clock.LaterKept, card.Clock.LaterCount = 1, 3
-	if !strings.Contains(strings.Join(card.Lines(), "\n"), "Delivered at 1:58 pm · first pass and 1 of 3 later items · 2 left for later") {
+	if !strings.Contains(strings.Join(card.Lines(), "\n"), "Delivered at 2:00 pm · first pass and 1 of 3 later items · 2 left for later") {
 		t.Fatal(card.Lines())
 	}
 }
@@ -241,5 +255,22 @@ func TestHarnessDeadlineCardReceiptReplay(t *testing.T) {
 	reject(now, later)
 	if len(agent.delivery.results) != 2 {
 		t.Fatal("an invalid receipt changed the delivery history")
+	}
+	// A partial delivery stands only where no first pass was ever ready, and it keeps the run's one notice for that.
+	partial := HarnessPassResult{At: now.Add(20 * time.Minute), Stage: harnessPassPartial, Checks: "passed", Checkpoint: "kept", Missing: []string{"Login"}}
+	reject(now, partial)
+	agent.deadline.current.FirstReady = time.Time{}
+	agent.delivery = harnessDelivery{}
+	nothing, noticed, whole := partial, partial, partial
+	nothing.Checkpoint, noticed.Notice, whole.Missing = "", true, nil
+	for _, forged := range []HarnessPassResult{nothing, noticed, whole} {
+		reject(now, forged)
+	}
+	if err := restore(now, partial); err != nil {
+		t.Fatal(err)
+	}
+	reject(now, partial)
+	if len(agent.delivery.results) != 1 || agent.delivery.notified {
+		t.Fatalf("partial delivery restored as %+v, notified %t", agent.delivery.results, agent.delivery.notified)
 	}
 }

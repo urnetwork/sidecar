@@ -39,14 +39,15 @@ const fakeTeeUnitNanoUsd = 1000
 
 // The settings (QD-702).
 type FakeTeeAuthoritySettings struct {
-	// How long a passed check stands from the moment it is asked, and a quote from the authority's making.
+	// How long a check stands from the moment it passed, and a quote from the authority's making. The broker compares a
+	// call's terms at each step, so neither moves with the clock.
 	CheckLifetime time.Duration
 	QuoteLifetime time.Duration
 }
 
 // The defaults, the only place one is set.
 func DefaultFakeTeeAuthoritySettings() *FakeTeeAuthoritySettings {
-	return &FakeTeeAuthoritySettings{CheckLifetime: time.Hour, QuoteLifetime: 30 * 24 * time.Hour}
+	return &FakeTeeAuthoritySettings{CheckLifetime: 30 * 24 * time.Hour, QuoteLifetime: 30 * 24 * time.Hour}
 }
 
 // What NewFakeTeeAuthority builds on.
@@ -67,11 +68,12 @@ type FakeTeeAuthority struct {
 	account  computeservice.ComputeTeeEligibility
 	until    time.Time
 
-	stateLock       sync.Mutex
-	accountPassed   bool
-	technicalPassed bool
-	bound           map[sidecar.Id]computeservice.ComputeTeeLookup
-	calls           []string
+	stateLock sync.Mutex
+	// until when each check stands, zero where it has not passed
+	accountUntil   time.Time
+	technicalUntil time.Time
+	bound          map[sidecar.Id]computeservice.ComputeTeeLookup
+	calls          []string
 }
 
 var _ computeservice.ComputeTeeAuthority = (*FakeTeeAuthority)(nil)
@@ -85,26 +87,29 @@ func NewFakeTeeAuthority(args *FakeTeeAuthorityArgs) (*FakeTeeAuthority, error) 
 	if settings == nil {
 		settings = DefaultFakeTeeAuthoritySettings()
 	}
-	return &FakeTeeAuthority{
+	authority := &FakeTeeAuthority{
 		settings: settings, service: args.Service,
 		account: computeservice.ComputeTeeEligibility{AccountId: args.AccountId, UnitId: args.UnitId},
-		until:   args.Service.clock.Now().Add(settings.QuoteLifetime), accountPassed: true, technicalPassed: true,
-		bound: map[sidecar.Id]computeservice.ComputeTeeLookup{},
-	}, nil
+		until:   args.Service.clock.Now().Add(settings.QuoteLifetime).UTC().Truncate(time.Millisecond),
+		bound:   map[sidecar.Id]computeservice.ComputeTeeLookup{},
+	}
+	authority.SetAccountPassed(true)
+	authority.SetTechnicalPassed(true)
+	return authority, nil
 }
 
-// Whether the gate's check of the account (E5: that a payment credited it) stands passed.
+// Whether the gate's check of the account (E5: that a payment credited it) stands passed, from now for CheckLifetime.
 func (self *FakeTeeAuthority) SetAccountPassed(passed bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.accountPassed = passed
+	self.accountUntil = self.checkUntil(passed)
 }
 
 // Whether its technical checks (E1 to E4, E6, E7) do.
 func (self *FakeTeeAuthority) SetTechnicalPassed(passed bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.technicalPassed = passed
+	self.technicalUntil = self.checkUntil(passed)
 }
 
 // Every method the broker called, in order, by name.
@@ -131,12 +136,20 @@ func (self *FakeTeeAuthority) call(name string) {
 	self.calls = append(self.calls, name)
 }
 
-func (self *FakeTeeAuthority) eligible(passed bool, check string, now time.Time) (computeservice.ComputeTeeEligibility, error) {
+func (self *FakeTeeAuthority) checkUntil(passed bool) time.Time {
 	if !passed {
+		return time.Time{}
+	}
+	return self.service.clock.Now().Add(self.settings.CheckLifetime).UTC().Truncate(time.Millisecond)
+}
+
+// A lapsed check answers its past expiry, which the gate refuses.
+func (self *FakeTeeAuthority) eligible(until time.Time, check string) (computeservice.ComputeTeeEligibility, error) {
+	if until.IsZero() {
 		return computeservice.ComputeTeeEligibility{}, fmt.Errorf("%w: %s", ErrFakeTeeGate, check)
 	}
 	eligibility := self.account
-	eligibility.Until = now.Add(self.settings.CheckLifetime)
+	eligibility.Until = until
 	return eligibility, nil
 }
 
@@ -144,9 +157,9 @@ func (self *FakeTeeAuthority) eligible(passed bool, check string, now time.Time)
 func (self *FakeTeeAuthority) CheckAccount(ctx context.Context, now time.Time) (computeservice.ComputeTeeEligibility, error) {
 	self.call("CheckAccount")
 	self.stateLock.Lock()
-	passed := self.accountPassed
+	until := self.accountUntil
 	self.stateLock.Unlock()
-	return self.eligible(passed, "the account's check", now)
+	return self.eligible(until, "the account's check")
 }
 
 // See computeservice.ComputeTeeAuthority: the signed line must name the routes the provider serves.
@@ -158,9 +171,9 @@ func (self *FakeTeeAuthority) CheckTechnical(ctx context.Context, line *sidecar.
 		return computeservice.ComputeTeeEligibility{}, fmt.Errorf("%w: the signed line names other routes than the provider's", ErrFakeTeeGate)
 	}
 	self.stateLock.Lock()
-	passed := self.technicalPassed
+	until := self.technicalUntil
 	self.stateLock.Unlock()
-	return self.eligible(passed, "the technical checks", now)
+	return self.eligible(until, "the technical checks")
 }
 
 func (self *FakeTeeAuthority) model(modelId string) (*FakeInferenceModel, error) {
