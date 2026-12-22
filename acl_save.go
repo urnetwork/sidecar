@@ -740,10 +740,15 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 	if err := plan.Tests.Err(); err != nil {
 		return nil, err
 	}
+	// the base the plan stood on, which a plan that changes nothing leaves in force
+	var standing *bridge.AuthPin
 	pin, err := writer.publish(ctx, false, func(head *ConfigHead) (*ConfigHead, error) {
 		state := writer.args.Client.State()
 		if state == nil || !proto.Equal(plan.basePin, state.Pin()) {
 			return nil, fmt.Errorf("%w: the signed network state changed", ErrAclSaveStale)
+		}
+		if state.base != nil {
+			standing = &bridge.AuthPin{Version: state.base.n, Chain: bytes.Clone(state.base.chain[:])}
 		}
 		for _, path := range aclSaveBasePaths {
 			if !head.sameFile(plan.BaseHead, path) {
@@ -759,6 +764,10 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 		}
 		return next, nil
 	}, plan.ref)
+	if errors.Is(err, ErrConfigWriterNothing) && standing != nil {
+		// the network holds this document already, as a save made again after its answer was lost finds its own
+		return standing, nil
+	}
 	if plan.ref != nil && (errors.Is(err, ErrConfigHeadConflict) || errors.Is(err, ErrAclSaveStale)) {
 		return nil, fmt.Errorf("%w. Run the ACL preview again", err)
 	}

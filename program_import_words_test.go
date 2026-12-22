@@ -80,6 +80,32 @@ func TestProgramImportLicenceTerms(t *testing.T) {
 	}
 }
 
+// A repository that keeps a licence's own text is under that licence, and credited by its source.
+func TestProgramImportLicenceTexts(t *testing.T) {
+	const apache = "                                 Apache License\n                           Version 2.0, January 2004\n                        http://www.apache.org/licenses/\n"
+	const shareAlike = "Attribution-ShareAlike 4.0 International\n\n=======\n\nBy exercising the Licensed Rights (defined below), You accept and agree\nto be bound.\n"
+	for text, want := range map[string]string{
+		apache:     "Apache-2.0",
+		shareAlike: "CC-BY-SA-4.0",
+		"Attribution 4.0 International\n\n=======\n":                               "CC-BY-4.0",
+		"Mozilla Public License Version 2.0\n==================================\n": "MPL-2.0",
+		"BSD 3-Clause License\n\nCopyright (c) 2026, The fold authors\n":           "BSD-3-Clause",
+		"BSD 2-Clause License\n":                                                   "other: BSD 2-Clause License",
+		"Apache License\nVersion 1.1\n":                                            "other: Apache License",
+		"Apache License\n":                                                         "other: Apache License",
+		"Attribution-NonCommercial 4.0 International":                              "other: Attribution-NonCommercial 4.0 International",
+	} {
+		tree := importTree{"LICENSE": {data: []byte(text)}}
+		if got := tree.licence("."); got != want {
+			t.Errorf("%q is %q, want %q", text, got, want)
+		}
+	}
+	tree := importTree{"LICENSE": {data: []byte(shareAlike)}}
+	if terms := tree.licenceTerms(".", "fixtures/folding"); !strings.HasSuffix(terms, "Credit: fixtures/folding.") {
+		t.Errorf("the licence's own text gives the terms %q", terms)
+	}
+}
+
 // Every refused or colliding skill stays on the review with why, and a swap moves the name to the folder turned on.
 func TestProgramImportSkillNames(t *testing.T) {
 	files := importTree{

@@ -235,8 +235,11 @@ type urHarnessView struct {
 	stateLock sync.Mutex
 	// whether the agent runs a prompt now, from its agent_start and agent_settled
 	running bool
-	// whether a prompt this view sent has not settled yet
-	awaiting bool
+	// whether this view sent a prompt, and the seq its last one started after
+	prompted      bool
+	promptedAfter uint64
+	// the seq of the last agent_settled the view read
+	settledSeq uint64
 	// the last mail summary card this view showed that cites a message, which /read marks
 	mailSummary *sidecar.HarnessMailSummary
 	// the model whose switch this view showed the cost of, which /model of it again takes
@@ -402,11 +405,12 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	}
 }
 
-// Whether a prompt this view sent has not settled yet.
+// Whether the last prompt this view sent has not settled yet. The first poll replays the run's earlier turns, so only an
+// agent_settled past the prompt's start is its own.
 func (self *urHarnessView) awaitingSettle() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.awaiting
+	return self.prompted && self.settledSeq <= self.promptedAfter
 }
 
 // Long-polls the agent's events on a session of its own, which the daemon takes as the person's view while it lasts,
@@ -497,7 +501,7 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.running = false
-			self.awaiting = false
+			self.settledSeq = max(self.settledSeq, event.Seq)
 		}()
 		select {
 		case self.settled <- struct{}{}:
@@ -599,12 +603,13 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		return urHarnessContinue, nil
 	}
 	trimmed := strings.TrimSpace(line)
+	reply := &sidecar.HarnessPromptReply{}
 	prompt := func(mode string, text string) error {
 		if self.planFirst && mode == sidecar.HarnessPromptModePrompt && !strings.HasPrefix(text, "/plan ") {
 			text = "/plan " + text
 		}
 		params := &sidecar.HarnessPromptParams{Network: self.network, Agent: agentId, Text: text, Mode: mode}
-		return self.call(ctx, sidecar.HarnessDaemonMethodPrompt, params, &sidecar.HarnessPromptReply{})
+		return self.call(ctx, sidecar.HarnessDaemonMethodPrompt, params, reply)
 	}
 	switch {
 	case trimmed == "":
@@ -666,28 +671,17 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 	case strings.HasPrefix(trimmed, "/"):
 		return urHarnessContinue, fmt.Errorf("no command %s: /help lists them", strings.Fields(trimmed)[0])
 	}
-	running := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.running
-	}()
-	if running {
-		return urHarnessContinue, prompt(sidecar.HarnessPromptModeSteer, line)
-	}
-	// marked before the call, so a run that settles before its answer still counts
-	setAwaiting := func(awaiting bool) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.awaiting = awaiting
-	}
-	setAwaiting(true)
+	// The daemon says whether the agent runs, not what this view read last: its first poll replays the run's earlier
+	// turns, and a line that steered an idle agent would wait for a turn nobody starts.
 	err := prompt(sidecar.HarnessPromptModePrompt, line)
-	if err != nil {
-		setAwaiting(false)
-	}
 	if err != nil && strings.Contains(err.Error(), sidecar.ErrHarnessAgentRunning.Error()) {
-		// the run started from another view since this one last read: the line steers it
 		return urHarnessContinue, prompt(sidecar.HarnessPromptModeSteer, line)
+	}
+	if err == nil {
+		// a run that settled before this answer counts: its agent_settled is past After
+		self.stateLock.Lock()
+		self.prompted, self.promptedAfter = true, reply.After
+		self.stateLock.Unlock()
 	}
 	return urHarnessContinue, err
 }

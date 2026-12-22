@@ -14,13 +14,11 @@ import (
 // Revisit the running intervals in order and honor the earliest funded cut.
 func (self *enclaveMeterRun) bill(ctx context.Context, now, cut time.Time) error {
 	first := self.meter.first
-	// A crash between persisting a zero-second cut and releasing the
-	// reservation must not leave a hold on the excluded grid boundary.
-	if !cut.IsZero() && !cut.After(now) && cut.After(now.Add(-first.settings.OpReleaseAfter)) && cut.Equal(cut.Truncate(first.settings.EnclaveInterval)) {
+	for _, boundary := range enclaveMeterExcluded(first.settings, self.window, now, cut) {
 		if err := self.check(); err != nil {
 			return err
 		}
-		key, _, err := controller.ComputeOpKeyForInterval(first.settings, self.source.EnclaveId, self.source.Incarnation, cut)
+		key, _, err := controller.ComputeOpKeyForInterval(first.settings, self.source.EnclaveId, self.source.Incarnation, boundary)
 		if err != nil {
 			return err
 		}
