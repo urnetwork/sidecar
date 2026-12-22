@@ -48,9 +48,9 @@ type HarnessDeadlineSettings struct {
 	LaterItemCount int
 	// How long a first-pass call waits for a key before idle cores help its run, and again until a host has room; zero
 	// never helps a wait (§35.18).
-	IdleWait time.Duration
+	IdleWait time.Duration `settings:"zero"`
 	// How many times idle cores may run the whole test in one first pass; zero never does.
-	IdleTestCount int
+	IdleTestCount int `settings:"zero"`
 }
 
 // Only these sources appear in a recorded change. A parent's bound always applies.
