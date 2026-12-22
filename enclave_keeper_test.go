@@ -160,6 +160,51 @@ func TestEnclaveLostRevokedByHousekeeping(t *testing.T) {
 	}
 }
 
+// Only a loss that nobody restarts gives the month back. A kept enclave's
+// next incarnation draws it, and an own cloud's enclave never had one.
+func TestEnclaveLossReturnsAnUnkeptMonth(t *testing.T) {
+	for _, test := range []struct {
+		indexer, kept bool
+		provider      string
+		effects       []string
+	}{
+		{provider: EnclaveProviderCathedral, effects: []string{"revoke", "release", "release"}},
+		{provider: EnclaveProviderCathedral, kept: true, effects: []string{"revoke", "start", "start"}},
+		{provider: EnclaveProviderCathedral, indexer: true, effects: []string{"revoke"}},
+		{provider: EnclaveProviderAws, effects: []string{"revoke"}},
+	} {
+		world := newTestKeeperWorld(t, test.indexer, test.provider)
+		if !test.kept {
+			read, err := world.keeper.Store.Read(t.Context(), world.enclaveId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			read.File.Keeper = nil
+			if _, err := world.keeper.Store.Write(t.Context(), read, read.File); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The first release is refused, so the next pass asks again.
+		failure := errors.New("the synthetic API is away")
+		world.keeper.releaseMonth = func(ctx context.Context, target EnclaveLifecycleTarget) error {
+			world.effects = append(world.effects, "release")
+			answer := failure
+			failure = nil
+			return answer
+		}
+		if _, err := world.keeper.Housekeep(t.Context(), world.enclaveId); err != nil || len(world.effects) != 0 {
+			t.Fatalf("%+v: a running enclave: %v, %v", test, world.effects, err)
+		}
+		world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+		world.facts.ProviderLost, world.facts.OwnAccount = true, EnclaveCloudKnown(test.provider)
+		_, first := world.keeper.Housekeep(t.Context(), world.enclaveId)
+		_, second := world.keeper.Housekeep(t.Context(), world.enclaveId)
+		if released := slices.Contains(test.effects, "release"); (first != nil) != released || second != nil || !slices.Equal(world.effects, test.effects) {
+			t.Fatalf("%+v: %v, then %v, %v", test, world.effects, first, second)
+		}
+	}
+}
+
 // The dedicated host must still match the policy. In the person's cloud
 // the device checks its own account instead.
 func TestEnclaveKeeperRestartsOnThePinnedHost(t *testing.T) {

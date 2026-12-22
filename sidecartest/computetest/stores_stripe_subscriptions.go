@@ -68,6 +68,7 @@ type fakeStripeSubscription struct {
 	cancelProrate    bool
 	cancelInvoiceNow bool
 	cancelCredit     int64
+	cancelComment    string
 }
 
 // An invoice of a subscription.
@@ -173,6 +174,7 @@ func (self *FakeStripe) renderSubscriptionWithLock(subscription *fakeStripeSubsc
 	}
 	if !subscription.canceledAt.IsZero() {
 		rendered["canceled_at"] = subscription.canceledAt.Unix()
+		rendered["cancellation_details"] = map[string]any{"comment": subscription.cancelComment, "feedback": nil, "reason": "cancellation_requested"}
 	}
 	return rendered
 }
@@ -461,6 +463,7 @@ func (self *FakeStripe) serveSubscriptionCancel(writer http.ResponseWriter, requ
 	subscription.canceledAt = now
 	subscription.cancelProrate = form.Get("prorate") == "true"
 	subscription.cancelInvoiceNow = form.Get("invoice_now") == "true"
+	subscription.cancelComment = form.Get("cancellation_details[comment]")
 	if subscription.cancelProrate {
 		// the unused part, credited to the customer's balance as a negative proration
 		subscription.cancelCredit = fakeStripeProration(0, subscription.unitAmount, subscription.periodStart, subscription.periodEnd, now)

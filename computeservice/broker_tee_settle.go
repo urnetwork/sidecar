@@ -106,6 +106,9 @@ func (self *computeTeeBroker) consume(ctx context.Context, pick computeTeePick) 
 		locked = grant
 		return true
 	})
+	if refused := (*computeTeeHoldRefused)(nil); errors.As(err, &refused) && locked != (computeTeeGrant{}) {
+		return empty, refused
+	}
 	if err != nil || locked == (computeTeeGrant{}) || op.grant != locked || op.opKey == (sidecar.Id{}) || op.holdNanoUsd != hold {
 		// Never release an operation the store failed to identify as this invocation's fresh claim.
 		return empty, errComputeTeePending
@@ -227,6 +230,17 @@ func (self *computeTeeProviderStatus) Error() string {
 	return "the provider answered " + strconv.Itoa(self.status)
 }
 
+// The customer's ledger refused the hold of a call whose grant this invocation spent. Only that winner reads which of
+// the balance and the budgets ran out (§6.6).
+type computeTeeHoldRefused struct {
+	refusal *ComputeRefusal
+}
+
+// See error.
+func (self *computeTeeHoldRefused) Error() string {
+	return "the ledger refused the hold: " + string(self.refusal.Code)
+}
+
 // Opening the downstream stream transfers responsibility for both holds from the route to the dispatcher.
 type computeTeeInvocation struct {
 	request *ComputeRequest
@@ -256,6 +270,9 @@ func (self *computeTeeBroker) admitInvocation(ctx context.Context, request compu
 	call.ModelId = terms.route.modelId
 	pick := computeTeePick{terms: terms, instance: call.InstanceId, nonceHash: sha256.Sum256([]byte(call.E2eNonce))}
 	op, err := self.consume(ctx, pick)
+	if refused := (*computeTeeHoldRefused)(nil); errors.As(err, &refused) {
+		return nil, refused.refusal, errComputeTeeRefused
+	}
 	if err != nil {
 		return nil, nil, err
 	}
