@@ -88,6 +88,8 @@
           "golangci-lint",
           "run",
           "--enable-only=nolintlint",
+          "--max-issues-per-linter=0",
+          "--max-same-issues=0",
           "--output.json.path=stdout"
         ],
         "reader": "golangci",
@@ -107,6 +109,8 @@
           "golangci-lint",
           "run",
           "--enable-only=depguard",
+          "--max-issues-per-linter=0",
+          "--max-same-issues=0",
           "--output.json.path=stdout"
         ],
         "reader": "golangci",

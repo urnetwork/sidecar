@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,6 +52,8 @@ func TestProgramTemplateReaderVerdicts(t *testing.T) {
 	bazel := `{"id":{"testSummary":{"label":"//api:unit"}},"testSummary":{"overallStatus":"FLAKY"}}
 {"finished":{"exitCode":{"code":0}}}
 `
+	// deadcode exits zero and nests every function of a package in one object
+	deadcode := `[{"Name":"api","Path":"example/api","Funcs":[{"Name":"stale","Position":{"File":"api/user.go","Line":7,"Col":6},"Generated":false,"Marker":false},{"Name":"T.unused","Position":{"File":"api/user.go","Line":19,"Col":10},"Generated":false,"Marker":false}]}]`
 	mutation := `{"schemaVersion":"1","files":{"x.go":{"mutants":[{"id":"1","status":"Killed","location":{"start":{"line":1}}},{"id":"2","status":"Survived","location":{"start":{"line":2}}}]}}}`
 	for _, row := range []struct {
 		reader string
@@ -72,6 +75,11 @@ func TestProgramTemplateReaderVerdicts(t *testing.T) {
 		{reader: "bazel", output: strings.Split(bazel, "\n")[0], want: -1},
 		{reader: "golangci", output: `{"Issues":[{"FromLinter":"errcheck"},{"FromLinter":"errcheck"},{"FromLinter":"errcheck"}]}`, want: 3},
 		{reader: "json", output: `[{"name":"unused"},{"name":"stale"}]`, want: 2},
+		{reader: "deadcode", output: deadcode, want: 2},
+		{reader: "deadcode", output: `null`},
+		{reader: "deadcode", output: deadcode[:len(deadcode)-4], want: -1},
+		{reader: "deadcode", output: `null`, exit: 1, want: -1},
+		{reader: "deadcode", output: `[{"Name":"api","Path":"example/api","Funcs":[]}]`, want: -1},
 		{reader: "mutation", output: mutation, want: 1},
 		{reader: "mutation", output: strings.Replace(mutation, "Survived", "unknown", 1), want: -1},
 		{reader: "mutation", output: strings.Replace(mutation, `"line":2`, `"line":1`, 1), want: -1},
@@ -86,6 +94,29 @@ func TestProgramTemplateReaderVerdicts(t *testing.T) {
 		} else if err != nil || len(result.findings) != row.want {
 			t.Errorf("%s got %+v %v want %d", row.reader, result, err, row.want)
 		}
+	}
+}
+
+// A cap on what a linter prints hides findings before the reader counts them,
+// so every invocation in the release turns its tool's own caps off (§41.10).
+func TestProgramTemplateDisplayCapsOff(t *testing.T) {
+	caps := map[string][]string{
+		"golangci-lint": {"--max-issues-per-linter=0", "--max-same-issues=0"},
+		"biome":         {"--max-diagnostics=none"},
+	}
+	checked := map[string]int{}
+	for _, program := range readTemplateRelease(templateRelease) {
+		for _, check := range program.Template.Checks {
+			for _, flag := range caps[check.Command[0]] {
+				checked[check.Command[0]]++
+				if !slices.Contains(check.Command, flag) {
+					t.Errorf("%s runs %s without %s", program.Name, check.Tool, flag)
+				}
+			}
+		}
+	}
+	if checked["golangci-lint"] == 0 || checked["biome"] == 0 {
+		t.Fatal("the release runs neither linter", checked)
 	}
 }
 

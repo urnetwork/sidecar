@@ -17,6 +17,47 @@ import (
 // A report which cannot establish a baseline never establishes success.
 var errTemplateReport = errors.New("check broken or output unreadable")
 
+// One finding for each unreachable function deadcode lists under its package.
+// A module with none prints null, which is a completed report. Without -json
+// or on a crash there is no such array to read.
+func templateDeadFunctions(data []byte) ([]string, error) {
+	var packages []struct {
+		Path  string
+		Funcs []struct {
+			Name     string
+			Position struct {
+				File string
+				Line int
+			}
+		}
+	}
+	if json.Unmarshal(data, &packages) != nil {
+		return nil, errTemplateReport
+	}
+	var findings []string
+	for _, pkg := range packages {
+		if pkg.Path == "" || len(pkg.Funcs) == 0 {
+			return nil, errTemplateReport
+		}
+		for _, function := range pkg.Funcs {
+			if function.Name == "" || function.Position.File == "" || function.Position.Line <= 0 {
+				return nil, errTemplateReport
+			}
+			raw, err := json.Marshal(struct {
+				File    string
+				Line    int
+				Package string
+				Text    string
+			}{File: function.Position.File, Line: function.Position.Line, Package: pkg.Path, Text: "unreachable func: " + function.Name})
+			if err != nil {
+				return nil, errTemplateReport
+			}
+			findings = append(findings, string(raw))
+		}
+	}
+	return findings, nil
+}
+
 // Individual test results, including retried failures, retained by the runner's junit export.
 type templateTestCase struct {
 	Name    string    `xml:"name,attr"`
@@ -174,6 +215,12 @@ func templateReadCheck(reader string, output []byte, exit int) ([]string, error)
 	case "test2json", "junit", "vitest":
 		var err error
 		findings, err = templateTestReport(reader, output)
+		if err != nil {
+			return nil, err
+		}
+	case "deadcode":
+		var err error
+		findings, err = templateDeadFunctions(output)
 		if err != nil {
 			return nil, err
 		}
