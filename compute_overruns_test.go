@@ -44,3 +44,30 @@ func TestComputeOverrunEventsAndStaleReads(t *testing.T) {
 		}
 	}
 }
+
+// An answer lifts the provider's pause on the device that gave it, ahead of its next read, and a read of the question
+// as it stood before the answer brings neither the pause nor its notice back. Another provider's pause stands.
+func TestComputeOverrunAnswerLiftsThePauseHere(t *testing.T) {
+	host := &testComputeHost{events: make(chan SidecarEvent, 10)}
+	client := &ComputeClient{host: host}
+	paused := func(provider string) *ComputeProviderStatus {
+		return &ComputeProviderStatus{Provider: provider, State: "paused", Open: true, Revision: 2}
+	}
+	view := &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{paused("engy"), paused("saygm")}}
+	network := NewId()
+	client.observeOverruns(view, network)
+	notices := len(host.events)
+	client.answeredOverrun("saygm", 3)
+	if !slices.Equal(client.pausedProviders, []string{"engy"}) {
+		t.Fatalf("the answered provider still waits here: %v", client.pausedProviders)
+	}
+	client.observeOverruns(view, network)
+	if !slices.Equal(client.pausedProviders, []string{"engy"}) || len(host.events) != notices {
+		t.Fatalf("an earlier read left pauses %v and %d notices, want %d", client.pausedProviders, len(host.events), notices)
+	}
+	// An older answer lifts nothing.
+	client.answeredOverrun("engy", 1)
+	if !slices.Equal(client.pausedProviders, []string{"engy"}) {
+		t.Fatalf("an older answer lifted a pause: %v", client.pausedProviders)
+	}
+}
