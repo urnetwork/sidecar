@@ -310,6 +310,35 @@ func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
 	}
 }
 
+// AGENT-29's step 3: a model the network can't use is refused naming the rule that refuses it, in this release's own
+// words, and nothing starts.
+func TestHarnessRunNamesWhyAModelIsRefused(t *testing.T) {
+	env := newTestHarnessRunEnv(t)
+	for _, refused := range []struct {
+		cause *sidecar.InferError
+		leads string
+		names string
+	}{
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleFloor)}, leads: "model_refused: ", names: "assurance floor"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleProvider)}, leads: "model_refused: ", names: "provider"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleTeeOnly)}, leads: "model_refused: ", names: "TEE only"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleAllow)}, leads: "model_refused: ", names: "allowed models"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorTeeUnverified}, leads: "model_refused: ", names: "verified"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorServiceModel}, leads: "service_model: ", names: "limited use"},
+	} {
+		refused.cause.Message = "secret-policy-words"
+		env.subagents.refused["remote-model"] = &sidecar.HarnessLaunchError{Code: sidecar.HarnessLaunchModelRefused, Message: refused.cause.Message, Err: refused.cause}
+		response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": "remote-model", "task": "t"})
+		if response.Error.Code != McpCodeRefused || !strings.HasPrefix(response.Error.Message, refused.leads) ||
+			!strings.Contains(response.Error.Message, refused.names) || strings.Contains(response.Error.Message, "secret-") {
+			t.Errorf("%s by %q: %d %s", refused.cause.Code, refused.cause.Reason, response.Error.Code, response.Error.Message)
+		}
+	}
+	if len(env.subagents.started) != 0 {
+		t.Fatalf("a refused run started: %d", len(env.subagents.started))
+	}
+}
+
 // What a subagent read restricts whoever reads its words (DESIGN-COMPUTE §25.10): a private run's result marks its
 // asker's run first, and a limited_use one's reaches no session whose model calls the router does not check.
 func TestHarnessRunWaitCarriesTheRunsMarks(t *testing.T) {

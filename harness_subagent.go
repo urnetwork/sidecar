@@ -471,6 +471,9 @@ func (self *Harness) SubagentModelCheck(ctx context.Context, asker *RunAsker, mo
 	if asker == nil || model == "" {
 		return ErrHarnessSubagentInvalid
 	}
+	if refused := harnessLaunchTaskRefusal(model); refused != nil {
+		return refused
+	}
 	request := &InferRequest{Model: model}
 	if asker.RunId != nil {
 		runId := *asker.RunId

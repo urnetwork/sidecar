@@ -254,6 +254,11 @@ var (
 		"the subagent depth limit (Harness.SubagentDepthMax) is reached: a subagent's own subagents nest no deeper", false)
 	errMcpHarnessModelRefused = NewMcpError(McpCodeRefused,
 		"the network can't use this model for this run (a floor, the provider list, your person's allow, a limited_use run, or no grant reaches it): name another, or ask your person", false)
+	errMcpHarnessLimitedModel = NewMcpError(McpCodeRefused,
+		"service_model: this session's run read a connected service whose data only some models may read, and this is none of them. "+
+			"Nothing was started: name a local model, or one your network's policy lists for limited use", false)
+	errMcpHarnessTeeUnverified = NewMcpError(McpCodeRefused,
+		"model_refused: the TEE this model runs in could not be verified. Nothing was started: name another model", false)
 	errMcpHarnessDisclosureRequired = NewMcpError(McpCodeRefused,
 		"disclosure_required: the model's disclosure is not acknowledged; pick another model, or ask your person to acknowledge it (ur disclosures)", false)
 	errMcpHarnessShareRefused = NewMcpError(McpCodeRefused,
@@ -631,9 +636,43 @@ func mcpHarnessAdmitError(ctx context.Context, call *McpCall, err error) error {
 	case errors.As(err, &launch) && launch.Code == sidecar.HarnessLaunchDisclosureRequired:
 		return mcpHarnessDisclosureError(ctx, call, launch.DisclosureId)
 	case errors.Is(err, ErrMcpSubagentModelUnusable), errors.As(err, &launch):
-		return errMcpHarnessModelRefused
+		return mcpHarnessModelRefusal(err)
 	}
 	return err
+}
+
+// Why the network can't use a model, by the rule that refuses it (sidecar.InferError's Reason), each constant: the
+// router's own words may hold what a policy or a person's key says.
+var mcpHarnessModelRules = map[string]string{
+	string(sidecar.ComputeModelRuleFloor):           "your network's assurance floor doesn't allow it",
+	string(sidecar.ComputeModelRuleProvider):        "your network doesn't allow its provider",
+	string(sidecar.ComputeModelRuleProviderStopped): "your network stopped using its provider",
+	string(sidecar.ComputeModelRuleProviderPaused):  "its provider is paused for your network",
+	string(sidecar.ComputeModelRuleTeeOnly):         "TEE only is on, and it doesn't run in a TEE",
+	string(sidecar.ComputeModelRuleAllow):           "your person's allowed models don't include it",
+	sidecar.InferRefusedRulePolicy:                  "no signed policy this device holds lets it run now",
+	sidecar.InferRefusedRuleSource:                  "this device can't check it now",
+	sidecar.InferRefusedRuleMarks:                   "what this session's run has read can't be checked",
+	sidecar.InferRefusedRuleDisclosure:              "the signed policy has no disclosure for its provider",
+}
+
+// The refusal of a model the network can't use for this run, naming why (§51.11), and every reason there may be where
+// the refusal names none this build knows.
+func mcpHarnessModelRefusal(err error) error {
+	refused, ok := errors.AsType[*sidecar.InferError](err)
+	if !ok {
+		return errMcpHarnessModelRefused
+	}
+	switch refused.Code {
+	case sidecar.InferErrorServiceModel:
+		return errMcpHarnessLimitedModel
+	case sidecar.InferErrorTeeUnverified:
+		return errMcpHarnessTeeUnverified
+	}
+	if why, ok := mcpHarnessModelRules[refused.Reason]; ok {
+		return NewMcpError(McpCodeRefused, "model_refused: "+why+". Nothing was started: name another model, or ask your person", false)
+	}
+	return errMcpHarnessModelRefused
 }
 
 // The refusal of a model whose provider's disclosure id is not acknowledged: the network's own check gives the summary
