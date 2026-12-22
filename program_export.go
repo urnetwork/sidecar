@@ -63,24 +63,24 @@ type programExportReview struct {
 	version    Id
 }
 
-// Require this device's signed member admission and the member's own readable vault.
+// Require this device's signed member admission and the member's own readable vault. A keychain write or another check
+// that holds a lock this one reads is waited out for ReviewCheckTimeout, since the person may already have approved.
 // The controller must also authorize its local caller and verify the selected record revision.
 func (self *programExportReview) current(ctx context.Context) bool {
 	scope := self.scope
 	if ctx.Err() != nil || scope == nil || scope.generation == nil || scope.generation.sidecar != scope.host ||
-		scope.generation.networkId != scope.NetworkId() || scope.generation.connectInstanceId != scope.network.ConnectInstanceId ||
-		!scope.Current() {
+		scope.generation.networkId != scope.NetworkId() || scope.generation.connectInstanceId != scope.network.ConnectInstanceId {
 		return false
 	}
-	live := func() bool {
-		host := scope.host
-		if !host.stateLock.TryLock() {
-			return false
-		}
-		defer host.stateLock.Unlock()
-		return host.generation == scope.generation && host.lifecycle.generation == scope.generation.generation &&
-			(host.lifecycle.state == SidecarStateOnline || host.lifecycle.state == SidecarStateOffline)
-	}()
+	host := scope.host
+	settled, _, end := serviceCallContext(ctx, self.settings.ReviewCheckTimeout, host.settings.ClockOrReal())
+	defer end()
+	if !scope.SettledCurrent(settled) || !host.stateLock.TryLock() && recordLockContext(settled, &host.stateLock) != nil {
+		return false
+	}
+	live := host.generation == scope.generation && host.lifecycle.generation == scope.generation.generation &&
+		(host.lifecycle.state == SidecarStateOnline || host.lifecycle.state == SidecarStateOffline)
+	host.stateLock.Unlock()
 	if !live {
 		return false
 	}
