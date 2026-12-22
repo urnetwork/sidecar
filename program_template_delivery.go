@@ -26,7 +26,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -102,6 +101,9 @@ type ProgramTemplateRunDelivery struct {
 	// The host's number of the pull request, "" before one is open, and the head it has there.
 	Pull     string `json:"pull,omitempty"`
 	PullHead string `json:"pull_head,omitempty"`
+	// The branch's name in the member's EVS repository, "" where it is Branch: a run that ended between keeping its work
+	// and recording it left Branch further on there.
+	Kept string `json:"kept,omitempty"`
 	// The branch's commits the host doesn't have, oldest first: a branch kept in EVS, or one ahead of its pull request.
 	Unpushed []string                          `json:"unpushed,omitempty"`
 	Title    string                            `json:"title"`
@@ -133,6 +135,7 @@ func (self *ProgramTemplateRunDelivery) clone() *ProgramTemplateRunDelivery {
 func (self *ProgramTemplateRunDelivery) valid() bool {
 	return slices.Contains([]string{ProgramTemplateDeliveryKept, ProgramTemplateDeliveryDraft, ProgramTemplateDeliveryReady}, self.State) &&
 		templatePath(self.Repository) && templatePath(self.Branch) && strings.HasPrefix(self.Branch, "ur/") &&
+		(self.Kept == "" || templatePath(self.Kept) && strings.HasPrefix(self.Kept, "ur/")) &&
 		(self.State == ProgramTemplateDeliveryKept || self.Pull != "") && (self.Pull == "") == (self.PullHead == "") &&
 		(len(self.Unpushed) == 0 || self.Unpushed[len(self.Unpushed)-1] == self.Head) && self.Lines >= 0 && self.CiFailing >= 0
 }
@@ -146,6 +149,18 @@ func (self *ProgramTemplateRunDelivery) CiText() string {
 		return "CI didn't finish"
 	}
 	return ""
+}
+
+// The row T52 and `ur program checks` show for the open pull request, nil while there is none.
+func (self *ProgramTemplateRunDelivery) status() *ProgramTemplatePullStatus {
+	if self == nil || self.Pull == "" {
+		return nil
+	}
+	ci := cmp.Or(self.Ci, ProgramTemplateCiNone)
+	if self.Ci == ProgramTemplateCiFailing {
+		ci = fmt.Sprintf("failing: %d", self.CiFailing)
+	}
+	return &ProgramTemplatePullStatus{Pull: self.Pull, Ci: ci}
 }
 
 // What the run's result says of the delivery, "" for nothing to say. No word of a tool, a host or an agent is in it.
@@ -186,51 +201,29 @@ func (self *ProgramTemplateRunDelivery) words() string {
 	return text
 }
 
-// A finding's rule, place and message as its reader's form gives them. A form this doesn't know keeps its text alone.
-func templateDeliveredFinding(check ProgramTemplateCheck, finding string, limit int) ProgramTemplateDeliveredFinding {
-	result := ProgramTemplateDeliveredFinding{Check: templateFindingShortName(check, finding), Text: templateDeliveryLine(finding, limit)}
-	file := templateFindingFile(check.Reader, finding)
-	var fields struct {
-		FromLinter, Text, Code, Rule, RuleId, Id, Severity string
-		Line                                               int
-		Pos                                                struct{ Line int }
-		Location                                           struct {
-			Row  int
-			Line int
-		}
-		Message json.RawMessage
-	}
-	text := finding
-	if i := strings.IndexByte(finding, '{'); i >= 0 {
-		text = finding[i:]
-	}
-	if json.Valid([]byte(text)) {
-		// a field of another tool's shape is left empty, and the rest still reads
-		_ = json.Unmarshal([]byte(text), &fields)
-		result.Rule = cmp.Or(fields.Code, fields.RuleId, fields.Rule, fields.FromLinter)
-		message := ""
-		if json.Unmarshal(fields.Message, &message) != nil {
-			message = ""
-		}
-		result.Text = templateDeliveryLine(cmp.Or(fields.Text, message), limit)
-		if line := cmp.Or(fields.Pos.Line, fields.Line, fields.Location.Row, fields.Location.Line); file != "" && 0 < line {
-			file += ":" + strconv.Itoa(line)
-		}
-	} else if place := templateTextPlace.FindStringIndex(finding); place != nil && file == "" {
-		// "api/user.go:42 rule", the place first or after the rule
-		start := strings.LastIndexAny(finding[:place[0]], " \t") + 1
-		file = finding[start:place[1]]
-	}
-	if len(file) <= 256 {
-		result.Place = templateDeliveryLine(file, 256)
-	}
-	result.Rule = templateDeliveryLine(result.Rule, 80)
-	return result
+// A finding as a delivery names it: its check's name, its rule and place, and the tool's own message.
+func templateDeliveredFinding(check ProgramTemplateCheck, finding string) ProgramTemplateDeliveredFinding {
+	rule, place := templateFindingPlace(check, finding)
+	return ProgramTemplateDeliveredFinding{Check: templateDeliveryLine(templateFindingName(check, finding), 80), Rule: templateDeliveryLine(rule, 80),
+		Place: templateDeliveryLine(place, 256), Text: templateDeliveryLine(templateFindingText(finding), 160)}
 }
 
-// The name a finding is listed under: its linter's where one tool runs several, else the tool's.
-func templateFindingShortName(check ProgramTemplateCheck, finding string) string {
-	return cmp.Or(templateCheckLinter(check, templateFindingCheck(check, finding)), check.Tool)
+// The message of a finding a tool wrote as JSON, else its whole line.
+func templateFindingText(finding string) string {
+	start := strings.IndexByte(finding, '{')
+	if start < 0 {
+		return finding
+	}
+	var value any
+	if json.Unmarshal([]byte(finding[start:]), &value) != nil {
+		return finding
+	}
+	for _, at := range []string{"Text", "message", "message.message", "message.rendered", "description", "body", "reason"} {
+		if text, ok := templateJsonAt(value, at).(string); ok && text != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 // text as one line that formats nothing where it is quoted: no backtick, no control and no line break.
@@ -326,11 +319,9 @@ type templateHostState struct {
 	// The default branch and its head.
 	Target     string
 	TargetHead string
-	// The open pull requests from the program's own branches, by number.
-	Pulls map[string]templateHostPull
 }
 
-// One open pull request of a branch under the program's prefix.
+// One open pull request of the repository's own branch.
 type templateHostPull struct {
 	Branch string
 	Head   string
@@ -340,8 +331,10 @@ type templateHostPull struct {
 // A connected host as delivery uses it. Every effect runs outside the agents' container and only after the person's
 // tap; without a signed definition that lists git's receive endpoint as a send there is none (§25.8).
 type templatePublishHost interface {
-	// Reads the repository and the pull requests from branches under prefix.
-	State(ctx context.Context, repository, prefix string) (*templateHostState, error)
+	// Finds the repository through the person's connection and reads its default branch. The other methods are for it.
+	State(ctx context.Context) (*templateHostState, error)
+	// The open pull request of that number, nil for one that is merged or closed.
+	Pull(ctx context.Context, number string) (*templateHostPull, error)
 	// The head of a branch of the repository State read, "" where the host has none.
 	Head(ctx context.Context, branch string) (string, error)
 	// Asks the person once for the push, the draft and its ready mark together (QD-2096), waits until the pause limit,
@@ -360,6 +353,8 @@ type templateDeliverArgs struct {
 	// The line the tap shows.
 	line   string
 	branch ProgramTemplateBranch
+	// The branch's pack, for the push.
+	pack *EvsGitPackWriter
 }
 
 // What came of it.
@@ -387,6 +382,8 @@ type templateDelivery struct {
 	host    templatePublishHost
 	// Rechecks the claim, the approval and the runner before each effect.
 	current func(ctx context.Context) error
+	// The program's version this run's findings were recorded as, zero for none.
+	observed Id
 	// Set by start.
 	last  string
 	state *templateHostState
@@ -404,13 +401,16 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 		self.last = self.prior.Branch
 	}
 	if self.host != nil {
-		state, err := self.host.State(ctx, self.repository, self.prefix)
+		state, err := self.host.State(ctx)
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
-		if err == nil {
+		switch {
+		case err == nil:
 			// a host out of reach leaves the run its work: the branch is kept
 			self.state = state
+		case errors.Is(err, errTemplateNoHost):
+			self.host = nil
 		}
 	}
 	prior := self.prior
@@ -425,8 +425,13 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 			held.Reason = ProgramTemplateDeliveryUncertain
 			return nil, held, nil
 		}
-		pull, open := self.state.Pulls[prior.Pull]
-		if !open {
+		pull, err := self.host.Pull(ctx, prior.Pull)
+		if err != nil {
+			held := prior.clone()
+			held.Reason = ProgramTemplateDeliveryUncertain
+			return nil, held, ctx.Err()
+		}
+		if pull == nil {
 			// merged or closed: the program starts a new one
 			self.prior = nil
 			return nil, nil, nil
@@ -535,6 +540,7 @@ func (self *templateDelivery) keep(ctx context.Context, candidate map[string]str
 		result.Branch, result.Target = self.prior.Branch, self.prior.Target
 		result.State, result.Pull, result.PullHead = self.prior.State, self.prior.Pull, self.prior.PullHead
 		commit.old, commit.unpushed, commit.contained = self.prior.Head, self.prior.Unpushed, self.prior.Base == self.base
+		result.Kept = self.prior.Kept
 	} else if self.named(ctx, result.Branch) {
 		result.Branch = self.branchName("-" + self.run.String()[:8])
 	}
@@ -542,14 +548,26 @@ func (self *templateDelivery) keep(ctx context.Context, candidate map[string]str
 		return nil, fmt.Errorf("%w: more than one pull request holds", ErrProgramInvalid)
 	}
 	result.Title = self.words.title(len(result.Findings))
-	commit.branch = result.Branch
+	commit.branch = cmp.Or(result.Kept, result.Branch)
 	commit.message = result.Title + "\n\n" + self.words.name + " " + self.words.version
 	built, err := self.objects.build(ctx, commit)
 	if err != nil {
 		return nil, err
 	}
 	if err := self.objects.guest.KeepTemplateBranch(ctx, self.objects.checkout, &built.branch); err != nil {
-		return nil, err
+		aside := self.branchName("-" + self.run.String()[:8])
+		if ctx.Err() != nil || aside == commit.branch {
+			return nil, err
+		}
+		// an earlier run kept its work there and ended before it could say so: this one stands beside it
+		built.branch.Name, built.branch.Old = aside, ""
+		if err := self.objects.guest.KeepTemplateBranch(ctx, self.objects.checkout, &built.branch); err != nil {
+			return nil, err
+		}
+		result.Kept = aside
+		if !self.taken {
+			result.Branch, result.Kept = aside, ""
+		}
 	}
 	result.Head, result.Unpushed = built.branch.Head, built.commits
 	self.built = built
@@ -592,7 +610,7 @@ func (self *templateDelivery) propose(ctx context.Context, kept *ProgramTemplate
 	if err := self.current(ctx); err != nil {
 		return result, err
 	}
-	delivered, err := self.host.Deliver(ctx, &templateDeliverArgs{proposal: proposal, branch: built.branch,
+	delivered, err := self.host.Deliver(ctx, &templateDeliverArgs{proposal: proposal, branch: built.branch, pack: built.pack,
 		line: templateTapLine(self.words.name, self.repository, len(result.Findings), result.Pull != "")})
 	switch {
 	case errors.Is(err, errTemplateUnanswered):

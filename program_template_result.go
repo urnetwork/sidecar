@@ -32,6 +32,8 @@ const (
 	ProgramTemplateRunBroken = "broken"
 	// The run lost its approval, its budget, its time or its runner.
 	ProgramTemplateRunStopped = "stopped"
+	// The program's own open pull request has all this run could give it, or waits for its person (§41.12).
+	ProgramTemplateRunHeld = "held"
 )
 
 // What a run says beside its verdict.
@@ -80,6 +82,8 @@ type ProgramTemplateRunResult struct {
 	Score    *ProgramTemplateMutationScore `json:"score,omitempty"`
 	Millis   int64                         `json:"millis"`
 	NanoUsd  uint64                        `json:"nano_usd"`
+	// Where the program's branch and pull request stand, nil for none (§41.12).
+	Delivery *ProgramTemplateRunDelivery `json:"delivery,omitempty"`
 }
 
 // A problem of the run's tools or repository, in words the person reads. The run changes nothing to get past it.
@@ -300,6 +304,12 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		result.Checks[i].Name = templateResultText(result.Checks[i].Name, limit)
 	}
 	result.Notes = slices.Clone(self.Notes[:min(len(self.Notes), most)])
+	if result.Delivery = self.Delivery.clone(); result.Delivery != nil {
+		result.Delivery.Title = templateResultText(result.Delivery.Title, limit)
+		for i := range result.Delivery.Findings {
+			result.Delivery.Findings[i].Text = templateResultText(result.Delivery.Findings[i].Text, limit)
+		}
+	}
 	for i := range result.Notes {
 		note := &result.Notes[i]
 		note.Rule, note.Place = templateResultText(note.Rule, limit), templateResultText(note.Place, limit)
@@ -326,7 +336,16 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		if len(raw) <= settings.TemplateResultMaxByteCount {
 			return raw, nil
 		}
+		// the branch and the pull request are what the next run goes on from, so they stay, without the tools' words
+		texts := false
+		if result.Delivery != nil {
+			for i := range result.Delivery.Findings {
+				texts = texts || result.Delivery.Findings[i].Text != ""
+				result.Delivery.Findings[i].Text = ""
+			}
+		}
 		switch {
+		case texts:
 		case len(result.Notes) != 0:
 			result.Notes = result.Notes[:len(result.Notes)-1]
 		case len(result.Failures) != 0:
@@ -350,6 +369,7 @@ func (self *ProgramTemplateRunResult) clone() ProgramTemplateRunResult {
 		score := *self.Score
 		result.Score = &score
 	}
+	result.Delivery = self.Delivery.clone()
 	return result
 }
 
@@ -371,7 +391,7 @@ func programTemplateRunResult(raw []byte, settings *ProgramSettings) *ProgramTem
 		result.Fixed < 0 || result.Left < 0 || result.Attempts < 0 || result.Millis < 0 {
 		return nil
 	}
-	if !slices.Contains([]string{ProgramTemplateRunQuiet, ProgramTemplateRunPassed, ProgramTemplateRunFailed, ProgramTemplateRunRefused, ProgramTemplateRunBroken, ProgramTemplateRunStopped}, result.State) {
+	if !slices.Contains([]string{ProgramTemplateRunQuiet, ProgramTemplateRunPassed, ProgramTemplateRunFailed, ProgramTemplateRunRefused, ProgramTemplateRunBroken, ProgramTemplateRunStopped, ProgramTemplateRunHeld}, result.State) || result.Delivery != nil && !result.Delivery.valid() {
 		return nil
 	}
 	for _, note := range result.Notes {

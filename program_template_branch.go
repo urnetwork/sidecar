@@ -167,6 +167,10 @@ func (self *templateObjects) takeUp(ctx context.Context, files map[string]string
 			// a directory's own change, its files listed beside it
 			continue
 		}
+		if change.Path == templateScorePath {
+			// the Harness's own count (§41.16): the default branch's stands, and this run writes its own
+			continue
+		}
 		if !templatePath(change.Path) || controlled(change.Path) {
 			return nil, fmt.Errorf("%w: %s", errTemplateBranchConflict, change.Path)
 		}
@@ -235,6 +239,8 @@ type templateBuilt struct {
 	files []string
 	// Every commit the host lacks, oldest first, the new one last.
 	commits []string
+	// The branch's pack, which a push writes again.
+	pack *EvsGitPackWriter
 }
 
 // A commit's changes to one directory: files by name, and the changes below each child directory.
@@ -476,7 +482,7 @@ func (self *templateObjects) build(ctx context.Context, args *templateCommit) (*
 		return nil, err
 	}
 	built.branch = ProgramTemplateBranch{Name: args.branch, Old: args.old, Head: head.String(), Pack: raw}
-	built.commits = append(built.commits, built.branch.Head)
+	built.commits, built.pack = append(built.commits, built.branch.Head), pack.writer
 	return built, nil
 }
 

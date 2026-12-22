@@ -25,6 +25,9 @@ const (
 	templateParser     = "it never crashes, whatever it reads"
 )
 
+// The rule a delivered property that found nothing goes under, where a fix has its check's.
+const templateAddedProperty = "added property"
+
 // One place worth a property.
 type templateShape struct {
 	kind  string

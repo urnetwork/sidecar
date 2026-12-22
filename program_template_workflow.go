@@ -232,6 +232,17 @@ func (self ProgramTemplateCheck) canHold() bool {
 	return !self.Holds && self.Tool != "PIT"
 }
 
+// The step of a template that reads its tools' output itself, "" for one whose checks run as they are.
+func templateOwnStep(preview *ProgramTemplatePreview) string {
+	switch preview.Template {
+	case "guardrails":
+		return templateNotesStep(preview)
+	case "ci-gate":
+		return templateGateStep(preview)
+	}
+	return ""
+}
+
 // One job of every check, with telemetry off and nothing fetched but what the
 // repository locked.
 func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
@@ -248,7 +259,12 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
       GOTELEMETRY: "off"
       UV_OFFLINE: "1"
       NEXT_TELEMETRY_DISABLED: "1"
-    steps:
+`)
+	if preview.Template == "ci-gate" {
+		// read as a value and never as a part of the script
+		result.WriteString("      UR_TITLE: ${{ github.event.pull_request.title }}\n")
+	}
+	result.WriteString(`    steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
@@ -257,8 +273,8 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
           set -euo pipefail
           if [ -f mise.lock ]; then mise install --locked; fi
 `)
-	if preview.Template == "guardrails" {
-		for line := range strings.Lines(templateNotesStep(preview)) {
+	if step := templateOwnStep(preview); step != "" {
+		for line := range strings.Lines(step) {
 			result.WriteString("          " + line)
 		}
 		return result.String()

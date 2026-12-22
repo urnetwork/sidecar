@@ -147,24 +147,6 @@ func templateSweepItemOf(check ProgramTemplateCheck, finding string, files map[s
 	return item
 }
 
-// The message a machine finding carries, or its own text.
-func templateFindingText(finding string) string {
-	start := strings.IndexByte(finding, '{')
-	if start < 0 {
-		return finding
-	}
-	var value any
-	if json.Unmarshal([]byte(finding[start:]), &value) != nil {
-		return finding
-	}
-	for _, at := range []string{"message.message", "message", "Text", "text", "reason"} {
-		if text, ok := templateJsonAt(value, at).(string); ok && text != "" {
-			return text
-		}
-	}
-	return ""
-}
-
 // Where a name is declared.
 type templateDeclaration struct {
 	file  string

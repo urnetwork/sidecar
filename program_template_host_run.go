@@ -119,6 +119,36 @@ func (self *programTemplateOffer) openRun(ctx context.Context, scope ProgramTemp
 	return work, nil
 }
 
+// The checkout's repository for this run's delivery, nil where its guest answers no objects or before its base was
+// read. The objects are held to their ids, so the guest decides nothing by answering them (§41.12).
+func (self *programTemplateRun) deliveryObjects(settings *ProgramTemplateDeliverySettings) *templateObjects {
+	guest, ok := self.private.(ProgramTemplateRepositoryGuest)
+	if !ok || self.guard == nil {
+		return nil
+	}
+	return &templateObjects{guest: guest, checkout: self.target, settings: settings}
+}
+
+// Has the run start from the program's own open branch instead of the base commit's tree: every check, fix and witness
+// after this is held to it. Its checks' own files must be the base's.
+func (self *programTemplateRun) takeUp(tree map[string]string) error {
+	if self.guard == nil || self.retained || self.attempts != 0 || len(tree) == 0 || !templateGuestPaths(self.guard.base, tree) {
+		return ErrProgramStandingNotCovered
+	}
+	for name := range tree {
+		if self.guard.controlled(name) && tree[name] != self.guard.base[name] {
+			return ErrProgramStandingNotCovered
+		}
+	}
+	for name := range self.guard.base {
+		if _, stands := tree[name]; !stands && self.guard.controlled(name) {
+			return ErrProgramStandingNotCovered
+		}
+	}
+	self.guard.base = maps.Clone(tree)
+	return nil
+}
+
 // The outer verifier is the sole serial caller. Only a candidate which
 // came from this guest may cross into a private review.
 type programTemplateRun struct {

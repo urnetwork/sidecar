@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -73,6 +74,25 @@ type templateRun struct {
 	crashes map[int][]templateCrash
 	fuzzed  time.Duration
 	notes   []ProgramTemplateRunNote
+	// The program's own open branch the run starts from, nil for the base commit's tree (§41.12).
+	start map[string]string
+	// What the one pull request still takes, nil for a new one's.
+	room *templateRunRoom
+}
+
+// How many findings and lines a run may fix and change.
+type templateRunRoom struct {
+	findings int
+	lines    int
+}
+
+// The run's own bounds: a new pull request's, or what its open one still takes.
+func (self *templateRun) limits() templateRunRoom {
+	if self.room != nil {
+		return *self.room
+	}
+	settings := self.settings.templateDelivery()
+	return templateRunRoom{findings: settings.FindingMaxCount, lines: settings.LineMaxCount}
 }
 
 // The candidate stays private until its separate delivery review.
@@ -100,6 +120,8 @@ type templateRunResult struct {
 	proposed int
 	// The fixer's last words, for the pull request's own heading (§41.12).
 	reply string
+	// The findings this run fixed, by their rules and places.
+	delivered []ProgramTemplateDeliveredFinding
 }
 
 // The approved schedule alone cannot raise the runner's live budget.
@@ -278,16 +300,21 @@ func templateEditedLines(before, after string, limit int) int {
 
 // The limit applies to the entire candidate, including the fixer's extra edits.
 func templateEditLimit(base, tree map[string]string) error {
+	return templateEditRoom(base, tree, 400)
+}
+
+// templateEditLimit for a pull request that already holds some of its lines.
+func templateEditRoom(base, tree map[string]string, limit int) error {
 	files := maps.Clone(base)
 	maps.Copy(files, tree)
-	remaining := 400
+	remaining := limit
 	for name := range files {
 		if base[name] == tree[name] {
 			continue
 		}
 		remaining -= templateEditedLines(base[name], tree[name], remaining)
 		if remaining < 0 {
-			return fmt.Errorf("refused: more than 400 changed lines")
+			return fmt.Errorf("refused: more than %d changed lines", limit)
 		}
 	}
 	return nil
@@ -314,6 +341,8 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	}
 	maps.Copy(skipped, self.suites)
 	var findings []string
+	var described []ProgramTemplateDeliveredFinding
+	room := self.limits()
 	found := make([]*templateMachineReport, len(base))
 	for i, report := range base {
 		// a test the base skips is nothing to fix, in a template's own suite too (§41.15)
@@ -321,6 +350,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		active, _ := found[i].withoutPaused(self.checks[i], skipped)
 		for _, finding := range active.findings {
 			findings = append(findings, self.checks[i].Tool+" "+finding)
+			described = append(described, templateDeliveredFinding(self.checks[i], finding))
 			result.observations = append(result.observations, templateObservation{Rule: templateFindingCheck(self.checks[i], finding), FindingId: NewId()})
 		}
 	}
@@ -331,7 +361,10 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		return result, err
 	}
 	if self.template.Id == "mutation" {
-		result.score = templateReportsScore(found)
+		if result.score = templateReportsScore(found); result.score != nil && result.score.below(recorded) == "" {
+			// the count of the tree it starts from, for an open branch that is only brought up to date
+			result.written = map[string]string{templateScorePath: result.score.text()}
+		}
 	}
 	// what a sweep may delete, and what it only asks about
 	var items []*templateSweepItem
@@ -367,9 +400,14 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 		return result, nil
 	}
+	if room.findings <= 0 || room.lines <= 0 {
+		// its pull request has all it may hold, so the rest waits and no agent starts
+		result.observations, result.left = nil, len(findings)
+		return result, nil
+	}
 	deadline, _ := ctx.Deadline()
-	request := ProgramTemplateFixRequest{Goal: self.template.Goal, Why: self.template.Why, Done: self.template.Done, Instructions: self.template.Goal, Deadline: deadline,
-		Failure: cmp.Or(strings.Join(open[:min(len(open), 20)], "\n"), proposal)}
+	request := ProgramTemplateFixRequest{Start: maps.Clone(self.start), Goal: self.template.Goal, Why: self.template.Why, Done: self.template.Done, Instructions: self.template.Goal, Deadline: deadline,
+		Failure: cmp.Or(strings.Join(open[:min(len(open), room.findings)], "\n"), proposal)}
 	if below := result.score.below(recorded); self.template.Id == "mutation" && below != "" {
 		request.Failure = below + "\n" + request.Failure
 	}
@@ -415,7 +453,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 		refusal := self.guard.review(tree)
 		if refusal == nil {
-			refusal = templateEditLimit(self.guard.base, tree)
+			refusal = templateEditRoom(self.guard.base, tree, room.lines)
 		}
 		if refusal == nil {
 			refusal = templateLostTest(base, candidate)
@@ -470,14 +508,18 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 				left += len(after.findings)
 			}
 		}
+		most := "twenty"
+		if room.findings != 20 {
+			most = strconv.Itoa(room.findings)
+		}
 		fixed := len(findings) - left
 		if proposal != "" {
 			fixed = len(templateNewTests(base, candidate))
-			if fixed <= 0 || fixed > 20 {
-				failures = append(failures, "add between one and twenty properties")
+			if fixed <= 0 || fixed > room.findings {
+				failures = append(failures, "add between one and "+most+" properties")
 			}
-		} else if fixed <= 0 || fixed > 20 {
-			failures = append(failures, "fix between one and twenty findings")
+		} else if fixed <= 0 || fixed > room.findings {
+			failures = append(failures, "fix between one and "+most+" findings")
 		}
 		score := result.score
 		if self.template.Id == "mutation" {
@@ -542,21 +584,25 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if err := result.markFixed(self.checks, found, counted, skipped); err != nil {
 			return nil, err
 		}
-		if len(asked) != 0 {
-			// an owner's question says nothing about how useful the check is
-			kept := result.observations[:0]
-			for i, observation := range result.observations {
-				if !asked[i] {
-					kept = append(kept, observation)
-				}
+		kept := result.observations[:0]
+		for i, observation := range result.observations {
+			if observation.Fixed {
+				result.delivered = append(result.delivered, described[i])
 			}
-			result.observations = kept
+			// an owner's question says nothing about how useful the check is
+			if !asked[i] {
+				kept = append(kept, observation)
+			}
 		}
+		result.observations = kept
 		result.tree = tree
 		result.fixed = len(findings) - left
 		result.left = left
 		if proposal != "" {
 			result.fixed, result.proposed = 0, fixed
+			for _, name := range templateNewTests(base, candidate) {
+				result.delivered = append(result.delivered, ProgramTemplateDeliveredFinding{Check: self.template.Id, Rule: templateAddedProperty, Text: templateDeliveryLine(name, 160)})
+			}
 		}
 		if result.score = score; self.template.Id == "mutation" && score != nil {
 			result.written = map[string]string{templateScorePath: score.text()}
