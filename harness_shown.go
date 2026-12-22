@@ -27,7 +27,7 @@ func NewHarnessRedactionEvent() *HarnessEvent {
 	return newHarnessEventOf(HarnessEventRedaction, "state", harnessRedactionRedacted)
 }
 
-// The list whose redactions the Harness's views follow. Safe for concurrent use.
+// The list whose redactions the Harness's views, or whose answers its recorder, follow. Safe for concurrent use.
 type harnessShownWatch struct {
 	stateLock sync.Mutex
 	list      *RedactionList
@@ -35,8 +35,8 @@ type harnessShownWatch struct {
 	closed    bool
 }
 
-// Follows list in place of the one before, which another network or an unlock can change.
-func (self *harnessShownWatch) follow(list *RedactionList, redacted func()) {
+// Follows list by subscribe in place of the one before, which another network or an unlock can change.
+func (self *harnessShownWatch) follow(list *RedactionList, subscribe func(list *RedactionList) (remove func())) {
 	stop := func() func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -46,7 +46,7 @@ func (self *harnessShownWatch) follow(list *RedactionList, redacted func()) {
 		stop := self.stop
 		self.list, self.stop = list, nil
 		if list != nil {
-			self.stop = list.onRedacted(redacted)
+			self.stop = subscribe(list)
 		}
 		return stop
 	}()
@@ -72,7 +72,7 @@ func (self *harnessShownWatch) close() {
 // event as the person's screens may show it: event itself where the list changes nothing in it.
 func (self *Harness) shownEvent(event *HarnessEvent) *HarnessEvent {
 	list := self.liveCheck.activeList()
-	self.shown.follow(list, self.redrawViews)
+	self.shown.follow(list, func(list *RedactionList) func() { return list.onRedacted(self.redrawViews) })
 	// an answer's deltas passed the list before they were emitted (harnessScrubStream)
 	if list == nil || event.Type == HarnessEventMessageUpdate {
 		return event

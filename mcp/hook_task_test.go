@@ -333,6 +333,67 @@ func TestAttachedHookGoneBeforeItsTaskIsTold(t *testing.T) {
 	}
 }
 
+// Between `ur update` and the daemon's restart the hooks are the new release's. An event of theirs is captured, and the
+// end of a turn ends the task that ran in it, which the host here, having no session, has the server warn of. But such
+// a hook is told of no task and handed none, as the daemon's own version is.
+func TestAttachedHookOfAnotherVersion(t *testing.T) {
+	env := newHookTestEnv(t)
+	log := &testHookWarnings{Logger: sidecar.NewNoopLogger()}
+	env.server.log = log
+	captured := 0
+	env.server.SetHookCapture(func(ctx context.Context, hook *HookCaptured) error {
+		captured += 1
+		hook.Event.attached = &attachedRecordTarget{run: &ingestRun{threadAssistant: "checked"}}
+		return nil
+	})
+	harness := env.harness(claudeHookHarness)
+	queue := testAttachedHookRelay(env, harness, func() bool { return false })
+	id := sidecar.NewId()
+	facts := sidecar.HarnessSessionFacts{Session: env.networkId.String() + "/" + claudeHookHarness + "/ours"}
+	if _, err := queue.Offer(facts, sidecar.HarnessSessionRequest{Id: id, WhenBusy: sidecar.HarnessWhenBusyQueue}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.Take(id); err != nil {
+		t.Fatal(err)
+	}
+	question, err := json.Marshal(&HookEventParams{Attached: &HookTaskRequest{Version: 1, Ask: true, Session: "ours"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		version string
+		handed  bool
+	}{
+		{version: sidecar.Version, handed: true},
+		{version: "another-version"},
+	} {
+		pid := int64(harness.ShellChild("ur").Identity.Pid)
+		hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Version: check.version, Harness: claudeHookHarness, Cwd: hookTestCwd, Pid: pid, PeerPid: pid}
+		answer, err := env.server.DaemonMethods()[0].Handler(t.Context(), &sidecar.DaemonCall{NetworkId: env.networkId, Params: question, Hello: hello})
+		if err != nil || (answer != nil) != check.handed {
+			t.Errorf("version %q is told of a task as %+v, %v, want told %t", check.version, answer, err, check.handed)
+		}
+		if _, _, err := env.server.taskPeer(hello, env.networkId); (err == nil) != check.handed {
+			t.Errorf("version %q finds the session it may be handed a task of: %v, want found %t", check.version, err, check.handed)
+		}
+		before := captured
+		payload := harness.Payload("ours", "Stop", nil)
+		if err := env.server.HandleHook(t.Context(), hello, env.networkId, env.network, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))}); err != nil {
+			t.Fatal(err)
+		}
+		warned := func() []string {
+			log.stateLock.Lock()
+			defer log.stateLock.Unlock()
+			lines := log.lines
+			log.lines = nil
+			return lines
+		}()
+		if captured != before+1 || len(warned) != 1 || strings.Contains(warned[0], errHookTaskUnavailable.Error()) {
+			t.Errorf("the turn's end of version %q was captured %d times, and warned %q of its task", check.version, captured-before, warned)
+		}
+	}
+}
+
 // No task reply overrides an outward permission check or grants standing access.
 func TestAttachedHookSingleDecision(t *testing.T) {
 	e := &HookEvent{SessionId: "ours", Harness: "claude", Kind: HookEventPermissionRequest}

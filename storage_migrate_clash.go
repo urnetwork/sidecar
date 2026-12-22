@@ -600,7 +600,7 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 	if !slices.ContainsFunc(migration.Repos, (*SidecarMigrationRepo).needsClashDetection) {
 		return nil
 	}
-	listed := self.listeners != nil || self.engine.args.Repos != nil
+	listed := self.listeners != nil || self.engine.args.Repos != nil || self.mergeAccess != nil && self.mergeAccess.Repos != nil
 	held, err := newStorageMigrateHeld(nil)
 	if err != nil {
 		return err
@@ -622,6 +622,8 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 		var repos []*SidecarMigrationRepo
 		if self.listeners != nil {
 			repos, err = self.listeners.repos(ctx)
+		} else if self.mergeAccess != nil && self.mergeAccess.Repos != nil {
+			repos, err = self.mergeAccess.Repos(ctx)
 		} else {
 			repos, err = self.engine.args.Repos(ctx, *migration.Destination)
 		}
