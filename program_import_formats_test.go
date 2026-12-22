@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -406,5 +408,22 @@ func TestProgramImportReviewWithoutProvider(t *testing.T) {
 	}
 	if _, _, err := owner.reserveImport(t.Context(), nil); err == nil {
 		t.Fatal("reserved an import without its provider")
+	}
+}
+
+// The daemon answers a review whose sealed fields something has read, and still refuses a secret beside one.
+func TestProgramImportReviewReply(t *testing.T) {
+	review, err := DefaultProgramSettings().DetectProgramImport(t.Context(), testImportFixture(t), testImportFixture(t), "fixtures/folding", ProgramImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proto.Size(review.Reference.Fields) == 0 {
+		t.Fatal("the review has no fields")
+	}
+	if err := checkDaemonReply(review); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDaemonReply([]any{review, &AuthKey{}}); err == nil {
+		t.Fatal("a secret beside a review was answered")
 	}
 }
