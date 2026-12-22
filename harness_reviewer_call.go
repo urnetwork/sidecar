@@ -95,7 +95,13 @@ func (self harnessReviewInput) request(model *InferCatalogResolution, settings *
 			return nil, ErrHarnessReviewUnavailable
 		}
 	}
-	available := model.Entry.ContextWindow - model.Entry.MaxOutput
+	answer := model.Entry.MaxOutput
+	if model.Entry.ContextWindow <= answer {
+		// A company that lists no output limit leaves the whole window to share. The answer is one verdict, so keep
+		// room for the longest one instead of leaving no room for the delivery.
+		answer = min(int64(settings.DeliveryReview.ReviewVerdictByteCount/settings.TokenEstimateByteCount), model.Entry.ContextWindow/2)
+	}
+	available := model.Entry.ContextWindow - answer
 	if available <= 0 || available > math.MaxInt64/int64(settings.TokenEstimateByteCount) {
 		return nil, ErrHarnessReviewUnavailable
 	}

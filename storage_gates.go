@@ -56,6 +56,16 @@ func DefaultStorageGatesSettings() *StorageGatesSettings {
 	}
 }
 
+// A held store's gates from its storage settings: the defaults, with format 2 as the settings have it. settings nil
+// gives the defaults.
+func StorageGatesSettingsOf(settings *SidecarStorageSettings) *StorageGatesSettings {
+	gates := DefaultStorageGatesSettings()
+	if settings != nil {
+		gates.Format2 = settings.Format2
+	}
+	return gates
+}
+
 // See the file header.
 type StorageGates struct {
 	networkId Id

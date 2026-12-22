@@ -100,22 +100,24 @@ func (self *HarnessRpcServer) launchPerson(ctx context.Context, codec *HarnessRp
 	}
 	// The other device learns only that it was refused, and this one's log why.
 	failed := func(why string, err error) error {
-		self.harness.log.Warningf("[harness]an agent launched from another device %s: %v", why, err)
+		if self.harness.log != nil {
+			self.harness.log.Warningf("[harness]an agent launched from another device %s: %v", why, err)
+		}
 		return refuse()
 	}
 	allowed := func() bool { return harnessSponsorPerson(codec.link) && self.mayListAgents(ctx, codec.link, peer) }
 	if !allowed() {
-		return refuse()
+		return failed("was not allowed", ErrHarnessRpcRefused)
 	}
 	link := codec.link.(*sshDeviceLink)
 	spec, err := harnessPersonLaunch(cmd)
 	if err != nil || link.grant.source.Id != peer || link.grant.target != link.grant.local.device {
-		return refuse()
+		return failed("was not an agent this device starts", errors.Join(ErrHarnessRpcRefused, err))
 	}
 	request, _ := harnessWatchId(cmd.Id)
 	registry, ok := self.harness.openRuns.(*harnessStoreOpenRuns)
 	if !ok || !registry.claimRemoteRoot(peer, link.grant.target, request) || !allowed() {
-		return refuse()
+		return failed("was asked for before, or is no longer allowed", ErrHarnessRpcRefused)
 	}
 	agent, err := self.harness.NewAgent(ctx, spec)
 	if err != nil || agent == nil {

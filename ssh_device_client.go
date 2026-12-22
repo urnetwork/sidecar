@@ -122,6 +122,8 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(self.signer)},
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			// Judge the key under the newest configuration this device was told of.
+			sshFollowConfig(ctx, self.registry.client, self.settings)
 			if enclave != nil {
 				if verifier == nil || !enclave.matchesKey(self.registry, deviceId, key) {
 					return ErrSshDeviceKeyRefused
@@ -138,7 +140,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		return nil, err
 	}
 	grant.targetKey = hostKey
-	if err := grant.verify(); err != nil {
+	if err := grant.verifyFollowed(ctx); err != nil {
 		return nil, err
 	}
 	if len(grant.requested) != 0 && (origin == nil || origin.Kind != HarnessOriginPerson || sessionId != (Id{})) {
@@ -151,7 +153,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		}
 	}()
 	if enclave != nil {
-		if err := enclave.challenge(ctx, client, conn, verifier, self.settings); err != nil || grant.verify() != nil {
+		if err := enclave.challenge(ctx, client, conn, verifier, self.settings); err != nil || grant.verifyFollowed(ctx) != nil {
 			return nil, ErrEnclaveEvidenceInvalid
 		}
 	}
@@ -185,10 +187,10 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		return nil, ErrHarnessAttachOriginRefused
 	}
 	if probe {
-		return nil, grant.verify()
+		return nil, grant.verifyFollowed(ctx)
 	}
 	if command != nil {
-		if !command.allowed(ctx, deviceId, sessionId, origin, probe) || grant.verify() != nil {
+		if !command.allowed(ctx, deviceId, sessionId, origin, probe) || grant.verifyFollowed(ctx) != nil {
 			return nil, ErrHarnessRpcRefused
 		}
 		link := &sshDeviceLink{exchange: append([]byte(nil), client.SessionID()...), channel: channel, conn: conn, stop: stop, idle: idle, grant: grant,
@@ -206,7 +208,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	}
 	joinOnly, joining := ctx.Value(sshJoinTarget{}).(Id)
 	if joining {
-		if launchOnly || hostsOnly || joinOnly == (Id{}) || joinOnly != sessionId || len(grant.requested) != 0 || grant.verify() != nil {
+		if launchOnly || hostsOnly || joinOnly == (Id{}) || joinOnly != sessionId || len(grant.requested) != 0 || grant.verifyFollowed(ctx) != nil {
 			return nil, ErrHarnessRpcRefused
 		}
 		rpcCommand, err = grant.requestJoin(channel, binding, sessionId, sign)
@@ -214,7 +216,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 			return nil, err
 		}
 	} else if hostsOnly {
-		if sessionId != (Id{}) || !sshSameHostRun(origin, sshSchedulerOrigin(ctx, deviceId)) || grant.verify() != nil {
+		if sessionId != (Id{}) || !sshSameHostRun(origin, sshSchedulerOrigin(ctx, deviceId)) || grant.verifyFollowed(ctx) != nil {
 			return nil, ErrHarnessRpcRefused
 		}
 		proof, err := sshHostsProof(binding, sign)
@@ -222,12 +224,12 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 			return nil, err
 		}
 		if accepted, err := channel.SendRequest(sshHostsRequest, true, proof); err != nil || !accepted ||
-			!sshSameHostRun(origin, sshSchedulerOrigin(ctx, deviceId)) || grant.verify() != nil {
+			!sshSameHostRun(origin, sshSchedulerOrigin(ctx, deviceId)) || grant.verifyFollowed(ctx) != nil {
 			return nil, ErrHarnessAttachOriginRefused
 		}
 		rpcCommand = sshHostsCommand
 	} else if launchOnly {
-		if !sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || grant.verify() != nil {
+		if !sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || grant.verifyFollowed(ctx) != nil {
 			return nil, ErrHarnessRpcRefused
 		}
 		proof, err := sshLaunchProof(binding, sign)
@@ -235,7 +237,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 			return nil, err
 		}
 		if accepted, err := channel.SendRequest(sshLaunchRequest, true, proof); err != nil || !accepted ||
-			!sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || grant.verify() != nil {
+			!sshLaunchAllowed(ctx, deviceId, sessionId, origin, probe) || grant.verifyFollowed(ctx) != nil {
 			return nil, ErrHarnessAttachOriginRefused
 		}
 		rpcCommand = sshLaunchCommand
@@ -245,7 +247,7 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	if accepted, err := channel.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{Command: rpcCommand})); err != nil || !accepted {
 		return nil, ErrHarnessRpcRefused
 	}
-	if err := grant.verify(); err != nil {
+	if err := grant.verifyFollowed(ctx); err != nil {
 		return nil, err
 	}
 	link := &sshDeviceLink{exchange: append([]byte(nil), client.SessionID()...),

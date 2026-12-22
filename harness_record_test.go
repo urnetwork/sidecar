@@ -311,6 +311,65 @@ func TestHarnessRunRecordsContextToolCallModelCall(t *testing.T) {
 	}
 }
 
+// A compaction's summary call is the run's own model_call (§24.4): its context is the path its instruction closes, as it
+// was sent, it names no output, and the run's cost counts it.
+func TestHarnessCompactionRecordsSummaryCall(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	world := newHarnessRecordTestWorld(t, router, nil)
+	router.script(harnessTextCall("Reserve the music room."), harnessTextCall("The room is reserved."), harnessTextCall("Start at three."))
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	harnessPromptIdle(t, agent, "Plan the rehearsal.")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.Compact(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	harnessPromptIdle(t, agent, "When should we start?")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requests := router.made()
+	calls, _ := world.record.ofKind(RecordKindModelCall)
+	if len(requests) != 3 || len(calls) != 3 {
+		t.Fatalf("the record holds %d model calls of %d", len(calls), len(requests))
+	}
+	entries, _ := world.record.ofKind(RecordKindSessionEntry)
+	for index, draft := range calls {
+		body := harnessRecordBody(t, draft, &protocol.ModelCallBody{})
+		call := body.GetContext()
+		hash, err := SessionRequestSha256Of(requests[index])
+		if err != nil {
+			t.Fatal(err)
+		}
+		outputs := 1
+		if index == 1 {
+			outputs = 0
+		}
+		if !call.GetExact() || !bytes.Equal(call.GetRequestSha256(), hash[:]) || len(call.GetOutputNodeIds()) != outputs ||
+			body.GetInputTokens() != 10 || *draft.RunId != agent.Run().Id() {
+			t.Fatalf("model call %d: %v", index+1, body)
+		}
+		if index != 1 {
+			continue
+		}
+		at := slices.IndexFunc(entries, func(entry *RecordDraft) bool {
+			return bytes.Equal(harnessRecordBody(t, entry, &protocol.SessionEntryBody{}).GetNodeId(), call.GetInputNodeId())
+		})
+		if at < 0 || !bytes.Contains(harnessRecordBody(t, entries[at], &protocol.SessionEntryBody{}).GetItem(), []byte(harnessCompactionInstruction)) {
+			t.Fatal("the summary's model_call does not end at its instruction")
+		}
+	}
+	costs, _ := world.record.ofKind(RecordKindCost)
+	cost := harnessRecordBody(t, costs[len(costs)-1], &protocol.RunCostBody{})
+	if usage := cost.GetUsage(); len(usage) != 1 || usage[0].GetCalls() != 3 || usage[0].GetInputTokens() != 30 {
+		t.Fatalf("the run's cost: %v", cost)
+	}
+}
+
 // A tool call's tool_call has empty input and output, its action id the run's and the call's, and its header's content
 // names the session entry that holds its result.
 func TestHarnessToolCallNamesResultNode(t *testing.T) {

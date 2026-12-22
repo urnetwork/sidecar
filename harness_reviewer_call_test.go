@@ -129,6 +129,28 @@ func TestHarnessReviewProjection(t *testing.T) {
 	}
 }
 
+// A plan's company can list a context window and no output limit, which its
+// catalog row holds as an output of the whole window. Such a model can still
+// judge a delivery, and never an incomplete view of one (IREV-7).
+func TestHarnessReviewSharedWindow(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	model := testHarnessReviewModel("grok", "judge", InferCatalogKindPlan)
+	for _, window := range []int64{8192, 65536, 1048576} {
+		model.Entry.ContextWindow, model.Entry.MaxOutput = window, window
+		input := harnessReviewInput{}
+		input.Task.Request = "Repair the fixture"
+		input.Result.Answer = "The fixture is repaired."
+		request, err := input.request(model, settings)
+		if err != nil || !strings.Contains(request.Messages[1].Text(), input.Result.Answer) {
+			t.Fatalf("a window of %d tokens has no room for a delivery: %v", window, err)
+		}
+		input.Evidence.Previews = []string{strings.Repeat("Z", int(window)*settings.TokenEstimateByteCount)}
+		if _, err := input.request(model, settings); !errors.Is(err, ErrHarnessReviewUnavailable) {
+			t.Fatalf("a preview as long as the window of %d tokens was sent: %v", window, err)
+		}
+	}
+}
+
 // Count actual calls through the same ScriptedModel and real ledger used by
 // Harness run-budget tests. The two malformed-answer cases never produce a
 // verdict or release a send, and the second hold stays untouched.

@@ -108,6 +108,57 @@ func TestHarnessInboxWakesTheNamedAgent(t *testing.T) {
 	}
 }
 
+// Past a wake limit the agent's published status says why its messages wait, while it idles, until its person speaks.
+func TestHarnessInboxLimitReachesTheStatus(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	env := newTestAgentStatusEnv(t)
+	inboxes := newAgentsHarnessInboxes(nil, NewNoopLogger())
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Untaken: inboxes})
+	world.harness.skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
+		Client:       func() (*AgentsClient, error) { return env.laptop, nil },
+		StatusWriter: func() (*AgentStatusWriter, error) { return env.writer, nil },
+		Harness:      "ur test",
+	})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"}).(*harnessAgent)
+	inboxes.harness = world.harness
+	inboxes.limited("planner", AgentWakeRefusalSender)
+	select {
+	case written := <-env.written:
+		if written.err != nil || written.name != "planner" {
+			t.Fatalf("the status of %s: %v", written.name, written.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the limit wrote no status")
+	}
+	const waits = "Messages wait for you: too many messages from one sender this hour"
+	got, err := env.phone.Status(ctx, "planner")
+	if err != nil || got.Status == nil || got.Status.State != AgentStateIdle || got.Status.Activity != waits {
+		t.Fatalf("the member's other device reads %+v, %v", got, err)
+	}
+	activity := func() string {
+		t.Helper()
+		measured, err := world.harness.WorkActivity(agent.Id(), agent.Run().Id())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return measured.Activity
+	}
+	// a turn's own work shows while it runs, and the reason again after it
+	operation := agent.beginWorkOperation("reading", false)
+	if shown := activity(); shown != "reading" {
+		t.Fatalf("the running agent reads %q", shown)
+	}
+	operation.finish()
+	if shown := activity(); shown != waits {
+		t.Fatalf("the idle agent reads %q", shown)
+	}
+	agent.heardPerson(HarnessPersonOrigin())
+	if shown := activity(); shown != "" {
+		t.Fatalf("after its person spoke the agent reads %q", shown)
+	}
+}
+
 // A message that lands while its agent's run is closed is taken once, when a run of that name opens again.
 func TestHarnessInboxTakesOnceOnReopen(t *testing.T) {
 	env := newTestAgentDeliverEnv(t)

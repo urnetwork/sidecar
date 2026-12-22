@@ -294,3 +294,51 @@ func TestSchedulerWatchOutlivesAFailedRead(t *testing.T) {
 		t.Fatal(r.calls.Load())
 	}
 }
+
+// A schedule whose approval can't be read waits and is tried again. The person hears of it once and by its own name,
+// since the member's other schedules are read as before.
+func TestSchedulerSaysOnceThatAScheduleWaits(t *testing.T) {
+	r := newTestProgramRunner(t, time.Hour)
+	clock := r.world.records.clock
+	retry := sidecar.DefaultProgramSettings().ScheduleReadRetryInterval
+	away := &atomic.Bool{}
+	away.Store(true)
+	unread := errors.New("synthetic approval is out of reach")
+	decision := r.scheduler.Decision
+	r.scheduler.Decision = func(ctx context.Context, id sidecar.Id) ([]byte, error) {
+		if away.Load() {
+			return nil, unread
+		}
+		return decision(ctx, id)
+	}
+	done := make(chan error, 1)
+	notices := make(chan sidecar.ProgramScheduleNotice, 4)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		done <- r.scheduler.Watch(ctx, func(event sidecar.ProgramScheduleNotice) { notices <- event })
+	}()
+	select {
+	case event := <-notices:
+		if !errors.Is(event.Err, unread) || event.ScheduleId != r.schedule || event.Result.Outcome != "" {
+			t.Fatalf("the waiting schedule's notice was %+v", event)
+		}
+	case err := <-done:
+		t.Fatalf("the watch ended with the failed read: %v", err)
+	}
+	for range 2 {
+		at := clock.Now().Add(retry)
+		awaitTestScheduleTimer(t, r, at, done)
+		clock.AdvanceTo(at)
+	}
+	awaitTestScheduleTimer(t, r, clock.Now().Add(retry), done)
+	if len(notices) != 0 {
+		t.Fatal("the person heard of one outage twice")
+	}
+	away.Store(false)
+	clock.Advance(retry)
+	awaitTestScheduleTimer(t, r, r.activated.Add(time.Hour), done)
+	if r.calls.Load() != 0 {
+		t.Fatal("a run started before its time")
+	}
+}

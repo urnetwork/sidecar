@@ -28,6 +28,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The instruction a compaction call ends with.
@@ -364,8 +366,20 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}
 	}
 	// the params the agent's own call renders with (harness_turn.go's prepareTurnCall), so the fork's bytes are its
-	rendered, err := self.harness.journal.Render(ctx, &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
-		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget})
+	args := &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
+		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget}
+	var rendered *InferRequest
+	// a summary's request goes as it is recorded, so its call is recorded too (harness_record.go)
+	var recorder *harnessRecorder
+	var recorded *protocol.CallContext
+	var vault Id
+	if native, ok := self.harness.journal.(*harnessSessionJournal); ok && mode == harnessAdvisorySummary && native.recorder != nil &&
+		native.recorder.harness.Load() == self.harness {
+		recorder = native.recorder
+		rendered, recorded, vault, err = native.renderSummary(args)
+	} else {
+		rendered, err = self.harness.journal.Render(ctx, args)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -418,7 +432,8 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	text := strings.Builder{}
 	var failure *InferError
 	var usage *InferUsage
-	started := false
+	var attestation *protocol.AttestationResult
+	started, startedAt := false, self.harness.clock.Now()
 	asked := ctx
 	if mentor {
 		var end func()
@@ -442,6 +457,8 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			text.WriteString(event.Text)
 		case InferEventUsage:
 			usage = event.Usage
+		case InferEventAttestation:
+			attestation = event.Attest
 		case InferEventError:
 			failure = event.Error
 		}
@@ -450,6 +467,10 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		hold.release()
 	} else {
 		hold.end(usage, failure, started)
+	}
+	if recorder != nil && (started || usage != nil) {
+		recorder.recordSummaryCall(ctx, self.run.Id(), agentId, &InferModelCallArgs{Call: &InferCall{Entry: selection.Entry, Name: model},
+			Usage: usage, Attestation: attestation, StartedAt: startedAt}, recorded, vault)
 	}
 	if trial != nil {
 		self.stateLock.Lock()
