@@ -116,7 +116,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			return
 		}
 	}
-	self.pinReviewCheckout(ctx)
+	self.pinReviewCheckout(ctx, nil)
 	plan := (!input.wake && self.spec.PlanFirst) || self.planning.required
 	if body, ok := strings.CutPrefix(input.text, "/plan "); !input.wake && ok {
 		plan = true
@@ -720,10 +720,11 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		// Only a new user prompt supplies new task text. A tool wake or
 		// a job receipt cannot replace the task with its result.
 		if first := pending[0]; first != nil && first.job == "" && first.step == nil && !first.wake {
+			before := self.reviewer
 			if err := self.beginDeliveryReview(ctx, first.text); err != nil {
 				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 			}
-			self.pinReviewCheckout(ctx)
+			self.pinReviewCheckout(ctx, before)
 		}
 		self.progress = harnessProgress{}
 		self.threadCheck = harnessThreadCheck{}

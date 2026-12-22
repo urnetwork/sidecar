@@ -416,3 +416,52 @@ func TestHarnessDeadlineMentorReadsChangedWork(t *testing.T) {
 		t.Fatalf("the mentor was not shown what the run delivers now: %.4000s, %v", asked, err)
 	}
 }
+
+// §49.6. A later item is judged in its own copy, and a turn after that copy has
+// closed is judged on the prompt's own checkout and request again. Its reviewer
+// had only a pin of the closed copy, so a good run ended check_failed.
+func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.deliver(t)
+	agent, ctx := run.agent, t.Context()
+	checkout := agent.delivery.checkout
+	prompt := &harnessDeliveryReviewer{agent: agent, checkout: &harnessReviewCheckout{directory: harnessAttemptSource, tree: checkout.original}}
+	prompt.task.Task.Request = "Make the login tests pass"
+	before := prompt
+	for _, item := range []string{"Note the rule", "Tidy the handler"} {
+		if err := agent.openCheckout(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// what the turn loop does for the item
+		agent.startAmplifier()
+		agent.reviewer = &harnessDeliveryReviewer{agent: agent}
+		agent.reviewer.task.Task.Request = item
+		agent.pinReviewCheckout(ctx, before)
+		if base := agent.reviewer.baseTree(); base == "" || base != checkout.parent {
+			t.Fatalf("the item is compared with %q, want its parent %s", base, checkout.parent)
+		}
+		// The item's file tools write in its copy. This host has no container to mount, so the tools' own folder stands
+		// in for it: the note is there while the copy is open and gone once it has closed.
+		run.write(t, checkout.directory, "notes.md", "# "+item+"\n")
+		if _, err := agent.workspace.WriteFile("notes.md", []byte("# "+item+"\n")); err != nil {
+			t.Fatal(err)
+		}
+		agent.amplifier.files["notes.md"] = true
+		input, err := agent.reviewer.input(ctx, "Done.", nil)
+		if err != nil || input.Task.Request != item || !strings.Contains(input.Evidence.Diff, "+# "+item) || strings.Contains(input.Evidence.Diff, "return 500") {
+			t.Fatalf("the item is judged on %+v, %v", input, err)
+		}
+		agent.closeCheckout(ctx)
+		if err := agent.workspace.undoCreatedFile("notes.md"); err != nil {
+			t.Fatal(err)
+		}
+		input, err = agent.reviewer.input(ctx, "Done.", nil)
+		if err != nil {
+			t.Fatalf("after %q the delivery could not be judged: %v", item, err)
+		}
+		if input.Task.Request != prompt.task.Task.Request || !strings.Contains(input.Evidence.Diff, "-    return 500\n+    return 200\n") || strings.Contains(input.Evidence.Diff, "notes.md") {
+			t.Fatalf("after %q the delivery is judged on %+v", item, input)
+		}
+		before = agent.reviewer
+	}
+}

@@ -221,6 +221,7 @@ func (self *harnessAgent) closeCheckout(ctx context.Context) {
 	}
 	self.enterFolder(harnessAttemptSource)
 	c.directory = ""
+	self.leaveLaterReview()
 	ctx = context.WithValue(context.WithoutCancel(ctx), harnessCheckoutSaveKey{}, true)
 	if _, err := self.checkoutCommand(ctx, "rm -rf -- "+dir); err != nil {
 		self.harness.log.Warningf("[harness]could not remove later checkout")
