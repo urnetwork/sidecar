@@ -1,5 +1,5 @@
-// ur daemon serves a remote-mode app's send methods (QD-853, owner decision 288): mail.check_send, mail.send_result and
-// mail.send, each on its call's network, none a Confirm one, none relayed by ur native-host, registered once beside
+// ur daemon serves a remote-mode app's send methods (QD-853, owner decision 288): mail.check_send, mail.send_result,
+// mail.sends and mail.send, each on its call's network, none a Confirm one, none relayed by ur native-host, registered once beside
 // every other method of the daemon; a target that hosts no Sidecars serves none.
 
 package main
@@ -20,7 +20,7 @@ func TestDaemonServesTheMailSendMethods(t *testing.T) {
 		}
 	})
 	methods := urDaemonMethods("default", &urDaemonNetwork{daemon: started.daemon}, osKeyStoreKeyFile, nil)
-	for _, name := range []string{sidecar.DaemonMethodMailCheckSend, sidecar.DaemonMethodMailSendResult, sidecar.DaemonMethodMailSend} {
+	for _, name := range []string{sidecar.DaemonMethodMailCheckSend, sidecar.DaemonMethodMailSendResult, sidecar.DaemonMethodMailSends, sidecar.DaemonMethodMailSend} {
 		served := 0
 		for _, method := range methods {
 			if method.Name != name {

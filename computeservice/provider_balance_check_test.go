@@ -585,6 +585,21 @@ func TestProviderBalanceRunRequiresCatalogCoverage(t *testing.T) {
 	}
 }
 
+// An account another process reads is neither read, recorded nor paged here, and does not count as a provider without
+// an account, while the rest are read as before (§10.4, §10.5).
+func TestProviderBalanceRunLeavesAnotherProcessesAccount(t *testing.T) {
+	f := newBalanceJobFixture(t)
+	f.enabled = append(f.enabled, &balanceCheckProvider{ComputeProviderBase: computeservice.ComputeProviderBase{ProviderId: computeservice.ComputeProviderIdLium}})
+	f.job.Elsewhere = map[computeservice.ComputeProviderId]bool{computeservice.ComputeProviderIdChutes: true, computeservice.ComputeProviderIdLium: true}
+	if err := f.job.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.manual.reads != 0 || f.gamma.reads != 1 || len(f.db.entries) != 1 || len(f.observations) != 1 ||
+		f.observations[0].Provider != computeservice.ComputeProviderIdEngy {
+		t.Fatalf("reads %d and %d, writes %+v, observations %+v", f.manual.reads, f.gamma.reads, f.db.entries, f.observations)
+	}
+}
+
 // The monitor's gauges take the check's decision as it was made: a low reading pages with its days, an unreadable
 // account pages without changing the days its last reading set, a recovery clears the page, a replay of the same
 // occurrence replaces it, and an older occurrence delivered late changes nothing.
