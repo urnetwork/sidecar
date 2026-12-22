@@ -110,7 +110,8 @@ func inferPickerProvider(provider string) (name string, company string) {
 }
 
 // Why the person can't use the model, in the picker's words (§40.13), or empty where they can: which provider their team
-// leaves out, or how much memory the model needs beside what device has. Any other reason stays the router's own.
+// leaves out, that the team's floor or their own TEE only does, or how much memory the model needs beside what device has.
+// Any other reason stays the router's own.
 func (self *InferModelsEntry) pickerRefusal(device *InferDeviceCapabilities) string {
 	switch {
 	case self.Unavailable == "":
@@ -118,6 +119,8 @@ func (self *InferModelsEntry) pickerRefusal(device *InferDeviceCapabilities) str
 	case self.RefusedBy == ComputeModelRuleProvider:
 		name, _ := inferPickerProvider(self.Provider)
 		return "Your team doesn't allow " + name
+	case self.RefusedBy == ComputeModelRuleFloor, self.RefusedBy == ComputeModelRuleTeeOnly:
+		return attachedRefusalLabel("", self.RefusedBy)
 	case self.Kind == InferCatalogKindLocal && self.Local != nil && device != nil && 0 < device.MemoryByteCount && device.MemoryByteCount < self.Local.MinMemoryByteCount:
 		gib := func(byteCount int64) string {
 			return strconv.FormatFloat(math.Round(10*float64(byteCount)/inferGibByteCount)/10, 'f', -1, 64)

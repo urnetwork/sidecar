@@ -338,7 +338,15 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	}
 	step = "its parent's program"
 	if err := self.childGroupRefusal(ctx, offer, origin, target.CallerId, parent.spec.Program); err != nil {
-		return nil, err
+		// Both devices read the parent's first prompt in the vault's record, which leaves this one in batches. An agent
+		// that starts another in its first turns is ahead of that, so send the record now and check once more.
+		record, sent := network.sidecar.Record()
+		if sent == nil {
+			sent = record.Flush(ctx)
+		}
+		if err := self.childGroupRefusal(ctx, offer, origin, target.CallerId, parent.spec.Program); err != nil {
+			return nil, errors.Join(err, sent)
+		}
 	}
 	step = "its reach"
 	grant := &harnessChildGrant{owner: network.sidecar, target: target, parent: parent, offer: offer}
