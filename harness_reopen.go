@@ -578,7 +578,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err := self.addMentor(ctx, spec, resolution, toolSet, skillText); err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{harness: self, RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
+	runArgs := &HarnessRunArgs{harness: self, RunId: open.RunId, AgentId: open.AgentId, Program: open.Program, AgentName: open.Name, Runs: self.runs, Gate: self.gate,
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId}
 	if open.AffinityRunId != nil {
 		runArgs.AffinityRunId = *open.AffinityRunId

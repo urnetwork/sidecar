@@ -520,7 +520,7 @@ func (self *FakeTeeService) answer(writer http.ResponseWriter, request *http.Req
 	if !turn.RecordNone {
 		self.records.Add(record)
 		if call.Hotkey != "" {
-			self.provider.AddBalance(call.Hotkey, -record.ChargeMicroUsd)
+			self.provider.debit(call.Hotkey, record.ChargeMicroUsd)
 		}
 	}
 	writer.Header().Set("Content-Type", "application/octet-stream")
