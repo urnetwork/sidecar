@@ -294,6 +294,57 @@ func TestAnAnswerHoldsOnceItIsAudited(t *testing.T) {
 	}
 }
 
+// A person attaches only with the agent's acknowledgments and answers read
+// and the attachment audited: until then the network stays the agent's, and
+// the device tries again.
+func TestAttachingNeedsTheAudit(t *testing.T) {
+	authority, _, _, audit := newTestAuthority()
+	if _, err := authority.Birth(context.Background(), testAgentSession, "inc-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{AuditDisclosureAck, AuditApprovalAnswer} {
+		if err := audit.Append(context.Background(), &AuditEntry{Kind: kind, Subject: kind}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, failure := range []struct {
+		appendErrs map[string]error
+		readErrs   map[string]error
+	}{
+		{readErrs: map[string]error{AuditDisclosureAck: errTestAudit}},
+		{readErrs: map[string]error{AuditApprovalAnswer: errTestAudit}},
+		{appendErrs: map[string]error{AuditPersonAttached: errTestAudit}},
+	} {
+		audit.appendErrs, audit.readErrs = failure.appendErrs, failure.readErrs
+		if _, err := authority.PersonAttaches(context.Background(), "phone", "inc-1"); !errors.Is(err, errTestAudit) || !authority.AgentOnly() {
+			t.Fatalf("attaching with the audit away: %v, agent-only %v", err, authority.AgentOnly())
+		}
+	}
+	attachment, err := authority.PersonAttaches(context.Background(), "phone", "inc-1")
+	if err != nil || authority.AgentOnly() || len(attachment.Acknowledged) != 1 || len(attachment.Answered) != 1 {
+		t.Fatalf("attaching again: %+v, %v", attachment, err)
+	}
+}
+
+// An audit entry that fails is reported: beside a birth, whose code is shown
+// once, and a recovery, which both stand, and in place of a replacement.
+func TestAuthorityReportsAFailedAudit(t *testing.T) {
+	authority, _, _, audit := newTestAuthority()
+	audit.appendErrs = map[string]error{AuditBirth: errTestAudit, AuditReplacement: errTestAudit, AuditRecovery: errTestAudit}
+	birth, err := authority.Birth(context.Background(), testAgentSession, "inc-1")
+	if !errors.Is(err, errTestAudit) || birth == nil || birth.RecoveryCode == "" || !authority.HoldsAuthority("inc-1") {
+		t.Fatalf("a birth the audit lacks: %+v, %v", birth, err)
+	}
+	if err := authority.Replace(context.Background(), "inc-1", "inc-2"); !errors.Is(err, errTestAudit) || !authority.HoldsAuthority("inc-1") {
+		t.Fatalf("a replacement the audit lacks: %v", err)
+	}
+	authority.Lost()
+	recovery, err := authority.Recover(context.Background(), testAgentSession, "inc-3", birth.RecoveryCode)
+	if !errors.Is(err, errTestAudit) || recovery == nil || !recovery.Admitted || !authority.HoldsAuthority("inc-3") {
+		t.Fatalf("a recovery the audit lacks: %+v, %v", recovery, err)
+	}
+}
+
 type testTiers struct{}
 
 func (testTiers) Tier(tool string) (Tier, bool) {
