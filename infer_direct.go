@@ -512,6 +512,8 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 			shown.ProviderChargeNanoUsd = charge.Usage.ProviderChargeNanoUsd
 			shown.CoveredNanoUsd = charge.Usage.CoveredNanoUsd
 			shown.OverrunNanoUsd = charge.Usage.OverrunNanoUsd
+		} else {
+			shown.chargeUnknown = true
 		}
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &shown})
 	}

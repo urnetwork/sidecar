@@ -730,7 +730,7 @@ func TestDirectSendsHashedBytesOnce(t *testing.T) {
 		t.Fatalf("kept %+v", kept)
 	}
 	usage := events[len(events)-1]
-	if usage.Kind != sidecar.InferEventUsage || usage.Usage.InputTokens != 20 || usage.Usage.OutputTokens != 2 {
+	if usage.Kind != sidecar.InferEventUsage || usage.Usage.InputTokens != 20 || usage.Usage.OutputTokens != 2 || !usage.Usage.ChargeUnknown() {
 		t.Errorf("the last event %+v", usage)
 	}
 	if events[0].Kind != sidecar.InferEventStart {

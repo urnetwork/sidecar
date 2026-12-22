@@ -332,6 +332,14 @@ func TestHarnessRunBudgetHoldOutcomes(t *testing.T) {
 		budgets.room(runId, capNanoUsd) != capNanoUsd-harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
 		t.Fatalf("a call whose charge never arrived: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
 	}
+	// an answer the provider counted while the broker was away is no free one
+	unsettled := harnessRunBudgetTextCall("counted", 0)
+	unsettled.events[len(unsettled.events)-2].Usage.chargeUnknown = true
+	world.router.script(unsettled)
+	if stop, _ := harnessRunBudgetPrompt(t, agent, log, "counted without a charge"); stop != HarnessStopEnded ||
+		budgets.room(runId, capNanoUsd) != capNanoUsd-2*harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
+		t.Fatalf("an answer with no charge yet: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
+	}
 
 	local := &InferCatalogResolution{Name: "local-gemma-4-e4b-off", Entry: &InferCatalogEntry{Provider: "local", Kind: InferCatalogKindLocal}}
 	if hold, refused := agent.admitRunBudget(local); hold != nil || refused != nil {
