@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"io"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -22,6 +23,11 @@ func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, v
 // A config read retains no file names for local search.
 func (self *EvsRepo) searchReadObserver(args *EvsReadArgs) func(*EvsFileInfo) {
 	return nil
+}
+
+// The forwarding role shows no search hit, so none of its reads opens one.
+func (self *EvsRepo) searchOpenedReader(refId Id, args *EvsReadArgs, out io.Writer) (io.Writer, func(*EvsFileInfo)) {
+	return out, nil
 }
 
 // The forwarding role reads no erasure ref and cannot authorize a checkpoint over a destroyed key.
