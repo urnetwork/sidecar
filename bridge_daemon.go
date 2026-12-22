@@ -139,7 +139,7 @@ type DaemonBridgeRule struct {
 // ledger's rules. Nothing secret.
 type DaemonBridgeList struct {
 	NetworkId Id `json:"network_id"`
-	// §17.8's state in force: "pending", "legacy", "enforcing_document" or "enforcing_no_document".
+	// §17.8's state in force: "pending", "legacy", "enforcing_doc" or "enforcing_nodoc" (device.PostureState).
 	State string `json:"state"`
 	// What the bridge waits on, by kind and count: "state", "delegation", "link", and "seal" for rules waiting on a
 	// generation's key (§17.17).
