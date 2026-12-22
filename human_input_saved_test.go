@@ -48,6 +48,12 @@ func TestHumanInputSavedOwnerAndBinding(t *testing.T) {
 	if got, err := remote.Open(ctx, destination, field.Label); err == nil || got != nil {
 		t.Fatal("another member opened this input")
 	}
+	if bound, err := remote.Binding(ctx, field.Label); err == nil || bound != nil {
+		t.Fatal("another member read where this input goes")
+	}
+	if bound, err := store.Binding(ctx, field.Label); err != nil || *bound != first[0] {
+		t.Fatal("the binding is not the saved one, or reading it counted as a use")
+	}
 	swapped := destination
 	swapped.ConnectionId = NewId()
 	if got, err := store.Open(ctx, swapped, field.Label); err == nil || got != nil {

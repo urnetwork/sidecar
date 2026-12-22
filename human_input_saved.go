@@ -240,6 +240,22 @@ func (self *humanSecretStore) Save(ctx context.Context, destination HumanDestina
 	return nil
 }
 
+// See HumanInputBinding. Reads the public metadata alone, and moves no
+// value and no last use. Unavailable for a name this member has not saved.
+func (self *humanSecretStore) Binding(ctx context.Context, name string) (*HumanSecret, error) {
+	_, member, err := self.store.member(true)
+	if err != nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	entries, err := self.entries(ctx, member)
+	entry := entries[name]
+	if err != nil || entry == nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	info := entry.record.Info
+	return &info, nil
+}
+
 // Release a value only to the broker approving its exact destination.
 // Extend permanent masking on the opening device before returning bytes,
 // including when another device saved them. The broker clears its copy.
