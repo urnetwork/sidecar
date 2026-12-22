@@ -97,3 +97,7 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-weak` 05c6c94c6dffe3f7d06fc2afc07f1c8697c704160a15d8b058e24cdbd1e029ec: Add ask_person, which an enclave's agent now asks its person with. Each run on this head rewrites its cache once.
 - `enclave-strong` c974664ec66b03f121a1aed77df1947ce7f6ee46ce5b98d788f8d2c828ca1eb1: Say in the strong prompt what the plan and the final message tell the person. Each run on this head rewrites its cache once.
 - `local-strong` b34f8b7b5504b20f54f6c64b6ea46ad5a470d5cf372b7ebbe8435716192d001d: Say in the strong prompt what the plan and the final message tell the person. Each run on this head rewrites its cache once.
+- `enclave-strong` 96da514f1bf527b5855d3ef6c6145b2364e288ab623673c813bfb110ebe4a888: Say in the plan tool that a step has a width and may split into shards. Each run on this head rewrites its cache once.
+- `enclave-weak` 68aa64321820e7ebf87a9695910178742d31d0d2ba6f6a828fc017ce62a233b3: Say in the plan tool that a step has a width and may split into shards. Each run on this head rewrites its cache once.
+- `local-strong` d41024677de2db0c4068aaf73c61733de36171c5afac13a9f599e714b7224702: Say in the plan tool that a step has a width and may split into shards. Each run on this head rewrites its cache once.
+- `local-weak` 7cd2a5cbb614a5177b9b190ca35093701fc697be44f7738df6faf8dc173670e8: Say in the plan tool that a step has a width and may split into shards. Each run on this head rewrites its cache once.

@@ -11111,7 +11111,7 @@ Import the manifest’s agents and instructions. Keep history in the file. Requi
   agents/<agent>.md      the agent's instructions, with the entry's recorded starting prompt where present
   graph.json             {"nodes": [agent], "edges": [{"from", "to", "kind", "seen"}]}
   plan.json              optional: the plan's graph, {"steps": [{"id", "title", "after", "makes", "agent", "pass",
-                         "estimate", "skeleton"}]} (§34.8, §35.6)
+                         "estimate", "skeleton", "width", "shards"}]} (§34.8, §35.6, §35.17)
   schedule.json          optional: the trigger, its window's end and the runner kind (29.10); an import reads it
                          as off
   sessions/<agent>.jsonl optional: the agent's sessions, Pi's JSONL v3 (§7.7)
@@ -13770,6 +13770,12 @@ changes   adding a host, shortening a step or dropping a dependency can lengthen
           simulated schedule is shorter
 fill      it splits the work to fill the cores: tests sharded across cores and hosts, builds in parallel,
           independent steps as children (§34.8)
+width     a step may say how many cores it keeps busy at once, width, one where it says nothing, and that these
+          are independent test shards, shards; its estimate is its time on that many cores; a wide step sits on
+          one host, a smaller host taking as much longer, and each shard takes one core on any host for the
+          step's estimate; the bounds count core-minutes, and a wide step that leaves cores no other step fits
+          may pass the upper one; the width is for the forecast alone, never a claim on a host, whose admission
+          stays by measure (35.15)
 steal     at run time, idle hosts and cores pull the next ready work, rather than trusting the estimates,
           which absorbs wrong estimates and slow hosts (work stealing; Blumofe & Leiserson)
 ```
