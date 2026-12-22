@@ -20,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+
+	"google.golang.org/protobuf/runtime/protoimpl"
 )
 
 // A control method an area registers (§5.8): what it is called, whether it acts on one network and whether it needs
@@ -120,6 +122,9 @@ var daemonSecretTypes = map[reflect.Type]bool{
 // The secret marker's interface, for the walk.
 var daemonSecretValueType = reflect.TypeFor[daemonSecretValue]()
 
+// What protobuf's runtime keeps in a message once something has read it: the message's type, and none of its values.
+var daemonMessageStateType = reflect.TypeFor[protoimpl.MessageState]()
+
 // checkDaemonReplyTo on the default settings' depth bound, for a caller that holds no daemon's settings.
 func checkDaemonReply(value any) error {
 	return checkDaemonReplyTo(value, DefaultSidecarSettings().LocalSettings.ReplyMaxDepth)
@@ -127,8 +132,9 @@ func checkDaemonReply(value any) error {
 
 // Refuses a reply that holds a secret anywhere it can reach: a value of a type marked daemonSecretValue, as itself or
 // behind a pointer, or one of daemonSecretTypes. Unexported fields are walked too, since encoding/json skips them
-// but a MarshalJSON need not. A value nested past maxDepth is refused too (SidecarLocalSettings.ReplyMaxDepth), since a
-// cycle would otherwise never end.
+// but a MarshalJSON need not; the type a protobuf message points to is not, since it leads into the registry of every
+// type and holds nothing of the message. A value nested past maxDepth is refused too
+// (SidecarLocalSettings.ReplyMaxDepth), since a cycle would otherwise never end.
 func checkDaemonReplyTo(value any, maxDepth int) error {
 	visited := map[uintptr]bool{}
 	var walk func(value reflect.Value, depth int) error
@@ -140,6 +146,9 @@ func checkDaemonReplyTo(value any, maxDepth int) error {
 			return errors.New("the reply nests too deep")
 		}
 		valueType := value.Type()
+		if valueType == daemonMessageStateType {
+			return nil
+		}
 		if daemonSecretTypes[valueType] || valueType.Implements(daemonSecretValueType) ||
 			reflect.PointerTo(valueType).Implements(daemonSecretValueType) {
 			return fmt.Errorf("the reply holds a %s", valueType)

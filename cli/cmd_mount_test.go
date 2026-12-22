@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -114,5 +115,40 @@ func TestUrMountAddRefusals(t *testing.T) {
 		if exit == urExitOk || !strings.Contains(output, c.words) {
 			t.Fatalf("%s: exit %d: %s", c.name, exit, output)
 		}
+	}
+}
+
+// A daemon's network whose log stands only once a call has waited for it, as a device's does right after its sign-in.
+type testUrStandingMount struct {
+	urDaemonTarget
+	waited  time.Duration
+	refused error
+}
+
+func (self *testUrStandingMount) awaitStanding(ctx context.Context, timeout time.Duration) {
+	self.waited = timeout
+}
+
+func (self *testUrStandingMount) evsClient() (*sidecar.EvsClient, error) {
+	if self.waited == 0 {
+		return nil, errUrEvsNotFollowing
+	}
+	return nil, self.refused
+}
+
+// The first call of ur mount add waits for the network's log to stand before it asks for the files client, so the
+// command works right after ur login.
+func TestUrMountAddWaitsForTheLogToStand(t *testing.T) {
+	target := &testUrStandingMount{refused: errors.New("asked once it stood")}
+	methods := urMountMethods(target)
+	index := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == urMethodMountFind })
+	if index < 0 {
+		t.Fatal("no method finds a directory's repo")
+	}
+	if _, err := methods[index].Handler(t.Context(), &sidecar.DaemonCall{}); !errors.Is(err, target.refused) {
+		t.Fatalf("the first call asked before the log stood: %v", err)
+	}
+	if target.waited != defaultUrMountSettings().StandTimeout {
+		t.Fatalf("waited %s", target.waited)
 	}
 }

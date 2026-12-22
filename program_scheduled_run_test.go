@@ -6,6 +6,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -192,6 +193,22 @@ func TestSchedulerArmsOnlyItsRunner(t *testing.T) {
 	}
 	if r.calls.Load() != 0 || len(r.world.schedules(r.schedule)) != 1 {
 		t.Fatal("consumed an unauthorized occurrence")
+	}
+}
+
+// A program that changed since its approval does not start, and the runner's report says that is why.
+func TestSchedulerSaysWhyAStartIsRefused(t *testing.T) {
+	r := newTestProgramRunner(t, 30*time.Minute)
+	r.world.edit(func(program *sidecar.Program) {
+		program.Agents[0].Spec.Instructions = "Review a different example.\n"
+	})
+	r.world.records.clock.AdvanceTo(r.activated.Add(time.Hour))
+	_, err := r.scheduler.RunDue(t.Context(), r.schedule)
+	if !errors.Is(err, sidecar.ErrProgramScheduleRefused) || !strings.Contains(err.Error(), "the program changed since its approval") {
+		t.Fatal(err)
+	}
+	if r.calls.Load() != 0 {
+		t.Fatal("ran a program its person did not approve")
 	}
 }
 

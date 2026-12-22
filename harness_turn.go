@@ -556,8 +556,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), self.controls.QuestionCap, turnCount, recoveredQuestion)
 			var meter *HarnessTurnMeter
+			response := harnessResponseUsageOf(message)
+			self.lastResponse, self.lastTurn = response, turnCount
 			if 0 < len(toolCalls) {
-				response := harnessResponseUsageOf(message)
 				settleMeter := func() *HarnessTurnMeter {
 					self.progress.settle()
 					meter = self.settleMeter(ctx, response, turnCount)
@@ -963,7 +964,7 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	model := self.currentModel()
 	resolution, err := self.harness.turnModelEntry(ctx, model)
 	if err != nil {
-		return nil, &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}, nil
+		return nil, harnessModelUnresolved(model, err), nil
 	}
 	// the tools tools_load declared and accepted, rechecked and declared for this turn (harness_tools_load_run.go)
 	if err := self.admitToolsLoad(ctx, resolution); err != nil {
