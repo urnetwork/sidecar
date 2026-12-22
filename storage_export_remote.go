@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A store another device holds, as an export reads it (D-EVS-79; §11.12's store row; §11.13.1's export): the holder's
 // store routes over evs/store, answering from one snapshot the holder keeps for this device while it reads
