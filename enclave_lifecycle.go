@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -161,10 +162,14 @@ func (self *EnclaveLifecycle) Remove(ctx context.Context, canonical []byte, orig
 	if err := self.Sidecar.Authorize(ctx, action, decision); err != nil {
 		return err
 	}
-	if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {
-		return ErrEnclaveRemovalPending
+	switch outcome := action.Outcome; {
+	case outcome != nil && outcome.State == ApprovalOutcomeDone:
+		return nil
+	case outcome != nil && outcome.Err != nil && !errors.Is(outcome.Err, ErrEnclaveRemovalPending):
+		// in words alone: whatever stopped it, the same use finishes the removal
+		return fmt.Errorf("%w: %v", ErrEnclaveRemovalPending, outcome.Err)
 	}
-	return nil
+	return ErrEnclaveRemovalPending
 }
 
 // A use bound to a single review. The store itself checks the writing
