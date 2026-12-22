@@ -37,7 +37,9 @@ type HarnessDeadlineSettings struct {
 	BufferPercent        int
 	MinimumBufferPercent int
 	HistoryCount         int
-	NotifyFirstPass      bool
+	// The most bytes the device's duration log takes.
+	HistoryByteCount int
+	NotifyFirstPass  bool
 	// The fraction of each run cap left for final checks, in percent.
 	CheckReservePercent int
 }
