@@ -32,9 +32,12 @@ var Exceptions = map[string]string{
 	"harness_serve.go:start:service.reopening.Wait()":                              "Join the canceled enclave service's recovery worker after detaching its role.",
 	"harness_session_claim_e2e.go:Interrupt:<-self.held.done":                      "The isolated DEC-6 fixture joins the interrupted renewal service.",
 	"harness_session_claim_e2e.go:Interrupt:<-ctx.Done()":                          "The fixture can cancel teardown without publishing a release.",
+	"harness_compact_testhooks.go:HarnessAwaitSummaryForTest:<-running.ahead.done": "A case joins the prepared summary between prompts, when no turn waits.",
+	"harness_compact_testhooks.go:HarnessAwaitSummaryForTest:<-ctx.Done()":         "The case's own bound on that join.",
 
 	"harness_agent.go:closeAgent:self.jobs.workers.Wait()":                     "Join tool workers after lifetime cancellation before reclaiming the workspace.",
 	"harness_agent.go:closeAgent:self.summaries.Wait()":                        "Join the canceled provisional summary after the owning turn has stopped.",
+	"harness_cache_pause.go:renewWhileParked:<-ctx.Done()":                     "A background renewal of a settled run hears that its parked K-29 approval ended.",
 	"harness_job.go:runJobCall:<-job.foreground":                               "Receive the single tool result or K-21 and K-23 job receipt after admission.",
 	"harness_agent_wait.go:harnessAwaitTargets:group.Wait()":                   "Join K-32 target listeners after cancellation.",
 	"harness_agent_wait.go:harnessAwaitTargets:<-watches.Done()":               "Cancel a detached K-32 listener when the waiter settles.",
