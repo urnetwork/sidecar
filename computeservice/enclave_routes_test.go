@@ -6,11 +6,14 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -255,6 +258,61 @@ func TestEnclaveBrokerPersonalStartAndRelay(t *testing.T) {
 	}
 	if r := put(); r.Code == http.StatusOK {
 		t.Fatal("repeated readiness")
+	}
+}
+
+// A start the ledger won't fund says why. The device offers a plan for the balance alone and waits for held; any other
+// failed hold stays unavailable, and none reaches the provider (TIER-1).
+func TestEnclaveBrokerAnswersUnfundedStart(t *testing.T) {
+	for _, c := range []struct {
+		holdErr error
+		status  int
+		code    ComputeRefusalCode
+		body    string
+	}{
+		{
+			holdErr: &enclaveHoldRefusedError{refusal: &controller.ComputeRefusal{Reason: controller.ComputeRefusalBalance}},
+			status:  http.StatusPaymentRequired, code: ComputeRefusalInsufficientQuota, body: `{"code":"insufficient_quota","reason":"balance"}`,
+		},
+		{
+			holdErr: &enclaveHoldRefusedError{refusal: &controller.ComputeRefusal{Reason: controller.ComputeRefusalHeld, RetryAfter: 4 * time.Second}},
+			status:  http.StatusTooManyRequests, code: ComputeRefusalHeld, body: `{"code":"held","retry_after_ms":4000}`,
+		},
+		{holdErr: ErrEnclaveConflict, status: http.StatusServiceUnavailable, code: ComputeRefusalUnavailable},
+	} {
+		rooms, store, provider, holds, _, _ := newTestEnclaveLifecycle(t)
+		holds.holdErr = c.holdErr
+		authority := &testEnclaveBrokerAuthority{permitted: true}
+		broker, err := NewEnclaveBroker(rooms, authority)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := testEnclaveBrokerFixture(t, broker)
+		authority.caller, authority.network = f.sidecarId, f.networkId
+		ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 2}
+		prior := ref
+		prior.Incarnation = 1
+		role := protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
+		store.record = &EnclaveRecord{Ref: prior, SponsorSidecarId: f.sidecarId, ShapeId: "cpu-2", Role: role, Provider: ComputeProviderIdCathedral, PricePerHourNanoUsd: 24_000_000, Egress: sidecar.EnclaveEgressAuto, State: enclaveStopped, VmGone: true}
+		store.records = map[EnclaveIncarnation]*EnclaveRecord{prior: store.record}
+		store.events = map[EnclaveIncarnation][]enclaveRunWindowState{}
+		store.appendEvent(store.record)
+		spec := testEnclaveLaunchSpec(t, ref, f.sidecarId, role, rooms.settings.Enclave.Formats)
+		key, err := sidecar.EnclaveStartEffectKey(sidecar.EnclaveStartPerson, spec.Bootstrap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := f.serve(http.MethodPost, "/v1/enclaves/"+sidecar.EvsKeyId(ref.EnclaveId)+"/start", f.token(), testEnclaveRouteBytes(t, &protocol.EnclaveCreateRequest{
+			StartAuthority: sidecar.EnclaveStartPerson, Role: role, Shape: spec.ShapeId, ProviderPreference: []string{"cathedral"},
+			Bootstrap: spec.Bootstrap, BootstrapSha256: spec.BootstrapSha256,
+		}), map[string]string{ComputeIdempotencyKeyHeader: enclaveKey(key)})
+		if body := strings.TrimSpace(answer.Body.String()); c.body != "" && body != c.body {
+			t.Errorf("%v answered %s, want %s", c.holdErr, body, c.body)
+		}
+		requireComputeRefusal(t, answer, c.status, c.code)
+		if holds.holds != 1 || provider.createCount != 0 {
+			t.Errorf("%v: %d holds, %d rooms", c.holdErr, holds.holds, provider.createCount)
+		}
 	}
 }
 

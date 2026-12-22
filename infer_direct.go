@@ -733,8 +733,12 @@ func inferDirectBrokerError(call *InferCall, err error, now time.Time) *InferErr
 	case ComputeRefusalPaused:
 		return &InferError{Code: InferErrorPaused, Model: call.Name, RetryAtMs: retryAtMs, Message: "Paid models are paused. Choose a local model or your plan."}
 	case "insufficient_quota":
+		message := "the broker refused the hold: " + refusal.Reason
+		if refusal.Budget != "" {
+			message = fmt.Sprintf("the %s budget for the %s ran out", refusal.Budget, refusal.Period)
+		}
 		return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: refusal.Reason, RetryAtMs: retryAtMs,
-			Message: "the broker refused the hold: " + refusal.Reason}
+			Budget: refusal.Budget, Period: refusal.Period, Message: message}
 	case "held":
 		return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: InferQuotaReasonHeld, RetryAtMs: retryAtMs,
 			Message: "open holds stand in the way"}

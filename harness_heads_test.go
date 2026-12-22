@@ -13,6 +13,9 @@
 //	        sha256 and the note, which says each run on it rewrites its cache once
 //	named   every golden's sha256 must be named for its head in NOTES.md, so a golden written by hand, or without its
 //	        note, fails too
+//	change  SIDECAR_HARNESS_HEADS_CHANGE renders the heads with one of CACHE-2's changes to a release: date, a date in
+//	        the skill's text; map, a tool whose text lists a map's names in its order; prompt, an edited sentence. It
+//	        takes its goldens from SIDECAR_HARNESS_HEADS_DIR, a copy, never the release's own
 //
 // The salt's line is the run's and is compared apart: each head is written with one fixed salt line in its place.
 
@@ -26,6 +29,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +43,8 @@ const (
 	harnessHeadsGoldenDir = "testdata/harness_heads"
 	harnessHeadsNotesFile = "NOTES.md"
 	harnessHeadsNoteEnv   = "SIDECAR_HARNESS_HEADS_NOTE"
+	harnessHeadsDirEnv    = "SIDECAR_HARNESS_HEADS_DIR"
+	harnessHeadsChangeEnv = "SIDECAR_HARNESS_HEADS_CHANGE"
 )
 
 // The sidecar skill's own text for each profile, as AgentsHarnessSkill gives it, with registrations taking the name
@@ -185,11 +191,39 @@ func harnessHeadsFirstMove(a []byte, b []byte) (int, string, string) {
 	return at, excerpt(a), excerpt(b)
 }
 
+// The skill and tools of a release that made change to its heads, the empty change the release as it is.
+func harnessHeadsChanged(t *testing.T, change string, render *harnessHeadsRender) (HarnessSkill, map[string]*HarnessToolSpec) {
+	t.Helper()
+	switch change {
+	case "":
+		return harnessHeadsSkill{}, nil
+	case "date":
+		return harnessHeadsDatedSkill{now: newHarnessTestClock().Now().Add(render.shift)}, nil
+	case "map":
+		tools := maps.Clone(harnessToolSpecs)
+		tools["mapped"] = harnessTestSpec(&harnessHeadsMapTool{harnessTestTool: &harnessTestTool{name: "mapped"}}, true,
+			HarnessProfileLocal, HarnessProfileEnclave)
+		return harnessHeadsSkill{}, tools
+	case "prompt":
+		return harnessHeadsEditedSkill{}, nil
+	}
+	t.Fatalf("no such change to the heads: %q", change)
+	return nil, nil
+}
+
 // The release test: every head the same bytes under both renders, the same as its golden, and named in the notes.
 func TestHarnessHeadsHoldTheirBytes(t *testing.T) {
+	goldenDir, change := os.Getenv(harnessHeadsDirEnv), os.Getenv(harnessHeadsChangeEnv)
+	if goldenDir == "" {
+		if change != "" {
+			t.Fatalf("%s needs %s, a copy of the goldens", harnessHeadsChangeEnv, harnessHeadsDirEnv)
+		}
+		goldenDir = harnessHeadsGoldenDir
+	}
 	renders := []map[string][]byte{}
 	for _, render := range harnessHeadsRenders {
-		renders = append(renders, harnessHeadsOf(t, render, harnessHeadsSkill{}, nil))
+		skill, tools := harnessHeadsChanged(t, change, render)
+		renders = append(renders, harnessHeadsOf(t, render, skill, tools))
 	}
 	names := []string{}
 	for name := range renders[0] {
@@ -205,7 +239,7 @@ func TestHarnessHeadsHoldTheirBytes(t *testing.T) {
 		}
 	}
 
-	notesPath := filepath.Join(harnessHeadsGoldenDir, harnessHeadsNotesFile)
+	notesPath := filepath.Join(goldenDir, harnessHeadsNotesFile)
 	notes, err := os.ReadFile(notesPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
@@ -213,7 +247,7 @@ func TestHarnessHeadsHoldTheirBytes(t *testing.T) {
 	note := strings.TrimSpace(os.Getenv(harnessHeadsNoteEnv))
 	for _, name := range names {
 		head := renders[0][name]
-		path := filepath.Join(harnessHeadsGoldenDir, name+".txt")
+		path := filepath.Join(goldenDir, name+".txt")
 		golden, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(err)
@@ -226,7 +260,7 @@ func TestHarnessHeadsHoldTheirBytes(t *testing.T) {
 					"which names it in %s", name, at, path, was, now, harnessHeadsNoteEnv, notesPath)
 				continue
 			}
-			if err := os.MkdirAll(harnessHeadsGoldenDir, 0o755); err != nil {
+			if err := os.MkdirAll(goldenDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(path, head, 0o644); err != nil {
@@ -261,6 +295,17 @@ type harnessHeadsDatedSkill struct {
 func (self harnessHeadsDatedSkill) Text(profile HarnessProfile) (string, error) {
 	text, err := self.harnessHeadsSkill.Text(profile)
 	return "Today is " + self.now.In(time.Local).Format("Monday 2 January 2006") + ".\n" + text, err
+}
+
+// A skill whose text was edited, as a release that changed its prompt would.
+type harnessHeadsEditedSkill struct {
+	harnessHeadsSkill
+}
+
+// See HarnessSkill.
+func (self harnessHeadsEditedSkill) Text(profile HarnessProfile) (string, error) {
+	text, err := self.harnessHeadsSkill.Text(profile)
+	return "Name the file you changed.\n" + text, err
 }
 
 // A tool whose description lists names in a map's order, as a release that built a tool list from a map would.
