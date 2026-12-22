@@ -124,12 +124,12 @@ func (self *fileEvsTarget) authorize(ctx context.Context, name string, write boo
 	return client.Repo(self.repoId), relative, nil
 }
 
-// An offline holder can leave a waiting checkpoint. A refusal cannot.
+// A store that can't be reached, a holder's device or the hosted one, can leave a waiting checkpoint. A refusal of the
+// store's own cannot.
 func fileEvsEditError(err error) error {
-	var offline *EvsHolderOfflineError
 	var conflict *EvsPathConflictError
 	switch {
-	case errors.As(err, &offline):
+	case harnessStoreAway(err):
 		return ErrFileHostAway
 	case errors.Is(err, ErrEvsPathMoved), errors.As(err, &conflict):
 		return ErrFileVersionChanged
