@@ -137,6 +137,17 @@ func (self *RunAsker) clone() *RunAsker {
 	return &cloned
 }
 
+// The name sidecar's own Harness writes to new run files and records.
+const HarnessRunHarnessName = "ur"
+
+// The name carried by older run files and signed coverage.
+const legacyHarnessRunName = "ur-harness"
+
+// Matches the two names sidecar's own Harness has written to records. Callers verify provenance separately.
+func IsNativeHarnessRunName(name string) bool {
+	return name == HarnessRunHarnessName || name == legacyHarnessRunName
+}
+
 // §16.6's run file, with the harness process's identity (MCP.md's reading 6). Local only: none of it is shown or
 // leaves the device.
 type RunFile struct {
@@ -181,6 +192,38 @@ type RunFile struct {
 	// For sidecar's Harness run as a connected harness's subagent (DESIGN-MCP.md §51.11), the session that asked: its
 	// agent, its harness and its run, so the run's history reads as any other's. Nil for every other run.
 	Asker *RunAsker `json:"asker,omitempty"`
+}
+
+// A run's counts, zero for nothing yet.
+type RunFileCounts struct {
+	// Each tier and linked once, ascending.
+	Finds     []RunFindCount `json:"finds,omitempty"`
+	Opens     uint64         `json:"opens,omitempty"`
+	Saves     uint64         `json:"saves,omitempty"`
+	Merges    uint64         `json:"merges,omitempty"`
+	Conflicts uint64         `json:"conflicts,omitempty"`
+	Drafts    uint64         `json:"drafts,omitempty"`
+	Exports   uint64         `json:"exports,omitempty"`
+}
+
+// The finds of one tier.
+type RunFindCount struct {
+	// How the first result's name matched: 6 the whole path, 5 the name, 4 its start, 3 words in it, 2 a part of it, 1
+	// the characters in order; 0 a pattern's match, one by history alone, or no result.
+	Tier uint32 `json:"tier"`
+	// Whether a link from history served one of the results.
+	Linked bool   `json:"linked,omitempty"`
+	Count  uint64 `json:"count"`
+}
+
+// A copy that shares no find with the original; nil for nil.
+func (self *RunFileCounts) clone() *RunFileCounts {
+	if self == nil {
+		return nil
+	}
+	cloned := *self
+	cloned.Finds = slices.Clone(self.Finds)
+	return &cloned
 }
 
 // A deep copy.

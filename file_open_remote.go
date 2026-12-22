@@ -114,6 +114,7 @@ func (self *Sidecar) fileHostArgs(args FileOpenArgs) FileOpenArgs {
 // Says which host is away, by the name the person gave it (§39.18).
 type fileHostAwayError struct{ name string }
 
+// Names the host that is offline.
 func (self *fileHostAwayError) Error() string { return self.name + " is offline" }
 
 // Still the one condition every caller asks for.

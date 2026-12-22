@@ -1394,11 +1394,11 @@ func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 	var summary *AgentSummary
 	switch {
 	case outcome.Mechanical:
-		runId := Id{}
-		if run := agent.Run(); run != nil {
-			runId = run.Id()
+		var facts *AgentSummaryFactSet
+		if teller, ok := agent.(AgentSummaryFacts); ok {
+			facts = teller.SummaryFacts()
 		}
-		summary = clock.MechanicalSummary(agentsRunSummaryFacts(agent.Id(), runId))
+		summary = clock.MechanicalSummary(facts)
 	case outcome.Remind:
 		agent.Steer(AgentSummaryReminderText)
 	}

@@ -543,6 +543,7 @@ type gkmFlowLock struct {
 	holder chan struct{}
 }
 
+// The lock's one place, made at its first use, so that a zero lock works.
 func (self *gkmFlowLock) place() chan struct{} {
 	self.once.Do(func() { self.holder = make(chan struct{}, 1) })
 	return self.holder

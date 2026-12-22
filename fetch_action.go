@@ -42,6 +42,9 @@ type FetchUnlistedUrlActionArgs struct {
 	TaintReasons []RunTaintReason
 	// The daemon's credentials, which field 70's secret rule reads; nil holds it.
 	Secrets SafetySecretMatcher
+	// The request would carry a value the person redacted, put back in place of its marker (§37.8): it holds field 70's
+	// secret rule, so a person decides, whatever the check says. Url shows the marker, which no pattern finds.
+	Fills bool
 	// Nil takes DefaultSafetySettings.
 	Safety *SafetySettings
 }
@@ -75,6 +78,7 @@ func FetchUnlistedUrlAction(args *FetchUnlistedUrlActionArgs) (*StoredCanonicalA
 	action.Auto = SafetyAutoFields(SidecarActionFetchUnlistedUrl, &SafetyAutoFacts{
 		Text:    args.Url,
 		Secrets: args.Secrets,
+		Fills:   args.Fills,
 	}, args.Safety)
 	return NewCanonicalAction(action)
 }
