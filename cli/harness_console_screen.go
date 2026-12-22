@@ -32,6 +32,9 @@ type urHarnessLiveScreen struct {
 	templates      *urTemplateConsole
 	skills         *urSkillConsole
 	templateClosed bool
+	// The providers' questions as last read, and whether the person is looking at what Stop using would move.
+	overruns        *sidecar.ComputeOverrunsView
+	overrunStopping bool
 }
 
 // A row must match the live request or agent as well as the action. Its displayed text is never a command.
@@ -53,6 +56,14 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 		pending = fmt.Sprintf("question:%s:%d", request.Id, len(view.questions.answers))
 		input.frame.needsYouCount++
 	}
+	// a provider's question waits in the pill and never takes the keys from what the person is typing
+	quiet := pending == ""
+	if _, question := self.overrunPending(); question != "" {
+		input.frame.needsYouCount += len(urHarnessOverrunsOpen(self.overruns))
+		if quiet {
+			pending = question
+		}
+	}
 	input.frame.running = view.running
 	input.pills = nil
 	for _, name := range []string{"Session", "Model", "Harness", "Agents", "Balance"} {
@@ -72,7 +83,8 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 	}
 	if pending != self.pending {
 		self.pending = pending
-		if pending != "" {
+		self.overrunStopping = false
+		if pending != "" && !quiet {
 			if self.templates != nil || self.skills != nil {
 				self.skills = nil
 				self.templates = nil
