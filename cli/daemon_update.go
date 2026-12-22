@@ -12,6 +12,7 @@
 //	          RestartTimeout, 24 h, has passed, whatever is open. A rollback before then is a change back, and nothing
 //	          restarts
 //	now       `ur update --restart now`'s time in the person's state, after this daemon started, restarts it at once
+//	calls     however it ends, the daemon first lets the gateway's calls in flight end (DESIGN-COMPUTE §8.5)
 //	how       a unit-run daemon asks its unit to restart it (unit.go's unitRestartCommand), and where that cannot run it
 //	          ends with an error, which its unit's Restart=on-failure starts again; an auto-spawned daemon ends, and the
 //	          next ur that needs one spawns the new release; a daemon run by hand says once that it keeps its release
@@ -219,9 +220,10 @@ type urDaemonUpdateRun struct {
 }
 
 // Starts the update job of runUrDaemon's daemon: the root's quiet and each hosted Harness's runs, beside the model pulls,
-// decide its idle minute, and a restart closes the daemon. None for an ephemeral daemon, whose state is in memory.
+// decide its idle minute, and a restart closes the daemon once drain has let the gateway's calls in flight end. None for
+// an ephemeral daemon, whose state is in memory.
 func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon, localInference *urLocalInference,
-	unit bool, autoSpawned bool, ephemeral bool, log sidecar.Logger) *urDaemonUpdateRun {
+	drain func(ctx context.Context), unit bool, autoSpawned bool, ephemeral bool, log sidecar.Logger) *urDaemonUpdateRun {
 	running := &urDaemonUpdateRun{}
 	if ephemeral {
 		return running
@@ -239,6 +241,7 @@ func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon
 				defer running.stateLock.Unlock()
 				running.stopErr = err
 			}()
+			drain(ctx)
 			daemon.Close()
 		},
 		Run: urUpdateRunCommand,

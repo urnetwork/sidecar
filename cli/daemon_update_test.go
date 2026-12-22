@@ -294,9 +294,30 @@ func TestUpdateDaemonJobEndsAnAutoSpawnedDaemon(t *testing.T) {
 	cli, _, _ := newTestUrCli("")
 	cli.settings.Update = world.settings
 	cli.updateHost = world.host
-	update := startUrDaemonUpdate(context.Background(), cli, daemon, nil, false, true, false, sidecar.NewNoopLogger())
+	// a gateway call in flight, which the restart lets end before it closes the daemon
+	draining, drained := make(chan struct{}), make(chan struct{})
+	update := startUrDaemonUpdate(context.Background(), cli, daemon, nil, func(ctx context.Context) {
+		close(draining)
+		select {
+		case <-drained:
+		case <-ctx.Done():
+		}
+	}, false, true, false, sidecar.NewNoopLogger())
 	defer update.stop()
 	world.installScript(testUpdateNew)
+	select {
+	case <-draining:
+	case <-time.After(10 * time.Second):
+		daemon.Close()
+		<-ran
+		t.Fatal("the restart did not wait for the gateway's calls")
+	}
+	select {
+	case err := <-ran:
+		t.Fatalf("the daemon ended with a call in flight: %v", err)
+	default:
+	}
+	close(drained)
 	select {
 	case err := <-ran:
 		if err != nil || update.exitErr() != nil {

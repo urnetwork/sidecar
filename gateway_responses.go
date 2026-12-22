@@ -114,6 +114,8 @@ type GatewayFronts struct {
 	stateLock sync.Mutex
 	recorder  GatewayRecorder
 	draining  bool
+	// when a planned restart stops waiting for the calls running, which its first Drain sets
+	drainBy time.Time
 	// calls whose producers run, which a planned restart waits on
 	running        int
 	runningChanged chan struct{}
@@ -211,16 +213,21 @@ func (self *GatewayFronts) HostedSearch() *GatewayHostedSearch {
 
 // A planned restart (§8.5's crash paragraph): new calls are refused 503 with BusyRetryAfter, and this waits for the
 // calls running, up to GatewaySettings.PlannedRestartWait or ctx's end, answering how many still ran. The fronts serve
-// nothing new after.
+// nothing new after. A restart has one wait: a later Drain waits out what is left of the first's, and none once ctx
+// ended it.
 func (self *GatewayFronts) Drain(ctx context.Context) int {
-	func() {
+	now := self.clock.Now()
+	left := func() time.Duration {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.draining = true
+		if !self.draining {
+			self.draining, self.drainBy = true, now.Add(self.settings.PlannedRestartWait)
+		}
+		return self.drainBy.Sub(now)
 	}()
 	var deadline <-chan time.Time
-	if 0 < self.settings.PlannedRestartWait {
-		deadline = self.clock.After(self.settings.PlannedRestartWait)
+	if 0 < left {
+		deadline = self.clock.After(left)
 	}
 	for {
 		running, changed := func() (int, chan struct{}) {
@@ -236,6 +243,11 @@ func (self *GatewayFronts) Drain(ctx context.Context) int {
 		case <-deadline:
 			return running
 		case <-ctx.Done():
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				self.drainBy = now
+			}()
 			return running
 		}
 	}
