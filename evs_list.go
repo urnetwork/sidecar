@@ -81,7 +81,7 @@ func (self *EvsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 }
 
 // List's reading, past the listeners kind's refusal of a generic view, for a caller that takes no listed entry as a
-// verified slot (listeners_merge.go).
+// verified slot (listeners_repo_file.go).
 func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {

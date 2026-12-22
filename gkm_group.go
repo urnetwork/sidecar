@@ -535,12 +535,54 @@ func (self *GkmGroupClient) waitUntil(ctx context.Context, at time.Time) error {
 	return ctx.Err()
 }
 
+// The lock of a group's flows. A flow holds it for as long as gkm takes to answer, so a caller with a limit of its own
+// takes it with that limit (LockWithin). The zero value is unlocked.
+type gkmFlowLock struct {
+	once sync.Once
+	// one place: a value stands in it while the lock is held
+	holder chan struct{}
+}
+
+func (self *gkmFlowLock) place() chan struct{} {
+	self.once.Do(func() { self.holder = make(chan struct{}, 1) })
+	return self.holder
+}
+
+// Takes the lock, waiting for its holder.
+func (self *gkmFlowLock) Lock() {
+	self.place() <- struct{}{}
+}
+
+// Takes the lock unless ctx ends first, whose error it then answers. A lock that is free is taken whatever ctx says.
+func (self *gkmFlowLock) LockWithin(ctx context.Context) error {
+	select {
+	case self.place() <- struct{}{}:
+		return nil
+	default:
+	}
+	select {
+	case self.place() <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Gives the lock back. Panics when nothing holds it.
+func (self *gkmFlowLock) Unlock() {
+	select {
+	case <-self.place():
+	default:
+		panic("a group's flow lock released with no holder")
+	}
+}
+
 // One repo's group as this sidecar drives it. One flow runs at a time.
 type gkmGroupManager struct {
 	client *GkmGroupClient
 	repoId Id
 	// held across a flow and its I/O; never taken under the client's stateLock
-	flowLock sync.Mutex
+	flowLock gkmFlowLock
 	// serializes held key reads with a shred and publishing the result of a recovery anchor
 	keyReadLock sync.RWMutex
 }

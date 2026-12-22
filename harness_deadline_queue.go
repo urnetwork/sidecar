@@ -29,12 +29,35 @@ func (self *harnessWorkRank) ahead(other *harnessWorkRank) bool {
 	return self.critical && !other.critical
 }
 
+// Whether the work in hand is the later pass's: the first pass is delivered, the agent is a later step's own, or every
+// step under way is a later one, which a weak model may take first (§42.14).
+func (self *harnessAgent) laterWork(reading HarnessDeadline) bool {
+	if self.spec != nil && self.spec.laterStep || !reading.FirstReady.IsZero() {
+		return true
+	}
+	if reading.Revision == 0 || self.run == nil {
+		return false
+	}
+	plan, _ := self.run.work.deadlinePlan()
+	if plan == nil {
+		return false
+	}
+	first, later := false, false
+	for _, step := range plan.Steps {
+		if step.State == AgentWorkDoing {
+			later = later || step.Pass == AgentWorkLater
+			first = first || step.Pass != AgentWorkLater
+		}
+	}
+	return later && !first
+}
+
 // Slack uses time left less the unsatisfied path. A child inherits the
 // position of its parent's step even when its own first pass is still open.
 func (self *harnessAgent) workRank() *harnessWorkRank {
 	now := self.harness.clock.Now()
 	reading := self.deadlineSnapshot(now)
-	rank := &harnessWorkRank{later: self.spec != nil && self.spec.laterStep || !reading.FirstReady.IsZero(), slack: time.Duration(1<<63 - 1)}
+	rank := &harnessWorkRank{later: self.laterWork(reading), slack: time.Duration(1<<63 - 1)}
 	if self.parent != nil && self.step != nil {
 		plan, _ := self.parent.run.work.deadlinePlan()
 		if plan != nil {
