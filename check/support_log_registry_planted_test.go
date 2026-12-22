@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/sidecartest/supportregistry"
 )
 
 const plantedSupportLogCommon = `version: 2
@@ -48,9 +50,9 @@ codes:
 func plantSupportLogParts(t *testing.T, daemon string, app string) *fixture {
 	t.Helper()
 	fixture := newFixture(t)
-	fixture.write(supportLogCommonPath, plantedSupportLogCommon)
-	fixture.write(supportLogRegistryPath+"/daemon.yml", daemon)
-	fixture.write(supportLogRegistryPath+"/app.yml", app)
+	fixture.write(supportregistry.CommonPath, plantedSupportLogCommon)
+	fixture.write(supportregistry.Path+"/daemon.yml", daemon)
+	fixture.write(supportregistry.Path+"/app.yml", app)
 	return fixture
 }
 
@@ -108,25 +110,25 @@ func TestSupportLogRegistryFailsOnAPlantedStaleGeneratedFile(t *testing.T) {
 	fixture := plantSupportLogParts(t, plantedSupportLogDaemon, plantedSupportLogApp)
 	repository := fixture.open()
 	wantFindings(t, repository.supportLogGeneratedFindings(true))
-	fixture.write(supportLogGeneratedComponentPath("app"), "package sidecar\n")
-	wantFindings(t, repository.supportLogRegistryFindings(), "support_log_registry_app.go is not what support/registry generates")
+	fixture.write(supportregistry.GeneratedComponentPath("app"), "package sidecar\n")
+	wantFindings(t, repository.supportLogGeneratedFindings(false), "support_log_registry_app.go is not what support/registry generates")
 }
 
 func TestSupportLogRegistryFailsOnAGeneratedFileWithoutItsRegistry(t *testing.T) {
 	fixture := newFixture(t)
-	fixture.write(supportLogGeneratedComponentPath("app"), "package sidecar\n")
-	wantFindings(t, fixture.open().supportLogRegistryFindings(), "generated support log code exists without support/registry")
+	fixture.write(supportregistry.GeneratedComponentPath("app"), "package sidecar\n")
+	wantFindings(t, fixture.open().supportLogGeneratedFindings(false), "generated support log code exists without support/registry")
 }
 
 func TestSupportLogGeneratedNamesMatchTheAnalyzers(t *testing.T) {
 	fixture := plantSupportLogParts(t, plantedSupportLogDaemon, plantedSupportLogApp)
 	registry, findings := fixture.open().supportLogRegistry()
 	wantFindings(t, findings)
-	generated, err := generateSupportLogRegistry(registry)
+	generated, err := supportregistry.Generate(registry)
 	if err != nil {
 		t.Fatal(err)
 	}
-	words := strings.Join(strings.Fields(string(generated[supportLogGeneratedComponentPath("daemon")])), " ")
+	words := strings.Join(strings.Fields(string(generated[supportregistry.GeneratedComponentPath("daemon")])), " ")
 	for _, name := range []string{"SupportLogCodeDaemonStarted SupportLogCode = 1002", "func SupportLogFieldRun(id []byte) SupportLogField", "SupportLogStopReasonIdle SupportLogStopReason = 1004"} {
 		if !strings.Contains(words, name) {
 			t.Errorf("the generated file lacks %q", name)
@@ -141,25 +143,25 @@ func TestSupportLogRegistryVersionsAddWithoutRewritingOtherParts(t *testing.T) {
 		t.Helper()
 		registry, findings := repository.supportLogRegistry()
 		wantFindings(t, findings)
-		if version := registry.version(); version != wantVersion {
+		if version := registry.Version(); version != wantVersion {
 			t.Fatalf("registry version = %d, want %d", version, wantVersion)
 		}
 		wantFindings(t, repository.supportLogGeneratedFindings(true))
 		files := map[string][]byte{}
-		for _, name := range registry.generatedPaths() {
+		for _, name := range registry.GeneratedPaths() {
 			data, err := os.ReadFile(filepath.Join(repository.moduleDirectory, name))
 			if err != nil {
 				t.Fatal(err)
 			}
 			files[name] = data
 		}
-		wantFindings(t, repository.supportLogRegistryFindings())
+		wantFindings(t, repository.supportLogGeneratedFindings(false))
 		return files
 	}
 	compare := func(previous map[string][]byte, current map[string][]byte, component string) {
 		t.Helper()
 		for name, data := range previous {
-			if changed := !bytes.Equal(data, current[name]); changed != (name == supportLogGeneratedComponentPath(component)) {
+			if changed := !bytes.Equal(data, current[name]); changed != (name == supportregistry.GeneratedComponentPath(component)) {
 				t.Errorf("%s changed = %t after editing %s", name, changed, component)
 			}
 		}
@@ -167,21 +169,21 @@ func TestSupportLogRegistryVersionsAddWithoutRewritingOtherParts(t *testing.T) {
 	original := read(6)
 	daemon := strings.Replace(plantedSupportLogDaemon, "version: 3", "version: 4", 1) +
 		"  - {code: waiting, number: 1006, severity: info}\n"
-	fixture.write(supportLogRegistryPath+"/daemon.yml", daemon)
+	fixture.write(supportregistry.Path+"/daemon.yml", daemon)
 	afterDaemon := read(7)
 	compare(original, afterDaemon, "daemon")
 	app := strings.Replace(plantedSupportLogApp, "version: 1", "version: 2", 1) +
 		"  - {code: waiting, number: 2001, severity: info}\n"
-	fixture.write(supportLogRegistryPath+"/app.yml", app)
+	fixture.write(supportregistry.Path+"/app.yml", app)
 	afterBoth := read(8)
 	compare(afterDaemon, afterBoth, "app")
 
 	reversed := plantSupportLogParts(t, plantedSupportLogDaemon, app)
 	wantFindings(t, reversed.open().supportLogGeneratedFindings(true))
-	reversed.write(supportLogRegistryPath+"/daemon.yml", daemon)
+	reversed.write(supportregistry.Path+"/daemon.yml", daemon)
 	registry, findings := reversed.open().supportLogRegistry()
 	wantFindings(t, findings)
-	generated, err := generateSupportLogRegistry(registry)
+	generated, err := supportregistry.Generate(registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,10 +194,10 @@ func TestSupportLogRegistryVersionsAddWithoutRewritingOtherParts(t *testing.T) {
 
 func TestSupportLogRegistryRefusesLegacyBucketChanges(t *testing.T) {
 	fixture := plantSupportLogParts(t, plantedSupportLogDaemon, plantedSupportLogApp)
-	fixture.write(supportLogLegacyPath, plantedSupportLogCommon)
+	fixture.write(supportregistry.LegacyPath, plantedSupportLogCommon)
 	edited := strings.Replace(plantedSupportLogCommon, "max: 999", "max: 1999", 1)
 	edited = strings.Replace(edited, "size:\n    - {label: \"0\", max: 0}", "size:\n    - {label: \"empty\", max: 0}", 1)
-	fixture.write(supportLogCommonPath, edited)
+	fixture.write(supportregistry.CommonPath, edited)
 	_, findings := fixture.open().supportLogRegistry()
 	wantFindings(t, findings, "duration buckets must keep their version 2 positions, labels and bounds",
 		"size buckets must keep their version 2 positions, labels and bounds")
@@ -203,8 +205,8 @@ func TestSupportLogRegistryRefusesLegacyBucketChanges(t *testing.T) {
 
 func TestSupportLogRegistryRefusesAVersionBelowItsLegacyCommonVersion(t *testing.T) {
 	fixture := plantSupportLogParts(t, plantedSupportLogDaemon, plantedSupportLogApp)
-	fixture.write(supportLogLegacyPath, plantedSupportLogCommon)
-	fixture.write(supportLogCommonPath, strings.Replace(plantedSupportLogCommon, "version: 2", "version: 1", 1))
+	fixture.write(supportregistry.LegacyPath, plantedSupportLogCommon)
+	fixture.write(supportregistry.CommonPath, strings.Replace(plantedSupportLogCommon, "version: 2", "version: 1", 1))
 	_, findings := fixture.open().supportLogRegistry()
 	wantFindings(t, findings, "common registry version 1 must keep at least version 2")
 }
@@ -212,9 +214,9 @@ func TestSupportLogRegistryRefusesAVersionBelowItsLegacyCommonVersion(t *testing
 func TestSupportLogRegistryRefusesReservedGoFilenames(t *testing.T) {
 	fixture := plantSupportLogParts(t, plantedSupportLogDaemon, plantedSupportLogApp)
 	common := strings.Replace(plantedSupportLogCommon, "fields:\n", "  - {name: test, number: 3}\n  - {name: bridge_linux, number: 4}\nfields:\n", 1)
-	fixture.write(supportLogCommonPath, common)
-	fixture.write(supportLogRegistryPath+"/test.yml", "version: 1\n")
-	fixture.write(supportLogRegistryPath+"/bridge_linux.yml", "version: 1\n")
+	fixture.write(supportregistry.CommonPath, common)
+	fixture.write(supportregistry.Path+"/test.yml", "version: 1\n")
+	fixture.write(supportregistry.Path+"/bridge_linux.yml", "version: 1\n")
 	const handwritten = "package sidecar\n"
 	fixture.write("support_log_registry_test.go", handwritten)
 	repository := fixture.open()
@@ -232,7 +234,7 @@ func TestSupportLogRegenerationRefusesUnownedOutputDestinations(t *testing.T) {
 	for _, symlink := range []bool{false, true} {
 		fixture := plantSupportLogParts(t, plantedSupportLogDaemon, plantedSupportLogApp)
 		repository := fixture.open()
-		output := supportLogGeneratedComponentPath("daemon")
+		output := supportregistry.GeneratedComponentPath("daemon")
 		target := output
 		finding := output + " does not belong to the support log registry generator"
 		if symlink {
@@ -248,7 +250,7 @@ func TestSupportLogRegenerationRefusesUnownedOutputDestinations(t *testing.T) {
 		if err != nil || string(have) != handwritten {
 			t.Fatalf("regeneration changed %s: %v", target, err)
 		}
-		if _, err := os.Lstat(filepath.Join(repository.moduleDirectory, supportLogGeneratedPath)); !os.IsNotExist(err) {
+		if _, err := os.Lstat(filepath.Join(repository.moduleDirectory, supportregistry.GeneratedPath)); !os.IsNotExist(err) {
 			t.Fatalf("regeneration wrote a file before finishing preflight: %v", err)
 		}
 	}

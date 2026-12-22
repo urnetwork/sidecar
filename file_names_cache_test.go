@@ -1,0 +1,177 @@
+//go:build !js && !ios_extension && !sidecar_http
+
+// What a device that holds a part of its network's names keeps, puts away and says it did not search.
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// One partition of byteCount bytes in store, answering its key.
+func writeTestFileNames(t *testing.T, store SidecarStore, byteCount int) string {
+	t.Helper()
+	key := fileNamesCacheKey(NewId(), NewId())
+	if err := evsCacheWriteBytes(store, key, make([]byte, byteCount)); err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+// The partitions store holds.
+func readTestFileNames(t *testing.T, store SidecarStore) []string {
+	t.Helper()
+	entries, err := store.List("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{}
+	for _, entry := range entries {
+		if len(entry.Name) == sha256.Size*2 {
+			keys = append(keys, entry.Name)
+		}
+	}
+	return keys
+}
+
+// A full cache keeps the repos opened or searched most recently and puts the rest away, however often a find of every
+// repo fetched them. One that is used again comes back in, and the least recent goes.
+func TestFileNamesCacheKeepsTheMostRecentRepos(t *testing.T) {
+	store := newEvsTestStore(t)
+	oldest, searched, opened := writeTestFileNames(t, store, 4000), writeTestFileNames(t, store, 4000), writeTestFileNames(t, store, 4000)
+	entries, err := store.List("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := 2 * entries[0].ByteCount
+	if err := evsCacheWriteJson(store, fileNamesShelfName, &fileNamesShelf{SearchedMs: map[string]int64{searched: 200}}); err != nil {
+		t.Fatal(err)
+	}
+	openedMs := map[string]int64{oldest: 100, opened: 300}
+	trimFileNamesCache(store, openedMs, room, 400)
+	keys := readTestFileNames(t, store)
+	shelf := readFileNamesShelf(store)
+	if len(keys) != 2 || !slices.Contains(keys, searched) || !slices.Contains(keys, opened) || len(shelf.AwayMs) != 1 || shelf.AwayMs[oldest] != 400 {
+		t.Fatalf("the cache kept %v and put away %v", keys, shelf.AwayMs)
+	}
+
+	// the person opens the oldest again, and a find fetches it
+	openedMs[oldest] = 500
+	if err := evsCacheWriteBytes(store, oldest, make([]byte, 4000)); err != nil {
+		t.Fatal(err)
+	}
+	trimFileNamesCache(store, openedMs, room, 600)
+	keys, shelf = readTestFileNames(t, store), readFileNamesShelf(store)
+	if len(keys) != 2 || !slices.Contains(keys, oldest) || !slices.Contains(keys, opened) || len(shelf.AwayMs) != 1 || shelf.AwayMs[searched] != 600 {
+		t.Fatalf("after the oldest was opened the cache kept %v and put away %v", keys, shelf.AwayMs)
+	}
+}
+
+// A phone and a browser keep 32 MiB of names and say which device lacks the rest. Every other device keeps them all.
+func TestNamesCacheSettings(t *testing.T) {
+	if settings := DefaultEvsSettings(); settings.NamesCacheByteCount != 0 || settings.NamesCacheWhere != "" {
+		t.Fatalf("a daemon keeps %d bytes of names %q", settings.NamesCacheByteCount, settings.NamesCacheWhere)
+	}
+	for where, apply := range map[string]func(*EvsSettings){"on this phone": ApplyMobileEvsSettings, "in this browser": ApplyWorkerEvsSettings} {
+		settings := DefaultEvsSettings()
+		apply(settings)
+		if settings.NamesCacheByteCount != 32*1024*1024 || settings.NamesCacheWhere != where {
+			t.Fatalf("a device keeps %d bytes of names %q, want 32 MiB %s", settings.NamesCacheByteCount, settings.NamesCacheWhere, where)
+		}
+	}
+}
+
+// A find of every repo passes over the names this device put away and says so in one line. Search more, or naming the
+// repo, reads them, and notes the repo as searched first.
+func TestFileFindSaysWhatItDidNotSearch(t *testing.T) {
+	heldUrl, awayUrl := (&GitRemoteUrl{Network: "acme", RepoId: NewId()}).String(), (&GitRemoteUrl{Network: "acme", RepoId: NewId()}).String()
+	var calls []string
+	repo := func(url, name string, away bool) *FileFindRepo {
+		return &FileFindRepo{Remote: EvsRepoRemote{Url: url}, Allow: func(string) bool { return true },
+			Names: func(context.Context, []byte, bool) (*FileNames, error) {
+				calls = append(calls, "read "+name)
+				return &FileNames{Files: []*FileName{{Path: name, Kind: "file"}}}, nil
+			},
+			Away: func(context.Context, []byte) string {
+				if away {
+					return "on this phone"
+				}
+				return ""
+			},
+			Searched: func(context.Context, []byte) { calls = append(calls, "searched "+name) }}
+	}
+	repos := []*FileFindRepo{repo(heldUrl, "held.md", false), repo(awayUrl, "away.md", true), repo((&GitRemoteUrl{Network: "acme", RepoId: NewId()}).String(), "other.md", true)}
+	find := func(args FileFindArgs) (paths []string, coverage string) {
+		t.Helper()
+		calls = nil
+		out, err := FindRepoFiles(t.Context(), args, repos, time.Unix(0, 0), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range out.Files {
+			paths = append(paths, file.Path)
+		}
+		return paths, strings.Join(out.Coverage, "\n")
+	}
+	if paths, coverage := find(FileFindArgs{Pattern: "*.md"}); !slices.Equal(paths, []string{heldUrl + "/held.md"}) || coverage != "2 repos not searched on this phone: Search more" || !slices.Equal(calls, []string{"read held.md"}) {
+		t.Fatalf("a find gave %v, %q after %v", paths, coverage, calls)
+	}
+	if paths, coverage := find(FileFindArgs{Pattern: "*.md", More: true}); len(paths) != 3 || coverage != "" ||
+		!slices.Equal(calls, []string{"read held.md", "searched away.md", "read away.md", "searched other.md", "read other.md"}) {
+		t.Fatalf("Search more gave %v, %q after %v", paths, coverage, calls)
+	}
+	if paths, coverage := find(FileFindArgs{Pattern: "*.md", Path: awayUrl}); !slices.Equal(paths, []string{awayUrl + "/away.md"}) || coverage != "" || !slices.Equal(calls, []string{"searched away.md", "read away.md"}) {
+		t.Fatalf("a find in the repo gave %v, %q after %v", paths, coverage, calls)
+	}
+}
+
+// Offline, one line says when each repo's names were last known current, and which hosts were not asked. The find waits
+// for the store once, and takes the other repos' names from the device.
+func TestFileFindOfflineLine(t *testing.T) {
+	now := time.Date(2026, 12, 14, 15, 30, 0, 0, time.UTC)
+	repos, asked := []*FileFindRepo{}, 0
+	for _, held := range []struct{ name, since string }{{"notes", "09:10"}, {"app", "14:02"}} {
+		names := func() (*FileNames, error) {
+			return &FileNames{Files: []*FileName{{Path: "report.md", Kind: "file"}}, Coverage: "offline, last pin 3 (1h28m0s old)", OfflineSince: held.since}, nil
+		}
+		repos = append(repos, &FileFindRepo{Remote: EvsRepoRemote{Url: "ur://acme/" + held.name}, Allow: func(string) bool { return true },
+			Names: func(context.Context, []byte, bool) (*FileNames, error) {
+				asked++
+				return names()
+			},
+			Held: func(context.Context, []byte) (*FileNames, error) { return names() }})
+	}
+	out, err := FindRepoFiles(t.Context(), FileFindArgs{Query: "report"}, repos, now, false)
+	if err != nil || len(out.Files) != 2 || asked != 1 {
+		t.Fatalf("offline %+v, %v after the store was asked %d times", out, err, asked)
+	}
+	const line = "Offline: ur://acme/app as of 14:02, ur://acme/notes as of 09:10"
+	if !slices.Equal(out.Coverage, []string{line}) {
+		t.Fatalf("offline the find says %q", out.Coverage)
+	}
+	if coverage := fileHostsCoverage(out.Coverage, []string{"build1"}); !slices.Equal(coverage, []string{line + "; build1 not searched"}) || !slices.Equal(out.Coverage, []string{line}) {
+		t.Fatalf("offline with a host the find says %q", coverage)
+	}
+	if coverage := fileHostsCoverage(nil, []string{"build1", "build2"}); !slices.Equal(coverage, []string{"build1, build2 not searched"}) {
+		t.Fatalf("online with hosts the find says %q", coverage)
+	}
+	for _, moment := range []struct {
+		at   time.Time
+		want string
+	}{
+		{at: now.Add(-88 * time.Minute), want: "14:02"}, {at: now.AddDate(0, 0, -1), want: "Dec 13 15:30"}, {at: now.AddDate(-1, 0, 0), want: "Dec 14, 2025 15:30"},
+	} {
+		if text := fileAsOf(moment.at, now); text != moment.want {
+			t.Fatalf("%v reads as %q, want %q", moment.at, text, moment.want)
+		}
+	}
+	for withheld, want := range []string{"", "1 file from an untrusted writer withheld", "2 files from untrusted writers withheld"} {
+		if text := (&FileFindResult{Withheld: withheld}).WithheldLine(); text != want {
+			t.Fatalf("%d withheld files read as %q", withheld, text)
+		}
+	}
+}
