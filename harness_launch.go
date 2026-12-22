@@ -118,6 +118,8 @@ type HarnessLaunchSpec struct {
 	// Internal only, set by the parent after creating an enclave copy.
 	attemptDir  string
 	attemptTest string
+	// Internal only, the plan's step this launch is of.
+	place *harnessStepPlace
 	// A closed answer schema from the parent. Empty requests ordinary text.
 	AnswerSchema json.RawMessage
 	Intent       json.RawMessage
@@ -450,7 +452,7 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	childSpec := &HarnessAgentSpec{laterStep: later, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
-		reader: reader, step: step, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
+		reader: reader, step: step, place: spec.place, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
 		link:       &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
 		parentHead: parentHead,
 	})
@@ -471,7 +473,7 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	// the parent's tree names the child; the child's context never takes in the parent's
 	parentLink := NewHarnessPiLinkEntry(NewHarnessPiEntryId(), leaf, self.clock.Now(), &HarnessPiLink{To: "child",
 		AgentId: child.id, RunId: child.run.Id(), Place: HarnessLaunchWhereLocal})
-	if err := parent.journalWith(ctx, parentLink, nil, false, ""); err != nil {
+	if err := parent.journalChild(ctx, parentLink, spec); err != nil {
 		child.Close()
 		return nil, err
 	}
@@ -481,6 +483,15 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 		return nil, err
 	}
 	return child, nil
+}
+
+// Names a launched child in the tree. A step that moves starts beside the
+// parent's turn, whose path goes on from its own last node.
+func (self *harnessAgent) journalChild(ctx context.Context, entry *HarnessPiEntry, spec *HarnessLaunchSpec) error {
+	if spec.place != nil && len(spec.place.left) != 0 {
+		return self.appendJournalNode(ctx, entry, nil, false, "", nil)
+	}
+	return self.journalWith(ctx, entry, nil, false, "")
 }
 
 // The child as agent_spawned and agent_exited name it.

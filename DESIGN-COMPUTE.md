@@ -13798,6 +13798,11 @@ thinking  spare time goes to later work, or to competing attempts picked by chec
           57% of the cost (Danger of Overthinking)
 helpers   helping work writes only its own scratch, holds no key a pass-1 call holds, runs at the lowest
           priority (35.19), and its results are kept only if used
+on        in an enclave it warms the build cache beside a build; on the person's device, while an agent waits
+devices   for a model that runs elsewhere, it reads that agent's own workspace files into memory for the next
+          search, each file once, within the caps on bytes and entries; the bytes go nowhere, so the read adds
+          no taint or mark, and it runs no command; it takes only room that is free, never waits or displaces
+          other work, and is joined before the turn goes on
 idle      idle cores with ready work show on the meter as a bottleneck: "CPU 61% on 3 hosts · 5 cores idle
           with work ready"
 ```
@@ -13820,6 +13825,18 @@ lower     on battery below 30%, or at thermal state fair or worse, the target fa
           at critical, all its work pauses but the step the person waits on (Apple)
 back      when the person comes back to a device that was running at the full target, its work drops to
           their level at once, and what it can't keep there moves to other hosts (Cilk-NOW)
+move      a plan's step under way moves once a call of it has waited for its device longer than the hold, 10 s,
+          whether for the person's return, the battery, heat or other load; only a step the scheduler could
+          place itself moves (35.16's gates: read-only, no workspace, no private mark), and it starts again
+          from its instructions, having written nothing; the other host's room is reserved first, taken from
+          nobody, and the step here stops before the next starts, so it never runs twice at once; with no room
+          elsewhere it stays and waits, and where the other host refuses it after all it runs on the device
+          that launched it
+once      a step moves at most once, a setting, never back to the host it left, and once the run has read
+          anything untrusted or private only home to the device that launched it; an agent the person wrote
+          to stays, as does a child an agent launched on a host by name, and an enclave keeps its work
+told      the device tells the step's own parent only that it keeps the child waiting, never the cause or that
+          someone is there
 full      hosts no one is at, enclaves, idle desktops and servers, run at the full target (Q-DUE-10)
 phones    a phone runs the Harness only in the foreground app (§20.7), under the OS's own rules, its engine
           taking one call at a time (§6.5)

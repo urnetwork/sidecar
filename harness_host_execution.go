@@ -24,6 +24,7 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 	if pool == nil {
 		return nil, nil
 	}
+	watched := func() {}
 	for id, source := range pool.sources {
 		if source.Local {
 			work.targets = []harnessHostTarget{{id: id}}
@@ -36,9 +37,11 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 			if source.Allowed(ctx) && !pool.measured(ctx, source) && ctx.Err() == nil {
 				return nil, nil
 			}
+			watched = self.watchHold(&work, source)
 			break
 		}
 	}
+	defer watched()
 	if len(work.targets) == 0 {
 		return nil, errors.New("no active local host")
 	}

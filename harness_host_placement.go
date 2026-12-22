@@ -52,6 +52,9 @@ type harnessHostWork struct {
 	bandwidth int64
 	threads   int
 	readAhead int64
+	// Takes room that is free now or none. It never waits, and nothing is
+	// stopped to make room for it.
+	optional bool
 	// The daemon's own call, whose memory its caps bound, so it needs no
 	// measured peak to run beside other work.
 	bounded bool
@@ -63,6 +66,7 @@ type harnessHostWork struct {
 // K-98 has one absolute deadline, including any number of sample changes.
 type harnessHostRequest struct {
 	work    harnessHostWork
+	asked   time.Time
 	until   time.Time
 	ordinal uint64
 }
@@ -431,7 +435,8 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 		return nil, errors.New("invalid host request")
 	}
 	held := work.held
-	request := &harnessHostRequest{work: work, until: self.clock.Now().Add(pool.settings.LocalityWait)}
+	asked := self.clock.Now()
+	request := &harnessHostRequest{work: work, asked: asked, until: asked.Add(pool.settings.LocalityWait)}
 	pool.stateLock.Lock()
 	pool.next++
 	request.ordinal = pool.next
@@ -455,6 +460,9 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 			// This optional optimization never queues a wait or displaces
 			// work. The active command can proceed with a cold cache.
 			return nil, errors.New("no spare capacity for cache hints")
+		}
+		if work.optional {
+			return nil, errors.New("no host has room now")
 		}
 		if held != nil {
 			if err := held(); err != nil {
@@ -564,7 +572,7 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 	}
 	answer := harnessHostAnswer{on: fmt.Sprintf("host %s: %s", host.source.SidecarId, fit.resource), locality: locality, behind: behind, changed: pool.changed}
 	var yield []context.CancelFunc
-	if !locality && work.readAhead == 0 {
+	if !locality && work.readAhead == 0 && !work.optional {
 		yield = pool.yieldWithLock(request, fit, now)
 	}
 	pool.stateLock.Unlock()

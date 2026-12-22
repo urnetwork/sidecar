@@ -504,6 +504,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		entry := node.Entry
+		if link := entry.Link(); link != nil && link.To == HarnessPiLinkChild {
+			// a step that moved names its new child beside a turn whose node may be older (harness_host_move.go), and a
+			// link holds nothing of the context
+			continue
+		}
 		if harnessQuestionStoppedEntry(entry) || harnessHumanInputEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
 			continue
 		}
