@@ -169,6 +169,30 @@ func TestAttachedDispatchReceipt(t *testing.T) {
 	}
 }
 
+// The adapter leaves as its task's signed start reaches the thread, so the
+// task reaches no harness. The asking device reads that the run failed, and no
+// later turn takes it again.
+func TestAttachedStartUndelivered(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	d.host.eligible = func(context.Context, *attachedVault, *AttachedHarnessRelay) error {
+		if d.card(t).started {
+			leave()
+		}
+		return nil
+	}
+	if task, err := d.host.Next(ctx, d.relay, "session", "hook", true); task != nil || err == nil {
+		t.Fatalf("an adapter that left was handed %+v, %v", task, err)
+	}
+	if card := d.card(t); !card.started || !card.finished() || card.Stopped != "failed" || card.Result != "" {
+		t.Fatalf("the undelivered run reads %+v", card)
+	}
+	if d.next(t, true) != nil || len(d.origins) != 1 {
+		t.Fatal("the undelivered task was taken again")
+	}
+}
+
 // A later permission supersedes the previous one. Only the live original
 // message may authorize one answer, and only before its exact deadline.
 func TestAttachedRelayPromptOnce(t *testing.T) {
