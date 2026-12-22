@@ -117,6 +117,8 @@ func TestHarnessOutcomeMissingReview(t *testing.T) {
 		{task: "Plan the week.", pass: true, review: failed(), want: "confirmed plan.yaml, files parse (plan.yaml). " + harnessReviewMissing},
 		{task: "Save the week in plan.yaml.", pass: true, review: failed(), want: "confirmed plan.yaml, files parse (plan.yaml). " + harnessReviewMissing},
 		{task: "Plan the week.", pass: true, review: harnessTextCall("PASS"), want: "confirmed plan.yaml, files parse (plan.yaml)"},
+		{task: "Save the week in plan.yaml.", pass: true, review: harnessTextCall(testRubricAnswer("days: 5", "days: 5", true)),
+			want: "confirmed plan.yaml, files parse (plan.yaml), verified 6 criteria against the cited evidence"},
 		{task: "Plan the week.", review: failed(), want: "confirmed plan.yaml, files parse (plan.yaml). " + harnessReviewMissing},
 		{task: "Save the week in plan.yaml.", review: failed(), want: "confirmed plan.yaml, files parse (plan.yaml). " + harnessReviewMissing},
 		{task: "Plan the week.", review: harnessTextCall("PASS"), want: "confirmed plan.yaml, files parse (plan.yaml)"},

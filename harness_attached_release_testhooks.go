@@ -25,20 +25,23 @@ type AttachedReleasePathForTest struct {
 // device and closes every device first. The table still has to parse as a
 // release's own would, with each pinned version accounting for all its paths.
 //
-// A path of a harness this release does not launch with stays closed, as a
-// live pass leaves it. OpenAttachedLaterReleaseForTest opens those too.
+// The release launches with every harness the named rows are of. Gemini CLI and
+// Copilot CLI join only after version 1 (CO-145), whose release
+// OpenAttachedLaunchReleaseForTest opens.
 func OpenAttachedReleaseForTest(t testing.TB, commit string, open ...AttachedReleasePathForTest) {
-	t.Helper()
-	openAttachedReleaseForTest(t, commit, false, open)
-}
-
-// The same for a release after version 1, which offers every harness the
-// named rows are of: Gemini CLI and Copilot CLI join there (CO-145).
-func OpenAttachedLaterReleaseForTest(t testing.TB, commit string, open ...AttachedReleasePathForTest) {
 	t.Helper()
 	openAttachedReleaseForTest(t, commit, true, open)
 }
 
+// The same for version 1, which launches with the harnesses it ships with: a
+// path of another one stays closed, as a live pass leaves it.
+func OpenAttachedLaunchReleaseForTest(t testing.TB, commit string, open ...AttachedReleasePathForTest) {
+	t.Helper()
+	openAttachedReleaseForTest(t, commit, false, open)
+}
+
+// Opens each path in open at commit until the test ends; with later, a harness version 1 does not launch with is launched
+// too.
 func openAttachedReleaseForTest(t testing.TB, commit string, later bool, open []AttachedReleasePathForTest) {
 	t.Helper()
 	if !testing.Testing() {

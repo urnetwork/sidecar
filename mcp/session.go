@@ -49,7 +49,9 @@ type McpSession struct {
 	// Guarded by the server’s attached bindings lock.
 	attachedClosed bool
 	attachedEnd    context.CancelFunc
-	attachedWriter *mcpStreamWriter
+	// why the session's project resolved to no network at its handshake, nil when it did (AttachedRefusals)
+	attachedUnselected *sidecar.DaemonNetworkError
+	attachedWriter     *mcpStreamWriter
 	// the relay's hello, PeerPid the daemon's own reading
 	hello sidecar.DaemonHello
 	// nil for none

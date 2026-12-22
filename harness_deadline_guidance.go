@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Strong-model guidance. The same hard limits apply without this paragraph.
@@ -129,6 +130,19 @@ func harnessCommandPassed(result *HarnessPiMessage) bool {
 	return !result.IsError() && json.Unmarshal(result.Details(), &ran) == nil && ran.ExitCode != nil && *ran.ExitCode == 0
 }
 
+// The files of the workspace that a step's own words name, as "Make `vendors.csv` from `vendors.md`" does two: each word
+// with a dot or a slash in it. A step need not list them again as what it makes.
+func harnessNamedFiles(title string) []string {
+	names := []string{}
+	for _, word := range strings.FieldsFunc(title, func(at rune) bool { return unicode.IsSpace(at) || strings.ContainsRune("`'\"()[]{}<>,;:", at) }) {
+		word = strings.TrimRight(word, ".!?")
+		if held, err := harnessWorkspacePath(word); err == nil && held != "." && word != "" && strings.ContainsAny(word, "./") {
+			names = append(names, held)
+		}
+	}
+	return names
+}
+
 // Count turns outside all open first-pass keys. Never turn a path, command
 // or step description supplied by the model into trusted steering text. The
 // reminder quotes the next step as the plan's own words.
@@ -144,6 +158,9 @@ func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage, result
 	checks, lint := false, false
 	for _, step := range plan.Steps {
 		for _, name := range step.Makes {
+			keys = append(keys, harnessWorkspaceKey(name, true))
+		}
+		for _, name := range harnessNamedFiles(step.Title) {
 			keys = append(keys, harnessWorkspaceKey(name, true))
 		}
 		checks = checks || harnessCheckStep.MatchString(step.Title)

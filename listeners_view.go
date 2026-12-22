@@ -1503,12 +1503,22 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 	if err != nil {
 		return Id{}, nil, err
 	}
-	listing, err := repo.List(ctx, &EvsReadArgs{Path: listenersFileDirectory})
+	reads, err := readListenersSlots(ctx, repo, self.settings, known)
+	if err != nil {
+		return Id{}, nil, err
+	}
+	return repoId, reads, nil
+}
+
+// Every device's file in repo, and the removal of each of known's that has none. The listing only names the files: a
+// file's content and signer are its named slot's, verified.
+func readListenersSlots(ctx context.Context, repo *EvsRepo, settings *ListenersSettings, known []Id) ([]*ListenersFileRead, error) {
+	listing, err := repo.listenersSlotList(ctx, &EvsReadArgs{Path: listenersFileDirectory})
 	switch {
 	case errors.Is(err, ErrEvsPathAbsent):
 		listing = &EvsListing{}
 	case err != nil:
-		return Id{}, nil, err
+		return nil, err
 	}
 	reads := []*ListenersFileRead{}
 	listed := map[Id]bool{}
@@ -1521,8 +1531,8 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 			continue
 		}
 		listed[sidecarId] = true
-		content := &listenersCappedBuffer{max: self.settings.FileMaxByteCount}
-		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), MaxByteCount: int64(self.settings.FileMaxByteCount)}, content)
+		content := &listenersCappedBuffer{max: settings.FileMaxByteCount}
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), MaxByteCount: int64(settings.FileMaxByteCount)}, content)
 		switch {
 		case errors.Is(err, ErrEvsPathAbsent):
 			continue
@@ -1531,7 +1541,7 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 			continue
 		case err != nil:
 			if ctx.Err() != nil {
-				return Id{}, nil, ctx.Err()
+				return nil, ctx.Err()
 			}
 			// a file that does not read now stands as it stood: its last list taken, if any, is kept
 			reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Kept: true})
@@ -1543,10 +1553,10 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 		if _, ok := listed[sidecarId]; ok {
 			continue
 		}
-		history, err := repo.History(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), NewestLife: true})
+		history, err := repo.listenersSlotHistory(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), NewestLife: true})
 		if err != nil {
 			if ctx.Err() != nil {
-				return Id{}, nil, ctx.Err()
+				return nil, ctx.Err()
 			}
 			reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Kept: true})
 			continue
@@ -1557,7 +1567,7 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 		newest := history.Versions[0]
 		reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Signer: newest.SignerSidecarId, Removed: true, Version: newest.Version})
 	}
-	return repoId, reads, nil
+	return reads, nil
 }
 
 // See ListenersViewFiles.

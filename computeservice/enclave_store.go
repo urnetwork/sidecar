@@ -55,6 +55,8 @@ type EnclaveRecord struct {
 
 	stateSequence int64
 	tryCount      int
+	// a review's alone: this is the enclave's last incarnation, and its network's account is closed
+	accountClosed bool
 }
 
 // The committed billing window and the price pinned when this incarnation was requested.
