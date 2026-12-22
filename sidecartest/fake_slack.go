@@ -136,7 +136,11 @@ func (self *FakeSlack) Matching(parts ...string) []*FakeSlackMessage {
 // Waits until a message holds every one of parts, and answers the first.
 func (self *FakeSlack) AwaitMessage(ctx context.Context, parts ...string) (*FakeSlackMessage, error) {
 	if err := self.party.Await(ctx, func() bool { return 0 < len(self.Matching(parts...)) }); err != nil {
-		return nil, fmt.Errorf("no message holds %q: %w", parts, err)
+		texts := []string{}
+		for _, message := range self.Messages() {
+			texts = append(texts, message.Text)
+		}
+		return nil, fmt.Errorf("no message holds %q among %q: %w", parts, texts, err)
 	}
 	return self.Matching(parts...)[0], nil
 }
