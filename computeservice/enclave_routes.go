@@ -23,6 +23,8 @@ type EnclaveBroker struct {
 	records   enclaveDirectory
 	authority EnclaveBrokerAuthority
 	relay     enclaveRelay
+	// The networks' own MCP enclaves (enclave_mcp_install.go). Nil keeps none.
+	mcp *McpEnclaveBroker
 }
 
 // Each call must obtain fresh independent proof for this operation from
@@ -60,6 +62,9 @@ type EnclaveBrokerOffer struct {
 	Egress               sidecar.EnclaveEgressMode
 	Kept                 bool
 	CommunitySpend       sidecar.SpendState
+	// What the incarnation's charges name (enclave_charge_terms.go). Nil
+	// where the installation's Attribution keeps them itself.
+	Charge *EnclaveChargeTerms
 }
 
 // Read current records, including the latest incarnation on effect
