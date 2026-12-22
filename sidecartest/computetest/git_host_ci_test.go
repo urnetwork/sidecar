@@ -256,3 +256,85 @@ func TestFakeGitHostCiInProgress(t *testing.T) {
 	<-ended
 	checkTestGitHost(t, host)
 }
+
+// A generated workflow run for what it does (§41.15): its steps in a shell on the pull request's own tree, the base
+// known, its notes on the lines they name, and a gate that reads its need's result.
+func TestFakeGitHostCiShell(t *testing.T) {
+	host := newTestGitHost(t, nil)
+	addTestGitApp(t, host, &FakeGitRepositoryArgs{Files: map[string]string{"main.go": "package main\n", ".github/workflows/ur-ci-gate.yml": `name: ur-ci-gate
+on:
+  pull_request:
+  push:
+  schedule:
+    - cron: '0 6 * * 1'
+env:
+  DO_NOT_TRACK: "1"
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          set -euo pipefail
+          test "$DO_NOT_TRACK" = 1
+          changed=$(git diff --name-only "origin/$GITHUB_BASE_REF"...HEAD)
+          for file in $changed; do
+            if grep -n TODO "$file"; then echo "::error file=$file,line=1,title=todo::left to do"; exit 3; fi
+          done
+      - if: always()
+        run: echo "after"
+  ur-gate:
+    if: always()
+    needs: [checks]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.checks.result }}" = success
+`}})
+	host.ScriptCi("", "", FakeGitCiShell(nil))
+	addTestGitBranch(t, host, testGitDana, "work", map[string]string{"later.go": "// TODO\n"})
+	if _, err := host.OpenPull(t.Context(), &FakeGitPullArgs{Repository: testGitApp, Author: testGitDana, Title: "Work", Head: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	pullRun := func(head string) *FakeGitCiRun {
+		runs, err := host.AwaitCi(t.Context(), testGitApp, head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(runs, func(run *FakeGitCiRun) bool { return run.Event == FakeGitCiPullRequest })
+		if i < 0 {
+			t.Fatal("no run on the pull request")
+		}
+		return runs[i]
+	}
+	run := pullRun("work")
+	if got := testGitConclusions(run); got["checks"] != FakeGitCiFailure || got["ur-gate"] != FakeGitCiFailure {
+		t.Fatal(got)
+	}
+	checks := run.Jobs[0]
+	if !strings.Contains(checks.Log, "1:// TODO\n::error file=later.go,line=1,title=todo::left to do\nError: Process completed with exit code 3.\nafter\n") ||
+		len(checks.Annotations) != 1 || *checks.Annotations[0] != (FakeGitAnnotation{Path: "later.go", StartLine: 1, EndLine: 1, Level: "failure", Title: "todo", Message: "left to do"}) {
+		t.Fatalf("%q %+v", checks.Log, checks.Annotations)
+	}
+	addTestGitBranch(t, host, testGitDana, "work", map[string]string{"later.go": "package main\n"})
+	if got := testGitConclusions(pullRun("work")); got["checks"] != FakeGitCiSuccess || got["ur-gate"] != FakeGitCiSuccess {
+		t.Fatal(got)
+	}
+	// main's own push has no base to compare with, which set -u makes a failure of the job
+	addTestGitBranch(t, host, testGitDana, "main", map[string]string{"x.go": "package main\n"})
+	runs, err := host.AwaitCi(t.Context(), testGitApp, "main")
+	if err != nil || len(runs) != 1 || runs[0].Conclusion != FakeGitCiFailure || !strings.Contains(runs[0].Jobs[0].Log, "GITHUB_BASE_REF: unbound variable") {
+		t.Fatalf("%+v %v", runs, err)
+	}
+	checkTestGitHost(t, host)
+	// an action the fake has no form of is named
+	unscripted, err := host.Commit(t.Context(), &FakeGitCommitArgs{Repository: testGitApp, Branch: "actions", Message: "Add an action", Removes: []string{".github/workflows/ur-ci-gate.yml"}, Files: map[string]string{".github/workflows/a.yml": "on: push\njobs:\n  a:\n    steps:\n      - uses: acme/action@v1\n"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := host.AwaitCi(t.Context(), testGitApp, unscripted); err != nil || runs[0].Conclusion != FakeGitCiFailure || !errors.Is(host.Err(), ErrFakeGitUnscripted) || !strings.Contains(host.Err().Error(), "acme/action@v1") {
+		t.Fatal(runs, err, host.Err())
+	}
+}
