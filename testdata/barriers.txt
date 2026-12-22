@@ -646,6 +646,7 @@ barrier gkm.wrap_put.after gkmservice/recovery.go
 barrier gkm.wrap_put.after gkmservice/wraps.go
 barrier gkm.wrap_put.before gkmservice/recovery.go
 barrier gkm.wrap_put.before gkmservice/wraps.go
+barrier harness.child.copy_done harness_launch.go
 barrier harness.evidence.after mcp/harness_evidence.go
 barrier harness.evidence.before mcp/harness_evidence.go
 barrier harness.shutdown.waiting_agent harness_agent.go

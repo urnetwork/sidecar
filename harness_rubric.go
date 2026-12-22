@@ -99,7 +99,7 @@ func (self *harnessAgent) rubricEvidence(report string) string {
 	if self.memory.task.id == "" || settings.RubricCriterionCount < len(harnessRubricOrder()) || settings.RubricEvidenceByteCount <= 0 || self.spec.Test != "" || self.repositoryTest != "" {
 		return ""
 	}
-	guard := &self.amplifier
+	guard, workspace := &self.amplifier, self.checkingWorkspace()
 	var sources strings.Builder
 	task := strings.ToLower(self.memory.task.text)
 	for _, name := range slices.Sorted(maps.Keys(guard.files)) {
@@ -107,10 +107,10 @@ func (self *harnessAgent) rubricEvidence(report string) string {
 			continue
 		}
 		room := settings.RubricEvidenceByteCount - sources.Len() - len(name)
-		if room <= 0 || self.workspace == nil {
+		if room <= 0 || workspace == nil {
 			break
 		}
-		content, _, err := self.workspace.ReadFile(name, int64(room))
+		content, _, err := workspace.ReadFile(name, int64(room))
 		if err == nil && utf8.Valid(content) {
 			fmt.Fprintf(&sources, "\n%s\n%s", name, content)
 		}

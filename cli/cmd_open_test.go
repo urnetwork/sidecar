@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -259,6 +260,12 @@ func TestUrOpenInPlace(t *testing.T) {
 	if !editor.inPlace("") || !editor.inPlace(name) || editor.inPlace(name+".else") || editor.inPlace("notes/one.md") {
 		t.Fatal("workspace path selection")
 	}
+	// a folder's file opened from a session keeps its one path
+	editor.opened.Path = name
+	if !editor.inPlace("") || !editor.inPlace(name) || editor.inPlace(name+".else") {
+		t.Fatal("mounted path selection in a session")
+	}
+	editor.opened.Path = "notes/one.md"
 	editor.host = "remote"
 	if editor.inPlace(name) {
 		t.Fatal("remote selected in place")
@@ -299,5 +306,34 @@ func TestUrOpenDisplaced(t *testing.T) {
 	result.ReadOnly, result.Text = "See file history", "withheld"
 	if err := editor.displaced(t.Context(), result); err != nil || calls != 1 || tty.prompts != 2 || strings.Contains(tty.output.String(), "withheld") {
 		t.Fatal("unsafe recovery")
+	}
+}
+
+// The line that ends an edit names the file, its version and what changed. An editor that came back at once with the
+// file unchanged is named as the likely reason, and the console keeps the line for its own screen.
+func TestUrOpenReport(t *testing.T) {
+	saved := &sidecar.FileEditorResult{State: "saved", Path: "ur://dana/notes/notes/123.md", Name: "notes/123.md", VersionNumber: 14, AddedCount: 1, RemovedCount: 1}
+	unchanged := &sidecar.FileEditorResult{State: "unchanged", Path: "notes/123.md"}
+	for _, c := range []struct {
+		result  *sidecar.FileEditorResult
+		elapsed time.Duration
+		line    string
+	}{
+		{result: saved, elapsed: time.Minute, line: "Saved notes/123.md · version 14 · +1 −1"},
+		{result: unchanged, elapsed: time.Minute, line: "notes/123.md is unchanged"},
+		{result: unchanged, elapsed: time.Millisecond, line: "Your editor returned at once: a graphical one needs to wait, as `code --wait` does"},
+	} {
+		tty := &testTty{}
+		editor := &urFileEditor{tty: tty}
+		editor.report(c.result, c.elapsed)
+		if tty.written.String() != c.line+"\n" || editor.said != c.line {
+			t.Errorf("the shell shows %q, want %q", tty.written.String(), c.line)
+		}
+		tty = &testTty{}
+		editor = &urFileEditor{tty: tty, console: true}
+		editor.report(c.result, c.elapsed)
+		if tty.written.Len() != 0 || editor.said != c.line {
+			t.Errorf("the console was given %q and printed %q", editor.said, tty.written.String())
+		}
 	}
 }

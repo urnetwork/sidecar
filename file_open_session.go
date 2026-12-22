@@ -1,0 +1,244 @@
+//go:build !ios_extension && !sidecar_http
+
+// The session a person opened a file from (§39.13, §39.17). It names the run that holds the open and the save, and the
+// reach of a relative path and of words: the session's workspace, then the repos and folders its person reads. It adds
+// no authority, since each file found is opened by its own target, which checks the person again.
+package sidecar
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Whether a name carries its own place, a repo's or this device's, and so means the same in every session.
+func fileNameRooted(name string) bool {
+	return strings.HasPrefix(name, "ur://") || strings.HasPrefix(name, "/") || 2 < len(name) && name[1] == ':' && name[2] == '/'
+}
+
+// The live agent in whose session the person acts, nil where they act in none or it ended since.
+func (self *Sidecar) fileSessionAgent(agentId string) *harnessAgent {
+	id, err := ParseId(agentId)
+	if err != nil || id == (Id{}) {
+		return nil
+	}
+	harness, err := self.Harness()
+	if err != nil || harness == nil {
+		return nil
+	}
+	harness.stateLock.Lock()
+	agent := harness.agents[id]
+	harness.stateLock.Unlock()
+	if agent == nil || agent.run == nil || agent.isClosed() {
+		return nil
+	}
+	return agent
+}
+
+// The session this editor was opened from.
+func (self *fileOpenStore) sessionAgent() *harnessAgent {
+	return self.sidecar.fileSessionAgent(self.route.AgentId)
+}
+
+// Records the person's save in the session they made it from, beside the agent's path: it is their act, and what the
+// agent reads of it is fileSaveNotice's to say.
+func (self *harnessAgent) journalFileEdit(ctx context.Context, link *protocol.FileLink, base *fileEditorVersion, before, after []byte) error {
+	summary, diff := fileNoticeDiff(base.link, base, before, after, DefaultFileEditorSettings().NoticeByteCount)
+	now := self.harness.clock.Now()
+	self.stateLock.Lock()
+	leaf := self.leafNodeId
+	self.stateLock.Unlock()
+	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now, "file_edit", fileSavedText(link, base.link.GetVersion(), now, summary)+"\n"+diff, false)
+	marks, err := self.run.Marks()
+	if err != nil {
+		return err
+	}
+	return self.harness.journal.Journal(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry, Tainted: self.run.Tainted(),
+		Marks: marks, fileEdit: &fileAgentNotice{link: link}})
+}
+
+// What a session finds for a relative path or for words. A path means the file there in a repo or folder the person
+// reads, where the workspace has none, and otherwise a folder's files. alone keeps to the workspace, which is all that a
+// session on another device may reach (§39.18).
+func (self *Sidecar) fileSessionFind(ctx context.Context, args FileOpenArgs, query FileFindArgs, alone bool, settings *FileEditorSettings) (*FileFindResult, error) {
+	target, err := self.fileWorkspace(args.AgentId, settings)
+	if err != nil {
+		return nil, err
+	}
+	find := DefaultFileFindSettings()
+	snapshot := target.agent.workspace.names.snapshot()
+	turns := snapshot.turns
+	network := &harnessSidecarNetwork{sidecar: self}
+	matcher, err := network.SecretMatcher()
+	if err != nil {
+		return nil, err
+	}
+	var shared []*fileCandidate
+	var coverage []string
+	var history *fileHistory
+	if !alone {
+		if shared, coverage, err = fileRepoCandidates(ctx, FileFindArgs{}, harnessFindRepos(ctx, network, self.clock)); err != nil {
+			return nil, err
+		}
+		folders, partial, err := self.folderCandidates(ctx, FileFindArgs{})
+		if err != nil {
+			return nil, err
+		}
+		shared, coverage = append(shared, folders...), append(coverage, partial...)
+		if args.Query != "" {
+			if history = self.fileHistory(ctx); history == nil {
+				coverage = append(coverage, "Session history unavailable")
+			} else {
+				turns = slices.Concat(turns, history.turns)
+			}
+		}
+	}
+	var rows []*fileCandidate
+	if args.Path == "" {
+		if rows, err = snapshot.candidates(".", find); err != nil {
+			return nil, err
+		}
+		rows = append(rows, shared...)
+	} else {
+		name, err := harnessWorkspacePath(args.Path)
+		if err != nil {
+			return nil, err
+		}
+		query.Path = ""
+		if rows, err = snapshot.candidates(name, find); err != nil {
+			// no folder of the workspace's
+			rows = fileNamedCandidates(shared, name)
+		} else if name != "." {
+			for _, row := range rows {
+				row.relative, row.file.Path = row.file.Path, name+"/"+row.file.Path
+			}
+		}
+	}
+	rows = slices.DeleteFunc(rows, func(row *fileCandidate) bool { return matcher([]byte(row.file.Path)) })
+	result, err := findFileNames(ctx, query, find, self.clock.Now(), rows, turns, false)
+	if err != nil {
+		return nil, err
+	}
+	if history != nil && !history.valid() {
+		return nil, ErrSearchCursorExpired
+	}
+	for _, match := range result.Files {
+		if matcher([]byte(match.Why)) {
+			match.Why = ""
+		}
+		if !fileNameRooted(match.Path) {
+			if err := target.check(ctx, match.Path); err != nil {
+				return nil, err
+			}
+		}
+	}
+	result.Coverage = coverage
+	return result, nil
+}
+
+// What a relative name means in the repos and folders the person reads: the file there in each of them, else the files
+// inside each one's folder of that name.
+func fileNamedCandidates(shared []*fileCandidate, name string) []*fileCandidate {
+	exact, inside := []*fileCandidate{}, []*fileCandidate{}
+	for _, row := range shared {
+		if row.file.Kind != "file" {
+			continue
+		}
+		if row.relative == name {
+			exact = append(exact, row)
+		} else if held, ok := strings.CutPrefix(row.relative, name+"/"); ok {
+			named := *row
+			named.relative = held
+			inside = append(inside, &named)
+		}
+	}
+	if len(exact) != 0 {
+		return exact
+	}
+	return inside
+}
+
+// Where a listed name lives, without opening the file: its repo, its folder on this device, or the session's workspace.
+func (self *Sidecar) fileListLocation(agentId, name string) string {
+	if parts := strings.SplitN(name, "/", 5); len(parts) > 3 && parts[0] == "ur:" {
+		return strings.Join(parts[:4], "/")
+	}
+	if agent := self.fileSessionAgent(agentId); agent != nil && !fileNameRooted(name) {
+		return agent.name
+	}
+	return path.Dir(name)
+}
+
+// Who made a version, as its card names them: the agent its sealed provenance names, the person at this device, or
+// another device by the name the config gives it. A version whose provenance is unknown names its device alone.
+func (self *Sidecar) fileWriter(ctx context.Context, signer Id, provenance *EvsPushProvenance) string {
+	device := ""
+	if names := agentsHostNames(self); names != nil {
+		// a page's Worker has no config client
+		device = names(signer)
+	}
+	if device == "" {
+		device = signer.String()
+	}
+	if provenance != nil && provenance.AgentId != nil {
+		if name := self.fileAgentName(ctx, *provenance.AgentId); name != "" {
+			return name
+		}
+		return "an agent on " + device
+	}
+	if identity := self.Identity(); identity != nil && identity.SidecarId == signer {
+		return "you"
+	}
+	return device
+}
+
+// An agent's registered name, from this device's live agents and then the person's agents directory; "" for an agent
+// neither knows. A name found is kept, since an agent keeps its own.
+func (self *Sidecar) fileAgentName(ctx context.Context, agentId Id) string {
+	if agent := self.fileSessionAgent(agentId.String()); agent != nil && agent.name != "" {
+		return agent.name
+	}
+	active := self.editors()
+	active.stateLock.Lock()
+	name := active.agentNames[agentId]
+	active.stateLock.Unlock()
+	if name != "" {
+		return name
+	}
+	client, err := self.AgentsClient()
+	if err != nil {
+		return ""
+	}
+	cards, err := client.Cards(ctx, true)
+	if err != nil {
+		return ""
+	}
+	active.stateLock.Lock()
+	defer active.stateLock.Unlock()
+	if active.agentNames == nil {
+		active.agentNames = map[Id]string{}
+	}
+	for _, card := range cards {
+		if card.Card != nil && card.Card.AgentId != (Id{}) {
+			active.agentNames[card.Card.AgentId] = string(card.Card.Name)
+		}
+	}
+	return active.agentNames[agentId]
+}
+
+// The fixed words for the person's save: which file, when, its versions and how much changed.
+func fileSavedText(link *protocol.FileLink, from uint64, now time.Time, summary string) string {
+	version := ""
+	if link.Version != 0 {
+		version = fmt.Sprintf(" (version %d)", link.Version)
+		if from != 0 {
+			version = fmt.Sprintf(" (version %d, from %d)", link.Version, from)
+		}
+	}
+	return "The person saved " + link.Path + " at " + now.Format("15:04") + version + ": " + summary + "."
+}
