@@ -163,7 +163,7 @@ func (self *templateRun) read(ctx context.Context, tree map[string]string) ([]*t
 		}
 		cancel()
 		if err != nil {
-			return nil, err
+			return nil, templateCommandError(err, check, self.approval.Schedule.RunnerName)
 		}
 		if len(output) > self.settings.TemplateOutputMaxByteCount {
 			return nil, errTemplateReport

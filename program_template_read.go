@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"strings"
 )
 
@@ -30,6 +31,35 @@ func (self *templateBrokenCheck) Error() string {
 
 func (self *templateBrokenCheck) Unwrap() error {
 	return errTemplateReport
+}
+
+// A check whose command the enclave lacks. Nothing was read or changed, so the
+// run names what to install and where instead of failing the work.
+type templateMissingCommand struct {
+	command string
+	runner  string
+	tests   bool
+}
+
+func (self *templateMissingCommand) Error() string {
+	what := "Checks"
+	if self.tests {
+		what = "Tests"
+	}
+	return fmt.Sprintf("%s can't run: %s isn't installed in %s", what, self.command, self.runner)
+}
+
+func (self *templateMissingCommand) Unwrap() error {
+	return exec.ErrNotFound
+}
+
+// The error of a check that never started, for the person.
+func templateCommandError(err error, check ProgramTemplateCheck, runner string) error {
+	var missing *exec.Error
+	if errors.As(err, &missing) && errors.Is(missing, exec.ErrNotFound) && runner != "" {
+		return &templateMissingCommand{command: missing.Name, runner: runner, tests: check.Whole}
+	}
+	return err
 }
 
 // One finding for each unreachable function deadcode lists under its package.

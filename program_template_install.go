@@ -237,7 +237,7 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		}
 		cancel()
 		if err != nil {
-			return err
+			return templateCommandError(err, check, preview.Runner)
 		}
 		if len(output) > self.TemplateOutputMaxByteCount {
 			return fmt.Errorf("%w: %s output too large", ErrProgramInvalid, check.Tool)
