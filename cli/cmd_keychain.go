@@ -63,7 +63,7 @@ func runUrKeychain(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return cli.callDaemon(ctx, urMethodKeychainRotate, &urPassParams{Pass: pass}, false, nil)
 	}
 	// a keychain its key store opened has no pass until this sets the first, and then there is none to type
-	oldPass, err := readPassOrNoneFromTty(cli, "current pass: ")
+	oldPass, err := readPassOrNoneFromTty(cli, "Press Enter alone if no pass is set yet.\ncurrent pass: ")
 	if err != nil {
 		return err
 	}
