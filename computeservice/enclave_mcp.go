@@ -503,6 +503,12 @@ func (self *McpEnclaveBroker) Session(ctx context.Context, networkId sidecar.Id,
 		// this sweep's stop may still come, and the next session wakes what it stopped
 		return self.status(row, record), nil
 	}
+	if record != nil && record.State == enclaveStopping {
+		// no incarnation starts until the stopped one's room is gone, so the session waits and asks again for the wake
+		status := self.status(row, record)
+		status.Starting, status.RetryAfter = true, self.settings.StartingRetryAfter
+		return status, nil
+	}
 	// the wake: the next incarnation, the keeper's start
 	if start.NetworkId != networkId || start.Spec == nil || start.Spec.EnclaveId != row.EnclaveId ||
 		start.Spec.Incarnation != row.Incarnation+1 {

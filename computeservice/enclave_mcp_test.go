@@ -618,6 +618,31 @@ func TestMcpEnclaveIdleStopIsMadeAgain(t *testing.T) {
 	}
 }
 
+// A session that comes while an idle stop's room is not gone yet waits for the wake, which no incarnation can start
+// before. It was once refused.
+func TestMcpEnclaveSessionWaitsForAStoppingRoom(t *testing.T) {
+	scene := newTestMcpEnclaveScene(t)
+	idle := scene.personEnclave()
+	scene.clock.Advance(scene.broker.settings.IdleStopAfter + time.Minute)
+	scene.provider.deletePending = true
+	if stopped, err := scene.broker.IdleSweep(t.Context()); err != nil || stopped != 1 {
+		t.Fatalf("stopped %d: %v", stopped, err)
+	}
+	wake := scene.launch(EnclaveIncarnation{NetworkId: idle.NetworkId, EnclaveId: idle.EnclaveId, Incarnation: 2})
+	status, err := scene.broker.Session(t.Context(), idle.NetworkId, wake)
+	if err != nil || !status.Starting || status.RetryAfter != scene.broker.settings.StartingRetryAfter || status.Row.Incarnation != 1 {
+		t.Fatalf("a session beside a room that stops: %+v, %v", status, err)
+	}
+	scene.provider.deletePending = false
+	if record, err := scene.orchestrator.Reconcile(t.Context(), idle); err != nil || record.State != enclaveStopped {
+		t.Fatalf("the room's end: %+v, %v", record, err)
+	}
+	status, err = scene.broker.Session(t.Context(), idle.NetworkId, wake)
+	if err != nil || !status.Starting || status.Row.Incarnation != 2 {
+		t.Fatalf("the wake once the room is gone: %+v, %v", status, err)
+	}
+}
+
 // A successor that never ran gives its place to the next one: its provider refused the room, the orchestrator refused
 // the launch, or the room failed. It once held the place for good, so the enclave could not be replaced.
 func TestMcpEnclaveSuccessorThatEndedIsReplaced(t *testing.T) {
