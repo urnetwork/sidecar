@@ -10,7 +10,7 @@
 // logged (Calls); a scanner may fail at a commit (Fail), which counts.
 //
 // A scan is of a tree: one whose digest is not its pin's is ErrFakeScannerTree, and a scanner that isn't one of the two
-// is ErrFakeScannerUnscripted. Safe for concurrent use.
+// is ErrFakeScannerUnscripted, in Find and Fail too, which Err names. Safe for concurrent use.
 
 package computetest
 
@@ -116,14 +116,27 @@ func NewFakeSkillScanners(args *FakeSkillScannersArgs) *FakeSkillScanners {
 func (self *FakeSkillScanners) Find(scanner string, commit string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.findings[[2]string{scanner, commit}] = true
+	if self.knownWithLock(scanner) {
+		self.findings[[2]string{scanner, commit}] = true
+	}
 }
 
 // Has scanner fail at commit the next count times.
 func (self *FakeSkillScanners) Fail(scanner string, commit string, count int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.failures[[2]string{scanner, commit}] = count
+	if self.knownWithLock(scanner) {
+		self.failures[[2]string{scanner, commit}] = count
+	}
+}
+
+// Whether scanner is one of the two, noting one that isn't: what it was set to do would never happen.
+func (self *FakeSkillScanners) knownWithLock(scanner string) bool {
+	if scanner == FakeScannerSkills || scanner == FakeScannerMcp {
+		return true
+	}
+	self.problems = append(self.problems, fmt.Errorf("%w: %q", ErrFakeScannerUnscripted, scanner))
+	return false
 }
 
 // How many scans failed because Fail asked.

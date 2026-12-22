@@ -44,27 +44,15 @@ type harnessCrossingLock struct {
 	released chan struct{}
 }
 
-// Waits for the turn, within ctx, and answers what gives it up.
-func (self *harnessCrossingLock) take(ctx context.Context) (func(), error) {
-	for {
-		taken := func() chan struct{} {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if self.released == nil {
-				self.released = make(chan struct{})
-				return nil
-			}
-			return self.released
-		}()
-		if taken == nil {
-			return self.release, nil
-		}
-		select {
-		case <-taken:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+// Takes the turn where it is free, and answers what the call waits on where it is not.
+func (self *harnessCrossingLock) take() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.released != nil {
+		return self.released
 	}
+	self.released = make(chan struct{})
+	return nil
 }
 
 // Gives the turn up to whoever waits.
@@ -75,10 +63,29 @@ func (self *harnessCrossingLock) release() {
 	self.released = nil
 }
 
+// Waits for the crossing's turn, within ctx, and answers what gives it up. It is
+// a call behind another call's hold on the same thing, which is the container.
+func (self *HarnessRun) takeCrossing(ctx context.Context) (func(), error) {
+	wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall, RunId: self.runId, AgentId: self.agentId,
+		On: "another call's crossing between private data and the container"}
+	if call, ok := HarnessCallFromContext(ctx); ok {
+		wait.CallId = call.ToolCallId()
+	}
+	for {
+		taken := self.crossingLock.take()
+		if taken == nil {
+			return self.crossingLock.release, nil
+		}
+		if err := self.harness.Wait(ctx, wait, taken, nil); err != nil {
+			return nil, err
+		}
+	}
+}
+
 // Even a declined crossing taints conservatively. Keep the mark and the
 // opposing check serialized across a concurrent private read.
 func (self *HarnessRun) enterContainer(ctx context.Context, role harnessCrossingRole) error {
-	release, err := self.crossingLock.take(ctx)
+	release, err := self.takeCrossing(ctx)
 	if err != nil {
 		return err
 	}

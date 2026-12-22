@@ -6,8 +6,8 @@
 // client writes: outside the gate every version it writes is versioning 0 and carries no format-2 value, so a format-1
 // network never meets VERSIONING from 5c, and evs holds every push to the gate itself.
 //
-// Core's gates are the hosted store's. A held store's holder keeps format 2 off (storage_gates.go), so a client that
-// reaches one writes format 1 whatever core lists.
+// Core's gates are the hosted store's. A held store's holder keeps format 2 off (storage_gates.go) unless its host turns
+// it on (SidecarStorageSettings.Format2), so a client that reaches one writes format 1 whatever core lists.
 //
 // The answer comes from the core state the composition keeps (SetFormat2Source), which reads the gates of the newest
 // core answer it holds; until one is set, or while it holds none, Format2Admitted answers false, which fails closed to
@@ -45,7 +45,10 @@ func (self *EvsClient) SetFormat2Source(admitted func() bool) {
 		self.format2Source = nil
 		return
 	}
-	self.format2Source = func() (bool, bool) { return admitted(), true }
+	self.format2Source = func() (bool, bool) {
+		// core's gates are the hosted store's alone
+		return self.ReachesHostedStore() && admitted(), true
+	}
 }
 
 // The network's rollout gate. An unknown result cannot establish that a repo has no format-2 history.
@@ -56,9 +59,6 @@ func (self *EvsClient) Format2Gate() (admitted bool, known bool) {
 	self.stateLock.Unlock()
 	if source == nil {
 		return false, false
-	}
-	if !self.ReachesHostedStore() {
-		return false, true
 	}
 	return source()
 }
@@ -135,14 +135,15 @@ func (self *Sidecar) evsFormat2Gate(client *EvsClient) (bool, bool) {
 		!self.admittedBy(config.Authority()) {
 		return false, false
 	}
-	return evsFormat2GateOf(self.storeInUseHeld(), self.storageSettings().Format2, generation.currentCore())
+	return evsFormat2GateOf(self.storeInUseHeld(), !client.ReachesHostedStore(), self.storageSettings().Format2, generation.currentCore())
 }
 
 // The gate of the store a client writes to and whether it is known: a held store's is this host's setting, closed by
-// default, and the hosted one's is core's.
-func evsFormat2GateOf(held bool, heldAdmits bool, core *SidecarSyncCore) (admitted bool, known bool) {
-	if held {
-		return heldAdmits, true
+// default, and the hosted one's is core's. While the store the device uses and the one the client reaches differ, as
+// before the client follows a move, no format 2 is written.
+func evsFormat2GateOf(inUseHeld bool, reachesHeld bool, heldAdmits bool, core *SidecarSyncCore) (admitted bool, known bool) {
+	if inUseHeld || reachesHeld {
+		return heldAdmits && inUseHeld && reachesHeld, true
 	}
 	return EvsFormat2AdmittedBy(core), core != nil
 }

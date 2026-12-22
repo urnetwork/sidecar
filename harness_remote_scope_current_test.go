@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -45,6 +46,28 @@ func TestRemoteHarnessesTargetsShareCurrentScope(t *testing.T) {
 	if _, err := core.openRemoteHarnessTarget(t.Context(), host, a, NewId()); !errors.Is(err, ErrRemoteHarnessUnavailable) ||
 		opened.scope != a.scope || opened.scopeLock != a.scopeLock {
 		t.Fatal("opening a copy replaced its scope", err)
+	}
+	// DUE-17 to DUE-20. Another write of this device, or a check on another host, holds what the scope reads for a
+	// moment. That refuses no link: the check waits for it, but not for ever.
+	core.settings = DefaultSidecarSettings()
+	for _, lock := range []interface {
+		Lock()
+		Unlock()
+	}{&core.enrollLock, &core.stateLock, a.scope.keychain.persistLock} {
+		core.settings.Ssh.ScopeBusyTimeout = time.Millisecond
+		lock.Lock()
+		busy := a.currentScope()
+		core.settings.Ssh.ScopeBusyTimeout = time.Hour
+		answered, checking := make(chan bool, 1), make(chan struct{})
+		go func() {
+			close(checking)
+			answered <- a.currentScope()
+		}()
+		<-checking
+		lock.Unlock()
+		if busy || !<-answered {
+			t.Fatal("a check of a busy scope answered while it was busy, or refused it afterwards")
+		}
 	}
 	net.mustPost(first, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: key.KeyId})
 	if a.currentScope() || b.currentScope() || opened.currentScope() {

@@ -384,13 +384,27 @@ func sshJoinHarnessName(selected string, targets map[string]RemoteHarnessTarget)
 
 // Serialize checks on one live target. Its scope uses a nonblocking
 // snapshot. Concurrent watcher and request checks must not invalidate
-// one another, and neither may reuse a previous authorization.
+// one another, and neither may reuse a previous authorization. This device's
+// own work, or a check on another target, may hold what the snapshot reads for
+// a moment. The check waits that out, since a refusal ends the link for good.
 func (self RemoteHarnessTarget) currentScope() bool {
 	if self.scopeLock != nil {
 		self.scopeLock.Lock()
 		defer self.scopeLock.Unlock()
 	}
-	return self.scope != nil && self.scope.Current()
+	if self.scope == nil || self.scope.host == nil {
+		return false
+	}
+	settings := DefaultSshSettings()
+	if held := self.scope.host.settings; held != nil && held.Ssh != nil {
+		settings = held.Ssh
+	}
+	if self.scope.host.ctx == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(self.scope.host.ctx, settings.ScopeBusyTimeout)
+	defer cancel()
+	return self.scope.SettledCurrent(ctx)
 }
 
 // Whether a link to this target may be opened or used now. A list belongs to

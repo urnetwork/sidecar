@@ -219,6 +219,15 @@ func (self *testDeviceSealWorld) unseen(devices ...Id) {
 	}
 }
 
+// Lets writers read devices again: a value sealed from here on is sealed for each that is consented.
+func (self *testDeviceSealWorld) seen(devices ...Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, device := range devices {
+		delete(self.unseenIds, device)
+	}
+}
+
 // A new owner-bound secret repo of memberId's.
 func (self *testDeviceSealWorld) newRepo(memberId Id) Id {
 	repoId := NewId()

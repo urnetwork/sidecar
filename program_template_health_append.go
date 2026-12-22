@@ -147,8 +147,10 @@ func (self *programScheduleView) healthOrigin(start *ProgramScheduledStart, runn
 	return nil, ErrProgramStandingHistoryUnproved
 }
 
-// Recheck live authority separately from historical replay. A callback
-// cannot enter the member write lock or manufacture an incarnation route.
+// Save what one run found. The proof names pushed entries alone, and so does
+// the review that follows, while a signed entry waits in this device's journal
+// for its writer's next push: send the run's claim before, and the observation
+// after, or a run that finished sooner is lost.
 func (self *ProgramScheduler) observeTemplateChecks(ctx context.Context, start *ProgramScheduledStart, changes []templateObservation) (Id, error) {
 	if self == nil || self.runner == nil || self.review == nil || self.Standing == nil || self.Decision == nil || self.Eligible == nil || len(changes) == 0 {
 		return Id{}, ErrProgramScheduleRefused
@@ -165,29 +167,54 @@ func (self *ProgramScheduler) observeTemplateChecks(ctx context.Context, start *
 	if err != nil {
 		return Id{}, err
 	}
+	// the writer sends in order, so its head stands for the claim before it
+	if err := record.Land(ctx, []*RecordEntryRef{{LogId: view.vaultId, EntryId: proof.ClaimId, Seq: view.catalog.head.Seq}}); err != nil {
+		return Id{}, err
+	}
+	receipt, err := self.appendTemplateChecks(ctx, record, store, start, changes)
+	if err != nil {
+		return Id{}, err
+	}
+	if err := record.Land(ctx, []*RecordEntryRef{receipt}); err != nil {
+		return Id{}, err
+	}
+	return receipt.EntryId, nil
+}
+
+// Recheck live authority separately from historical replay. A callback
+// cannot enter the member write lock or manufacture an incarnation route.
+func (self *ProgramScheduler) appendTemplateChecks(ctx context.Context, record *SidecarRecord, store *ProgramStore, start *ProgramScheduledStart, changes []templateObservation) (*RecordEntryRef, error) {
+	view, err := self.read(ctx, record, store)
+	if err != nil {
+		return nil, err
+	}
+	proof, err := view.healthOrigin(start, self.RunnerId)
+	if err != nil {
+		return nil, err
+	}
 	pin := record.writer.auth().Pin()
 	if pin == nil {
-		return Id{}, ErrProgramStandingHistoryUnproved
+		return nil, ErrProgramStandingHistoryUnproved
 	}
 	active := view.history.entries[proof.ActivationId]
 	result := &ProgramScheduleResult{RunId: start.RunId, Due: start.Due}
 	checked, err := self.checked(ctx, proof.ScheduleId, result, active)
 	if err != nil {
-		return Id{}, err
+		return nil, err
 	}
 	if checked.Version.EntryId != start.Version.EntryId || checked.ApprovalId != start.ApprovalId ||
 		!reflect.DeepEqual(checked.Approval, start.Approval) || checked.Version.Program == nil ||
 		!checked.Version.Program.matchesTemplateApproval(checked.Approval.Template) {
-		return Id{}, ErrProgramStandingHistoryUnproved
+		return nil, ErrProgramStandingHistoryUnproved
 	}
 	record.programWriteLock.Lock()
 	defer record.programWriteLock.Unlock()
 	write, err := store.healthWrite(ctx, checked.Version.Program.Id, checked.Version.EntryId)
 	if err != nil {
-		return Id{}, err
+		return nil, err
 	}
 	if write.scope.vaultId != view.vaultId || write.revision != view.catalog.revision || write.head != view.catalog.head {
-		return Id{}, ErrProgramStandingHistoryUnproved
+		return nil, ErrProgramStandingHistoryUnproved
 	}
 	auth := record.writer.auth()
 	var proved bool
@@ -208,36 +235,32 @@ func (self *ProgramScheduler) observeTemplateChecks(ctx context.Context, start *
 		claim := view.history.entries[proof.ClaimId]
 		proved = claim != nil && log.leafEntries[claim.leaf] != nil && log.leafEntries[active.leaf] != nil
 	}); err != nil {
-		return Id{}, err
+		return nil, err
 	}
 	if !proved {
-		return Id{}, ErrProgramStandingHistoryUnproved
+		return nil, ErrProgramStandingHistoryUnproved
 	}
 	version := write.previous.version
 	template := version.Program.Template
 	limit := store.settings.TemplateMaxByteCount
 	next, err := version.health.observed(template, changes, limit)
 	if err != nil {
-		return Id{}, err
+		return nil, err
 	}
 	next.Observed = proof
 	raw, err := next.encode(template, limit)
 	if err != nil {
-		return Id{}, err
+		return nil, err
 	}
 	if err := version.health.checkObservedReplay(template, raw, limit); err != nil {
-		return Id{}, err
+		return nil, err
 	}
 	if !start.Deadline.IsZero() && !clockOrReal(self.Clock).Now().Before(start.Deadline) {
-		return Id{}, ErrProgramSchedulePausedTimeout
+		return nil, ErrProgramSchedulePausedTimeout
 	}
 	if !proto.Equal(pin, record.writer.auth().Pin()) {
-		return Id{}, ErrProgramStandingHistoryUnproved
+		return nil, ErrProgramStandingHistoryUnproved
 	}
 	_, ordinary := auth.Member(self.RunnerId)
-	receipt, err := store.appendHealth(ctx, write, raw, RecordSourceObserved, !ordinary)
-	if err != nil {
-		return Id{}, err
-	}
-	return receipt.EntryId, nil
+	return store.appendHealth(ctx, write, raw, RecordSourceObserved, !ordinary)
 }

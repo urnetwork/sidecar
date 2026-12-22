@@ -45,8 +45,12 @@ var _ sidecar.SmtpProver = (*FakeSmtpProver)(nil)
 
 var (
 	errFakeSmtpProverJob       = errors.New("fake smtp prover: the job does not hold together")
+	errFakeSmtpProverSignature = errors.New("fake smtp prover: the message is signed under another name than the preamble's")
 	errFakeSmtpProverNoMeasure = errors.New("fake smtp prover: no measure loaded")
 )
+
+// Z5.5's constant, which exactly one line of a sender's message begins with.
+const fakeSmtpFixedSignaturePrefix = "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; h=from:date:message-id:x-ur-ref:feedback-id; "
 
 // The marker in place of a commitment, the length of one on the wire (DESIGN-DETAILS 3.2.2).
 const fakeSmtpCommitmentByteCount = 64
@@ -366,6 +370,11 @@ func (self *fakeSmtpProverRun) run(ctx context.Context, conn net.Conn) (*sidecar
 	headerEnd := bytes.Index(job.Message, []byte("\r\n\r\n"))
 	if headerEnd < 0 {
 		return nil, errFakeSmtpProverJob
+	}
+	// Z5.5: the fixed signature goes on with the d= and s= the preamble declared
+	if _, signature, signed := bytes.Cut(job.Message[:headerEnd], []byte(fakeSmtpFixedSignaturePrefix)); signed &&
+		!bytes.HasPrefix(signature, []byte("d="+job.Preamble.HeaderFromDomain+"; s="+job.Preamble.DkimSelector+"; ")) {
+		return nil, errFakeSmtpProverSignature
 	}
 
 	keyLog := &fakeSmtpKeyLog{}

@@ -337,7 +337,7 @@ func (self *SidecarRecord) takeIngestDue() bool {
 // it writes its stream, as a log admin's device or a designated indexer (RECORD.md section 5.4's ingester row).
 func (self *SidecarRecord) ingestedLogs(auth RecordAuthView) []Id {
 	logIds := []Id{}
-	if route, err := recordVaultRoute(auth, self.writer.sidecarId); err == nil && !route.deposit {
+	if route, err := recordVaultRoute(auth, self.writer.sidecarId); err == nil && recordIngests(auth, self.writer.sidecarId, route.logId) {
 		logIds = append(logIds, route.logId)
 	}
 	if teamRecordId, _ := recordTeamLogs(auth); teamRecordId != nil && recordIngests(auth, self.writer.sidecarId, *teamRecordId) {
@@ -1053,7 +1053,14 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, route *recordRoute, 
 	}
 	auth := self.auth()
 	if draft.requiredVault != nil {
-		routes, err := recordRoutesFor(auth, self.sidecarId, kind, false)
+		var routes *recordRoutes
+		var err error
+		if draft.programRunner {
+			// an enclave has no public route to its sponsor's vault, so its own grant is what must still stand
+			routes, err = self.routesOf(draft)
+		} else {
+			routes, err = recordRoutesFor(auth, self.sidecarId, kind, false)
+		}
 		if err != nil {
 			return nil, err
 		}

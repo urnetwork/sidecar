@@ -159,12 +159,23 @@ func (self *SmtpWireMessage) HeaderFromDomain() string {
 // anything, since what is added after has fixed lengths. SmtpModeUnknown is refused: the caller
 // declares its pin's mode, else BDAT's (plan-SMTP-preamble-byte-count). A line starting with a dot
 // gains one octet in DATA mode (RFC 5321 §4.5.2), and Z5.3 refuses a header line starting with one, so
-// only body lines count, which assembly counted.
+// only body lines count, which assembly counted. This is the count under a selector of one label, all that is
+// known before one is pinned; a send declares SignedByteCount's.
 func (self *SmtpWireMessage) ByteCount(mode SmtpMode) (uint64, error) {
+	return self.SignedByteCount(mode, "")
+}
+
+// ByteCount under selector, the name both signatures will carry: a custom domain that delegates ur._domainkey signs
+// under <sel>.ur, whose signatures are longer. Empty for a selector of one label.
+func (self *SmtpWireMessage) SignedByteCount(mode SmtpMode, selector string) (uint64, error) {
 	if mode != SmtpModeBdat && mode != SmtpModeData {
 		return 0, fmt.Errorf("%w: no byte count for mode %d", ErrSmtpAssemble, mode)
 	}
-	header, _, err := self.render(smtpDkimPlaceholderValues(), nil)
+	values := smtpDkimPlaceholderValues()
+	if selector != "" {
+		values.selector = selector
+	}
+	header, _, err := self.render(values, nil)
 	if err != nil {
 		return 0, err
 	}

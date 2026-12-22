@@ -95,7 +95,8 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 }
 
 // Read the list to open one of its targets. A configuration that arrives
-// meanwhile refuses the whole list, which is then read under the new one.
+// meanwhile refuses the whole list, which is then read under the new one. So
+// does a lock other work holds for a moment, which is waited for.
 func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	for {
 		var client *ConfigClient
@@ -108,6 +109,10 @@ func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*Re
 			before = client.State()
 		}
 		list, targets, host, err := self.remoteHarnessList(ctx, name)
+		var busy *memberTeamScopeBusy
+		if errors.As(err, &busy) && busy.wait(ctx) == nil {
+			continue
+		}
 		if !errors.Is(err, ErrMemberTeamScopeRefused) || ctx.Err() != nil || client == nil ||
 			!sshFollowConfig(ctx, client, self.settings.Ssh) && client.State() == before {
 			return list, targets, host, err
