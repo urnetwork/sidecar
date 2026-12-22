@@ -101,6 +101,84 @@ func TestComputeOverrunKeptIsNotToldAgainAfterAStart(t *testing.T) {
 	}
 }
 
+// A compute host whose notices are kept in a store, on a network whose config says whose each device is.
+type testComputeNoticeHost struct {
+	*testComputeHost
+	store   SidecarStore
+	members map[Id]Id
+}
+
+// See computeNoticeHost.
+func (self *testComputeNoticeHost) computeNoticeStore() (SidecarStore, error) { return self.store, nil }
+
+// See computeMemberHost.
+func (self *testComputeNoticeHost) sidecarMember(sidecarId Id) *Id {
+	memberId, ok := self.members[sidecarId]
+	if !ok {
+		return nil
+	}
+	return &memberId
+}
+
+// A kept provider's overruns are told once a day, however often the device starts that day: each start reads the day of
+// the last notice from the device's own store. The next day's overrun is told by the first start that reads it.
+func TestComputeOverrunKeptIsToldOnceADayAcrossStarts(t *testing.T) {
+	clock, backend, keyStore, network := newTestComputeClock(), NewSidecarMemoryBackend(), newFakeKeyStore(), NewId()
+	status := &ComputeProviderStatus{Provider: "saygm", State: "kept", Revision: 3, AnswerTimeMs: clock.Now().Add(-time.Hour).UnixMilli()}
+	for index, step := range []struct {
+		name    string
+		later   time.Duration
+		notices int
+	}{
+		{name: "the day's first overrun", later: 0, notices: 1},
+		{name: "a second one after a start", later: time.Hour, notices: 0},
+		{name: "a third one after another start", later: time.Hour, notices: 0},
+		{name: "the next day's after a start", later: 22 * time.Hour, notices: 1},
+		{name: "that day's second after a start", later: time.Hour, notices: 0},
+	} {
+		clock.advance(step.later)
+		instance := newInstanceOn(t, backend, keyStore)
+		if err := instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		if index == 0 {
+			enrollTestNetwork(t, instance, network)
+		}
+		host := &testComputeNoticeHost{testComputeHost: &testComputeHost{events: make(chan SidecarEvent, 10)}, store: storeOf(t, instance, network, computeNoticeStoreName)}
+		client := &ComputeClient{host: host, clock: clock, log: loggerOrDefault(nil)}
+		item := &ComputeOverrunItem{Provider: 3, ChargeId: NewId(), SettleTimeMs: clock.Now().UnixMilli()}
+		client.observeOverruns(&ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}, Overruns: []*ComputeOverrunItem{item}}, network)
+		if len(host.events) != step.notices {
+			t.Errorf("%s raised %d notices, want %d", step.name, len(host.events), step.notices)
+		}
+		instance.Close()
+	}
+}
+
+// Model providers names the person who kept or stopped a provider, whichever of their devices they answered on. A device
+// the config names no person for is named itself, and one it does not name at all is unknown.
+func TestComputeOverrunIsAnsweredByAPerson(t *testing.T) {
+	world := newTestComputeLabelWorld()
+	danaId, laptopId, phoneId, runnerId := NewId(), NewId(), NewId(), NewId()
+	world.members[danaId] = "dana@example.com"
+	world.sidecars[laptopId], world.sidecars[runnerId] = "dana-laptop", "runner"
+	client := &ComputeClient{host: &testComputeNoticeHost{testComputeHost: &testComputeHost{}, members: map[Id]Id{laptopId: danaId, phoneId: danaId}}}
+	for _, want := range []struct {
+		sidecarId Id
+		text      string
+		trust     ComputeNameTrust
+	}{
+		{sidecarId: laptopId, text: "dana@example.com", trust: ComputeNamePlain},
+		{sidecarId: phoneId, text: "dana@example.com", trust: ComputeNamePlain},
+		{sidecarId: runnerId, text: "runner", trust: ComputeNamePlain},
+		{sidecarId: NewId(), text: "unknown", trust: ComputeNameUnknown},
+	} {
+		if name := client.answererName(world.labeler(), want.sidecarId); name.Text != want.text || name.Trust != want.trust {
+			t.Errorf("the answer is %+v's, want %s", name, want.text)
+		}
+	}
+}
+
 // An admin's device names the agent of another member's call by its member, since it reads only its own person's agent
 // cards, and the member's own device names the agent.
 func TestComputeOverrunNamesAnotherMembersAgent(t *testing.T) {
