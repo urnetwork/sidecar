@@ -5,11 +5,11 @@
 // real enough for npm, pip and cargo to install (the test container has npm alone; the small tests ask pip and cargo
 // where the machine has them), and its digest is what a lockfile or a featured skill's signed step pins.
 //
-// Publish makes a package and its metadata, npm's latest the highest version that is no pre-release; PackageLock writes the npm lockfile that
-// pins what it published; Tamper has
-// the registry send another build under the same version while its metadata keeps the first one's digest, or, with
-// Relabel, metadata that agrees with the tampered build, which only a pin made before it catches. An npm package's
-// install script leaves a marker as a pack's scripts do (FakePackMarkers), so a test shows it never ran.
+// Publish makes a package and its metadata, npm's latest the highest version that is no pre-release; PackageLock writes
+// the npm lockfile that pins what it published; Tamper has the registry send another build under the same version while
+// its metadata keeps the first one's digest, or, with Relabel, metadata that agrees with the tampered build, which only a
+// pin made before it catches. An npm package's install script leaves a marker as a pack's scripts do (FakePackMarkers),
+// so a test shows it never ran.
 //
 // The requests, their faults and what no test scripted are the site's (Requests, AddFault, Err). A package that was
 // never published answers 404, as a registry's does. Safe for concurrent use.
