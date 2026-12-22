@@ -235,6 +235,11 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 
 	// A person's opt-in waits only on its own new request, never on a matching old action or harness.
 	if completion != nil {
+		if action.mayAsk != nil {
+			if err := action.mayAsk(ctx); err != nil {
+				return err
+			}
+		}
 		return completion.authorize(ctx, self, action, stored)
 	}
 
@@ -263,6 +268,11 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 
 	// 4: no decision yet: the request, the template's where the action asks one, and the harness's evidence on it
 	if !found {
+		if action.mayAsk != nil {
+			if err := action.mayAsk(ctx); err != nil {
+				return err
+			}
+		}
 		approvalId, err = self.request(ctx, action, stored, template, tainted, now)
 		if err != nil {
 			return err

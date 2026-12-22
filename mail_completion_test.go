@@ -117,6 +117,48 @@ func (self *testMailCompletionHost) approve(request *StoredApprovalRequest) []by
 	return signed
 }
 
+// While the network may send no internet mail nobody is asked to approve any, on either path to the gate. The same
+// draft goes once the account is verified, on a decision made then, and a retry of it still answers its send.
+func TestMailSendAsksNobodyWhileTheNetworkMayNotSend(t *testing.T) {
+	host := newTestMailCompletionHost(t)
+	client, world := host.mail.client, host.world
+	draft := &MailSendArgs{From: testMailSendFrom, To: []string{"reader@outside.example"}, Subject: "Plans", Text: "Dinner at eight."}
+	stand := func(verified bool) {
+		testMailSendBindOutbox(host.mail, newTestMailOutboxSigner(host.mail.device), testMailOutboxStanding(AbuseStandingStandard, verified))
+	}
+	refused := func(result *MailSendResult, err error) {
+		t.Helper()
+		if err != nil || result.SendId != (Id{}) || len(result.Recipients) != 1 || result.Recipients[0].Outcome != MailSendInternetRefused ||
+			result.Recipients[0].Address != "reader@outside.example" {
+			t.Fatalf("a send the network may not make: %+v, %v", result, err)
+		}
+	}
+	stand(false)
+	refused(client.SubmitSend(t.Context(), draft))
+	refused(client.SendOnApproval(t.Context(), draft, func(id Id) { t.Errorf("a person was asked to approve %s", id) }))
+	if len(host.events) != 0 || len(testMailSendOutbox(t, host.mail)) != 0 {
+		t.Fatalf("a refused send raised %+v or queued", host.events)
+	}
+
+	stand(true)
+	_, err := client.SubmitSend(t.Context(), draft)
+	var pending *ApprovalPendingError
+	if !errors.As(err, &pending) {
+		t.Fatalf("the same draft on a verified account: %v", err)
+	}
+	host.approve(world.pendingRequest(pending))
+	sent, err := client.SubmitSend(t.Context(), draft)
+	if err != nil || sent.SendId == (Id{}) || len(sent.Recipients) != 1 || sent.Recipients[0].Outcome != MailSendQueued {
+		t.Fatalf("the approved send: %+v, %v", sent, err)
+	}
+
+	// what went is not taken back by a standing lost after it
+	stand(false)
+	if again, err := client.SubmitSend(t.Context(), draft); err != nil || again.SendId != sent.SendId {
+		t.Fatalf("a retry of the send that went: %+v, %v, want %s", again, err, sent.SendId)
+	}
+}
+
 // A send wakes on verified intake, spends once and preserves the exact copy and original key.
 func TestMailCompletionSend(t *testing.T) {
 	host := newTestMailCompletionHost(t)
