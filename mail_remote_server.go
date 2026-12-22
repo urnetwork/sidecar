@@ -144,6 +144,26 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(wire, nil)
+	case MailRemoteCallListSelected:
+		request := &mailRemoteListSelectedRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.Address != "" {
+			return nil, nil, ErrMailClientInvalid
+		}
+		page, err := self.ListSelected(ctx, request.selection(), request.args())
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(page, nil)
+	case MailRemoteCallSearch:
+		request := &mailRemoteSearchRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		page, err := self.SearchMessages(ctx, request.args())
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(page, nil)
 	case MailRemoteCallRead:
 		request := &mailRemoteMessageRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil {
@@ -331,14 +351,16 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 	return nil, nil, ErrMailClientInvalid
 }
 
-// The code the receiver answers err with: the burners' refusals, which mail_remote_wire.go's legs do not all build,
+// The code the receiver answers err with: the burners' and the search's refusals, which mail_remote_wire.go's legs do not all build,
 // then mailRemoteErrorCode's.
 func mailRemoteServerErrorCode(err error) (int, string) {
 	switch {
 	case errors.Is(err, ErrMailBurnerLimit):
 		return http.StatusTooManyRequests, mailRemoteCodeBurnerLimit
-	case errors.Is(err, ErrMailBurnerInvalid):
+	case errors.Is(err, ErrMailBurnerInvalid), errors.Is(err, ErrSearchQueryTooLong):
 		return http.StatusBadRequest, mailRemoteCodeInvalid
+	case errors.Is(err, ErrMailSearchUnavailable), errors.Is(err, ErrSidecarSearchUnavailable):
+		return http.StatusServiceUnavailable, mailRemoteCodeUnavailable
 	}
 	return mailRemoteErrorCode(err)
 }
@@ -842,6 +864,16 @@ func (self *MailClient) serveRemoteSendCall(ctx context.Context, call string, bo
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(result, nil)
+	case MailRemoteCallSends:
+		request := &mailRemoteSendsRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		page, err := self.ListSends(ctx, request.args())
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(page, nil)
 	case MailRemoteCallFileSent:
 		request := &mailRemoteSendRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || len(request.EffectKey) == 0 {

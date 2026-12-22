@@ -22,6 +22,11 @@ func (self *Sidecar) importEnclaveNames(ctx context.Context) map[string]string {
 	return programImportEnclaveNames(imports)
 }
 
+// See ApprovalImportNames.
+func (self *Sidecar) ApprovalImportName(ctx context.Context, enclaveId Id) string {
+	return self.importEnclaveNames(ctx)[enclaveId.String()]
+}
+
 // An enclave that two entries claim keeps its own name.
 func programImportEnclaveNames(imports []*ProgramImportProgress) map[string]string {
 	names := map[string]string{}

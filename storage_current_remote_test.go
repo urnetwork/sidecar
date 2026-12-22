@@ -20,6 +20,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -326,6 +327,47 @@ func storageCurrentRemoteTestUse(t *testing.T, test *evsTestClient, device *Side
 	return handle
 }
 
+// An authority that names its config's devices and answers nothing else.
+type storageHolderNameTestAuthority struct {
+	SidecarAuthority
+	names map[Id]string
+}
+
+// See SidecarClientNameAuthority.
+func (self *storageHolderNameTestAuthority) ClientNames() map[Id]string {
+	return self.names
+}
+
+// The mode names a store's holder by its id alone. What a person reads has the name the config gives that device: the
+// storage status and the answer of a holder that is away, which the changes that wait are told by.
+func TestStorageStatusNamesTheHolderFromTheConfig(t *testing.T) {
+	holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	thisId := device.currentIdentity().SidecarId
+	device.setStorageHolderSource(func() (*Id, string, bool) { return &holder.holderId, "", true })
+	if state := device.StorageStatus(); state.Holder != "" || state.HolderId == nil || *state.HolderId != holder.holderId {
+		t.Fatalf("before the config's head is held: %+v", state)
+	}
+	device.authorities.authority = &storageHolderNameTestAuthority{names: map[Id]string{holder.holderId: "nas", thisId: "phone"}}
+	if state := device.StorageStatus(); state.Holder != "nas" || state.HolderThis {
+		t.Fatalf("the network store's holder: %+v", state)
+	}
+	if handle := device.CurrentStore(); handle.Err() != nil {
+		t.Fatal(handle.Err())
+	}
+	store := device.storageRemoteInUse()
+	if store == nil {
+		t.Fatal("the store in use is not dialed")
+	}
+	if offline := store.noteFailed(ErrStorageHolderOffline); offline.Holder != "nas" || offline.HolderId != holder.holderId {
+		t.Fatalf("a holder that is away: %+v", offline)
+	}
+	device.setStorageHolderSource(func() (*Id, string, bool) { return nil, "", false })
+	if state := device.StorageStatus(); state.Mode != string(StorageModeIsland) || state.Holder != "phone" || !state.HolderThis {
+		t.Fatalf("this device's island: %+v", state)
+	}
+}
+
 // A typed refusal through either facade can move the selection only where the tier permits it.
 func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) {
 	evsMoved, err := proto.Marshal(&protocol.EvsRefusalReply{
@@ -407,6 +449,11 @@ func TestStorageCurrentRemoteIgnoresAMovedResponseFromAnEarlierSelection(t *test
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
 	answer := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == sessionStoreStatusRoute {
+			// the device asks a holder that answers for its status beside the log
+			http.NotFound(w, request)
+			return
+		}
 		close(entered)
 		select {
 		case <-release:
@@ -1593,5 +1640,60 @@ func TestStorageCurrentRemoteOwnStoreCarriesItsHintsInProcess(t *testing.T) {
 	component.Close()
 	if stats := service.Push().Stats(); stats.StreamCount != 0 {
 		t.Fatalf("%d hints streams after the stop", stats.StreamCount)
+	}
+}
+
+// §11.12's store row: the store another device holds is asked for whole by an Owner's consented device alone, for one
+// snapshot of it, and a member's device refuses itself before it asks; neither writes to the folder.
+func TestStorageExportAsksTheHolderForAnOwnerAlone(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, member := net.consentedMember("member")
+	body, err := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		device testConfigDevice
+		want   error
+		asks   bool
+	}{
+		// this holder keeps no snapshot
+		{name: "the owner's", device: net.owner, want: ErrStorageExportIncomplete, asks: true},
+		{name: "a member's", device: member, want: ErrStorageExportOwner},
+	} {
+		holder := newStorageCurrentRemoteTestHolder(t, &storageCurrentTestAnswer{status: http.StatusNotFound, body: body})
+		instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+		if err := instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		enrollTestNetwork(t, instance, net.networkId)
+		device := newTestStorageSidecar(t, instance, c.device.sidecarId)
+		device.networkId = &net.networkId
+		device.setIdentity(nil, &SidecarIdentity{NetworkId: net.networkId, SidecarId: c.device.sidecarId, IdentityPublicKey: c.device.publicKey()})
+		client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
+		client.configLog.Store(net.log)
+		device.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
+		device.setStorageRemoteDial(holder.remoteDial)
+		storageCurrentTestCloseRemotes(t, device)
+		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		storageCurrentTestDesignate(device, holder.holderId, "nas")
+		if ref, err := device.CompleteStoreJoin(holder.genesis); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holder.holderId) {
+			t.Fatalf("%s: the join: %+v, %v", c.name, ref, err)
+		}
+		root := t.TempDir()
+		folder, err := NewStorageDirFolder(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := device.StorageExport(t.Context(), folder, nil); !errors.Is(err, c.want) {
+			t.Errorf("%s export: %v", c.name, err)
+		}
+		if asked := holder.sawRoute(http.MethodGet, "/evs/v1/store/objects"); asked != c.asks {
+			t.Errorf("%s export asked the holder: %t", c.name, asked)
+		}
+		if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+			t.Errorf("%s export wrote %v, %v", c.name, entries, err)
+		}
 	}
 }

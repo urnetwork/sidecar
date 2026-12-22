@@ -228,7 +228,7 @@ func (self *Sidecar) SetStorageCap(choice string, byteCount int64, origin Sideca
 // Refused, as a *StorageRefusalError, on any host but a phone and on a phone whose network's store is not its own
 // island. The app applies the switch to the island's directory; nothing here moves a file.
 func (self *Sidecar) SetStorageBackup(enabled bool, origin SidecarActOrigin) error {
-	return self.setStorageBackup(enabled, origin, sidecarPhoneLeg)
+	return self.setStorageBackup(enabled, origin, self.storagePhone())
 }
 
 // SetStorageBackup, phone saying whether this host is a phone (a test's leg in place of this build's).
@@ -310,8 +310,12 @@ func StorageActRefusal(err error) *StorageRefusalError {
 		code = StorageRefusalClashOpen
 	case errors.Is(err, ErrStorageExportInvalid):
 		code = StorageRefusalExportInvalid
-	case errors.Is(err, ErrStorageExportIncomplete):
+	case errors.Is(err, ErrStorageExportIncomplete), errors.Is(err, ErrStorageExportOwner):
 		code = StorageRefusalNotDriver
+		if errors.Is(err, ErrStorageExportOwner) {
+			// the holder's refusal says no more to a person
+			message = ErrStorageExportOwner.Error()
+		}
 	case errors.Is(err, syscall.ENOSPC):
 		// the system's error names the file
 		code, message = StorageRefusalFolder, storageRefusedDiskFull

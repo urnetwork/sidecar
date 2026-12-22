@@ -411,9 +411,9 @@ func harnessWorkspaceCopyWork(size int64) harnessHostWork {
 // Measure the parent tree before copying. Any failure releases the
 // reservation with the new workspace's ordinary rollback path.
 func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harnessAgent) error {
-	// In the agents' image every agent works on the container's own files, and an attempt in the clone its parent made
-	// for it: neither has a second tree to fill.
-	if parent.workspace.inContainer() || self.spec.attemptDir != "" {
+	// In the agents' image every agent works on the container's own files, and an attempt or a later item in the clone
+	// its parent made for it: none has a second tree to fill.
+	if parent.workspace.inContainer() || self.spec.attemptDir != "" || self.spec.itemDir != "" {
 		return nil
 	}
 	if self.harness.hostPool() == nil {
@@ -424,11 +424,7 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 	if cloned, err := parent.workspace.holdsClone(); err != nil || !cloned {
 		return err
 	}
-	size, err := parent.workspace.Usage()
-	if err != nil {
-		return err
-	}
-	lease, err := parent.localLease(ctx, harnessWorkspaceCopyWork(size))
+	lease, err := self.copyLease(ctx, parent)
 	if err != nil {
 		return err
 	}
@@ -451,6 +447,53 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 	}
 	if !lease.keepCopy(actual) {
 		return errors.New("workspace copy grew into its host's storage reserve")
+	}
+	return nil
+}
+
+// Room for a copy of the parent's tree, measured now. A launch that has to wait
+// for room gives its keys up, so the parent's later calls go on (K-97), and
+// claims the tree again for the copy once there is some. It holds no room while
+// it waits for a call that writes the tree, which may need that room itself.
+func (self *harnessAgent) copyLease(ctx context.Context, parent *harnessAgent) (*harnessHostLease, error) {
+	claim := harnessKeyClaimOf(ctx, parent.id)
+	for {
+		size, err := parent.workspace.Usage()
+		if err != nil {
+			return nil, err
+		}
+		work := harnessWorkspaceCopyWork(size)
+		if claim != nil {
+			work.held = claim.yield
+		}
+		lease, err := parent.localLease(ctx, work)
+		if err != nil || !claim.isYielded() {
+			return lease, err
+		}
+		lease.close()
+		if err := claim.claimAgain(ctx, parent, []HarnessToolKey{harnessWorkspaceKey(".", false)}); err != nil {
+			return nil, err
+		}
+		if err := self.takeParentMarks(ctx, parent); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// Give the child the taint and marks its parent has by now. It started with
+// those of before its wait, and copies what the parent did since.
+func (self *harnessAgent) takeParentMarks(ctx context.Context, parent *harnessAgent) error {
+	marks, err := parent.run.Marks()
+	if err != nil {
+		marks = harnessMarkAll
+	}
+	if marks != 0 {
+		if err := self.run.Mark(ctx, marks); err != nil {
+			return err
+		}
+	}
+	if parent.run.Tainted() && !self.run.Tainted() {
+		return self.run.Taint(ctx, RunTaintUntrustedData)
 	}
 	return nil
 }

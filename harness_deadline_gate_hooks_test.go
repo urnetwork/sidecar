@@ -67,6 +67,12 @@ func newTestGateRun(t *testing.T, files map[string]string) *testGateRun {
 // The same with a router and an agent of the test's own.
 func newTestGateRunOf(t *testing.T, files map[string]string, router *harnessScriptedRouter, spec *HarnessAgentSpec) *testGateRun {
 	t.Helper()
+	return newTestGateRunWith(t, files, router, &HarnessArgs{}, spec)
+}
+
+// The same in a Harness of the test's own, whose agent also has the named tools.
+func newTestGateRunWith(t *testing.T, files map[string]string, router *harnessScriptedRouter, args *HarnessArgs, spec *HarnessAgentSpec, tools ...string) *testGateRun {
+	t.Helper()
 	for _, name := range []string{"git", "python3"} {
 		if _, err := exec.LookPath(name); err != nil {
 			t.Fatalf("this host lacks %s", name)
@@ -80,9 +86,12 @@ func newTestGateRunOf(t *testing.T, files map[string]string, router *harnessScri
 	run.git(t, "init", "-q", "-b", "main")
 	run.git(t, "add", "--all")
 	run.git(t, "-c", "user.name=Dana", "-c", "user.email=dana@example.com", "commit", "-q", "-m", "Start")
-	run.world = newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
-		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], harnessToolBash: harnessToolSpecs[harnessToolBash],
-	}, &HarnessArgs{Container: run.container})
+	specs := map[string]*HarnessToolSpec{}
+	for _, name := range append(tools, AgentToolWorkPlan, harnessToolBash) {
+		specs[name] = harnessToolSpecs[name]
+	}
+	args.Container = run.container
+	run.world = newHarnessTestWorld(t, router, specs, args)
 	run.agent = run.world.agent(t, spec).(*harnessAgent)
 	// The last work report waits out its interval on the fake clock, and closing waits for it.
 	t.Cleanup(func() { run.world.clock.Advance(time.Second) })
@@ -348,7 +357,7 @@ func TestHarnessDeadlinePruneItemOfTheAgents(t *testing.T) {
 		"Prune the changes from the feed": false, "Prune the first passage": false,
 		item: false, "Prune old log files": false, "Prune the change log": false, "Prune": false, "Prune the patch panel": false,
 	} {
-		if harnessPruneItem.MatchString(title) != own {
+		if harnessPruneItem().MatchString(title) != own {
 			t.Fatalf("%q is the Harness's own item: %t", title, !own)
 		}
 	}

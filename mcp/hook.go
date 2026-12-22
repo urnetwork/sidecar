@@ -420,11 +420,13 @@ func (self *McpServer) DaemonMethods() []*sidecar.DaemonMethod {
 			}
 			reply := &HookFileReply{}
 			if err := self.handleHook(ctx, call.Hello, call.NetworkId, call.Sidecar, params, reply); err != nil {
+				reply.takeBack()
 				return nil, err
 			}
 			// UserPromptSubmit can report only a pending turn. A save
 			// takes precedence over that hint and consumes no task.
 			if len(reply.Saves) > 0 {
+				reply.settle(ctx, call.SessionDone)
 				return reply, nil
 			}
 			if params.reply != nil {
@@ -475,17 +477,27 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 		// the task goes to the session as this event left it
 		attachedWait = self.settings.Ingest.HookTaskTimeout
 	}
+	if reply != nil && len(reply.Saves) > 0 {
+		// the hook leaves after HookExitTimeout with whatever it was answered by then, so a wait that long would lose
+		// the person's saves: they go out at once, and the observation goes on without the hook
+		self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, 0)
+		return nil
+	}
 	var ended sidecar.AgentThreadId
 	if params.Attached == nil && HookTakesTask(event) {
 		// read before the session is noted idle, when its next task may start
-		ended = self.runningTask(hello, networkId, event.SessionId)
+		ended = self.runningTask(hello, networkId, caller, event.SessionId)
 	}
 	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, attachedWait)
-	self.resumedAtHook(ctx, hello, networkId, event)
+	self.resumedAtHook(ctx, hello, networkId, caller, event)
 	if params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar {
-		params.reply = self.taskAtHook(ctx, hello, networkId, event, params.Payload)
+		if HookTakesContext(event) {
+			params.reply = self.contextAtHook(ctx, network, networkId, event)
+		} else {
+			params.reply = self.taskAtHook(ctx, hello, networkId, caller, event, params.Payload)
+		}
 	} else if ended != (sidecar.AgentThreadId{}) {
-		self.endedAtHook(ctx, hello, networkId, event, ended)
+		self.endedAtHook(ctx, hello, networkId, caller, event, ended)
 	}
 	return nil
 }

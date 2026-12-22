@@ -169,6 +169,12 @@ func mailOutboxSendIdOfReader(message io.Reader) (Id, bool) {
 	if !ok {
 		return Id{}, false
 	}
+	return mailOutboxSendIdOfMessageId(messageId)
+}
+
+// The send a Message-ID without its brackets names, as an IndexEntry holds one; false for any other form, that of mail
+// to the network's own addresses alone among them, whose id starts with a digit this base32 has not.
+func mailOutboxSendIdOfMessageId(messageId string) (Id, bool) {
 	local, _, found := strings.Cut(messageId, "@")
 	if !found {
 		return Id{}, false
@@ -179,18 +185,6 @@ func mailOutboxSendIdOfReader(message io.Reader) (Id, bool) {
 	}
 	sendId, err := IdFromBytes(idBytes)
 	return sendId, err == nil
-}
-
-// Whether standing lets the network send internet mail (the file header's standing row).
-func mailOutboxStandingAllows(status *AbuseStatus) bool {
-	if status == nil || !status.Verified {
-		return false
-	}
-	switch status.Standing {
-	case AbuseStandingStandard, AbuseStandingTrusted, AbuseStandingRestricted:
-		return true
-	}
-	return false
 }
 
 // Writes args' entry at o/<h>/<effect_key>, created only if absent (see the file header). ErrMailOutboxStanding for a

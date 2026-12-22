@@ -87,6 +87,8 @@ type SidecarSettings struct {
 	Directory *SidecarDirectorySettings
 	// §11's client: its calls, verifying reader and local tier.
 	Evs *EvsSettings
+	// §11.13's full mirrors on a device designated for them (evs_mirror_host.go).
+	EvsMirrors *EvsMirrorHostSettings
 	// §13.8's device key and the self-signed leaf that stands in for an issued chain.
 	Tls *SidecarTlsSettings
 	// §10's client: its calls to gkm, its hints and its key upkeep.
@@ -569,6 +571,12 @@ type SidecarSearchSettings struct {
 	// Coverage pins of a ref that wait for a replay to reach their version before the pin check: PinRingCount's 64
 	// (DESIGN-DETAILS 7.2.6). Past it the oldest waiting goes unchecked.
 	RemotePinWaitCount int
+	// The last searches that ended whose indexers' verified claims stay in memory, for the open check of a hit opened
+	// after its list was whole: 4 (§3's F12 step 8). Zero checks a hit only while its search is open.
+	RemoteOpenedSearchCount int `settings:"zero"`
+	// The largest opened file the open check copies and extracts: 8 MiB, twice the most an app reads at once. A larger
+	// one is shown unchecked.
+	RemoteOpenedByteCount int
 }
 
 // Count per Interval, bursting to Burst. All three must be positive, as every number here is, so a
@@ -1409,6 +1417,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 			RemoteSeenAgainCount:            1,
 			RemoteClaimCount:                20000,
 			RemotePinWaitCount:              64,
+			RemoteOpenedSearchCount:         4,
+			RemoteOpenedByteCount:           8 * 1024 * 1024,
 		},
 		Directory: &SidecarDirectorySettings{
 			SessionSyncInterval:   15 * time.Minute,
@@ -1420,10 +1430,11 @@ func DefaultSidecarSettings() *SidecarSettings {
 			PhoneLeaseRenewAge:    24 * time.Hour,
 			PhoneLeaseExpiry:      7 * 24 * time.Hour,
 		},
-		Evs:     DefaultEvsSettings(),
-		Tls:     DefaultSidecarTlsSettings(),
-		Gkm:     DefaultGkmSettings(),
-		Sockets: DefaultSidecarSocketSettings(),
+		Evs:        DefaultEvsSettings(),
+		EvsMirrors: DefaultEvsMirrorHostSettings(),
+		Tls:        DefaultSidecarTlsSettings(),
+		Gkm:        DefaultGkmSettings(),
+		Sockets:    DefaultSidecarSocketSettings(),
 
 		AgentSubkeys: DefaultSidecarAgentSubkeySettings(),
 		SigningKeys:  DefaultSidecarSigningKeySettings(),

@@ -26,6 +26,7 @@ import (
 	"fmt"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
 )
 
 // The config repo's head reader over evs for a hosted network's Sidecar: the daemon's composition's
@@ -71,8 +72,9 @@ func startUrScimSigner(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.Si
 	return scimSigner
 }
 
-// The daemon builds each store's follower over that store's head reader, keys, and file client.
-func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.SidecarConfigFollowerArgs {
+// The daemon builds each store's follower over that store's head reader, keys, and file client. joined hears each
+// follower that replaces another as the device joins its network's own store.
+func urConfigFollowerArgs(running *sidecar.Sidecar, joined func(follower *sidecar.SidecarConfigFollower), log sidecar.Logger) *sidecar.SidecarConfigFollowerArgs {
 	args := &sidecar.SidecarConfigFollowerArgs{Settings: urConfigFollowerSettings(), BootstrapFirstOwner: true}
 	if urDaemonGkmClient != nil {
 		args.RecordEvs = func() (*sidecar.EvsClient, error) {
@@ -106,7 +108,7 @@ func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger) *sidecar
 					return err
 				}
 			}
-			joinedArgs := urConfigFollowerArgs(running, log)
+			joinedArgs := urConfigFollowerArgs(running, joined, log)
 			joinedArgs.BootstrapFirstOwner = false
 			follower, err := running.FollowConfig(joinedArgs)
 			if err != nil {
@@ -114,6 +116,7 @@ func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger) *sidecar
 				return err
 			}
 			startUrConfigMounts(running, follower, log)
+			joined(follower)
 			return nil
 		}, nil
 	}
@@ -122,9 +125,15 @@ func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger) *sidecar
 
 // Starts the first config follower and the network components that follow its published authority.
 func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.SidecarConfigFollower {
+	return startUrConfigFollowerJoining(running, func(*sidecar.SidecarConfigFollower) {}, log)
+}
+
+// startUrConfigFollower, with joined hearing each later follower, which replaces this one's as the device joins its
+// network's own store.
+func startUrConfigFollowerJoining(running *sidecar.Sidecar, joined func(follower *sidecar.SidecarConfigFollower), log sidecar.Logger) *sidecar.SidecarConfigFollower {
 	// The exit components run beside every store's config follower.
 	installUrFetchExits(running, log)
-	follower, err := running.FollowConfig(urConfigFollowerArgs(running, log))
+	follower, err := running.FollowConfig(urConfigFollowerArgs(running, joined, log))
 	if err != nil {
 		log.Warningf("[ur]a network follows no config, and nothing is admitted on it: %s", err)
 		return nil
@@ -179,6 +188,9 @@ type urBridgeBuildArgs struct {
 	Forwards func(networkId sidecar.Id) []*sidecar.DaemonBridgeForwardStatus
 	// The shared bridge backends for device attachment, never a separate listener.
 	DaemonBridges func() *sidecar.DaemonBridges
+	// The prompts the daemon's hooks reported, which each network's gate may take for the person's yes
+	// (urHarnessEvidence). Nil on a daemon that takes no hooks.
+	Harness *mcp.HarnessEvidenceStore
 }
 
 // A builder of a network's bridge over the daemon's config follower for it (urBridgeDaemonArgs.Build): the follower's
@@ -230,10 +242,11 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 		if err != nil {
 			return nil, err
 		}
-		network, err := newUrBridgeFilingNetwork(wire, running, follower, client)
+		network, err := newUrBridgeFilingNetwork(wire, running, follower, client, args.Harness)
 		if err != nil {
 			return nil, err
 		}
+		network.follower = follower
 		removeSsh, err := args.installDeviceSsh(ctx, running, network, wire.bridge)
 		if err != nil {
 			// A missing roster disables the device client. Preserve the
@@ -290,4 +303,31 @@ func (self *urBridgeBuildArgs) daemonListeners() []string {
 		addresses = append(addresses, listener.Addresses...)
 	}
 	return addresses
+}
+
+// What the harness's own prompt may approve on the network (§16.6's harness_ok; MCP-M3-10): the calls store kept a
+// prompt for, judged on the states the network's gate asks. Nil where the daemon keeps no prompts, so its gate asks a
+// person about every request.
+func urHarnessEvidence(store *mcp.HarnessEvidenceStore, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (sidecar.ApprovalHarnessEvidence, error) {
+	if store == nil {
+		return nil, nil
+	}
+	record, err := running.Record()
+	if err != nil {
+		return nil, err
+	}
+	return mcp.NewHarnessEvidence(&mcp.HarnessEvidenceArgs{
+		Store: store, NetworkId: client.NetworkId(), Signer: running, Runs: running, Record: record.Writer(),
+		States: func() (sidecar.HarnessStates, error) {
+			states, err := follower.ApprovalStates(client)
+			if err != nil {
+				return nil, err
+			}
+			harness, ok := states.(sidecar.HarnessStates)
+			if !ok {
+				return nil, sidecar.ErrApprovalNoState
+			}
+			return harness, nil
+		},
+	}), nil
 }

@@ -75,6 +75,9 @@ type EnclaveSettings struct {
 	// may take. 5 seconds and 30 seconds; the role not ready by joining's timeout fails.
 	ReadinessPollInterval time.Duration
 	ReadinessPollTimeout  time.Duration
+	// §11.7 step 5: how long the broker holds one ask for a room's evidence, or one poll of the room's, before it answers
+	// that there is nothing yet. 25 seconds, inside the 30 the load balancer and the broker's own server give an answer.
+	EvidencePollTimeout time.Duration
 	// §43.16: how long an import's update waits for the enclave it replaced to end, asking each ReadinessPollInterval,
 	// before it says that one may still run. 5 minutes.
 	ReplacedEndTimeout time.Duration
@@ -87,6 +90,9 @@ type EnclaveSettings struct {
 	SettingsFileMaxByteCount int
 	// The versions of the file a read walks back past ones it takes nothing from before it reads as unreadable. 32.
 	SettingsReadVersionMaxCount int
+	// Readings of the member's whole directory of files a lookup makes while pushes move the vault's head under it, the
+	// first among them, before it is refused as moved. 5.
+	SettingsWalkMaxCount int
 	// Incarnations' provisioning states the file keeps. 16.
 	SettingsIncarnationMaxCount int
 	// Chip identities the file keeps for the keeper's rule (§11.7). 64.
@@ -169,11 +175,13 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		KeeperNewMachineMaxPerWeek:  2,
 		ReadinessPollInterval:       5 * time.Second,
 		ReadinessPollTimeout:        30 * time.Second,
+		EvidencePollTimeout:         25 * time.Second,
 		ReplacedEndTimeout:          5 * time.Minute,
 		AuthKeyDuration:             15 * time.Minute,
 		Tiers:                       DefaultEnclaveTierLimits(),
 		SettingsFileMaxByteCount:    256 * 1024,
 		SettingsReadVersionMaxCount: 32,
+		SettingsWalkMaxCount:        5,
 		SettingsIncarnationMaxCount: 16,
 		SettingsChipIdMaxCount:      64,
 		SettingsReleasedMaxCount:    1024,

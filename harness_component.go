@@ -345,6 +345,7 @@ type sidecarHarness struct {
 	unwatchFinishes        func()
 	unregisterContinuation func()
 	removeDeliveryLookup   func()
+	removeFinishLookup     func()
 }
 
 // Set only by the native kind 24 continuation host.
@@ -408,7 +409,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		Untaken:       sources.Untaken,
 		SkillSettings: sidecar.settings.Skill,
 		Programs:      sources.Programs,
-		Threads:       newHarnessSidecarThreads(sidecar, settings.Threads),
+		Threads:       newHarnessSidecarThreads(sidecar, settings.Threads, clock),
 		ThreadRunner:  sources.ThreadRunner,
 
 		QuestionSafetyInputs: sidecar.SafetyInputs,
@@ -432,6 +433,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness, notice: notice},
 		unwatchFinishes: func() {}}
 	component.removeDeliveryLookup = sidecar.registerEffectLookup(SidecarActionDeliveryReview, harnessReviewLookup, true)
+	component.removeFinishLookup = sidecar.registerEffectLookup(SidecarActionThreadsFinish, harness.threadFinishLookup, true)
 	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
 		sidecar.log.Warningf("[harness]program finish notices are off: %v", err)
 	} else {
@@ -497,6 +499,9 @@ func (self *sidecarHarness) close() {
 	<-self.stopHarness()
 	if self.removeDeliveryLookup != nil {
 		self.removeDeliveryLookup()
+	}
+	if self.removeFinishLookup != nil {
+		self.removeFinishLookup()
 	}
 }
 
@@ -566,17 +571,19 @@ func (self *HarnessComponent) Active() bool {
 type harnessSidecarThreads struct {
 	sidecar  *Sidecar
 	settings *ThreadSettings
+	// the Harness's own, so an age, a deadline and a sweep are told by one clock
+	clock Clock
 
 	stateLock sync.Mutex
 	store     *ThreadStore
-	// the repositories read through the person's connections (thread_host.go), made by connectedHosts
+	// the repositories read through the person's connections (thread_host.go)
 	hosts     *threadHosts
 	listeners []func(*ThreadVersion)
 }
 
-// The Sidecar's threads under settings, nil taking the defaults.
-func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings) *harnessSidecarThreads {
-	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings)}
+// The Sidecar's threads under settings, nil taking the defaults, by the Harness's clock.
+func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings, clock Clock) *harnessSidecarThreads {
+	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings), clock: clock, hosts: newThreadHosts(sidecar)}
 }
 
 // The store, made once the record opens.
@@ -590,7 +597,7 @@ func (self *harnessSidecarThreads) opened() (*ThreadStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrThreadVaultUnavailable, err)
 	}
-	store, err := NewThreadStore(record, self.settings, self.sidecar.settings.ClockOrReal())
+	store, err := NewThreadStore(record, self.settings, self.clock)
 	if err != nil {
 		return nil, err
 	}
@@ -657,7 +664,7 @@ func (self *harnessSidecarThreads) Settings() *ThreadSettings {
 	return self.settings
 }
 
-// The sidecar's clock now.
+// The Harness's clock now.
 func (self *harnessSidecarThreads) Now() time.Time {
-	return self.sidecar.settings.ClockOrReal().Now()
+	return self.clock.Now()
 }

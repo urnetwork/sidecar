@@ -49,6 +49,8 @@ type ProgramSettings struct {
 	// Bytes of one run input's value, a file input's text included, which the run's first prompt carries. Zero allows
 	// no value, so a program that asks an input cannot run.
 	RunInputMaxByteCount int
+	// Bounds of the branch and pull request a template's run delivers (§41.12). Nil is their defaults.
+	TemplateDelivery *ProgramTemplateDeliverySettings `settings:"zero"`
 	// Age a program can appear in Recent. Zero disables Recent.
 	RecentWindow time.Duration
 	// Bytes in a compressed archive. Zero allows no archive data.
@@ -66,6 +68,10 @@ type ProgramSettings struct {
 	ScheduleMaxCount int
 	// How long a runner waits before it reads its schedules again after a read that failed. Zero never reads again.
 	ScheduleReadRetryInterval time.Duration
+	// How long after its due time a run still starts on time, whatever its catch-up window: a runner that is awake at the
+	// time takes a moment to read the schedule before it starts, and a window of 0 skips only what came due while it was
+	// off. Zero starts a run only within its catch-up window.
+	ScheduleStartGrace time.Duration
 	// Scheduled runs per program per day. Zero allows none.
 	ScheduleRunDayMaxCount int
 	// Minimum whole hours for an "every" trigger. Zero is outside the trigger's range.
@@ -184,6 +190,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		ArchiveMemoryMaxByteCount:  1024 * 1024,
 		ScheduleMaxCount:           20,
 		ScheduleReadRetryInterval:  time.Minute,
+		ScheduleStartGrace:         time.Minute,
 		ScheduleRunDayMaxCount:     24,
 		EveryMinHours:              DefaultProgramActionSettings().TriggerEveryMinHours,
 		EveryMaxHours:              DefaultProgramActionSettings().TriggerEveryMaxHours,

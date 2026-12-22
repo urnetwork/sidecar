@@ -50,8 +50,6 @@ type FileFindSettings struct {
 	FolderRefreshDelay time.Duration
 	// Interval between full background rescans, also used if a watch failed.
 	FolderRescanInterval time.Duration
-	// Sealed names cache per network for phones and browsers. Zero disables it.
-	MobileCacheByteCount int64
 	// Names a file had before that a find still knows, the newest first. Zero forgets a name once it changes.
 	FormerNameCount int
 	// Changed names a find lays out on their own before it lays out the whole folder again.
@@ -60,13 +58,18 @@ type FileFindSettings struct {
 	PassNameCount int
 	// How long a message waits for the names of a repo it writes out. Zero links none that no tool has read.
 	MentionTimeout time.Duration
+	// How long a find waits for a sync of the person's record under way before it answers without their history. Zero
+	// waits for none.
+	HistoryTimeout time.Duration
+	// How many times a find ranks while the record changes under it, once at least.
+	HistoryTryCount int
 	// Names a first scan indexes between two reports of how far it is. Zero reports none.
 	ProgressNameCount int
 }
 
 // The owner's limits for a new finder.
 func DefaultFileFindSettings() *FileFindSettings {
-	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute, MobileCacheByteCount: 32 * 1024 * 1024, FormerNameCount: 4, ChangedNameCount: 1024, PassNameCount: 16 * 1024, ProgressNameCount: 256, MentionTimeout: 5 * time.Second}
+	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute, FormerNameCount: 4, ChangedNameCount: 1024, PassNameCount: 16 * 1024, ProgressNameCount: 256, MentionTimeout: 5 * time.Second, HistoryTimeout: 2 * time.Second, HistoryTryCount: 4}
 }
 
 // Pattern narrows the query. Untrusted inclusion is only available after
@@ -79,6 +82,8 @@ type FileFindArgs struct {
 	Everywhere bool   `json:"everywhere,omitempty"`
 	Sort       string `json:"sort,omitempty"`
 	Untrusted  string `json:"untrusted,omitempty"`
+	// Search more: also fetch the names this device put away. A device's own choice, never an agent's argument.
+	More bool `json:"-"`
 	// The folder a person searches from, whose own names come first within a
 	// tier. Only their terminal says so, never an agent or an external harness.
 	from string
@@ -104,6 +109,9 @@ type FileFindResult struct {
 	Withheld int      `json:"withheld,omitempty"`
 	Coverage []string `json:"coverage,omitempty"`
 	Private  bool     `json:"private,omitempty"`
+	// For a run's count of its finds: the first result's name tier, and whether a link from history served a result.
+	tier   uint32
+	linked bool
 }
 
 // The matches as a person or an agent reads them, one a line with why it matched. The hidden and ignored ones stand
@@ -1000,7 +1008,11 @@ func findFileNames(ctx context.Context, args FileFindArgs, settings *FileFindSet
 		return nil, err
 	}
 	out := &FileFindResult{Files: []*FileFindMatch{}, Hidden: found.hidden, Ignored: found.ignored, Withheld: found.withheld}
-	for _, rank := range found.ranks {
+	for index, rank := range found.ranks {
+		if index == 0 {
+			out.tier = uint32(rank.nameTier)
+		}
+		out.linked = out.linked || rank.history
 		out.Files = append(out.Files, rank.match)
 		out.Private = out.Private || rank.private
 	}

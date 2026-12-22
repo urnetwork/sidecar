@@ -46,17 +46,28 @@ func (self *Sidecar) StorageIslandFirstUse() bool {
 	return identity != nil && *holderId == identity.SidecarId
 }
 
-// Whether this device is its own island's one config writer: a confirmed policy, as START-1's address needs, has no
-// other device to be saved on (MemberReplica.ConfirmedAclConfigRef).
+// Whether this device holds its own island, designated as the network's store or not: a confirmed policy, as START-1's
+// address needs, is saved on it (MemberReplica.ConfirmedAclConfigRef). A designation promotes the island in place, log
+// and Genesis unchanged (D-TEAM-37), so its owner's app writes the config it wrote before.
 func (self *Sidecar) holdsOwnIsland() bool {
-	return self.StorageIslandFirstUse()
+	mode, holderId, _ := self.storageModeAndHolder()
+	if mode != StorageModeIsland && mode != StorageModeNetwork || holderId == nil {
+		return false
+	}
+	identity := self.currentIdentity()
+	return identity != nil && *holderId == identity.SidecarId
 }
 
-// Whether this device may make a network's Genesis at first use (§7.9's Bootstrap). At api only a top-level client may
-// (base 1's check), so a device client's child, as an app's sidecar is, waits there for the network's first device. On
-// its own island it is that device: the local row has each untagged member device make its own, and no other could.
+// Whether this device may make a network's Genesis at first use (§7.9's Bootstrap). At api the network owner's first
+// device may, an app's sidecar among them (START-1), and api checks whose it is; a race's loser is admitted like any
+// device. On its own island it is that device: the local row has each untagged member device make its own, and no other
+// could. A device client's child never makes one in a store another device holds, nor before it knows which store it is.
 func (self *Sidecar) firstUseMakesGenesis() bool {
-	return !self.Paired() || self.StorageIslandFirstUse()
+	if !self.Paired() || self.StorageIslandFirstUse() {
+		return true
+	}
+	mode, _, _ := self.knownStorageModeAndHolder()
+	return mode == StorageModeHosted
 }
 
 // The handle a first-use bootstrap posts its Genesis and base 1 through, with whether the store is an island. On

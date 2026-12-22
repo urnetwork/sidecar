@@ -328,7 +328,11 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 	self.history = nil
 	self.search = urHarnessConsoleSearchResults{}
 	self.query = ""
-	self.endPrivate("Redacted on this device. " + urRedactionOutsideConsole)
+	hint := "Redacted on this device. " + urRedactionOutsideConsole
+	if decided.Stores != nil {
+		hint += " Attached harnesses' own files may hold it too: " + urRedactionStoresCommand(decided.EntryIds) + " in a terminal names each and asks."
+	}
+	self.endPrivate(hint)
 }
 
 // Replace the retained bytes too, so resizing or paging up cannot reveal

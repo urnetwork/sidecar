@@ -38,6 +38,7 @@ const (
 	HarnessEventJobUpdate        HarnessEventType = "job_update"
 	HarnessEventJobEnd           HarnessEventType = "job_end"
 	HarnessEventLoop             HarnessEventType = "loop"
+	HarnessEventRedaction        HarnessEventType = "redaction"
 )
 
 // The work update's agent is in the event envelope. A nil Work clears the goal.
@@ -284,7 +285,8 @@ type HarnessUsage struct {
 	CacheMiss *InferCacheMiss
 	// What a direct call charged past a budget, or for another model than the one declared (§44.4); nil for neither.
 	DirectCharge *InferDirectChargeNote
-	// Present after a tool-using turn journals its last result.
+	// Present after a tool-using turn journals its last result, on the delivery consult, and on the answer that follows
+	// parallel attempts.
 	TurnMeter *HarnessTurnMeter
 }
 

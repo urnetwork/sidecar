@@ -51,6 +51,9 @@ type HarnessSettings struct {
 	MemoryPreferencesByteCount int
 	// Bytes of task and evidence per checked result. Non-positive disables recording.
 	MemoryEvidenceByteCount int
+	// How long a run that has its answer waits for the store to keep what it learned before the write goes on behind it
+	// (D-PAR-10): 2 s.
+	MemoryKeepTimeout time.Duration
 	// Maximum calls in one repeating cycle. Non-positive disables loop detection.
 	LoopCycleCount int
 	// Person's messages kept whole up to this many bytes. Zero always excerpts the middle messages.
@@ -417,7 +420,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,
 			WrapPercent: 10, GracePercent: 25, HighPercent: 70, FinalizePercent: 30,
 			ReminderPercent: 20, DriftTurns: 3, SkeletonPercent: 20, ReviewPercent: 25, ReviewTimePercent: 10,
-			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, HistoryByteCount: 1024 * 1024, NotifyFirstPass: true, NoticeTimeout: 30 * time.Second, CheckReservePercent: 10,
+			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, HistoryByteCount: 1024 * 1024, NotifyFirstPass: true, NoticeTimeout: 30 * time.Second, CheckReservePercent: 10, LaterItemCount: 4,
 		},
 		RotationCompactionCount:     2,
 		RubricEvidenceByteCount:     16384,
@@ -428,6 +431,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		MemoryPreferenceByteCount:   600,
 		MemoryPreferencesByteCount:  2048,
 		MemoryEvidenceByteCount:     1024,
+		MemoryKeepTimeout:           2 * time.Second,
 		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200, SummaryWorkByteCount: 2 * 1024,
 		ClearingKeepCount:            5,
 		ClearingErrorByteCount:       1024,

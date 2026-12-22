@@ -93,6 +93,9 @@ type Sidecar struct {
 	gates sidecarGates
 	// A core hint's revocation claim being checked (identity_revoke_self.go).
 	revocationClaims sidecarRevocationClaims
+	// The devices api named as bound under this device's member, being checked against the log
+	// (identity_waiting_devices.go).
+	waitingDevices sidecarWaitingDevices
 	// keychain.wrap's recovery copy and the binding it is sealed to (keys_recovery_seal.go).
 	recovery recoverySealer
 	// The device revocation plans previewed here, which RevokeDevice signs (identity_revoke_plan.go).
@@ -106,6 +109,9 @@ type Sidecar struct {
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
 	// so this file, which the forwarding leg links, names none of their types: that leg runs no search (§18.10).
 	search atomic.Value
+	// The full mirrors this device keeps by its designation (sidecar_mirrors.go), nil where no host binds them. Held as
+	// any, as search is.
+	mirrors atomic.Value
 	// Enrolled device's attached folders (§39.5). Other legs do not index host paths.
 	fileFolders atomic.Value
 	// File editors are held on enrolled devices only.
@@ -116,8 +122,9 @@ type Sidecar struct {
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
-	// The enrolled app or browser host owns one GKM and EVS replica for its identity.
-	memberReplicaLock sync.Mutex
+	// The enrolled app or browser host owns one GKM and EVS replica for its identity. A check that only reads which
+	// replica stands holds it as a reader, so none is refused for another's sake.
+	memberReplicaLock sync.RWMutex
 	memberReplica     interface{ Close() }
 	memberReplicaWake chan struct{}
 	// The network's mail (Sidecar.Mail, mail_client.go). Held as any, as search is: the forwarding leg holds no mail.
@@ -151,6 +158,8 @@ type Sidecar struct {
 	coreSecrets SidecarSecrets
 	// Ids, generation and public keys, never a private key. Nil until the keychain holds an identity.
 	identity *SidecarIdentity
+	// An ephemeral enrollment's close capability, in memory alone (identity_ephemeral_close.go). Empty for none.
+	ephemeralClose string
 	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
 	removedClientId *Id
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.
@@ -251,6 +260,9 @@ const (
 type SidecarAction struct {
 	// Additional local refusal immediately before a fresh use. Never authorizes.
 	mayReserve func(Id) bool
+	// Additional local refusal before a person is asked, for an effect that would refuse whatever they answered. Not
+	// consulted where a decision or a use of this action stands already. Never authorizes. Nil asks.
+	mayAsk func(context.Context) error
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool
@@ -339,6 +351,16 @@ type SidecarEffectHolder interface {
 	// nil while the effect's store's holder answers, or where the effect needs no other device (a hosted store, this
 	// device the holder); else an error an *EvsHolderOfflineError is in, which the refusal carries as it is.
 	HolderAway() error
+}
+
+// An effect whose result a person may end, as bridge_close withdraws an exposure's rule. A use answers a call of the
+// same action again with its outcome (AU4) only while what it filed stands: a call after its end is a new act, which
+// takes a decision of its own. An exposure is one; a forward's action, sealed afresh once its grant is withdrawn, is
+// another act by its bytes.
+type SidecarEndedEffect interface {
+	SidecarEffect
+	// Whether what a use filed by doneAt, by the reference it answered, has ended since. False where it cannot say.
+	Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool
 }
 
 // The signed fields a run needs for the note on an immediate device
@@ -511,6 +533,9 @@ type sidecarDns struct {
 	stateLock sync.Mutex
 	client    sidecarDnsClient
 	watch     sidecarZoneWatch
+
+	// told when the network's name zones may read differently (dns_label_zone_row.go's AddNameZonesCallback)
+	nameZonesCallbacks CallbackList[func()]
 }
 
 // What the Sidecar holds a DnsClient as.

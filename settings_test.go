@@ -79,6 +79,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// §11.10's renew row, for a phone's approval leases (MCP-M8-01)
 				ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
 				ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
+				// record_approval_app.go's phone row, and a reading of how soon an app asks again
+				ApprovalPhoneResyncInterval: time.Hour,
+				ApprovalPhoneRetryWait:      5 * time.Second,
 				// MCP-M3-09's reading: §7.9 requires a presence key's not_after and states none
 				PresenceKeyLifetime: 365 * 24 * time.Hour,
 				// sig-presence's reading: §7.9 requires an sshsig key's not_after and states none
@@ -118,6 +121,23 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 					ListByteCount:              32 * 1024 * 1024,
 					SeenAgainCount:             16,
 					KindServiceHosts:           DefaultScrubSettings().KindServiceHosts,
+					// an attached harness's own files (§37.13): a search inside the daemon's 30 s request bound
+					Stores: &ScrubStoreSettings{
+						DecideTimeout:    5 * time.Second,
+						SearchTimeout:    20 * time.Second,
+						LineByteCount:    16 * 1024 * 1024,
+						TextByteCount:    64 * 1024 * 1024,
+						WindowByteCount:  1024 * 1024,
+						OverlapByteCount: 64 * 1024,
+						FileCount:        65536,
+						HomeCount:        16,
+						SessionCount:     1024,
+						FinishedCount:    64,
+						StateByteCount:   4 * 1024 * 1024,
+						SettleInterval:   10 * time.Second,
+						QuietInterval:    10 * time.Minute,
+						RetryInterval:    15 * time.Second,
+					},
 				},
 				PayloadByteCount:       1024 * 1024,
 				FileByteCount:          8 * 1024 * 1024,
@@ -136,6 +156,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// §7.12: the end-of-turn hook's wait for the task it hands over
 				HookTaskTimeout:    20 * time.Second,
 				HookTaskAskTimeout: 150 * time.Millisecond,
+				// §36.14: the wait for a session's open threads at its start, and the most of them
+				HookContextTimeout:   8 * time.Second,
+				HookContextByteCount: 10000,
 				// §16.6's taint row: 60 s either side of a call, and a config check every 5 min
 				HookLapseTimeout:    60 * time.Second,
 				ConfigCheckInterval: 5 * time.Minute,
@@ -338,6 +361,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				RemoteSeenAgainCount:       1,
 				RemoteClaimCount:           20000,
 				RemotePinWaitCount:         64,
+				RemoteOpenedSearchCount:    4,
+				RemoteOpenedByteCount:      8 * 1024 * 1024,
 			}),
 		},
 		// §5.4's directory settings

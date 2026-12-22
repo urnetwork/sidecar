@@ -1,0 +1,218 @@
+//go:build !ios_extension && !sidecar_http
+
+// A drop the person made on a device that does not hold the folder (DESIGN-COMPUTE §36.13's who, K-99): the thread says
+// what it waits for, and the device that holds the folder archives the work and then removes it when it is next online.
+// The person's sheet there could list only what the record names. So the holder goes ahead only where its own copy
+// still stands as they saw it and every file it would remove is in the archive. Otherwise it asks again (QD-2064).
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The next step of a waiting drop the holder could not carry out as the person saw it.
+const (
+	threadDropChanged = "This changed after you dropped it. Look at it again"
+	threadDropIgnored = "Dropping this deletes files no archive keeps. Look at it again on "
+)
+
+// Carries out the drops that wait for this device. One the vault cannot take yet keeps waiting.
+func (self *threadWorkHost) carryDrops(ctx context.Context) error {
+	drops := self.drops
+	if drops == nil || drops.store == nil || drops.asker == nil {
+		return nil
+	}
+	store, err := drops.store()
+	if err != nil {
+		return err
+	}
+	versions, syncErr, err := store.versions(ctx, nil)
+	if err != nil {
+		return err
+	}
+	current, err := store.List(ctx)
+	if err != nil {
+		return err
+	}
+	var pending error
+	for _, version := range current {
+		thread := version.Thread
+		if thread.DropMillis == 0 || thread.State != ThreadStateOpen || thread.Source.SidecarId == nil {
+			continue
+		}
+		place, _, err := drops.resolve()
+		if err != nil {
+			return errors.Join(pending, err)
+		}
+		if *thread.Source.SidecarId != place.Holder {
+			continue
+		}
+		if syncErr != nil {
+			// a later decision of the person's may not have come yet
+			return errors.Join(pending, syncErr)
+		}
+		pending = errors.Join(pending, self.carryDrop(ctx, store, versions, version))
+	}
+	return pending
+}
+
+// Carries out one drop, or asks the person again.
+func (self *threadWorkHost) carryDrop(ctx context.Context, store *ThreadStore, versions map[Id]*ThreadVersion, version *ThreadVersion) error {
+	// the version the person's own device wrote; a scan here since may have refreshed the thread
+	asked := version
+	for asked.Replaces != nil {
+		prior := versions[*asked.Replaces]
+		if prior == nil || prior.Thread.Id != version.Thread.Id || prior.Thread.DropMillis != version.Thread.DropMillis {
+			break
+		}
+		asked = prior
+	}
+	if version.Forked || version.Pending || !self.drops.asker(asked.WriterSidecarId) {
+		return ErrThreadReviewChanged
+	}
+	if !asked.Thread.sameStateAs(version.Thread) {
+		return askDropAgain(ctx, store, version, threadDropChanged)
+	}
+	choice := &ThreadChoice{Id: threadReviewId(version.Thread.Id), Verb: ThreadDrop}
+	decision := &threadDecision{store: store, version: version, work: &threadWorkDecision{}}
+	err := self.previewDrop(ctx, decision, choice)
+	if err == nil {
+		for _, file := range decision.preview.Loss.Files {
+			if file.State == threadDropIgnoredState {
+				device := self.drops.deviceName(*version.Thread.Source.SidecarId)
+				return askDropAgain(ctx, store, version, threadTextCut(threadDropIgnored+device, store.Settings().NextMaxCharCount))
+			}
+		}
+		err = self.applyDrop(ctx, decision, choice)
+	}
+	if errors.Is(err, ErrThreadReviewChanged) || errors.Is(err, ErrThreadNeedsOwner) {
+		return askDropAgain(ctx, store, version, threadDropChanged)
+	}
+	return err
+}
+
+// Wakes the monitor the first time a read of the review finds a drop that waits for this device, so a laptop in use does
+// not wait for its next sweep.
+func (self *threadDrops) notice(versions []*ThreadVersion) {
+	if self == nil || self.waiting == nil {
+		return
+	}
+	for _, version := range versions {
+		thread := version.Thread
+		if thread.DropMillis == 0 || thread.Source.SidecarId == nil {
+			continue
+		}
+		place, _, err := self.resolve()
+		if err != nil {
+			return
+		}
+		if *thread.Source.SidecarId != place.Holder {
+			continue
+		}
+		fresh := func() bool {
+			self.noticeLock.Lock()
+			defer self.noticeLock.Unlock()
+			if self.noticed[version.EntryId] {
+				return false
+			}
+			if self.noticed == nil {
+				self.noticed = map[Id]bool{}
+			}
+			self.noticed[version.EntryId] = true
+			return true
+		}()
+		if !fresh {
+			continue
+		}
+		select {
+		case self.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Reads a thread's repository again where it moved on since the last scan, so the sheet shows the work as it is now
+// (§36.13's removed). A version this device wrote and the vault has yet to take is as good to go on from as any. False
+// where the repository no longer holds what the thread names.
+func (self *threadWorkHost) refreshDrop(ctx context.Context, decision *threadDecision) bool {
+	store, version := decision.store, decision.version
+	thread := version.Thread
+	if version.Forked || thread.What == ThreadWhatWorkspace {
+		return false
+	}
+	settings := store.Settings()
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: thread.Where.Repository, Settings: settings, Reader: self.reader})
+	if err != nil || scan.Unverified != nil {
+		return false
+	}
+	for _, finding := range scan.Findings {
+		if finding.Key() != thread.Key() || finding.Unverified {
+			continue
+		}
+		changed, err := store.changeReviewed(ctx, thread.Id, &version.EntryId, RecordSourceObserved, func(held *Thread) error {
+			merged, _ := threadMergeFiling(held, finding, false, store.Now().UnixMilli(), settings)
+			*held = *merged
+			return nil
+		})
+		if err != nil || changed.EntryId == version.EntryId {
+			return false
+		}
+		decision.version = changed
+		decision.preview.Revision = threadReviewId(changed.EntryId)
+		return true
+	}
+	return false
+}
+
+// Leaves the thread open with why its drop did not happen. The person's own later act wins.
+func askDropAgain(ctx context.Context, store *ThreadStore, version *ThreadVersion, next string) error {
+	_, err := store.changeReviewed(ctx, version.Thread.Id, &version.EntryId, RecordSourceObserved, func(thread *Thread) error {
+		thread.DropMillis, thread.Next = 0, next
+		thread.ActivityMillis = max(thread.ActivityMillis, store.Now().UnixMilli())
+		return nil
+	})
+	return err
+}
+
+// A device's name in the member's signed config, or empty.
+func (self *harnessSidecarThreads) deviceName(device Id) string {
+	state, head, ok := self.sidecar.computeConfigHead()
+	if !ok {
+		return ""
+	}
+	table, err := head.Names()
+	if err != nil {
+		return ""
+	}
+	rows := []*bridge.SidecarRow{}
+	for _, sidecarId := range state.SidecarIds() {
+		rows = append(rows, state.SidecarRow(sidecarId))
+	}
+	names, err := ConfigNames(table, rows, state.TeamScopeLabels())
+	if err != nil {
+		return ""
+	}
+	return names[device]
+}
+
+// Whether a device may record this member's own drop: one of the member's that can take their approval.
+func (self *harnessSidecarThreads) dropAsker(device Id) bool {
+	place, _, err := self.archivePlace()
+	if err != nil {
+		return false
+	}
+	follower := self.sidecar.ConfigFollower()
+	if follower == nil || follower.Client() == nil {
+		return false
+	}
+	authority, err := NewMemberHarnessConfigAuthority(follower.Client().State())
+	if err != nil {
+		return false
+	}
+	member, ok := authority.Member(device)
+	return ok && member == place.Member && authority.ApprovalCapable(device)
+}

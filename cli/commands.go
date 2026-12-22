@@ -2,7 +2,7 @@
 // registerUrCommand at init, so an area adds a command without touching a shared file (C-21). --instance is global,
 // taken off the arguments before a command parses its own with docopt. Bare ur speaks MCP when stdin is not a
 // terminal and opens the console on a foreground terminal (§7.11). ur run as git-remote-ur goes to that entry, which
-// §11's track registers.
+// §11's track registers, and run as git-credential-ur it is ur git-credential.
 //
 // Spellings DESIGN.md does not state follow plan-CORE-cli-ui-missing's answers (ur keychain pass, ur lock, --replace,
 // ur login --recover, --port), each a one-line rename here once cli/UI.md is copied in (QD-024).
@@ -48,6 +48,8 @@ const (
 	urProgramName     = "ur"
 	// argv[0] that makes this binary git's remote helper (§4.10)
 	urGitRemoteName = "git-remote-ur"
+	// argv[0] as git runs its credential helper "ur" (sidecar.EvsLocalRepo's ConfigureCredential): ur git-credential
+	urGitCredentialName = "git-credential-ur"
 )
 
 // A command a person types after ur.
@@ -329,12 +331,15 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	// Older clones saved the helper itself as their LFS executable. Its saved argument pair is distinct from
 	// git's <remote> <url>, even for a remote named lfs-agent.
 	savedLfsAgent := len(args) == 3 && args[1] == "lfs-agent" && strings.HasPrefix(args[2], "--repo=")
-	if base := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe"); base == urGitRemoteName && !savedLfsAgent {
+	switch base := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe"); {
+	case base == urGitRemoteName && !savedLfsAgent:
 		if urGitRemoteEntry == nil {
 			fmt.Fprintln(self.stderr, "git-remote-ur: the git remote helper is not built yet")
 			return urExitFailed
 		}
 		return urGitRemoteEntry(ctx, self, args[1:])
+	case base == urGitCredentialName:
+		args = append([]string{args[0], "git-credential"}, args[1:]...)
 	}
 	rest, instanceFlag, err := takeInstanceFlag(args[1:])
 	if err != nil {
@@ -430,15 +435,43 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		}
 	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
-	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
+	options, err := parseUrCommandUsage(parser, usage, args)
 	if err != nil && usage != command.usage {
-		options, err = parser.ParseArgs("Usage:\n"+command.usage+"\n", args, "")
+		options, err = parseUrCommandUsage(parser, command.usage, args)
 	}
 	if err != nil {
 		fmt.Fprintf(self.stderr, "Usage:\n%s\n", display)
 		return urExitUsage
 	}
 	return self.commandExit(command.name, command.run(ctx, self, options))
+}
+
+// args as usage's options. Where several lines of a usage take the same repeated option, docopt reads each line into the
+// one first value it parsed, and so answers some of the values twice: these are read again from the line args are of.
+func parseUrCommandUsage(parser *docopt.Parser, usage string, args []string) (docopt.Opts, error) {
+	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
+	if err != nil {
+		return nil, err
+	}
+	for line := range strings.SplitSeq(usage, "\n") {
+		// a usage may end in prose
+		if !strings.HasPrefix(line, "  ur ") {
+			continue
+		}
+		read, err := parser.ParseArgs("Usage:\n"+line+"\n", args, "")
+		if err != nil {
+			continue
+		}
+		for name, value := range read {
+			if values, ok := value.([]string); ok {
+				if _, repeated := options[name].([]string); repeated {
+					options[name] = values
+				}
+			}
+		}
+		break
+	}
+	return options, nil
 }
 
 // Reports a command's error after its view has returned and released its terminal.
@@ -583,8 +616,10 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 	return client.Call(callCtx, method, params, confirmed, result)
 }
 
-// callDaemon for a method that waits for the person's approval and then for work with a bound of its own: only the
-// connection is under CallTimeout, and the wait ends with ctx. The daemon finishes a call its caller left.
+// callDaemon for a method that waits for the person's approval and then for work with a bound of its own, or for one
+// whose work is as long as what it is given (sidecar.DaemonMethod's Long and Finishes): only the connection is under
+// CallTimeout, and the wait ends with ctx. The daemon finishes a call its caller left, but a Long method's, which it
+// stops.
 func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, confirmed bool, result any) error {
 	connectCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
 	defer cancel()

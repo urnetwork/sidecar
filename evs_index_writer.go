@@ -102,7 +102,7 @@ type indexWriterChange struct {
 // push the index cannot take goes unindexed, with no error.
 func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error {
 	client := self.args.client
-	if !client.Format2Admitted() || plan.RefMode != protocol.EvsRefMode_EVS_REF_FILE || plan.Flags != 0 || plan.argsFlags != 0 {
+	if !plan.admitsFormat2(client) || plan.RefMode != protocol.EvsRefMode_EVS_REF_FILE || plan.Flags != 0 || plan.argsFlags != 0 {
 		return nil
 	}
 	if evsEpochExempt(plan.RefKind) || (plan.RefKind == protocol.EvsRefKind_EVS_REF_OWNED && EvsRepoKindRecordClass(plan.repoKind)) {
@@ -228,7 +228,15 @@ func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error 
 		if err != nil {
 			return err
 		}
-		names, removed, err := view.writeNames(ctx, plan, changes, refKey, writerId, signedTimeMs, normalizer, padKey)
+		since := func(after uint64) (*evsNamesSince, error) {
+			rules, err := repo.prefixRuled()
+			if err != nil || rules != nil {
+				// a find under prefix rules reads no partition (FileNames)
+				return &evsNamesSince{complete: true}, err
+			}
+			return repo.namesSince(ctx, plan.RefId, refKey, after, plan.BaseVersion, nil)
+		}
+		names, removed, err := view.writeNames(ctx, plan, changes, since, refKey, writerId, signedTimeMs, normalizer, padKey)
 		if errors.Is(err, errIndexCollected) {
 			return errEvsIndexMoved
 		}

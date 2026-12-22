@@ -183,7 +183,7 @@ func (self *ThreadMonitor) run() {
 			}
 			ctx, cancel := context.WithTimeout(self.ctx, self.store.Settings().EndCheckTimeout)
 			if err := self.observeSession(ctx, report); err != nil && self.ctx.Err() == nil {
-				self.log.Warningf("[harness]an attached session check could not finish")
+				self.log.Warningf("[harness]a connected harness check could not finish")
 			}
 			cancel()
 		case request := <-self.requests:
@@ -201,7 +201,9 @@ func (self *ThreadMonitor) run() {
 			request.result <- err
 		case <-wake:
 			ctx, cancel := context.WithTimeout(self.ctx, self.store.Settings().EndCheckTimeout)
-			if !cleanup.IsZero() && !self.clock.Now().Before(cleanup) {
+			// a drop made on another device waits in the vault, and nothing here fires for it
+			swept := !self.nextFolder.IsZero() && !self.clock.Now().Before(self.nextFolder)
+			if self.drops != nil && (swept || !cleanup.IsZero() && !self.clock.Now().Before(cleanup)) {
 				cleanup = self.drops.nextCleanup(ctx)
 			}
 			if !digest.IsZero() && !self.clock.Now().Before(digest) {
@@ -511,9 +513,10 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 	}
 	counted := map[string]bool{}
 	tips := map[string][]EvsGitOid{}
+	device := threadDeviceOf(self.store)
 	for _, version := range versions {
 		thread := version.Thread
-		if !thread.State.Counted() {
+		if !thread.State.Counted() || threadElsewhere(version, device) {
 			continue
 		}
 		counted[thread.Key()] = true

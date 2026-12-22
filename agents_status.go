@@ -541,6 +541,8 @@ type AgentStatusRead struct {
 	Provenance      *EvsPushProvenance
 	// Whether the text is trusted on IC-12's terms (agentsTextTrusted).
 	Trusted bool
+	// For a model, a newer status waits for the sponsor's release (AgentsClient.ReadAgents).
+	Held bool
 	// The versions passed over, each alarmed once a push, newest first.
 	PassedOver []uint64
 }
@@ -1392,11 +1394,11 @@ func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 	var summary *AgentSummary
 	switch {
 	case outcome.Mechanical:
-		runId := Id{}
-		if run := agent.Run(); run != nil {
-			runId = run.Id()
+		var facts *AgentSummaryFactSet
+		if teller, ok := agent.(AgentSummaryFacts); ok {
+			facts = teller.SummaryFacts()
 		}
-		summary = clock.MechanicalSummary(agentsRunSummaryFacts(agent.Id(), runId))
+		summary = clock.MechanicalSummary(facts)
 	case outcome.Remind:
 		agent.Steer(AgentSummaryReminderText)
 	}

@@ -147,7 +147,7 @@ type RemoteHarnessList struct {
 // Resolve the current signed member without accepting one from a remote
 // command. CaptureMemberTeamScope rechecks enrollment and the signed head.
 func (self *Sidecar) RemoteHarnessList(ctx context.Context) (*RemoteHarnessList, error) {
-	list, _, _, err := self.remoteHarnessList(ctx, "")
+	list, _, _, err := self.remoteHarnessTargetsFor(ctx, "", Id{})
 	return list, err
 }
 
@@ -158,13 +158,50 @@ func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMem
 	if expectedMemberId == (Id{}) {
 		return nil, ErrMemberTeamScopeRefused
 	}
-	list, _, _, err := self.remoteHarnessListFor(ctx, "", expectedMemberId)
+	list, _, _, err := self.remoteHarnessTargetsFor(ctx, "", expectedMemberId)
 	return list, err
 }
 
 // Internal calls use the current signed enrollment.
 func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	return self.remoteHarnessListFor(ctx, selected, Id{})
+}
+
+// The list for the member an app's account names, or for whoever is enrolled
+// where expected is zero, read again when the configuration moves meanwhile.
+// Every browser build lists hosts, so this stays beside the list.
+func (self *Sidecar) remoteHarnessTargetsFor(ctx context.Context, name string, expected Id) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
+	for {
+		var client *ConfigClient
+		if authority, ok := self.authority().(*ConfigAuthority); ok && authority != nil && self.settings != nil {
+			client = authority.client
+		}
+		var before *ConfigState
+		if client != nil {
+			sshFollowConfig(ctx, client, self.settings.Ssh)
+			before = client.State()
+		}
+		list, targets, host, err := self.remoteHarnessListFor(ctx, name, expected)
+		var busy *memberTeamScopeBusy
+		if errors.As(err, &busy) && busy.wait(ctx) == nil {
+			continue
+		}
+		if !errors.Is(err, ErrMemberTeamScopeRefused) || ctx.Err() != nil || client == nil ||
+			!sshFollowConfig(ctx, client, self.settings.Ssh) && client.State() == before {
+			return list, targets, host, err
+		}
+	}
+}
+
+// Wait until this device has followed the newest configuration it was told of.
+// The answer is false where there was none to wait for, or it never came.
+func sshFollowConfig(ctx context.Context, client *ConfigClient, settings *SshSettings) bool {
+	if client == nil || settings == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.ConfigWaitTimeout)
+	defer cancel()
+	return client.waitHinted(ctx)
 }
 
 // The current member's identities and observations travel together up to

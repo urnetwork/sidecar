@@ -402,6 +402,10 @@ type agentWorkGoal struct {
 	retiredIdFinishes map[string]agentWorkFinish
 	retiredCounts     agentWorkCounts
 	recentIdDoneTimes map[string]time.Time
+	// The person reordered the later items, and a report keeps their order.
+	moved bool
+	// The mentor did, which the person's own order replaces.
+	ranked bool
 }
 
 // Keeps an expired or omitted terminal step's count and id without retaining its text or items.
@@ -529,6 +533,7 @@ func (self *agentWorkRun) replacePlanWithLock(plan *AgentWorkPlan, intent *agent
 		}
 		current = &agentWorkGoal{goal: plan.Goal, revision: revision}
 	}
+	plan, intent = current.keepMoved(plan, intent)
 
 	idSteps := make(map[string]agentWorkStepState, len(current.steps))
 	for _, old := range current.steps {

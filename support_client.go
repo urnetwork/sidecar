@@ -229,6 +229,8 @@ type SupportClient struct {
 	closeOnce sync.Once
 	// kind 27's lookup, removed at Close
 	unregisterLookup func()
+	// ends the notices to the agents' inboxes, set once by the Sidecar's component before the client is published
+	stopNotices func()
 
 	sourcesLock sync.Mutex
 	sources     supportClientSources
@@ -245,6 +247,9 @@ type SupportClient struct {
 	stateWatchDone chan struct{}
 	// one read and its publication at a time; taken before sourcesLock and storeLock, never inside them
 	stateWatchLock sync.Mutex
+
+	// the reads of the person's switches under way (support_person_key.go)
+	personReadings supportPersonReadings
 
 	// held across a state file's read, change and write, outside stateLock
 	storeLock sync.Mutex
@@ -264,6 +269,8 @@ type SupportClient struct {
 	// guarded by stateLock
 	listeners      map[int]func(update *SupportUpdate)
 	nextListenerId int
+	// the updates told last, for a watch that polls (support_updates.go)
+	told *supportToldUpdates
 	// what the newest pass to end answered: nil once it read the member's events
 	lastPassErr error
 }
@@ -308,6 +315,7 @@ func NewSupportClient(args *SupportClientArgs) (*SupportClient, error) {
 		sources:    supportClientSources{SupportSources: sources},
 		posting:    map[string]chan struct{}{},
 		listeners:  map[int]func(update *SupportUpdate){},
+		told:       newSupportToldUpdates(),
 		// one mark held, so the marks that come while the watch reads make one read more
 		stateMarks:     make(chan struct{}, 1),
 		stateChange:    NewMonitorValue(&SupportStateChange{}),
@@ -399,6 +407,7 @@ func (self *SupportClient) notify(update *SupportUpdate) {
 	listeners := func() []func(update *SupportUpdate) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.told.tellWithLock(update, self.settings.WatchUpdateMaxCount)
 		listeners := make([]func(update *SupportUpdate), 0, len(self.listeners))
 		for _, listener := range self.listeners {
 			listeners = append(listeners, listener)
@@ -408,26 +417,6 @@ func (self *SupportClient) notify(update *SupportUpdate) {
 	for _, listener := range listeners {
 		listener(update)
 	}
-}
-
-// The person's support key, its defaults where they never set it.
-func (self *SupportClient) PersonKey() (*SupportPersonKey, error) {
-	state, err := self.loadState()
-	if err != nil {
-		return nil, err
-	}
-	return &SupportPersonKey{Agents: state.PersonKey.Agents, AgentLogs: state.PersonKey.AgentLogs}, nil
-}
-
-// Writes the person's support key: only from their own act, in an app's UI or confirmed on /dev/tty with no harness
-// process among its caller's ancestors, which the surface checks before it calls. The state watch reads it again.
-func (self *SupportClient) SetPersonKey(key *SupportPersonKey) error {
-	err := self.changeState(func(state *supportState) error {
-		state.PersonKey = &SupportPersonKey{Agents: key.Agents, AgentLogs: key.AgentLogs}
-		return nil
-	})
-	self.markState()
-	return err
 }
 
 // A refusal of an agent's or the person's message, recorded in the support log by its code and never its text.
@@ -634,7 +623,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		tier = SupportTierHuman
 		sender.Person = true
 	} else {
-		sender.Agent, sender.Where = args.Sender.AgentName, args.Sender.Where
+		sender.Agent, sender.Where = args.Sender.AgentName, owner.where(args.Sender.Where)
 		sender.Tainted = outward && args.Surface != SupportSurfaceHarness || (run != nil && run.Tainted)
 		sender.Approved = SupportApprovedNone
 		if outward {
@@ -1484,8 +1473,9 @@ func (self *SupportClient) postAttachments(owner supportWriteOwner, token string
 	return nil
 }
 
-// Reads the member's events from the cursor, each into the conversation's view, a kind-30 entry and a notice: nil once
-// the read answered, else why it did not, the events it took before a failure applied either way.
+// Reads the events the token's grant lets this sidecar read from the cursor, each into the conversation's view, a
+// kind-30 entry and a notice: nil once the read answered, else why it did not, the events it took before a failure
+// applied either way.
 func (self *SupportClient) readEvents(owner supportWriteOwner) error {
 	if err := owner.current(self.ctx); err != nil {
 		return err
@@ -1501,7 +1491,7 @@ func (self *SupportClient) readEvents(owner supportWriteOwner) error {
 		return err
 	}
 	events := []*SupportServiceEvent{}
-	cursor, err := self.service.events(self.ctx, host, token, state.Cursor, func(event *SupportServiceEvent) {
+	cursor, err := self.service.events(self.ctx, host, token, supportEventsScope(sources.Tokens), state.Cursor, func(event *SupportServiceEvent) {
 		events = append(events, event)
 	})
 	if scopeErr := owner.current(self.ctx); scopeErr != nil {
@@ -1536,7 +1526,7 @@ func (self *SupportClient) receive(owner supportWriteOwner, records RecordWriter
 	fresh, fixCheck := false, false
 	err := self.changeStateFor(self.ctx, owner, func(state *supportState) error {
 		item, fresh = state.apply(event, self.clock.Now(), self.settings.ConversationMaxItemCount)
-		fixCheck = fresh && item.askFixCheck()
+		fixCheck = fresh && event.Type != "deleted" && item.askFixCheck()
 		return nil
 	})
 	if err != nil || !fresh {

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -66,6 +67,43 @@ func TestAttachedHookEndOfTurn(t *testing.T) {
 		if got := reply.Answer(event, int64(len(expected)-1)); got != nil {
 			t.Fatal("truncated reply")
 		}
+	}
+}
+
+// Only a session's start takes the open threads, in the shape its harness adds as context, and only from the harnesses
+// that document one.
+func TestAttachedHookContextAtSessionStart(t *testing.T) {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	const payload = `{"session_id":"ours","hook_event_name":"SessionStart","source":"startup"}`
+	reply := &HookTaskReply{Version: 1, Session: "ours", Kind: "context", Text: "2 threads"}
+	const want = `{"hookSpecificOutput":{"additionalContext":"2 threads","hookEventName":"SessionStart"}}`
+	for _, harness := range []string{claudeHookHarness, codexHookHarness} {
+		adapter, ok := HookAdapterFor(harness)
+		if !ok {
+			t.Fatalf("no adapter for %s", harness)
+		}
+		event, err := adapter.Parse([]byte(payload), ingest)
+		if err != nil {
+			t.Fatalf("%s: %v", harness, err)
+		}
+		if got := string(reply.Answer(event, ingest.PayloadByteCount)); got != want || !HookTakesContext(event) {
+			t.Errorf("%s answered %q, want %q", harness, got, want)
+		}
+		event.Harness = geminiHookHarness
+		if got := reply.Answer(event, ingest.PayloadByteCount); got != nil || HookTakesContext(event) {
+			t.Errorf("a harness whose shape is not known was answered %q", got)
+		}
+	}
+	adapter, _ := HookAdapterFor(claudeHookHarness)
+	prompt, err := adapter.Parse([]byte(`{"session_id":"ours","hook_event_name":"UserPromptSubmit","prompt":"go"}`), ingest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reply.Answer(prompt, ingest.PayloadByteCount); got != nil {
+		t.Errorf("a prompt was answered %q", got)
+	}
+	if ingest.HookContextTimeout <= sidecar.DefaultThreadSettings().OpeningWait {
+		t.Error("the hook leaves before the daemon answers")
 	}
 }
 
@@ -260,6 +298,102 @@ func TestAttachedHookEndsTheTurnsTask(t *testing.T) {
 	check("a finished task", "ours", "Stop", 1)
 }
 
+// `ur hook` leaves after 300 ms, so on a busy machine it is gone while the daemon still takes its event. The task of the
+// session it spoke for is found all the same: the host is asked to end it, and warned of as above, having no session.
+func TestAttachedHookGoneBeforeItsTaskIsTold(t *testing.T) {
+	env := newHookTestEnv(t)
+	log := &testHookWarnings{Logger: sidecar.NewNoopLogger()}
+	env.server.log = log
+	harness := env.harness(claudeHookHarness)
+	hook := harness.ShellChild("ur")
+	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
+		captured.Event.attached = &attachedRecordTarget{run: &ingestRun{threadAssistant: "checked"}}
+		env.table.Exit(hook.Identity.Pid)
+		return nil
+	})
+	queue := testAttachedHookRelay(env, harness, func() bool { return false })
+	id := sidecar.NewId()
+	facts := sidecar.HarnessSessionFacts{Session: env.networkId.String() + "/" + claudeHookHarness + "/ours"}
+	if _, err := queue.Offer(facts, sidecar.HarnessSessionRequest{Id: id, WhenBusy: sidecar.HarnessWhenBusyQueue}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.Take(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.HookFrom(hook, harness.Payload("ours", "Stop", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.table.Process(hook.Identity.Pid); err == nil {
+		t.Fatal("the hook is still there")
+	}
+	log.stateLock.Lock()
+	defer log.stateLock.Unlock()
+	if len(log.lines) != 1 || strings.Contains(log.lines[0], errHookTaskUnavailable.Error()) {
+		t.Fatalf("the task of a hook that left was not found: warned %q", log.lines)
+	}
+}
+
+// Between `ur update` and the daemon's restart the hooks are the new release's. An event of theirs is captured, and the
+// end of a turn ends the task that ran in it, which the host here, having no session, has the server warn of. But such
+// a hook is told of no task and handed none, as the daemon's own version is.
+func TestAttachedHookOfAnotherVersion(t *testing.T) {
+	env := newHookTestEnv(t)
+	log := &testHookWarnings{Logger: sidecar.NewNoopLogger()}
+	env.server.log = log
+	captured := 0
+	env.server.SetHookCapture(func(ctx context.Context, hook *HookCaptured) error {
+		captured += 1
+		hook.Event.attached = &attachedRecordTarget{run: &ingestRun{threadAssistant: "checked"}}
+		return nil
+	})
+	harness := env.harness(claudeHookHarness)
+	queue := testAttachedHookRelay(env, harness, func() bool { return false })
+	id := sidecar.NewId()
+	facts := sidecar.HarnessSessionFacts{Session: env.networkId.String() + "/" + claudeHookHarness + "/ours"}
+	if _, err := queue.Offer(facts, sidecar.HarnessSessionRequest{Id: id, WhenBusy: sidecar.HarnessWhenBusyQueue}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.Take(id); err != nil {
+		t.Fatal(err)
+	}
+	question, err := json.Marshal(&HookEventParams{Attached: &HookTaskRequest{Version: 1, Ask: true, Session: "ours"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		version string
+		handed  bool
+	}{
+		{version: sidecar.Version, handed: true},
+		{version: "another-version"},
+	} {
+		pid := int64(harness.ShellChild("ur").Identity.Pid)
+		hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Version: check.version, Harness: claudeHookHarness, Cwd: hookTestCwd, Pid: pid, PeerPid: pid}
+		answer, err := env.server.DaemonMethods()[0].Handler(t.Context(), &sidecar.DaemonCall{NetworkId: env.networkId, Params: question, Hello: hello})
+		if err != nil || (answer != nil) != check.handed {
+			t.Errorf("version %q is told of a task as %+v, %v, want told %t", check.version, answer, err, check.handed)
+		}
+		if _, _, err := env.server.taskPeer(hello, env.networkId); (err == nil) != check.handed {
+			t.Errorf("version %q finds the session it may be handed a task of: %v, want found %t", check.version, err, check.handed)
+		}
+		before := captured
+		payload := harness.Payload("ours", "Stop", nil)
+		if err := env.server.HandleHook(t.Context(), hello, env.networkId, env.network, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))}); err != nil {
+			t.Fatal(err)
+		}
+		warned := func() []string {
+			log.stateLock.Lock()
+			defer log.stateLock.Unlock()
+			lines := log.lines
+			log.lines = nil
+			return lines
+		}()
+		if captured != before+1 || len(warned) != 1 || strings.Contains(warned[0], errHookTaskUnavailable.Error()) {
+			t.Errorf("the turn's end of version %q was captured %d times, and warned %q of its task", check.version, captured-before, warned)
+		}
+	}
+}
+
 // No task reply overrides an outward permission check or grants standing access.
 func TestAttachedHookSingleDecision(t *testing.T) {
 	e := &HookEvent{SessionId: "ours", Harness: "claude", Kind: HookEventPermissionRequest}
@@ -333,6 +467,31 @@ func TestAttachedWatchConnection(t *testing.T) {
 	defer close(other)
 	if _, err := bindings.claimWatch(other, &sidecar.AttachedHarnessRelay{Binary: "agy"}, &HookTaskRequest{Version: 2, Sidecar: true}); err == nil {
 		t.Fatal("no trusted process owner")
+	}
+}
+
+// `ur hook` leaves at its bound. What the asking device is told of an event no
+// harness reads an answer to goes on, for a time of its own, and an answer the
+// hook was to carry is given up with it.
+func TestAttachedHookToldAfterItLeft(t *testing.T) {
+	env := newHookTestEnv(t)
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	for _, check := range []struct {
+		event  *HookEvent
+		goesOn bool
+	}{
+		{event: &HookEvent{Harness: claudeHookHarness, Kind: HookEventStop, StopError: "rate_limit"}, goesOn: true},
+		{event: &HookEvent{Harness: "grok", Kind: HookEventPermissionRequest}, goesOn: true},
+		{event: &HookEvent{Harness: claudeHookHarness, Kind: HookEventPermissionRequest}},
+		{event: &HookEvent{Harness: claudeHookHarness, Kind: HookEventStop}},
+	} {
+		ctx, cancel := env.server.taskHookContext(left, check.event)
+		_, bounded := ctx.Deadline()
+		if goesOn := ctx.Err() == nil; goesOn != check.goesOn || bounded != check.goesOn {
+			t.Errorf("after its hook left, %+v goes on %t within a bound %t, want %t", check.event, goesOn, bounded, check.goesOn)
+		}
+		cancel()
 	}
 }
 

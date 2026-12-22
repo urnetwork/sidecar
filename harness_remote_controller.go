@@ -8,7 +8,6 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"sync"
 )
@@ -99,26 +98,7 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 // is then read under the new one. So does a lock other work holds for a moment,
 // which is waited for.
 func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
-	for {
-		var client *ConfigClient
-		if authority, ok := self.authority().(*ConfigAuthority); ok && authority != nil && self.settings != nil {
-			client = authority.client
-		}
-		var before *ConfigState
-		if client != nil {
-			sshFollowConfig(ctx, client, self.settings.Ssh)
-			before = client.State()
-		}
-		list, targets, host, err := self.remoteHarnessList(ctx, name)
-		var busy *memberTeamScopeBusy
-		if errors.As(err, &busy) && busy.wait(ctx) == nil {
-			continue
-		}
-		if !errors.Is(err, ErrMemberTeamScopeRefused) || ctx.Err() != nil || client == nil ||
-			!sshFollowConfig(ctx, client, self.settings.Ssh) && client.State() == before {
-			return list, targets, host, err
-		}
-	}
+	return self.remoteHarnessTargetsFor(ctx, name, Id{})
 }
 
 // Open only an authorized and answering target.

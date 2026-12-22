@@ -35,10 +35,11 @@
 //	            listener reads GetPending again; a notice is a hint alone, read from the log, and one no request entry
 //	            backs is ignored and alarmed. Close releases nothing: evs keeps each lease until it lapses, so a closed
 //	            app is still woken, and the next process takes them again. A device that is no approval-capable device
-//	            of its member leases nothing and raises nothing. No app host binds it yet: its leaser over
-//	            EvsRepo.Subscribe and a record with its streams bound are RECORD-M3-12's binding, which no composition
-//	            makes, so until then no approval wakes a phone, the closed direction, and an open app hears a request
-//	            at SidecarApprovals' refresh
+//	            of its member leases nothing and raises nothing. FollowApprovalNotices (record_approval_follow.go) is
+//	            the host's side: it binds the part over the app's evs client and runs those resyncs. Where the member
+//	            has no vault yet, a Resync asks the app's record to make it: a request of `ur` waits for the vault it
+//	            goes to, and a daemon files no RepoCreate unasked (§16.6's control mode), so the person would be asked
+//	            nothing on any device
 //
 // An approver log that does not say which of its logs is a vault, one a test installs, is leased whole, as every log
 // was before M11 (QD-1009's interim, which D-CTXH-10 ends for the record's own log).
@@ -235,7 +236,7 @@ type ApprovalPhoneLog struct {
 // What a phone's approval part leases through (§11.10's lease row): a lease, a hint calling callback, with no lock
 // held, at each commit that changes a path under it, until release, which drops this callback, and the lease with its
 // last. Leasing again renews it. evs keeps a lease until it lapses unrenewed, whether or not a process holds a
-// callback on it, and hints the client then by §18.7's wake. RECORD-M3-12's binding serves it over EvsRepo.Subscribe;
+// callback on it, and hints the client then by §18.7's wake. approvalPhoneSubscriptions serves it over EvsRepo.Subscribe;
 // sidecartest's FakeApprovalPhone is T4's surrogate. Safe for concurrent use.
 type ApprovalPhoneLeaser interface {
 	Lease(lease ApprovalPhoneLease, callback func(lease ApprovalPhoneLease)) (release func(), err error)
@@ -266,6 +267,8 @@ type ApprovalPhoneResynced struct {
 	LeasesTaken    int
 	LeasesRenewed  int
 	LeasesReleased int
+	// Leases evs did not give, asked for again at the next Resync.
+	LeasesOwed int
 	// Leases standing at evs that no process held and this release does not want, dropped there: an older release's
 	// whole-vault lease among them.
 	LeasesDropped int
@@ -290,6 +293,11 @@ type approvalPhoneLease struct {
 // An approver log that says which of its logs is a vault: the record's own (RecordApprovals).
 type approvalPhoneLogSource interface {
 	approvalPhoneLogs() ([]ApprovalPhoneLog, error)
+}
+
+// An approver log that has its author's vault made where there is none: the record's own.
+type approvalPhoneVaultAsker interface {
+	AskVault() bool
 }
 
 // An approver log that checks a vault's notices against its requests: the record's own, once its notices part is made.
@@ -457,6 +465,9 @@ func (self *ApprovalPhone) Resync(ctx context.Context) (*ApprovalPhoneResynced, 
 	wanted := map[ApprovalPhoneLease]bool{}
 	vaultIds := []Id{}
 	if _, _, _, err := approver.standing(); err == nil {
+		if asker, ok := approver.log.(approvalPhoneVaultAsker); ok {
+			asker.AskVault()
+		}
 		wanted, vaultIds, err = self.wantedLeases(args, approver)
 		if err != nil {
 			return nil, err
@@ -593,6 +604,7 @@ func (self *ApprovalPhone) holdLeases(leaser ApprovalPhoneLeaser, wanted map[App
 		release, err := leaser.Lease(lease, self.hintFunc(lease))
 		if err != nil {
 			// taken at the next resync
+			resynced.LeasesOwed += 1
 			continue
 		}
 		old, kept := func() (*approvalPhoneLease, bool) {

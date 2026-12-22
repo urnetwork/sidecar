@@ -5,9 +5,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -28,28 +30,75 @@ func (self *urCli) liveHarnessConsole() *urHarnessConsole {
 // Only the poll worker touches the watched connection while attached. Display state stays on the main loop.
 type urHarnessConsolePoll struct {
 	after uint64
-	reply *sidecar.HarnessEventsReply
-	err   error
+	// The person redacted a value: this reply starts the run again from its oldest kept event.
+	redraw bool
+	reply  *sidecar.HarnessEventsReply
+	err    error
 }
 
 // Fetch events until cancellation or the end of the run. Never let a blocked send outlive the view.
 func (self *urHarnessView) pollConsole(ctx context.Context, client *sidecar.DaemonClient, polls chan<- urHarnessConsolePoll) {
 	defer close(polls)
 	params := &sidecar.HarnessEventsParams{Network: self.network, Agent: self.agent.Agent, WaitMs: self.cli.settings.HarnessEventsWait.Milliseconds()}
+	redrawn, redraw := uint64(0), false
 	for ctx.Err() == nil {
 		reply := &sidecar.HarnessEventsReply{}
 		callCtx, cancel := context.WithTimeout(ctx, self.cli.settings.CallTimeout)
 		err := client.Call(callCtx, sidecar.HarnessDaemonMethodEvents, params, self.person, reply)
 		cancel()
+		if err == nil {
+			// what came before a redaction shows the text as it was, so read the masked events from their start instead
+			if redacted := urHarnessTakeRedactions(reply); redrawn < redacted {
+				redrawn, redraw, params.After = redacted, true, 0
+				continue
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case polls <- urHarnessConsolePoll{params.After, reply, err}:
+		case polls <- urHarnessConsolePoll{after: params.After, redraw: redraw, reply: reply, err: err}:
 		}
 		if err != nil || reply.Closed {
 			return
 		}
-		params.After = reply.Next
+		redraw, params.After = false, reply.Next
+	}
+}
+
+// Takes the redaction events out of a reply, since a console draws none, and answers the last one's seq.
+func urHarnessTakeRedactions(reply *sidecar.HarnessEventsReply) uint64 {
+	last := uint64(0)
+	reply.Events = slices.DeleteFunc(reply.Events, func(raw json.RawMessage) bool {
+		event := &sidecar.HarnessEvent{}
+		if json.Unmarshal(raw, event) != nil || event.Type != sidecar.HarnessEventRedaction {
+			return false
+		}
+		last = max(last, event.Seq)
+		return true
+	})
+	return last
+}
+
+// Drops all this console drew of the run, its own scrollback and what it read of earlier prompts with it, before the
+// masked events draw it again. The terminal's scrollback is the person's: nothing here clears it.
+func (self *urHarnessLiveScreen) redrawRun() {
+	clear(self.transcript.data[:cap(self.transcript.data)])
+	self.transcript.data, self.transcript.discarded = self.transcript.data[:0], 0
+	self.scrollback = urHarnessConsoleScrollback{}
+	view, input := self.view, &self.input
+	if self.newRenderer != nil {
+		view.renderer = self.newRenderer()
+	}
+	if view.work != nil {
+		view.work = newUrHarnessWorkView(view.agent.Agent, view.agent.Run)
+	}
+	view.questions.clear(sidecar.Id{})
+	view.approvals = nil
+	input.history = nil
+	input.search = urHarnessConsoleSearchResults{}
+	input.query = ""
+	if input.focus == urHarnessFocusHistory || input.focus == urHarnessFocusSearch {
+		input.prompt()
 	}
 }
 
@@ -60,7 +109,7 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 	if err := self.callDaemon(ctx, urHarnessConsoleSessionMethod, &urHarnessConsoleSessionParams{Network: args.network}, true, &resume); err != nil {
 		resume = urHarnessConsoleSession{}
 	}
-	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Task: args.task, Watch: true}
+	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Task: args.task, Folder: urHarnessFolder(), Watch: true}
 	args.combination.apply(params)
 	if args.agentName == "" && args.modelName == "" && args.task == "" {
 		params.Agent = resume.Agent
@@ -95,8 +144,11 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 		if urHarnessDisclosureEntry != nil {
 			texts, view.acker = urHarnessDisclosureEntry(self, args.network)
 		}
-		view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: settings, Out: transcript, Disclosures: texts})
-		screen := &urHarnessLiveScreen{modelTask: sidecar.PickerTask(view.agent.Task), view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
+		newRenderer := func() *sidecar.HarnessTerminalRenderer {
+			return sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: settings, Out: transcript, Disclosures: texts})
+		}
+		view.renderer = newRenderer()
+		screen := &urHarnessLiveScreen{newRenderer: newRenderer, modelTask: sidecar.PickerTask(view.agent.Task), view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
 		screen.input.privacy = &urHarnessConsolePrivacy{ctx: ctx, cli: self, network: args.network}
 		frame := &screen.input.frame
 		frame.sessionName = view.agent.Name
@@ -212,6 +264,9 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 			}
 			if poll.err != nil {
 				return poll.err
+			}
+			if poll.redraw {
+				self.redrawRun()
 			}
 			discarded := self.transcript.discarded
 			self.view.presentEvents(ctx, poll.reply, poll.after)

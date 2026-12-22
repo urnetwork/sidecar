@@ -130,12 +130,16 @@ type mailComponentRun struct {
 	receiver       *MailReceiver
 	receiverCancel context.CancelFunc
 	receiverClose  func()
-	// the receiver's MTA-STS system publish while it serves one, and when a refused one is tried again
+	// the receiver's MTA-STS system publish while it serves one, the zones it was started for, and when a refused one is
+	// tried again
 	mtaSts          io.Closer
+	mtaStsZones     []string
 	mtaStsRetryTime time.Time
 	// when the member's or/ is next swept for records past their days
 	outcomeSweepTime time.Time
-	smtp             *mailComponentSmtp
+	// what the receiver follows to hear that a block set changed (mail_block_watch.go)
+	blockWatches mailBlockWatches
+	smtp         *mailComponentSmtp
 }
 
 // What the component keeps on the client beside its run: a test's seams.
@@ -378,11 +382,12 @@ func (self *MailClient) enabledForPlace(ctx context.Context) bool {
 	if api == nil {
 		return false
 	}
+	sequence := self.currentEnableSequence()
 	status, err := api.MailStatus(ctx)
 	if err != nil || status == nil {
 		return false
 	}
-	self.setNetworkEnabled(status.Enabled)
+	self.takeNetworkStatus(sequence, status)
 	return self.Enabled()
 }
 
@@ -523,20 +528,6 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 	}
 }
 
-// Closed when the network's config follower moves to another state, which is what an unbound client waits for: a person
-// turns mail on as soon as she is signed in, not a check interval later. Nil while no follower runs.
-func (self *MailClient) configMoved() <-chan struct{} {
-	if self.sidecar == nil {
-		return nil
-	}
-	follower := self.sidecar.ConfigFollower()
-	if follower == nil {
-		return nil
-	}
-	_, moved := follower.state.Get()
-	return moved
-}
-
 // Closed when the Sidecar's store clients are replaced or a storage join ends: mail bound to the store the device left
 // would work on nothing until its next check. Nil without a Sidecar.
 func (self *MailClient) storeMoved() <-chan struct{} {
@@ -591,8 +582,9 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 		return true
 	}
 	if binding.Api != nil {
+		sequence := self.currentEnableSequence()
 		if network, err := binding.Api.MailStatus(ctx); err == nil {
-			self.setNetworkEnabled(network.Enabled)
+			self.takeNetworkStatus(sequence, network)
 		}
 	}
 	self.passSmtp(run, binding)
@@ -714,7 +706,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		prior = self.binding
 		self.stateLock.Unlock()
 	}
-	binding := &MailBinding{Gate: sidecar}
+	binding := &MailBinding{Gate: sidecar, KeptLimits: sidecar.StorageLimits}
 	if evs := sidecar.EvsClient(); evs != nil {
 		binding.Evs = evs
 		binding.Gkm = evs.args.Gkm
@@ -733,6 +725,9 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		return sidecar.Sign(purpose, signedType, body, nil)
 	}
 	binding.RunTainted = sidecar.RunTainted
+	// an approved recipient's record counts only under the state the approval gate itself spends under
+	binding.SpendState = sidecar.approvalSpendState
+	binding.SendReserved = sidecar.approvalReserved
 	// a downgrade's grace keeps the hosted mail repos read-only until they move (mail_grace.go)
 	binding.Grace = func() *MailGrace {
 		limits, _ := sidecar.StorageLimits()
@@ -1034,6 +1029,9 @@ func (self *MailClient) passReceive(run *mailComponentRun, binding *MailBinding)
 		return
 	}
 	if receiver == nil {
+		// the start waits on the service's answer to its first listen: a status read meanwhile says so, and not why the
+		// pass before this one started none
+		self.setReceiverStatus(run, MailClientReceiverStatus{Running: true, Problem: "its first listen is not answered yet"})
 		var err error
 		receiver, err = self.startReceiver(run, binding)
 		if err != nil {

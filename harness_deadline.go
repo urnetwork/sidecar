@@ -44,6 +44,8 @@ type HarnessDeadlineSettings struct {
 	NoticeTimeout time.Duration
 	// The fraction of each run cap left for final checks, in percent.
 	CheckReservePercent int
+	// How many later items may be under way at once, the agent's own among them (§35.7).
+	LaterItemCount int
 }
 
 // Only these sources appear in a recorded change. A parent's bound always applies.
@@ -157,6 +159,8 @@ type harnessDeadlineState struct {
 	slice        *harnessWorkspace
 	base         map[string][32]byte
 	scope        *agentWorkIntent
+	// How many of scope's later items were handed out, in its order. Each keeps its place, which names its result.
+	laterTaken   int
 	writeLock    sync.Mutex
 	publishing   bool
 	events       []HarnessDeadline
@@ -276,7 +280,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	state.started, state.overruns, state.cuts, state.restored = nil, nil, nil, nil
 	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
 	self.resetDelivery()
-	state.scope = nil
+	state.scope, state.laterTaken = nil, 0
 	state.limit, state.lastPhase, state.reminded, state.drift = limit, "", false, 0
 	self.setDeadlineWithLock(reading, requested)
 }
@@ -313,6 +317,19 @@ func (self *harnessAgent) setDeadlineWithLock(reading HarnessDeadline, at time.T
 	state.pending = append(state.pending, record)
 }
 
+// The instant the first pass is due: at its own estimate, and at the latest where the run's buffer starts. After it the
+// first pass is behind.
+func (self *HarnessDeadline) firstPassTarget(settings HarnessDeadlineSettings) time.Time {
+	span := max(0, self.Due.Sub(self.Requested))
+	target := self.Due.Add(-span / 100 * time.Duration(settings.BufferPercent))
+	if self.EstimateMinutes > 0 && self.EstimateMinutes < harnessDueMinutes(span) {
+		if estimated := self.Requested.Add(time.Duration(self.EstimateMinutes) * time.Minute); estimated.Before(target) {
+			target = estimated
+		}
+	}
+	return target
+}
+
 // Recompute phase from absolute times, including the interval spent asleep.
 func (self *HarnessDeadline) phaseAt(at time.Time, settings HarnessDeadlineSettings) {
 	self.Tier, self.Phase, self.BehindMinutes = "", "first pass", 0
@@ -328,12 +345,7 @@ func (self *HarnessDeadline) phaseAt(at time.Time, settings HarnessDeadlineSetti
 	}
 	span := max(0, self.Due.Sub(self.Requested))
 	left := self.Due.Sub(at)
-	target := self.Due.Add(-span / 100 * time.Duration(settings.BufferPercent))
-	if self.EstimateMinutes > 0 && self.EstimateMinutes < harnessDueMinutes(span) {
-		if estimated := self.Requested.Add(time.Duration(self.EstimateMinutes) * time.Minute); estimated.Before(target) {
-			target = estimated
-		}
-	}
+	target := self.firstPassTarget(settings)
 	if self.FirstReady.IsZero() && target.Before(at) {
 		self.BehindMinutes = harnessDueMinutes(at.Sub(target))
 	}
@@ -560,7 +572,7 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 		if !self.deadline.current.Requested.Equal(reading.Requested) ||
 			!self.deadline.current.FirstReady.IsZero() && reading.FirstReady.IsZero() {
 			self.delivery.results = nil
-			self.deadline.reviewed, self.deadline.withdrawn = false, nil
+			self.deadline.reviewed, self.deadline.withdrawn, self.deadline.laterTaken = false, nil, 0
 		}
 		self.deadline.scope, self.deadline.limit, self.deadline.skeleton = reading.Scope, reading.Limit, reading.Skeleton
 		self.deadline.current = reading.HarnessDeadline

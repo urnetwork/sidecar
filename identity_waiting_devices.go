@@ -1,0 +1,207 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+// A member's new device waits for one of their others to let it in (DESIGN §5.6; START-2). Api names the devices bound
+// under the member in its core answer, and this device checks each against the log it follows: one that log does not
+// admit opens an admission item, which `ur approve` and an app's approvals list show with its safety number, once,
+// whatever the person then decides. Api's list is only where to look. The key an approval admits is the one the number
+// covers, read and verified as `ur approve device` reads it (identity_approve_device.go), so a device api makes up is
+// one whose number no screen of the person's shows.
+//
+// Another member's device is asked about only by a device that may admit it alone and only while the network's
+// self_admit is off: with it on, each member lets in their own.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// What the reading of api's list is held to.
+type sidecarWaitingDevicesSettings struct {
+	// The most devices of one answer that are looked at: 16, as api names (SidecarMemberDevicesSettings).
+	DeviceCount int
+}
+
+// The defaults, a fresh value each call.
+func defaultSidecarWaitingDevicesSettings() *sidecarWaitingDevicesSettings {
+	return &sidecarWaitingDevicesSettings{DeviceCount: 16}
+}
+
+// Follows the member's devices as api names them, and the authority log, for the devices that wait.
+func init() {
+	registerSidecarCoreListener(func(self *Sidecar, core *SidecarSyncCore) {
+		self.waitingDevices.set(core.MemberDevices)
+		self.openWaitingDevices()
+	})
+	// the log may come to stand, or this device to be consented, after api named the device
+	registerSidecarEntryListener(func(self *Sidecar, entry *SidecarAuthorityEntry) {
+		self.openWaitingDevices()
+	})
+}
+
+// Opens the items off the caller's goroutine, one pass at a time; a call during a pass has it run once more.
+func (self *Sidecar) openWaitingDevices() {
+	if !self.waitingDevices.start() {
+		return
+	}
+	go func() {
+		for {
+			if err := self.openWaitingDevicesPass(self.ctx); err != nil && self.log.V(1).Enabled() {
+				self.log.Infof("[identity]a waiting device was not read, and is again at the next sync: %s", err)
+			}
+			if !self.waitingDevices.again() {
+				return
+			}
+		}
+	}()
+}
+
+// Looks at each device api named, and opens an item for one the log does not admit and this device may.
+func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
+	if err := self.closeAdmittedItems(); err != nil {
+		return err
+	}
+	devices := self.waitingDevices.get()
+	if most := defaultSidecarWaitingDevicesSettings().DeviceCount; most < len(devices) {
+		devices = devices[:most]
+	}
+	identity, authority := self.currentIdentity(), self.authority()
+	if len(devices) == 0 || identity == nil || authority == nil || authority.Pin() == nil || self.StorageMode() == StorageModeIsland {
+		return nil
+	}
+	own, ok := self.approvalCapableAdmission(authority)
+	if !ok {
+		return nil
+	}
+	var errs []error
+	for _, device := range devices {
+		if device.SidecarId == identity.SidecarId || authority.Admission(device.SidecarId) != nil ||
+			(device.MemberId != own.MemberId && sidecarSelfAdmits(authority)) ||
+			!self.admitsFor(authority, device.SidecarId, device.MemberId, nil) {
+			continue
+		}
+		held, err := self.holdsAdmissionItem(device.SidecarId)
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		if held {
+			continue
+		}
+		request, _, err := self.memberDeviceAdmissionRequest(ctx, device.SidecarId, device.MemberId)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		itemId, err := self.OpenAdmission(request)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		sidecarId := device.SidecarId
+		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &sidecarId, ApprovalId: &itemId})
+	}
+	return errors.Join(errs...)
+}
+
+// Whether each member's own device lets in that member's others: the network's self_admit, on where the authority names
+// no settings.
+func sidecarSelfAdmits(authority SidecarAuthority) bool {
+	proposals, ok := authority.(SidecarAuthorityProposals)
+	return !ok || proposals.Settings().GetSelfAdmit() != uint32(protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF)
+}
+
+// Whether an admission of sidecarId was asked about here before, decided or not.
+func (self *Sidecar) holdsAdmissionItem(sidecarId Id) (bool, error) {
+	self.alarms.stateLock.Lock()
+	defer self.alarms.stateLock.Unlock()
+	record, err := self.loadAlarmRecord()
+	if err != nil {
+		return false, err
+	}
+	for _, item := range record.Items {
+		if item.Kind == SidecarApprovalAdmission && item.SidecarId != nil && *item.SidecarId == sidecarId {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Closes the open admission items of the devices the log now admits, whichever of the member's devices signed for them.
+// A paired device's reach-only row is no such admission, and a browser's item is its own flow's to close.
+func (self *Sidecar) closeAdmittedItems() error {
+	authority := self.authority()
+	if authority == nil || self.currentIdentity() == nil {
+		return nil
+	}
+	// the verified state is read outside the record's lock, as an entry's alarms read it (applyAlarmEntry)
+	open, err := self.openAdmissionSidecars()
+	if err != nil {
+		return err
+	}
+	admitted := map[Id]bool{}
+	for _, sidecarId := range open {
+		if admission := authority.Admission(sidecarId); admission != nil && admission.Row != nil && !configRowPaired(admission.Row) {
+			admitted[sidecarId] = true
+		}
+	}
+	if len(admitted) == 0 {
+		return nil
+	}
+	self.alarms.stateLock.Lock()
+	defer self.alarms.stateLock.Unlock()
+	record, err := self.loadAlarmRecord()
+	if err != nil {
+		return err
+	}
+	for _, item := range record.Items {
+		if item.waitsForAdmission() && admitted[*item.SidecarId] {
+			item.Decided = true
+			item.Decision = "closed"
+		}
+	}
+	return self.persistAlarmRecord(record)
+}
+
+// The sidecars with an open admission item, a browser's left out.
+func (self *Sidecar) openAdmissionSidecars() ([]Id, error) {
+	self.alarms.stateLock.Lock()
+	defer self.alarms.stateLock.Unlock()
+	record, err := self.loadAlarmRecord()
+	if err != nil {
+		return nil, err
+	}
+	var sidecarIds []Id
+	for _, item := range record.Items {
+		if item.waitsForAdmission() {
+			sidecarIds = append(sidecarIds, *item.SidecarId)
+		}
+	}
+	return sidecarIds, nil
+}
+
+// Whether the item is an open admission of a device, not of a browser.
+func (self *sidecarApprovalRecord) waitsForAdmission() bool {
+	return self.Kind == SidecarApprovalAdmission && !self.Decided && self.Browser == nil && self.SidecarId != nil
+}
+
+// Opens a denied admission item again for a person who has since named the device and compared its number
+// (ConfirmDeviceAdmission): what they refused in the list is no bar to what they then ask for by its id.
+func (self *Sidecar) reopenDeniedAdmission(itemId Id) error {
+	self.alarms.stateLock.Lock()
+	defer self.alarms.stateLock.Unlock()
+	record, err := self.loadAlarmRecord()
+	if err != nil {
+		return err
+	}
+	for _, item := range record.Items {
+		if item.ItemId == itemId && item.Kind == SidecarApprovalAdmission && item.Decided && item.Decision == SidecarDecisionDeny {
+			item.Decided = false
+			item.Decision = ""
+			return self.persistAlarmRecord(record)
+		}
+	}
+	return nil
+}

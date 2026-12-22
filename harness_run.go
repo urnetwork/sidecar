@@ -26,17 +26,6 @@ import (
 	"sync/atomic"
 )
 
-// The name sidecar's own Harness writes to new run files and records.
-const HarnessRunHarnessName = "ur"
-
-// The name carried by older run files and signed coverage.
-const legacyHarnessRunName = "ur-harness"
-
-// Matches the two names sidecar's own Harness has written to records. Callers verify provenance separately.
-func IsNativeHarnessRunName(name string) bool {
-	return name == HarnessRunHarnessName || name == legacyHarnessRunName
-}
-
 // A run's marks, as §24.5's SessionEntryBody.marks writes them: bit 0 limited_use (§25.10), bit 1 private (§7.8).
 type HarnessMark uint32
 
@@ -115,6 +104,8 @@ type HarnessRunArgs struct {
 	// The program the run is of and its agent's name in the definition, which its run file keeps. Nil for none.
 	Program   *Id
 	AgentName string
+	// How another agent launched this one, which its run file keeps. Nil for an agent of no launch.
+	Launch *RunLaunch
 	// The signed registration this run spends against, when the skill holds one.
 	billingAgentId *Id
 	// Required: the network's run store.
@@ -160,6 +151,8 @@ type HarnessRun struct {
 	emit               func(agentId Id, event *HarnessEvent) error
 	// the prompts the agent has started on in the run on this device
 	promptCount atomic.Uint64
+	// when this device opened the run, Unix milliseconds: a thread open before then is not its work's
+	openedMillis int64
 	// lazily populated by work_plan and work_items for this agent and run
 	work agentWorkRun
 	// the root run its calls name as their affinity: the run's own where it has no root
@@ -196,10 +189,13 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	if args.AffinityRunId != (Id{}) {
 		run.affinityRunId = args.AffinityRunId
 	}
+	if args.harness != nil {
+		run.openedMillis = clockOrReal(args.harness.clock).Now().UnixMilli()
+	}
 	run.schedule, _ = ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil
 	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Program: harnessProgramCopy(args.Program),
-		AgentName: args.AgentName, Scheduled: scheduled, Asker: args.Asker})
+		AgentName: args.AgentName, Launch: args.Launch, Scheduled: scheduled, Asker: args.Asker})
 	run.scheduleRestricted = scheduled
 	if errors.Is(err, ErrRunExists) {
 		previous, readErr := args.Runs.Get(args.RunId)
@@ -242,6 +238,14 @@ func (self *HarnessRun) Id() Id {
 // The agent whose run it is.
 func (self *HarnessRun) AgentId() Id {
 	return self.agentId
+}
+
+// The signed agent that owns the run's charges, or live, the Harness's own id for the agent, where it has none.
+func (self *HarnessRun) agentForBilling(live Id) Id {
+	if self != nil && self.billingAgentId != nil && *self.billingAgentId != (Id{}) {
+		return *self.billingAgentId
+	}
+	return live
 }
 
 // The root run the run's calls share a prefix with: its own where it has no root (entry 25 §50.6).

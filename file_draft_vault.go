@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -34,6 +36,20 @@ func (self *Sidecar) personDrafts(settings *FileEditorSettings) (*filePersonDraf
 		return nil, ErrThreadVaultUnavailable
 	}
 	return &filePersonDrafts{sidecar: self, device: writer.sidecarId, vault: vault, settings: settings}, nil
+}
+
+// The drafts of a person who opens a file to edit it. Where they have no
+// vault yet, this device makes it (§11.12): the person's own act is the yes
+// it takes, as it is when ur install turns a harness's recording on.
+func (self *Sidecar) makePersonDrafts(ctx context.Context, settings *FileEditorSettings) (*filePersonDrafts, error) {
+	drafts, err := self.personDrafts(settings)
+	if !errors.Is(err, ErrThreadVaultUnavailable) {
+		return drafts, err
+	}
+	if makeErr := self.FileMemberVaultConfirmed(ctx); makeErr != nil {
+		return nil, fmt.Errorf("%w: %w", err, makeErr)
+	}
+	return self.personDrafts(settings)
 }
 
 // A locked, logged-out, re-enrolled or nonconsenting device cannot use
@@ -146,6 +162,14 @@ func (self *filePersonDrafts) threads() (HarnessThreads, error) {
 	return harness.threads.store, nil
 }
 
+// The name a person knows a draft's file by: an EVS file's inside its repo, and any other's whole path.
+func fileDraftName(name string) string {
+	if parts := strings.SplitN(name, "/", 5); len(parts) == 5 && parts[0] == "ur:" {
+		return parts[4]
+	}
+	return name
+}
+
 // A new checkpoint files one work thread. Explicitly restoring a dropped
 // checkpoint reopens the same thread and only the same target.
 func (self *filePersonDrafts) file(ctx context.Context, id Id, name string) error {
@@ -154,7 +178,7 @@ func (self *filePersonDrafts) file(ctx context.Context, id Id, name string) erro
 		return err
 	}
 	now := store.Now().UnixMilli()
-	thread := &Thread{Id: id, Kind: ThreadKindWork, What: ThreadWhatEditorDraft, Source: ThreadSource{Kind: ThreadSourceFolder, SidecarId: &self.device}, Title: threadTextCut("Draft of "+name+", not saved", store.Settings().TitleMaxCharCount), Where: ThreadWhere{Paths: []string{name}}, OpenedMillis: now, ActivityMillis: now, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson}
+	thread := &Thread{Id: id, Kind: ThreadKindWork, What: ThreadWhatEditorDraft, Source: ThreadSource{Kind: ThreadSourceFolder, SidecarId: &self.device}, Title: threadTextCut("Draft of "+fileDraftName(name)+", not saved", store.Settings().TitleMaxCharCount), Where: ThreadWhere{Paths: []string{name}}, OpenedMillis: now, ActivityMillis: now, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson}
 	filed, err := store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceApprover})
 	if err != nil {
 		return fileEvsEditError(err)

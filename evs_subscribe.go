@@ -142,6 +142,8 @@ type evsSubscriptionState struct {
 	// Earlier epochs' prefixes to delete once the current epoch's lease lands.
 	retiredEpochPrefixes map[uint64][]EvsTokenPath
 	callback             EvsRepoChangeFunction
+	// read from the store: an earlier process subscribed it, and nothing in this one hears it (storedOf)
+	stored bool
 }
 
 // Keeps the exact lease scope until the newer lease is confirmed.
@@ -330,6 +332,25 @@ func (self *EvsRepo) Subscribe(ctx context.Context, args *EvsSubscribeArgs) (*Ev
 	return self.client.subscriber.subscribe(ctx, self, args)
 }
 
+// Subscribes as EvsRepo.Subscribe does, waiting where GKM does not know the repo or its first reader key yet: a device
+// sees a new repo in the config before evs can keep a subscription of it.
+func (self *EvsClient) subscribeOnceKeyed(ctx context.Context, repoId Id, args *EvsSubscribeArgs) (*EvsSubscription, error) {
+	maxWait := self.settings.SubscribeRetryMaxWait
+	wait := min(self.settings.SubscribeRetryMinWait, maxWait)
+	for ctx.Err() == nil {
+		subscription, err := self.Repo(repoId).Subscribe(ctx, args)
+		if !errors.Is(err, ErrGkmNoRepo) && !errors.Is(err, ErrGkmUnavailable) {
+			return subscription, err
+		}
+		select {
+		case <-ctx.Done():
+		case <-self.clock.After(wait):
+		}
+		wait += min(wait, maxWait-wait)
+	}
+	return nil, ctx.Err()
+}
+
 // Calls listener with every change of repoId's subscribed refs, or of every repo's with nil, until remove.
 func (self *EvsClient) AddRepoChangeListener(repoId *Id, listener EvsRepoChangeFunction) (remove func()) {
 	subscriber := self.subscriber
@@ -494,7 +515,7 @@ func evsSubscriptionStateOf(repoId Id, record *evsSubscriptionRecord) (*evsSubsc
 	if err != nil {
 		return nil, refused
 	}
-	state := &evsSubscriptionState{id: id, repoId: repoId, paths: record.Paths, pathEpoch: record.PathEpoch}
+	state := &evsSubscriptionState{id: id, repoId: repoId, paths: record.Paths, pathEpoch: record.PathEpoch, stored: true}
 	if record.RefId != "" {
 		refId, err := ParseId(record.RefId)
 		if err != nil {
@@ -585,6 +606,32 @@ func (self *evsSubscriber) persist(repoId Id) error {
 		return err
 	}
 	return writer.Commit()
+}
+
+// One subscription an earlier process left in the store.
+type evsStoredSubscription struct {
+	id Id
+	// nil: every ref
+	refId *Id
+	paths []string
+}
+
+// repoId's subscriptions that came from the store: their leases stand at evs, and their callbacks ended with the
+// process that made them.
+func (self *evsSubscriber) storedOf(repoId Id) ([]*evsStoredSubscription, error) {
+	if err := self.load(); err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stored := []*evsStoredSubscription{}
+	for _, state := range self.subscriptions {
+		if state.stored && state.repoId == repoId {
+			stored = append(stored, &evsStoredSubscription{id: state.id, refId: state.refId, paths: slices.Clone(state.paths)})
+		}
+	}
+	slices.SortFunc(stored, func(a *evsStoredSubscription, b *evsStoredSubscription) int { return a.id.Cmp(b.id) })
+	return stored, nil
 }
 
 // See EvsRepo.Subscribe.

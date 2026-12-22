@@ -315,6 +315,19 @@ func TestEnclaveBrokerAnswersLimitedStart(t *testing.T) {
 	}
 }
 
+// A start whose room the newest policy does not pin hears that there is no machine for it, not that the person lacks a
+// right, and nothing is held or made (ATTACH-16, QD-1698).
+func TestEnclaveBrokerAnswersUnpinnedStart(t *testing.T) {
+	answer, provider, holds := testEnclavePersonStart(t, nil, nil, func(rooms *EnclaveOrchestrator) {
+		cathedral, _ := newTestCathedral(t, nil)
+		rooms.installation = &enclaveBrokerInstallation{provider: cathedral}
+	})
+	requireComputeRefusal(t, answer, http.StatusServiceUnavailable, ComputeRefusalCapacity)
+	if holds.holds != 0 || provider.createCount != 0 {
+		t.Errorf("%d holds, %d rooms", holds.holds, provider.createCount)
+	}
+}
+
 // Each limit is reached at its own count, a day's before the enclaves at once, and only a day's has a time.
 func TestEnclaveLimitReached(t *testing.T) {
 	tier := &sidecar.EnclaveTierLimit{EnclaveMaxCount: 2, IncarnationMaxCountPerDay: 10, FailedTryMaxCountPerDay: 5}
@@ -344,11 +357,14 @@ func TestEnclaveLimitReached(t *testing.T) {
 }
 
 // Has a person start a stopped enclave of theirs again, with a hold or an admission that refuses it, and answers what
-// the route said, the provider and the holds.
-func testEnclavePersonStart(t *testing.T, holdErr error, acceptErr error) (*httptest.ResponseRecorder, *testEnclaveLifecycleProvider, *testEnclaveFirstHold) {
+// the route said, the provider and the holds. configure, where given, changes the rooms before anything is served.
+func testEnclavePersonStart(t *testing.T, holdErr error, acceptErr error, configure ...func(rooms *EnclaveOrchestrator)) (*httptest.ResponseRecorder, *testEnclaveLifecycleProvider, *testEnclaveFirstHold) {
 	t.Helper()
 	rooms, store, provider, holds, _, _ := newTestEnclaveLifecycle(t)
 	holds.holdErr, store.acceptErr = holdErr, acceptErr
+	for _, change := range configure {
+		change(rooms)
+	}
 	authority := &testEnclaveBrokerAuthority{permitted: true}
 	broker, err := NewEnclaveBroker(rooms, authority)
 	if err != nil {
@@ -467,7 +483,8 @@ func TestEnclaveBrokerUnansweredRoomFails(t *testing.T) {
 		"a stop meanwhile":   {wait: enclaveRelayLifetime / 2, stopped: true, state: enclaveStopped},
 	} {
 		rooms, store, provider, holds, clock, launch := newTestEnclaveLifecycle(t)
-		rooms.settings.Enclave.AttestingTimeout = test.wait
+		// one ask, held for all of it
+		rooms.settings.Enclave.AttestingTimeout, rooms.settings.Enclave.EvidencePollTimeout = test.wait, test.wait
 		authority := &testEnclaveBrokerAuthority{permitted: true}
 		broker, err := NewEnclaveBroker(rooms, authority)
 		if err != nil {

@@ -172,6 +172,91 @@ func TestRecordApprovalsRoundTripInAPersonalNetwork(t *testing.T) {
 	}
 }
 
+// A member's first recorded session makes their vault, so their other devices read it while it runs and not only after
+// some later act of theirs happens to need the vault.
+func TestRecordWriterMakesTheVaultARunWaitsFor(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	delete(world.fixture.Vaults, world.memberId)
+	world.publish()
+	record := device.open()
+	filings := make(chan struct{}, 8)
+	record.SetVaultFiler(func(context.Context) error {
+		filings <- struct{}{}
+		world.fixture.Vaults[world.memberId] = world.vaultId
+		world.publish()
+		return nil
+	})
+	commits := make(chan struct{}, 8)
+	defer world.streams.For(world.readerId).Subscribe(world.vaultId, func(sidecar.Id) { commits <- struct{}{} })()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		record.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	runId := sidecar.NewId()
+	if ref := testRecordAppend(t, record, testRecordNote(&runId, "a run's first note")); !ref.Spooled {
+		t.Fatalf("a run's entry with no vault: %+v", ref)
+	}
+	for range 2 {
+		if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(device.settings.PushCoalesce)
+	}
+	testRecordAwaitCommit(t, commits)
+	if len(filings) != 1 {
+		t.Fatalf("the run's entry made %d vaults", len(filings))
+	}
+	if entries := world.storedEntries(device.sidecarId); len(entries) != 1 {
+		t.Fatalf("the vault holds %d entries, not the run's one", len(entries))
+	}
+}
+
+// A request filed by `ur` on a computer waits for the member's vault, which its daemon does not make unasked, so the app
+// that would show the request makes it with nothing of its own to write, once.
+func TestRecordMakesTheVaultAnApproversAppAsksFor(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	delete(world.fixture.Vaults, world.memberId)
+	world.publish()
+	record := device.open()
+	filings := make(chan struct{}, 8)
+	record.SetVaultFiler(func(context.Context) error {
+		world.fixture.Vaults[world.memberId] = world.vaultId
+		world.publish()
+		filings <- struct{}{}
+		return nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		record.Run(ctx)
+	}()
+	if !record.Approvals().AskVault() {
+		t.Error("a member with no vault has none to make")
+	}
+	select {
+	case <-filings:
+	case <-t.Context().Done():
+		t.Fatal("the vault the app asked for was never filed")
+	}
+	if record.Approvals().AskVault() {
+		t.Error("a member with a vault has one to make")
+	}
+	cancel()
+	<-done
+	if len(filings) != 0 {
+		t.Error("a member with a vault was made another")
+	}
+}
+
 // The first thing a member does on their only device may need their yes, before any device has made their vault, which
 // is where their devices list requests from. The push loop makes the vault for the request, trying again after a filing
 // that failed, and what waited lands. A note alone asks for no vault.
@@ -348,6 +433,18 @@ func TestRecordApprovalsRefusesAnotherMembersApprover(t *testing.T) {
 	request := testRecordParsedRequest(t, world.approvalRequest(requester, action.Bytes, "set it", [][]byte{sidecar.NewId().Bytes()}))
 	if _, err := requester.open().Approvals().FileRequest(request); !errors.Is(err, sidecar.ErrRecordApprovalTeamRoute) {
 		t.Fatalf("another member's approver: %v", err)
+	}
+}
+
+// No request waits for a member whose vault no device has made yet, which ur approve says in place of an error.
+func TestRecordApprovalsNoVaultNothingPending(t *testing.T) {
+	world := newTestRecordWorld(t)
+	approver := world.device(true)
+	delete(world.fixture.Vaults, world.memberId)
+	world.publish()
+	pending, err := approver.open().Approvals().Pending(t.Context())
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("with no vault %d requests wait, %v", len(pending), err)
 	}
 }
 

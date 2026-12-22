@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,6 +62,32 @@ func TestHarnessUrOpenOnlyListsFiles(t *testing.T) {
 		args, _ := json.Marshal(map[string]string{"command": name})
 		if _, err := agent.urInvocation(t.Context(), harnessToolSpecs[harnessToolUr], args); err == nil || !strings.Contains(strings.ToLower(err.Error()), "no such command") {
 			t.Fatalf("%s got %v", name, err)
+		}
+	}
+}
+
+// HSTR-18. ur open takes a path or words: a path is matched as one, and words are looked for in the files' names.
+func TestHarnessUrOpenTellsWordsFromAPath(t *testing.T) {
+	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr]})
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	for command, want := range map[string]harnessFindArgs{
+		"open notes/week.md": {Pattern: "notes/week.md"},
+		"open week.md":       {Pattern: "week.md"},
+		"open '*.md'":        {Pattern: "*.md"},
+		"open odd":           {Query: "odd"},
+		"open release notes": {Query: "release notes"},
+	} {
+		args, err := json.Marshal(map[string]string{"command": command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call, err := agent.urInvocation(t.Context(), harnessToolSpecs[harnessToolUr], args)
+		if err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+		find := harnessFindArgs{}
+		if err := json.Unmarshal(call.args, &find); err != nil || find.Pattern != want.Pattern || find.Query != want.Query {
+			t.Errorf("%s asks find for %s: %v", command, call.args, err)
 		}
 	}
 }
@@ -204,5 +231,76 @@ func TestHarnessUrHarnessListTrust(t *testing.T) {
 	}
 	if _, err := list.arguments(t.Context(), nil, []string{"--untrusted", "trusted"}, nil, schema, 256); err == nil {
 		t.Fatal("unknown trust option was accepted")
+	}
+}
+
+// A find takes one glob or the words of a description, however many it is given, as the terminal's does.
+func TestHarnessUrFindGlobOrWords(t *testing.T) {
+	var find harnessUrCommand
+	for _, command := range harnessUrCommands() {
+		if command.name == "find" {
+			find = command
+		}
+	}
+	shape, ok := readHarnessToolSchemaJSON([]byte(harnessFindSchema))
+	if !ok {
+		t.Fatal("find's own schema does not read")
+	}
+	schema := compileHarnessToolSchema(shape)
+	for line, want := range map[string]string{
+		`ur find 'src/**/*.go'`:                        `{"pattern":"src/**/*.go"}`,
+		`ur find the tide table --path docs`:           `{"path":"docs","query":"the tide table"}`,
+		`ur find "the tide table" --everywhere`:        `{"everywhere":true,"query":"the tide table"}`,
+		`ur find tide table --pattern '*.md'`:          `{"pattern":"*.md","query":"tide table"}`,
+		`ur find --query "tide table" --sort=time`:     `{"query":"tide table","sort":"time"}`,
+		`ur find --limit 5 -- --odd name`:              `{"limit":5,"query":"--odd name"}`,
+		`ur find notes/week\ 1.md --untrusted=exclude`: `{"query":"notes/week 1.md","untrusted":"exclude"}`,
+	} {
+		words, err := harnessUrWords(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if args, err := find.arguments(t.Context(), nil, words[1:], nil, schema, 256); err != nil || string(args) != want {
+			t.Errorf("%s: %s, %v, want %s", line, args, err, want)
+		}
+	}
+	for _, words := range [][]string{{"tide", "--query", "table"}, {"*.md", "--query", "a", "--pattern", "b", "c"}} {
+		if args, err := find.arguments(t.Context(), nil, words, nil, schema, 256); err == nil {
+			t.Errorf("%q read as %s", words, args)
+		}
+	}
+}
+
+// HSTR-17. Each agents command can say what its tool requires, so a weak agent closes a thread as a strong one does.
+func TestHarnessUrAgentsCommandsTakeWhatTheirToolsRequire(t *testing.T) {
+	commands := map[string]harnessUrCommand{}
+	for _, command := range harnessUrCommands() {
+		commands[command.tool] = command
+	}
+	for _, spec := range AgentToolSpecs() {
+		command, ok := commands[spec.Name]
+		if !ok {
+			// a boundary tool, which ur only names
+			continue
+		}
+		var schema struct {
+			Required []string `json:"required"`
+		}
+		if err := json.Unmarshal(spec.Schema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range schema.Required {
+			if !slices.Contains(strings.Fields(command.positionals), name) {
+				t.Errorf("%q has no place for the %s that %s requires", command.help(), name, spec.Name)
+			}
+		}
+	}
+	shape, ok := readHarnessToolSchemaJSON(agentToolCloseSchema)
+	if !ok {
+		t.Fatal("agent_close's own schema does not read")
+	}
+	closing, thread := commands[AgentToolClose], strings.Repeat("0a", 16)
+	if args, err := closing.arguments(t.Context(), nil, []string{thread}, nil, compileHarnessToolSchema(shape), 256); err != nil || string(args) != `{"thread":"`+thread+`"}` {
+		t.Errorf("ur agents close %s calls with %s, %v", thread, args, err)
 	}
 }

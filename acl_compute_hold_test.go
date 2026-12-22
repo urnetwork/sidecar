@@ -74,6 +74,13 @@ func TestAuthFeatureHoldStopsWrites(t *testing.T) {
 		callbacks.Add(1)
 	})
 
+	device := &Sidecar{settings: DefaultSidecarSettings(), clock: RealClock{}}
+	device.authorities.authority = &ConfigAuthority{client: client}
+	sealAllowed := device.groupSealAllowed()
+	if err := sealAllowed(NewId()); err != nil {
+		t.Fatalf("a seal before the hold: %v", err)
+	}
+
 	// the network turns agent_repos on, and admits a device after it
 	state := net.log.State()
 	configVersion := state.Base().GetConfigVersion() + 1
@@ -147,6 +154,10 @@ func TestAuthFeatureHoldStopsWrites(t *testing.T) {
 	}
 	if err := act.Add(bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{SidecarId: first.sidecarId.Bytes()}); err != nil {
 		t.Fatalf("a revocation while held: %v", err)
+	}
+	// and it seals nothing new, whichever group
+	if err := sealAllowed(NewId()); !errors.Is(err, ErrHeadStop) || !errors.Is(err, ErrConfigUpgradeRequired) {
+		t.Fatalf("a seal while held: %v", err)
 	}
 }
 

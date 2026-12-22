@@ -180,6 +180,8 @@ type HarnessCall struct {
 	taught        HarnessTeacherPack
 	parseGates    bool
 	commandSyntax bool
+	// The Harness's own fixed command, run as a prompt opens (harnessOpeningKey).
+	opening bool
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of
@@ -277,10 +279,7 @@ func (self *HarnessCall) AgentId() Id {
 // The signed agent that owns charges across runs, or this call's live agent
 // on a Harness without an Agents registration.
 func (self *HarnessCall) agentForBilling() Id {
-	if self.run != nil && self.run.billingAgentId != nil && *self.run.billingAgentId != (Id{}) {
-		return *self.run.billingAgentId
-	}
-	return self.agentId
+	return self.run.agentForBilling(self.agentId)
 }
 
 // The agent's registered name (§20.5), which support's messages and SKILL's threads name it by.

@@ -223,6 +223,68 @@ func TestMemberSearchDisplaysTheMailItsListHasRead(t *testing.T) {
 	}
 }
 
+// A run whose bodies this device has read is found by its title and by the words of each of its turns: a turn is a
+// document of its own name, beside the run's card, and one page may hold them all (SCRUB-16).
+func TestMemberSearchRecordScanFindsTheTurnsOfARun(t *testing.T) {
+	world := newTestMemberView(t)
+	world.source.syncer = &SearchSync{}
+	runId, first, second := evsTestId("run"), evsTestId("first turn"), evsTestId("second turn")
+	entries := []*RecordReadEntry{}
+	add := func(kind RecordKind, body proto.Message) {
+		t.Helper()
+		version := uint64(len(entries) + 1)
+		opened, err := proto.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, err := RecordStreamPath(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entryId := evsTestId("entry " + path)
+		entries = append(entries, &RecordReadEntry{
+			LogId: world.repo, EntryId: entryId, Leaf: [32]byte{byte(version)}, State: RecordEntryLive, Body: opened,
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+				EntryId: entryId.Bytes(), WriterSidecarId: world.writer.Bytes(), RunId: runId.Bytes(), Kind: uint32(kind), Seq: version, TimeMillis: world.now.UnixMilli(),
+			}},
+			Copies: []*RecordEntryCopy{{StreamSidecarId: world.writer, Version: version, Path: path, TimeMillis: world.now.UnixMilli()}},
+		})
+	}
+	add(RecordKindContext, &protocol.ContextBody{Stage: 1, Harness: "ur-harness", Title: "Look after the orchard"})
+	add(RecordKindSessionEntry, &protocol.SessionEntryBody{NodeId: first.Bytes(), Item: []byte(`{"role":"user","content":"Where does the quince stand?"}`)})
+	add(RecordKindSessionEntry, &protocol.SessionEntryBody{NodeId: evsTestId("answer").Bytes(), Item: []byte(`{"role":"assistant","content":[{"type":"text","text":"By the medlar."}]}`)})
+	add(RecordKindSessionEntry, &protocol.SessionEntryBody{NodeId: second.Bytes(), Item: []byte(`{"role":"user","content":"Water the quince and the medlar."}`)})
+	world.log.ordered = entries
+
+	card, firstName, secondName := string(indexRunCardName(runId)), string(indexTurnName(runId, first)), string(indexTurnName(runId, second))
+	for text, want := range map[string][]string{"orchard": {card}, "quince": {firstName, secondName}, "medlar": {firstName, secondName}, "plum": {}} {
+		view, err := world.source.recordScan(t.Context(), world.repo, world.ref, protocol.RepoKind_REPO_KIND_VAULT, world.key)
+		if err != nil || view == nil {
+			t.Fatalf("no scan of the vault: %v", err)
+		}
+		query, err := ParseSearchQuery(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checked := []string{}
+		result, err := searchNoIndexScan(t.Context(), &searchScanArgs{
+			query: query, normalizer: testSearchNormalizer(t), settings: DefaultSearchResultSettings(), source: view.Source, repoId: world.repo,
+			registry: searchRegistryOf(protocol.RepoKind_REPO_KIND_VAULT),
+			// what an erasure's mask is looked up by
+			visible: func(document *SearchScanDocument, hit *searchRankedHit) (bool, error) {
+				checked = append(checked, string(document.Name))
+				return true, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("search the run for %s: %v", text, err)
+		}
+		if found := testHitLocators(result.hits); !result.done || !slices.Equal(found, want) || !slices.Equal(checked, want) {
+			t.Errorf("the search for %s finds %q and checks %q, want %q", text, found, checked, want)
+		}
+	}
+}
+
 // A scan whose context ends while a sync holds the log gives up with that context's error. It never answers that there
 // is nothing to scan.
 func TestMemberSearchRecordScanGivesUpWithItsContext(t *testing.T) {

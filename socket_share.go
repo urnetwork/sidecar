@@ -93,6 +93,9 @@ var (
 	ErrShareLink = errors.New("not a share link")
 	// The sharer reset the get: the link's secret is wrong, or the share was removed or has expired (§9.9).
 	ErrShareRefused = errors.New("the share refused the get: the link is wrong, or the share was removed or has expired")
+	// The stream ended inside the file: the network or the sharer's device went away, or the share ended. What arrived
+	// stays in <out>.part, and a get again resumes after it.
+	ErrShareStopped = errors.New("the transfer stopped before the file was whole")
 	// Every use is reserved (§9.9's status spent).
 	ErrShareSpent = errors.New("the share's uses are spent")
 	// The shared file changed, so the share no longer serves it (§9.9's status changed).
@@ -387,7 +390,7 @@ func (self *SharePart) Get(stream io.ReadWriter, link *ShareLink) error {
 	if err != nil || copied != remaining {
 		// what arrived stays, and a get again resumes after it
 		self.file.Sync()
-		return ErrShareRefused
+		return ErrShareStopped
 	}
 	if err := self.file.Sync(); err != nil {
 		return err
@@ -773,9 +776,13 @@ func (self *socketShares) add(ctx context.Context, params *DaemonShareAddParams)
 		return nil, ErrShareFileChanged
 	}
 	sidecarId := self.backend.sidecarId()
-	label := self.backend.label()
-	if sidecarId == nil || label == "" {
+	if sidecarId == nil {
 		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
+	}
+	// the link names the network, so its label is read before anything is written
+	label, err := self.backend.readLabel(ctx)
+	if err != nil {
+		return nil, err
 	}
 	ledger, err := self.openLedger()
 	if err != nil {

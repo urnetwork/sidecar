@@ -29,6 +29,8 @@ type EnclaveSshBinding struct {
 	local     *sshDeviceIdentity
 	commands  sshCommandHost
 	cards     enclaveCardTakeover
+	// The machine runs in its person's own cloud, as its boot data says.
+	ownCloud bool
 }
 
 // Both launch paths answer daemon challenges through the same measured
@@ -73,7 +75,7 @@ func (self *Sidecar) NewEnclaveSshBinding(ctx context.Context, source EnclaveEvi
 	}
 	serve, cancel := context.WithCancel(ctx)
 	binding := &sshDeviceBridge{owner: self, network: network, ctx: serve, enclave: true}
-	return &EnclaveSshBinding{bridge: binding, guest: guest, host: host, cancel: cancel}, nil
+	return &EnclaveSshBinding{bridge: binding, guest: guest, host: host, cancel: cancel, ownCloud: EnclaveCloudKnown(joined.Bootstrap.GetCloud())}, nil
 }
 
 // The only ingress is the bridge's authenticated overlay flow.
@@ -152,6 +154,7 @@ func (self *EnclaveSshBinding) Enable() error {
 	self.bridge.endpoint = &SshDeviceEndpoint{
 		local: self.local, flow: self.bridge.flow, target: target, editor: owner, commands: self.commands,
 		writer: record.Writer(), clock: clockOrReal(owner.clock), pacing: owner.clock, enclave: self.host, quote: self.guest.quoteEvidence,
+		unbound: func() bool { return self.ownCloud || self.guest.unattested() },
 	}
 	return nil
 }

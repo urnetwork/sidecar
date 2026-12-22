@@ -695,19 +695,8 @@ func (self *Sidecar) StorageImport(ctx context.Context, folder StorageFolder, or
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
 	}
-	networkId := self.enrolledNetworkId()
-	if networkId == nil {
-		return nil, ErrSidecarNoIdentity
-	}
-	check := &StorageExportCheck{NetworkId: *networkId}
-	if state, err := self.configState(); err == nil {
-		check.Genesis = state.Genesis()
-	}
-	switch anchor, err := self.Anchor(); {
-	case err == nil && anchor != nil:
-		check.AnchorGenesisSha256 = anchor.GenesisSha256
-	case err != nil && !errors.Is(err, ErrSidecarStoreAbsent):
-		// an anchor that cannot be read checks nothing, so nothing is imported under it
+	check, err := self.storageImportCheck()
+	if err != nil {
 		return nil, err
 	}
 	var settings *StorageExportSettings
@@ -717,6 +706,27 @@ func (self *Sidecar) StorageImport(ctx context.Context, folder StorageFolder, or
 		}
 	}
 	return ImportStorageCheck(ctx, folder, check, settings)
+}
+
+// What this device holds an export of its network to: the log it follows now, which for a device that joined a store is
+// that store's and not its own old island's.
+func (self *Sidecar) storageImportCheck() (*StorageExportCheck, error) {
+	networkId := self.enrolledNetworkId()
+	if networkId == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	check := &StorageExportCheck{NetworkId: *networkId}
+	if state, err := self.configState(); err == nil {
+		check.Genesis = state.Genesis()
+	}
+	switch anchor, err := self.LogAnchor(); {
+	case err == nil && anchor != nil:
+		check.AnchorGenesisSha256 = anchor.GenesisSha256
+	case err != nil && !errors.Is(err, ErrSidecarStoreAbsent):
+		// an anchor that cannot be read checks nothing, so nothing is imported under it
+		return nil, err
+	}
+	return check, nil
 }
 
 // Finds the export of check's network in folder and checks it whole: the offer, or ErrStorageExportInvalid with nothing

@@ -4,14 +4,18 @@
 //	ur bridge [--network=<name>]              lists the bridge: addresses, private names, rules and forwards, with
 //	                                          pinned and unpinned counts, what it waits on, a shared block and
 //	                                          carved overlaps (§17.17)
-//	ur bridge expose <ranges>...              advertises this host's subnets, a route; 0.0.0.0/0 alone is its exit
+//	ur bridge expose <ranges>...              advertises this host's subnets, a route; 0.0.0.0/0 alone is its exit;
+//	                                          --site names the site it stands at, and hosts that name one site and
+//	                                          advertise one range stand in for each other (§17.7)
 //	ur bridge expose :<port>[=<ip>:<port>]    maps a port of this host's overlay address, to 127.0.0.1 unless an
 //	                                          address is given; --udp for UDP
 //	ur bridge forward <client>:<port>[:<local ip>]:<local port>
 //	                                          listens locally and dials the client's port over the userspace stack,
 //	                                          on every interface unless a local ip or --listen narrows it (owner
 //	                                          decision 84); it serves every host that reaches the listener
-//	ur bridge close <id>                      ends a forward, or withdraws a rule or revokes a grant by its id
+//	ur bridge close <id>                      ends a forward, or withdraws a rule or revokes a grant by its id, or
+//	                                          ends a share by its id, on either side of it; a share's end is an
+//	                                          admin's and a person's confirmation
 //	ur bridge egress auto|<exit>[,<exit>]|tag:<t>|none [--require-default-egress]
 //	                                          this device's default route; a person's confirmation. Under exits,
 //	                                          --require-default-egress has the subject's devices keep default egress
@@ -81,7 +85,7 @@ func init() {
 		name: "bridge",
 		usage: strings.Join(append([]string{
 			"  ur bridge [--network=<name>]",
-			"  ur bridge expose <ranges>... [--udp] [--remap] [--network=<name>]",
+			"  ur bridge expose <ranges>... [--udp] [--remap] [--site=<site>] [--network=<name>]",
 			"  ur bridge forward <spec> [--listen=<ip>] [--udp] [--network=<name>]",
 			"  ur bridge close <id> [--reset] [--network=<name>]",
 			"  ur bridge egress <egress> [--require-default-egress] [--network=<name>]",
@@ -125,6 +129,9 @@ func runUrBridge(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if err != nil {
 			return err
 		}
+		if params.Site, _ = options.String("--site"); params.Site != "" && 0 < params.Port {
+			return errors.New("--site goes with subnets: a port is this host's alone")
+		}
 		params.Network = network
 		return runUrBridgeExpose(ctx, cli, params)
 	case options["forward"] == true:
@@ -139,6 +146,10 @@ func runUrBridge(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["close"] == true:
 		id, _ := options.String("<id>")
 		reset, _ := options.Bool("--reset")
+		// a rule's and a grant's ids are longer, and a forward's is no id of 16 bytes
+		if shareId, err := sidecar.ParseId(id); err == nil {
+			return runUrBridgeEndShare(ctx, cli, network, shareId)
+		}
 		return runUrBridgeClose(ctx, cli, &sidecar.DaemonBridgeCloseParams{Network: network, Id: id, Reset: reset})
 	case options["egress"] == true:
 		spec, _ := options.String("<egress>")

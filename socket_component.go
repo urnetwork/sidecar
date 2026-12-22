@@ -65,6 +65,9 @@ type SocketPolicy interface {
 	MayListen(subject AclSubject, socket AclSocketName, now time.Time) AclDecision
 	// publish on a dns host, which a tls/ edge dial needs at the listener beside listen (§9.10, §13.9).
 	MayPublish(subject AclSubject, host string, now time.Time) AclDecision
+	// dial on an application name's token path for subject, as the sockets service checks a Find (§9.10): what a device
+	// of a network whose log is in its own store asks of its own dial (socket_own_policy.go).
+	MayDial(subject AclSubject, nameToken []byte, now time.Time) AclDecision
 }
 
 // SocketPolicy over an AclEngine. It holds no follower, so WaitPosition answers at once from the installed state: a
@@ -101,6 +104,11 @@ func (self *socketEnginePolicy) MayListen(subject AclSubject, socket AclSocketNa
 // See SocketPolicy.
 func (self *socketEnginePolicy) MayPublish(subject AclSubject, host string, now time.Time) AclDecision {
 	return socketInstalledGrants{state: self.engine.State()}.MayPublish(subject, host, now)
+}
+
+// See SocketPolicy.
+func (self *socketEnginePolicy) MayDial(subject AclSubject, nameToken []byte, now time.Time) AclDecision {
+	return self.engine.State().MayDialSocket(subject, nameToken, now)
 }
 
 // A TLS admission checks both grants on the same installed state, including its signed scope bindings.
@@ -179,7 +187,9 @@ type socketGeneration struct {
 // The sockets component.
 type SocketComponent struct {
 	// The production host, which supplies authenticated network labels and verified config.
-	host          *Sidecar
+	host *Sidecar
+	// whether this device judges its own application names (judgesOwnPolicy), which a test sets; nil asks the host
+	ownPolicy     func() bool
 	configLock    sync.Mutex
 	configDone    chan struct{}
 	configInstall *aclEngineInstall

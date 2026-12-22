@@ -332,6 +332,8 @@ func TestThreadProseCheckIsPrecise(t *testing.T) {
 		"All set.\n\n**Would you like** me to open a pull request?":      {"Would you like me to open a pull request?"},
 		"Done.\n\n- Do you want the old cache kept?":                     {"Do you want the old cache kept?"},
 		"Tests pass. Shall we ship it? Let me know if you want changes.": {"Shall we ship it?"},
+		"Done. Which do you prefer, the flag or the setting?":            {"Which do you prefer, the flag or the setting?"},
+		"Done. Should it be faster? It is.":                              nil,
 	} {
 		if got := harnessThreadProseQuestions(text, settings); !slices.Equal(got, want) {
 			t.Errorf("%q: %q, want %q", text, got, want)
@@ -368,6 +370,29 @@ func TestThreadEndCheckMatchesTheQuestionItFiled(t *testing.T) {
 	counted := world.counted(t)
 	if counted["Which release?"] == nil || counted["Want me to push it?"] == nil || !counted["Want me to push it?"].Found {
 		t.Fatalf("left open: %+v", counted)
+	}
+}
+
+// The person's next message answers what the run said to them. A question the agent filed and left unsaid was never in
+// their view, so it stays open through every message until they answer or drop it.
+func TestThreadNextMessageAnswersOnlyWhatTheRunSaid(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, true)
+	filing := `{"threads":[{"kind":"question","title":"Which release?","why":"choose a release"},{"kind":"question","title":"Which color?","why":"choose a color"}]}`
+	world.router.script(harnessToolsCall([3]string{"file", HarnessToolThreadFile, filing}), harnessTextCall("Two questions wait for you. Which color?"))
+	log := harnessCollect(t, world.agent)
+	harnessPromptIdle(t, world.agent, "Fix the cache.")
+	log.until(t, HarnessEventAgentSettled)
+	if counted := world.counted(t); counted["Which release?"] == nil || counted["Which color?"] == nil {
+		t.Fatalf("the agent filed %v", counted)
+	}
+	for _, message := range []string{"Blue.", "Now rest."} {
+		world.router.script(harnessTextCall("Settled."))
+		harnessPromptIdle(t, world.agent, message)
+		log.until(t, HarnessEventAgentSettled)
+		counted := world.counted(t)
+		if counted["Which release?"] == nil || counted["Which color?"] != nil {
+			t.Fatalf("after %q these are open: %v", message, counted)
+		}
 	}
 }
 

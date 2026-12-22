@@ -264,7 +264,7 @@ func NewIngest(args *IngestArgs) *Ingest {
 		lockedEvents: map[restoreLockedKey]int{},
 	}
 	server.stateLock.Lock()
-	server.threadSource = self.threadSource
+	server.threadSession = self.threadSession
 	server.stateLock.Unlock()
 	server.SetHookCapture(self.captureHook)
 	if self.restore != nil {
@@ -314,6 +314,11 @@ type ingestRun struct {
 
 	// ur's own calls in the record, oldest first, whose hooks have not reported them (ingest_tools.go).
 	observedCalls []*ingestObservedCall
+
+	// the files the run left a value of the person's list in, and those values' entries that a commit of the run's holds
+	// (ingest_sent.go)
+	listedFiles       map[string]bool
+	committedEntryIds []string
 }
 
 // The persisted part of a run's ingest state: enough for a restart to resume the tail, keep the hour's budget and
@@ -331,6 +336,11 @@ type ingestRunState struct {
 	TranscriptPath string `json:"transcript_path"`
 	TranscriptAt   int64  `json:"transcript_at"`
 	TranscriptLine uint64 `json:"transcript_line"`
+	// the transcript's revision the offset is of: another says that its bytes moved and its lines did not
+	// (ingest_stores.go)
+	TranscriptRevision uint64 `json:"transcript_revision,omitempty"`
+	// the harness's vendor keeps a copy of the session as it goes (ingest_sent.go)
+	Synced bool `json:"synced,omitempty"`
 	// the run-hour budget: the hour's start and what was captured in it
 	HourStartMillis int64 `json:"hour_start_millis"`
 	HourByteCount   int64 `json:"hour_byte_count"`
@@ -470,11 +480,14 @@ func (self *Ingest) redactor(network McpNetwork) (*sidecar.Redactor, error) {
 	return self.redactors(network)
 }
 
-// text redacted, each match a redaction gap on the run.
+// text redacted, each match a redaction gap on the run and a read of the harness's own model's. The run's lock is held.
 func (self *Ingest) redact(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, text []byte) []byte {
 	redacted, matches := redactor.RedactAt(&sidecar.RedactWhere{RunId: &run.runId, Place: "attached_harness"}, text)
 	for range matches {
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapRedaction)
+	}
+	if len(matches) != 0 {
+		self.noteReadWithLock(run, redactor, text)
 	}
 	return redacted
 }
@@ -591,6 +604,7 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		state.TranscriptPath = event.TranscriptPath
 	}
 	run.dirty = true
+	self.noteStoresWithLock(run, event)
 	reopened := state.Covered
 	if reopened || event.Kind == HookEventSessionStart || event.Kind == HookEventSessionEnd {
 		run.fileReads = nil
@@ -641,6 +655,8 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		}
 	}
 	self.captureScanWithLock(ctx, run, redactor, event, payload)
+	// after the scan, which finds the commit a push made in the same call sent
+	self.notePushWithLock(ctx, run, redactor, event, payload)
 	switch event.Kind {
 	case HookEventStop, HookEventCompact, HookEventSessionEnd:
 		self.tailTranscriptWithLock(ctx, run, redactor)
