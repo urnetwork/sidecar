@@ -25,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"math"
 	"regexp"
 	"strings"
@@ -238,13 +239,17 @@ func (self *smtpPreambleHandler) decide(ctx context.Context, stream *smtpPreambl
 	}
 	quota, err := reserve()
 	if err == nil && quota.Code == protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA && self.settings.GateRetryTimeout < quota.RetryAfter &&
-		self.gate.Reread(ctx, stream.NetworkId, self.settings.RefusalLimitsMaxAge) {
+		self.gate.Reread(ctx, stream.NetworkId, self.settings.RefusalRereadInterval) {
 		// The sender would hold this message until the next UTC day. The person may have bought a plan since the
 		// gate last loaded, so the refusal stands only on the plan the network has now.
+		refused := gate
 		if gate = checkGate(); gate.Code != protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK {
 			return self.refuse(gate.Code, gate.RetryAfter, gate.Reason)
 		}
-		quota, err = reserve()
+		// a reservation takes a burst token even where it is refused, so the same plan is not asked twice
+		if gate.Community != refused.Community || !maps.Equal(gate.Limits.Limits, refused.Limits.Limits) {
+			quota, err = reserve()
+		}
 	}
 	if err != nil {
 		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_TRY_LATER, self.settings.QuotaRetryTimeout, smtpPreambleReasonQuota)

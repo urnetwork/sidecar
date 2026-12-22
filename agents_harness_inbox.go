@@ -117,6 +117,7 @@ func (self *agentsHarnessInboxes) Take(ctx context.Context, agent HarnessAgent) 
 
 // The person drove a turn of agent.
 func (self *agentsHarnessInboxes) personInput(agent *harnessAgent) {
+	agent.setInboxWait("")
 	self.stateLock.Lock()
 	watch := self.watch
 	self.stateLock.Unlock()
@@ -200,6 +201,7 @@ func (self *agentsHarnessInboxes) Deliver(ctx context.Context, delivery *AgentDe
 		// the renderer puts the whole text between the markers, named by this sender
 		origin, fence = HarnessUnknownOrigin(message.From), nil
 	}
+	agent.setInboxWait("")
 	inbox := &AgentInboxResult{Messages: []*AgentInboxMessage{message}}
 	return agent.deliverWake(ctx, &harnessQueued{origin: origin, text: "A message in your inbox.\n" + inbox.ModelText(fence), wake: delivery.Wake})
 }
@@ -210,8 +212,14 @@ func (self *agentsHarnessInboxes) limited(name AgentName, refusal AgentWakeRefus
 	if agent == nil {
 		return
 	}
-	member, _, _ := agent.workMember(agent.harness.clock.Now())
-	agentsHarnessTurnHook.note(agent, member.Busy, agentWakeLimitActivity(refusal), nil)
+	agent.setInboxWait(agentWakeLimitActivity(refusal))
+}
+
+// The agent's measured status, which its writer reads again as it writes, is what holds the reason.
+func (self *harnessAgent) setInboxWait(reason string) {
+	if self.workEntryAgent().workActivity.setInboxWait(self.id, reason) {
+		self.workActivityChanged()
+	}
 }
 
 // The status's words for a limit.
