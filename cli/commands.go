@@ -551,6 +551,19 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 	return client.Call(callCtx, method, params, confirmed, result)
 }
 
+// callDaemon for a method that waits for the person's approval and then for work with a bound of its own: only the
+// connection is under CallTimeout, and the wait ends with ctx. The daemon finishes a call its caller left.
+func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, confirmed bool, result any) error {
+	connectCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
+	defer cancel()
+	client, err := self.connectDaemon(connectCtx, self.hello(sidecar.DaemonModeControl), nil)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.Call(ctx, method, params, confirmed, result)
+}
+
 // Prints to stdout, for the person.
 func (self *urCli) printf(format string, args ...any) {
 	fmt.Fprintf(self.stdout, format, args...)

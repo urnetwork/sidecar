@@ -138,6 +138,44 @@ func TestProgramTemplateEvalReport(t *testing.T) {
 	}
 }
 
+// The interval is the paired one, its error clustered by module. The bounds
+// were worked out apart from this code, as the cluster-robust error of a
+// regression on a constant. Taking each task as independent would call the
+// second suite, whose gain is all in two modules, a rule that helps (TMPL-15).
+func TestProgramTemplateEvalClusters(t *testing.T) {
+	for _, row := range []struct {
+		modules         [][]int
+		gain, low, high float64
+		verdict         string
+	}{
+		{[][]int{{2, 0, 1}, {0, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 0}, {1, 1, 1}, {0, 0, 0}, {1, 0, 0}, {0, 1, 1}, {0, 0, 0}, {1, 0, 1}, {1, 0, 0}}, .138889, .067335, .210443, "helps"},
+		{[][]int{{1, 1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1, 1}, {0, 0, 0, 0, 0, 0, 0, 0, 0}, {-1, 0, 0, 0, 0, 0, 0, 0, 0}}, .157407, -.042222, .357037, "no detectable difference"},
+	} {
+		// each task passes one run of three without the rule, and the row's count more or fewer with it
+		var tasks []ProgramEvalTask
+		arms := make([]ProgramTemplateEvalArm, 3)
+		for module, changes := range row.modules {
+			for _, change := range changes {
+				tasks = append(tasks, ProgramEvalTask{Name: fmt.Sprintf("task-%d", len(tasks)), Module: fmt.Sprintf("module-%d", module)})
+				for i, passes := range []int{1, 1 + change, 1 + change} {
+					arms[i].TaskMeans = append(arms[i].TaskMeans, float64(passes)/3)
+				}
+			}
+		}
+		for i := range arms {
+			for _, mean := range arms[i].TaskMeans {
+				arms[i].Metrics.Success += mean / float64(len(tasks))
+			}
+			arms[i].Metrics.NanoUsdPerPass = 10
+		}
+		report := &ProgramTemplateEvalReport{Preview: ProgramTemplateEvalPreview{Margin: .02, Minimum: .09}, Arms: arms}
+		report.cluster(tasks)
+		if len(tasks) != 36 || report.Verdict != row.verdict || math.Abs(report.Gain-row.gain) > 1e-6 || math.Abs(report.Low-row.low) > 1e-6 || math.Abs(report.High-row.high) > 1e-6 {
+			t.Errorf("%d modules: %s, %+f from %+f to %+f, want %s, %+f from %+f to %+f", len(row.modules), report.Verdict, report.Gain, report.Low, report.High, row.verdict, row.gain, row.low, row.high)
+		}
+	}
+}
+
 // A failed budget or snapshot cannot leak a task or silently switch the
 // execution model. No unchanged weekly rerun is due before the monthly one.
 func TestProgramTemplateEvalAdmission(t *testing.T) {

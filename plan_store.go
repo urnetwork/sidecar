@@ -278,7 +278,7 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 	}
 	store := self.connections
 	if !store.repos.versionlessAdmitted() {
-		return nil, errConnectionVersionless
+		return nil, fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless)
 	}
 	definition, policyVersion, err := self.Definition(args.PlanId)
 	if err != nil {

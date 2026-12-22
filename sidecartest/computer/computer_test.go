@@ -371,3 +371,63 @@ func TestComputerIsAMacToAScript(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// Two people on one computer: each has their own home, name and sudo, neither reaches what the other keeps closed, and a
+// socket tells who is at its other end.
+func TestComputerHasOtherPeople(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain, Others: []string{"sam"}})
+	run := func(person string, words string) *computer.Result {
+		t.Helper()
+		result, err := on.Run(t.Context(), &computer.Command{Argv: []string{"/bin/sh", "-c", words}, Person: person})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if got := run("", "umask 077; mkdir ~/closed; echo hers > ~/closed/letter; umask 022; echo open > ~/note; echo secret > ~/key; chmod 600 ~/key; id -u"); got.Stdout != "1000\n" {
+		t.Fatalf("got %+v", got)
+	}
+	got := run("sam", `id -u; id -g; id -un; echo "$HOME $XDG_RUNTIME_DIR"; pwd; echo his > note; stat -c '%u %n' note /home/dana /home/dana/note /run/user/1001 /etc/hosts; cat /home/dana/note; sudo sh -c 'id -u; echo "$SUDO_USER $SUDO_UID"'`)
+	if want := "1001\n1001\nsam\n/home/sam /run/user/1001\n/home/sam\n1001 note\n1000 /home/dana\n1000 /home/dana/note\n1001 /run/user/1001\n0 /etc/hosts\nopen\n0\nsam 1001\n"; got.Stdout != want {
+		t.Fatalf("got %+v, want\n%s", got, want)
+	}
+	for _, words := range []string{"cat /home/dana/closed/letter", "ls /home/dana/closed", "cat /home/dana/key", "echo x > /home/dana/mine", "rm -f /home/dana/note", "ls /run/user/1000"} {
+		if got := run("sam", words); got.Exit == 0 || !strings.Contains(got.Stderr, "Permission denied") {
+			t.Fatalf("%s: got %+v", words, got)
+		}
+	}
+	if data, err := on.ReadFile(on.HomeOf("sam") + "/note"); err != nil || string(data) != "his\n" {
+		t.Fatalf("got %q and %v", data, err)
+	}
+	server, err := on.Start(&computer.Command{Argv: []string{"python3", "-c", `
+import socket, struct
+door = socket.socket(socket.AF_UNIX)
+door.bind("/tmp/door")
+door.listen()
+print("open", flush=True)
+for _ in range(2):
+    caller, _ = door.accept()
+    print(struct.unpack("3i", caller.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1:], flush=True)
+    caller.close()
+`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const knock = `python3 -c 'import os, socket, time
+door = socket.socket(socket.AF_UNIX)
+while door.connect_ex("/tmp/door"): time.sleep(0.01)
+door.recv(1)'`
+	run("sam", knock)
+	run("", knock)
+	if result, err := server.Wait(t.Context()); err != nil || result.Stdout != "open\n(1001, 1001)\n(1000, 1000)\n" {
+		t.Fatalf("got %+v and %v", result, err)
+	}
+	if !slices.ContainsFunc(on.Writes(), func(write computer.Write) bool {
+		return write.Person == "sam" && write.Path == "/home/dana/mine" && write.Refused
+	}) {
+		t.Fatal("the log does not say sam was refused")
+	}
+	if _, err := on.Start(&computer.Command{Argv: []string{"true"}, Person: "kim"}); !errors.Is(err, computer.ErrArgs) {
+		t.Fatalf("got %v for somebody with no account", err)
+	}
+}

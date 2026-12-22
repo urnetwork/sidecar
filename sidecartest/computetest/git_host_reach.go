@@ -6,6 +6,8 @@
 //   - Go code: HttpClient, or DialContext and RootCAs;
 //   - the product's own egress: Egress, a sidecar.ServiceEgressDialer, and FetchSession, the Resolve and DialPinned a
 //     fetch or an import leaves by. A host answers one address of 203.0.113.0/24, RFC 5737's documentation space;
+//   - a running device's own egress, which trusts the public roots alone: Overlay, by which each host is a name private
+//     to the network, its key pinned as the person saw it;
 //   - a real git client, or any program that takes a proxy: ClientEnv, whose environment sends its connections through a
 //     CONNECT proxy that reaches this host alone (ProxyUrl, Dials) and trusts CaFile;
 //   - a program in another network namespace or container: Listen on an address it can dial, with the names in its hosts
@@ -37,7 +39,7 @@ import (
 
 // One connection asked of the proxy or of an egress window.
 type FakeGitDial struct {
-	// What asked: "proxy", "egress" or "fetch".
+	// What asked: "proxy", "egress", "fetch" or "overlay".
 	By      string
 	Address string
 	// Set where it named a host the fake doesn't serve, which was refused.
@@ -105,6 +107,17 @@ func (self *fakeGitReach) note(by string, address string) bool {
 	return served
 }
 
+// Counts a tunnel for close to wait for; false once closed.
+func (self *fakeGitReach) join() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return false
+	}
+	self.group.Add(1)
+	return true
+}
+
 // Keeps a conn for close to end; false once closed.
 func (self *fakeGitReach) hold(conn net.Conn) bool {
 	self.stateLock.Lock()
@@ -129,6 +142,12 @@ func (self *fakeGitReach) serveProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "computetest: the git host's proxy takes CONNECT alone", http.StatusMethodNotAllowed)
 		return
 	}
+	// a server's Close forgets a connection taken over
+	if !self.join() {
+		http.Error(w, "computetest: the git host is closed", http.StatusServiceUnavailable)
+		return
+	}
+	defer self.group.Done()
 	if !self.note("proxy", r.Host) {
 		http.Error(w, fmt.Sprintf("%v: %q", ErrFakeHostUnserved, r.Host), http.StatusBadGateway)
 		return
@@ -301,6 +320,43 @@ func (self *FakeGitHost) EgressWindows() []*sidecar.ServiceEgressDialArgs {
 		windows = append(windows, &copied)
 	}
 	return windows
+}
+
+// The way a device's overlay reaches the host, for Sidecar.InstallServiceEgressOverlay: every host served is a name
+// private to the network, on a machine that is no sidecar of it.
+func (self *FakeGitHost) Overlay() sidecar.ServiceEgressOverlay {
+	return &fakeGitOverlay{host: self}
+}
+
+type fakeGitOverlay struct {
+	host *FakeGitHost
+}
+
+func (self *fakeGitOverlay) PrivateName(host string) bool {
+	return self.host.https.handler(host) != nil
+}
+
+func (self *fakeGitOverlay) Resolve(ctx context.Context, host string) (netip.Addr, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return netip.Addr{}, false, err
+	}
+	if !self.PrivateName(host) {
+		self.host.reach.note("overlay", host)
+		return netip.Addr{}, false, fmt.Errorf("%w: %q", ErrFakeHostUnserved, host)
+	}
+	return FakeGitAddr(host), false, nil
+}
+
+func (self *fakeGitOverlay) Dial(ctx context.Context, address netip.AddrPort) (net.Conn, error) {
+	hosts := self.host.https.hosts()
+	i := slices.IndexFunc(hosts, func(host string) bool { return FakeGitAddr(host) == address.Addr() })
+	if i < 0 {
+		self.host.reach.note("overlay", address.String())
+		return nil, fmt.Errorf("%w: %s", ErrFakeHostUnserved, address)
+	}
+	named := net.JoinHostPort(hosts[i], strconv.Itoa(int(address.Port())))
+	self.host.reach.note("overlay", named)
+	return self.host.https.dialContext(ctx, "tcp", named)
 }
 
 // The session one fetch or import leaves by: sidecar.FetchSession's three methods.
