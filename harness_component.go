@@ -266,6 +266,33 @@ func (self *harnessSidecarRuns) AddGap(ctx context.Context, runId Id, code strin
 	return runs.AddGap(ctx, runId, code)
 }
 
+// CountFind, on the network's store.
+func (self *harnessSidecarRuns) CountFind(ctx context.Context, runId Id, found *FileFindResult) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.CountFind(ctx, runId, found)
+}
+
+// CountFile, on the network's store.
+func (self *harnessSidecarRuns) CountFile(ctx context.Context, runId Id, action string) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.CountFile(ctx, runId, action)
+}
+
+// CountPrivate, on the network's store.
+func (self *harnessSidecarRuns) CountPrivate(ctx context.Context, runId Id, count func(tally *RunPrivateTally)) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.CountPrivate(ctx, runId, count)
+}
+
 // Marks, unread where there is no store.
 func (self *harnessSidecarRuns) Marks(runId Id) ([]string, error) {
 	runs, err := self.store()

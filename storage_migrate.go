@@ -213,7 +213,7 @@ func (self *SidecarMigrationRepo) canDeliverWithoutSource() bool {
 }
 
 // What stops a migration until the person resolves it (§18's SidecarMigrationClash): a detected clash, which carries
-// its id, choices and answer, or one a repo's run raised (no_admin, mismatch, no_room), which carries neither and
+// its id, choices and answer, or one a repo's run raised (no_admin, mismatch, no_room, refused), which carries neither and
 // which Resolve answers by repo with retry or skip.
 type SidecarMigrationClash struct {
 	ClashId *Id    `json:"clash_id,omitempty"`
@@ -251,6 +251,7 @@ const (
 	SidecarMigrationClashNoAdmin  = "no_admin"
 	SidecarMigrationClashMismatch = "mismatch"
 	SidecarMigrationClashNoRoom   = "no_room"
+	SidecarMigrationClashRefused  = "refused"
 	// Detection's (storage_migrate_clash.go): a repo of the destination's of the same kind and display name, a
 	// singleton the destination holds its one of, and a repo the destination holds by id whose history diverged.
 	SidecarMigrationClashName      = "name"
@@ -447,6 +448,11 @@ type StorageMigrationMergeAccess struct {
 	Keys        StorageMigrateKeysApi
 	// The source-only admissions to show when the wizard completes.
 	Readmit func(ctx context.Context) ([]*StorageMigrateReadmit, error)
+	// The destination's repos from its own verified log, which a clash is found by; nil asks the engine's Repos.
+	Repos func(ctx context.Context) ([]*SidecarMigrationRepo, error)
+	// Files the repo's RepoCreate in the destination's log before it is placed there, idempotently under migrationId.
+	// Nil where the destination's log names the moved repos already.
+	CreateRepo func(ctx context.Context, migrationId Id, repoId Id) error
 	// Refiles the repo's admissible source grants under the destination's log, idempotently under migrationId.
 	RefileGrants func(ctx context.Context, migrationId Id, repoId Id) error
 	// Releases the store clients if this access opened them for the migration.
@@ -597,6 +603,16 @@ func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 					return nil, err
 				}
 				return sidecar.storageMigrationRepos()
+			},
+			MergeAccess: func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationMergeAccess, error) {
+				sidecar, err := held()
+				if err != nil {
+					return nil, err
+				}
+				if sourceNeeded && storageMigrationReadySource != nil {
+					storageMigrationReadySource(sidecar, source)
+				}
+				return sidecar.ScopedStorageMigrationAccess(sidecar.storageMigrationAuthority())(ctx, source, destination, sourceNeeded)
 			},
 			MailConfig: func(ctx context.Context, ref StorageStoreRef, client *EvsClient, address string) (*MailConfig, error) {
 				sidecar, err := held()

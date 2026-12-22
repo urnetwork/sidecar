@@ -928,8 +928,33 @@ func TestBridgeExposeRefusesAnotherSitesRangeBeforeItAsks(t *testing.T) {
 	}
 }
 
-// A range no rule of the policy lets anybody ask for is refused by its own name, an exit's as all of IPv4, with nothing
-// posted and no entry written.
+// A subnet wider than the widest private range is refused by its name with nobody asked, whatever else the route holds,
+// while a /8 and the exit itself go on to a person.
+func TestBridgeExposeRefusesASubnetWiderThanAnyPrivateRange(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	ctx := context.Background()
+	office := netip.MustParsePrefix("192.168.50.0/24")
+	for _, wide := range []string{"0.0.0.0/1", "128.0.0.0/1", "10.0.0.0/7"} {
+		_, err := world.filer.Expose(ctx, world.confirmed(), &BridgeRouteRequest{Prefixes: []netip.Prefix{office, netip.MustParsePrefix(wide)}})
+		if !errors.Is(err, ErrBridgeFileRefused) || !strings.Contains(err.Error(), " "+wide+" is too wide") {
+			t.Errorf("the refusal of %s: %v", wide, err)
+		}
+	}
+	if world.api.postCount() != 0 || len(world.gate.seen()) != 0 || len(world.records.routes(t)) != 0 {
+		t.Errorf("the refusals posted %d, asked %d times and wrote %d entries", world.api.postCount(), len(world.gate.seen()), len(world.records.routes(t)))
+	}
+	for name, request := range map[string]*BridgeRouteRequest{
+		"a /8":    {Prefixes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}},
+		"an exit": {Exit: true},
+	} {
+		if _, err := world.filer.Expose(ctx, world.confirmed(), request); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Ranges nobody in the network may approve are refused by their own names, an exit's as all of IPv4, with nothing posted
+// and no entry written.
 func TestBridgeExposeNamesTheRangeNoRuleTakes(t *testing.T) {
 	world := newTestBridgeFileWorld(t, false)
 	world.gate.refusal = ErrAclRequestNoMatch

@@ -92,7 +92,7 @@ func (self *Harness) threadDecisionStore() (*ThreadStore, error) {
 		switch store := self.threads.store.(type) {
 		case *ThreadStore:
 			return store, nil
-		case *harnessSidecarThreads:
+		case interface{ opened() (*ThreadStore, error) }:
 			return store.opened()
 		}
 	}
