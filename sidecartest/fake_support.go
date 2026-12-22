@@ -180,7 +180,7 @@ const (
 
 var (
 	fakeSupportStatuses      = []string{fakeSupportReceived, fakeSupportInProgress, fakeSupportFixed, fakeSupportWontFix, fakeSupportClosed}
-	fakeSupportKinds         = []string{"bug", "feature", "question", "praise", "security", "other"}
+	fakeSupportKinds         = []string{"bug", "feature", "question", "praise", "security", "other", sidecar.SupportKindReview, sidecar.SupportKindFixCheck}
 	fakeSupportSeverities    = []string{"info", "degraded", "failed"}
 	fakeSupportOccurrences   = []string{"1", "2-9", "10-99", "100+"}
 	fakeSupportFileTypes     = []string{"text/plain; charset=utf-8", "image/png", "image/jpeg"}
@@ -788,6 +788,14 @@ func (self *FakeSupport) parseMessage(caller *fakeSupportCaller, entry string, m
 		return nil, fakeSupportInvalid("tier_mismatch", "tier")
 	case body.Kind != "" && !slices.Contains(fakeSupportKinds, body.Kind):
 		return nil, fakeSupportInvalid("invalid_kind", "kind")
+	case body.Kind == sidecar.SupportKindFixCheck && entry == "":
+		return nil, fakeSupportInvalid("entry_required", "entry")
+	case body.Kind == sidecar.SupportKindReview && (body.Rating < sidecar.SupportRatingMin || sidecar.SupportRatingMax < body.Rating),
+		body.Kind != sidecar.SupportKindReview && body.Rating != 0:
+		return nil, fakeSupportInvalid("invalid_rating", "rating")
+	case body.Kind == sidecar.SupportKindFixCheck && body.Worked != sidecar.SupportWorkedYes && body.Worked != sidecar.SupportWorkedNo,
+		body.Kind != sidecar.SupportKindFixCheck && body.Worked != "":
+		return nil, fakeSupportInvalid("invalid_worked", "worked")
 	case body.Text == "" || self.settings.TextMaxByteCount < len(body.Text) || !utf8.ValidString(body.Text):
 		return nil, fakeSupportInvalid("invalid_text", "text")
 	case body.Sender == nil:

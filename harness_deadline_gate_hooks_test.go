@@ -185,7 +185,9 @@ func TestHarnessDeadlinePruneByRevert(t *testing.T) {
 	before := strings.Join(lines, "\n") + "\n"
 	tests := "import unittest\n\nimport login\n\n\nclass TestLogin(unittest.TestCase):\n    def test_answer(self):\n        self.assertEqual((login.a, login.c, login.f, login.g), (1, 1, 1, 1))\n\n\nclass TestLogout(unittest.TestCase):\n    def test_answer(self):\n        self.assertEqual(login.b, 0)\n"
 	after := strings.NewReplacer("a = 0", "a = 1", "c = 0", "c = 1", "d = 0", "d = 1\n# more", "f = 0", "f = 1").Replace(before)
-	after = "# Login\n" + strings.Replace(after, "e = 0\n", "", 1) + "g = 1\n"
+	// A comment between unchanged lines is a hunk of its own. Beside a changed line it would be part of that one.
+	after = strings.Replace(after, "b = 0\n\n\n", "b = 0\n\n# Login\n\n", 1)
+	after = strings.Replace(after, "e = 0\n", "", 1) + "g = 1\n"
 	run := newTestGateRun(t, map[string]string{"login.py": before, "test_login.py": tests})
 	run.world.router.script(
 		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false, "Prune the change")}),

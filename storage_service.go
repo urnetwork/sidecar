@@ -15,7 +15,8 @@
 //	          Push), metrics, gates and clock check, and the store's authenticator, which judges each caller by the
 //	          StoragePeer its stream carries (storage_auth.go). The engines' hook may set Budget (the local write
 //	          order) before it builds them. ClockCheck is the deletion view, so a job deletes only while the step
-//	          check is sure, and a push's batch opens only then too: unsure fails closed
+//	          check is sure, and RequestClockCheck the request view, so a push lands on a device whose clock stepped or
+//	          that no time daemon keeps
 //	hints     the hint router takes its limits from Settings.Hints and ListenStreamCount (StorageHintRouterSettingsOf)
 //	          unless Tuning.Hints gives its own. Its team is the log's (§6.8's Local stores): the log core's sequencer
 //	          gives it each landed entry's position (LogLanded), and at open the store's tip, so a restarted holder's
@@ -406,16 +407,17 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	self.classifier = NewStoragePeerClassifier(self.networkId, self.states, self.clock, &StoragePeerClassifierDeps{NetworkStore: args.NetworkStore})
 	self.auth = NewStorageAuthenticator(self.networkId, self.classifier, self.clock, tuning.Auth)
 	self.host = &ServiceHost{
-		Authenticator: self.auth,
-		Quota:         self.quota,
-		Metrics:       self.metrics,
-		Tasks:         self.tasks,
-		Redis:         self.memory,
-		Blobs:         self.backend.BlobStore(),
-		ClockCheck:    self.clockCheck.DeletionCheck(),
-		Push:          self.hints,
-		Clock:         self.clock,
-		Gates:         self.gates,
+		Authenticator:     self.auth,
+		Quota:             self.quota,
+		Metrics:           self.metrics,
+		Tasks:             self.tasks,
+		Redis:             self.memory,
+		Blobs:             self.backend.BlobStore(),
+		ClockCheck:        self.clockCheck.DeletionCheck(),
+		RequestClockCheck: self.clockCheck.RequestCheck(),
+		Push:              self.hints,
+		Clock:             self.clock,
+		Gates:             self.gates,
 	}
 	evs, gkm, err := args.Engines(self.host)
 	if err != nil {

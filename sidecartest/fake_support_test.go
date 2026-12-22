@@ -244,6 +244,10 @@ func TestFakeSupportRefusals(t *testing.T) {
 		}, status: 422, code: "approval_required"},
 		{tier: "loud", change: func(body *sidecar.SupportBody) {}, status: 422, code: "invalid_tier"},
 		{tier: sidecar.SupportTierHuman, change: func(body *sidecar.SupportBody) { body.Product = "other" }, status: 422, code: "product_not_served"},
+		{tier: sidecar.SupportTierHuman, change: func(body *sidecar.SupportBody) { body.Kind = "rant" }, status: 422, code: "invalid_kind"},
+		{tier: sidecar.SupportTierHuman, change: func(body *sidecar.SupportBody) { body.Kind = "review" }, status: 422, code: "invalid_rating"},
+		{tier: sidecar.SupportTierHuman, change: func(body *sidecar.SupportBody) { body.Worked = "yes" }, status: 422, code: "invalid_worked"},
+		{tier: sidecar.SupportTierHuman, change: func(body *sidecar.SupportBody) { body.Kind, body.Worked = "fix_check", "yes" }, status: 422, code: "entry_required"},
 	} {
 		body := testSupportBody(ref, "Text.")
 		want.change(body)
