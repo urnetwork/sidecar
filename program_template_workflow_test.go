@@ -227,6 +227,38 @@ jobs:
 	}
 }
 
+// A phone app reads no workflow, so it refuses the gate for a repository that has
+// one of its own, and offers it where the gate's own file is what a computer
+// writes too.
+func TestProgramTemplateGateOnAPhone(t *testing.T) {
+	own := map[string]string{".github/workflows/ci.yaml": "on: pull_request\njobs:\n  lint: {}\n"}
+	other := map[string]string{".github/workflows/ur-mutation.yml": "on: pull_request\njobs:\n  checks: {}\n", ".ur/mutation/manifest.json": "{}\n", ".github/dependabot.yml": "version: 2\n"}
+	kept := map[string]string{".github/workflows/ci.yaml": own[".github/workflows/ci.yaml"], ".github/workflows/ur-ci-gate.yml": "on: pull_request\n", ".ur/ci-gate/manifest.json": "{}\n"}
+	for _, row := range []struct {
+		name     string
+		template string
+		files    map[string]string
+		phone    error
+	}{
+		{name: "a workflow of the repository's", template: "ci-gate", files: own, phone: ErrProgramTemplateComputer},
+		{name: "no workflow", template: "ci-gate", files: map[string]string{"main.go": "package main\n"}},
+		{name: "another template's workflow alone", template: "ci-gate", files: other},
+		{name: "a gate in its own file", template: "ci-gate", files: kept},
+		{name: "another template", template: "mutation", files: own},
+	} {
+		preview := &ProgramTemplatePreview{Template: row.template}
+		if err := templateGateReadable(preview, row.files, false); err != row.phone {
+			t.Errorf("%s: a phone answers %v, want %v", row.name, err, row.phone)
+		}
+		if err := templateGateReadable(preview, row.files, true); err != nil {
+			t.Errorf("%s: a computer answers %v", row.name, err)
+		}
+		if row.phone == nil && templateWorkflowFile(preview, row.files).Strategy != "beside" {
+			t.Errorf("%s: a computer writes more than a phone does", row.name)
+		}
+	}
+}
+
 // An advisory check leaves its findings as notes and passes until the person
 // makes it hold, and mutation testing keeps to the change's own lines. A tool
 // that isn't there fails, whoever set what.
