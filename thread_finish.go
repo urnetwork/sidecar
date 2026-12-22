@@ -32,11 +32,15 @@ type ThreadFinishEvidence struct {
 
 // Runners get no archive keys, journal or choice of approval scope.
 type threadWorkHost struct {
+	// the person's connections to hosts, for a scan; nil for none
+	reader  ThreadRepositoryReader
 	runner  ThreadFinishRunner
 	member  func() ThreadFinishRunner
 	policy  threadFinishPolicies
 	drops   *threadDrops
 	approve func(ctx context.Context, action *SidecarAction) error
+	// cancels a request the person withdrew here, by their own signed cancel; nil where this device takes no approval
+	cancel func(ctx context.Context, approvalId Id) error
 }
 
 // The exact versions that produced this preview. A device never accepts this map over a wire.
@@ -66,7 +70,11 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 	host := &self.threads.work
 	d.work = &threadWorkDecision{batch: choice.All, versions: map[string]*ThreadVersion{}, runners: map[string]ThreadFinishRunner{}, standing: map[string]bool{}}
 	if choice.Verb != ThreadFinish {
-		if err := host.previewDrop(ctx, d, choice); err != nil {
+		err := host.previewDrop(ctx, d, choice)
+		if choice.Verb == ThreadDrop && errors.Is(err, ErrThreadReviewChanged) && host.refreshDrop(ctx, d) {
+			err = host.previewDrop(ctx, d, choice)
+		}
+		if err != nil {
 			return err
 		}
 		if choice.Verb == ThreadDrop && d.work.drop != nil && d.version.Thread.Where.PullRequest != "" {

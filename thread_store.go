@@ -407,6 +407,10 @@ func (self *ThreadStore) appendWithLock(ctx context.Context, notify *func(), arg
 		return nil, fmt.Errorf("%w: no thread", ErrThreadInvalid)
 	}
 	thread := args.Thread.Clone()
+	if thread.State != ThreadStateOpen {
+		// a later decision or the evidence settled what a drop still waited for
+		thread.DropMillis = 0
+	}
 	if err := thread.validate(self.settings); err != nil {
 		return nil, err
 	}

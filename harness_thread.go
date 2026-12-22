@@ -278,11 +278,14 @@ func (self *harnessThreads) emit(version *ThreadVersion) {
 	}
 }
 
-// The thread event's terminal line.
+// The thread event's terminal line; none for a question the last message just asked, which is on the screen above it.
 func renderHarnessThread(event *HarnessEvent) ([]string, error) {
 	view := &HarnessThreadView{}
 	if !event.Decode("thread", view) {
 		return nil, fmt.Errorf("%w: a thread event without its thread", ErrHarnessEventInvalid)
+	}
+	if view.What == harnessThreadWhatNames[ThreadWhatProse] && view.State == harnessThreadStateNames[ThreadStateOpen] {
+		return nil, nil
 	}
 	mark := ""
 	if view.Untrusted {
