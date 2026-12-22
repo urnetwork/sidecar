@@ -12,6 +12,8 @@
 //	Version    sidecar.Version, spelled as a binary carries it, 0.4.2+1
 //	Pair       attest_policy_root.go's RSA line, cmd_release_verify.go's ML-DSA-87 line and cmd_update_keys.go's number
 //	Featured   program_import_featured.go's embedded list and its reserved names (featured.go)
+//	Harnesses  settings_mcp.go's InstallHarnesses, the harnesses ur install offers
+//	GrokTui    cmd_install_find.go's switch for the entries of Grok Build's TUI
 //
 // Everything else is the build's own code. The region is in the binary, so a release's signed sums cover it, as they
 // cover a real release's pins.
@@ -63,6 +65,8 @@ type fakeReleaseRegion struct {
 	Number     int               `json:"number"`
 	Featured   json.RawMessage   `json:"featured,omitempty"`
 	Identities map[string]string `json:"identities,omitempty"`
+	Harnesses  []string          `json:"harnesses,omitempty"`
+	GrokTui    bool              `json:"grokTui,omitempty"`
 }
 
 // The file the overlay adds to the root package.
@@ -86,6 +90,15 @@ type ComputetestReleaseRegion struct {
 	Number     int
 	Featured   json.RawMessage
 	Identities map[string]string
+	Harnesses  []string
+	GrokTui    bool
+}
+
+func computetestHarnesses(shipped []string) []string {
+	if ComputetestRelease().Harnesses == nil {
+		return shipped
+	}
+	return ComputetestRelease().Harnesses
 }
 
 var ComputetestRelease = sync.OnceValue(func() *ComputetestReleaseRegion {
@@ -135,6 +148,8 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 		"var programFeaturedReleaseShipped []byte\n\nvar programFeaturedRelease = computetestFeatured(programFeaturedReleaseShipped)"},
 	{"program_import_featured.go", regexp.MustCompile(`(?ms)^var featuredIdentities = (map\[string\]featuredIdentity\{\n.*?\n\})$`),
 		`var featuredIdentities = computetestIdentities(${1})`},
+	{"settings_mcp.go", regexp.MustCompile(`(?m)^(\t+InstallHarnesses:\s+)(\[\]string\{.*\}),$`), `${1}computetestHarnesses(${2}),`},
+	{"cli/cmd_install_find.go", regexp.MustCompile(`(?m)^(\tsettings := &urInstallSettings\{)`), `${1}grokTui: sidecar.ComputetestRelease().GrokTui, `},
 }
 
 // What BuildFakeReleaseUr builds.
@@ -294,11 +309,15 @@ type FakeReleaseUrArgs struct {
 	Pair *FakeReleasePair
 	// The featured skills it carries; nil carries the tree's own list.
 	Featured *FakeFeaturedRelease
+	// The harnesses ur install offers, as a later release's; nil keeps the tree's.
+	Harnesses []string
+	// ur install grok writes the entries of Grok Build's TUI too, as a release that turned them on.
+	GrokTui bool
 }
 
 // The release's two programs: this `ur` as args has it, and a stand-in for ur-engine, which needs an engine's build.
 func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
-	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1}
+	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Harnesses: args.Harnesses, GrokTui: args.GrokTui}
 	if args.Pair != nil {
 		region.Rsa, region.Mldsa, region.Number = args.Pair.RsaLine(), args.Pair.MldsaLine(), args.Pair.Number
 	}
