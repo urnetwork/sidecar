@@ -217,10 +217,12 @@ func TestHarnessDeadlineOriginalTestsGate(t *testing.T) {
 // DUE-27. A checkout the gate can't read proves nothing. The agent's command
 // moved the repository's folder away, its edited test passed, and the run ended
 // on that, as if done named no original test. A run whose done names none of
-// them still ends without them.
+// them still ends without them. Each write here changes its file's size: this
+// agent writes twice within a second, and Python runs a file's old bytecode
+// where its size and the second it was written in are the same.
 func TestHarnessDeadlineOriginalTestsUnread(t *testing.T) {
-	edited := strings.Replace(testGateTests, "login(\"dana\"), 200", "login(\"dana\"), 500", 1)
-	fixed := strings.Replace(testGateCode, "    return 500", "    return 200", 1)
+	edited := strings.Replace(testGateTests, "login(\"dana\"), 200", "login(\"dana\"), 500, \"changed\"", 1)
+	fixed := strings.Replace(testGateCode, "    return 500", "    answer = 200\n    return answer", 1)
 	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
 	run.world.router.script(
 		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
