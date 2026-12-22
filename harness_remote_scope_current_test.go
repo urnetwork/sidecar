@@ -103,9 +103,8 @@ func TestRemoteHarnessesTargetsShareCurrentScope(t *testing.T) {
 	}
 }
 
-// BOT-14, TEE-13. A link to the person's own enclave outlives a later configuration as one to a device does: the first
-// agent started there moves it, and the answer to that start was refused. It ends with the enclave's admission, and
-// another enclave's name on the same incarnation is given nothing.
+// BOT-14, TEE-13. A link to the person's own enclave outlives a later configuration as one to a device does. It ends with
+// the enclave's admission, and another enclave's name on the same incarnation is given nothing.
 func TestRemoteHarnessEnclaveLinkStandsUnderALaterConfiguration(t *testing.T) {
 	core, net := testRemoteHarnessController(t)
 	enclaveId := NewEnclaveId()
