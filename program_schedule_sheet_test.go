@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -247,6 +248,58 @@ func TestProgramScheduleSheetNarrowThenWiden(t *testing.T) {
 	wider, err := sheet.Review(t.Context(), w.program.Id, draft)
 	if err != nil || wider.Narrows || len(wider.Approval.Widens) == 0 {
 		t.Fatalf("widening = %+v, %v", wider, err)
+	}
+}
+
+// §29.10: a terminal has no picker, so its schedule asks for the tools the program's agents name, which the approval
+// lists. Scheduled again it changes only what is asked, and a changed program asks for its tools anew.
+func TestProgramScheduleSheetOwnTools(t *testing.T) {
+	w, sheet, full, _ := newTestScheduleSheet(t)
+	w.edit(func(program *sidecar.Program) {
+		program.Agents[0].Spec.Tools = []string{"write", "work_plan"}
+		program.Agents[1].Spec.Tools = []string{"read", "write"}
+	})
+	draft := &sidecar.ProgramPageScheduleRequest{Trigger: "daily 07:00 due 07:30", Zone: full.Zone, Runner: full.Runner,
+		RunBudgetNanoUsd: full.RunBudgetNanoUsd, MonthBudgetNanoUsd: full.MonthBudgetNanoUsd}
+	bare, err := sheet.Review(t.Context(), w.program.Id, draft)
+	if err != nil || len(bare.Approval.Tools) != 0 {
+		t.Fatalf("a sheet with no tools chosen reviews %+v, %v", bare, err)
+	}
+	preview, err := sheet.ReviewOwn(t.Context(), w.program.Id, draft)
+	if err != nil || !slices.Equal(preview.Approval.Tools, []string{"read", "work_plan", "write"}) || len(draft.Tools) != 0 {
+		t.Fatalf("the program's own review = %+v, %v", preview, err)
+	}
+	if !slices.Contains(preview.Approval.Lines(), "Tools: read, work_plan, write") {
+		t.Fatalf("the approval shows %q", preview.Approval.Lines())
+	}
+	w.gate.approved = true
+	first, err := sheet.Schedule(t.Context(), preview.ReviewId)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the person narrows it on the sheet, and a new time from the terminal keeps that
+	narrow := *full
+	narrow.ScheduleId, narrow.Trigger, narrow.Tools, narrow.Scope = first.ScheduleId.String(), draft.Trigger, []string{"write", "work_plan"}, &sidecar.ProgramStandingScope{}
+	smaller, err := sheet.Review(t.Context(), w.program.Id, &narrow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sheet.Schedule(t.Context(), smaller.ReviewId); err != nil {
+		t.Fatal(err)
+	}
+	draft.Trigger, draft.RunBudgetNanoUsd, draft.MonthBudgetNanoUsd = "daily 07:00 due 07:20", 0, 0
+	again, err := sheet.ReviewOwn(t.Context(), w.program.Id, draft)
+	if err != nil || again.Approval.Schedule.ScheduleId != *first.ScheduleId || again.Approval.Schedule.Trigger != draft.Trigger ||
+		!slices.Equal(again.Approval.Tools, []string{"work_plan", "write"}) || again.Approval.RunBudget != smaller.Approval.RunBudget ||
+		again.Approval.MonthBudget != smaller.Approval.MonthBudget {
+		t.Fatalf("the changed window's review = %+v, %v", again, err)
+	}
+
+	w.edit(func(program *sidecar.Program) { program.Agents[1].Spec.Tools = []string{"grep"} })
+	changed, err := sheet.ReviewOwn(t.Context(), w.program.Id, draft)
+	if err != nil || !slices.Equal(changed.Approval.Tools, []string{"grep", "work_plan", "write"}) {
+		t.Fatalf("the changed program's review = %+v, %v", changed, err)
 	}
 }
 
