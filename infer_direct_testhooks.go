@@ -61,6 +61,8 @@ type EnrolledDirectInferTest struct {
 	Broker      *ComputeServiceClient
 	Disclosures *ComputeDisclosureRegistry
 	Acks        *ComputeDisclosureAcks
+	// The calls that still settle at the broker, under SettleAtBroker.
+	Settlements *InferDirectSettlementKeeper
 	device      *Sidecar
 	attest      *ComputeAttest
 	shares      *inferCacheShareBook
@@ -115,6 +117,7 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		sources.Marks = args.Marks
 	}
 	settlement := args.Settlement
+	var settlements *InferDirectSettlementKeeper
 	if args.SettleAtBroker {
 		if settlement != nil {
 			return nil, errors.New("direct inference fixture settles at the broker or in the test, not both")
@@ -126,7 +129,7 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		if err != nil {
 			return nil, err
 		}
-		settlement = keeper
+		settlement, settlements = keeper, keeper
 	}
 	direct := &InferDirectPathArgs{
 		Settings: settings, Broker: broker, Gate: args.Policy,
@@ -184,7 +187,7 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		router.setLocalEngine(args.Engine)
 	}
 	return &EnrolledDirectInferTest{
-		Router: router, Broker: client, Disclosures: registry, Acks: acks,
+		Router: router, Broker: client, Disclosures: registry, Acks: acks, Settlements: settlements,
 		device: device, attest: &ComputeAttest{store: args.PolicyStore, gate: args.Policy}, shares: shares,
 	}, nil
 }
