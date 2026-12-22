@@ -301,7 +301,9 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 			identity:  &SidecarIdentity{NetworkId: networkId, SidecarId: sidecarId, ClientId: result.ClientId, Generation: generation, IdentityPublicKey: keys.identityPublicKey()},
 			bundle:    bundle.clone(),
 			anchor:    anchor,
-			ephemeral: credential.Ephemeral,
+			// the key's mark, not this device's: api gives an ephemeral key's client alone a close capability (§7.7),
+			// and takes no admission whose mark is not its client's
+			ephemeral: result.Close != "",
 		}
 		// one copy of each seed from here on: the signing seed with the admission, the reader seed with the record to keep
 		clear(bundle.DelegationSigningSeed)

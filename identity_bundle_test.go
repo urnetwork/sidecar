@@ -231,12 +231,14 @@ func TestAPreApprovedKeyAdmitsItsDevice(t *testing.T) {
 }
 
 // A reusable key's second device admits itself while the Delegation has admissions left; one more use signs nothing.
-// An --ephemeral device's row carries its mark and the Delegation's not_after, no other.
+// An ephemeral key's device's row carries its mark and the Delegation's not_after, no other; the mark is the key's, so a
+// device that keeps no state on a key that is not ephemeral is admitted without it.
 func TestAPreApprovedKeyAdmitsAsManyAsItsDelegation(t *testing.T) {
 	first := newTestBundleWorld(t)
 	log := first.api.log
 	delegation, bundle := log.preApproved(t, "ci", 2)
 	key := testBundleKey(t, bundle)
+	first.api.closeCapability = "synthetic-close-capability"
 	if err := first.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key, Ephemeral: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -247,8 +249,11 @@ func TestAPreApprovedKeyAdmitsAsManyAsItsDelegation(t *testing.T) {
 	for i, want := range []error{nil, ErrSidecarDelegationAdmit} {
 		world := newTestEnrollWorld(t)
 		world.api.networkId, world.api.log = first.api.networkId, log
-		if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key}); !errors.Is(err, want) {
+		if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key, Ephemeral: true}); !errors.Is(err, want) {
 			t.Fatalf("use %d: %v, want %v", i+2, err, want)
+		}
+		if want == nil && log.net.log.State().SidecarRow(testEnrolledSidecarId(t, world)).GetEphemeral() {
+			t.Error("a key that is not ephemeral admitted an ephemeral device")
 		}
 	}
 	if admissions := log.net.log.State().Delegation(delegation.id).GetAdmissions(); admissions != 2 {
