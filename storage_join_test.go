@@ -1847,6 +1847,12 @@ func testStorageJoinAdvertisesHolder(t *testing.T, capabilities uint32) {
 		!bytes.Equal(page.Registrations[0].StoreGenesis, storageJoinTestGenesis(store)) {
 		t.Fatalf("the registered store: %+v", page.Registrations)
 	}
+	// an upgrade leaves the store with this device until its move completes, and its devices still find it
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	component.reconcile()
+	if !listen() || component.Service() != service || sidecar.storageJoin().networkListener != listener {
+		t.Fatal("the upgrade ended the network store's listener")
+	}
 
 	component.Locked()
 	testAwait(t, listener.served, "the storage listener to stop with the closed service")
