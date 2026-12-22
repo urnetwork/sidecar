@@ -108,7 +108,7 @@ func (self *supervisor) path(at *follower, registers *syscall.PtraceRegs) {
 				self.refuse(at, registers, errno)
 				return
 			}
-			if mode&unix.W_OK != 0 && !self.computer.view.personal(found.guest) {
+			if mode&unix.W_OK != 0 && !self.computer.view.personal(found.guest, at.program.account) {
 				errno = syscall.EACCES
 			}
 		}
@@ -146,7 +146,7 @@ func (self *supervisor) path(at *follower, registers *syscall.PtraceRegs) {
 			if found, errno = absent(2, 3); errno == 0 {
 				errno = self.mayChange(at, "link", found, false, syscall.EACCES)
 			}
-			if errno == 0 && !at.program.root && !self.computer.view.personal(from.guest) && !device(from.guest) {
+			if errno == 0 && !at.program.root && !self.computer.view.personal(from.guest, at.program.account) && !device(from.guest) {
 				errno = syscall.EPERM
 			}
 			if errno == 0 && at.program.root && !device(from.guest) {
@@ -247,6 +247,9 @@ func (self *supervisor) open(at *follower, find func(descriptor int, address int
 	if flag&unix.O_PATH != 0 {
 		return found, 0
 	}
+	if found.info != nil && !at.program.root && self.computer.view.secret(found, at.program.account) {
+		return nil, syscall.EACCES
+	}
 	changes := flag&(unix.O_WRONLY|unix.O_RDWR|unix.O_TRUNC) != 0 || creates && found.info == nil
 	if !changes || found.info != nil && found.info.IsDir() && flag&unix.O_TMPFILE != unix.O_TMPFILE {
 		return found, 0
@@ -328,7 +331,7 @@ func (self *supervisor) exec(at *follower, registers *syscall.PtraceRegs, descri
 		first = append([]string{interpreter}, first...)
 		path = interpreter
 	}
-	started := &Exec{Pid: at.process, Parent: at.parent, Path: program, Argv: argv, Root: root}
+	started := &Exec{Pid: at.process, Parent: at.parent, Path: program, Argv: argv, Person: at.program.account.name, Root: root}
 	started.Dir, _ = self.opened(at, unix.AT_FDCWD)
 	if self.computer.ask(started).Kill {
 		self.computer.killAll()
