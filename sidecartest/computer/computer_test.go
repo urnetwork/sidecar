@@ -1,0 +1,369 @@
+package computer_test
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/sidecartest/computer"
+)
+
+// A computer, closed with the test, which holds that every program in it was followed.
+func newComputer(t *testing.T, args *computer.Args) *computer.Computer {
+	t.Helper()
+	args.Directory = t.TempDir()
+	made, err := computer.New(args)
+	if errors.Is(err, computer.ErrUnsupported) {
+		t.Skipf("not run: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := made.Close(); err != nil {
+			t.Errorf("closing the computer: %v", err)
+		}
+	})
+	return made
+}
+
+// Runs a shell's words as the person, and holds how they ended.
+func shell(t *testing.T, on *computer.Computer, exit int, words string) *computer.Result {
+	t.Helper()
+	result, err := on.Run(t.Context(), &computer.Command{Argv: []string{"/bin/sh", "-c", words}})
+	if err != nil {
+		t.Fatalf("%s: %v\n%+v", words, err, result)
+	}
+	if result.Exit != exit {
+		t.Fatalf("%s: exit %d, want %d\n%s\n%s", words, result.Exit, exit, result.Stdout, result.Stderr)
+	}
+	return result
+}
+
+func TestComputerRunsThePersonsPrograms(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Debian, Hosts: map[string]string{"ur.example": "127.0.0.9"}})
+	got := shell(t, on, 0, `id -u; id -un; pwd; . /etc/os-release; echo "$ID"; getent hosts ur.example; cd /usr/local/lib; pwd -P; mkdir -p "$HOME/a/b"; cd "$HOME/a/b"; pwd -P; echo hello > file; ln -s ../b/file link; cat link; readlink link; readlink -f link; stat -c '%u %a' file; ls`).Stdout
+	want := "1000\ndana\n/home/dana\ndebian\n127.0.0.9       ur.example\n/usr/local/lib\n/home/dana/a/b\nhello\n../b/file\n/home/dana/a/b/file\n1000 644\nfile\nlink\n"
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	if data, err := on.ReadFile("/home/dana/a/b/link"); err != nil || string(data) != "hello\n" {
+		t.Fatalf("got %q and %v", data, err)
+	}
+	// the person may not write outside the home, and the kernel's reasons are the ones a program expects
+	refused := shell(t, on, 1, `touch /usr/bin/thing; mkdir -p /usr/local/bin && echo there; mkdir /usr/local/bin/x; rm /usr/bin/env; echo x > /etc/hosts; ln -s x /usr/local/bin/y; [ -w /usr/local/bin ] && echo writable; [ -w "$HOME" ] && echo mine; stat -c '%u' /usr/local/bin; exit 1`)
+	if refused.Stdout != "there\nmine\n0\n" || strings.Count(refused.Stderr, "Permission denied") != 5 {
+		t.Fatalf("got\n%s\n%s", refused.Stdout, refused.Stderr)
+	}
+	count := 0
+	for _, write := range on.Writes() {
+		if write.Root {
+			t.Fatalf("a write as root with no sudo: %+v", write)
+		}
+		if write.Refused {
+			count += 1
+		}
+	}
+	if count != 5 {
+		t.Fatalf("got %d refused writes, want 5: %+v", count, on.Writes())
+	}
+	if steps := on.RootSteps(); len(steps) != 0 {
+		t.Fatalf("got %v as root", steps)
+	}
+}
+
+func TestComputerSudoRunsAsRoot(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain})
+	got := shell(t, on, 0, `sudo sh -c 'id -u; id -un; echo "$SUDO_USER"; cp /etc/hosts /usr/bin/thing; mkdir -p /usr/share/man/man9; echo page > /usr/share/man/man9/thing.9; chown root:root /usr/bin/thing; rm /usr/bin/env; echo more >> /etc/services'; sudo -n -- install -d -m 0755 /var/cache/ur; stat -c '%u %a %n' /usr/bin/thing /var/cache/ur; ls /usr/bin/env; id -u`)
+	if got.Stdout != "0\nroot\ndana\n0 644 /usr/bin/thing\n0 755 /var/cache/ur\n1000\n" || !strings.Contains(got.Stderr, "No such file") {
+		t.Fatalf("got\n%s\n%s", got.Stdout, got.Stderr)
+	}
+	// the machine has none of it
+	for _, name := range []string{"/usr/bin/thing", "/var/cache/ur", "/usr/share/man/man9/thing.9"} {
+		if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the machine has %s: %v", name, err)
+		}
+		if !on.Exists(name) {
+			t.Fatalf("the computer has no %s", name)
+		}
+	}
+	if _, err := os.Stat("/usr/bin/env"); err != nil {
+		t.Fatalf("the machine lost its env: %v", err)
+	}
+	if steps := on.RootSteps(); len(steps) != 2 || !strings.HasPrefix(steps[0], "sh -c id -u") || steps[1] != "install -d -m 0755 /var/cache/ur" {
+		t.Fatalf("got %q", steps)
+	}
+	for _, exec := range on.Execs() {
+		if slices.Contains([]string{"cp", "mkdir", "chown", "rm", "install"}, exec.Argv[0]) && !exec.Root || exec.Argv[0] == "ls" && exec.Root {
+			t.Fatalf("ran as another: %+v", exec)
+		}
+	}
+}
+
+func TestComputerSudoAsksForAPassword(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain, Sudo: computer.SudoPassword, Password: "correct horse"})
+	if got := shell(t, on, 1, "sudo -n true"); !strings.Contains(got.Stderr, "a password is required") {
+		t.Fatalf("got %q", got.Stderr)
+	}
+	if got := shell(t, on, 1, "sudo true"); !strings.Contains(got.Stderr, "a terminal is required") {
+		t.Fatalf("got %q", got.Stderr)
+	}
+	terminal, err := on.OpenTerminal(&computer.Command{Argv: []string{"/bin/sh", "-c", "sudo id -u && sudo id -un"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer terminal.Close()
+	for _, typed := range []string{"wrong\n", "correct horse\n"} {
+		if err := terminal.Expect(t.Context(), "password for dana: "); err != nil {
+			t.Fatal(err)
+		}
+		if err := terminal.Type(typed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := terminal.Wait(t.Context())
+	if err != nil || result.Exit != 0 {
+		t.Fatalf("got %+v and %v", result, err)
+	}
+	if result.Stdout != "[sudo] password for dana: \nSorry, try again.\n[sudo] password for dana: \n0\nroot\n" {
+		t.Fatalf("got %q", result.Stdout)
+	}
+	if err := terminal.Expect(t.Context(), "never shown"); !errors.Is(err, computer.ErrNotShown) {
+		t.Fatalf("got %v, want ErrNotShown", err)
+	}
+	denied := newComputer(t, &computer.Args{Family: computer.Plain, Sudo: computer.SudoDenied})
+	if got := shell(t, denied, 1, "sudo true"); !strings.Contains(got.Stderr, "not in the sudoers file") || len(denied.RootSteps()) != 0 {
+		t.Fatalf("got %q and %v", got.Stderr, denied.RootSteps())
+	}
+	absent := newComputer(t, &computer.Args{Family: computer.Plain, Sudo: computer.SudoAbsent})
+	if got := shell(t, absent, 127, "sudo true"); !strings.Contains(got.Stderr, "not found") {
+		t.Fatalf("got %q", got.Stderr)
+	}
+}
+
+func TestComputerRunsScriptsAndInterpreters(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain, Lends: []string{"/usr/local/bin/node"}})
+	for name, data := range map[string]string{
+		"/usr/local/bin/outer":  "#!/usr/local/bin/inner -x\nthe script\n",
+		"/usr/local/bin/inner":  "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\"\n",
+		"/usr/local/bin/bare":   "echo bare \"$0\"\n",
+		"/usr/local/bin/python": "#!/usr/bin/env python3\nimport os, sys, pathlib\nprint(sys.argv[0], os.getcwd(), sorted(os.listdir('/usr/local/bin'))[0])\npathlib.Path.home().joinpath('made').write_text('x')\n",
+		"/usr/local/bin/script": "#!/usr/bin/env node\nconst fs = require('fs');\nconsole.log(process.argv[1], fs.realpathSync('/usr/local/bin/current'), fs.readdirSync('/usr/local/lib', {withFileTypes: true}).length);\n",
+	} {
+		if err := on.WriteFile(name, []byte(data), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := on.Symlink("inner", "/usr/local/bin/current"); err != nil {
+		t.Fatal(err)
+	}
+	got := shell(t, on, 0, "outer one 'two three'; bare; python; script; cat made").Stdout
+	want := "/usr/local/bin/inner\n-x\n/usr/local/bin/outer\none\ntwo three\nbare /usr/local/bin/bare\n/usr/local/bin/python /home/dana bare\n/usr/local/bin/script /usr/local/bin/inner 0\nx"
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// The test binary is a static Go program with threads of its own, as ur is.
+func TestComputerRunsAGoProgram(t *testing.T) {
+	if os.Getenv("COMPUTER_GUEST") != "" {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, "note"), []byte(fmt.Sprint(executable, " ", os.Getuid())), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile("/usr/bin/note", nil, 0o600); !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("got %v, want a refusal", err)
+		}
+		return
+	}
+	on := newComputer(t, &computer.Args{Family: computer.Plain})
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := on.WriteFile("/usr/local/lib/guest/1/guest", data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := on.Symlink("/usr/local/lib/guest/1/guest", "/usr/local/bin/guest"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := on.Run(t.Context(), &computer.Command{Argv: []string{"guest", "-test.run", "^TestComputerRunsAGoProgram$"}, Env: on.Environ("COMPUTER_GUEST=1")})
+	if err != nil || result.Exit != 0 {
+		t.Fatalf("got %+v and %v", result, err)
+	}
+	if note, err := on.ReadFile("/home/dana/note"); err != nil || string(note) != "/usr/local/lib/guest/1/guest 1000" {
+		t.Fatalf("got %q and %v", note, err)
+	}
+	if execs := on.Execs(); len(execs) != 1 || execs[0].Path != "/usr/local/lib/guest/1/guest" || execs[0].Argv[0] != "guest" {
+		t.Fatalf("got %+v", execs)
+	}
+}
+
+func TestComputerStopsAProgramJustBeforeItStarts(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain})
+	on.OnExec(1, func(exec *computer.Exec) bool { return exec.Path == "/usr/bin/cat" }, func(exec *computer.Exec) computer.Action {
+		if err := on.WriteFile("/home/dana/file", []byte("swapped"), 0o644); err != nil {
+			t.Error(err)
+		}
+		return computer.Action{}
+	})
+	if got := shell(t, on, 0, "echo first > file; cat file; cat file; echo last > file; cat file").Stdout; got != "swappedswappedlast\n" {
+		t.Fatalf("got %q", got)
+	}
+	// a power cut: the shell and what it left behind are gone too, and nothing after the step ran
+	on.OnExec(1, func(exec *computer.Exec) bool { return exec.String() == "rm file" }, func(*computer.Exec) computer.Action { return computer.Action{Kill: true} })
+	result, err := on.Run(t.Context(), &computer.Command{Argv: []string{"/bin/sh", "-c", "trap 'echo trapped' EXIT; sleep 1000 & touch before; rm file; touch after"}})
+	if !errors.Is(err, computer.ErrStopped) || result.Stdout != "" {
+		t.Fatalf("got %+v and %v, want ErrStopped", result, err)
+	}
+	if !on.Exists("/home/dana/before") || !on.Exists("/home/dana/file") || on.Exists("/home/dana/after") {
+		t.Fatal("the cut came at another step")
+	}
+	if got := shell(t, on, 0, "cat file").Stdout; got != "last\n" {
+		t.Fatalf("got %q after the cut", got)
+	}
+}
+
+func TestComputerFillsItsDisk(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain})
+	refusal, err := on.Refuse(&computer.Refusal{Path: "/var/cache/ur/", Error: "ENOSPC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := shell(t, on, 1, "sudo mkdir /var/cache/ur && sudo cp /etc/hosts /var/cache/ur/copy"); !strings.Contains(got.Stderr, "No space left on device") {
+		t.Fatalf("got %q", got.Stderr)
+	}
+	if refusal.Acted() != 1 || on.Exists("/var/cache/ur/copy") {
+		t.Fatalf("the refusal acted %d times", refusal.Acted())
+	}
+	on.ClearFaults()
+	shell(t, on, 0, "sudo cp /etc/hosts /var/cache/ur/copy")
+}
+
+func TestComputerHasAClockOfItsOwn(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain, ClockOffset: -400 * 24 * time.Hour, Lends: []string{"/usr/local/bin/node"}})
+	want := time.Now().Add(-400 * 24 * time.Hour).Unix()
+	for _, words := range []string{"date +%s", "python3 -c 'import time; print(int(time.time()))'", "node -p 'Math.floor(Date.now()/1000)'"} {
+		got, err := strconv.ParseInt(strings.TrimSpace(shell(t, on, 0, words).Stdout), 10, 64)
+		if err != nil || got < want || want+60 < got {
+			t.Fatalf("%s: got %d and %v, want %d", words, got, err, want)
+		}
+	}
+}
+
+func TestComputerKeepsSocketsAndWhatIsLeftRunning(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain})
+	folder := "state/" + strings.Repeat("long/", 12)
+	serve := `import os, socket
+os.makedirs("` + folder + `")
+s = socket.socket(socket.AF_UNIX)
+s.bind(os.path.expanduser("~/` + folder + `ur.sock"))
+s.listen()
+if os.fork() == 0:
+    while True:
+        c, _ = s.accept()
+        c.sendall(b"served")
+        c.close()
+`
+	result, err := on.Run(t.Context(), &computer.Command{Argv: []string{"python3", "-c", serve}})
+	if err != nil || result.Exit != 0 {
+		t.Fatalf("got %+v and %v", result, err)
+	}
+	ask := `python3 -c 'import os, socket; s = socket.socket(socket.AF_UNIX); s.connect(os.path.expanduser("~/` + folder + `ur.sock")); print(s.recv(100).decode())'`
+	if got := shell(t, on, 0, ask).Stdout; got != "served\n" {
+		t.Fatalf("got %q", got)
+	}
+	if err := on.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if got := shell(t, on, 1, ask); !strings.Contains(got.Stderr, "Connection refused") {
+		t.Fatalf("got %q after everything was killed", got.Stderr)
+	}
+}
+
+func TestComputerKeepsThePersonsUnits(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain, Units: true})
+	const served = `#!/usr/bin/python3
+import os, socket, sys
+held = [socket.socket(fileno=3 + i) for i in range(int(os.environ.get("LISTEN_FDS", "0")))]
+assert not held or int(os.environ["LISTEN_PID"]) == os.getpid()
+with open(os.path.expanduser("~/started"), "a") as file:
+    file.write(" ".join([str(os.getpid()), os.environ.get("LISTEN_FDNAMES", "-"), *[str(s.getsockname()[1]) for s in held], *sys.argv[1:]]) + "\n")
+os.mkfifo(os.path.expanduser("~/fifo-%d" % os.getpid()))
+sys.exit(int(open(os.path.expanduser("~/fifo-%d" % os.getpid())).read()))
+`
+	for name, data := range map[string]string{
+		"/usr/local/bin/served":                                  served,
+		"/home/dana/.config/systemd/user/served@default.service": "[Service]\nType=simple\nExecStart=\"/usr/local/bin/served\" \"--instance\" \"default one\"\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
+		"/home/dana/.config/systemd/user/served@default.socket":  "[Socket]\nListenStream=127.0.0.1:18090\nListenStream=[::1]:18090\nFileDescriptorName=gateway\n\n[Install]\nWantedBy=sockets.target\n",
+		"/home/dana/.config/systemd/user/broken.service":         "[Service]\nExecStart=/nowhere\n",
+	} {
+		if err := on.WriteFile(name, []byte(data), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := func(count int) []string {
+		// a start is told by what the program wrote, which comes a moment after systemctl returns
+		words := fmt.Sprintf("import os, select\nn = os.path.expanduser('~/started')\nwhile not os.path.exists(n) or len(open(n).readlines()) < %d: select.select([], [], [], 0.01)\nprint(open(n).read(), end='')", count)
+		result, err := on.Run(t.Context(), &computer.Command{Argv: []string{"python3", "-c", words}})
+		if err != nil || result.Exit != 0 {
+			t.Fatalf("got %+v and %v", result, err)
+		}
+		return strings.Split(strings.TrimSpace(result.Stdout), "\n")
+	}
+	shell(t, on, 3, "systemctl --user is-active --quiet served@default.service")
+	shell(t, on, 0, "systemctl --user daemon-reload && systemctl --user enable --now served@default && systemctl --user is-active served@default")
+	first := strings.Fields(started(1)[0])
+	if !slices.Equal(first[1:], []string{"-", "--instance", "default", "one"}) || !on.Exists("/home/dana/.config/systemd/user/default.target.wants/served@default.service") {
+		t.Fatalf("got %q", first)
+	}
+	// a failure starts it again, and its own good end does not
+	shell(t, on, 0, "kill -9 "+first[0])
+	second := strings.Fields(started(2)[1])
+	shell(t, on, 0, "systemctl --user enable --now served@default.socket && systemctl --user --no-block restart served@default.service")
+	third := strings.Fields(started(3)[2])
+	if first[0] == second[0] || second[0] == third[0] || !slices.Equal(third[1:4], []string{"gateway:gateway", "18090", "18090"}) {
+		t.Fatalf("got %q, %q and %q", first, second, third)
+	}
+	shell(t, on, 1, "kill -0 "+second[0])
+	shell(t, on, 0, "loginctl enable-linger; loginctl show-user | grep yes; systemctl --user disable --now served@default.socket served@default")
+	shell(t, on, 1, "kill -0 "+third[0])
+	shell(t, on, 3, "systemctl --user is-active served@default")
+	if on.Exists("/home/dana/.config/systemd/user/default.target.wants/served@default.service") {
+		t.Fatal("a disabled unit is still wanted")
+	}
+	shell(t, on, 5, "systemctl --user start absent")
+	shell(t, on, 1, "systemctl --user mask served@default")
+	shell(t, on, 1, "sudo systemctl --user start served@default")
+	if execs := on.Execs(); !slices.ContainsFunc(execs, func(exec computer.Exec) bool {
+		return exec.String() == "systemctl --user --no-block restart served@default.service"
+	}) {
+		t.Fatalf("the log misses a call: %v", execs)
+	}
+	bare := newComputer(t, &computer.Args{Family: computer.Plain})
+	shell(t, bare, 127, "systemctl --user daemon-reload")
+}
+
+func TestComputerIsAMacToAScript(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Macos, Programs: map[string][]byte{"/usr/bin/pkgutil": []byte("#!/bin/sh\necho \"pkgutil $*\"\nexit 1\n")}})
+	if got := shell(t, on, 0, `uname -s; uname -m; echo "$HOME"; pkgutil --pkgs || true; command -v dpkg rpm pacman || true`).Stdout; got != "Darwin\narm64\n/Users/dana\npkgutil --pkgs\n" {
+		t.Fatalf("got %q", got)
+	}
+}
