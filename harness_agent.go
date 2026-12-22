@@ -1340,7 +1340,7 @@ func (self *harnessAgent) currentModel() string {
 
 // Compacts the context now, while idle.
 func (self *harnessAgent) Compact(ctx context.Context, instructions string) error {
-	if self.lease != nil && !self.lease.verify(ctx) {
+	if !self.lease.holds() {
 		return ErrSessionClaimUnavailable
 	}
 	runCtx, err := self.startRun()
