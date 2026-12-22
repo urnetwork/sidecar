@@ -5,14 +5,16 @@
 // The rule is the daemon's, the one every other person-only method uses: its run store names each harness process its
 // hooks reported, and the daemon reads the caller's ancestry from the pid the socket gives it, which the caller cannot
 // set. ur update asks the instance's daemon through update.caller, without starting one; a daemon that answers
-// decides. With no daemon answering (none runs, it runs another release, or it hosts no network yet) the process names
-// decide: any ancestor named as a harness program in HarnessProcessNames is one. An ancestry that cannot be read
-// refuses, the closed reading. --check and --dry-run change nothing and are never refused.
+// decides. With no daemon answering (none runs, it runs another release, it hosts no network yet, or its keychain is
+// locked, as after ten idle minutes, so its run store is shut) the process names decide: any ancestor named as a
+// harness program in HarnessProcessNames is one. An ancestry that cannot be read refuses, the closed reading. --check
+// and --dry-run change nothing and are never refused.
 
 package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -40,8 +42,15 @@ func urUpdateCallerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		Network: true,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			pid := urCallPid(call)
-			under := pid <= 0 || call.Sidecar == nil || call.Sidecar.HarnessAncestor(ctx, pid)
-			return &urUpdateCallerResult{HarnessAncestor: under}, nil
+			if pid <= 0 || call.Sidecar == nil {
+				return &urUpdateCallerResult{HarnessAncestor: true}, nil
+			}
+			under, err := call.Sidecar.HarnessAncestorKnown(ctx, pid)
+			if errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+				// the runs cannot be told, so nothing is answered and the process names decide
+				return nil, err
+			}
+			return &urUpdateCallerResult{HarnessAncestor: err != nil || under}, nil
 		},
 	}}
 }
