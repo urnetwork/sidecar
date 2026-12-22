@@ -8,12 +8,7 @@ import (
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
-
-	"github.com/urnetwork/sidecar/model"
 )
-
-// The page's kind while a gamma spend Chutes has not credited keeps its models out of the catalog.
-const ComputeAlarmChutesUncredited = "compute_provider_uncredited"
 
 // The independent billing authority may confirm which of our requests are already charged against this
 // exact observation. A balance change alone proves nothing about a particular request.
@@ -80,47 +75,6 @@ func (self *ComputeEngine) pageChutesBalance() {
 	}
 }
 
-// When Chutes leaves the catalog for a gamma spend it has not credited (§10.9), the earliest one's UncreditedMax after
-// it was paid; the zero time where each is credited, or where this host records no payment.
-func (self *ComputeEngine) chutesUncreditedLapse(ctx context.Context) (time.Time, error) {
-	job := self.chutesBalance
-	if job == nil {
-		return time.Time{}, nil
-	}
-	since, err := model.ComputePaymentUncreditedSince(job.Env, ctx, int16(ComputeProviderCodeChutes), model.ComputePaymentMethodGamma)
-	if err != nil || since.IsZero() {
-		return time.Time{}, err
-	}
-	return since.Add(job.Treasury.UncreditedMax), nil
-}
-
-// A gate that passes until until, cut to lapse where a spend stands uncredited; the zero time once lapse has come.
-func computeChutesUncreditedUntil(until time.Time, lapse time.Time, now time.Time) time.Time {
-	if lapse.IsZero() || until.Before(lapse) {
-		return until
-	}
-	if !now.Before(lapse) {
-		return time.Time{}
-	}
-	return lapse
-}
-
-// Pages while a spend uncredited past its time keeps Chutes out of the catalog. An operator raises it with Chutes and
-// records what became of it.
-func (self *ComputeEngine) checkChutesUncredited(ctx context.Context) {
-	lapse, err := self.chutesUncreditedLapse(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			self.alarm(ComputeAlarmChutesUncredited, "chutes: whether each gamma spend was credited could not be read: %v", err)
-		}
-		return
-	}
-	if !lapse.IsZero() && !self.clock.Now().Before(lapse) {
-		self.alarm(ComputeAlarmChutesUncredited, "chutes: a gamma spend stands uncredited after %s, so its models left the catalog: "+
-			"raise it with Chutes and record what it credited", self.chutesBalance.Treasury.UncreditedMax)
-	}
-}
-
 // The account only changes after a completed authenticated read. A missing or failed read still pages.
 func (self *ComputeEngine) checkChutesBalance(ctx context.Context) error {
 	job := self.chutesBalance
@@ -181,7 +135,6 @@ func (self *ComputeEngine) runChutesBalance(ctx context.Context) {
 		if err := self.checkChutesBalance(ctx); err != nil && ctx.Err() == nil {
 			self.pageChutesBalance()
 		}
-		self.checkChutesUncredited(ctx)
 		now := self.clock.Now().UTC()
 		interval := self.chutesBalance.Settings.OccurrenceInterval
 		select {

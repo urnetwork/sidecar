@@ -194,40 +194,6 @@ func ComputePaymentCredit(env operator.Env, ctx context.Context, paymentId opera
 	return credited, err
 }
 
-// When the earliest payment to provider by method that no operator has marked credited was paid; the zero time where
-// each one is marked. An operator who gave a payment up as lost marks it credited at nothing.
-func ComputePaymentUncreditedSince(env operator.Env, ctx context.Context, provider int16, method ComputePaymentMethod) (time.Time, error) {
-	if provider <= 0 || !method.Valid() {
-		return time.Time{}, fmt.Errorf("%w: a payment's provider and method", ErrComputePaymentArgs)
-	}
-	db, err := env.Db()
-	if err != nil {
-		return time.Time{}, err
-	}
-	since := time.Time{}
-	err = db.Db(ctx, func(conn operator.DbConn) error {
-		since = time.Time{}
-		rows, err := conn.Query(ctx, `
-			SELECT min(paid_time) FROM compute_payout WHERE provider = $1 AND method = $2 AND credited_time IS NULL
-		`, provider, int16(method))
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var paidTime *time.Time
-			if err := rows.Scan(&paidTime); err != nil {
-				return err
-			}
-			if paidTime != nil {
-				since = paidTime.UTC()
-			}
-		}
-		return rows.Err()
-	})
-	return since, err
-}
-
 const computePaymentColumns = `payment_id, provider, method, amount_nano_usd, reference, recorded_by, reason, paid_time, record_time,
 	credited_time, credited_nano_usd`
 

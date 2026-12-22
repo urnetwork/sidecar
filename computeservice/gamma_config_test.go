@@ -255,8 +255,7 @@ func TestGammaTreasurySettingsDefaults(t *testing.T) {
 		settings.ManualPageUnder != 5*24*time.Hour || settings.ManualTopUpTo != 14*24*time.Hour ||
 		settings.MintImpactMaxBasisPoints != 100 || settings.PriceFeedMaxAgeBlocks != 300 ||
 		settings.MintMinUnits != computeservice.GammaUnitsPerGamma/10 || settings.FloorMaxUsd != 1_000_000 ||
-		settings.ConfigMaxByteCount != 64*1024 || settings.ConfigProviderMaxCount != 64 || settings.RecordTextMaxByteCount != 1024 ||
-		settings.UncreditedMax != 48*time.Hour {
+		settings.ConfigMaxByteCount != 64*1024 || settings.ConfigProviderMaxCount != 64 || settings.RecordTextMaxByteCount != 1024 {
 		t.Fatalf("defaults %+v", settings)
 	}
 	if err := settings.Validate(); err != nil {
@@ -287,12 +286,11 @@ func TestGammaTreasurySettingsDefaults(t *testing.T) {
 		"a manual target under the manual page, past gamma's": func(settings *computeservice.GammaTreasurySettings) {
 			settings.ManualTopUpTo = 4 * 24 * time.Hour
 		},
-		"no impact":       func(settings *computeservice.GammaTreasurySettings) { settings.MintImpactMaxBasisPoints = 0 },
-		"no feed age":     func(settings *computeservice.GammaTreasurySettings) { settings.PriceFeedMaxAgeBlocks = 0 },
-		"no least mint":   func(settings *computeservice.GammaTreasurySettings) { settings.MintMinUnits = 0 },
-		"no file bound":   func(settings *computeservice.GammaTreasurySettings) { settings.ConfigMaxByteCount = 0 },
-		"no credit bound": func(settings *computeservice.GammaTreasurySettings) { settings.UncreditedMax = 0 },
-		"no text bound":   func(settings *computeservice.GammaTreasurySettings) { settings.RecordTextMaxByteCount = -1 },
+		"no impact":     func(settings *computeservice.GammaTreasurySettings) { settings.MintImpactMaxBasisPoints = 0 },
+		"no feed age":   func(settings *computeservice.GammaTreasurySettings) { settings.PriceFeedMaxAgeBlocks = 0 },
+		"no least mint": func(settings *computeservice.GammaTreasurySettings) { settings.MintMinUnits = 0 },
+		"no file bound": func(settings *computeservice.GammaTreasurySettings) { settings.ConfigMaxByteCount = 0 },
+		"no text bound": func(settings *computeservice.GammaTreasurySettings) { settings.RecordTextMaxByteCount = -1 },
 		"a floor bound past nano-USD": func(settings *computeservice.GammaTreasurySettings) {
 			settings.FloorMaxUsd = 10_000_000_000
 		},

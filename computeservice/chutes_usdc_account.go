@@ -325,22 +325,13 @@ func (self *ComputeEngine) chutesUsdcAccount() (*computeChutesUsdcAccount, error
 // catalog boundary asks it of each TEE provider a production policy pins (teep-m12b-catalog's per-provider
 // eligibility): the engine's account's gate answering (computeChutesUsdcGate.eligibleUntil), the earlier of the two
 // verified results' expiries within the policy's not_after. The zero time for any line but policy's own Chutes one,
-// and for every line while no deployment installs the independent authorities and an account, as none does yet. Paid in
-// gamma, it ends UncreditedMax after the earliest spend Chutes has not credited (§10.9); its USDC fallback pays it
-// whatever became of a spend. Safe for concurrent use.
+// and for every line while no deployment installs the independent authorities and an account, as none does yet. Safe for
+// concurrent use.
 func (self *ComputeEngine) ChutesUsdcGateUntil(ctx context.Context, policy *sidecar.ComputePolicy,
 	provider *sidecar.ComputePolicyProvider) time.Time {
 	account, err := self.chutesUsdcAccount()
 	if err != nil {
 		return time.Time{}
 	}
-	until := account.gate.eligibleUntil(ctx, policy, provider)
-	if until.IsZero() || account.account().unitId != ComputeChutesGammaUnit {
-		return until
-	}
-	lapse, err := self.chutesUncreditedLapse(ctx)
-	if err != nil {
-		return time.Time{}
-	}
-	return computeChutesUncreditedUntil(until, lapse, self.clock.Now())
+	return account.gate.eligibleUntil(ctx, policy, provider)
 }
