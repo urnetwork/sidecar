@@ -32,6 +32,8 @@ type ProgramSettings struct {
 	TemplateDoneMaxCharCount int
 	// Set only on a dedicated, verified import runtime.
 	importWrites func() *ProgramImportWrites
+	// Reserved by an enclave's daemon before it knows whether its room is an import's (ReserveProgramImport).
+	importHolder *ProgramImportWritesHolder
 	// The clock schedules fall due on. Nil is the Sidecar's own, always outside a test.
 	scheduleClock Clock
 	// Name characters. Zero allows no name.
