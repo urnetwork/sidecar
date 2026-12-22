@@ -231,6 +231,75 @@ func TestEngineProcessCancelReturnsAtOnce(t *testing.T) {
 	}
 }
 
+// Two models asked at once on a device whose memory holds one: the second is refused capacity while the first answers,
+// and loads in its place once the first is idle, so no two are ever loaded past the memory. A device that holds both
+// keeps both.
+func TestEngineProcessLoadsWhatTheMemoryHolds(t *testing.T) {
+	for _, both := range []bool{false, true} {
+		world := newTestInferEngineProcessWorld(t, true)
+		world.process.settings.EngineInstanceMaxCount = 1
+		device := world.process.capabilities.MemoryByteCount
+		// the second model shares the first's directory, under a file of its own
+		other := *world.call.Entry
+		other.Local = other.Local.clone()
+		content := "other weights"
+		file := other.Local.Files[0]
+		file.Name, file.ByteCount, file.Sha256 = "other-model.litertlm", int64(len(content)), testInferSha256(content)
+		path := filepath.Join(world.process.modelDirectory, file.Name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		files := world.process.modelFiles.(*testInferModelFiles)
+		files.paths[file.Sha256] = path
+		world.call.Entry.Local.MinMemoryByteCount, other.Local.MinMemoryByteCount = device/2, device/2
+		if !both {
+			other.Local.MinMemoryByteCount += 1
+		}
+		otherCall := func(text string) *InferCall {
+			call := world.callWith(text)
+			call.Entry = &other
+			return call
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		emitted := &testInferEmitted{first: make(chan struct{}), firstKind: InferEventText}
+		returned := make(chan error, 1)
+		go func() {
+			returned <- world.process.Generate(ctx, world.callWith("block"), emitted.emit)
+		}()
+		select {
+		case <-emitted.first:
+		case <-time.After(testInferWait):
+			t.Fatal("the first model's call did not start")
+		}
+		err := world.process.Generate(context.Background(), otherCall("beside"), (&testInferEmitted{}).emit)
+		if both && err != nil || !both && InferErrorCodeOf(err) != InferErrorCapacity {
+			t.Errorf("the second model's call beside the first, room for both %t: %v", both, err)
+		}
+		cancel()
+		select {
+		case <-returned:
+		case <-time.After(testInferWait):
+			t.Fatal("the first model's call did not return")
+		}
+		// one more call holds the first model's only engine, so it returns once the canceled call has given it back
+		if err := world.process.Generate(context.Background(), world.callWith("idle"), (&testInferEmitted{}).emit); err != nil {
+			t.Fatal(err)
+		}
+		next := &testInferEmitted{}
+		if err := world.process.Generate(context.Background(), otherCall("next"), next.emit); err != nil || testInferText(next.all()) != "echo: next" {
+			t.Errorf("the second model with the first idle, room for both %t: %q, %v", both, testInferText(next.all()), err)
+		}
+		want := 1
+		if both {
+			want = 2
+		}
+		if len(world.process.models) != want {
+			t.Errorf("%d models are loaded, want %d", len(world.process.models), want)
+		}
+	}
+}
+
 func TestEngineProcessCloseEndsActiveCall(t *testing.T) {
 	world := newTestInferEngineProcessWorld(t, true)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*testInferWait)

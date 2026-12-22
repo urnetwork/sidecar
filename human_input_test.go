@@ -181,6 +181,48 @@ func TestHumanInputReuseAndEcho(t *testing.T) {
 	check(4)
 }
 
+// A value kept for the run is erased eight hours after the person gave it,
+// however long the run lasts, and an echo of it stays redacted to the end.
+func TestHumanInputHeldExpires(t *testing.T) {
+	host := &testHumanHost{text: "fictional violet 67890", use: HumanInputUseRun}
+	clock := newHarnessTestClock()
+	settings := DefaultHumanInputSettings()
+	settings.DeviceId = NewId()
+	settings.Host = host
+	settings.Clock = clock
+	input, err := NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443"}}
+	defer input.EndRun(request.RunId)
+	field := HumanInputField{Kind: "password", Label: "Secret"}
+	check := func(want int) {
+		t.Helper()
+		values, err := input.resolve(t.Context(), request, []HumanInputField{field})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer values.close()
+		if host.calls != want {
+			t.Fatalf("asked %d times, want %d", host.calls, want)
+		}
+	}
+	check(1)
+	clock.Advance(settings.RunLifetime - time.Second)
+	check(1)
+	clock.Advance(time.Second)
+	if held := input.runs[request.RunId].held; len(held) != 0 {
+		t.Fatal("the value outlived its hours")
+	}
+	if masked := input.echoesForRun(request.RunId).mask([]byte(host.text)); bytes.Contains(masked, []byte(host.text)) {
+		t.Fatal("a late echo survived")
+	}
+	check(2)
+	clock.Advance(settings.RunLifetime - time.Second)
+	check(2)
+}
+
 // A synthetic owner-bound repository. Only the matching destination can
 // open its fixture, and every open returns a new, caller-owned buffer.
 type testHumanVault struct {
