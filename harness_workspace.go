@@ -352,3 +352,14 @@ func (self *harnessWorkspace) saveContainerFile(held string, data, expected []by
 	self.names.publishFile(held, data, info.ModTime(), info)
 	return nil
 }
+
+// Moves a container's file tools to the folder its agent's commands run in,
+// and lists that folder's files anew. A local workspace is its own folder.
+func (self *harnessWorkspace) followFolder(folder string) error {
+	files, ok := self.container.(harnessFolderFiles)
+	if !ok {
+		return nil
+	}
+	files.follow(folder)
+	return self.rescanNames(".")
+}
