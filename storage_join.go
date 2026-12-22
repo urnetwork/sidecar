@@ -36,7 +36,8 @@
 //	          what this device verified of its own; and neither does one whose Genesis names an owner device that this
 //	          device's own island admits paired (bit 5) under the same identity key, the pairing having compared it.
 //	          The person's word stands for that Genesis, whichever holder lists it, in memory, so a restart before the
-//	          join compares again
+//	          join compares again. A store a pre-approved auth key's bundle named needs none either, and the device
+//	          admits itself there (storage_join_bundle.go)
 //	admission the store's device admits this device by an ordinary SidecarAdmit; each pass reads a chosen candidate's log
 //	          again, and once it admits this device standing, unpaired, unsuspended and under its identity key, and
 //	          still designates the holder, the join verifies: the holder source names the holder, storage.join keeps
@@ -283,6 +284,10 @@ type storageJoin struct {
 	nextListAt time.Time
 	retry      time.Duration
 	joined     *StorageJoinCandidate
+	// a pre-approved auth key's admission held for the store it names, and what stops its deadline, nil for none
+	// (storage_join_bundle.go)
+	bundle     *sidecarBundleAdmission
+	stopBundle func()
 	// a join completing: the holder source names its holder while InUse moves to it, and the status shows it joined
 	// only once InUse moved, so whoever reads a join's status reads InUse at the store joined (storageJoinComplete)
 	completing *StorageJoinCandidate
@@ -376,7 +381,7 @@ func (self *storageJoin) run(ctx context.Context, clock Clock) {
 		if err != nil {
 			return
 		}
-		wait := sidecar.storageJoinPass(ctx)
+		wait := sidecar.storageJoinBundleWait(sidecar.storageJoinPass(ctx))
 		release()
 		// the wait holds no reference that would keep the Sidecar alive
 		sidecar = nil
@@ -811,7 +816,7 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	if !due {
 		return wait
 	}
-	wait = self.storageJoinList(ctx, settings, device)
+	wait = self.storageJoinBundleWait(self.storageJoinList(ctx, settings, device))
 	join.stateLock.Lock()
 	join.nextListAt = self.clock.Now().Add(wait)
 	join.stateLock.Unlock()
@@ -1094,12 +1099,24 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 			candidate.joiningKeySha256 = sha256.Sum256(identity.IdentityPublicKey)
 			candidate.SafetyNumber = number
 			candidate.Admitted = storageJoinAdmits(verified.state, identity, now)
+			keyNames := self.storageJoinKeyNames(verified, *networkId)
+			if keyNames && !candidate.Admitted {
+				// the store this device's pre-approved key names: it admits itself there (storage_join_bundle.go)
+				admitted, refused := self.admitByStoreBundle(ctx, *networkId, entry, verified, settings, device)
+				candidate.Refused = refused
+				if admitted != nil && self.storageJoinKeyNames(admitted, *networkId) {
+					candidate.head = admitted.state.Pin()
+					candidate.Admitted = storageJoinAdmits(admitted.state, identity, self.clock.Now())
+				}
+			}
 			if !candidate.Confirmed {
 				switch {
 				case bytes.Equal(own, verified.genesisSha256[:]):
 					candidate.Confirmed, candidate.ConfirmedBy = true, StorageJoinConfirmedOwn
 				case storageJoinPairedWith(ownState, verified.genesis, now):
 					candidate.Confirmed, candidate.ConfirmedBy = true, StorageJoinConfirmedPaired
+				case keyNames:
+					candidate.Confirmed, candidate.ConfirmedBy = true, StorageJoinConfirmedAuthKey
 				}
 			}
 		}

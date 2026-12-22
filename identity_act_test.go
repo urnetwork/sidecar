@@ -30,10 +30,12 @@ type testActAuthority struct {
 	stateLock sync.Mutex
 	pin       *bridge.AuthPin
 	// the types the log covers for a signer with a live key
-	covered   map[bridge.SignedType]bool
-	liveKeys  []*bridge.KeyRow
-	sidecars  map[Id]*AclSidecar
-	consents  map[[2]Id]bool
+	covered  map[bridge.SignedType]bool
+	liveKeys []*bridge.KeyRow
+	sidecars map[Id]*AclSidecar
+	consents map[[2]Id]bool
+	// the members the log holds; none unless a test names them
+	roles     map[Id]bridge.MemberRole
 	callbacks *CallbackList[SidecarAuthorityEntryFunction]
 }
 
@@ -76,6 +78,13 @@ func (self *testActAuthority) Consented(sidecarId Id, memberId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.consents[[2]Id{sidecarId, memberId}]
+}
+
+func (self *testActAuthority) MemberRole(memberId Id) (bridge.MemberRole, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	role, known := self.roles[memberId]
+	return role, known
 }
 
 func (self *testActAuthority) CurrentBinding(memberId Id) *bridge.RecoveryBindingRow {
@@ -551,6 +560,51 @@ func TestOwnResourceFilingFromAnyMode(t *testing.T) {
 	}
 	if len(deltaApi.postsSoFar()) != 4 {
 		t.Errorf("%d posts", len(deltaApi.postsSoFar()))
+	}
+}
+
+// The RepoCreate of the member's agents repo and of an agent's own sign from any mode, as registering an agent makes them
+// (DESIGN-COMPUTE §20.4, §20.5). A repo of another kind, an inbox and any other statement on a repo do not, whatever
+// type the caller says it is.
+func TestAgentRepoCreateFromAnyMode(t *testing.T) {
+	sidecar, _, deltaApi := newActTestSidecar(t)
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT} {
+			act, err := sidecar.newAct(origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := act.Add(bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: kind}); err != nil {
+				t.Fatalf("origin %d, kind %s: %v", origin, kind, err)
+			}
+			if _, err := act.Run(t.Context(), nil); err != nil {
+				t.Fatalf("origin %d, kind %s: %v", origin, kind, err)
+			}
+		}
+		act, err := sidecar.newAct(origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for kind := range protocol.RepoKind_name {
+			create := &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: protocol.RepoKind(kind)}
+			if create.Kind == protocol.RepoKind_REPO_KIND_AGENTS || create.Kind == protocol.RepoKind_REPO_KIND_AGENT {
+				create.Inbox = protocol.RepoInbox_REPO_INBOX_TEAM
+			}
+			if err := act.Add(bridge.SignedType_SIGNED_REPO_CREATE, create); !errors.Is(err, ErrSidecarActMode) {
+				t.Errorf("origin %d, a repo of kind %s with inbox %s: %v", origin, create.Kind, create.Inbox, err)
+			}
+		}
+		for signedType, statement := range map[bridge.SignedType]proto.Message{
+			bridge.SignedType_SIGNED_REPO_GRANT:  &protocol.RepoGrant{RepoId: NewId().Bytes()},
+			bridge.SignedType_SIGNED_REPO_DELETE: &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: protocol.RepoKind_REPO_KIND_AGENT},
+		} {
+			if err := act.Add(signedType, statement); !errors.Is(err, ErrSidecarActMode) {
+				t.Errorf("origin %d, type %#x: %v", origin, int32(signedType), err)
+			}
+		}
+	}
+	if posts := len(deltaApi.postsSoFar()); posts != 6 {
+		t.Errorf("%d posts, not the six agent repos", posts)
 	}
 }
 

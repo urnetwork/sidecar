@@ -147,6 +147,8 @@ type urEnrollParams struct {
 	Replace        bool   `json:"replace,omitempty"`
 	DeclaresEgress bool   `json:"declares_egress,omitempty"`
 	Network        string `json:"network,omitempty"`
+	// the Team invite link the new device joins by
+	Invite string `json:"invite,omitempty"`
 }
 
 // A network-scoped call's params: the network argument, empty for .ur's or the only one (§5.8).
@@ -367,6 +369,8 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 			return 0, err
 		}
 		target, _ = self.daemon.SidecarForNetwork(networkId)
+	case credential.Invite != "" && !(len(hosted) == 1 && hosted[0].Sidecar.NetworkId() == nil):
+		// a Team's invite admits a new device, beside whatever this instance is enrolled in, paired in or lost the keys of
 	case len(hosted) == 1 && (hosted[0].Sidecar.Status().State == sidecar.SidecarStateUnenrolled || hosted[0].Sidecar.Paired()):
 		// a paired sidecar's ur login unpairs it (§5.8's unpair row)
 		target = hosted[0].Sidecar
@@ -601,7 +605,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				}
 				if mcp.HarnessCloudEnvironmentHoldsKey(urEnviron()) {
 					// the daemon's own environment, which its children inherit, holds a key (QD-041)
-					params.AuthKey = ""
+					params.AuthKey, params.Invite = "", ""
 					return nil, mcp.ErrHarnessCloudKeyEnvironment
 				}
 				credential := &sidecar.SidecarEnrollCredential{
@@ -609,8 +613,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					Ephemeral:      params.Ephemeral,
 					Replace:        params.Replace,
 					DeclaresEgress: params.DeclaresEgress,
+					Invite:         params.Invite,
 				}
-				params.AuthKey = ""
+				params.AuthKey, params.Invite = "", ""
 				generation, err := target.enroll(ctx, credential, params.Network)
 				if err != nil {
 					return nil, err
