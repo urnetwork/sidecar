@@ -13395,6 +13395,11 @@ rank      later work is ranked by its expected value per minute, the gain it add
           it runs out (Dean & Boddy; Fang et al.); an item with little chance of passing its checks gets no
           time (Learning How Hard to Think); the agent ranks it in its plan, the mentor may reorder it, and
           the person may reorder it in the plan view (Q-DUE-6)
+mentor's  a mentor_ask answer or the delivery consult may hold one line, LATER: and a JSON list of step ids; the
+          Harness puts the pending later items it names in that order, records it in the run's journal and
+          keeps it over the agent's next reports, as it keeps the person's; the line only moves items: an
+          offer stays an offer, an item in hand keeps its place, an id the plan lacks adds nothing, and an
+          order the person gave stands against it
 strengths the strong harness's gate (§33.6) requires first_pass, and deadline unless the run has none, in
           the first plan of a new prompt, as it requires goal and done; in a weak harness they are offered in
           work_plan's description, and the bench may require them for a model (35.21); the deadline, the
@@ -13439,6 +13444,17 @@ later     each later item starts from the last checkpoint, as its own verified s
           ur/<run>/tried/<n>, reverted and listed as "tried, not kept", the later list's thread naming the
           branch (§36.7); items that ran at once are kept one at a time, in the order they finish, each
           merged onto the current checkpoint and checked there (§34.8's merged checks)
+at once   a later step that names an agent runs beside the agent's own item, in a copy of the last checkpoint
+          that nobody else writes: a clone in an agents' enclave, a copy of the files on a device; beside an
+          open first pass the clone holds the files as they stand, and only the child's own change is merged.
+          An item without an agent stays one at a time, as next says, and next passes over an item that has a
+          child or builds on one. LaterItemCount, 4, bounds the items under way or waiting to be kept, the
+          agent's own among them; a step past it, or one that needs an item not yet kept, stays ready, and one
+          that needs an item only tried fails. An item that changes the same lines as one kept since it
+          started is tried, not kept. The person's next prompt, an abort and the stop put aside what is under
+          way as tried. On a device whose files hold a clone a child has a branch of its own already (§34.7),
+          and a child that only reads shares its parent's files; a run opened again after a restart doesn't
+          take its children's items up again
 replace   an item that would change the first pass's own work is kept only when its checks pass and it is
           low-risk, within one slice and touching only what the checks exercise; otherwise it is offered as its
           own change, for the person to take or leave (Fang et al.)
@@ -14709,9 +14725,13 @@ tagged    a tagged sidecar, which never holds the person's key (DESIGN §8.5), r
 
 ### 37.6 The redaction list
 
-**Device-only until publication is verified (QD-1937, QD-2021).** Keep the active list and its local questions and observations sealed separately on this device. Show that scope. The owner-only secret repository holds `K_r` in reader envelopes. The reservation in RECORD.md §§6.3–4 grants no cross-device access. Only the owner's consented device or enclave may sign a version 1 record header for a kind 62 or 63 body, in the owner's vault alone. The daemon or SDK uses the observed source for an automatic act and the approver source for a personal one. Verify membership at the push, the predecessor and the committed body before accepting a version.
+**On every device (QD-1937, QD-2021).** Each device keeps its own sealed copy of the list, with its local questions and observations, and shares the decisions through the vault. Until the person's shared key record holds every epoch the list has entries under, show that the list holds on this device alone. The owner-only secret repository holds `K_r` in reader envelopes. Only the owner's consented device or enclave may sign a version 1 record header for a kind 62 or 63 body, in the owner's vault alone. The daemon or SDK uses the observed source for an automatic act and the approver source for a personal one. Verify membership at the push, the predecessor and the committed body before accepting a version.
 
 **Published form.** Kind 62 `RedactionBody` identifies the decision by the full 32-byte HMAC and epoch. Its `replaces` refers to the exact previous version by `ContentRef`. Keep place, service and posting field to defined labels in the sealed body. Omit local context, value fragments, vendor suffixes, keys and unsaved human input. Rebuild grouped questions and outward-use reports from private history. A forgotten decision or dropped epoch leaves a tombstone against replay. A fresh encounter asks again.
+
+**How the key is shared.** The record is `redaction-key.json`, in one `secret` repo of the owner: each epoch's number and its key, sealed to every consented ReaderKey, and which epoch is current. An epoch's number is the first 53 bits of HMAC-SHA256(K_r, "epoch"), so two devices' own first keys never share a number and one key has the same number everywhere. A device makes the repo only once the person has decided about a value on it, a confirmed act. Until then nothing is filed, and a device that finds the record joins it without asking. If two devices race and make two, the lowest repo id is the one that counts and takes the other's epochs; the stray stays, unread and harmless. An epoch nothing was made under is never shared. A value two devices listed under their own keys before they shared one stands under both, and its strongest decision holds.
+
+**How decisions meet.** Every device takes every other's verified versions, by strength: a redaction over a value kept, a decision over a question (RECORD.md §6.4). A question another device opened shows on all and may be answered on any; its thread stays with the device that opened it, which closes it. A value turned to redact by another device's decision redraws what this one shows, as its own would (37.11). A device whose seal of an epoch has not come yet looks for it again every 30 seconds.
 
 The owner asked to "remember the pattern (using a salted hash match)" (R-SCRUB-3; D-SCRUB-2, D-SCRUB-4):
 
@@ -17532,6 +17552,10 @@ threads    each open pull request is an open thread of the program's (§36.16), 
            review; the program never merges, closes or drops one, and reminds as §36.15 does; one whose
            findings are all gone says so, and the person closes it
 ```
+
+**How a branch is built.** The Harness builds it on the runner's daemon, and the enclave's guest pushes nothing and holds no credential for the host. The guest answers one git object at a time by its id, and the Harness holds each answer to that id, so the default branch's commit, as the host names it, fixes every file below it whatever the guest says. The branch is one commit a run: the finished files alone over the default branch's tree, each file's mode, and every link and submodule, as they were. A file the checks saw with another text than that commit holds ends the delivery. The guest stores the commit's new objects in the member's own EVS repository and moves the branch there from the head the Harness read, or refuses. The push to the host carries the commits the host lacks and only moves the branch forward, never back and never aside.
+
+**How a run takes a branch up.** The program's branch is its own only while its head is the one the program's record holds. A pull request whose head differs has someone else's commits: the program leaves it alone, says so in its result, and opens no second one. Otherwise the run starts from the branch merged with the default branch, file by file and line by line; the guard still compares with the default branch, and the whole branch stays within one pull request's findings and lines. A branch that changes a check's own files is never taken up, nor is one whose lines the default branch changed another way: an open pull request then waits for the person, and a branch nobody was asked about, or that the person refused, gives way to a new one. A branch kept in EVS gathers at most twelve commits before that.
 
 ### 41.13 Checks people act on
 

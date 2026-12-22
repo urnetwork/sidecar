@@ -193,7 +193,8 @@ func scrubInspectEntry(repo Id, entry *RecordReadEntry, inspect func(string, []b
 	if entry.LogId != repo || entry.EntryId == (Id{}) || entry.Header == nil || entry.Header.Header == nil {
 		return errScrubHistoryUnreadable
 	}
-	if entry.State.KeyGone() {
+	if entry.State.KeyGone() || entry.Kind().privateRedaction() {
+		// a decision and a confirmation hold no captured text, and a replacement only what its masks left
 		return nil
 	}
 	if entry.State != RecordEntryLive || entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {

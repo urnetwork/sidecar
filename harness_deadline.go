@@ -44,6 +44,8 @@ type HarnessDeadlineSettings struct {
 	NoticeTimeout time.Duration
 	// The fraction of each run cap left for final checks, in percent.
 	CheckReservePercent int
+	// How many later items may be under way at once, the agent's own among them (§35.7).
+	LaterItemCount int
 }
 
 // Only these sources appear in a recorded change. A parent's bound always applies.

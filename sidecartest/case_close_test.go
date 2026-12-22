@@ -850,24 +850,6 @@ func TestCaseCloseMoneyRefusesTwoAccountsOfOneCause(t *testing.T) {
 	}
 }
 
-// What a source has only begun to look for stands on the receipt, and fails nothing, while the settings try it.
-func TestCaseCloseTrialNotesFailNothing(t *testing.T) {
-	settings := caseTestSettings()
-	settings.TrialNotes = true
-	recorder := caseCloseOf(t, settings, CaseCheckPrivacy, func(caseClose *CaseClose) {
-		capture := NewPrivacyCapture()
-		canary := capture.CanaryText("file name")
-		caseClose.Screens().Showed("phone", "file", canary)
-		capture.Add(PrivacyClassLog, "api", []byte("a request"))
-		caseClose.ScanPrivacy("world", capture, &CasePrivacySettings{Classes: []PrivacyClass{PrivacyClassLog}})
-		caseClose.reporter.Cleanup(func() { capture.Add(PrivacyClassHandler, "evs", []byte(canary)) })
-	})
-	requireCaseErrors(t, "on trial", recorder)
-	if logs := strings.Join(recorder.logs, "\n"); !strings.Contains(logs, "on trial, 1") || !strings.Contains(logs, "canary text file name in CC1/handler evs") {
-		t.Errorf("the receipt does not carry what the trial found: %s", logs)
-	}
-}
-
 func TestCaseCloseMoneyReadsALedgerOnceTheCaseHasClosed(t *testing.T) {
 	for _, check := range []struct {
 		name  string

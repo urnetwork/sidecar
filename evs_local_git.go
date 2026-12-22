@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // §22.9's matrix floor.
@@ -115,7 +116,7 @@ func (self *EvsGitRunner) environment() []string {
 }
 
 // Runs git with args in dir (none: no -C), bounded by GitCommandTimeout, answering its standard output. A failure is
-// ErrEvsGitFailed with the exit status, never git's own text.
+// ErrEvsGitFailed with the exit status, never git's own text; a full disk it named is the error's syscall.ENOSPC.
 func (self *EvsGitRunner) Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	return self.RunWith(ctx, &EvsGitRunArgs{Dir: dir, Args: args})
 }
@@ -151,7 +152,8 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 	command.Stdin = args.Input
 	stdout := &bytes.Buffer{}
 	command.Stdout = stdout
-	command.Stderr = &bytes.Buffer{}
+	stderr := &bytes.Buffer{}
+	command.Stderr = stderr
 	if err := command.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -161,7 +163,9 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 		if errors.As(err, &exitError) {
 			exitCode = exitError.ExitCode()
 		}
-		return nil, &EvsGitExitError{Command: firstWordOf(args.Args), Code: exitCode}
+		// git's words for it under LC_ALL=C, a quota's among them
+		diskFull := bytes.Contains(stderr.Bytes(), []byte("No space left on device")) || bytes.Contains(stderr.Bytes(), []byte("Disk quota exceeded"))
+		return nil, &EvsGitExitError{Command: firstWordOf(args.Args), Code: exitCode, DiskFull: diskFull}
 	}
 	return stdout.Bytes(), nil
 }
@@ -170,6 +174,8 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 type EvsGitExitError struct {
 	Command string
 	Code    int
+	// Git said that this device's disk has no room.
+	DiskFull bool
 }
 
 // The subcommand and code.
@@ -177,9 +183,12 @@ func (self *EvsGitExitError) Error() string {
 	return fmt.Sprintf("%s: %s exited %d", ErrEvsGitFailed, self.Command, self.Code)
 }
 
-// ErrEvsGitFailed.
-func (self *EvsGitExitError) Unwrap() error {
-	return ErrEvsGitFailed
+// ErrEvsGitFailed, and syscall.ENOSPC beside it on a full disk.
+func (self *EvsGitExitError) Unwrap() []error {
+	if self.DiskFull {
+		return []error{ErrEvsGitFailed, syscall.ENOSPC}
+	}
+	return []error{ErrEvsGitFailed}
 }
 
 // The exit code of a git command's failure, false for an error that is no exit.
