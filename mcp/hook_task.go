@@ -367,8 +367,8 @@ func hookPermissionPrompt(payload []byte) (tool string, input string) {
 	if request.Tool == "" {
 		request.Tool, request.Input = request.ToolName, request.ToolInput
 	}
-	var input bytes.Buffer
-	encoder := json.NewEncoder(&input)
+	var shown bytes.Buffer
+	encoder := json.NewEncoder(&shown)
 	encoder.SetEscapeHTML(false)
 	var value any
 	decoder := json.NewDecoder(bytes.NewReader(request.Input))
@@ -376,7 +376,7 @@ func hookPermissionPrompt(payload []byte) (tool string, input string) {
 	if len(request.Input) == 0 || decoder.Decode(&value) != nil || encoder.Encode(value) != nil {
 		return request.Tool, ""
 	}
-	return request.Tool, strings.TrimSuffix(input.String(), "\n")
+	return request.Tool, strings.TrimSuffix(shown.String(), "\n")
 }
 
 // Produce only the documented shape for this harness and matching event.
