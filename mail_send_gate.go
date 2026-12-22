@@ -63,13 +63,7 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 		return nil, ErrSidecarGateDenied
 	}
 	self.registerOutboxLookup(gate)
-	var stored *StoredCanonicalAction
-	var err error
-	if content.draft != nil {
-		stored, err = mailSendAction(content.draft, plan, self.sendSettings())
-	} else {
-		stored, err = self.mailSubmitAction(content.raw, plan)
-	}
+	stored, err := self.plannedSendAction(plan, content)
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +121,27 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 		return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, outcome.Err)
 	}
 	return nil, ErrMailSendUncertain
+}
+
+// The action a planned send passes the gate as, a draft's or a submission's.
+func (self *MailClient) plannedSendAction(plan *mailSendPlan, content *mailSendContent) (*StoredCanonicalAction, error) {
+	if content.draft != nil {
+		return mailSendAction(content.draft, plan, self.sendSettings())
+	}
+	return self.mailSubmitAction(content.raw, plan)
+}
+
+// Whether the gate holds a use of this very send (MailBinding.SendReserved).
+func (self *MailClient) sendReserved(plan *mailSendPlan, content *mailSendContent, actionArgs MailConfigActionArgs) (bool, error) {
+	held := plan.binding.SendReserved
+	if held == nil {
+		return false, nil
+	}
+	stored, err := self.plannedSendAction(plan, content)
+	if err != nil {
+		return false, err
+	}
+	return held(stored, actionArgs.RunId, actionArgs.AgentId), nil
 }
 
 // The mail_send action plan's send of args passes the gate as (the file header's action row), held to its kind's
