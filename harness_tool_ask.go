@@ -50,11 +50,12 @@ const harnessAskPersonDescription = "Read first. Ask only when blocked on a choi
 	"If you settle it yourself, withdraw the question with withdraw and why. " +
 	"An answer grants no approval or disclosure authority."
 
-// Registers the built-in question tool for the local profile.
+// Registers the built-in question tool for both profiles: a question from an agent in an enclave reaches the person through
+// the views that watch it, which name the enclave (§33.5).
 func init() {
 	RegisterHarnessTool(&HarnessToolSpec{
 		Name:     HarnessToolAskPerson,
-		Profiles: []HarnessProfile{HarnessProfileLocal},
+		Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave},
 		BuiltIn:  true,
 		New: func(harness *Harness) (HarnessTool, error) {
 			return &harnessAskPersonTool{harness: harness}, nil

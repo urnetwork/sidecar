@@ -93,3 +93,5 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-strong` b85bf16c70ed562038acff95404085abec3b6182f2ffbf9917abdd7998051abd: Say in the deadline paragraph not to ask whether to go on with agreed work. Each run on this head rewrites its cache once.
 - `local-strong` 21ceebc626bc09b779803511d0a3ce36ef6253258c6f1b067eb797833ed1fd18: Say in the deadline paragraph not to ask whether to go on with agreed work. Each run on this head rewrites its cache once.
 - `enclave-strong` 90f50ab3f54425da622ad220420764c4da4a259313ae1fad666aafd81108d471: Add read, write, edit, ls, grep and find, which the enclave's own build gives its agents. Each run on this head rewrites its cache once.
+- `enclave-strong` e6067c8fe5d4a467243db397a7e1881cd9f3d8bbc265e64a198cec053c0da75c: Add ask_person, which an enclave's agent now asks its person with. Each run on this head rewrites its cache once.
+- `enclave-weak` 05c6c94c6dffe3f7d06fc2afc07f1c8697c704160a15d8b058e24cdbd1e029ec: Add ask_person, which an enclave's agent now asks its person with. Each run on this head rewrites its cache once.
