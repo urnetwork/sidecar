@@ -234,6 +234,9 @@ type SkillSettings struct {
 	// oldest dropped first: 4,096, well past the uses a reconciliation looks back at; a use past them reads uncertain,
 	// never sent again. Positive.
 	EffectRecordMaxCount int
+
+	// A test's clock for the agents alone (SetClockForTest); nil for the device's.
+	clock Clock
 }
 
 // The component's defaults, the only place one is set.

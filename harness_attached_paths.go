@@ -3,6 +3,10 @@
 // §7.12's per-path live conformance gate. The signed release carries these
 // bytes. The check package compares each open or passing pin with §18's
 // ledger. There is no configuration override or runtime path registration.
+//
+// The same bytes name the harnesses this release offers at all. Claude Code,
+// Codex, Grok Build and Antigravity offer at launch; Gemini CLI and Copilot
+// CLI follow version 1, even after a live pass (CO-145, QD-1651).
 
 package sidecar
 
@@ -30,8 +34,11 @@ type attachedPath struct {
 // A malformed manifest disables all paths. Each pin must account for every
 // path, including those intentionally unavailable.
 type attachedPathManifest struct {
-	V     int             `json:"v"`
-	Paths []*attachedPath `json:"paths"`
+	V int `json:"v"`
+	// The harnesses whose sessions this release offers. A pass alone opens no
+	// path of another one.
+	Launch []string        `json:"launch"`
+	Paths  []*attachedPath `json:"paths"`
 }
 
 // The order is part of the client, so a manifest cannot add a new interface
@@ -73,8 +80,13 @@ func attachedVersion(version string) bool {
 // accidental reuse of another harness's successful conformance row.
 func parseAttachedPaths(data []byte) (*attachedPathManifest, error) {
 	manifest := &attachedPathManifest{}
-	if jsonv2.Unmarshal(data, manifest, jsonv2.RejectUnknownMembers(true)) != nil || manifest.V != 1 || len(manifest.Paths) == 0 {
+	if jsonv2.Unmarshal(data, manifest, jsonv2.RejectUnknownMembers(true)) != nil || manifest.V != 1 || len(manifest.Launch) == 0 || len(manifest.Paths) == 0 {
 		return nil, errAttachedSession
+	}
+	for index, binary := range manifest.Launch {
+		if attachedPaths(binary) == nil || slices.Contains(manifest.Launch[:index], binary) {
+			return nil, errAttachedSession
+		}
 	}
 	pins := map[string]int{}
 	peers := map[string]bool{}
@@ -110,11 +122,12 @@ func parseAttachedPaths(data []byte) (*attachedPathManifest, error) {
 	return manifest, nil
 }
 
-// An unlisted release inherits only a stable path or a hook, on the same
+// Only a harness this release launches with has any path. An unlisted
+// release inherits only a stable path or a hook, on the same
 // major version and only if every pin for that family passed it. Never
 // inherit a preview, experimental path or undocumented 2.x Grok interface.
 func (self *attachedPathManifest) enabled(binary string, version string, path string) bool {
-	if !attachedVersion(version) || !slices.Contains(attachedPaths(binary), path) ||
+	if !slices.Contains(self.Launch, binary) || !attachedVersion(version) || !slices.Contains(attachedPaths(binary), path) ||
 		binary == "grok" && !strings.HasPrefix(version, "1.") {
 		return false
 	}
