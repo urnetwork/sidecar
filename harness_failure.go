@@ -58,7 +58,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 				}
 			}
 		case InferQuotaReasonBudget:
-			if self.harness.budgetRaiser != nil && self.spec.Budget != nil {
+			// a raise lifts the agent's budget alone, so it is no answer where the device's, a member's or the network's ran out
+			agents := failure.Budget == "" || failure.Budget == ComputeBudgetNameAgent || failure.Budget == ComputeBudgetNameRun
+			if self.harness.budgetRaiser != nil && self.spec.Budget != nil && agents {
 				options = append(options, HarnessFailureRaiseBudget)
 			}
 		}

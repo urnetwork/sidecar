@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -39,7 +40,7 @@ func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 		sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputePaygo, sidecar.DaemonMethodComputeReserve, sidecar.DaemonMethodComputeRequest, sidecar.DaemonMethodComputeNotNow, sidecar.DaemonMethodComputeNeeded,
 		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeSpend,
 		sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,
-		sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgetRaise,
+		sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgets, sidecar.DaemonMethodComputeBudgetRaise,
 	} {
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name:    name,
@@ -489,17 +490,18 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 	cli, output := testUrComputeCli(t, stand)
 	agentId := sidecar.NewId()
 	args := []string{"ur", "compute", "budget", "raise", agentId.String(), "--day=12.50"}
-	// no budget view yet: nothing filed
+	// a device that holds no such budget files nothing
+	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{[]*sidecar.ComputeBudgetRow{}, []*sidecar.ComputeBudgetRow{
+		{Subject: "ceiling", SubjectId: sidecar.NewId(), Period: "day", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: 50 * urComputeNanoUsdPerUsd},
+		{Subject: "agent", SubjectId: agentId, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: urComputeNanoUsdPerUsd},
+	}}
 	if code := cli.main(context.Background(), args); code == urExitOk {
-		t.Fatal("raised with no budget view")
+		t.Fatal("raised a budget the device does not hold")
 	}
-	if calls, _, _ := stand.recorded(); len(calls) != 0 {
-		t.Fatalf("filed %v with no budget view", calls)
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodComputeBudgets}) {
+		t.Fatalf("called %v for no budget", calls)
 	}
-	budgets := urComputeBudgets
-	urComputeBudgets = func(ctx context.Context, cli *urCli, network string) ([]*urComputeBudget, error) {
-		return []*urComputeBudget{{Subject: "agent", SubjectId: agentId, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: urComputeNanoUsdPerUsd}}, nil
-	}
+	stand.reset()
 	waits := 0
 	wait := urComputeWait
 	urComputeWait = func(ctx context.Context, timeout time.Duration) error {
@@ -507,18 +509,21 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 		return nil
 	}
 	defer func() {
-		urComputeBudgets = budgets
 		urComputeWait = wait
 	}()
 	if code := cli.main(context.Background(), args); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
 	}
 	calls, confirmed, params := stand.recorded()
-	if len(calls) != 3 || calls[0] != sidecar.DaemonMethodComputeBudgetRaise || confirmed[0] || waits != 2 {
+	if len(calls) != 4 || calls[0] != sidecar.DaemonMethodComputeBudgets || calls[1] != sidecar.DaemonMethodComputeBudgetRaise || confirmed[1] || waits != 2 {
 		t.Fatalf("called %v, confirmed %v, waited %d", calls, confirmed, waits)
 	}
+	asked := &sidecar.DaemonComputeBudgetsParams{}
+	if err := json.Unmarshal(params[0], asked); err != nil || asked.AgentId == nil || *asked.AgentId != agentId {
+		t.Fatalf("asked for %+v: %v", asked, err)
+	}
 	sent := &sidecar.DaemonComputeBudgetRaiseParams{}
-	if err := json.Unmarshal(params[0], sent); err != nil {
+	if err := json.Unmarshal(params[1], sent); err != nil {
 		t.Fatal(err)
 	}
 	if sent.AgentId == nil || *sent.AgentId != agentId || sent.Period != "day" || sent.AmountNanoUsd != 12_500_000_000 || sent.CurrentNanoUsd != 5*urComputeNanoUsdPerUsd {
@@ -527,6 +532,30 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 	text := output.stdout.String()
 	if strings.Count(text, "approval pending: run ur approve "+approvalId.String()) != 1 || !strings.Contains(text, "raised     the agent's day budget from $5.00 to $12.50") {
 		t.Errorf("printed:\n%s", text)
+	}
+}
+
+// ur compute budget prints each budget the device holds with its cap and room, or the rows as JSON.
+func TestUrComputeBudgetPrintsTheDevicesBudgets(t *testing.T) {
+	stand := newTestUrComputeStand()
+	device, agent := sidecar.NewId(), sidecar.NewId()
+	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{[]*sidecar.ComputeBudgetRow{
+		{Subject: "ceiling", SubjectId: device, Period: "day", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: 45 * urComputeNanoUsdPerUsd},
+		{Subject: "agent", SubjectId: agent, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd},
+	}}
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "budget"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	want := fmt.Sprintf("ceiling  %s  $50.00 a day, $45.00 left\nagent    %s  $5.00 a day, $0.00 left\n", device, agent)
+	if got := output.stdout.String(); got != want {
+		t.Fatalf("printed:\n%s\nwant:\n%s", got, want)
+	}
+	cli, output = testUrComputeCli(t, stand)
+	rows := []*sidecar.ComputeBudgetRow{}
+	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "--json"}); code != urExitOk ||
+		json.Unmarshal([]byte(output.stdout.String()), &rows) != nil || len(rows) != 2 || rows[1].SubjectId != agent || rows[1].LeftNanoUsd != 0 {
+		t.Fatalf("exit %d, rows %+v: %s", code, rows, output.stdout.String())
 	}
 }
 
@@ -649,7 +678,7 @@ func TestUrDaemonServesTheComputeMethodsOnce(t *testing.T) {
 		sidecar.DaemonMethodComputeCheckout, sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputePaygo,
 		sidecar.DaemonMethodComputeReserve, sidecar.DaemonMethodComputeRequest, sidecar.DaemonMethodComputeNotNow, sidecar.DaemonMethodComputeNeeded, sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement,
 		sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,
-		sidecar.DaemonMethodComputeSpend, sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgetRaise,
+		sidecar.DaemonMethodComputeSpend, sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgets, sidecar.DaemonMethodComputeBudgetRaise,
 	} {
 		served := 0
 		for _, method := range methods {
