@@ -100,6 +100,11 @@ func (self *harnessAgent) currentPlan() (uint64, string) {
 		}
 		card.WriteByte('\n')
 	}
+	for _, row := range current.steps {
+		if row.cut != nil {
+			fmt.Fprintf(&card, "Cut %s → later · %s\n", row.cut.Step, row.cut.Why)
+		}
+	}
 	return work.revision, HarnessSanitize(card.String())
 }
 
@@ -117,12 +122,69 @@ func (self *harnessAgent) beginPlan(ctx context.Context, messages *[]*HarnessPiM
 	return self.steerAmplifier(ctx, nil, "Plan first. Read what you need and report work_plan with the intent and steps. Wait for Go before writing.", messages)
 }
 
+// A plan's card while the person has it. The run's deadline ends the wait
+// with nothing written (K-96).
+type harnessPlanCard struct {
+	revision uint64
+	answered chan harnessPlanAnswer
+	close    func()
+}
+
+// What came of a card: a choice, or why there is none.
+type harnessPlanAnswer struct {
+	choice *HarnessUiResponse
+	err    error
+}
+
+// Shows the plan's card. The answer waits on its own, so the run may read on.
+func (self *harnessAgent) showPlan(ctx context.Context, revision uint64, card string) *harnessPlanCard {
+	askCtx, cancel := context.WithCancel(ctx)
+	limit := self.watchLater(cancel)
+	shown := &harnessPlanCard{revision: revision, answered: make(chan harnessPlanAnswer, 1), close: func() {
+		limit.close()
+		cancel()
+	}}
+	request := &HarnessUiRequest{Method: HarnessUiSelect, Title: "Review the plan\n" + card, Options: []string{"Go", "Steer", "Stop"}}
+	go func() {
+		choice, err := self.harness.ui.Ask(askCtx, self.run.Id(), self.id, request)
+		shown.answered <- harnessPlanAnswer{choice: choice, err: err}
+	}()
+	return shown
+}
+
+// Withdraws the card on show, where there is one.
+func (self *harnessAgent) closePlanCard() {
+	if self.planCard != nil {
+		self.planCard.close()
+		self.planCard = nil
+	}
+}
+
+// Whether the first pass's reads go on while the card waits: a run whose
+// person or program set its deadline has no time to spend on the wait (§33.11).
+func (self *harnessAgent) readsBeforeGo() bool {
+	reading := self.deadlineSnapshot(self.harness.clock.Now())
+	return !reading.Due.IsZero() && (reading.Source == HarnessDeadlinePerson || reading.Source == HarnessDeadlineProgram)
+}
+
+// Whether the next request asks the agent to cut this plan, which its card waits for.
+func (self *harnessAgent) refitDue() bool {
+	state := &self.deadline
+	state.lock.Lock()
+	due := state.reviewNeeded
+	state.lock.Unlock()
+	return due && !self.weakHarness() && self.controls.DeadlineReminders.enabled(true) && !self.deadlineFit(self.harness.clock.Now()).Fits
+}
+
 // Review only a newly accepted work_plan. An absent person, a declined
 // card or a disconnected terminal stops before anything can be written.
 func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *[]*HarnessPiMessage) *harnessRunEnd {
 	stop := &harnessRunEnd{stopReason: HarnessStopPlanPending, errorMessage: "Waiting for the person to approve a plan."}
 	revision, card := self.currentPlan()
-	if revision <= self.planning.revision || card == "" {
+	if self.planCard != nil && self.planCard.revision != revision {
+		self.closePlanCard()
+	}
+	if self.planCard == nil && (revision <= self.planning.revision || card == "") {
 		if !final {
 			return nil
 		}
@@ -135,8 +197,32 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		}
 		return nil
 	}
-	choice, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Review the plan\n" + card, Options: []string{"Go", "Steer", "Stop"}})
-	if err != nil || choice == nil || choice.Cancelled || choice.Value == nil {
+	first := self.planCard == nil
+	if first && !final && self.refitDue() {
+		return nil
+	}
+	if first {
+		self.planCard = self.showPlan(ctx, revision, card)
+	}
+	var answer harnessPlanAnswer
+	if !final && self.readsBeforeGo() {
+		select {
+		case answer = <-self.planCard.answered:
+		default:
+			if !first {
+				return nil
+			}
+			if err := self.steerAmplifier(ctx, nil, "The plan waits for your person's Go. Go on with the first pass's reads meanwhile. Write nothing before Go.", messages); err != nil {
+				return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+			}
+			return nil
+		}
+	} else {
+		answer = <-self.planCard.answered
+	}
+	self.closePlanCard()
+	choice := answer.choice
+	if answer.err != nil || choice == nil || choice.Cancelled || choice.Value == nil {
 		return stop
 	}
 	switch *choice.Value {

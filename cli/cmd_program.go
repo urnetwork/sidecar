@@ -638,6 +638,9 @@ func runUrProgramItems(ctx context.Context, cli *urCli, options docopt.Opts, id 
 		if item.Note != "" {
 			line += " · " + item.Note
 		}
+		if deadline, ok := page.Page.Deadlines[item.Id]; ok {
+			line += " · " + deadline.CardLine()
+		}
 		cli.printf("%s\n", sidecar.HarnessSanitizeLine(line))
 	}
 	if page.Page.Cursor != "" {
