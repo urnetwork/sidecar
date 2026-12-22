@@ -532,6 +532,31 @@ func TestUrModelsShowsHarnessStrength(t *testing.T) {
 	}
 }
 
+// A model that failed the Harness probe says so under its strength, with the day and what failed. One that passed, or that
+// nobody probed, says nothing of it.
+func TestUrModelsSaysWhyAModelGetsNoHarnessRun(t *testing.T) {
+	const line = "    no harness runs: it failed the Harness probe there on 2026-12-20: "
+	for _, test := range []struct {
+		probe *sidecar.HarnessProbe
+		want  bool
+	}{
+		{},
+		{probe: &sidecar.HarnessProbe{ProbedOn: "2026-12-20", Quantization: "fp8"}},
+		{probe: &sidecar.HarnessProbe{ProbedOn: "2026-12-20", Quantization: "fp8", Failed: []sidecar.HarnessProbeCheck{sidecar.HarnessProbeReasoning}}, want: true},
+	} {
+		catalog := testUrModelsListing()
+		entry := catalog.Entries[1]
+		entry.HarnessStrength, entry.Probe = sidecar.HarnessStrengthStrong, test.probe
+		stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {catalog}}}
+		cli, output, _ := testUrModelsCli(t, stand)
+		code := cli.main(t.Context(), []string{"ur", "models", "show", entry.Name})
+		if printed := output.stdout.String(); code != urExitOk || !strings.Contains(printed, urHarnessStrengthExplanation) || strings.Contains(printed, line) != test.want ||
+			strings.Contains(printed, "no harness runs") != test.want {
+			t.Errorf("ur models show answered %d for the probe %+v: %s %s", code, test.probe, printed, output.stderr)
+		}
+	}
+}
+
 // A plan's list is the company's own, so its rows are unsigned, and the terminal still names the strength of each: weak
 // for a model the signed policy marks, strong for any other (HSTR-2).
 func TestUrModelsShowsPlanStrength(t *testing.T) {

@@ -126,7 +126,7 @@ func (self *InferCatalog) PlaceForTask(estimate *InferTaskEstimate) (*InferCatal
 	var best *InferCatalogEntry
 	var cost float64
 	for _, entry := range self.Entries() {
-		if entry.Kind != InferCatalogKindTee || entry.Remote == nil || entry.Unavailable != "" || !entry.matchesPolicyModel() {
+		if entry.Kind != InferCatalogKindTee || entry.Remote == nil || entry.Unavailable != "" || !entry.matchesPolicyModel() || entry.Probe.Refuses() {
 			continue
 		}
 		price := estimate.price(entry.Remote, entry.BenchCache)

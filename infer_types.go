@@ -188,6 +188,10 @@ type InferRequest struct {
 	cacheEfforts []inferCacheEffort
 	// The caller knows this call ends the conversation (classifier, reviewer or title).
 	cacheOneShot bool
+	// The bench's own probe, which alone still reaches a pair that failed one (harness_probe.go).
+	harnessProbe bool
+	// A person's single call through the daemon, which belongs to no run of the Harness.
+	outsideHarness bool
 	// A local observation only. The hedge gets fresh evidence and a new invocation.
 	teeRace       *inferTeeRace
 	teeHedge      *inferTeeHedge

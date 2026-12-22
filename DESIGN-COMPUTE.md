@@ -1824,6 +1824,8 @@ NVIDIA GPU (SPDM evidence, Hopper and Blackwell)
 
 **Community builds (QD-1882).** The reviewer who pins a private model sets `community_build` on its signed TEE model row. Ship readers before publishing that field. The broker and api read the newest verified policy to decide which models may appear on the price list (§48.12) and which to mark as community builds. Never infer the label from a name.
 
+**Probe results (built 2026-12-22, MODEL-10).** A model's row, a TEE seller's or a direct provider's, may carry `probe`, the Harness probe's newest result there (§31.4): the day it ran, the serving the provider stated then, and the checks the model failed, none for a pass. A row that holds a failed probe beside anything the bench measured does not verify. The builder drops a row's measurements when its probe fails, and when the provider's stated quantization changes, which asks for a new probe and a new measurement. A failure leaves a row only for a pass of that day or later, whatever pin the row moves to; no change takes it off by leaving the probe out. While `HarnessProbeSignable` is off, its default, the builder refuses a policy that carries the field and names the model and provider. Turn it on only when the oldest release in use reads the field.
+
 **Chain stop (QD-1738, QD-1739, QD-1774).** §14.10’s durable platform and operator stops apply before admission and signing. Both watchers trigger them. Two distinct operators clear the same stop.
 
 **Plan calls (QD-1742 through QD-1744).** §30.7 governs signed policy freshness, the hardware proof exception, refusal for `limited_use` and provider-only replay of sealed opaque reasoning. §46 keeps Google AI in Antigravity.
@@ -2231,6 +2233,8 @@ The router checks a remote model against the policy, the floor, the provider lis
 Exactly one live offer runs. Several are listed for the asker to pick, by harness, device and project, as the owner decided (Q-HARN-20): "You get the matches listed by device and project and pick one. With a single match it just runs." With none, the answer names the harnesses whose offers carried the model before and says no session of theirs is open. A catalog name and a harness model never stand in for each other: where both match, the asker chooses.
 
 ### 6.5 The local engine
+
+**Failed probes (built 2026-12-22, MODEL-10).** The router refuses a Harness run's call to a model whose newest signed probe at that provider failed, with `model_refused` and the rule `probe`, saying what the model did and when, until a policy signs a pass. The catalog lists the model with its probe, the picker shows it disabled with "Failed the Harness probe on" and the day, and no placement chooses it. The rule speaks for the Harness's use of the model alone: an external harness's calls at the gateway and a person's own single call (`ur infer run`) go on, and so do the probe's own calls. A model nobody has probed is not refused.
 
 **Browser availability (CO-48, CO-145).** Keep the page Worker as a full member device. The desktop browser engine and its classifier below describe a later version. Remote routes retain their own availability checks.
 
