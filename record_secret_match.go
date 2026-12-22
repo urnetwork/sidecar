@@ -46,6 +46,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -130,6 +131,12 @@ func (self *SecretMatcher) Match(text []byte) *SecretMatch {
 // Whether text holds a secret.
 func (self *SecretMatcher) Matches(text []byte) bool {
 	return self.Match(text) != nil
+}
+
+// Whether text holds a credential the daemon itself holds, in any encoding, whatever else in it reads as a token: what
+// I-7 refuses even where the live check marks each token form of the result.
+func (self *SecretMatcher) MatchesCredential(text []byte) bool {
+	return self != nil && slices.ContainsFunc(self.forms, func(form []byte) bool { return bytes.Contains(text, form) })
 }
 
 // How many encoded forms the matcher holds: for a test, never their bytes.

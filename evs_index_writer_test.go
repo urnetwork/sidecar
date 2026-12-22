@@ -259,8 +259,15 @@ func TestIndexWriterRemovalWritesItsTombstone(t *testing.T) {
 	testIndexWriterOn(t, writer, testNewIndexRef())
 	plan := writer.plan(t, false, &EvsPathWrite{Path: "notes/gone.txt", Remove: true})
 	planned := testIndexPlanned(plan)
+	// the push before the index kept no names, so this one brings them: the file's folder still stands
+	names := indexNewPaths(false, indexRootNumber)
+	if planned[names.namesManifest()] == nil || planned[names.namesShard(0)] == nil {
+		t.Fatal("a removal left out the names the push before it did not index")
+	}
+	delete(planned, names.namesManifest())
+	delete(planned, names.namesShard(0))
 	if len(planned) != 1 {
-		t.Fatalf("%d index files for a removal", len(planned))
+		t.Fatalf("%d content files for a removal", len(planned))
 	}
 	var removal *EvsPlannedPath
 	for _, path := range plan.Paths {

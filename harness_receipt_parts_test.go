@@ -274,6 +274,13 @@ func TestHarnessStrongReceiptRecordsACutConsult(t *testing.T) {
 	testHarnessStrongParts(t, "cut consult")
 }
 
+// A prompt and an answer that hold a secret are sealed with its marker, and every call of the run is still signed: inexact,
+// its request_sha256 the recorded form's, which a reader recomputes, and its answer named. Before, the run's record named
+// no call after the first value it kept back (§24.6, D-SCRUB-7).
+func TestHarnessStrongReceiptRecordsCallsWithAMarker(t *testing.T) {
+	testHarnessStrongParts(t, "a kept back value")
+}
+
 // Runs the scenario's prompts through a native Harness on the signed record and checks its model_call entries.
 func testHarnessStrongParts(t *testing.T, scenario string) {
 	t.Helper()
@@ -366,6 +373,10 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	if scenario == "cut consult" {
 		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", ""}
 	}
+	secret := testScrubToken("ghp_", testScrubAlnum, 36, 131)
+	if scenario == "a kept back value" {
+		prompts, answers = []string{"Deploy with " + secret + ".", "Did it work?"}, []string{"It deploys with " + secret + ".", "It did."}
+	}
 	key := testScrubToken("ur_sk_", testScrubAlnum, 32, 24)
 	if scenario == "redacted context" {
 		prompts, answers = []string{"The depot's key is " + key + ".", "Which key is it?"}, []string{"Noted.", "The depot's."}
@@ -423,6 +434,31 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		}
 		if run := recorder.runs[runId]; run == nil || len(run.cost.Usage) != 1 || run.cost.Usage[0].Calls != 1 {
 			t.Fatal("the gap's call was not counted toward the run's cost")
+		}
+		return
+	}
+	if scenario == "a kept back value" {
+		if len(modelCalls) != len(answers) || missed != 0 {
+			t.Fatalf("a run with a kept back value signed %d model calls with %d missed events", len(modelCalls), missed)
+		}
+		for _, node := range nodes {
+			if bytes.Contains(node.GetItem(), []byte(secret)) {
+				t.Fatal("a session entry holds the value")
+			}
+		}
+		for i, body := range modelCalls {
+			call := body.GetContext()
+			if call.GetExact() || len(call.GetOutputNodeIds()) != 1 {
+				t.Fatalf("call %d: exact %t with %d outputs", i, call.GetExact(), len(call.GetOutputNodeIds()))
+			}
+			sent, err := SessionRequestSha256Of(calls[i].Request)
+			if recorded := testHarnessReceiptRecordedSha256(t, nodes, call); err != nil || !bytes.Equal(recorded[:], call.GetRequestSha256()) || recorded == sent ||
+				receipts[i].sentSha256 != sent {
+				t.Fatalf("call %d: a reader does not recompute the recorded form, or it is the request sent: %v", i, err)
+			}
+		}
+		if output := nodes[Id(modelCalls[0].GetContext().GetOutputNodeIds()[0])]; output.GetRedactions() != 1 || !bytes.Contains(output.GetItem(), []byte("[REDACTED:github-pat:")) {
+			t.Fatalf("the first call's answer is recorded with %d markers", output.GetRedactions())
 		}
 		return
 	}
@@ -651,6 +687,12 @@ func TestHarnessTurnReceiptTakesTheWritersPath(t *testing.T) {
 				t.Fatal(err)
 			}
 			live[0] = &SessionRenderNode{NodeId: live[0].NodeId, Item: edited}
+		},
+		"a changed item with no marker": func(reopened *harnessSessionNode, _ []*SessionRenderNode, _ *harnessSessionNode) {
+			reopened.journaled.Item = []byte(`{"text":"[REDACTED:github-pat:00000000]"}`)
+		},
+		"another writer's node with a marker": func(reopened *harnessSessionNode, _ []*SessionRenderNode, _ *harnessSessionNode) {
+			reopened.journaled.Redactions, reopened.node.recorded = 1, nil
 		},
 		"references without their parts": func(reopened *harnessSessionNode, _ []*SessionRenderNode, _ *harnessSessionNode) {
 			// a same_as node as this journal holds it

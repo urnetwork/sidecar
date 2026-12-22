@@ -264,7 +264,7 @@ func NewIngest(args *IngestArgs) *Ingest {
 		lockedEvents: map[restoreLockedKey]int{},
 	}
 	server.stateLock.Lock()
-	server.threadSource = self.threadSource
+	server.threadSession = self.threadSession
 	server.stateLock.Unlock()
 	server.SetHookCapture(self.captureHook)
 	if self.restore != nil {

@@ -137,6 +137,17 @@ func (self *RunAsker) clone() *RunAsker {
 	return &cloned
 }
 
+// The name sidecar's own Harness writes to new run files and records.
+const HarnessRunHarnessName = "ur"
+
+// The name carried by older run files and signed coverage.
+const legacyHarnessRunName = "ur-harness"
+
+// Matches the two names sidecar's own Harness has written to records. Callers verify provenance separately.
+func IsNativeHarnessRunName(name string) bool {
+	return name == HarnessRunHarnessName || name == legacyHarnessRunName
+}
+
 // §16.6's run file, with the harness process's identity (MCP.md's reading 6). Local only: none of it is shown or
 // leaves the device.
 type RunFile struct {

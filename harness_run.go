@@ -26,17 +26,6 @@ import (
 	"sync/atomic"
 )
 
-// The name sidecar's own Harness writes to new run files and records.
-const HarnessRunHarnessName = "ur"
-
-// The name carried by older run files and signed coverage.
-const legacyHarnessRunName = "ur-harness"
-
-// Matches the two names sidecar's own Harness has written to records. Callers verify provenance separately.
-func IsNativeHarnessRunName(name string) bool {
-	return name == HarnessRunHarnessName || name == legacyHarnessRunName
-}
-
 // A run's marks, as §24.5's SessionEntryBody.marks writes them: bit 0 limited_use (§25.10), bit 1 private (§7.8).
 type HarnessMark uint32
 
@@ -162,6 +151,8 @@ type HarnessRun struct {
 	emit               func(agentId Id, event *HarnessEvent) error
 	// the prompts the agent has started on in the run on this device
 	promptCount atomic.Uint64
+	// when this device opened the run, Unix milliseconds: a thread open before then is not its work's
+	openedMillis int64
 	// lazily populated by work_plan and work_items for this agent and run
 	work agentWorkRun
 	// the root run its calls name as their affinity: the run's own where it has no root
@@ -197,6 +188,9 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	if args.AffinityRunId != (Id{}) {
 		run.affinityRunId = args.AffinityRunId
+	}
+	if args.harness != nil {
+		run.openedMillis = clockOrReal(args.harness.clock).Now().UnixMilli()
 	}
 	run.schedule, _ = ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil

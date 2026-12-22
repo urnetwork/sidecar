@@ -183,17 +183,6 @@ func (self *sshDeviceIdentity) checkFollowed(ctx context.Context, check func() e
 	}
 }
 
-// Wait until this device has followed the newest configuration it was told of.
-// The answer is false where there was none to wait for, or it never came.
-func sshFollowConfig(ctx context.Context, client *ConfigClient, settings *SshSettings) bool {
-	if client == nil || settings == nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(ctx, settings.ConfigWaitTimeout)
-	defer cancel()
-	return client.waitHinted(ctx)
-}
-
 // Verify a presented device host key against its live row. Include the
 // selected device's id in a refusal so it cannot be mistaken for another.
 func (self *SshKeyRegistry) VerifyDeviceHostKey(deviceId Id, key ssh.PublicKey) error {
