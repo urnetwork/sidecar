@@ -21,10 +21,13 @@ type urRemovalRow struct {
 	plan             *mcp.HarnessRemoval
 }
 
-// A shell-safe instruction for a project that remains installed.
-func urProjectUninstallCommand(path string) string {
-	if strings.ContainsAny(path, " \t\n\r$'\"&();|<>`\\*?[]{}!#") {
+// A shell-safe instruction for a project that remains installed, its folder under the home as ~, which a shell
+// expands only outside quotes.
+func urProjectUninstallCommand(home, path string) string {
+	if strings.ContainsAny(path, " \t\n\r$'\"&();|<>`\\*?[]{}!#~") {
 		path = "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
+	} else {
+		path = urInstallPath(home, path)
 	}
 	return sidecar.HarnessSanitizeLine("cd " + path + " && ur uninstall --project")
 }
@@ -66,7 +69,7 @@ func urUninstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, hom
 				if list.notes == "" {
 					list.notes = "In projects, left as they are (committed files your team may share):\n"
 				}
-				list.notes += fmt.Sprintf("  %s  %s  %s\n", sidecar.HarnessSanitizeLine(urInstallPath(home, dir)), sidecar.HarnessSanitizeLine(seal.Harness), urProjectUninstallCommand(dir))
+				list.notes += fmt.Sprintf("  %s  %s  %s\n", sidecar.HarnessSanitizeLine(urInstallPath(home, dir)), sidecar.HarnessSanitizeLine(seal.Harness), urProjectUninstallCommand(home, dir))
 				continue
 			}
 		}

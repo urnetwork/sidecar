@@ -163,3 +163,17 @@ func TestUninstallChecklistGateway(t *testing.T) {
 		t.Fatal("missing manual revocation")
 	}
 }
+
+// A folder under the home reads as a person types it, and a folder a shell would misread is quoted whole.
+func TestUninstallProjectCommand(t *testing.T) {
+	for _, row := range []struct{ path, want string }{
+		{path: "/home/dana/src/billing-api", want: "cd ~/src/billing-api && ur uninstall --project"},
+		{path: "/srv/site", want: "cd /srv/site && ur uninstall --project"},
+		{path: "/home/dana/src/my site", want: "cd '/home/dana/src/my site' && ur uninstall --project"},
+		{path: "/home/dana/~old", want: "cd '/home/dana/~old' && ur uninstall --project"},
+	} {
+		if got := urProjectUninstallCommand("/home/dana", row.path); got != row.want {
+			t.Errorf("%s: %s, not %s", row.path, got, row.want)
+		}
+	}
+}
