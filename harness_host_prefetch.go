@@ -39,10 +39,10 @@ func (self *HarnessCall) prefetchBuild(ctx context.Context, container HarnessCon
 	root, ok := container.(harnessJobRoot)
 	if !ok || runtime.GOOS != "linux" || self.profile != HarnessProfileEnclave || self.planFirst ||
 		self.agent == nil || self.agent.profile != HarnessProfileEnclave || self.run == nil || self.agent.run != self.run ||
-		self.toolName != harnessToolBash || !harnessGoBuild(argv) || self.agent.harness.hosts == nil {
+		self.toolName != harnessToolBash || !harnessGoBuild(argv) || self.agent.harness.hostPool() == nil {
 		return noop
 	}
-	settings := self.agent.harness.hosts.settings
+	settings := self.agent.harness.hostPool().settings
 	if settings.PrefetchEntries <= 0 || settings.PrefetchBytes <= 0 || !self.agent.canPrefetch(ctx) ||
 		!slices.Contains(self.run.TaintReasons(), harnessContainerTaint) {
 		return noop

@@ -1,6 +1,6 @@
 // Relays the complete SSE frames from a TEE provider through an already open ComputeStream (§6.6). The provider's
-// ciphertext is opaque. The broker owns ur_usage and the stream's writer owns its keepalives. A buffered call's answer
-// (QD-1832) is read whole and carried as one e2e_buffered event (relayComputeInferBuffered).
+// ciphertext is opaque. The broker owns ur_usage and ur_provider_status, and the stream's writer owns its keepalives. A
+// buffered call's answer (QD-1832) is read whole and carried as one e2e_buffered event (relayComputeInferBuffered).
 package computeservice
 
 import (
@@ -12,11 +12,13 @@ import (
 	"io"
 )
 
-// The broker's settlement event (§6.6), and a buffered call's one answer event (QD-1832): identifiers of the TEE
-// stream's wire, which the device's client (the root's infer_tee_broker_client.go) reads.
+// The broker's settlement event (§6.6), a buffered call's one answer event (QD-1832), and the provider's status where it
+// refused the call (QD-1831: a 429 moves the device to its run's second instance): identifiers of the TEE stream's wire,
+// which the device's client (the root's infer_tee_broker_client.go) reads.
 const (
 	computeInferUsageEvent    = "ur_usage"
 	computeInferBufferedEvent = "e2e_buffered"
+	computeInferStatusEvent   = "ur_provider_status"
 )
 
 // The relay's framing contract for a policy-pinned codec.
@@ -30,7 +32,7 @@ const computeInferSseBom = "\xef\xbb\xbf"
 
 var (
 	errComputeInferFrameTooLarge  = errors.New("provider SSE frame exceeds its byte limit")
-	errComputeInferReservedEvent  = errors.New("provider SSE frame names the broker's usage event")
+	errComputeInferReservedEvent  = errors.New("provider SSE frame names an event of the broker's")
 	errComputeInferSseFormat      = errors.New("provider SSE must use LF endings and omit the leading BOM")
 	errComputeInferSseUnsupported = errors.New("unsupported provider SSE wire format")
 )
@@ -182,9 +184,11 @@ func (self *computeInferFrameReader) readFrame() ([]byte, error) {
 		if len(lineBytes) == 0 {
 			return frameBytes, nil
 		}
-		if value, ok := bytes.CutPrefix(lineBytes, []byte("event:")); ok &&
-			bytes.Equal(bytes.TrimPrefix(value, []byte(" ")), []byte(computeInferUsageEvent)) {
-			return nil, errComputeInferReservedEvent
+		if value, ok := bytes.CutPrefix(lineBytes, []byte("event:")); ok {
+			switch string(bytes.TrimPrefix(value, []byte(" "))) {
+			case computeInferUsageEvent, computeInferStatusEvent:
+				return nil, errComputeInferReservedEvent
+			}
 		}
 		lineStart = len(frameBytes)
 	}

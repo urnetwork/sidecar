@@ -11,17 +11,13 @@
 // host. A second registration of a name panics at start. The local profile is §7.5's local column: no bash, no host
 // path and no process (CO-6, IC-7); the enclave profile its enclave column, wired by HARN-M14-05.
 //
-// HarnessToolRegistry is one Harness's tools, built from the registrations at the registry's first read and never while
-// the Harness constructs: a Sidecar's Harness is one compute component, a component reaches another only at use
-// (compute_sidecar.go), and the constructors of web_fetch, listeners_list, harness_list and web_search each reach one.
-// Built with the Harness, the first three would be missing on every Sidecar. Safe for concurrent use.
+// HarnessToolRegistry is one Harness's tools, built from the registrations; safe for concurrent use once built.
 
 package sidecar
 
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -112,35 +108,23 @@ type harnessRegisteredTool struct {
 
 // One Harness's tools.
 type HarnessToolRegistry struct {
-	// builds nameTools at the first read; nil where a test gave the tools themselves
-	build     func() map[string]*harnessRegisteredTool
-	buildOnce sync.Once
-	// read through tools alone
+	// Constructs nameTools once, before its first read; nil for a registry of tools already built.
+	construct func()
 	nameTools map[string]*harnessRegisteredTool
 }
 
-// The registry of specs for harness, its tools built at its first read (the file header).
+// The registry of specs for harness: each tool constructed once, one whose constructor fails left out and logged, and
+// one whose feature is off left out quietly. They are constructed at the registry's first use. A Sidecar's Harness is
+// built among its other components, which none may reach until all are (compute_sidecar.go), and a tool's constructor
+// asks for the ones it stands on.
 func newHarnessToolRegistry(harness *Harness, specs map[string]*HarnessToolSpec) *HarnessToolRegistry {
-	specs = maps.Clone(specs)
-	return &HarnessToolRegistry{build: func() map[string]*harnessRegisteredTool {
-		return buildHarnessTools(harness, specs)
-	}}
+	registry := &HarnessToolRegistry{nameTools: map[string]*harnessRegisteredTool{}}
+	registry.construct = sync.OnceFunc(func() { registry.build(harness, specs) })
+	return registry
 }
 
-// The registry's tools by name, built by the first caller while any other waits.
-func (self *HarnessToolRegistry) tools() map[string]*harnessRegisteredTool {
-	self.buildOnce.Do(func() {
-		if self.build != nil {
-			self.nameTools = self.build()
-		}
-	})
-	return self.nameTools
-}
-
-// The tools of specs built for harness: each constructed once, one whose constructor fails left out and logged, and one
-// whose feature is off left out quietly.
-func buildHarnessTools(harness *Harness, specs map[string]*HarnessToolSpec) map[string]*harnessRegisteredTool {
-	nameTools := map[string]*harnessRegisteredTool{}
+// Constructs each of specs' tools for harness.
+func (self *HarnessToolRegistry) build(harness *Harness, specs map[string]*HarnessToolSpec) {
 	for name, spec := range specs {
 		tool, err := spec.New(harness)
 		if errors.Is(err, ErrHarnessToolOff) {
@@ -157,9 +141,16 @@ func buildHarnessTools(harness *Harness, specs map[string]*HarnessToolSpec) map[
 			built.Skill = source.toolSkill()
 			spec = &built
 		}
-		nameTools[name] = &harnessRegisteredTool{spec: spec, tool: tool}
+		self.nameTools[name] = &harnessRegisteredTool{spec: spec, tool: tool}
 	}
-	return nameTools
+}
+
+// The built tools, by name.
+func (self *HarnessToolRegistry) tools() map[string]*harnessRegisteredTool {
+	if self.construct != nil {
+		self.construct()
+	}
+	return self.nameTools
 }
 
 // The tool named name and its registration, where it serves profile; false otherwise, a tool registered for the other

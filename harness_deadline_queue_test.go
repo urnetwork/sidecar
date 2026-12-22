@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -27,9 +28,21 @@ func TestHarnessDeadlineBesideFirstPass(t *testing.T) {
 	}}
 	work.stateLock.Unlock()
 	reading := agent.deadlineSnapshot(now)
-	if _, err := agent.childPass([]string{"AUTH"}, nil, reading, now); err == nil {
-		t.Fatal("allowed later work beside a first-pass write to the same path")
+	if _, err := agent.childPass([]string{"AUTH"}, nil, reading, now); err == nil || !strings.Contains(err.Error(), "steps 1, 2 and 3 are open") {
+		t.Fatalf("later work beside a first-pass write to the same path: %v", err)
 	}
+	// a weak model keeps its own order until the first pass is past due
+	strength := agent.strength
+	agent.strength = HarnessStrengthWeak
+	if later, err := agent.childPass([]string{"auth"}, nil, reading, now); err != nil || !later {
+		t.Fatalf("a weak model's own order, later=%t err=%v", later, err)
+	}
+	late := reading
+	late.BehindMinutes = 1
+	if _, err := agent.childPass([]string{"auth"}, nil, late, now); err == nil || !strings.Contains(err.Error(), "the first pass is due") {
+		t.Fatalf("a weak model's later work past the first pass's time: %v", err)
+	}
+	agent.strength = strength
 	if later, err := agent.childPass([]string{"docs"}, nil, reading, now); err != nil || !later {
 		t.Fatalf("independent docs, later=%t err=%v", later, err)
 	}

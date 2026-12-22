@@ -241,7 +241,8 @@ type FakeGitRequest struct {
 	Header       http.Header
 	// An API call's body, cut at LoggedBodyMaxByteCount; a push's is in Pushes.
 	Body string
-	// What the fake took it for, "pulls.create" or "git.push"; empty where it serves no such call.
+	// What the fake took it for, "pulls.create" or "git.push"; empty where it serves no such call. "git.probe" is a git
+	// client asking whether it may push or fetch before it sends more than one buffer holds.
 	Operation string
 	// owner/name, empty for a call on none or one the host doesn't hold.
 	Repository string
@@ -254,9 +255,9 @@ type FakeGitRequest struct {
 	Applied bool
 }
 
-// Whether the request can only read: a GET or HEAD, or a fetch's negotiation.
+// Whether the request can only read: a GET or HEAD, a fetch's negotiation or a probe.
 func (self *FakeGitRequest) Reads() bool {
-	return self.Method == http.MethodGet || self.Method == http.MethodHead || self.Operation == "git.fetch"
+	return self.Method == http.MethodGet || self.Method == http.MethodHead || self.Operation == "git.fetch" || self.Operation == "git.probe"
 }
 
 // One ref a push named, or an API call moved, and what came of it.
@@ -315,6 +316,8 @@ type FakeGitHost struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	jobGroup sync.WaitGroup
+	// the requests still served
+	requestGroup sync.WaitGroup
 
 	stateLock      sync.Mutex
 	closed         bool
@@ -439,7 +442,8 @@ func (self *FakeGitHost) addSite(args *FakeGitSite, hosts map[string]bool) error
 	return nil
 }
 
-// Drops every hold, ends the CI jobs still running and joins them, stops the listeners, and removes the folder it made.
+// Drops every hold, ends the CI jobs still running, stops the listeners, joins the jobs and the requests still served,
+// and removes the folder it made.
 func (self *FakeGitHost) Close() {
 	faults, closed := func() ([]*FakeGitFault, bool) {
 		self.stateLock.Lock()
@@ -460,6 +464,7 @@ func (self *FakeGitHost) Close() {
 		self.reach.close()
 	}
 	self.https.close()
+	self.requestGroup.Wait()
 	if self.ownsDir {
 		os.RemoveAll(self.dir)
 	}
@@ -686,6 +691,14 @@ func (self *FakeGitHost) keep(err error) {
 	self.kept = append(self.kept, err)
 }
 
+// A failure of the fake's own as the caller sees it, kept for Err unless it came of the caller leaving.
+func (self *FakeGitHost) fail(ctx context.Context, err error) *FakeGitRefusal {
+	if ctx.Err() == nil {
+		self.keep(err)
+	}
+	return fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+}
+
 // What a fault does to a request it matches (identifiers).
 type FakeGitFaultKind string
 
@@ -699,7 +712,8 @@ const (
 	// Holds the request before it takes effect, or its answer after, until Release or Drop.
 	FakeGitFaultHoldBefore FakeGitFaultKind = "hold_before"
 	FakeGitFaultHoldAfter  FakeGitFaultKind = "hold_after"
-	// Sends the answer's first CutByteCount body bytes, then closes the connection.
+	// Sends the answer's first CutByteCount body bytes, then closes the connection. An answer no longer than that goes
+	// out whole and isn't counted.
 	FakeGitFaultCut FakeGitFaultKind = "cut"
 )
 
@@ -842,7 +856,7 @@ func (self *FakeGitFault) matchesWithLock(request *FakeGitRequest) bool {
 		(self.PathContains == "" || strings.Contains(request.Path, self.PathContains))
 }
 
-// The fault request takes, counted where it acts: the first armed that matches it.
+// The fault request takes: the first armed that matches it. It is counted here, but a cut where it is made.
 func (self *FakeGitHost) takeFault(request *FakeGitRequest) *FakeGitFault {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -854,10 +868,23 @@ func (self *FakeGitHost) takeFault(request *FakeGitRequest) *FakeGitFault {
 		if fault.matchedCount <= fault.SkipCount {
 			continue
 		}
-		fault.acted = append(fault.acted, request.Index)
+		if fault.Kind != FakeGitFaultCut {
+			fault.acted = append(fault.acted, request.Index)
+		}
 		return fault
 	}
 	return nil
+}
+
+// Counts a cut as it is made; false once the fault has made all it may.
+func (self *FakeGitFault) cuts(request *FakeGitRequest) bool {
+	self.host.stateLock.Lock()
+	defer self.host.stateLock.Unlock()
+	if self.removed || 0 < self.Count && self.Count <= len(self.acted) {
+		return false
+	}
+	self.acted = append(self.acted, request.Index)
+	return true
 }
 
 // Closes the connection with no answer, or cuts the one going out.
@@ -905,8 +932,8 @@ func (self *fakeGitWriter) Write(body []byte) (int, error) {
 		self.WriteHeader(http.StatusOK)
 	}
 	if self.fault != nil && self.fault.Kind == FakeGitFaultCut {
-		if left := self.fault.CutByteCount - self.sentCount; left <= int64(len(body)) {
-			self.ResponseWriter.Write(body[:max(left, 0)])
+		if left := max(self.fault.CutByteCount-self.sentCount, 0); left < int64(len(body)) && self.fault.cuts(self.request) {
+			self.ResponseWriter.Write(body[:left])
 			self.Flush()
 			fakeGitDropConnection()
 		}
@@ -956,14 +983,24 @@ func (self *FakeGitHost) front(site *FakeGitSite, host string) http.Handler {
 			RawQuery:     r.URL.RawQuery,
 			Header:       r.Header.Clone(),
 		}
-		func() {
+		if !func() bool {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			if self.closed {
+				return false
+			}
+			self.requestGroup.Add(1)
 			request.Index = len(self.requests)
 			self.requests = append(self.requests, request)
-		}()
+			return true
+		}() {
+			fakeGitDropConnection()
+		}
+		defer self.requestGroup.Done()
 		writer := &fakeGitWriter{ResponseWriter: w, host: self, request: request, ctx: r.Context()}
 		mux.ServeHTTP(writer, r.WithContext(context.WithValue(r.Context(), fakeGitRequestKey{}, request)))
+		// an answer of nothing at all has a status and a fault's turn too
+		writer.WriteHeader(http.StatusOK)
 	})
 }
 

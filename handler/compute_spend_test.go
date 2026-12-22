@@ -609,6 +609,10 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 		UpdateTime:       time.Date(2026, time.November, 24, 13, 30, 0, 0, time.UTC),
 		AtRiskEnclaveIds: []operator.Id{testComputeReadId(0x2e)},
 		IndexerDaysLeft:  &days,
+		// a cpu-1's next 30 days, wanted three days before its month ends (§48.13, TIER-10)
+		MonthsDue: []*controller.ComputeMonthDue{{
+			EnclaveId: testComputeReadId(0x2e), NeedNanoUsd: 4_320_000_000, PeriodEnd: time.Date(2026, time.November, 27, 13, 30, 0, 0, time.UTC),
+		}},
 		// 120 GB held: 5.92 credits set aside for retention (§48.11, TIER-29)
 		StorageReserve:   &controller.ComputeStorageReserveState{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
 		CreditExpireTime: &creditExpire,
@@ -628,9 +632,9 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 		computeChargeBodyOf(&model.ComputeCharge{
 			ChargeId: testComputeReadId(0x31), Kind: model.ComputeChargeKindInference, SubjectRef: testComputeReadId(0x41),
 			SidecarId: testComputeReadId(0x51), AgentId: &agent, MemberId: &member, CatalogId: &modelId, Provider: 1,
-			Units: model.ComputeUnits{InputTokens: 1200, OutputTokens: 300, CachedTokens: 40, CacheWriteTokens: 300, CacheWriteLongTokens: 100},
+			Units:         model.ComputeUnits{InputTokens: 1200, OutputTokens: 300, CachedTokens: 40, CacheWriteTokens: 300, CacheWriteLongTokens: 100},
 			AmountNanoUsd: 25_000_000,
-			StartTime: start, EndTime: start.Add(4 * time.Second), SettleTime: start.Add(5 * time.Second),
+			StartTime:     start, EndTime: start.Add(4 * time.Second), SettleTime: start.Add(5 * time.Second),
 		}),
 		// a direct call charged $2.40, $2.15 of it past its $0.25 budget reservation (QD-1678, QD-1713), its times its
 		// minutes
@@ -653,6 +657,7 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 
 	expire := testComputeReadDay(20)
 	lapsed := int64(400_000_000)
+	reserveEnd, reserveStop, returned := testComputeReadDay(5).Add(30*24*time.Hour), testComputeReadDay(16), int64(2_500_000_000)
 	statement := ComputeStatementAnswerOf(testComputeReadDay(1), []*model.ComputeChargeDay{
 		{Day: testComputeReadDay(3), Kind: model.ComputeChargeKindInference, SidecarId: testComputeReadId(0x51), AgentId: &agent,
 			CatalogId: &modelId, MemberId: &member, Provider: 1, Units: model.ComputeUnits{InputTokens: 12000, OutputTokens: 3000, CacheWriteTokens: 900},
@@ -664,6 +669,10 @@ func TestComputeBalanceChargesAndStatementMatchTheirGoldens(t *testing.T) {
 		{LotId: testComputeReadId(0x62), Kind: model.ComputeLotKindPromotion, Market: model.ComputeMarketPromotion, MarketRef: "redemption",
 			AmountNanoUsd: 5_000_000_000, RemainingNanoUsd: 0, CreateTime: testComputeReadDay(2).Add(-28 * 24 * time.Hour),
 			ExpireTime: &expire, LapsedNanoUsd: &lapsed},
+	}, []*model.ComputeReserve{
+		{ReserveId: testComputeReadId(0x71), Kind: model.ComputeReserveKindEnclaveMonth, EnclaveId: &enclave, PeriodStart: testComputeReadDay(5),
+			PeriodEnd: &reserveEnd, AmountNanoUsd: 4_000_000_000, DrawnNanoUsd: 1_500_000_000, ReturnedNanoUsd: &returned, EndTime: &reserveStop,
+			Source: model.ComputeReserveSourcePerson, Renew: true},
 	})
 	testComputeReadGolden(t, "statement", statement)
 	// no market reference reaches the answer

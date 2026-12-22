@@ -578,6 +578,7 @@ type computeHarnessHost struct {
 var (
 	_ ComputeToolHost     = (*computeHarnessHost)(nil)
 	_ HarnessPurchases    = (*computeHarnessHost)(nil)
+	_ HarnessPlans        = (*computeHarnessHost)(nil)
 	_ HarnessBudgetRaiser = (*computeHarnessHost)(nil)
 )
 
@@ -619,6 +620,19 @@ func (self *computeHarnessHost) MayBuy(ctx context.Context) (bool, string, error
 		return true, "", nil
 	}
 	return false, computeWhoMayBuy, nil
+}
+
+// What the next plan adds for a remote model call the balance could not cover. See HarnessPlans.
+func (self *computeHarnessHost) PlanLine(ctx context.Context) (string, error) {
+	client, err := self.sidecar.ComputeClient()
+	if err != nil {
+		return "", err
+	}
+	tiers, err := client.Tiers(ctx)
+	if err != nil {
+		return "", err
+	}
+	return tiers.PlanLine(ComputeAction{Action: ComputeActionModel, Reason: InferQuotaReasonBalance}), nil
 }
 
 // The failure choice's "raise the budget" (§7.4): kind 21 for the period that ran out, at the settings' multiple of

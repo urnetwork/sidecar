@@ -95,6 +95,20 @@ func TestDaemonTeamReadScopeAnswersTheSignedRoleAndPin(t *testing.T) {
 	}
 }
 
+// The hosted network of a daemon, which has no member replica, answers its member's role.
+func TestDaemonTeamReadScopeAnswersOnAHostedNetwork(t *testing.T) {
+	core, _, net, scope := newTestDaemonMemberTeamScope(t)
+	testDaemonTeamReadLifecycle(core, SidecarStateOnline)
+	value, err := DaemonTeamReadScopeMethod().Handler(t.Context(), testDaemonTeamReadCall(t, core, testDaemonTeamReadParams(core, net.ownerMemberId)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, ok := value.(*daemonTeamReadReply)
+	if !ok || reply.Role != bridge.MemberRole_MEMBER_ROLE_OWNER || reply.Chain != hex.EncodeToString(scope.state.Pin().GetChain()) {
+		t.Fatalf("the reply was %#v", value)
+	}
+}
+
 // Every call that does not select exactly the enrolled identity's own member, from a person's control session on an
 // Online or Offline core, is refused with nothing in its answer. The same call unchanged answers, so each refusal is the
 // change's own.
