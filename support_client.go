@@ -418,18 +418,52 @@ func (self *SupportClient) PersonKey() (*SupportPersonKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &SupportPersonKey{Agents: state.PersonKey.Agents, AgentLogs: state.PersonKey.AgentLogs}, nil
+	return self.personKey(self.ctx)
 }
 
-// Writes the person's support key: only from their own act, in an app's UI or confirmed on /dev/tty with no harness
-// process among its caller's ancestors, which the surface checks before it calls. The state watch reads it again.
+// The key as the person last set it on any device of theirs, and as this device last read it while their vault cannot be
+// read: a switch they turned off elsewhere is kept here for a start with the vault away.
+func (self *SupportClient) personKey(ctx context.Context) (*SupportPersonKey, error) {
+	kept := *state.PersonKey
+	source := self.currentSources().Person
+	if source == nil {
+		return &kept, nil
+	}
+	readCtx, cancel := context.WithTimeout(ctx, self.settings.PersonKeyTimeout)
+	defer cancel()
+	key, err := source.SupportPerson(readCtx)
+	if err != nil || key == nil {
+		return &kept, nil
+	}
+	if *key != kept {
+		if err := self.keepPersonKey(key); err != nil {
+			return nil, err
+		}
+	}
+	return key, nil
+}
+
+// Writes the person's support key for all of their devices: only from their own act, in an app's UI or confirmed on
+// /dev/tty with no harness process among its caller's ancestors, which the surface checks before it calls. An error
+// changed nothing. The state watch reads it again.
 func (self *SupportClient) SetPersonKey(key *SupportPersonKey) error {
-	err := self.changeState(func(state *supportState) error {
+	defer self.markState()
+	if source := self.currentSources().Person; source != nil {
+		ctx, cancel := context.WithTimeout(self.ctx, self.settings.PersonKeyTimeout)
+		defer cancel()
+		if err := source.SetSupportPerson(ctx, key); err != nil {
+			return err
+		}
+	}
+	return self.keepPersonKey(key)
+}
+
+// Keeps key in this device's state.
+func (self *SupportClient) keepPersonKey(key *SupportPersonKey) error {
+	return self.changeState(func(state *supportState) error {
 		state.PersonKey = &SupportPersonKey{Agents: key.Agents, AgentLogs: key.AgentLogs}
 		return nil
 	})
-	self.markState()
-	return err
 }
 
 // A refusal of an agent's or the person's message, recorded in the support log by its code and never its text.

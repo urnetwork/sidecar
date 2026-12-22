@@ -49,6 +49,8 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 			// CTRUST's acknowledgments of support:urnetwork (disclosure_check.go)
 			Disclosures: &computeDisclosureSupportSource{sidecar: sidecar},
 			Network:     &computeNetworkSupportSource{sidecar: sidecar},
+			// the person's switches, one key for all of their devices (support_sources_person.go)
+			Person: &memberSupportPersonSource{sidecar: sidecar},
 			// the feedback audience's token from this Sidecar's exchange, for the line's host (SUP-M13-08)
 			Tokens: newSidecarSupportTokenSource(sidecar, policy),
 		},
@@ -56,12 +58,12 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	// listed as AddComponent lists one, without its wake, as the compute client's is: the client constructs before the
-	// run loop's first pass, which attaches every listed component (compute_sidecar.go). With the release's switch off
 	if client.settings.ServiceEnabled {
 		// what support did to an agent's item, in the agent's inbox (agents_support.go)
 		client.stopNotices = SupportNotices(sidecar.AgentsClient, client, client.settings.NoticeQueueMaxCount)
 	}
+	// listed as AddComponent lists one, without its wake, as the compute client's is: the client constructs before the
+	// run loop's first pass, which attaches every listed component (compute_sidecar.go). With the release's switch off
 	// the topic stays dark with the rest of the skill, holding no subscription
 	leg, ok := sidecar.leg.(*sidecarConnectLeg)
 	if !ok || !client.settings.ServiceEnabled {

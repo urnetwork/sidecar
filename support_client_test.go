@@ -165,6 +165,10 @@ func (self *testSupportService) eventStream(writer http.ResponseWriter, request 
 	self.stateLock.Lock()
 	events, scope := slices.Clone(self.events), self.eventsScope
 	self.stateLock.Unlock()
+	if scope != "" && request.URL.Query().Get("scope") != scope {
+		http.Error(writer, `{"error":"scope_required"}`, http.StatusForbidden)
+		return
+	}
 	cursor := request.URL.Query().Get("cursor")
 	writer.Header().Set("Content-Type", "text/event-stream")
 	for _, event := range events {
@@ -557,6 +561,95 @@ func TestSupportNetworkAndPersonSwitchesOnlyNarrow(t *testing.T) {
 	}
 	if _, err := world.send(world.harnessArgs("hello", testSupportCleanRun("call-4"))); SupportRefusalOf(err) != SupportRefusalSupportOff {
 		t.Fatalf("the person's agents switch: %v", err)
+	}
+}
+
+// A person's harness config as two devices of theirs read it.
+type testSupportPerson struct {
+	stateLock sync.Mutex
+	key       *SupportPersonKey
+	err       error
+}
+
+func (self *testSupportPerson) SupportPerson(context.Context) (*SupportPersonKey, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.key == nil || self.err != nil {
+		return nil, self.err
+	}
+	key := *self.key
+	return &key, nil
+}
+
+func (self *testSupportPerson) SetSupportPerson(_ context.Context, key *SupportPersonKey) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.err != nil {
+		return self.err
+	}
+	kept := *key
+	self.key = &kept
+	return nil
+}
+
+func (self *testSupportPerson) setErr(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.err = err
+}
+
+// Turning agents off on one device stops the agents of every device of the person's, one whose vault is away since
+// included; a change the vault did not take changed nothing.
+func TestSupportPersonSwitchHoldsOnEveryDevice(t *testing.T) {
+	person := &testSupportPerson{}
+	phone, laptop := newTestSupportWorld(t), newTestSupportWorld(t)
+	for _, world := range []*testSupportWorld{phone, laptop} {
+		sources := *world.client.currentSources().SupportSources
+		sources.Person = person
+		world.client.SetSources(&sources)
+	}
+	if _, err := laptop.send(laptop.harnessArgs("the build failed", testSupportCleanRun("call-1"))); err != nil {
+		t.Fatalf("before the person set anything: %v", err)
+	}
+	if err := phone.client.SetPersonKey(&SupportPersonKey{Agents: false, AgentLogs: true}); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(when string, callId string) {
+		t.Helper()
+		if _, err := laptop.send(laptop.harnessArgs("the build failed", testSupportCleanRun(callId))); SupportRefusalOf(err) != SupportRefusalSupportOff {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if settings, err := laptop.client.PersonSettings(); err != nil || settings.Agents {
+			t.Fatalf("%s the laptop shows %+v, %v", when, settings, err)
+		}
+	}
+	refused("once the phone turned agents off", "call-2")
+	away := errors.New("the vault is away")
+	person.setErr(away)
+	refused("with the vault away", "call-3")
+	if err := phone.client.SetPersonKey(&SupportPersonKey{Agents: true, AgentLogs: true}); !errors.Is(err, away) {
+		t.Fatalf("a change the vault did not take: %v", err)
+	}
+	if key, err := phone.client.PersonKey(); err != nil || key.Agents {
+		t.Fatalf("after it the phone reads %+v, %v", key, err)
+	}
+}
+
+// The key as a harness config holds it: a member left out is on, and one of another type refuses the whole key.
+func TestSupportPersonKeyParses(t *testing.T) {
+	for value, want := range map[string]*SupportPersonKey{
+		`{}`:                                    {Agents: true, AgentLogs: true},
+		`{"agents":false}`:                      {Agents: false, AgentLogs: true},
+		`{"agents":true,"agent_logs":false}`:    {Agents: true, AgentLogs: false},
+		`null`:                                  nil,
+		`"off"`:                                 nil,
+		`{"agents":"off"}`:                      nil,
+		`{"agents":false,"support_mail":"yes"}`: nil,
+	} {
+		key, err := parseSupportPersonKey([]byte(value))
+		if (want == nil) != (err != nil) || want != nil && *key != *want {
+			t.Errorf("%s: %+v, %v", value, key, err)
+		}
 	}
 }
 
