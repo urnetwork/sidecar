@@ -522,7 +522,8 @@ func (self *testEnclaveFirstIntervalRedis) RunScript(ctx context.Context, script
 		}
 		values = []string{"taken", "0", strconv.FormatInt(self.now.UnixMilli(), 10), args[2]}
 		if self.holdRefused {
-			values = []string{"held", "1000", "0", "0"}
+			// open holds stand in the way: a lost projection's retry time is another, and is rebuilt (D-BAL-13)
+			values = []string{"held", strconv.FormatInt(model.DefaultComputeLedgerSettings().HeldRetry.Milliseconds(), 10), "0", "0"}
 		}
 	case "compute-confirm-interval":
 		values = []string{"confirmed"}
