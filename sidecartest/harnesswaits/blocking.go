@@ -69,6 +69,7 @@ var Exceptions = map[string]string{
 	"harness_pressure.go:close:self.workers.Wait()":                            "Join the interrupted local memory monitor before releasing its operating system handles.",
 	"harness_thread.go:close:<-monitor.done":                                   "Join the folder monitor after cancellation during teardown.",
 	"harness_thread.go:close:self.openings.Wait()":                             "Join the canceled reads of starts' open threads during teardown.",
+	"harness_thread.go:close:self.kept.Wait()":                                 "Join the canceled saves of closed runs' workspaces during teardown.",
 	"agents_work_activity.go:relayInferenceWork:range events":                  "Relay the provider or summary stream until its terminal receipt.",
 	"agents_work_activity.go:relayInferenceWork:relay.Wait()":                  "Join the provider or summary stream before reading the terminal receipt.",
 	"harness_turn.go:call:stream.waitingCalls.Wait()":                          "Join K-20 event publications after receiving the response.",
