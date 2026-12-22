@@ -889,6 +889,10 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 		if err := adapter.Delete(ctx, resources); err != nil {
 			return err
 		}
+	} else if partial, ok := adapter.(CloudPartialStackDeleter); ok {
+		if err := partial.DeletePartialStack(ctx, stackId, record.Region); err != nil {
+			return err
+		}
 	}
 	if err := self.args.Keyring.Delete(stackId); err != nil {
 		return err

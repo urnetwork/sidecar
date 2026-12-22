@@ -129,6 +129,13 @@ type CloudVmDeleter interface {
 	DeleteVm(ctx context.Context, stack *CloudStackResources) error
 }
 
+// An adapter whose create makes a stack in parts, so one the cloud refused half way, for its quota or its billing, has
+// left some: GCP's network, disk and identities, the disk billed. It deletes them where no VM of the stack is found,
+// each already gone counting as deleted (DESIGN-UI CL6's "Delete what was made").
+type CloudPartialStackDeleter interface {
+	DeletePartialStack(ctx context.Context, stackId Id, region string) error
+}
+
 // A place the setup sign-in lets a stack go: a GCP project, and whether billing is on there, nil where it was not read.
 type CloudProject struct {
 	Id             string `json:"id"`
