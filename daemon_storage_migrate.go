@@ -80,7 +80,7 @@ const (
 // The refusals' messages. None names an id or a path (I-13).
 const (
 	daemonStorageRefusedExportHosted   = "a hosted network's store is URnetwork's: exporting it is not built"
-	daemonStorageRefusedExportHolder   = "only the device that holds the store exports it"
+	daemonStorageRefusedExportHolder   = "only the device that holds an island's store exports it"
 	daemonStorageRefusedExportElse     = "an export of this network is running into another folder"
 	daemonStorageRefusedImportNotBuilt = "the export checked whole, but importing it as a migration source is not built yet"
 	daemonStorageRefusedDone           = "the migration has ended"
@@ -1114,12 +1114,13 @@ func (self *daemonStorageJobs) startExport(running *Sidecar, networkId Id, dir s
 		return self.exportReply(networkId)
 	}
 	self.stateLock.Unlock()
-	// only the holder writes the export: refused at once, before any job
+	// the network's store another device holds is read through its holder, which judges this device; a hosted store and
+	// another device's island have no export here, refused at once, before any job
 	state := running.StorageStatus()
 	switch {
 	case state.Mode == string(StorageModeHosted):
 		return &DaemonStorageExportReply{Refusal: &DaemonStorageRefusal{Code: StorageRefusalRefused, Message: daemonStorageRefusedExportHosted}}
-	case !state.HolderThis:
+	case !state.HolderThis && state.Mode != string(StorageModeNetwork):
 		return &DaemonStorageExportReply{Refusal: &DaemonStorageRefusal{Code: StorageRefusalNotDriver, Message: daemonStorageRefusedExportHolder}}
 	}
 	folder, err := self.newFolder(dir)
