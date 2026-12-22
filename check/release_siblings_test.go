@@ -20,6 +20,7 @@ import (
 	"testing"
 )
 
+// The modules a release shares with this checkout.
 const (
 	asmModulePath      = "github.com/segmentio/asm"
 	protobufModulePath = "google.golang.org/protobuf"
@@ -140,6 +141,8 @@ func (self *fixture) moduleDirectories(released bool) map[string]string {
 	}
 }
 
+// MERGE-4 step 1: the checkout, its CLI and a simulated release take the shared modules from the same place, and one
+// planted difference in the release is named.
 func TestTheReleaseResolvesTheSameSiblings(t *testing.T) {
 	fixture := newShippedModulesFixture(t)
 	failFindings(t, "development modules", sharedModuleFindings(fixture.moduleDirectories(false), "", fixture.directory))
