@@ -109,13 +109,17 @@ func (self *sshEnclaveInstance) checkSponsorSettings(settings *EnclaveDaemonSpon
 // Inference can read the two settings covered by the current sponsor.
 // The role supplies no member store and exposes no write operation.
 func (self *enclaveHarnessRole) sponsorConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	var readSettings func(context.Context) (*MemberHarnessConfigRead, error)
 	self.stateLock.Lock()
 	service := self.active
+	if service != nil {
+		readSettings = service.read
+	}
 	self.stateLock.Unlock()
-	if service == nil || service.read == nil || service.ctx.Err() != nil || ctx.Err() != nil {
+	if readSettings == nil || service.ctx.Err() != nil || ctx.Err() != nil {
 		return nil, ErrHarnessConfigUnavailable
 	}
-	read, err := service.read(ctx)
+	read, err := readSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
