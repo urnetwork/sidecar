@@ -30,6 +30,8 @@ type mirrorHostWorld struct {
 	stateLock sync.Mutex
 	repoIds   []sidecar.Id
 	fate      sidecar.EvsMirrorFate
+	// When each round read the plan, on the world's clock: a round's first act, so its place here is its count.
+	begunAt []time.Time
 }
 
 func newMirrorHostWorld(t *testing.T, world *epochWorld, device *epochDevice) *mirrorHostWorld {
@@ -41,6 +43,7 @@ func newMirrorHostWorld(t *testing.T, world *epochWorld, device *epochDevice) *m
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			fate := self.fate
+			self.begunAt = append(self.begunAt, world.clock.Now())
 			return &sidecar.EvsMirrorHostPlan{RepoIds: self.repoIds, Fate: func(repoId sidecar.Id) sidecar.EvsMirrorFate { return fate }}
 		},
 		Clock: world.clock,
@@ -77,12 +80,23 @@ func (self *mirrorHostWorld) awaitRound(past int) {
 	}
 }
 
-// Moves the world's clock on and waits for the round it brings.
+// Moves the world's clock on and waits until a round that began after the move has ended. A change of the mirror's own
+// lease can wake the host as the clock moves, and the round it brings began before the move.
 func (self *mirrorHostWorld) advance(timeout time.Duration) {
 	self.t.Helper()
-	count, _ := self.host.Rounds()
 	self.world.clock.Advance(timeout)
-	self.awaitRound(count)
+	moved := self.world.clock.Now()
+	for past := 0; ; past += 1 {
+		self.awaitRound(past)
+		begunAt := func() time.Time {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.begunAt[past]
+		}()
+		if !begunAt.Before(moved) {
+			return
+		}
+	}
 }
 
 // The version the device's sealed store holds of the repo's main ref, 0 for none.
