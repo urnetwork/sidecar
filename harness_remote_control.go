@@ -267,6 +267,13 @@ func (self *harnessRemoteControlView) read() ([]json.RawMessage, error) {
 	return events, nil
 }
 
+// The surface learns only that an attach was refused, and this device's log why.
+func (self *HarnessRemoteControl) notAttached(name, why string, err error) {
+	if self.core.log != nil {
+		self.core.log.Infof("[harness]a session on %s was not attached, %s: %v", name, why, err)
+	}
+}
+
 // Acquire a current authorized view. A session attach returns the actual
 // agent id, verified against the selected session. A plain management
 // login never opens an editor or authorizes a different session.
@@ -324,6 +331,9 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			link, err = self.core.OpenHarnessManagement(life, p.Harness)
 		}
 		if err != nil {
+			if session != (Id{}) {
+				self.notAttached(name, "the host was not reached", err)
+			}
 			interrupted()
 			cancel()
 			return nil, err
@@ -349,6 +359,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			view.session, err = self.core.AttachRemoteHarness(life, p.Harness, session)
 		}
 		if err != nil {
+			self.notAttached(name, "it was not opened", err)
 			return nil, err
 		}
 		if joining != sshJoinLink(view.session.codec.link, session) {
@@ -356,6 +367,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 		}
 		row, err := view.session.SessionAgent(ctx)
 		if err != nil || row == nil || row.Run != session || pack != nil && (!pack.matches(*row) || pack.current(ctx) != nil) {
+			self.notAttached(name, "its agent was not named", errors.Join(err, view.session.codec.endedErr()))
 			return nil, ErrHarnessRpcRefused
 		}
 		view.attached = row.Id
