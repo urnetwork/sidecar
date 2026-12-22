@@ -49,7 +49,9 @@ func (self *templateTestDelivery) scheduled(t *testing.T, mode string) (*Program
 	work := &templateDeliverTestWorkspace{repository: self.repository, templatePrivateWorkspace: templatePrivateWorkspace{templateTestRunWork: tools,
 		scope: scope, base: ProgramTemplateRunBase{Scope: scope, Files: maps.Clone(self.files)}}}
 	repo := &ProgramTemplateRepository{Files: maps.Clone(self.files), RunnerId: scope.RunnerId, Model: scope.Model, Base: scope.Base,
-		OpenChecks: func(ctx context.Context, got ProgramTemplateRunScope) (ProgramTemplateRunWorkspace, error) { return work, ctx.Err() }}
+		OpenChecks: func(ctx context.Context, got ProgramTemplateRunScope) (ProgramTemplateRunWorkspace, error) {
+			return work, ctx.Err()
+		}}
 	start.delivery = self.run()
 	start.delivery.words = templateDeliveryWords{name: program.Name, version: run.template.Version, sha256: run.template.Sha256, why: run.template.Why}
 	asked := len(self.host.asked)
