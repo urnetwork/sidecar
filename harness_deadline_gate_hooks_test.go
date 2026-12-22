@@ -475,6 +475,9 @@ func TestHarnessDeadlineLaterItemAddsTests(t *testing.T) {
 		{name: "conftest.py", text: "collect_ignore = [\"test_login.py\"]\n", kept: false},
 		{name: "pytest.ini", text: "[pytest]\ntestpaths = none\n", kept: false},
 		{name: "auth/go.mod", text: "module example.com/auth\n", kept: false},
+		{name: "docs/config.toml", text: "limit = 3\n", kept: true},
+		{name: ".cargo/config.toml", text: "[target.'cfg(unix)']\nrunner = \"true\"\n", kept: false},
+		{name: "__mocks__/session.js", text: "module.exports = {}\n", kept: false},
 	} {
 		if err := agent.openCheckout(ctx); err != nil {
 			t.Fatal(err)

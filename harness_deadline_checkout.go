@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -56,8 +55,9 @@ g write-tree`
 // The files a repository's tests live in, by the names their runners look for.
 const harnessCheckoutTests = ` -- ':(glob,icase)**/*_test.go' ':(glob,icase)**/test_*' ':(glob,icase)**/*.test.*' ':(glob,icase)**/*.spec.*' ':(glob,icase)**/tests/**' ':(glob,icase)**/conftest.py'`
 
-// Files that tell a test runner what to run and how. An added one can leave the original tests out.
-var harnessRunnerFile = regexp.MustCompile(`(?i)^(?:\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|go\.(?:mod|work)|(?:gnu)?makefile|\.mocharc\..+|(?:cypress|jest|karma|playwright|vitest)\.config\..+)$`)
+// Files that tell a test runner what to run and how, and jest's stand-ins for the packages the tests import. An added one
+// can leave the original tests out, or change what they test.
+var harnessRunnerFile = regexp.MustCompile(`(?i)(?:^|/)(?:\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|go\.(?:mod|work)|(?:gnu)?makefile|\.cargo/config(?:\.toml)?|\.mocharc\..+|(?:ava|cypress|jest|karma|playwright|vitest)\.config\..+|__mocks__/.+)$`)
 
 // Accept one complete object identifier, never a revision expression.
 func harnessCheckoutOid(raw string) (string, error) {
@@ -256,7 +256,7 @@ func (self *harnessAgent) checkoutSlice(ctx context.Context) bool {
 		return false
 	}
 	// a test the item adds counts beside the originals, so one that could answer for them is offered instead
-	if harnessRunnerFile.MatchString(path.Base(name)) {
+	if harnessRunnerFile.MatchString(name) {
 		return false
 	}
 	if harnessProtectedTest(name) {
