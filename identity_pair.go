@@ -124,6 +124,9 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	if self.instance == nil || self.sidecarApi == nil {
 		return 0, ErrSidecarClosed
 	}
+	if err := self.awaitUnlockReconciled(ctx); err != nil {
+		return 0, err
+	}
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	if err := self.checkPairable(); err != nil {
