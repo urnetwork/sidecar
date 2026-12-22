@@ -104,6 +104,8 @@ type sidecarApprovalRecord struct {
 	IdentityPublicKey []byte                 `json:"identity_public_key,omitempty"`
 	Capabilities      uint32                 `json:"capabilities,omitempty"`
 	Browser           *BrowserAdmissionTerms `json:"browser,omitempty"`
+	// the invite the device's join verified under, for one this device issued
+	InviteId *Id `json:"invite_id,omitempty"`
 }
 
 // The persisted record.

@@ -14,6 +14,9 @@ const (
 	RedactionsDaemonMethodPreview = "redactions.preview"
 	RedactionsDaemonMethodRedact  = "redactions.redact"
 	RedactionsDaemonMethodDisplay = "redactions.display"
+	RedactionsDaemonMethodStores  = "redactions.stores"
+	// the person's answer for the stores named, this time only
+	RedactionsDaemonMethodStoresRedact = "redactions.stores.redact"
 )
 
 // A tagged sidecar holds no person's list.

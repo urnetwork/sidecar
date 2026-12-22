@@ -116,6 +116,9 @@ type computeLowTracker struct {
 	state   ComputeAccountState
 	version uint64
 	notice  *ComputeLowNotice
+	// The newest suspension the reads saw, nil for none, and the last read at any other state.
+	suspension  *EnclaveAccountSuspension
+	unsuspended time.Time
 }
 
 // The notice a read of balance at now raises, or nil: a read older than the newest applied, one at the same state, or
@@ -133,6 +136,16 @@ func (self *computeLowTracker) apply(balance *ComputeBalance, now time.Time) *Co
 	self.known = true
 	self.state = balance.State
 	self.version = balance.Version
+	if balance.State == ComputeAccountStateSuspended {
+		if !known || previous != ComputeAccountStateSuspended {
+			self.suspension = &EnclaveAccountSuspension{After: self.unsuspended}
+		}
+	} else {
+		if known && previous == ComputeAccountStateSuspended {
+			self.suspension.Until = now
+		}
+		self.unsuspended = now
+	}
 	if known && previous == balance.State {
 		if self.notice != nil && self.notice.State == balance.State {
 			self.notice = computeLowNoticeOf(balance, self.notice.Previous, self.notice.Time)
@@ -151,6 +164,17 @@ func (self *computeLowTracker) currentSuspension(version uint64) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.known && self.version == version && self.state == ComputeAccountStateSuspended
+}
+
+// The newest suspension the reads saw, or nil before any: what an enclave's stop is set against (§11.11).
+func (self *computeLowTracker) lastSuspension() *EnclaveAccountSuspension {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.suspension == nil {
+		return nil
+	}
+	suspension := *self.suspension
+	return &suspension
 }
 
 // The newest notice raised, refreshed by every later read at its state, or nil before any.

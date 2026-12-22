@@ -308,7 +308,9 @@ func newUrCli() *urCli {
 	}
 	if urContainerSocketPath != "" {
 		cli.container = true
-		cli.socketPath = func(string) (string, error) { return urContainerSocketPath, nil }
+		cli.socketPath = func(string) (string, error) {
+			return urEnclaveImageSocketPath(urEnclaveControlPath, urContainerSocketPath), nil
+		}
 		cli.spawnDaemon = func([]string) error { return sidecar.ErrEnclaveContainerCaller }
 	}
 	cli.openSocketSession = cli.socketSession
@@ -617,8 +619,9 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 }
 
 // callDaemon for a method that waits for the person's approval and then for work with a bound of its own, or for one
-// whose work is as long as what it is given (sidecar.DaemonMethod.Long): only the connection is under CallTimeout, and
-// the wait ends with ctx. The daemon finishes a call its caller left, but a Long method's, which it stops.
+// whose work is as long as what it is given (sidecar.DaemonMethod's Long and Finishes): only the connection is under
+// CallTimeout, and the wait ends with ctx. The daemon finishes a call its caller left, but a Long method's, which it
+// stops.
 func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, confirmed bool, result any) error {
 	connectCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
 	defer cancel()
