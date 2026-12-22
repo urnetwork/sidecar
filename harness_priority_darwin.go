@@ -14,6 +14,21 @@ var harnessDarwinQos = sync.OnceValue(func() func(uint32, int32) int32 {
 	return set
 })
 
+// Nil where the system doesn't say which thread is the process's first.
+var harnessDarwinMain = sync.OnceValue(func() func() int32 {
+	var main func() int32
+	if !harnessDarwinFunctions(listenersLibSystemPath, map[string]any{"pthread_main_np": &main}) {
+		return nil
+	}
+	return main
+})
+
+// Whether the calling thread is the process's first.
+func harnessMainThread() bool {
+	main := harnessDarwinMain()
+	return main != nil && main() != 0
+}
+
 // QOS_CLASS_UTILITY and QOS_CLASS_BACKGROUND from the system QoS ABI.
 func harnessInstallPriority(priority harnessWorkPriority) {
 	if set := harnessDarwinQos(); set != nil {
