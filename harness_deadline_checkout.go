@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Owned only by the prompt loop. A failed slice never moves the last
@@ -57,7 +58,9 @@ const harnessCheckoutTests = ` -- ':(glob,icase)**/*_test.go' ':(glob,icase)**/t
 
 // Files that tell a test runner what to run and how, and jest's stand-ins for the packages the tests import. An added one
 // can leave the original tests out, or change what they test.
-var harnessRunnerFile = regexp.MustCompile(`(?i)(?:^|/)(?:\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|go\.(?:mod|work)|(?:gnu)?makefile|\.cargo/config(?:\.toml)?|\.mocharc\..+|(?:ava|cypress|jest|karma|playwright|vitest)\.config\..+|__mocks__/.+)$`)
+var harnessRunnerFile = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|/)(?:\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|go\.(?:mod|work)|(?:gnu)?makefile|\.cargo/config(?:\.toml)?|\.mocharc\..+|(?:ava|cypress|jest|karma|playwright|vitest)\.config\..+|__mocks__/.+)$`)
+})
 
 // Accept one complete object identifier, never a revision expression.
 func harnessCheckoutOid(raw string) (string, error) {
@@ -185,7 +188,10 @@ trap - EXIT`
 	}
 	c.directory = dir
 	c.verified, c.candidate = "", ""
-	self.enterFolder(dir)
+	if err := self.enterCopy(dir); err != nil {
+		self.closeCheckout(ctx)
+		return err
+	}
 	return nil
 }
 
@@ -198,18 +204,48 @@ func (self *harnessAgent) laterCheckout() bool {
 
 // Run the agent's commands in this folder of the container, and start its file
 // tools' paths there too. One path then names one file in a command, an edit, a
-// plan's outputs and git, and a later item's edit lands in the copy its checks
-// read, never in the person's own checkout.
+// plan's outputs and git.
 func (self *harnessAgent) enterFolder(folder string) {
+	self.runCommandsIn(folder)
+	self.followFolder(self.workspace, folder)
+}
+
+// The folder the agent's next commands run in.
+func (self *harnessAgent) runCommandsIn(folder string) {
 	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	self.enclaveDir = folder
-	self.stateLock.Unlock()
-	if self.workspace == nil {
+}
+
+// Start files at folder, where there are any.
+func (self *harnessAgent) followFolder(files *harnessWorkspace, folder string) {
+	if files == nil {
 		return
 	}
-	if err := self.workspace.followFolder(folder); err != nil {
+	if err := files.followFolder(folder); err != nil {
 		self.harness.log.Warningf("[harness]could not list the files of the agent's folder")
 	}
+}
+
+// Run the agent's commands in a later item's copy and give its file tools files
+// of their own there (checkingWorkspace), so that an edit lands in the copy its
+// checks read, never in the person's own checkout. The workspace itself stays at
+// the delivery. A child that shares it, whose unfinished work is undone there,
+// and the person's editor go on in it meanwhile.
+func (self *harnessAgent) enterCopy(directory string) error {
+	self.runCommandsIn(directory)
+	if self.workspace == nil {
+		return nil
+	}
+	files, err := self.workspace.again()
+	if err != nil {
+		return err
+	}
+	self.followFolder(files, directory)
+	self.deadline.lock.Lock()
+	defer self.deadline.lock.Unlock()
+	self.deadline.slice = files
+	return nil
 }
 
 // Only the generated candidate is removed. The command contains no input
@@ -223,7 +259,8 @@ func (self *harnessAgent) closeCheckout(ctx context.Context) {
 	if !harnessCheckoutTemporary.MatchString(dir) {
 		return
 	}
-	self.enterFolder(harnessAttemptSource)
+	self.runCommandsIn(harnessAttemptSource)
+	self.closeSlice()
 	c.directory = ""
 	ctx = context.WithValue(context.WithoutCancel(ctx), harnessCheckoutSaveKey{}, true)
 	if _, err := self.checkoutCommand(ctx, "rm -rf -- "+dir); err != nil {
@@ -255,7 +292,7 @@ func (self *harnessAgent) checkoutSlice(ctx context.Context) bool {
 		return false
 	}
 	// a test the item adds counts beside the originals, so one that could answer for them is offered instead
-	if harnessRunnerFile.MatchString(name) {
+	if harnessRunnerFile().MatchString(name) {
 		return false
 	}
 	if harnessProtectedTest(name) {

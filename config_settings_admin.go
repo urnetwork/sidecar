@@ -16,6 +16,10 @@
 //	         a race, or where none runs, as in the stock ur daemon, through its writer for confirmed saves, as ur bridge
 //	         block saves, whose EXACT_HEAD push refuses the save if the head moved since it was read, for the person to
 //	         run again (QD-1424); a device that runs neither refuses
+//	self     self_admit (owner decisions 112, 205) is written as its explicit value too: off, a member outside the
+//	         AdminSet no longer lets in their own new device alone, and an Owner's or Admin's device does it
+//	         (config_admit.go). It compiles into the rows, so every verifier judges by it from the base that names the
+//	         head; a device admitted before stays
 //	features auth_features' bits (DESIGN-COMPUTE §16.6; CACL-M11-03) are set beside the head's and never cleared, and
 //	         only bits this release and every service serving the network implement, as the current core answer says,
 //	         since api refuses a base turning on any other (acl_compute_features_on.go, whose TurnOnAuthFeature files
@@ -45,6 +49,8 @@ type ServiceSettingsChange struct {
 	MailStrict     *bool
 	RecordCost     *bool
 	RecordRequired *bool
+	// Whether a member's consented device lets in that member's new device alone (owner decision 112).
+	SelfAdmit *bool
 	// Authorization features to turn on (DESIGN-COMPUTE §16.6): set in the head's auth_features beside those it holds,
 	// never cleared. 0 changes nothing.
 	AuthFeatures AuthFeature
@@ -52,7 +58,7 @@ type ServiceSettingsChange struct {
 
 // Whether the change sets anything.
 func (self *ServiceSettingsChange) empty() bool {
-	return self == nil || (self.MailStrict == nil && self.RecordCost == nil && self.RecordRequired == nil && self.AuthFeatures == 0)
+	return self == nil || (self.MailStrict == nil && self.RecordCost == nil && self.RecordRequired == nil && self.SelfAdmit == nil && self.AuthFeatures == 0)
 }
 
 // settings with the change's fields set: record_cost as its explicit value, on or off, and auth_features' bits added.
@@ -69,6 +75,12 @@ func (self *ServiceSettingsChange) apply(settings *protocol.ServiceSettings) {
 	}
 	if self.RecordRequired != nil {
 		settings.RecordRequired = *self.RecordRequired
+	}
+	if self.SelfAdmit != nil {
+		settings.SelfAdmit = protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF
+		if *self.SelfAdmit {
+			settings.SelfAdmit = protocol.SelfAdmitMode_SELF_ADMIT_MODE_ON
+		}
 	}
 }
 
@@ -137,7 +149,7 @@ func (self *Sidecar) SaveServiceSettings(ctx context.Context, change *ServiceSet
 		return nil, ErrSidecarActMode
 	}
 	if change.empty() {
-		return nil, errors.New("a settings change sets mail_strict, record_cost, record_required or an authorization feature")
+		return nil, errors.New("a settings change sets mail_strict, record_cost, record_required, self_admit or an authorization feature")
 	}
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok {
@@ -188,4 +200,14 @@ func (self *Sidecar) TeamSettings() (*ConfigTeamSettings, error) {
 		return nil, ErrSidecarActNoAuthority
 	}
 	return state.TeamSettings(), nil
+}
+
+// Whether each member's consented device lets in that member's own new devices alone, as this device's verified rows say
+// (ConfigState.SelfAdmit): ErrSidecarActNoAuthority before a verified state.
+func (self *Sidecar) SelfAdmit() (bool, error) {
+	state, err := self.configState()
+	if err != nil {
+		return false, ErrSidecarActNoAuthority
+	}
+	return state.SelfAdmit(), nil
 }

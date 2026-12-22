@@ -32,6 +32,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"crypto/hmac"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -211,6 +212,8 @@ type RedactionDecided struct {
 	FileRepositories []string `json:"file_repositories,omitempty"`
 	// Where the value had gone by the time it was redacted, which redacting it cannot take back (§37.10).
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
+	// The exports and packets that may still hold it, from the record alone (§37.9).
+	Exports []RedactionExport `json:"exports,omitempty"`
 }
 
 // What `redact` would do with a string, before the person confirms (§37.12): nothing of the string itself.
@@ -228,7 +231,7 @@ type RedactionPreview struct {
 	RunCount      int  `json:"run_count,omitempty"`
 	// A sample of matching places, never the matched text.
 	Places []RedactionPlace `json:"places,omitempty"`
-	// Prior disclosures whose export filters include a matching entry.
+	// Prior disclosures whose export filters include a matching entry, or whose packet names one.
 	Exports []RedactionExport `json:"exports,omitempty"`
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
 	// A file link whose spelling or resolved path includes this value.
@@ -249,6 +252,14 @@ type RedactionListView struct {
 	RescanPending bool `json:"rescan_pending,omitempty"`
 	// No recipients, private fields or member ids cross with this notice.
 	TeamDeliveryPending bool `json:"team_delivery_pending,omitempty"`
+	// The name of the agent that ran each run the questions and entries name, by the run's id: none for a run this
+	// device no longer keeps, or whose name is a value the list redacts.
+	RunNames map[string]string `json:"run_names,omitempty"`
+}
+
+// A run as the person reads it: its agent's name, or its id where the view knows none.
+func (self *RedactionListView) RunName(runId Id) string {
+	return cmp.Or(self.RunNames[runId.String()], runId.String())
 }
 
 // Where the list is kept.

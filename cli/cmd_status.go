@@ -155,6 +155,9 @@ func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 	switch {
 	case network.Config == "":
 		fmt.Fprintf(cli.stdout, "  config:   not followed, so nothing on the network is admitted\n")
+	case network.ConfigHeldAt != 0:
+		fmt.Fprintf(cli.stdout, "  config:   held at position %d: the network turned on %s, which this ur does not know, so it signs and approves nothing here; run ur update\n",
+			network.ConfigHeldAt, network.ConfigLacks)
 	case network.Config == string(sidecar.SidecarConfigFollowerStanding):
 		fmt.Fprintf(cli.stdout, "  config:   followed, at position %d\n", network.ConfigPin)
 	case network.ConfigReason != "":

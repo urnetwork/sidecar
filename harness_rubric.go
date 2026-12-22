@@ -92,38 +92,60 @@ func harnessRubricOrder() []string {
 	return []string{"delivery", "shape", "faithfulness", "consistency", "usability", "finish"}
 }
 
+// What a run read and wrote for one request. A later item is a prompt of its own, so the first pass keeps its request's.
+type harnessRubricWork struct {
+	task    string
+	files   map[string]bool
+	sources map[string]string
+	pages   map[string]string
+}
+
 // Read back the actual files. A failed check precedes a rubric. Fetches
 // unrelated to the result and private tool output never enter a rubric.
 func (self *harnessAgent) rubricEvidence(report string) string {
-	settings := self.harness.settings
-	if self.memory.task.id == "" || settings.RubricCriterionCount < len(harnessRubricOrder()) || settings.RubricEvidenceByteCount <= 0 || self.spec.Test != "" || self.repositoryTest != "" {
+	if self.memory.task.id == "" {
 		return ""
 	}
+	return self.rubricEvidenceOf(report, self.rubricWork())
+}
+
+// The work of the prompt in hand.
+func (self *harnessAgent) rubricWork() *harnessRubricWork {
 	guard := &self.amplifier
+	return &harnessRubricWork{task: self.memory.task.text, files: maps.Clone(guard.files), sources: maps.Clone(guard.rubricSources), pages: maps.Clone(guard.pages)}
+}
+
+// The evidence for report from work's files as they stand and from what it read.
+func (self *harnessAgent) rubricEvidenceOf(report string, work *harnessRubricWork) string {
+	settings := self.harness.settings
+	if settings.RubricCriterionCount < len(harnessRubricOrder()) || settings.RubricEvidenceByteCount <= 0 || self.spec.Test != "" || self.repositoryTest != "" {
+		return ""
+	}
+	workspace := self.checkingWorkspace()
 	var sources strings.Builder
-	task := strings.ToLower(self.memory.task.text)
-	for _, name := range slices.Sorted(maps.Keys(guard.files)) {
+	task := strings.ToLower(work.task)
+	for _, name := range slices.Sorted(maps.Keys(work.files)) {
 		if !strings.Contains(task, strings.ToLower(name)) && !strings.Contains(task, "file") && !strings.Contains(task, "report") {
 			continue
 		}
 		room := settings.RubricEvidenceByteCount - sources.Len() - len(name)
-		if room <= 0 || self.workspace == nil {
+		if room <= 0 || workspace == nil {
 			break
 		}
-		content, _, err := self.workspace.ReadFile(name, int64(room))
+		content, _, err := workspace.ReadFile(name, int64(room))
 		if err == nil && utf8.Valid(content) {
 			fmt.Fprintf(&sources, "\n%s\n%s", name, content)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(guard.rubricSources)) {
-		text := guard.rubricSources[name]
-		if !guard.files[name] && sources.Len()+len(name)+len(text)+2 <= settings.RubricEvidenceByteCount {
+	for _, name := range slices.Sorted(maps.Keys(work.sources)) {
+		text := work.sources[name]
+		if !work.files[name] && sources.Len()+len(name)+len(text)+2 <= settings.RubricEvidenceByteCount {
 			fmt.Fprintf(&sources, "\n%s\n%s", name, text)
 		}
 	}
-	for _, url := range slices.Sorted(maps.Keys(guard.pages)) {
-		if strings.Contains(report, url) && len(url)+len(guard.pages[url])+sources.Len() <= settings.RubricEvidenceByteCount {
-			fmt.Fprintf(&sources, "\n%s\n%s", url, guard.pages[url])
+	for _, url := range slices.Sorted(maps.Keys(work.pages)) {
+		if strings.Contains(report, url) && len(url)+len(work.pages[url])+sources.Len() <= settings.RubricEvidenceByteCount {
+			fmt.Fprintf(&sources, "\n%s\n%s", url, work.pages[url])
 		}
 	}
 	return sources.String()
@@ -170,11 +192,31 @@ func harnessRubricVerdict(settings *HarnessSettings, answer, evidence, result st
 	return harnessOutcome{status: "passed", detail: fmt.Sprintf("verified %d criteria against the cited evidence", len(rows))}
 }
 
+// What a grader said of the run's work, before the run's own checks join it. The first pass's grade also serves the
+// run's end, whose checks hold the last answer's claims too.
+type harnessGrade struct {
+	verdict harnessOutcome
+	// Why no review came, nil where one did.
+	missed error
+}
+
+// The run's check: what its own checks found, and the grade given on them.
+func (self *harnessAgent) withGrade(checks harnessOutcome, grade *harnessGrade) harnessOutcome {
+	if grade.missed != nil {
+		return self.withoutReview(checks, grade.missed)
+	}
+	verdict := grade.verdict
+	if verdict.status == "passed" && checks.status == "passed" {
+		// the grade follows the run's own checks, whose results it was given
+		verdict.detail = harnessEvidence(self.harness.settings, checks.detail+", "+verdict.detail)
+	}
+	return verdict
+}
+
 // One isolated call, charged to the current run. A paired mentor's review
 // is this call and consumes its reserved delivery slot. Missing allowance
-// cannot certify a result.
-func (self *harnessAgent) judge(ctx context.Context, report, evidence string) harnessOutcome {
-	checks := self.amplifier.checks
+// cannot certify a result. The grader is told what the run's own checks found.
+func (self *harnessAgent) grade(ctx context.Context, report, evidence string, checks harnessOutcome) *harnessGrade {
 	var selection *InferCatalogResolution
 	var err error
 	mode := harnessAdvisoryJudge
@@ -186,10 +228,10 @@ func (self *harnessAgent) judge(ctx context.Context, report, evidence string) ha
 	}
 	if err != nil {
 		if mode == harnessAdvisoryDelivery && (!errors.Is(err, errHarnessMentorConsults) || self.reviewMissed()) {
-			return self.withoutReview(checks, err)
+			return &harnessGrade{missed: err}
 		}
 		// the checks keep their names, though nothing certifies the result
-		return harnessOutcome{status: "none", detail: harnessEvidence(self.harness.settings, strings.TrimSuffix(checks.detail, ".")+". No grader call was available.")}
+		return &harnessGrade{verdict: harnessOutcome{status: "none", detail: harnessEvidence(self.harness.settings, strings.TrimSuffix(checks.detail, ".")+". No grader call was available.")}}
 	}
 	settings := self.harness.settings
 	window, _ := harnessWorkingBudget(settings, selection.Entry)
@@ -200,14 +242,14 @@ func (self *harnessAgent) judge(ctx context.Context, report, evidence string) ha
 	}
 	instruction += self.boundedIntentSections(window) + "\n" + HarnessUntrustedText("result", report) + "\n" + HarnessUntrustedText("sources", evidence) + "\n" + HarnessUntrustedText("independent checks", checks.detail)
 	if harnessEstimateTokens(settings, len(instruction)) >= window {
-		return harnessOutcome{status: "none", detail: "Evidence exceeds the grading context."}
+		return &harnessGrade{verdict: harnessOutcome{status: "none", detail: "Evidence exceeds the grading context."}}
 	}
 	answer, err := self.advisoryCall(ctx, instruction, selection, mode)
 	if err != nil {
 		if mode == harnessAdvisoryDelivery {
-			return self.withoutReview(checks, err)
+			return &harnessGrade{missed: err}
 		}
-		return harnessOutcome{status: "none", detail: "The grader call could not complete."}
+		return &harnessGrade{verdict: harnessOutcome{status: "none", detail: "The grader call could not complete."}}
 	}
 	approach := ""
 	if remembers {
@@ -217,9 +259,11 @@ func (self *harnessAgent) judge(ctx context.Context, report, evidence string) ha
 	if verdict.status == "passed" {
 		self.memory.approach = approach
 	}
-	if verdict.status == "passed" && checks.status == "passed" {
-		// the grade follows the run's own checks, whose results it was given
-		verdict.detail = harnessEvidence(settings, checks.detail+", "+verdict.detail)
+	if mode == harnessAdvisoryDelivery && verdict.status == "failed" {
+		// The repaired result is new work, which the mentor grades again. MentorConsultCount still bounds its calls.
+		self.stateLock.Lock()
+		self.mentor.changed = true
+		self.stateLock.Unlock()
 	}
-	return verdict
+	return &harnessGrade{verdict: verdict}
 }

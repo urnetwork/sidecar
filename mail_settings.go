@@ -76,6 +76,8 @@ type MailSettings struct {
 	// How often it looks while the Sidecar holds nothing to bind yet: no evs component, or no verified state, which
 	// land without telling mail.
 	UnboundCheckInterval time.Duration
+	// How long turning mail on waits for the first binding on a device that was just enrolled. Nonpositive asks once.
+	EnableBindTimeout time.Duration
 	// The most group repos whose hints the component watches at once (mail_component_group.go). Each watch is a
 	// subscription to its repo's refs, and evs lets a device subscribe to 500 repos (§20.4's evs_repos_per_client), so
 	// groups take at most 64 of them and leave the rest to the config repo, the mailbox and what else the device
@@ -85,6 +87,8 @@ type MailSettings struct {
 	// generation they are sealed to, which its GkmClient may fetch (mail_indexer.go): past it that designation reads
 	// unknown for that look. 10 s, the config follower's own wait for a config key (RepoKeyTimeout).
 	IndexerKeyTimeout time.Duration
+	// A test's clock for the device's mail alone (SetClockForTest); nil for the device's.
+	clock Clock
 }
 
 // The one default: a daemon's, and on the phone legs the iOS or the Android app's (owner decision 815).
@@ -119,6 +123,7 @@ func DefaultMailSettings() *MailSettings {
 		RecordsCheckInterval:        24 * time.Hour,
 		Guided:                      DefaultMailGuidedSettings(),
 		UnboundCheckInterval:        30 * time.Second,
+		EnableBindTimeout:           20 * time.Second,
 		GroupWatchMaxCount:          64,
 		IndexerKeyTimeout:           10 * time.Second,
 	}

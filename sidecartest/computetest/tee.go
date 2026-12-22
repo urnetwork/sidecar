@@ -126,6 +126,10 @@ const (
 	// ConfigurationAndSWHardeningNeeded or OutOfDateConfigurationNeeded: refused at tcb.
 	FakeTeeFaultConfigurationAndSwHardening FakeTeeFault = "configuration_and_sw_hardening"
 	FakeTeeFaultOutOfDateConfiguration      FakeTeeFault = "out_of_date_configuration"
+	// A platform whose TCB level Intel calls SWHardeningNeeded for the advisory FakeTeeSwHardeningAdvisory (TDX alone).
+	// Refused at tcb by a policy that does not admit the status, or that admits it and does not name the advisory; it
+	// passes one that does both.
+	FakeTeeFaultSwHardening FakeTeeFault = "sw_hardening"
 	// A TD launched under a TDX module Intel has called OutOfDate since and not relaunched under the platform's current
 	// one, which Intel's own verifier calls TD_RELAUNCH_ADVISED: a version 5 quote whose TEE_TCB_SVN is the old module's
 	// and whose TEE_TCB_SVN2 is the current one's. Refused at tcb.
@@ -154,6 +158,9 @@ const (
 	FakeTeeFaultSmt FakeTeeFault = "smt"
 )
 
+// The advisory FakeTeeFaultSwHardening's TCB level names: a synthetic number, none of Intel's.
+const FakeTeeSwHardeningAdvisory = "INTEL-SA-99001"
+
 // Every fault, in the order §18's list gives them, an expired item beside the revocations, then §5.3's CPU floors.
 var FakeTeeFaults = []FakeTeeFault{
 	FakeTeeFaultDebug,
@@ -169,6 +176,7 @@ var FakeTeeFaults = []FakeTeeFault{
 	FakeTeeFaultReplayedNonce,
 	FakeTeeFaultConfigurationAndSwHardening,
 	FakeTeeFaultOutOfDateConfiguration,
+	FakeTeeFaultSwHardening,
 	FakeTeeFaultTdRelaunchAdvised,
 	FakeTeeFaultTdProfiling,
 	FakeTeeFaultTdMigratable,
@@ -190,8 +198,8 @@ var (
 	}
 	fakeTeeTdxOnlyFaults = []FakeTeeFault{
 		FakeTeeFaultRtmr, FakeTeeFaultTcbEvaluationLow, FakeTeeFaultConfigurationAndSwHardening,
-		FakeTeeFaultOutOfDateConfiguration, FakeTeeFaultTdRelaunchAdvised, FakeTeeFaultTdProfiling,
-		FakeTeeFaultTdMigratable, FakeTeeFaultServiceTd,
+		FakeTeeFaultOutOfDateConfiguration, FakeTeeFaultSwHardening, FakeTeeFaultTdRelaunchAdvised,
+		FakeTeeFaultTdProfiling, FakeTeeFaultTdMigratable, FakeTeeFaultServiceTd,
 	}
 )
 
@@ -214,6 +222,7 @@ var fakeTeeCollateralFaults = []FakeTeeFault{
 	FakeTeeFaultTcbEvaluationLow,
 	FakeTeeFaultConfigurationAndSwHardening,
 	FakeTeeFaultOutOfDateConfiguration,
+	FakeTeeFaultSwHardening,
 }
 
 // The fake's settings (QD-702).

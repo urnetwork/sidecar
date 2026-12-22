@@ -23,6 +23,8 @@ type memberSearchHost struct {
 	buildLock sync.Mutex
 	engine    *SearchEngine
 	syncer    *SearchSync
+	// Ends what ties the engine to its client's hints and to this device's own pushes; set with engine.
+	stopWrites func()
 }
 
 // Binds the hosted network's existing clients. The cache and queries open on first use, after enrollment.
@@ -40,6 +42,7 @@ func (self *Sidecar) BindMemberSearch(ctx context.Context, clients func() (*EvsC
 		host.buildLock.Lock()
 		defer host.buildLock.Unlock()
 		if host.engine != nil {
+			host.stopWrites()
 			host.engine.Close()
 			host.syncer.Close()
 		}
@@ -123,11 +126,25 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 		return nil, err
 	}
 	source.syncer, source.policy = syncer, policy
+	local := running.searchOf().local
 	engine, err := NewSearchEngine(&SearchEngineArgs{Settings: settings, Cache: cache, Sync: syncer, Policy: policy, Format: format, Scope: source, Gkm: memberSearchKeys{running: running},
-		Scan: source.scan, Members: source.memberSidecars, Join: source, Events: running.searchEvents(), Clock: running.clock, Log: running.log})
+		Scan: source.scan, Members: source.memberSidecars, Join: source, Local: local.layer, Uncovered: source.uncovered, Newer: source.newer,
+		Dropped: local.drop, Events: running.searchEvents(), Clock: running.clock, Log: running.log})
 	if err != nil {
 		syncer.Close()
 		return nil, err
+	}
+	// a deletion of what the cache holds of a repo takes this device's own pushes there with it
+	removeHooks, err := cache.AddDeleteHooks(&SearchDeleteHooks{EndRepo: local.forget})
+	if err != nil {
+		syncer.Close()
+		return nil, err
+	}
+	// the first hint for a repo in a quiet Search.HintCoalesce starts its round at once (owner decision 450)
+	evs.setSearchHint(func(repoId Id) { syncer.Trigger(repoId, nil, SearchSyncHint) })
+	self.stopWrites = func() {
+		evs.setSearchHint(nil)
+		removeHooks()
 	}
 	syncer.Start(self.ctx)
 	self.engine, self.syncer = engine, syncer
@@ -233,6 +250,16 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 		rights := acl.EvsAccess(subject, id, AclTokenAudienceEvs, now).Rights
 		repo := &SearchScopeRepo{RepoId: id, Kind: row.Kind, GroupInbox: AclRepoIsInbox(row), Readable: rights.Has(AclEvsRead), DepositOnly: !rights.Has(AclEvsRead) && rights.Has(AclEvsDeposit)}
 		repo.acceptRow = func(row *indexRow) bool { return memberSearchIndexRow(repo, row) }
+		if !repo.Readable && memberSearchConsentPending(acl, self.record.writer.sidecarId, row) {
+			// listed so that the person learns why it is missing, and nothing of it is read
+			repo.ConsentPending = true
+			repo.valid = func() bool {
+				current := self.state()
+				return current != nil && bytes.Equal(current.Pin().Chain, state.Pin().Chain)
+			}
+			repos = append(repos, repo)
+			continue
+		}
 		if !repo.Readable && !repo.DepositOnly {
 			continue
 		}
@@ -310,6 +337,18 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 	}
 	self.followLock.Unlock()
 	return repos, nil
+}
+
+// Whether repo is bound to the member this device was admitted for, who has not consented to the device yet: another
+// member's admin admitted it, and none of the member's own devices has confirmed it (owner decision 126).
+func memberSearchConsentPending(acl *AclState, sidecarId Id, repo *protocol.AclRepo) bool {
+	ownerId, err := IdFromBytes(repo.GetOwnerMemberId())
+	if err != nil || !aclRepoKindOwnerBound(repo.GetKind()) {
+		return false
+	}
+	sidecar := acl.sidecarState(sidecarId)
+	return sidecar != nil && sidecar.memberId == ownerId && !sidecar.tagged && !sidecar.ephemeral && !sidecar.revoked &&
+		!sidecar.hasConsent
 }
 
 // Checks row shape against this verified repo's document class before ranking or opening its text.
@@ -577,12 +616,24 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 	}
 	defer snapshot.Release()
 	held := snapshot.Pin()
+	// This device's own reads and pushes move the pin past the index between two rounds. The index then still answers
+	// for what it holds, coverage counting the versions past it (uncovered), rather than leaving the whole repo out.
+	// It answers for no other history: at its own version the chains agree, and a ref a reseed ever lowered is read by
+	// an index at its pin alone.
+	pin, found, err := self.evs.pins.Pin(repo.RepoId, indexId)
+	if err != nil || !found || pin.Version < held.Version || pin.Version == held.Version && pin.Chain != held.Chain ||
+		held.Version < pin.Version && (pin.Loss != nil || ref.Companion) {
+		return nil
+	}
+	local := self.host.running.searchOf().local
+	if !ref.Companion {
+		local.cover(repo.RepoId, indexId, held.Version)
+	}
+	// a page and a hit stand while the ref stays where the search found it
+	opened := *pin
 	current := func() bool {
 		pin, found, err := self.evs.pins.Pin(repo.RepoId, indexId)
-		return err == nil && found && pin.Version == held.Version && pin.Chain == held.Chain
-	}
-	if !current() {
-		return nil
+		return err == nil && found && pin.Version == opened.Version && pin.Chain == opened.Chain
 	}
 	ref.valid = current
 	if repo.ReceiptRequired {
@@ -607,6 +658,40 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 		}
 	}
 	return nil
+}
+
+// How many versions of a file-mode ref past heldVersion, the version its searched index is whole at, this device knows
+// of and cannot search: through its pin, which its own reads and pushes move, or the newest hint, less its own pushes
+// the local layer holds (§16.10's coverage row; owner decision 450). A record log's streams are counted by none: their
+// index's rows name what they cover, and an entry no index takes would read as a change still to come.
+func (self *memberSearchSource) uncovered(repoId Id, refId Id, heldVersion uint64) int {
+	known := self.evs.hintedVersion(repoId, refId)
+	if pin, found, err := self.evs.pins.Pin(repoId, refId); err == nil && found {
+		known = max(known, pin.Version)
+	}
+	if known <= heldVersion {
+		return 0
+	}
+	return max(0, int(known-heldVersion)-self.host.running.searchOf().local.coveredCount(repoId, refId, heldVersion, known))
+}
+
+// Whether this device knows a document of a file-mode ref to have changed or gone since the version its index holds:
+// from the ref's complete names at the pin where it holds them, else from its own read of the path. Nil where the
+// index is at the pin, which leaves nothing newer to know. It fetches nothing (I-19).
+func (self *memberSearchSource) newer(repoId Id, refId Id, heldVersion uint64) func(path string, version uint64) bool {
+	pin, found, err := self.evs.pins.Pin(repoId, refId)
+	if err != nil || !found || pin.Version <= heldVersion {
+		return nil
+	}
+	names := self.pinnedNames(repoId, pin)
+	return func(path string, version uint64) bool {
+		if names != nil {
+			newest, held := names[path]
+			return !held || version < newest
+		}
+		record, ok, err := self.evs.pins.ReadRecord(repoId, refId, path)
+		return err == nil && ok && version < record.EntryVersion
+	}
 }
 
 // Enrollment and scheduled refreshes discover newly pinned refs independently of queries.

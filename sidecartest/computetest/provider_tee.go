@@ -55,6 +55,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -164,6 +165,9 @@ type FakeTeeServiceSettings struct {
 	// At most this many evidence reads in the window; 0 for no rate, the default.
 	EvidenceReadMaxCount int
 	EvidenceReadWindow   time.Duration
+	// Whether an evidence read refused for the rate says, in Retry-After, when the window has room again; false for a host
+	// that says nothing, the default.
+	EvidenceRetryAfterSent bool
 	// The largest request body read, and the largest opened request.
 	RequestMaxByteCount   int64
 	PlaintextMaxByteCount int64
@@ -1131,6 +1135,10 @@ func (self *FakeTeeService) serveEvidence(writer http.ResponseWriter, request *h
 	limited := 0 < self.settings.EvidenceReadMaxCount && self.settings.EvidenceReadMaxCount <= len(self.readTimes)
 	if !limited {
 		self.readTimes = append(self.readTimes, now)
+	} else if self.settings.EvidenceRetryAfterSent {
+		// whole seconds, the last one begun
+		wait := self.readTimes[0].Add(self.settings.EvidenceReadWindow).Sub(now)
+		writer.Header().Set("Retry-After", strconv.FormatInt(int64((wait+time.Second-1)/time.Second), 10))
 	}
 	self.stateLock.Unlock()
 	var document []byte

@@ -241,6 +241,36 @@ func TestEvsLocalReceiveSiblingIsNonFastForward(t *testing.T) {
 	}
 }
 
+// A store whose device has no room refuses a push to main: git says storage full, not that evs is busy, with nothing left
+// in the journal, and the same push lands once there is room.
+func TestEvsLocalReceiveSaysTheStoreIsFull(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	dir := receiver.clone()
+	c1 := receiver.commit(dir, map[string]string{"a.txt": "one\n"})
+	for _, limitKey := range []string{QuotaLimitKeyStoreDisk, QuotaLimitKeyStoreCap} {
+		// one refusal alone, so a second send of the push would land
+		publisher.writer.server.stateLock.Lock()
+		publisher.writer.server.pushRefusals = []*evsTestRefusal{{status: http.StatusTooManyRequests, reply: &protocol.EvsRefusalReply{
+			Code: protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED, Quota: &protocol.EvsQuotaRefusal{LimitKey: limitKey, Limit: 73, Used: 80},
+		}}}
+		publisher.writer.server.stateLock.Unlock()
+		out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main")
+		if ok || !strings.Contains(out, evsGitStorageFullRefusal) {
+			t.Fatalf("a push refused by %s: %v %s", limitKey, ok, out)
+		}
+		if statuses, err := receiver.mount.receiver.JournalStatus(); err != nil || len(statuses) != 0 || receiver.local("refs/heads/main") != nil {
+			t.Fatalf("a push refused by %s left %+v, %v", limitKey, statuses, err)
+		}
+	}
+	if out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the push with room again: %s", out)
+	}
+	if local := receiver.local("refs/heads/main"); local == nil || *local != c1 || receiver.headVersion("main") != 1 {
+		t.Fatalf("main is %v at %d", local, receiver.headVersion("main"))
+	}
+}
+
 // A kill after evs committed and before the local update leaves the attempt SENT; the restart resolves it committed
 // from the history, settle moving the local ref (FS-5's kill case), with no statement sent again.
 func TestEvsLocalReceiveKilledAfterTheCommit(t *testing.T) {

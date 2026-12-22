@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -31,6 +32,10 @@ func testAttachedDispatchFor(t *testing.T, row *attachedSession) *testAttachedDi
 	t.Helper()
 	env := newTestAgentThreadEnv(t)
 	d := &testAttachedDispatch{local: testAttachedVault(t, env.laptop), sender: testAttachedVault(t, env.phone), allowed: true}
+	// a harness that joins after version 1 is tried as its own release would offer it
+	if !slices.Contains(d.local.paths.Launch, row.Harness) {
+		d.local.paths.Launch = append(d.local.paths.Launch, row.Harness)
+	}
 	for _, path := range d.local.paths.Paths {
 		if path.Binary == row.Harness && path.Version == row.Version && path.Path == row.Path {
 			path.State = "pass"
@@ -166,6 +171,120 @@ func TestAttachedDispatchReceipt(t *testing.T) {
 	}
 	if d.card(t).Result != "checked" || d.next(t, true) != nil || len(d.origins) != 1 {
 		t.Fatal("turn replayed")
+	}
+}
+
+// The poll of an open session reads each card once, however many tasks wait,
+// and an ended task no more: it read both again for every task the session ever
+// had, each second.
+func TestAttachedInboxReadsOnce(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	request := *d.sent.Message.Run
+	waiting, err := d.sender.postPerson(t.Context(), "fix", nil, &request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, ended, waits := 0, 0, 0
+	unwrapped := d.local.agents.args.Repo
+	d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+		repo := unwrapped(repoId)
+		if repo == nil {
+			return nil
+		}
+		repo = &testCountedHistoryRepo{AgentsRepoAccess: repo, path: AgentCardPath(d.session.session.Agent), count: &card}
+		repo = &testCountedHistoryRepo{AgentsRepoAccess: repo, path: d.sent.Message.Path(), count: &ended}
+		return &testCountedHistoryRepo{AgentsRepoAccess: repo, path: waiting.Message.Path(), count: &waits}
+	}
+	inbox := func() int {
+		t.Helper()
+		card, ended, waits = 0, 0, 0
+		cards, err := d.session.inbox(t.Context(), d.local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(cards)
+	}
+	if held := inbox(); held != 2 || card != 1 || ended != 1 || waits != 1 {
+		t.Fatalf("two waiting tasks: %d held, the agent's card read %d times and the tasks %d and %d", held, card, ended, waits)
+	}
+	task := d.next(t, true)
+	if task == nil {
+		t.Fatal("missing delivery")
+	}
+	if err := d.host.Complete(t.Context(), d.relay, "session", "hook", task.Thread, "checked", "done", ""); err != nil {
+		t.Fatal(err)
+	}
+	inbox()
+	held := inbox()
+	if task.Thread == waiting.Message.Thread {
+		// both were sent at one time of the world's clock, and either may come first
+		ended, waits = waits, ended
+	}
+	if held != 1 || card != 1 || ended != 0 || waits != 1 {
+		t.Fatalf("one ended task: %d held, the agent's card read %d times and the tasks %d and %d", held, card, ended, waits)
+	}
+}
+
+// Each run's thread holds a word from its session's agent, whose card confirms the sender. A list of three runs reads that
+// card as often as a list of one: it was read again for every run, by the app every two seconds and by the session's
+// device every second.
+func TestAttachedCardsJudgedByOneRead(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	ctx := t.Context()
+	person, host := testAttachedVault(t, env.phone), testAttachedVault(t, env.laptop)
+	send := func() {
+		t.Helper()
+		sent, err := person.postPerson(ctx, "fix", nil, &AgentAttachedRun{Op: "request",
+			Offer: agentCardIdText(env.world.laptop) + "/session", Model: "harness/claude/claude-opus-5-5", Effort: "max", Task: "read"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		thread, err := env.laptop.Thread(ctx, sent.RepoId, sent.Message.Thread)
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, err := host.card(ctx, thread, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.reply(ctx, card, &AgentAttachedRun{Op: "queued", Device: "laptop", Label: "project", Place: 1}, AgentMessageId{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// what one list of the runs reads of the agent's card at client, and how many acknowledged runs it shows
+	list := func(client *AgentsClient) (int, int) {
+		t.Helper()
+		count := 0
+		unwrapped := client.args.Repo
+		defer func() { client.args.Repo = unwrapped }()
+		client.args.Repo = func(repoId Id) AgentsRepoAccess {
+			repo := unwrapped(repoId)
+			if repo == nil {
+				return nil
+			}
+			return &testCountedHistoryRepo{AgentsRepoAccess: repo, path: AgentCardPath(env.fix.Name), count: &count}
+		}
+		cards, err := testAttachedVault(t, client).cards(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown := 0
+		for _, card := range cards {
+			if card.Acknowledged {
+				shown++
+			}
+		}
+		return count, shown
+	}
+	send()
+	single, shown := list(env.phone)
+	if single == 0 || shown != 1 {
+		t.Fatalf("one run's list reads its agent's card %d times and shows %d runs", single, shown)
+	}
+	send()
+	send()
+	if several, shown := list(env.phone); several != single || shown != 3 {
+		t.Fatalf("three runs' list reads their agent's card %d times, one run's %d, and shows %d runs", several, single, shown)
 	}
 }
 
@@ -374,6 +493,39 @@ func TestAttachedPromptResumes(t *testing.T) {
 	if card := d.card(t); card.finished() || card.State == "waiting" || card.Prompt != nil {
 		t.Fatalf("a run whose prompt was answered at the session reads %+v", card)
 	}
+	// a word that does not land as the tool ends is told at the host's next poll, unless the session shows another prompt
+	clock := newHarnessTestClock()
+	clock.now = d.host.clock.Now()
+	d.host.clock = clock
+	func() {
+		d.host.stateLock.Lock()
+		defer d.host.stateLock.Unlock()
+		d.host.arm()
+	}()
+	poll := func() { clock.Advance(d.local.agents.settings.WatchPassMinInterval) }
+	late, cancel := context.WithCancel(ctx)
+	cancel()
+	for _, again := range []bool{false, true} {
+		if _, _, _, err := d.host.prompt(ctx, d.relay, "session", "hook", d.sent.Message.Thread, "Bash", "Bash\nmake", false); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.host.Resumed(late, d.relay, "session"); err == nil {
+			t.Fatal("a word was sent with no time left for it")
+		}
+		if again {
+			if _, _, _, err := d.host.prompt(ctx, d.relay, "session", "hook", d.sent.Message.Thread, "Bash", "Bash\nmake test", false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if card := d.card(t); card.State != "waiting" {
+			t.Fatalf("a run nobody spoke of again reads %+v", card)
+		}
+		poll()
+		if card := d.card(t); (card.State == "waiting" && card.Prompt != nil) != again {
+			t.Fatalf("after the poll, with another prompt %t, the run reads %+v", again, card)
+		}
+	}
+	resumed()
 	_, prompt, _, err := d.host.prompt(ctx, d.relay, "session", "hook", d.sent.Message.Thread, "Bash", "Bash\nmake", true)
 	if err != nil {
 		t.Fatal(err)

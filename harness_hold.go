@@ -72,11 +72,22 @@ type HarnessHoldWriter struct {
 	PushId       Id
 	WriterId     Id
 	AgentId      Id
-	RunId        Id
-	SponsorId    Id
-	Container    bool
-	ReachesOut   bool
-	Private      bool
+	// The agent its push names where that is the writer's card, whose id outlasts the running agent, as a summary's does;
+	// zero where the push names AgentId.
+	CardId     Id
+	RunId      Id
+	SponsorId  Id
+	Container  bool
+	ReachesOut bool
+	Private    bool
+}
+
+// The agent the push's own provenance must name.
+func (self *HarnessHoldWriter) pushAgentId() Id {
+	if self.CardId != (Id{}) {
+		return self.CardId
+	}
+	return self.AgentId
 }
 
 // The enclave daemon's current authenticated view of its sponsor's file
@@ -188,7 +199,7 @@ func (self *HarnessHold) writer(ctx context.Context, path HarnessHoldPath, versi
 	}
 	proof, err := self.Writer(ctx, path.RepoId, version.PushId)
 	if err != nil || proof == nil || proof.RepoId != path.RepoId || proof.Path != path.Path || proof.Version != version.Version || proof.PushId != version.PushId || proof.WriterId != version.SignerSidecarId ||
-		proof.AgentId != *provenance.AgentId || proof.RunId == (Id{}) || proof.SponsorId == (Id{}) {
+		proof.AgentId == (Id{}) || proof.pushAgentId() != *provenance.AgentId || proof.RunId == (Id{}) || proof.SponsorId == (Id{}) {
 		return nil
 	}
 	return proof
@@ -341,10 +352,17 @@ func harnessHoldContent(ctx context.Context, repo HarnessHoldRepo, key HarnessHo
 	if err != nil {
 		return nil, nil, err
 	}
-	if result.overflow || info == nil || info.Path != key.Path || info.Version != key.Version || info.PushId != push ||
-		info.SignerSidecarId != signer || info.Queued != nil || info.Offline != nil || info.Drop != nil ||
-		info.Size != uint64(result.data.Len()) {
-		return nil, nil, fmt.Errorf("%w: the version read is not the one listed", ErrHarnessHoldUnavailable)
+	if info == nil {
+		return nil, nil, fmt.Errorf("%w: the read says nothing of its version", ErrHarnessHoldUnavailable)
+	}
+	if result.overflow || info.Path != key.Path || info.Version != key.Version || info.PushId != push ||
+		info.SignerSidecarId != signer || info.Size != uint64(result.data.Len()) {
+		return nil, nil, fmt.Errorf("%w: the version read is not the one listed: version %d for %d, its push %t, its signer %t, %d bytes for %d", ErrHarnessHoldUnavailable,
+			info.Version, key.Version, info.PushId == push, info.SignerSidecarId == signer, result.data.Len(), info.Size)
+	}
+	if info.Queued != nil || info.Offline != nil || info.Drop != nil {
+		return nil, nil, fmt.Errorf("%w: the version read is no confirmed one: queued %t, offline %t, dropped %t", ErrHarnessHoldUnavailable,
+			info.Queued != nil, info.Offline != nil, info.Drop != nil)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err

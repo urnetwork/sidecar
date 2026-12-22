@@ -26,6 +26,13 @@ type planPath struct {
 	store       func() (*PlanStore, error)
 	tokens      func() (PlanTokenSource, error)
 	http        PlanHttpSource
+	// Whether this device's calls leave as a page's do; nil reads the build alone.
+	page func() bool
+}
+
+// How the person's choice for planId leaves from this device.
+func (self *planPath) egress(models *HarnessModelsKey, planId string) ModelEgress {
+	return models.modelEgressOnLeg(planId, true, modelEgressInPage || (self.page != nil && self.page()))
 }
 
 // Register the path alongside the other routes. The shared checks are bound
@@ -35,7 +42,7 @@ func init() {
 		if local == nil {
 			return nil, errComputeComponentNil
 		}
-		return &planPath{settings: local.planSettings(), infer: settings, clock: local.clock, store: local.PlanStore, tokens: local.PlanTokenSource, http: local.planHttpClient}, nil
+		return &planPath{settings: local.planSettings(), infer: settings, clock: local.clock, store: local.PlanStore, tokens: local.PlanTokenSource, http: local.planHttpClient, page: local.modelEgressPage}, nil
 	})
 }
 
@@ -93,7 +100,7 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 	if key != nil {
 		models = key.Key
 	}
-	choice := models.ModelEgressFor(id, true)
+	choice := path.egress(models, id)
 	if (network != nil && network.Egress != "" && !network.Egress.allows(choice)) || (call.Egress != "" && call.Egress != choice) {
 		return inferRefused(call, inferRefusedRuleModelEgress, "the selected exit is no longer allowed")
 	}
@@ -118,7 +125,7 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 	rows := path.planLoginEntries(selection, definition, entry)
 	if !slices.ContainsFunc(rows, func(row *InferCatalogEntry) bool {
 		return row.planModelId() == call.Entry.planModelId() && row.Model == call.Entry.Model &&
-			(selection.review == "" || row.plan.review == selection.review) && row.ContextWindow == call.Entry.ContextWindow &&
+			(selection.review == "" || row.plan.review == selection.review) && row.plan.strength == selection.strength && row.plan.settings == selection.settings && row.ContextWindow == call.Entry.ContextWindow &&
 			row.MaxOutput == call.Entry.MaxOutput && slices.Contains(row.Efforts, call.Effort)
 	}) {
 		return inferSelectionRefused(call)

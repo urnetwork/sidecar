@@ -332,6 +332,38 @@ func sidecarJwtRecoveryMemberId(byJwt string) (Id, bool) {
 	return memberId, true
 }
 
+// Whether the log this device follows binds a recovery code of its member, which then opens what the log's store holds
+// on a new device: by its admission, or before one, as on a phone whose island came back from its OS backup, by the
+// member its client token names. False while no log is read.
+func (self *Sidecar) recoveryCodeBound() bool {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return false
+	}
+	authority := self.authority()
+	if recovery := self.recoveryArgs(); authority == nil && recovery != nil && recovery.JoiningAuthority != nil {
+		authority = recovery.JoiningAuthority()
+	}
+	if authority == nil {
+		return false
+	}
+	var memberId Id
+	if admission := authority.Admission(identity.SidecarId); admission != nil {
+		memberId = admission.MemberId
+	} else {
+		secrets := self.currentCoreSecrets()
+		if secrets == nil {
+			return false
+		}
+		byJwt, err := loadSidecarByJwt(secrets)
+		if err != nil {
+			return false
+		}
+		memberId, _ = sidecarJwtRecoveryMemberId(byJwt)
+	}
+	return memberId != (Id{}) && authority.CurrentBinding(memberId) != nil
+}
+
 // Sign's gate while this device recovers by code (§7.9's anchor). Before the anchor passes the identity key signs only
 // this device's ReaderKey, which upkeep uploads ahead of it, and its own sign-out, which only narrows;
 // once the anchor failed, only the sign-out. nil on a device that recovers by no code. A record that does not read

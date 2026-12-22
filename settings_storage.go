@@ -170,6 +170,9 @@ type SidecarStorageDeviceSettings struct {
 	// 10 min: how often a Community device holding its island lists evs/store for its network store's holder, beside
 	// each start and each foreground (§7.9's discover and join rows; storage-network-store's join, storage_join.go).
 	ListenersListInterval time.Duration
+	// 1 min: how often a device whose store another holds asks its holder's status again while the last one said the
+	// store is full, so "Storage full on nas" goes once there is room (storage_holder_status.go).
+	HolderStatusInterval time.Duration
 	// 1 s, doubling to HolderRetryInterval: the wait before a device that holds the network's store tries again to
 	// listen for the others, while its gate, its engines or its registration are not ready. No other device finds the
 	// store until it listens, so the first tries after a designation or a start come soon.
@@ -219,6 +222,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			StatusEventInterval:   5 * time.Second,
 			LimitsRefreshInterval: 15 * time.Minute,
 			ListenersListInterval: 10 * time.Minute,
+			HolderStatusInterval:  1 * time.Minute,
 			ListenRetryInterval:   1 * time.Second,
 			JoinReadPageCount:     64,
 			JoinReadPageByteCount: 16 * 1024 * 1024,

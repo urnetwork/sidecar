@@ -357,6 +357,9 @@ type SidecarLocalSettings struct {
 	// that begins acts and never finishes them holds bounded memory and goroutines. Past it a first call is refused,
 	// and zero or less refuses every one.
 	PresenceActCount int
+	// How far this computer's clock may be off api's, beyond what the measure itself leaves open, before `ur status` and
+	// an MCP answer name it (daemon_device_clock.go): 5 min, connect's own threshold.
+	ClockSkewThreshold time.Duration
 }
 
 // §16.10's limits, 5.9's cache and §11.14's remote search. A daemon designated for search (§7.9)
@@ -566,6 +569,12 @@ type SidecarSearchSettings struct {
 	// Coverage pins of a ref that wait for a replay to reach their version before the pin check: PinRingCount's 64
 	// (DESIGN-DETAILS 7.2.6). Past it the oldest waiting goes unchecked.
 	RemotePinWaitCount int
+	// The last searches that ended whose indexers' verified claims stay in memory, for the open check of a hit opened
+	// after its list was whole: 4 (§3's F12 step 8). Zero checks a hit only while its search is open.
+	RemoteOpenedSearchCount int `settings:"zero"`
+	// The largest opened file the open check copies and extracts: 8 MiB, twice the most an app reads at once. A larger
+	// one is shown unchecked.
+	RemoteOpenedByteCount int
 }
 
 // Count per Interval, bursting to Burst. All three must be positive, as every number here is, so a
@@ -679,8 +688,8 @@ type SidecarTlsSettings struct {
 	ProbeTimeout time.Duration
 	// The most bytes of the local service's answer the probe reads: 64 KiB, the start of a page.
 	ProbeResponseMaxByteCount int
-	// How long a raw link's client certificate is valid when the publish names no expiry: 7 days, the longest a
-	// Community grant lasts (§13.9).
+	// How long a raw link's client certificate is valid when the publish names no expiry, and an http publish's guest
+	// link under a grant that never ends: 7 days, the longest a Community grant lasts (§13.9).
 	PublishLinkCertificateLifetime time.Duration
 	// How long a publish waits for the grant its approval activated to reach this device's engine before its listen
 	// (tls_publish.go's grant effect, AclGrantFiler.awaitGrant): 30 s, a reading, a forward's AddressLandTimeout, well
@@ -1327,6 +1336,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			EventWaitTimeout:       25 * time.Second,
 			PresenceActTimeout:     2 * time.Minute,
 			PresenceActCount:       16,
+			ClockSkewThreshold:     5 * time.Minute,
 		},
 		Mcp:    defaultSidecarMcpSettings(),
 		Ingest: defaultSidecarIngestSettings(),
@@ -1405,6 +1415,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 			RemoteSeenAgainCount:            1,
 			RemoteClaimCount:                20000,
 			RemotePinWaitCount:              64,
+			RemoteOpenedSearchCount:         4,
+			RemoteOpenedByteCount:           8 * 1024 * 1024,
 		},
 		Directory: &SidecarDirectorySettings{
 			SessionSyncInterval:   15 * time.Minute,

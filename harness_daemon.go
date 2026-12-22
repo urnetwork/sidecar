@@ -92,7 +92,9 @@ type HarnessAgentParams struct {
 	// An open agent's id.
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
-	Name                    string `json:"name,omitempty"`
+	Name string `json:"name,omitempty"`
+	// The folder the person runs the command in, whose open threads a new agent of theirs starts with (§36.14).
+	Folder                  string `json:"folder,omitempty"`
 	Model                   string `json:"model,omitempty"`
 	Mentor                  string `json:"mentor,omitempty"`
 	MentorLabelAcknowledged bool   `json:"mentor_label_acknowledged,omitempty"`
@@ -157,7 +159,9 @@ type HarnessEventsParams struct {
 // harness.events' reply.
 type HarnessEventsReply struct {
 	RunActivity *HarnessRunActivity `json:"run_activity,omitempty"`
-	Events      []json.RawMessage   `json:"events"`
+	// The model the run is on now, which a fallback or another view may have changed since this view opened the agent.
+	Model  string            `json:"model,omitempty"`
+	Events []json.RawMessage `json:"events"`
 	// The seq to send as after next.
 	Next   uint64 `json:"next"`
 	Gap    bool   `json:"gap,omitempty"`
@@ -597,6 +601,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				}
 				spec := &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
 					Tools: params.Tools, Instructions: params.Instructions, SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback}
+				if params.Folder != "" && person(ctx, call) {
+					spec.Folder = threadSessionFolder(ctx, params.Folder)
+				}
 				if source.statements != nil && person(ctx, call) {
 					// the agent's repos are made by the person's own command, or by nobody (§5.8, §16.6)
 					spec.fileStatement = source.statements(call)
@@ -732,6 +739,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 								activity, hasPlan := harnessDaemonWorkActivity(harness, agent)
 								reply.Activity = activity
 								reply.RunActivity, _ = harness.RunActivityState(agent.Id(), agent.Run().Id())
+								reply.Model = HarnessAgentModel(agent)
 								if hasPlan && params.After != 0 && !read.gap && !read.closed &&
 									(waitExpired || len(events) != 0) &&
 									view.allowWorkEstimate(call.SessionDone, agent.Run().Id(), harness.clock.Now()) {

@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -462,7 +463,7 @@ func TestBridgeDiscoveryHidePastTheLimitWritesNothing(t *testing.T) {
 		return err
 	}
 	for _, value := range []string{"8080", "Synthetic Files._smb._tcp"} {
-		if err := discoveryHide(value); !errors.Is(err, ErrBridgeDiscoveryRefused) {
+		if err := discoveryHide(value); !errors.Is(err, ErrBridgeDiscoveryRefused) || !strings.Contains(err.Error(), "its limit of 2; unhide one first") {
 			t.Errorf("ur bridge discovery hide %s past the limit: %v", value, err)
 		}
 		unchanged("ur bridge discovery hide " + value)

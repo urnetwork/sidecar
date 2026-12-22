@@ -49,7 +49,8 @@ func (self *Sidecar) fileTarget(agentId, name string, settings *FileEditorSettin
 		return nil, errHarnessDesignNotAllowed
 	}
 	if !strings.HasPrefix(name, "ur://") {
-		if agentId != "" {
+		// a session's own names are relative to its workspace, and a folder's file has the same name in each session
+		if agentId != "" && !fileNameRooted(name) {
 			return self.fileWorkspace(agentId, settings)
 		}
 		if fileLocalOpen == nil {
@@ -89,6 +90,14 @@ func (self *Sidecar) fileTarget(agentId, name string, settings *FileEditorSettin
 	return nil, errHarnessDesignNotAllowed
 }
 
+// The ref the store reads and writes: nil for an address without one, which is the main ref. An empty name is no ref.
+func (self *fileEvsTarget) refName() []byte {
+	if self.ref == "" {
+		return nil
+	}
+	return []byte(self.ref)
+}
+
 // Check the action and the path as the corresponding file operation would.
 func (self *fileEvsTarget) authorize(ctx context.Context, name string, write bool) (*EvsRepo, string, error) {
 	relative, ok := strings.CutPrefix(name, self.remote+"/")
@@ -124,12 +133,12 @@ func (self *fileEvsTarget) authorize(ctx context.Context, name string, write boo
 	return client.Repo(self.repoId), relative, nil
 }
 
-// An offline holder can leave a waiting checkpoint. A refusal cannot.
+// A store that can't be reached, a holder's device or the hosted one, can leave a waiting checkpoint. A refusal of the
+// store's own cannot.
 func fileEvsEditError(err error) error {
-	var offline *EvsHolderOfflineError
 	var conflict *EvsPathConflictError
 	switch {
-	case errors.As(err, &offline):
+	case harnessStoreAway(err):
 		return ErrFileHostAway
 	case errors.Is(err, ErrEvsPathMoved), errors.As(err, &conflict):
 		return ErrFileVersionChanged
@@ -145,7 +154,7 @@ func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVe
 	if err != nil {
 		return nil, err
 	}
-	ref := []byte(self.ref)
+	ref := self.refName()
 	names, err := repo.FileNames(ctx, ref, self.git)
 	if err != nil {
 		return nil, fileEvsEditError(err)
@@ -158,13 +167,13 @@ func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVe
 			return nil, err
 		}
 		link := &protocol.FileLink{Kind: 7, Who: 1, Where: 1, Path: relative, Written: relative, FileId: file.FileId.Bytes(), RepoId: self.repoId.Bytes(), RefId: names.RefId.Bytes(), Version: file.Version}
-		held := &fileEditorVersion{path: name, link: link, location: self.remote, size: file.Size, changedSeconds: file.ChangedSeconds, writer: file.WriterId.String()}
+		held := &fileEditorVersion{path: name, link: link, location: self.remote, size: file.Size, changedSeconds: file.ChangedSeconds, writer: self.sidecar.fileWriter(ctx, file.WriterId, nil)}
 		if file.Size > uint64(self.settings.ReadByteCount) {
 			held.viewOnly = "Can't be edited here yet"
 			return held, nil
 		}
 		out := &fileBoundedContent{limit: self.settings.ReadByteCount}
-		info, err := repo.ReadHead(ctx, &EvsReadArgs{RefName: ref, Path: relative, Fresh: true, MaxByteCount: int64(self.settings.ReadByteCount), NoWait: true}, out)
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{RefName: ref, Path: relative, Fresh: true, MaxByteCount: int64(self.settings.ReadByteCount), NoWait: true, Provenance: true}, out)
 		if err != nil {
 			return nil, fileEvsEditError(err)
 		}
@@ -177,7 +186,7 @@ func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVe
 		sum := sha256.Sum256(out.buffer.Bytes())
 		link.Sha256 = sum[:]
 		held.token, held.data, held.size = fileVersionToken(link), out.buffer.Bytes(), info.Size
-		held.changedSeconds, held.writer = info.Time.Unix(), info.SignerSidecarId.String()
+		held.changedSeconds, held.writer = info.Time.Unix(), self.sidecar.fileWriter(ctx, info.SignerSidecarId, info.Provenance)
 		if self.git {
 			held.viewOnly = "Read only"
 		}
@@ -209,7 +218,7 @@ func (self *fileEvsTarget) save(ctx context.Context, base *fileEditorVersion, co
 		version := base.link.Version
 		write.IfBaseVersion = &version
 	}
-	result, err := repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: []byte(self.ref), Writes: []*EvsPathWrite{write}})
+	result, err := repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName(), Writes: []*EvsPathWrite{write}})
 	if err != nil {
 		return nil, fileEvsEditError(err)
 	}

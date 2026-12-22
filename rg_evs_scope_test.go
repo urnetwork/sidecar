@@ -7,6 +7,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,6 +64,47 @@ func TestRgEvsVerifiedPipe(t *testing.T) {
 	want := "ur://fixture/repo/a.txt:1:5:0:abc needle\nur://fixture/repo/z.txt:2:1:4:needle\n"
 	if out.Text != want || out.ExitCode != 0 {
 		t.Fatalf("metadata pipe %q, exit %d", out.Text, out.ExitCode)
+	}
+}
+
+// A search over refs takes the flags that ask for what its output already is, and ripgrep's own that change none, with
+// their values attached, apart or in a cluster. A value it has no form of is refused by name, and a later -N holds
+// against --column.
+func TestRgEvsTakesFlagsThatChangeNothing(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "a.txt", "abc needle\nNEEDLE\n", false)
+	const numbered, plain = "ur://fixture/repo/a.txt:1:abc needle\n", "ur://fixture/repo/a.txt:abc needle\n"
+	for _, cell := range []struct {
+		argv []string
+		want string
+	}{
+		{argv: []string{"-n", "--no-heading", "--color=never", "--sort", "path", "--engine=default"}, want: numbered},
+		{argv: []string{"-n", "-j4", "--threads", "2", "--mmap", "--no-mmap", "--line-buffered", "--block-buffered"}, want: numbered},
+		{argv: []string{"-nj", "4", "--no-config", "--no-messages", "--no-ignore-messages", "--one-file-system"}, want: numbered},
+		{argv: []string{"-n", "--dfa-size-limit=1G", "--regex-size-limit", "0", "--sort=none"}, want: numbered},
+		{argv: []string{"-n", "-i", "-s"}, want: numbered},
+		{argv: []string{"-n", "-N"}, want: plain},
+		{argv: []string{"--no-line-number", "--column"}, want: "ur://fixture/repo/a.txt:5:abc needle\n"},
+		{argv: []string{"-N", "-n", "--column"}, want: "ur://fixture/repo/a.txt:1:5:abc needle\n"},
+	} {
+		out, err := world.access(false).Search(t.Context(), &RgArgs{Args: append(slices.Clone(cell.argv), "needle", "ur://fixture/repo")})
+		if err != nil || out.ExitCode != 0 || out.Text != cell.want {
+			t.Errorf("rg %q printed %+v, %v, wanted %q", cell.argv, out, err, cell.want)
+		}
+	}
+	for flag, argv := range map[string][]string{
+		"--color": {"--color=always"}, "--sort": {"--sort=accessed"}, "--engine": {"--engine", "pcre2"},
+	} {
+		out, err := world.access(false).Search(t.Context(), &RgArgs{Args: append(slices.Clone(argv), "needle", "ur://fixture/repo")})
+		if err != nil || out.ExitCode != 2 || !strings.HasPrefix(out.Text, "not supported by ur rg: "+flag+"; supported: ") {
+			t.Errorf("rg %q was answered %+v, %v", argv, out, err)
+		}
+	}
+	for _, argv := range [][]string{{"-j", "many"}, {"--dfa-size-limit=large"}} {
+		out, err := world.access(false).Search(t.Context(), &RgArgs{Args: append(slices.Clone(argv), "needle", "ur://fixture/repo")})
+		if err != nil || out.ExitCode != 2 || !strings.HasPrefix(out.Text, "rg: error parsing flag "+argv[0][:2]) {
+			t.Errorf("rg %q was answered %+v, %v", argv, out, err)
+		}
 	}
 }
 
@@ -234,5 +277,69 @@ func TestRgEvsVerifiedMatchLocations(t *testing.T) {
 	out, err := access.Search(t.Context(), &RgArgs{Args: []string{"-HobI", "--column", "n", "ur://fixture/repo"}})
 	if err != nil || out.ExitCode != 0 || out.Text != "1:4:3:n\n1:6:5:n\n" {
 		t.Fatalf("byte positions %+v, %v", out, err)
+	}
+}
+
+// Counts the requests a handler serves.
+type rgCountingHandler struct {
+	handler http.Handler
+	count   int
+}
+
+func (self *rgCountingHandler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	self.count += 1
+	self.handler.ServeHTTP(writer, request)
+}
+
+// A search asks the index about every file it visits: the first file of a directory brings the versions of the next ones
+// with it, so the rest cost no request, and each keeps its own verdict.
+func TestRgEvsVerifiedVersionsComeTogether(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	names := []string{"a.txt", "b.txt", "c.txt", "d.txt"}
+	for _, name := range names {
+		world.write(t, name, "omega\n", false)
+	}
+	listing, err := world.repo.List(t.Context(), &EvsReadArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizer, err := indexNewNormalizer(indexLinkedTables())
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, err := searchRequestQuery(t.Context(), &SearchRequest{Regex: true, Text: "alpha"}, normalizer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := newIndexEvsStore(world.repo, nil, false)
+	content.searchMetadata = true
+	candidates := &rgIndexCandidates{
+		content: content, refKey: make([]byte, 32), refId: listing.RefId, version: listing.HeadVersion, query: query, chunkBytes: 65536, winners: indexNewMergeWinners(),
+		ahead: func(name string, count int) []string { return names[slices.Index(names, name)+1:] },
+	}
+	// the index holds c.txt, at the version its one push wrote, without the words asked for
+	key, err := indexDocKey(candidates.refKey, candidates.refId, []byte("c.txt"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := indexTrigrams([]byte("omega"))
+	candidates.winners.consider(&indexMergeCandidate{kind: indexEntryFull, key: key, version: 1, keys: keys, row: &indexRow{
+		docKind: indexDocFile, locator: "c.txt", byteCount: uint64(len("omega\n")), trigramCount: uint64(len(keys)),
+	}})
+	counted := &rgCountingHandler{handler: world.writer.server}
+	world.reader.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: counted})
+	for index, name := range names {
+		if _, excluded := candidates.excludes(t.Context(), name, false); excluded != (name == "c.txt") {
+			t.Errorf("%s excluded %t", name, excluded)
+		}
+		if index == 0 && counted.count == 0 {
+			t.Fatal("the versions were read from nowhere")
+		}
+		if index == 0 {
+			counted.count = 0
+		}
+	}
+	if counted.count != 0 {
+		t.Errorf("%d requests for files read with the first", counted.count)
 	}
 }
