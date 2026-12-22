@@ -229,8 +229,10 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 			if enclave.SidecarId != (Id{}) {
 				acl, err := state.Acl()
 				admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(enclave.SidecarId))
+				// a device whose clock is behind the entry that admitted the enclave still lists it
+				now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
 				if err != nil || !ok || !admission.Agents || admission.MemberId != member ||
-					admission.EnclaveTagId != EnclaveIdTagAtom(enclave.EnclaveId) || !acl.EvsMember(enclave.SidecarId, member, clockOrReal(self.clock).Now()) {
+					admission.EnclaveTagId != EnclaveIdTagAtom(enclave.EnclaveId) || !acl.EvsMember(enclave.SidecarId, member, now) {
 					return nil, nil, nil, ErrMemberTeamScopeRefused
 				}
 				target.writer = enclave.SidecarId
