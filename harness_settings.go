@@ -92,10 +92,10 @@ type HarnessSettings struct {
 	// Reserved before the enclave's Sidecar starts. The profile never
 	// changes, even while its agents' container is unavailable.
 	container HarnessContainer
-	// This machine's counters and the Harness's own clock, replaced only by
-	// a test's hooks. Nil reads the platform and the Sidecar's clock.
+	// This machine's counters, replaced only by a test's hook. Nil reads the platform.
 	hostMeter harnessHostMeter
-	runClock  Clock
+	// A test's clock for the Harness alone (SetClockForTest); nil for the device's.
+	clock Clock
 
 	// §7.4's loop. The most turns one prompt runs before the run ends with stop reason max_turns: 100 (Pi has no cap),
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
