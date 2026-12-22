@@ -139,6 +139,22 @@ func (self *harnessTestEvsRepo) WritePaths(ctx context.Context, args *EvsWritePa
 	return result, nil
 }
 
+func (self *harnessTestEvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	return self.ReadHead(ctx, args, out)
+}
+
+func (self *harnessTestEvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error) {
+	write := &EvsPathWrite{Path: args.Path, Remove: args.Remove, IfBaseVersion: args.IfBaseVersion}
+	if content, ok := args.Content.(BlobSource); ok {
+		write.Content = content
+	}
+	written, err := self.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted, LimitedUse: args.LimitedUse})
+	if err != nil {
+		return nil, err
+	}
+	return &EvsWriteResult{PushId: written.PushId, Version: written.Version, PathVersion: written.PathVersions[0]}, nil
+}
+
 func (self *harnessTestEvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error) {
 	return nil, ErrEvsGitRef
 }

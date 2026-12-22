@@ -41,6 +41,8 @@ type harnessEvsRepo interface {
 	List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error)
 	History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error)
 	ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error)
+	ReadQueued(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error)
+	Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error)
 	WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error)
 	WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error)
 }
