@@ -178,7 +178,9 @@ forward dials over a userspace stack.
 
 ```text
 ur bridge [--network=<name>]                       list addresses, private names, rules and forwards
-ur bridge expose <ranges>... [--remap]             advertise this host's subnets; 0.0.0.0/0 alone is its exit
+ur bridge expose <ranges>... [--remap] [--site=<site>]
+                                                   advertise this host's subnets; 0.0.0.0/0 alone is its exit;
+                                                   hosts of one site with one range stand in for each other
 ur bridge expose :<port>[=<ip>:<port>] [--udp]     map a port of this host's overlay address
 ur bridge forward <client>:<port>[:<local ip>]:<local port> [--listen=<ip>] [--udp]
                                                    listen locally and dial the client's port
