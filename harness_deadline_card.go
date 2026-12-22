@@ -244,6 +244,7 @@ func (self *Harness) RunCard(ctx context.Context, agentId, runId Id) (*HarnessRu
 	}
 	card.Fit = agent.deadlineFit(card.At)
 	agent.run.work.fillCard(card)
+	card.addOffers(scope)
 	card.Hosts = self.hostPool().cardHosts(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -258,6 +259,20 @@ func (self *Harness) RunCard(ctx context.Context, agentId, runId Id) (*HarnessRu
 		return nil, errors.New("the run changed while the card was loading")
 	}
 	return card, nil
+}
+
+// Ranks the extras the Harness noted for the person after the plan's own later items. The plan never held them, so a
+// card filled from the plan alone would drop what the agent was told was noted.
+func (self *HarnessRunCard) addOffers(scope *agentWorkIntent) {
+	if scope == nil {
+		return
+	}
+	for _, item := range scope.Later {
+		if item.Kind != agentWorkIntentOffer || slices.ContainsFunc(self.Later, func(later HarnessCardLater) bool { return later.Text == item.Text }) {
+			continue
+		}
+		self.Later = append(self.Later, HarnessCardLater{Text: item.Text, Why: item.Why, Kind: item.Kind})
+	}
 }
 
 // A read can be pinned to a known run. Only an explicit confirmation
