@@ -450,3 +450,34 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 		t.Fatalf("an unknown step: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }
+
+// show draws a plan's graph from its steps: the lanes that run at once, what each step needs or is blocked by, and the
+// critical path. A plan with no graph prints none of it.
+func TestUrProgramShowsPlanGraph(t *testing.T) {
+	work := &sidecar.AgentWorkPlan{Goal: "Cut the release", Steps: []sidecar.AgentWorkStep{
+		{Id: "A", Title: "Changelog", State: sidecar.AgentWorkDone, Estimate: 2},
+		{Id: "B", Title: "Docs", State: sidecar.AgentWorkFailed, Estimate: 4},
+		{Id: "C", Title: "Tag", State: sidecar.AgentWorkTodo, After: []string{"A", "B"}, Estimate: 3},
+		{Id: "D", Title: "Announce", State: sidecar.AgentWorkDone, After: []string{"A"}, Estimate: 2},
+	}}
+	graph, err := work.Graph()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(map[string]any{"goal": work.Goal, "steps": work.Steps, "graph": graph})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := &sidecar.AgentWorkSnapshot{}
+	if err := json.Unmarshal(data, plan); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Lane 1 · A · B", "Lane 2 · C · D", "  C needs A, B", "  C is blocked by B", "  D needs A"}
+	lines := urProgramGraph(plan)
+	if len(lines) != 6 || !slices.Equal(lines[:5], want) || !strings.HasPrefix(lines[5], "Critical path · ") {
+		t.Fatalf("the graph's lines %q", lines)
+	}
+	if plan.Graph = nil; len(urProgramGraph(plan)) != 0 {
+		t.Fatal("a plan with no graph drew one")
+	}
+}

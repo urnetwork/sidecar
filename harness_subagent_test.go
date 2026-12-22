@@ -70,6 +70,12 @@ func TestHarnessSubagentStartsTaintedNamingItsAsker(t *testing.T) {
 	if err := subagent.Steer(ctx, "", false); !errors.Is(err, ErrHarnessSubagentInvalid) {
 		t.Fatalf("an empty steer: %v", err)
 	}
+	// no turn would read text sent to a run that has ended, so it is refused, never taken and lost
+	for _, followUp := range []bool{false, true} {
+		if err := subagent.Steer(ctx, "one more thing", followUp); !errors.Is(err, ErrHarnessSubagentInvalid) {
+			t.Fatalf("a steer after the end, follow-up %t: %v", followUp, err)
+		}
+	}
 	subagent.Stop()
 	subagent.Stop()
 }

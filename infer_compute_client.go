@@ -75,6 +75,9 @@ type ComputeServiceError struct {
 	Code string
 	// A word of the code's own set, such as insufficient_quota's balance or budget; empty for none.
 	Reason string
+	// insufficient_quota's budget and its period, day or month, where a budget refused; empty for none.
+	Budget string
+	Period string
 	// When to ask again; zero where the broker gave no time.
 	RetryAfter time.Duration
 }
@@ -98,6 +101,8 @@ func (self *ComputeServiceError) Is(target error) bool {
 type computeServiceRefusalBody struct {
 	Code         string `json:"code"`
 	Reason       string `json:"reason"`
+	Budget       string `json:"budget"`
+	Period       string `json:"period"`
 	RetryAfterMs int64  `json:"retry_after_ms"`
 }
 
@@ -386,6 +391,9 @@ func (self *ComputeServiceClient) refusal(route string, status int, header http.
 		refusal.Code = parsed.Code
 		if computeServiceCodeWord(parsed.Reason, maxByteCount) {
 			refusal.Reason = parsed.Reason
+		}
+		if computeServiceCodeWord(parsed.Budget, maxByteCount) && computeServiceCodeWord(parsed.Period, maxByteCount) {
+			refusal.Budget, refusal.Period = parsed.Budget, parsed.Period
 		}
 		if 0 < parsed.RetryAfterMs {
 			refusal.RetryAfter = time.Duration(parsed.RetryAfterMs) * time.Millisecond
