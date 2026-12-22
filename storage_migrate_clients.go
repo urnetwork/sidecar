@@ -23,6 +23,8 @@ type StorageMigrationStoreClients struct {
 
 	projection *storageMigrationProjection
 	driver     storageMigrationDriver
+	// a source this device holds: what its own keychain has of the store's repos, nil for any other
+	sourceKeys *storageMigrationSourceKeys
 	closeOnce  sync.Once
 	cancel     context.CancelFunc
 	release    func()
@@ -30,7 +32,26 @@ type StorageMigrationStoreClients struct {
 
 // Verifies the selected log through its advertised tip and rechecks this device before a migration act.
 func (self *StorageMigrationStoreClients) Refresh(ctx context.Context) (*ConfigState, error) {
-	return self.projection.refresh(ctx, self.Config, self.driver)
+	state, err := self.projection.refresh(ctx, self.Config, self.driver)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.copySourceKeys(ctx, state); err != nil {
+		return nil, err
+	}
+	return state, nil
+}
+
+// Brings this device's own keys of a store it holds to the store's clients (storage_migrate_source_keys.go).
+func (self *StorageMigrationStoreClients) copySourceKeys(ctx context.Context, state *ConfigState) error {
+	if self.sourceKeys == nil {
+		return nil
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return err
+	}
+	return self.sourceKeys.copyRepos(ctx, acl.RepoIds())
 }
 
 // Stops the config follower and releases the store's client scope once.
@@ -103,6 +124,12 @@ func (self storageMigrationDriver) sign(purpose string, signedType bridge.Signed
 // Opens the selected log against a Genesis already verified by the caller.
 // Each store has separate EVS pins, authorization state and GKM generations.
 func (self *Sidecar) OpenStorageMigrationStore(ctx context.Context, ref StorageStoreRef) (*StorageMigrationStoreClients, error) {
+	return self.openStorageMigrationStore(ctx, ref, false)
+}
+
+// OpenStorageMigrationStore, as a merge's source where source says so: one this device holds starts from the keys the
+// device's own keychain has of its repos (storage_migrate_source_keys.go).
+func (self *Sidecar) openStorageMigrationStore(ctx context.Context, ref StorageStoreRef, source bool) (*StorageMigrationStoreClients, error) {
 	identity := self.storageMigrationIdentity(nil)
 	if identity == nil || self.instance == nil {
 		return nil, ErrSidecarNoIdentity
@@ -138,7 +165,7 @@ func (self *Sidecar) OpenStorageMigrationStore(ctx context.Context, ref StorageS
 	}
 	release := func() { storageMigrationClientScopes.Delete(scope) }
 	clientCtx, cancel := context.WithCancel(ctx)
-	opened, err := self.openStorageMigrationClients(clientCtx, handle, log, initial, identity, genesis, configRepoId, scope.store)
+	opened, err := self.openStorageMigrationClients(clientCtx, ref, source, handle, log, initial, identity, genesis, configRepoId, scope.store)
 	if err != nil {
 		cancel()
 		release()
@@ -151,6 +178,8 @@ func (self *Sidecar) OpenStorageMigrationStore(ctx context.Context, ref StorageS
 // Initializes the selected endpoint's EVS and key clients, then follows its own authorization log.
 func (self *Sidecar) openStorageMigrationClients(
 	ctx context.Context,
+	ref StorageStoreRef,
+	source bool,
 	handle *StorageStoreHandle,
 	log ConfigLogClient,
 	initial *ConfigProjection,
@@ -174,6 +203,16 @@ func (self *Sidecar) openStorageMigrationClients(
 	}
 	gkm, err := self.storageMigrationGroupClient(handle.Gkm(), driver, genesis, configRepoId, scope)
 	if err != nil {
+		return nil, err
+	}
+	var sourceKeys *storageMigrationSourceKeys
+	if source {
+		if sourceKeys, err = self.storageMigrationSourceKeys(ref, identity, gkm.args.Secrets); err != nil {
+			return nil, err
+		}
+	}
+	// the follow opens the config's sealed rows, so its keys come first
+	if err := sourceKeys.copyRepos(ctx, []Id{configRepoId}); err != nil {
 		return nil, err
 	}
 	var follower atomic.Pointer[ConfigClient]
@@ -231,10 +270,17 @@ func (self *Sidecar) openStorageMigrationClients(
 		config.Close()
 		return nil, err
 	}
-	return &StorageMigrationStoreClients{
+	clients := &StorageMigrationStoreClients{
 		Evs: evs, Gkm: gkm.GkmGroupClient, Config: config, Log: log,
-		projection: projection, driver: driver,
-	}, nil
+		projection: projection, driver: driver, sourceKeys: sourceKeys,
+	}
+	if state := config.State(); state != nil {
+		if err := clients.copySourceKeys(ctx, state); err != nil {
+			config.Close()
+			return nil, err
+		}
+	}
+	return clients, nil
 }
 
 // Binds GKM calls and their caches to the same endpoint as the verified migration config.

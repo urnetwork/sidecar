@@ -81,6 +81,18 @@ func (self *EvsClient) Mounts() (*EvsMounts, error) {
 	return mounts, nil
 }
 
+// The person's own checkout of the repo on this device, as its mount names it, empty for none.
+func evsMountFolder(client *EvsClient, repoId Id) string {
+	mounts := client.mounts()
+	if mounts == nil {
+		return ""
+	}
+	if mount, ok := mounts.Get(repoId); ok {
+		return mount.Dir
+	}
+	return ""
+}
+
 // Serves one git session (DaemonGitService): see the file header. A session that cannot be served gets git's ERR
 // line, naming the reason and nothing the caller sent.
 func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) error {

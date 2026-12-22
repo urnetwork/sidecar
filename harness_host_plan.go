@@ -7,6 +7,7 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"time"
@@ -51,39 +52,143 @@ func (self harnessScheduleStep) before(other harnessScheduleStep, pass int) bool
 	return self.step.Estimate > other.step.Estimate
 }
 
-// One core's committed service interval. Gaps remain available for a
-// later-ranked ready step whose inputs exist sooner.
-type harnessScheduleInterval struct{ start, end int }
+// How many cores the step keeps busy at once (§35.17).
+func (self *AgentWorkStep) width() int { return max(1, self.Width) }
 
-// Fit into the first gap long enough after dependencies finish.
-func harnessScheduleStart(line []harnessScheduleInterval, ready, duration int) int {
-	for _, slot := range line {
-		if ready <= slot.start && slot.start-ready >= duration {
-			break
-		}
-		ready = max(ready, slot.end)
-	}
-	return ready
+// One host's cores in a simulated schedule: from each time on, how many are
+// taken until the next one. The last entry always takes none.
+type harnessScheduleHost struct {
+	cores int
+	line  []harnessScheduleUse
 }
 
-// Simulate a complete first pass. The graph parser checks identity,
-// edges and cycles before the arithmetic below uses the plan.
-func harnessSimulatePlan(plan *AgentWorkPlan, cores, passes int) (HarnessHostForecast, error) {
+// See harnessScheduleHost.
+type harnessScheduleUse struct{ at, taken int }
+
+// The whole host, free from the start.
+func newHarnessScheduleHost(cores int) *harnessScheduleHost {
+	return &harnessScheduleHost{cores: cores, line: []harnessScheduleUse{{}}}
+}
+
+// The first time from ready on at which width cores stay free for duration,
+// gaps between earlier work included. The width is at most the host's cores.
+func (self *harnessScheduleHost) start(ready, width, duration int) int {
+	start := ready
+	for i, next := range self.line[1:] {
+		if next.at <= start {
+			continue
+		}
+		if self.cores < self.line[i].taken+width {
+			start = next.at
+		} else if duration <= next.at-start {
+			break
+		}
+	}
+	return start
+}
+
+// How many cores are free the whole time from start to start plus duration.
+func (self *harnessScheduleHost) free(start, duration int) int {
+	free := self.cores
+	for i, use := range self.line {
+		if use.at < start+max(1, duration) && (i+1 == len(self.line) || start < self.line[i+1].at) {
+			free = min(free, self.cores-use.taken)
+		}
+	}
+	return free
+}
+
+// Take width cores for that time.
+func (self *harnessScheduleHost) take(start, width, duration int) {
+	if duration == 0 {
+		return
+	}
+	for _, at := range []int{start, start + duration} {
+		i, found := slices.BinarySearchFunc(self.line, at, func(use harnessScheduleUse, at int) int { return cmp.Compare(use.at, at) })
+		if !found {
+			self.line = slices.Insert(self.line, i, harnessScheduleUse{at: at, taken: self.line[i-1].taken})
+		}
+	}
+	for i := range self.line {
+		if use := &self.line[i]; start <= use.at && use.at < start+duration {
+			use.taken += width
+		}
+	}
+}
+
+// Give the step the cores on which it ends first, and return that end. A step
+// sits on one host, a smaller one than it is wide taking as much longer. The
+// shards of a step go wherever a core is free, each taking the step's time.
+func harnessSchedulePlace(hosts []*harnessScheduleHost, step *AgentWorkStep, ready int) int {
+	if !step.Shards {
+		var host *harnessScheduleHost
+		width, start, duration, end := 0, 0, 0, math.MaxInt
+		for _, candidate := range hosts {
+			cores := min(step.width(), candidate.cores)
+			minutes := harnessScheduleShare(step.Estimate*step.width(), cores)
+			at := candidate.start(ready, cores, minutes)
+			// Between two that end it together, the smaller keeps the larger free.
+			if at+minutes < end || at+minutes == end && candidate.cores < host.cores {
+				host, width, start, duration, end = candidate, cores, at, minutes, at+minutes
+			}
+		}
+		host.take(start, width, duration)
+		return end
+	}
+	end := ready
+	for left := step.width(); left > 0; {
+		var host *harnessScheduleHost
+		start := math.MaxInt
+		for _, candidate := range hosts {
+			if at := candidate.start(ready, 1, step.Estimate); at < start {
+				host, start = candidate, at
+			}
+		}
+		count := left
+		if step.Estimate > 0 {
+			count = min(left, host.free(start, step.Estimate))
+		}
+		host.take(start, count, step.Estimate)
+		left -= count
+		end = max(end, start+step.Estimate)
+	}
+	return end
+}
+
+// The whole minutes that work core-minutes take on so many cores.
+func harnessScheduleShare(work, cores int) int {
+	share := work / cores
+	if work%cores != 0 {
+		share++
+	}
+	return share
+}
+
+// Simulate a complete first pass on hosts of so many cores each. The graph
+// parser checks identity, edges and cycles before the arithmetic below uses
+// the plan.
+func harnessSimulatePlan(plan *AgentWorkPlan, cores []int, passes int) (HarnessHostForecast, error) {
 	graph, err := plan.Graph()
 	if err != nil {
 		return HarnessHostForecast{}, err
 	}
-	result := HarnessHostForecast{Cores: max(1, cores)}
+	result := HarnessHostForecast{}
+	for _, count := range cores {
+		result.Cores += max(1, count)
+	}
+	if result.Cores == 0 {
+		return result, errors.New("a schedule needs a host")
+	}
 	if len(plan.Steps) == 0 {
 		return result, nil
 	}
 	steps := map[string]*harnessScheduleStep{}
 	work := 0
 	for _, step := range plan.Steps {
-		if step.Estimate < 0 || step.Estimate > math.MaxInt-work {
+		if step.Estimate < 0 || step.Estimate > (math.MaxInt-work)/step.width() {
 			return result, ErrAgentToolArguments
 		}
-		work += step.Estimate
+		work += step.Estimate * step.width()
 		steps[step.Id] = &harnessScheduleStep{step: step, latestFinish: graph.Estimate}
 	}
 	for i := len(graph.Lanes) - 1; i >= 0; i-- {
@@ -95,15 +200,15 @@ func harnessSimulatePlan(plan *AgentWorkPlan, cores, passes int) (HarnessHostFor
 			}
 		}
 	}
-	share := work / result.Cores
-	if work%result.Cores != 0 {
-		share++
-	}
+	share := harnessScheduleShare(work, result.Cores)
 	result.Floor = max(graph.Estimate, share)
 	result.Ceiling = graph.Estimate + min(share, math.MaxInt-graph.Estimate)
 	result.Minutes = math.MaxInt
 	for pass := 0; pass < max(1, min(passes, 3)); pass++ {
-		lines := make([][]harnessScheduleInterval, min(result.Cores, len(plan.Steps)))
+		var hosts []*harnessScheduleHost
+		for _, count := range cores {
+			hosts = append(hosts, newHarnessScheduleHost(max(1, count)))
+		}
 		finish := map[string]int{}
 		order := make([]string, 0, len(plan.Steps))
 		elapsed := 0
@@ -131,25 +236,18 @@ func harnessSimulatePlan(plan *AgentWorkPlan, cores, passes int) (HarnessHostFor
 			if next == nil {
 				return result, ErrAgentToolArguments
 			}
-			duration := next.step.Estimate
-			selected, start := 0, math.MaxInt
-			for index, line := range lines {
-				if free := harnessScheduleStart(line, earliest, duration); free < start {
-					selected, start = index, free
-				}
-			}
-			slot := harnessScheduleInterval{start: start, end: start + duration}
-			line := lines[selected]
-			i, _ := slices.BinarySearchFunc(line, slot, func(a, b harnessScheduleInterval) int { return cmp.Compare(a.start, b.start) })
-			lines[selected] = slices.Insert(line, i, slot)
-			finish[next.step.Id] = slot.end
+			end := harnessSchedulePlace(hosts, &next.step, earliest)
+			finish[next.step.Id] = end
 			order = append(order, next.step.Id)
-			elapsed = max(elapsed, slot.end)
+			elapsed = max(elapsed, end)
 		}
 		if elapsed < result.Minutes || result.Order == nil {
 			result.Minutes, result.Order = elapsed, order
 		}
 	}
+	// Graham's upper bound holds for steps of one core. A wide one can leave
+	// cores idle that no other step fits.
+	result.Ceiling = max(result.Ceiling, result.Minutes)
 	return result, nil
 }
 
@@ -166,6 +264,11 @@ func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave bool) (Harnes
 	self.stateLock.Lock()
 	now := self.clock.Now()
 	var capacities []int
+	// No schedule keeps more cores busy than all of its steps at once.
+	wanted := 0
+	for i := range plan.Steps {
+		wanted += min(plan.Steps[i].width(), math.MaxInt-wanted)
+	}
 	for _, source := range eligible {
 		host := self.activeHostWithLock(source)
 		if host == nil {
@@ -178,24 +281,24 @@ func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave bool) (Harnes
 		}
 		cores := sample.cores(self.settings) * sample.target(self.settings)
 		if cores > 0 {
-			capacities = append(capacities, int(math.Ceil(min(cores, float64(len(plan.Steps))))))
+			capacities = append(capacities, int(math.Ceil(min(cores, float64(wanted)))))
 		}
 	}
 	self.stateLock.Unlock()
 	slices.Sort(capacities)
-	best, err := harnessSimulatePlan(plan, 1, self.settings.FitPassCount)
+	best, err := harnessSimulatePlan(plan, []int{1}, self.settings.FitPassCount)
 	if err != nil {
 		return best, err
 	}
-	available := 0
+	var hosts []int
 	for _, count := range slices.Backward(capacities) {
-		trial := available + count
+		trial := append(slices.Clone(hosts), count)
 		candidate, err := harnessSimulatePlan(plan, trial, self.settings.FitPassCount)
 		if err != nil {
 			return best, err
 		}
-		if available == 0 || candidate.Minutes < best.Minutes {
-			best, available = candidate, trial
+		if len(hosts) == 0 || candidate.Minutes < best.Minutes {
+			best, hosts = candidate, trial
 		}
 	}
 	return best, nil
