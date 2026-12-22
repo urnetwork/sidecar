@@ -121,6 +121,27 @@ func TestAuthKeyBundleRedactedWhole(t *testing.T) {
 	}
 }
 
+// A private key's marker covers its block and no more: a credential on the next line is found and asked about by its own
+// rule. A key a payload cut before its END is covered as far as it goes (§16.7; SCRUB-2).
+func TestPrivateKeyMarkerEndsWithItsBlock(t *testing.T) {
+	cut, _, _ := expandRedactTestText(t, "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\n{alnum:96}", 11)
+	token, _, _ := expandRedactTestText(t, "ghp_{alnum:36}", 12)
+	for _, body := range []string{"{alnum:200}", "{alnum:20}"} {
+		block, _, _ := expandRedactTestText(t, "-----BEGIN PRIVATE KEY-----\n"+body+"\n-----END PRIVATE KEY-----", 13)
+		redacted, matches := newTestRedactor(t).Redact([]byte("deploy with\n" + block + "\npush " + token + "\nand nothing else\n"))
+		if len(matches) != 2 || matches[0].Rule != "private-key" || matches[1].Rule != "github-pat" {
+			t.Fatalf("the block and the token matched %+v", matches)
+		}
+		if !regexp.MustCompile(`^deploy with\n\[REDACTED:private-key:[0-9a-f]{8}\]\npush \[REDACTED:github-pat:[0-9a-f]{8}\]\nand nothing else\n$`).Match(redacted) {
+			t.Errorf("redacted %q", redacted)
+		}
+	}
+	redacted, matches := newTestRedactor(t).Redact([]byte("deploy with\n" + cut))
+	if len(matches) != 1 || !regexp.MustCompile(`^deploy with\n\[REDACTED:private-key:[0-9a-f]{8}\]$`).Match(redacted) {
+		t.Errorf("a cut key left %q (%+v)", redacted, matches)
+	}
+}
+
 // The same secret under one key reads as one marker; another key, or the next epoch, gives another.
 func TestMarkerStablePerKey(t *testing.T) {
 	text, start, end := expandRedactTestText(t, "a=«ghp_{alnum:36}» b=ghp_", 3)

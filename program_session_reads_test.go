@@ -59,6 +59,33 @@ func TestPromptProgramNameIsRedacted(t *testing.T) {
 	}
 }
 
+// A session's first prompt is redacted for its program before its run journals it, so the redaction list first meets
+// what the person pasted there. The question it opens is still the run's (DESIGN-COMPUTE §37.7; SCRUB-1).
+func TestPromptProgramAsksInItsRun(t *testing.T) {
+	host := newTestProgramHost(t)
+	list, err := sidecar.NewRedactionList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.redactor.SetList(list, func() bool { return true })
+	// the real programs alone, as a Sidecar's Harness has them, with no counter over them
+	sidecar.SetHarnessProgramsForTest(host.harness, host.records.HarnessPrograms)
+	agent, _ := host.newSession("writer")
+	host.prompt(agent, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, "Push with ghp_"+"A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8")
+	view, err := list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runId := agent.Run().Id()
+	if len(view.Entries) != 1 || view.Entries[0].FirstSeenRunId == nil || *view.Entries[0].FirstSeenRunId != runId ||
+		view.Entries[0].FirstSeenPlace != "prompt" || len(view.Entries[0].SeenAgainRunIds) != 0 {
+		t.Fatalf("the pasted token is listed as %+v, not first met in run %s", view.Entries, runId)
+	}
+	if len(view.Asks) != 1 || view.Asks[0].RunId == nil || *view.Asks[0].RunId != runId {
+		t.Fatalf("the pasted token opened the questions %+v, not run %s's", view.Asks, runId)
+	}
+}
+
 // The first prompt writes the program's one version; later prompts and a launch write none; the person's act (a
 // rename, written as the later tasks' acts are, replacing the newest version) writes the next, which the session's
 // later prompts leave standing; and a record retried over a version that stands, as after a restart, counts as
