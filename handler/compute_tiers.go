@@ -200,6 +200,10 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 	if row != nil && row.State != model.ComputeTierStateEnded {
 		level = row.Tier
 		answer.Period = &sidecar.ComputePeriod{Tier: row.Tier.String(), State: row.State.String(), Market: row.Market.String(), StartMs: row.PeriodStart.UnixMilli(), EndMs: row.PeriodEnd.UnixMilli()}
+		if row.StoreSidecarId != nil && caller.MayBuy() {
+			storeSidecarId := sidecar.Id(*row.StoreSidecarId)
+			answer.Period.StoreSidecarId = &storeSidecarId
+		}
 	}
 	if computeApiMayRefund(caller) == nil {
 		answer.Requests, err = model.ComputePlanRequests(env, ctx, caller.NetworkId, level)

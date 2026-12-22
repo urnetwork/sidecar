@@ -451,6 +451,14 @@ type ThreadSettings struct {
 	FinishParallel int
 	// Total buffered archive contents, beyond which Drop refuses without removing anything.
 	ArchiveByteCount int64
+	// What an enclave's answer about a thread's work holds beside the work itself: 64 KiB.
+	ContainerReplyByteCount int64
+	// The most of such a request or answer one line of the link to the enclave carries: 4 MiB, which base64 grows by a
+	// third and which HarnessSettings.RpcLineByteCount must hold.
+	ContainerPartByteCount int
+	// The longest one such request takes, the link's dial included, before the enclave counts as out of reach: 5
+	// minutes.
+	ContainerWorkTimeout time.Duration
 	// The scan's bounds (thread_scan.go).
 	Scan *ThreadScanSettings
 }
@@ -496,6 +504,9 @@ func DefaultThreadSettings() *ThreadSettings {
 		RunSyncTimeout:          2 * time.Second,
 		FinishParallel:          4,
 		ArchiveByteCount:        128 * 1024 * 1024,
+		ContainerReplyByteCount: 64 * 1024,
+		ContainerPartByteCount:  4 * 1024 * 1024,
+		ContainerWorkTimeout:    5 * time.Minute,
 		Scan:                    DefaultThreadScanSettings(),
 	}
 }
