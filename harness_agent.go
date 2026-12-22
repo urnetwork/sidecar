@@ -940,12 +940,13 @@ func (self *harnessAgent) journalNode(ctx context.Context, entry *HarnessPiEntry
 
 // Writes a node while leaving the active path at its current leaf.
 func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessPiEntry, parentRunId *Id, untrusted bool, sender string, tool *HarnessJournalTool) error {
+	self.rememberMentions(ctx, entry)
 	marks, err := self.run.Marks()
 	if err != nil {
 		// a run whose marks do not read journals every mark
 		marks = harnessMarkAll
 	}
-	node := &HarnessJournalNode{names: self.workspaceNames(),
+	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.name,
 		RunId:       self.run.Id(),
 		AgentId:     self.id,
 		Entry:       entry,
@@ -1176,7 +1177,7 @@ func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin, text
 	if origin != nil && origin.Kind == HarnessOriginSchedule && (origin.schedule == nil || self.run == nil || self.run.schedule != origin.schedule) {
 		return ErrProgramScheduleRefused
 	}
-	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && ctx.Err() == nil {
+	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && !origin.away && ctx.Err() == nil {
 		self.harness.hostPool().personActive()
 	}
 	if origin.Trusted() {
@@ -1557,12 +1558,17 @@ func (self *harnessAgent) giveBackQueuedInbox() {
 // Reports whether this caller took ownership of teardown. An isolated
 // checkout already closed elsewhere is never eligible for selection.
 func (self *harnessAgent) closeAgent() bool {
+	return self.closeAgentWhere(nil)
+}
+
+// closeAgent, unless still, asked under stateLock, says that the agent is needed after all.
+func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 	// read before the work is waited for, so a run its person closed is closed whatever stops meanwhile
 	hostStops := self.harness.closesWithHost()
 	done := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed {
+		if self.closed || still != nil && !still() {
 			return nil
 		}
 		// A confirmed close can still select this agent while its cleanup runs.

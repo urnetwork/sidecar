@@ -149,7 +149,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 			title += fmt.Sprintf("\n%s %s at %s", place.EntryId, place.Kind, time.UnixMilli(place.AtMs).UTC().Format(time.RFC3339))
 		}
 		for _, export := range preview.Exports {
-			title += fmt.Sprintf("\nExport %s at %s may still contain this text.", export.DisclosureId, time.UnixMilli(export.AtMs).UTC().Format(time.RFC3339))
+			title += "\n" + urRedactionExport(export)
 		}
 		for _, caveat := range preview.Caveats {
 			title += "\n" + urRedactionCaveat(caveat)
