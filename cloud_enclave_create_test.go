@@ -26,36 +26,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The vault with its settings directory listed, every read at one head.
-type testCloudEnclaveFiles struct {
-	*testEnclaveVault
-}
-
-// The enclaves whose newest version is no removal.
-func (self *testCloudEnclaveFiles) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
-	if args.Path != "enclaves" || !args.Fresh {
-		return nil, errors.New("wrong enclave directory read")
-	}
-	listing := &EvsListing{HeadVersion: 1}
-	for path, versions := range self.paths {
-		name, found := strings.CutPrefix(path, enclaveSettingsDirectory)
-		if !found || versions[len(versions)-1].removed {
-			continue
-		}
-		listing.Entries = append(listing.Entries, &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE})
-	}
-	return listing, nil
-}
-
-// The path's versions at the listing's head.
-func (self *testCloudEnclaveFiles) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
-	history, err := self.testEnclaveVault.History(ctx, args)
-	if err == nil {
-		history.HeadVersion = 1
-	}
-	return history, err
-}
-
 // An enclave fixture with explicit authority for the network indexer's tags.
 type testCloudEnclaveMinter struct {
 	*testCloudMinter

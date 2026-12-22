@@ -710,9 +710,53 @@ func TestCloudCreateRefusesAMismatchedBootLine(t *testing.T) {
 	}
 }
 
+// The vault with its settings directory listed, every read at one head.
+type testCloudEnclaveFiles struct {
+	*testEnclaveVault
+}
+
+// The enclaves whose newest version is no removal.
+func (self *testCloudEnclaveFiles) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if args.Path != "enclaves" || !args.Fresh {
+		return nil, errors.New("wrong enclave directory read")
+	}
+	listing := &EvsListing{HeadVersion: 1}
+	for path, versions := range self.paths {
+		name, found := strings.CutPrefix(path, enclaveSettingsDirectory)
+		if !found || versions[len(versions)-1].removed {
+			continue
+		}
+		listing.Entries = append(listing.Entries, &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE})
+	}
+	return listing, nil
+}
+
+// The path's versions at the listing's head.
+func (self *testCloudEnclaveFiles) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	history, err := self.testEnclaveVault.History(ctx, args)
+	if err == nil {
+		history.HeadVersion = 1
+	}
+	return history, err
+}
+
 // No invite or VM without the provider that will check its evidence.
 func TestCloudCreateRefusesUnverifiedEnclaveEvidence(t *testing.T) {
 	world := newTestCloudWizardWorld(t)
+	files, err := NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
+		Self:      func() (Id, error) { return world.store.phone, nil },
+		Authority: func() (MemberHarnessConfigAuthority, error) { return world.store.authority, nil },
+		Vault: func(repoId Id) MemberHarnessConfigVault {
+			if repoId != world.store.vaultId {
+				return nil
+			}
+			return &testCloudEnclaveFiles{testEnclaveVault: world.store.vault}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.wizard.args.EnclaveFiles = files
 	params := testCloudCreateParams()
 	params.Plan.Kind = CloudKindAgentsEnclave
 	if _, err := world.wizard.Create(t.Context(), params); CloudErrorCode(err) != CloudCodeEvidence {
