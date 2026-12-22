@@ -147,6 +147,24 @@ func TestUrBridgePublicTlsRawLinkAndTheWaitRunningOut(t *testing.T) {
 	}
 }
 
+// An http link publish prints the signed link its guests open, once, where the person who published reads it.
+func TestUrBridgePublicTlsPrintsTheGuestLink(t *testing.T) {
+	daemon := &testUrBridgeDaemon{}
+	guestLink := "https://docs.abcdefghij.sidecar.example/.well-known/ur/link?t=c3ludGhldGlj"
+	cli, out, _ := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodTlsPublish, false, func(callCount int) (any, error) {
+		return &sidecar.DaemonTlsPublishReply{Publish: &sidecar.DaemonTlsPublishStatus{
+			Name: "tls/443/docs", Url: "https://docs.abcdefghij.sidecar.example", Audience: "link", AppMode: "http",
+			Passthrough: sidecar.TlsPublishPassthrough, GuestLink: guestLink, Serving: true,
+		}}, nil
+	}))
+	if code := cli.main(context.Background(), []string{"ur", "bridge", "public-tls", "docs:8080", "--audience=link"}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	if printed := out.String(); strings.Count(printed, "guest link  "+guestLink+"\n") != 1 || !strings.Contains(printed, "audience   link") {
+		t.Fatalf("printed %q", printed)
+	}
+}
+
 // --stop ends the publish unconfirmed, the subject's own filing, and exits 1 for a name this device does not publish;
 // --status lists the publishes, the certificates and a degraded CT watch.
 func TestUrBridgePublicTlsStopAndStatus(t *testing.T) {

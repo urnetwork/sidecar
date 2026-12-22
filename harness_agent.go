@@ -1172,7 +1172,7 @@ func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin, text
 	if origin != nil && origin.Kind == HarnessOriginSchedule && (origin.schedule == nil || self.run == nil || self.run.schedule != origin.schedule) {
 		return ErrProgramScheduleRefused
 	}
-	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && ctx.Err() == nil {
+	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && !origin.away && ctx.Err() == nil {
 		self.harness.hostPool().personActive()
 	}
 	if origin.Trusted() {
