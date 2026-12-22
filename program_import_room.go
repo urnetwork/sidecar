@@ -51,7 +51,8 @@ type ProgramImportRoomExits interface {
 	PublicAddresses(ctx context.Context, host string) ([]netip.Addr, error)
 	PublicArchive(ctx context.Context, repository, commit string, limit int64) ([]byte, string, string, error)
 	PublicResource(ctx context.Context, address string, limit int64) ([]byte, error)
-	AddressCheck() *EgressAddressCheck
+	// The addresses no egress may reach, as they are held now.
+	AddressCheck(ctx context.Context) (*EgressAddressCheck, error)
 	// Dials host at one of addresses, checked again, on TCP 443.
 	DialPublic(ctx context.Context, host string, addresses []netip.Addr) (net.Conn, error)
 }
@@ -121,7 +122,7 @@ type ProgramImportRoomArgs struct {
 	// The scope every call through the container's socket is held to, which this room binds and unbinds.
 	Writes *ProgramImportWritesHolder
 	// The egress in force at the enclave's daemon, empty where it cannot be read.
-	Egress func() string
+	Egress func() EnclaveEgressMode
 	// What this enclave's own ledger still holds of paid calls, by call. Nil answers unknown.
 	Holds func() map[Id]uint64
 	Log   Logger
@@ -465,8 +466,16 @@ func (self *ProgramImportRoom) setup(ctx context.Context, raw json.RawMessage, b
 	if err := self.enter(programImportRoomNew, programImportRoomSetup); err != nil {
 		return nil, err
 	}
+	check, err := self.args.Exits.AddressCheck(ctx)
+	if err == nil && check == nil {
+		err = ErrProgramImportUnavailable
+	}
+	if err != nil {
+		self.failed()
+		return nil, err
+	}
 	network := &ProgramImportNetwork{
-		resolver: self.args.Exits, check: self.args.Exits.AddressCheck(), allowed: slices.Clone(args.Hosts), lookups: map[string]*importLookup{},
+		resolver: self.args.Exits, check: check, allowed: slices.Clone(args.Hosts), lookups: map[string]*importLookup{},
 		usageMaxCount: DefaultProgramImportSettings().UsageMaxCount,
 	}
 	defer func() {
@@ -974,7 +983,7 @@ type programImportRoomObservation struct {
 	Seal     ProgramSha256      `json:"seal"`
 	Agent    HarnessManageAgent `json:"agent"`
 	Commands map[string]string  `json:"commands,omitempty"`
-	Egress   string             `json:"egress"`
+	Egress   EnclaveEgressMode  `json:"egress"`
 	// By the call's id, nil where this enclave cannot say what its calls still hold.
 	Holds map[string]uint64 `json:"holds"`
 	// Whether an owner's runtime link is bound, without which every write is refused.

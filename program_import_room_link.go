@@ -75,6 +75,7 @@ type programImportRoomHost struct {
 }
 
 var _ ProgramImportWriteHost = (*programImportRoomHost)(nil)
+var _ ProgramImportBranchHost = (*programImportRoomHost)(nil)
 
 // Asks one question and waits for its answer until ctx ends, which withdraws it. A person's wait stops the call's own
 // limit as it does on the owner's device (WithProgramImportWait).
@@ -365,9 +366,7 @@ func (self *programImportRuntimeServer) answer(ctx context.Context, ask *program
 		if ask.Method == programImportAskProtected {
 			return self.host.ImportBranchProtected(ctx, args.RepoId, args.Branch)
 		}
-		host, ok := self.host.(interface {
-			ImportBranchPushed(ctx context.Context, run ProgramImportExecution, repoId Id, branch string, tip EvsGitOid) string
-		})
+		host, ok := self.host.(ProgramImportBranchHost)
 		raw, err := hex.DecodeString(args.Tip)
 		tip := EvsGitOid{}
 		if !ok || err != nil || copy(tip[:], raw) != len(tip) || len(raw) != len(tip) || args.Run == nil {

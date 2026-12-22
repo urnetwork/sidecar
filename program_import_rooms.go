@@ -192,16 +192,7 @@ func (self *ProgramImportRooms) stopRoom(ctx context.Context, enclaveId Id) erro
 }
 
 func (self *ProgramImportRooms) addressCheck(ctx context.Context) (*EgressAddressCheck, error) {
-	egress, err := self.args.Device.SidecarEgress()
-	if err != nil {
-		return nil, err
-	}
-	session, err := egress.Session(ctx, &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto})
-	if err != nil {
-		return nil, err
-	}
-	defer session.Close()
-	return session.Check(), nil
+	return NewProgramImportExits(self.args.Device).AddressCheck(ctx)
 }
 
 // One call to a room.
