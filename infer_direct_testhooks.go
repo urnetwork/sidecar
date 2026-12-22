@@ -18,10 +18,11 @@ import (
 
 // The private fixture boundaries attached to an enrolled device.
 type EnrolledDirectInferTestArgs struct {
-	Device        *Sidecar
-	Policy        *ComputePolicyGate
-	PolicyStore   *ComputePolicyStore
-	BrokerHttp    *http.Client
+	Device      *Sidecar
+	Policy      *ComputePolicyGate
+	PolicyStore *ComputePolicyStore
+	BrokerHttp  *http.Client
+	// Nil takes the device's own route, where the person's choice and the network's policy pick the exit.
 	Egress        ServiceEgressDialer
 	ProviderRoots *x509.CertPool
 	Settlement    InferDirectSettlement
@@ -86,17 +87,26 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	if args.Marks != nil {
 		sources.Marks = args.Marks
 	}
-	path, err := NewInferDirectPath(&InferDirectPathArgs{
+	direct := &InferDirectPathArgs{
 		Settings: settings, Broker: broker, Gate: args.Policy,
 		Salts: &inferSidecarDirectSalts{sidecar: device}, Egress: args.Egress, RootCAs: args.ProviderRoots,
 		Settlement: args.Settlement, Reporter: args.Reporter, Clock: device.clock, Log: device.log,
-	})
+	}
+	if args.Egress == nil {
+		direct.ModelEgress = device.ModelEgressDialer()
+	}
+	path, err := NewInferDirectPath(direct)
 	if err != nil {
 		return nil, err
 	}
 	paths := map[InferCatalogKind]InferRemotePath{InferCatalogKindDirect: path}
 	if args.TeePath != nil {
 		paths[InferCatalogKindTee] = args.TeePath
+	}
+	// as the registered path is, so a plan's calls take the device's own store, renewal, exit and checks
+	if plans := device.planSettings(); plans.SignInOn {
+		paths[InferCatalogKindPlan] = &planPath{settings: plans, infer: settings, clock: device.clock, store: device.PlanStore,
+			tokens: device.PlanTokenSource, http: device.planHttpClient}
 	}
 	router, err := newInferRouter(&inferRouterArgs{
 		Settings: settings, Log: device.log, Clock: device.clock, RemoteCatalog: catalog,
