@@ -171,18 +171,30 @@ type EvsRepoCreated struct {
 	Confirmed   bool
 }
 
+// What asks to see a file an ordinary read shows, of the head or of one version.
+type evsOpenedCheck struct {
+	// Whether it waits for a read of this file, and the most bytes of it to copy.
+	wants func(repoId Id, refId Id, path string) (int, bool)
+	// The version shown and its content, whose bytes it keeps, and whether the read asked for that version by its
+	// number, which says nothing of the head's. It returns at once.
+	opened func(info *EvsFileInfo, repoId Id, numbered bool, content []byte)
+}
+
 // One network's client of evs.
 type EvsClient struct {
 	// Serialize local names cache replacement and eviction across this network's refs.
 	namesCacheLock sync.Mutex
 	searchNames    atomic.Bool
-	args           *EvsClientArgs
-	settings       *EvsSettings
-	clock          Clock
-	log            Logger
-	http           *evsHttp
-	pins           *EvsPinStore
-	verifier       *EvsVerifier
+	// Holds a hit a person opens against what an indexer said of it (search_remote_opened.go). Nil while no remote
+	// search is bound.
+	openedCheck atomic.Pointer[evsOpenedCheck]
+	args        *EvsClientArgs
+	settings    *EvsSettings
+	clock       Clock
+	log         Logger
+	http        *evsHttp
+	pins        *EvsPinStore
+	verifier    *EvsVerifier
 
 	// The pushes past each ref's names partition that a find read, by evsRefKey (evs_index_names_since.go): a map of no
 	// type, since the extension's legs build no names.

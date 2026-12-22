@@ -67,6 +67,47 @@ func TestRgEvsVerifiedPipe(t *testing.T) {
 	}
 }
 
+// A search over refs takes the flags that ask for what its output already is, and ripgrep's own that change none, with
+// their values attached, apart or in a cluster. A value it has no form of is refused by name, and a later -N holds
+// against --column.
+func TestRgEvsTakesFlagsThatChangeNothing(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "a.txt", "abc needle\nNEEDLE\n", false)
+	const numbered, plain = "ur://fixture/repo/a.txt:1:abc needle\n", "ur://fixture/repo/a.txt:abc needle\n"
+	for _, cell := range []struct {
+		argv []string
+		want string
+	}{
+		{argv: []string{"-n", "--no-heading", "--color=never", "--sort", "path", "--engine=default"}, want: numbered},
+		{argv: []string{"-n", "-j4", "--threads", "2", "--mmap", "--no-mmap", "--line-buffered", "--block-buffered"}, want: numbered},
+		{argv: []string{"-nj", "4", "--no-config", "--no-messages", "--no-ignore-messages", "--one-file-system"}, want: numbered},
+		{argv: []string{"-n", "--dfa-size-limit=1G", "--regex-size-limit", "0", "--sort=none"}, want: numbered},
+		{argv: []string{"-n", "-i", "-s"}, want: numbered},
+		{argv: []string{"-n", "-N"}, want: plain},
+		{argv: []string{"--no-line-number", "--column"}, want: "ur://fixture/repo/a.txt:5:abc needle\n"},
+		{argv: []string{"-N", "-n", "--column"}, want: "ur://fixture/repo/a.txt:1:5:abc needle\n"},
+	} {
+		out, err := world.access(false).Search(t.Context(), &RgArgs{Args: append(slices.Clone(cell.argv), "needle", "ur://fixture/repo")})
+		if err != nil || out.ExitCode != 0 || out.Text != cell.want {
+			t.Errorf("rg %q printed %+v, %v, wanted %q", cell.argv, out, err, cell.want)
+		}
+	}
+	for flag, argv := range map[string][]string{
+		"--color": {"--color=always"}, "--sort": {"--sort=accessed"}, "--engine": {"--engine", "pcre2"},
+	} {
+		out, err := world.access(false).Search(t.Context(), &RgArgs{Args: append(slices.Clone(argv), "needle", "ur://fixture/repo")})
+		if err != nil || out.ExitCode != 2 || !strings.HasPrefix(out.Text, "not supported by ur rg: "+flag+"; supported: ") {
+			t.Errorf("rg %q was answered %+v, %v", argv, out, err)
+		}
+	}
+	for _, argv := range [][]string{{"-j", "many"}, {"--dfa-size-limit=large"}} {
+		out, err := world.access(false).Search(t.Context(), &RgArgs{Args: append(slices.Clone(argv), "needle", "ur://fixture/repo")})
+		if err != nil || out.ExitCode != 2 || !strings.HasPrefix(out.Text, "rg: error parsing flag "+argv[0][:2]) {
+			t.Errorf("rg %q was answered %+v, %v", argv, out, err)
+		}
+	}
+}
+
 // Do not open a body before its mandatory mark and the explicit taint.
 func TestRgEvsVerifiedMarksPrecedeBody(t *testing.T) {
 	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)

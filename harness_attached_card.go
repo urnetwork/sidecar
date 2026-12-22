@@ -254,25 +254,26 @@ func (self *attachedVault) cards(ctx context.Context, offers []*attachedOffer) (
 	if err != nil {
 		return nil, err
 	}
+	repoIds = slices.DeleteFunc(slices.Clone(repoIds), func(repoId Id) bool {
+		return !self.place.authority.MemberAgentRepo(self.place.memberId, repoId)
+	})
+	place, err := self.agents.placeWithRepo()
+	if err != nil {
+		return nil, err
+	}
+	readCard := self.agents.cardReader(ctx, place)
 	cards := []*attachedCard{}
-	for _, repoId := range repoIds {
-		if !self.place.authority.MemberAgentRepo(self.place.memberId, repoId) {
-			continue
+	err = self.agents.eachThread(ctx, place, self.agents.threadJudge(ctx, place, readCard), repoIds, nil, func(thread *AgentThreadRead) {
+		if self.personRepoId == (Id{}) {
+			// the first run's reader finds the person for all of them (see person)
+			self.personName, self.personRepoId = self.agents.personRepo(ctx, place, readCard)
 		}
-		ids, err := self.agents.Threads(ctx, repoId)
-		if err != nil {
-			return nil, err
+		if card, err := self.card(ctx, thread, offers); err == nil {
+			cards = append(cards, card)
 		}
-		for _, id := range ids {
-			thread, err := self.agents.Thread(ctx, repoId, id)
-			if err != nil {
-				return nil, err
-			}
-			card, err := self.card(ctx, thread, offers)
-			if err == nil {
-				cards = append(cards, card)
-			}
-		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	slices.SortFunc(cards, func(a, b *attachedCard) int {
 		if a.SentMs != b.SentMs {
