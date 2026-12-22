@@ -17,6 +17,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -68,8 +69,9 @@ var webSearchBrokerCodes = []string{
 	WebSearchCodeCapacity, WebSearchCodeCatalogStale, WebSearchCodePaused,
 }
 
-// The broker's refusal as the search's, and true; false for an error that is no refusal, a request that never reached
-// the broker or an answer lost, which the client may ask again with the same bytes.
+// The broker's refusal as the search's, naming the balance or the budget that ran out, and true; false for an error
+// that is no refusal, a request that never reached the broker or an answer lost, which the client may ask again with
+// the same bytes.
 func webSearchBrokerRefusal(err error) (*WebSearchError, bool) {
 	var refusal *ComputeServiceError
 	if !errors.As(err, &refusal) {
@@ -81,5 +83,16 @@ func webSearchBrokerRefusal(err error) (*WebSearchError, bool) {
 			code = known
 		}
 	}
-	return &WebSearchError{Code: code, Message: "the broker refused the authorization", RetryAfter: refusal.RetryAfter, cause: err}, true
+	message := "the broker refused the authorization"
+	if code == WebSearchCodeInsufficientQuota {
+		switch {
+		case refusal.Budget != "":
+			message = fmt.Sprintf("the %s budget for the %s ran out", refusal.Budget, refusal.Period)
+		case refusal.Reason == InferQuotaReasonBalance:
+			message = "the compute balance ran out"
+		case refusal.Reason != "":
+			message += ": " + refusal.Reason
+		}
+	}
+	return &WebSearchError{Code: code, Message: message, RetryAfter: refusal.RetryAfter, cause: err}, true
 }
