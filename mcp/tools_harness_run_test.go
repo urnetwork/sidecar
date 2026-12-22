@@ -1,7 +1,8 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
 // The run tools over MCP (DESIGN-MCP.md §51.11; D-AG-16, D-AG-17, D-AG-24), on a fake Harness, fake targets and fake
-// shares: AGENT-28's steps (a connected harness hands a task to sidecar's Harness on this device, waits, steers and
+// shares, and a fake of the person's connected harnesses with no session open (tools_attached_test.go has theirs):
+// AGENT-28's steps (a connected harness hands a task to sidecar's Harness on this device, waits, steers and
 // stops), AGENT-30's step 1 (never a model the asking session offers), AGENT-17's and AGENT-29's legs on interfaces
 // (on: "enclave" and another device, O, kind 24, through the target; not_available_yet until one is installed), and
 // AGENT-18's and AGENT-19's (harness_models lists a Team member's grant naming the login's kind; another Team's, an
@@ -153,6 +154,7 @@ type testHarnessRunEnv struct {
 	*testToolEnv
 	holder    *McpServer
 	subagents *testSubagentHarness
+	connected *testAttachedTasks
 	conn      *testMcpConn
 }
 
@@ -163,7 +165,10 @@ func newTestHarnessRunEnv(t *testing.T) *testHarnessRunEnv {
 	harness := &testSubagentHarness{refused: map[string]error{}}
 	testSubagentHarnesses.Store(env.tools, harness)
 	t.Cleanup(func() { testSubagentHarnesses.Delete(env.tools) })
-	return &testHarnessRunEnv{testToolEnv: env, holder: holder, subagents: harness, conn: env.conn("2025-06-18")}
+	connected := &testAttachedTasks{runs: map[string]*testAttachedRun{}}
+	testAttachedTaskNetworks.Store(env.tools, connected)
+	t.Cleanup(func() { testAttachedTaskNetworks.Delete(env.tools) })
+	return &testHarnessRunEnv{testToolEnv: env, holder: holder, subagents: harness, connected: connected, conn: env.conn("2025-06-18")}
 }
 
 // A tool's data, failing on an error.
@@ -254,9 +259,10 @@ func TestHarnessRunHandsATaskToSidecarsHarness(t *testing.T) {
 }
 
 // AGENT-30's step 1 and AGENT-29's step 3 on the admission: a model the asking session offers itself is refused naming
-// why; a model the network can't use is refused before anything starts; another harness's run, entry 29's, and the
-// legs off this device with no target installed answer not_available_yet with their milestones; the effort and busy
-// options are a connected harness's session's.
+// why; a model the network can't use is refused before anything starts; another harness's run goes to a session of it,
+// entry 29's, and is refused while none is open, never not_available_yet; the legs off this device with no target
+// installed answer not_available_yet with their milestones; the effort and busy options are a connected harness's
+// session's.
 func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
 	env := newTestHarnessRunEnv(t)
 	env.subagents.refused["plan:chatgpt"] = &sidecar.HarnessLaunchError{Code: sidecar.HarnessLaunchModelRefused, Message: "limited_use"}
@@ -279,8 +285,9 @@ func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
 		}
 		return data
 	}
-	if data := answerOf(map[string]any{"harness": "codex", "model": "harness/codex/gpt", "task": "t"}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M11" {
-		t.Errorf("a connected harness's session's run: %+v", data)
+	if response := env.refusal("harness_run", map[string]any{"harness": "codex", "model": "harness/codex/gpt", "task": "t"}); response.Error.Code != McpCodeRefused ||
+		!strings.HasPrefix(response.Error.Message, "no_such_offer") {
+		t.Errorf("a connected harness's session's run with none open: %+v", response.Error)
 	}
 	for _, on := range []string{"enclave", "desktop"} {
 		if data := answerOf(map[string]any{"harness": "ur", "model": "server:granted", "task": "t", "on": on}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M14" {
