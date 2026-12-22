@@ -44,6 +44,9 @@ type harnessHostWork struct {
 	critical    bool
 	short       bool
 	waiting     bool
+	// A call its turn waits on: a turn of the model, or a tool of the
+	// daemon's own. A command and a background job are long.
+	quick       bool
 	model       bool
 	localEngine bool
 	// Known to load its host's CPU before it was ever measured there.
@@ -61,6 +64,11 @@ type harnessHostWork struct {
 	// Called once, outside the scheduler's lock, before the first wait.
 	held func() error
 	on   HarnessWait
+}
+
+// Only the first pass's quick calls have a queue of their own (§35.13).
+func (self *harnessHostWork) ownQueue() bool {
+	return self.quick && self.rank <= harnessHostCheck
 }
 
 // K-98 has one absolute deadline, including any number of sample changes.
@@ -179,6 +187,8 @@ type harnessHostFit struct {
 	spare      float64
 	transfer   int64
 	lowered    bool
+	// Admitted over the CPU target, from the quick calls' own queue.
+	over bool
 }
 
 // For an unknown family, take the largest measurement on any of the
@@ -250,8 +260,14 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 	writers := 0
 	engineBusy := false
 	firstModel, protectModel, otherWork := false, false, false
+	longJob, quickCount := false, 0
 	for lease := range host.active {
 		held := lease.request.work
+		if held.ownQueue() && now.Sub(lease.admitted) < settings.QuickInterval {
+			quickCount++
+		} else if !held.model && !lease.retained {
+			longJob = true
+		}
 		if work.readAhead > 0 && held.readAhead > 0 {
 			fit.resource = "cache already warming"
 			return fit
@@ -321,8 +337,15 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 		fit.resource = "first pass model speed"
 	case work.writer && writers > 0 && float64(writers+1) >= min(float64(settings.WriterLimit), cores*settings.WriterFraction):
 		fit.resource = "CPU for writer"
-	case threads < work.threads || busy >= sample.target(settings):
+	case threads < work.threads:
 		fit.resource = "CPU"
+	case busy >= sample.target(settings):
+		// No quick call of the first pass waits behind a long job. Beside
+		// other programs' load alone it waits as all work does.
+		fit.over = work.ownQueue() && longJob && quickCount < settings.QuickCount
+		if !fit.over {
+			fit.resource = "CPU"
+		}
 	}
 	return fit
 }
@@ -390,6 +413,9 @@ func (self *HarnessHostPool) aheadWithLock(request *harnessHostRequest, host *ha
 	for _, other := range self.queue {
 		if other == request {
 			break
+		}
+		if request.work.ownQueue() && !other.work.ownQueue() {
+			continue
 		}
 		fit, _, err := self.chooseWithLock(other, now)
 		if err == nil && fit.resource == "" && fit.host == host {
@@ -551,6 +577,13 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 		fit.resource = "ready first-pass work"
 	}
 	if fit.resource == "" {
+		var yield []context.CancelFunc
+		if fit.over {
+			// It starts at once, and later work still gives its cores back.
+			held, short := *request, *fit
+			held.work.quick, short.resource = false, "CPU"
+			yield = pool.yieldWithLock(&held, &short, now)
+		}
 		run, cancel := context.WithCancel(ctx)
 		lease := &harnessHostLease{admitted: now, pool: pool, host: host, request: request, memory: fit.memory, cpu: fit.cpu, volume: fit.volume, ctx: run, cancel: cancel,
 			firstPending: work.localEngine && work.rank == harnessHostFirst}
@@ -564,6 +597,9 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 		}
 		host.active[lease] = true
 		pool.stateLock.Unlock()
+		for _, stop := range yield {
+			stop()
+		}
 		if !host.source.Allowed(ctx) || ctx.Err() != nil {
 			lease.close()
 			return harnessHostAnswer{}, errors.New("host access ended")

@@ -74,7 +74,7 @@ func (self *harnessAgent) engineLease(ctx context.Context, selection *InferCatal
 	if selection.Entry.Kind != InferCatalogKindLocal || self.harness.hostPool() == nil {
 		return ctx, nil, nil
 	}
-	lease, err := self.localLease(ctx, harnessHostWork{kind: "model/" + selection.Name, model: true, localEngine: true, waiting: self.parent == nil,
+	lease, err := self.localLease(ctx, harnessHostWork{kind: "model/" + selection.Name, model: true, localEngine: true, quick: true, waiting: self.parent == nil,
 		on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})
 	if err != nil {
 		return ctx, nil, err
@@ -226,7 +226,7 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 	// The person waits on the agent they asked, so what its turn does goes on
 	// where heat pauses everything else (§35.19).
 	work := harnessHostWork{kind: self.toolName, short: true, bounded: true, waiting: self.agent.parent == nil,
-		on: HarnessWait{CallId: self.toolCallId}}
+		quick: self.job == nil || !self.job.background, on: HarnessWait{CallId: self.toolCallId}}
 	switch self.toolName {
 	case "read", "ls", "grep", "find", "rg":
 		work.restartable = tier == HarnessToolTierRead
@@ -236,7 +236,7 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 	case harnessToolBash:
 		work.kind = harnessCommandKind(args)
 		work.shell = true
-		work.short, work.bounded, work.waiting = false, false, false
+		work.short, work.bounded, work.waiting, work.quick = false, false, false, false
 		work.threads = 1
 		var named struct {
 			Command string `json:"command"`
