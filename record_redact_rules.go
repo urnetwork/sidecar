@@ -54,12 +54,15 @@ var redactRules = []*redactRule{
 		pattern: "(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----(?:-{0,4}[A-Za-z0-9+/=\\s:,]){16,}" +
 			"(?:-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)?",
 	},
-	// §16.7's JWTs, gitleaks' jwt
+	// §16.7's JWTs, gitleaks' jwt, whose value takes a backslash before a slash alone: in JSON text any other opens an
+	// escape after the token, such as the line break before the next word, and the token with that word would be a new
+	// value of the list
 	{
 		id:       "jwt",
 		keywords: []string{"ey"},
-		pattern:  "\\b(ey[a-zA-Z0-9]{17,}\\.ey[a-zA-Z0-9\\/\\\\_-]{17,}\\.(?:[a-zA-Z0-9\\/\\\\_-]{10,}={0,2})?)" + redactTokenEnd,
-		entropy:  3,
+		pattern: "\\b(ey[a-zA-Z0-9]{17,}\\.ey(?:[a-zA-Z0-9/_-]|\\\\/){17,}\\.(?:(?:[a-zA-Z0-9/_-]|\\\\/){10,}={0,2})?)" +
+			"(?:[\\x60'\"\\s;\\\\]|$)",
+		entropy: 3,
 	},
 	// URnetwork's auth key with any client-only #bundle, whole (§7.8): ur-authkey-<id>-<secret>[#<bundle>]
 	{
