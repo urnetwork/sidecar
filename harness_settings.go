@@ -196,6 +196,9 @@ type HarnessSettings struct {
 	JobForegroundLimit time.Duration
 	// Interval between progress checks for a running job. Non-positive uses the default.
 	JobProgressInterval time.Duration
+	// How often a read waiting for a store that can't be reached asks it again, where the store's client doesn't wait
+	// for its return itself (K-28). Non-positive uses the default.
+	StoreRetryInterval time.Duration
 	// Active job slots per agent. Extra invocations retain their call ids while queued.
 	JobConcurrentCount int
 	// The largest head and tail a job exposes in a summary message, in bytes.
@@ -477,6 +480,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ToolCallSlowAfter:       10 * time.Second,
 		JobForegroundLimit:      30 * time.Second,
 		JobProgressInterval:     5 * time.Second,
+		StoreRetryInterval:      5 * time.Second,
 		JobConcurrentCount:      max(8, runtime.NumCPU()),
 		JobExcerptByteCount:     4096,
 		ToolRefusalByteCount:    1024,

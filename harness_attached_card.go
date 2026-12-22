@@ -158,7 +158,10 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 				return nil, errAttachedStale
 			}
 			card.Position, card.Project = run.Place, run.Label
-			card.Reason = "starts when that session next finishes a turn"
+			card.Reason = run.Reason
+			if card.Reason == "" {
+				card.Reason = "starts when that session next finishes a turn"
+			}
 		case "started":
 			if card.started {
 				return nil, errAttachedStale
@@ -223,7 +226,8 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 			return nil, errAttachedStale
 		}
 	}
-	if card.Acknowledged && card.Position > 0 && !card.started && !card.withdrawing && local && opening.isOwnPerson() {
+	if card.Acknowledged && card.Position > 0 && !card.started && !card.withdrawing && local && opening.isOwnPerson() &&
+		card.Reason != harnessQueuedNoStart {
 		card.SwitchTo = "new_session"
 		if msg.Run.WhenBusy == "new_session" {
 			card.SwitchTo = "queue"

@@ -61,6 +61,39 @@ func TestHarnessPlanFirstWaitsForPerson(t *testing.T) {
 	}
 }
 
+// Stop ends a run held at its plan's review as aborted, whichever of the
+// review's two questions is open, so a view tells it from a plan left waiting.
+func TestHarnessPlanReviewStopped(t *testing.T) {
+	for _, method := range []HarnessUiKind{HarnessUiSelect, HarnessUiInput} {
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, nil)
+		agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+		t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+		log := harnessCollect(t, agent)
+		router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Go","done":"Report saved","deadline":"in an hour","first_pass":["files"],"steps":[{"id":"files","title":"Create the report","state":"doing"}]}`}))
+		if err := agent.Prompt(t.Context(), "/plan Make a report", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventUiRequest)
+		if method == HarnessUiInput {
+			steer := "Steer"
+			if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: events[len(events)-1].UiRequest().Id, Value: &steer}); err != nil {
+				t.Fatal(err)
+			}
+			events = log.until(t, HarnessEventUiRequest)
+		}
+		if asked := events[len(events)-1].UiRequest().Method; asked != method {
+			t.Fatalf("the review asks by %s, want %s", asked, method)
+		}
+		agent.Abort()
+		events = log.until(t, HarnessEventAgentSettled)
+		aborted := false
+		if settled := events[len(events)-1]; !settled.Decode("aborted", &aborted) || !aborted || harnessStopReason(settled) != HarnessStopAborted {
+			t.Fatalf("a stopped review of %s settled aborted %t as %q", method, aborted, harnessStopReason(settled))
+		}
+	}
+}
+
 // DUE-15. With a deadline the person set, the first pass's reads go on while
 // the plan's card waits, and nothing is written before Go (K-96).
 func TestHarnessPlanFirstReadsOnUntilGo(t *testing.T) {
