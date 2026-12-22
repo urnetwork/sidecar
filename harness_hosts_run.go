@@ -19,6 +19,7 @@ type harnessHostReporter struct {
 	sampled   map[*harnessHostAttachment]bool
 	stateLock sync.Mutex
 	agent     *harnessAgent
+	pool      *HarnessHostPool
 	ctx       context.Context
 	cancel    context.CancelFunc
 	stop      func() bool
@@ -29,12 +30,13 @@ type harnessHostReporter struct {
 // Start with a synchronous measurement so callers do not race the first
 // sample. Child launches borrow the active run's same host scheduler.
 func (self *harnessAgent) reportHosts(ctx context.Context) func() {
-	if self.harness.hosts == nil {
+	pool := self.harness.hostPool()
+	if pool == nil {
 		return func() {}
 	}
 	active, cancel := context.WithCancel(ctx)
-	reporter := &harnessHostReporter{agent: self, ctx: active, cancel: cancel}
-	unwatch := self.harness.hosts.watchPressure()
+	reporter := &harnessHostReporter{agent: self, pool: pool, ctx: active, cancel: cancel}
+	unwatch := pool.watchPressure()
 	reporter.tick()
 	return func() {
 		reporter.close()
@@ -47,7 +49,7 @@ func (self *harnessHostReporter) tick() {
 	if self.ctx.Err() != nil {
 		return
 	}
-	pool := self.agent.harness.hosts
+	pool := self.pool
 	now := pool.clock.Now()
 	save := !now.Before(self.nextWrite)
 	if save {
@@ -64,9 +66,12 @@ func (self *harnessHostReporter) tick() {
 		if !self.needsHost(source) {
 			continue
 		}
-		sample, err := pool.refresh(context.WithValue(self.ctx, harnessSchedulerAgent{}, self.agent), source, save)
+		sample, err := pool.refresh(context.WithValue(self.ctx, harnessSchedulerAgent{}, self.agent), source, false)
 		if sample != nil && source.Allowed(self.ctx) {
 			samples = append(samples, sample.clone())
+			if save {
+				self.agent.harness.saveHost(self.ctx, pool, source, sample.clone())
+			}
 		}
 		if err != nil && self.ctx.Err() == nil && self.agent.harness.log != nil {
 			self.agent.harness.log.Warningf("[harness] host report unavailable")
@@ -103,12 +108,35 @@ func (self *harnessHostReporter) close() {
 	}
 	self.stateLock.Unlock()
 	self.workers.Wait()
-	pool := self.agent.harness.hosts
+	pool := self.pool
 	for _, source := range pool.sources {
 		if source.Local && source.Save != nil && self.agent.lifeCtx != nil {
-			_, _ = pool.refresh(self.agent.lifeCtx, source, true)
+			if sample, err := pool.refresh(self.agent.lifeCtx, source, false); err == nil {
+				self.agent.harness.saveHost(context.WithoutCancel(self.agent.lifeCtx), pool, source, sample.clone())
+			}
 		}
 	}
+}
+
+// The vault's copy follows the run without holding it. A store that is slow
+// or out of reach delays neither the prompt, the next report nor the run's
+// end. Each write has one sample interval, and closing the Harness joins it.
+func (self *Harness) saveHost(ctx context.Context, pool *HarnessHostPool, source HarnessHostSource, sample HarnessHostSample) {
+	if !source.Local || source.Save == nil {
+		return
+	}
+	self.hostSaves.Go(func() {
+		write, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := ClockAfterFuncAtAsync(pool.clock, pool.clock.Now().Add(pool.settings.SampleInterval), cancel)
+		defer stop()
+		if !source.Allowed(write) {
+			return
+		}
+		if err := source.Save(write, sample); err != nil && ctx.Err() == nil && self.log != nil {
+			self.log.Warningf("[harness] host status was not saved")
+		}
+	})
 }
 
 // A detached copy with every sample validated, for the person only.
@@ -188,20 +216,24 @@ func (self *HarnessHostPool) logicalCores() int {
 // Honor narrower caller backstops, including a caller who disabled jobs.
 func (self *Harness) jobLimit() int {
 	count := self.settings.JobConcurrentCount
-	if self.hosts != nil && count == DefaultHarnessSettings().JobConcurrentCount {
-		return max(count, self.hosts.logicalCores())
+	if pool := self.hostPool(); pool != nil && count == DefaultHarnessSettings().JobConcurrentCount {
+		return max(count, pool.logicalCores())
 	}
 	return count
 }
 
-// Read each authorized link at admission and continue polling only while
-// this run holds or requests capacity there. A second link gets a fresh read.
+// A host a plan's steps may go to is read all through the run, since each fit
+// plans with its capacity (D-DUE-15). Another link is read at admission, and
+// then only while this run has work there. A second link gets a fresh read.
 func (self *harnessHostReporter) needsHost(source HarnessHostSource) bool {
 	if source.attachment == nil {
 		return true
 	}
 	if source.attachment.ctx.Err() != nil {
 		return false
+	}
+	if source.launch != nil {
+		return true
 	}
 	if self.sampled == nil {
 		self.sampled = map[*harnessHostAttachment]bool{}
@@ -210,13 +242,19 @@ func (self *harnessHostReporter) needsHost(source HarnessHostSource) bool {
 		self.sampled[source.attachment] = true
 		return true
 	}
-	pool := self.agent.harness.hosts
+	pool := self.pool
 	run := self.agent.run.Id()
 	pool.stateLock.Lock()
 	defer pool.stateLock.Unlock()
 	host := pool.activeHostWithLock(source)
 	if host == nil {
 		return false
+	}
+	// A child the agent launched there by name holds no lease here.
+	if slices.ContainsFunc(pool.links[source.SidecarId], func(link HarnessHostSource) bool {
+		return link.run == run && link.attachment.ctx.Err() == nil
+	}) {
+		return true
 	}
 	for lease := range host.active {
 		if lease.request.work.on.RunId == run {

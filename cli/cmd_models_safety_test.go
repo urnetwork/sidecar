@@ -1,0 +1,45 @@
+package main
+
+// The daemon's classifier (cmd_models.go; DESIGN-COMPUTE §27.5): a network the daemon hosts scores with the instance's
+// engine helper over the instance's files, so a tainted action is decided on the device wherever the release's
+// classifier is on disk, and asks, unavailable, where it is not.
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// A hosted network's safety component runs on the instance's scorer, which reads no file until it scores.
+func TestUrDaemonSetsTheClassifierRuntime(t *testing.T) {
+	log := sidecar.NewNoopLogger()
+	local := startUrLocalInference(t.Context(), filepath.Join(t.TempDir(), "state"), sidecar.DefaultSidecarSettings(), &sidecar.Daemon{}, log)
+	if local == nil {
+		t.Fatal("the instance built no local engine")
+	}
+	defer local.close()
+	if local.safetyScorer == nil || local.safetyFiles == nil {
+		t.Fatal("the instance built no classifier")
+	}
+	net := sidecartest.NewNet(t.Context(), nil)
+	defer net.Close()
+	started, err := net.StartSidecar("classifier", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := started.Sidecar()
+	local.attach(running, log)
+	safety, err := running.Safety()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if safety.Runtime() != sidecar.SafetyScorer(local.safetyScorer) {
+		t.Fatal("the hosted network does not score with the instance's classifier")
+	}
+	if _, err := safety.Scoring(t.Context()); !errors.Is(err, sidecar.ErrSafetyUnavailable) {
+		t.Fatalf("a release that pins no classifier: %v", err)
+	}
+}

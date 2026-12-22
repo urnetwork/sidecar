@@ -605,8 +605,12 @@ func runUrComputeBudget(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return printUrComputeJson(cli, budgets)
 	}
 	for _, budget := range budgets {
-		cli.printf("%-8s %s  %s a %s, %s left\n", budget.Subject, budget.SubjectId, sidecar.ComputeMoneyText(budget.CapNanoUsd), budget.Period,
-			sidecar.ComputeMoneyText(budget.LeftNanoUsd))
+		name := ""
+		if budget.Name != "" {
+			name = "  " + budget.Name
+		}
+		cli.printf("%-8s %s  %s a %s, %s left%s\n", budget.Subject, budget.SubjectId, sidecar.ComputeMoneyText(budget.CapNanoUsd), budget.Period,
+			sidecar.ComputeMoneyText(budget.LeftNanoUsd), name)
 	}
 	return nil
 }

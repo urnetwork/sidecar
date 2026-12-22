@@ -465,12 +465,22 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
-	tokens        harnessJobTokens
-	hosts         *HarnessHostPool
+	tokens harnessJobTokens
+	// The scheduler of a Harness that names its hosts itself. A daemon's is
+	// opened from its identity by openHosts. Read both through hostPool.
+	hostsLock sync.Mutex
+	hosts     *HarnessHostPool
+	openHosts func(current *HarnessHostPool) *HarnessHostPool
+	// Writes of this device's status to the vault, joined at Close.
+	hostSaves     sync.WaitGroup
 	workspaceRate harnessVolumeRate
 	firstPassWake func()
 	deadlineZone  *time.Location
 	durations     harnessDurationHistory
+	// Seams a test build sets before the first prompt (harness_outcome_testhooks.go): each check of finished work as it
+	// starts and ends, and each mentor finding once it is ready to deliver.
+	outcomeCheck  func(ctx context.Context, name string, ended bool)
+	mentorFinding func(agentId Id, advice string)
 	// Shared claims are installed on every Sidecar before activation.
 	sessionClaims   *harnessSessionClaims
 	cacheBursts     harnessCacheBursts
@@ -835,6 +845,7 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.hostSaves.Wait()
 	self.tokens.close()
 	self.subscribers.close()
 }

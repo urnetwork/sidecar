@@ -843,6 +843,7 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 	if plan.LimitedUse {
 		continuation.Marks |= HarnessMarkLimitedUse
 	}
+	continuation.AutoFlagged = self.autoFlagged(work.path)
 	agentSpec := &HarnessAgentSpec{Name: spec.Name, Model: plan.Model, Profile: HarnessProfileLocal, Program: work.program}
 	if work.reopen != nil {
 		continuation.reopen = work.reopen

@@ -134,6 +134,8 @@ type ComputeBudgetRow struct {
 	// The budget's name: agent, device, ceiling, subject or tagged.
 	Subject   string `json:"subject"`
 	SubjectId Id     `json:"subject_id"`
+	// The agent's name while it runs here; empty for the device's own budgets and for an agent that ended.
+	Name string `json:"name,omitempty"`
 	// day or month.
 	Period      string `json:"period"`
 	CapNanoUsd  int64  `json:"cap_nano_usd"`
@@ -158,11 +160,14 @@ func (self *Sidecar) ComputeBudgets(agentId *Id) ([]*ComputeBudgetRow, error) {
 		return nil, err
 	}
 	now := self.clock.Now()
+	// with no Harness no agent runs here, and the tallies and raises still name theirs
+	locals, _ := self.programLocalAgents()
+	known, names := computeBudgetAgents(ledger.agents(now), locals, budgets.raisesOf(identity), now)
 	agentIds := []*Id{nil}
 	if agentId != nil {
 		agentIds = append(agentIds, agentId)
 	} else {
-		for _, id := range self.computeBudgetAgents(ledger, budgets.raisesOf(identity), now) {
+		for _, id := range known {
 			agentIds = append(agentIds, &id)
 		}
 	}
@@ -182,6 +187,9 @@ func (self *Sidecar) ComputeBudgets(agentId *Id) ([]*ComputeBudgetRow, error) {
 				Subject: budget.Name, SubjectId: budget.SubjectId, Period: budget.Period.String(),
 				CapNanoUsd: int64(budget.CapNanoUsd), LeftNanoUsd: int64(ledger.Room(budget)),
 			}
+			if budget.Name == ComputeBudgetNameAgent {
+				row.Name = names[budget.SubjectId]
+			}
 			if !budget.RaisedUntil.IsZero() {
 				row.RaisedUntilMs = budget.RaisedUntil.UnixMilli()
 			}
@@ -191,12 +199,18 @@ func (self *Sidecar) ComputeBudgets(agentId *Id) ([]*ComputeBudgetRow, error) {
 	return rows, nil
 }
 
-// The agents the device knows by its Harness, its tallies and its raises, in id order.
-func (self *Sidecar) computeBudgetAgents(ledger *BudgetLedger, raises []*ComputeBudgetRaise, now time.Time) []Id {
-	agentIds := ledger.agents(now)
-	if agents, err := self.programLocalAgents(); err == nil {
-		for _, agent := range agents {
-			agentIds = append(agentIds, agent.AgentId)
+// The agents the device knows by its tallies, its Harness and its raises, in id order, and the names of those that run
+// here. Each is the id its calls are charged to: the Harness's own id of a registered agent has no budget.
+func computeBudgetAgents(tallied []Id, locals []*ProgramLocalAgent, raises []*ComputeBudgetRaise, now time.Time) ([]Id, map[Id]string) {
+	agentIds := slices.Clone(tallied)
+	names := map[Id]string{}
+	for _, agent := range locals {
+		if agent.billingAgentId == (Id{}) {
+			continue
+		}
+		agentIds = append(agentIds, agent.billingAgentId)
+		if !agent.subagent {
+			names[agent.billingAgentId] = agent.Name
 		}
 	}
 	for _, raise := range raises {
@@ -205,5 +219,5 @@ func (self *Sidecar) computeBudgetAgents(ledger *BudgetLedger, raises []*Compute
 		}
 	}
 	slices.SortFunc(agentIds, func(a, b Id) int { return a.Cmp(b) })
-	return slices.Compact(agentIds)
+	return slices.Compact(agentIds), names
 }

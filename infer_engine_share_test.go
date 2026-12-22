@@ -52,6 +52,46 @@ func TestEngineShareArrivalOrder(t *testing.T) {
 	}
 }
 
+// DUE-30. Later work already in line never holds up a first pass: a call of the first pass that arrives after two later
+// calls takes the next slot, and the later calls keep their own order behind it. The host's admission lets later calls
+// through while no first-pass call waits, so without this the next first-pass call queued behind them.
+func TestEngineShareFirstPassPassesLaterCalls(t *testing.T) {
+	share := newInferEngineShare(1)
+	waited := make(chan struct{})
+	share.waited = func() {
+		waited <- struct{}{}
+	}
+	if err := share.acquire(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	granted := make(chan string, 4)
+	later := withInferLaterCall(t.Context())
+	for _, call := range []struct {
+		name string
+		ctx  context.Context
+	}{{"docs", later}, {"notes", later}, {"login", t.Context()}, {"tests", t.Context()}} {
+		go func() {
+			if err := share.acquire(call.ctx); err == nil {
+				granted <- call.name
+			}
+		}()
+		<-waited
+	}
+	order := []string{}
+	for range 4 {
+		share.release()
+		select {
+		case name := <-granted:
+			order = append(order, name)
+		case <-time.After(testInferWait):
+			t.Fatal("a release granted no one")
+		}
+	}
+	if !slices.Equal(order, []string{"login", "tests", "docs", "notes"}) {
+		t.Errorf("granted in the order %v", order)
+	}
+}
+
 // A waiting call whose context ends gives up its place, and the call behind it takes the slot.
 func TestEngineShareWaiterGivesUpItsPlace(t *testing.T) {
 	share := newInferEngineShare(1)

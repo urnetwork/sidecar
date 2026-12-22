@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -314,6 +315,50 @@ func TestScheduledBudgetReachedStops(t *testing.T) {
 		len(world.router.made()) != 1 || world.runBudgets.holds() != 0 ||
 		world.runBudgets.room(run.root, harnessRunBudgetTestWorstCase) != 0 {
 		t.Fatal("a refused turn changed the ledger or the run outcome", err)
+	}
+}
+
+// A child whose own model's disclosure changed stops alone, naming it, and
+// the entry finishes the occurrence. The entry's own refusal still ends it.
+func TestScheduledChildDisclosureStopLeavesTheRunGoing(t *testing.T) {
+	refused := &harnessScriptedCall{refuse: &InferError{Code: InferErrorDisclosureRequired, Reason: InferDisclosureReasonUnacknowledged,
+		Model: harnessTestModel, DisclosureId: "inference:none", DisclosureVersion: 2, Message: "acknowledge first"}}
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	run, entry := testScheduledExitAgent(t, world, 10*harnessRunBudgetTestWorstCase)
+	run.models["helper"] = harnessTestModel
+	run.reviewers["helper"] = ProgramStandingReviewer{Choice: "none"}
+	log := harnessCollect(t, entry)
+	// the idle entry hears the child's end and answers from it
+	world.router.script(refused, harnessTextCall("The helper stopped. Its half is left undone."), refused)
+	child, err := world.harness.Launch(run.bind(t.Context()), entry.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel,
+		Instructions: "read the other half"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitHarnessTurnStop(t, entry, log, HarnessStopEnded)
+	if err := child.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.wait(t.Context()); err != nil {
+		t.Fatal("a child's disclosure ended the occurrence", err)
+	}
+	requests := world.router.made()
+	if len(requests) != 2 {
+		t.Fatalf("got %d requests", len(requests))
+	}
+	told := requests[1].Messages[len(requests[1].Messages)-1].Text()
+	if !strings.Contains(told, HarnessStopDisclosureRequired) || !strings.Contains(told, "disclosure inference:none version 2") {
+		t.Fatalf("the entry was told %q", told)
+	}
+	other, alone := testScheduledExitAgent(t, world, 10*harnessRunBudgetTestWorstCase)
+	log = harnessCollect(t, alone)
+	origin := &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: other}
+	if err := alone.PromptAs(other.bind(t.Context()), origin, "report", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitHarnessTurnStop(t, alone, log, HarnessStopDisclosureRequired)
+	if err := other.wait(t.Context()); !errors.Is(err, ErrProgramScheduledStopped) {
+		t.Fatal("the entry's own disclosure did not stop the occurrence", err)
 	}
 }
 
