@@ -533,9 +533,13 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			if _, _, err := self.meter(ctx); err != nil {
 				return result, err
 			}
-			evidence, err := self.work.FinishEvidence(ctx, maps.Clone(self.guard.base), maps.Clone(tree))
-			if err != nil {
-				return result, err
+			crashes := self.crashEvidence(tree, candidate, witness)
+			var evidence ProgramTemplateFinishEvidence
+			// a sweep's evidence and a fixed crash's are all the runner's own
+			if self.template.Id != "dead-code" && (len(crashes) == 0 || len(crashes) != fixed || proposal != "") {
+				if evidence, err = self.work.FinishEvidence(ctx, maps.Clone(self.guard.base), maps.Clone(tree)); err != nil {
+					return result, err
+				}
 			}
 			switch self.template.Id {
 			case "mutation":
@@ -548,20 +552,16 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 					// a finding's fix commits the input that failed
 					failures = append(failures, "missing regression evidence")
 				}
-				if crashes := self.crashEvidence(tree, candidate, witness); len(crashes) != 0 {
-					evidence.Crashes = crashes
-				}
+				evidence.Crashes = crashes
 			case "dead-code":
 				if err := result.markFixed(self.checks, found, counted, skipped); err != nil {
 					return nil, err
 				}
-				if len(evidence.Deletions) == 0 {
-					gone := make([]bool, len(items))
-					for i := range gone {
-						gone[i] = result.observations[i].Fixed
-					}
-					evidence.Deletions = self.sweepEvidence(items, gone, tree)
+				gone := make([]bool, len(items))
+				for i := range gone {
+					gone[i] = result.observations[i].Fixed
 				}
+				evidence.Deletions = self.sweepEvidence(items, gone, tree)
 			}
 			err = evidence.check(self.template.Id, tree, fixed)
 			if err == nil {
