@@ -269,12 +269,14 @@ type harnessAgent struct {
 	repositoryTest  string
 	enclaveDir      string
 	// Authenticated person messages, protected by stateLock.
-	memory            harnessMemoryPrompt
-	planning          harnessPlanning
-	planCard          *harnessPlanCard
-	personMessages    []harnessPersonMessage
-	personBytes       int
-	mentor            harnessMentor
+	memory         harnessMemoryPrompt
+	planning       harnessPlanning
+	planCard       *harnessPlanCard
+	personMessages []harnessPersonMessage
+	personBytes    int
+	mentor         harnessMentor
+	// The pairing follows the agent's card. A launched child's and a named program's run keep their definition's.
+	cardMentor        bool
 	lastGraphReminder string
 	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
 	questionPrompt harnessQuestionPromptPosition
@@ -282,6 +284,9 @@ type harnessAgent struct {
 	reopenedQuestions []*harnessQuestionWait
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
+	// The worker's last response and its turn in the prompt, for a meter with no tool call after it. The turn loop's own.
+	lastResponse *harnessResponseUsage
+	lastTurn     int
 	// Owned by the prompt's turn worker.
 	progress harnessProgress
 	// The labeler of the agent's calls' cache misses and the planned breaks noted since its last call (entry 25 §50.5,
@@ -614,6 +619,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
+		cardMentor:   spec.Parent == nil && spec.Program == nil,
 		name:         name,
 		spec:         &specCopy,
 		programPlans: personal,
