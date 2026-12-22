@@ -517,6 +517,11 @@ func TestMailPassesAgainWhenTheConfigurationMoves(t *testing.T) {
 		if passes() == 0 {
 			t.Fatal("the configuration moved and mail slept on")
 		}
+		// a storage join that ends has replaced the clients mail works with
+		local.memberReplicaChanged()
+		if passes() == 0 {
+			t.Fatal("the device joined a store and mail slept on")
+		}
 	})
 }
 

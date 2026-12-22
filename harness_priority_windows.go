@@ -5,6 +5,9 @@ package sidecar
 
 import "golang.org/x/sys/windows"
 
+// Windows doesn't say which thread is the process's first.
+func harnessMainThread() bool { return false }
+
 // THREAD_MODE_BACKGROUND_BEGIN takes a pseudo-handle to the calling
 // thread. Explicitly select BELOW_NORMAL or IDLE for its CPU requests.
 func harnessInstallPriority(priority harnessWorkPriority) {

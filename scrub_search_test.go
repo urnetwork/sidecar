@@ -216,7 +216,7 @@ func TestScrubFileWarnings(t *testing.T) {
 	entry := &RecordReadEntry{EntryId: NewId(), State: RecordEntryLive, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Kind: uint32(RecordKindToolCall)}}, Body: testScrubEncode(t, &protocol.ToolCallBody{ToolName: "read", Links: []*protocol.FileLink{link}})}
 	err := preview.scanHistory(t.Context(), protected, list.Settings(), func(context.Context, int, int) ([]*RecordReadEntry, int, error) {
 		return []*RecordReadEntry{entry}, 1, nil
-	})
+	}, nil)
 	if err != nil || len(preview.fileNames) != 1 || !preview.fileNames[owner] || preview.PlaceCount != 1 {
 		t.Fatalf("file preview %v", err)
 	}

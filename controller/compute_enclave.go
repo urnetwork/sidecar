@@ -38,8 +38,8 @@ type ComputeIntervalHoldRequest struct {
 	PricePerHourNanoUsd int64
 	Mode                model.ComputeIntervalHoldMode
 	Budgets             ComputeBudgetLines
-	// The network's indexer enclave, which at suspension runs on its 72 hours of grace past the floor once its month is
-	// spent (DESIGN-SECOND-PASS.md §48.13, §9.9).
+	// The network's indexer enclave, which runs on its 72 hours of grace past the floor once its month and the balance
+	// are spent (DESIGN-SECOND-PASS.md §48.13, §9.9).
 	Indexer bool
 }
 
@@ -88,6 +88,8 @@ func ComputeHoldInterval(env operator.Env, ctx context.Context, settings *model.
 		ReserveNanoUsd: amount,
 		Budgets:        request.Budgets,
 		intervalMode:   request.Mode,
+		// a part of a running interval cuts the enclave off, so none is taken before its month and grace are asked
+		intervalWhole: true,
 	}
 	answer, err := ComputeHold(env, ctx, settings, hold)
 	if err != nil {
@@ -95,10 +97,13 @@ func ComputeHoldInterval(env operator.Env, ctx context.Context, settings *model.
 	}
 	if !answer.Admitted && !answer.Finished && answer.Refusal != nil &&
 		(answer.Refusal.Reason == ComputeRefusalBalance || answer.Refusal.Reason == ComputeRefusalHeld) {
-		// what the balance can't cover, an enclave's month can, and at suspension the indexer's grace: read from
-		// PostgreSQL only then, the refused hold having left nothing behind (compute_enclave_reserve.go)
+		// what the balance can't cover whole, an enclave's month can, and once the balance is spent the indexer's grace:
+		// read from PostgreSQL only then, the refused hold having left nothing behind (compute_enclave_reserve.go). With
+		// neither, a running interval takes the part the floor still covers, to its last second (TIER-10).
 		room := computeIntervalReserveRoomOf(env, ctx, settings, source, start, opKey, request.PricePerHourNanoUsd, request.Indexer)
-		if 0 < room.reserveNanoUsd || 0 < room.graceNanoUsd {
+		part := request.Mode == model.ComputeIntervalHoldRunning && answer.Refusal.Reason == ComputeRefusalBalance
+		if 0 < room.reserveNanoUsd || 0 < room.graceNanoUsd || part {
+			hold.intervalWhole = false
 			hold.intervalReserveNanoUsd = room.reserveNanoUsd
 			hold.intervalGraceNanoUsd = room.graceNanoUsd
 			answer, err = ComputeHold(env, ctx, settings, hold)

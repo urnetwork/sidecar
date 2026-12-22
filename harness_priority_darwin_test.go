@@ -4,8 +4,34 @@ package sidecar
 
 import (
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
+
+// DUE-22: a thread ends with the lowered call it ran, all but the process's
+// first, which would stay lowered as long as the process. None is run there.
+func TestHarnessPriorityNotOnTheMainThread(t *testing.T) {
+	if harnessDarwinMain() == nil {
+		t.Fatal("the system has no pthread_main_np")
+	}
+	var calls sync.WaitGroup
+	var ran, onMain atomic.Int64
+	for range 2000 {
+		calls.Go(func() {
+			harnessPriorityWorker(harnessUtility, func() {
+				ran.Add(1)
+				if harnessMainThread() {
+					onMain.Add(1)
+				}
+			})
+		})
+	}
+	calls.Wait()
+	if ran.Load() != 2000 || onMain.Load() != 0 {
+		t.Fatalf("of %d lowered calls %d ran on the main thread", ran.Load(), onMain.Load())
+	}
+}
 
 // DUE-22: on a Mac the first pass runs at utility and later work at
 // background, and the caller's own thread keeps its class.
