@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -166,6 +167,15 @@ func (self *Sidecar) harnessReleaseWrites(ctx context.Context, place *enclaveSet
 	if err != nil {
 		return nil, nil, err
 	}
+	return record.harnessReleaseWrites(ctx, vault, place, files)
+}
+
+// What the vault's record proves files' runs wrote. The record leaves this device in batches, so it is sent first: a
+// version held since a moment ago is shown too. A run with nothing recorded after that, whose session was erased
+// among them, proves no write and hides no other run's.
+func (self *SidecarRecord) harnessReleaseWrites(ctx context.Context, vault Id, place *enclaveSettingsPlace, files []*RunFile) (map[harnessWriterKey]*HarnessHoldWriter, []HarnessHoldPath, error) {
+	sent := self.Flush(ctx)
+	reader := self.SessionReader()
 	proofs := map[harnessWriterKey]*HarnessHoldWriter{}
 	seen := map[HarnessHoldPath]bool{}
 	paths := []HarnessHoldPath{}
@@ -174,15 +184,18 @@ func (self *Sidecar) harnessReleaseWrites(ctx context.Context, place *enclaveSet
 			continue
 		}
 		view, err := reader.Open(ctx, vault, run.RunId)
+		if errors.Is(err, ErrSessionRunUnknown) && sent == nil {
+			continue
+		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, errors.Join(err, sent)
 		}
 		writing := &harnessWritingRun{owner: place.memberId, writer: place.sidecarId, run: run}
 		for _, node := range view.Nodes {
 			if !harnessWriteNode(node) {
 				continue
 			}
-			entry, ok := record.reader.Entry(vault, node.EntryId)
+			entry, ok := self.reader.Entry(vault, node.EntryId)
 			if !ok {
 				continue
 			}

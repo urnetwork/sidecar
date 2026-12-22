@@ -106,6 +106,9 @@ type Daemon struct {
 	cloudCreates     sync.WaitGroup
 	// the last time a session opened or a request arrived, for the idle exit
 	lastActivity time.Time
+	// the instance's keychain, and the method that opens it by a pass (ServeKeychain)
+	keychain             *SidecarInstance
+	keychainUnlockMethod string
 	// raised whenever a session opens or closes or a request arrives, so the idle loop re-reads
 	activity *MonitorValue[uint64]
 	closed   bool
@@ -453,7 +456,8 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	self.noteRequest()
 	if handler != nil {
-		stream := &daemonSessionStream{reader: reader, conn: conn}
+		self.reopenKeychain("")
+		stream := &daemonSessionStream{reader: reader, conn: conn, requested: self.noteStreamRequest}
 		if err := handler(self.ctx, hello, stream); err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[daemon]a %s session ended: %s", hello.Mode, err)
 		}

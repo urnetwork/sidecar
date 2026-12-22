@@ -83,8 +83,8 @@ func TestFileFindTellsHowItWasServed(t *testing.T) {
 	turns := []*fileTurn{{user: "the harbour survey", seconds: now.AddDate(0, 0, -1).Unix(),
 		links: []*protocol.FileLink{{Kind: 1, Who: 1, Where: 2, SidecarId: device.Bytes(), FileId: id.Bytes(), Path: "docs/soundings.md"}}}}
 	names := []*fileNameSet{
-		newFileNameSet(fileScope{where: 2, deviceId: device}, "", &fileCandidate{file: &FileName{Path: "docs/soundings.md", FileId: id}}),
-		newFileNameSet(fileScope{}, "", &fileCandidate{file: &FileName{Path: "docs/budget.md", FileId: NewId()}}),
+		newFileNameSet(fileScope{where: 2, deviceId: device}, "", &fileCandidate{file: &FileName{Path: "docs/soundings.md", FileId: id}, folded: fileFoldName("docs/soundings.md")}),
+		newFileNameSet(fileScope{}, "", &fileCandidate{file: &FileName{Path: "docs/budget.md", FileId: NewId()}, folded: fileFoldName("docs/budget.md")}),
 	}
 	for _, c := range []struct {
 		args   FileFindArgs

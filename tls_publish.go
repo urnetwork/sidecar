@@ -1128,15 +1128,18 @@ func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFron
 	if err != nil {
 		return nil, err
 	}
-	listener, err := self.sidecar.Listen(ctx, target.Name, settings)
-	if err != nil {
-		return nil, err
-	}
 	sidecar := self.sidecar
 	component := sidecar.tlsComponent()
 	if component == nil {
-		listener.Close()
 		return nil, ErrTlsComponentAbsent
+	}
+	record, err := component.recordWriter()
+	if err != nil {
+		return nil, err
+	}
+	listener, err := sidecar.Listen(ctx, target.Name, settings)
+	if err != nil {
+		return nil, err
 	}
 	var visitorConfig *ConfigClient
 	if follower := sidecar.ConfigFollower(); follower != nil {
@@ -1155,13 +1158,15 @@ func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFron
 			// an issued certificate alone: a visitor is never shown the self-signed leaf
 			return component.manager.PublishCertificate([]string{serverName})
 		},
-		Custom:    &tlsFrontOwnerCertificates{manager: component.manager, owner: socketTlsHost(target.Name)},
-		UpdateTls: listener.updateTls,
-		Limits:    component.limits,
-		Secrets:   secrets,
-		IssuerUrl: sidecar.settings.AuthUrl,
-		Clock:     sidecar.clock,
-		Log:       sidecar.log,
+		Custom:         &tlsFrontOwnerCertificates{manager: component.manager, owner: socketTlsHost(target.Name)},
+		UpdateTls:      listener.updateTls,
+		Limits:         component.limits,
+		Secrets:        secrets,
+		IssuerUrl:      sidecar.settings.AuthUrl,
+		Record:         record,
+		RecordSettings: component.recordSettings,
+		Clock:          sidecar.clock,
+		Log:            sidecar.log,
 	})
 	if err != nil {
 		listener.Close()

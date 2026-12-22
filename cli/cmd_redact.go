@@ -76,6 +76,9 @@ func urRedactionsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	return sidecar.RedactionsDaemonMethods(redactions.redactionsUnderHarness)
 }
 
+// What stands where the caveats would for a string that only this person's devices and local models met (§37.10's token row).
+const urRedactionNeverLeft = "It never left your devices in the clear."
+
 // The warning a string in argv gets (§37.12's reads row).
 const urRedactArgvWarning = "Your shell may keep this in its history file"
 
@@ -131,6 +134,9 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 		line := urRedactionCaveat(caveat)
 		sent[line] = true
 		cli.printf("%s\n", line)
+	}
+	if preview.NeverLeft {
+		cli.printf("%s\n", urRedactionNeverLeft)
 	}
 	question := fmt.Sprintf("Redact this %d-character string wherever it is met from now on?", preview.Length)
 	switch {
@@ -242,6 +248,14 @@ func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error
 			cli.printf(", closing %s", strings.Join(decided.ClosedAskIds, ", "))
 		}
 		cli.printf("\n")
+		// Several values may have gone to one destination.
+		sent := map[string]bool{}
+		for _, caveat := range decided.Caveats {
+			if line := urRedactionCaveat(caveat); !sent[line] {
+				sent[line] = true
+				cli.printf("%s\n", line)
+			}
+		}
 		if decided.HistoryRewritePending {
 			cli.printf("Redacted from now on. Earlier history has not been rewritten.\n")
 		}
@@ -337,22 +351,32 @@ func urRedactionLine(view *sidecar.RedactionListView, entry *sidecar.RedactionEn
 	return line
 }
 
-// Quotes destination names before printing them on a terminal.
+// Quotes destination names before printing them on a terminal. A push takes the stronger advice: this device cannot tell a
+// public remote from a private one without asking it, and what a public one holds is found in seconds.
 func urRedactionCaveat(caveat sidecar.RedactionCaveat) string {
 	sent := caveat.Sent
-	verb := "Sent to"
+	verb, rotate := "Sent to", "Rotate it."
 	if caveat.Possible {
 		verb = "May have been sent to"
-	} else if sent.Kind == "push" {
-		verb = "Pushed to"
 	}
 	label := ""
-	if sent.Kind == "model" && sent.Label == "none" {
+	if sent.Kind == sidecar.RedactionSentToModel && sent.Label == "none" {
 		label = " (no TEE)"
 	}
-	line := fmt.Sprintf("%s %q %q%s on %s. %s", verb, sent.Provider, sent.Model, label, time.UnixMilli(sent.AtMs).UTC().Format(time.RFC3339), caveat.Notice)
+	where := fmt.Sprintf("%s %q %q%s", verb, sent.Provider, sent.Model, label)
+	switch sent.Kind {
+	case sidecar.RedactionSentToPush:
+		where, rotate = fmt.Sprintf("Pushed to %q", sent.Provider), "Rotate it now."
+	case sidecar.RedactionSentToHarness:
+		company := ""
+		if sent.Provider != "" {
+			company = fmt.Sprintf("%q, ", sent.Provider)
+		}
+		where = fmt.Sprintf("Read by %q's model (%sno TEE)", sent.Model, company)
+	}
+	line := fmt.Sprintf("%s on %s. %s", where, time.UnixMilli(sent.AtMs).UTC().Format(time.RFC3339), caveat.Notice)
 	if caveat.Rotate {
-		line += " Rotate it."
+		line += " " + rotate
 	}
 	return line
 }

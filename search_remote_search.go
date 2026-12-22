@@ -134,6 +134,11 @@ type searchRemoteSearch struct {
 	closed    bool
 	// indexers other searches' mismatches distrusted, for this search's next step to void
 	pendingDistrust []Id
+	// what indexers said matches, by the file a read of it names, until one is opened; and whether the search ended and
+	// is kept for that alone (search_remote_opened.go)
+	verified      map[searchOpenedFile][]searchOpenedClaim
+	verifiedCount int
+	kept          bool
 }
 
 // One download over repos no indexer answers, and its last progress: the bytes it fetches and any metered wait.
@@ -823,6 +828,7 @@ func (self *searchRemoteSearch) handle(event *searchRemoteLegEvent) []searchRemo
 	}
 	if !leg.source.void {
 		touched = append(touched, self.merge.add(leg.source, hits)...)
+		self.noteVerified(leg.source, hits)
 	}
 	status := protocol.SearchStatus(reply.GetStatus())
 	if status == protocol.SearchStatus_SEARCH_OK || status == protocol.SearchStatus_SEARCH_PARTIAL {
@@ -1282,6 +1288,7 @@ func (self *searchRemoteSearch) Close() {
 	self.client.stateLock.Lock()
 	delete(self.client.searches, self)
 	self.client.stateLock.Unlock()
+	self.client.keepEnded(self)
 }
 
 // A reply's hit as §5.4's, labelled with its indexer; false for a state this build does not know, which claims nothing.

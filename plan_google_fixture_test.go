@@ -53,6 +53,10 @@ func TestGooglePlanAcpBinary(t *testing.T) {
 		if json.Unmarshal(reader.Bytes(), frame) != nil || frame.Version != "2.0" {
 			t.Fatal("bad frame")
 		}
+		var id uint64
+		if frame.Id != nil {
+			id = *frame.Id
+		}
 		var params struct {
 			Session string `json:"sessionId"`
 			Cwd     string `json:"cwd"`
@@ -70,7 +74,7 @@ func TestGooglePlanAcpBinary(t *testing.T) {
 		}
 		switch frame.Method {
 		case "initialize":
-			reply(frame.Id, map[string]int{"protocolVersion": 1})
+			reply(id, map[string]int{"protocolVersion": 1})
 		case "session/new", "session/load":
 			if !strings.HasPrefix(params.Cwd, "/fixture/tasks/") || len(params.Servers) != 1 || params.Servers[0].Command != "ur" ||
 				!slices.Equal(params.Servers[0].Args, []string{"mcp", "--harness", "agy", "--run", strings.TrimPrefix(params.Cwd, "/fixture/tasks/")}) {
@@ -78,18 +82,18 @@ func TestGooglePlanAcpBinary(t *testing.T) {
 			}
 			session := params.Cwd
 			sessions[session] = true
-			reply(frame.Id, map[string]string{"sessionId": session})
+			reply(id, map[string]string{"sessionId": session})
 		case "session/set_mode":
 			if !sessions[params.Session] || params.Mode != "default" && params.Mode != "accept-edits" {
 				t.Fatal("mode")
 			}
-			reply(frame.Id, struct{}{})
+			reply(id, struct{}{})
 		case "session/set_config_option":
 			if !sessions[params.Session] || params.Config == "model" && params.Value != "gemini-4-carbon" ||
 				params.Config == "thinking" && params.Value != "high" {
 				t.Fatal("model")
 			}
-			reply(frame.Id, struct{}{})
+			reply(id, struct{}{})
 		case "session/prompt":
 			var fields map[string]any
 			if json.Unmarshal(frame.Params, &fields) != nil || len(fields) != 2 || len(params.Prompt) != 1 || len(params.Prompt[0]) != 2 || params.Prompt[0]["type"] != "text" || !sessions[params.Session] {
@@ -100,12 +104,12 @@ func TestGooglePlanAcpBinary(t *testing.T) {
 				t.Fatal("origin")
 			}
 			if strings.HasSuffix(text, "\nquota") {
-				reply(frame.Id, map[string]string{"stopReason": "quota_exceeded"})
+				reply(id, map[string]string{"stopReason": "quota_exceeded"})
 				continue
 			}
 			if strings.HasSuffix(text, "\npermission") {
-				prompts[frame.Id] = params.Session
-				writer.Encode(map[string]any{"jsonrpc": "2.0", "id": frame.Id, "method": "session/request_permission", "params": map[string]any{
+				prompts[id] = params.Session
+				writer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": map[string]any{
 					"sessionId": params.Session, "toolCall": map[string]string{"title": "edit synthetic-secret"},
 					"options": []map[string]string{{"optionId": "always", "kind": "allow_always"}, {"optionId": "ok", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}},
 				}})
@@ -114,33 +118,40 @@ func TestGooglePlanAcpBinary(t *testing.T) {
 			writer.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": params.Session, "update": map[string]any{
 				"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "answer synthetic-secret"},
 			}}})
-			reply(frame.Id, map[string]any{"stopReason": "end_turn", "usage": map[string]int{"inputTokens": 7, "outputTokens": 3}})
+			reply(id, map[string]any{"stopReason": "end_turn", "usage": map[string]int{"inputTokens": 7, "outputTokens": 3}})
 		case "":
 			var selected struct {
 				Outcome map[string]string `json:"outcome"`
 			}
-			if json.Unmarshal(frame.Result, &selected) != nil || prompts[frame.Id] == "" {
-				t.Fatal("missing permission")
+			if json.Unmarshal(frame.Result, &selected) != nil {
+				t.Fatal("bad permission")
 			}
-			id := selected.Outcome["optionId"]
-			if id != "ok" && id != "no" && selected.Outcome["outcome"] != "cancelled" {
+			if prompts[id] == "" {
+				// a stopped run's request is answered too, before or after its cancel
+				if selected.Outcome["outcome"] != "cancelled" {
+					t.Fatal("missing permission")
+				}
+				continue
+			}
+			option := selected.Outcome["optionId"]
+			if option != "ok" && option != "no" && selected.Outcome["outcome"] != "cancelled" {
 				t.Fatal("permanent approval")
 			}
-			delete(prompts, frame.Id)
+			delete(prompts, id)
 			reason := "end_turn"
-			if id != "ok" {
+			if option != "ok" {
 				reason = "cancelled"
 			}
-			reply(frame.Id, map[string]string{"stopReason": reason})
+			reply(id, map[string]string{"stopReason": reason})
 		case "session/cancel":
-			for id, session := range prompts {
+			for prompt, session := range prompts {
 				if session == params.Session {
-					delete(prompts, id)
+					delete(prompts, prompt)
 				}
 			}
 		case "session/close":
 			delete(sessions, params.Session)
-			reply(frame.Id, struct{}{})
+			reply(id, struct{}{})
 		default:
 			t.Fatal("unknown request")
 		}
