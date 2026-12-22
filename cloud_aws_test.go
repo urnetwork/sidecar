@@ -297,7 +297,19 @@ func TestCloudAwsConsoleCreateAndSignIn(t *testing.T) {
 	enclavePlan := *plan
 	enclavePlan.Kind = CloudKindIndexerEnclave
 	if _, err := adapter.BeginConsoleCreate(ctx, &CloudCreateArgs{StackId: stackId, Plan: &enclavePlan, Invite: args.Invite, Identity: identity}); CloudErrorCode(err) != CloudCodeEvidence {
-		t.Fatalf("an enclave's console create: %v", err)
+		t.Fatalf("an enclave's console create with no bootstrap bundle: %v", err)
+	}
+	bootstrap, nonce := []byte("a synthetic bootstrap bundle\xff"), bytes.Repeat([]byte{0x5a}, cloudAwsNonceByteCount)
+	enclaveStart, err := adapter.BeginConsoleCreate(ctx, &CloudCreateArgs{
+		StackId: stackId, Plan: &enclavePlan, Invite: args.Invite, Identity: identity, Bootstrap: bootstrap, Nonce: nonce,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string][]byte{cloudAwsParameterBootstrap: bootstrap, cloudAwsParameterNonce: nonce} {
+		if want := "&param_" + name + "=" + base64.RawURLEncoding.EncodeToString(value); !strings.Contains(enclaveStart.Url, want+"&") && !strings.HasSuffix(enclaveStart.Url, want) {
+			t.Errorf("an enclave's link carries no %s: %s", name, enclaveStart.Url)
+		}
 	}
 	untemplated, err := newCloudAwsTestAdapter(t, &now, func(settings *CloudSettings) { settings.Aws.TemplateUrl = "" })
 	if err != nil {

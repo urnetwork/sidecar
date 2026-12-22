@@ -114,7 +114,10 @@ func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *Encla
 	id := self.Target.EnclaveId
 	spec := enclaveEgressSpecOf(specs, id, self.Target.SidecarId)
 	if spec != nil && spec.Subject != EnclaveIdTagAtom(id) && self.Mode != EnclaveEgressDirect {
-		return fmt.Errorf("%w: the current device or network policy overrides this enclave's setting", ErrEnclaveEgressRefused)
+		if spec.Subject == EnclaveTagAtom() {
+			return fmt.Errorf("%w: the network's egress rule for all its enclaves overrides this enclave's own; ask a network admin to remove that rule first", ErrEnclaveEgressRefused)
+		}
+		return fmt.Errorf("%w: an egress rule for this enclave's device overrides the enclave's own; ask who set it, or a network admin, to remove that rule first", ErrEnclaveEgressRefused)
 	}
 	effective := EnclaveEgressStateOf(spec, file)
 	underlying := EnclaveEgressStateOf(spec, nil)

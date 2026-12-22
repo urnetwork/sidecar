@@ -91,6 +91,13 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	return false
 }
 
+// Whether the run's time is up, so that no turn takes its work further unless the person writes again.
+func (self *harnessAgent) stoppedAtDeadline() bool {
+	self.deadline.lock.Lock()
+	defer self.deadline.lock.Unlock()
+	return self.deadline.current.Stopped
+}
+
 // Whether the agent has thread_file, the call the follow-up asks for.
 func (self *harnessAgent) filesThreads() bool {
 	self.stateLock.Lock()
@@ -110,7 +117,13 @@ func (self *harnessAgent) threadsLeftOpen(newMessages []*HarnessPiMessage, end *
 		if self.threadCheck.ran {
 			return self.threadCheck.leftOpen
 		}
-		return nil
+		if !self.stoppedAtDeadline() {
+			return nil
+		}
+		if self.parent == nil {
+			// no turn of the model follows the stop, so nothing merges a child's branch or reads a job's result now
+			self.fileParallelThreads()
+		}
 	}
 	settings := threads.store.Settings()
 	ctx, cancel := context.WithTimeout(threadRunContext(context.Background(), settings), settings.EndCheckTimeout)
@@ -277,9 +290,10 @@ func (self *harnessAgent) threadsScan(ctx context.Context, repository string, kn
 func (self *harnessAgent) threadsAccounted(ctx context.Context) map[string]bool {
 	versions, _ := self.harness.threads.store.List(ctx)
 	accounted := map[string]bool{}
+	device := threadDeviceOf(self.harness.threads.store)
 	for _, version := range versions {
 		thread := version.Thread
-		if thread.State.Counted() && !thread.Found {
+		if thread.State.Counted() && !thread.Found && !threadElsewhere(version, device) {
 			accounted[thread.Key()] = true
 		}
 	}
@@ -565,13 +579,22 @@ func harnessThreadProseQuestions(text string, settings *ThreadSettings) []string
 		if !strings.HasSuffix(strings.TrimRight(sentence, "\"*"), "?") {
 			continue
 		}
-		opening := strings.ToLower(strings.TrimLeftFunc(sentence, func(r rune) bool { return !unicode.IsLetter(r) }))
-		for _, candidate := range settings.ProseOpenings {
-			if strings.HasPrefix(opening, candidate+" ") || opening == candidate+"?" {
-				questions = append(questions, strings.TrimLeftFunc(sentence, func(r rune) bool { return !unicode.IsLetter(r) }))
-				break
-			}
+		sentence = strings.TrimLeftFunc(sentence, func(r rune) bool { return !unicode.IsLetter(r) })
+		if ThreadProseOpening(sentence, settings) != "" {
+			questions = append(questions, sentence)
 		}
 	}
 	return questions
+}
+
+// The entry of settings' prose list that sentence opens with, empty for none: what a question the check found was filed
+// for, which the bench holds against the ones that were none (§36.17).
+func ThreadProseOpening(sentence string, settings *ThreadSettings) string {
+	opening := strings.ToLower(sentence)
+	for _, candidate := range threadSettingsOr(settings).ProseOpenings {
+		if strings.HasPrefix(opening, candidate+" ") || opening == candidate+"?" {
+			return candidate
+		}
+	}
+	return ""
 }

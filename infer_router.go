@@ -379,6 +379,19 @@ type inferDispatchedCall struct {
 	entry         *InferCatalogEntry
 	requestSha256 [sha256.Size]byte
 	requestHashed bool
+	// The request as rendered, where the live check put a marker in it before the dispatch (§37.8).
+	masked         bool
+	renderedSha256 [sha256.Size]byte
+}
+
+// Notes the request that was rendered, where checked, the one dispatched, is the live check's masked form of it.
+func (self *inferDispatchedCall) maskedFrom(rendered *InferRequest, checked *InferRequest) {
+	if self == nil || rendered == checked {
+		return
+	}
+	if hash, err := SessionRequestSha256Of(rendered); err == nil {
+		self.masked, self.renderedSha256 = true, hash
+	}
 }
 
 // Runs the existing call path and optionally captures its resolved identity and logical request before dispatch.
