@@ -62,6 +62,10 @@ func (self *Sidecar) AttachFileSession(host string, caller FileSessionCaller) (f
 		registry.hosts = map[string]*fileSessionHost{}
 	}
 	registry.hosts[host] = entry
+	if registry.hostDevices == nil {
+		registry.hostDevices = map[string]Id{}
+	}
+	registry.hostDevices[host] = identity.SidecarId
 	wake := registry.recoveryWake
 	registry.stateLock.Unlock()
 	if wake != nil {
@@ -74,6 +78,27 @@ func (self *Sidecar) AttachFileSession(host string, caller FileSessionCaller) (f
 			delete(registry.hosts, host)
 		}
 	}, nil
+}
+
+// The hosts this device reached a session on since it started, by the names
+// their person gave them. Their files are found over that session alone, so a
+// find of the person's own says it did not search them, away or not.
+func (self *Sidecar) fileHosts() []string {
+	identity := self.Identity()
+	if identity == nil {
+		return nil
+	}
+	registry := self.editors()
+	registry.stateLock.Lock()
+	defer registry.stateLock.Unlock()
+	hosts := []string{}
+	for host, device := range registry.hostDevices {
+		if device == identity.SidecarId {
+			hosts = append(hosts, strings.TrimPrefix(host, "enclave:"))
+		}
+	}
+	slices.Sort(hosts)
+	return hosts
 }
 
 // An old handle cannot move to another session with the same name.

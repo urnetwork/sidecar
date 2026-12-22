@@ -43,13 +43,11 @@ type FileFindSettings struct {
 	FolderRefreshDelay time.Duration
 	// Interval between full background rescans, also used if a watch failed.
 	FolderRescanInterval time.Duration
-	// Sealed names cache per network for phones and browsers. Zero disables it.
-	MobileCacheByteCount int64
 }
 
 // The owner's limits for a new finder.
 func DefaultFileFindSettings() *FileFindSettings {
-	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute, MobileCacheByteCount: 32 * 1024 * 1024}
+	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute}
 }
 
 // Pattern narrows the query. Untrusted inclusion is only available after
@@ -62,6 +60,8 @@ type FileFindArgs struct {
 	Everywhere bool   `json:"everywhere,omitempty"`
 	Sort       string `json:"sort,omitempty"`
 	Untrusted  string `json:"untrusted,omitempty"`
+	// Search more: also fetch the names this device put away. A device's own choice, never an agent's argument.
+	More bool `json:"-"`
 }
 
 // Only the authorized display path crosses the boundary.

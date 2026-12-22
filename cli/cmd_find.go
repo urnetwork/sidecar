@@ -63,8 +63,8 @@ func runUrFind(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if out.Remaining > 0 {
 		fmt.Fprintf(cli.stderr, "%d more. Narrow the search.\n", out.Remaining)
 	}
-	if out.Withheld > 0 {
-		fmt.Fprintf(cli.stderr, "%d untrusted results withheld.\n", out.Withheld)
+	if withheld := out.WithheldLine(); withheld != "" {
+		fmt.Fprintln(cli.stderr, withheld)
 	}
 	for _, gap := range out.Coverage {
 		fmt.Fprintln(cli.stderr, urSearchSafe(gap))

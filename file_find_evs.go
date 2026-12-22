@@ -24,6 +24,8 @@ type FileNames struct {
 	RefId       Id
 	Files       []*FileName
 	Coverage    string
+	// When this device last knew the names were current, as its person reads it. Empty while the ref's holder answers.
+	OfflineSince string
 }
 
 // The manifest points directly to the shard paths. Feed those files alone
@@ -96,10 +98,14 @@ func (self *EvsRepo) heldFileNames(refId Id, reason string) (*FileNames, error) 
 	if reason == "offline" {
 		if cached := self.cachedFileNames(pin, auth); cached != nil {
 			cached.Coverage = fmt.Sprintf("offline, last pin %d (%s old)", pin.Version, age)
+			cached.OfflineSince = fileAsOf(pin.PinnedAt, self.client.clock.Now())
 			return cached, nil
 		}
 	}
 	held := &FileNames{HeadVersion: pin.Version, RepoId: self.repoId, RefId: refId, Coverage: fmt.Sprintf("%s, last pin %d (%s old), verified reads only", reason, pin.Version, age)}
+	if reason == "offline" {
+		held.OfflineSince = fileAsOf(pin.PinnedAt, self.client.clock.Now()) + ", only the files opened here"
+	}
 	pins.stateLock.Lock()
 	defer pins.stateLock.Unlock()
 	if repo := pins.repoIdRepos[self.repoId]; repo != nil {
@@ -212,6 +218,10 @@ type FileFindRepo struct {
 	Remote EvsRepoRemote
 	Names  func(context.Context, []byte, bool) (*FileNames, error)
 	Allow  func(string) bool
+	// Says where the device lacks the ref's names, "on this phone", and notes that a find named the ref. Nil on a
+	// device that keeps every name.
+	Away     func(context.Context, []byte) string
+	Searched func(context.Context, []byte)
 }
 
 // Select a path only under a supplied canonical remote. A missing or refused
@@ -219,6 +229,8 @@ type FileFindRepo struct {
 func fileRepoCandidates(ctx context.Context, args FileFindArgs, repos []*FileFindRepo) ([]*fileCandidate, []string, error) {
 	candidates := []*fileCandidate{}
 	coverage := []string{}
+	offline := []string{}
+	away, awayWhere := 0, ""
 	selected := false
 	for _, repo := range repos {
 		if err := ctx.Err(); err != nil {
@@ -253,6 +265,17 @@ func fileRepoCandidates(ctx context.Context, args FileFindArgs, repos []*FileFin
 			}
 		}
 		selected = true
+		if repo.Away != nil && args.Path == "" {
+			if where := repo.Away(ctx, ref); where != "" {
+				if !args.More {
+					away, awayWhere = away+1, where
+					continue
+				}
+				repo.Searched(ctx, ref)
+			}
+		} else if repo.Searched != nil {
+			repo.Searched(ctx, ref)
+		}
 		snapshot, err := repo.Names(ctx, ref, repo.Remote.RefMode == "git")
 		if err != nil {
 			if ctx.Err() != nil {
@@ -264,7 +287,9 @@ func fileRepoCandidates(ctx context.Context, args FileFindArgs, repos []*FileFin
 			coverage = append(coverage, "A repo was unavailable")
 			continue
 		}
-		if snapshot.Coverage != "" {
+		if snapshot.OfflineSince != "" {
+			offline = append(offline, remote+" as of "+snapshot.OfflineSince)
+		} else if snapshot.Coverage != "" {
 			coverage = append(coverage, snapshot.Coverage)
 		}
 		for _, file := range snapshot.Files {
@@ -278,6 +303,13 @@ func fileRepoCandidates(ctx context.Context, args FileFindArgs, repos []*FileFin
 	}
 	if !selected && args.Path != "" {
 		return nil, nil, errHarnessDesignNotAllowed
+	}
+	if 0 < away {
+		coverage = append(coverage, fileReposAway(away, awayWhere))
+	}
+	if 0 < len(offline) {
+		slices.Sort(offline)
+		coverage = append([]string{fileOfflinePrefix + strings.Join(offline, ", ")}, coverage...)
 	}
 	return candidates, coverage, nil
 }
@@ -299,6 +331,12 @@ func FindRepoFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo
 	return out, nil
 }
 
+// A repo whose names a device may have put away (file_names_cache.go).
+type fileNamesHolder interface {
+	NamesAway(ctx context.Context, refName []byte) string
+	NamesSearched(ctx context.Context, refName []byte)
+}
+
 // Re-evaluate access to each result after opening its partition.
 func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock Clock) []*FileFindRepo {
 	kinds := map[Id]protocol.RepoKind{}
@@ -315,13 +353,17 @@ func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock C
 		if !ok || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
 			continue
 		}
-		repos = append(repos, &FileFindRepo{Remote: remote, Names: reader.FileNames, Allow: func(name string) bool {
+		repo := &FileFindRepo{Remote: remote, Names: reader.FileNames, Allow: func(name string) bool {
 			operation := harnessRepoRead
 			if name == "" {
 				operation = harnessRepoName
 			}
 			return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, operation, name)}) == nil && harnessDesignAllow(network, clock.Now(), harnessDesignRepoAccess(id, protocol.AclAction_ACL_ACTION_READ)) == nil
-		}})
+		}}
+		if held, ok := reader.(fileNamesHolder); ok {
+			repo.Away, repo.Searched = held.NamesAway, held.NamesSearched
+		}
+		repos = append(repos, repo)
 	}
 	return repos
 }

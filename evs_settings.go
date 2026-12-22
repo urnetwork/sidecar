@@ -419,6 +419,15 @@ type EvsSettings struct {
 	QueueResolveWalkCount int
 	QueueChunkByteCount   int64
 	QueueFailureCount     int
+
+	// The most bytes of the network's names partitions this device keeps (DESIGN-COMPUTE §39.5, Q-FILE-8): 0 keeps
+	// every one, as desktops, the daemon and enclaves do. Phones and ur.io's page Worker keep 32 MiB, about 250,000
+	// paths, the repos opened or searched most recently first, and fetch the rest at "Search more"
+	// (ApplyNamesCacheEvsSettings).
+	NamesCacheByteCount int64 `settings:"zero"`
+	// The device in words, "on this phone", where a find says which repos it did not search. Set beside
+	// NamesCacheByteCount.
+	NamesCacheWhere string `settings:"zero"`
 }
 
 // The leg's evs settings: the desktop daemon's, a phone's on the phone legs (ApplyMobileEvsSettings) and a browser
@@ -584,6 +593,7 @@ func ApplyWorkerEvsSettings(settings *EvsSettings) {
 	settings.UploadConcurrency = 1
 	settings.PartConcurrency = 1
 	settings.MapUploadCount = 1
+	ApplyNamesCacheEvsSettings(settings, "in this browser")
 }
 
 // What the design gives a phone over the desktop daemon's (owner decision 815): no diff past 1 MiB (§11.7's traps);
@@ -600,4 +610,12 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.MapUploadCount = 2
 	settings.MapperMobile = true
 	settings.SubscribeBackground = false
+	ApplyNamesCacheEvsSettings(settings, "on this phone")
+}
+
+// What a device that keeps a part of the names takes over the desktop daemon's (Q-FILE-8). where is the device in
+// words, as a find names it. Exported for a host that runs a phone's class on another leg.
+func ApplyNamesCacheEvsSettings(settings *EvsSettings, where string) {
+	settings.NamesCacheByteCount = 32 * 1024 * 1024
+	settings.NamesCacheWhere = where
 }

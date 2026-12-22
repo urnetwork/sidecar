@@ -444,8 +444,8 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	if found.Remaining > 0 {
 		results = append(results, fmt.Sprintf("%d more. Narrow the search.", found.Remaining))
 	}
-	if found.Withheld > 0 {
-		results = append(results, fmt.Sprintf("%d untrusted results withheld.", found.Withheld))
+	if withheld := found.WithheldLine(); withheld != "" {
+		results = append(results, withheld)
 	}
 	results = append(results, coverage...)
 	truncation := harnessTruncateHead(results, len(results), self.settings.OutputByteCount)
