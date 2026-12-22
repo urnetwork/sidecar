@@ -203,7 +203,7 @@ func fs145AppCreate(ctx context.Context, world *fs145World, args *sidecar.CloudP
 					steps = again
 					continue
 				}
-				return nil, &Fs145AppError{Code: step.Code, Message: step.Message}
+				return nil, run.stopped(ctx, step)
 			}
 		}
 		if !open {
@@ -256,6 +256,20 @@ func (self *fs145AppRun) tryAgain(ctx context.Context, step *Fs145AppResource) (
 	}
 	self.resumed = true
 	return self.world.app.Resume(ctx, step.StackId)
+}
+
+// The refusal the app shows as the create's end. The app never says what stopped an unanswered step, so the step runs
+// once more here to name it: no schedule wants such an end.
+func (self *fs145AppRun) stopped(ctx context.Context, step *Fs145AppResource) error {
+	refusal := &Fs145AppError{Code: step.Code, Message: step.Message}
+	if step.Code != sidecar.CloudCodeUnavailable {
+		return refusal
+	}
+	wizard, err := self.world.world.Wizard()
+	if err == nil {
+		_, err = wizard.Create(ctx, &sidecar.CloudCreateParams{StackId: &step.StackId})
+	}
+	return fmt.Errorf("at %s, which run again answers %v: %w", step.Step, err, refusal)
 }
 
 // Does what the create waits for while the daemon runs no step of it: the phone's approval of its card, once, or the
