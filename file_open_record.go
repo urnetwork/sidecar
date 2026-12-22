@@ -79,7 +79,7 @@ func filePersonLink(revision *fileEditorVersion, kind uint32, redactor *Redactor
 
 // A person opening a file outside a session still leaves an opened link
 // in the vault. Neither a prompt nor an agent tool call is scheduled.
-func (self *Sidecar) recordFileOpen(ctx context.Context, revision *fileEditorVersion, target fileOpenTarget) error {
+func (self *Sidecar) recordFileOpen(ctx context.Context, revision *fileEditorVersion, target fileOpenTarget, session *harnessAgent) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -92,7 +92,7 @@ func (self *Sidecar) recordFileOpen(ctx context.Context, revision *fileEditorVer
 		return err
 	}
 	now := self.clock.Now().UnixMilli()
-	draft, err := fileOpenedDraft(target, link, now)
+	draft, err := fileOpenedDraft(target, session, link, now)
 	if err != nil {
 		return err
 	}
@@ -100,20 +100,24 @@ func (self *Sidecar) recordFileOpen(ctx context.Context, revision *fileEditorVer
 	return err
 }
 
-// Only the workspace that authorized this read can supply its run.
-// The header identifies that session while the link identifies the person.
-func fileOpenedDraft(target fileOpenTarget, link *protocol.FileLink, now int64) (*RecordDraft, error) {
+// The run is the workspace's that authorized this read, or for a file that lives elsewhere the session's it was
+// opened from. The header identifies that session while the link identifies the person.
+func fileOpenedDraft(target fileOpenTarget, session *harnessAgent, link *protocol.FileLink, now int64) (*RecordDraft, error) {
 	draft := &RecordDraft{Kind: RecordKindToolCall, Source: RecordSourceApprover, NoSession: true, Body: &protocol.ToolCallBody{ToolName: "open", ToolClass: 5, StartedMillis: now, EndedMillis: now, Links: []*protocol.FileLink{link}}}
-	workspace, ok := target.(*fileWorkspaceTarget)
-	if !ok {
+	if workspace, ok := target.(*fileWorkspaceTarget); ok {
+		if workspace == nil || workspace.agent == nil {
+			return nil, errHarnessDesignNotAllowed
+		}
+		session = workspace.agent
+	} else if session == nil {
 		return draft, nil
 	}
-	if workspace == nil || workspace.agent == nil || workspace.agent.run == nil {
+	if session.run == nil {
 		return nil, errHarnessDesignNotAllowed
 	}
-	run := workspace.agent.run
+	run := session.run
 	runId, agentId := run.Id(), run.AgentId()
-	if agentId != workspace.agent.id || agentId == (Id{}) || runId == (Id{}) {
+	if agentId != session.id || agentId == (Id{}) || runId == (Id{}) {
 		return nil, errHarnessDesignNotAllowed
 	}
 	draft.NoSession = false
@@ -124,14 +128,15 @@ func fileOpenedDraft(target fileOpenTarget, link *protocol.FileLink, now int64) 
 
 // Redaction precedes hashing, the blob and the change. The written file
 // is never substituted with the redacted bytes used for the record.
-func (self *Sidecar) recordFileChange(ctx context.Context, base, saved *fileEditorVersion) error {
+// Answers the names of the agents told of the save. session is the one it was made from, nil for none.
+func (self *Sidecar) recordFileChange(ctx context.Context, session *harnessAgent, base, saved *fileEditorVersion) ([]string, error) {
 	record, redactor, vault, err := self.fileRecorder()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	link, err := filePersonLink(saved, 3, redactor)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	after, redacted := redactor.Redact(saved.data)
 	sum := sha256.Sum256(after)
@@ -145,7 +150,7 @@ func (self *Sidecar) recordFileChange(ctx context.Context, base, saved *fileEdit
 	blob := &protocol.BlobBody{Path: link.Path, Content: after, Sha256: sum[:], Redacted: len(redacted) > 0, Size: uint64(len(after))}
 	refs, err := record.Writer().Append(&RecordDraft{Kind: RecordKindBlob, Source: RecordSourceApprover, NoSession: true, Body: blob})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, ref := range refs {
 		if ref != nil && !ref.Spooled && ref.LogId == vault {
@@ -154,14 +159,19 @@ func (self *Sidecar) recordFileChange(ctx context.Context, base, saved *fileEdit
 		}
 	}
 	if changed.BlobEntryId == nil {
-		return ErrThreadVaultUnavailable
+		return nil, ErrThreadVaultUnavailable
 	}
 	body := &protocol.ChangeBody{RepoId: link.RepoId, PathCount: 1, Paths: []*protocol.ChangedPath{changed}}
 	if _, err := record.Writer().Append(&RecordDraft{Kind: RecordKindChange, Source: RecordSourceApprover, NoSession: true, Body: body}); err != nil {
-		return err
+		return nil, err
 	}
-	self.fileSaveNotice(link, base, saved, before, after)
-	return nil
+	if session != nil {
+		if err := session.journalFileEdit(ctx, link, base, before, after); err != nil {
+			// the file is written and the vault has the change, so a session that ends meanwhile is no failed save
+			session.harness.log.Warningf("[harness]a person's save is not in the session it was made from: %v", err)
+		}
+	}
+	return self.fileSaveNotice(link, base, saved, before, after), nil
 }
 
 // Check authority and pin the committed version before the app or
@@ -233,6 +243,11 @@ func (self *Sidecar) fileExportEnd(id, ticket string, destination *FileDestinati
 	if err != nil {
 		return destination, err
 	}
+	exported := session.result(HarnessFileExported, session.base, nil)
+	if kind == 1 {
+		exported.State = HarnessFileShared
+	}
+	editor.store.sessionAgent().emitFile(exported.File())
 	return &FileDestination{Kind: destination.Kind, Target: target}, nil
 }
 
