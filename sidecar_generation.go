@@ -307,6 +307,9 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		if err == nil {
 			err = self.postPendingStatements(generationCtx, startPendings)
 		}
+		if resumeBundleStoreJoin != nil {
+			resumeBundleStoreJoin(self)
+		}
 		if err != nil && generationCtx.Err() == nil {
 			self.log.Infof("[identity]pending statements stay pending: %s", err)
 		}
